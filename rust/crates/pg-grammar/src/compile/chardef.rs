@@ -12,7 +12,7 @@ use crate::featsys::PhonFeatureSystem;
 use crate::nfd::nfd;
 use crate::GrammarError;
 
-use super::{inventory, issue_codes, ws_forms};
+use super::{default_ws_forms, inventory, issue_codes, ws_forms};
 
 pub(crate) struct CharDefBuild {
     pub table: CharDefTable,
@@ -52,8 +52,9 @@ pub(crate) fn build_raw(
     for ph in &snapshot.phonology.phonemes {
         let key = InventoryKey::object(InventoryKind::Phoneme, ph.guid.clone());
         recorder.considered(key.clone());
-        let reps = ws_forms(&ph.representations, default_ws);
+        let reps = default_ws_forms(&ph.representations, default_ws);
         if reps.is_empty() {
+            recorder.selected(key.clone());
             inventory::reject(
                 recorder,
                 snapshot,

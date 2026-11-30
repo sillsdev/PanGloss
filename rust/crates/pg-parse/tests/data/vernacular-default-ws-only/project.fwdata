@@ -161,6 +161,7 @@
 <objsur guid="00000000-0000-0000-0000-000000000012" t="o" />
 <objsur guid="00000000-0000-0000-0000-00000000001b" t="o" />
 <objsur guid="00000000-0000-0000-0000-000000000030" t="o" />
+<objsur guid="00000000-0000-0000-0000-000000000040" t="o" />
 </Phonemes>
 </rt>
 <rt class="PhPhoneme" guid="00000000-0000-0000-0000-000000000010" ownerguid="00000000-0000-0000-0000-00000000000f">
@@ -226,6 +227,19 @@
 <rt class="PhCode" guid="00000000-0000-0000-0000-000000000031" ownerguid="00000000-0000-0000-0000-000000000030">
 <Representation>
 <AUni ws="fx">b</AUni>
+</Representation>
+</rt>
+<rt class="PhPhoneme" guid="00000000-0000-0000-0000-000000000040" ownerguid="00000000-0000-0000-0000-00000000000f">
+<Codes>
+<objsur guid="00000000-0000-0000-0000-000000000041" t="o" />
+</Codes>
+<Name>
+<AUni ws="fs">t</AUni>
+</Name>
+</rt>
+<rt class="PhCode" guid="00000000-0000-0000-0000-000000000041" ownerguid="00000000-0000-0000-0000-000000000040">
+<Representation>
+<AUni ws="fs">t</AUni>
 </Representation>
 </rt>
 <rt class="LexEntry" guid="00000000-0000-0000-0000-000000000100">

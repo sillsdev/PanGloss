@@ -7,7 +7,7 @@
       The grammar HCLoader emits for the paired project (pg-parse/tests/data/vernacular-default-ws-only/project.fwdata). The project has two vernacular writing
       systems, fx (the default, first of CurVernWss) and fs. HCLoader reads every allomorph form through
       Form.VernacularDefaultWritingSystem and skips a form whose fx text is empty (IsValidLexEntryForm, IsValidRuleForm),
-      so the stem da and the suffix -da, which have an fs form only, are absent here. ba and -ta have an fx form and are kept.
+      so the stem da and the suffix -da, which have an fs form only, are absent here. A second phoneme whose only representation is an fs t is reported invalid by HCLoader (LoadCharacterDefinitionTable, HCLoader.cs:2729-2737) and left out of the character table, so t stays a single segment. ba and -ta have an fx form and are kept.
     -->
     <PartsOfSpeech>
       <PartOfSpeech id="posV"><Name>v</Name></PartOfSpeech>

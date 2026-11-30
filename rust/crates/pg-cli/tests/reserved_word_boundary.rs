@@ -344,7 +344,8 @@ fn insert_phones_without_a_default_vernacular_form_is_rejected_not_borrowed() {
         let path = dir.path().join(name);
         std::fs::write(&path, text).expect("write variant");
         let (snapshot, report) = pg_fwdata::import_file(&path).expect("imports");
-        let (grammar, _) = pg_grammar::compile_project(&snapshot).expect("compiles");
+        // The phoneme itself is now dropped as well (HCLoader.cs:2729), which a phonological rule names, so measure rather than refuse.
+        let (grammar, _, _) = pg_grammar::compile_project_measured(&snapshot).expect("compiles");
         let n = grammar
             .mrules
             .iter()
