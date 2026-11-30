@@ -5,6 +5,16 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.35.7
+
+Released 2026-11-30.
+
+- Compounding-rule analysis skips a rule whose first member cannot end in any eligible root, answering the question with one walk of the root trie; results and traces are unchanged and a North Sami word list does 39% less work in total, with single long compounds 39-88% less (#437)
+- A word is no longer stopped as `MEMCAP` because duplicate stratum outputs kept their memory charge, the root-answer table is charged to the word's memory meter, and the early root check is bounded by the word's timeout and a step allowance of its own instead of running unmetered (#553).
+- `batch --result-cache` eviction no longer deletes folders it didn't create: only 64-hex key folders holding the cache's own marker are removed, a non-empty root without the marker is refused, and the key now covers a `.fwdata`'s sibling `WritingSystemStore/*.ldml` files.
+- Affix un-application now runs a register-free acceptance pass over each allomorph's automaton before the full traversal and skips the traversal when no accepting state is reachable, so parses of Dravidian-class grammars do far less work; analyses and their order are unchanged (#579). The pass holds the live states of a position in one machine word, allocates nothing, evaluates each constraint once per position and charges one work step per evaluation. Windows instruction counters (5 repeats, 100 words per grammar): Tamil p145 heaviest 24 words -84.94%, Swahili -4.03%, Sena -0.30%, Mbugwe -0.24%. Linux work steps (deterministic counts, not time): Tamil 3.9x to 7.5x fewer, Swahili +1.6%, Sena +0.6%, Mbugwe 0%, and a few small test words' `work_steps` rise 1% to 6%. An automaton of more than 64 states or constraints is not tested: the pass answers true, so the traversal runs as before.
+- Parsing no longer multiplies the search when an affix has several derivational MSAs with different From inflection classes: adjacent affix pairs whose inflection-class gate no synthesis could pass are dropped during analysis, with identical analyses (#584). Linux work steps fell by about 575x on one Swahili grammar; this is a provisional work-step count, not a speed measurement.
+
 ## 0.35.6
 
 Released 2026-11-27.
