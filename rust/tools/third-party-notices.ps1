@@ -150,7 +150,8 @@ function Invoke-ThirdPartyNotices {
     param([string]$Mode, [string]$OutputPath)
     $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
     if (-not $OutputPath) { $OutputPath = Join-Path $repoRoot 'THIRD_PARTY_NOTICES.md' }
-    $fresh = New-NoticesText -RustDir (Join-Path $repoRoot 'rust')
+    Push-Location (Join-Path $repoRoot 'rust')
+    try { $fresh = New-NoticesText -RustDir (Join-Path $repoRoot 'rust') } finally { Pop-Location }
     if ($Mode -eq 'Generate') {
         [System.IO.File]::WriteAllText($OutputPath, $fresh, [System.Text.UTF8Encoding]::new($false))
         Write-Host "[notices] wrote $OutputPath"
