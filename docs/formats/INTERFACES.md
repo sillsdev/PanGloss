@@ -19,6 +19,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 | `parse` | one word: trace, gloss, realize | 0.3.x | trace-details v5 (v6 opt-in), legacy `--trace` JSON | M | stable |
 | `serve` | resident parser, JSONL on stdin and stdout | 0.3.1 | protocol 2 ([serve-protocol.md](serve-protocol.md)) | M | stable |
 | `import` | fwdata or fwbackup to snapshot | 0.3.0 | snapshot version 1, schemaVersion 2 | M | stable |
+| `export-hc-xml` | snapshot to the HC XML the C# loader reads; refuses what XML cannot say | 0.35.7 | pangloss-export-hc-xml 1 ([export-hc-xml.md](export-hc-xml.md)) | D, L | experimental |
 | `facts` | snapshot to facts.sqlite | 0.7.0 | facts schema 9, context 1, stats-manifest 2 | M | stable |
 | `grammar-health` | health report JSON | 0.3.0 | schema_version 5 | M (CLI) | stable |
 | `stats` | read the stats cache | 0.14.0 | cache 13/14, counters 8 ([stats-cache.md](stats-cache.md)) | M, L | stable |
@@ -54,6 +55,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 | dev tooling flags (foma-tools builds) | for `fst-verify`: `--fst-strategy`, `--fst-auto-order`, `--fst-closure-work`, `--fst-structural-work`, `--fst-structural-bytes`, `--fst-closure-depth`, `--fst-derivation-depth`, `--fst-compound-depth`, `--apply-path-cap`, `--apply-candidate-cap`; `--grammar` (`coverage`); `--threshold`, `--full` (`plan-diagram`); `--policy`, `--allow-unproven` (`make-report`); `--words`, `--targets` (`cost-calibrate`); `recipe-optimize` (and its hidden child): `--seed`, `--candidates`, `--evaluations`, `--elapsed-ns`, `--build-ns`, `--memory-bytes`, `--confirmation-work`, `--reserve-ns`, `--oracle-work-cap`, `--oracle-liveness-net-ms`, `--oracle-memory-ceiling-bytes`, `--search-all-families` | 0.5.0 to 0.24.0 | D | experimental |
 | why-not | `--expect`, `--expect-guid`, `--expect-json`, `--allomorphs`, `--json` | 0.28.0 | M | stable |
 | stats | `--group`, `--kind`, `--object`, `--stratum`, `--direction`, `--word`, `--top`, `--sort`, `--exclude-censored`, `--wide`, `--by-kind`, `--format`, `--cache`, `--out` | 0.14.0 | M (`--group`, `--format`, `--cache`, `--out`) | stable |
+| export-hc-xml | `--out`, `--json` | 0.35.7 | D, L | experimental |
 | facts | `--out`, `--context`, `--stats`, `--stats-manifest`, `--light`, `--json` | | M | stable |
 
 ## serve ops (protocol 2; `interfaces.serveOps` in `--describe`)
@@ -83,6 +85,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 | grammar-health | 5 | `docs/grammar-diagnostics.md` |
 | stats cache | 13/14, counters 8 | [stats-cache.md](stats-cache.md) |
 | facts | 9, context 1, stats-manifest 2 | `docs/grammar-facts-format.md` |
+| export-hc-xml | `pangloss-export-hc-xml` 1 | [export-hc-xml.md](export-hc-xml.md) |
 | snapshot | version 1, schemaVersion 2 | `docs/snapshot-format.md` |
 | text analysis | | `docs/text-analysis-format.md` |
 | compile error | schema 1 | `docs/compile-errors.md` |
