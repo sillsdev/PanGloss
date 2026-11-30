@@ -88,6 +88,42 @@
         ],
         "features": null,
         "basicIpaSymbol": null
+      },
+      {
+        "guid": "00000000-0000-0000-0000-0000000000a0",
+        "name": "r",
+        "representations": [
+          {
+            "ws": "fx",
+            "form": "r"
+          }
+        ],
+        "features": null,
+        "basicIpaSymbol": null
+      },
+      {
+        "guid": "00000000-0000-0000-0000-0000000000a1",
+        "name": "n",
+        "representations": [
+          {
+            "ws": "fx",
+            "form": "n"
+          }
+        ],
+        "features": null,
+        "basicIpaSymbol": null
+      },
+      {
+        "guid": "00000000-0000-0000-0000-0000000000a2",
+        "name": "s",
+        "representations": [
+          {
+            "ws": "fx",
+            "form": "s"
+          }
+        ],
+        "features": null,
+        "basicIpaSymbol": null
       }
     ],
     "boundaryMarkers": [

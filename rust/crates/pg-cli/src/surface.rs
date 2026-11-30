@@ -115,6 +115,9 @@ fn dispatch_serve(args: &[String]) -> ExitCode {
 fn dispatch_import(args: &[String]) -> ExitCode {
     dispatch("import", args, crate::run_import)
 }
+fn dispatch_export_hc_xml(args: &[String]) -> ExitCode {
+    crate::export_hc_xml_cmd::run_export_hc_xml(args)
+}
 fn dispatch_facts(args: &[String]) -> ExitCode {
     crate::facts_cmd::run_facts(args)
 }
@@ -257,8 +260,8 @@ struct CommandOut {
     level: Level,
     output_schema: &'static [&'static str],
     exit_codes: Vec<ExitCodeOut>,
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    error_codes: &'static [&'static str],
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    error_codes: Vec<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     example: Option<&'static str>,
 }
@@ -313,7 +316,12 @@ fn command_out(spec: &'static CommandSpec) -> CommandOut {
                 meaning,
             })
             .collect(),
-        error_codes: detail.error_codes,
+        error_codes: detail
+            .error_codes
+            .iter()
+            .chain(detail.engine_error_codes)
+            .copied()
+            .collect(),
         example: detail.example,
     }
 }
@@ -784,6 +792,19 @@ const PARSE_FLAGS: &[FlagSpec] = &[
 const IMPORT_FLAGS: &[FlagSpec] = &[];
 
 const PHONOLOGY_EXAMPLES_FLAGS: &[FlagSpec] = &[];
+
+const EXPORT_HC_XML_FLAGS: &[FlagSpec] = &[
+    FlagSpec {
+        name: "--out",
+        takes_value: true,
+        summary: "write the XML to this new path instead of stdout; an existing file is never replaced",
+    },
+    FlagSpec {
+        name: "--json",
+        takes_value: false,
+        summary: "write one pangloss.export-hc-xml result object to stdout (needs --out); refusals are listed in it",
+    },
+];
 
 const FACTS_FLAGS: &[FlagSpec] = &[
     FlagSpec {
@@ -1291,6 +1312,14 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         positionals: &["project.fwdata", "out.json"],
         flags: IMPORT_FLAGS,
         handler: dispatch_import,
+    },
+    CommandSpec {
+        name: "export-hc-xml",
+        summary: "Write the HermitCrab XML the C# loader reads for a pg-snapshot JSON file; refuses what the XML cannot express.",
+        hidden: false,
+        positionals: &["snapshot.json"],
+        flags: EXPORT_HC_XML_FLAGS,
+        handler: dispatch_export_hc_xml,
     },
     CommandSpec {
         name: "facts",

@@ -35,6 +35,7 @@ mod compounding;
 mod environment;
 mod features;
 mod gates;
+mod hc_xml_export;
 pub(crate) mod inventory;
 pub(crate) mod issue_codes;
 pub mod issues;
@@ -84,6 +85,9 @@ pub use environment::{
 };
 use gates::GateOutcomes;
 pub use gates::{AllomorphGateEffect, AllomorphGateKind, AllomorphGateOutcome};
+pub use hc_xml_export::{
+    export_hc_xml, HcXmlExportError, HcXmlRefusal, REFUSAL_CODES as HC_XML_REFUSAL_CODES,
+};
 use inventory::{Lineage, LineageTarget};
 pub use issues::{CompileOutput, CompiledAllomorphOrder, CompiledMapping};
 use issues::{ConversionError, SubstrateReport};

@@ -71,6 +71,8 @@ mod underdefined_measurement_integrity_gate;
 #[path = "../underdefined_stored_keys_gate.rs"]
 mod underdefined_stored_keys_gate;
 
+#[path = "../export_hc_xml.rs"]
+mod export_hc_xml;
 #[path = "../facts_command.rs"]
 mod facts_command;
 

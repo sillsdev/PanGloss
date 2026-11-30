@@ -255,6 +255,7 @@ pub(crate) fn command_level(command: &str) -> Option<Level> {
     Some(match command {
         "batch" | "parse" | "serve" | "import" | "facts" | "grammar-health" | "describe"
         | "stats" | "stats-cache" | "phonology-examples" | "generate" | "why-not" => Stable,
+        "export-hc-xml" => Experimental,
         "analyze-text"
         | "cost-compare"
         | "readings-histogram"
@@ -279,6 +280,8 @@ pub(crate) struct CommandDetail {
     pub(crate) exit_codes: &'static [(u8, &'static str)],
     /// Typed error codes a host can branch on; empty when the command has none (errors are free text on stderr).
     pub(crate) error_codes: &'static [&'static str],
+    /// More typed codes owned by the engine crate, listed after `error_codes`.
+    pub(crate) engine_error_codes: &'static [&'static str],
     pub(crate) example: Option<&'static str>,
 }
 
@@ -294,6 +297,7 @@ const fn row(
         output_schema,
         exit_codes,
         error_codes,
+        engine_error_codes: &[],
         example,
     }
 }
@@ -340,6 +344,23 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             &[],
             Some("pangloss import project.fwdata snapshot.json"),
         ),
+        "export-hc-xml" => CommandDetail {
+            engine_error_codes: pg_grammar::HC_XML_REFUSAL_CODES,
+            ..row(
+                &["pangloss.export-hc-xml"],
+                &[
+                    (0, "success"),
+                    (1, "failure or refusal; the typed reasons are on stderr, and in the --json document when --out is given"),
+                ],
+                &[
+                    "usage_error",
+                    "snapshot_unreadable",
+                    "snapshot_invalid",
+                    "output_unwritable",
+                ],
+                Some("pangloss export-hc-xml snapshot.json --out grammar.xml --json"),
+            )
+        },
         "facts" => row(
             &[],
             OK_OR_FAIL,
