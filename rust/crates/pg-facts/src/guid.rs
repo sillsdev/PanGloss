@@ -35,6 +35,7 @@ const GUID_COLUMNS: &[(&str, &[&str])] = &[
     ("msa_exception_feature", &["msa_guid", "target_guid"]),
     ("sense", &["sense_guid", "entry_guid", "msa_guid"]),
     ("sense_text", &["sense_guid"]),
+    ("entry_ref", &["entry_guid", "ref_guid"]),
     (
         "entry_variant",
         &["variant_entry_guid", "ref_guid", "component_guid"],

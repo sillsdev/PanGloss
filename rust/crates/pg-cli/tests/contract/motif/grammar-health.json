@@ -711,7 +711,7 @@
           "modelFingerprint": "string",
           "outputBytes": "integer",
           "outputSha256": "string",
-          "schemaVersion": 9,
+          "schemaVersion": 10,
           "sections": [
             {
               "reasonCode": "null|string",
@@ -870,7 +870,7 @@
           "modelFingerprint": "string",
           "outputBytes": "integer",
           "outputSha256": "string",
-          "schemaVersion": 9,
+          "schemaVersion": 10,
           "sections": [
             {
               "reasonCode": "null|string",

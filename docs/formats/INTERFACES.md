@@ -20,7 +20,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 | `serve` | resident parser, JSONL on stdin and stdout | 0.3.1 | protocol 2 ([serve-protocol.md](serve-protocol.md)) | M | stable |
 | `import` | fwdata or fwbackup to snapshot | 0.3.0 | snapshot version 1, schemaVersion 2 | M | stable |
 | `export-hc-xml` | snapshot to the HC XML the C# loader reads; refuses what XML cannot say | 0.35.7 | `pangloss.export-hc-xml` 1 ([export-hc-xml.md](export-hc-xml.md)) | D, L | experimental |
-| `facts` | snapshot to facts.sqlite | 0.7.0 | facts schema 9, context 1, stats-manifest 2 | M | stable |
+| `facts` | snapshot to facts.sqlite | 0.7.0 | facts schema 10, context 1, stats-manifest 2 | M | stable |
 | `grammar-health` | health report JSON | 0.3.0 | schema_version 5 | M (CLI) | stable |
 | `stats` | read the stats cache | 0.14.0 | cache 13/14, counters 8 ([stats-cache.md](stats-cache.md)) | M, L | stable |
 | `stats-cache` | cache maintenance (not in USAGE) | 0.21.0 | | none | stable |

@@ -1,0 +1,1 @@
+- Facts schema is now 10: the new `entry_ref` table has one row per `LexEntryRef` of every entry, in full and light files, so a variant ref with no component or type, and a complex-form ref on an entry with senses, can be found (#266). Facts v9 is no longer written or read.

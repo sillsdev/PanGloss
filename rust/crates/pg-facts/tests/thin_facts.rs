@@ -514,7 +514,7 @@ fn exports_authored_msa_references_flat_prohibitions_and_load_outcomes() {
     let result = build(&output, &source, context()).unwrap();
     assert_eq!(result.compile_status, "completed");
     assert_eq!(result.application_id, 1_346_848_321);
-    assert_eq!(result.schema_version, 9);
+    assert_eq!(result.schema_version, 10);
     assert!(result.output_bytes > 0);
     assert_eq!(result.output_sha256.len(), 71);
     assert_eq!(result.source_sha256, pg_assess::source_sha256(&source));
@@ -538,7 +538,7 @@ fn exports_authored_msa_references_flat_prohibitions_and_load_outcomes() {
         )
         .unwrap();
     assert_eq!(application_id, 1_346_848_321);
-    assert_eq!(user_version, 9);
+    assert_eq!(user_version, 10);
     assert_eq!(encoding, "UTF-8");
     assert_eq!(complete, 1);
 
@@ -2110,13 +2110,13 @@ fn exports_environment_resolution_feature_extensions_and_rewrite_patterns() {
     let output = temp.path().join("grammar-facts.sqlite");
     let result = build(&output, authored.to_json().as_bytes(), context()).unwrap();
     assert_eq!(result.compile_status, "completed");
-    assert_eq!(result.schema_version, 9);
+    assert_eq!(result.schema_version, 10);
     let db = Connection::open(output).unwrap();
 
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
-        9
+        10
     );
     assert_eq!(
         db.query_row(
@@ -2923,7 +2923,7 @@ fn write_exported_stats_run_mode(compact: bool) -> ExportedStatsRun {
         pg_facts::StatsInput::new(&cache_path, &manifest_path),
     )
     .unwrap();
-    assert_eq!(result.schema_version, 9);
+    assert_eq!(result.schema_version, 10);
     assert_eq!(
         result
             .sections
@@ -3273,16 +3273,16 @@ fn morpheme_stratum(
 }
 
 #[test]
-fn facts_schema_version_is_8() {
+fn facts_schema_version_is_10() {
     let temp = tempfile::tempdir().unwrap();
     let output = temp.path().join("grammar-facts.sqlite");
     let result = build(&output, snapshot().to_json().as_bytes(), context()).unwrap();
-    assert_eq!(result.schema_version, 9);
+    assert_eq!(result.schema_version, 10);
     let db = Connection::open(output).unwrap();
     let user_version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(user_version, 9);
+    assert_eq!(user_version, 10);
     let meta_version: i64 = db
         .query_row(
             "SELECT schema_version FROM artifact_meta WHERE singleton=1",
@@ -3290,7 +3290,7 @@ fn facts_schema_version_is_8() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(meta_version, 9);
+    assert_eq!(meta_version, 10);
 }
 
 #[test]
@@ -4813,6 +4813,73 @@ fn complex_form_links_are_published_only_for_sense_less_entries() {
     assert_eq!(referenced, 1);
 }
 
+const REF_EMPTY: &str = "00000000-0000-0000-0000-00000000ee01";
+const REF_TYPES_ONLY: &str = "00000000-0000-0000-0000-00000000ee02";
+const REF_NORMAL: &str = "00000000-0000-0000-0000-00000000ee03";
+const REF_COMPLEX_ON_SENSED: &str = "00000000-0000-0000-0000-00000000ee04";
+
+fn entry_ref_source() -> Snapshot {
+    let mut source = snapshot();
+    source.morphology.lex_entry_infl_types = vec![infl_type(Vec::new(), None)];
+    entry_mut(&mut source, ENTRY_ROOT_TWO).entry_refs = vec![
+        EntryRef::Variant {
+            guid: REF_EMPTY.into(),
+            component_lexemes: Vec::new(),
+            variant_entry_types: Vec::new(),
+        },
+        EntryRef::Variant {
+            guid: REF_TYPES_ONLY.into(),
+            component_lexemes: Vec::new(),
+            variant_entry_types: vec![INFL_TYPE.into(), PLAIN_VARIANT_TYPE.into()],
+        },
+        EntryRef::Variant {
+            guid: REF_NORMAL.into(),
+            component_lexemes: vec![ENTRY_ROOT.into()],
+            variant_entry_types: vec![PLAIN_VARIANT_TYPE.into()],
+        },
+    ];
+    let sensed = entry_mut(&mut source, ENTRY_ROOT);
+    assert!(
+        !sensed.senses.is_empty(),
+        "the complex-form owner has senses"
+    );
+    sensed.entry_refs = vec![EntryRef::ComplexForm {
+        guid: REF_COMPLEX_ON_SENSED.into(),
+        component_lexemes: vec![ENTRY_ROOT_TWO.into(), UNRESOLVED_COMPONENT.into()],
+        complex_entry_types: vec![PLAIN_VARIANT_TYPE.into()],
+    }];
+    source
+}
+
+#[test]
+fn every_entry_ref_has_one_row_in_full_and_light_facts() {
+    let source = entry_ref_source();
+    let bytes = serde_json::to_vec(&source).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    // ref, owner, ordinal, kind, components, variant types, complex types, published as variant
+    let mut expected = vec![
+        format!("{REF_EMPTY} {ENTRY_ROOT_TWO} 0 variant 0 0 0 1"),
+        format!("{REF_TYPES_ONLY} {ENTRY_ROOT_TWO} 1 variant 0 2 0 1"),
+        format!("{REF_NORMAL} {ENTRY_ROOT_TWO} 2 variant 1 1 0 1"),
+        format!("{REF_COMPLEX_ON_SENSED} {ENTRY_ROOT} 0 complex_form 2 0 1 0"),
+    ];
+    expected.sort();
+    for light in [false, true] {
+        let path = temp.path().join(format!("entry-ref-{light}.sqlite"));
+        build_as(&path, &bytes, light).unwrap();
+        let db = Connection::open(path).unwrap();
+        let mut rows: Vec<String> = db
+            .prepare("SELECT ref_guid || ' ' || entry_guid || ' ' || ordinal || ' ' || ref_kind || ' ' || component_count || ' ' || variant_type_count || ' ' || complex_type_count || ' ' || published_as_variant FROM entry_ref")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        rows.sort();
+        assert_eq!(rows, expected, "light={light}");
+    }
+}
+
 const ENV_SIDE_C_RIGHT: &str = "00000000-0000-0000-0000-0000000000b1";
 const ENV_SIDE_CONSONANT_RIGHT: &str = "00000000-0000-0000-0000-0000000000b2";
 const ENV_SIDE_V_SPACED: &str = "00000000-0000-0000-0000-0000000000b3";
@@ -5617,6 +5684,16 @@ const EXEMPT_GUID_COLUMNS: &[(&str, &str, &str)] = &[
         "owner: an MSA owns its exception links",
     ),
     ("sense", "entry_guid", "owner: an entry owns its senses"),
+    (
+        "entry_ref",
+        "entry_guid",
+        "owner: the entry that holds the entry ref",
+    ),
+    (
+        "entry_ref",
+        "ref_guid",
+        "identity of the ref; its counts are published",
+    ),
     (
         "entry_variant",
         "variant_entry_guid",

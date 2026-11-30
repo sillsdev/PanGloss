@@ -114,7 +114,7 @@ fn describe_json_lists_batch_with_threads_and_word_timeout_ms() {
 fn describe_json_publishes_the_facts_identity_contract() {
     let value: serde_json::Value = serde_json::to_value(super::describe_doc()).unwrap();
     assert_eq!(value["facts"]["format"], "pangloss-grammar-facts");
-    assert_eq!(value["facts"]["schemaVersion"], 9);
+    assert_eq!(value["facts"]["schemaVersion"], 10);
     assert_eq!(value["facts"]["statsManifestVersion"], 2);
     assert_eq!(value["facts"]["applicationId"], 1_346_848_321);
     assert_eq!(value["facts"]["contextFormat"], "pangloss-facts-context");

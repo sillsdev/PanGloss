@@ -235,6 +235,21 @@ CREATE TABLE sense_text (
     PRIMARY KEY (sense_guid, kind, ordinal)
 ) WITHOUT ROWID;
 
+-- One row per LexEntryRef of every entry, of either kind, with or without components or types.
+-- ref_kind follows the snapshot: 'complex_form' only when the ref has complex types and no variant types.
+-- published_as_variant is 1 when entry_variant and entry_variant_type carry the ref's links.
+CREATE TABLE entry_ref (
+    entry_guid TEXT NOT NULL COLLATE BINARY REFERENCES lex_entry(guid),
+    ref_guid TEXT NOT NULL COLLATE BINARY,
+    ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+    ref_kind TEXT NOT NULL COLLATE BINARY CHECK (ref_kind IN ('variant', 'complex_form')),
+    component_count INTEGER NOT NULL CHECK (component_count >= 0),
+    variant_type_count INTEGER NOT NULL CHECK (variant_type_count >= 0),
+    complex_type_count INTEGER NOT NULL CHECK (complex_type_count >= 0),
+    published_as_variant INTEGER NOT NULL CHECK (published_as_variant IN (0, 1)),
+    PRIMARY KEY (entry_guid, ref_guid)
+);
+
 -- component_kind is 'unresolved' when the component is neither a loaded entry nor a sense.
 CREATE TABLE entry_variant (
     variant_entry_guid TEXT NOT NULL COLLATE BINARY REFERENCES lex_entry(guid),
