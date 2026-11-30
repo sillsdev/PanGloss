@@ -1,0 +1,1 @@
+- The native `pg-ffi` confirming parser now carries the ABI v1 work cap (50,000,000 steps) instead of running unbounded, so a runaway confirmed word reports `capped` (#560).

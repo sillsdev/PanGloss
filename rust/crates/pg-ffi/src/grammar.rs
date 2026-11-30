@@ -95,6 +95,9 @@ pub(crate) struct GrammarHandle {
     /// Nonzero arms the confirming parser's per-word memory cap in tests, so a stopped confirmation is reachable on a tiny grammar.
     #[cfg(all(test, feature = "foma-tools"))]
     test_confirm_word_mem_cap: std::sync::atomic::AtomicUsize,
+    /// Nonzero arms the confirming parser's work cap in tests, so a capped confirmation is reachable on a tiny grammar.
+    #[cfg(all(test, feature = "foma-tools"))]
+    test_confirm_work_cap: std::sync::atomic::AtomicUsize,
     #[cfg(all(test, not(target_arch = "wasm32")))]
     force_next_pool_build_failure: std::sync::atomic::AtomicBool,
     #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -132,6 +135,8 @@ impl GrammarHandle {
             force_next_foma_panic: std::sync::atomic::AtomicBool::new(false),
             #[cfg(all(test, feature = "foma-tools"))]
             test_confirm_word_mem_cap: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(all(test, feature = "foma-tools"))]
+            test_confirm_work_cap: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(all(test, not(target_arch = "wasm32")))]
             force_next_pool_build_failure: std::sync::atomic::AtomicBool::new(false),
             #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -178,6 +183,8 @@ impl GrammarHandle {
             force_next_foma_panic: std::sync::atomic::AtomicBool::new(false),
             #[cfg(all(test, feature = "foma-tools"))]
             test_confirm_word_mem_cap: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(all(test, feature = "foma-tools"))]
+            test_confirm_work_cap: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(all(test, not(target_arch = "wasm32")))]
             force_next_pool_build_failure: std::sync::atomic::AtomicBool::new(false),
             #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -713,20 +720,36 @@ impl GrammarHandle {
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// The grammar-wide confirming parser every official analysis uses; tests may arm its memory cap.
+    /// The grammar-wide confirming parser every official analysis uses, bounded by the native ABI's work and memory caps; tests may arm tighter ones.
     #[cfg(feature = "foma-tools")]
     fn confirming_morpher(&self) -> Morpher<'_> {
-        let morpher = Morpher::new(&self.grammar, usize::MAX);
+        let policy = DEFAULT_ANALYSIS_POLICY;
+        #[allow(unused_mut)]
+        let mut work_cap = policy.work_cap;
+        #[allow(unused_mut)]
+        let mut word_mem_cap = policy.word_mem_cap;
         #[cfg(test)]
         {
-            let cap = self
+            let armed = self
+                .test_confirm_work_cap
+                .load(std::sync::atomic::Ordering::SeqCst);
+            if armed != 0 {
+                work_cap = armed;
+            }
+            let armed = self
                 .test_confirm_word_mem_cap
                 .load(std::sync::atomic::Ordering::SeqCst);
-            if cap != 0 {
-                return morpher.with_word_mem_cap(Some(cap));
+            if armed != 0 {
+                word_mem_cap = Some(armed);
             }
         }
-        morpher
+        Morpher::new(&self.grammar, work_cap).with_word_mem_cap(word_mem_cap)
+    }
+
+    #[cfg(all(test, feature = "foma-tools"))]
+    fn arm_confirm_work_cap(&self, cap: usize) {
+        self.test_confirm_work_cap
+            .store(cap, std::sync::atomic::Ordering::SeqCst);
     }
 
     #[cfg(all(test, feature = "foma-tools"))]
