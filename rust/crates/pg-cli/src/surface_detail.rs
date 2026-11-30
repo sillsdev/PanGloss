@@ -289,13 +289,15 @@ pub(crate) struct CommandDetail {
     pub(crate) example: Option<&'static str>,
 }
 
+const USAGE_EXIT: (u8, &str) = (
+    2,
+    "usage error: unknown or repeated flag, missing or bad value, wrong argument count",
+);
+
 const OK_OR_FAIL: &[(u8, &str)] = &[
     (0, "success"),
     (1, "failure; the message is on stderr"),
-    (
-        2,
-        "usage error: unknown or repeated flag, missing or bad value, wrong argument count",
-    ),
+    USAGE_EXIT,
 ];
 
 const fn row(
@@ -362,9 +364,9 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
                 &[
                     (0, "success"),
                     (1, "failure or refusal; the typed reasons are on stderr, and in the --json document when --out is given"),
+                    USAGE_EXIT,
                 ],
                 &[
-                    "usage_error",
                     "snapshot_unreadable",
                     "snapshot_invalid",
                     "output_unwritable",
@@ -383,7 +385,7 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             &[
                 (0, "success"),
                 (1, "failure; the message is on stderr"),
-                (2, "usage error: unknown or repeated flag, missing or bad value, wrong argument count"),
+                USAGE_EXIT,
                 (3, "the cache holds no per-object facts (a word-only run)"),
             ],
             &[],

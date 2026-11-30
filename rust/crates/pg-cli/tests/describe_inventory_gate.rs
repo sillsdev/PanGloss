@@ -83,6 +83,12 @@ fn every_command_and_flag_declares_a_level() {
         if c["exitCodes"].as_array().is_none_or(|v| v.is_empty()) {
             missing.push(format!("command {name}: exitCodes"));
         }
+        let declares_usage_exit = c["exitCodes"]
+            .as_array()
+            .is_some_and(|v| v.iter().any(|e| e["code"] == 2));
+        if !declares_usage_exit {
+            missing.push(format!("command {name}: exit code 2 (usage error)"));
+        }
     }
     assert!(
         missing.is_empty(),
