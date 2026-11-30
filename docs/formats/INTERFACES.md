@@ -42,12 +42,16 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 | batch stats | `--stats`, `--cache`, `--stats-manifest`, `--stats-profile`, `--stats-compact`, `--cache-pack` | 0.14.0+ | M (first three) | stable |
 | batch retire | `--retire`, `--retire-out` (`pangloss-retire/v1`), `--without` | 0.35.0, 0.35.3 | none; supported (stable, future capability) | stable |
 | batch result cache | `--result-cache` (a folder marked `.pangloss-result-cache`; refused when not empty and unmarked, or when an `HC_*` diagnostic or `HC_RSL` is set), `--result-cache-max-mib` | 0.35.0 | none | stable |
+| batch parser setting | `--always-enforce-final-templates` (also `fst-verify`) | | none | stable |
 | batch engine | `--engine hc/fst`, `--prefilter`, `--partials`, `--start` | 0.18 to 0.24 | L, D | experimental |
 | batch diagnostics | `--cost-column`, `--no-flush`, `--phase-marks`, `--word-phase-marks` | 0.13+ | D, L | experimental |
-| rejection trace | `--trace-rejections`, `-max-paths`, `-max-events`, `-max-bytes`, `-max-depth` | 0.3.0 | M (parse) | stable |
+| rejection trace (`parse`, `batch`) | `--trace-rejections`, `--trace-options`, `--trace-max-paths`, `--trace-max-events`, `--trace-max-bytes`, `--trace-max-depth` | 0.3.0 | M (parse) | stable |
 | parse | `--trace[=file]`, `--trace-format`, `--trace-details`, `--rule-costs[=N]` (0.35.4), `--gloss`, `--natural-gloss`, `--realize-map`, `--guess`, `--without` | | M for the trace trio; `--rule-costs`: frozen; `--without`: supported; rest none | stable (`--rule-costs` frozen) |
 | serve | `--project`, `--work-cap`, `--word-timeout-ms`, `--word-mem-cap-mib`, `--guess`, `--timing` | 0.3.1 | M | stable |
-| grammar-health | `--fw-project`, `--stored-analyses`, `--snapshot-out`, `--facts-out/-context/-light`, `--shadowed`, `--include-selectable` (0.35.1), `--fst*`, `--log-guids` | | M for the first group; `--shadowed` planned (motif#438); `--include-selectable`: frozen | stable (`--include-selectable` frozen) |
+| grammar-health | `--fw-project`, `--stored-analyses`, `--snapshot-out`, `--facts-out`, `--facts-context`, `--facts-light`, `--shadowed`, `--include-selectable` (0.35.1), `--fst*`, `--log-guids` | | M for the first group; `--shadowed` planned (motif#438); `--include-selectable`: frozen | stable (`--include-selectable` frozen) |
+| generate | `--request`, `--requests`, `--attested`, `--out`, `--append`, `--max-rows`, `--start-line`, `--trace-all` | 0.29.0 to 0.35.3 | M | stable; `--out`, `--append`, `--max-rows`, `--start-line`, `--trace-all` experimental |
+| analyze-text | `--profile`, `--pack`, `--dictionary`, `--max-suggestion-chars`, `--max-checked-occurrences`, `--max-alternatives`, `--all-readings` | 0.17.0 | none | experimental |
+| dev tooling flags (foma-tools builds) | `fst-verify`: `--fst-strategy`, `--fst-auto-order`, `--fst-closure-work`, `--fst-structural-work`, `--fst-structural-bytes`, `--fst-closure-depth`, `--fst-derivation-depth`, `--fst-compound-depth`, `--apply-path-cap`, `--apply-candidate-cap`; `coverage --grammar`; `plan-diagram --threshold`, `--full`; `make-report --policy`, `--allow-unproven`; `cost-calibrate --words`, `--targets`; `recipe-optimize` (and its hidden child): `--seed`, `--candidates`, `--evaluations`, `--elapsed-ns`, `--build-ns`, `--memory-bytes`, `--confirmation-work`, `--reserve-ns`, `--oracle-work-cap`, `--oracle-liveness-net-ms`, `--oracle-memory-ceiling-bytes`, `--search-all-families` | 0.5.0 to 0.24.0 | D | experimental |
 | why-not | `--expect`, `--expect-guid`, `--expect-json`, `--allomorphs`, `--json` | 0.28.0 | M | stable |
 | stats | `--group`, `--kind`, `--object`, `--stratum`, `--direction`, `--word`, `--top`, `--sort`, `--exclude-censored`, `--wide`, `--by-kind`, `--format`, `--cache`, `--out` | 0.14.0 | M (`--group`, `--format`, `--cache`, `--out`) | stable |
 | facts | `--out`, `--context`, `--stats`, `--stats-manifest`, `--light`, `--json` | | M | stable |
@@ -69,7 +73,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 |---|---|---|
 | batch TSV | 5 | [batch-tsv.md](batch-tsv.md) |
 | serve protocol | 2 | [serve-protocol.md](serve-protocol.md) |
-| trace-details | v5 default, v6 opt-in (`--rule-costs`) | [trace-details.md](trace-details.md) |
+| trace-details | `pangloss.trace-details.v5` default, `pangloss.trace-details.v6` opt-in (`--rule-costs`) | [trace-details.md](trace-details.md) |
 | legacy trace | unversioned | [trace-format.md](trace-format.md) |
 | rejection diagnostics | `pangloss.diagnostic.v1` | [rejection-trace-v1.md](rejection-trace-v1.md) |
 | why-not | `pangloss.whynot.v1`, expect-v1 | [why-not.md](why-not.md) |
@@ -83,6 +87,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 | text analysis | | `docs/text-analysis-format.md` |
 | compile error | schema 1 | `docs/compile-errors.md` |
 | fst-health | 10 | |
+| fst-verify | `pangloss.fst-verify` | |
 | describe | schema_version 1 | this file |
 
 ## Which diagnostic output to use
@@ -106,4 +111,4 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 About 25 `HC_*`, `PANGLOSS_*` and `PG_*` variables are read, plus `XDG_*`, `LOCALAPPDATA` and `HOME` for cache paths: for example
 `HC_WORD_STATS`, `HC_FRONTIER_STATS`, `HC_ALT_YIELD`, `HC_RSL`, `HC_FST_PROFILE`, `HC_PREEXPAND_*`, `HC_*_BUDGET`,
 `HC_DEBUG_CANDIDATES`, `PG_ROOT_CACHE_STATS`, `PANGLOSS_CORPUS_ROOT`, `PANGLOSS_CGROUP_DELEGATED_ROOT`,
-`PANGLOSS_TRACE_EMIT_STAGES`. All are developer knobs, none is in `--describe`, none is a contract, and a few are undocumented.
+`PANGLOSS_TRACE_EMIT_STAGES`. All are developer knobs and none is a contract. The ones the `pangloss` binary reads are listed under `environment` in `--describe`, each with `level` and `changesResults`.
