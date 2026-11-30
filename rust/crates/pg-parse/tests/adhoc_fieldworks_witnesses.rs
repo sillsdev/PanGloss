@@ -106,6 +106,58 @@ fn fieldworks_witness_of_do_not_use_for_parsing_matches_the_unflagged_oracle() {
 }
 
 #[test]
+fn fieldworks_witness_of_default_vernacular_only_forms_matches_the_oracle() {
+    // The project has `fx` (default) and `fs` writing systems; the fs-only stem and suffix must be dropped as HCLoader drops them (#594).
+    let project: &[u8] = include_bytes!("data/vernacular-default-ws-only/project.fwdata");
+    assert!(String::from_utf8_lossy(project).contains("<Uni>fx</Uni>\n<Uni>fs</Uni>"));
+    assert_bundled_witness_agrees("vernacular-default-ws-only", project);
+}
+
+#[test]
+fn phoneme_with_only_a_non_default_representation_is_dropped_as_hcloader_drops_it() {
+    // HCLoader logs InvalidPhoneme and leaves out a phoneme whose default-writing-system representation is empty (#594).
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.fwdata");
+    std::fs::write(
+        &path,
+        include_bytes!("data/vernacular-default-ws-only/project.fwdata"),
+    )
+    .unwrap();
+    let (snapshot, _report) = pg_fwdata::import_file(&path).unwrap();
+    let out = pg_grammar::compile_project_with(&snapshot, Default::default()).unwrap();
+    let dropped: Vec<_> = out
+        .issues
+        .iter()
+        .filter(|i| i.code == pg_snapshot::ImportWarningCode::PhonemeNoRepresentation)
+        .collect();
+    assert_eq!(
+        dropped.len(),
+        1,
+        "only the fs-only phoneme is dropped: {dropped:?}"
+    );
+}
+
+#[test]
+fn project_without_a_vernacular_writing_system_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.fwdata");
+    let project = String::from_utf8(
+        include_bytes!("data/vernacular-default-ws-only/project.fwdata").to_vec(),
+    )
+    .unwrap()
+    .replace("<Uni>fx</Uni>\n<Uni>fs</Uni>", "");
+    std::fs::write(&path, project).unwrap();
+    let (snapshot, _report) = pg_fwdata::import_file(&path).unwrap();
+    let error = pg_grammar::compile_project(&snapshot)
+        .map(|_| ())
+        .expect_err("refused");
+    assert!(
+        error.to_string().contains("no vernacular writing system"),
+        "{error}"
+    );
+}
+
+#[test]
 fn fieldworks_witness_of_complex_form_ref_variant_matches_the_oracle() {
     assert_bundled_witness_agrees(
         "variant-complex-form-ref-senseless-entry",

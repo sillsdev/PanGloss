@@ -33,7 +33,7 @@ pub(crate) fn collect_text_uses(snapshot: &Snapshot, recorder: &mut SelectionRec
             if !is_lex_entry_form(allo, false) && !is_lex_entry_form(allo, true) {
                 continue;
             }
-            let Some(form) = super::best_ws(&allo.forms, default_ws) else {
+            let Some(form) = super::default_ws_form(&allo.forms, default_ws) else {
                 continue;
             };
             let form = super::format_form(form);
@@ -316,7 +316,7 @@ fn has_valid_rule_form(
         if let Some(process) = &allo.process {
             return process.input.len() > 1 || process.output.len() > 1;
         }
-        let has_text = super::best_ws(&allo.forms, ctx.default_vernacular_ws.as_deref())
+        let has_text = super::default_ws_form(&allo.forms, ctx.default_vernacular_ws.as_deref())
             .is_some_and(|form| form.chars().any(|c| c != '\u{25CC}'));
         !allo.is_abstract
             && has_text
@@ -652,7 +652,8 @@ fn build_root_allomorph(allo: &Allomorph, ctx: &Ctx) -> Result<RootAllomorphDef,
 
 /// Uses the pattern-aware segmenter since a root form may carry a lexical lookup pattern (`[C]`-style underspecified segments).
 fn build_root_allomorph_shape(allo: &Allomorph, ctx: &Ctx) -> Result<RootAllomorphDef, String> {
-    let form = super::best_ws(&allo.forms, ctx.default_vernacular_ws.as_deref()).unwrap_or("");
+    let form =
+        super::default_ws_form(&allo.forms, ctx.default_vernacular_ws.as_deref()).unwrap_or("");
     let form = super::format_form(form);
     let shape = crate::segment::segment_with_patterns(ctx.table, natural_class_defs(ctx), &form)
         .map_err(|e| e.to_string())?;

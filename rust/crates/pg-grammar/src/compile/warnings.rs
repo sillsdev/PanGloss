@@ -900,11 +900,12 @@ fn other_phoneme_name_for_collision(
         .vernacular_writing_systems
         .first()
         .map(String::as_str);
-    let current_representations = super::ws_forms(&current.representations, preferred_ws);
+    let current_representations = super::default_ws_forms(&current.representations, preferred_ws);
     snapshot.phonology.phonemes[..current_index]
         .iter()
         .find(|previous| {
-            let previous_representations = super::ws_forms(&previous.representations, preferred_ws);
+            let previous_representations =
+                super::default_ws_forms(&previous.representations, preferred_ws);
             previous_representations.iter().any(|representation| {
                 current_representations
                     .iter()

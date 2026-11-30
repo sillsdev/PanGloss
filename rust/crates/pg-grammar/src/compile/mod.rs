@@ -206,6 +206,7 @@ fn compile_project_inner(
     import_warnings: impl IntoIterator<Item = pg_snapshot::Warning>,
     lean: bool,
 ) -> Result<CompileOutput, GrammarError> {
+    require_default_vernacular_ws(snapshot)?;
     let mut external_issues: Vec<ConversionIssue> =
         snapshot.conversion_provenance.import_issues.clone();
     let provenance_error = snapshot
@@ -1446,10 +1447,7 @@ pub(crate) struct Acc {
     pub slot_rules: HashMap<String, Vec<MRuleId>>,
 }
 
-/// The best available string for a `WsForm` list: prefer `preferred_ws`, else the first entry.
-/// Mirrors HCLoader's `BestAnalysisAlternative`/`VernacularDefaultWritingSystem`/
-/// `BestVernacularAlternative` fallback conventions, which this snapshot format flattens to "the
-/// writing system the project declared as default, else whatever's there" (`docs/snapshot-format.md`).
+/// The best available string for a `WsForm` list: prefer `preferred_ws`, else the first entry, as `BestAnalysisAlternative`/`BestVernacularAlternative` do. Allomorph forms use `default_ws_form`, which has no fallback.
 pub(crate) fn best_ws<'a>(
     forms: &'a [pg_snapshot::WsForm],
     preferred_ws: Option<&str>,
@@ -1460,6 +1458,49 @@ pub(crate) fn best_ws<'a>(
         }
     }
     forms.first().map(|f| f.form.as_str())
+}
+
+/// The form in the project's default vernacular writing system only, as HCLoader reads
+/// `VernacularDefaultWritingSystem.Text`; `None` when that alternative is absent, never another writing system.
+pub(crate) fn default_ws_form<'a>(
+    forms: &'a [pg_snapshot::WsForm],
+    default_ws: Option<&str>,
+) -> Option<&'a str> {
+    let ws = default_ws?;
+    forms.iter().find(|f| f.ws == ws).map(|f| f.form.as_str())
+}
+
+// A snapshot with forms but no vernacular writing system would silently lose every one, so it is refused.
+fn require_default_vernacular_ws(snapshot: &Snapshot) -> Result<(), GrammarError> {
+    if snapshot.project.vernacular_writing_systems.is_empty()
+        && (!snapshot.phonology.phonemes.is_empty()
+            || snapshot
+                .lexicon
+                .entries
+                .iter()
+                .any(|e| !e.allomorphs.is_empty()))
+    {
+        return Err(GrammarError::Semantic(
+            "the project declares no vernacular writing system (CurVernWss), so no allomorph form or phoneme representation can be read; FieldWorks projects always have one"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Every representation in `default_ws` only, as HCLoader reads a phoneme's `VernacularDefaultWritingSystem`; empty when none.
+pub(crate) fn default_ws_forms<'a>(
+    forms: &'a [pg_snapshot::WsForm],
+    default_ws: Option<&str>,
+) -> Vec<&'a str> {
+    let Some(ws) = default_ws else {
+        return Vec::new();
+    };
+    forms
+        .iter()
+        .filter(|f| f.ws == ws)
+        .map(|f| f.form.as_str())
+        .collect()
 }
 
 /// FieldWorks' headword: the citation form, else the lexeme form (always the last allomorph).
@@ -1476,7 +1517,7 @@ pub(crate) fn entry_headword<'a>(
         })
 }
 
-/// Every representation tagged with `preferred_ws` (there may be several — multiple `PhCode`s in
+/// Boundary-marker representations (`BestVernacularAlternative`): every one tagged with `preferred_ws` (there may be several — multiple `PhCode`s in
 /// the same writing system, e.g. Sena's `m`/`n` phoneme). Falls back to every representation if
 /// none matches (tolerant — see `Ctx::default_vernacular_ws`'s doc).
 pub(crate) fn ws_forms<'a>(
