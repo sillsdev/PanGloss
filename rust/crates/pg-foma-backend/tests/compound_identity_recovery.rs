@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use pg_conformance_fixtures::{CaseRef, SuiteCell};
 use pg_foma::candidate_filter::index::FilterIndex;
 use pg_foma::candidate_filter::pipeline::FilterMode;
 use pg_foma::candidate_filter::shadow::CandidateFilterSettings;
@@ -20,23 +21,72 @@ const AFFIX: &str = "compound-allomorph-identity-affix-reuse";
 const SAME_SPELLING: &str = "compound-allomorph-identity-same-spelling";
 const ALL: [&str; 5] = [TWO, DISTINCT, SEPARATED, AFFIX, SAME_SPELLING];
 
-fn fixture(name: &str) -> pg_conformance_fixtures::FixtureRef {
-    pg_conformance_fixtures::require_pre_merge_fixture("edge-cases", name)
+/// The suite case whose cells hold the plain, separated, distinct-entries and same-spelling shapes.
+const SUITE_CASE: &str = "compound-allomorph-identity";
+
+/// Where a shape lives: its fixture and the two letters its words are written with. The pins below use the letters `a` and `p`, which `local` rewrites into the cell's own.
+fn cell(name: &str) -> (&'static str, &'static str, &'static str) {
+    match name {
+        TWO => (SUITE_CASE, "a", "p"),
+        SEPARATED => (SUITE_CASE, "b", "d"),
+        DISTINCT => (SUITE_CASE, "f", "j"),
+        SAME_SPELLING => (SUITE_CASE, "g", "h"),
+        AFFIX => (AFFIX, "a", "p"),
+        other => panic!("unknown shape {other}"),
+    }
 }
 
-/// The fixture's own words plus every string of length 1..=4 over the two-letter inventory, so the neighbors of each declared word are measured too.
+/// `word`, written with `name`'s own letters.
+fn local(name: &str, word: &str) -> String {
+    let (_, a, p) = cell(name);
+    word.chars()
+        .map(|c| match c {
+            'a' => a.to_string(),
+            'p' => p.to_string(),
+            other => other.to_string(),
+        })
+        .collect()
+}
+
+fn fixture(name: &str) -> CaseRef {
+    let suffix = match name {
+        TWO => "plain_plain",
+        SEPARATED => "separated_plain",
+        DISTINCT => "distinct-entries_distinct-entries",
+        SAME_SPELLING => "same-spelling_distinct-entries",
+        _ => {
+            return CaseRef::Whole(pg_conformance_fixtures::require_fixture(
+                "edge-cases",
+                cell(name).0,
+            ))
+        }
+    };
+    CaseRef::Cell(SuiteCell {
+        case: SUITE_CASE,
+        suffix,
+        letters: &[],
+    })
+}
+
+/// The fixture's own words for this shape plus every string of length 1..=4 over its two letters, so the neighbors of each declared word are measured too.
 fn words(name: &str) -> Vec<String> {
+    let (_, a, p) = cell(name);
     let mut words: Vec<String> = fixture(name)
         .load_words_yaml()
         .words
         .into_iter()
         .map(|w| w.word)
+        .filter(|w| {
+            w.replace("^0", "")
+                .chars()
+                .all(|c| c.to_string() == a || c.to_string() == p)
+        })
         .collect();
     let mut frontier = vec![String::new()];
     for _ in 0..4 {
         let mut next = Vec::new();
         for base in &frontier {
-            for letter in ["a", "p"] {
+            for letter in [a, p] {
                 next.push(format!("{base}{letter}"));
             }
         }
@@ -57,6 +107,16 @@ type Row = (&'static str, i32, usize);
 /// A pinned word: fixture, word and its expected rows.
 type Pin = (&'static str, &'static str, &'static [Row]);
 
+/// A suite morpheme key without its cell suffix, so `ROOT_plain_plain` reads as `root`.
+fn canonical_key(key: &str) -> &str {
+    match key.split_once('_').map_or(key, |(base, _)| base) {
+        "ROOT" => "root",
+        "X" => "x",
+        "Y" => "y",
+        other => other,
+    }
+}
+
 fn shape(multiset: &[pg_foma::differential::IdentityMultiplicity]) -> Vec<Shape> {
     let mut out: Vec<_> = multiset
         .iter()
@@ -65,7 +125,7 @@ fn shape(multiset: &[pg_foma::differential::IdentityMultiplicity]) -> Vec<Shape>
                 .identity
                 .morphemes
                 .iter()
-                .map(|k| k.as_deref().expect("fixture morphemes are keyed"))
+                .map(|k| canonical_key(k.as_deref().expect("fixture morphemes are keyed")))
                 .collect();
             (keys.join("+"), m.identity.root_index, m.count)
         })
@@ -196,7 +256,10 @@ fn pinned_identity_multisets_are_recovered_exactly() {
     for name in ALL {
         let g = fixture(name).load_grammar();
         measure_all(name, &g, |word, row| {
-            if let Some((_, _, want)) = pins.iter().find(|(n, w, _)| *n == name && *w == word) {
+            if let Some((_, _, want)) = pins
+                .iter()
+                .find(|(n, w, _)| *n == name && local(name, w) == word)
+            {
                 for got in [shape(&row.confirmed), shape(&row.oracle)] {
                     if got != expected(want) {
                         mismatches.push(format!("{name}: {word}: {got:?}"));
@@ -208,7 +271,7 @@ fn pinned_identity_multisets_are_recovered_exactly() {
     assert!(mismatches.is_empty(), "{mismatches:#?}");
     for (name, word, _) in pins {
         assert!(
-            words(name).iter().any(|w| w == word),
+            words(name).iter().any(|w| *w == local(name, word)),
             "{name}: pinned word {word} is never measured"
         );
     }
@@ -221,7 +284,7 @@ fn the_proposer_offers_the_two_occurrence_identity_the_legacy_decoder_erases() {
     let root = g
         .morphemes
         .iter()
-        .position(|m| m.xml_key == "root")
+        .position(|m| m.xml_key == "root_plain_plain")
         .expect("root morpheme") as u32;
     let path: RawPath = vec![(true, MorphemeId(root)), (true, MorphemeId(root))];
     assert!(
@@ -231,7 +294,7 @@ fn the_proposer_offers_the_two_occurrence_identity_the_legacy_decoder_erases() {
 
     let mut proposer = pg_foma::analyzer::compile_proposer(&g).expect("fixture compiles");
     let mut offered: Vec<(usize, i32)> = proposer
-        .propose("ap")
+        .propose(&local(TWO, "ap"))
         .into_iter()
         .map(|c| (c.morphemes.len(), c.root_index))
         .collect();
@@ -241,7 +304,7 @@ fn the_proposer_offers_the_two_occurrence_identity_the_legacy_decoder_erases() {
     let mut distinct = pg_foma::analyzer::compile_proposer(&fixture(DISTINCT).load_grammar())
         .expect("fixture compiles");
     let mut offered: Vec<(usize, i32)> = distinct
-        .propose("app")
+        .propose(&local(DISTINCT, "app"))
         .into_iter()
         .map(|c| (c.morphemes.len(), c.root_index))
         .collect();
@@ -318,14 +381,17 @@ fn off_shadow_and_enforce_filtering_keep_the_same_exact_multisets() {
 }
 
 /// The word with the most revisited alternatives: three raw paths, 15 distinct candidates, 19 recovered alternatives counted before deduplication.
-const REVISITED: &str = "pppp";
+fn revisited() -> String {
+    local(SEPARATED, "pppp")
+}
 
 #[test]
 fn the_normalization_allowance_trips_exactly_one_past_its_cap_in_both_loops() {
     let g = fixture(SEPARATED).load_grammar();
     let mut proposer = pg_foma::analyzer::compile_proposer(&g).unwrap();
 
-    let (outcome, counts) = proposer.propose_budgeted_counted(REVISITED, &ApplyBudget::unbounded());
+    let (outcome, counts) =
+        proposer.propose_budgeted_counted(&revisited(), &ApplyBudget::unbounded());
     assert!(matches!(outcome, ApplyOutcome::Complete(ref c) if c.len() == 15));
     assert_eq!(
         (
@@ -338,7 +404,7 @@ fn the_normalization_allowance_trips_exactly_one_past_its_cap_in_both_loops() {
 
     for cap in [19usize, 20, 1_000] {
         let budget = ApplyBudget::with_caps(None, Some(cap));
-        let (counted, counts) = proposer.propose_budgeted_counted(REVISITED, &budget);
+        let (counted, counts) = proposer.propose_budgeted_counted(&revisited(), &budget);
         assert!(
             matches!(counted, ApplyOutcome::Complete(ref c) if c.len() == 15),
             "cap {cap} is enough and must complete"
@@ -348,9 +414,9 @@ fn the_normalization_allowance_trips_exactly_one_past_its_cap_in_both_loops() {
 
     for cap in [15usize, 16, 17, 18] {
         let budget = ApplyBudget::with_caps(None, Some(cap));
-        let (counted, counts) = proposer.propose_budgeted_counted(REVISITED, &budget);
+        let (counted, counts) = proposer.propose_budgeted_counted(&revisited(), &budget);
         let (diagnostic, diagnostics) =
-            proposer.propose_with_diagnostics_budgeted(REVISITED, &budget);
+            proposer.propose_with_diagnostics_budgeted(&revisited(), &budget);
         assert_eq!(
             counted,
             ApplyOutcome::Incomplete {
@@ -371,7 +437,7 @@ fn the_normalization_allowance_trips_exactly_one_past_its_cap_in_both_loops() {
     }
 
     let budget = ApplyBudget::with_caps(None, Some(14));
-    let (outcome, _) = proposer.propose_budgeted_counted(REVISITED, &budget);
+    let (outcome, _) = proposer.propose_budgeted_counted(&revisited(), &budget);
     assert!(
         matches!(outcome, ApplyOutcome::Incomplete { limit: 14, .. }),
         "below the distinct count the ordinary candidate allowance trips"
@@ -388,7 +454,7 @@ fn a_tripped_normalization_allowance_is_an_incomplete_row_never_a_verdict() {
         &morpher,
         Some(&mut analyzer),
         0,
-        REVISITED,
+        &revisited(),
         &ApplyBudget::with_caps(None, Some(18)),
         None,
     )
@@ -417,7 +483,7 @@ fn a_stopped_confirmation_is_incomplete_not_a_missing_identity() {
         &Morpher::new(&g, usize::MAX),
         Some(&mut analyzer),
         0,
-        "ap",
+        &local(TWO, "ap"),
         &ApplyBudget::unbounded(),
         None,
     )
@@ -520,7 +586,9 @@ fn measured_at(
 }
 
 /// A word whose direct proposal and peeled residuals together recover more alternatives than the direct proposal alone, with the candidate count never the first to run out.
-const PEELED: &str = "pppa";
+fn peeled() -> String {
+    local(SEPARATED, "pppa")
+}
 
 #[test]
 fn the_normalization_allowance_is_spent_across_direct_and_peel_proposals() {
@@ -538,11 +606,12 @@ fn the_normalization_allowance_is_spent_across_direct_and_peel_proposals() {
         &mut proposer,
         &peeler,
         &compose,
-        PEELED,
+        &peeled(),
         &ApplyBudget::unbounded(),
     )
     .expect("unbounded completes");
-    let (_, direct) = proposer.propose_with_diagnostics_budgeted(PEELED, &ApplyBudget::unbounded());
+    let (_, direct) =
+        proposer.propose_with_diagnostics_budgeted(&peeled(), &ApplyBudget::unbounded());
     assert!(calls > 1, "the peel must have proposed residuals");
     assert!(
         totals.normalized_alternatives > direct.normalized_alternatives,
@@ -556,7 +625,7 @@ fn the_normalization_allowance_is_spent_across_direct_and_peel_proposals() {
             &mut proposer,
             &peeler,
             &compose,
-            PEELED,
+            &peeled(),
             &ApplyBudget::with_caps(None, Some(cap)),
         );
         let (dimension, value, limit, _, trip_calls) =
@@ -577,7 +646,7 @@ fn the_normalization_allowance_is_spent_across_direct_and_peel_proposals() {
         &mut proposer,
         &peeler,
         &compose,
-        PEELED,
+        &peeled(),
         &exact
     )
     .is_ok());
@@ -594,7 +663,7 @@ fn the_normalization_allowance_is_spent_across_direct_and_peel_proposals() {
         filter,
     );
     let one_less = totals.normalized_alternatives - 1;
-    let row = measured_at(&g, &mut analyzer, PEELED, one_less);
+    let row = measured_at(&g, &mut analyzer, &peeled(), one_less);
     assert_eq!(
         row.fst_status,
         format!(
@@ -613,7 +682,7 @@ fn the_normalization_allowance_is_spent_across_direct_and_peel_proposals() {
 fn duplicate_raw_paths_are_counted_before_deduplication_at_the_exact_and_one_less_allowance() {
     let g = fixture(SEPARATED).load_grammar();
     let mut proposer = pg_foma::analyzer::compile_proposer(&g).unwrap();
-    let (_, counts) = proposer.propose_budgeted_counted(REVISITED, &ApplyBudget::unbounded());
+    let (_, counts) = proposer.propose_budgeted_counted(&revisited(), &ApplyBudget::unbounded());
     assert!(counts.raw_paths > 1);
     assert!(
         counts.normalized_alternatives > counts.unique_candidates,
@@ -627,12 +696,12 @@ fn duplicate_raw_paths_are_counted_before_deduplication_at_the_exact_and_one_les
     );
 
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).unwrap();
-    let at_exact = measured_at(&g, &mut analyzer, REVISITED, exact);
+    let at_exact = measured_at(&g, &mut analyzer, &revisited(), exact);
     assert_eq!(at_exact.fst_status, "complete");
     assert_eq!(at_exact.confirmed_multiset_equal, Some(true));
     assert_eq!(at_exact.proposal_misses, Some(Vec::new()));
 
-    let at_one_less = measured_at(&g, &mut analyzer, REVISITED, one_less);
+    let at_one_less = measured_at(&g, &mut analyzer, &revisited(), one_less);
     assert_eq!(
         at_one_less.fst_status,
         format!("apply_limit:repeat-normalization alternatives:{exact}/{one_less}")

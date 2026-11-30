@@ -1,17 +1,74 @@
 //! Containment + order-independence tests for circumfix composite-mechanism precedence (C1/C2/C3).
 //! See `docs/research/circumfix-composite-precedence-census.md`.
 
+use pg_conformance_fixtures::SuiteCell;
 use pg_foma::emit;
 use pg_foma::peel::ReduplicationPeeler;
 use pg_grammar::model::Grammar;
 use pg_parse::{Morpher, ParseOptions};
 
-/// Loads a fixture's `grammar.xml` directly off disk -- the same grammar the oracle replays, never a drifting inline copy.
-fn load_staged(name: &str) -> Grammar {
-    let path = pg_conformance_fixtures::require_retired_fixture("edge-cases", name).grammar_path();
-    let xml =
-        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    pg_grammar::load(&xml).unwrap_or_else(|e| panic!("{name}: grammar failed to load: {e}\n{xml}"))
+/// The suite case holding the C1, C2 and C3 cells.
+const SUITE_CASE: &str = "circumfix-infix-interior-action-precedence";
+
+/// The suite folded the three single-purpose cases into one grammar; each is a cell with its own letters.
+fn cell(suffix: &'static str, letters: &'static [(&'static str, &'static str)]) -> SuiteCell {
+    SuiteCell {
+        case: SUITE_CASE,
+        suffix,
+        letters,
+    }
+}
+
+/// C1: a plain suffix then a circumfix allomorph of one rule.
+fn load_c1() -> Grammar {
+    cell(
+        "non-first-allomorph",
+        &[
+            ("m", "j"),
+            ("i", "g"),
+            ("t", "p"),
+            ("s", "o"),
+            ("k", "h"),
+            ("e", "f"),
+            ("a", "d"),
+            ("n", "l"),
+        ],
+    )
+    .load_grammar()
+}
+
+/// C2: a circumfix whose allomorph also reduplicates.
+fn load_c2() -> Grammar {
+    let mut xml = cell("reduplication", &[]).load_grammar_xml();
+    for (suite, ascii) in [
+        ("\u{e0}", "t"),
+        ("q", "a"),
+        ("w", "m"),
+        ("v", "k"),
+        ("r", "e"),
+        ("x", "n"),
+    ] {
+        xml = xml.replace(
+            &format!("<Representation>{suite}</Representation>"),
+            &format!("<Representation>{ascii}</Representation>"),
+        );
+    }
+    for (suite, ascii) in [("vr", "ke"), ("qx", "an")] {
+        xml = xml.replace(
+            &format!("<PhoneticShape>{suite}</PhoneticShape>"),
+            &format!("<PhoneticShape>{ascii}</PhoneticShape>"),
+        );
+    }
+    xml = xml.replace(
+        "<PhoneticShape>\u{e0}qw</PhoneticShape>",
+        "<PhoneticShape>tam</PhoneticShape>",
+    );
+    pg_grammar::load(&xml).unwrap_or_else(|e| panic!("C2 failed to load: {e}"))
+}
+
+/// C3: a circumfix whose interior action is an infix.
+fn load_c3() -> Grammar {
+    cell("interior-action", &[]).load_grammar()
 }
 
 fn load(xml: &str) -> Grammar {
@@ -47,15 +104,15 @@ fn assert_full_containment(g: &Grammar, surface: &str) {
     );
 }
 
-// C1: circumfix-non-first-allomorph-selection.
+// C1: the non-first-allomorph cell.
 
 #[test]
 fn non_first_allomorph_circumfix_recall_parity() {
-    let g = load_staged("circumfix-non-first-allomorph-selection");
+    let g = load_c1();
     // Allomorph 0 (ordinary suffix): over-inclusion once the rule is admitted must stay harmless.
-    assert_full_containment(&g, "mits");
+    assert_full_containment(&g, "jgpo");
     // Allomorph 1 (circumfix, declared SECOND): the load-bearing census C1 case.
-    assert_full_containment(&g, "kemitan");
+    assert_full_containment(&g, "hfjgpdl");
 }
 
 /// The same rule shape as the staged fixture above, inline so the order-independence variant below can swap the two allomorphs.
@@ -174,11 +231,11 @@ fn circumfix_allomorph_selection_is_order_independent() {
     assert_full_containment(&g_b, "kemitan");
 }
 
-// C3: circumfix-infix-interior-action-precedence.
+// C3: the interior-action cell.
 
 #[test]
 fn circumfix_infix_interior_action_recall_parity() {
-    let g = load_staged("circumfix-infix-interior-action-precedence");
+    let g = load_c3();
     assert_full_containment(&g, "kebzatan");
 }
 
@@ -186,7 +243,7 @@ fn circumfix_infix_interior_action_recall_parity() {
 /// See `docs/research/circumfix-composite-precedence-census.md`.
 #[test]
 fn circumfix_infix_ownership_handoff_is_clean() {
-    let g = load_staged("circumfix-infix-interior-action-precedence");
+    let g = load_c3();
     let diag = emit::composite_candidate_rules(&g);
     assert!(
         diag.preexpand_candidates.is_empty(),
@@ -196,15 +253,15 @@ fn circumfix_infix_ownership_handoff_is_clean() {
     );
     assert_eq!(
         diag.structural_candidate_count, 1,
-        "mrCircInfix must be exactly the one structural-composite candidate in this grammar"
+        "the cell's circumfix rule must be exactly one structural-composite candidate"
     );
 }
 
-// C2: circumfix-reduplication-precedence.
+// C2: the reduplication cell.
 
 #[test]
 fn circumfix_reduplication_recall_parity() {
-    let g = load_staged("circumfix-reduplication-precedence");
+    let g = load_c2();
     assert_full_containment(&g, "ketamtaman");
 }
 
@@ -212,7 +269,7 @@ fn circumfix_reduplication_recall_parity() {
 /// See `docs/research/circumfix-composite-precedence-census.md`.
 #[test]
 fn peel_relinquishes_circumfix_reduplication_cleanly() {
-    let g = load_staged("circumfix-reduplication-precedence");
+    let g = load_c2();
     let peeler = ReduplicationPeeler::new(&g);
     assert!(
         !peeler.has_redup_rules(),
@@ -225,7 +282,7 @@ fn peel_relinquishes_circumfix_reduplication_cleanly() {
     let diag = emit::composite_candidate_rules(&g);
     assert_eq!(
         diag.structural_candidate_count, 1,
-        "mrCircRedup must be exactly the one structural-composite candidate in this grammar"
+        "the cell's circumfix rule must be exactly one structural-composite candidate"
     );
 }
 
@@ -233,17 +290,17 @@ fn peel_relinquishes_circumfix_reduplication_cleanly() {
 #[test]
 fn c1_and_c3_selection_is_unperturbed_by_the_c2_fix() {
     // C1: the circumfix allomorph must still be selected and the plain-suffix one still harmless.
-    let g_c1 = load_staged("circumfix-non-first-allomorph-selection");
+    let g_c1 = load_c1();
     let diag_c1 = emit::composite_candidate_rules(&g_c1);
     assert_eq!(
         diag_c1.structural_candidate_count, 1,
         "C2's fix must not change C1's own structural-candidate selection count"
     );
-    assert_full_containment(&g_c1, "mits");
-    assert_full_containment(&g_c1, "kemitan");
+    assert_full_containment(&g_c1, "jgpo");
+    assert_full_containment(&g_c1, "hfjgpdl");
 
     // C3: still `CircumfixPrefix`, still handed off cleanly away from `crate::preexpand`.
-    let g_c3 = load_staged("circumfix-infix-interior-action-precedence");
+    let g_c3 = load_c3();
     let diag_c3 = emit::composite_candidate_rules(&g_c3);
     assert!(
         diag_c3.preexpand_candidates.is_empty(),

@@ -1,10 +1,10 @@
 {
-  "a": [{"identity":{"morphemes":["x"],"rootIndex":0,"category":"v"},"count":1}],
-  "a\"a": [{"identity":{"morphemes":["x"],"rootIndex":0,"category":"v"},"count":2}],
-  "a\"a\"a": [],
-  "a\"p": [{"identity":{"morphemes":["x","y"],"rootIndex":0,"category":"v"},"count":1},{"identity":{"morphemes":["x","y"],"rootIndex":1,"category":"v"},"count":1}],
-  "a\"sp": [{"identity":{"morphemes":["x","PRE","y"],"rootIndex":2,"category":"v"},"count":1}],
-  "a+p": [{"identity":{"morphemes":["x","y"],"rootIndex":0,"category":"v"},"count":1},{"identity":{"morphemes":["x","y"],"rootIndex":1,"category":"v"},"count":1}],
-  "ap": [{"identity":{"morphemes":["x","y"],"rootIndex":0,"category":"v"},"count":1},{"identity":{"morphemes":["x","y"],"rootIndex":1,"category":"v"},"count":1}],
-  "pa": [{"identity":{"morphemes":["y","x"],"rootIndex":0,"category":"v"},"count":1},{"identity":{"morphemes":["y","x"],"rootIndex":1,"category":"v"},"count":1}]
+  "b": [{"identity":{"morphemes":["x_quote-boundary_singleton-boundary"],"rootIndex":0,"category":"v_quote-boundary_singleton-boundary"},"count":1}],
+  "b\"b": [{"identity":{"morphemes":["x_quote-boundary_singleton-boundary"],"rootIndex":0,"category":"v_quote-boundary_singleton-boundary"},"count":2}],
+  "b\"b\"b": [],
+  "b\"d": [{"identity":{"morphemes":["x_quote-boundary_singleton-boundary","y_quote-boundary_singleton-boundary"],"rootIndex":0,"category":"v_quote-boundary_singleton-boundary"},"count":1},{"identity":{"morphemes":["x_quote-boundary_singleton-boundary","y_quote-boundary_singleton-boundary"],"rootIndex":1,"category":"v_quote-boundary_singleton-boundary"},"count":1}],
+  "b\"fd": [{"identity":{"morphemes":["x_quote-boundary_singleton-boundary","PRE_quote-boundary_singleton-boundary","y_quote-boundary_singleton-boundary"],"rootIndex":2,"category":"v_quote-boundary_singleton-boundary"},"count":1}],
+  "bd": [{"identity":{"morphemes":["x_quote-boundary_singleton-boundary","y_quote-boundary_singleton-boundary"],"rootIndex":0,"category":"v_quote-boundary_singleton-boundary"},"count":1},{"identity":{"morphemes":["x_quote-boundary_singleton-boundary","y_quote-boundary_singleton-boundary"],"rootIndex":1,"category":"v_quote-boundary_singleton-boundary"},"count":1}],
+  "b~d": [{"identity":{"morphemes":["x_quote-boundary_singleton-boundary","y_quote-boundary_singleton-boundary"],"rootIndex":0,"category":"v_quote-boundary_singleton-boundary"},"count":1},{"identity":{"morphemes":["x_quote-boundary_singleton-boundary","y_quote-boundary_singleton-boundary"],"rootIndex":1,"category":"v_quote-boundary_singleton-boundary"},"count":1}],
+  "db": [{"identity":{"morphemes":["y_quote-boundary_singleton-boundary","x_quote-boundary_singleton-boundary"],"rootIndex":0,"category":"v_quote-boundary_singleton-boundary"},"count":1},{"identity":{"morphemes":["y_quote-boundary_singleton-boundary","x_quote-boundary_singleton-boundary"],"rootIndex":1,"category":"v_quote-boundary_singleton-boundary"},"count":1}]
 }

@@ -1,8 +1,8 @@
 {
-  "a": [{"identity":{"morphemes":["x"],"rootIndex":0,"category":"v"},"count":1}],
-  "apst": [{"identity":{"morphemes":["x","y","SUF","z"],"rootIndex":1,"category":"v"},"count":3}],
-  "apt": [{"identity":{"morphemes":["x","y","z"],"rootIndex":1,"category":"v"},"count":2}],
-  "apts": [{"identity":{"morphemes":["x","y","z","SUF"],"rootIndex":1,"category":"v"},"count":3}],
-  "as": [{"identity":{"morphemes":["x","SUF"],"rootIndex":0,"category":"v"},"count":1}],
-  "aspt": []
+  "b": [{"identity":{"morphemes":["x_singleton"],"rootIndex":0,"category":"v_singleton"},"count":1}],
+  "bdfg": [{"identity":{"morphemes":["x_singleton","y_singleton","SUF_singleton","z_singleton"],"rootIndex":1,"category":"v_singleton"},"count":3}],
+  "bdg": [{"identity":{"morphemes":["x_singleton","y_singleton","z_singleton"],"rootIndex":1,"category":"v_singleton"},"count":2}],
+  "bdgf": [{"identity":{"morphemes":["x_singleton","y_singleton","z_singleton","SUF_singleton"],"rootIndex":1,"category":"v_singleton"},"count":3}],
+  "bf": [{"identity":{"morphemes":["x_singleton","SUF_singleton"],"rootIndex":0,"category":"v_singleton"},"count":1}],
+  "bfdg": []
 }

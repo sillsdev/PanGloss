@@ -160,36 +160,41 @@ fn resolve_alpha_tuples_surviving_count_reflects_the_owning_table_not_table_zero
 
 #[test]
 fn ambiguous_disagreement_still_refuses_unsupported_class_shapes() {
-    let fixture = pg_conformance_fixtures::require_retired_fixture(
+    let fixture = pg_conformance_fixtures::require_fixture(
         "edge-cases",
-        "partial-class-disagree-bounded-rtl-right",
+        "partial-class-disagree-bounded-ltr-left",
     );
     let xml = fixture.load_grammar_xml();
+    // The suite case holds six cells in one grammar; this one is the right-to-left rule with a right-hand class.
+    let cell = "_bounded-rtl-right";
     let class_start = xml
-        .find("<SegmentNaturalClass id=\"ncVowel\">")
+        .find(&format!("<SegmentNaturalClass id=\"ncVowel{cell}\">"))
         .expect("fixture has its explicit vowel class");
     let class_end = xml[class_start..]
         .find("</SegmentNaturalClass>")
         .map(|offset| class_start + offset + "</SegmentNaturalClass>".len())
         .expect("explicit vowel class closes");
-    let feature_class = "<FeatureNaturalClass id=\"ncVowel\"><Name>vowels</Name>\
-         <FeatureValue feature=\"featRound\" symbolValues=\"rdMinus\" /></FeatureNaturalClass>";
+    let feature_class = format!(
+        "<FeatureNaturalClass id=\"ncVowel{cell}\"><Name>vowels{cell}</Name>\
+         <FeatureValue feature=\"featRound{cell}\" symbolValues=\"rdMinus{cell}\" /></FeatureNaturalClass>"
+    );
     let feature_xml = format!(
         "{}{}{}",
         &xml[..class_start],
-        feature_class,
+        &feature_class,
         &xml[class_end..]
     );
 
+    let back_minus = format!("<Symbol id=\"bkMinus{cell}\">-bk</Symbol>");
     let nonbinary_xml = xml.replacen(
-        "</Symbols>",
-        "<Symbol id=\"bkThird\">third</Symbol></Symbols>",
+        &back_minus,
+        &format!("{back_minus}<Symbol id=\"bkThird{cell}\">third</Symbol>"),
         1,
     );
     assert_ne!(xml, nonbinary_xml, "nonbinary control adds a feature value");
 
     let underspecified_xml = xml.replacen(
-        "<FeatureValue feature=\"featRound\" symbolValues=\"rdMinus\" />",
+        &format!("<FeatureValue feature=\"featRound{cell}\" symbolValues=\"rdMinus{cell}\" />"),
         "",
         2,
     );
@@ -206,7 +211,7 @@ fn ambiguous_disagreement_still_refuses_unsupported_class_shapes() {
         let grammar = pg_grammar::load(&mutated).unwrap_or_else(|error| {
             panic!("{label} control must remain a loadable grammar: {error}")
         });
-        let rule = rewrite_rule_by_xml_id(&grammar, "prDoubleAlpha");
+        let rule = rewrite_rule_by_xml_id(&grammar, &format!("prDoubleAlpha{cell}"));
         assert!(!rewrite_rule_is_lowerable(&grammar, rule), "{label}");
         assert!(
             compile_rewrite_rule_subset(&FomaOptions::default(), &grammar, rule, &|_| true)
