@@ -40,13 +40,8 @@ fn accounted_pruning(report: &Value, label: &str) -> Value {
     pruning.clone()
 }
 
-/// The suite's copy of a case, or the frozen pre-merge copy when the suite has merged it away.
 fn suite_dir(fixture: &str) -> String {
-    if repo_file(&format!("conformance/{fixture}")).is_dir() {
-        format!("conformance/{fixture}")
-    } else {
-        format!("conformance-retired/{fixture}")
-    }
+    format!("conformance/{fixture}")
 }
 
 fn word_file(fixture: &str, root: &Path) -> PathBuf {
@@ -78,9 +73,30 @@ fn word_file_from(
 }
 
 fn run_fixture(fixture: &str, root: &Path) -> Value {
-    let out = root.join(fixture.replace('/', "-"));
     let words = word_file(fixture, root);
     let grammar = repo_file(&format!("{}/grammar.xml", suite_dir(fixture)));
+    optimize(fixture, grammar, words, root)
+}
+
+/// One cell of a merged suite case, written out as the grammar and word list it was before the merge.
+fn run_cell(cell: &pg_conformance_fixtures::SuiteCell, label: &str, root: &Path) -> Value {
+    let stem = label.replace('/', "-");
+    let grammar = root.join(format!("{stem}.xml"));
+    fs::write(&grammar, cell.load_grammar_xml()).expect("write the isolated cell grammar");
+    let words = cell
+        .load_words_yaml()
+        .words
+        .into_iter()
+        .map(|entry| entry.word)
+        .collect::<Vec<_>>();
+    assert!(!words.is_empty(), "cell must contain words: {label}");
+    let word_path = root.join(format!("{stem}-cell.txt"));
+    fs::write(&word_path, words.join("\n") + "\n").expect("write the cell word list");
+    optimize(label, grammar, word_path, root)
+}
+
+fn optimize(fixture: &str, grammar: PathBuf, words: PathBuf, root: &Path) -> Value {
+    let out = root.join(fixture.replace('/', "-"));
     let status = Command::new(env!("CARGO_BIN_EXE_pangloss"))
         .args([
             "recipe-optimize",
@@ -152,7 +168,16 @@ fn four_promoted_grammars_have_truthful_recipe_evidence() {
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
 
-    let scalar = run_fixture("edge-cases/circumfix-non-first-allomorph-selection", &root);
+    // The suite folded the retired non-first-allomorph case into a merged circumfix case; the pins below belong to that one cell.
+    let scalar = run_cell(
+        &pg_conformance_fixtures::SuiteCell {
+            case: "circumfix-infix-interior-action-precedence",
+            suffix: "non-first-allomorph",
+            letters: &[],
+        },
+        "edge-cases/circumfix-non-first-allomorph-selection",
+        &root,
+    );
     assert_eq!(scalar["termination"], "complete");
     assert_eq!(scalar["counts"]["feasible"]["kind"], "exact");
     // One candidate survives: the baseline. The rewrite families that made more are inapplicable here and the one whole-grammar compiler is the baseline's own, so its duplicate is dropped.

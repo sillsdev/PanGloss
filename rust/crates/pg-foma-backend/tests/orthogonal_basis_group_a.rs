@@ -158,13 +158,13 @@ const EX_ALLOMORPH_PRIORITY_EARLIER_BLOCKS: &Exercise = &Exercise {
 
 const EX_ALLOMORPH_PRIORITY_LATER_REACHABLE: &Exercise = &Exercise {
     mechanism: Mechanism::AllomorphPriority,
-    root: Root::Retired,
+    root: Root::Machine,
     category: "edge-cases",
-    name: "circumfix-non-first-allomorph-selection",
+    name: "circumfix-infix-interior-action-precedence",
     independent_falsifier:
         "priority here runs in the REACHABILITY direction: the rule's SECOND-declared allomorph is \
          structurally a circumfix while its first is an ordinary suffix, so an engine that \
-         classified or indexed a rule by its FIRST allomorph alone loses `kemitan` entirely -- a \
+         classified or indexed a rule by its FIRST allomorph alone loses `hfjgpdl` entirely -- a \
          recall gap, the exact opposite failure direction from the blocking exercise above.",
 };
 
@@ -215,9 +215,6 @@ const EXERCISES: &[&Exercise] = &[
 
 // (category, name) alone is a unique key across both roots, so `exercise.root` is never part of the lookup.
 fn fixture_of(exercise: &Exercise) -> FixtureRef {
-    if exercise.root == Root::Retired {
-        return pg_conformance_fixtures::require_retired_fixture(exercise.category, exercise.name);
-    }
     pg_conformance_fixtures::require_fixture(exercise.category, exercise.name)
 }
 
@@ -1525,25 +1522,25 @@ fn allomorph_priority_exercise_later_index_is_reachable() {
 
     // -- BOTTOM end.
     run.expect_identities(
-        "mit",
+        "jgp",
         1,
         "the bare root, no allomorph of the mixed rule applied",
     );
     run.expect_identities(
-        "mits",
+        "jgpo",
         1,
         "the FIRST-declared allomorph: an ordinary one-sided affix",
     );
     run.expect_identities(
-        "kemitan",
+        "hfjgpdl",
         1,
         "the SECOND-declared allomorph: the wrapping shape. An engine classifying the rule by its \
          first allomorph alone loses this surface entirely",
     );
 
     // -- The priority claim: same morpheme, different position.
-    let first = run.sole_sequence("mits");
-    let later = run.sole_sequence("kemitan");
+    let first = run.sole_sequence("jgpo");
+    let later = run.sole_sequence("hfjgpdl");
     assert_ne!(
         first, later,
         "{label}: the two allomorphs must place the affix DIFFERENTLY in the ordered morpheme \
@@ -1555,7 +1552,7 @@ fn allomorph_priority_exercise_later_index_is_reachable() {
         "{label}: the two derivations must use the SAME morphemes -- they are two allomorphs of one \
          rule, and an unequal set would mean something else differs"
     );
-    let root_positions: BTreeSet<i32> = ["mits", "kemitan"]
+    let root_positions: BTreeSet<i32> = ["jgpo", "hfjgpdl"]
         .into_iter()
         .map(|word| run.at(word).entries()[0].identity.root_index)
         .collect();
@@ -1566,7 +1563,7 @@ fn allomorph_priority_exercise_later_index_is_reachable() {
          got {root_positions:?}"
     );
     assert!(
-        !run.at("mits").same_identities(run.at("kemitan")),
+        !run.at("jgpo").same_identities(run.at("hfjgpdl")),
         "{label}: the two derivations are two analyses, not one -- the program's parity relation \
          must distinguish them"
     );

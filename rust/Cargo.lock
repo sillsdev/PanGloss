@@ -823,6 +823,7 @@ dependencies = [
  "pg-grammar",
  "pg-grammar-model",
  "pg-parse",
+ "quick-xml",
  "serde",
  "serde_json",
  "serde_yaml",

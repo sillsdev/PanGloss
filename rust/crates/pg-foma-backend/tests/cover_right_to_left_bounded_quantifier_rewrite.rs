@@ -1,25 +1,20 @@
 //! Pins that a BOUNDED `Quantifier` in an RTL rule's own environment is `ConfirmOnly`, not `Refuse`,
 //! correcting docs/conformance/representative-typology-basis.md S1.2.2's assumption that grouped it as excluded.
 
-use std::fs;
-
 use pg_foma::capability::CompileDecision;
 use pg_foma_backend::backend_selection::best_case_for_grammar;
 use pg_grammar::model::{Dir, Grammar, PhonRuleDef};
 use pg_parse::{Morpher, ParseOptions};
 
-fn fixture_path() -> std::path::PathBuf {
-    pg_conformance_fixtures::require_retired_fixture(
-        "edge-cases",
-        "right-to-left-bounded-quantifier-rewrite",
-    )
-    .grammar_path()
-}
+/// The suite folded the anchored variant into this case; the bounded quantifier is its own cell.
+const CELL: pg_conformance_fixtures::SuiteCell = pg_conformance_fixtures::SuiteCell {
+    case: "right-to-left-bounded-quantifier-rewrite",
+    suffix: "bounded-quantifier",
+    letters: &[],
+};
 
 fn load() -> Grammar {
-    let path = fixture_path();
-    let xml = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    pg_grammar::load(&xml).unwrap_or_else(|e| panic!("fixture failed to load: {e}\n{xml}"))
+    CELL.load_grammar()
 }
 
 /// Sanity on the fixture's own shape: the rule is genuinely `Dir::RightToLeft`.
@@ -53,9 +48,9 @@ fn oracle_applies_the_bound_correctly() {
     let morpher = Morpher::new(&g, usize::MAX);
 
     for (word, expected) in [
-        ("acet", "ROOT1|acet"),   // 0 intervening consonants -- within bound
-        ("ecct", "ROOT2|ecct"),   // 2 intervening consonants -- exactly saturates the bound
-        ("accct", "ROOT3|accct"), // 3 intervening consonants -- one past the bound, unchanged
+        ("acet", "ROOT1_bounded-quantifier|acet"), // 0 intervening consonants -- within bound
+        ("ecct", "ROOT2_bounded-quantifier|ecct"), // 2 intervening consonants -- exactly saturates the bound
+        ("accct", "ROOT3_bounded-quantifier|accct"), // 3 intervening consonants -- one past the bound, unchanged
     ] {
         let outcome = morpher.parse_word_opts(word, &ParseOptions::default());
         assert!(!outcome.invalid_shape, "{word:?} must not be SKIPPED");

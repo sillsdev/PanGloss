@@ -36,8 +36,6 @@ pub enum Root {
     Machine,
     /// `conformance-staging/**`.
     Staging,
-    /// `conformance-retired/**`: frozen pre-merge suite cases, never discovered.
-    Retired,
 }
 
 impl Root {
@@ -45,7 +43,6 @@ impl Root {
         match self {
             Root::Machine => "machine",
             Root::Staging => "staging",
-            Root::Retired => "retired",
         }
     }
 }
@@ -333,50 +330,297 @@ pub fn discover_scoped(scope: ConformanceScope) -> Vec<FixtureRef> {
     out
 }
 
-/// The fixture with this `(category, name)`, panicking — never skipping — when it is absent.
-/// Why it fails rather than skips, and why it ignores the claimed scope: docs/design/fixture-pins.md
-/// Frozen copies of suite cases the suite later merged into a sibling (`conformance-retired/`); they are never part of [`discover`].
-pub fn retired_fixtures() -> Vec<FixtureRef> {
-    let root = repo_root().join("conformance-retired");
-    let mut out = Vec::new();
-    for category in ["edge-cases", "languages"] {
-        let Ok(entries) = std::fs::read_dir(root.join(category)) else {
-            continue;
+/// One cell of a merged suite case: the suite folds several single-purpose grammars into one document, suffixing every id of a cell with `_<suffix>` and giving it its own letters.
+///
+/// A test written against a cell's original spelling states words and ids in the original letters; `word` and `id` translate them, and the `load_*` methods hand back the cell alone, as the grammar it was before the merge.
+#[derive(Debug, Clone, Copy)]
+pub struct SuiteCell {
+    /// The `edge-cases/` case that holds the cell.
+    pub case: &'static str,
+    /// The id suffix of every element of the cell, without the leading underscore.
+    pub suffix: &'static str,
+    /// `(original, cell)` representations for the letters the cell does not keep.
+    pub letters: &'static [(&'static str, &'static str)],
+}
+
+impl SuiteCell {
+    pub fn fixture(&self) -> FixtureRef {
+        require_fixture("edge-cases", self.case)
+    }
+
+    /// `base` as the cell's id, e.g. `cr1` as `cr1_prefix-zone`.
+    pub fn id(&self, base: &str) -> String {
+        format!("{}_{}", base, self.suffix)
+    }
+
+    /// `word` with every original representation replaced by the cell's, the longest original first.
+    pub fn word(&self, word: &str) -> String {
+        let mut by_length: Vec<_> = self.letters.iter().collect();
+        by_length.sort_by_key(|(from, _)| std::cmp::Reverse(from.len()));
+        let mut out = String::new();
+        let mut rest = word;
+        'next: while !rest.is_empty() {
+            for (from, to) in &by_length {
+                if let Some(tail) = rest.strip_prefix(from) {
+                    out.push_str(to);
+                    rest = tail;
+                    continue 'next;
+                }
+            }
+            let c = rest.chars().next().unwrap();
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+        out
+    }
+
+    /// The case's `grammar.xml` with every other cell's elements removed.
+    pub fn load_grammar_xml(&self) -> String {
+        isolate_cell(&self.fixture().load_grammar_xml(), self.suffix)
+    }
+
+    pub fn load_grammar(&self) -> pg_grammar_model::model::Grammar {
+        let fixture = self.fixture();
+        let mut grammar = pg_grammar::load(&self.load_grammar_xml()).unwrap_or_else(|e| {
+            panic!(
+                "{}: cell {} failed to load: {e}",
+                fixture.label(),
+                self.suffix
+            )
+        });
+        fixture.load_words_yaml().morpher.apply_to(&mut grammar);
+        grammar
+    }
+
+    /// The case's expected rows for the words this cell's letters can spell.
+    pub fn load_words_yaml(&self) -> WordsYaml {
+        let mut yaml = self.fixture().load_words_yaml();
+        let grammar = self.load_grammar();
+        let table = &grammar.char_tables[0];
+        yaml.words
+            .retain(|entry| pg_grammar::segment::segment(table, &entry.word).is_ok());
+        yaml
+    }
+}
+
+/// A suite case, or one cell of a merged one, behind a single set of loaders so a test can name either.
+#[derive(Debug, Clone)]
+pub enum CaseRef {
+    Whole(FixtureRef),
+    Cell(SuiteCell),
+}
+
+impl CaseRef {
+    pub fn load_grammar_xml(&self) -> String {
+        match self {
+            CaseRef::Whole(fixture) => fixture.load_grammar_xml(),
+            CaseRef::Cell(cell) => cell.load_grammar_xml(),
+        }
+    }
+
+    pub fn load_grammar(&self) -> pg_grammar_model::model::Grammar {
+        match self {
+            CaseRef::Whole(fixture) => fixture.load_grammar(),
+            CaseRef::Cell(cell) => cell.load_grammar(),
+        }
+    }
+
+    pub fn load_words_yaml(&self) -> WordsYaml {
+        match self {
+            CaseRef::Whole(fixture) => fixture.load_words_yaml(),
+            CaseRef::Cell(cell) => cell.load_words_yaml(),
+        }
+    }
+
+    /// `word` in the letters the caller wrote it in, as this case spells it.
+    pub fn word(&self, word: &str) -> String {
+        match self {
+            CaseRef::Whole(_) => word.to_string(),
+            CaseRef::Cell(cell) => cell.word(word),
+        }
+    }
+
+    /// `base` as this case's id.
+    pub fn id(&self, base: &str) -> String {
+        match self {
+            CaseRef::Whole(_) => base.to_string(),
+            CaseRef::Cell(cell) => cell.id(base),
+        }
+    }
+}
+
+/// `xml` without the elements of every cell but `keep`: elements whose `id` ends `_<other suffix>`, and the references to them in space-separated attributes.
+fn isolate_cell(xml: &str, keep: &str) -> String {
+    use quick_xml::events::{BytesStart, Event};
+    use quick_xml::{Reader, Writer};
+    use std::collections::BTreeMap;
+
+    fn id_of(start: &BytesStart<'_>) -> Option<String> {
+        start
+            .attributes()
+            .flatten()
+            .find(|a| a.key.as_ref() == b"id")
+            .map(|a| String::from_utf8_lossy(&a.value).into_owned())
+    }
+    // A suffix shared by several ids is a cell's; a lone `_` inside a base id is not.
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut reader = Reader::from_str(xml);
+    loop {
+        match reader
+            .read_event()
+            .expect("suite grammar is well-formed XML")
+        {
+            Event::Start(e) | Event::Empty(e) => {
+                if let Some((_, suffix)) = id_of(&e).as_deref().and_then(|id| id.split_once('_')) {
+                    *counts.entry(suffix.to_string()).or_default() += 1;
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    let others: Vec<String> = counts
+        .into_iter()
+        .filter(|(suffix, count)| *count >= 4 && suffix != keep)
+        .map(|(suffix, _)| suffix)
+        .collect();
+    let of_other = |name: &str| {
+        !name.ends_with(&format!("_{keep}"))
+            && others.iter().any(|o| name.ends_with(&format!("_{o}")))
+    };
+
+    let droppable = |e: &BytesStart<'_>| {
+        id_of(e).is_some_and(|id| of_other(&id))
+            && !matches!(e.name().as_ref(), b"CharacterDefinitionTable" | b"Stratum")
+    };
+    // The element's own text, untouched unless a reference to another cell has to come out of an attribute.
+    let tag = |e: &BytesStart<'_>, as_empty: bool, original: &str| -> String {
+        let mut changed = false;
+        let mut out = BytesStart::new(String::from_utf8_lossy(e.name().as_ref()).into_owned());
+        for attr in e.attributes().flatten() {
+            let key = String::from_utf8_lossy(attr.key.as_ref()).into_owned();
+            let value = String::from_utf8_lossy(&attr.value).into_owned();
+            let kept = if key == "id" || key == "characterDefinitionTable" {
+                value.clone()
+            } else {
+                value
+                    .split_whitespace()
+                    .filter(|token| !of_other(token))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            changed |= kept != value;
+            out.push_attribute((key.as_str(), kept.as_str()));
+        }
+        if !changed {
+            return original.to_string();
+        }
+        let mut writer = Writer::new(Vec::new());
+        let event = if as_empty {
+            Event::Empty(out)
+        } else {
+            Event::Start(out)
         };
-        for entry in entries.flatten() {
-            if entry.path().join("grammar.xml").is_file() {
-                out.push(FixtureRef {
-                    root: Root::Retired,
-                    category: category.to_string(),
-                    name: entry.file_name().to_string_lossy().into_owned(),
-                    dir: entry.path(),
-                });
+        writer.write_event(event).unwrap();
+        String::from_utf8(writer.into_inner()).unwrap()
+    };
+
+    let mut reader = Reader::from_str(xml);
+    let mut out = String::new();
+    let mut skipping = 0usize;
+    loop {
+        let from = reader.buffer_position() as usize;
+        let event = reader
+            .read_event()
+            .expect("suite grammar is well-formed XML");
+        let to = reader.buffer_position() as usize;
+        let original = &xml[from..to];
+        match event {
+            Event::Eof => break,
+            Event::Start(ref e) => {
+                if skipping > 0 {
+                    skipping += 1;
+                } else if droppable(e) {
+                    skipping = 1;
+                } else {
+                    out.push_str(&tag(e, false, original));
+                }
+            }
+            Event::Empty(ref e) => {
+                if skipping == 0 && !droppable(e) {
+                    out.push_str(&tag(e, true, original));
+                }
+            }
+            Event::End(_) => {
+                if skipping > 0 {
+                    skipping -= 1;
+                } else {
+                    out.push_str(original);
+                }
+            }
+            _ => {
+                if skipping == 0 {
+                    out.push_str(original);
+                }
             }
         }
     }
-    out.sort_by_key(|a| a.key());
-    out
+    drop_foreign_templates(drop_symbolless_features(out), &of_other)
 }
 
-/// The frozen pre-merge copy of a retired suite case; panics when absent.
-pub fn require_retired_fixture(category: &str, name: &str) -> FixtureRef {
-    retired_fixtures()
-        .into_iter()
-        .find(|f| f.category == category && f.name == name)
-        .unwrap_or_else(|| panic!("no retired conformance fixture `{category}/{name}`"))
-}
-
-/// The frozen pre-merge copy when `conformance-retired/` holds one, otherwise the discovered fixture.
-pub fn require_pre_merge_fixture(category: &str, name: &str) -> FixtureRef {
-    match retired_fixtures()
-        .into_iter()
-        .find(|f| f.category == category && f.name == name)
-    {
-        Some(frozen) => frozen,
-        None => require_fixture(category, name),
+/// An affix template carries no id, only a name; one named for another cell would still apply to this cell's words with its slots emptied.
+fn drop_foreign_templates(mut xml: String, of_other: &dyn Fn(&str) -> bool) -> String {
+    let mut from = 0;
+    while let Some(start) = xml[from..].find("<AffixTemplate ").map(|i| i + from) {
+        let Some(end) = xml[start..]
+            .find("</AffixTemplate>")
+            .map(|i| i + start + "</AffixTemplate>".len())
+        else {
+            break;
+        };
+        let element = &xml[start..end];
+        let name = element.find("<Name>").and_then(|open| {
+            let rest = &element[open + "<Name>".len()..];
+            rest.find("</Name>").map(|close| &rest[..close])
+        });
+        if name.is_some_and(of_other) {
+            xml.replace_range(start..end, "");
+            from = start;
+        } else {
+            from = end;
+        }
     }
+    xml
 }
 
+/// A feature whose every symbol belonged to another cell is gone with them: left empty it would still constrain the cell's segments.
+fn drop_symbolless_features(mut xml: String) -> String {
+    let mut from = 0;
+    while let Some(start) = xml[from..].find("<SymbolicFeature ").map(|i| i + from) {
+        let Some(end) = xml[start..]
+            .find("</SymbolicFeature>")
+            .map(|i| i + start + "</SymbolicFeature>".len())
+        else {
+            break;
+        };
+        let element = &xml[start..end];
+        let empty = element.find("<Symbols>").is_some_and(|open| {
+            let rest = &element[open + "<Symbols>".len()..];
+            rest.find("</Symbols>")
+                .is_some_and(|close| rest[..close].trim().is_empty())
+        });
+        if empty {
+            xml.replace_range(start..end, "");
+            from = start;
+        } else {
+            from = end;
+        }
+    }
+    xml
+}
+
+/// The fixture with this `(category, name)`, panicking — never skipping — when it is absent.
+/// Why it fails rather than skips, and why it ignores the claimed scope: docs/design/fixture-pins.md
 pub fn require_fixture(category: &str, name: &str) -> FixtureRef {
     let all = discover_scoped(ConformanceScope::All);
     if let Some(found) = all
@@ -579,7 +823,6 @@ pub fn pangloss_expectation_for(
     let key = match root {
         Root::Machine => fixture_id.to_string(),
         Root::Staging => format!("staging:{fixture_id}"),
-        Root::Retired => format!("retired:{fixture_id}"),
     };
     expectations.iter().position(|e| {
         e.fixture == key
@@ -606,7 +849,6 @@ pub fn pangloss_expectation_violations(
             let keyed = |f: &FixtureRef| match f.root {
                 Root::Machine => plain(f) == e.fixture,
                 Root::Staging => staged_key(f) == e.fixture,
-                Root::Retired => false,
             };
             let discovered = fixtures.iter().any(|f| plain(f) == e.fixture || keyed(f));
             let pinned = fixtures.iter().any(keyed);

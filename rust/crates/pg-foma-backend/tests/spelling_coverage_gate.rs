@@ -1,6 +1,6 @@
 //! Spelling certificates through admission, actual emission, and confirmed identities.
 
-use pg_conformance_fixtures::discover;
+use pg_conformance_fixtures::{discover, CaseRef, SuiteCell};
 use pg_foma::emit::{emit_tuned_surface, FomaTier};
 
 const PREFIX: &str = "edge-cases/spelling-coverage-copy-slots";
@@ -57,12 +57,7 @@ const PROVED: &[Proved] = &[
     },
     Proved {
         suffix: "-boundary",
-        tokens: &["a", "xy", "\u{e1}", "^0"],
-        max_len: 4,
-    },
-    Proved {
-        suffix: "-boundary-explicit",
-        tokens: &["a", "xy", "\u{e1}", "-"],
+        tokens: &["a", "xy", "\u{e1}", "^0", "-"],
         max_len: 4,
     },
     Proved {
@@ -107,16 +102,216 @@ const PROVED: &[Proved] = &[
     },
 ];
 
-fn fixture_named(label: &str) -> pg_conformance_fixtures::FixtureRef {
-    pg_conformance_fixtures::retired_fixtures()
-        .into_iter()
-        .chain(discover())
-        .find(|f| {
-            f.label()
-                .split_once(':')
-                .is_some_and(|(_, path)| path == label)
-        })
-        .unwrap_or_else(|| panic!("fixture {label} is missing"))
+/// A compound case in the single-purpose grammar the sweeps were written against: the suite folded several of them into one document, so most are one cell of a merged case.
+fn fixture_named(label: &str) -> CaseRef {
+    let name = label
+        .strip_prefix("edge-cases/spelling-coverage-compound-")
+        .expect("a compound case");
+    let cell = match name {
+        "repeated-root" => Some(SuiteCell {
+            case: "spelling-coverage-compound-allomorphs",
+            suffix: "repeated-root",
+            letters: &[
+                ("a", "à"),
+                ("á", "è"),
+                ("xy", "æç"),
+                ("e", "â"),
+                ("i", "ã"),
+                ("p", "ä"),
+                ("s", "å"),
+            ],
+        }),
+        "allomorphs" => Some(SuiteCell {
+            case: "spelling-coverage-compound-allomorphs",
+            suffix: "allomorphs",
+            letters: &[],
+        }),
+        "orders" => Some(SuiteCell {
+            case: "spelling-coverage-compound-orders-pos",
+            suffix: "orders",
+            letters: &[
+                ("a", "b"),
+                ("á", "l"),
+                ("xy", "jk"),
+                ("e", "d"),
+                ("i", "f"),
+                ("p", "g"),
+                ("s", "h"),
+            ],
+        }),
+        "orders-pos" => Some(SuiteCell {
+            case: "spelling-coverage-compound-orders-pos",
+            suffix: "pos",
+            letters: &[],
+        }),
+        "affixes" => Some(SuiteCell {
+            case: "spelling-coverage-compound-affix-feeds",
+            suffix: "affixes",
+            letters: &[
+                ("a", "b"),
+                ("á", "l"),
+                ("xy", "jk"),
+                ("e", "d"),
+                ("i", "f"),
+                ("p", "g"),
+                ("s", "h"),
+            ],
+        }),
+        "reversed-table" => Some(SuiteCell {
+            case: "spelling-coverage-compound-allomorphs",
+            suffix: "reversed-table",
+            letters: &[
+                ("s", "í"),
+                ("p", "ì"),
+                ("i", "ë"),
+                ("e", "ê"),
+                ("a", "é"),
+                ("á", "ð"),
+                ("xy", "îï"),
+            ],
+        }),
+        "alias-deleted" => Some(SuiteCell {
+            case: "spelling-coverage-compound-allomorphs",
+            suffix: "alias-deleted",
+            letters: &[
+                ("a", "b"),
+                ("xy", "jk"),
+                ("e", "d"),
+                ("i", "f"),
+                ("p", "g"),
+                ("s", "h"),
+            ],
+        }),
+        "completed" => Some(SuiteCell {
+            case: "spelling-coverage-compound-allomorphs",
+            suffix: "completed",
+            letters: &[
+                ("a", "m"),
+                ("á", "z"),
+                ("xy", "vw"),
+                ("e", "n"),
+                ("i", "o"),
+                ("p", "q"),
+                ("s", "r"),
+            ],
+        }),
+        "boundary" => Some(SuiteCell {
+            case: "spelling-coverage-compound-singleton-boundary",
+            suffix: "boundary",
+            letters: &[
+                ("a", "r"),
+                ("á", "ä"),
+                ("xy", "âã"),
+                ("e", "v"),
+                ("i", "w"),
+                ("p", "z"),
+                ("s", "à"),
+                ("+", "&"),
+            ],
+        }),
+        "template" => Some(SuiteCell {
+            case: "spelling-coverage-compound-template-free-feeds",
+            suffix: "template",
+            letters: &[
+                ("a", "b"),
+                ("á", "l"),
+                ("xy", "jk"),
+                ("e", "d"),
+                ("i", "f"),
+                ("p", "g"),
+                ("s", "h"),
+            ],
+        }),
+        "suffix-feeds" => Some(SuiteCell {
+            case: "spelling-coverage-compound-affix-feeds",
+            suffix: "suffix-feeds",
+            letters: &[
+                ("a", "à"),
+                ("á", "è"),
+                ("xy", "æç"),
+                ("e", "â"),
+                ("i", "ã"),
+                ("p", "ä"),
+                ("s", "å"),
+            ],
+        }),
+        "prefix-feeds" => Some(SuiteCell {
+            case: "spelling-coverage-compound-affix-feeds",
+            suffix: "prefix-feeds",
+            letters: &[
+                ("a", "m"),
+                ("á", "z"),
+                ("xy", "vw"),
+                ("e", "n"),
+                ("i", "o"),
+                ("p", "q"),
+                ("s", "r"),
+            ],
+        }),
+        "affix-feeds" => Some(SuiteCell {
+            case: "spelling-coverage-compound-affix-feeds",
+            suffix: "affix-feeds",
+            letters: &[],
+        }),
+        "template-feeds" => Some(SuiteCell {
+            case: "spelling-coverage-compound-template-free-feeds",
+            suffix: "feeds",
+            letters: &[
+                ("a", "m"),
+                ("á", "z"),
+                ("xy", "vw"),
+                ("e", "n"),
+                ("i", "o"),
+                ("p", "q"),
+                ("s", "r"),
+            ],
+        }),
+        "template-free-feeds" => Some(SuiteCell {
+            case: "spelling-coverage-compound-template-free-feeds",
+            suffix: "free-feeds",
+            letters: &[],
+        }),
+        "multirule" => Some(SuiteCell {
+            case: "spelling-coverage-compound-multirule-affixes",
+            suffix: "multirule",
+            letters: &[
+                ("a", "b"),
+                ("á", "l"),
+                ("xy", "jk"),
+                ("e", "d"),
+                ("i", "f"),
+                ("p", "g"),
+                ("s", "h"),
+                ("+", "~"),
+            ],
+        }),
+        "multirule-affixes" => Some(SuiteCell {
+            case: "spelling-coverage-compound-multirule-affixes",
+            suffix: "affixes",
+            letters: &[],
+        }),
+        "orders-asymmetric" => Some(SuiteCell {
+            case: "spelling-coverage-compound-orders-pos",
+            suffix: "asymmetric",
+            letters: &[
+                ("a", "m"),
+                ("á", "z"),
+                ("xy", "vw"),
+                ("e", "n"),
+                ("i", "o"),
+                ("p", "q"),
+                ("s", "r"),
+            ],
+        }),
+        _ => None,
+    };
+    match cell {
+        Some(cell) => CaseRef::Cell(cell),
+        None => CaseRef::Whole(pg_conformance_fixtures::require_fixture(
+            "edge-cases",
+            label.strip_prefix("edge-cases/").unwrap(),
+        )),
+    }
 }
 
 /// The declared words plus every token string up to `max_len`, so each declared word's neighbors are measured too.
@@ -168,35 +363,39 @@ fn assert_refused_everywhere(g: &pg_grammar::model::Grammar, what: &str) {
 fn compound_shapes_outside_the_proof_keep_the_typed_spelling_refusal() {
     let base = fixture_named(&format!("{COMPOUND}-repeated-root"));
     let xml = base.load_grammar_xml();
-    let copy_pair =
-        "<CopyFromInput index=\"h0\" />\n                  <CopyFromInput index=\"n0\" />";
+    let (head, non_head) = (base.id("h0"), base.id("n0"));
+    let copy_pair = format!(
+        "<CopyFromInput index=\"{head}\"/>\n                  <CopyFromInput index=\"{non_head}\"/>"
+    );
+    let copy_pair = copy_pair.as_str();
     assert!(xml.contains(copy_pair));
     let cases: &[(&str, String)] = &[
         (
             "a literal segment between the stems",
             xml.replace(
                 copy_pair,
-                "<CopyFromInput index=\"h0\" /><InsertSegments><PhoneticShape>p</PhoneticShape></InsertSegments><CopyFromInput index=\"n0\" />",
+                &format!("<CopyFromInput index=\"{head}\"/><InsertSegments><PhoneticShape>{}</PhoneticShape></InsertSegments><CopyFromInput index=\"{non_head}\"/>", base.word("p")),
             ),
         ),
         (
             "the head copied twice",
             xml.replace(
                 copy_pair,
-                "<CopyFromInput index=\"h0\" /><CopyFromInput index=\"h0\" /><CopyFromInput index=\"n0\" />",
+                &format!("<CopyFromInput index=\"{head}\"/><CopyFromInput index=\"{head}\"/><CopyFromInput index=\"{non_head}\"/>"),
             ),
         ),
         (
             "the non-head stem dropped",
-            xml.replace(copy_pair, "<CopyFromInput index=\"h0\" />"),
+            xml.replace(copy_pair, &format!("<CopyFromInput index=\"{head}\"/>")),
         ),
     ];
     for (what, mutated) in cases {
         let g = pg_grammar::load(mutated).unwrap_or_else(|e| panic!("{what}: {e:?}"));
         assert_refused_everywhere(&g, what);
     }
-    let restricted = fixture_named(&format!("{COMPOUND}-orders")).load_grammar_xml();
-    let adds_mpr = "<MorphologicalRule id=\"ADD\" requiredPartsOfSpeech=\"v\"><Name>ADD</Name><MorphologicalSubrules><MorphologicalSubrule id=\"ADD0\"><MorphologicalInput><PhoneticSequence id=\"ADDS\"><OptionalSegmentSequence min=\"1\" max=\"-1\"><SimpleContext naturalClass=\"any\" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput MPRFeatures=\"m2\"><CopyFromInput index=\"ADDS\"/><InsertSegments><PhoneticShape>i</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><MorphemeId>ADD</MorphemeId></MorphologicalRule>";
+    let orders = fixture_named(&format!("{COMPOUND}-orders"));
+    let restricted = orders.load_grammar_xml();
+    let adds_mpr = format!("<MorphologicalRule id=\"ADD\" requiredPartsOfSpeech=\"{}\"><Name>ADD</Name><MorphologicalSubrules><MorphologicalSubrule id=\"ADD0\"><MorphologicalInput><PhoneticSequence id=\"ADDS\"><OptionalSegmentSequence min=\"1\" max=\"-1\"><SimpleContext naturalClass=\"{}\" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput MPRFeatures=\"{}\"><CopyFromInput index=\"ADDS\"/><InsertSegments><PhoneticShape>{}</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><MorphemeId>ADD</MorphemeId></MorphologicalRule>", orders.id("v"), orders.id("any"), orders.id("m2"), orders.word("i"));
     let g = pg_grammar::load(
         &restricted
             .replace(
@@ -204,8 +403,16 @@ fn compound_shapes_outside_the_proof_keep_the_typed_spelling_refusal() {
                 &format!("{adds_mpr}</MorphologicalRuleDefinitions>"),
             )
             .replace(
-                "morphologicalRules=\"cr1\"",
-                "morphologicalRules=\"cr1 ADD\"",
+                &format!(
+                    "morphologicalRules=\"{} {}\"",
+                    orders.id("cr1"),
+                    orders.id("cr2")
+                ),
+                &format!(
+                    "morphologicalRules=\"{} {} ADD\"",
+                    orders.id("cr1"),
+                    orders.id("cr2")
+                ),
             ),
     )
     .expect("the restricted compound with an MPR-adding rule loads");
@@ -326,9 +533,11 @@ fn proved_compound_routes_are_created_consumed_and_recover_every_identity() {
         );
         let yaml = fixture.load_words_yaml();
         let declared: Vec<_> = yaml.words.iter().collect();
+        let tokens: Vec<String> = proved.tokens.iter().map(|t| fixture.word(t)).collect();
+        let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
         let words = neighbor_words(
             declared.iter().map(|w| w.word.clone()),
-            proved.tokens,
+            &tokens,
             proved.max_len,
         );
         let morpher = pg_parse::Morpher::new(&g, usize::MAX);
@@ -549,20 +758,25 @@ fn aliases_feature_completion_and_duplicate_definition_controls_are_observable()
 
 /// The multirule fixture widened to `rules` distinct compounding rules in one stratum, so the rule-count ceiling is `rules + 1` while HC still allows two stems.
 fn many_rule_xml(rules: usize) -> String {
-    let xml = fixture_named(&format!("{COMPOUND}-multirule")).load_grammar_xml();
+    let multirule = fixture_named(&format!("{COMPOUND}-multirule"));
+    let xml = multirule.load_grammar_xml();
     let start = xml
-        .find("<CompoundingRule id=\"cr2\"")
+        .find(&format!("<CompoundingRule id=\"{}\"", multirule.id("cr2")))
         .expect("second rule");
     let end = start + xml[start..].find("</CompoundingRule>").unwrap() + "</CompoundingRule>".len();
     let template = xml[start..end].to_string();
     let mut extra = String::new();
-    let mut names = String::from("cr1 cr2");
+    let mut names = format!("{} {}", multirule.id("cr1"), multirule.id("cr2"));
     for n in 3..=rules {
-        extra.push_str(&template.replace("cr2", &format!("cr{n}")));
-        names.push_str(&format!(" cr{n}"));
+        extra.push_str(&template.replace(&multirule.id("cr2"), &multirule.id(&format!("cr{n}"))));
+        names.push_str(&format!(" {}", multirule.id(&format!("cr{n}"))));
     }
     xml[..end].to_string().replace(
-        "morphologicalRules=\"cr1 cr2\"",
+        &format!(
+            "morphologicalRules=\"{} {}\"",
+            multirule.id("cr1"),
+            multirule.id("cr2")
+        ),
         &format!("morphologicalRules=\"{names}\""),
     ) + &extra
         + &xml[end..]
@@ -594,6 +808,7 @@ fn the_operative_stem_bound_is_the_smaller_of_the_ceiling_and_hcs_stem_count() {
 /// Eight rules in one stratum (the shape of the real grammar this slice targets) are proved at two stems; the construction is cut to one extra level and no three-stem word is proposed.
 #[test]
 fn many_distinct_rules_are_proved_at_two_stems_and_the_chain_is_cut_to_one_level() {
+    let multirule = fixture_named(&format!("{COMPOUND}-multirule"));
     let g = pg_grammar::load(&many_rule_xml(8)).unwrap();
     let emitted = emit_tuned_surface(&g);
     assert!(
@@ -613,11 +828,13 @@ fn many_distinct_rules_are_proved_at_two_stems_and_the_chain_is_cut_to_one_level
     }
     let mut proposer = pg_foma::analyzer::compile_proposer(&g).unwrap();
     for two_stems in ["ap", "pa", "aa", "pxy"] {
-        assert!(!proposer.propose(two_stems).is_empty(), "{two_stems}");
+        let two_stems = multirule.word(two_stems);
+        assert!(!proposer.propose(&two_stems).is_empty(), "{two_stems}");
     }
     for three_stems in ["apa", "pap", "aaa", "papa"] {
+        let three_stems = multirule.word(three_stems);
         assert!(
-            proposer.propose(three_stems).is_empty(),
+            proposer.propose(&three_stems).is_empty(),
             "{three_stems} has more stems than HC accepts"
         );
     }
@@ -626,10 +843,11 @@ fn many_distinct_rules_are_proved_at_two_stems_and_the_chain_is_cut_to_one_level
 /// The self-feeding rule stays covered at the default cap and can be proved at three stems.
 #[test]
 fn a_self_feeding_compound_is_proved_at_two_and_three_stems() {
-    let base = fixture_named(&format!("{COMPOUND}-repeated-root")).load_grammar_xml();
-    let xml = base.replace(
-        "<CompoundingRule id=\"cr1\">",
-        "<CompoundingRule id=\"cr1\" multipleApplication=\"2\">",
+    let repeated = fixture_named(&format!("{COMPOUND}-repeated-root"));
+    let rule = repeated.id("cr1");
+    let xml = repeated.load_grammar_xml().replace(
+        &format!("<CompoundingRule id=\"{rule}\">"),
+        &format!("<CompoundingRule id=\"{rule}\" multipleApplication=\"2\">"),
     );
     let mut g = pg_grammar::load(&xml).unwrap();
     assert_eq!(ceiling(&g), 3);
@@ -640,7 +858,12 @@ fn a_self_feeding_compound_is_proved_at_two_and_three_stems() {
         emitted.report
     );
     assert_eq!(emitted.report.counts.compound_stem_bound, 2);
-    let words = neighbor_words(Vec::<String>::new(), &["a", "\u{e1}", "xy", "e", "p"], 4);
+    let tokens: Vec<String> = ["a", "\u{e1}", "xy", "e", "p"]
+        .iter()
+        .map(|t| repeated.word(t))
+        .collect();
+    let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    let words = neighbor_words(Vec::<String>::new(), &tokens, 4);
     let morpher = pg_parse::Morpher::new(&g, usize::MAX);
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).unwrap();
     let mut compared = 0;
@@ -669,15 +892,16 @@ fn a_self_feeding_compound_is_proved_at_two_and_three_stems() {
     let emitted = emit_tuned_surface(&g);
     assert!(matches!(emitted.report.tier, FomaTier::Full));
     assert_eq!(emitted.report.counts.compound_stem_bound, 3);
-    assert_complete_compound_identities(&g);
+    assert_complete_compound_identities(&g, &repeated);
     let mut proposer = pg_foma::analyzer::compile_proposer(&g).unwrap();
-    assert!(!proposer.propose("aaa").is_empty());
-    assert!(proposer.propose("aaaa").is_empty());
+    assert!(!proposer.propose(&repeated.word("aaa")).is_empty());
+    assert!(proposer.propose(&repeated.word("aaaa")).is_empty());
 }
 
 #[test]
 fn the_recursive_gate_uses_the_stem_bound_instead_of_the_rule_count() {
     let mut eight = pg_grammar::load(&many_rule_xml(8)).unwrap();
+    let multirule = fixture_named(&format!("{COMPOUND}-multirule"));
     eight.max_stem_count = 3;
     let emitted = emit_tuned_surface(&eight);
     assert!(matches!(emitted.report.tier, FomaTier::Full));
@@ -685,16 +909,18 @@ fn the_recursive_gate_uses_the_stem_bound_instead_of_the_rule_count() {
         (emitted.report.counts.compound_stem_bound, ceiling(&eight)),
         (3, 9)
     );
-    assert_complete_compound_identities(&eight);
+    assert_complete_compound_identities(&eight, &multirule);
 }
 
-fn assert_complete_compound_identities(g: &pg_grammar::model::Grammar) {
+fn assert_complete_compound_identities(g: &pg_grammar::model::Grammar, case: &CaseRef) {
     let morpher = pg_parse::Morpher::new(g, usize::MAX);
     let mut analyzer = pg_foma::composite::compile_analyzer(g).unwrap();
     for (index, (word, accepted)) in [("aa", true), ("aaa", true), ("aaaa", false)]
         .into_iter()
         .enumerate()
     {
+        let word = case.word(word);
+        let word = word.as_str();
         let row = pg_foma::differential::measure_word(
             g,
             &morpher,
@@ -721,7 +947,8 @@ fn assert_complete_compound_identities(g: &pg_grammar::model::Grammar) {
 fn a_parser_cap_above_the_proposers_stem_bound_is_incomplete_on_every_word() {
     use pg_foma::compose_budget::{ApplyBudget, ApplyDimension};
     use pg_foma::composite::FomaApplyOutcome;
-    let g = fixture_named(&format!("{COMPOUND}-multirule")).load_grammar();
+    let multirule = fixture_named(&format!("{COMPOUND}-multirule"));
+    let g = multirule.load_grammar();
     assert_eq!(ceiling(&g), 3);
     let analyzer = pg_foma::composite::compile_analyzer(&g).unwrap();
     assert_eq!(analyzer.stem_bound_trip(), None);
@@ -731,7 +958,9 @@ fn a_parser_cap_above_the_proposers_stem_bound_is_incomplete_on_every_word() {
         &g, proposer, peeler, owners, raised, filter,
     );
     assert_eq!(raised_analyzer.stem_bound_trip(), Some((3, 2)));
-    let words = neighbor_words(Vec::<String>::new(), &["a", "p", "xy"], 3);
+    let tokens: Vec<String> = ["a", "p", "xy"].iter().map(|t| multirule.word(t)).collect();
+    let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    let words = neighbor_words(Vec::<String>::new(), &tokens, 3);
     for word in &words {
         match raised_analyzer.analyze_word_budgeted(word, &ApplyBudget::unbounded()) {
             FomaApplyOutcome::Incomplete {
@@ -776,12 +1005,13 @@ fn a_parser_cap_above_the_proposers_stem_bound_is_incomplete_on_every_word() {
 #[test]
 #[should_panic(expected = "this proposer was built for 2")]
 fn the_unbudgeted_analysis_panics_on_a_parser_cap_above_the_proposers_stem_bound() {
-    let g = fixture_named(&format!("{COMPOUND}-multirule")).load_grammar();
+    let multirule = fixture_named(&format!("{COMPOUND}-multirule"));
+    let g = multirule.load_grammar();
     let analyzer = pg_foma::composite::compile_analyzer(&g).unwrap();
     let (proposer, peeler, owners, _morpher, filter) = analyzer.into_parts_with_morpher();
     let raised = pg_parse::Morpher::new(&g, usize::MAX).with_max_stem_count(3);
     let mut raised_analyzer = pg_foma::composite::FomaAnalyzer::from_cached_with_morpher(
         &g, proposer, peeler, owners, raised, filter,
     );
-    let _ = raised_analyzer.analyze_word("a");
+    let _ = raised_analyzer.analyze_word(&multirule.word("a"));
 }

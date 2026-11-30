@@ -158,7 +158,7 @@ $crateSpecs = @(
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-conformance-fixtures'
         MinTargets = 1
         MaxTargets = 1
-        ExpectedSourceNames = @('build_command_contract.rs', 'case_set_schema.rs', 'retired_ratchet.rs', 'three_language_case_set_lock.rs')
+        ExpectedSourceNames = @('build_command_contract.rs', 'case_set_schema.rs', 'three_language_case_set_lock.rs')
     }
     @{
         Name = 'pg-ffi'

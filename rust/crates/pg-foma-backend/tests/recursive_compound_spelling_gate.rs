@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use pg_conformance_fixtures::{discover, replay_against_oracle, retired_fixtures, FixtureRef};
+use pg_conformance_fixtures::{replay_against_oracle, CaseRef, SuiteCell};
 use pg_foma::analyzer::compile_proposer;
 use pg_foma::compose_budget::{ApplyBudget, ApplyDimension, ApplyOutcome};
 use pg_foma::composite::{compile_analyzer, FomaAnalyzer, FomaApplyOutcome};
@@ -11,17 +11,143 @@ use pg_foma::emit::{emit_tuned_surface, FomaTier};
 use pg_health::capability::{CapabilityRefusal, ProposalRecallGap};
 use pg_parse::Morpher;
 
-fn fixture(suffix: &str) -> FixtureRef {
-    let name = format!("edge-cases/spelling-coverage-compound-{suffix}");
-    retired_fixtures()
-        .into_iter()
-        .chain(discover())
-        .find(|f| {
-            f.label()
-                .split_once(':')
-                .is_some_and(|(_, path)| path == name)
-        })
-        .unwrap_or_else(|| panic!("missing {name}"))
+const fn cell(
+    case: &'static str,
+    suffix: &'static str,
+    letters: &'static [(&'static str, &'static str)],
+) -> SuiteCell {
+    SuiteCell {
+        case,
+        suffix,
+        letters,
+    }
+}
+
+/// A case of this gate in the single-purpose grammar the pins were written against: the suite folded several of them into one document, so most are one cell of a merged case.
+fn fixture(suffix: &str) -> CaseRef {
+    let cell = match suffix {
+        "depth3" => Some(cell(
+            "spelling-coverage-compound-depth-prefix-zone",
+            "depth3_depth3_prefix-zone",
+            &[("a", "j"), ("á", "v"), ("p", "o"), ("t", "r"), ("s", "q")],
+        )),
+        "singleton-depth3" => Some(cell(
+            "spelling-coverage-compound-depth-prefix-zone",
+            "singleton_depth3_prefix-zone",
+            &[("a", "k"), ("p", "l"), ("t", "n"), ("s", "m")],
+        )),
+        "depth-prefix-zone" => Some(cell(
+            "spelling-coverage-compound-depth-prefix-zone",
+            "prefix-zone_prefix-zone_prefix-zone",
+            &[],
+        )),
+        "depth-reordered-prefix" => Some(cell(
+            "spelling-coverage-compound-depth-prefix-zone",
+            "reordered-prefix_prefix-zone_prefix-zone",
+            &[("a", "b"), ("á", "h"), ("p", "d"), ("t", "g"), ("s", "f")],
+        )),
+        "depth-asymmetric" => Some(cell(
+            "spelling-coverage-compound-depth-prefix-zone",
+            "asymmetric",
+            &[("a", "w"), ("á", "â"), ("p", "x"), ("t", "à"), ("s", "z")],
+        )),
+        "depth4" => Some(cell("spelling-coverage-compound-depth4", "depth4", &[])),
+        "depth-prefix-hop" => Some(cell(
+            "spelling-coverage-compound-depth4",
+            "prefix-hop",
+            &[("a", "b"), ("á", "h"), ("p", "d"), ("t", "g"), ("s", "f")],
+        )),
+        "singleton-boundary" => Some(cell(
+            "spelling-coverage-compound-singleton-boundary",
+            "boundary_singleton-boundary",
+            &[],
+        )),
+        "singleton-quote-boundary" => Some(cell(
+            "spelling-coverage-compound-singleton-boundary",
+            "quote-boundary_singleton-boundary",
+            &[("a", "b"), ("p", "d"), ("t", "g"), ("s", "f"), ("+", "~")],
+        )),
+        "singleton-thai-mark" => Some(cell(
+            "spelling-coverage-compound-singleton-boundary",
+            "thai-mark_singleton-boundary",
+            &[("a", "h"), ("p", "j"), ("t", "l"), ("s", "k"), ("+", "#")],
+        )),
+        "singleton-merging-mark" => Some(cell(
+            "spelling-coverage-compound-singleton-boundary",
+            "merging-mark_singleton-boundary",
+            &[("a", "m"), ("p", "n"), ("t", "q"), ("s", "o"), ("+", "%")],
+        )),
+        "singleton-junction-deletion" => Some(cell(
+            "spelling-coverage-compound-singleton-junction-deletion",
+            "deletion",
+            &[],
+        )),
+        "singleton-junction-epenthesis" => Some(cell(
+            "spelling-coverage-compound-singleton-junction-deletion",
+            "epenthesis",
+            &[("a", "b"), ("p", "d"), ("t", "g"), ("s", "f")],
+        )),
+        "singleton-junction-featchange" => Some(cell(
+            "spelling-coverage-compound-singleton-junction-deletion",
+            "featchange",
+            &[("a", "h"), ("p", "j"), ("t", "l"), ("s", "k")],
+        )),
+        "singleton-junction-metathesis" => Some(cell(
+            "spelling-coverage-compound-singleton-junction-deletion",
+            "metathesis",
+            &[("a", "r"), ("p", "v"), ("t", "x"), ("s", "w")],
+        )),
+        "repeated-root" => Some(cell(
+            "spelling-coverage-compound-allomorphs",
+            "repeated-root",
+            &[
+                ("a", "à"),
+                ("á", "è"),
+                ("xy", "æç"),
+                ("e", "â"),
+                ("i", "ã"),
+                ("p", "ä"),
+                ("s", "å"),
+            ],
+        )),
+        "singleton-medial-suffix" => Some(cell(
+            "spelling-coverage-compound-depth-medial-suffix",
+            "singleton",
+            &[("a", "b"), ("p", "d"), ("t", "g"), ("s", "f")],
+        )),
+        "depth-medial-suffix" => Some(cell(
+            "spelling-coverage-compound-depth-medial-suffix",
+            "depth-medial-suffix",
+            &[],
+        )),
+        "junction-mark" => Some(cell(
+            "spelling-coverage-compound-junction-mark",
+            "mark",
+            &[],
+        )),
+        "junction-boundary-mark" => Some(cell(
+            "spelling-coverage-compound-junction-mark",
+            "boundary-mark",
+            &[
+                ("a", "b"),
+                ("á", "h"),
+                ("p", "d"),
+                ("t", "g"),
+                ("s", "f"),
+                ("+", "~"),
+                ("-", "#"),
+                ("=", "%"),
+            ],
+        )),
+        _ => None,
+    };
+    match cell {
+        Some(cell) => CaseRef::Cell(cell),
+        None => CaseRef::Whole(pg_conformance_fixtures::require_fixture(
+            "edge-cases",
+            &format!("spelling-coverage-compound-{suffix}"),
+        )),
+    }
 }
 
 #[test]
@@ -61,7 +187,7 @@ fn recursive_routes_recover_every_pinned_identity_at_each_level() {
         for _ in 0..=stems {
             neighbors = neighbors
                 .into_iter()
-                .flat_map(|word| ["a", "p"].map(|token| format!("{word}{token}")))
+                .flat_map(|word| ["a", "p"].map(|token| format!("{word}{}", fixture.word(token))))
                 .collect();
             for word in &neighbors {
                 assert!(
@@ -96,7 +222,7 @@ fn recursive_routes_recover_every_pinned_identity_at_each_level() {
 
         let mut proposer = compile_proposer(&g).unwrap();
         for level in 1..=stems {
-            let word = "a".repeat(level);
+            let word = fixture.word(&"a".repeat(level));
             assert!(
                 oracle
                     .words
@@ -107,20 +233,22 @@ fn recursive_routes_recover_every_pinned_identity_at_each_level() {
             for boundary in ["+", "-", "="] {
                 assert!(
                     proposer
-                        .propose(&vec!["a"; level].join(boundary))
+                        .propose(&fixture.word(&vec!["a"; level].join(boundary)))
                         .iter()
                         .any(|candidate| candidate.morphemes.len() == level),
                     "missing path at S={stems}, level={level}, boundary={boundary}"
                 );
             }
         }
-        let beyond = "a".repeat(stems + 1);
+        let beyond = fixture.word(&"a".repeat(stems + 1));
         assert!(oracle
             .words
             .iter()
             .any(|entry| entry.word == beyond && entry.expect_fail));
         assert!(
-            proposer.propose(&vec!["a"; stems + 1].join("-")).is_empty(),
+            proposer
+                .propose(&fixture.word(&vec!["a"; stems + 1].join("-")))
+                .is_empty(),
             "path exceeds S={stems}"
         );
     }
@@ -194,14 +322,16 @@ fn two_stem_compounds_preserve_thai_marks_that_foma_tokenizes_separately() {
 
 #[test]
 fn two_stem_compounds_refuse_marks_that_reorder_across_a_junction() {
+    let thai = fixture("singleton-thai-mark");
+    let a = thai.word("a");
     let xml = singleton_thai_xml()
         .replace(
-            "<Representation>a</Representation>",
-            "<Representation>a\u{5c4}</Representation>",
+            &format!("<Representation>{a}</Representation>"),
+            &format!("<Representation>{a}\u{5c4}</Representation>"),
         )
         .replace(
-            "<PhoneticShape>a</PhoneticShape>",
-            "<PhoneticShape>a\u{5c4}</PhoneticShape>",
+            &format!("<PhoneticShape>{a}</PhoneticShape>"),
+            &format!("<PhoneticShape>{a}\u{5c4}</PhoneticShape>"),
         );
     let mut g = pg_grammar::load(&xml).unwrap();
     g.max_stem_count = 2;
@@ -214,11 +344,11 @@ fn two_stem_compounds_refuse_marks_that_reorder_across_a_junction() {
 
 #[test]
 fn singleton_compounds_refuse_linker_segments() {
-    let xml = fixture("singleton-boundary").load_grammar_xml();
-    let g = singleton_compound_with_linker(&xml);
+    let boundary = fixture("singleton-boundary");
+    let g = singleton_compound_with_linker(&boundary, &boundary.load_grammar_xml());
     assert_eq!(
         Morpher::new(&g, usize::MAX).parse_word("atp").signature(),
-        "X+Y|atp",
+        format!("{}+{}|atp", boundary.id("X"), boundary.id("Y")),
     );
     assert_refusal(
         &g,
@@ -226,7 +356,8 @@ fn singleton_compounds_refuse_linker_segments() {
         ProposalRecallGap::CompoundBoundarySpelling,
     );
 
-    let g = singleton_compound_with_linker(&singleton_thai_xml());
+    let thai = fixture("singleton-thai-mark");
+    let g = singleton_compound_with_linker(&thai, &singleton_thai_xml());
     assert_refusal(
         &g,
         "linker with Thai mark",
@@ -234,10 +365,10 @@ fn singleton_compounds_refuse_linker_segments() {
     );
 }
 
-fn singleton_compound_with_linker(xml: &str) -> pg_grammar::model::Grammar {
+fn singleton_compound_with_linker(case: &CaseRef, xml: &str) -> pg_grammar::model::Grammar {
     let linker = xml.replacen(
-        "<PhoneticShape>+</PhoneticShape>",
-        "<PhoneticShape>t</PhoneticShape>",
+        &format!("<PhoneticShape>{}</PhoneticShape>", case.word("+")),
+        &format!("<PhoneticShape>{}</PhoneticShape>", case.word("t")),
         1,
     );
     assert_ne!(linker, xml);
@@ -265,16 +396,28 @@ fn singleton_compounds_require_a_shared_table_for_written_boundaries() {
 }
 
 fn singleton_thai_xml() -> String {
-    fixture("singleton-thai-mark")
-        .load_grammar_xml()
-        .replace(
-            "<Symbol id=\"gM\">-</Symbol>",
-            "<Symbol id=\"gM\">-</Symbol><Symbol id=\"gTone\">tone</Symbol>",
-        )
-        .replace(
-            "<Representation>่</Representation>\n          </Representations>\n          <FeatureValue feature=\"f\" symbolValues=\"fP\" />\n          <FeatureValue feature=\"g\" symbolValues=\"gP\" />",
-            "<Representation>่</Representation>\n          </Representations>\n          <FeatureValue feature=\"f\" symbolValues=\"fP\" />\n          <FeatureValue feature=\"g\" symbolValues=\"gTone\" />",
-        )
+    let thai = fixture("singleton-thai-mark");
+    let (minus, plus) = (
+        format!("<Symbol id=\"{}\">-</Symbol>", thai.id("gM")),
+        format!("symbolValues=\"{}\"", thai.id("gP")),
+    );
+    let xml = thai.load_grammar_xml().replace(
+        &minus,
+        &format!("{minus}<Symbol id=\"{}\">tone</Symbol>", thai.id("gTone")),
+    );
+    // The mark's own segment definition takes the new symbol; its `g` value is the first one after it.
+    let mark = xml
+        .find("<Representation>่</Representation>")
+        .expect("the thai mark segment");
+    let value = mark
+        + xml[mark..]
+            .find(&format!("feature=\"{}\" {plus}", thai.id("g")))
+            .expect("the mark's g value");
+    let (head, tail) = xml.split_at(value);
+    format!(
+        "{head}{}",
+        tail.replacen(&plus, &format!("symbolValues=\"{}\"", thai.id("gTone")), 1)
+    )
 }
 
 #[test]
@@ -333,12 +476,16 @@ fn singleton_compounds_refuse_deletion_across_the_junction() {
 
 #[test]
 fn unstaged_compounding_rules_leave_only_the_deletion_refusal() {
-    let xml = fixture("singleton-junction-deletion")
-        .load_grammar_xml()
-        .replace(
-            "morphologicalRules=\"cr1 cr2 PRE\"",
-            "morphologicalRules=\"PRE\"",
-        );
+    let deletion = fixture("singleton-junction-deletion");
+    let xml = deletion.load_grammar_xml().replace(
+        &format!(
+            "morphologicalRules=\"{} {} {}\"",
+            deletion.id("cr1"),
+            deletion.id("cr2"),
+            deletion.id("PRE")
+        ),
+        &format!("morphologicalRules=\"{}\"", deletion.id("PRE")),
+    );
     let g = pg_grammar::load(&xml).unwrap();
     // The deletion's own context still reaches across a morph junction (#415), so the grammar is refused for that cause and no longer for the compound one.
     let Err(pg_foma::analyzer::FomaError::CapabilityRefused(refusals)) = compile_proposer(&g)
@@ -377,13 +524,16 @@ fn assert_pinned_compound_route(
     let mut identities: BTreeMap<String, Vec<IdentityMultiplicity>> =
         serde_json::from_str(receipt).unwrap();
     for word in witnesses {
-        assert!(!identities[*word].is_empty(), "missing witness: {word}");
+        assert!(
+            !identities[&fixture.word(word)].is_empty(),
+            "missing witness: {word}"
+        );
     }
     let mut neighbors = vec![String::new()];
     for _ in 0..sweep_length {
         neighbors = neighbors
             .into_iter()
-            .flat_map(|word| ["a", "p", "s"].map(|token| format!("{word}{token}")))
+            .flat_map(|word| ["a", "p", "s"].map(|token| format!("{word}{}", fixture.word(token))))
             .collect();
         for word in &neighbors {
             assert!(identities.contains_key(word), "{name}: missing {word}");
@@ -425,15 +575,18 @@ fn assert_pinned_identity(row: &DifferentialRow, expected: &mut [IdentityMultipl
 
 #[test]
 fn a_four_root_run_counts_each_normalization_before_deduplication() {
-    let xml = fixture("repeated-root").load_grammar_xml();
+    let repeated = fixture("repeated-root");
+    let xml = repeated.load_grammar_xml();
+    let rule = repeated.id("cr1");
     let mut g = pg_grammar::load(&xml.replace(
-        "<CompoundingRule id=\"cr1\">",
-        "<CompoundingRule id=\"cr1\" multipleApplication=\"3\">",
+        &format!("<CompoundingRule id=\"{rule}\">"),
+        &format!("<CompoundingRule id=\"{rule}\" multipleApplication=\"3\">"),
     ))
     .unwrap();
     g.max_stem_count = 4;
     let mut proposer = compile_proposer(&g).unwrap();
-    let word = "aaaa";
+    let word = repeated.word("aaaa");
+    let word = word.as_str();
     // Each retained length k = 1, 2, 3, 4 offers k head positions. One is legacy.
     let total = 10;
     let recovered = total - 1;
@@ -487,7 +640,8 @@ fn a_parser_cap_past_four_stems_trips_the_proposer_guard() {
 
 #[test]
 fn a_cached_singleton_artifact_trips_at_three_stems() {
-    let mut g = fixture("singleton-medial-suffix").load_grammar();
+    let medial = fixture("singleton-medial-suffix");
+    let mut g = medial.load_grammar();
     g.max_stem_count = 2;
     let analyzer = compile_analyzer(&g).unwrap();
     assert_eq!(analyzer.stem_bound_trip(), None);
@@ -506,23 +660,16 @@ fn a_cached_singleton_artifact_trips_at_three_stems() {
         include_str!("fixtures/recursive-compound-singleton-medial-suffix.json"),
     )
     .unwrap();
-    let row = measure_word(
-        &g,
-        &raised,
-        None,
-        0,
-        "apst",
-        &ApplyBudget::unbounded(),
-        None,
-    )
-    .unwrap();
+    let apst = medial.word("apst");
+    let apst = apst.as_str();
+    let row = measure_word(&g, &raised, None, 0, apst, &ApplyBudget::unbounded(), None).unwrap();
     assert!(!row.oracle.is_empty());
-    assert_eq!(row.oracle, identities["apst"]);
+    assert_eq!(row.oracle, identities[apst]);
     let mut analyzer =
         FomaAnalyzer::from_cached_with_morpher(&g, proposer, peeler, owners, raised, filter);
     assert_eq!(analyzer.stem_bound_trip(), Some((3, 2)));
     assert!(matches!(
-        analyzer.analyze_word_budgeted("apst", &ApplyBudget::unbounded()),
+        analyzer.analyze_word_budgeted(apst, &ApplyBudget::unbounded()),
         FomaApplyOutcome::Incomplete {
             dimension: ApplyDimension::StemBound,
             value: 3,
@@ -617,6 +764,7 @@ fn assert_pinned_refusal(name: &str, witness: &str, gap: ProposalRecallGap) {
     let fixture = fixture(name);
     let g = fixture.load_grammar();
     let oracle = fixture.load_words_yaml();
+    let witness = fixture.word(witness);
     assert!(oracle
         .words
         .iter()
@@ -633,11 +781,12 @@ fn assert_pinned_refusal(name: &str, witness: &str, gap: ProposalRecallGap) {
 
 #[test]
 fn recursive_compound_junctions_accept_boundary_insertions_only() {
-    let xml = fixture("depth3").load_grammar_xml();
+    let depth3 = fixture("depth3");
+    let xml = depth3.load_grammar_xml();
     assert!(xml.contains("<PhoneticShape>+</PhoneticShape>"));
     let mut g = pg_grammar::load(&xml.replace(
         "<PhoneticShape>+</PhoneticShape>",
-        "<PhoneticShape>s</PhoneticShape>",
+        &format!("<PhoneticShape>{}</PhoneticShape>", depth3.word("s")),
     ))
     .unwrap();
     g.max_stem_count = 3;
