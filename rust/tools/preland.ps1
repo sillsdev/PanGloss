@@ -11,7 +11,7 @@
                   Always; overlaps the cargo checks below.
     conformance   the C# Machine driver over conformance with a freshly built `pangloss` as
                   its adapter, filtered by known-conformance-divergences.txt exactly as
-                  run-conformance.sh does in Conformance CI. `pangloss` is built with the
+                  run-conformance.sh does in the `build + test` job of Rust CI. `pangloss` is built with the
                   pg-test-opt profile check and test share. Path-gated.
     pg-cli-gates  the package set of CI's `FST nextest (ci profile)` and its doctests: pg-foma,
                   pg-foma-runtime, pg-foma-backend and pg-cli with `--features pg-cli/foma-tools`, nextest
@@ -285,7 +285,7 @@ try {
     if (-not $pgCliForce) { $pgCliForce = "forced: pg-cli crate closure unavailable ($($_.Exception.Message))" }
 }
 $conformanceRoots = @('rust/crates/pg-cli/', 'docs/formats/', 'rust/tools/run-conformance.sh',
-    'rust/tools/known-conformance-divergences.txt', '.github/workflows/conformance-ci.yml') + $shared
+    'rust/tools/known-conformance-divergences.txt', '.github/workflows/rust-gates.yml') + $shared
 $scoreboardGate = Get-PrelandGateDecision -ChangedPaths $changes.Paths -Roots $scoreboardRoots -ForceReason $force -RootsLabel $scoreboardLabel
 $conformanceGate = Get-PrelandGateDecision -ChangedPaths $changes.Paths -Roots $conformanceRoots -ForceReason $force
 $pgCliGate = Get-PrelandGateDecision -ChangedPaths $changes.Paths -Roots $pgCliRoots -ForceReason $pgCliForce -RootsLabel $pgCliLabel

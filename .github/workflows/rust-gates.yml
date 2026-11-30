@@ -1,6 +1,6 @@
 name: Rust gates
 
-# The fmt, clippy, docs and test gates shared by Rust CI and Release, so the two cannot drift. Release adds
+# The lint (fmt, clippy, comment hygiene, rustdoc), test and conformance gates shared by Rust CI and Release, so the two cannot drift. Release adds
 # its version preflight and extra gates through `include_release_gates`.
 
 on:
@@ -32,7 +32,7 @@ on:
         default: false
         type: boolean
       run_gates:
-        description: Run the fmt, clippy, docs and test jobs. Rust CI passes false for a draft or docs-only pull request; every job then reports skipped.
+        description: Run the lint and test jobs. Rust CI passes false for a draft or docs-only pull request; every job then reports skipped.
         required: false
         default: true
         type: boolean
@@ -137,49 +137,40 @@ jobs:
           SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
         run: |
           set -euo pipefail
+          # Rust CI no longer runs on the push to main: the merge queue's run (`merge_group`) tested this
+          # exact commit, because the queue fast-forwards main to the commit it built. A `push` run is
+          # still accepted for a commit that reached main some other way.
           for attempt in $(seq 1 120); do
-            if ! run="$(gh run list -R "${{ github.repository }}" --workflow rust-ci.yml --commit "$SOURCE_SHA" --event push \
-              --limit 1 --json status,conclusion,url --jq 'if length == 0 then "" else .[0] | "\(.status) \(.conclusion) \(.url)" end')"; then
+            if ! runs="$(gh run list -R "${{ github.repository }}" --workflow rust-ci.yml --commit "$SOURCE_SHA" \
+              --limit 20 --json event,status,conclusion,url \
+              --jq '[.[] | select(.event == "merge_group" or .event == "push")]')"; then
               echo "::error::could not query Rust CI for release source $SOURCE_SHA"
               exit 1
             fi
-            if [[ -n "$run" ]]; then
-              read -r status conclusion url <<<"$run"
-              if [[ "$status" == completed ]]; then
-                if [[ "$conclusion" == success ]]; then
-                  echo "Rust CI green for $SOURCE_SHA: $url"
-                  exit 0
-                fi
-                echo "::error::Rust CI for $SOURCE_SHA concluded '$conclusion' ($url)"
-                exit 1
-              fi
-              echo "Rust CI for $SOURCE_SHA is $status; waiting ($url)"
+            green="$(jq -r 'map(select(.status == "completed" and .conclusion == "success")) | .[0].url // empty' <<<"$runs")"
+            if [[ -n "$green" ]]; then
+              echo "Rust CI green for $SOURCE_SHA: $green"
+              exit 0
+            fi
+            pending="$(jq -r 'map(select(.status != "completed")) | .[0].url // empty' <<<"$runs")"
+            if [[ -n "$pending" ]]; then
+              echo "Rust CI for $SOURCE_SHA is still running; waiting ($pending)"
+            elif [[ "$(jq 'length' <<<"$runs")" != 0 ]]; then
+              echo "::error::Rust CI for $SOURCE_SHA did not succeed: $(jq -r 'map("\(.event) \(.conclusion) \(.url)") | join("; ")' <<<"$runs")"
+              exit 1
             else
-              echo "Rust CI run for $SOURCE_SHA is not visible yet; waiting"
+              echo "Rust CI run (merge queue or push) for $SOURCE_SHA is not visible yet; waiting"
             fi
             sleep 30
           done
           echo "::error::Rust CI for $SOURCE_SHA did not complete successfully within 60 minutes"
           exit 1
 
-  fmt:
-    name: fmt --check
-    needs: preflight
-    if: ${{ !failure() && !cancelled() && inputs.run_gates }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.source_sha || github.sha }}
-          fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-      - working-directory: rust
-        run: cargo fmt --all -- --check
-
-  clippy:
-    name: clippy
+  # One job for the three cheap lint gates: they shared a checkout, toolchain and rust-cache restore
+  # three times over. Each step still runs when an earlier one failed, so a single run reports every
+  # lint failure, as the three jobs did.
+  lint:
+    name: lint
     needs: preflight
     if: ${{ !failure() && !cancelled() && inputs.run_gates }}
     runs-on: ubuntu-latest
@@ -193,30 +184,21 @@ jobs:
         uses: ./.github/actions/conformance-suite
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+      - name: fmt --check
+        working-directory: rust
+        run: cargo fmt --all -- --check
       # Examples are behind each crate's `examples` feature so test builds skip them; lint them anyway.
-      - working-directory: rust
+      - name: clippy
+        if: ${{ !cancelled() }}
+        working-directory: rust
         run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/cost-calibration --locked -- -D warnings
-
-  # Every PR and every release. Cheap: no test binaries, only a doc build. One script defines it.
-  docs:
-    name: comment hygiene + rustdoc
-    needs: preflight
-    if: ${{ !failure() && !cancelled() && inputs.run_gates }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.source_sha || github.sha }}
-          fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
+      # Every PR and every release. Cheap: no test binaries, only a doc build. One script defines it.
       - name: comment hygiene + rustdoc (-D warnings)
+        if: ${{ !cancelled() }}
         run: bash rust/tools/ci-doc-gate.sh
 
   test:
@@ -251,6 +233,28 @@ jobs:
       - name: doctests
         working-directory: rust
         run: cargo test --doc --profile pg-test-opt --no-fail-fast --locked
+      # The engine-agnostic conformance suite, diffed through the suite's own C# driver and the release
+      # `pangloss batch` binary (`rust/tools/run-conformance.sh`). nextest reads the same fixtures through
+      # the Rust loader but never runs the driver, so this is not covered above. Release runs it in
+      # `release-extras`, so it is skipped here for a release. Runs even when nextest failed, so one run
+      # reports both.
+      - name: Setup .NET (conformance driver)
+        if: ${{ !cancelled() && !inputs.include_release_gates }}
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            10.0.x
+      - name: conformance suite (default engine)
+        if: ${{ !cancelled() && !inputs.include_release_gates }}
+        run: |
+          set +e
+          bash rust/tools/run-conformance.sh
+          exit_code=$?
+          set -e
+          if [ "$exit_code" = 2 ]; then
+            echo "::error::run-conformance.sh exited 2 -- a harness-level error (missing conformance suite or machine submodule, missing pangloss binary, or malformed fixture metadata), NOT a conformance regression. Fix the CI environment; do not re-run to get a different answer."
+          fi
+          exit "$exit_code"
       - name: Upload JUnit report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

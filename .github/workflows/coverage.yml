@@ -1,0 +1,56 @@
+name: Coverage
+
+# Line coverage to Codecov. Not a gate: it is not a required check and was the most often failing job on
+# pull requests (#378). It re-runs the whole default test suite under llvm-cov (about 20 minutes), so it runs
+# once a night on main instead of on every merge: the queue lands 15 to 25 commits a day, and nothing
+# compares coverage per commit (no codecov.yml, and pull requests upload nothing). Run it by hand from the
+# Actions tab for an on-demand number.
+on:
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: coverage
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: rust
+
+jobs:
+  coverage:
+    name: coverage (codecov)
+    # A scheduled workflow also runs in forks, where there is no Codecov token.
+    if: ${{ github.repository == 'sillsdev/PanGloss' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Same claim as the `test` job: this step runs the same default suite, so it needs the same scope.
+    env:
+      PANGLOSS_CONFORMANCE_SCOPE: all
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # `cargo llvm-cov --workspace` below also runs the default (non-ignored) suite, which includes
+          # the conformance-dependent unit tests that need the suite in `conformance/` (fetched by the
+          # next step) to pass.
+          submodules: true
+      - name: Fetch the conformance suite
+        uses: ./.github/actions/conformance-suite
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      # Same profile as the `test` job, for the same reason: unoptimized, this suite does not finish.
+      - run: cargo llvm-cov --workspace --profile pg-test-opt --no-fail-fast --lcov --output-path lcov.info
+      - uses: codecov/codecov-action@v4
+        with:
+          files: rust/lcov.info
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
