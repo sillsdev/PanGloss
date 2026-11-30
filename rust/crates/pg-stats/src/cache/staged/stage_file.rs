@@ -6,6 +6,48 @@ use tempfile::TempPath;
 pub const STAGE_CLEANUP_ARG: &str = "--internal-stats-stage-cleanup";
 const PREFIX: &str = "pangloss-stats-";
 
+/// A live batch rewrites its staging file continuously, so a file untouched this long is a dead batch's.
+pub const STALE_STAGE_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// What `sweep_stale_stages` removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StageSweep {
+    pub files: u64,
+    pub bytes: u64,
+}
+
+/// Deletes `pangloss-stats-*` staging files in `directory` not modified for `max_age`.
+pub fn sweep_stale_stages(
+    directory: &Path,
+    max_age: std::time::Duration,
+) -> io::Result<StageSweep> {
+    let mut sweep = StageSweep::default();
+    let now = std::time::SystemTime::now();
+    for entry in std::fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !name.starts_with(PREFIX)
+            || !name
+                .bytes()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == b'-')
+        {
+            continue;
+        }
+        let meta = entry.metadata()?;
+        let age = meta
+            .modified()
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok());
+        if meta.is_file() && age.is_some_and(|age| age >= max_age) {
+            std::fs::remove_file(entry.path())?;
+            sweep.files += 1;
+            sweep.bytes += meta.len();
+        }
+    }
+    Ok(sweep)
+}
+
 pub(super) enum StageFile {
     Local(TempPath),
     Supervised { path: PathBuf, _keeper: Keeper },
@@ -107,4 +149,38 @@ pub fn clean_up_stage(directory: &Path) -> io::Result<()> {
     }
     #[cfg(not(windows))]
     path.close()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn only_old_stage_files_with_the_exact_name_form_are_swept() {
+        let dir = tempfile::tempdir().unwrap();
+        let age = |name: &str, hours: u64| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, vec![0u8; 100]).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(hours * 3600))
+                .unwrap();
+        };
+        age("pangloss-stats-AbC123", 48);
+        age("pangloss-stats-Live99", 1);
+        age("pangloss-stats-old.sqlite", 48);
+        age("cache.sqlite", 48);
+        let sweep = sweep_stale_stages(dir.path(), STALE_STAGE_AGE).unwrap();
+        assert_eq!(
+            sweep,
+            StageSweep {
+                files: 1,
+                bytes: 100
+            }
+        );
+        assert!(!dir.path().join("pangloss-stats-AbC123").exists());
+        assert!(dir.path().join("pangloss-stats-Live99").exists());
+        assert!(dir.path().join("pangloss-stats-old.sqlite").exists());
+        assert!(dir.path().join("cache.sqlite").exists());
+    }
 }

@@ -18,8 +18,10 @@ use crate::util::to_i64;
 use crate::work_cap::WorkCap;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
+mod retention;
 mod spool;
 pub mod staged;
+pub use retention::{Eviction, DEFAULT_MAX_BYTES};
 use spool::Record;
 
 /// An open stats cache: one SQLite connection, WAL mode, a caller-chosen busy timeout.

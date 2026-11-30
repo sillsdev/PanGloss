@@ -1022,7 +1022,13 @@ pub(crate) fn finish_batch_stats_hc(
     if matches!(prepared.mode, BatchStatsCacheMode::Frozen { .. }) {
         return Err("frozen stats cache requires the manifest finalizer".into());
     }
-    let (cache, _) = prepared.finish_writing()?;
+    let (mut cache, _) = prepared.finish_writing()?;
+    let eviction = cache
+        .enforce_cap(pg_stats::cache::DEFAULT_MAX_BYTES)
+        .map_err(|error| format!("stats cache retention failed: {error}"))?;
+    if eviction.is_notable() {
+        eprintln!("stats: {eviction}");
+    }
     let prune_totals = prepared.prune_totals;
     if prepared.pack {
         let BatchStatsCacheMode::Reusable { cache_path } = prepared.mode else {

@@ -56,6 +56,28 @@ committed observations survive. Reusable caches still record one run row per 500
 and one for the final partial chunk, with all rows committed together. A frozen cache records
 one run after completion validation.
 
+### Retention: the cache has a hard size cap
+
+A reusable cache (`--cache <path>` without a frozen manifest) never grows past 512 MiB of live
+data, about 25,000 distinct words of a full cache. When a batch commits and the cache exceeds the
+cap, whole runs are evicted oldest first, with their words and facts, until it fits; the file is
+then vacuumed so the bytes are returned to the disk. A word keeps the run that last measured it, so
+the words evicted are the ones measured longest ago. The newest run is never evicted. The batch
+reports what happened on stderr:
+
+```
+stats: cache cap 536870912 bytes: evicted 3 oldest runs (1500 words), 600000000 -> 500000000 bytes
+```
+
+If the newest run alone exceeds the cap, it is kept and the line ends `the newest run alone exceeds
+the cap and was kept, so the cap is not met`; split the word list. The cap is fixed, not a flag.
+Frozen caches (`--stats-manifest`) are immutable evidence and are never evicted. The dimension
+tables (objects, strata, allomorphs, features) are bounded by the grammar and are not evicted.
+A fresh batch also deletes `pangloss-stats-*` staging files in the cache directory that have not
+been modified for 24 hours (a killed batch's leftovers; see above) and reports how many on stderr.
+Transient publication copies and the spill file (64 MiB) are bounded separately and are not part
+of the cap.
+
 For callers that retain word timing and correctness measurements in SQLite, use the word-only profile.
 Motif's `ParseTime, Correctness` Trial scope already uses the TSV and analyses sidecar directly.
 
