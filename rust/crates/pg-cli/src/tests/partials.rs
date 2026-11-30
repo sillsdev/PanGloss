@@ -15,7 +15,13 @@ fn partials_bounds_are_checked_before_loading_files() {
             } else {
                 args.extend(flags.into_iter().map(str::to_string));
             }
-            assert!(run_batch(&args).unwrap_err().contains("--partials"));
+            let expected = match value {
+                "0" | "4" | "256" => "--partials must be between 1 and 3",
+                "" => "--partials needs a non-empty value",
+                _ => "--partials expects a non-negative integer",
+            };
+            let error = run_batch(&args).unwrap_err();
+            assert!(error.contains(expected), "{value:?}: {error}");
         }
     }
 }
