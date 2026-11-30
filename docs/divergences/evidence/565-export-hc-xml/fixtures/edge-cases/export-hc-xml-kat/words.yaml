@@ -1,0 +1,58 @@
+# Replay of the exported HC XML for the kat variant; signatures from PanGloss on that XML, checked against C# hc.dll.
+language: ExportKat
+inspired_by: ["synthetic export-hc-xml round trip"]
+sources: ["PanGloss issue 565"]
+requires: [phonology]
+words:
+  - word: kat
+    note: "Signature is the Rust parse of the exported XML."
+    expect_fail: true
+  - word: kad
+    note: "Signature is the Rust parse of the exported XML."
+    parses:
+      - signature: "00000000-0000-0000-0000-000000000032|kad"
+        rules: [pr_00000000-0000-0000-0000-000000000018]
+  - word: kats
+    note: "Signature is the Rust parse of the exported XML."
+    expect_fail: true
+  - word: kak
+    note: "Signature is the Rust parse of the exported XML."
+    expect_fail: true
+  - word: rannas
+    note: "Signature is the Rust parse of the exported XML."
+    parses:
+      - signature: "00000000-0000-0000-0000-000000000042+00000000-0000-0000-0000-000000000052|ranna+?s"
+        rules: [mr_00000000-0000-0000-0000-000000000050_00000000-0000-0000-0000-000000000052]
+  - word: ranna
+    note: "Signature is the Rust parse of the exported XML."
+    expect_fail: true
+  - word: rannak
+    note: "Signature is the Rust parse of the exported XML."
+    expect_fail: true
+  - word: katas
+    note: "Signature is the Rust parse of the exported XML."
+    expect_fail: true
+  - word: dat
+    note: "Signature is the Rust parse of the exported XML."
+    expect_fail: true
+  - word: tat
+    note: "Signature is the Rust parse of the exported XML."
+    expect_fail: true
+  - word: kta
+    note: "Signature is the Rust parse of the exported XML."
+    expect_fail: true
+  - word: ka
+    note: "Signature is the Rust parse of the exported XML."
+    expect_fail: true
+  - word: rannask
+    note: "Signature is the Rust parse of the exported XML."
+    expect_fail: true
+  - word: rannaks
+    note: "Signature is the Rust parse of the exported XML."
+    expect_fail: true
+  - word: rannakk
+    note: "Signature is the Rust parse of the exported XML."
+    expect_fail: true
+  - word: kadk
+    note: "Signature is the Rust parse of the exported XML."
+    expect_fail: true

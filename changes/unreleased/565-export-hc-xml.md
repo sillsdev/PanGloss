@@ -1,0 +1,1 @@
+- `pangloss export-hc-xml <snapshot.json>` writes the HermitCrab XML the C# loader reads for a snapshot (`--out`, `--json`), and refuses with a typed reason what XML cannot express, such as provisional segments (#565).

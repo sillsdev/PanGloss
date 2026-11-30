@@ -138,6 +138,7 @@ mod compile_failure;
 mod cost_calibrate;
 mod cost_compare;
 mod engine;
+mod export_hc_xml_cmd;
 mod facts_cmd;
 #[cfg(feature = "foma-tools")]
 mod fst_batch;
@@ -597,6 +598,7 @@ fn usage_text() -> String {
          usage: pangloss parse <grammar> <word> [--trace[=<file>]] [--trace-format=text|json] [--trace-details] [--gloss] [--natural-gloss=eng] [--realize-map=<path>] [--guess[=true|false]] [--without <guid>[,<guid>...]] [--rule-costs[=N]] [--work-cap N|unbounded] [--word-mem-cap-mib N] [--word-timeout-ms N] [--trace-rejections <path> [--trace-options <json>] [--trace-max-paths N] [--trace-max-depth N] [--trace-max-events N] [--trace-max-bytes N]]\n\
          usage: pangloss serve --project <project.fwdata|snapshot.json> [--work-cap N|unbounded] [--word-mem-cap-mib N] [--word-timeout-ms N] [--guess[=true|false]] [--timing] (line-delimited JSON on stdin/stdout; see docs/formats/serve-protocol.md)\n\
          usage: pangloss import <project.fwdata/.fwbackup> <out.json>\n\
+         usage: pangloss export-hc-xml <snapshot.json> [--out <file.xml>] [--json]\n\
          usage: pangloss facts <snapshot.json> --out <facts.sqlite> --context <context.json> [--stats <cache.sqlite> --stats-manifest <manifest.json>] [--light] [--json]\n\
          usage: pangloss fst-health <grammar> [<out.json>] [--fst-strategy surface-enum|factored|auto]\n\
          usage: pangloss fst-verify <grammar> <words> [--out <tsv>] [--json <path>] [--work-cap N|unbounded] [--word-timeout-ms N]\n\
