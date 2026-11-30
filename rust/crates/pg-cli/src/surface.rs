@@ -1416,5 +1416,8 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
     },
 ];
 
+mod help;
+pub(crate) use help::{run_command_help, run_top_help, wants_help};
+
 #[cfg(test)]
 mod tests;

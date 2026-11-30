@@ -1,7 +1,7 @@
 # PanGloss interfaces: one inventory
 
 Every command, serve op, output format, environment variable and WASM item PanGloss exposes, with its version and known callers.
-`pangloss --describe` is the machine twin and wins where the two disagree; fix this table in the same PR that changes surface.
+`pangloss --describe` is the machine twin and wins where the two disagree; fix this table in the same PR that changes surface. `pangloss --help` and `pangloss <command> --help` print the same rows as text to stdout (exit 0).
 Design rules for changing any of it: `.claude/skills/pangloss-api-design/SKILL.md`. Drift not yet fixed:
 `.claude/skills/pangloss-api-design/references/known-debt.md`.
 
