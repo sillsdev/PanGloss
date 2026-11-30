@@ -45,11 +45,11 @@ impl Bucket {
 
 // Both divergence directions remain visible; recall and soundness are hard zero-defect invariants.
 
-// oracle_exact 135, compiles_but_misses 1, refused 110 at suite pin f92bccc, where the suite merged many cases into shared grammars; earlier moves are in git history.
+// oracle_exact 136, compiles_but_misses 1, refused 110 at suite pin f92bccc, where the suite merged many cases into shared grammars; earlier moves are in git history.
 const EXPECTED: &[(EmissionStrategy, Bucket)] = &[(
     EmissionStrategy::TunedSurfaceProbed,
     Bucket {
-        oracle_exact: 135,
+        oracle_exact: 136,
         compiles_but_misses: 1,
         refused: 110,
         unmeasurable: 0,

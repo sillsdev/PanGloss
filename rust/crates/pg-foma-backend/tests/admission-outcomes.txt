@@ -239,6 +239,7 @@ staging:edge-cases/unbound-pair-expansion	TunedSurfaceProbed	refused
 staging:edge-cases/unordered-independent-affix-sites	TunedSurfaceProbed	refused
 staging:edge-cases/unspecified-feature-minus-environment	TunedSurfaceProbed	refused
 staging:edge-cases/unspecified-feature-minus-target	TunedSurfaceProbed	refused
+staging:edge-cases/vernacular-default-ws-only	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/zero-width-morpheme-identity-stability	TunedSurfaceProbed	oracle_exact
 staging:languages/fusional-realizational-morphology	TunedSurfaceProbed	oracle_exact
 staging:languages/prefixal-discontinuous-slot-dependency	TunedSurfaceProbed	oracle_exact
