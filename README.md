@@ -1,6 +1,12 @@
 # PanGloss
 
-<img src="docs/media/pangloss.jpg" alt="Joseph Jefferson as Dr. Pangloss" width="260" align="right">
+<p align="center">
+  <img src="docs/media/pangloss.jpg" alt="Joseph Jefferson as Dr. Pangloss" width="280">
+</p>
+
+<p align="center">Joseph Jefferson as Dr. Pangloss</p>
+
+Picture credit.[^picture]
 
 PanGloss parses words with a FieldWorks (FLEx) grammar. Give it a project file and a word list and
 it returns each word's morphemes and glosses. PanGloss is a Rust port of FieldWorks' HermitCrab parser. It is checked against the C# parser with a shared conformance suite, and the known differences are
@@ -59,8 +65,9 @@ See [grammar inputs](docs/grammar-inputs.md) for the import pipeline.
 
 ## Performance
 
-Measured on 2026-11-30 with v0.35.7 against v0.12.2 and HermitCrab, one thread, same words and
-grammars. v0.35.7 parses 2.2x to 2.5x as many words per second as v0.12.2:
+Measured on 2026-11-30 with v0.35.7 against v0.12.2 and HermitCrab, on the same words and grammars.
+Every figure is single-threaded (`--threads 1` for PanGloss; HermitCrab is single-threaded).
+Multi-thread scaling (`batch --threads N`) was not measured. v0.35.7 parses 2.2x to 2.5x as many words per second as v0.12.2:
 
 | Grammar | v0.35.7 / v0.12.2, parse | v0.35.7 / HermitCrab, parse | Load time vs v0.12.2 |
 |---|---|---|---|
@@ -106,9 +113,4 @@ Layout, Windows and worktree notes are in [`docs/development/README.md`](docs/de
 
 MIT, see [`LICENSE`](LICENSE).
 
-## Picture credit
-
-Joseph Jefferson as Dr. Pangloss in "The Heir at Law". University of Illinois Urbana-Champaign
-Library, via [DPLA](https://dp.la/item/aa944742b5b9f5f4687e088e43a36f9a) and
-[Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Joseph_Jefferson_as_Dr._Pangloss_in_%22The_Heir_at_Law%22_-_DPLA_-_aa944742b5b9f5f4687e088e43a36f9a.jpg).
-Public domain in the US. Retouched.
+[^picture]: Joseph Jefferson as Dr. Pangloss in "The Heir at Law". University of Illinois Urbana-Champaign Library, via [DPLA](https://dp.la/item/aa944742b5b9f5f4687e088e43a36f9a) and [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Joseph_Jefferson_as_Dr._Pangloss_in_%22The_Heir_at_Law%22_-_DPLA_-_aa944742b5b9f5f4687e088e43a36f9a.jpg). Public domain in the US. Retouched.
