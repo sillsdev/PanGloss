@@ -297,17 +297,24 @@ impl MutShape {
     /// LATER phonological rule re-scanning a shape this one marked, and for the morphological
     /// analysis that reuses those Optional segments off the frozen shape `analyze` returns.
     pub(crate) fn segs(&self, include_boundaries: bool) -> (Vec<Segment>, Vec<usize>) {
-        let mut segs = Vec::new();
-        let mut node_of = Vec::new();
+        let mut segs = Vec::with_capacity(self.nodes.len());
+        let mut node_of = Vec::with_capacity(self.nodes.len());
         for (i, n) in self.nodes.iter().enumerate() {
             if n.deleted {
                 continue;
             }
-            let mut lanes = n.lanes.clone();
-            if let Some(strrep) = self.strrep.or(self.identity) {
-                if matches!(n.kind, NodeKind::Segment | NodeKind::Boundary) {
-                    strrep.input(&mut lanes, n.char_def, &n.cd_set);
-                }
+            let matched = matches!(n.kind, NodeKind::Segment)
+                || (include_boundaries && matches!(n.kind, NodeKind::Boundary));
+            if !matched {
+                continue;
+            }
+            let identity = self.strrep.or(self.identity);
+            // `input` resizes the row to the identity lane count, so the row is sized for it up front.
+            let mut lanes =
+                Vec::with_capacity(identity.map_or(0, |m| m.lane_count()).max(n.lanes.len()));
+            lanes.extend_from_slice(&n.lanes);
+            if let Some(strrep) = identity {
+                strrep.input(&mut lanes, n.char_def, &n.cd_set);
             }
             match n.kind {
                 NodeKind::Segment => {
@@ -319,11 +326,10 @@ impl MutShape {
                     segs.push(seg.with_explicit_full(segment_full_markers(n)));
                     node_of.push(i);
                 }
-                NodeKind::Boundary if include_boundaries => {
+                _ => {
                     segs.push(Segment::optional(lanes));
                     node_of.push(i);
                 }
-                _ => {}
             }
         }
         (segs, node_of)
@@ -345,7 +351,8 @@ fn explicit_full_of(table: &CharDefTable, char_def: u32) -> Vec<u32> {
 
 // High indexes tag rewrite provenance in the Segment full-feature list.
 fn segment_full_markers(node: &MutNode) -> Vec<u32> {
-    let mut markers = node.explicit_full.clone();
+    let mut markers = Vec::with_capacity(node.explicit_full.len() + 2 * node.generated_full.len());
+    markers.extend_from_slice(&node.explicit_full);
     for &feature in &node.generated_full {
         markers.push(feature);
         markers.push(u32::MAX - feature);
