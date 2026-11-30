@@ -580,3 +580,70 @@ fn an_unknown_flag_is_refused() {
         .unwrap();
     assert!(!out.status.success());
 }
+
+#[test]
+fn grammar_reports_kinds_and_how_extra_readings_differ() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let grammar =
+        root.join("conformance-staging/edge-cases/unordered-independent-affix-sites/grammar.xml");
+    let tsv = std::env::temp_dir().join(format!("pangloss-rh-obj-{}.tsv", std::process::id()));
+    std::fs::write(
+        &tsv,
+        "0\tw\t1\tok\troot+m0|a;root+m0|a\n1\tqa\t1\tok\troot+m0|qa;root+m1|qa\n2\tx\t1\tok\troot|r\n3\ty\t1\tok\tzzzz|zzzz\n",
+    )
+    .unwrap();
+    let out = Command::new(BIN)
+        .args([
+            "readings-histogram",
+            tsv.to_str().unwrap(),
+            "--json",
+            "--grammar",
+        ])
+        .arg(&grammar)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["multiReadingWords"], 2);
+    assert_eq!(v["truncated"], false);
+    let aku = &v["extraReadings"][1];
+    assert_eq!(aku["word"], "qa");
+    assert_eq!(aku["readings"][0]["shape"], "lex_entry+morph_rule");
+    assert_eq!(aku["readings"][0]["morphs"][0]["kind"], "lex_entry");
+    assert!(aku["readings"][0]["morphs"][0]["object"].is_string());
+    assert_eq!(aku["readings"][1]["added"], serde_json::json!(["m1"]));
+    assert_eq!(aku["readings"][1]["missing"], serde_json::json!(["m0"]));
+    assert_eq!(aku["readings"][1]["sameAsFirst"], false);
+    let shapes = v["shapes"].as_array().unwrap();
+    let count = |s: &str| {
+        shapes
+            .iter()
+            .find(|r| r["shape"] == s)
+            .map(|r| r["readings"].clone())
+    };
+    assert_eq!(count("lex_entry+morph_rule"), Some(serde_json::json!(4)));
+    assert_eq!(count("lex_entry"), Some(serde_json::json!(1)));
+    assert!(count("unresolved").is_some());
+
+    let limited = Command::new(BIN)
+        .args([
+            "readings-histogram",
+            tsv.to_str().unwrap(),
+            "--json",
+            "--limit",
+            "1",
+            "--grammar",
+        ])
+        .arg(&grammar)
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&limited.stdout).unwrap();
+    assert_eq!(v["truncated"], true);
+    assert_eq!(v["extraReadings"].as_array().unwrap().len(), 1);
+
+    let refused = Command::new(BIN)
+        .args(["readings-histogram", tsv.to_str().unwrap(), "--limit", "1"])
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+}

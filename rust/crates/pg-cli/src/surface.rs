@@ -1298,11 +1298,23 @@ const RECIPE_OPTIMIZE_FLAGS: &[FlagSpec] = &[
     },
 ];
 
-const READINGS_HISTOGRAM_FLAGS: &[FlagSpec] = &[FlagSpec {
-    name: "--json",
-    takes_value: false,
-    summary: "print the histogram as one JSON object",
-}];
+const READINGS_HISTOGRAM_FLAGS: &[FlagSpec] = &[
+    FlagSpec {
+        name: "--json",
+        takes_value: false,
+        summary: "print the histogram as one JSON object",
+    },
+    FlagSpec {
+        name: "--grammar",
+        takes_value: true,
+        summary: "also report each Reading's kinds of object (lex_entry, morph_rule, unresolved) and how each extra Reading differs from the first; the grammar must be the one the batch ran",
+    },
+    FlagSpec {
+        name: "--limit",
+        takes_value: true,
+        summary: "with --grammar, list at most N words that have several Readings (default 100); the counts always cover every word",
+    },
+];
 
 const COST_COMPARE_FLAGS: &[FlagSpec] = &[FlagSpec {
     name: "--json",

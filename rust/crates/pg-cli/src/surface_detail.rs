@@ -144,6 +144,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--max-rows"
         | "--partials"
         | "--top"
+        | "--limit"
         | "--threshold"
         | "--max-checked-occurrences"
         | "--seed"
