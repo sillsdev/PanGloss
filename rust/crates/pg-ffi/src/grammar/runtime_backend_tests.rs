@@ -337,3 +337,45 @@ fn a_stopped_official_confirmation_sets_its_flag_on_the_single_word_and_batch_pa
         "batch: memory stop must keep its own flag"
     );
 }
+
+#[cfg(all(feature = "foma-tools", not(target_arch = "wasm32")))]
+#[test]
+fn the_confirming_parser_carries_the_native_work_cap_not_unbounded() {
+    let grammar = pg_grammar::load(XML).unwrap();
+    let handle = GrammarHandle::new(grammar, XML);
+    assert_eq!(handle.backend_kind(), "foma");
+    assert_eq!(
+        handle.confirming_morpher().work_cap(),
+        crate::DEFAULT_WORK_CAP
+    );
+    assert_ne!(handle.confirming_morpher().work_cap(), usize::MAX);
+}
+
+#[cfg(all(feature = "foma-tools", not(target_arch = "wasm32")))]
+#[test]
+fn a_runaway_official_confirmation_stops_at_the_work_cap_on_the_single_word_and_batch_paths() {
+    let grammar = pg_grammar::load(XML).unwrap();
+    let handle = GrammarHandle::new(grammar, XML);
+
+    let calm = handle.analyze_word("a", false);
+    assert!(!calm.capped && !calm.structured.is_empty());
+
+    handle.arm_confirm_work_cap(1);
+    let single = handle.analyze_word("a", false);
+    assert!(
+        single.capped,
+        "single word: the work cap must stop confirmation and say so"
+    );
+    assert!(
+        single.structured.is_empty(),
+        "a stopped confirmation returns no analyses"
+    );
+
+    let words = vec!["a".to_string()];
+    let batch = handle.analyze_words(&words, 1, false).expect("batch");
+    assert!(
+        batch[0].0.capped,
+        "batch: the work cap must stop confirmation and say so"
+    );
+    assert!(batch[0].0.structured.is_empty());
+}
