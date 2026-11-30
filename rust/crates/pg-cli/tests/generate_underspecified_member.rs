@@ -1,6 +1,4 @@
-//! A synthesized segment underspecified for the feature its members differ on prints the first matching character-table
-//! representation, exactly as C# `GenerateWords` does (`Shape.ToString` takes `GetMatchingStrReps(node).FirstOrDefault()`).
-//! Parse still accepts every member (conformance#38).
+//! Generate prints the first table member of an underspecified segment, as C# `GenerateWords` does; parse accepts all.
 
 use std::process::Command;
 
