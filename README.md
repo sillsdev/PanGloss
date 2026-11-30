@@ -1,5 +1,7 @@
 # PanGloss
 
+<img src="docs/media/pangloss.jpg" alt="Joseph Jefferson as Dr. Pangloss" width="260" align="right">
+
 PanGloss parses words with a FieldWorks (FLEx) grammar. Give it a project file and a word list and
 it returns each word's morphemes and glosses. PanGloss is a Rust port of FieldWorks' HermitCrab parser. It is checked against the C# parser with a shared conformance suite, and the known differences are
 listed in [docs/divergences/](docs/divergences/README.md). Motif uses it as its parser.
@@ -57,11 +59,19 @@ See [grammar inputs](docs/grammar-inputs.md) for the import pipeline.
 
 ## Performance
 
-Dated figures, not a current benchmark. On 2026-07-17, with all landed optimizations on one desktop
-machine, the FST path gave these numbers: Indonesian compiles in about 85 ms and averages about
-0.7 ms per word. Sena compiles in about 225 ms and averages about 29 ms per word. Amharic compiles
-in about 5.7 s and averages about 41 ms per word (median about 1 µs, because the proposer rejects
-most words outright, with a heavy tail). A newer benchmark will replace these.
+Measured on 2026-11-30 with v0.35.7 against v0.12.2 and HermitCrab, one thread, same words and
+grammars. v0.35.7 parses 2.2x to 2.5x as many words per second as v0.12.2:
+
+| Grammar | v0.35.7 / v0.12.2, parse | v0.35.7 / HermitCrab, parse | Load time vs v0.12.2 |
+|---|---|---|---|
+| Tamil, 3,000 words | 2.5x | 27x | 2.5x faster |
+| Swahili, 3,000 words | 2.4x | not measured | 3.4x faster |
+| Cebuano, 1,000 words, 171 MB project | 2.2x | no ratio | 4.3x faster |
+
+HermitCrab ran on Tamil only. It did not finish a 30-word Cebuano sample, and FieldWorks cannot
+export the Swahili project. The machine was under load (load average 48-72 on 20 cores), so ratios are
+reliable and absolute rates are not given. Method and caveats are in
+[`docs/benchmarks/2026-11-30.md`](docs/benchmarks/2026-11-30.md).
 
 Later changes are recorded in the [changelog](CHANGELOG.md) in their own units, such as work steps
 and instruction counts. The per-corpus matrix is in [`docs/benchmark-matrix.md`](docs/benchmark-matrix.md).
@@ -95,3 +105,10 @@ Layout, Windows and worktree notes are in [`docs/development/README.md`](docs/de
 ## License
 
 MIT, see [`LICENSE`](LICENSE).
+
+## Picture credit
+
+Joseph Jefferson as Dr. Pangloss in "The Heir at Law". University of Illinois Urbana-Champaign
+Library, via [DPLA](https://dp.la/item/aa944742b5b9f5f4687e088e43a36f9a) and
+[Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Joseph_Jefferson_as_Dr._Pangloss_in_%22The_Heir_at_Law%22_-_DPLA_-_aa944742b5b9f5f4687e088e43a36f9a.jpg).
+Public domain in the US. Retouched.
