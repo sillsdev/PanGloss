@@ -1,6 +1,6 @@
 //! Variant sources that HCLoader accepts but the compiler once skipped: complex-form refs on sense-less entries, and clitic-typed variant forms.
 
-use pg_snapshot::lexicon::{EntryRef, LexEntry};
+use pg_snapshot::lexicon::{EntryRef, LexEntry, RefType};
 use pg_snapshot::morphology::MorphType;
 use pg_snapshot::Snapshot;
 
@@ -22,6 +22,7 @@ fn variant_entry(guid: &str, morph_type: MorphType, form: &str, er: EntryRef) ->
 
 fn complex_ref(component: &str) -> EntryRef {
     EntryRef::ComplexForm {
+        ref_type: RefType::ComplexForm,
         guid: "entryref-complex".to_string(),
         component_lexemes: vec![component.to_string()],
         complex_entry_types: vec!["complex-type".to_string()],
@@ -30,6 +31,7 @@ fn complex_ref(component: &str) -> EntryRef {
 
 fn variant_ref(component: &str) -> EntryRef {
     EntryRef::Variant {
+        ref_type: RefType::Variant,
         guid: "entryref-variant".to_string(),
         component_lexemes: vec![component.to_string()],
         variant_entry_types: Vec::new(),

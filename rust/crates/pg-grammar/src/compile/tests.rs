@@ -7,7 +7,7 @@ use pg_snapshot::feature::{
     FeatureValueSymbol,
 };
 use pg_snapshot::lexicon::{
-    AffixProcess, Allomorph, EntryRef, LexEntry, Lexicon, Msa, RuleMapping, Sense,
+    AffixProcess, Allomorph, EntryRef, LexEntry, Lexicon, Msa, RefType, RuleMapping, Sense,
 };
 use pg_snapshot::morphology::{
     AdhocProhibition, Adjacency, AffixSlot, AffixTemplate, CompoundConstituentRequirement,
@@ -1907,6 +1907,7 @@ fn variant_entry_appends_infl_type_gloss_to_the_base_sense_gloss() {
         msas: Vec::new(),
         senses: Vec::new(),
         entry_refs: vec![EntryRef::Variant {
+            ref_type: RefType::Variant,
             guid: "entryref-variant".to_string(),
             component_lexemes: vec![f.stem_entry.clone()],
             variant_entry_types: vec![infl_type_guid.clone()],
@@ -2008,6 +2009,7 @@ fn variant_affix_order_joins_variant_entry_to_the_main_entry_msa() {
         msas: Vec::new(),
         senses: Vec::new(),
         entry_refs: vec![EntryRef::Variant {
+            ref_type: RefType::Variant,
             guid: "entryref-variant-affix".to_string(),
             component_lexemes: vec![f.suffix_entry],
             variant_entry_types: Vec::new(),
@@ -2038,6 +2040,7 @@ fn variant_affix_sharing_main_msa(snapshot: &mut Snapshot, f: &Fixture) {
         msas: Vec::new(),
         senses: Vec::new(),
         entry_refs: vec![EntryRef::Variant {
+            ref_type: RefType::Variant,
             guid: "entryref-variant-affix".to_string(),
             component_lexemes: vec![f.suffix_entry.clone()],
             variant_entry_types: Vec::new(),
@@ -2110,6 +2113,7 @@ fn variant_stem_with_two_inflection_types_has_two_entry_keys() {
         msas: Vec::new(),
         senses: Vec::new(),
         entry_refs: vec![EntryRef::Variant {
+            ref_type: RefType::Variant,
             guid: "entryref-variant".to_string(),
             component_lexemes: vec![f.stem_entry.clone()],
             variant_entry_types: infl_types.iter().map(|g| g.to_string()).collect(),
@@ -3344,6 +3348,7 @@ fn variant_entry_grammar_dense_ids_are_internally_consistent() {
         msas: Vec::new(),
         senses: Vec::new(),
         entry_refs: vec![EntryRef::Variant {
+            ref_type: RefType::Variant,
             guid: "entryref-variant-consistency".to_string(),
             component_lexemes: vec![f.stem_entry.clone()],
             variant_entry_types: Vec::new(),
@@ -3529,6 +3534,7 @@ fn fixture_recording_authored_minus_considered_is_empty_and_selected_minus_repre
         msas: Vec::new(),
         senses: Vec::new(),
         entry_refs: vec![EntryRef::Variant {
+            ref_type: RefType::Variant,
             guid: "entryref-variant-authored-considered".to_string(),
             component_lexemes: vec![f.stem_entry.clone()],
             variant_entry_types: Vec::new(),
@@ -3685,6 +3691,7 @@ fn every_existing_fixture_variant_leaves_recorder_invariants_intact() {
         msas: Vec::new(),
         senses: Vec::new(),
         entry_refs: vec![EntryRef::Variant {
+            ref_type: RefType::Variant,
             guid: "entryref-variant".to_string(),
             component_lexemes: vec![f.stem_entry.clone()],
             variant_entry_types: vec![infl_type_guid],
@@ -3813,6 +3820,7 @@ fn variant_entry_expansion_atom_is_synthesized_and_represented() {
         msas: Vec::new(),
         senses: Vec::new(),
         entry_refs: vec![EntryRef::Variant {
+            ref_type: RefType::Variant,
             guid: "entryref-variant-expansion".to_string(),
             component_lexemes: vec![f.stem_entry.clone()],
             variant_entry_types: Vec::new(),
@@ -6828,6 +6836,7 @@ fn duplicate_variant_inflection_types_keep_unique_output_keys() {
         msas: Vec::new(),
         senses: Vec::new(),
         entry_refs: vec![EntryRef::Variant {
+            ref_type: RefType::Variant,
             guid: "entryref-variant".to_string(),
             component_lexemes: vec![f.stem_entry.clone()],
             variant_entry_types: vec!["infl-plural".to_string(), "infl-plural".to_string()],
@@ -6854,6 +6863,7 @@ fn repeated_variant_component_keeps_unique_output_keys() {
         msas: Vec::new(),
         senses: Vec::new(),
         entry_refs: vec![EntryRef::Variant {
+            ref_type: RefType::Variant,
             guid: "entryref-variant".to_string(),
             component_lexemes: vec![f.stem_entry.clone(), f.stem_entry.clone()],
             variant_entry_types: Vec::new(),
@@ -7448,6 +7458,7 @@ fn adhoc_morpheme_prohibition_covers_variant_stem_copies_of_a_multi_msa_main_ent
         msas: Vec::new(),
         senses: Vec::new(),
         entry_refs: vec![EntryRef::Variant {
+            ref_type: RefType::Variant,
             guid: "entryref-var".to_string(),
             component_lexemes: vec!["entry-main".to_string()],
             variant_entry_types: Vec::new(),
@@ -7533,6 +7544,7 @@ fn adhoc_morpheme_refusal_on_a_variant_stem_primary_is_fatal() {
         msas: Vec::new(),
         senses: Vec::new(),
         entry_refs: vec![EntryRef::Variant {
+            ref_type: RefType::Variant,
             guid: "entryref-var".to_string(),
             component_lexemes: vec![f.stem_entry.clone()],
             variant_entry_types: Vec::new(),

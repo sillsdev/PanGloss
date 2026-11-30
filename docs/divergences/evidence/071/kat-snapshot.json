@@ -1,6 +1,6 @@
 {
   "format": "pangloss-project",
-  "version": 1,
+  "version": 2,
   "project": {
     "name": "fixture-with-k",
     "vernacularWritingSystems": [

@@ -10,7 +10,7 @@ The immutable SQLite projection built from this format is specified in
 [`grammar-facts-format.md`](grammar-facts-format.md). It retains the exact Snapshot source digest
 separately from `Snapshot::grammar_hash()` and the compiler-bound model fingerprint.
 
-- **Envelope.** Every document is `{ "format": "pangloss-project", "version": 1, ... }`.
+- **Envelope.** Every document is `{ "format": "pangloss-project", "version": 2, ... }`.
   `Snapshot::from_json` rejects any other format tag or version with a specific error rather
   than a generic parse failure.
 - **Naming.** PanGloss-owned camelCase field names — *not* a mirror of LCM/M3Dump class or
@@ -47,7 +47,7 @@ separately from `Snapshot::grammar_hash()` and the compiler-bound model fingerpr
 | Field | Type | Notes |
 |---|---|---|
 | `format` | string | Always `"pangloss-project"`. |
-| `version` | integer | Always `1` in this build. |
+| `version` | integer | Always `2` in this build. |
 | `project` | [`Project`](#2-project) | |
 | `featureSystems` | [`FeatureSystems`](#3-featuresystems) | |
 | `phonology` | [`Phonology`](#4-phonology) | |
@@ -494,14 +494,16 @@ Rule-based (non-concatenative) allomorph realization — ablaut, templatic morph
 
 ### `EntryRef` (tagged: `kind: "variant" | "complexForm"`)
 
+Both kinds also carry `ref_type: "variant" | "complexForm"` (required) ← `LexEntryRef.RefType` (0, 1), FieldWorks' own classification. It is independent of `kind`, so a complex-form ref with no types is `kind: "variant"`, `ref_type: "complexForm"`. A `RefType` other than 0 or 1 raises an import warning (`FwdataUnrecognizedEnumValue`) and records `variant`. The fields of both kinds are snake_case on the wire.
+
 ← `LexEntryRef`, discriminated on whether `VariantEntryTypesRS` or `ComplexEntryTypesRS` was
 populated (`pg-fwdata` picks `variant` when both are somehow non-empty, matching FieldWorks UI's
 treatment of the two as mutually exclusive in practice).
 
 | Variant | Fields | LCM origin |
 |---|---|---|
-| `variant` | `guid`, `componentLexemes: guid[]`, `variantEntryTypes: guid[]` | `LexEntryRef` with `VariantEntryTypesRS` populated. `componentLexemes` ← `ComponentLexemesRS` (the main entry/sense this is a variant of — each guid may be a `LexEntry` **or** a `LexSense`, LCM's `CmObject` union; resolvers must check both `lexicon.entries` and each entry's `senses`). `variantEntryTypes` ← `VariantEntryTypesRS` — each guid may be a plain `LexEntryType` or a `morphology.lexEntryInflTypes` guid (`HCLoader.GetInflTypes`'s `as ILexEntryInflType` downcast, HCLoader.cs:657-679); `HCLoader.LoadLexEntries`/`LoadMorphologicalRules` walk exactly this shape when `entry.SensesOS.Count == 0` (HCLoader.cs:628-651, 852-871) to attach the variant's allomorphs to the *main* entry's MSAs. |
-| `complexForm` | `guid`, `componentLexemes: guid[]`, `complexEntryTypes: guid[]` | `LexEntryRef` with `ComplexEntryTypesRS` populated and `VariantEntryTypesRS` empty. `HCLoader` walks every entry ref of a sense-less entry as a variant source (HCLoader.cs:639-668), so the compiler builds a variant from it exactly as from a `variant` ref with no types. |
+| `variant` | `guid`, `component_lexemes: guid[]`, `variant_entry_types: guid[]` | `LexEntryRef` with `VariantEntryTypesRS` populated. `component_lexemes` ← `ComponentLexemesRS` (the main entry/sense this is a variant of — each guid may be a `LexEntry` **or** a `LexSense`, LCM's `CmObject` union; resolvers must check both `lexicon.entries` and each entry's `senses`). `variant_entry_types` ← `VariantEntryTypesRS` — each guid may be a plain `LexEntryType` or a `morphology.lexEntryInflTypes` guid (`HCLoader.GetInflTypes`'s `as ILexEntryInflType` downcast, HCLoader.cs:657-679); `HCLoader.LoadLexEntries`/`LoadMorphologicalRules` walk exactly this shape when `entry.SensesOS.Count == 0` (HCLoader.cs:628-651, 852-871) to attach the variant's allomorphs to the *main* entry's MSAs. |
+| `complexForm` | `guid`, `component_lexemes: guid[]`, `complex_entry_types: guid[]` | `LexEntryRef` with `ComplexEntryTypesRS` populated and `VariantEntryTypesRS` empty. `HCLoader` walks every entry ref of a sense-less entry as a variant source (HCLoader.cs:639-668), so the compiler builds a variant from it exactly as from a `variant` ref with no types. |
 
 ## 7. `conversionProvenance`
 
@@ -567,7 +569,7 @@ carries.
 - Ad-hoc-prohibition `primary`/`others` guids against the full set of allomorph/MSA guids across
   every entry.
 - `Sense.msa` against the *same entry's* own `msas`.
-- `EntryRef.componentLexemes` against every entry and sense guid in the document.
+- `EntryRef.component_lexemes` against every entry and sense guid in the document.
 - Compound-rule `maxApps` keys in `parserParameters` against `morphology.compoundRules`.
 - `exceptionFeatures`/`fromExceptionFeatures`/`toExceptionFeatures` on MSAs and compound-rule
   constituent requirements, and `requiredRuleFeatures`/`excludedRuleFeatures` on a rewrite rule's
@@ -578,7 +580,7 @@ carries.
 It deliberately does **not** check (because this format has no canonical registry to check
 against):
 
-- `EntryRef.variantEntryTypes`/`complexEntryTypes` — may reference either a `LexEntryInflType`
+- `EntryRef.variant_entry_types`/`complex_entry_types` — may reference either a `LexEntryInflType`
   or a plain `LexEntryType` possibility, the latter not enumerated anywhere in this format.
 - The raw text inside `Environment.representation` and `RuleMapping::InsertSegments.text` — these
   are opaque strings re-tokenized by the compiler (T3), not structured references this crate can

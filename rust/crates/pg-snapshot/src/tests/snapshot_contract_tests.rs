@@ -261,7 +261,7 @@ fn grammar_hash_changes_when_lexicon_changes() {
 fn grammar_hash_changes_when_version_changes() {
     let snap_a = sample_snapshot();
     let mut snap_b = sample_snapshot();
-    snap_b.version = 2;
+    snap_b.version = 3;
     assert_ne!(snap_a.grammar_hash(), snap_b.grammar_hash());
 }
 
@@ -349,6 +349,19 @@ fn from_json_rejects_wrong_format_tag() {
     let json = snap.to_json();
     let err = Snapshot::from_json(&json).unwrap_err();
     assert!(matches!(err, SnapshotError::UnknownFormat { found } if found == "some-other-format"));
+}
+
+#[test]
+fn a_version_1_snapshot_with_an_entry_ref_reports_the_version_not_a_missing_field() {
+    let json = r#"{"format":"pangloss-project","version":1,"lexicon":{"entries":[{"entryRefs":[{"kind":"variant","guid":"g","component_lexemes":[],"variant_entry_types":[]}]}]}}"#;
+    let err = Snapshot::from_json(json).unwrap_err();
+    assert!(matches!(
+        err,
+        SnapshotError::UnsupportedVersion { found: 1 }
+    ));
+    let message = err.to_string();
+    assert!(message.contains("format 1") && message.contains("reads format 2"));
+    assert!(message.contains("pangloss import"));
 }
 
 #[test]

@@ -1,0 +1,1 @@
+- Facts `entry_ref.ref_kind` is now FieldWorks' `LexEntryRef.RefType`, so a complex-form ref with no types reads `complex_form` instead of `variant` (#607). Facts schema stays 10, which is unreleased. The snapshot format is now version 2: every `EntryRef` carries a required `refType`, and version 1 snapshots are no longer read.

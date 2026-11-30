@@ -300,11 +300,23 @@ pub struct Sense {
     pub msa: Option<Guid>,
 }
 
+/// FieldWorks' own classification of a `LexEntryRef`, from its `RefType` field (`krtVariant` 0, `krtComplexForm` 1).
+/// Independent of which type lists are populated, so a complex-form ref with no types is still `ComplexForm`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RefType {
+    /// ← `LexEntryRef.RefType` 0.
+    Variant,
+    /// ← `LexEntryRef.RefType` 1.
+    ComplexForm,
+}
+
 /// A link from a variant or complex-form entry to the entry/entries it relates to.
 /// ← `LexEntryRef`, discriminated on whether `VariantEntryTypesRS` or `ComplexEntryTypesRS` was
 /// populated (a `LexEntryRef` can in principle carry both, but FieldWorks UI treats them as
 /// mutually exclusive per `MasterLCModel.xml`'s `LexEntryRef` doc; `pg-fwdata` must pick a
-/// `kind` when both are non-empty, defaulting to `Variant`).
+/// `kind` when both are non-empty, defaulting to `Variant`). `ref_type` carries FieldWorks'
+/// own `RefType` separately, because the compiler follows the type lists as `HCLoader` does.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum EntryRef {
@@ -314,6 +326,8 @@ pub enum EntryRef {
     /// MSAs instead of its own (absent) senses.
     Variant {
         guid: Guid,
+        /// ← `LexEntryRef.RefType`.
+        ref_type: RefType,
         /// ← `LexEntryRef.ComponentLexemesRS` — for variants, the main entry/sense this is a
         /// variant of. Each guid is a `LexEntry` or a `Sense` guid (LCM's `CmObject` union);
         /// resolvers must check both.
@@ -331,6 +345,8 @@ pub enum EntryRef {
     /// The compiler therefore builds a variant from this shape exactly as from `Variant { variant_entry_types: [] }`.
     ComplexForm {
         guid: Guid,
+        /// ← `LexEntryRef.RefType`.
+        ref_type: RefType,
         /// ← `LexEntryRef.ComponentLexemesRS` — the components making up this complex form.
         component_lexemes: Vec<Guid>,
         /// ← `LexEntryRef.ComplexEntryTypesRS`.
@@ -343,6 +359,13 @@ impl EntryRef {
     pub fn guid(&self) -> &str {
         match self {
             Self::Variant { guid, .. } | Self::ComplexForm { guid, .. } => guid,
+        }
+    }
+
+    /// FieldWorks' `RefType` for this ref, whichever kind its type lists make it.
+    pub fn ref_type(&self) -> RefType {
+        match self {
+            Self::Variant { ref_type, .. } | Self::ComplexForm { ref_type, .. } => *ref_type,
         }
     }
 
@@ -372,3 +395,6 @@ impl EntryRef {
 
 #[cfg(test)]
 mod msa_class_tests;
+
+#[cfg(test)]
+mod ref_type_tests;

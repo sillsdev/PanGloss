@@ -7,7 +7,7 @@ use pg_snapshot::feature::{
     FeatureValueSymbol,
 };
 use pg_snapshot::lexicon::{
-    AffixProcess, Allomorph, EntryRef, LexEntry, Lexicon, Msa, RuleMapping, Sense,
+    AffixProcess, Allomorph, EntryRef, LexEntry, Lexicon, Msa, RefType, RuleMapping, Sense,
 };
 use pg_snapshot::morphology::{
     AdhocProhibition, Adjacency, AffixSlot, AffixTemplate, CompoundConstituentRequirement,
@@ -1871,11 +1871,11 @@ fn unsupported_context_and_snapshot_versions_publish_nothing() {
         Err(FactsError::UnsupportedContextVersion(2))
     ));
     let mut snapshot_v2: serde_json::Value = serde_json::from_slice(&source).unwrap();
-    snapshot_v2["version"] = serde_json::json!(2);
+    snapshot_v2["version"] = serde_json::json!(3);
     let snapshot_v2 = serde_json::to_vec(&snapshot_v2).unwrap();
     assert!(matches!(
         build(&output, &snapshot_v2, context()),
-        Err(FactsError::UnsupportedSnapshotVersion(2))
+        Err(FactsError::UnsupportedSnapshotVersion(3))
     ));
     assert!(!output.exists());
 }
@@ -4712,6 +4712,7 @@ fn variant_links_name_component_and_types() {
     let mut source = snapshot();
     source.morphology.lex_entry_infl_types = vec![infl_type(Vec::new(), None)];
     entry_mut(&mut source, ENTRY_ROOT_TWO).entry_refs = vec![EntryRef::Variant {
+        ref_type: RefType::Variant,
         guid: VARIANT_REF.into(),
         component_lexemes: vec![
             SENSE_ROOT.into(),
@@ -4765,6 +4766,7 @@ fn variant_links_name_component_and_types() {
 fn complex_form_links_are_published_only_for_sense_less_entries() {
     let mut source = snapshot();
     let complex = |guid: &str| EntryRef::ComplexForm {
+        ref_type: RefType::ComplexForm,
         guid: guid.into(),
         component_lexemes: vec![ENTRY_ROOT.into()],
         complex_entry_types: vec![PLAIN_VARIANT_TYPE.into()],
@@ -4823,16 +4825,19 @@ fn entry_ref_source() -> Snapshot {
     source.morphology.lex_entry_infl_types = vec![infl_type(Vec::new(), None)];
     entry_mut(&mut source, ENTRY_ROOT_TWO).entry_refs = vec![
         EntryRef::Variant {
+            ref_type: RefType::Variant,
             guid: REF_EMPTY.into(),
             component_lexemes: Vec::new(),
             variant_entry_types: Vec::new(),
         },
         EntryRef::Variant {
+            ref_type: RefType::Variant,
             guid: REF_TYPES_ONLY.into(),
             component_lexemes: Vec::new(),
             variant_entry_types: vec![INFL_TYPE.into(), PLAIN_VARIANT_TYPE.into()],
         },
         EntryRef::Variant {
+            ref_type: RefType::Variant,
             guid: REF_NORMAL.into(),
             component_lexemes: vec![ENTRY_ROOT.into()],
             variant_entry_types: vec![PLAIN_VARIANT_TYPE.into()],
@@ -4844,6 +4849,7 @@ fn entry_ref_source() -> Snapshot {
         "the complex-form owner has senses"
     );
     sensed.entry_refs = vec![EntryRef::ComplexForm {
+        ref_type: RefType::ComplexForm,
         guid: REF_COMPLEX_ON_SENSED.into(),
         component_lexemes: vec![ENTRY_ROOT_TWO.into(), UNRESOLVED_COMPONENT.into()],
         complex_entry_types: vec![PLAIN_VARIANT_TYPE.into()],
@@ -4888,11 +4894,13 @@ fn complex_form_refs_on_a_sense_less_entry_have_rows_published_as_variant() {
         entry.senses.clear();
         entry.entry_refs = vec![
             EntryRef::ComplexForm {
+                ref_type: RefType::ComplexForm,
                 guid: REF_NORMAL.into(),
                 component_lexemes: vec![ENTRY_ROOT.into()],
                 complex_entry_types: vec![PLAIN_VARIANT_TYPE.into()],
             },
             EntryRef::ComplexForm {
+                ref_type: RefType::ComplexForm,
                 guid: REF_EMPTY.into(),
                 component_lexemes: Vec::new(),
                 complex_entry_types: vec![PLAIN_VARIANT_TYPE.into()],
@@ -4919,6 +4927,48 @@ fn complex_form_refs_on_a_sense_less_entry_have_rows_published_as_variant() {
         ];
         expected.sort();
         assert_eq!(rows, expected, "light={light}");
+    }
+}
+
+#[test]
+fn ref_kind_is_the_ref_type_even_when_a_ref_has_no_types() {
+    let mut source = snapshot();
+    entry_mut(&mut source, ENTRY_ROOT_TWO).entry_refs = vec![
+        EntryRef::Variant {
+            ref_type: RefType::ComplexForm,
+            guid: REF_EMPTY.into(),
+            component_lexemes: vec![ENTRY_ROOT.into()],
+            variant_entry_types: Vec::new(),
+        },
+        EntryRef::Variant {
+            ref_type: RefType::Variant,
+            guid: REF_NORMAL.into(),
+            component_lexemes: vec![ENTRY_ROOT.into()],
+            variant_entry_types: Vec::new(),
+        },
+    ];
+    let bytes = serde_json::to_vec(&source).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    for light in [false, true] {
+        let path = temp.path().join(format!("ref-type-{light}.sqlite"));
+        build_as(&path, &bytes, light).unwrap();
+        let db = Connection::open(path).unwrap();
+        let mut rows: Vec<(String, String)> = db
+            .prepare("SELECT ref_guid, ref_kind FROM entry_ref")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        rows.sort();
+        assert_eq!(
+            rows,
+            vec![
+                (REF_EMPTY.to_string(), "complex_form".to_string()),
+                (REF_NORMAL.to_string(), "variant".to_string()),
+            ],
+            "light={light}"
+        );
     }
 }
 
@@ -5985,6 +6035,7 @@ fn reference_snapshot() -> Snapshot {
         slots: vec![SLOT_PREFIX.into()],
     }];
     source.lexicon.entries[1].entry_refs = vec![EntryRef::Variant {
+        ref_type: RefType::Variant,
         guid: REFERENCE_VARIANT_LINK.into(),
         component_lexemes: vec![ENTRY_ROOT.into(), SENSE_ROOT.into()],
         variant_entry_types: vec![INFL_TYPE.into(), VARIANT_TYPE.into()],

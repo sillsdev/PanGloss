@@ -125,6 +125,23 @@ impl<'a> Ctx<'a> {
         subject
     }
 
+    /// Records an issue about output that is kept, with a warning of the same code, leaving the inventory status unchanged.
+    pub(crate) fn note_with_warning(
+        &mut self,
+        class: IssueClass,
+        source: Option<SourceRef>,
+        warning: Warning,
+    ) {
+        self.warnings.push(warning.clone());
+        self.recorder.noted(pg_snapshot::ConversionIssue {
+            code: ImportWarningCode::from_wire_or_unregistered(&warning.code),
+            class,
+            source,
+            fatal: false,
+            message: warning.message,
+        });
+    }
+
     pub(crate) fn reject_with_warning(
         &mut self,
         key: InventoryKey,

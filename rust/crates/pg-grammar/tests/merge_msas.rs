@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use pg_snapshot::lexicon::{Allomorph, EntryRef, EqualMsas, LexEntry, Lexicon, Msa, Sense};
+use pg_snapshot::lexicon::{
+    Allomorph, EntryRef, EqualMsas, LexEntry, Lexicon, Msa, RefType, Sense,
+};
 use pg_snapshot::morphology::{AdhocProhibition, Adjacency, MorphType, Morphology, PartOfSpeech};
 use pg_snapshot::phonology::{BoundaryMarker, Phoneme, Phonology};
 use pg_snapshot::project::Project;
@@ -87,6 +89,7 @@ fn entry(
 fn variant(guid: &str, morph_type: MorphType, form: &str, component: &str) -> LexEntry {
     LexEntry {
         entry_refs: vec![EntryRef::Variant {
+            ref_type: RefType::Variant,
             guid: format!("ref-{guid}"),
             component_lexemes: vec![component.to_string()],
             variant_entry_types: Vec::new(),
