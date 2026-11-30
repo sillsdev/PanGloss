@@ -40,6 +40,8 @@ tree, meant for a person reading a terminal rather than a program or a model rea
 in the tree differs between the two — `text` and `json` are two renderings of the same underlying
 trace.
 
+With `--trace-format text` (the default) stdout carries a `work:\t<W> of <N>` line right after the signature (and `guessed:`) line, for every word, finished or stopped: `W` is the word's work steps, the count `--work-cap` bounds (`N`, or `unbounded`), so a lane can see how close a word came to the cap. A word that stops at the cap reports `W` at or just above `N`. It is a traced parse's count, which can differ from an untraced one (see below); `--trace-format json` keeps its bytes, and its `--trace-details` document carries the count as `search.workSteps`. For untraced counts use `batch --work-columns` or the serve `workSteps` response field.
+
 Tracing exists only on `parse`, one word per invocation. `batch` — the many-words-at-once command
 — cannot trace. `parse --trace` accepts `--work-cap` and `--word-timeout-ms`, and reports whether either limit fired in the details envelope.
 ## A traced parse is not the same search as an ordinary one
