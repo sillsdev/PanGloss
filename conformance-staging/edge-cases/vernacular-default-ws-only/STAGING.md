@@ -8,6 +8,8 @@ Synthetic. Pins that an allomorph with no form in the project's default vernacul
 
 ## Oracle and limits
 
+Oracle: C# hc.dll (founding oracle) at Machine `ba6dfa106feaee1b6f6dd1529a0644053d9dd145`, hc-conformance self-check on the hand-filtered `grammar.xml` (the grammar HCLoader would emit, written by hand); it passes, so it witnesses the expected parses, not the writing-system rule, which rests on the HCLoader source cites.
+
 Graduation: the staged `words.yaml` states `fieldworks_producible: true` as this repo's gate requires; the suite dropped that key, so the PR omits it. The PR carries `grammar.xml` and `words.yaml` only; the suite requires a LibLCM-authored witness for a `fieldworks/` directory and this project is hand-written. `words.yaml` rows are hc.dll's output on `grammar.xml` at the Machine pin (hc-conformance self-check). HC-XML carries no writing systems, so the C# replay cannot see the project. The project is hand-written, not LibLCM-authored, and C# FieldWorks has not loaded it; that the HCLoader output omits `da` and `-da` rests on the HCLoader source cited above.
 
 upstream: https://github.com/sillsdev/fieldworks-parser-conformance/pull/96
