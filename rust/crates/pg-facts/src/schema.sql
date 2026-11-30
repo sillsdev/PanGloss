@@ -236,7 +236,7 @@ CREATE TABLE sense_text (
 ) WITHOUT ROWID;
 
 -- One row per LexEntryRef of every entry, of either kind, with or without components or types.
--- ref_kind follows the snapshot: 'complex_form' only when the ref has complex types and no variant types.
+-- ref_kind follows the snapshot, not RefType: a complex-form ref with no types is 'variant'.
 -- published_as_variant is 1 when entry_variant and entry_variant_type carry the ref's links.
 CREATE TABLE entry_ref (
     entry_guid TEXT NOT NULL COLLATE BINARY REFERENCES lex_entry(guid),

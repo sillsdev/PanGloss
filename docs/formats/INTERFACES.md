@@ -84,7 +84,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 | parse-analysis | v1 | `docs/parse-analysis-format.md` |
 | grammar-health | 5 | `docs/grammar-diagnostics.md` |
 | stats cache | 13/14, counters 8 | [stats-cache.md](stats-cache.md) |
-| facts | 9, context 1, stats-manifest 2 | `docs/grammar-facts-format.md` |
+| facts | 10, context 1, stats-manifest 2 | `docs/grammar-facts-format.md` |
 | export-hc-xml | `pangloss.export-hc-xml` 1 | [export-hc-xml.md](export-hc-xml.md) |
 | snapshot | version 1, schemaVersion 2 | `docs/snapshot-format.md` |
 | text analysis | | `docs/text-analysis-format.md` |

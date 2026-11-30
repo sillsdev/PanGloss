@@ -4880,6 +4880,48 @@ fn every_entry_ref_has_one_row_in_full_and_light_facts() {
     }
 }
 
+#[test]
+fn complex_form_refs_on_a_sense_less_entry_have_rows_published_as_variant() {
+    let mut source = snapshot();
+    {
+        let entry = entry_mut(&mut source, ENTRY_ROOT_TWO);
+        entry.senses.clear();
+        entry.entry_refs = vec![
+            EntryRef::ComplexForm {
+                guid: REF_NORMAL.into(),
+                component_lexemes: vec![ENTRY_ROOT.into()],
+                complex_entry_types: vec![PLAIN_VARIANT_TYPE.into()],
+            },
+            EntryRef::ComplexForm {
+                guid: REF_EMPTY.into(),
+                component_lexemes: Vec::new(),
+                complex_entry_types: vec![PLAIN_VARIANT_TYPE.into()],
+            },
+        ];
+    }
+    let bytes = serde_json::to_vec(&source).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    for light in [false, true] {
+        let path = temp.path().join(format!("complex-{light}.sqlite"));
+        build_as(&path, &bytes, light).unwrap();
+        let db = Connection::open(path).unwrap();
+        let mut rows: Vec<String> = db
+            .prepare("SELECT ref_guid || ' ' || ref_kind || ' ' || component_count || ' ' || variant_type_count || ' ' || complex_type_count || ' ' || published_as_variant FROM entry_ref")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        rows.sort();
+        let mut expected = vec![
+            format!("{REF_NORMAL} complex_form 1 0 1 1"),
+            format!("{REF_EMPTY} complex_form 0 0 1 1"),
+        ];
+        expected.sort();
+        assert_eq!(rows, expected, "light={light}");
+    }
+}
+
 const ENV_SIDE_C_RIGHT: &str = "00000000-0000-0000-0000-0000000000b1";
 const ENV_SIDE_CONSONANT_RIGHT: &str = "00000000-0000-0000-0000-0000000000b2";
 const ENV_SIDE_V_SPACED: &str = "00000000-0000-0000-0000-0000000000b3";

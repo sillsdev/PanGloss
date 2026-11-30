@@ -1,7 +1,7 @@
 # PanGloss grammar facts format (v10)
 
 **Format:** `pangloss-grammar-facts`. **SQLite application ID:** `1346848321` (`0x50474641`, `PGFA`).
-**Schema version:** `9`. The executable DDL is [schema.sql](../rust/crates/pg-facts/src/schema.sql).
+**Schema version:** `10`. The executable DDL is [schema.sql](../rust/crates/pg-facts/src/schema.sql).
 
 ## Changes from v4
 
@@ -415,7 +415,7 @@ category, class, slot, MSA, allomorph and prohibition references remain visible.
 | `lex_entry_infl_type` | `guid`, `name`, `abbreviation`, and nullable `fs_id` for the type's inflection features (owner `inflType`, role `features`). Gloss prepend and append are display-only and not published. |
 | `lex_entry_infl_type_slot` | `(infl_type_guid, ordinal)`, `slot_guid`; the slots the irregular form fills, in source order. The slot has no foreign key. |
 | `sense` | `sense_guid`, owning `entry_guid`, nullable source `msa_guid`. The MSA target is not a foreign key. |
-| `entry_ref` | `(entry_guid, ref_guid)`, `ordinal` (position among the entry's refs), `ref_kind`, `component_count` (`ComponentLexemes`), `variant_type_count` (`VariantEntryTypes`), `complex_type_count` (`ComplexEntryTypes`) and `published_as_variant`. One row per `LexEntryRef`, in full and light files, whatever its kind and even with no components or types. `ref_kind` is `complex_form` when the ref has complex-form types and no variant types, else `variant`, the Snapshot's own classification; FieldWorks' `RefType` is not carried. `published_as_variant` is 1 when the ref's links are in `entry_variant` and `entry_variant_type`: every variant ref, and a complex-form ref of an entry with no senses. |
+| `entry_ref` | `(entry_guid, ref_guid)`, `ordinal` (position among the entry's refs), `ref_kind`, `component_count` (`ComponentLexemes`), `variant_type_count` (`VariantEntryTypes`), `complex_type_count` (`ComplexEntryTypes`) and `published_as_variant`. One row per `LexEntryRef`, in full and light files, whatever its kind and even with no components or types. `ref_kind` is `complex_form` when the ref has complex-form types and no variant types, else `variant`, the Snapshot's own classification. FieldWorks' `RefType` is not carried, so a complex-form ref with no types reads `variant`; filter on `component_count` alone to find any ref with no component. `published_as_variant` is 1 when the ref's links are in `entry_variant` and `entry_variant_type`: every variant ref, and a complex-form ref of an entry with no senses. |
 | `entry_variant` | `(variant_entry_guid, ref_guid, ordinal)`, `component_guid`, and `component_kind` (`entry`, `sense`, or `unresolved`). Each row is one component lexeme of a variant link (`LexEntryRef` with variant types); a component that is neither a loaded entry nor a sense is `unresolved`. A complex-form link (`LexEntryRef` with complex-form types and no variant types) is published too, with no `entry_variant_type` rows, when its entry has no senses, because the compiler then builds it as a variant like `HCLoader`. On an entry with senses it is not published here; `entry_ref` still has its row. |
 | `entry_variant_type` | `(ref_guid, ordinal)`, `type_guid`, and `is_infl_type` (1 when the type is a `lex_entry_infl_type`). This is the only table that holds variant types. |
 | `sense_text` | `(sense_guid, kind, ordinal)`, `writing_system`, `text`; kind is `gloss` or `definition`. The table is `WITHOUT ROWID`. |
