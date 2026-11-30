@@ -5,7 +5,7 @@
 mod build_command_contract;
 #[path = "../case_set_schema.rs"]
 mod case_set_schema;
-#[path = "../producibility_marking_gate.rs"]
-mod producibility_marking_gate;
+#[path = "../retired_ratchet.rs"]
+mod retired_ratchet;
 #[path = "../three_language_case_set_lock.rs"]
 mod three_language_case_set_lock;

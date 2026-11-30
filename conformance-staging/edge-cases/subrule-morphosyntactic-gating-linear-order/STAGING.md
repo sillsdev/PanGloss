@@ -9,3 +9,5 @@ verdict for a grammar whose only characteristic is subrule gating, so it needs t
 
 It is a `local_regression`: it is not proposed upstream and must not graduate. The graduation guard
 forbids one name in both roots, which is why this copy has its own name.
+
+Oracle: founding-oracle machine-commit=aab4c59819adb7b366915e09df2fb28c62b8c03a (bytes of the oracle pin's own fixture)

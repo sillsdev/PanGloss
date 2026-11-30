@@ -1,4 +1,3 @@
-# oracle-provenance: forward-synthesis
 # (Forward-derived expectations, hand-traced below; NOT recorded from hc.dll.)
 # C# fails `nui` and `mu+i` (sillsdev/machine issue 520); PanGloss fixed the gap. This
 # fixture records the independently justified forward-synthesis answer. Until the C# fix lands,
@@ -24,7 +23,6 @@ sources:
   - "sillsdev/machine issue 520"
   - "sillsdev/PanGloss issue 28"
 requires: [phonology]
-fieldworks_producible: true
 words:
   - word: nui
     note: Simple metathesis word, blocked today by the unrelated posDel-scoped h deletion.

@@ -40,9 +40,18 @@ fn accounted_pruning(report: &Value, label: &str) -> Value {
     pruning.clone()
 }
 
+/// The suite's copy of a case, or the frozen pre-merge copy when the suite has merged it away.
+fn suite_dir(fixture: &str) -> String {
+    if repo_file(&format!("conformance/{fixture}")).is_dir() {
+        format!("conformance/{fixture}")
+    } else {
+        format!("conformance-retired/{fixture}")
+    }
+}
+
 fn word_file(fixture: &str, root: &Path) -> PathBuf {
     word_file_from(
-        &format!("conformance/{fixture}/words.yaml"),
+        &format!("{}/words.yaml", suite_dir(fixture)),
         fixture,
         root,
         |words| words,
@@ -71,7 +80,7 @@ fn word_file_from(
 fn run_fixture(fixture: &str, root: &Path) -> Value {
     let out = root.join(fixture.replace('/', "-"));
     let words = word_file(fixture, root);
-    let grammar = repo_file(&format!("conformance/{fixture}/grammar.xml"));
+    let grammar = repo_file(&format!("{}/grammar.xml", suite_dir(fixture)));
     let status = Command::new(env!("CARGO_BIN_EXE_pangloss"))
         .args([
             "recipe-optimize",

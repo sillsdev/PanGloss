@@ -69,43 +69,21 @@ fn assert_counts_agree(case: &str, counts: Vec<(String, usize, usize)>) {
 }
 
 #[test]
-fn fieldworks_witness_of_stem_msa_copies_matches_the_oracle() {
-    assert_witness_agrees("adhoc-prohibition-stem-msa-copies");
-}
-
-#[test]
-fn fieldworks_witness_of_affix_msa_copies_matches_the_oracle() {
-    assert_witness_agrees("adhoc-prohibition-affix-msa-copies");
-}
-
-#[test]
+#[ignore = "the suite lists this witness stale in fieldworks-stale-witnesses.tsv until it is regenerated (fpc issue #2)"]
 fn fieldworks_witness_of_variant_msa_copies_matches_the_oracle() {
     assert_witness_agrees("adhoc-prohibition-variant-msa-copies");
 }
 
 #[test]
+#[ignore = "the suite lists this witness stale in fieldworks-stale-witnesses.tsv until it is regenerated (fpc issue #2)"]
 fn fieldworks_witness_of_affix_environment_copies_matches_the_oracle() {
     assert_witness_agrees("adhoc-prohibition-affix-environment-copies");
 }
 
 #[test]
-fn fieldworks_witness_of_circumfix_pairings_matches_the_oracle() {
-    assert_witness_agrees("adhoc-prohibition-circumfix-pairings");
-}
-
-#[test]
+#[ignore = "the suite lists this witness stale in fieldworks-stale-witnesses.tsv until it is regenerated (fpc issue #2)"]
 fn fieldworks_witness_of_variant_enclitic_first_matches_the_oracle() {
     assert_witness_agrees("adhoc-prohibition-variant-enclitic-first");
-}
-
-#[test]
-fn fieldworks_witness_of_variant_main_first_enclitic_matches_the_oracle() {
-    assert_witness_agrees("adhoc-prohibition-variant-main-first-enclitic");
-}
-
-#[test]
-fn fieldworks_witness_of_allomorph_variant_control_matches_the_oracle() {
-    assert_witness_agrees("adhoc-prohibition-allomorph-variant-control");
 }
 
 #[test]

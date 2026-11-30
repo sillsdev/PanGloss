@@ -59,3 +59,5 @@ this fixture's `grammar.xml` + `words.yaml`, materialized under a throwaway `edg
 mirror since `Fixture.DiscoverAll` only scans `languages`/`edge-cases` (the real files here were
 never moved): PASS -- every word's signature and traced `rules:` list matched. `words.yaml` now
 carries `# oracle-provenance: founding-oracle`.
+
+Oracle: founding-oracle machine-commit=caa4ddde8782557c6fb58cac57e4761ffcafc2a6 verified-date=2026-09-02

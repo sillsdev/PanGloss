@@ -37,7 +37,7 @@ pub const UPSTREAM_VARIANT_TAG_EXTENSIONS: &[(&str, pg_foma::capability::Constru
         pg_foma::capability::ConstructVariant::ReduplicationPeel,
     ),
     (
-        "machine:edge-cases/circumfix-reduplication-precedence",
+        "machine:edge-cases/circumfix-infix-interior-action-precedence",
         pg_foma::capability::ConstructVariant::ReduplicationStructural,
     ),
 ];
@@ -95,13 +95,18 @@ pub fn coverage_for_grammar(label: &str, grammar: &Grammar, words: &WordsYaml) -
                 ));
             } else if passing {
                 report.passing_constructs.insert((*tag).clone());
+                if let Some((parent, _)) = tag.split_once(" > ") {
+                    report.passing_constructs.insert(parent.to_string());
+                }
             }
         }
         for &(fixture_label, variant) in UPSTREAM_VARIANT_TAG_EXTENSIONS {
             if label == fixture_label
                 && tags.iter().any(|tag| {
-                    crate::conformance_coverage::construct_ids_for(variant.kind())
-                        .contains(&tag.as_str())
+                    let parent = tag
+                        .split_once(" > ")
+                        .map_or(tag.as_str(), |(parent, _)| parent);
+                    crate::conformance_coverage::construct_ids_for(variant.kind()).contains(&parent)
                 })
             {
                 if !variants.contains(&variant) {

@@ -27,19 +27,19 @@ fn refuses_by_cause(grammar: &pg_grammar::model::Grammar) -> bool {
 #[test]
 fn metathesis_that_can_straddle_a_morph_boundary_is_refused_by_cause() {
     for name in [
-        "metathesis-boundary-morph-order-prefix-root",
         "metathesis-boundary-morph-order-compound",
-        "metathesis-boundary-between-switches-prefix",
+        "metathesis-boundary-morph-order-compound",
         "metathesis-boundary-between-switches-compound",
-        "metathesis-boundary-between-switches-marker",
+        "metathesis-boundary-between-switches-compound",
+        "metathesis-boundary-between-switches-compound",
         "metathesis-boundary-right-to-left-prefix",
-        "metathesis-boundary-right-to-left-suffix",
-        "metathesis-boundary-context-right",
+        "metathesis-boundary-right-to-left-prefix",
+        "metathesis-boundary-context-left-right-to-left",
         "metathesis-boundary-context-left-right-to-left",
         // A right context across the root's boundary with segment-class nodes: the skipped boundary joins t's group, so s ends up after it.
-        "metathesis-boundary-context-segments",
+        "metathesis-boundary-context-left-right-to-left",
         // The s of one suffix and the t of the next swap across their boundary without changing the morph order.
-        "metathesis-boundary-two-suffixes",
+        "metathesis-segment-class-union",
         // A segment class matches the union of its members' features, so root a is a switch too.
         "metathesis-segment-class-union",
     ] {

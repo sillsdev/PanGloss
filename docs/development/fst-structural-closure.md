@@ -82,17 +82,17 @@ cap, not the structural limit) and 440,752 bytes charged (2.6% of the default);
 | machine:languages/templatic-root-modification | 90 | 26,184 | 63 |
 | staging:edge-cases/unordered-independent-affix-sites | 66 | 14,968 | 15 |
 | machine:edge-cases/truncate-morphotactic | 33 | 13,928 | 15 |
-| machine:edge-cases/truncate-morphotactic-identity | 33 | 13,928 | 15 |
+| machine:edge-cases/truncate-morphotactic-copy-u | 33 | 13,928 | 15 |
 | machine:edge-cases/circumfix-cross-product-and-infix-drop | 27 | 8,488 | 6 |
-| machine:edge-cases/truncate-morphotactic-subsumption | 10 | 4,848 | 6 |
+| machine:edge-cases/truncate-morphotactic-copy-u | 10 | 4,848 | 6 |
 | machine:edge-cases/clitic-flex-layout-blocking-morphology | 9 | 1,848 | 8 |
 | machine:languages/metathesis-phase-isolation | 9 | 8,024 | 19 |
 | staging:edge-cases/backend-ordered-generic | 9 | 8,024 | 19 |
 | staging:edge-cases/feature-system-breadth | 9 | 6,872 | 9 |
 | machine:edge-cases/circumfix-conditioned-halves | 4 | 3,520 | 4 |
-| machine:edge-cases/adhoc-prohibition-circumfix-pairings | 3 | 10,560 | 3 |
+| machine:edge-cases/adhoc-prohibition-affix-environment-copies | 3 | 10,560 | 3 |
 | machine:edge-cases/process-morphology-in-place-mutation | 3 | 840 | 3 |
-| eight grammars (circumfix-in-template-slot, circumfix-infix-interior-action-precedence, circumfix-non-first-allomorph-selection, circumfix-reduplication-precedence, subrule-morphosyntactic-gating, and staging pos-scoped-deletion-blocks-metathesis, subrule-morphosyntactic-gating-linear-order, zero-width-morpheme-identity-stability: 8 in all) | 1 each | 856 to 1,752 | 1 to 4 |
+| eight grammars (circumfix-in-template-slot, circumfix-infix-interior-action-precedence, circumfix-infix-interior-action-precedence, circumfix-infix-interior-action-precedence, subrule-morphosyntactic-gating, and staging pos-scoped-deletion-blocks-metathesis, subrule-morphosyntactic-gating-linear-order, zero-width-morpheme-identity-stability: 8 in all) | 1 each | 856 to 1,752 | 1 to 4 |
 
 ### Main five
 

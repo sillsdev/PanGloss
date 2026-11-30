@@ -87,3 +87,5 @@ Not yet proposed upstream (no `sillsdev/machine` PR opened). This fixture's dire
 third file (`filter-expectation.json`) that the upstream fixture contract does not define, so
 graduation means contributing `grammar.xml` + `words.yaml` under
 `conformance/edge-cases/<name>/` and leaving the expectation file behind here.
+
+Oracle: founding-oracle machine-commit=caa4ddde8782557c6fb58cac57e4761ffcafc2a6 verified-date=2026-09-02

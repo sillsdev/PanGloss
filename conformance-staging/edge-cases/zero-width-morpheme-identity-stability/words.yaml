@@ -1,4 +1,3 @@
-# oracle-provenance: forward-synthesis
 # Mixed in practice -- sag, sagu, and sagi are oracle-recorded: verified against 50 fresh-process
 # runs of hc.dll (via conformance/adapters/hc-dotnet-wrapper.sh batch, built from this worktree at
 # f150e2a0) and agreed on every run. sagui's signatures are NOT oracle-recorded -- they are hand-derived
@@ -84,7 +83,6 @@ sources:
   - "https://github.com/sillsdev/machine/issues/506"
   - "tests/SIL.Machine.Morphology.HermitCrab.Tests/ZeroWidthMorphemeIdentityStabilityTests.cs"
 requires: []
-fieldworks_producible: true
 words:
   - word: sag
     note: >-

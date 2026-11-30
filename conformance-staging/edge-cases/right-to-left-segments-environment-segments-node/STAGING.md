@@ -119,3 +119,22 @@ has been filled in from the oracle's own trace (`[prRtlSegEnv]`). `words.yaml`'s
 
 Not proposed upstream: the suite already has a differently shaped `right-to-left-segments-environment`, and this
 copy exists to keep the `<Segments>` right-environment shape pinned here.
+
+## Why FieldWorks cannot produce this
+
+PERMANENTLY KEEP-ENGINE-ONLY, not a temporary or deferred verdict (re-examined 2026-09-16): the
+surface behaviour (a rewrite gated on one literal right-adjacent segment) is reachable through an
+IPhSimpleContextSeg context, but that lowers to a Constraint node and never touches the Segments-
+node lowering this fixture exists to pin; rewriting it that way would keep the words and lose the
+coverage. Exercises Segments.characterDefinitionTable: an inline literal Segments node with an
+explicit table reference sits inside a phonological rule's RightEnvironment PhoneticTemplate.
+HCLoader builds exactly one CharacterDefinitionTable per grammar (HCLoader.cs:204,2669-2742), and
+its generic LoadPatternNode (HCLoader.cs:2313-2391) -- the same function used for every RewriteRule
+LHS/RHS/environment context (HCLoader.cs:2036,2063,2079-2094) -- only ever builds pattern nodes from
+typed LibLCM contexts (IPhSimpleContextNC/Seg, IPhIterationContext, IPhSequenceContext), never from
+a re-parsed literal PhoneticShape string needing characterDefinitionTable resolution. Same
+underlying gap as Segments.characterDefinitionTable/InsertSegments.characterDefinitionTable (both No
+in fieldworks-producibility.tsv): an explicit table reference on a Segments node -- same table or
+not -- has no FieldWorks source.
+
+Oracle: founding-oracle

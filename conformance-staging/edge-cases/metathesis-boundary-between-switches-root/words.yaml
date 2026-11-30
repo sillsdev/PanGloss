@@ -1,8 +1,5 @@
-# oracle-provenance: founding-oracle machine-commit=1ddef2bd verified-date=2026-11-19
 language: MetathesisBoundaryBetweenSwitchesRoot
 requires: [phonology]
-fieldworks_producible: false
-fieldworks_producible_notes: "row 29 of fieldworks-cannot-say.md: a root spells + between two of its own segments, which HCLoader does not write"
 words:
   - word: "p"
     note: >-

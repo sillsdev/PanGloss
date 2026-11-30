@@ -1192,10 +1192,6 @@ fn mpr_wide_oracle_fixture_loads_every_distinct_feature() {
     let fixture =
         pg_conformance_fixtures::require_fixture("edge-cases", "mpr-wide-inflection-classes");
     let words = fixture.load_words_yaml();
-    assert_eq!(
-        fixture.oracle_provenance(),
-        Some(pg_conformance_fixtures::OracleProvenance::FoundingOracle)
-    );
     assert_eq!(words.words.len(), 74);
     assert_eq!(words.words.iter().filter(|w| w.expect_fail).count(), 49);
     assert!(words.skip_in_generic_replay().is_none());

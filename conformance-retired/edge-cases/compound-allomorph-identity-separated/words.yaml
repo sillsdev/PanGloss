@@ -1,0 +1,117 @@
+# oracle-provenance: founding-oracle Machine e63b8863d37d3189c2b11fcaf9d43be74962ad70 (hc-conformance self-check, --propose; every signature is what C# returned on 2026-11-19, none taken from PanGloss staging)
+language: CompoundIdentity
+requires: []
+words:
+  - word: a
+    note: "C# returns 1 analysis (ROOT|a): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|a"
+        rules: []
+  - word: p
+    note: "C# returns 1 analysis (ROOT|p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|p"
+        rules: []
+  - word: pa
+    note: "C# returns 2 analyses (PRE+ROOT|p(^0)?a; ROOT+ROOT|pa): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+ROOT|p(^0)?a"
+        rules: ["PRE"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+      - signature: "ROOT+ROOT|pa"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: pp
+    note: "C# returns 2 analyses (PRE+ROOT|p(^0)?p; ROOT|pp): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+ROOT|p(^0)?p"
+        rules: ["PRE"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+      - signature: "ROOT|pp"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: aa
+    note: "C# returns 1 analysis (ROOT|aa): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|aa"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: ap
+    note: "C# returns 1 analysis (ROOT+ROOT|ap): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT+ROOT|ap"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: ppa
+    note: "C# returns 2 analyses (PRE+ROOT+ROOT|p(^0)?pa): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+ROOT+ROOT|p(^0)?pa"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+ROOT+ROOT|p(^0)?pa"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: pap
+    note: "C# returns 2 analyses (PRE+ROOT+ROOT|p(^0)?ap): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+ROOT+ROOT|p(^0)?ap"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+ROOT+ROOT|p(^0)?ap"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: app
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: pppp
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: apa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: paa
+    note: "C# returns 2 analyses (PRE+ROOT|p(^0)?aa): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+ROOT|p(^0)?aa"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+ROOT|p(^0)?aa"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: ppp
+    note: "C# returns 2 analyses (PRE+ROOT|p(^0)?pp): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+ROOT|p(^0)?pp"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+ROOT|p(^0)?pp"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: aapp
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: aaa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true

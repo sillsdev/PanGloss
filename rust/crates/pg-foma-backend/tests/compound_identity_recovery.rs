@@ -21,7 +21,7 @@ const SAME_SPELLING: &str = "compound-allomorph-identity-same-spelling";
 const ALL: [&str; 5] = [TWO, DISTINCT, SEPARATED, AFFIX, SAME_SPELLING];
 
 fn fixture(name: &str) -> pg_conformance_fixtures::FixtureRef {
-    pg_conformance_fixtures::require_fixture("edge-cases", name)
+    pg_conformance_fixtures::require_pre_merge_fixture("edge-cases", name)
 }
 
 /// The fixture's own words plus every string of length 1..=4 over the two-letter inventory, so the neighbors of each declared word are measured too.

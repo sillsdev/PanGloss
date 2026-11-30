@@ -1,4 +1,3 @@
-# oracle-provenance: founding-oracle machine-commit=aab4c59819adb7b366915e09df2fb28c62b8c03a (bytes of the oracle pin's own fixture)
 # Converted from conformance/loader/n2-default-symbol (v1, removed after the v1->v2 migration's
 # parity proof). grammar.xml is the same file, unmodified.
 #
@@ -28,12 +27,6 @@ inspired_by: ["synthetic loader-semantics probe (not modeling any real language)
 sources:
   - "rust/parity-out/audit/phase2/C-loader-parity.md (Phase-2 audit C finding N2)"
 requires: [phonology]
-fieldworks_producible: false
-fieldworks_producible_notes: >-
-  KEEP-ENGINE-ONLY until the FieldWorks side gains a writer -- a loader gap, NOT a data-model limit. LibLCM CAN express a feature default: FsFeatDefn (base of the FsClosedFeature that stands in for SymbolicFeature) owns a Default property of type FsFeatureSpecification, whose own model comment reads "Feature of number might have a default value of singular" (MasterLCModel.xml:1342-1345). HCLoader simply never reads it. Deleting this fixture would leave SymbolicFeature.defaultSymbol unwitnessed anywhere in the suite, and would also discard the regression that a future writer would need.
-  Exercises SymbolicFeature.defaultSymbol; LoadFeatureSystem (HCLoader.cs:2650-2667) never sets a
-  default value on any SymbolicFeature it builds -- the engine's DefaultSymbolID/DefaultValue has no
-  HCLoader writer.
 words:
   - word: bat
     note: >-

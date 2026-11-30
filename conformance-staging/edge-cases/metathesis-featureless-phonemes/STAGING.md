@@ -9,3 +9,5 @@ Oracle of record: C# `hc-conformance` self-check, sillsdev/machine 4d9b454d, 202
 FieldWorks-producible: yes. A project whose phonemes carry no features and a `PhMetathesisRule` with `StrucChange` `0 2 -1 1 -1` over three segment-list classes (the `fw-metathesis` project of `pg-parse/tests/data` with the identity features removed).
 
 Promotion status: upstream_candidate.
+
+Oracle: founding-oracle

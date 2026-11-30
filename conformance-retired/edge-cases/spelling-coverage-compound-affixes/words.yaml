@@ -1,0 +1,244 @@
+# oracle-provenance: founding-oracle Machine e63b8863d37d3189c2b11fcaf9d43be74962ad70 (hc-conformance self-check, --propose; every signature is what C# returned on 2026-11-19, none taken from PanGloss staging)
+language: SpellingCompoundAffixes
+requires: []
+words:
+  - word: a
+    note: "C# returns 1 analysis (ROOT|[aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|[aá(xy)ei]"
+        rules: []
+  - word: sa
+    note: "C# returns 1 analysis (PRE+ROOT|s[aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+ROOT|s[aá(xy)ei]"
+        rules: ["PRE"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+  - word: ai
+    note: "C# returns 2 analyses (ROOT+SUF|[aá(xy)ei][aá(xy)i]; ROOT|[aá(xy)ei][aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT+SUF|[aá(xy)ei][aá(xy)i]"
+        rules: ["SUF"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+      - signature: "ROOT|[aá(xy)ei][aá(xy)ei]"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: saa
+    note: "C# returns 4 analyses (PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)i]; PRE+ROOT|s[aá(xy)ei][aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)i]"
+        rules: ["PRE", "SUF"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+      - signature: "PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)i]"
+        rules: ["PRE", "SUF"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+      - signature: "PRE+ROOT|s[aá(xy)ei][aá(xy)ei]"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+ROOT|s[aá(xy)ei][aá(xy)ei]"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: aai
+    note: "C# returns 2 analyses (ROOT+SUF|[aá(xy)ei][aá(xy)ei][aá(xy)i]; ROOT+SUF|[aá(xy)ei][aá(xy)i][aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT+SUF|[aá(xy)ei][aá(xy)ei][aá(xy)i]"
+        rules: ["cr1", "SUF"]
+        exercises:
+          - "CompoundingRule"
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+      - signature: "ROOT+SUF|[aá(xy)ei][aá(xy)i][aá(xy)ei]"
+        rules: ["cr1", "SUF"]
+        exercises:
+          - "CompoundingRule"
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+  - word: asa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: aia
+    note: "C# returns 2 analyses (ROOT+SUF|[aá(xy)ei][aá(xy)ei][aá(xy)i]; ROOT+SUF|[aá(xy)ei][aá(xy)i][aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT+SUF|[aá(xy)ei][aá(xy)ei][aá(xy)i]"
+        rules: ["cr1", "SUF"]
+        exercises:
+          - "CompoundingRule"
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+      - signature: "ROOT+SUF|[aá(xy)ei][aá(xy)i][aá(xy)ei]"
+        rules: ["cr1", "SUF"]
+        exercises:
+          - "CompoundingRule"
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+  - word: aiai
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: sasa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: saai
+    note: "C# returns 6 analyses (PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)ei][aá(xy)i]; PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)i][aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)ei][aá(xy)i]"
+        rules: ["PRE", "cr1", "SUF"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)ei][aá(xy)i]"
+        rules: ["PRE", "cr1", "SUF"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)ei][aá(xy)i]"
+        rules: ["PRE", "cr1", "SUF"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)i][aá(xy)ei]"
+        rules: ["PRE", "cr1", "SUF"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)i][aá(xy)ei]"
+        rules: ["PRE", "cr1", "SUF"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)i][aá(xy)ei]"
+        rules: ["PRE", "cr1", "SUF"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: asai
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: aisa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: xy
+    note: "C# returns 1 analysis (ROOT|[aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|[aá(xy)ei]"
+        rules: []
+  - word: sxy
+    note: "C# returns 1 analysis (PRE+ROOT|s[aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+ROOT|s[aá(xy)ei]"
+        rules: ["PRE"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+  - word: xyi
+    note: "C# returns 2 analyses (ROOT+SUF|[aá(xy)ei][aá(xy)i]; ROOT|[aá(xy)ei][aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT+SUF|[aá(xy)ei][aá(xy)i]"
+        rules: ["SUF"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+      - signature: "ROOT|[aá(xy)ei][aá(xy)ei]"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: xysxy
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: xyixy
+    note: "C# returns 2 analyses (ROOT+SUF|[aá(xy)ei][aá(xy)ei][aá(xy)i]; ROOT+SUF|[aá(xy)ei][aá(xy)i][aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT+SUF|[aá(xy)ei][aá(xy)ei][aá(xy)i]"
+        rules: ["cr1", "SUF"]
+        exercises:
+          - "CompoundingRule"
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+      - signature: "ROOT+SUF|[aá(xy)ei][aá(xy)i][aá(xy)ei]"
+        rules: ["cr1", "SUF"]
+        exercises:
+          - "CompoundingRule"
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+  - word: aaa
+    note: "C# returns 2 analyses (ROOT+SUF|[aá(xy)ei][aá(xy)ei][aá(xy)i]; ROOT+SUF|[aá(xy)ei][aá(xy)i][aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT+SUF|[aá(xy)ei][aá(xy)ei][aá(xy)i]"
+        rules: ["cr1", "SUF"]
+        exercises:
+          - "CompoundingRule"
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+      - signature: "ROOT+SUF|[aá(xy)ei][aá(xy)i][aá(xy)ei]"
+        rules: ["cr1", "SUF"]
+        exercises:
+          - "CompoundingRule"
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+  - word: ssa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: aii
+    note: "C# returns 2 analyses (ROOT+SUF|[aá(xy)ei][aá(xy)ei][aá(xy)i]; ROOT+SUF|[aá(xy)ei][aá(xy)i][aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT+SUF|[aá(xy)ei][aá(xy)ei][aá(xy)i]"
+        rules: ["cr1", "SUF"]
+        exercises:
+          - "CompoundingRule"
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+      - signature: "ROOT+SUF|[aá(xy)ei][aá(xy)i][aá(xy)ei]"
+        rules: ["cr1", "SUF"]
+        exercises:
+          - "CompoundingRule"
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+  - word: sai
+    note: "C# returns 4 analyses (PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)i]; PRE+ROOT|s[aá(xy)ei][aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)i]"
+        rules: ["PRE", "SUF"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+      - signature: "PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)i]"
+        rules: ["PRE", "SUF"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+      - signature: "PRE+ROOT|s[aá(xy)ei][aá(xy)ei]"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+ROOT|s[aá(xy)ei][aá(xy)ei]"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: saia
+    note: "C# returns 6 analyses (PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)ei][aá(xy)i]; PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)i][aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)ei][aá(xy)i]"
+        rules: ["PRE", "cr1", "SUF"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)ei][aá(xy)i]"
+        rules: ["PRE", "cr1", "SUF"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)ei][aá(xy)i]"
+        rules: ["PRE", "cr1", "SUF"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)i][aá(xy)ei]"
+        rules: ["PRE", "cr1", "SUF"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)i][aá(xy)ei]"
+        rules: ["PRE", "cr1", "SUF"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+ROOT+SUF|s[aá(xy)ei][aá(xy)i][aá(xy)ei]"
+        rules: ["PRE", "cr1", "SUF"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"

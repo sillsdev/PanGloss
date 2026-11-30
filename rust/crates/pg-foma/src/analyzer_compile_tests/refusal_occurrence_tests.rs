@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 
 fn aliased_fixture_xml() -> String {
-    let xml = pg_conformance_fixtures::require_fixture("edge-cases", "featureless-literal-target")
+    let xml = pg_conformance_fixtures::require_retired_fixture("edge-cases", "featureless-literal-target")
         .load_grammar_xml();
     assert_eq!(xml.matches("<Representation>k</Representation>").count(), 1);
     xml.replace("<Representation>k</Representation>", "<Representation>k</Representation><Representation>x</Representation>")

@@ -177,3 +177,21 @@ the cross-table analysis for an unrelated reason inside its own rule-cascade tra
 Not yet proposed upstream. Candidate destination:
 `conformance/edge-cases/segment-natural-class-table-binding/`. On acceptance, delete this
 staged copy in the same change (graduation guard enforces this mechanically).
+
+## Why FieldWorks cannot produce this
+
+PERMANENTLY KEEP-ENGINE-ONLY, not a temporary or deferred verdict (re-examined 2026-09-16): the
+effect itself -- one spelling resolving to different segment identities depending on the table --
+has no single-table analog. HCLoader builds one table from PhonemeSetsOS[0] and reuses it for every
+stratum, and inside that table a second phoneme sharing a grapheme is dropped as DuplicateGrapheme
+(HCLoader.cs:2686-2689); several PhCodes per phoneme run the other way (many spellings, one
+identity). Kept because each two-table fixture pins a distinct Rust seam (see STAGING.md). Declares
+two distinct CharacterDefinitionTables (t0 "Inner", t1 "Outer"), with the Inner and Outer strata
+each bound to a different one via Stratum@characterDefinitionTable. HCLoader loads exactly one
+CharacterDefinitionTable per grammar and reuses it for every stratum it builds
+(HCLoader.cs:204,227-233,374,2669-2742) -- the same gap behind edge-cases/cross-table-root-
+respelling and edge-cases/bistratal-overlapping-segment-representation. A FieldWorks project can
+never produce the second, distinct per-stratum table this fixture's own SegmentNaturalClass-table-
+dependence premise needs.
+
+Oracle: founding-oracle

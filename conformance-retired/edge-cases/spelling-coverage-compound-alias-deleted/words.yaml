@@ -1,0 +1,59 @@
+# oracle-provenance: founding-oracle Machine e63b8863d37d3189c2b11fcaf9d43be74962ad70 (hc-conformance self-check, --propose; every signature is what C# returned on 2026-11-19, none taken from PanGloss staging)
+language: SpellingCompoundAliasDeleted
+requires: []
+words:
+  - word: a
+    note: "C# returns 1 analysis (ROOT|[a(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|[a(xy)ei]"
+        rules: []
+  - word: xy
+    note: "C# returns 1 analysis (ROOT|[a(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|[a(xy)ei]"
+        rules: []
+  - word: aa
+    note: "C# returns 1 analysis (ROOT|[a(xy)ei][a(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|[a(xy)ei][a(xy)ei]"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: axy
+    note: "C# returns 1 analysis (ROOT|[a(xy)ei][a(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|[a(xy)ei][a(xy)ei]"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: xya
+    note: "C# returns 1 analysis (ROOT|[a(xy)ei][a(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|[a(xy)ei][a(xy)ei]"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: ae
+    note: "C# returns 1 analysis (ROOT|[a(xy)ei][a(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|[a(xy)ei][a(xy)ei]"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: ap
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: p
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: e
+    note: "C# returns 1 analysis (ROOT|[a(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|[a(xy)ei]"
+        rules: []
+  - word: "á"
+    note: C# rejects this input as an invalid shape.
+    expect_skip: true
+  - word: "aá"
+    note: C# rejects this input as an invalid shape.
+    expect_skip: true

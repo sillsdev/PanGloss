@@ -1,0 +1,100 @@
+# oracle-provenance: founding-oracle Machine e63b8863d37d3189c2b11fcaf9d43be74962ad70 (hc-conformance self-check, --propose; every signature is what C# returned on 2026-11-19, none taken from PanGloss staging)
+language: SpellingCompoundOrdersPos
+requires: []
+words:
+  - word: a
+    note: "C# returns 1 analysis (X|[aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X|[aá(xy)ei]"
+        rules: []
+  - word: p
+    note: "C# returns 1 analysis (Y|p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y|p"
+        rules: []
+  - word: s
+    note: "C# returns 1 analysis (Z|s): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Z|s"
+        rules: []
+  - word: ap
+    note: "C# returns 1 analysis (X+Y|[aá(xy)ei]p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|[aá(xy)ei]p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: pa
+    note: "C# returns 1 analysis (Y+X|p[aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+X|p[aá(xy)ei]"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: aa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: pp
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: as
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: sa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: ps
+    note: "C# returns 1 analysis (Y+Z|ps): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+Z|ps"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: sp
+    note: "C# returns 1 analysis (Z+Y|sp): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Z+Y|sp"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: ss
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: "áp"
+    note: "C# returns 1 analysis (X+Y|[aá(xy)ei]p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|[aá(xy)ei]p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: pxy
+    note: "C# returns 1 analysis (Y+X|p[aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+X|p[aá(xy)ei]"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: xyp
+    note: "C# returns 1 analysis (X+Y|[aá(xy)ei]p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|[aá(xy)ei]p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: paa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: app
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: aap
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: e
+    note: "C# returns 1 analysis (X|[aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X|[aá(xy)ei]"
+        rules: []
+  - word: ae
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true

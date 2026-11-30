@@ -120,12 +120,15 @@ fn known_epenthesis_gap_refuses_before_word_comparison() {
 
 #[test]
 fn refusal_json_preserves_typed_witness_counts_without_expanding_the_diagnostics() {
-    let xml = pg_conformance_fixtures::require_fixture("edge-cases", "featureless-literal-target")
-        .load_grammar_xml()
-        .replace(
-            "<Representation>k</Representation>",
-            "<Representation>k</Representation><Representation>x</Representation>",
-        );
+    let xml = pg_conformance_fixtures::require_retired_fixture(
+        "edge-cases",
+        "featureless-literal-target",
+    )
+    .load_grammar_xml()
+    .replace(
+        "<Representation>k</Representation>",
+        "<Representation>k</Representation><Representation>x</Representation>",
+    );
     let (result, report, _) = execute(&xml, "aka\naka\n", &[]);
     assert!(result.is_err());
     let cause = json!({"kind": "proposal_recall", "details": "ambiguous_segment_spelling"});

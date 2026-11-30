@@ -15,3 +15,5 @@ fails on the reviewed implementation and passes with whole-batch RTL reversal.
 No HC-Rust change, Machine issue or divergence entry is needed for this FST bug.
 
 Upstream PR: (not opened; no push/PR authorized in this lane)
+
+Oracle: founding-oracle machine-commit=4d9b454d42a0da35e058641a65596339a79d115b

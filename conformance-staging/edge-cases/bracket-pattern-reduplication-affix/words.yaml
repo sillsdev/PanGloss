@@ -1,15 +1,8 @@
-# oracle-provenance: founding-oracle machine-commit=74ee09bf8521a6e0765949ea8ba7c4ec74236602
 # hc.dll `parse` replay (2026-11-03) fixed the accept/reject set and the two parses of kukumama; signature strings and rules: lists come from HC-Rust, which agrees on all ten words. See STAGING.md.
 language: BracketPatternReduplicationAffix
 inspired_by: ["synthetic CV-copying prefix and suffix, written in FieldWorks as reduplication bracket patterns (not modeling any real language)"]
 sources: ["PanGloss issue 148", "FieldWorks HCLoader.cs LoadFormAffixProcessAllomorph, LoadReduplicationPatterns, LoadReduplicationOutputActions"]
 requires: []
-fieldworks_producible: true
-fieldworks_producible_notes: >-
-  FieldWorks writes this grammar for an affix allomorph whose Form is the reduplication bracket pattern
-  `[C^1][V^1]` with environment `/ _ [C^1][V^1]` (prefix, HCLoader.cs:1555-1563) or `/ [C^1][V^1] _` (suffix,
-  HCLoader.cs:1544-1553). The loader names the input parts by the pattern text and copies them by name; this XML
-  is the same input and output sequence with the parts named pc/pv/pstem and sstem/sc/sv.
 words:
   - word: kuma
     note: Bare stem control.

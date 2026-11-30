@@ -1,4 +1,3 @@
-# oracle-provenance: forward-synthesis
 # PanGloss-expected answers: a deliberate, recorded divergence from hc.dll (docs/divergences/129-*.md,
 # policy "partial-feature grammars"). This fixture is RED against hc.dll on purpose; do not "fix" it back.
 # hc.dll's answers (hc-conformance self-check, in-process Morpher, machine pin 4d9b454d, 2026-11-05) are
@@ -15,7 +14,6 @@ sources:
   - "src/SIL.Machine/FeatureModel/FeatureStruct.cs"
   - "src/SIL.Machine/FiniteState/Input.cs"
 requires: [phonology]
-fieldworks_producible: true
 words:
   - word: Nata
     note: >-

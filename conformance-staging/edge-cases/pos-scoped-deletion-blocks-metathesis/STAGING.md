@@ -11,3 +11,5 @@ parts of speech from being analysed by metathesis rules in deeper strata.
   `metathesis.rs` width-guard change.
 - Graduation: candidate `conformance/edge-cases/pos-scoped-deletion-blocks-metathesis/`
   once Machine #520 is fixed upstream.
+
+Oracle: forward-synthesis

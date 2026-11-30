@@ -40,3 +40,5 @@ Sibling fixture for the rule target: `unspecified-feature-minus-target`.
 Owner decision 2026-11-05: a segment with no value for a feature satisfies a `[feature:-]` condition in PanGloss (unification), so a grammar's phonemes can build features up gradually and still work. `words.yaml` now records PanGloss's answers and is red against hc.dll on purpose (`# oracle-provenance: forward-synthesis`; exact mismatch pinned in `rust/tools/oracle-conformance-known-divergences.json`).
 
 hc.dll (subsumption): `Nata` parses (N unchanged), `mata` does not. PanGloss: `mata` parses (`NPFX+ATA|m+?a[pt]a`), `Nata` does not. `mpa`, `Npa`, `ata`, `pa` agree.
+
+Oracle: forward-synthesis

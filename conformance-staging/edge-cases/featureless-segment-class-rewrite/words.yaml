@@ -1,4 +1,3 @@
-# oracle-provenance: founding-oracle
 # Signatures transcribed from the C# founding oracle (hc-conformance self-check, in-process Morpher)
 # built from sillsdev/machine aab4c598, 2026-11-03. The oracle prints the featureless surface node
 # as its StrRep set, a[sz]a.
@@ -9,7 +8,6 @@
 language: FeaturelessSegmentClassRewrite
 inspired_by: ["synthetic intervocalic lenition written with segment classes (not modeling any real language)"]
 requires: [phonology]
-fieldworks_producible: true
 words:
   - word: asa
     note: >-

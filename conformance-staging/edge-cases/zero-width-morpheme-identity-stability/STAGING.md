@@ -79,3 +79,5 @@ Not yet proposed upstream as its own PR (issue #506 is open; Machine PR #500 is 
 fix). Candidate destination: `conformance/edge-cases/
 zero-width-morpheme-identity-stability/`. On acceptance, delete this staged copy in the same change
 (graduation guard enforces this mechanically).
+
+Oracle: forward-synthesis

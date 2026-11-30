@@ -9,3 +9,5 @@ Responses normalize only metadata source paths. Invocation/log paths describe th
 Measured purpose and findings: As case 6, but x has no Features. HC records x as [StrRep:x,Type:segment]. Real predicate calls show V unifies with x but does not subsume it, with or without defaults. muxs is rejected, contradicting the anticipated blanket full-mask membership. Case 12 tests the phonological-rule setting.
 
 LDML retains identity, characters, layout and special settings; omitted CLDR UI metadata and source/staged hashes are documented in measurement.json and the parent STAGING.md.
+
+Oracle: XAMPLE xample.dll/xample64.dll file version 3.12.23.21 (XAmpleManagedWrapper 9.3.10.1452), FieldWorks ParserCore/HCLoader 9.3.10.1452 + LCModel 11.0.0.55173, Machine/HC 3.8.2.0; XAMPLE off-project stored keys supply PanGloss minimum expectations; C# HC control/off/on are observations; PanGloss not executed. Binary hashes: ../engine-provenance.json.

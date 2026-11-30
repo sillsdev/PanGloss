@@ -5,7 +5,7 @@ use pg_grammar::model::Pattern;
 use std::collections::BTreeSet;
 
 fn fixture(name: &str) -> Grammar {
-    pg_conformance_fixtures::require_fixture("edge-cases", name).load_grammar()
+    pg_conformance_fixtures::require_pre_merge_fixture("edge-cases", name).load_grammar()
 }
 
 fn rewrite(g: &mut Grammar, index: usize) -> &mut RewriteRuleDef {

@@ -19,3 +19,5 @@ No Machine issue, divergence or allowlist entry is needed for this FST-only bug.
 The separate HC-Rust ambiguous-material observation belongs to another lane.
 
 Upstream PR: (not opened; no push/PR in this lane)
+
+Oracle: founding-oracle machine-commit=4d9b454d42a0da35e058641a65596339a79d115b

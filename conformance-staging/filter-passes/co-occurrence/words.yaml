@@ -1,4 +1,3 @@
-# oracle-provenance: founding-oracle machine-commit=f150e2a005ce639f7d68ef17fb0db25b2f6aaa3c verified-date=2026-09-16
 # Candidate-filter per-pass fixture for symbolic.co_occurrence.v1 -- see STAGING.md and
 # grammar.xml's own header comment for the pathology and the isolation argument.
 
@@ -7,13 +6,6 @@ inspired_by: ["synthetic suffixing grammar with tense/emphasis co-occurrence con
 sources:
   - "docs/superpowers/specs/2026-08-11-candidate-filter-contract.md (static morpheme/allomorph co-occurrence violation)"
 requires: []
-fieldworks_producible: true
-fieldworks_producible_notes: >-
-  The remaining MorphemeCoOccurrenceRule@type="exclude" is exactly what HCLoader's
-  LoadMorphemeCoOccurrenceRules (HCLoader.cs:2213-2239) emits from LibLCM's prohibition-only
-  MoMorphAdhocProhib. The type="require" rule (EMPH requires PAST) was removed 2026-09-16: HCLoader
-  hardcodes ConstraintType.Exclude, so a co-occurrence REQUIREMENT has no FieldWorks equivalent
-  regardless of how ordinary the rest of the grammar is.
 words:
   - word: taro
     note: Bare root. Plain control.

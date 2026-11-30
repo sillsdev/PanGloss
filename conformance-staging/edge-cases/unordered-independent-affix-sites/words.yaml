@@ -1,10 +1,8 @@
-# oracle-provenance: founding-oracle machine-commit=4d9b454d42a0da35e058641a65596339a79d115b
 # Replayed with hc.dll built from the pinned, unmodified Machine source.
 language: UnorderedIndependentAffixSites
 inspired_by: ["synthetic independent internal affix processes"]
 sources: ["HermitCrab unordered morphological rule cascade"]
 requires: []
-fieldworks_producible: true
 words:
   - word: qabcd
     note: Bare root control.

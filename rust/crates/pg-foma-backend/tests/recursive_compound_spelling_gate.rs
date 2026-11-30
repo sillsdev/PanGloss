@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use pg_conformance_fixtures::{discover, replay_against_oracle, FixtureRef};
+use pg_conformance_fixtures::{discover, replay_against_oracle, retired_fixtures, FixtureRef};
 use pg_foma::analyzer::compile_proposer;
 use pg_foma::compose_budget::{ApplyBudget, ApplyDimension, ApplyOutcome};
 use pg_foma::composite::{compile_analyzer, FomaAnalyzer, FomaApplyOutcome};
@@ -13,8 +13,9 @@ use pg_parse::Morpher;
 
 fn fixture(suffix: &str) -> FixtureRef {
     let name = format!("edge-cases/spelling-coverage-compound-{suffix}");
-    discover()
+    retired_fixtures()
         .into_iter()
+        .chain(discover())
         .find(|f| {
             f.label()
                 .split_once(':')

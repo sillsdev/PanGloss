@@ -157,10 +157,10 @@ or a second `words.yaml` parser — extend that crate instead.
    the fix worked.
 
    Four obligations come with doing that, and skipping any of them turns evidence into noise:
-   - **Say it at the top of `words.yaml`.** State that the fixture fails against the oracle today, on
+   - **Say it in `STAGING.md` and a `words.yaml` comment.** State that the fixture fails against the oracle today, on
      purpose, and that red is the expected state. Otherwise the next person reads a red fixture as a
      broken fixture and "fixes" it back.
-   - **Set `oracle-provenance` honestly.** Name exactly which words are oracle-recorded and which are
+   - **State the oracle in `STAGING.md` honestly.** Name exactly which words are oracle-recorded and which are
      hand-derived. Mixed is fine and usually right: record the oracle everywhere it agrees, so the
      fixture still pins real behaviour, and hand-derive only the disputed words.
    - **Show the derivation.** Write the forward-synthesis trace into the comment — root, each rule,
@@ -274,11 +274,27 @@ match PanGloss.
 The fix PR states: the C# verdict, the source of the bug, the upstream fixture PR link, and the
 result on each engine. A fixture FieldWorks cannot produce is the only one allowed to stay staged.
 
+## The suite's file format
+
+A test case is `grammar.xml` + `words.yaml`; `words.yaml` carries no `upstream:` block, no
+`fieldworks_producible` and no `# oracle-provenance:` header (the suite's `PROVENANCE.md` is gone too).
+Every tracked exception, whole-case `pending-upstream` or per-word `reference-defect`, is a row of the
+suite's `status.yaml` (PROTOCOL.md section 12); the one build record is `reference.commit`. PanGloss
+runs every test case regardless of `status.yaml` and does not read it. A test case may declare
+`generated_no_parse` (PROTOCOL.md section 13): `pg_conformance_fixtures` expands it when it parses
+`words.yaml`, so `WordsYaml::words` is the full list. Manifests, `coverage.csv` and `rules.csv` are not
+committed; `python3 scripts/suite.py generate` writes them, and PanGloss reads none.
+
+At every pin bump, read `conformance/docs/renames.tsv` (ids resolve transitively) and move each
+PanGloss-side reference to a merged test case to its survivor; a `retired` id has no survivor, so
+delete the reference. There are no aliases.
+
 ## Stage: adding it to `conformance-staging/`
 
 1. Create `conformance-staging/<edge-cases|languages>/<name>/` with `grammar.xml` + `words.yaml`,
-   laid out EXACTLY like a `conformance` fixture (same two files, same front-matter schema)
-   — staging must be a zero-reshaping copy away from graduation.
+   laid out EXACTLY like a `conformance` fixture (same two files, same front-matter schema, so no
+   `fieldworks_producible` and no `# oracle-provenance:` header) — staging must be a zero-reshaping
+   copy away from graduation.
 2. Add `STAGING.md` in the same directory: why it exists, exactly what bug/pathology it pins, which
    oracle generated `words.yaml`'s signatures (§ "Oracle discipline" above), and a required
    `upstream:` line: a suite PR URL (open it before the fix is READY) or

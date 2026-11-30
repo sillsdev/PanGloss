@@ -158,7 +158,7 @@ const EX_ALLOMORPH_PRIORITY_EARLIER_BLOCKS: &Exercise = &Exercise {
 
 const EX_ALLOMORPH_PRIORITY_LATER_REACHABLE: &Exercise = &Exercise {
     mechanism: Mechanism::AllomorphPriority,
-    root: Root::Machine,
+    root: Root::Retired,
     category: "edge-cases",
     name: "circumfix-non-first-allomorph-selection",
     independent_falsifier:
@@ -215,6 +215,9 @@ const EXERCISES: &[&Exercise] = &[
 
 // (category, name) alone is a unique key across both roots, so `exercise.root` is never part of the lookup.
 fn fixture_of(exercise: &Exercise) -> FixtureRef {
+    if exercise.root == Root::Retired {
+        return pg_conformance_fixtures::require_retired_fixture(exercise.category, exercise.name);
+    }
     pg_conformance_fixtures::require_fixture(exercise.category, exercise.name)
 }
 

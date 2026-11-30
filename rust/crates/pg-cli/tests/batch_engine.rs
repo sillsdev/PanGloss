@@ -508,15 +508,14 @@ fn parsed_readings(output: &Output) -> std::collections::BTreeSet<String> {
 
 #[test]
 fn parse_without_a_root_loses_a_reading_plain_parse_has() {
-    let fixture =
-        pg_conformance_fixtures::require_fixture("edge-cases", "adhoc-prohibition-stem-msa-copies");
-    let project = fixture.dir.join("fieldworks").join("project.fwdata");
+    let data = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../pg-parse/tests/data/adhoc-prohibition-stem-msa-copies");
+    let project = data.join("project.fwdata");
     let project = project.to_str().unwrap();
-    let words: Vec<String> = fs::read_to_string(fixture.words_yaml_path())
+    let words: Vec<String> = fs::read_to_string(data.join("words.txt"))
         .unwrap()
         .lines()
-        .filter_map(|l| l.trim_start().strip_prefix("- word:"))
-        .map(|w| w.trim().trim_matches('"').to_string())
+        .map(str::to_string)
         .collect();
     let entries: Vec<String> = pg_fwdata::import_file_lean(Path::new(project))
         .unwrap()
@@ -543,8 +542,10 @@ fn parse_without_a_root_loses_a_reading_plain_parse_has() {
 
 #[test]
 fn parse_without_refuses_unknown_and_unsupported_guids() {
-    let fixture =
-        pg_conformance_fixtures::require_fixture("edge-cases", "adhoc-prohibition-stem-msa-copies");
+    let fixture = pg_conformance_fixtures::require_fixture(
+        "edge-cases",
+        "adhoc-prohibition-variant-msa-copies",
+    );
     let project = fixture.dir.join("fieldworks").join("project.fwdata");
     let project = project.to_str().unwrap();
     let unknown = parse_stdout(&[project, "da", "--without", "no-such-guid"]);

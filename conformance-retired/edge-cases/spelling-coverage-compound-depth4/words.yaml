@@ -1,0 +1,872 @@
+# oracle-provenance: founding-oracle Machine e63b8863d37d3189c2b11fcaf9d43be74962ad70 (hc-conformance self-check, --propose; every signature is what C# returned on 2026-11-19, none taken from PanGloss staging)
+language: SpellingCompoundDepth4
+requires: [morpher-settings]
+morpher:
+  MaxRoots: 4
+words:
+  - word: a
+    note: "C# returns 1 analysis (X|[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X|[aá]"
+        rules: []
+  - word: p
+    note: "C# returns 1 analysis (Y|p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y|p"
+        rules: []
+  - word: aa
+    note: "C# returns 2 analyses (X|[aá][+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X|[aá][+-=]?[aá]"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X|[aá][+-=]?[aá]"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: ap
+    note: "C# returns 2 analyses (X+Y|[aá][+-=]?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|[aá][+-=]?p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?p"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: pa
+    note: "C# returns 2 analyses (Y+X|p[+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+X|p[+-=]?[aá]"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?[aá]"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: pp
+    note: "C# returns 2 analyses (Y|p[+-=]?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y|p[+-=]?p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y|p[+-=]?p"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: aaa
+    note: "C# returns 3 analyses (X|[aá][+-=]?[aá][+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X|[aá][+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X|[aá][+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X|[aá][+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: aap
+    note: "C# returns 3 analyses (X+Y|[aá][+-=]?[aá][+-=]?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|[aá][+-=]?[aá][+-=]?p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?[aá][+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?[aá][+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: apa
+    note: "C# returns 3 analyses (X+Y|[aá][+-=]?p[+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|[aá][+-=]?p[+-=]?[aá]"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?p[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?p[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: app
+    note: "C# returns 3 analyses (X+Y|[aá][+-=]?p[+-=]?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|[aá][+-=]?p[+-=]?p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?p[+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?p[+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: paa
+    note: "C# returns 3 analyses (Y+X|p[+-=]?[aá][+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+X|p[+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: pap
+    note: "C# returns 3 analyses (Y+X|p[+-=]?[aá][+-=]?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+X|p[+-=]?[aá][+-=]?p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?[aá][+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?[aá][+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: ppa
+    note: "C# returns 3 analyses (Y+X|p[+-=]?p[+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+X|p[+-=]?p[+-=]?[aá]"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?p[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?p[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: ppp
+    note: "C# returns 3 analyses (Y|p[+-=]?p[+-=]?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y|p[+-=]?p[+-=]?p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y|p[+-=]?p[+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y|p[+-=]?p[+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: aaaa
+    note: "C# returns 3 analyses (X|[aá][+-=]?[aá][+-=]?[aá][+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X|[aá][+-=]?[aá][+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X|[aá][+-=]?[aá][+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X|[aá][+-=]?[aá][+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: aaap
+    note: "C# returns 3 analyses (X+Y|[aá][+-=]?[aá][+-=]?[aá][+-=]?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|[aá][+-=]?[aá][+-=]?[aá][+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?[aá][+-=]?[aá][+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?[aá][+-=]?[aá][+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: aapa
+    note: "C# returns 3 analyses (X+Y|[aá][+-=]?[aá][+-=]?p[+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|[aá][+-=]?[aá][+-=]?p[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?[aá][+-=]?p[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?[aá][+-=]?p[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: aapp
+    note: "C# returns 3 analyses (X+Y|[aá][+-=]?[aá][+-=]?p[+-=]?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|[aá][+-=]?[aá][+-=]?p[+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?[aá][+-=]?p[+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?[aá][+-=]?p[+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: apaa
+    note: "C# returns 3 analyses (X+Y|[aá][+-=]?p[+-=]?[aá][+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|[aá][+-=]?p[+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?p[+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?p[+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: apap
+    note: "C# returns 3 analyses (X+Y|[aá][+-=]?p[+-=]?[aá][+-=]?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|[aá][+-=]?p[+-=]?[aá][+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?p[+-=]?[aá][+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?p[+-=]?[aá][+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: appa
+    note: "C# returns 3 analyses (X+Y|[aá][+-=]?p[+-=]?p[+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|[aá][+-=]?p[+-=]?p[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?p[+-=]?p[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?p[+-=]?p[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: appp
+    note: "C# returns 3 analyses (X+Y|[aá][+-=]?p[+-=]?p[+-=]?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|[aá][+-=]?p[+-=]?p[+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?p[+-=]?p[+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?p[+-=]?p[+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: paaa
+    note: "C# returns 3 analyses (Y+X|p[+-=]?[aá][+-=]?[aá][+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+X|p[+-=]?[aá][+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?[aá][+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?[aá][+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: paap
+    note: "C# returns 3 analyses (Y+X|p[+-=]?[aá][+-=]?[aá][+-=]?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+X|p[+-=]?[aá][+-=]?[aá][+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?[aá][+-=]?[aá][+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?[aá][+-=]?[aá][+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: papa
+    note: "C# returns 3 analyses (Y+X|p[+-=]?[aá][+-=]?p[+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+X|p[+-=]?[aá][+-=]?p[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?[aá][+-=]?p[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?[aá][+-=]?p[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: papp
+    note: "C# returns 3 analyses (Y+X|p[+-=]?[aá][+-=]?p[+-=]?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+X|p[+-=]?[aá][+-=]?p[+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?[aá][+-=]?p[+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?[aá][+-=]?p[+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: ppaa
+    note: "C# returns 3 analyses (Y+X|p[+-=]?p[+-=]?[aá][+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+X|p[+-=]?p[+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?p[+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?p[+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: ppap
+    note: "C# returns 3 analyses (Y+X|p[+-=]?p[+-=]?[aá][+-=]?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+X|p[+-=]?p[+-=]?[aá][+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?p[+-=]?[aá][+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?p[+-=]?[aá][+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: pppa
+    note: "C# returns 3 analyses (Y+X|p[+-=]?p[+-=]?p[+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+X|p[+-=]?p[+-=]?p[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?p[+-=]?p[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y+X|p[+-=]?p[+-=]?p[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: pppp
+    note: "C# returns 3 analyses (Y|p[+-=]?p[+-=]?p[+-=]?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y|p[+-=]?p[+-=]?p[+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y|p[+-=]?p[+-=]?p[+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Y|p[+-=]?p[+-=]?p[+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: aaaaa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: aaaap
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: aaapa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: aaapp
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: aapaa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: aapap
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: aappa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: aappp
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: apaaa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: apaap
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: apapa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: apapp
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: appaa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: appap
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: apppa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: apppp
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: paaaa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: paaap
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: paapa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: paapp
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: papaa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: papap
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: pappa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: pappp
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: ppaaa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: ppaap
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: ppapa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: ppapp
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: pppaa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: pppap
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: ppppa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: ppppp
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: "á"
+    note: "C# returns 1 analysis (X|[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X|[aá]"
+        rules: []
+  - word: t
+    note: "C# returns 1 analysis (Z|t): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Z|t"
+        rules: []
+  - word: at
+    note: "C# returns 2 analyses (X+Z|[aá][+-=]?t): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Z|[aá][+-=]?t"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Z|[aá][+-=]?t"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: ta
+    note: "C# returns 2 analyses (Z+X|t[+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Z+X|t[+-=]?[aá]"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "Z+X|t[+-=]?[aá]"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: "a-p"
+    note: "C# returns 2 analyses (X+Y|[aá][+-=]?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|[aá][+-=]?p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?p"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: "a=p"
+    note: "C# returns 2 analyses (X+Y|[aá][+-=]?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|[aá][+-=]?p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?p"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: "a=p-t"
+    note: "C# returns 3 analyses (X+Y+Z|[aá][+-=]?p[+-=]?t): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y+Z|[aá][+-=]?p[+-=]?t"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y+Z|[aá][+-=]?p[+-=]?t"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y+Z|[aá][+-=]?p[+-=]?t"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: "a-ps-t"
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: "a=ps-t"
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: "a=sp-t"
+    note: "C# returns 3 analyses (X+PRE+Y+Z|[aá][+-=]?sp[+-=]?t): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+PRE+Y+Z|[aá][+-=]?sp[+-=]?t"
+        rules: ["PRE", "cr1", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+PRE+Y+Z|[aá][+-=]?sp[+-=]?t"
+        rules: ["PRE", "cr1", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+PRE+Y+Z|[aá][+-=]?sp[+-=]?t"
+        rules: ["PRE", "cr1", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: "a-p-p"
+    note: "C# returns 3 analyses (X+Y|[aá][+-=]?p[+-=]?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|[aá][+-=]?p[+-=]?p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?p[+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y|[aá][+-=]?p[+-=]?p"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: "a+sp+t"
+    note: "C# returns 3 analyses (X+PRE+Y+Z|[aá][+-=]?sp[+-=]?t): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+PRE+Y+Z|[aá][+-=]?sp[+-=]?t"
+        rules: ["PRE", "cr1", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+PRE+Y+Z|[aá][+-=]?sp[+-=]?t"
+        rules: ["PRE", "cr1", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+PRE+Y+Z|[aá][+-=]?sp[+-=]?t"
+        rules: ["PRE", "cr1", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: "a-sp-t"
+    note: "C# returns 3 analyses (X+PRE+Y+Z|[aá][+-=]?sp[+-=]?t): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+PRE+Y+Z|[aá][+-=]?sp[+-=]?t"
+        rules: ["PRE", "cr1", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+PRE+Y+Z|[aá][+-=]?sp[+-=]?t"
+        rules: ["PRE", "cr1", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+PRE+Y+Z|[aá][+-=]?sp[+-=]?t"
+        rules: ["PRE", "cr1", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: "a=p-t-a"
+    note: "C# returns 3 analyses (X+Y+Z|[aá][+-=]?p[+-=]?t[+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y+Z|[aá][+-=]?p[+-=]?t[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y+Z|[aá][+-=]?p[+-=]?t[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y+Z|[aá][+-=]?p[+-=]?t[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: aaaaaa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: "a-p-t-a"
+    note: "C# returns 3 analyses (X+Y+Z|[aá][+-=]?p[+-=]?t[+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y+Z|[aá][+-=]?p[+-=]?t[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y+Z|[aá][+-=]?p[+-=]?t[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+Y+Z|[aá][+-=]?p[+-=]?t[+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: "a-ps-t-a"
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: "a=sp-t-a"
+    note: "C# returns 6 analyses (X+PRE+Y+Z|[aá][+-=]?sp[+-=]?t[+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+PRE+Y+Z|[aá][+-=]?sp[+-=]?t[+-=]?[aá]"
+        rules: ["PRE", "cr1", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+PRE+Y+Z|[aá][+-=]?sp[+-=]?t[+-=]?[aá]"
+        rules: ["PRE", "cr1", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+PRE+Y+Z|[aá][+-=]?sp[+-=]?t[+-=]?[aá]"
+        rules: ["PRE", "cr1", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+PRE+Y+Z|[aá][+-=]?sp[+-=]?t[+-=]?[aá]"
+        rules: ["PRE", "cr1", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+PRE+Y+Z|[aá][+-=]?sp[+-=]?t[+-=]?[aá]"
+        rules: ["PRE", "cr1", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X+PRE+Y+Z|[aá][+-=]?sp[+-=]?t[+-=]?[aá]"
+        rules: ["PRE", "cr1", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: "a-a-a"
+    note: "C# returns 3 analyses (X|[aá][+-=]?[aá][+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X|[aá][+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X|[aá][+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X|[aá][+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+  - word: "a-a-a-a"
+    note: "C# returns 3 analyses (X|[aá][+-=]?[aá][+-=]?[aá][+-=]?[aá]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X|[aá][+-=]?[aá][+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X|[aá][+-=]?[aá][+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"
+      - signature: "X|[aá][+-=]?[aá][+-=]?[aá][+-=]?[aá]"
+        rules: ["cr1", "cr2"]
+        exercises:
+          - "CompoundingRule"
+          - "CompoundingRule constraints (MaxApplicationCount/Blockable/head-nonhead syntactic features)"

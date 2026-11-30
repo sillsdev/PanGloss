@@ -9,3 +9,11 @@ keeps a fixture called `clitic-rule-designation` but reshaped it: FieldWorks nev
 This copy keeps the `isCliticRule` grammar and its words. It is a `local_regression`: PanGloss still
 implements `isCliticRule`, it is not proposed upstream and must not graduate. The graduation guard
 forbids one name in both roots, which is why this copy has its own name.
+
+## Why FieldWorks cannot produce this
+
+MorphologicalRule@isCliticRule: FieldWorks' HCLoader never sets IsCliticRule; it designates clitics
+only by placing them in a stratum named "Clitics", which this fixture's default-path rule
+(mrDefaultClitic) also covers.
+
+Oracle: founding-oracle machine-commit=a2f80e28debaffda8a65b3b11875c80479768bc7 verified-date=2026-10-15

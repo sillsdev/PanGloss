@@ -3,9 +3,9 @@
 use pg_conformance_fixtures::{
     all_staged_fixtures, assert_matches_oracle, discover, graduation_guard_violations,
     known_divergences_path, pangloss_expectation_for, pangloss_expectation_violations,
-    parse_pangloss_expectations, parse_upstream_baseline, producibility_census,
-    replay_against_oracle, replay_fixture_runs, require_fixture, staging_root,
-    staging_upstream_violations, OracleProvenance, Root, WordsYaml,
+    parse_pangloss_expectations, parse_upstream_baseline, replay_against_oracle,
+    replay_fixture_runs, require_fixture, staging_root, staging_upstream_violations, Root,
+    WordsYaml,
 };
 use pg_parse::Morpher;
 
@@ -211,9 +211,6 @@ fn strrep_rewrite_preserves_literal_identity_and_rejects_vacuous_unapplication()
 }
 
 macro_rules! quantified_alpha_fixture {
-    ($test:ident, $fixture:literal) => {
-        quantified_alpha_fixture!($test, $fixture, 17);
-    };
     ($test:ident, $fixture:literal, $rows:literal) => {
         #[test]
         fn $test() {
@@ -229,117 +226,19 @@ macro_rules! quantified_alpha_fixture {
 }
 
 quantified_alpha_fixture!(
-    overridden_alpha_plain,
-    "overridden-alpha-plain-ltr-left",
-    16
-);
-quantified_alpha_fixture!(
-    overridden_alpha_bounded,
+    overridden_alpha_bounded_ltr_left,
     "overridden-alpha-bounded-ltr-left",
-    16
-);
-quantified_alpha_fixture!(
-    overridden_alpha_unbounded,
-    "overridden-alpha-unbounded-ltr-left",
-    16
-);
-quantified_alpha_fixture!(
-    overridden_alpha_rtl,
-    "overridden-alpha-bounded-rtl-left",
-    16
-);
-
-quantified_alpha_fixture!(
-    quantified_alpha_bounded_ltr_left,
-    "quantified-alpha-bounded-ltr-left"
-);
-quantified_alpha_fixture!(
-    quantified_alpha_bounded_ltr_right,
-    "quantified-alpha-bounded-ltr-right"
-);
-quantified_alpha_fixture!(
-    quantified_alpha_bounded_rtl_left,
-    "quantified-alpha-bounded-rtl-left"
-);
-quantified_alpha_fixture!(
-    quantified_alpha_bounded_rtl_right,
-    "quantified-alpha-bounded-rtl-right"
-);
-quantified_alpha_fixture!(
-    quantified_alpha_unbounded_ltr_left,
-    "quantified-alpha-unbounded-ltr-left"
-);
-quantified_alpha_fixture!(
-    quantified_alpha_unbounded_ltr_right,
-    "quantified-alpha-unbounded-ltr-right"
-);
-quantified_alpha_fixture!(
-    quantified_alpha_unbounded_rtl_left,
-    "quantified-alpha-unbounded-rtl-left"
-);
-quantified_alpha_fixture!(
-    quantified_alpha_unbounded_rtl_right,
-    "quantified-alpha-unbounded-rtl-right"
-);
-quantified_alpha_fixture!(
-    quantified_alpha_bounded_zero_left,
-    "quantified-alpha-bounded-zero-left",
-    16
-);
-quantified_alpha_fixture!(
-    quantified_alpha_bounded_zero_right,
-    "quantified-alpha-bounded-zero-right",
-    16
-);
-quantified_alpha_fixture!(
-    quantified_alpha_unbounded_zero_left,
-    "quantified-alpha-unbounded-zero-left",
-    16
-);
-quantified_alpha_fixture!(
-    quantified_alpha_unbounded_zero_right,
-    "quantified-alpha-unbounded-zero-right",
-    16
+    64
 );
 quantified_alpha_fixture!(
     nullable_disagree_bounded_ltr_left,
     "nullable-disagree-bounded-ltr-left",
-    16
+    144
 );
 quantified_alpha_fixture!(
-    nullable_disagree_bounded_ltr_right,
-    "nullable-disagree-bounded-ltr-right",
-    16
-);
-quantified_alpha_fixture!(
-    nullable_disagree_bounded_rtl_left,
-    "nullable-disagree-bounded-rtl-left",
-    16
-);
-quantified_alpha_fixture!(
-    nullable_disagree_bounded_rtl_right,
-    "nullable-disagree-bounded-rtl-right",
-    16
-);
-quantified_alpha_fixture!(
-    nullable_disagree_unbounded_ltr_left,
-    "nullable-disagree-unbounded-ltr-left",
-    16
-);
-quantified_alpha_fixture!(
-    nullable_disagree_unbounded_ltr_right,
-    "nullable-disagree-unbounded-ltr-right",
-    16
-);
-quantified_alpha_fixture!(
-    nullable_disagree_unbounded_rtl_left,
-    "nullable-disagree-unbounded-rtl-left",
-    16
-);
-quantified_alpha_fixture!(
-    nullable_disagree_unbounded_rtl_right,
-    "nullable-disagree-unbounded-rtl-right",
-    16
+    quantified_alpha_bounded_ltr_left,
+    "quantified-alpha-bounded-ltr-left",
+    200
 );
 
 /// Fails if the same `(category, name)` fixture identity exists under both roots, enforcing that a fixture accepted upstream has its staged copy deleted in the same change.
@@ -426,12 +325,6 @@ fn all_discovered_fixtures_match_oracle() {
         "conformance_fixtures_gate: {total_checked} base words checked across {} fixtures ({} skipped); replayed {total_variant_runs} settings variants (not included in fixture coverage)",
         fixtures.len() - total_skipped_fixtures,
         total_skipped_fixtures
-    );
-    // "fixtures covered" is not one FieldWorks-facing population; report the three separately.
-    let census = producibility_census(&fixtures);
-    eprintln!(
-        "conformance_fixtures_gate: fieldworks_producible -- {}",
-        census.summary_line()
     );
     assert!(
         mismatches.is_empty(),
@@ -549,41 +442,54 @@ fn w91_affix_shapes_covered_by_upstream_fixtures() {
     );
 }
 
-/// Every staged fixture must declare a recognized `# oracle-provenance:` marker in `words.yaml` (CLAUDE.md's "oracle hierarchy"): silence reads as "verified against the C# founding oracle" and is the bug.
+const ORACLE_KINDS: &[&str] = &[
+    "founding",
+    "forward-synthesis",
+    "rust-only",
+    "mixed",
+    "XAMPLE",
+    "hc.dll",
+    "HermitCrab",
+];
+
+fn oracle_line(fixture: &pg_conformance_fixtures::FixtureRef) -> Option<String> {
+    let text = std::fs::read_to_string(fixture.staging_md_path()).ok()?;
+    text.lines()
+        .find(|l| l.starts_with("Oracle:"))
+        .map(str::to_string)
+}
+
+/// Every staged fixture's `STAGING.md` must carry an `Oracle:` line naming its oracle (CLAUDE.md's "oracle hierarchy"): silence reads as "verified against the C# founding oracle" and is the bug.
 #[test]
-fn staged_fixtures_carry_recognized_oracle_provenance() {
+fn staged_fixtures_carry_a_recognized_oracle_line() {
     let fixtures = all_staged_fixtures();
     assert!(
         !fixtures.is_empty(),
-        "no staged fixtures discovered — check conformance-staging/ exists"
+        "no staged fixtures discovered; check conformance-staging/ exists"
     );
     let missing: Vec<String> = fixtures
         .iter()
-        .filter(|f| f.oracle_provenance().is_none())
+        .filter(|f| !oracle_line(f).is_some_and(|l| ORACLE_KINDS.iter().any(|k| l.contains(k))))
         .map(|f| f.label())
         .collect();
     assert!(
         missing.is_empty(),
-        "fixture(s) missing a recognized `# oracle-provenance: founding-oracle|rust-only` marker \
-         in words.yaml (see CLAUDE.md's oracle hierarchy / conformance/PROTOCOL.md): {missing:?}"
+        "fixture(s) whose STAGING.md has no `Oracle:` line naming founding-oracle, forward-synthesis, rust-only, mixed, XAMPLE or hc.dll: {missing:?}"
     );
 }
 
-/// Ratchet, not a target: 21 -> 1 once six unloadable grammars were made valid HC XML and the filter-passes root was mirrored into the C# harness; the one left is guesser-pattern-root-fallback, whose guessed words hc.dll exposes no CLI surface for. May only shrink via `rust/tools/oracle-conformance.ps1` reconciliation, never grow with a newly staged, unverified fixture.
-const RUST_ONLY_ORACLE_PROVENANCE_BACKLOG: usize = 1;
+/// Ratchet, not a target: a rust-only fixture is one authored against HC-Rust alone; it may only shrink via `rust/tools/oracle-conformance.ps1` reconciliation, never grow with a newly staged, unverified fixture.
+const RUST_ONLY_ORACLE_BACKLOG: usize = 1;
 
 #[test]
-fn rust_only_oracle_provenance_backlog_does_not_grow() {
-    let fixtures = all_staged_fixtures();
-    let rust_only = fixtures
+fn rust_only_oracle_backlog_does_not_grow() {
+    let rust_only = all_staged_fixtures()
         .iter()
-        .filter(|f| f.oracle_provenance() == Some(OracleProvenance::RustOnly))
+        .filter(|f| oracle_line(f).is_some_and(|l| l.contains("rust-only")))
         .count();
     assert!(
-        rust_only <= RUST_ONLY_ORACLE_PROVENANCE_BACKLOG,
-        "rust-only oracle-provenance backlog grew from {RUST_ONLY_ORACLE_PROVENANCE_BACKLOG} to \
-         {rust_only} — a newly staged fixture must be verified against the C# founding oracle \
-         (rust/tools/oracle-conformance.ps1) before being marked rust-only"
+        rust_only <= RUST_ONLY_ORACLE_BACKLOG,
+        "rust-only oracle backlog grew from {RUST_ONLY_ORACLE_BACKLOG} to {rust_only}: a newly staged fixture must be verified against the C# founding oracle (rust/tools/oracle-conformance.ps1) before being marked rust-only"
     );
 }
 

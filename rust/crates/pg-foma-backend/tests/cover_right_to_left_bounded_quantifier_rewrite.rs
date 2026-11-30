@@ -9,7 +9,7 @@ use pg_grammar::model::{Dir, Grammar, PhonRuleDef};
 use pg_parse::{Morpher, ParseOptions};
 
 fn fixture_path() -> std::path::PathBuf {
-    pg_conformance_fixtures::require_fixture(
+    pg_conformance_fixtures::require_retired_fixture(
         "edge-cases",
         "right-to-left-bounded-quantifier-rewrite",
     )

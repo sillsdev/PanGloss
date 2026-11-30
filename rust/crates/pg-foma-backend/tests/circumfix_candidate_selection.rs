@@ -8,7 +8,7 @@ use pg_parse::{Morpher, ParseOptions};
 
 /// Loads a fixture's `grammar.xml` directly off disk -- the same grammar the oracle replays, never a drifting inline copy.
 fn load_staged(name: &str) -> Grammar {
-    let path = pg_conformance_fixtures::require_fixture("edge-cases", name).grammar_path();
+    let path = pg_conformance_fixtures::require_retired_fixture("edge-cases", name).grammar_path();
     let xml =
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     pg_grammar::load(&xml).unwrap_or_else(|e| panic!("{name}: grammar failed to load: {e}\n{xml}"))
