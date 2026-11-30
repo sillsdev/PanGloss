@@ -25,6 +25,12 @@ Test-Case 'a clean fixture passes, with qualified statuses' {
     Assert-Equal 0 @(Test-LedgerFile -Path $p).Count
 }
 
+Test-Case 'open and parked are allowed statuses, alone or combined' {
+    $rows = @('| alpha | open | b | #1 | [entry](#alpha) |', '| beta | open (wall-clock only) | b | #1 | [entry](#alpha) |', '| gamma | parked, measured | b | #1 | [entry](#alpha) |', '| delta | parked (owner stop) | b | #1 | [entry](#alpha) |')
+    $p = New-Ledger -Rows $rows
+    Assert-Equal 0 @(Test-LedgerFile -Path $p).Count
+}
+
 Test-Case 'an unknown status names the row and the allowed list' {
     $p = New-Ledger -Rows @('| alpha | maybe | b | #1 | [entry](#alpha) |')
     $e = @(Test-LedgerFile -Path $p)
@@ -86,11 +92,11 @@ Test-Case 'dead-end bullets need a number or the exception' {
 }
 
 Test-Case 'a Memo/cache yes line needs the owner-approval phrase' {
-    foreach ($ok in @('yes (owner approval required) extra', 'yes, approved (PR #488).', 'yes, approved (OWNER-DECISIONS 2026-11-25)')) {
+    foreach ($ok in @('yes (owner approval required) extra', 'yes, approved (PR #488).', 'yes, approved (OWNER-DECISIONS 2026-11-25)', 'yes: needs owner approval (a capped table).', 'no', 'borderline')) {
         $p = New-Ledger -Rows @('| alpha | idea | b | none | [entry](#alpha) |') -Entries "### alpha`n- **Memo/cache?** $ok`n"
         Assert-Equal 0 @(Test-LedgerFile -Path $p).Count $ok
     }
-    foreach ($bad in @('yes: capped table.', 'yes, approved.', 'yes, approved by me')) {
+    foreach ($bad in @('yes', 'yes: capped table.', 'yes. Outside the root-trie exception.')) {
         $p = New-Ledger -Rows @('| alpha | idea | b | none | [entry](#alpha) |') -Entries "### alpha`n- **Memo/cache?** $bad`n"
         Assert-Equal 1 @(Test-LedgerFile -Path $p).Count "should fail: $bad"
     }

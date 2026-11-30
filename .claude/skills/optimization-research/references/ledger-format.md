@@ -4,7 +4,7 @@ The ledger is `docs/research/optimization/README.md`: a table (one row per idea:
 per idea, or a file `docs/research/optimization/<idea>.md` for a long one (link it from the row).
 
 Statuses (a qualifier may follow in parentheses or after a comma): `idea`, `measured`, `issue-filed`, `ready` (parity argued, owner decisions in, hand off to `land-an-optimization`),
-`in-progress`, `landed`, `rejected` (with the killing number: a value with a unit or a ratio such as `+7.7% work`, `1.1x` or `0 steps`, and its source, an issue, PR or command, in the row or the entry; `ledger-check.ps1` fails without both), `open-upstream` (a Machine issue exists and the port waits).
+`in-progress`, `landed`, `rejected` (with the killing number: a value with a unit or a ratio such as `+7.7% work`, `1.1x` or `0 steps`, and its source, an issue, PR or command, in the row or the entry; `ledger-check.ps1` fails without both), `open-upstream` (a Machine issue exists and the port waits), `open`, or `parked` (alone or with another word, such as `parked, measured`).
 
 ```
 ## <short-name>
@@ -14,7 +14,7 @@ Statuses (a qualifier may follow in parentheses or after a comma): `idea`, `meas
 - **Where in PanGloss:** crate/file of the code that would change. In C#: the matching sillsdev/machine file.
 - **Expected gain:** a measured multiplier with its command, or an estimate (say which).
 - **Parity risk:** can it change parses versus C# HermitCrab? Which invariant makes it safe?
-- **Memo/cache?** `no`, or `yes (owner approval required)` (the lint requires that exact phrase for any yes; `yes, approved (<issue, PR link or OWNER-DECISIONS entry>)` for one already approved and landed). Beyond the root-trie exception and the shape graph needs owner approval.
+- **Memo/cache?** `no`, `borderline`, or a yes that says it needs owner approval, such as `yes (owner approval required)` (the lint flags a bare yes; `yes, approved (<issue, PR link or OWNER-DECISIONS entry>)` for one already approved and landed). Beyond the root-trie exception and the shape graph needs owner approval.
 - **Prior art:** citation, one line each on what was taken.
 - **Issues:** sillsdev/PanGloss#N, sillsdev/machine#N, or none yet.
 - **Next step:** the smallest experiment that would confirm or kill it.

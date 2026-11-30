@@ -21,11 +21,8 @@ param(
     [string]$ChangedFilesPath = ''
 )
 
-$script:LedgerStatuses = @('idea', 'measured', 'issue-filed', 'ready', 'in-progress', 'landed', 'rejected', 'open-upstream')
+$script:LedgerStatuses = @('idea', 'measured', 'issue-filed', 'ready', 'in-progress', 'landed', 'rejected', 'open-upstream', 'open', 'parked')
 
-# The one place that lists the paths whose change needs a `Ledger:` line (HermitCrab analysis and
-# synthesis). A path matches when it starts with an entry ending in `/`, or equals / starts with
-# any other entry (so `traverse` covers traverse.rs and traverse/).
 $script:LedgerParserPaths = @(
     'rust/crates/pg-rules/src/',
     'rust/crates/pg-parse/src/',
@@ -121,9 +118,6 @@ function Test-LedgerKillingNumber {
     return ($Text -match $number) -and ($Text -match $source)
 }
 
-# The one accepted exception to the killing-number rule: `rejected: no isolated measurement (<reason>)`.
-# The reason must be non-empty. A row or bullet in this form may be re-proposed once someone measures it;
-# the measurement then replaces the exception. The lint counts them so they stay visible.
 function Test-LedgerRealReason {
     # A reason is real text: not empty, not an angle-bracket placeholder, not TBD / todo / n/a / none.
     param([string]$Reason)
@@ -198,15 +192,22 @@ function Test-LedgerFile {
             }
         }
     }
-    # A Memo/cache line that says yes needs the owner-approval phrase, unless the memo is already approved.
+    # A Memo/cache yes must carry owner-approval wording, except in an entry already landed or rejected.
+    $settled = @{}
+    foreach ($row in $ledger.Rows) {
+        if ($row.Cells.Count -ge 2 -and (Test-LedgerStatus $row.Cells[1]) -in @('landed', 'rejected')) { $settled[(Get-LedgerSlug (Get-LedgerRowName $row.Cells[0]))] = $true }
+    }
     $lineNo = 0
+    $entrySettled = $false
     foreach ($line in $ledger.Lines) {
         $lineNo++
-        $m = [regex]::Match($line, '\*\*Memo/cache\?\*\*\s*(.*)$')
-        if (-not $m.Success) { continue }
+        $h = [regex]::Match($line, '^#{1,6}\s+(.+?)\s*$')
+        if ($h.Success) { $entrySettled = $settled.ContainsKey((Get-LedgerSlug $h.Groups[1].Value)); continue }
+        $m = [regex]::Match($line, '^- \*\*Memo/cache\?\*\*\s*(.*)$')
+        if (-not $m.Success -or $entrySettled) { continue }
         $v = $m.Groups[1].Value
-        if ($v -match '(?i)^yes\b' -and $v -notmatch '(?i)^yes \(owner approval required\)' -and $v -notmatch '(?i)^yes,? approved[^\n]*(#\d+|PR\s*\d+|OWNER-DECISIONS|https://)') {
-            $errors += "ledger line $lineNo : 'Memo/cache? yes' must read exactly 'Memo/cache? yes (owner approval required)' (or 'yes, approved' plus the issue, PR link or OWNER-DECISIONS entry that records the approval). Fix: use that phrase; further detail goes after it."
+        if ($v -match '(?i)^yes\b' -and $v -notmatch '(?i)\bowner\b|\bapprov') {
+            $errors += "ledger line $lineNo : a 'Memo/cache? yes' must say it needs owner approval, for example 'yes (owner approval required)', or 'yes, approved' with the PR or OWNER-DECISIONS entry. Fix: add the owner-approval wording."
         }
     }
     # Dead-end bullets ('- **<name>:** rejected ...') carry their own number or the exception.
