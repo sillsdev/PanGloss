@@ -46,7 +46,6 @@ edge-cases/rtl-expansion-context
 edge-cases/rtl-expansion-final-anchor
 edge-cases/segment-natural-class-table-binding
 edge-cases/simultaneous-overlap-expansion
-edge-cases/spelling-coverage-compound-depth-mpr-restricted
 edge-cases/spelling-coverage-copy-slots-zero
 edge-cases/subrule-morphosyntactic-gating-linear-order
 edge-cases/synthesis-stratum-render-stale-table

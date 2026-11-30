@@ -8,8 +8,7 @@ the refusal lost its only end-to-end test when the frozen copy was retired (PanG
 All lexemes are invented.
 
 FieldWorks-producible: compounding rules with head and non-head production restrictions.
-Upstream PR: not opened; the conformance lead owns upstream PRs, so this row sits in
-`upstream-baseline.txt` until one exists.
+upstream: https://github.com/sillsdev/fieldworks-parser-conformance/pull/97
 
 Oracle: founding-oracle (every signature is what C# returned on 2026-11-19; see the provenance
 line in `words.yaml`).
