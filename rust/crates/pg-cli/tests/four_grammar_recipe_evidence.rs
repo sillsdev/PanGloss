@@ -40,9 +40,18 @@ fn accounted_pruning(report: &Value, label: &str) -> Value {
     pruning.clone()
 }
 
+/// The suite's copy of a case, or the frozen pre-merge copy when the suite has merged it away.
+fn suite_dir(fixture: &str) -> String {
+    if repo_file(&format!("conformance/{fixture}")).is_dir() {
+        format!("conformance/{fixture}")
+    } else {
+        format!("conformance-retired/{fixture}")
+    }
+}
+
 fn word_file(fixture: &str, root: &Path) -> PathBuf {
     word_file_from(
-        &format!("conformance/{fixture}/words.yaml"),
+        &format!("{}/words.yaml", suite_dir(fixture)),
         fixture,
         root,
         |words| words,
@@ -71,7 +80,7 @@ fn word_file_from(
 fn run_fixture(fixture: &str, root: &Path) -> Value {
     let out = root.join(fixture.replace('/', "-"));
     let words = word_file(fixture, root);
-    let grammar = repo_file(&format!("conformance/{fixture}/grammar.xml"));
+    let grammar = repo_file(&format!("{}/grammar.xml", suite_dir(fixture)));
     let status = Command::new(env!("CARGO_BIN_EXE_pangloss"))
         .args([
             "recipe-optimize",
@@ -143,10 +152,7 @@ fn four_promoted_grammars_have_truthful_recipe_evidence() {
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
 
-    let scalar = run_fixture(
-        "edge-cases/circumfix-infix-interior-action-precedence",
-        &root,
-    );
+    let scalar = run_fixture("edge-cases/circumfix-non-first-allomorph-selection", &root);
     assert_eq!(scalar["termination"], "complete");
     assert_eq!(scalar["counts"]["feasible"]["kind"], "exact");
     // One candidate survives: the baseline. The rewrite families that made more are inapplicable here and the one whole-grammar compiler is the baseline's own, so its duplicate is dropped.
@@ -156,7 +162,7 @@ fn four_promoted_grammars_have_truthful_recipe_evidence() {
     assert_eq!(scalar["replay_parameters"]["beam_width"], "16");
     assert_eq!(scalar["replay_parameters"]["pilot_candidate_cap"], "8");
     assert_eq!(scalar["replay_parameters"]["search_all_families"], "false");
-    accounted_pruning(&scalar, "circumfix-infix-interior-action-precedence");
+    accounted_pruning(&scalar, "circumfix-non-first-allomorph-selection");
     assert_eq!(scalar["candidates"].as_array().unwrap().len(), 1);
     assert_eq!(
         scalar["candidates"][0]["backend_id"], "surface-probe-morphology|topology=baseline",

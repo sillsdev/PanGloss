@@ -39,3 +39,5 @@ sillsdev/machine aab4c598, one run, 2026-11-03. Synthetic data only.
 
 Promotion status: upstream_candidate.
 Upstream fixture PR: not opened; candidate destination is machine/conformance/edge-cases/featureless-segment-class-rewrite/.
+
+Oracle: founding-oracle

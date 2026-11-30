@@ -36,6 +36,8 @@ pub enum Root {
     Machine,
     /// `conformance-staging/**`.
     Staging,
+    /// `conformance-retired/**`: frozen pre-merge suite cases, never discovered.
+    Retired,
 }
 
 impl Root {
@@ -43,6 +45,7 @@ impl Root {
         match self {
             Root::Machine => "machine",
             Root::Staging => "staging",
+            Root::Retired => "retired",
         }
     }
 }
@@ -332,6 +335,48 @@ pub fn discover_scoped(scope: ConformanceScope) -> Vec<FixtureRef> {
 
 /// The fixture with this `(category, name)`, panicking — never skipping — when it is absent.
 /// Why it fails rather than skips, and why it ignores the claimed scope: docs/design/fixture-pins.md
+/// Frozen copies of suite cases the suite later merged into a sibling (`conformance-retired/`); they are never part of [`discover`].
+pub fn retired_fixtures() -> Vec<FixtureRef> {
+    let root = repo_root().join("conformance-retired");
+    let mut out = Vec::new();
+    for category in ["edge-cases", "languages"] {
+        let Ok(entries) = std::fs::read_dir(root.join(category)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry.path().join("grammar.xml").is_file() {
+                out.push(FixtureRef {
+                    root: Root::Retired,
+                    category: category.to_string(),
+                    name: entry.file_name().to_string_lossy().into_owned(),
+                    dir: entry.path(),
+                });
+            }
+        }
+    }
+    out.sort_by_key(|a| a.key());
+    out
+}
+
+/// The frozen pre-merge copy of a retired suite case; panics when absent.
+pub fn require_retired_fixture(category: &str, name: &str) -> FixtureRef {
+    retired_fixtures()
+        .into_iter()
+        .find(|f| f.category == category && f.name == name)
+        .unwrap_or_else(|| panic!("no retired conformance fixture `{category}/{name}`"))
+}
+
+/// The frozen pre-merge copy when `conformance-retired/` holds one, otherwise the discovered fixture.
+pub fn require_pre_merge_fixture(category: &str, name: &str) -> FixtureRef {
+    match retired_fixtures()
+        .into_iter()
+        .find(|f| f.category == category && f.name == name)
+    {
+        Some(frozen) => frozen,
+        None => require_fixture(category, name),
+    }
+}
+
 pub fn require_fixture(category: &str, name: &str) -> FixtureRef {
     let all = discover_scoped(ConformanceScope::All);
     if let Some(found) = all
@@ -534,6 +579,7 @@ pub fn pangloss_expectation_for(
     let key = match root {
         Root::Machine => fixture_id.to_string(),
         Root::Staging => format!("staging:{fixture_id}"),
+        Root::Retired => format!("retired:{fixture_id}"),
     };
     expectations.iter().position(|e| {
         e.fixture == key
@@ -560,6 +606,7 @@ pub fn pangloss_expectation_violations(
             let keyed = |f: &FixtureRef| match f.root {
                 Root::Machine => plain(f) == e.fixture,
                 Root::Staging => staged_key(f) == e.fixture,
+                Root::Retired => false,
             };
             let discovered = fixtures.iter().any(|f| plain(f) == e.fixture || keyed(f));
             let pinned = fixtures.iter().any(keyed);

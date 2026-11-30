@@ -9,3 +9,5 @@ Responses normalize only metadata source paths. Invocation/log paths describe th
 Measured purpose and findings: V is PhNCFeatures voc=+; all phones have explicit voc values. ADCtl exports no V string class; the lexicon emits / []_ and the native log reports Missing class name. Every suffix analysis is absent in XAMPLE, including vowel-final mumas. HC binds the feature environment. Identical phone feature structures also merge lexical matches; case 11 adds a contrast feature to isolate this effect.
 
 LDML retains identity, characters, layout and special settings; omitted CLDR UI metadata and source/staged hashes are documented in measurement.json and the parent STAGING.md.
+
+Oracle: XAMPLE xample.dll/xample64.dll file version 3.12.23.21 (XAmpleManagedWrapper 9.3.10.1452), FieldWorks ParserCore/HCLoader 9.3.10.1452 + LCModel 11.0.0.55173, Machine/HC 3.8.2.0; XAMPLE off-project stored keys supply PanGloss minimum expectations; C# HC control/off/on are observations; PanGloss not executed. Binary hashes: ../engine-provenance.json.

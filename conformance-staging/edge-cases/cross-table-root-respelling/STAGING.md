@@ -26,3 +26,5 @@ separate consequence). Core premise (cross-table respelling) requires two distin
 CharacterDefinitionTables (tIn/tFin) across strata; HCLoader builds exactly one table per grammar
 and reuses it for every stratum (HCLoader.cs:204,227-233,374,2669-2742) -- same gap as edge-
 cases/bistratal-overlapping-segment-representation.
+
+Oracle: founding-oracle

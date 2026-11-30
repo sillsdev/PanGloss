@@ -28,3 +28,5 @@ table to every Stratum it constructs (HCLoader.cs:227,230,233,374) -- two genuin
 in one grammar cannot arise from a FieldWorks project. Originally authored/verified only against
 pg_parse::Morpher (HC-Rust); now RE-VERIFIED against the C# founding oracle with no divergence found
 -- see this fixture's own header note for the re-verification record.
+
+Oracle: founding-oracle machine-commit=aab4c59819adb7b366915e09df2fb28c62b8c03a (bytes of the oracle pin's own fixture)

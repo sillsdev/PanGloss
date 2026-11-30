@@ -33,10 +33,6 @@ const RECALL_REGRESSIONS: &[(&str, ProposalRecallGap)] = &[
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/partial-feature-literal-rewrite",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
         "machine:edge-cases/featureless-target",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
@@ -50,10 +46,6 @@ const RECALL_REGRESSIONS: &[(&str, ProposalRecallGap)] = &[
     ),
     (
         "machine:edge-cases/partial-feature-literal-output",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/partial-feature-singleton-rewrite",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (

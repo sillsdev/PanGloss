@@ -10,3 +10,5 @@ upstream: not-producible: row 29 a root spells + between two of its own segments
 
 row 29 of fieldworks-cannot-say.md: a root spells + between two of its own segments, which HCLoader
 does not write
+
+Oracle: founding-oracle

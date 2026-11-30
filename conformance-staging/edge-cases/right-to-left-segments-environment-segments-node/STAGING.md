@@ -136,3 +136,5 @@ a re-parsed literal PhoneticShape string needing characterDefinitionTable resolu
 underlying gap as Segments.characterDefinitionTable/InsertSegments.characterDefinitionTable (both No
 in fieldworks-producibility.tsv): an explicit table reference on a Segments node -- same table or
 not -- has no FieldWorks source.
+
+Oracle: founding-oracle

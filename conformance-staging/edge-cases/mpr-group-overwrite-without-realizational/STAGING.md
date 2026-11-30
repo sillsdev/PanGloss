@@ -16,3 +16,5 @@ Entire premise is a custom-named MorphologicalPhonologicalRuleFeatureGroup ("The
 mprA/mprB); LoadLanguage (HCLoader.cs:168-192) only ever builds exactly three hardcoded groups
 (inflClasses/exceptionFeatures/lexEntryInflTypes) -- a user-named group over user-chosen features
 cannot come from a FieldWorks project regardless of its outputType.
+
+Oracle: founding-oracle machine-commit=aab4c59819adb7b366915e09df2fb28c62b8c03a (bytes of the oracle pin's own fixture)

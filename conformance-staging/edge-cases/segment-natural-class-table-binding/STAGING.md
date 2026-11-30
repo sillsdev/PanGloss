@@ -193,3 +193,5 @@ CharacterDefinitionTable per grammar and reuses it for every stratum it builds
 respelling and edge-cases/bistratal-overlapping-segment-representation. A FieldWorks project can
 never produce the second, distinct per-stratum table this fixture's own SegmentNaturalClass-table-
 dependence premise needs.
+
+Oracle: founding-oracle

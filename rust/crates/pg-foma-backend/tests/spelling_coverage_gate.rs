@@ -108,8 +108,9 @@ const PROVED: &[Proved] = &[
 ];
 
 fn fixture_named(label: &str) -> pg_conformance_fixtures::FixtureRef {
-    discover()
+    pg_conformance_fixtures::retired_fixtures()
         .into_iter()
+        .chain(discover())
         .find(|f| {
             f.label()
                 .split_once(':')

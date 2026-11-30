@@ -22,3 +22,5 @@ FeatureNaturalClass, LexicalEntry) sit on collection kinds HCLoader has no Disab
 for at all -- LoadFeatureSystem (HCLoader.cs:2650-2667) adds every feature in FeaturesOC
 unconditionally, and no comparable filter exists for natural classes or entries either. Only its
 PhonologicalRule/MetathesisRule decoys (HCLoader.cs:302-336) are producible.
+
+Oracle: founding-oracle machine-commit=aab4c59819adb7b366915e09df2fb28c62b8c03a (bytes of the oracle pin's own fixture)

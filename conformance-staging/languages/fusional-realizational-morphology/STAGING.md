@@ -56,3 +56,5 @@ this fixture:
   MPR features; there is no user-defined group concept to project (DATA-MODEL LIMIT). See
   edge-cases/morphotactic-attribute-breadth's own conversion for a fixture that DOES use one of the
   three real names.
+
+Oracle: founding-oracle machine-commit=aab4c59819adb7b366915e09df2fb28c62b8c03a (bytes of the oracle pin's own fixture)

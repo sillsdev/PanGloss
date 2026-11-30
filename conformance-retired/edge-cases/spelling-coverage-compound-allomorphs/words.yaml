@@ -1,0 +1,100 @@
+# oracle-provenance: founding-oracle Machine e63b8863d37d3189c2b11fcaf9d43be74962ad70 (hc-conformance self-check, --propose; every signature is what C# returned on 2026-11-19, none taken from PanGloss staging)
+language: SpellingCompoundAllomorphs
+requires: []
+words:
+  - word: a
+    note: "C# returns 1 analysis (ROOT|[aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|[aá(xy)ei]"
+        rules: []
+  - word: "á"
+    note: "C# returns 1 analysis (ROOT|[aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|[aá(xy)ei]"
+        rules: []
+  - word: xy
+    note: "C# returns 1 analysis (ROOT|[aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|[aá(xy)ei]"
+        rules: []
+  - word: p
+    note: "C# returns 1 analysis (ROOT|p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|p"
+        rules: []
+  - word: aa
+    note: "C# returns 1 analysis (ROOT|[aá(xy)ei][aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|[aá(xy)ei][aá(xy)ei]"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: ap
+    note: "C# returns 1 analysis (ROOT+ROOT|[aá(xy)ei]p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT+ROOT|[aá(xy)ei]p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: pa
+    note: "C# returns 1 analysis (ROOT+ROOT|p[aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT+ROOT|p[aá(xy)ei]"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: pp
+    note: "C# returns 1 analysis (ROOT|pp): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|pp"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: "áp"
+    note: "C# returns 1 analysis (ROOT+ROOT|[aá(xy)ei]p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT+ROOT|[aá(xy)ei]p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: pxy
+    note: "C# returns 1 analysis (ROOT+ROOT|p[aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT+ROOT|p[aá(xy)ei]"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: xyxy
+    note: "C# returns 1 analysis (ROOT|[aá(xy)ei][aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|[aá(xy)ei][aá(xy)ei]"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+  - word: "aáp"
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: aaa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: app
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: pap
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: "a^0p"
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: e
+    note: "C# returns 1 analysis (ROOT|[aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|[aá(xy)ei]"
+        rules: []
+  - word: ae
+    note: "C# returns 1 analysis (ROOT|[aá(xy)ei][aá(xy)ei]): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "ROOT|[aá(xy)ei][aá(xy)ei]"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"

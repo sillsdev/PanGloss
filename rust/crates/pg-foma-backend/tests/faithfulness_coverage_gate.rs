@@ -2,7 +2,7 @@
 
 use std::panic::{self, AssertUnwindSafe};
 
-use pg_conformance_fixtures::{claimed_scope, SCOPE_ENV};
+use pg_conformance_fixtures::{claimed_scope, discover, SCOPE_ENV};
 use pg_foma::enumerate::EmissionStrategy;
 use pg_foma_backend::coverage_seam::collect_observations;
 use pg_foma_backend::faithfulness_coverage::{

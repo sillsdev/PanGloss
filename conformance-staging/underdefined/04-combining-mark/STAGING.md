@@ -9,3 +9,5 @@ Responses normalize only metadata source paths. Invocation/log paths describe th
 Measured purpose and findings: Remove decomposed a+U+0303; the root mãma is NFD. XAMPLE accepts NFD and rejects NFC mãma even in the defined control. HC normalizes both, but off cannot segment the undefined combining mark; on restores both spellings as the same stored key.
 
 LDML retains identity, characters, layout and special settings; omitted CLDR UI metadata and source/staged hashes are documented in measurement.json and the parent STAGING.md.
+
+Oracle: XAMPLE xample.dll/xample64.dll file version 3.12.23.21 (XAmpleManagedWrapper 9.3.10.1452), FieldWorks ParserCore/HCLoader 9.3.10.1452 + LCModel 11.0.0.55173, Machine/HC 3.8.2.0; XAMPLE off-project stored keys supply PanGloss minimum expectations; C# HC control/off/on are observations; PanGloss not executed. Binary hashes: ../engine-provenance.json.

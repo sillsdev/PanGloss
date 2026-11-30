@@ -17,3 +17,5 @@ Oracle of record: C# founding oracle, one run. Synthetic data only. Upstream PR:
 Owner decision 2026-11-05: see the sibling `unspecified-feature-minus-environment`. `words.yaml` records PanGloss's answers and is red against hc.dll on purpose (`# oracle-provenance: forward-synthesis`; exact mismatch pinned in `rust/tools/oracle-conformance-known-divergences.json`).
 
 hc.dll (subsumption): `ata` surfaces as `aa` (only t deleted) and `pa` as `a`. PanGloss: the unspecified `a` also satisfies `[nasal:-]`, so it is deleted too: `aa` and `a` have no analysis, and neither do `ata` or `pa` (obligatory rule). An empty surface cannot be tested.
+
+Oracle: forward-synthesis

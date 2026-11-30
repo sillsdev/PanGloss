@@ -22,3 +22,5 @@ described in `featureless-segment-class-rewrite/STAGING.md`.
 
 Promotion status: upstream_candidate.
 Upstream fixture PR: not opened; candidate destination is machine/conformance/edge-cases/featureless-single-member-class-rewrite/.
+
+Oracle: founding-oracle

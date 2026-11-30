@@ -113,3 +113,5 @@ stratum's own obligatory phonological rule. HCLoader loads exactly one Character
 grammar and reuses it for every stratum it builds (HCLoader.cs:204,227-233,374,2669-2742) -- the
 same gap behind edge-cases/cross-table-root-respelling and this fixture's own sibling, edge-
 cases/bistratal-overlapping-segment-representation.
+
+Oracle: founding-oracle

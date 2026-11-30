@@ -1,0 +1,110 @@
+# oracle-provenance: founding-oracle Machine e63b8863d37d3189c2b11fcaf9d43be74962ad70 (hc-conformance self-check, --propose; every signature is what C# returned on 2026-11-19, none taken from PanGloss staging)
+language: CompoundIdentity
+requires: []
+words:
+  - word: a
+    note: "C# returns 1 analysis (X|a): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X|a"
+        rules: []
+  - word: p
+    note: "C# returns 1 analysis (X|p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X|p"
+        rules: []
+  - word: pp
+    note: "C# returns 3 analyses (X|pp; Y|pp): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X|pp"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "X|pp"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "Y|pp"
+        rules: []
+  - word: aa
+    note: "C# returns 2 analyses (X|aa): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X|aa"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "X|aa"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: ap
+    note: "C# returns 2 analyses (X+X|ap): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+X|ap"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "X+X|ap"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: pa
+    note: "C# returns 2 analyses (X+X|pa): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+X|pa"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "X+X|pa"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: app
+    note: "C# returns 2 analyses (X+Y|app): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|app"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "X+Y|app"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: ppa
+    note: "C# returns 2 analyses (Y+X|ppa): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+X|ppa"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "Y+X|ppa"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: ppp
+    note: "C# returns 4 analyses (X+Y|ppp; Y+X|ppp): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|ppp"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "X+Y|ppp"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "Y+X|ppp"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "Y+X|ppp"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: pap
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: aaa
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: "a^0pp"
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true

@@ -160,9 +160,9 @@ fn resolve_alpha_tuples_surviving_count_reflects_the_owning_table_not_table_zero
 
 #[test]
 fn ambiguous_disagreement_still_refuses_unsupported_class_shapes() {
-    let fixture = pg_conformance_fixtures::require_fixture(
+    let fixture = pg_conformance_fixtures::require_retired_fixture(
         "edge-cases",
-        "partial-class-disagree-bounded-ltr-left",
+        "partial-class-disagree-bounded-rtl-right",
     );
     let xml = fixture.load_grammar_xml();
     let class_start = xml

@@ -22,3 +22,5 @@ CompoundRule/AffixTemplate/PhonologicalRule+MetathesisRule/AllomorphCoOccurrence
 MorphemeCoOccurrenceRule (HCLoader.cs:241,295,302,342,348) -- for every other kind this fixture
 probes (LexicalEntry, Allomorph, Stratum, Language itself, etc.) an object is either in the LibLCM
 project or it does not exist; there is no "present but inactive" state to produce.
+
+Oracle: founding-oracle machine-commit=aab4c59819adb7b366915e09df2fb28c62b8c03a (bytes of the oracle pin's own fixture)

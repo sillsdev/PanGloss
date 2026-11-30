@@ -209,3 +209,5 @@ CharacterDefinitionTables (t0/Inner, t1/Outer) referenced by different Stratum e
 builds exactly one table per grammar and reuses it for every stratum (HCLoader.cs:204,227-233,374,
 2669-2742) -- same gap as edge-cases/cross-table-root-respelling and edge-cases/bistratal-
 overlapping-segment-representation.
+
+Oracle: founding-oracle

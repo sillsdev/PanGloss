@@ -29,3 +29,5 @@ Upstream PR: none (not opened).
 This fixture uses reduplication in a RealizationalRule. HCLoader.cs:976-979 loads the inflectional
 affix process as AffixProcessRule and leaves realizational affix process support as a TODO, so
 FieldWorks cannot author this HC-XML shape.
+
+Oracle: founding-oracle machine-commit=18cf242f4b114b0eb9bac304b4b171ca2f499a39 verified-date=2026-10-08

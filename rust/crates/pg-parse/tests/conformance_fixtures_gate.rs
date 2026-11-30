@@ -1,10 +1,11 @@
 //! Replays discovered upstream and staged conformance fixtures against HC-Rust.
 
 use pg_conformance_fixtures::{
-    assert_matches_oracle, discover, graduation_guard_violations, known_divergences_path,
-    pangloss_expectation_for, pangloss_expectation_violations, parse_pangloss_expectations,
-    parse_upstream_baseline, replay_against_oracle, replay_fixture_runs, require_fixture,
-    staging_root, staging_upstream_violations, Root, WordsYaml,
+    all_staged_fixtures, assert_matches_oracle, discover, graduation_guard_violations,
+    known_divergences_path, pangloss_expectation_for, pangloss_expectation_violations,
+    parse_pangloss_expectations, parse_upstream_baseline, replay_against_oracle,
+    replay_fixture_runs, require_fixture, staging_root, staging_upstream_violations, Root,
+    WordsYaml,
 };
 use pg_parse::Morpher;
 
@@ -438,6 +439,57 @@ fn w91_affix_shapes_covered_by_upstream_fixtures() {
     assert_eq!(
         gas, "++|gas;+|gas",
         "gas must yield both the direct and chained analyses"
+    );
+}
+
+const ORACLE_KINDS: &[&str] = &[
+    "founding",
+    "forward-synthesis",
+    "rust-only",
+    "mixed",
+    "XAMPLE",
+    "hc.dll",
+    "HermitCrab",
+];
+
+fn oracle_line(fixture: &pg_conformance_fixtures::FixtureRef) -> Option<String> {
+    let text = std::fs::read_to_string(fixture.staging_md_path()).ok()?;
+    text.lines()
+        .find(|l| l.starts_with("Oracle:"))
+        .map(str::to_string)
+}
+
+/// Every staged fixture's `STAGING.md` must carry an `Oracle:` line naming its oracle (CLAUDE.md's "oracle hierarchy"): silence reads as "verified against the C# founding oracle" and is the bug.
+#[test]
+fn staged_fixtures_carry_a_recognized_oracle_line() {
+    let fixtures = all_staged_fixtures();
+    assert!(
+        !fixtures.is_empty(),
+        "no staged fixtures discovered; check conformance-staging/ exists"
+    );
+    let missing: Vec<String> = fixtures
+        .iter()
+        .filter(|f| !oracle_line(f).is_some_and(|l| ORACLE_KINDS.iter().any(|k| l.contains(k))))
+        .map(|f| f.label())
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "fixture(s) whose STAGING.md has no `Oracle:` line naming founding-oracle, forward-synthesis, rust-only, mixed, XAMPLE or hc.dll: {missing:?}"
+    );
+}
+
+/// Ratchet, not a target: a rust-only fixture is one authored against HC-Rust alone; it may only shrink via `rust/tools/oracle-conformance.ps1` reconciliation, never grow with a newly staged, unverified fixture.
+const RUST_ONLY_ORACLE_BACKLOG: usize = 1;
+
+#[test]
+fn rust_only_oracle_backlog_does_not_grow() {
+    let rust_only = all_staged_fixtures()
+        .iter()
+        .filter(|f| oracle_line(f).is_some_and(|l| l.contains("rust-only")))
+        .count();
+    assert!(
+        rust_only <= RUST_ONLY_ORACLE_BACKLOG,
+        "rust-only oracle backlog grew from {RUST_ONLY_ORACLE_BACKLOG} to {rust_only}: a newly staged fixture must be verified against the C# founding oracle (rust/tools/oracle-conformance.ps1) before being marked rust-only"
     );
 }
 

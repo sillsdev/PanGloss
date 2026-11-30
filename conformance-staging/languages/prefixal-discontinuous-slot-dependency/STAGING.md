@@ -17,3 +17,5 @@ LoadInflAffixProcessRule (HCLoader.cs:976-1006) never sets OutMprFeatures on an 
 mrSubj's two subrules (subSubjA/subSubjB) carry different requiredMPRFeatures, but
 LoadInflAffixProcessRule computes one requiredMprFeatures list per MSA and applies it identically to
 every subrule of that rule (HCLoader.cs:994-1002).
+
+Oracle: founding-oracle machine-commit=aab4c59819adb7b366915e09df2fb28c62b8c03a (bytes of the oracle pin's own fixture)

@@ -23,3 +23,5 @@ FieldWorks project TODAY produces this fixture's core premise -- there is no fut
 pending here. Core premise requires two distinct CharacterDefinitionTables (tCore/tSurf) across
 strata; same HCLoader single-table gap (HCLoader.cs:204,227-233,374,2669-2742) as edge-
 cases/bistratal-overlapping-segment-representation.
+
+Oracle: founding-oracle

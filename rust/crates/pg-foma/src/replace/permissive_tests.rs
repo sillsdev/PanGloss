@@ -5,7 +5,7 @@ use pg_grammar::model::Pattern;
 use std::collections::BTreeSet;
 
 fn fixture(name: &str) -> Grammar {
-    pg_conformance_fixtures::require_fixture("edge-cases", name).load_grammar()
+    pg_conformance_fixtures::require_pre_merge_fixture("edge-cases", name).load_grammar()
 }
 
 fn rewrite(g: &mut Grammar, index: usize) -> &mut RewriteRuleDef {
@@ -265,7 +265,7 @@ fn synthesized(g: &Grammar, word: &str) -> Vec<String> {
 
 #[test]
 fn an_unbound_alpha_output_relates_each_row_only_to_what_synthesis_makes_of_it() {
-    let mut g = fixture("overridden-alpha-bounded-ltr-left");
+    let mut g = fixture("overridden-alpha-plain-ltr-left");
     let rule = rewrite(&mut g, 0);
     let material = rule.lhs.clone();
     rule.lhs = rule.subrules[0].rhs.clone();
@@ -328,7 +328,7 @@ fn default_overmatch_does_not_force_all_sites_to_change() {
 #[test]
 fn word_anchors_survive_widening_in_both_directions() {
     for dir in [Dir::LeftToRight, Dir::RightToLeft] {
-        let mut g = fixture("overridden-alpha-bounded-ltr-left");
+        let mut g = fixture("overridden-alpha-plain-ltr-left");
         rewrite(&mut g, 0).dir = dir;
         let net = relation(&g, &[0]).unwrap();
         let actual = outputs(&g, &net, "iuu");
@@ -395,7 +395,7 @@ fn unsupported_later_rule_cannot_return_an_earlier_partial_cascade() {
 
 #[test]
 fn a_segment_class_output_keeps_the_lanes_it_does_not_pin() {
-    let mut g = fixture("overridden-alpha-bounded-ltr-left");
+    let mut g = fixture("overridden-alpha-plain-ltr-left");
     let partial = pg_grammar::model::NatClassId(
         g.natural_classes
             .iter()
@@ -483,7 +483,7 @@ fn literal_and_subrule_feeding_keep_later_sites() {
 #[test]
 fn final_word_anchors_survive_widening_in_both_directions() {
     for dir in [Dir::LeftToRight, Dir::RightToLeft] {
-        let mut g = fixture("overridden-alpha-bounded-ltr-left");
+        let mut g = fixture("overridden-alpha-plain-ltr-left");
         let rule = rewrite(&mut g, 0);
         rule.dir = dir;
         let mut env = rule.subrules[0].left_env.take().unwrap();
@@ -606,7 +606,7 @@ fn nonempty_operand_shapes_keep_choices_in_environments() {
             for &(lhs, rhs, _, _) in MATERIAL_CASES {
                 for alpha in [false, true] {
                     for side in [0, 1, 2] {
-                        let mut g = fixture("overridden-alpha-bounded-ltr-left");
+                        let mut g = fixture("overridden-alpha-plain-ltr-left");
                         let mut focus = literal_pattern(&g, lhs);
                         let material = literal_pattern(&g, rhs);
                         let flank = if alpha { "i" } else { "u" };
@@ -640,7 +640,7 @@ fn nonempty_operand_shapes_keep_choices_in_environments() {
                     }
                 }
                 for anchored in 0..5 {
-                    let mut g = fixture("overridden-alpha-bounded-ltr-left");
+                    let mut g = fixture("overridden-alpha-plain-ltr-left");
                     let focus = literal_pattern(&g, lhs);
                     let material = literal_pattern(&g, rhs);
                     let mut left = literal_pattern(&g, if anchored == 3 { "u" } else { "" });
@@ -751,7 +751,7 @@ fn context_bearing_expansions_keep_mixed_sites_and_reject_wrong_flanks() {
         for dir in [Dir::LeftToRight, Dir::RightToLeft] {
             for rhs in ["aa", "ai", "ia", "aia"] {
                 for right_side in [false, true] {
-                    let mut g = fixture("overridden-alpha-bounded-ltr-left");
+                    let mut g = fixture("overridden-alpha-plain-ltr-left");
                     let focus = literal_pattern(&g, "a");
                     let material = literal_pattern(&g, rhs);
                     let environment = literal_pattern(&g, "u");
@@ -810,7 +810,7 @@ fn alpha_contexts_keep_expansions_at_both_word_edges() {
         for dir in [Dir::LeftToRight, Dir::RightToLeft] {
             for &(lhs, rhs, _, _) in MATERIAL_CASES {
                 for side in [AnchorSide::Left, AnchorSide::Right] {
-                    let mut g = fixture("overridden-alpha-bounded-ltr-left");
+                    let mut g = fixture("overridden-alpha-plain-ltr-left");
                     let mut focus = literal_pattern(&g, lhs);
                     let material = literal_pattern(&g, rhs);
                     let mut environment = opposing_alpha_environment(&mut g, &mut focus);
@@ -879,7 +879,7 @@ fn asymmetric_multisegment_contexts_preserve_order_and_independent_sites() {
             for lhs in ["a", "aa", "ai"] {
                 for rhs in ["aa", "ai", "ia", "aia"] {
                     for side in [0, 1, 2] {
-                        let mut g = fixture("overridden-alpha-bounded-ltr-left");
+                        let mut g = fixture("overridden-alpha-plain-ltr-left");
                         let focus = literal_pattern(&g, lhs);
                         let material = literal_pattern(&g, rhs);
                         let left = literal_pattern(&g, "iu");

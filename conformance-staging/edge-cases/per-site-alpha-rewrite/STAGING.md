@@ -11,3 +11,5 @@ This is an HC-Rust port defect, not a Machine defect. The independent oracle
 replay is recorded in `fst-stage1-feeding-oracle-green-2.log` and
 `fst-stage1-boundary-fixture-oracle.log` under the production run's logs.
 The fixture remains staged pending an upstream conformance contribution.
+
+Oracle: founding-oracle machine-commit=4d9b454d42a0da35e058641a65596339a79d115b

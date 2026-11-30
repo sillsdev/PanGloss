@@ -13,3 +13,5 @@ matches C#. Synthetic, FieldWorks-producible segments, copies, suffix insertion 
 fpc#73 refused this case for the suite.
 
 upstream: not-producible: row 31 the loader reads affix-process input contexts without a variable table, so an alpha constraint cannot load
+
+Oracle: founding-oracle machine-commit=4d9b454d42a0da35e058641a65596339a79d115b

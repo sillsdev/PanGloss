@@ -19,3 +19,5 @@ isActive="no" via a SECOND PhonologicalFeatureSystem block; HCLoader loads exact
 feature system per grammar directly from LibLCM (HCLoader.cs:198, LoadFeatureSystem at :2650-2667,
 unconditional over FeaturesOC) -- there is no "a second, inactive feature-system block" state a
 FieldWorks project can produce.
+
+Oracle: founding-oracle machine-commit=aab4c59819adb7b366915e09df2fb28c62b8c03a (bytes of the oracle pin's own fixture)

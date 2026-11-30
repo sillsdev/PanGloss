@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use pg_conformance_fixtures::discover;
 
-/// Parses the suite's `constructs.txt` and the staging root's own (`conformance-staging/constructs.txt`) row ids (one per line, `#`-comments and blank lines ignored); a line parser only, not a second fixture-discovery implementation.
+/// Parses the suite's `constructs.txt`, its `labels.tsv` child labels (first column) and the staging root's own (`conformance-staging/constructs.txt`) row ids (one per line, `#`-comments and blank lines ignored); a line parser only, not a second fixture-discovery implementation.
 fn known_construct_ids() -> BTreeSet<String> {
     let mut ids = BTreeSet::new();
     for path in [
@@ -20,6 +20,15 @@ fn known_construct_ids() -> BTreeSet<String> {
                 .map(str::to_string),
         );
     }
+    let labels = pg_conformance_fixtures::suite_root().join("labels.tsv");
+    let text = std::fs::read_to_string(&labels)
+        .unwrap_or_else(|e| panic!("read {}: {e}", labels.display()));
+    ids.extend(
+        text.lines()
+            .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+            .filter_map(|l| l.split('\t').next())
+            .map(str::to_string),
+    );
     for predicate in pg_foma::capability::default_registry().predicates() {
         ids.extend(predicate.variants().iter().map(|v| v.id().to_string()));
     }

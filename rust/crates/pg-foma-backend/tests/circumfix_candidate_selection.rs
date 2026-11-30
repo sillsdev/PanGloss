@@ -8,7 +8,7 @@ use pg_parse::{Morpher, ParseOptions};
 
 /// Loads a fixture's `grammar.xml` directly off disk -- the same grammar the oracle replays, never a drifting inline copy.
 fn load_staged(name: &str) -> Grammar {
-    let path = pg_conformance_fixtures::require_fixture("edge-cases", name).grammar_path();
+    let path = pg_conformance_fixtures::require_retired_fixture("edge-cases", name).grammar_path();
     let xml =
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     pg_grammar::load(&xml).unwrap_or_else(|e| panic!("{name}: grammar failed to load: {e}\n{xml}"))
@@ -47,11 +47,11 @@ fn assert_full_containment(g: &Grammar, surface: &str) {
     );
 }
 
-// C1: circumfix-infix-interior-action-precedence.
+// C1: circumfix-non-first-allomorph-selection.
 
 #[test]
 fn non_first_allomorph_circumfix_recall_parity() {
-    let g = load_staged("circumfix-infix-interior-action-precedence");
+    let g = load_staged("circumfix-non-first-allomorph-selection");
     // Allomorph 0 (ordinary suffix): over-inclusion once the rule is admitted must stay harmless.
     assert_full_containment(&g, "mits");
     // Allomorph 1 (circumfix, declared SECOND): the load-bearing census C1 case.
@@ -200,11 +200,11 @@ fn circumfix_infix_ownership_handoff_is_clean() {
     );
 }
 
-// C2: circumfix-infix-interior-action-precedence.
+// C2: circumfix-reduplication-precedence.
 
 #[test]
 fn circumfix_reduplication_recall_parity() {
-    let g = load_staged("circumfix-infix-interior-action-precedence");
+    let g = load_staged("circumfix-reduplication-precedence");
     assert_full_containment(&g, "ketamtaman");
 }
 
@@ -212,7 +212,7 @@ fn circumfix_reduplication_recall_parity() {
 /// See `docs/research/circumfix-composite-precedence-census.md`.
 #[test]
 fn peel_relinquishes_circumfix_reduplication_cleanly() {
-    let g = load_staged("circumfix-infix-interior-action-precedence");
+    let g = load_staged("circumfix-reduplication-precedence");
     let peeler = ReduplicationPeeler::new(&g);
     assert!(
         !peeler.has_redup_rules(),
@@ -233,7 +233,7 @@ fn peel_relinquishes_circumfix_reduplication_cleanly() {
 #[test]
 fn c1_and_c3_selection_is_unperturbed_by_the_c2_fix() {
     // C1: the circumfix allomorph must still be selected and the plain-suffix one still harmless.
-    let g_c1 = load_staged("circumfix-infix-interior-action-precedence");
+    let g_c1 = load_staged("circumfix-non-first-allomorph-selection");
     let diag_c1 = emit::composite_candidate_rules(&g_c1);
     assert_eq!(
         diag_c1.structural_candidate_count, 1,

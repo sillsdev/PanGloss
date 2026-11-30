@@ -32,3 +32,5 @@ one table per grammar and reuses it for every stratum (HCLoader.cs:204,227-233,3
 that override can never carry a meaningful value (interface-inventory row
 Segments.characterDefinitionTable, producible=No) -- same gap as edge-cases/cross-table-root-
 respelling.
+
+Oracle: founding-oracle

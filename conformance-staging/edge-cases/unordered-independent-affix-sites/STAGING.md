@@ -13,3 +13,5 @@ The C# replay completed all 18 words (16 subset surfaces, two negative controls)
 The unit test measures redundant work and compares the full surface/tag language.
 
 Upstream PR: none (this lane is authorized for a local commit only).
+
+Oracle: founding-oracle machine-commit=4d9b454d42a0da35e058641a65596339a79d115b

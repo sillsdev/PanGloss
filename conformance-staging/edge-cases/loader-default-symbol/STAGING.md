@@ -21,3 +21,5 @@ unwitnessed anywhere in the suite, and would also discard the regression that a 
 need. Exercises SymbolicFeature.defaultSymbol; LoadFeatureSystem (HCLoader.cs:2650-2667) never sets
 a default value on any SymbolicFeature it builds -- the engine's DefaultSymbolID/DefaultValue has no
 HCLoader writer.
+
+Oracle: founding-oracle machine-commit=aab4c59819adb7b366915e09df2fb28c62b8c03a (bytes of the oracle pin's own fixture)

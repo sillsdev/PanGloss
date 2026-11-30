@@ -12,3 +12,5 @@ the original larger stress also grows in C# (an incomplete resource-limited run 
 
 FieldWorks-producible: ordinary affix-process copies and an obligatory deletion rule.
 Upstream PR: not opened (owner requested no PR).
+
+Oracle: founding-oracle

@@ -14,3 +14,5 @@ Oracle provenance: `hc-conformance` self-check built from Machine `aab4c598` (pa
 five words, so C# is exact here and the loss in GH#8 is PanGloss-only. Before the fix, HC-Rust
 returned no analysis for `ii`: expansion analysis used a positional span, which the interposed
 Optional `x` widens past the two RHS positions, so `width_matches` discarded it.
+
+Oracle: founding-oracle machine-commit=aab4c598

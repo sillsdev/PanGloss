@@ -1,6 +1,6 @@
 //! The wired-up edge of `pg_foma::witnessed_coverage`: compiles every discovered conformance fixture with every backend the selector permits, states the denominator, and prints the completeness account -- asserting NON-VACUITY only, with the gap inventory reported rather than gated (see `REQUIREMENT`).
 
-use pg_conformance_fixtures::{claimed_scope, SCOPE_ENV};
+use pg_conformance_fixtures::{claimed_scope, discover, SCOPE_ENV};
 use pg_foma::capability::CharacteristicKind;
 use pg_foma::enumerate::EmissionStrategy;
 use pg_foma_backend::coverage_seam::collect_observations;

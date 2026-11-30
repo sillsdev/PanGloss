@@ -13,3 +13,5 @@ must not graduate. The graduation guard forbids one name in both roots, which is
 Four MorphemeCoOccurrenceRule type="require" elements; HCLoader's only co-occurrence loader
 (LoadMorphemeCoOccurrenceRules, HCLoader.cs:2213-2239) builds Exclude constraints only, sourced from
 a prohibition-only LibLCM repository -- "require" adjacency has no FieldWorks equivalent.
+
+Oracle: founding-oracle machine-commit=aab4c59819adb7b366915e09df2fb28c62b8c03a (bytes of the oracle pin's own fixture)

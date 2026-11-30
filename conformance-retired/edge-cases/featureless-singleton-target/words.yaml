@@ -1,0 +1,25 @@
+# oracle-provenance: founding-oracle Machine e63b8863d37d3189c2b11fcaf9d43be74962ad70 (hc-conformance self-check, --propose; every signature is what C# returned on 2026-11-19, none taken from PanGloss staging)
+language: FeaturelessSegmentClassRewrite
+requires: [phonology]
+  Copied from the existing featureless-segment-class-rewrite fixture. The target
+  is a literal segment or a singleton segment class; ordinary phonological-rule
+  target and class-output shapes remain expressible by FieldWorks. No fwdata
+  round-trip witness is claimed.
+words:
+  - word: asa
+    note: First output class spelling, unchanged AKA derivation.
+    parses:
+      - signature: "AKA|a[sz]a"
+        rules: [prLen]
+        exercises:
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: aza
+    note: Second output class spelling, unchanged AKA derivation.
+    parses:
+      - signature: "AKA|a[sz]a"
+        rules: [prLen]
+        exercises:
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: aka
+    note: Obligatory rewrite prevents the unchanged root from surfacing.
+    expect_fail: true

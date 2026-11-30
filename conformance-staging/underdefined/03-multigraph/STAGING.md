@@ -9,3 +9,5 @@ Responses normalize only metadata source paths. Invocation/log paths describe th
 Measured purpose and findings: Remove ch, retaining root chuma and LDML exemplarCharacters {ch}. HC on segments chuma into four nodes (ch,u,m,a); off throws at the start. XAMPLE accepts chuma independently of the phoneme inventory. Case 9 distinguishes its morphological boundary behavior.
 
 LDML retains identity, characters, layout and special settings; omitted CLDR UI metadata and source/staged hashes are documented in measurement.json and the parent STAGING.md.
+
+Oracle: XAMPLE xample.dll/xample64.dll file version 3.12.23.21 (XAmpleManagedWrapper 9.3.10.1452), FieldWorks ParserCore/HCLoader 9.3.10.1452 + LCModel 11.0.0.55173, Machine/HC 3.8.2.0; XAMPLE off-project stored keys supply PanGloss minimum expectations; C# HC control/off/on are observations; PanGloss not executed. Binary hashes: ../engine-provenance.json.

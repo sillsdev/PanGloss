@@ -9,3 +9,5 @@ Responses normalize only metadata source paths. Invocation/log paths describe th
 Measured purpose and findings: Case 6 with a fully assigned identity feature distinguishing all five phones. HC root conflation disappears; XAMPLE still rejects every suffix with its malformed class environment. This separates missing string-class handling from identical feature matrices.
 
 LDML retains identity, characters, layout and special settings; omitted CLDR UI metadata and source/staged hashes are documented in measurement.json and the parent STAGING.md.
+
+Oracle: XAMPLE xample.dll/xample64.dll file version 3.12.23.21 (XAmpleManagedWrapper 9.3.10.1452), FieldWorks ParserCore/HCLoader 9.3.10.1452 + LCModel 11.0.0.55173, Machine/HC 3.8.2.0; XAMPLE off-project stored keys supply PanGloss minimum expectations; C# HC control/off/on are observations; PanGloss not executed. Binary hashes: ../engine-provenance.json.

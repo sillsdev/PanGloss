@@ -11,3 +11,5 @@ Synthetic. Pins that an entry flagged `DoNotUseForParsing` parses like an unflag
 The recorded signatures come from the unflagged `grammar.xml` on hc.dll; HC-XML carries no flag, so that replay cannot see the flag. The project was edited by flipping the stored value, not re-authored with `tools/xample-projector author` (the tool needs a Windows FieldWorks build and has no flag option); it was not re-projected through HCLoader here. The verdict that FieldWorks ignores the flag rests on real FieldWorks runs (HermitCrab and XAMPLE, flagged and unflagged, same result) in `docs/divergences/evidence/121/`, and on the source search in divergence entry 121. `fieldworks/phonology-mutations.yaml` is omitted because its `base_sha256` names the unflagged project.
 
 Upstream PR: none yet (candidate for sillsdev/fieldworks-parser-conformance).
+
+Oracle: founding-oracle machine-commit=aab4c59819adb7b366915e09df2fb28c62b8c03a verified-date=2026-10-31

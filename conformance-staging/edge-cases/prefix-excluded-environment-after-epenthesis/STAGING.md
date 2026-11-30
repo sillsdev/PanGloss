@@ -17,3 +17,5 @@ upstream: not-producible: row 20 ExcludedEnvironments on the prefix
 
 row 20 of fieldworks-cannot-say.md: ExcludedEnvironments on the prefix (every AllomorphEnvironment
 HCLoader builds is Require)
+
+Oracle: founding-oracle machine-source=e63b8863 (hc-conformance self-check, --propose; every signature is what C# returned on 2026-11-21, none taken from PanGloss)

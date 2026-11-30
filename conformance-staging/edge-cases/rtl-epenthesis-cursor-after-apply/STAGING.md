@@ -9,3 +9,5 @@ The new loop revisits the gap to the RIGHT of inserted y; C# resumes to its left
 This fixture remains staged pending an upstream conformance contribution; no
 upstream Machine issue is warranted.
 Raw oracle and Rust batch TSVs are in the enclosing a9a2a6c6-evidence directory.
+
+Oracle: founding-oracle machine-commit=4d9b454d42a0da35e058641a65596339a79d115b

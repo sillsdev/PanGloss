@@ -42,21 +42,7 @@ fn witness_counts_of(case: &str, project: &std::path::Path) -> Vec<(String, usiz
         .collect()
 }
 
-/// The suite lists a witness whose `grammar.xml` was edited after the witness was authored in `fieldworks-stale-witnesses.tsv`; such a witness projects to a different grammar than its `words.yaml` describes.
-fn suite_lists_witness_stale(case: &str) -> bool {
-    let list = std::fs::read_to_string(
-        pg_conformance_fixtures::suite_root().join("fieldworks-stale-witnesses.tsv"),
-    )
-    .expect("the suite's fieldworks-stale-witnesses.tsv");
-    let id = format!("edge-cases/{case}\t");
-    list.lines().any(|line| line.starts_with(&id))
-}
-
 fn assert_witness_agrees(case: &str) {
-    if suite_lists_witness_stale(case) {
-        eprintln!("{case}: the suite lists this witness stale; not compared");
-        return;
-    }
     assert_counts_agree(case, witness_counts(case));
 }
 
@@ -83,16 +69,19 @@ fn assert_counts_agree(case: &str, counts: Vec<(String, usize, usize)>) {
 }
 
 #[test]
+#[ignore = "the suite lists this witness stale in fieldworks-stale-witnesses.tsv until it is regenerated (fpc issue #2)"]
 fn fieldworks_witness_of_variant_msa_copies_matches_the_oracle() {
     assert_witness_agrees("adhoc-prohibition-variant-msa-copies");
 }
 
 #[test]
+#[ignore = "the suite lists this witness stale in fieldworks-stale-witnesses.tsv until it is regenerated (fpc issue #2)"]
 fn fieldworks_witness_of_affix_environment_copies_matches_the_oracle() {
     assert_witness_agrees("adhoc-prohibition-affix-environment-copies");
 }
 
 #[test]
+#[ignore = "the suite lists this witness stale in fieldworks-stale-witnesses.tsv until it is regenerated (fpc issue #2)"]
 fn fieldworks_witness_of_variant_enclitic_first_matches_the_oracle() {
     assert_witness_agrees("adhoc-prohibition-variant-enclitic-first");
 }

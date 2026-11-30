@@ -1,0 +1,790 @@
+# oracle-provenance: founding-oracle Machine e63b8863d37d3189c2b11fcaf9d43be74962ad70 (hc-conformance self-check, --propose; every signature is what C# returned on 2026-11-19, none taken from PanGloss staging)
+language: P
+requires: [phonology]
+words:
+  - word: a
+    note: "C# returns 1 analysis (X|a): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X|a"
+        rules: []
+  - word: p
+    note: "C# returns 1 analysis (Y|p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y|p"
+        rules: []
+  - word: t
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: s
+    note: "C# returns 1 analysis (Z|s): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Z|s"
+        rules: ["pr1"]
+        exercises:
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "+"
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: aa
+    note: "C# returns 2 analyses (X|a+?a): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X|a+?a"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "X|a+?a"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: ap
+    note: "C# returns 2 analyses (X+Y|a+?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|a+?p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "X+Y|a+?p"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: at
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: as
+    note: "C# returns 2 analyses (X+Z|a+?s): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Z|a+?s"
+        rules: ["cr1", "pr1"]
+        exercises:
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+      - signature: "X+Z|a+?s"
+        rules: ["cr2", "pr1"]
+        exercises:
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "a+"
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: pa
+    note: "C# returns 2 analyses (Y+X|p+?a): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+X|p+?a"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "Y+X|p+?a"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: pp
+    note: "C# returns 2 analyses (Y|p+?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y|p+?p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "Y|p+?p"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: pt
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: ps
+    note: "C# returns 2 analyses (Y+Z|p+?s): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+Z|p+?s"
+        rules: ["cr1", "pr1"]
+        exercises:
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+      - signature: "Y+Z|p+?s"
+        rules: ["cr2", "pr1"]
+        exercises:
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "p+"
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: ta
+    note: "C# returns 2 analyses (Z+X|t+?a): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Z+X|t+?a"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "Z+X|t+?a"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: tp
+    note: "C# returns 2 analyses (Z+Y|t+?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Z+Y|t+?p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "Z+Y|t+?p"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: tt
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: ts
+    note: "C# returns 2 analyses (Z|t+?s): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Z|t+?s"
+        rules: ["cr1", "pr1"]
+        exercises:
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+      - signature: "Z|t+?s"
+        rules: ["cr2", "pr1"]
+        exercises:
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "t+"
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: sa
+    note: "C# returns 1 analysis (PRE+X|sa): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+X|sa"
+        rules: ["PRE"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+  - word: sp
+    note: "C# returns 1 analysis (PRE+Y|sp): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+Y|sp"
+        rules: ["PRE"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+  - word: st
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: ss
+    note: "C# returns 1 analysis (PRE+Z|ss): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+Z|ss"
+        rules: ["PRE", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "s+"
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: "+a"
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: "+p"
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: "+t"
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: "+s"
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: "++"
+    note: "C# finds no analysis: pins that this spelling is not a route of the grammar."
+    expect_fail: true
+  - word: asa
+    note: "C# returns 1 analysis (X+PRE|a+?sa): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+PRE|a+?sa"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: asp
+    note: "C# returns 1 analysis (X+PRE+Y|a+?sp): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+PRE+Y|a+?sp"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: ass
+    note: "C# returns 1 analysis (X+PRE+Z|a+?ss): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+PRE+Z|a+?ss"
+        rules: ["PRE", "cr2", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "a+a"
+    note: "C# returns 2 analyses (X|a+?a): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X|a+?a"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "X|a+?a"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: "a+p"
+    note: "C# returns 2 analyses (X+Y|a+?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Y|a+?p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "X+Y|a+?p"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: "a+s"
+    note: "C# returns 2 analyses (X+Z|a+?s): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+Z|a+?s"
+        rules: ["cr1", "pr1"]
+        exercises:
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+      - signature: "X+Z|a+?s"
+        rules: ["cr2", "pr1"]
+        exercises:
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: psa
+    note: "C# returns 1 analysis (Y+PRE+X|p+?sa): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+PRE+X|p+?sa"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: psp
+    note: "C# returns 1 analysis (Y+PRE|p+?sp): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+PRE|p+?sp"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: pss
+    note: "C# returns 1 analysis (Y+PRE+Z|p+?ss): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+PRE+Z|p+?ss"
+        rules: ["PRE", "cr2", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "p+a"
+    note: "C# returns 2 analyses (Y+X|p+?a): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+X|p+?a"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "Y+X|p+?a"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: "p+p"
+    note: "C# returns 2 analyses (Y|p+?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y|p+?p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "Y|p+?p"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: "p+s"
+    note: "C# returns 2 analyses (Y+Z|p+?s): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+Z|p+?s"
+        rules: ["cr1", "pr1"]
+        exercises:
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+      - signature: "Y+Z|p+?s"
+        rules: ["cr2", "pr1"]
+        exercises:
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: tsa
+    note: "C# returns 1 analysis (Z+PRE+X|t+?sa): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Z+PRE+X|t+?sa"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: tsp
+    note: "C# returns 1 analysis (Z+PRE+Y|t+?sp): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Z+PRE+Y|t+?sp"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: tss
+    note: "C# returns 1 analysis (Z+PRE|t+?ss): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Z+PRE|t+?ss"
+        rules: ["PRE", "cr2", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "t+a"
+    note: "C# returns 2 analyses (Z+X|t+?a): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Z+X|t+?a"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "Z+X|t+?a"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: "t+p"
+    note: "C# returns 2 analyses (Z+Y|t+?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Z+Y|t+?p"
+        rules: ["cr1"]
+        exercises:
+          - "CompoundingRule"
+      - signature: "Z+Y|t+?p"
+        rules: ["cr2"]
+        exercises:
+          - "CompoundingRule"
+  - word: "t+s"
+    note: "C# returns 2 analyses (Z|t+?s): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Z|t+?s"
+        rules: ["cr1", "pr1"]
+        exercises:
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+      - signature: "Z|t+?s"
+        rules: ["cr2", "pr1"]
+        exercises:
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: saa
+    note: "C# returns 3 analyses (PRE+X|sa+?a): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+X|sa+?a"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+X|sa+?a"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+X|sa+?a"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: sap
+    note: "C# returns 3 analyses (PRE+X+Y|sa+?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+X+Y|sa+?p"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+X+Y|sa+?p"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+X+Y|sa+?p"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: sas
+    note: "C# returns 3 analyses (PRE+X+Z|sa+?s): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+X+Z|sa+?s"
+        rules: ["PRE", "cr1", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+      - signature: "PRE+X+Z|sa+?s"
+        rules: ["PRE", "cr1", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+      - signature: "PRE+X+Z|sa+?s"
+        rules: ["PRE", "cr2", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: spa
+    note: "C# returns 3 analyses (PRE+Y+X|sp+?a): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+Y+X|sp+?a"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+Y+X|sp+?a"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+Y+X|sp+?a"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: spp
+    note: "C# returns 3 analyses (PRE+Y|sp+?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+Y|sp+?p"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+Y|sp+?p"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+Y|sp+?p"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: sps
+    note: "C# returns 3 analyses (PRE+Y+Z|sp+?s): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+Y+Z|sp+?s"
+        rules: ["PRE", "cr1", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+      - signature: "PRE+Y+Z|sp+?s"
+        rules: ["PRE", "cr1", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+      - signature: "PRE+Y+Z|sp+?s"
+        rules: ["PRE", "cr2", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: sta
+    note: "C# returns 3 analyses (PRE+Z+X|st+?a): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+Z+X|st+?a"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+Z+X|st+?a"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+Z+X|st+?a"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: stp
+    note: "C# returns 3 analyses (PRE+Z+Y|st+?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+Z+Y|st+?p"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+Z+Y|st+?p"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+Z+Y|st+?p"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: sts
+    note: "C# returns 3 analyses (PRE+Z|st+?s): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+Z|st+?s"
+        rules: ["PRE", "cr1", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+      - signature: "PRE+Z|st+?s"
+        rules: ["PRE", "cr1", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+      - signature: "PRE+Z|st+?s"
+        rules: ["PRE", "cr2", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "a+sa"
+    note: "C# returns 1 analysis (X+PRE|a+?sa): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+PRE|a+?sa"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: "a+sp"
+    note: "C# returns 1 analysis (X+PRE+Y|a+?sp): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+PRE+Y|a+?sp"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: "a+ss"
+    note: "C# returns 1 analysis (X+PRE+Z|a+?ss): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "X+PRE+Z|a+?ss"
+        rules: ["PRE", "cr2", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "p+sa"
+    note: "C# returns 1 analysis (Y+PRE+X|p+?sa): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+PRE+X|p+?sa"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: "p+sp"
+    note: "C# returns 1 analysis (Y+PRE|p+?sp): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+PRE|p+?sp"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: "p+ss"
+    note: "C# returns 1 analysis (Y+PRE+Z|p+?ss): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Y+PRE+Z|p+?ss"
+        rules: ["PRE", "cr2", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "t+sa"
+    note: "C# returns 1 analysis (Z+PRE+X|t+?sa): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Z+PRE+X|t+?sa"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: "t+sp"
+    note: "C# returns 1 analysis (Z+PRE+Y|t+?sp): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Z+PRE+Y|t+?sp"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: "t+ss"
+    note: "C# returns 1 analysis (Z+PRE|t+?ss): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "Z+PRE|t+?ss"
+        rules: ["PRE", "cr2", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "sa+a"
+    note: "C# returns 3 analyses (PRE+X|sa+?a): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+X|sa+?a"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+X|sa+?a"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+X|sa+?a"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: "sa+p"
+    note: "C# returns 3 analyses (PRE+X+Y|sa+?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+X+Y|sa+?p"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+X+Y|sa+?p"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+X+Y|sa+?p"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: "sa+s"
+    note: "C# returns 3 analyses (PRE+X+Z|sa+?s): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+X+Z|sa+?s"
+        rules: ["PRE", "cr1", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+      - signature: "PRE+X+Z|sa+?s"
+        rules: ["PRE", "cr1", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+      - signature: "PRE+X+Z|sa+?s"
+        rules: ["PRE", "cr2", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "sp+a"
+    note: "C# returns 3 analyses (PRE+Y+X|sp+?a): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+Y+X|sp+?a"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+Y+X|sp+?a"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+Y+X|sp+?a"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: "sp+p"
+    note: "C# returns 3 analyses (PRE+Y|sp+?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+Y|sp+?p"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+Y|sp+?p"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+Y|sp+?p"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: "sp+s"
+    note: "C# returns 3 analyses (PRE+Y+Z|sp+?s): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+Y+Z|sp+?s"
+        rules: ["PRE", "cr1", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+      - signature: "PRE+Y+Z|sp+?s"
+        rules: ["PRE", "cr1", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+      - signature: "PRE+Y+Z|sp+?s"
+        rules: ["PRE", "cr2", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "st+a"
+    note: "C# returns 3 analyses (PRE+Z+X|st+?a): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+Z+X|st+?a"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+Z+X|st+?a"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+Z+X|st+?a"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: "st+p"
+    note: "C# returns 3 analyses (PRE+Z+Y|st+?p): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+Z+Y|st+?p"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+Z+Y|st+?p"
+        rules: ["PRE", "cr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+      - signature: "PRE+Z+Y|st+?p"
+        rules: ["PRE", "cr2"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+  - word: "st+s"
+    note: "C# returns 3 analyses (PRE+Z|st+?s): pins that this spelling is a route and its morpheme sequence."
+    parses:
+      - signature: "PRE+Z|st+?s"
+        rules: ["PRE", "cr1", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+      - signature: "PRE+Z|st+?s"
+        rules: ["PRE", "cr1", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+      - signature: "PRE+Z|st+?s"
+        rules: ["PRE", "cr2", "pr1"]
+        exercises:
+          - "AffixProcessRule: prefix/suffix/circumfix/infix"
+          - "CompoundingRule"
+          - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"

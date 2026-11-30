@@ -23,3 +23,5 @@ HCLoader does not currently emit SymbolicFeature.defaultSymbol.
 fpc#73 refused this case for the suite.
 
 upstream: not-producible: row 2 needs SymbolicFeature.defaultSymbol, which the loader never sets (no upstream FieldWorks issue, so ADR 0001 does not apply)
+
+Oracle: founding-oracle machine-commit=aab4c59819adb7b366915e09df2fb28c62b8c03a
