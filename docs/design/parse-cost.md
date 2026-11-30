@@ -253,6 +253,30 @@ variation 19%) with 113 / 2 / 45 and 1.59 to 2.09 (9%) with the new weights, and
 grammars' mean to 15% below. The level is about 1.8 times callgrind's, as before. That check had no per-word Windows counts, so the weights
 were not fitted on Windows. The standing calibration set now supports separate report-only per-word PMC measurements (below).
 
+**Retuned after #585 and #587, 2026-11-30 (#588): kept at 200 / 1.25 / 0 / 150.** Pair: v0.35.6 (0ccdcf730) against v0.35.7 (c8894029f),
+which holds the acceptance prefilter (#585) and the multi-MSA pair pruning (#587). Windows PMC `instruction-compare.ps1`, 5 rounds, on the
+seven reference grammars (indonesian, aweti, amharic, mbugwe, sena, swahili.json, cebuano.json), 29 to 50 words each; every control (Before
+against Before) read INCONCLUSIVE or NO-GO (no change). Refit on the five fit grammars (206 words, callgrind, After build): free fit
+271 / 2 / 0 / 0, which the tool read as KEEP: on the held-out Swahili and Cebuano words (58 scored) the scale-free median error is 1.73%
+(worst 6.44%) with the current weights and 1.84% (worst 7.19%) with the refit, and the stored real-grammar guard reads WORSE (6.1% to 10.5%).
+Change of each grammar's total, Windows counters against the weights' prediction from the Before and After counts (error in points):
+
+| Grammar | Windows | 200 / 1.25 / 0 / 150 | 271 / 2 / 0 / 0 |
+|---|---|---|---|
+| Indonesian | -3.36% GO | -3.58% (0.22) | -3.56% (0.20) |
+| Aweti | -0.67% GO | -0.73% (0.06) | -0.53% (0.14) |
+| Amharic | -7.74% GO | -7.44% (0.30) | -7.32% (0.42) |
+| Mbugwe | +0.11% N | -0.06% (0.17) | -0.04% (0.15) |
+| Sena | -0.82% I | -0.28% (0.54) | -0.04% (0.78) |
+| Swahili json (held out) | -3.98% GO | -4.91% (0.93) | -4.01% (0.03) |
+| Cebuano json (held out) | -5.99% GO | -6.36% (0.37) | -5.81% (0.18) |
+
+Mean / worst error 0.37 / 0.93 points with the current weights, 0.27 / 0.78 with the refit; the sign is right on 6 of 6 grammars that moved
+with both. The refit is not better on the held-out shape and moves three weights by more than a quarter (work x1.36, byte x1.60,
+allocator calls to 0), so the weights stay. Samples are 29 to 50 words per grammar, so this is not adoptable evidence for a change either
+way. The memory and cache side reports were skipped (they are not in the decision). On Swahili, #585 raised Linux work steps 1.56% (issue #588) while the Windows
+instructions fell 3.98%; the current weights predict -4.91%, so cost already follows the instructions, not the work-step cap.
+
 The weights before this change, with their evidence:
 
 113 / 2 / 45 (#233) replaced 676 / 2 / 268. Work and registers keep their ratio, scaled by about a sixth; bytes
