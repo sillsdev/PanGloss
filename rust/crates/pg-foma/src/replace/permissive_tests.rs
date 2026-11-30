@@ -4,8 +4,28 @@ use foma::apply::apply_init;
 use pg_grammar::model::Pattern;
 use std::collections::BTreeSet;
 
+/// The suite folded the plain, bounded and unbounded overridden-alpha cases into one grammar; this is the plain cell, its four letters renamed back so the pins below read as they were written (the lowering does not depend on which letters a table holds).
+const OVERRIDDEN_ALPHA: &[(&str, &str)] = &[("i", "j"), ("y", "l"), ("a", "h"), ("u", "k")];
+
 fn fixture(name: &str) -> Grammar {
-    pg_conformance_fixtures::require_fixture("edge-cases", name).load_grammar()
+    if name != "overridden-alpha-bounded-ltr-left" {
+        return pg_conformance_fixtures::require_fixture("edge-cases", name).load_grammar();
+    }
+    let cell = pg_conformance_fixtures::SuiteCell {
+        case: "overridden-alpha-bounded-ltr-left",
+        suffix: "plain-ltr-left",
+        letters: &[],
+    };
+    let mut xml = cell.load_grammar_xml();
+    for tag in ["Representation", "PhoneticShape"] {
+        for (original, renamed) in OVERRIDDEN_ALPHA {
+            xml = xml.replace(
+                &format!("<{tag}>{renamed}</{tag}>"),
+                &format!("<{tag}>{original}</{tag}>"),
+            );
+        }
+    }
+    pg_grammar::load(&xml).expect("the plain cell loads")
 }
 
 fn rewrite(g: &mut Grammar, index: usize) -> &mut RewriteRuleDef {
@@ -399,7 +419,7 @@ fn a_segment_class_output_keeps_the_lanes_it_does_not_pin() {
     let partial = pg_grammar::model::NatClassId(
         g.natural_classes
             .iter()
-            .position(|class| class.xml_id == "ncPartial")
+            .position(|class| class.xml_id == "ncPartial_plain-ltr-left")
             .unwrap() as u32,
     );
     let rule = rewrite(&mut g, 0);

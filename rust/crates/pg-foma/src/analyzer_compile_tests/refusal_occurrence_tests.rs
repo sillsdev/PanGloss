@@ -2,8 +2,12 @@ use super::*;
 use serde_json::json;
 
 fn aliased_fixture_xml() -> String {
-    let xml = pg_conformance_fixtures::require_fixture("edge-cases", "featureless-target")
-        .load_grammar_xml();
+    let xml = pg_conformance_fixtures::SuiteCell {
+        case: "featureless-target",
+        suffix: "literal_target",
+        letters: &[],
+    }
+    .load_grammar_xml();
     assert_eq!(xml.matches("<Representation>k</Representation>").count(), 1);
     xml.replace("<Representation>k</Representation>", "<Representation>k</Representation><Representation>x</Representation>")
 }
@@ -57,19 +61,19 @@ fn all_proposal_causes_keep_independent_occurrences_in_first_witness_order() {
           </PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules>
         </PhonologicalRule>
         <PhonologicalRule id="narrow"><Name>Narrow</Name>
-          <PhoneticInput><PhoneticSequence><Segment segment="cK"/><Segment segment="cS"/></PhoneticSequence></PhoneticInput>
+          <PhoneticInput><PhoneticSequence><Segment segment="cK_literal_target"/><Segment segment="cS_literal_target"/></PhoneticSequence></PhoneticInput>
           <PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence>
-          <SimpleContext naturalClass="ncS"/>
+          <SimpleContext naturalClass="ncS_literal_target"/>
           </PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules>
         </PhonologicalRule>"#)
-        .replace(r#"phonologicalRules="prLen""#, r#"phonologicalRules="prLen epent narrow" morphologicalRules="red trunc""#)
+        .replace(r#"phonologicalRules="prLen_literal_target""#, r#"phonologicalRules="prLen_literal_target epent narrow" morphologicalRules="red trunc""#)
         .replace("<LexicalEntries>", r#"<MorphologicalRuleDefinitions>
         <MorphologicalRule id="red"><Name>Copy</Name><MorphologicalSubrules><MorphologicalSubrule id="redSub">
           <MorphologicalInput><PhoneticSequence id="host"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any"/></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
           <MorphologicalOutput><CopyFromInput index="host"/><CopyFromInput index="host"/></MorphologicalOutput>
         </MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>
         <MorphologicalRule id="trunc"><Name>Drop</Name><MorphologicalSubrules><MorphologicalSubrule id="truncSub">
-          <MorphologicalInput><PhoneticSequence id="head"><Segment segment="cK"/></PhoneticSequence>
+          <MorphologicalInput><PhoneticSequence id="head"><Segment segment="cK_literal_target"/></PhoneticSequence>
           <PhoneticSequence id="tail"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any"/></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
           <MorphologicalOutput><CopyFromInput index="tail"/></MorphologicalOutput>
         </MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>
