@@ -209,6 +209,7 @@ staging:edge-cases/metathesis-boundary-between-switches-root	TunedSurfaceProbed	
 staging:edge-cases/metathesis-featureless-phonemes	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/metathesis-middle-context	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/metathesis-reversed-switch-order	TunedSurfaceProbed	refused
+staging:edge-cases/metathesis-skipped-optional-both-pairings	TunedSurfaceProbed	refused
 staging:edge-cases/mpr-group-overwrite-without-realizational	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/mpr-overwrite-order-dependence	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/multi-table-metathesis-shared-representation	TunedSurfaceProbed	oracle_exact

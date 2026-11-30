@@ -33,7 +33,7 @@ staging:edge-cases/family-blocked-generation
 
 # edge-cases/metathesis-swap-then-gap -- (PanGloss #411, a duplicate of #381.) `+sp +spa sp spa spaa +spaa`:
 # hc.dll's deletion analysis restores an optional node between a metathesis rule's switches and pairs it with one,
-# so the swap is never undone and there is no parse (sillsdev/machine#649); PanGloss pairs only the switches and
+# so the swap is never undone and there is no parse (sillsdev/machine#649); PanGloss also keeps the clean pairing of the switches and
 # parses them. Planned difference: docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md;
 # the gate's per-word record is `pangloss_expectations` in oracle-conformance-known-divergences.json.
 edge-cases/metathesis-swap-then-gap

@@ -28,6 +28,7 @@ edge-cases/loader-isactive
 edge-cases/loader-isactive-breadth
 edge-cases/metathesis-featureless-phonemes
 edge-cases/metathesis-middle-context
+edge-cases/metathesis-skipped-optional-both-pairings
 edge-cases/mpr-group-overwrite-without-realizational
 edge-cases/mpr-overwrite-order-dependence
 edge-cases/multi-table-metathesis-shared-representation
