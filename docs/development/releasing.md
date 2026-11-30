@@ -51,7 +51,7 @@ starts `.github/workflows/release.yml`, which waits for that run (a `merge_group
 that bypassed the queue). Before building, release preflight confirms the tag commit is reachable
 from `origin/main`, the tag is annotated and matches the workspace version, `Cargo.lock` passes
 locked metadata validation, and the changelog has the version section. The workflow then runs
-`rust-gates.yml` with release gates, builds and smoke-checks Windows x64 and Linux x64, checks the six release files and SHA-256 values,
+`rust-gates.yml` with release gates, builds and smoke-checks Windows x64 and Linux x64, checks the eight release files (the three executables, `THIRD_PARTY_NOTICES.md`, and a SHA-256 for each) and their values,
 and publishes a GitHub release on the existing tag. macOS arm64 and x64 build and smoke-check in a
 separate `build-macos` job that is allowed to fail and that `publish` does not wait for, so a slow
 or failed macOS runner never delays or fails a release; no macOS file is released. CI never commits to `main` or creates or moves a tag.
@@ -69,4 +69,12 @@ identify the version; they do not claim which checks passed.
 Use Actions → Release → Run workflow with an explicit `ref` and `version`. The ref must resolve to a
 commit on `origin/main`, its workspace version and changelog must match the requested version, and
 it must pass the same preflight, gates, and Windows and Linux builds, and it runs the same non-blocking
-macOS job. A rehearsal verifies the six release files but never publishes a GitHub release.
+macOS job. A rehearsal verifies the eight release files but never publishes a GitHub release.
+
+## Third-party notices
+
+`THIRD_PARTY_NOTICES.md` (repository root) lists every crate that links into the shipped binaries
+with its licence text, and carries the MPL-2.0 source notice for Spellbook. The release publishes it
+beside the executables. After a dependency change, regenerate it with
+`pwsh rust/tools/third-party-notices.ps1` (run `cargo fetch --locked` in `rust/` first); the lint
+gate runs `-Mode Check` and fails on a stale file.

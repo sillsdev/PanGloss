@@ -200,6 +200,12 @@ jobs:
       - name: comment hygiene + rustdoc (-D warnings)
         if: ${{ !cancelled() }}
         run: bash rust/tools/ci-doc-gate.sh
+      # Offline against the fetched registry: fails when THIRD_PARTY_NOTICES.md no longer matches Cargo.lock.
+      - name: third-party notices are current
+        if: ${{ !cancelled() }}
+        run: |
+          cargo fetch --locked --manifest-path rust/Cargo.toml
+          pwsh -NoProfile -File rust/tools/third-party-notices.ps1 -Mode Check
 
   test:
     name: build + test

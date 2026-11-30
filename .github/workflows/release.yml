@@ -360,18 +360,22 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Verify all six local release files and notes
+      - name: Verify all eight local release files and notes
         shell: bash
         env:
           RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
+          # The binaries are bare files, so the licence record for their dependencies ships beside them.
+          cp THIRD_PARTY_NOTICES.md release-assets/THIRD_PARTY_NOTICES.md
+          sha256sum release-assets/THIRD_PARTY_NOTICES.md | awk '{print $1}' > release-assets/THIRD_PARTY_NOTICES.md.sha256
           [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo '::error::invalid release version'; exit 1; }
 
           expected_files=(
             pangloss-win-x64.exe pangloss-win-x64.exe.sha256
             pangloss-linux-x64 pangloss-linux-x64.sha256
             pangloss.exe pangloss.exe.sha256
+            THIRD_PARTY_NOTICES.md THIRD_PARTY_NOTICES.md.sha256
           )
           mapfile -t expected < <(printf '%s\n' "${expected_files[@]}" | sort)
           mapfile -t actual < <(find release-assets -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | sort)
@@ -381,7 +385,7 @@ jobs:
             exit 1
           fi
 
-          for asset in pangloss-win-x64.exe pangloss-linux-x64 pangloss.exe; do
+          for asset in pangloss-win-x64.exe pangloss-linux-x64 pangloss.exe THIRD_PARTY_NOTICES.md; do
             actual_hash="$(sha256sum "release-assets/$asset" | cut -d ' ' -f 1)"
             recorded_hash="$(cat "release-assets/$asset.sha256")"
             if [[ ! "$recorded_hash" =~ ^[0-9a-f]{64}$ || "$recorded_hash" != "$actual_hash" ]]; then
@@ -451,6 +455,7 @@ jobs:
               "pangloss-win-x64.exe", "pangloss-win-x64.exe.sha256",
               "pangloss-linux-x64", "pangloss-linux-x64.sha256",
               "pangloss.exe", "pangloss.exe.sha256",
+              "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md.sha256",
           }
           assets = release.get("assets", [])
           names = [asset.get("name") for asset in assets]
