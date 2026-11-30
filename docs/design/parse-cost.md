@@ -253,7 +253,7 @@ variation 19%) with 113 / 2 / 45 and 1.59 to 2.09 (9%) with the new weights, and
 grammars' mean to 15% below. The level is about 1.8 times callgrind's, as before. That check had no per-word Windows counts, so the weights
 were not fitted on Windows. The standing calibration set now supports separate report-only per-word PMC measurements (below).
 
-**Retuned after #585 and #587, 2026-11-30 (#588): kept at 200 / 1.25 / 0 / 150.** Pair: v0.35.6 (0ccdcf730) against v0.35.7 (c8894029f),
+**Retune after #585 and #587, 2026-11-30 (#588): KEEP 200 / 1.25 / 0 / 150, provisional on 29 to 50 word samples.** Pair: v0.35.6 (0ccdcf730) against v0.35.7 (c8894029f),
 which holds the acceptance prefilter (#585) and the multi-MSA pair pruning (#587). Windows PMC `instruction-compare.ps1`, 5 rounds, on the
 seven reference grammars (indonesian, aweti, amharic, mbugwe, sena, swahili.json, cebuano.json), 29 to 50 words each; every control (Before
 against Before) read INCONCLUSIVE or NO-GO (no change). Refit on the five fit grammars (206 words, callgrind, After build): free fit
@@ -274,7 +274,17 @@ Change of each grammar's total, Windows counters against the weights' prediction
 Mean / worst error 0.37 / 0.93 points with the current weights, 0.27 / 0.78 with the refit; the sign is right on 6 of 6 grammars that moved
 with both. The refit is not better on the held-out shape and moves three weights by more than a quarter (work x1.36, byte x1.60,
 allocator calls to 0), so the weights stay. Samples are 29 to 50 words per grammar, so this is not adoptable evidence for a change either
-way. The memory and cache side reports were skipped (they are not in the decision). On Swahili, #585 raised Linux work steps 1.56% (issue #588) while the Windows
+way.
+Provisional: the held-out samples are 40 words (Swahili json, Cebuano json; 58 scored), so neither the keep nor the refit is adoptable
+evidence. The adoption-size rerun is pending: a 400-word set (Indonesian 70, Aweti 194, Amharic 400, Mbugwe 102, Sena 400; held out
+Swahili json 323, Cebuano json 400, swh.fwdata 400, ceb.fwdata 400; seed 588) was built, but the Windows PMC path failed on 2026-11-30
+(a Stop task did not finish within 900 s; then Start failed with 0xC5580601 and 0xC5583001, also under `pmc-setup.ps1 -Verify`), so no
+Windows pair exists on it. The retune tool caps `-Words` at 400 per grammar. To resume once PMC works: run
+`pwsh -NoProfile -File H:\work\retune-588\run-win2.ps1` on Windows (manifest `m2`, pair and control for 9 grammars, output in
+`m2\win`), concatenate the pair and control files, then on Linux run `rust/tools/retune-parser-work.ps1 -Manifest
+~/work/retune-588/m2/manifest.json -Before ~/work/retune-588/bin/before -After ~/work/retune-588/bin/after -Words 400 -SaveDir <dir>
+-PairResult <pair> -ControlResult <control>` (without `-SkipSideReports` for the memory and cache reports). Until then the weights stay.
+The memory and cache side reports were skipped (they are not in the decision). On Swahili, #585 raised Linux work steps 1.56% (issue #588) while the Windows
 instructions fell 3.98%; the current weights predict -4.91%, so cost already follows the instructions, not the work-step cap.
 
 The weights before this change, with their evidence:
