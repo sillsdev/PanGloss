@@ -1,1 +1,0 @@
-- A reusable `batch --stats` cache is capped at 512 MiB: past it the oldest runs are evicted (words and facts), the file is vacuumed and the eviction is reported on stderr; stale `pangloss-stats-*` staging files older than 24 hours are removed (#561).

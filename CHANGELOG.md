@@ -5,6 +5,28 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.35.8
+
+Released 2026-11-30.
+
+**Consumers must act on:**
+
+- Grammar facts schema 9 becomes 10 (`FactsSchemaVersion`): the new `entry_ref` table holds one row per `LexEntryRef`; regenerate facts files, v9 is no longer read (#266, #607).
+- Snapshot format 1 becomes 2: a saved snapshot JSON is refused; re-run `pangloss import` (#607).
+- `pangloss --help` and `pangloss <command> --help` now print to stdout and exit 0 (sillsdev/motif#721).
+- New command `pangloss export-hc-xml` (#565).
+- `parse --trace` text output gains a `work:` line after the signature line (#599).
+- Allomorph forms, phonemes and insert-phones are read only in the default vernacular writing system, as FieldWorks' HCLoader does: an entry whose only form is in another vernacular writing system is no longer read through it, and a phoneme with an empty default representation is dropped. A project that has forms but no vernacular writing system now fails to compile with a clear error (#594, #603).
+
+- Facts schema is now 10: the new `entry_ref` table has one row per `LexEntryRef` of every entry, in full and light files, so a variant ref with no component or type, and a complex-form ref on an entry with senses, can be found (#266). Facts v9 is no longer written or read.
+- `pangloss --help` and `pangloss <command> --help` (also `-h`) now print usage to stdout and exit 0. Each command's help lists its positionals, every flag with its value type, default and level, exit codes and an example, rendered from the same table `--describe` prints, so the two cannot disagree. A bare `pangloss` or unknown command still prints the long usage to stderr and exits 1 (#536).
+- `pangloss --describe` now declares, per flag, `valueType` (or `enum`), `default`, `valueForm`, `repeatable` and `level`; per command `level`, `outputSchema`, `exitCodes`, `errorCodes` and `example`; and a top-level `environment` list. All new keys are additive and experimental; a gate test fails when the inventory in `docs/formats/INTERFACES.md` and `--describe` disagree (#539, #542).
+- The native `pg-ffi` confirming parser now carries the ABI v1 work cap (50,000,000 steps) instead of running unbounded, so a runaway confirmed word reports `capped` (#560).
+- A reusable `batch --stats` cache is capped at 512 MiB: past it the oldest runs are evicted (words and facts), the file is vacuumed and the eviction is reported on stderr; stale `pangloss-stats-*` staging files older than 24 hours are removed (#561).
+- `pangloss export-hc-xml <snapshot.json>` writes the HermitCrab XML the C# loader reads for a snapshot (`--out`, `--json`), and refuses with a typed reason what XML cannot express, such as provisional segments (#565).
+- `parse --trace` in its default text format prints a `work:` line (`work:<TAB><W> of <N>`) after the signature line for every word, finished or capped, where W is the work-step count `--work-cap` bounds and N is the cap or `unbounded` (#599). `--trace-format json` and `--trace-details` are unchanged (the latter already reports `search.workSteps`); `batch --work-columns` and serve `workSteps` already report it per word.
+- Facts `entry_ref.ref_kind` is now FieldWorks' `LexEntryRef.RefType`, so a complex-form ref with no types reads `complex_form` instead of `variant` (#607). The snapshot format is now version 2: every `EntryRef` carries a required `ref_type`, and version 1 snapshots are no longer read.
+
 ## 0.35.7
 
 Released 2026-11-30.
