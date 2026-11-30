@@ -797,7 +797,7 @@ const EXPORT_HC_XML_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--json",
         takes_value: false,
-        summary: "write one pangloss-export-hc-xml result object to stdout (needs --out); refusals are listed in it",
+        summary: "write one pangloss.export-hc-xml result object to stdout (needs --out); refusals are listed in it",
     },
 ];
 

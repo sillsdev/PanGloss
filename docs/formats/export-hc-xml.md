@@ -9,14 +9,14 @@ The layout follows `HCLoader.cs`, the code FieldWorks uses to build a grammar fr
 | Option | Meaning |
 |---|---|
 | `--out <path>` | Write the XML to this new file. Without it the XML is the stdout data. An existing file is never replaced. |
-| `--json` | Needs `--out`. Write one `pangloss-export-hc-xml` object to stdout (below). |
+| `--json` | Needs `--out`. Write one `pangloss.export-hc-xml` object to stdout (below). |
 
 Stdout is data and stderr is the log. A refusal exits non-zero, writes no XML and prints one `refused: <code>: <message>` line per cause on stderr.
 
 ## `--json` result
 
 ```json
-{"schema": "pangloss-export-hc-xml", "schemaVersion": 1, "status": "ok",
+{"schema": "pangloss.export-hc-xml", "schemaVersion": 1, "status": "ok",
  "out": "kat.xml", "bytes": 9883, "sha256": "...", "refusals": []}
 ```
 
@@ -34,8 +34,21 @@ HC XML cannot say these, so the command refuses instead of writing a file that p
 - Parser settings with no XML form (`parser_parameter_unsupported`): `acceptUnspecifiedGraphemes`, `deletionReapplications`, `maxRoots`, `makePartialsFinal`, extra strata, and the compounding and affix application limits.
 - Grammar objects the exporter does not write: compounding rules, ad hoc prohibitions, inflection types and classes, MSA equality gates, metathesis, feature constraints, entry references, stem names, reduplication and affix processes, morphosyntactic environments, complex features, pattern forms and several malformed references (`..._unsupported`, `..._unknown`, `..._without_...`).
 
-The exporter reloads its own output through the PanGloss XML loader before it returns, so a file it writes always loads.
+The exporter reloads its own output through the PanGloss XML loader before it returns, so a file it writes always loads. Allomorph ids carry the MSA guid, so an entry split by `mergeMsas=false` has unique ids.
 
-## Round-trip evidence
+## Settings and fields, one by one
 
-`docs/divergences/evidence/565-export-hc-xml/` holds two fully defined variants of the 071 kat snapshot, their exported XML, and self-check fixtures that the pinned C# `hc-conformance` driver replays (`regenerate.sh`). The Rust test `rust/crates/pg-cli/tests/export_hc_xml.rs` checks the golden XML and that PanGloss parses the export like the snapshot.
+| Snapshot field | Export |
+|---|---|
+| `notOnClitics`, `noDefaultCompounding` | written (stratum choice, default compounding rules) |
+| `mergeMsas` | written: one entry per MSA; refused (`msa_merge_unsupported`) when merging would change a multi-MSA entry |
+| `mergeAnalyses=false`, `guessRoots=false` | refused (`parser_parameter_unsupported`): C# `MergeEquivalentAnalyses` and the `guessRoot` argument are host settings with no XML element |
+| `acceptUnspecifiedGraphemes`, `deletionReapplications`, `maxRoots`, `makePartialsFinal`, `strata`, compound and affix max applications | refused (`parser_parameter_unsupported`) |
+| `activeParser`, `xample.*`, `phonemeSet`, `inflectableFeatures`, sense definitions, `exemplarCharacters`, `basicIpaSymbol` | not read: HC parsing ignores them |
+| other writing systems | only the first vernacular and analysis writing system is read, as in the compiler |
+| abstract allomorphs and entries with an empty form | skipped, as `HCLoader` skips them |
+| every other object listed under "What it refuses" | refused with its own code |
+
+## Evidence
+
+The committed `docs/divergences/evidence/071/kat-grammar.xml` and `278-generate-batch/grammar.xml` are exports of the snapshots the Rust tests use; see `docs/divergences/evidence/565-export-hc-xml/README.md` for the old-versus-new C# rows. `rust/crates/pg-cli/tests/export_hc_xml.rs` keeps them equal to the exporter's output and checks that PanGloss parses each export with the snapshot's morphemes and surfaces.

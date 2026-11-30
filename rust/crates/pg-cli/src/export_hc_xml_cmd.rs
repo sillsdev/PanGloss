@@ -6,7 +6,8 @@ use std::process::ExitCode;
 
 use sha2::{Digest, Sha256};
 
-const SCHEMA: &str = "pangloss-export-hc-xml";
+const SCHEMA: &str = "pangloss.export-hc-xml";
+const MAX_REFUSALS: usize = 50;
 const SCHEMA_VERSION: u32 = 1;
 
 struct Args {
@@ -93,7 +94,8 @@ pub(crate) fn run_export_hc_xml(args: &[String]) -> ExitCode {
                     "schema": SCHEMA,
                     "schemaVersion": SCHEMA_VERSION,
                     "status": "refused",
-                    "refusals": e.refusals,
+                    "refusals": &e.refusals[..e.refusals.len().min(MAX_REFUSALS)],
+                    "refusalCount": e.refusals.len(),
                 }));
             }
             for r in &e.refusals {

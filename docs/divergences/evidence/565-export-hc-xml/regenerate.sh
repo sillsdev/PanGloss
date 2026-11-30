@@ -1,17 +1,14 @@
 #!/usr/bin/env bash
-# Rebuilds the exported XML, the self-check fixtures and the C# replay for the two defined variants.
-# Usage: PANGLOSS=<pangloss binary> HC_CONFORMANCE=<dir holding hc-conformance.dll> ./regenerate.sh
+# Re-exports the two test snapshots over the committed grammar.xml files and replays the C# generate observer.
+# Usage: PANGLOSS=<pangloss binary> ./regenerate.sh   (needs dotnet; HintPath in 278-generate-batch/observer.csproj names the pinned driver)
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd)
-python3 "$here/make-snapshots.py"
-for name in kat kat-278; do
-  fx="$here/fixtures/edge-cases/export-hc-xml-$name"; mkdir -p "$fx"
-  rm -f "$fx/grammar.xml"
-  "$PANGLOSS" export-hc-xml "$here/$name.json" --out "$fx/grammar.xml"
-  cp "$fx/grammar.xml" "$here/$name.exported.xml" 2>/dev/null || true
-  "$PANGLOSS" batch "$fx/grammar.xml" "$here/words.txt" "$fx/rust.tsv" >/dev/null
-  python3 "$here/make-words-yaml.py" "$name" "$fx/rust.tsv" "$here/words.txt" > "$fx/words.yaml"
-  rm -f "$fx/rust.tsv"
+ev=$(cd "$(dirname "$0")/.." && pwd)
+for pair in "071/kat-snapshot.json:071/kat-grammar.xml" "278-generate-batch/snapshot.json:278-generate-batch/grammar.xml"; do
+  rm -f "$ev/${pair#*:}"
+  "$PANGLOSS" export-hc-xml "$ev/${pair%%:*}" --out "$ev/${pair#*:}"
 done
-rm -f "$here"/*.exported.xml
-dotnet "$HC_CONFORMANCE/hc-conformance.dll" --fixtures "$here/fixtures"
+work=$(mktemp -d)
+cp "$ev/278-generate-batch/observer.cs" "$ev/278-generate-batch/observer.csproj" "$work/"
+(cd "$work" && dotnet build -c Release -o out >/dev/null && dotnet out/observer.dll "$ev/278-generate-batch/grammar.xml" > "$ev/278-generate-batch/hc-generate.tsv")
+rm -rf "$work"
+git -C "$ev" diff --stat -- 278-generate-batch/hc-generate.tsv

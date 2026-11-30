@@ -1,54 +1,68 @@
 <?xml version="1.0" encoding="utf-8"?>
 <HermitCrabInput>
-  <Language>
-    <Name>KatFixtureReachableGrammar</Name>
-    <PartsOfSpeech>
-      <PartOfSpeech id="N"><Name>Noun</Name></PartOfSpeech>
-      <PartOfSpeech id="V"><Name>Verb</Name></PartOfSpeech>
-    </PartsOfSpeech>
-    <HeadFeatures>
-      <SymbolicFeature id="num"><Name>Number</Name><Symbols><Symbol id="sg">singular</Symbol><Symbol id="pl">plural</Symbol></Symbols></SymbolicFeature>
-    </HeadFeatures>
-    <CharacterDefinitionTable id="table">
-      <Name>Main</Name>
-      <SegmentDefinitions>
-        <SegmentDefinition id="a"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
-        <SegmentDefinition id="t"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
-        <SegmentDefinition id="d"><Representations><Representation>d</Representation></Representations></SegmentDefinition>
-        <SegmentDefinition id="k"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
-      </SegmentDefinitions>
-      <BoundaryDefinitions><BoundaryDefinition id="plus"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions>
-    </CharacterDefinitionTable>
-    <NaturalClasses>
-      <SegmentNaturalClass id="ncV"><Name>V</Name><Segment segment="a" /></SegmentNaturalClass>
-      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
-    </NaturalClasses>
-    <PhonologicalRuleDefinitions>
-      <PhonologicalRule id="voicing">
-        <Name>Voicing</Name>
-        <PhoneticInput><PhoneticSequence><Segment segment="t" /></PhoneticSequence></PhoneticInput>
-        <PhonologicalSubrules>
-          <PhonologicalSubrule>
-            <PhoneticOutput><PhoneticSequence><Segment segment="d" /></PhoneticSequence></PhoneticOutput>
-            <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncV" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
-          </PhonologicalSubrule>
-        </PhonologicalSubrules>
-      </PhonologicalRule>
-    </PhonologicalRuleDefinitions>
-    <Strata>
-      <Stratum characterDefinitionTable="table" morphologicalRuleOrder="unordered">
-        <Name>Morphology</Name>
-        <LexicalEntries>
-          <LexicalEntry id="rootKat" partOfSpeech="N">
-            <Allomorphs><Allomorph id="alloKat"><PhoneticShape>kat</PhoneticShape></Allomorph></Allomorphs>
-            <AssignedHeadFeatures><FeatureValue feature="num" symbolValues="pl" /></AssignedHeadFeatures>
-            <MorphemeId>00000000-0000-0000-0000-000000000032</MorphemeId>
-            <Gloss>cat</Gloss>
-          </LexicalEntry>
-        </LexicalEntries>
-      </Stratum>
-      <Stratum characterDefinitionTable="table" morphologicalRuleOrder="unordered" phonologicalRules="voicing"><Name>Clitics</Name></Stratum>
-      <Stratum characterDefinitionTable="table" morphologicalRuleOrder="linear"><Name>Surface</Name></Stratum>
-    </Strata>
-  </Language>
+<Language>
+<Name>fixture-with-k</Name>
+<PartsOfSpeech>
+<PartOfSpeech id="pos_00000000-0000-0000-0000-00000000000b"><Name>Noun</Name></PartOfSpeech>
+<PartOfSpeech id="pos_00000000-0000-0000-0000-00000000000c"><Name>Verb</Name></PartOfSpeech>
+</PartsOfSpeech>
+<HeadFeatures>
+<SymbolicFeature id="hf_00000000-0000-0000-0000-000000000007"><Name>num</Name><Symbols><Symbol id="hfv_00000000-0000-0000-0000-000000000008">sg</Symbol><Symbol id="hfv_00000000-0000-0000-0000-000000000009">pl</Symbol></Symbols></SymbolicFeature>
+</HeadFeatures>
+<MorphologicalPhonologicalRuleFeatures>
+<MorphologicalPhonologicalRuleFeature id="mpr_00000000-0000-0000-0000-000000000020">Latinate</MorphologicalPhonologicalRuleFeature>
+</MorphologicalPhonologicalRuleFeatures>
+<CharacterDefinitionTable id="table">
+<Name>Main</Name>
+<SegmentDefinitions>
+<SegmentDefinition id="seg_00000000-0000-0000-0000-000000000010"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="seg_00000000-0000-0000-0000-000000000012"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="seg_00000000-0000-0000-0000-00000000001b"><Representations><Representation>d</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="seg_00000000-0000-0000-0000-000000000025"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="seg_00000000-0000-0000-0000-0000000000a0"><Representations><Representation>r</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="seg_00000000-0000-0000-0000-0000000000a1"><Representations><Representation>n</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="seg_00000000-0000-0000-0000-0000000000a2"><Representations><Representation>s</Representation></Representations></SegmentDefinition>
+</SegmentDefinitions>
+<BoundaryDefinitions>
+<BoundaryDefinition id="bdry_plus"><Representations><Representation>+</Representation></Representations></BoundaryDefinition>
+<BoundaryDefinition id="bdry_null"><Representations><Representation>^0</Representation><Representation>*0</Representation><Representation>&amp;0</Representation><Representation>∅</Representation></Representations></BoundaryDefinition>
+<BoundaryDefinition id="bdry_dot"><Representations><Representation>.</Representation></Representations></BoundaryDefinition>
+</BoundaryDefinitions>
+</CharacterDefinitionTable>
+<NaturalClasses>
+<FeatureNaturalClass id="nc_any"><Name>Any</Name></FeatureNaturalClass>
+<SegmentNaturalClass id="nc_00000000-0000-0000-0000-000000000016"><Name>V</Name><Segment segment="seg_00000000-0000-0000-0000-000000000010" /></SegmentNaturalClass>
+</NaturalClasses>
+<PhonologicalRuleDefinitions>
+<PhonologicalRule id="pr_00000000-0000-0000-0000-000000000018" multipleApplicationOrder="leftToRightIterative">
+<Name>Voicing</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="seg_00000000-0000-0000-0000-000000000012" /></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules>
+<PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence><Segment segment="seg_00000000-0000-0000-0000-00000000001b" /></PhoneticSequence></PhoneticOutput>
+<Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="nc_00000000-0000-0000-0000-000000000016" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
+</PhonologicalSubrule>
+</PhonologicalSubrules>
+</PhonologicalRule>
+</PhonologicalRuleDefinitions>
+<Strata>
+<Stratum characterDefinitionTable="table" morphologicalRuleOrder="unordered" morphologicalRules="cr_Default_Left_Head_Compounding cr_Default_Right_Head_Compounding">
+<Name>Morphology</Name>
+<MorphologicalRuleDefinitions>
+<CompoundingRule id="cr_Default_Left_Head_Compounding"><Name>Default Left Head Compounding</Name><CompoundingSubrules><CompoundingSubrule><HeadMorphologicalInput><PhoneticSequence id="hd_cr_Default_Left_Head_Compounding"><OptionalSegmentSequence min="0" max="-1"><BoundaryMarker boundary="bdry_null" /><BoundaryMarker boundary="bdry_plus" /></OptionalSegmentSequence><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc_any" /></OptionalSegmentSequence><OptionalSegmentSequence min="0" max="-1"><BoundaryMarker boundary="bdry_plus" /><BoundaryMarker boundary="bdry_null" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput><NonHeadMorphologicalInput><PhoneticSequence id="nh_cr_Default_Left_Head_Compounding"><OptionalSegmentSequence min="0" max="-1"><BoundaryMarker boundary="bdry_null" /><BoundaryMarker boundary="bdry_plus" /></OptionalSegmentSequence><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc_any" /></OptionalSegmentSequence><OptionalSegmentSequence min="0" max="-1"><BoundaryMarker boundary="bdry_plus" /><BoundaryMarker boundary="bdry_null" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput><MorphologicalOutput><CopyFromInput index="hd_cr_Default_Left_Head_Compounding" /><InsertSegments><PhoneticShape>+</PhoneticShape></InsertSegments><CopyFromInput index="nh_cr_Default_Left_Head_Compounding" /></MorphologicalOutput></CompoundingSubrule></CompoundingSubrules></CompoundingRule>
+<CompoundingRule id="cr_Default_Right_Head_Compounding"><Name>Default Right Head Compounding</Name><CompoundingSubrules><CompoundingSubrule><HeadMorphologicalInput><PhoneticSequence id="hd_cr_Default_Right_Head_Compounding"><OptionalSegmentSequence min="0" max="-1"><BoundaryMarker boundary="bdry_null" /><BoundaryMarker boundary="bdry_plus" /></OptionalSegmentSequence><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc_any" /></OptionalSegmentSequence><OptionalSegmentSequence min="0" max="-1"><BoundaryMarker boundary="bdry_plus" /><BoundaryMarker boundary="bdry_null" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput><NonHeadMorphologicalInput><PhoneticSequence id="nh_cr_Default_Right_Head_Compounding"><OptionalSegmentSequence min="0" max="-1"><BoundaryMarker boundary="bdry_null" /><BoundaryMarker boundary="bdry_plus" /></OptionalSegmentSequence><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc_any" /></OptionalSegmentSequence><OptionalSegmentSequence min="0" max="-1"><BoundaryMarker boundary="bdry_plus" /><BoundaryMarker boundary="bdry_null" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput><MorphologicalOutput><CopyFromInput index="nh_cr_Default_Right_Head_Compounding" /><InsertSegments><PhoneticShape>+</PhoneticShape></InsertSegments><CopyFromInput index="hd_cr_Default_Right_Head_Compounding" /></MorphologicalOutput></CompoundingSubrule></CompoundingSubrules></CompoundingRule>
+<MorphologicalRule id="mr_00000000-0000-0000-0000-000000000050_00000000-0000-0000-0000-000000000052" requiredPartsOfSpeech="pos_00000000-0000-0000-0000-00000000000c"><Name>-s</Name><MorphologicalSubrules><MorphologicalSubrule id="sub_1"><MorphologicalInput><PhoneticSequence id="stem_1"><OptionalSegmentSequence min="0" max="-1"><BoundaryMarker boundary="bdry_null" /><BoundaryMarker boundary="bdry_plus" /></OptionalSegmentSequence><OptionalSegmentSequence min="0" max="-1"><SimpleContext naturalClass="nc_any" /></OptionalSegmentSequence><OptionalSegmentSequence min="0" max="-1"><BoundaryMarker boundary="bdry_plus" /><BoundaryMarker boundary="bdry_null" /></OptionalSegmentSequence><SimpleContext naturalClass="nc_00000000-0000-0000-0000-000000000016" /><OptionalSegmentSequence min="0" max="-1"><BoundaryMarker boundary="bdry_plus" /><BoundaryMarker boundary="bdry_null" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="stem_1" /><InsertSegments><PhoneticShape>+s</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><RequiredHeadFeatures><FeatureValue feature="hf_00000000-0000-0000-0000-000000000007" symbolValues="hfv_00000000-0000-0000-0000-000000000009" /></RequiredHeadFeatures><MorphemeId>00000000-0000-0000-0000-000000000052</MorphemeId><Gloss>3SG</Gloss></MorphologicalRule>
+</MorphologicalRuleDefinitions>
+<AffixTemplates>
+<AffixTemplate id="tpl_00000000-0000-0000-0000-00000000000e" requiredPartsOfSpeech="pos_00000000-0000-0000-0000-00000000000c" final="true"><Name>VerbTemplate</Name><Slot morphologicalRules="mr_00000000-0000-0000-0000-000000000050_00000000-0000-0000-0000-000000000052" optional="false"><Name>Tense</Name></Slot></AffixTemplate>
+</AffixTemplates>
+<LexicalEntries>
+<LexicalEntry id="le_00000000-0000-0000-0000-000000000030_00000000-0000-0000-0000-000000000032" partOfSpeech="pos_00000000-0000-0000-0000-00000000000b"><Allomorphs><Allomorph id="al_00000000-0000-0000-0000-000000000031_00000000-0000-0000-0000-000000000032"><PhoneticShape>kat</PhoneticShape></Allomorph></Allomorphs><AssignedHeadFeatures><FeatureValue feature="hf_00000000-0000-0000-0000-000000000007" symbolValues="hfv_00000000-0000-0000-0000-000000000009" /></AssignedHeadFeatures><MorphemeId>00000000-0000-0000-0000-000000000032</MorphemeId><Gloss>cat</Gloss></LexicalEntry>
+<LexicalEntry id="le_00000000-0000-0000-0000-000000000040_00000000-0000-0000-0000-000000000042" partOfSpeech="pos_00000000-0000-0000-0000-00000000000c"><Allomorphs><Allomorph id="al_00000000-0000-0000-0000-000000000041_00000000-0000-0000-0000-000000000042"><PhoneticShape>ranna</PhoneticShape></Allomorph></Allomorphs><MorphemeId>00000000-0000-0000-0000-000000000042</MorphemeId><Gloss>run</Gloss></LexicalEntry>
+</LexicalEntries>
+</Stratum>
+<Stratum characterDefinitionTable="table" morphologicalRuleOrder="unordered" phonologicalRules="pr_00000000-0000-0000-0000-000000000018"><Name>Clitics</Name></Stratum>
+<Stratum characterDefinitionTable="table" morphologicalRuleOrder="linear"><Name>Surface</Name></Stratum>
+</Strata>
+</Language>
 </HermitCrabInput>

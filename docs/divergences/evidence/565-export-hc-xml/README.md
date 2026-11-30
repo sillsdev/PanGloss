@@ -1,14 +1,22 @@
-# export-hc-xml round trip (#565)
+# export-hc-xml: the test grammars are now exports (#565)
 
-`kat.json` is the 071 kat snapshot plus phonemes `r`, `n`, `s` (HC XML cannot carry the provisional segments the raw snapshot relies on); `kat-278.json` also applies the `generate_batch_target.rs` edits (second `ranna` MSA, `mergeMsas=false`, the `k` derivational suffix). `make-snapshots.py` writes both from the 071 snapshot.
+`071/kat-grammar.xml` and `278-generate-batch/grammar.xml` used to be hand-written. They are now `pangloss export-hc-xml` output for `071/kat-snapshot.json` and `278-generate-batch/snapshot.json`, the exact snapshots the Rust tests load. `generate_batch_target.rs` reads the committed 278 snapshot instead of editing the 071 one in code, so there is one copy. `rust/crates/pg-cli/tests/export_hc_xml.rs` fails if a grammar.xml differs from the export, and checks that PanGloss parses each export with the snapshot's own morphemes and surfaces. `regenerate.sh` redoes the exports and the C# `GenerateWords` rows.
 
-`regenerate.sh` exports each to `fixtures/edge-cases/export-hc-xml-<name>/grammar.xml`, writes a `words.yaml` whose signatures are PanGloss's parse of that XML, and replays both with the pinned C# `hc-conformance` self-check (machine pin 1ddef2bd). Result: 2 fixtures passed, 32 words, every signature and traced rule equal to C#.
+The 071 snapshot gained phonemes `r`, `n`, `s` (guids ...a0 to ...a2), which HC XML needs because it cannot carry provisional segments; the hand 278 file already had them.
 
-## Hand-written XML against the export (C# `hc.dll`, same words)
+## Oracle rows, old hand XML against the export (C# `hc.dll`, machine pin 1ddef2bd)
 
-| Hand file | Words | Result |
-|---|---|---|
-| `278-generate-batch/grammar.xml` | 23 over the verb, voicing and `-s`/`k` shapes | Same parse sets, morphs and parse counts (`rannas` twice, one per stem MSA). The one difference is `kad`: the hand file has no `kat` noun entry, which the export of the snapshot includes. |
-| `071/kat-grammar.xml` | 12 | Same on every word the hand file can segment (`kad` parses, the rest fail). It lacks `r`, `n`, `s`, so `rannas` and `katas` are "invalid segment"; the export of the raw 071 snapshot is refused for the same reason (`form_not_segmentable`). |
+| Grammar | Word | Hand XML | Export |
+|---|---|---|---|
+| 071 | `rannas` | invalid segment at position 1 | parses: `ranna s` |
+| 071 | `ranna`, `rannat`, `rannad`, `rannak`, `rannask`, `rannaks`, `rannakk`, `rannaksk`, `rannassk`, `rannaskk`, `rannaas`, `rannatas`, `rannadas` | invalid segment | no valid parses |
+| 071 | `kats`, `kads`, `kadas`, `katas` | invalid segment | no valid parses |
+| 278 | `kad` | no valid parses (no `kat` noun entry) | parses: `kad` |
 
-No hand file gave a different parse for a word both could read. The phonological rule sits on the Clitics stratum in both (a snapshot with `notOnClitics` puts it on Morphology).
+30 words per grammar, every other word identical. C# `GenerateWords` on the exported 278 grammar (10 rows of `hc-generate.tsv`, both ranna MSAs, five derivation orders) is byte-identical to the committed rows, so the generate expectations in `generate_batch_target.rs` stand.
+
+Structural differences of the hand files that no word exposed: no Noun part of speech, no `kat` entry, no `Latinate` rule feature, no default compounding rules and no null or dot boundaries in the hand 278 file; the `-s` Number=plural was an output feature in the hand file and is a required feature in the export, which follows the PanGloss compiler's port of `HCLoader` (verify against FieldWorks if a verb with Number=sg ever matters); the `afterVowel` environment moved from `RequiredEnvironments` into the rule input. 
+
+`071/kat-csharp-*.tsv` and the other 071 receipts are history from a FieldWorks-built grammar on older Machine revisions and are left as they were.
+
+C# agreement is checked here, by hand, with `regenerate.sh` and the pinned driver; CI replays the committed `hc-generate.tsv` rows against the generate code and the golden XML against the exporter. The exports are not staged under `conformance-staging/` because staged fixtures need an upstream PR or a not-producible row.

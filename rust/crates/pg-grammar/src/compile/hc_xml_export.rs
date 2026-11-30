@@ -198,6 +198,12 @@ impl<'a> Exporter<'a> {
         if !p.affix_rule_max_applications.is_empty() {
             unsupported.push("affixRuleMaxApplications");
         }
+        if !p.merge_analyses {
+            unsupported.push("mergeAnalyses");
+        }
+        if !p.guess_roots {
+            unsupported.push("guessRoots");
+        }
         for name in unsupported {
             self.refuse(
                 "parser_parameter_unsupported",
@@ -1133,7 +1139,7 @@ impl<'a> Exporter<'a> {
             let _ = write!(
                 allos,
                 "<Allomorph id=\"{}\"{}><PhoneticShape>{}</PhoneticShape>{envs}</Allomorph>",
-                xml_id("al", &allo.guid),
+                xml_id("al", &format!("{}_{guid}", allo.guid)),
                 if bound { " isBound=\"true\"" } else { "" },
                 esc(&text)
             );

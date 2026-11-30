@@ -5,7 +5,8 @@ use std::process::Command;
 use serde_json::{json, Value};
 
 const BIN: &str = env!("CARGO_BIN_EXE_pangloss");
-const SNAPSHOT: &str = include_str!("../../../../docs/divergences/evidence/071/kat-snapshot.json");
+const SNAPSHOT: &str =
+    include_str!("../../../../docs/divergences/evidence/278-generate-batch/snapshot.json");
 const ENTRY: &str = "00000000-0000-0000-0000-000000000040";
 const MSA: &str = "00000000-0000-0000-0000-000000000042";
 const MSA2: &str = "00000000-0000-0000-0000-000000000044";
@@ -16,33 +17,9 @@ const INFL_MSA: &str = "00000000-0000-0000-0000-000000000052";
 const DERIV_ENTRY: &str = "00000000-0000-0000-0000-000000000070";
 const DERIV_MSA: &str = "00000000-0000-0000-0000-000000000072";
 
-/// The kat snapshot with a second stem MSA and sense on the `ranna` entry and a derivational suffix.
+/// The 071 kat snapshot with a second stem MSA on `ranna`, `mergeMsas=false` and the `k` derivational suffix; the file is the input of `pangloss export-hc-xml` that produced `grammar.xml`.
 fn snapshot() -> String {
-    let mut doc: Value = serde_json::from_str(SNAPSHOT).unwrap();
-    doc["morphology"]["parserParameters"]["mergeMsas"] = json!(false);
-    let entries = doc["lexicon"]["entries"].as_array_mut().unwrap();
-    let ranna = &mut entries[1];
-    let mut msa2 = ranna["msas"][0].clone();
-    msa2["guid"] = json!(MSA2);
-    ranna["msas"].as_array_mut().unwrap().push(msa2);
-    let mut sense2 = ranna["senses"][0].clone();
-    sense2["guid"] = json!(SENSE2);
-    sense2["msa"] = json!(MSA2);
-    ranna["senses"].as_array_mut().unwrap().push(sense2);
-    let mut deriv = entries[2].clone();
-    deriv["guid"] = json!(DERIV_ENTRY);
-    deriv["allomorphs"][0]["guid"] = json!("00000000-0000-0000-0000-000000000071");
-    deriv["allomorphs"][0]["forms"] = json!([{"ws": "fx", "form": "k"}]);
-    deriv["msas"] = json!([{
-        "kind": "derivational",
-        "guid": DERIV_MSA,
-        "from_part_of_speech": "00000000-0000-0000-0000-00000000000c",
-        "to_part_of_speech": "00000000-0000-0000-0000-00000000000c",
-    }]);
-    deriv["senses"][0]["guid"] = json!("00000000-0000-0000-0000-000000000073");
-    deriv["senses"][0]["msa"] = json!(DERIV_MSA);
-    entries.push(deriv);
-    doc.to_string()
+    SNAPSHOT.to_string()
 }
 
 struct Run {
