@@ -1,0 +1,1 @@
+- Releases now include `THIRD_PARTY_NOTICES.md`, generated from `Cargo.lock`: every third-party crate in the `pangloss` binary, `pg-ffi` and the WebAssembly module with its licence text, the MPL-2.0 source notice for Spellbook, and the statement that Dictionary pack data is user-supplied and not bundled; the lint gate fails when it is stale (#222).
