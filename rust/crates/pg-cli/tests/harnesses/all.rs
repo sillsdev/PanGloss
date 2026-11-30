@@ -15,6 +15,8 @@ mod compile_errors_contract;
 mod cost_cli;
 #[path = "../cost_measurement.rs"]
 mod cost_measurement;
+#[path = "../describe_inventory_gate.rs"]
+mod describe_inventory_gate;
 #[path = "../developer_flags_contract.rs"]
 mod developer_flags_contract;
 #[cfg(feature = "foma-tools")]

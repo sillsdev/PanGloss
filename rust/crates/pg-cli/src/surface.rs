@@ -4,6 +4,10 @@ use std::process::ExitCode;
 
 use serde::Serialize;
 
+use crate::surface_detail::{
+    command_detail, command_level, flag_detail, Level, ValueForm, ENVIRONMENT,
+};
+
 /// One flag a subcommand's hand-rolled parser recognizes.
 #[derive(Clone, Copy, Serialize)]
 pub(crate) struct FlagSpec {
@@ -13,15 +17,13 @@ pub(crate) struct FlagSpec {
 }
 
 /// One subcommand row: identity, help text, visibility, and its declared positional/flag surface.
-#[derive(Serialize)]
 pub(crate) struct CommandSpec {
     pub(crate) name: &'static str,
     pub(crate) summary: &'static str,
     pub(crate) hidden: bool,
     pub(crate) positionals: &'static [&'static str],
     pub(crate) flags: &'static [FlagSpec],
-    /// Not part of the described surface -- the function `run()` actually calls for this row.
-    #[serde(skip)]
+    /// The function `run()` actually calls for this row.
     pub(crate) handler: fn(&[String]) -> ExitCode,
 }
 
@@ -209,7 +211,111 @@ struct Describe {
     binary: &'static str,
     facts: FactsDescribe,
     interfaces: InterfacesDescribe,
-    commands: &'static [CommandSpec],
+    commands: Vec<CommandOut>,
+    /// Environment variables the binary reads; experimental developer knobs and cache roots.
+    environment: &'static [crate::surface_detail::EnvVar],
+}
+
+/// A flag row as `--describe` prints it: the declared name, value flag and summary, then the additive keys of `surface_detail`.
+#[derive(Serialize)]
+struct FlagOut {
+    #[serde(flatten)]
+    spec: FlagSpec,
+    #[serde(flatten)]
+    detail: FlagDetailOut,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FlagDetailOut {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value_type: Option<&'static str>,
+    #[serde(rename = "enum", skip_serializing_if = "<[_]>::is_empty")]
+    values: &'static [&'static str],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default: Option<&'static str>,
+    value_form: ValueForm,
+    repeatable: bool,
+    level: Level,
+}
+
+#[derive(Serialize)]
+struct ExitCodeOut {
+    code: u8,
+    meaning: &'static str,
+}
+
+/// A command row as `--describe` prints it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CommandOut {
+    name: &'static str,
+    summary: &'static str,
+    hidden: bool,
+    positionals: &'static [&'static str],
+    flags: Vec<FlagOut>,
+    level: Level,
+    output_schema: &'static [&'static str],
+    exit_codes: Vec<ExitCodeOut>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    error_codes: &'static [&'static str],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    example: Option<&'static str>,
+}
+
+fn command_out(spec: &'static CommandSpec) -> CommandOut {
+    let level = command_level(spec.name).unwrap_or_else(|| {
+        panic!(
+            "surface_detail::command_level has no row for `{}`",
+            spec.name
+        )
+    });
+    let detail = command_detail(spec.name);
+    CommandOut {
+        name: spec.name,
+        summary: spec.summary,
+        hidden: spec.hidden,
+        positionals: spec.positionals,
+        flags: spec
+            .flags
+            .iter()
+            .map(|flag| {
+                let d = flag_detail(spec.name, flag.name).unwrap_or_else(|| {
+                    panic!(
+                        "surface_detail has no entry for `{} {}`",
+                        spec.name, flag.name
+                    )
+                });
+                FlagOut {
+                    spec: *flag,
+                    detail: FlagDetailOut {
+                        value_type: d.value_type,
+                        values: d.values,
+                        default: d.default,
+                        value_form: if flag.takes_value {
+                            d.value_form
+                        } else {
+                            ValueForm::None
+                        },
+                        repeatable: d.repeatable,
+                        level: d.level.unwrap_or(level),
+                    },
+                }
+            })
+            .collect(),
+        level,
+        output_schema: detail.output_schema,
+        exit_codes: detail
+            .exit_codes
+            .iter()
+            .map(|(code, meaning)| ExitCodeOut {
+                code: *code,
+                meaning,
+            })
+            .collect(),
+        error_codes: detail.error_codes,
+        example: detail.example,
+    }
 }
 
 #[derive(Serialize)]
@@ -285,7 +391,8 @@ fn describe_doc() -> Describe {
             stats_manifest_version: pg_facts::STATS_MANIFEST_FORMAT_VERSION,
         },
         interfaces: interfaces(),
-        commands: COMMANDS,
+        commands: COMMANDS.iter().map(command_out).collect(),
+        environment: ENVIRONMENT,
     }
 }
 
@@ -358,6 +465,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     crate::diagnostic::FLAGS[2],
     crate::diagnostic::FLAGS[3],
     crate::diagnostic::FLAGS[4],
+    crate::diagnostic::FLAGS[5],
 
     FlagSpec {
         name: "--engine",
@@ -618,6 +726,7 @@ const PARSE_FLAGS: &[FlagSpec] = &[
     crate::diagnostic::FLAGS[2],
     crate::diagnostic::FLAGS[3],
     crate::diagnostic::FLAGS[4],
+    crate::diagnostic::FLAGS[5],
 
     FlagSpec { name: "--word-mem-cap-mib", takes_value: true, summary: "counted MiB of retained per-word parser state (default 100; 0 unbounded)" },
     FlagSpec {

@@ -1,0 +1,446 @@
+//! The value type, default, level, output schema and exit codes `pangloss --describe` declares beyond a flag or command name.
+
+use serde::Serialize;
+
+/// How settled a flag, command or env var is, as in `docs/formats/INTERFACES.md`.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Level {
+    /// May change without coordinating with Motif.
+    Experimental,
+    /// Changes only additively, or with a version bump coordinated with Motif.
+    Stable,
+    /// Never grows.
+    Frozen,
+}
+
+/// Whether the flag's value is given, may be given, or is never given.
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ValueForm {
+    Required,
+    /// Bare, or `--flag=value`; a following word is never taken as the value.
+    Optional,
+    None,
+}
+
+/// The detail of one flag; absent fields are omitted from the document.
+#[derive(Clone, Copy)]
+pub(crate) struct FlagDetail {
+    pub(crate) value_type: Option<&'static str>,
+    pub(crate) values: &'static [&'static str],
+    pub(crate) default: Option<&'static str>,
+    pub(crate) value_form: ValueForm,
+    pub(crate) repeatable: bool,
+    pub(crate) level: Option<Level>,
+}
+
+const NONE: FlagDetail = FlagDetail {
+    value_type: None,
+    values: &[],
+    default: None,
+    value_form: ValueForm::None,
+    repeatable: false,
+    level: None,
+};
+
+const fn typed(value_type: &'static str) -> FlagDetail {
+    FlagDetail {
+        value_type: Some(value_type),
+        value_form: ValueForm::Required,
+        ..NONE
+    }
+}
+
+const fn with_default(d: FlagDetail, default: &'static str) -> FlagDetail {
+    FlagDetail {
+        default: Some(default),
+        ..d
+    }
+}
+
+const fn optional(d: FlagDetail) -> FlagDetail {
+    FlagDetail {
+        value_form: ValueForm::Optional,
+        ..d
+    }
+}
+
+const fn repeated(d: FlagDetail) -> FlagDetail {
+    FlagDetail {
+        repeatable: true,
+        ..d
+    }
+}
+
+const fn choice(values: &'static [&'static str]) -> FlagDetail {
+    FlagDetail {
+        value_type: Some("enum"),
+        values,
+        value_form: ValueForm::Required,
+        ..NONE
+    }
+}
+
+const fn at(d: FlagDetail, level: Level) -> FlagDetail {
+    FlagDetail {
+        level: Some(level),
+        ..d
+    }
+}
+
+const PATH: FlagDetail = typed("path");
+const INT: FlagDetail = typed("integer");
+const INT_OR_UNBOUNDED: FlagDetail = typed("integerOrUnbounded");
+const TEXT: FlagDetail = typed("string");
+const GUIDS: FlagDetail = typed("guidList");
+const BOOL: FlagDetail = optional(typed("boolean"));
+
+/// The detail for `flag` of `command`, or `None` when this table does not know the flag. A per-command entry wins over the by-name entry.
+pub(crate) fn flag_detail(command: &str, flag: &str) -> Option<FlagDetail> {
+    if let Some(d) = by_command(command, flag) {
+        return Some(d);
+    }
+    by_name(flag)
+}
+
+fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
+    let d = match (command, flag) {
+        ("batch" | "serve" | "parse" | "analyze-text", "--word-mem-cap-mib") => {
+            with_default(INT_OR_UNBOUNDED, "100")
+        }
+        ("batch" | "serve" | "parse" | "analyze-text", "--work-cap") => {
+            with_default(INT_OR_UNBOUNDED, "5000000000")
+        }
+        ("batch", "--stats") => NONE,
+        ("batch", "--stats-profile") => with_default(choice(&["full", "word-only"]), "full"),
+        ("batch", "--capture-cap-mib") => with_default(INT_OR_UNBOUNDED, "256"),
+        ("analyze-text", "--pack") => repeated(TEXT),
+        ("generate", "--out" | "--append" | "--max-rows" | "--start-line" | "--trace-all") => {
+            at(by_name(flag)?, Level::Experimental)
+        }
+        ("fst-verify" | "fst-health", "--json") => PATH,
+        _ => return None,
+    };
+    Some(d)
+}
+
+fn by_name(flag: &str) -> Option<FlagDetail> {
+    use Level::{Experimental, Frozen};
+    let d = match flag {
+        // Paths
+        "--out" | "--analyses" | "--retire-out" | "--cache" | "--stats-manifest" | "--context"
+        | "--stats" | "--snapshot-out" | "--facts-out" | "--facts-context" | "--profile"
+        | "--grammar" | "--pack" | "--policy" | "--request" | "--requests" | "--attested"
+        | "--expect-json" | "--realize-map" | "--targets" | "--trace-rejections" | "--project" => {
+            PATH
+        }
+        "--result-cache" => TEXT,
+        // Integers
+        "--threads"
+        | "--start"
+        | "--start-line"
+        | "--max-rows"
+        | "--partials"
+        | "--top"
+        | "--threshold"
+        | "--max-checked-occurrences"
+        | "--seed"
+        | "--candidates"
+        | "--evaluations"
+        | "--elapsed-ns"
+        | "--build-ns"
+        | "--memory-bytes"
+        | "--confirmation-work"
+        | "--reserve-ns"
+        | "--oracle-liveness-net-ms"
+        | "--oracle-memory-ceiling-bytes"
+        | "--word-timeout-ms"
+        | "--fst-closure-work"
+        | "--fst-structural-work"
+        | "--fst-structural-bytes"
+        | "--fst-closure-depth"
+        | "--fst-derivation-depth"
+        | "--fst-compound-depth" => INT,
+        "--trace-options" => TEXT,
+        "--oracle-work-cap" => INT,
+        "--word-mem-cap-mib" => INT_OR_UNBOUNDED,
+        "--work-cap" | "--capture-cap-mib" => INT_OR_UNBOUNDED,
+        "--max-suggestion-chars" => with_default(INT, "64"),
+        "--max-alternatives" => with_default(INT, "16"),
+        "--result-cache-max-mib" => with_default(INT, "256"),
+        "--words" => with_default(INT, "40"),
+        "--apply-path-cap" | "--apply-candidate-cap" => with_default(INT, "1000000"),
+        "--trace-max-paths" => with_default(INT, "16"),
+        "--trace-max-depth" => with_default(INT, "32"),
+        "--trace-max-events" => with_default(INT, "128"),
+        "--trace-max-bytes" => with_default(INT, "16777216"),
+        // Strings and lists
+        "--retire" | "--without" => GUIDS,
+        "--expect" | "--expect-guid" => repeated(TEXT),
+        "--allomorphs" | "--fw-project" | "--kind" | "--object" | "--stratum" | "--word" => TEXT,
+        "--dictionary" => repeated(TEXT),
+        "--fst-auto-order" => TEXT,
+        // Enums
+        "--engine" => with_default(choice(&["hc", "fst"]), "hc"),
+        "--prefilter" => with_default(choice(&["auto", "on", "off"]), "off"),
+        "--stats-profile" => choice(&["full", "word-only"]),
+        "--trace-format" => with_default(choice(&["text", "json"]), "text"),
+        "--natural-gloss" => choice(&["eng"]),
+        "--stored-analyses" => with_default(choice(&["bounded", "all", "off"]), "bounded"),
+        "--direction" => choice(&["analysis", "synthesis"]),
+        "--group" => with_default(
+            choice(&[
+                "word",
+                "object",
+                "allomorph",
+                "morpheme",
+                "group",
+                "never-fires",
+                "gate",
+            ]),
+            "object",
+        ),
+        "--sort" => choice(&["time", "no-root", "amp", "uses", "attempts"]),
+        "--format" => with_default(choice(&["text", "jsonl"]), "text"),
+        "--fst-strategy" => choice(&["surface-enum", "factored", "auto"]),
+        // Booleans written bare
+        "--all-readings"
+        | "--morph-spans"
+        | "--query-fields"
+        | "--work-columns"
+        | "--cost-column"
+        | "--no-flush"
+        | "--phase-marks"
+        | "--word-phase-marks"
+        | "--cache-pack"
+        | "--stats-compact"
+        | "--append"
+        | "--trace-all"
+        | "--json"
+        | "--trace-details"
+        | "--gloss"
+        | "--fst"
+        | "--log-guids"
+        | "--shadowed"
+        | "--include-selectable"
+        | "--facts-light"
+        | "--light"
+        | "--timing"
+        | "--wide"
+        | "--exclude-censored"
+        | "--by-kind"
+        | "--full"
+        | "--allow-unproven"
+        | "--search-all-families" => NONE,
+        "--guess" | "--always-enforce-final-templates" => BOOL,
+        "--trace" => optional(PATH),
+        "--rule-costs" => at(with_default(optional(INT), "8"), Frozen),
+        _ => return None,
+    };
+    // Levels as recorded in docs/formats/INTERFACES.md.
+    Some(match flag {
+        "--query-fields" | "--include-selectable" => at(d, Frozen),
+        "--engine" | "--prefilter" | "--partials" | "--start" => at(d, Experimental),
+        "--no-flush" | "--phase-marks" | "--word-phase-marks" | "--cost-column" => {
+            at(d, Experimental)
+        }
+        _ => d,
+    })
+}
+
+/// The stability of a command; its flags inherit it unless their own detail sets `level`.
+pub(crate) fn command_level(command: &str) -> Option<Level> {
+    use Level::{Experimental, Stable};
+    Some(match command {
+        "batch" | "parse" | "serve" | "import" | "facts" | "grammar-health" | "describe"
+        | "stats" | "stats-cache" | "phonology-examples" | "generate" | "why-not" => Stable,
+        "analyze-text"
+        | "cost-compare"
+        | "readings-histogram"
+        | "fst-health"
+        | "fst-verify"
+        | "coverage"
+        | "plan-diagram"
+        | "make-report"
+        | "recipe-optimize"
+        | "cost-calibrate"
+        | "__recipe-optimize-child"
+        | "__compile-worker-child" => Experimental,
+        _ => return None,
+    })
+}
+
+/// The detail of one command beyond its name, summary and flags.
+pub(crate) struct CommandDetail {
+    /// Schema ids of the JSON documents the command can write; empty for TSV, text or no JSON.
+    pub(crate) output_schema: &'static [&'static str],
+    /// Exit codes the command returns today and what each means.
+    pub(crate) exit_codes: &'static [(u8, &'static str)],
+    /// Typed error codes a host can branch on; empty when the command has none (errors are free text on stderr).
+    pub(crate) error_codes: &'static [&'static str],
+    pub(crate) example: Option<&'static str>,
+}
+
+const OK_OR_FAIL: &[(u8, &str)] = &[(0, "success"), (1, "failure; the message is on stderr")];
+
+const fn row(
+    output_schema: &'static [&'static str],
+    exit_codes: &'static [(u8, &'static str)],
+    error_codes: &'static [&'static str],
+    example: Option<&'static str>,
+) -> CommandDetail {
+    CommandDetail {
+        output_schema,
+        exit_codes,
+        error_codes,
+        example,
+    }
+}
+
+pub(crate) fn command_detail(command: &str) -> CommandDetail {
+    match command {
+        "batch" => row(
+            &["pangloss.diagnostic.v1", "pangloss-retire/v1"],
+            OK_OR_FAIL,
+            &[],
+            Some("pangloss batch grammar.xml words.txt out.tsv --threads 4"),
+        ),
+        "parse" => row(
+            &[
+                "pangloss.trace-details.v5",
+                "pangloss.trace-details.v6",
+                "pangloss.diagnostic.v1",
+            ],
+            OK_OR_FAIL,
+            &[],
+            Some("pangloss parse grammar.xml walked"),
+        ),
+        "serve" => row(
+            &[],
+            OK_OR_FAIL,
+            &["bad_request", "internal"],
+            Some("pangloss serve --project project.fwdata"),
+        ),
+        "why-not" => row(
+            &["pangloss.whynot.v1"],
+            OK_OR_FAIL,
+            &[],
+            Some("pangloss why-not grammar.xml walked --expect w1,s1 --json"),
+        ),
+        "grammar-health" => row(
+            &[],
+            OK_OR_FAIL,
+            &[],
+            Some("pangloss grammar-health project.fwdata health.json"),
+        ),
+        "import" => row(
+            &[],
+            OK_OR_FAIL,
+            &[],
+            Some("pangloss import project.fwdata snapshot.json"),
+        ),
+        "facts" => row(
+            &[],
+            OK_OR_FAIL,
+            &[],
+            Some("pangloss facts snapshot.json --out facts.sqlite --context context.json"),
+        ),
+        "stats" => row(
+            &[],
+            &[
+                (0, "success"),
+                (1, "failure; the message is on stderr"),
+                (3, "the cache holds no per-object facts (a word-only run)"),
+            ],
+            &[],
+            None,
+        ),
+        "fst-verify" => row(&["pangloss.fst-verify"], OK_OR_FAIL, &[], None),
+        _ => row(&[], OK_OR_FAIL, &[], None),
+    }
+}
+
+/// One environment variable the binary reads. All are experimental developer or path knobs.
+#[derive(Serialize)]
+pub(crate) struct EnvVar {
+    pub(crate) name: &'static str,
+    pub(crate) level: Level,
+    /// Whether the variable can change which parses are found.
+    pub(crate) changes_results: bool,
+    pub(crate) summary: &'static str,
+}
+
+const fn knob(name: &'static str, summary: &'static str) -> EnvVar {
+    EnvVar {
+        name,
+        level: Level::Experimental,
+        changes_results: false,
+        summary,
+    }
+}
+
+/// The variables the `pangloss` binary and its engine crates read outside tests, as listed in `docs/formats/INTERFACES.md`.
+pub(crate) const ENVIRONMENT: &[EnvVar] = &[
+    EnvVar {
+        changes_results: true,
+        ..knob(
+            "HC_RSL",
+            "required-slot lookahead setting; changes which parses are found",
+        )
+    },
+    knob(
+        "HC_STEP_STATS",
+        "per-word step counters; refused by --prefilter and --result-cache",
+    ),
+    knob(
+        "HC_FST_PROFILE",
+        "per-word FST profile; refused by --prefilter and --result-cache",
+    ),
+    knob(
+        "HC_FRONTIER_STATS",
+        "per-word frontier counters; refused by --prefilter and --result-cache",
+    ),
+    knob(
+        "HC_WORD_STATS",
+        "per-word statistics; refused by --prefilter and --result-cache",
+    ),
+    knob(
+        "HC_ALT_YIELD",
+        "alternative-yield counters; refused by --prefilter and --result-cache",
+    ),
+    knob(
+        "HC_BRANCH_CENSUS",
+        "branch census counters; refused by --prefilter and --result-cache",
+    ),
+    knob(
+        "HC_ALLOC_STATS",
+        "allocation counters; counts only in an alloc-trace build",
+    ),
+    knob("HC_DEBUG_CANDIDATES", "print FST candidate debugging lines"),
+    knob("HC_APPLY_PATH_BUDGET", "FST apply path allowance"),
+    knob("HC_APPLY_CANDIDATE_BUDGET", "FST apply candidate allowance"),
+    knob(
+        "HC_DERIV_CHAIN_DEPTH_BUDGET",
+        "FST derivation chain depth allowance",
+    ),
+    knob(
+        "HC_COMPOUND_CHAIN_DEPTH_BUDGET",
+        "FST compound chain depth allowance",
+    ),
+    knob("HC_PREEXPAND_PROBE_CAP", "FST pre-expansion probe cap"),
+    knob("PG_ROOT_CACHE_STATS", "print root-search cache statistics"),
+    knob("PANGLOSS_TRACE_EMIT_STAGES", "trace FST emit stages"),
+    knob(
+        "PANGLOSS_CGROUP_DELEGATED_ROOT",
+        "delegated cgroup root for worker containment (Linux)",
+    ),
+    knob(
+        "PANGLOSS_RECIPE_OPTIMIZE_CHILD",
+        "set by recipe-optimize for its child process; internal",
+    ),
+    knob("XDG_CACHE_HOME", "cache root on Linux"),
+    knob("XDG_DATA_HOME", "data root on Linux"),
+    knob("LOCALAPPDATA", "cache and data root on Windows"),
+    knob("HOME", "home directory fallback for cache and data roots"),
+];

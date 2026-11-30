@@ -182,6 +182,7 @@ mod stats_cmd;
 mod stats_manifest;
 mod stored_analysis_health;
 mod surface;
+mod surface_detail;
 mod trace_render;
 mod why_not_cmd;
 mod why_not_suite;
