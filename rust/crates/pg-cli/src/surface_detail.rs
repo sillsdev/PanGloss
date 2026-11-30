@@ -295,11 +295,25 @@ const USAGE_EXIT: (u8, &str) = (
     "usage error: unknown or repeated flag, missing or bad value, wrong argument count",
 );
 
-const OK_OR_FAIL: &[(u8, &str)] = &[
-    (0, "success"),
-    (1, "failure; the message is on stderr"),
-    USAGE_EXIT,
-];
+const RAN_EXIT: (u8, &str) = (
+    0,
+    "ran; an honest non-answer (a capped, timed-out or unknown result) is still 0, with the verdict in the output",
+);
+const FAILED_EXIT: (u8, &str) = (
+    1,
+    "ran and failed, or refused the request; the message is on stderr",
+);
+const PREREQUISITE_EXIT: (u8, &str) = (
+    3,
+    "a prerequisite is missing: an earlier step's output the command needs is absent",
+);
+
+const OK_OR_FAIL: &[(u8, &str)] = &[RAN_EXIT, FAILED_EXIT, USAGE_EXIT];
+const OK_FAIL_PREREQUISITE: &[(u8, &str)] = &[RAN_EXIT, FAILED_EXIT, USAGE_EXIT, PREREQUISITE_EXIT];
+
+/// The typed codes a `--json` command's error document can carry beyond the facts of its own: usage and what a grammar load or a failed run gives.
+const JSON_ERRORS_GRAMMAR: &[&str] = &["usage", "grammar_load_failed", "bad_request", "internal"];
+const JSON_ERRORS_INPUT: &[&str] = &["usage", "internal"];
 
 const fn row(
     output_schema: &'static [&'static str],
@@ -337,13 +351,13 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
         "serve" => row(
             &[],
             OK_OR_FAIL,
-            &["bad_request", "internal"],
+            &["usage", "grammar_load_failed", "bad_request", "internal"],
             Some("pangloss serve --project project.fwdata"),
         ),
         "why-not" => row(
             &["pangloss.whynot.v1"],
             OK_OR_FAIL,
-            &[],
+            JSON_ERRORS_GRAMMAR,
             Some("pangloss why-not grammar.xml walked --expect w1,s1 --json"),
         ),
         "grammar-health" => row(
@@ -363,11 +377,13 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             ..row(
                 &["pangloss.export-hc-xml"],
                 &[
-                    (0, "success"),
-                    (1, "failure or refusal; the typed reasons are on stderr, and in the --json document when --out is given"),
+                    RAN_EXIT,
+                    (1, "failed or refused; the reasons are on stderr, and in the --json error document's `detail` when a refusal"),
                     USAGE_EXIT,
                 ],
                 &[
+                    "usage",
+                    "bad_request",
                     "snapshot_unreadable",
                     "snapshot_invalid",
                     "output_unwritable",
@@ -377,21 +393,39 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
         },
         "facts" => row(
             &[],
-            OK_OR_FAIL,
-            &[],
+            OK_FAIL_PREREQUISITE,
+            &[
+                "usage",
+                "missing_prerequisite",
+                "invalid_context",
+                "unsupported_context_version",
+                "invalid_snapshot",
+                "unsupported_snapshot_version",
+                "unsupported_facts_source",
+                "model_mismatch",
+                "compile_failed",
+                "output_exists",
+                "input_output_collision",
+                "stats_context_mismatch",
+                "stats_run_unavailable",
+                "facts_write_failed",
+            ],
             Some("pangloss facts snapshot.json --out facts.sqlite --context context.json"),
         ),
         "stats" => row(
             &[],
             &[
-                (0, "success"),
-                (1, "failure; the message is on stderr"),
+                RAN_EXIT,
+                FAILED_EXIT,
                 USAGE_EXIT,
                 (3, "the cache holds no per-object facts (a word-only run)"),
             ],
             &[],
             None,
         ),
+        "cost-compare" => row(&[], OK_FAIL_PREREQUISITE, &["usage", "missing_prerequisite", "internal"], None),
+        "readings-histogram" => row(&[], OK_OR_FAIL, JSON_ERRORS_INPUT, None),
+        "coverage" | "plan-diagram" => row(&[], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         "fst-verify" => row(&["pangloss.fst-verify"], OK_OR_FAIL, &[], None),
         _ => row(&[], OK_OR_FAIL, &[], None),
     }

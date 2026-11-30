@@ -10,7 +10,10 @@ pub fn run_plan_diagram(args: &[String]) -> Result<(), String> {
     let full = cli.has("--full");
     let threshold: Option<usize> = cli
         .value("--threshold")
-        .map(|v| v.parse().map_err(|_| format!("invalid --threshold: {v}")))
+        .map(|v| {
+            v.parse()
+                .map_err(|_| crate::cli_error::usage(format!("invalid --threshold: {v}")))
+        })
         .transpose()?;
 
     if full && threshold.is_some() {

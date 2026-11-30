@@ -244,7 +244,10 @@ mod flag_spec_drives_the_parser {
         let mut args = base_args(&dir);
         args.push("--bogus-flag".to_string());
         let error = run_stats(&args).expect_err("an undeclared flag must be rejected");
-        assert_eq!(error.to_string(), "PANGLOSS_USAGE_ERROR pangloss stats: unknown flag --bogus-flag (run `pangloss stats --help` for usage)");
+        assert_eq!(
+            error.to_string(),
+            "PANGLOSS_ERROR usage unknown flag --bogus-flag"
+        );
     }
 
     /// Drives `run_stats` with each declared flag; acceptance means "not rejected as unknown".

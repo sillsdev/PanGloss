@@ -20,7 +20,7 @@ Stdout is data and stderr is the log. A refusal exits non-zero, writes no XML an
  "out": "kat.xml", "bytes": 9883, "sha256": "...", "refusals": []}
 ```
 
-A refused export has `"status": "refused"` and `refusals`, a list of `{"code", "message"}`; it has no `out`, `bytes` or `sha256`.
+A refused export under `--json` prints one `pangloss.error` document instead ([error.md](error.md)): `code` is `bad_request` and `detail` holds `refusals`, a list of `{"code", "message"}`, and `refusalCount`.
 
 ## What it covers
 

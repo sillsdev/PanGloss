@@ -17,7 +17,10 @@ pub(crate) fn run_analyze_text(args: &[String]) -> Result<(), String> {
     let mut options = AnalyzeOptions::default();
     for flag in parsed.flags() {
         let v = flag.value.as_deref().unwrap_or_default();
-        let integer = |what: &str| v.parse().map_err(|_| format!("{what} must be an integer"));
+        let integer = |what: &str| {
+            v.parse()
+                .map_err(|_| crate::cli_error::usage(format!("{what} must be an integer")))
+        };
         match flag.name {
             "--pack" => {
                 let (language, path) = v
@@ -39,10 +42,9 @@ pub(crate) fn run_analyze_text(args: &[String]) -> Result<(), String> {
             "--work-cap" => work_cap = crate::parse_work_cap(v)?,
             "--word-mem-cap-mib" => word_mem_cap = crate::parse_word_mem_cap(v)?,
             "--word-timeout-ms" => {
-                timeout = Some(Duration::from_millis(
-                    v.parse()
-                        .map_err(|_| "--word-timeout-ms must be an integer")?,
-                ));
+                timeout = Some(Duration::from_millis(v.parse().map_err(|_| {
+                    crate::cli_error::usage("--word-timeout-ms must be an integer")
+                })?));
             }
             "--max-checked-occurrences" => {
                 options.max_checked_occurrences = Some(integer("--max-checked-occurrences")?);
@@ -54,13 +56,10 @@ pub(crate) fn run_analyze_text(args: &[String]) -> Result<(), String> {
     }
     let profile_path = parsed
         .value("--profile")
-        .ok_or_else(|| crate::cli_args::usage("analyze-text", "--profile is required"))?;
+        .ok_or_else(|| crate::cli_args::usage("--profile is required"))?;
     let text_paths = parsed.positionals();
     if text_paths.is_empty() {
-        return Err(crate::cli_args::usage(
-            "analyze-text",
-            "give at least one <text-file>",
-        ));
+        return Err(crate::cli_args::usage("give at least one <text-file>"));
     }
 
     let profile_text =

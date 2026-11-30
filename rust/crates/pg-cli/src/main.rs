@@ -157,6 +157,7 @@ mod fst_health;
 mod fst_verify;
 // `pub`: see `backend_report`'s note above -- marks this bin module's long docs as interface for comment-hygiene.
 mod cli_args;
+mod cli_error;
 mod diagnostic;
 mod generate_batch;
 mod generate_target;
@@ -450,7 +451,7 @@ const DEFAULT_WORK_CAP: WorkCap =
 const DEFAULT_GENERATION_WORK_CAP: usize = 50_000_000;
 
 fn parse_work_cap(value: &str) -> Result<WorkCap, String> {
-    value.parse::<WorkCap>()
+    value.parse::<WorkCap>().map_err(cli_error::usage)
 }
 
 /// `--capture-cap-mib N|unbounded`: MiB of matcher capture state one word may hold at once, as the byte ceiling `Morpher::with_capture_cap` takes.
@@ -464,7 +465,9 @@ fn parse_capture_cap(value: &str) -> Result<Option<usize>, String> {
         .and_then(|mib| mib.checked_mul(1024 * 1024))
         .map(Some)
         .ok_or_else(|| {
-            format!("invalid --capture-cap-mib: {value} (expected MiB or \"unbounded\")")
+            crate::cli_error::usage({
+                format!("invalid --capture-cap-mib: {value} (expected MiB or \"unbounded\")")
+            })
         })
 }
 
@@ -472,15 +475,19 @@ fn parse_word_mem_cap(value: &str) -> Result<Option<usize>, String> {
     if value == "unbounded" {
         return Ok(None);
     }
-    let mib = value
-        .parse::<usize>()
-        .map_err(|_| format!("invalid --word-mem-cap-mib: {value} (expected MiB or 0)"))?;
+    let mib = value.parse::<usize>().map_err(|_| {
+        crate::cli_error::usage(format!(
+            "invalid --word-mem-cap-mib: {value} (expected MiB or 0)"
+        ))
+    })?;
     if mib == 0 {
         return Ok(None);
     }
-    mib.checked_mul(1024 * 1024)
-        .map(Some)
-        .ok_or_else(|| format!("invalid --word-mem-cap-mib: {value} (expected MiB or 0)"))
+    mib.checked_mul(1024 * 1024).map(Some).ok_or_else(|| {
+        crate::cli_error::usage(format!(
+            "invalid --word-mem-cap-mib: {value} (expected MiB or 0)"
+        ))
+    })
 }
 
 /// Allocator-level ground truth for `docs/research/word-memory-trace.md`; off unless built with `--features alloc-trace`.
@@ -855,7 +862,7 @@ pub(crate) fn load_grammar_capturing(
 
 pub(crate) fn load_grammar(path: &str) -> Result<(Grammar, Vec<pg_snapshot::Warning>), String> {
     let loaded = load_grammar_impl(path, false, StatsIdentityRequest::None)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.into_command_error())?;
     print_substrate_report(&loaded.substrate);
     Ok((loaded.grammar, loaded.warnings))
 }
@@ -886,7 +893,7 @@ pub(crate) fn load_grammar_for_serve(
     String,
 > {
     let loaded = load_grammar_impl(path, true, StatsIdentityRequest::None)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.into_command_error())?;
     let metadata = loaded
         .metadata
         .ok_or_else(|| "rich trace metadata was not captured".to_string())?;
@@ -962,11 +969,9 @@ fn run_parse_impl(
             "--rule-costs" => {
                 rule_costs = Some(match flag.value.as_deref() {
                     None => rich_trace::DEFAULT_RULE_COSTS,
-                    Some(n) => n
-                        .parse::<usize>()
-                        .ok()
-                        .filter(|n| *n >= 1)
-                        .ok_or("--rule-costs must be a positive integer")?,
+                    Some(n) => n.parse::<usize>().ok().filter(|n| *n >= 1).ok_or_else(|| {
+                        crate::cli_error::usage("--rule-costs must be a positive integer")
+                    })?,
                 });
             }
             "--without" => {
@@ -985,11 +990,9 @@ fn run_parse_impl(
             "--work-cap" => work_cap = parse_work_cap(flag.arg())?,
             "--word-mem-cap-mib" => word_mem_cap = parse_word_mem_cap(flag.arg())?,
             "--word-timeout-ms" => {
-                word_timeout = Some(Duration::from_millis(
-                    flag.arg()
-                        .parse::<u64>()
-                        .map_err(|_| "--word-timeout-ms must be an integer")?,
-                ));
+                word_timeout = Some(Duration::from_millis(flag.arg().parse::<u64>().map_err(
+                    |_| crate::cli_error::usage("--word-timeout-ms must be an integer"),
+                )?));
             }
             // The rejection-trace flags are read by `diagnostic::with_options`.
             _ => {}
@@ -1002,24 +1005,23 @@ fn run_parse_impl(
         ));
     }
     if without_arg.is_some() && (diagnostic.is_some() || trace_details) {
-        return Err(
-            "--without cannot be combined with --trace-details or a rejection trace".into(),
-        );
+        return Err(crate::cli_error::usage(
+            "--without cannot be combined with --trace-details or a rejection trace",
+        ));
     }
     if rule_costs.is_some()
         && (diagnostic.is_some()
             || (trace_dest.is_some() && !trace_details)
             || without_arg.is_some())
     {
-        return Err(
+        return Err(crate::cli_error::usage(
             "--rule-costs cannot be combined with --trace without --trace-details, --without or a rejection trace"
-                .into(),
-        );
+                ));
     }
     if trace_format != "text" && trace_format != "json" {
-        return Err(format!(
+        return Err(crate::cli_error::usage(format!(
             "invalid --trace-format: {trace_format} (expected text|json)"
-        ));
+        )));
     }
     rich_trace::validate_details(
         trace_dest.is_some(),
@@ -1128,7 +1130,9 @@ fn run_parse_impl(
             None => print!("{rendered}"),
             Some(path) => fs::write(&path, rendered).map_err(|e| format!("write {path}: {e}"))?,
         }
-        require_complete_parse(&outcome)?;
+        if let Some(note) = incomplete_parse_note(&outcome) {
+            eprintln!("pangloss parse: {note}");
+        }
     } else {
         let mut costs_line = None;
         let outcome = if let Some(options) = diagnostic {
@@ -1177,7 +1181,9 @@ fn run_parse_impl(
             println!("ruleCosts:\t{costs}");
         }
         print_realize_lines(&grammar, &outcome.structured, word, gloss, natural.as_ref());
-        require_complete_parse(&outcome)?;
+        if let Some(note) = incomplete_parse_note(&outcome) {
+            eprintln!("pangloss parse: {note}");
+        }
     }
     Ok(())
 }
@@ -1190,7 +1196,8 @@ fn work_line(work_steps: usize, work_cap: WorkCap) -> String {
     }
 }
 
-fn require_complete_parse(outcome: &pg_parse::ParseOutcome) -> Result<(), String> {
+/// The stderr note for a parse the search stopped on: an honest non-answer, so the exit stays 0.
+fn incomplete_parse_note(outcome: &pg_parse::ParseOutcome) -> Option<String> {
     let flags: Vec<_> = [
         (outcome.capped, "capped"),
         (outcome.timed_out, "timed_out"),
@@ -1199,14 +1206,12 @@ fn require_complete_parse(outcome: &pg_parse::ParseOutcome) -> Result<(), String
     .into_iter()
     .filter_map(|(present, flag)| present.then_some(flag))
     .collect();
-    if flags.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
+    (!flags.is_empty()).then(|| {
+        format!(
             "parse incomplete: {}; stdout is diagnostic, not a confirmed result",
             flags.join(", ")
-        ))
-    }
+        )
+    })
 }
 
 /// Marks a guessed result so it is never indistinguishable from a confirmed one: a stdout `guessed:` line right after the parity line when `--guess` was passed, otherwise a stderr note, so stdout keeps the layout of a run without `--guess`.
@@ -1381,16 +1386,18 @@ fn parse_stats_profile(value: &str) -> Result<StatsProfile, String> {
     match value {
         "full" => Ok(StatsProfile::Full),
         "word-only" => Ok(StatsProfile::WordOnly),
-        _ => Err(format!(
+        _ => Err(crate::cli_error::usage(format!(
             "invalid --stats-profile {value:?} (expected full or word-only)"
-        )),
+        ))),
     }
 }
 
 fn parse_partials(value: &str) -> Result<u8, String> {
     match value.parse::<u8>() {
         Ok(limit @ 1..=3) => Ok(limit),
-        _ => Err("--partials must be between 1 and 3".into()),
+        _ => Err(crate::cli_error::usage(
+            "--partials must be between 1 and 3",
+        )),
     }
 }
 
@@ -1643,11 +1650,9 @@ fn run_batch_impl(
             "--word-mem-cap-mib" => word_mem_cap = parse_word_mem_cap(value())?,
             "--capture-cap-mib" => capture_cap = parse_capture_cap(value())?,
             "--word-timeout-ms" => {
-                word_timeout_ms = Some(
-                    value()
-                        .parse()
-                        .map_err(|_| format!("invalid --word-timeout-ms: {}", value()))?,
-                );
+                word_timeout_ms = Some(value().parse().map_err(|_| {
+                    crate::cli_error::usage(format!("invalid --word-timeout-ms: {}", value()))
+                })?);
             }
             "--threads" => threads = number("--threads")?,
             "--start" => start_idx = number("--start")?,
@@ -1684,7 +1689,7 @@ fn run_batch_impl(
         }
     }
     if threads == 0 {
-        return Err("--threads must be >= 1".into());
+        return Err(crate::cli_error::usage("--threads must be >= 1"));
     }
     if without_arg.is_some()
         && (retire_arg.is_some()
@@ -1696,7 +1701,7 @@ fn run_batch_impl(
             || cache_path_arg.is_some()
             || stats_manifest_path_arg.is_some())
     {
-        return Err("--without cannot be combined with --retire, --stats, --partials, --engine, --prefilter, --cache, --stats-manifest or a diagnostic run".into());
+        return Err(crate::cli_error::usage("--without cannot be combined with --retire, --stats, --partials, --engine, --prefilter, --cache, --stats-manifest or a diagnostic run"));
     }
     let per_word_diagnostics = per_word_diagnostics_requested();
     if per_word_diagnostics && threads != 1 {
@@ -1731,10 +1736,14 @@ fn run_batch_impl(
         {
             fst_batch::validate(parsed, work_cap, word_mem_cap, capture_cap, threads)?;
             if prefilter_mode != batch_prefilter::PrefilterMode::Off {
-                return Err("--engine=fst requires --prefilter off".into());
+                return Err(crate::cli_error::usage(
+                    "--engine=fst requires --prefilter off",
+                ));
             }
             if guess_arg == Some(true) {
-                return Err("--engine=fst cannot honour --guess; pass --guess=false".into());
+                return Err(crate::cli_error::usage(
+                    "--engine=fst cannot honour --guess; pass --guess=false",
+                ));
             }
             return fst_batch::run(fst_batch::Args {
                 grammar_path,
@@ -1759,29 +1768,33 @@ fn run_batch_impl(
         },
     )?;
     if stats_profile.is_some() && !stats_requested {
-        return Err("--stats-profile requires --stats".into());
+        return Err(crate::cli_error::usage("--stats-profile requires --stats"));
     }
     let stats_profile = stats_profile.unwrap_or(StatsProfile::Full);
     if stats_profile == StatsProfile::WordOnly && (stats_compact || cache_pack) {
         return Err("--stats-compact and --cache-pack require full stats".into());
     }
     if cache_pack && !stats_requested {
-        return Err("--cache-pack requires --stats".into());
+        return Err(crate::cli_error::usage("--cache-pack requires --stats"));
     }
     if stats_compact && !stats_requested {
-        return Err("--stats-compact requires --stats".into());
+        return Err(crate::cli_error::usage("--stats-compact requires --stats"));
     }
     if stats_manifest_path_arg.is_some() && !stats_requested {
-        return Err("--stats-manifest requires --stats".into());
+        return Err(crate::cli_error::usage("--stats-manifest requires --stats"));
     }
     if stats_manifest_path_arg.is_some() && cache_path_arg.is_none() {
         return Err("--stats-manifest requires an explicit --cache path".into());
     }
     if stats_manifest_path_arg.is_some() && start_idx != 0 {
-        return Err("--stats-manifest cannot be combined with --start".into());
+        return Err(crate::cli_error::usage(
+            "--stats-manifest cannot be combined with --start",
+        ));
     }
     if analyses_path_arg.is_some() && start_idx > 0 {
-        return Err("--start cannot be combined with --analyses".into());
+        return Err(crate::cli_error::usage(
+            "--start cannot be combined with --analyses",
+        ));
     }
     if morph_spans
         && (analyses_path_arg.is_none()
@@ -1791,7 +1804,7 @@ fn run_batch_impl(
             || diagnostic.is_some()
             || prefilter_mode != batch_prefilter::PrefilterMode::Off)
     {
-        return Err("--morph-spans requires --analyses and cannot be combined with --stats, --partials, --engine fst, a diagnostic run or --prefilter".into());
+        return Err(crate::cli_error::usage("--morph-spans requires --analyses and cannot be combined with --stats, --partials, --engine fst, a diagnostic run or --prefilter"));
     }
     if retire_arg.is_some() != retire_out_arg.is_some() {
         return Err("--retire and --retire-out go together".into());
@@ -1810,22 +1823,21 @@ fn run_batch_impl(
             || phase_marks
             || cache_path_arg.is_some())
     {
-        return Err("--retire cannot be combined with --analyses, --stats, --partials, --engine, --start, --prefilter, --work-columns, --cost-column, --no-flush, --phase-marks, --cache or a diagnostic run".into());
+        return Err(crate::cli_error::usage("--retire cannot be combined with --analyses, --stats, --partials, --engine, --start, --prefilter, --work-columns, --cost-column, --no-flush, --phase-marks, --cache or a diagnostic run"));
     }
     if query_fields_flag && (analyses_path_arg.is_none() || engine == Some(engine::Engine::Fst)) {
-        return Err(
-            "--query-fields requires --analyses and cannot be combined with --engine fst".into(),
-        );
+        return Err(crate::cli_error::usage(
+            "--query-fields requires --analyses and cannot be combined with --engine fst",
+        ));
     }
     let query_fields = query_fields_flag.then(|| batch_query::QueryFields::new(&work_cap));
     if cost_column && stats_requested {
-        return Err(
+        return Err(crate::cli_error::usage(
             "--cost-column cannot be combined with --stats, whose collector would be counted as parse cost"
-                .into(),
-        );
+                ));
     }
     if partials != 0 && prefilter_mode != batch_prefilter::PrefilterMode::Off {
-        return Err("--partials requires --prefilter off: prefilter rejection skips the parser's diagnostic gates".into());
+        return Err(crate::cli_error::usage("--partials requires --prefilter off: prefilter rejection skips the parser's diagnostic gates"));
     }
     // The gate prices parses in full parser work, so `--prefilter auto` and `on` meter the batch with or without the column.
     if (cost_column && diagnostic.is_none())
@@ -1864,7 +1876,7 @@ fn run_batch_impl(
             StatsIdentityRequest::None
         };
         let loaded = load_grammar_impl(grammar_path, false, stats_request)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| error.into_command_error())?;
         print_substrate_report(&loaded.substrate);
         loaded
     };
@@ -2111,13 +2123,13 @@ fn run_batch_impl(
         pg_cost::disable();
     }
     if phase_marks && threads != 1 {
-        return Err("--phase-marks needs --threads 1".to_string());
+        return Err(crate::cli_error::usage("--phase-marks needs --threads 1"));
     }
     #[cfg(feature = "cost-calibration")]
     if word_phase_marks && (!phase_marks || stats_requested || start_idx != 0) {
-        return Err(
-            "--word-phase-marks needs --phase-marks, no --stats, and --start 0".to_string(),
-        );
+        return Err(crate::cli_error::usage(
+            "--word-phase-marks needs --phase-marks, no --stats, and --start 0",
+        ));
     }
     #[cfg(not(feature = "cost-calibration"))]
     let word_phase_marks = false;
@@ -2595,11 +2607,15 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     let ids = &cli.positionals()[1..];
 
     if cli.has("--request") && cli.has("--requests") {
-        return Err(generate_request::GenerateRequestError::MixedSelectors.to_string());
+        return Err(cli_error::usage(
+            generate_request::GenerateRequestError::MixedSelectors,
+        ));
     }
     if cli.has("--requests") {
         if !ids.is_empty() {
-            return Err(generate_request::GenerateRequestError::MixedSelectors.to_string());
+            return Err(cli_error::usage(
+                generate_request::GenerateRequestError::MixedSelectors,
+            ));
         }
         return run_generate_requests(grammar_path, &cli);
     }
@@ -2619,7 +2635,9 @@ fn run_generate(args: &[String]) -> Result<(), String> {
 
     if let Some(request_path) = cli.value("--request") {
         if !ids.is_empty() {
-            return Err(generate_request::GenerateRequestError::MixedSelectors.to_string());
+            return Err(cli_error::usage(
+                generate_request::GenerateRequestError::MixedSelectors,
+            ));
         }
         let request =
             generate_request::read_request_file(request_path).map_err(|error| error.to_string())?;
@@ -2635,7 +2653,6 @@ fn run_generate(args: &[String]) -> Result<(), String> {
 
     let [root_id, other_ids @ ..] = ids else {
         return Err(cli_args::usage(
-            "generate",
             "give a <root-morpheme-id>, or --request, or --requests",
         ));
     };
@@ -2681,14 +2698,14 @@ fn run_generate_requests(grammar_path: &str, cli: &cli_args::Parsed) -> Result<(
                 v.parse::<usize>()
                     .ok()
                     .filter(|n| *n >= 1)
-                    .ok_or_else(|| format!("{flag} requires a positive integer"))
+                    .ok_or_else(|| cli_error::usage(format!("{flag} requires a positive integer")))
             })
             .transpose()
     };
     let max_rows = count("--max-rows")?;
     let start_line = count("--start-line")?.unwrap_or(1);
     if append && out_path.is_none() {
-        return Err("--append applies only with --out".to_string());
+        return Err(crate::cli_error::usage("--append applies only with --out"));
     }
     let attested = attested_path
         .map(serve_generate::load_attested_file)

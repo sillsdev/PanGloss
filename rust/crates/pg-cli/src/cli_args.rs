@@ -3,9 +3,6 @@
 use crate::surface::{find_command, CommandSpec, FlagSpec};
 use crate::surface_detail::{flag_detail, ValueForm};
 
-/// Prefix of a usage error string, so `surface::dispatch` can exit 2 instead of 1 for a `Result<(), String>` handler.
-pub(crate) const USAGE_PREFIX: &str = "PANGLOSS_USAGE_ERROR ";
-
 /// A flag as given on the command line: its declared name and the value, if one was written.
 pub(crate) struct Given {
     pub(crate) name: &'static str,
@@ -75,11 +72,9 @@ fn value_form(spec: &CommandSpec, flag: &FlagSpec) -> ValueForm {
     flag_detail(spec.name, flag.name).map_or(ValueForm::Required, |d| d.value_form)
 }
 
-/// A usage error for `command`, for a check the shared parser cannot make (a required flag, say).
-pub(crate) fn usage(command: &str, message: impl std::fmt::Display) -> String {
-    format!(
-        "{USAGE_PREFIX}pangloss {command}: {message} (run `pangloss {command} --help` for usage)"
-    )
+/// A usage error, for a check the shared parser cannot make (a required flag, say); the command name is added when it is printed.
+pub(crate) fn usage(message: impl std::fmt::Display) -> String {
+    crate::cli_error::usage(message)
 }
 
 /// Whether `arg` is a declared flag of `spec`, with or without `=value`.
@@ -93,17 +88,12 @@ fn names_declared_flag(spec: &CommandSpec, arg: &str) -> bool {
 fn check_value(spec: &CommandSpec, flag: &FlagSpec, value: &str) -> Result<(), String> {
     let name = flag.name;
     if value.is_empty() {
-        return Err(usage(spec.name, format!("{name} needs a non-empty value")));
+        return Err(usage(format!("{name} needs a non-empty value")));
     }
     let Some(detail) = flag_detail(spec.name, name) else {
         return Ok(());
     };
-    let bad = |expected: &str| {
-        Err(usage(
-            spec.name,
-            format!("{name} expects {expected}, got `{value}`"),
-        ))
-    };
+    let bad = |expected: &str| Err(usage(format!("{name} expects {expected}, got `{value}`")));
     match detail.value_type {
         Some("integer") if value.parse::<u64>().is_err() => bad("a non-negative integer"),
         Some("integerOrUnbounded") if value != "unbounded" && value.parse::<u64>().is_err() => {
@@ -148,17 +138,17 @@ pub(crate) fn parse(command: &str, args: &[String]) -> Result<Parsed, String> {
             None => (arg.clone(), None),
         };
         let Some(flag) = spec.flag(&name) else {
-            return Err(usage(spec.name, format!("unknown flag {name}")));
+            return Err(usage(format!("unknown flag {name}")));
         };
         let value = match (value_form(spec, flag), inline) {
             (ValueForm::None, Some(_)) => {
-                return Err(usage(spec.name, format!("{name} takes no value")));
+                return Err(usage(format!("{name} takes no value")));
             }
             (ValueForm::None, None) | (ValueForm::Optional, None) => None,
             (ValueForm::Optional, Some(v)) | (ValueForm::Required, Some(v)) => Some(v.to_string()),
             (ValueForm::Required, None) => match it.next() {
                 Some(v) if v != "--" && !names_declared_flag(spec, v) => Some(v.clone()),
-                _ => return Err(usage(spec.name, format!("{name} requires a value"))),
+                _ => return Err(usage(format!("{name} requires a value"))),
             },
         };
         if let Some(v) = &value {
@@ -166,7 +156,7 @@ pub(crate) fn parse(command: &str, args: &[String]) -> Result<Parsed, String> {
         }
         let repeatable = flag_detail(spec.name, flag.name).is_some_and(|d| d.repeatable);
         if !repeatable && flags.iter().any(|g| g.name == flag.name) {
-            return Err(usage(spec.name, format!("{name} given more than once")));
+            return Err(usage(format!("{name} given more than once")));
         }
         flags.push(Given {
             name: flag.name,
@@ -175,19 +165,16 @@ pub(crate) fn parse(command: &str, args: &[String]) -> Result<Parsed, String> {
     }
     let (required, most) = arity(spec.positionals);
     if positionals.len() < required {
-        return Err(usage(
-            spec.name,
-            format!(
-                "missing argument <{}>",
-                spec.positionals[positionals.len()].trim_end_matches('?')
-            ),
-        ));
+        return Err(usage(format!(
+            "missing argument <{}>",
+            spec.positionals[positionals.len()].trim_end_matches('?')
+        )));
     }
     if let Some(most) = most.filter(|most| positionals.len() > *most) {
-        return Err(usage(
-            spec.name,
-            format!("unexpected argument `{}`", positionals[most]),
-        ));
+        return Err(usage(format!(
+            "unexpected argument `{}`",
+            positionals[most]
+        )));
     }
     Ok(Parsed { positionals, flags })
 }
@@ -197,10 +184,4 @@ pub(crate) fn wants_help(args: &[String]) -> bool {
     args.iter()
         .take_while(|a| *a != "--")
         .any(|a| a == "-h" || a == "--help")
-}
-
-/// Prints a usage error (a string from [`parse`] or [`usage`]) to stderr and returns exit status 2.
-pub(crate) fn exit_usage(message: &str) -> std::process::ExitCode {
-    eprintln!("{}", message.strip_prefix(USAGE_PREFIX).unwrap_or(message));
-    std::process::ExitCode::from(2)
 }

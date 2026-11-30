@@ -105,7 +105,9 @@ pub(crate) fn run_grammar_health_with_limits(
     };
 
     if include_selectable && !shadowed {
-        return Err("--include-selectable requires --shadowed".to_string());
+        return Err(crate::cli_error::usage(
+            "--include-selectable requires --shadowed",
+        ));
     }
     artifacts.validate(grammar_path, out_path)?;
     let mut capture = crate::ImportCapture {
@@ -332,10 +334,14 @@ impl ArtifactArgs<'_> {
 
     fn validate(&self, grammar_path: &str, out_path: Option<&str>) -> Result<(), String> {
         if self.facts_out.is_some() != self.facts_context.is_some() {
-            return Err("--facts-out and --facts-context must be supplied together".to_string());
+            return Err(crate::cli_error::usage(
+                "--facts-out and --facts-context must be supplied together",
+            ));
         }
         if self.facts_light && self.facts_out.is_none() {
-            return Err("--facts-light requires --facts-out".to_string());
+            return Err(crate::cli_error::usage(
+                "--facts-light requires --facts-out",
+            ));
         }
         if !self.requested() {
             return Ok(());

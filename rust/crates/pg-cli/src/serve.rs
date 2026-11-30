@@ -63,8 +63,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
         }
     }
     Ok(ServeArgs {
-        project: project
-            .ok_or_else(|| crate::cli_args::usage("serve", "--project <path> is required"))?,
+        project: project.ok_or_else(|| crate::cli_args::usage("--project <path> is required"))?,
         work_cap,
         word_mem_cap,
         word_timeout,
@@ -83,26 +82,27 @@ fn emit(value: &Value) -> std::io::Result<()> {
 }
 
 fn fatal(code: &str, message: &str) -> ExitCode {
-    eprintln!("pangloss serve: {code}: {message}");
     let _ = emit(&json!({"type": "fatal", "code": code, "message": message}));
-    ExitCode::FAILURE
+    ExitCode::from(crate::cli_error::CliError::new(code, message).exit_status())
 }
 
 pub(crate) fn run_serve(args: &[String]) -> ExitCode {
     let parsed = match parse_args(args) {
         Ok(p) => p,
-        Err(e) => match e.strip_prefix(crate::cli_args::USAGE_PREFIX) {
-            Some(usage) => {
-                let _ = fatal("bad_arguments", usage);
-                return ExitCode::from(2);
-            }
-            None => return fatal("bad_arguments", &e),
-        },
+        Err(e) => {
+            let error = crate::cli_error::CliError::from_text(&e);
+            eprintln!("{}", error.stderr_text("serve"));
+            return fatal(&error.code, &error.message);
+        }
     };
     let load_started = Instant::now();
     let (grammar, warnings, metadata) = match crate::load_grammar_for_serve(&parsed.project) {
         Ok(loaded) => loaded,
-        Err(e) => return fatal("load_failed", &e),
+        Err(e) => {
+            let error = crate::cli_error::CliError::from_text(&e);
+            eprintln!("{}", error.stderr_text("serve"));
+            return fatal(crate::cli_error::GRAMMAR_LOAD_FAILED, &error.message);
+        }
     };
     crate::print_grammar_warnings(&warnings);
     let morpher = crate::with_guess_override(
@@ -522,10 +522,9 @@ fn parse_word(
     if let Some(root) = sink.root().filter(|_| rule_trace) {
         stdout.push_str(&crate::trace_render::render_json(ctx.grammar, &sink, root));
     }
-    let exit_code = i32::from(crate::require_complete_parse(&outcome).is_err());
     Ok(Served {
         result: Value::String(stdout),
-        exit_code,
+        exit_code: 0,
         status: crate::outcome_status(&outcome),
         guessed: outcome.guessed,
         work_steps: outcome.work_steps,

@@ -42,21 +42,7 @@ fn dispatch(
     args: &[String],
     f: fn(&[String]) -> Result<(), String>,
 ) -> ExitCode {
-    match f(args) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            if let Some(usage) = e.strip_prefix(crate::cli_args::USAGE_PREFIX) {
-                eprintln!("{usage}");
-                return ExitCode::from(2);
-            }
-            if e.starts_with(crate::diagnostic::ERROR_PREFIX) {
-                eprintln!("{e}");
-            } else {
-                eprintln!("{}", crate::compile_failure::command_error(name, &e));
-            }
-            ExitCode::FAILURE
-        }
-    }
+    crate::cli_error::finish(name, args, f(args))
 }
 
 fn dispatch_analyze_text(args: &[String]) -> ExitCode {
@@ -139,25 +125,16 @@ fn dispatch_stats_cache(args: &[String]) -> ExitCode {
     dispatch("stats-cache", args, crate::stats_cmd::run_stats_cache)
 }
 fn dispatch_stats(args: &[String]) -> ExitCode {
-    match crate::stats_cmd::run_stats(args) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(crate::stats_cmd::StatsCommandError::Other(message))
-            if message.starts_with(crate::cli_args::USAGE_PREFIX) =>
-        {
-            crate::cli_args::exit_usage(&message)
+    let result = crate::stats_cmd::run_stats(args).map_err(|error| match error {
+        crate::stats_cmd::StatsCommandError::MissingObjectFacts => {
+            crate::cli_error::missing_prerequisite(
+                &error,
+                Some("run batch with --stats and the full --stats-profile to record per-object facts"),
+            )
         }
-        Err(error) => {
-            eprintln!("pangloss stats: {error}");
-            if matches!(
-                error,
-                crate::stats_cmd::StatsCommandError::MissingObjectFacts
-            ) {
-                ExitCode::from(3)
-            } else {
-                ExitCode::FAILURE
-            }
-        }
-    }
+        other => other.to_string(),
+    });
+    crate::cli_error::finish("stats", args, result)
 }
 fn dispatch_phonology_examples(args: &[String]) -> ExitCode {
     dispatch(
@@ -168,44 +145,25 @@ fn dispatch_phonology_examples(args: &[String]) -> ExitCode {
 }
 #[cfg(feature = "foma-tools")]
 fn dispatch_recipe_optimize(args: &[String]) -> ExitCode {
-    match crate::recipe_optimize::run_recipe_optimize(args) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(crate::recipe_optimize::RecipeOptimizeError::Usage(e)) => {
-            crate::cli_args::exit_usage(&e)
-        }
-        Err(e) => {
-            eprintln!("pangloss recipe-optimize: {e}");
-            ExitCode::FAILURE
-        }
-    }
+    dispatch("recipe-optimize", args, |args| {
+        crate::recipe_optimize::run_recipe_optimize(args).map_err(String::from)
+    })
 }
 #[cfg(feature = "foma-tools")]
 fn dispatch_recipe_optimize_child(args: &[String]) -> ExitCode {
-    match crate::recipe_optimize::run_recipe_optimize(args) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(crate::recipe_optimize::RecipeOptimizeError::Usage(e)) => {
-            crate::cli_args::exit_usage(&e)
-        }
-        Err(e) => {
-            eprintln!("pangloss __recipe-optimize-child: {e}");
-            ExitCode::FAILURE
-        }
-    }
+    dispatch("__recipe-optimize-child", args, |args| {
+        crate::recipe_optimize::run_recipe_optimize(args).map_err(String::from)
+    })
 }
 #[cfg(feature = "foma-tools")]
 fn dispatch_compile_worker_child(args: &[String]) -> ExitCode {
-    if let Err(message) = crate::cli_args::parse("__compile-worker-child", args) {
-        return crate::cli_args::exit_usage(&message);
-    }
-    let stdin = std::io::stdin();
-    let stdout = std::io::stdout();
-    match pg_foma_backend::worker::run_worker_child(stdin.lock(), stdout.lock()) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("pangloss __compile-worker-child: {e}");
-            ExitCode::FAILURE
-        }
-    }
+    dispatch("__compile-worker-child", args, |args| {
+        crate::cli_args::parse("__compile-worker-child", args)?;
+        let stdin = std::io::stdin();
+        let stdout = std::io::stdout();
+        pg_foma_backend::worker::run_worker_child(stdin.lock(), stdout.lock())
+            .map_err(|e| e.to_string())
+    })
 }
 
 /// The top-level identity and command document printed by `pangloss --describe`.
@@ -350,6 +308,8 @@ struct InterfacesDescribe {
     diagnostic: serde_json::Value,
     why_not: WhyNotDescribe,
     serve_ops: serde_json::Value,
+    /// The error document a failing `--json` command prints on stdout, and the codes every command shares.
+    error: serde_json::Value,
 }
 
 /// The why-not capability. A binary without the `whyNot` key (or without the `why-not` command row) cannot answer why-not and a host must refuse; `ids` says every id in a report is a `grammar.xml` id or a typed absence, which is a promise earlier why-not builds did not make.
@@ -384,6 +344,11 @@ fn interfaces() -> InterfacesDescribe {
             "inventory": crate::serve_inventory::describe(),
             "match": crate::serve_match::describe(),
         }),
+        error: serde_json::json!({
+            "schema": "pangloss.error",
+            "schemaVersion": crate::cli_error::SCHEMA_VERSION,
+            "sharedCodes": crate::cli_error::SHARED_CODES,
+        }),
     }
 }
 
@@ -407,19 +372,13 @@ fn describe_doc() -> Describe {
 
 /// Prints `COMMANDS` as JSON, hidden rows marked `"hidden": true` rather than omitted.
 pub(crate) fn run_describe(args: &[String]) -> ExitCode {
-    if let Err(message) = crate::cli_args::parse("describe", args) {
-        return crate::cli_args::exit_usage(&message);
-    }
-    match serde_json::to_string_pretty(&describe_doc()) {
-        Ok(json) => {
-            println!("{json}");
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("pangloss describe: serialize surface: {e}");
-            ExitCode::FAILURE
-        }
-    }
+    let result = crate::cli_args::parse("describe", args).and_then(|_| {
+        let json = serde_json::to_string_pretty(&describe_doc())
+            .map_err(|e| format!("serialize surface: {e}"))?;
+        println!("{json}");
+        Ok(())
+    });
+    crate::cli_error::finish("describe", args, result)
 }
 
 const ANALYZE_TEXT_FLAGS: &[FlagSpec] = &[

@@ -463,3 +463,40 @@ fn trace_flags_appear_in_the_help_of_the_commands_that_take_them() {
         assert!(text.contains("--trace-rejections"), "{name}");
     }
 }
+
+#[test]
+fn inventory_documents_the_exit_table_and_the_shared_error_codes() {
+    let inventory = read("docs/formats/INTERFACES.md");
+    let errors = read("docs/formats/error.md");
+    assert!(
+        inventory.contains("error.md"),
+        "INTERFACES.md links the exit-code table"
+    );
+    let doc = describe();
+    for code in 0..=3 {
+        assert!(
+            errors.contains(&format!("| {code} |")),
+            "error.md lacks the row for exit code {code}"
+        );
+    }
+    for code in doc["interfaces"]["error"]["sharedCodes"]
+        .as_array()
+        .unwrap()
+    {
+        let code = code.as_str().unwrap();
+        assert!(
+            errors.contains(&format!("| `{code}` |")),
+            "error.md lacks the shared error code {code}"
+        );
+    }
+    for c in doc["commands"].as_array().unwrap() {
+        for e in c["exitCodes"].as_array().unwrap() {
+            let code = e["code"].as_u64().unwrap();
+            assert!(
+                code <= 3,
+                "{}: exit code {code} is not in the table",
+                c["name"]
+            );
+        }
+    }
+}

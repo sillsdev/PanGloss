@@ -90,6 +90,8 @@ mod without_rules;
 #[path = "../wide_table_segment_identity.rs"]
 mod wide_table_segment_identity;
 
+#[path = "../error_documents_cli.rs"]
+mod error_documents_cli;
 #[path = "../usage_errors_cli.rs"]
 mod usage_errors_cli;
 #[path = "../why_not_cli.rs"]

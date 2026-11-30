@@ -593,11 +593,7 @@ fn cli_plain_and_ordinary_trace_report_owner_completion_status() {
             }
             let output = command.output().unwrap();
             let stderr = String::from_utf8_lossy(&output.stderr);
-            assert_eq!(
-                output.status.success(),
-                expected_flag.is_none(),
-                "{word:?} trace={trace}: {stderr}"
-            );
+            assert!(output.status.success(), "{word:?} trace={trace}: {stderr}");
             assert_eq!(
                 String::from_utf8_lossy(&output.stdout),
                 format!("{word}\t{}\n", expected.signature())

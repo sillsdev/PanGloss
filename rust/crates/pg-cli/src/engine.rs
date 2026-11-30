@@ -21,7 +21,9 @@ impl Engine {
                     Err("--engine=fst requires a binary built with foma-tools (this binary was built without foma-tools)".into())
                 }
             }
-            _ => Err(format!("invalid --engine: {value} (expected hc|fst)")),
+            _ => Err(crate::cli_error::usage(format!(
+                "invalid --engine: {value} (expected hc|fst)"
+            ))),
         }
     }
 }

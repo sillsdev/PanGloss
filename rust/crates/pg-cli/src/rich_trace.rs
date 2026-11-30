@@ -257,13 +257,17 @@ pub fn validate_details(
     has_text_output_flags: bool,
 ) -> Result<(), String> {
     if details && !trace_requested {
-        return Err("--trace-details requires --trace".into());
+        return Err(crate::cli_error::usage("--trace-details requires --trace"));
     }
     if details && trace_format != "json" {
-        return Err("--trace-details requires --trace-format=json".into());
+        return Err(crate::cli_error::usage(
+            "--trace-details requires --trace-format=json",
+        ));
     }
     if details && has_text_output_flags {
-        return Err("--trace-details cannot be combined with --gloss or --natural-gloss".into());
+        return Err(crate::cli_error::usage(
+            "--trace-details cannot be combined with --gloss or --natural-gloss",
+        ));
     }
     Ok(())
 }

@@ -99,6 +99,8 @@ The process keeps running after every `error`.
 | `render_failed` | the trace document could not be built (the cold command would exit 1 with no output) |
 | `internal` | the parser panicked on this word; the details are on stderr |
 
+These codes are one vocabulary with the command-line error document ([error.md](error.md)). A start that cannot proceed prints one `{"type":"fatal","code":...,"message":...}` line and exits: `usage` (exit 2) for a bad command line, `grammar_load_failed` (exit 1) when the project does not load.
+
 ## The `generate` op
 
 `generate` runs the `pangloss generate --request` v1 document inside the server and keeps one result per seed. It needs a project with authored FieldWorks identity (a snapshot or fwdata); an HC XML project gets `authored_identity_unavailable`. `--describe` declares it as `interfaces.serveOps.generate`, and a test checks that declaration against what the op emits. `pangloss generate <project> --requests <file.jsonl|->` runs the same op over a JSONL file with no server (see `docs/generation.md`, "Batch requests"); its rows equal the responses `serve` gives. The batch also takes `target` and `cell` rows, `--out` and a bounded summary, which `serve` does not: it refuses `target`, `cell` and `maxWorkPerCombo` as unknown fields.

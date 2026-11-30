@@ -39,7 +39,10 @@ fn parse_row(line: &str) -> Result<Option<(usize, Row)>, String> {
             .map_err(|_| "a row has invalid partials JSON".to_string())?;
     }
     if fields.len() - 5 - guessed - partials != 2 {
-        return Err("a row has no cost column; rerun `batch` with --cost-column".into());
+        return Err(crate::cli_error::missing_prerequisite(
+            "a row has no cost column; rerun `batch` with --cost-column",
+            Some("rerun `batch` with --cost-column"),
+        ));
     }
     let idx = fields[0]
         .parse()
@@ -61,7 +64,13 @@ fn parse_row(line: &str) -> Result<Option<(usize, Row)>, String> {
 fn parse_rows(text: &str, path: &str) -> Result<BTreeMap<usize, Row>, String> {
     let mut rows = BTreeMap::new();
     for line in text.lines() {
-        if let Some((idx, row)) = parse_row(line).map_err(|e| format!("{path}: {e}"))? {
+        if let Some((idx, row)) = parse_row(line).map_err(|e| {
+            if crate::cli_error::is_encoded(&e) {
+                e
+            } else {
+                format!("{path}: {e}")
+            }
+        })? {
             if row.status == "TIMEOUT" {
                 return Err(format!(
                     "{path}: word {idx} timed out, so its cost depends on this machine; rerun without --word-timeout-ms"

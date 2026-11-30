@@ -210,10 +210,14 @@ fn json_reports_the_refusal_as_data() {
     );
     assert!(!out.status.success());
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(doc["schema"], "pangloss.export-hc-xml");
+    assert_eq!(doc["schema"], "pangloss.error");
     assert_eq!(doc["schemaVersion"], 1);
-    assert_eq!(doc["status"], "refused");
-    let refusals = doc["refusals"].as_array().unwrap();
+    assert_eq!(doc["code"], "bad_request");
+    assert_eq!(
+        doc["detail"]["refusalCount"],
+        doc["detail"]["refusals"].as_array().unwrap().len()
+    );
+    let refusals = doc["detail"]["refusals"].as_array().unwrap();
     assert!(!refusals.is_empty());
     assert!(refusals
         .iter()

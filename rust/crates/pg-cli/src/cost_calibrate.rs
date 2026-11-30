@@ -174,11 +174,10 @@ pub(crate) fn run_cost_calibrate(args: &[String]) -> Result<(), String> {
                 }
             }
             "--words" => {
-                sample = value
-                    .parse()
-                    .ok()
-                    .filter(|n| *n > 0)
-                    .ok_or_else(|| format!("invalid --words: {value}"))?;
+                sample =
+                    value.parse().ok().filter(|n| *n > 0).ok_or_else(|| {
+                        crate::cli_error::usage(format!("invalid --words: {value}"))
+                    })?;
             }
             _ => {}
         }
@@ -206,7 +205,9 @@ pub(crate) fn run_cost_calibrate(args: &[String]) -> Result<(), String> {
         return Err("--parse-only takes no --targets or --counts-out".into());
     }
     if counts_out.is_some() && targets_path.is_none() {
-        return Err("--counts-out needs --targets: its rows pair counts with instructions".into());
+        return Err(crate::cli_error::usage(
+            "--counts-out needs --targets: its rows pair counts with instructions",
+        ));
     }
     if !parse_only {
         pg_cost::enable().map_err(|e| e.to_string())?;

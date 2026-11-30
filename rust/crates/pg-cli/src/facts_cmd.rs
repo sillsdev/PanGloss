@@ -4,9 +4,13 @@ use std::process::ExitCode;
 use pg_facts::{FactsError, FactsOptions, ProducerIdentity, StatsInput};
 
 pub(crate) fn run_facts(args: &[String]) -> ExitCode {
+    let json = crate::cli_error::json_requested("facts", args);
+    let fail = |code: &str, message: &str| fail(json, code, message);
     let parsed = match parse_args(args) {
         Ok(parsed) => parsed,
-        Err(ArgsError::Usage(message)) => return crate::cli_args::exit_usage(&message),
+        Err(ArgsError::Usage(message)) => {
+            return crate::cli_error::finish("facts", args, Err(message))
+        }
         Err(ArgsError::Facts(error)) => return fail(error.code(), &error.to_string()),
     };
     if parsed.snapshot.extension().and_then(|value| value.to_str()) != Some("json") {
@@ -119,12 +123,8 @@ fn parse_args(args: &[String]) -> Result<FactsArgs, ArgsError> {
     let cli = crate::cli_args::parse("facts", args).map_err(ArgsError::Usage)?;
     let path = |name: &str| cli.value(name).map(PathBuf::from);
     let required = |name: &str| {
-        path(name).ok_or_else(|| {
-            ArgsError::Usage(crate::cli_args::usage(
-                "facts",
-                format!("{name} is required"),
-            ))
-        })
+        path(name)
+            .ok_or_else(|| ArgsError::Usage(crate::cli_args::usage(format!("{name} is required"))))
     };
     let output = required("--out")?;
     let context = required("--context")?;
@@ -160,7 +160,14 @@ fn normalized_path(path: &Path) -> Option<PathBuf> {
     Some(std::fs::canonicalize(parent).ok()?.join(name))
 }
 
-fn fail(code: &str, message: &str) -> ExitCode {
-    eprintln!("pangloss facts: {code}: {message}");
-    ExitCode::FAILURE
+fn fail(json: bool, code: &str, message: &str) -> ExitCode {
+    let text = if code == "missing_object_facts" {
+        crate::cli_error::missing_prerequisite(
+            format!("{code}: {message}"),
+            Some("run batch with --stats and the full --stats-profile to record per-object facts"),
+        )
+    } else {
+        crate::cli_error::typed(code, message)
+    };
+    crate::cli_error::report("facts", json, &crate::cli_error::CliError::from_text(&text))
 }
