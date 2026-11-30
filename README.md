@@ -65,19 +65,28 @@ See [grammar inputs](docs/grammar-inputs.md) for the import pipeline.
 
 ## Performance
 
-Measured on 2026-11-30 with v0.35.7 against v0.12.2 and HermitCrab, on the same words and grammars.
-Every figure is single-threaded (`--threads 1` for PanGloss; HermitCrab is single-threaded).
-Multi-thread scaling (`batch --threads N`) was not measured. v0.35.7 parses 2.2x to 2.5x as many words per second as v0.12.2:
+- On one core, PanGloss parses about 50x as many words per second as HermitCrab 2025 (SIL.Machine v3.7.11), measured on Tamil with startup excluded. HermitCrab 2025 returns 96 analyses where PanGloss returns 134 on the same 6,000 words, so it does less work per word.
+- With 16 of the machine's 20 logical cores, it is about 85x HermitCrab 2025's best measured multi-core setting (8 threads with server GC, the highest tried; range 393-860 words/s over 3 rounds).
+- On Cebuano, the FieldWorks 9 and Nov 2026 HermitCrab builds could not finish a 50-word sample that PanGloss parsed in a third of a second. HermitCrab 2025 cannot load that grammar.
 
-| Grammar | v0.35.7 / v0.12.2, parse | v0.35.7 / HermitCrab, parse | Load time vs v0.12.2 |
-|---|---|---|---|
-| Tamil, 3,000 words | 2.5x | 27x | 2.5x faster |
-| Swahili, 3,000 words | 2.4x | not measured | 3.4x faster |
-| Cebuano, 1,000 words, 171 MB project | 2.2x | no ratio | 4.3x faster |
+HermitCrab improved 4.2x during 2026, so the gap to current HermitCrab is smaller. Tamil, 6,000 word types, one thread, startup excluded
+(words per second; PanGloss v0.35.7 `--threads 1`):
 
-HermitCrab ran on Tamil only. It did not finish a 30-word Cebuano sample, and FieldWorks cannot
-export the Swahili project. The machine was under load (load average 48-72 on 20 cores), so ratios are
-reliable and absolute rates are not given. Method and caveats are in
+| Engine | Words/s | PanGloss speedup |
+|---|---|---|
+| PanGloss v0.35.7 | 7,678 | n/a |
+| HermitCrab 2025 (v3.7.11, 2025-12-18) | 158 | 49x |
+| HermitCrab in FieldWorks 9 (v3.8.2, 2026-04-16) | 270 | 28x |
+| HermitCrab Nov 2026 (`277435b6`) | 660 | 12x |
+
+PanGloss at 16 threads reaches 67,386 words/s, against 793 for HermitCrab 2025's best measured run, 85x.
+PanGloss scales to about 4x at 4 threads (3.6x to 4.1x) and 9x to 10x at 16 (8.7x to 10.3x) on Tamil and Swahili. FieldWorks
+cannot export the Swahili project. PanGloss is also 2.2x to 2.5x faster than v0.12.2 (Tamil 2.5x, Swahili 2.4x,
+Cebuano 2.2x) and loads 2.5x to 4.3x faster.
+
+The machine was shared. Load average was 12-38 on 20 logical cores for the one-thread table and 13-27 for PanGloss scaling, but
+33-69 for the HermitCrab scaling runs, which makes the multi-core ratio somewhat favourable to PanGloss. Scaling figures are good to
+about +-25%. The word lists are corpus types, most without an analysis, so absolute rates are specific to them. Method, versions and caveats: [`docs/benchmarks/2026-11-30-hc2025-multicore.md`](docs/benchmarks/2026-11-30-hc2025-multicore.md) and
 [`docs/benchmarks/2026-11-30.md`](docs/benchmarks/2026-11-30.md).
 
 Later changes are recorded in the [changelog](CHANGELOG.md) in their own units, such as work steps
