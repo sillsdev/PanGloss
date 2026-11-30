@@ -594,3 +594,42 @@ fn describe_lists_without_on_parse_and_batch() {
         );
     }
 }
+
+/// The `work:` line of a text trace as `(work steps, cap text)`.
+fn trace_work(output: &Output) -> (u64, String) {
+    let text = String::from_utf8_lossy(&output.stdout);
+    let line = text
+        .lines()
+        .find_map(|line| line.strip_prefix("work:\t"))
+        .unwrap_or_else(|| panic!("a work: line in {text}"));
+    let (work, cap) = line.split_once(" of ").expect("`W of N`");
+    (work.parse().unwrap(), cap.to_string())
+}
+
+#[test]
+fn text_trace_reports_work_for_finished_and_capped_words() {
+    let fixture = pg_conformance_fixtures::require_fixture(
+        "edge-cases",
+        "adhoc-prohibition-variant-msa-copies",
+    );
+    let project = fixture.dir.join("fieldworks").join("project.fwdata");
+    let project = project.to_str().unwrap();
+
+    let done = parse_stdout(&[project, "da", "--trace", "--work-cap", "1000000"]);
+    assert!(done.status.success());
+    let (work, cap) = trace_work(&done);
+    assert!(work > 0 && work <= 1_000_000, "{work}");
+    assert_eq!(cap, "1000000");
+
+    let unbounded = parse_stdout(&[project, "da", "--trace", "--work-cap", "unbounded"]);
+    assert_eq!(trace_work(&unbounded), (work, "unbounded".to_string()));
+
+    let capped = parse_stdout(&[project, "da", "--trace", "--work-cap", "1"]);
+    assert!(!capped.status.success());
+    let (stopped, cap) = trace_work(&capped);
+    assert!(stopped >= 1, "{stopped}");
+    assert_eq!(cap, "1");
+
+    let json = parse_stdout(&[project, "da", "--trace", "--trace-format", "json"]);
+    assert!(!String::from_utf8_lossy(&json.stdout).contains("\nwork:\t"));
+}

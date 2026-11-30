@@ -1304,6 +1304,9 @@ fn run_parse_impl(
         let outcome = morpher.parse_word_traced(word, &opts, &sink);
         println!("{}\t{}", word, outcome.signature());
         print_guessed_line(guess, outcome.guessed);
+        if trace_format != "json" {
+            println!("{}", work_line(outcome.work_steps, work_cap));
+        }
         print_realize_lines(&grammar, &outcome.structured, word, gloss, natural.as_ref());
 
         let rendered = match sink.root() {
@@ -1369,6 +1372,14 @@ fn run_parse_impl(
         require_complete_parse(&outcome)?;
     }
     Ok(())
+}
+
+/// The text-trace `work:` line: the word's work steps, the same count `--work-cap` bounds and `batch --work-columns` writes.
+fn work_line(work_steps: usize, work_cap: WorkCap) -> String {
+    match work_cap {
+        WorkCap::Finite(cap) => format!("work:\t{work_steps} of {cap}"),
+        WorkCap::Unbounded => format!("work:\t{work_steps} of unbounded"),
+    }
 }
 
 fn require_complete_parse(outcome: &pg_parse::ParseOutcome) -> Result<(), String> {
