@@ -227,6 +227,7 @@ staging:edge-cases/simultaneous-overlap-expansion	TunedSurfaceProbed	oracle_exac
 staging:edge-cases/spelling-coverage-compound-boundary-double	TunedSurfaceProbed	refused
 staging:edge-cases/spelling-coverage-compound-boundary-lead	TunedSurfaceProbed	refused
 staging:edge-cases/spelling-coverage-compound-boundary-trail	TunedSurfaceProbed	refused
+staging:edge-cases/spelling-coverage-compound-depth-mpr-restricted	TunedSurfaceProbed	refused
 staging:edge-cases/spelling-coverage-compound-singleton-root-boundary	TunedSurfaceProbed	refused
 staging:edge-cases/spelling-coverage-compound-singleton-root-boundary-free	TunedSurfaceProbed	refused
 staging:edge-cases/spelling-coverage-copy-slots-zero	TunedSurfaceProbed	oracle_exact

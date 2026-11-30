@@ -42,6 +42,31 @@ fn load_c2() -> Grammar {
     cell("reduplication", &[]).load_grammar()
 }
 
+/// C2 with the retired ASCII letters written back into the cell's XML. It is the control for the `#[ignore]`d non-ASCII test below: the grammar is the same up to its letters.
+fn load_c2_ascii() -> Grammar {
+    let mut xml = cell("reduplication", &[]).load_grammar_xml();
+    for (suite, ascii) in [
+        ("\u{e0}", "t"),
+        ("q", "a"),
+        ("w", "m"),
+        ("v", "k"),
+        ("r", "e"),
+        ("x", "n"),
+    ] {
+        xml = xml.replace(
+            &format!("<Representation>{suite}</Representation>"),
+            &format!("<Representation>{ascii}</Representation>"),
+        );
+    }
+    for (suite, ascii) in [("vr", "ke"), ("qx", "an"), ("\u{e0}qw", "tam")] {
+        xml = xml.replace(
+            &format!("<PhoneticShape>{suite}</PhoneticShape>"),
+            &format!("<PhoneticShape>{ascii}</PhoneticShape>"),
+        );
+    }
+    pg_grammar::load(&xml).unwrap_or_else(|e| panic!("C2 ASCII twin failed to load: {e}"))
+}
+
 /// C3: a circumfix whose interior action is an infix.
 fn load_c3() -> Grammar {
     cell("interior-action", &[]).load_grammar()
@@ -234,6 +259,13 @@ fn circumfix_infix_ownership_handoff_is_clean() {
 }
 
 // C2: the reduplication cell.
+
+/// The ASCII twin of `circumfix_reduplication_recall_parity`: the same cell in the retired ASCII letters passes, so the failure of the non-ASCII test is the letters (#608).
+#[test]
+fn circumfix_reduplication_recall_parity_ascii_twin() {
+    let g = load_c2_ascii();
+    assert_full_containment(&g, "ketamtaman");
+}
 
 #[test]
 #[ignore = "sillsdev/PanGloss#608: the proposer misses this cell's non-ASCII spelling"]

@@ -73,9 +73,30 @@ fn word_file_from(
 }
 
 fn run_fixture(fixture: &str, root: &Path) -> Value {
-    let out = root.join(fixture.replace('/', "-"));
     let words = word_file(fixture, root);
     let grammar = repo_file(&format!("{}/grammar.xml", suite_dir(fixture)));
+    optimize(fixture, grammar, words, root)
+}
+
+/// One cell of a merged suite case, written out as the grammar and word list it was before the merge.
+fn run_cell(cell: &pg_conformance_fixtures::SuiteCell, label: &str, root: &Path) -> Value {
+    let stem = label.replace('/', "-");
+    let grammar = root.join(format!("{stem}.xml"));
+    fs::write(&grammar, cell.load_grammar_xml()).expect("write the isolated cell grammar");
+    let words = cell
+        .load_words_yaml()
+        .words
+        .into_iter()
+        .map(|entry| entry.word)
+        .collect::<Vec<_>>();
+    assert!(!words.is_empty(), "cell must contain words: {label}");
+    let word_path = root.join(format!("{stem}-cell.txt"));
+    fs::write(&word_path, words.join("\n") + "\n").expect("write the cell word list");
+    optimize(label, grammar, word_path, root)
+}
+
+fn optimize(fixture: &str, grammar: PathBuf, words: PathBuf, root: &Path) -> Value {
+    let out = root.join(fixture.replace('/', "-"));
     let status = Command::new(env!("CARGO_BIN_EXE_pangloss"))
         .args([
             "recipe-optimize",
@@ -147,8 +168,14 @@ fn four_promoted_grammars_have_truthful_recipe_evidence() {
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
 
-    let scalar = run_fixture(
-        "edge-cases/circumfix-infix-interior-action-precedence",
+    // The suite folded the retired non-first-allomorph case into a merged circumfix case; the pins below belong to that one cell.
+    let scalar = run_cell(
+        &pg_conformance_fixtures::SuiteCell {
+            case: "circumfix-infix-interior-action-precedence",
+            suffix: "non-first-allomorph",
+            letters: &[],
+        },
+        "edge-cases/circumfix-non-first-allomorph-selection",
         &root,
     );
     assert_eq!(scalar["termination"], "complete");
@@ -160,13 +187,13 @@ fn four_promoted_grammars_have_truthful_recipe_evidence() {
     assert_eq!(scalar["replay_parameters"]["beam_width"], "16");
     assert_eq!(scalar["replay_parameters"]["pilot_candidate_cap"], "8");
     assert_eq!(scalar["replay_parameters"]["search_all_families"], "false");
-    accounted_pruning(&scalar, "circumfix-infix-interior-action-precedence");
+    accounted_pruning(&scalar, "circumfix-non-first-allomorph-selection");
     assert_eq!(scalar["candidates"].as_array().unwrap().len(), 1);
     assert_eq!(
         scalar["candidates"][0]["backend_id"], "surface-probe-morphology|topology=baseline",
         "the baseline must be the one evaluated candidate"
     );
-    let scalar_out = root.join("edge-cases-circumfix-infix-interior-action-precedence");
+    let scalar_out = root.join("edge-cases-circumfix-non-first-allomorph-selection");
     for artifact in [
         "report.json",
         "report.md",

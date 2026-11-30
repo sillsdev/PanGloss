@@ -744,6 +744,11 @@ fn recursive_compound_refusals_identify_the_unproved_condition() {
             RecursiveCompoundAsymmetricLicense,
             "a-p-p",
         ),
+        (
+            "depth-mpr-restricted",
+            RecursiveCompoundMprRestriction,
+            "a=p-t",
+        ),
         ("depth-mpr-output", RecursiveCompoundMprOutput, "a=p-t"),
         (
             "depth-medial-suffix",
