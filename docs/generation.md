@@ -54,6 +54,17 @@ large or the shared work allowance stops generation, the CLI returns a typed res
 emits no surfaces. Successful output is a list of forms and does not carry an explicit completion
 witness.
 
+## Underspecified segments
+
+A synthesized segment can be underspecified for the feature that its candidate characters differ on: a rule `d -> {r,l} / a _ a`
+where `d` has no `lat` value leaves a node that `r` and `l` both unify with. Each surface string holds one character for it:
+the first representation of the first character definition in the surface table's document order that unifies with the node.
+This is `Morpher.GenerateWords` in C# (`Shape.ToString` takes `GetMatchingStrReps(node).FirstOrDefault()`), so generate
+returns one string, not one per member and not an alternation. The alternation form (`a[rl]a`) is `Word.ToString`'s display
+text and is not generation output. The pick is an artifact of table order, not a property of the rule: parse accepts every
+member (`ara` and `ala` both parse), and reordering `r` and `l` in the table changes the generated form. Pinned by
+`rust/crates/pg-cli/tests/generate_underspecified_member.rs`.
+
 ## Batch requests
 
 ```text

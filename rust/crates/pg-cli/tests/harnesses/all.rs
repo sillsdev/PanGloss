@@ -31,6 +31,8 @@ mod fwdata_conformance_gate;
 mod fwdata_grammar_equivalence_gate;
 #[path = "../generate_batch_target.rs"]
 mod generate_batch_target;
+#[path = "../generate_underspecified_member.rs"]
+mod generate_underspecified_member;
 #[path = "../grammar_dump_diag.rs"]
 mod grammar_dump_diag;
 #[path = "../grammar_health_artifacts.rs"]
