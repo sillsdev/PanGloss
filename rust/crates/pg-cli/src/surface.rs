@@ -1307,7 +1307,7 @@ const READINGS_HISTOGRAM_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--grammar",
         takes_value: true,
-        summary: "also report each Reading's kinds of object (lex_entry, morph_rule, unresolved) and how each extra Reading differs from the first; the grammar must be the one the batch ran",
+        summary: "also report each Reading's kinds of object (lex_entry, morph_rule, guessed_root, unresolved) and how each later Reading differs from the first entry of the sorted signature (not the first parse); the grammar must be the one the batch ran",
     },
     FlagSpec {
         name: "--limit",

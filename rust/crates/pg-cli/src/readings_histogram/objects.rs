@@ -14,8 +14,10 @@ pub(super) const DEFAULT_LIMIT: usize = 100;
 enum Kind {
     LexEntry,
     MorphRule,
-    /// Not a morpheme of this grammar: what a guessed root looks like, or a TSV from another grammar.
+    /// Not a morpheme of this grammar, in a row the run did not mark guessed: a TSV from another grammar.
     Unresolved,
+    /// Not a morpheme of this grammar, in a row marked `guessed` by `--guess`: the fabricated root.
+    GuessedRoot,
 }
 
 impl Kind {
@@ -24,6 +26,7 @@ impl Kind {
             Kind::LexEntry => "lex_entry",
             Kind::MorphRule => "morph_rule",
             Kind::Unresolved => "unresolved",
+            Kind::GuessedRoot => "guessed_root",
         }
     }
 }
@@ -56,10 +59,15 @@ impl Resolver {
         Self { by_key }
     }
 
-    fn kind(&self, token: &str) -> Kind {
-        self.by_key
-            .get(token)
-            .map_or(Kind::Unresolved, |(kind, _)| *kind)
+    fn kind(&self, token: &str, guessed: bool) -> Kind {
+        self.by_key.get(token).map_or(
+            if guessed {
+                Kind::GuessedRoot
+            } else {
+                Kind::Unresolved
+            },
+            |(kind, _)| *kind,
+        )
     }
 }
 
@@ -102,13 +110,13 @@ pub(super) fn difference<'a>(
     (added, missing)
 }
 
-fn shape(resolver: &Resolver, reading: &[&str]) -> String {
+fn shape(resolver: &Resolver, reading: &[&str], guessed: bool) -> String {
     if reading.is_empty() {
         return "-".to_string();
     }
     reading
         .iter()
-        .map(|t| resolver.kind(t).as_str())
+        .map(|t| resolver.kind(t, guessed).as_str())
         .collect::<Vec<_>>()
         .join("+")
 }
@@ -117,18 +125,19 @@ fn reading_json(
     resolver: &Resolver,
     first: Option<&[&str]>,
     reading: &[&str],
+    guessed: bool,
 ) -> serde_json::Value {
     let morphs: Vec<_> = reading
         .iter()
         .map(|token| {
             serde_json::json!({
                 "morph": token,
-                "kind": resolver.kind(token).as_str(),
+                "kind": resolver.kind(token, guessed).as_str(),
                 "object": resolver.by_key.get(*token).map(|(_, key)| key),
             })
         })
         .collect();
-    let mut out = serde_json::json!({"shape": shape(resolver, reading), "morphs": morphs});
+    let mut out = serde_json::json!({"shape": shape(resolver, reading, guessed), "morphs": morphs});
     if let Some(first) = first {
         let (added, missing) = difference(first, reading);
         out["sameAsFirst"] = (added.is_empty() && missing.is_empty()).into();
@@ -158,9 +167,13 @@ pub(super) fn facts(text: &str, resolver: &Resolver, limit: usize) -> Facts {
         if fields.len() < 5 || fields[3] != "ok" {
             continue;
         }
+        // The `guessed` column exists only under `--guess`; any other field at index 5 is not it.
+        let guessed = fields.get(5) == Some(&"true");
         let readings = readings_of(fields[4]);
         for reading in &readings {
-            *out.shapes.entry(shape(resolver, reading)).or_default() += 1;
+            *out.shapes
+                .entry(shape(resolver, reading, guessed))
+                .or_default() += 1;
         }
         if readings.len() < 2 {
             continue;
@@ -170,7 +183,9 @@ pub(super) fn facts(text: &str, resolver: &Resolver, limit: usize) -> Facts {
             let listed: Vec<_> = readings
                 .iter()
                 .enumerate()
-                .map(|(i, r)| reading_json(resolver, (i > 0).then_some(&readings[0][..]), r))
+                .map(|(i, r)| {
+                    reading_json(resolver, (i > 0).then_some(&readings[0][..]), r, guessed)
+                })
                 .collect();
             out.words.push(serde_json::json!({
                 "index": fields[0].parse::<u64>().ok(),

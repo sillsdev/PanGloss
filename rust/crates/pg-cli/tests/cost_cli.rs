@@ -647,3 +647,69 @@ fn grammar_reports_kinds_and_how_extra_readings_differ() {
         .unwrap();
     assert!(!refused.status.success());
 }
+
+#[test]
+fn guessed_rows_name_a_guessed_root_and_the_baseline_is_the_sorted_first() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let grammar =
+        root.join("conformance-staging/edge-cases/unordered-independent-affix-sites/grammar.xml");
+    let tsv = std::env::temp_dir().join(format!("pangloss-rh-guess-{}.tsv", std::process::id()));
+    std::fs::write(
+        &tsv,
+        "0\tg\t1\tok\tgtext+m0|g;gtext+m1|g\ttrue\n1\th\t1\tok\thtext|h\tfalse\n2\tw\t1\tok\troot+m0|a;root+m0|a\tfalse\n",
+    )
+    .unwrap();
+    let run = |extra: &[&str]| {
+        Command::new(BIN)
+            .args(["readings-histogram", tsv.to_str().unwrap(), "--grammar"])
+            .arg(&grammar)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let g = &v["extraReadings"][0];
+    assert_eq!(g["readings"][0]["shape"], "guessed_root+morph_rule");
+    assert_eq!(g["readings"][0]["morphs"][0]["kind"], "guessed_root");
+    let count = |s: &str| {
+        v["shapes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["shape"] == s)
+            .map(|r| r["readings"].clone())
+    };
+    assert_eq!(
+        count("unresolved"),
+        Some(serde_json::json!(1)),
+        "an unguessed row keeps unresolved"
+    );
+    let repeat = &v["extraReadings"][1];
+    assert_eq!(repeat["readings"][1]["sameAsFirst"], true);
+
+    let text = run(&["--limit", "1"]);
+    assert!(text.status.success(), "{text:?}");
+    let text = String::from_utf8_lossy(&text.stdout);
+    assert!(text.contains("shape\treadings"), "{text}");
+    assert!(
+        text.contains("word\treading\tshape\tadded\tmissing"),
+        "{text}"
+    );
+    assert!(
+        text.contains("listed 1 of 2 words with several Readings"),
+        "{text}"
+    );
+
+    let bad = Command::new(BIN)
+        .args([
+            "readings-histogram",
+            tsv.to_str().unwrap(),
+            "--grammar",
+            "/no/such/grammar.xml",
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+}
