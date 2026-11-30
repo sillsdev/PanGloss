@@ -49,14 +49,14 @@ function ConvertFrom-CargoTreeLine {
     if ($Line -match '\(([A-Za-z]:|/|\\)') { return $null }
     $m = [regex]::Match($Line, '^(?<name>\S+) v(?<version>\S+)(?: \(proc-macro\))?(?: \(\*\))?\|(?<license>.*)$')
     if (-not $m.Success) { return $null }
-    return [PSCustomObject]@{ Name = $m.Groups['name'].Value; Version = $m.Groups['version'].Value; License = ($m.Groups['license'].Value -replace ' \(\*\)$', '').Trim() }
+    return [PSCustomObject]@{ Name = $m.Groups['name'].Value; Version = $m.Groups['version'].Value; License = ($m.Groups['license'].Value -replace '\s*\(\*\)', '').Trim() }
 }
 
 function Get-ShippedCrates {
     param([string]$RustDir)
     $found = @{}
     foreach ($b in $script:ShippedBuilds) {
-        $cargoArgs = @('tree', '--locked', '--offline', '-e', 'normal', '-p', $b.Package, '--target', $b.Target, '--prefix', 'none', '--format', '{p}|{l}')
+        $cargoArgs = @('--color', 'never', 'tree', '--locked', '--offline', '-e', 'normal', '-p', $b.Package, '--target', $b.Target, '--prefix', 'none', '--format', '{p}|{l}')
         if ($b.Features) { $cargoArgs += @('--features', $b.Features) }
         $out = & cargo @cargoArgs 2>&1
         if ($LASTEXITCODE -ne 0) { throw "cargo tree failed for $($b.Package) on $($b.Target):`n$($out -join "`n")`nRun 'cargo fetch --locked' in rust/ and retry." }
@@ -82,7 +82,7 @@ function Get-LicenseTexts {
 function New-NoticesText {
     param([string]$RustDir)
     $crates = Get-ShippedCrates -RustDir $RustDir
-    $metaJson = & cargo metadata --format-version 1 --locked --offline --manifest-path (Join-Path $RustDir 'Cargo.toml') 2>&1
+    $metaJson = & cargo --color never metadata --format-version 1 --locked --offline --manifest-path (Join-Path $RustDir 'Cargo.toml') 2>&1
     if ($LASTEXITCODE -ne 0) { throw "cargo metadata failed:`n$($metaJson -join "`n")" }
     $meta = ($metaJson -join "`n") | ConvertFrom-Json
     $byKey = @{}

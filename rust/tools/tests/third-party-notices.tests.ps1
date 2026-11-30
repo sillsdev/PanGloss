@@ -21,6 +21,16 @@ Test-Case 'proc-macro and repeated markers are stripped' {
     Assert-Equal 'MIT OR Apache-2.0' $d.License
 }
 
+Test-Case 'a repeated-crate marker is stripped wherever whitespace surrounds it' {
+    Assert-Equal 'MIT' (ConvertFrom-CargoTreeLine -Line "x v1.0.0|MIT (*) ").License
+    Assert-Equal 'MIT' (ConvertFrom-CargoTreeLine -Line "x v1.0.0|MIT(*)").License
+}
+
+Test-Case 'ordinal sort ignores culture collation' {
+    $sorted = Sort-Ordinal -Items @('ab', 'a_b', 'a-c', 'a-b') -Key { param($s) $s }
+    Assert-Equal 'a-b,a-c,a_b,ab' ($sorted -join ',')
+}
+
 Test-Case 'workspace crates, which print their path, are not third party' {
     Assert-True ($null -eq (ConvertFrom-CargoTreeLine -Line 'pg-cli v0.1.0 (/home/x/rust/crates/pg-cli)|MIT'))
     Assert-True ($null -eq (ConvertFrom-CargoTreeLine -Line 'pg-cli v0.1.0 (C:\x\rust\crates\pg-cli)|MIT'))
