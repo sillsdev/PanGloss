@@ -608,8 +608,10 @@ fn trace_work(output: &Output) -> (u64, String) {
 
 #[test]
 fn text_trace_reports_work_for_finished_and_capped_words() {
-    let fixture =
-        pg_conformance_fixtures::require_fixture("edge-cases", "adhoc-prohibition-stem-msa-copies");
+    let fixture = pg_conformance_fixtures::require_fixture(
+        "edge-cases",
+        "adhoc-prohibition-variant-msa-copies",
+    );
     let project = fixture.dir.join("fieldworks").join("project.fwdata");
     let project = project.to_str().unwrap();
 
