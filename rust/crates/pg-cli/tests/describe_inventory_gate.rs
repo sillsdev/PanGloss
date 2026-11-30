@@ -10,7 +10,7 @@ const BIN: &str = env!("CARGO_BIN_EXE_pangloss");
 const LEVELS: &[&str] = &["experimental", "stable", "frozen"];
 const VALUE_FORMS: &[&str] = &["required", "optional", "none"];
 
-/// Positionals that name an output. #540 turns each into an `--out`-style flag; delete the entry in the same change. Any other positional named `out*` fails the gate.
+/// Positionals that name an output. #540 (slice S8a) turns each into an `--out`-style flag; delete the entry in the same change. Any other positional named `out*` fails the gate.
 const OUTPUT_POSITIONALS_UNTIL_540: &[(&str, &str)] = &[
     ("batch", "out.tsv"),
     ("fst-health", "out.json?"),
@@ -24,6 +24,9 @@ const OUTPUT_POSITIONALS_UNTIL_540: &[(&str, &str)] = &[
     ("__recipe-optimize-child", "out-dir"),
     ("why-not", "output.jsonl?"),
 ];
+
+/// Documented flags a default build does not compile.
+const FEATURE_GATED_FLAGS: &[&str] = &["--word-phase-marks"];
 
 fn describe() -> Value {
     let out = Command::new(BIN)
@@ -108,21 +111,182 @@ fn every_env_var_is_declared_with_a_level_and_a_summary() {
     }
 }
 
+/// The backticked tokens of a table cell, each cut at its first space, `[` or `=` so that `--trace[=file]` and `--engine hc/fst` name the flag.
+fn backticked(cell: &str) -> Vec<String> {
+    cell.split('`')
+        .skip(1)
+        .step_by(2)
+        .map(|t| {
+            let t = t.split_whitespace().next().unwrap_or("");
+            t.split(['[', '=']).next().unwrap_or("").to_string()
+        })
+        .collect()
+}
+
+/// The level a table's level cell gives each token it names: a leading base level, then `` `--a`, `--b` frozen `` style overrides.
+fn cell_levels(cell: &str, tokens: &[String]) -> Vec<(String, String)> {
+    let mut words = cell.split(|c: char| c.is_whitespace() || c == ';' || c == '(' || c == ')');
+    let first = words.next().unwrap_or("").trim_matches(',').to_string();
+    assert!(
+        LEVELS.contains(&first.as_str()),
+        "level cell `{cell}` must start with a level"
+    );
+    let mut out: Vec<(String, String)> =
+        tokens.iter().map(|t| (t.clone(), first.clone())).collect();
+    let mut pending: Vec<String> = Vec::new();
+    for w in cell
+        .split(|c: char| c.is_whitespace() || c == ';' || c == '(' || c == ')')
+        .skip(1)
+    {
+        let w = w.trim_matches(',');
+        if w.starts_with("`--") {
+            pending.push(
+                w.trim_matches('`')
+                    .split(['[', '='])
+                    .next()
+                    .unwrap()
+                    .to_string(),
+            );
+        } else if LEVELS.contains(&w) {
+            for p in pending.drain(..) {
+                for entry in out.iter_mut().filter(|(t, _)| *t == p) {
+                    entry.1 = w.to_string();
+                }
+            }
+        } else if !w.is_empty() {
+            pending.clear();
+        }
+    }
+    out
+}
+
+fn table_rows<'a>(doc: &'a str, heading: &str) -> Vec<Vec<&'a str>> {
+    let start = doc
+        .find(heading)
+        .unwrap_or_else(|| panic!("INTERFACES.md has no `{heading}`"));
+    doc[start + heading.len()..]
+        .lines()
+        .skip(1)
+        .skip_while(|l| !l.starts_with('|'))
+        .take_while(|l| l.starts_with('|'))
+        .skip(2)
+        .map(|l| {
+            l.trim()
+                .trim_matches('|')
+                .split('|')
+                .map(str::trim)
+                .collect()
+        })
+        .collect()
+}
+
 #[test]
-fn inventory_names_every_command_flag_serve_op_and_schema_id() {
+fn flag_group_rows_match_describe_exactly_and_in_level() {
+    let doc = describe();
+    let inventory = read("docs/formats/INTERFACES.md");
+    let mut problems = BTreeSet::new();
+    let mut described: BTreeSet<String> = BTreeSet::new();
+    let mut levels: Vec<(String, String)> = Vec::new();
+    for c in commands(&doc) {
+        for f in c["flags"].as_array().unwrap() {
+            let name = f["name"].as_str().unwrap().to_string();
+            described.insert(name.clone());
+            levels.push((name, f["level"].as_str().unwrap().to_string()));
+        }
+    }
+    let mut documented = BTreeSet::new();
+    for row in table_rows(&inventory, "### Flag groups worth knowing") {
+        let flags: Vec<String> = backticked(row[1])
+            .into_iter()
+            .filter(|t| t.starts_with("--"))
+            .collect();
+        for (flag, level) in cell_levels(row.last().unwrap(), &flags) {
+            documented.insert(flag.clone());
+            if !described.contains(&flag) {
+                continue;
+            }
+            if !levels.iter().any(|(n, l)| *n == flag && *l == level) {
+                problems.insert(format!("{flag}: INTERFACES.md says {level}, --describe says otherwise on every command"));
+            }
+        }
+    }
+    for flag in &described {
+        if !documented.contains(flag) {
+            problems.insert(format!(
+                "{flag}: in --describe, in no flag-group row of INTERFACES.md"
+            ));
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "flag rows disagree:\n{}",
+        problems.into_iter().collect::<Vec<_>>().join("\n")
+    );
+}
+
+#[test]
+fn documented_flags_exist_in_describe_unless_the_build_lacks_the_command() {
+    let doc = describe();
+    let inventory = read("docs/formats/INTERFACES.md");
+    let described: BTreeSet<&str> = commands(&doc)
+        .iter()
+        .flat_map(|c| c["flags"].as_array().unwrap())
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    let mut gone = BTreeSet::new();
+    for row in table_rows(&inventory, "### Flag groups worth knowing") {
+        for t in backticked(row[1])
+            .into_iter()
+            .filter(|t| t.starts_with("--"))
+        {
+            // Rows for foma-tools commands name flags a default build does not carry.
+            if !described.contains(t.as_str())
+                && !row[0].contains("dev tooling")
+                && !FEATURE_GATED_FLAGS.contains(&t.as_str())
+            {
+                gone.insert(t);
+            }
+        }
+    }
+    assert!(
+        gone.is_empty(),
+        "INTERFACES.md names flags --describe lacks: {gone:?}"
+    );
+}
+
+#[test]
+fn command_table_levels_match_describe() {
+    let doc = describe();
+    let inventory = read("docs/formats/INTERFACES.md");
+    let mut problems = Vec::new();
+    for row in table_rows(&inventory, "## CLI commands") {
+        let names: Vec<String> = backticked(row[0])
+            .into_iter()
+            .filter(|t| !t.starts_with('-'))
+            .collect();
+        for (name, level) in cell_levels(row.last().unwrap(), &names) {
+            if let Some(c) = commands(&doc).iter().find(|c| c["name"] == name.as_str()) {
+                if c["level"] != level.as_str() {
+                    problems.push(format!(
+                        "{name}: INTERFACES.md {level}, --describe {}",
+                        c["level"]
+                    ));
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn inventory_names_every_command_serve_op_and_schema_id() {
     let doc = describe();
     let inventory = read("docs/formats/INTERFACES.md");
     let mut missing = BTreeSet::new();
     for c in commands(&doc) {
         let name = c["name"].as_str().unwrap();
-        if !inventory.contains(name) {
+        if !inventory.contains(&format!("`{name}`")) {
             missing.insert(format!("command {name}"));
-        }
-        for f in c["flags"].as_array().unwrap() {
-            let flag = f["name"].as_str().unwrap();
-            if !inventory.contains(flag) {
-                missing.insert(format!("flag {flag} (of {name})"));
-            }
         }
         for id in c["outputSchema"].as_array().unwrap() {
             let id = id.as_str().unwrap();

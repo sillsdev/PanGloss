@@ -107,7 +107,7 @@ pub(crate) fn flag_detail(command: &str, flag: &str) -> Option<FlagDetail> {
 fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
     let d = match (command, flag) {
         ("batch" | "serve" | "parse" | "analyze-text", "--word-mem-cap-mib") => {
-            with_default(INT, "100")
+            with_default(INT_OR_UNBOUNDED, "100")
         }
         ("batch" | "serve" | "parse" | "analyze-text", "--work-cap") => {
             with_default(INT_OR_UNBOUNDED, "5000000000")
@@ -163,8 +163,8 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--fst-derivation-depth"
         | "--fst-compound-depth" => INT,
         "--trace-options" => TEXT,
-        "--oracle-work-cap" => INT_OR_UNBOUNDED,
-        "--word-mem-cap-mib" => INT,
+        "--oracle-work-cap" => INT,
+        "--word-mem-cap-mib" => INT_OR_UNBOUNDED,
         "--work-cap" | "--capture-cap-mib" => INT_OR_UNBOUNDED,
         "--max-suggestion-chars" => with_default(INT, "64"),
         "--max-alternatives" => with_default(INT, "16"),
@@ -187,7 +187,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         "--stats-profile" => choice(&["full", "word-only"]),
         "--trace-format" => with_default(choice(&["text", "json"]), "text"),
         "--natural-gloss" => choice(&["eng"]),
-        "--stored-analyses" => with_default(choice(&["bounded", "all"]), "bounded"),
+        "--stored-analyses" => with_default(choice(&["bounded", "all", "off"]), "bounded"),
         "--direction" => choice(&["analysis", "synthesis"]),
         "--group" => with_default(
             choice(&[
@@ -241,6 +241,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
     // Levels as recorded in docs/formats/INTERFACES.md.
     Some(match flag {
         "--query-fields" | "--include-selectable" => at(d, Frozen),
+        "--engine" | "--prefilter" | "--partials" | "--start" => at(d, Experimental),
         "--no-flush" | "--phase-marks" | "--word-phase-marks" | "--cost-column" => {
             at(d, Experimental)
         }

@@ -465,6 +465,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     crate::diagnostic::FLAGS[2],
     crate::diagnostic::FLAGS[3],
     crate::diagnostic::FLAGS[4],
+    crate::diagnostic::FLAGS[5],
 
     FlagSpec {
         name: "--engine",
@@ -725,6 +726,7 @@ const PARSE_FLAGS: &[FlagSpec] = &[
     crate::diagnostic::FLAGS[2],
     crate::diagnostic::FLAGS[3],
     crate::diagnostic::FLAGS[4],
+    crate::diagnostic::FLAGS[5],
 
     FlagSpec { name: "--word-mem-cap-mib", takes_value: true, summary: "counted MiB of retained per-word parser state (default 100; 0 unbounded)" },
     FlagSpec {
