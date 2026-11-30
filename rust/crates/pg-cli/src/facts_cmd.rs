@@ -6,7 +6,8 @@ use pg_facts::{FactsError, FactsOptions, ProducerIdentity, StatsInput};
 pub(crate) fn run_facts(args: &[String]) -> ExitCode {
     let parsed = match parse_args(args) {
         Ok(parsed) => parsed,
-        Err(error) => return fail(error.code(), &error.to_string()),
+        Err(ArgsError::Usage(message)) => return crate::cli_args::exit_usage(&message),
+        Err(ArgsError::Facts(error)) => return fail(error.code(), &error.to_string()),
     };
     if parsed.snapshot.extension().and_then(|value| value.to_str()) != Some("json") {
         return fail(
@@ -108,72 +109,39 @@ struct FactsArgs {
     json: bool,
 }
 
-fn parse_args(args: &[String]) -> Result<FactsArgs, FactsError> {
-    let Some(snapshot) = args.first() else {
-        return Err(FactsError::InvalidContext(
-            "usage: facts <snapshot.json> --out <facts.sqlite> --context <context.json> [--stats <cache.sqlite> --stats-manifest <manifest.json>] [--light] [--json]"
-                .into(),
-        ));
+/// Why `facts` argv was refused: a usage error exits 2, a facts refusal carries its typed code and exits 1.
+enum ArgsError {
+    Usage(String),
+    Facts(FactsError),
+}
+
+fn parse_args(args: &[String]) -> Result<FactsArgs, ArgsError> {
+    let cli = crate::cli_args::parse("facts", args).map_err(ArgsError::Usage)?;
+    let path = |name: &str| cli.value(name).map(PathBuf::from);
+    let required = |name: &str| {
+        path(name).ok_or_else(|| {
+            ArgsError::Usage(crate::cli_args::usage(
+                "facts",
+                format!("{name} is required"),
+            ))
+        })
     };
-    let mut output = None;
-    let mut context = None;
-    let mut stats_cache = None;
-    let mut stats_manifest = None;
-    let mut light = false;
-    let mut json = false;
-    let mut index = 1;
-    while index < args.len() {
-        match args[index].as_str() {
-            "--out" => {
-                index += 1;
-                output = Some(PathBuf::from(args.get(index).ok_or_else(|| {
-                    FactsError::InvalidContext("--out requires a path".into())
-                })?));
-            }
-            "--context" => {
-                index += 1;
-                context = Some(PathBuf::from(args.get(index).ok_or_else(|| {
-                    FactsError::InvalidContext("--context requires a path".into())
-                })?));
-            }
-            "--stats" => {
-                index += 1;
-                stats_cache = Some(PathBuf::from(args.get(index).ok_or_else(|| {
-                    FactsError::InvalidContext("--stats requires a cache path".into())
-                })?));
-            }
-            "--stats-manifest" => {
-                index += 1;
-                stats_manifest = Some(PathBuf::from(args.get(index).ok_or_else(|| {
-                    FactsError::InvalidContext("--stats-manifest requires a manifest path".into())
-                })?));
-            }
-            "--light" => light = true,
-            "--json" => json = true,
-            unknown => {
-                return Err(FactsError::InvalidContext(format!(
-                    "unknown facts argument {unknown:?}"
-                )));
-            }
-        }
-        index += 1;
-    }
-    let output = output.ok_or_else(|| FactsError::InvalidContext("--out is required".into()))?;
-    let context =
-        context.ok_or_else(|| FactsError::InvalidContext("--context is required".into()))?;
+    let output = required("--out")?;
+    let context = required("--context")?;
+    let (stats_cache, stats_manifest) = (path("--stats"), path("--stats-manifest"));
     if stats_cache.is_some() != stats_manifest.is_some() {
-        return Err(FactsError::InvalidContext(
+        return Err(ArgsError::Facts(FactsError::InvalidContext(
             "--stats and --stats-manifest must be supplied together".into(),
-        ));
+        )));
     }
     Ok(FactsArgs {
-        snapshot: PathBuf::from(snapshot),
+        snapshot: PathBuf::from(&cli.positionals()[0]),
         output,
         context,
         stats_cache,
         stats_manifest,
-        light,
-        json,
+        light: cli.has("--light"),
+        json: cli.has("--json"),
     })
 }
 

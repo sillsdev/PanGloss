@@ -17,35 +17,17 @@ struct Args {
 }
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
-    let mut snapshot = None;
-    let mut out = None;
-    let mut json = false;
-    let mut it = args.iter();
-    while let Some(arg) = it.next() {
-        if arg == "--json" {
-            json = true;
-        } else if arg == "--out" {
-            let value = it.next().ok_or("usage_error: --out needs a path")?;
-            out = Some(PathBuf::from(value));
-        } else if let Some(value) = arg.strip_prefix("--out=") {
-            out = Some(PathBuf::from(value));
-        } else if arg.starts_with("--") {
-            return Err(format!("usage_error: unknown option {arg}"));
-        } else if snapshot.replace(PathBuf::from(arg)).is_some() {
-            return Err("usage_error: export-hc-xml takes one snapshot".to_string());
-        }
-    }
-    let snapshot = snapshot.ok_or(
-        "usage_error: usage: pangloss export-hc-xml <snapshot.json> [--out <file.xml>] [--json]",
-    )?;
+    let parsed = crate::cli_args::parse("export-hc-xml", args)?;
+    let out = parsed.value("--out").map(PathBuf::from);
+    let json = parsed.has("--json");
     if json && out.is_none() {
-        return Err(
-            "usage_error: --json needs --out, because the XML itself is the stdout data without it"
-                .to_string(),
-        );
+        return Err(crate::cli_args::usage(
+            "export-hc-xml",
+            "--json needs --out, because the XML itself is the stdout data without it",
+        ));
     }
     Ok(Args {
-        snapshot,
+        snapshot: PathBuf::from(&parsed.positionals()[0]),
         out,
         json,
     })
@@ -66,12 +48,7 @@ fn print_json(doc: &serde_json::Value) {
 pub(crate) fn run_export_hc_xml(args: &[String]) -> ExitCode {
     let parsed = match parse_args(args) {
         Ok(parsed) => parsed,
-        Err(message) => {
-            let (code, rest) = message
-                .split_once(": ")
-                .unwrap_or(("usage_error", &message));
-            return fail(code, rest);
-        }
+        Err(message) => return crate::cli_args::exit_usage(&message),
     };
     let text = match std::fs::read_to_string(&parsed.snapshot) {
         Ok(text) => text,

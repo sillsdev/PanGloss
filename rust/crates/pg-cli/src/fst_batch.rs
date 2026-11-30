@@ -10,32 +10,28 @@ use crate::engine::Engine;
 use crate::{BatchRowFlags, BatchRowTail};
 
 pub(crate) fn validate(
-    args: &[String],
+    parsed: &crate::cli_args::Parsed,
     work_cap: WorkCap,
     word_mem_cap: Option<usize>,
     capture_cap: Option<usize>,
     threads: usize,
 ) -> Result<(), String> {
-    let mut forbidden = Vec::new();
-    for arg in args {
-        let name = arg.split('=').next().unwrap_or(arg);
-        if matches!(
-            name,
-            "--stats"
-                | "--stats-profile"
-                | "--stats-compact"
-                | "--cache-pack"
-                | "--cache"
-                | "--stats-manifest"
-                | "--partials"
-                | "--work-columns"
-                | "--cost-column"
-                | "--word-timeout-ms"
-                | "--always-enforce-final-templates"
-        ) {
-            forbidden.push(name);
-        }
-    }
+    let forbidden: Vec<&str> = [
+        "--stats",
+        "--stats-profile",
+        "--stats-compact",
+        "--cache-pack",
+        "--cache",
+        "--stats-manifest",
+        "--partials",
+        "--work-columns",
+        "--cost-column",
+        "--word-timeout-ms",
+        "--always-enforce-final-templates",
+    ]
+    .into_iter()
+    .filter(|name| parsed.has(name))
+    .collect();
     if !forbidden.is_empty() {
         return Err(format!(
             "--engine=fst cannot honour {}",

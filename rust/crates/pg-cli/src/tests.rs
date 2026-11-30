@@ -804,7 +804,7 @@ fn the_removed_step_cap_flag_is_refused_like_any_unknown_option() {
     ];
     for refusal in refusals {
         let err = refusal.expect_err("--step-cap must be refused");
-        assert!(err.contains("unknown option: --step-cap"), "{err}");
+        assert!(err.contains("unknown flag --step-cap"), "{err}");
     }
 }
 
@@ -1172,7 +1172,7 @@ fn project_make_partials_final_reaches_batch_and_an_explicit_flag_overrides_it()
     );
     let err = run(&["--always-enforce-final-templates=maybe"]).unwrap_err();
     assert!(
-        err.contains("--always-enforce-final-templates=maybe"),
+        err.contains("--always-enforce-final-templates expects"),
         "{err}"
     );
 }
@@ -1332,7 +1332,7 @@ fn an_explicit_guess_flag_overrides_the_project_and_alone_adds_the_guessed_colum
         "--guess=maybe".into(),
     ])
     .unwrap_err();
-    assert!(err.contains("--guess=maybe"), "{err}");
+    assert!(err.contains("--guess expects"), "{err}");
 }
 
 /// End-to-end `--guess` gate through `run_batch` itself, covering both `--threads` writer paths, using the same synthetic lexical-pattern grammar shape as the engine-level guesser conformance gate.

@@ -104,10 +104,11 @@ fn cli_json_equals_the_serialised_library_result() {
 #[test]
 fn cli_refuses_missing_profile_and_unknown_flags() {
     let missing = cli(&["x.txt".as_ref()]);
-    assert!(!missing.status.success());
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("usage: analyze-text"));
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("--profile is required"));
     let unknown = cli(&["--nope".as_ref()]);
-    assert!(String::from_utf8_lossy(&unknown.stderr).contains("unknown option"));
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("unknown flag --nope"));
 }
 
 #[test]

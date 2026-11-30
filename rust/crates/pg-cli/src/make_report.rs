@@ -606,35 +606,12 @@ fn gated_backend_decision(selection: &BackendSelection) -> CompileDecision {
 // The command.
 
 pub fn run_make_report(args: &[String]) -> Result<(), String> {
-    let mut positional: Vec<&str> = Vec::new();
-    let mut pack_path: Option<String> = None;
-    let mut policy_path: Option<String> = None;
-    let mut allow_unproven = false;
-
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--pack" => pack_path = Some(it.next().ok_or("--pack requires a value")?.clone()),
-            s if s.starts_with("--pack=") => pack_path = Some(s["--pack=".len()..].to_string()),
-            "--policy" => policy_path = Some(it.next().ok_or("--policy requires a value")?.clone()),
-            s if s.starts_with("--policy=") => {
-                policy_path = Some(s["--policy=".len()..].to_string())
-            }
-            "--allow-unproven" => {
-                crate::accept_developer_flag(a)?;
-                allow_unproven = true;
-            }
-            s => {
-                crate::reject_unknown_option("make-report", s)?;
-                positional.push(s);
-            }
-        }
-    }
-    let [grammar_path, out_path] = positional[..] else {
-        return Err(format!(
-            "usage: make-report <grammar> <out.md> [--pack=<path>] [--policy=<path>]{}",
-            crate::REPORT_DEVELOPER_HELP
-        ));
+    let cli = crate::cli_args::parse("make-report", args)?;
+    let pack_path = cli.value("--pack").map(str::to_string);
+    let policy_path = cli.value("--policy").map(str::to_string);
+    let allow_unproven = cli.has("--allow-unproven");
+    let [grammar_path, out_path] = cli.positionals() else {
+        unreachable!("the parser enforces make-report's two positionals");
     };
 
     let (grammar, warnings) = crate::load_grammar(grammar_path)?;

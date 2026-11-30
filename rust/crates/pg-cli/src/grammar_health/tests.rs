@@ -751,7 +751,7 @@ fn grammar_health_stored_analyses_flag_selects_the_comparison() {
         "--stored-analyses=some".to_string(),
     ])
     .expect_err("an unknown comparison mode is refused");
-    assert!(error.contains("bounded, all or off"), "{error}");
+    assert!(error.contains("bounded|all|off"), "{error}");
 }
 
 #[test]

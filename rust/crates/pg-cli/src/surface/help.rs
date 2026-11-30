@@ -6,11 +6,6 @@ use std::process::ExitCode;
 use super::{command_out, find_command, CommandOut, FlagOut, COMMANDS};
 use crate::surface_detail::{Level, ValueForm};
 
-/// True when `args` asks for help: a bare `-h` or `--help`.
-pub(crate) fn wants_help(args: &[String]) -> bool {
-    args.iter().any(|a| a == "-h" || a == "--help")
-}
-
 fn level_word(level: Level) -> &'static str {
     match level {
         Level::Experimental => "experimental",
@@ -48,9 +43,25 @@ fn render_flag(flag: &FlagOut) -> String {
     line
 }
 
+/// `grammar` renders `<grammar>`, `out.json?` `[<out.json>]` and `other-id...` `[<other-id>...]`.
+fn positional_usage(row: &str) -> String {
+    if let Some(name) = row.strip_suffix("...") {
+        format!("[<{name}>...]")
+    } else if let Some(name) = row.strip_suffix('?') {
+        format!("[<{name}>]")
+    } else {
+        format!("<{row}>")
+    }
+}
+
 fn render_command(command: &CommandOut) -> String {
     let mut out = String::new();
-    let positionals = command.positionals.join(" ");
+    let positionals = command
+        .positionals
+        .iter()
+        .map(|p| positional_usage(p))
+        .collect::<Vec<_>>()
+        .join(" ");
     let _ = write!(out, "usage: pangloss {}", command.name);
     if !positionals.is_empty() {
         let _ = write!(out, " {positionals}");
@@ -96,17 +107,15 @@ fn render_command(command: &CommandOut) -> String {
 
 fn render_top() -> String {
     let mut out = format!(
-        "pangloss {} - HermitCrab Rust engine CLI\n\nusage: pangloss <command> [args]\n       pangloss <command> --help\n\nCommands:\n",
+        "pangloss {} - HermitCrab Rust engine CLI\n\nusage: pangloss <command> [<argument>...] [flags]\n       pangloss <command> --help\n\nCommands:\n",
         env!("CARGO_PKG_VERSION")
     );
     for spec in COMMANDS.iter().filter(|c| !c.hidden) {
         let _ = writeln!(out, "  {}  {}", spec.name, spec.summary);
     }
     out.push_str(
-        "\nOptions:\n  --help, -h  print this help, or a command's help, to stdout\n  --version, -V  print the version\n  --describe  machine-readable JSON of every command and flag\n\n",
+        "\nOptions:\n  --help, -h  print this help, or a command's help, to stdout\n  --version, -V  print the version\n  --describe  machine-readable JSON of every command and flag\n\n`--` ends flags: every argument after it is a positional.\nA usage error (unknown command or flag, missing or bad value, repeated flag, wrong argument count) prints to stderr and exits 2.\n",
     );
-    out.push_str(&crate::usage_notes());
-    out.push('\n');
     out
 }
 
@@ -121,4 +130,10 @@ pub(crate) fn run_command_help(name: &str) -> ExitCode {
     let spec = find_command(name).expect("help is only asked of a dispatched command");
     print!("{}", render_command(&command_out(spec)));
     ExitCode::SUCCESS
+}
+
+/// An unknown or missing command: the command list on stderr, exit 2.
+pub(crate) fn top_usage_error(message: &str) -> ExitCode {
+    eprintln!("pangloss: {message}\n\n{}", render_top());
+    ExitCode::from(2)
 }

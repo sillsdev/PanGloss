@@ -150,7 +150,7 @@
                 },
                 {
                   "name": "--guess",
-                  "takes_value": false
+                  "takes_value": true
                 },
                 {
                   "name": "--partials",
@@ -198,7 +198,7 @@
                 },
                 {
                   "name": "--always-enforce-final-templates",
-                  "takes_value": false
+                  "takes_value": true
                 },
                 {
                   "name": "--prefilter",
@@ -279,7 +279,7 @@
               "name": "generate",
               "positionals": [
                 "grammar",
-                "root-morpheme-id",
+                "root-morpheme-id?",
                 "other-morpheme-id..."
               ]
             },
@@ -355,7 +355,7 @@
                 },
                 {
                   "name": "--guess",
-                  "takes_value": false
+                  "takes_value": true
                 }
               ],
               "hidden": false,
@@ -424,7 +424,7 @@
                 },
                 {
                   "name": "--guess",
-                  "takes_value": false
+                  "takes_value": true
                 },
                 {
                   "name": "--timing",

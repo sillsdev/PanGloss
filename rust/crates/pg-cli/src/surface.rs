@@ -31,23 +31,6 @@ impl CommandSpec {
     pub(crate) fn flag(&self, name: &str) -> Option<&FlagSpec> {
         self.flags.iter().find(|f| f.name == name)
     }
-
-    /// A positional always passes; a `--flag` absent from this row's own `flags` is rejected.
-    pub(crate) fn reject_unknown_option(&self, arg: &str) -> Result<(), String> {
-        let Some(rest) = arg.strip_prefix("--") else {
-            return Ok(());
-        };
-        let name = format!("--{}", rest.split('=').next().unwrap_or(rest));
-        if self.flag(&name).is_some() {
-            // Declared but unmatched above -- a value-syntax mistake, not an unknown flag name.
-            return Err(format!(
-                "option {name} is declared for `{}` but `{arg}` could not be parsed (check its \
-                 expected value syntax)",
-                self.name
-            ));
-        }
-        Err(format!("unknown option: {arg}"))
-    }
 }
 
 pub(crate) fn find_command(name: &str) -> Option<&'static CommandSpec> {
@@ -62,6 +45,10 @@ fn dispatch(
     match f(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
+            if let Some(usage) = e.strip_prefix(crate::cli_args::USAGE_PREFIX) {
+                eprintln!("{usage}");
+                return ExitCode::from(2);
+            }
             if e.starts_with(crate::diagnostic::ERROR_PREFIX) {
                 eprintln!("{e}");
             } else {
@@ -154,6 +141,11 @@ fn dispatch_stats_cache(args: &[String]) -> ExitCode {
 fn dispatch_stats(args: &[String]) -> ExitCode {
     match crate::stats_cmd::run_stats(args) {
         Ok(()) => ExitCode::SUCCESS,
+        Err(crate::stats_cmd::StatsCommandError::Other(message))
+            if message.starts_with(crate::cli_args::USAGE_PREFIX) =>
+        {
+            crate::cli_args::exit_usage(&message)
+        }
         Err(error) => {
             eprintln!("pangloss stats: {error}");
             if matches!(
@@ -178,6 +170,9 @@ fn dispatch_phonology_examples(args: &[String]) -> ExitCode {
 fn dispatch_recipe_optimize(args: &[String]) -> ExitCode {
     match crate::recipe_optimize::run_recipe_optimize(args) {
         Ok(()) => ExitCode::SUCCESS,
+        Err(crate::recipe_optimize::RecipeOptimizeError::Usage(e)) => {
+            crate::cli_args::exit_usage(&e)
+        }
         Err(e) => {
             eprintln!("pangloss recipe-optimize: {e}");
             ExitCode::FAILURE
@@ -188,6 +183,9 @@ fn dispatch_recipe_optimize(args: &[String]) -> ExitCode {
 fn dispatch_recipe_optimize_child(args: &[String]) -> ExitCode {
     match crate::recipe_optimize::run_recipe_optimize(args) {
         Ok(()) => ExitCode::SUCCESS,
+        Err(crate::recipe_optimize::RecipeOptimizeError::Usage(e)) => {
+            crate::cli_args::exit_usage(&e)
+        }
         Err(e) => {
             eprintln!("pangloss __recipe-optimize-child: {e}");
             ExitCode::FAILURE
@@ -195,7 +193,10 @@ fn dispatch_recipe_optimize_child(args: &[String]) -> ExitCode {
     }
 }
 #[cfg(feature = "foma-tools")]
-fn dispatch_compile_worker_child(_args: &[String]) -> ExitCode {
+fn dispatch_compile_worker_child(args: &[String]) -> ExitCode {
+    if let Err(message) = crate::cli_args::parse("__compile-worker-child", args) {
+        return crate::cli_args::exit_usage(&message);
+    }
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     match pg_foma_backend::worker::run_worker_child(stdin.lock(), stdout.lock()) {
@@ -405,7 +406,10 @@ fn describe_doc() -> Describe {
 }
 
 /// Prints `COMMANDS` as JSON, hidden rows marked `"hidden": true` rather than omitted.
-pub(crate) fn run_describe(_args: &[String]) -> ExitCode {
+pub(crate) fn run_describe(args: &[String]) -> ExitCode {
+    if let Err(message) = crate::cli_args::parse("describe", args) {
+        return crate::cli_args::exit_usage(&message);
+    }
     match serde_json::to_string_pretty(&describe_doc()) {
         Ok(json) => {
             println!("{json}");
@@ -548,7 +552,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     },
     FlagSpec {
         name: "--guess",
-        takes_value: false,
+        takes_value: true,
         summary: "retry an out-of-lexicon empty analysis via the lexical-pattern guesser; =false turns it off; overrides the project's <HC><GuessRoots> (default true), which applies when the flag is absent",
     },
     FlagSpec {
@@ -602,7 +606,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     },
     FlagSpec {
         name: "--always-enforce-final-templates",
-        takes_value: false,
+        takes_value: true,
         summary: "enforce template order even where partial-rule rescue would allow interleaving; =false turns it off; overrides the project's <HC><MakePartialsFinal>, which applies when the flag is absent",
     },
     FlagSpec {
@@ -712,7 +716,7 @@ const SERVE_FLAGS: &[FlagSpec] = &[
     },
     FlagSpec {
         name: "--guess",
-        takes_value: false,
+        takes_value: true,
         summary: "force the root guesser on, or off with =false, as `parse --guess`",
     },
     FlagSpec {
@@ -784,7 +788,7 @@ const PARSE_FLAGS: &[FlagSpec] = &[
     },
     FlagSpec {
         name: "--guess",
-        takes_value: false,
+        takes_value: true,
         summary: "retry an out-of-lexicon empty analysis via the lexical-pattern guesser; =false turns it off; overrides the project's <HC><GuessRoots> (default true), which applies when the flag is absent",
     },
 ];
@@ -840,7 +844,48 @@ const FACTS_FLAGS: &[FlagSpec] = &[
     },
 ];
 #[cfg(feature = "foma-tools")]
-const FST_HEALTH_FLAGS: &[FlagSpec] = &[];
+const FST_HEALTH_FLAGS: &[FlagSpec] = &[
+    FlagSpec {
+        name: "--fst-strategy",
+        takes_value: true,
+        summary: "surface-enum, factored or auto",
+    },
+    FlagSpec {
+        name: "--fst-auto-order",
+        takes_value: true,
+        summary: "ordered comma-separated construction strategies",
+    },
+    FlagSpec {
+        name: "--fst-closure-work",
+        takes_value: true,
+        summary: "construction closure work allowance",
+    },
+    FlagSpec {
+        name: "--fst-structural-work",
+        takes_value: true,
+        summary: "structural closure work allowance",
+    },
+    FlagSpec {
+        name: "--fst-structural-bytes",
+        takes_value: true,
+        summary: "structural closure retained-byte allowance",
+    },
+    FlagSpec {
+        name: "--fst-closure-depth",
+        takes_value: true,
+        summary: "construction closure depth allowance",
+    },
+    FlagSpec {
+        name: "--fst-derivation-depth",
+        takes_value: true,
+        summary: "construction derivation depth allowance",
+    },
+    FlagSpec {
+        name: "--fst-compound-depth",
+        takes_value: true,
+        summary: "construction compound depth allowance",
+    },
+];
 
 #[cfg(feature = "foma-tools")]
 const FST_VERIFY_FLAGS: &[FlagSpec] = &[
@@ -886,7 +931,7 @@ const FST_VERIFY_FLAGS: &[FlagSpec] = &[
     },
     FlagSpec {
         name: "--always-enforce-final-templates",
-        takes_value: false,
+        takes_value: true,
         summary: "enforce final templates on both parsers; optional =true|false",
     },
     FlagSpec {
@@ -932,6 +977,54 @@ const FST_VERIFY_FLAGS: &[FlagSpec] = &[
 ];
 
 const GRAMMAR_HEALTH_FLAGS: &[FlagSpec] = &[
+    #[cfg(feature = "foma-tools")]
+    FlagSpec {
+        name: "--fst-strategy",
+        takes_value: true,
+        summary: "surface-enum, factored or auto",
+    },
+    #[cfg(feature = "foma-tools")]
+    FlagSpec {
+        name: "--fst-auto-order",
+        takes_value: true,
+        summary: "ordered comma-separated construction strategies",
+    },
+    #[cfg(feature = "foma-tools")]
+    FlagSpec {
+        name: "--fst-closure-work",
+        takes_value: true,
+        summary: "construction closure work allowance",
+    },
+    #[cfg(feature = "foma-tools")]
+    FlagSpec {
+        name: "--fst-structural-work",
+        takes_value: true,
+        summary: "structural closure work allowance",
+    },
+    #[cfg(feature = "foma-tools")]
+    FlagSpec {
+        name: "--fst-structural-bytes",
+        takes_value: true,
+        summary: "structural closure retained-byte allowance",
+    },
+    #[cfg(feature = "foma-tools")]
+    FlagSpec {
+        name: "--fst-closure-depth",
+        takes_value: true,
+        summary: "construction closure depth allowance",
+    },
+    #[cfg(feature = "foma-tools")]
+    FlagSpec {
+        name: "--fst-derivation-depth",
+        takes_value: true,
+        summary: "construction derivation depth allowance",
+    },
+    #[cfg(feature = "foma-tools")]
+    FlagSpec {
+        name: "--fst-compound-depth",
+        takes_value: true,
+        summary: "construction compound depth allowance",
+    },
     FlagSpec {
         name: "--fst",
         takes_value: false,
@@ -1229,6 +1322,36 @@ const COST_CALIBRATE_FLAGS: &[FlagSpec] = &[
         takes_value: true,
         summary: "fit idx<TAB>instructions rows instead of wall time",
     },
+    FlagSpec {
+        name: "--counts-out",
+        takes_value: true,
+        summary: "write the counts paired with --targets instructions to this TSV",
+    },
+    FlagSpec {
+        name: "--fit-counts",
+        takes_value: false,
+        summary: "fit weights from counts TSVs given as arguments instead of measuring",
+    },
+    FlagSpec {
+        name: "--parse-only",
+        takes_value: false,
+        summary: "parse the sample without the cost meter, to time it",
+    },
+    FlagSpec {
+        name: "--keep-capped",
+        takes_value: false,
+        summary: "keep words that reached the work cap in the sample",
+    },
+    FlagSpec {
+        name: "--work-cap",
+        takes_value: true,
+        summary: "N or \"unbounded\"; the work steps one word may spend",
+    },
+    FlagSpec {
+        name: "--prefilter",
+        takes_value: true,
+        summary: "on or off; auto is refused because one word's cost would depend on the list",
+    },
 ];
 
 pub(crate) const COMMANDS: &[CommandSpec] = &[
@@ -1269,7 +1392,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         name: "cost-calibrate",
         summary: "Suggest new fixed cost weights from per-word timing or instruction counts.",
         hidden: true,
-        positionals: &["grammar", "words.txt"],
+        positionals: &["grammar|counts.tsv", "words.txt?", "counts.tsv..."],
         flags: COST_CALIBRATE_FLAGS,
         handler: dispatch_cost_calibrate,
     },
@@ -1277,7 +1400,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         name: "generate",
         summary: "Generate from HC XML MorphemeId selectors, an exact FieldWorks entry/MSA request, or a JSONL batch of such requests (`--requests`); a request lists morphemes in generation order, not surface order.",
         hidden: false,
-        positionals: &["grammar", "root-morpheme-id", "other-morpheme-id..."],
+        positionals: &["grammar", "root-morpheme-id?", "other-morpheme-id..."],
         flags: GENERATE_FLAGS,
         handler: dispatch_generate,
     },
@@ -1446,7 +1569,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
 ];
 
 mod help;
-pub(crate) use help::{run_command_help, run_top_help, wants_help};
+pub(crate) use help::{run_command_help, run_top_help, top_usage_error};
 
 #[cfg(test)]
 mod tests;

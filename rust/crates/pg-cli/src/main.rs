@@ -156,6 +156,7 @@ mod fst_health;
 #[cfg(feature = "foma-tools")]
 mod fst_verify;
 // `pub`: see `backend_report`'s note above -- marks this bin module's long docs as interface for comment-hygiene.
+mod cli_args;
 mod diagnostic;
 mod generate_batch;
 mod generate_target;
@@ -187,30 +188,6 @@ mod surface_detail;
 mod trace_render;
 mod why_not_cmd;
 mod why_not_suite;
-
-/// Accepts experimental FST controls only in `developer-tools` builds, before positional parsing.
-#[cfg(feature = "foma-tools")]
-fn accept_developer_flag(arg: &str) -> Result<(), String> {
-    debug_assert!(matches!(arg, "--allow-unproven"));
-    #[cfg(feature = "developer-tools")]
-    {
-        let _ = arg;
-        Ok(())
-    }
-    #[cfg(not(feature = "developer-tools"))]
-    {
-        Err(format!(
-            "unknown option: {arg} (developer-tools feature required)"
-        ))
-    }
-}
-
-/// `command`'s own `surface::CommandSpec`, looked up by name, judges `arg`.
-fn reject_unknown_option(command: &str, arg: &str) -> Result<(), String> {
-    let spec = surface::find_command(command)
-        .unwrap_or_else(|| panic!("`{command}` must have a surface::COMMANDS row"));
-    spec.reject_unknown_option(arg)
-}
 
 /// The result status shared by batch and serve; timeout counts are wall-clock dependent.
 fn outcome_status(outcome: &pg_parse::ParseOutcome) -> &'static str {
@@ -465,11 +442,6 @@ fn reject_frozen_stats_path_collisions(
     Ok(())
 }
 
-#[cfg(feature = "developer-tools")]
-const REPORT_DEVELOPER_HELP: &str = " [--allow-unproven]";
-#[cfg(not(feature = "developer-tools"))]
-const REPORT_DEVELOPER_HELP: &str = "";
-
 /// A runaway guard, never a tuning knob: 5,000,000,000 work steps, the cap a 50,000,000-attempt limit implied at 100 work steps per attempt.
 const DEFAULT_WORK_CAP: WorkCap =
     WorkCap::Finite(std::num::NonZeroU64::new(5_000_000_000).unwrap());
@@ -509,15 +481,6 @@ fn parse_word_mem_cap(value: &str) -> Result<Option<usize>, String> {
     mib.checked_mul(1024 * 1024)
         .map(Some)
         .ok_or_else(|| format!("invalid --word-mem-cap-mib: {value} (expected MiB or 0)"))
-}
-
-/// The value of a `--flag=true|false` override of a project parser setting.
-fn parse_bool_flag(flag: &str, value: &str) -> Result<bool, String> {
-    match value {
-        "true" => Ok(true),
-        "false" => Ok(false),
-        _ => Err(format!("invalid {flag}={value} (expected true or false)")),
-    }
 }
 
 /// Allocator-level ground truth for `docs/research/word-memory-trace.md`; off unless built with `--features alloc-trace`.
@@ -560,129 +523,22 @@ fn run() -> ExitCode {
             println!("pangloss {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        // `--describe` is a flag alias handled here; `pangloss describe` uses the table below.
         Some("--describe") => surface::run_describe(&args[2..]),
         Some("--help") | Some("-h") => surface::run_top_help(),
         Some(name) => match surface::find_command(name) {
-            Some(_) if surface::wants_help(&args[2..]) => surface::run_command_help(name),
+            Some(_) if cli_args::wants_help(&args[2..]) => surface::run_command_help(name),
             Some(spec) => (spec.handler)(&args[2..]),
-            None => print_usage_and_fail(),
+            None => surface::top_usage_error(&format!("unknown command `{name}`")),
         },
-        None => print_usage_and_fail(),
+        None => surface::top_usage_error("missing command"),
     }
-}
-
-fn print_usage_and_fail() -> ExitCode {
-    eprintln!("{}", usage_text());
-    ExitCode::FAILURE
-}
-
-/// The explanatory notes of the usage text, which follow its per-command lines.
-pub(crate) fn usage_notes() -> String {
-    let text = usage_text();
-    match text.split_once("\n\n") {
-        Some((_, notes)) => notes.to_string(),
-        None => String::new(),
-    }
-}
-
-fn usage_text() -> String {
-    let help = format!(
-        "pangloss {} — HermitCrab Rust engine CLI\n\
-         usage: pangloss batch <grammar> <words.txt> <out.tsv> [--engine hc|fst] [--work-cap N|unbounded] [--word-mem-cap-mib N] [--capture-cap-mib N|unbounded] [--word-timeout-ms N] [--threads N] [--start N] [--analyses <path> [--morph-spans] [--query-fields]] [--result-cache <dir|auto> [--result-cache-max-mib N]] [--retire <guid>[,<guid>...] --retire-out <path>] [--without <guid>[,<guid>...]] [--guess[=true|false]] [--work-columns] [--cost-column] [--no-flush] [--phase-marks] [--stats [--stats-profile full|word-only] [--stats-compact] [--cache-pack]] [--cache <path>] [--stats-manifest <path>] [--always-enforce-final-templates[=true|false]] [--trace-rejections <path> [--trace-options <json>] [--trace-max-paths N] [--trace-max-depth N] [--trace-max-events N] [--trace-max-bytes N]]\n\
-         usage: pangloss analyze-text --profile <qaa.ldml|profile.json> --pack <language>=<grammar> [--pack ...] [--work-cap N|unbounded] [--word-mem-cap-mib N] [--word-timeout-ms N] [--max-checked-occurrences N] [--max-alternatives N] [--all-readings] <text-file>...\n\
-         usage: pangloss cost-compare <before.tsv> <after.tsv> [--json]\n\
-         usage: pangloss readings-histogram <batch.tsv> [--json]\n\
-         usage: pangloss stats-cache pack|unpack --cache <path> [--out <path> (unpack only)]\n\
-         usage: pangloss generate <grammar> <root-morpheme-id> [other-morpheme-id ...] | pangloss generate <snapshot|project> --request <request.json> | pangloss generate <snapshot|project> --requests <requests.jsonl|-> [--attested <words.txt>] [--out <rows.jsonl> [--append]] [--max-rows N] [--start-line N] [--trace-all]\n\
-         usage: pangloss parse <grammar> <word> [--trace[=<file>]] [--trace-format=text|json] [--trace-details] [--gloss] [--natural-gloss=eng] [--realize-map=<path>] [--guess[=true|false]] [--without <guid>[,<guid>...]] [--rule-costs[=N]] [--work-cap N|unbounded] [--word-mem-cap-mib N] [--word-timeout-ms N] [--trace-rejections <path> [--trace-options <json>] [--trace-max-paths N] [--trace-max-depth N] [--trace-max-events N] [--trace-max-bytes N]]\n\
-         usage: pangloss serve --project <project.fwdata|snapshot.json> [--work-cap N|unbounded] [--word-mem-cap-mib N] [--word-timeout-ms N] [--guess[=true|false]] [--timing] (line-delimited JSON on stdin/stdout; see docs/formats/serve-protocol.md)\n\
-         usage: pangloss import <project.fwdata/.fwbackup> <out.json>\n\
-         usage: pangloss export-hc-xml <snapshot.json> [--out <file.xml>] [--json]\n\
-         usage: pangloss facts <snapshot.json> --out <facts.sqlite> --context <context.json> [--stats <cache.sqlite> --stats-manifest <manifest.json>] [--light] [--json]\n\
-         usage: pangloss fst-health <grammar> [<out.json>] [--fst-strategy surface-enum|factored|auto]\n\
-         usage: pangloss fst-verify <grammar> <words> [--out <tsv>] [--json <path>] [--work-cap N|unbounded] [--word-timeout-ms N]\n\
-         usage: pangloss grammar-health <grammar> [<out.json>] [--fw-project <project>] [--log-guids] [--stored-analyses bounded|all|off] [--shadowed [--include-selectable]] [--fst] [--fst-strategy surface-enum|factored|auto] [--snapshot-out <snapshot.json>] [--facts-out <facts.sqlite> --facts-context <context.json> [--facts-light]]\n\
-         usage: pangloss coverage [--json] [--grammar=<path>] [<out.json>]\n\
-         usage: pangloss plan-diagram <grammar> [--json] [--full] [--threshold=N] [<out>]\n\
-         usage: pangloss make-report <grammar> <out.md> [--pack=<path>] [--policy=<path>]{}\n\
-         usage: pangloss recipe-optimize <grammar> <words.txt> <out-dir> [--seed N] [--candidates N] [--evaluations N] [--elapsed-ns N] [--build-ns N] [--memory-bytes N] [--confirmation-work N] [--reserve-ns N]\n\
-         usage: pangloss stats <project-or-grammar> [options] (run `pangloss stats` with no arguments to print the full current option list)\n\
-         usage: pangloss why-not <grammar> <word> (--expect <ids> | --expect-guid <e:m> | --expect-json <file|->)... [--allomorphs <ids>] [--json] [--work-cap N|unbounded] [--word-timeout-ms N]\n\
-         usage: pangloss why-not <grammar> <queries.jsonl> <output.jsonl> [--work-cap N|unbounded] [--word-timeout-ms N]\n\
-         usage: pangloss --help | pangloss <command> --help (usage on stdout, exit 0)\n\
-         usage: pangloss --describe | pangloss describe (machine-readable JSON of every subcommand and flag, from the same table run() dispatches on)\n\
-         \n\
-         <grammar> is one of: a HermitCrab XML export (.xml, the legacy path), a\n\
-         pg-snapshot JSON file (.json, from `pangloss import` or any other producer), or a\n\
-         FieldWorks project file (.fwdata/.fwbackup, imported in-memory and compiled on the fly).\n\
-         In a generate request, the morphemes array is generation order, not surface order.\n\
-         See docs/generation.md.\n\
-         \n\
-         --engine hc|fst (`batch`, default hc) adds JSON completion metadata; fst requires foma-tools,\n\
-         --threads 1 --work-cap unbounded --word-mem-cap-mib 0 --capture-cap-mib unbounded --guess=false.\n\
-         FST has no per-word deadline or process RSS bound: use an external watchdog with a deadline\n\
-         and memory ceiling. Proposal caps do not contain confirmation; no implicit HC fallback.\n\
-         See docs/formats/batch-tsv.md for unsupported controls.\n\
-         \n\
-         --guess (`batch`/`parse`/`serve`): a word whose normal analysis is empty is retried\n\
-         via the lexical-pattern guesser (docs/p11-guesser-api-design.md). A FieldWorks project\n\
-         sets it with <HC><GuessRoots> (default true, as in FieldWorks); a HermitCrab XML grammar\n\
-         never guesses by default, as the C# hc tool does not. --guess or --guess=true forces it\n\
-         on, --guess=false forces it off. A guessed analysis is never presented as confirmed:\n\
-         with --guess, `parse` prints a `guessed:` line and `batch` adds a `guessed` TSV column\n\
-         after `signature`; without the flag the stdout layout is unchanged, `parse` notes a\n\
-         guess on stderr, and `batch --analyses` reports each guessed morph's guessedString.\n\
-         --work-columns (`batch`) appends `work_steps` to every result row\n\
-         (docs/formats/batch-tsv.md); off by default, the row layout is unchanged.\n\
-         --no-flush (`batch --threads 1`) keeps rows in the write buffer instead of flushing after each
-         word; the file is identical at exit, but a killed run loses the unflushed rows and the live
-         STARTED sentinel. For instruction counting, where per-word writes add kernel work.
-         --phase-marks (`batch --threads 1`) starts and joins one spinning thread before the first word and one after the\n\
-         last, so a PMC trace can count the parse apart from the grammar load; for instruction-compare.\n\
-         --cost-column (`batch`) appends `work_steps`, then each word's fixed-weight parse cost, as the last fields; off by\n\
-         default. Compare two runs of one word list with `cost-compare`; it totals only words that are\n\
-         ok in both, reports the rest, and says inconclusive when a status changed. Use the total;\n\
-         per-word costs repeat exactly only with --threads 1 (docs/design/parse-cost.md). With --trace-rejections the cost is `-`.\n\
-         --prefilter on (`batch`, needs the foma-tools build feature) is a verification and measurement mode: it skips the\n\
-         warm-up, calibration, budget and minimum batch length, runs every stage that is valid for the grammar on every\n\
-         word (a stage that is not valid is off with its reason, as under auto), pays the whole construction whatever the\n\
-         batch length, and prints the same PREFILTER and PREFILTER-TOTAL lines.\n\
-         --prefilter auto (`batch`, needs the foma-tools build feature) lets a load-time calibration decide whether a\n\
-         rule-admission filter and a tiled whole-word test narrow each parse; the analyses equal --prefilter off (the\n\
-         default) on every word whose parse completes in both modes; a word that is incomplete in either mode (work cap,\n\
-         capture cap) can have a different partial list. Batches under 512 words stay plain. The guess-only path for grammars\n\
-         with lexical patterns is covered by synthetic tests only. It prints PREFILTER and PREFILTER-TOTAL lines on\n\
-         stderr and is refused with --stats and --word-timeout-ms. Auto and on turn the cost meter on, with or without\n\
-         --cost-column, so the gate prices every parse in full parser work and the decision does not depend on the\n\
-         column; with --work-columns or --cost-column the columns are the work the selected pipeline spent on the word\n\
-         (docs/development/fst-construction-strategies.md).\n\
-         --always-enforce-final-templates is result-changing: enforce template order even\n\
-         when partial-rule rescue would otherwise allow an interleaving. A FieldWorks project\n\
-         sets it with <HC><MakePartialsFinal>; an explicit flag overrides the project, and\n\
-         without the flag the project's value (default false) applies.",
-        env!("CARGO_PKG_VERSION"),
-        REPORT_DEVELOPER_HELP
-    );
-    let mut text = Vec::new();
-    for line in help.lines() {
-        if let Some(command) = line
-            .strip_prefix("usage: pangloss ")
-            .and_then(|usage| usage.split_whitespace().next())
-        {
-            if !command.starts_with("--") && surface::find_command(command).is_none() {
-                continue;
-            }
-        }
-        text.push(line);
-    }
-    text.join("\n")
 }
 
 /// `import <project.fwdata/.fwbackup> <out.json>`: runs `pg-fwdata` over a FieldWorks project file and writes the snapshot only when its import provenance has no fatal issue; tolerated warnings and snapshot-validation warnings remain visible under separate headings.
 fn run_import(args: &[String]) -> Result<(), String> {
-    let [fwdata_path, out_path] = args else {
-        return Err("usage: import <project.fwdata/.fwbackup> <out.json>".into());
+    let cli = cli_args::parse("import", args)?;
+    let [fwdata_path, out_path] = cli.positionals() else {
+        unreachable!("the parser enforces import's two positionals");
     };
 
     let (snapshot, report) = pg_fwdata::import_file(std::path::Path::new(fwdata_path))
@@ -1080,14 +936,14 @@ pub(crate) fn print_grammar_warnings(warnings: &[pg_snapshot::Warning]) {
 
 /// `parse <grammar> <word> [flags...]`: traces, glosses, and/or realizes exactly one word's analyses. Flag semantics are detailed in the top-level usage banner; `--gloss`/`--natural-gloss` never touch the `word\tsignature` parity line, and a missing default-resolved realize-map sidecar degrades to empty while an explicitly named one failing is a hard error.
 fn run_parse(args: &[String]) -> Result<(), String> {
-    diagnostic::with_options(args, run_parse_impl)
+    let parsed = cli_args::parse("parse", args)?;
+    diagnostic::with_options(&parsed, run_parse_impl)
 }
 
 fn run_parse_impl(
-    args: &[String],
+    parsed: &cli_args::Parsed,
     diagnostic: Option<diagnostic::Options<'_>>,
 ) -> Result<(), String> {
-    let mut positional: Vec<&str> = Vec::new();
     let mut trace_dest: Option<Option<String>> = None; // None = --trace not given; Some(None) = stdout; Some(Some(path)) = file
     let mut trace_format = "text".to_string();
     let mut trace_details = false;
@@ -1101,92 +957,42 @@ fn run_parse_impl(
     let mut without_arg: Option<Vec<String>> = None;
     let mut rule_costs: Option<usize> = None;
 
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--rule-costs" => rule_costs = Some(rich_trace::DEFAULT_RULE_COSTS),
-            s if s.starts_with("--rule-costs=") => {
-                rule_costs = Some(
-                    s["--rule-costs=".len()..]
+    for flag in parsed.flags() {
+        match flag.name {
+            "--rule-costs" => {
+                rule_costs = Some(match flag.value.as_deref() {
+                    None => rich_trace::DEFAULT_RULE_COSTS,
+                    Some(n) => n
                         .parse::<usize>()
                         .ok()
                         .filter(|n| *n >= 1)
                         .ok_or("--rule-costs must be a positive integer")?,
-                );
+                });
             }
             "--without" => {
-                let v = it.next().ok_or("--without requires a value")?;
-                retire::merge_ids(&mut without_arg, retire::parse_ids(v, "--without")?);
-            }
-            s if s.starts_with("--without=") => {
                 retire::merge_ids(
                     &mut without_arg,
-                    retire::parse_ids(&s["--without=".len()..], "--without")?,
+                    retire::parse_ids(flag.arg(), "--without")?,
                 );
             }
-            "--trace" => trace_dest = Some(None),
-            s if s.starts_with("--trace=") => {
-                trace_dest = Some(Some(s["--trace=".len()..].to_string()))
-            }
-            "--trace-format" => {
-                let v = it.next().ok_or("--trace-format requires a value")?;
-                trace_format = v.clone();
-            }
-            s if s.starts_with("--trace-format=") => {
-                trace_format = s["--trace-format=".len()..].to_string();
-            }
+            "--trace" => trace_dest = Some(flag.value.clone()),
+            "--trace-format" => trace_format = flag.arg().to_string(),
             "--trace-details" => trace_details = true,
             "--gloss" => gloss = true,
-            "--natural-gloss" => {
-                let v = it.next().ok_or("--natural-gloss requires a value")?;
-                natural_gloss = Some(v.clone());
-            }
-            s if s.starts_with("--natural-gloss=") => {
-                natural_gloss = Some(s["--natural-gloss=".len()..].to_string());
-            }
-            "--realize-map" => {
-                let v = it.next().ok_or("--realize-map requires a value")?;
-                realize_map_arg = Some(v.clone());
-            }
-            s if s.starts_with("--realize-map=") => {
-                realize_map_arg = Some(s["--realize-map=".len()..].to_string());
-            }
-            s if s == "--guess" || s.starts_with("--guess=") => {
-                guess_arg = Some(parse_guess_flag(s)?)
-            }
-            "--work-cap" => {
-                let value = it.next().ok_or("--work-cap requires a value")?;
-                work_cap = parse_work_cap(value)?;
-            }
-            value if value.starts_with("--work-cap=") => {
-                work_cap = parse_work_cap(&value["--work-cap=".len()..])?;
-            }
-            "--word-mem-cap-mib" => {
-                word_mem_cap =
-                    parse_word_mem_cap(it.next().ok_or("--word-mem-cap-mib requires a value")?)?;
-            }
-            value if value.starts_with("--word-mem-cap-mib=") => {
-                word_mem_cap = parse_word_mem_cap(&value["--word-mem-cap-mib=".len()..])?;
-            }
+            "--natural-gloss" => natural_gloss = Some(flag.arg().to_string()),
+            "--realize-map" => realize_map_arg = Some(flag.arg().to_string()),
+            "--guess" => guess_arg = parsed.boolean("--guess"),
+            "--work-cap" => work_cap = parse_work_cap(flag.arg())?,
+            "--word-mem-cap-mib" => word_mem_cap = parse_word_mem_cap(flag.arg())?,
             "--word-timeout-ms" => {
-                let value = it.next().ok_or("--word-timeout-ms requires a value")?;
                 word_timeout = Some(Duration::from_millis(
-                    value
+                    flag.arg()
                         .parse::<u64>()
                         .map_err(|_| "--word-timeout-ms must be an integer")?,
                 ));
             }
-            value if value.starts_with("--word-timeout-ms=") => {
-                word_timeout = Some(Duration::from_millis(
-                    value["--word-timeout-ms=".len()..]
-                        .parse::<u64>()
-                        .map_err(|_| "--word-timeout-ms must be an integer")?,
-                ));
-            }
-            s => {
-                reject_unknown_option("parse", s)?;
-                positional.push(s);
-            }
+            // The rejection-trace flags are read by `diagnostic::with_options`.
+            _ => {}
         }
     }
     if diagnostic.is_some() && (trace_dest.is_some() || trace_details) {
@@ -1228,13 +1034,15 @@ fn run_parse_impl(
             ));
         }
     }
-    let [grammar_path, word] = positional[..] else {
-        return Err("usage: parse <grammar> <word> [--trace[=<file>]] [--trace-format=text|json] [--trace-details] [--gloss] [--natural-gloss=eng] [--realize-map=<path>] [--guess[=true|false]] [--without <guid>[,<guid>...]] [--rule-costs[=N]] [--work-cap N|unbounded] [--word-mem-cap-mib N] [--word-timeout-ms N]".into());
+    let [grammar_path, word] = parsed.positionals() else {
+        unreachable!("the parser enforces parse's two positionals");
     };
 
     let mut diagnostic_slots = None;
     let (grammar, warnings, trace_metadata) = if let Some(options) = &diagnostic {
-        options.distinct_from(std::iter::once(grammar_path).chain(realize_map_arg.as_deref()))?;
+        options.distinct_from(
+            std::iter::once(grammar_path.as_str()).chain(realize_map_arg.as_deref()),
+        )?;
         let (loaded, slots) = load_diagnostic_grammar(grammar_path)?;
         diagnostic_slots = Some(slots);
         (
@@ -1412,14 +1220,6 @@ fn print_guessed_line(guess_requested: bool, guessed: bool) {
 
 /// The stderr marker for analyses guessed because the project, not the command line, enabled guessing.
 pub(crate) const GUESSED_NOTE: &str = "note: these analyses were guessed from a lexical pattern, not found in the lexicon; the project's GuessRoots setting enabled guessing, and --guess=false turns it off";
-
-/// `--guess` or `--guess=true` forces root guessing on, `--guess=false` forces it off.
-pub(crate) fn parse_guess_flag(arg: &str) -> Result<bool, String> {
-    match arg.strip_prefix("--guess=") {
-        None => Ok(true),
-        Some(value) => parse_bool_flag("--guess", value),
-    }
-}
 
 /// Applies an explicit `--guess`/`--guess=false`; without one the morpher keeps the project's `GuessRoots`.
 pub(crate) fn with_guess_override<'g>(
@@ -1692,23 +1492,6 @@ fn parse_batch_with_stats(
     Ok(results)
 }
 
-/// The value of option `name` in `arg`: the next argument for `--name value`, the rest for `--name=value`, `None` when `arg` is another option.
-pub(crate) fn option_value<'a>(
-    name: &str,
-    arg: &'a str,
-    it: &mut std::slice::Iter<'a, String>,
-) -> Result<Option<&'a str>, String> {
-    if arg == name {
-        let value = it
-            .next()
-            .ok_or_else(|| format!("{name} requires a value"))?;
-        return Ok(Some(value));
-    }
-    Ok(arg
-        .strip_prefix(name)
-        .and_then(|rest| rest.strip_prefix('=')))
-}
-
 /// The per-word diagnostic environment variables; `--prefilter` and `--result-cache` both refuse a run where one is set. `HC_ALLOC_STATS` counts only in an `alloc-trace` build.
 const DIAGNOSTIC_ENV: &[&str] = &[
     "HC_STEP_STATS",
@@ -1790,20 +1573,20 @@ fn run_batch_with_counter(
     args: &[String],
     parse_counter: &BatchParseCounter,
 ) -> Result<(), String> {
-    if batch_result_cache::requested(args) {
-        return batch_result_cache::run(args, parse_counter);
+    let parsed = cli_args::parse("batch", args)?;
+    if parsed.has("--result-cache") {
+        return batch_result_cache::run(&parsed, parse_counter);
     }
-    diagnostic::with_options(args, |args, diagnostic| {
-        run_batch_impl(args, parse_counter, diagnostic)
+    diagnostic::with_options(&parsed, |parsed, diagnostic| {
+        run_batch_impl(parsed, parse_counter, diagnostic)
     })
 }
 
 fn run_batch_impl(
-    args: &[String],
+    parsed: &cli_args::Parsed,
     parse_counter: &BatchParseCounter,
     diagnostic: Option<diagnostic::Options<'_>>,
 ) -> Result<(), String> {
-    let mut positional: Vec<&str> = Vec::new();
     let mut engine = None;
     let mut work_cap: WorkCap = DEFAULT_WORK_CAP;
     let mut word_mem_cap = Some(pg_parse::morpher::DEFAULT_WORD_MEM_CAP_BYTES);
@@ -1846,110 +1629,37 @@ fn run_batch_impl(
     let mut cache_path_arg: Option<String> = None;
     let mut stats_manifest_path_arg: Option<String> = None;
     let mut prefilter_mode = batch_prefilter::PrefilterMode::Off;
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--engine" => {
-                engine = Some(engine::Engine::parse(
-                    it.next().ok_or("--engine requires a value")?,
-                )?);
-            }
-            s if s.starts_with("--engine=") => {
-                engine = Some(engine::Engine::parse(&s["--engine=".len()..])?);
-            }
-            "--partials" => {
-                partials = parse_partials(it.next().ok_or("--partials requires a value")?)?;
-            }
-            s if s.starts_with("--partials=") => {
-                partials = parse_partials(&s["--partials=".len()..])?;
-            }
-            "--work-cap" => {
-                let value = it.next().ok_or("--work-cap requires a value")?;
-                work_cap = parse_work_cap(value)?;
-            }
-            s if s.starts_with("--work-cap=") => {
-                work_cap = parse_work_cap(&s["--work-cap=".len()..])?;
-            }
-            "--word-mem-cap-mib" => {
-                word_mem_cap =
-                    parse_word_mem_cap(it.next().ok_or("--word-mem-cap-mib requires a value")?)?;
-            }
-            s if s.starts_with("--word-mem-cap-mib=") => {
-                word_mem_cap = parse_word_mem_cap(&s["--word-mem-cap-mib=".len()..])?;
-            }
-            "--capture-cap-mib" => {
-                let v = it.next().ok_or("--capture-cap-mib requires a value")?;
-                capture_cap = parse_capture_cap(v)?;
-            }
-            s if s.starts_with("--capture-cap-mib=") => {
-                capture_cap = parse_capture_cap(&s["--capture-cap-mib=".len()..])?;
-            }
+    for flag in parsed.flags() {
+        let value = || flag.arg();
+        let number = |what: &str| -> Result<usize, String> {
+            value()
+                .parse()
+                .map_err(|_| format!("invalid {what}: {}", value()))
+        };
+        match flag.name {
+            "--engine" => engine = Some(engine::Engine::parse(value())?),
+            "--partials" => partials = parse_partials(value())?,
+            "--work-cap" => work_cap = parse_work_cap(value())?,
+            "--word-mem-cap-mib" => word_mem_cap = parse_word_mem_cap(value())?,
+            "--capture-cap-mib" => capture_cap = parse_capture_cap(value())?,
             "--word-timeout-ms" => {
-                let v = it.next().ok_or("--word-timeout-ms requires a value")?;
                 word_timeout_ms = Some(
-                    v.parse()
-                        .map_err(|_| format!("invalid --word-timeout-ms: {v}"))?,
+                    value()
+                        .parse()
+                        .map_err(|_| format!("invalid --word-timeout-ms: {}", value()))?,
                 );
             }
-            s if s.starts_with("--word-timeout-ms=") => {
-                let v = &s["--word-timeout-ms=".len()..];
-                word_timeout_ms = Some(
-                    v.parse()
-                        .map_err(|_| format!("invalid --word-timeout-ms: {v}"))?,
-                );
-            }
-            "--threads" => {
-                let v = it.next().ok_or("--threads requires a value")?;
-                threads = v.parse().map_err(|_| format!("invalid --threads: {v}"))?;
-            }
-            s if s.starts_with("--threads=") => {
-                let v = &s["--threads=".len()..];
-                threads = v.parse().map_err(|_| format!("invalid --threads: {v}"))?;
-            }
-            "--start" => {
-                let v = it.next().ok_or("--start requires a value")?;
-                start_idx = v.parse().map_err(|_| format!("invalid --start: {v}"))?;
-            }
-            s if s.starts_with("--start=") => {
-                let v = &s["--start=".len()..];
-                start_idx = v.parse().map_err(|_| format!("invalid --start: {v}"))?;
-            }
-            "--analyses" => {
-                let v = it.next().ok_or("--analyses requires a value")?;
-                analyses_path_arg = Some(v.clone());
-            }
-            s if s.starts_with("--analyses=") => {
-                analyses_path_arg = Some(s["--analyses=".len()..].to_string());
-            }
-            s if s == "--guess" || s.starts_with("--guess=") => {
-                guess_arg = Some(parse_guess_flag(s)?)
-            }
+            "--threads" => threads = number("--threads")?,
+            "--start" => start_idx = number("--start")?,
+            "--analyses" => analyses_path_arg = Some(value().to_string()),
+            "--guess" => guess_arg = parsed.boolean("--guess"),
             "--morph-spans" => morph_spans = true,
             "--retire" => {
-                let v = it.next().ok_or("--retire requires a value")?;
-                retire::merge_ids(&mut retire_arg, retire::parse_ids(v, "--retire")?);
+                retire::merge_ids(&mut retire_arg, retire::parse_ids(value(), "--retire")?);
             }
-            s if s.starts_with("--retire=") => {
-                retire::merge_ids(
-                    &mut retire_arg,
-                    retire::parse_ids(&s["--retire=".len()..], "--retire")?,
-                );
-            }
-            "--retire-out" => {
-                retire_out_arg = Some(it.next().ok_or("--retire-out requires a value")?.clone());
-            }
-            s if s.starts_with("--retire-out=") => {
-                retire_out_arg = Some(s["--retire-out=".len()..].to_string());
-            }
+            "--retire-out" => retire_out_arg = Some(value().to_string()),
             "--without" => {
-                let v = it.next().ok_or("--without requires a value")?;
-                retire::merge_ids(&mut without_arg, retire::parse_ids(v, "--without")?);
-            }
-            s if s.starts_with("--without=") => {
-                retire::merge_ids(
-                    &mut without_arg,
-                    retire::parse_ids(&s["--without=".len()..], "--without")?,
-                );
+                retire::merge_ids(&mut without_arg, retire::parse_ids(value(), "--without")?);
             }
             "--query-fields" => query_fields_flag = true,
             "--work-columns" => work_columns = true,
@@ -1959,48 +1669,18 @@ fn run_batch_impl(
             #[cfg(feature = "cost-calibration")]
             "--word-phase-marks" => word_phase_marks = true,
             "--stats" => stats_requested = true,
-            "--stats-profile" => {
-                stats_profile = Some(parse_stats_profile(
-                    it.next().ok_or("--stats-profile requires a value")?,
-                )?);
-            }
-            s if s.starts_with("--stats-profile=") => {
-                stats_profile = Some(parse_stats_profile(&s["--stats-profile=".len()..])?);
-            }
+            "--stats-profile" => stats_profile = Some(parse_stats_profile(value())?),
             "--stats-compact" => stats_compact = true,
             "--cache-pack" => cache_pack = true,
-            "--prefilter" => {
-                let v = it.next().ok_or("--prefilter requires a value")?;
-                prefilter_mode = batch_prefilter::PrefilterMode::parse(v)?;
+            "--prefilter" => prefilter_mode = batch_prefilter::PrefilterMode::parse(value())?,
+            "--always-enforce-final-templates" => {
+                always_enforce_final_templates_arg =
+                    parsed.boolean("--always-enforce-final-templates");
             }
-            s if s.starts_with("--prefilter=") => {
-                prefilter_mode = batch_prefilter::PrefilterMode::parse(&s["--prefilter=".len()..])?;
-            }
-            "--always-enforce-final-templates" => always_enforce_final_templates_arg = Some(true),
-            s if s.starts_with("--always-enforce-final-templates=") => {
-                always_enforce_final_templates_arg = Some(parse_bool_flag(
-                    "--always-enforce-final-templates",
-                    &s["--always-enforce-final-templates=".len()..],
-                )?);
-            }
-            "--cache" => {
-                let v = it.next().ok_or("--cache requires a value")?;
-                cache_path_arg = Some(v.clone());
-            }
-            s if s.starts_with("--cache=") => {
-                cache_path_arg = Some(s["--cache=".len()..].to_string());
-            }
-            "--stats-manifest" => {
-                let v = it.next().ok_or("--stats-manifest requires a value")?;
-                stats_manifest_path_arg = Some(v.clone());
-            }
-            s if s.starts_with("--stats-manifest=") => {
-                stats_manifest_path_arg = Some(s["--stats-manifest=".len()..].to_string());
-            }
-            s => {
-                reject_unknown_option("batch", s)?;
-                positional.push(s);
-            }
+            "--cache" => cache_path_arg = Some(value().to_string()),
+            "--stats-manifest" => stats_manifest_path_arg = Some(value().to_string()),
+            // The rejection-trace flags are read by `diagnostic::with_options`; `--result-cache` by its own path.
+            _ => {}
         }
     }
     if threads == 0 {
@@ -2024,11 +1704,8 @@ fn run_batch_impl(
             "per-word profiling diagnostics require --threads 1 (received --threads {threads})"
         ));
     }
-    let [grammar_path, words_path, out_path] = positional.as_slice() else {
-        return Err(
-            "usage: batch <grammar> <words.txt> <out.tsv> [--engine hc|fst] [--work-cap N|unbounded] [--word-mem-cap-mib N] [--capture-cap-mib N|unbounded] [--word-timeout-ms N] [--threads N] [--start N] [--analyses <path> [--morph-spans] [--query-fields]] [--result-cache <dir|auto> [--result-cache-max-mib N]] [--retire <guid>[,<guid>...] --retire-out <path>] [--without <guid>[,<guid>...]] [--guess[=true|false]] [--work-columns] [--cost-column] [--no-flush] [--phase-marks] [--stats [--stats-profile full|word-only] [--stats-compact] [--cache-pack]] [--cache <path>] [--stats-manifest <path>] [--always-enforce-final-templates[=true|false]] [--prefilter auto|on|off]"
-                .into(),
-        );
+    let [grammar_path, words_path, out_path] = parsed.positionals() else {
+        unreachable!("the parser enforces batch's three positionals");
     };
     if let Some(options) = &diagnostic {
         if prefilter_mode != batch_prefilter::PrefilterMode::Off
@@ -2043,15 +1720,16 @@ fn run_batch_impl(
             ));
         }
         options.distinct_from(
-            [*grammar_path, *words_path, *out_path]
+            [grammar_path, words_path, out_path]
                 .into_iter()
+                .map(String::as_str)
                 .chain(analyses_path_arg.as_deref()),
         )?;
     }
     if engine == Some(engine::Engine::Fst) {
         #[cfg(feature = "foma-tools")]
         {
-            fst_batch::validate(args, work_cap, word_mem_cap, capture_cap, threads)?;
+            fst_batch::validate(parsed, work_cap, word_mem_cap, capture_cap, threads)?;
             if prefilter_mode != batch_prefilter::PrefilterMode::Off {
                 return Err("--engine=fst requires --prefilter off".into());
             }
@@ -2912,18 +2590,20 @@ fn run_batch_impl(
 
 /// `generate <grammar> <root-morpheme-id> [other-morpheme-id ...]` keeps the positional HC-XML `<MorphemeId>` mode; `generate <grammar> --request <request.json>` resolves exact FieldWorks entry/MSA identities from an imported snapshot; `generate <grammar> --requests <file.jsonl|-> [--attested <words.txt>]` answers a JSONL batch of `serve` `generate` requests, marking each surface attested or not against the word list.
 fn run_generate(args: &[String]) -> Result<(), String> {
-    const USAGE: &str = "usage: generate <grammar> <root-morpheme-id> [other-morpheme-id ...] | generate <grammar> --request <request.json> | generate <grammar> --requests <requests.jsonl|-> [--attested <words.txt>] [--out <rows.jsonl> [--append]] [--max-rows N] [--start-line N] [--trace-all]";
-    let Some(grammar_path) = args.first() else {
-        return Err(USAGE.into());
-    };
+    let cli = cli_args::parse("generate", args)?;
+    let grammar_path = &cli.positionals()[0];
+    let ids = &cli.positionals()[1..];
 
-    if args.get(1).is_some_and(|arg| arg == "--requests") {
-        return run_generate_requests(grammar_path, &args[2..]);
-    }
-    if args.iter().skip(1).any(|arg| arg == "--requests") {
+    if cli.has("--request") && cli.has("--requests") {
         return Err(generate_request::GenerateRequestError::MixedSelectors.to_string());
     }
-    if let Some(flag) = args.iter().skip(1).find(|arg| {
+    if cli.has("--requests") {
+        if !ids.is_empty() {
+            return Err(generate_request::GenerateRequestError::MixedSelectors.to_string());
+        }
+        return run_generate_requests(grammar_path, &cli);
+    }
+    if let Some(flag) = cli.flags().iter().find(|g| {
         [
             "--attested",
             "--out",
@@ -2932,20 +2612,17 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             "--max-rows",
             "--start-line",
         ]
-        .contains(&arg.split('=').next().unwrap_or(""))
+        .contains(&g.name)
     }) {
-        return Err(format!("{flag} applies only to generate --requests"));
+        return Err(format!("{} applies only to generate --requests", flag.name));
     }
 
-    if args.get(1).is_some_and(|arg| arg == "--request") {
-        if args.len() == 2 {
-            return Err(generate_request::GenerateRequestError::RequestPathMissing.to_string());
-        }
-        if args.len() > 3 {
+    if let Some(request_path) = cli.value("--request") {
+        if !ids.is_empty() {
             return Err(generate_request::GenerateRequestError::MixedSelectors.to_string());
         }
         let request =
-            generate_request::read_request_file(&args[2]).map_err(|error| error.to_string())?;
+            generate_request::read_request_file(request_path).map_err(|error| error.to_string())?;
         let (grammar, warnings) = load_grammar(grammar_path)?;
         print_grammar_warnings(&warnings);
         let words = generate_request::generate_request_words(&grammar, &request)
@@ -2955,12 +2632,12 @@ fn run_generate(args: &[String]) -> Result<(), String> {
         }
         return Ok(());
     }
-    if args.iter().skip(1).any(|arg| arg == "--request") {
-        return Err(generate_request::GenerateRequestError::MixedSelectors.to_string());
-    }
 
-    let [_, root_id, other_ids @ ..] = args else {
-        return Err(USAGE.into());
+    let [root_id, other_ids @ ..] = ids else {
+        return Err(cli_args::usage(
+            "generate",
+            "give a <root-morpheme-id>, or --request, or --requests",
+        ));
     };
 
     let (grammar, warnings) = load_grammar(grammar_path)?;
@@ -2991,50 +2668,30 @@ fn run_generate(args: &[String]) -> Result<(), String> {
 }
 
 /// `generate <grammar> --requests <file.jsonl|->`: one `serve` `generate` request per input line, one `serve` response per output line on stdout, in input order. A bad line is an error row and the batch goes on; the exit status is 0 once every line is answered, and 1 only for a bad argument, an unreadable input, a grammar that fails to load or a failed write.
-fn run_generate_requests(grammar_path: &str, rest: &[String]) -> Result<(), String> {
-    let mut source: Option<&String> = None;
-    let (mut attested_path, mut out_path) = (None, None);
-    let (mut trace_all, mut append) = (false, false);
-    let (mut max_rows, mut start_line) = (None, 1usize);
-    // `--flag=value` and `--flag value` both work.
-    let split: Vec<String> = rest
-        .iter()
-        .flat_map(|arg| match arg.split_once('=') {
-            Some((flag, value)) if flag.starts_with("--") => {
-                vec![flag.to_string(), value.to_string()]
-            }
-            _ => vec![arg.clone()],
-        })
-        .collect();
-    let mut args = split.iter();
-    let count = |flag: &str, value: Option<&String>| -> Result<usize, String> {
-        value
-            .and_then(|v| v.parse::<usize>().ok())
-            .filter(|n| *n >= 1)
-            .ok_or_else(|| format!("{flag} requires a positive integer"))
+fn run_generate_requests(grammar_path: &str, cli: &cli_args::Parsed) -> Result<(), String> {
+    let source = cli
+        .value("--requests")
+        .expect("run_generate dispatches here on --requests");
+    let attested_path = cli.value("--attested");
+    let out_path = cli.value("--out");
+    let (trace_all, append) = (cli.has("--trace-all"), cli.has("--append"));
+    let count = |flag: &str| -> Result<Option<usize>, String> {
+        cli.value(flag)
+            .map(|v| {
+                v.parse::<usize>()
+                    .ok()
+                    .filter(|n| *n >= 1)
+                    .ok_or_else(|| format!("{flag} requires a positive integer"))
+            })
+            .transpose()
     };
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--attested" => {
-                attested_path = Some(args.next().ok_or("--attested requires a path")?);
-            }
-            "--out" => out_path = Some(args.next().ok_or("--out requires a path")?),
-            "--trace-all" => trace_all = true,
-            "--append" => append = true,
-            "--max-rows" => max_rows = Some(count("--max-rows", args.next())?),
-            "--start-line" => start_line = count("--start-line", args.next())?,
-            _ if source.is_none() => source = Some(arg),
-            _ => return Err(generate_request::GenerateRequestError::MixedSelectors.to_string()),
-        }
-    }
-    let Some(source) = source else {
-        return Err("--requests requires a path to a JSONL file, or - for stdin".to_string());
-    };
+    let max_rows = count("--max-rows")?;
+    let start_line = count("--start-line")?.unwrap_or(1);
     if append && out_path.is_none() {
         return Err("--append applies only with --out".to_string());
     }
     let attested = attested_path
-        .map(|path| serve_generate::load_attested_file(path))
+        .map(serve_generate::load_attested_file)
         .transpose()?;
     // Open the input before loading, so a missing file fails fast.
     let input: Box<dyn std::io::BufRead> = if source == "-" {
@@ -3078,7 +2735,7 @@ fn run_generate_requests(grammar_path: &str, rest: &[String]) -> Result<(), Stri
                 generate_batch::run_requests(&grammar, &morpher, &config, input, &mut writer)
                     .map_err(|e| format!("generate --requests: {e}"))?;
             std::io::Write::flush(&mut writer).map_err(|e| format!("generate --requests: {e}"))?;
-            println!("{}", summary.render(out_path.map(String::as_str)));
+            println!("{}", summary.render(out_path));
             summary
         }
         None => {

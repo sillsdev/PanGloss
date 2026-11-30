@@ -55,7 +55,7 @@ pub(crate) fn run_grammar_health_with_limits(
     #[cfg(feature = "foma-tools")]
     let mut fst_config = pg_foma::construction::FstCompileConfig::default();
     let mut fst_report: Option<serde_json::Value> = None;
-    let mut positionals = Vec::new();
+    let cli = crate::cli_args::parse("grammar-health", args)?;
     let mut fieldworks_project = None;
     let mut log_guids = false;
     let mut fst = false;
@@ -66,96 +66,42 @@ pub(crate) fn run_grammar_health_with_limits(
     let mut fst_check_error = None;
     let mut coverage = Coverage::Budget(limits.work_budget);
     let mut artifacts = ArtifactArgs::default();
-    let mut index = 0;
-    while index < args.len() {
+    for flag in cli.flags() {
+        let value = flag.value.as_deref().unwrap_or_default();
         #[cfg(feature = "foma-tools")]
-        if fst_config.parse_option(args, &mut index)? {
+        if pg_foma::construction::FstCompileConfig::is_option(flag.name) {
+            fst_config.apply_option(flag.name, value)?;
             fst = true;
             continue;
         }
-        match args[index].as_str() {
+        match flag.name {
             "--fst" => {
                 if !cfg!(feature = "foma-tools") {
                     return Err("--fst requires a build with the foma-tools feature".to_string());
                 }
                 fst = true;
-                index += 1;
             }
-            "--shadowed" => {
-                shadowed = true;
-                index += 1;
-            }
-            "--include-selectable" => {
-                include_selectable = true;
-                index += 1;
-            }
-            "--log-guids" => {
-                log_guids = true;
-                index += 1;
-            }
+            "--shadowed" => shadowed = true,
+            "--include-selectable" => include_selectable = true,
+            "--log-guids" => log_guids = true,
             "--fw-project" => {
-                let value = args
-                    .get(index + 1)
-                    .ok_or_else(|| "--fw-project requires a project name".to_string())?;
-                if value.starts_with("--") || value.trim().is_empty() {
-                    return Err("--fw-project requires a nonempty project name".to_string());
-                }
-                fieldworks_project = Some(value.as_str());
-                index += 2;
-            }
-            "--snapshot-out" => {
-                artifacts.snapshot_out = Some(path_value(args, index, "--snapshot-out")?);
-                index += 2;
-            }
-            "--facts-out" => {
-                artifacts.facts_out = Some(path_value(args, index, "--facts-out")?);
-                index += 2;
-            }
-            "--facts-context" => {
-                artifacts.facts_context = Some(path_value(args, index, "--facts-context")?);
-                index += 2;
-            }
-            "--facts-light" => {
-                artifacts.facts_light = true;
-                index += 1;
-            }
-            "--stored-analyses" => {
-                let value = args
-                    .get(index + 1)
-                    .ok_or_else(|| "--stored-analyses requires bounded, all or off".to_string())?;
-                coverage = Coverage::parse(value, limits)?;
-                index += 2;
-            }
-            arg if arg.starts_with("--stored-analyses=") => {
-                coverage = Coverage::parse(arg.trim_start_matches("--stored-analyses="), limits)?;
-                index += 1;
-            }
-            arg if arg.starts_with("--fw-project=") => {
-                let value = arg.trim_start_matches("--fw-project=");
                 if value.trim().is_empty() {
                     return Err("--fw-project requires a nonempty project name".to_string());
                 }
                 fieldworks_project = Some(value);
-                index += 1;
             }
-            arg if arg.starts_with("--") => {
-                return Err(format!("unknown option: {arg}"));
-            }
-            arg => {
-                positionals.push(arg);
-                index += 1;
-            }
+            "--snapshot-out" => artifacts.snapshot_out = Some(value),
+            "--facts-out" => artifacts.facts_out = Some(value),
+            "--facts-context" => artifacts.facts_context = Some(value),
+            "--facts-light" => artifacts.facts_light = true,
+            "--stored-analyses" => coverage = Coverage::parse(value, limits)?,
+            _ => {}
         }
     }
-    let (grammar_path, out_path) = match positionals.as_slice() {
-        [grammar] => (*grammar, None),
-        [grammar, output] => (*grammar, Some(*output)),
-        _ => {
-            return Err(
-                "usage: grammar-health <grammar> [<out.json>] [--fw-project <project>] [--log-guids] [--stored-analyses bounded|all|off] [--fst] [--shadowed [--include-selectable]] [--snapshot-out <snapshot.json>] [--facts-out <facts.sqlite> --facts-context <context.json> [--facts-light]]"
-                    .to_string(),
-            );
-        }
+    let (grammar_path, out_path) = match cli.positionals() {
+        [grammar] => (grammar.as_str(), None),
+        [grammar, output] => (grammar.as_str(), Some(output.as_str())),
+        _ => unreachable!("the parser enforces grammar-health's positionals"),
     };
 
     if include_selectable && !shadowed {
@@ -377,13 +323,6 @@ struct ArtifactArgs<'a> {
     facts_out: Option<&'a str>,
     facts_context: Option<&'a str>,
     facts_light: bool,
-}
-
-fn path_value<'a>(args: &'a [String], index: usize, flag: &str) -> Result<&'a str, String> {
-    match args.get(index + 1) {
-        Some(value) if !value.starts_with("--") && !value.trim().is_empty() => Ok(value),
-        _ => Err(format!("{flag} requires a path")),
-    }
 }
 
 impl ArtifactArgs<'_> {
