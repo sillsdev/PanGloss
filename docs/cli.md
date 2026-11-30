@@ -3,7 +3,7 @@
 This page is the reference for the `pangloss` command line. The README has a quick start. Every
 command and flag is listed by `pangloss --describe`; [INTERFACES.md](formats/INTERFACES.md) is the
 inventory with versions and callers. Usage lines below were checked against
-`rust/crates/pg-cli/src/main.rs` at version 0.35.7.
+`pangloss --describe`. They show common options only; `--describe` is the complete list.
 
 ## Discovering the CLI's own surface
 
@@ -134,6 +134,8 @@ stdin and stdout (protocol 2, see [serve-protocol.md](formats/serve-protocol.md)
 are `parse` (with `traceDetails`, `ruleTrace` and `ruleCosts`), `generate` (with `morphSpans`),
 `inventory`, `match`, `effects` and `shutdown`. `pangloss --describe` lists them under
 `interfaces.serveOps`.
+
+Serve flags: `--work-cap N|unbounded`, `--word-mem-cap-mib N`, `--word-timeout-ms N`, `--guess[=true|false]` and `--timing`.
 
 ## Import a grammar
 

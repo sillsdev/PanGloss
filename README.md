@@ -1,16 +1,14 @@
 # PanGloss
 
 PanGloss parses words with a FieldWorks (FLEx) grammar. Give it a project file and a word list and
-it returns each word's morphemes and glosses. The analyses are the same ones FieldWorks' HermitCrab
-parser gives, checked against the C# original by a shared conformance suite. Motif uses it as its
-parser.
-<!-- TODO(benchmark): wall-clock speedup vs HermitCrab, dated -->
+it returns each word's morphemes and glosses. PanGloss is a Rust port of FieldWorks' HermitCrab parser. It is checked against the C# parser with a shared conformance suite, and the known differences are
+listed in [docs/divergences/](docs/divergences/README.md). Motif uses it as its parser.
 
 ## Quick start
 
 Download a release binary from the GitHub releases page (`pangloss-linux-x64`,
-`pangloss-win-x64.exe`; see [releasing](docs/development/releasing.md)). The commands below use the
-syntax in the CLI source at version 0.35.7.
+`pangloss-win-x64.exe`; see [releasing](docs/development/releasing.md)). The commands below show
+common options only; `pangloss --describe` is the complete list.
 
 ```
 pangloss parse project.fwdata kufuna --gloss          # one word
