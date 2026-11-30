@@ -46,8 +46,9 @@ version or changelog refusal, 34 existing tag, 35 push or PR failure.
 If `-Prepare` fails after it created `release/vX.Y.Z` (exit 32 or 33), the tree may be dirty on that branch.
 Restore it, switch back (`git switch -`), and delete the local branch (`git branch -D release/vX.Y.Z`) before re-running.
 
-The merge to `main` starts Rust CI. The tag push starts `.github/workflows/release.yml`, which waits for
-Rust CI on that commit. Before building, release preflight confirms the tag commit is reachable
+The merge queue runs Rust CI on the commit that lands on `main` (there is no separate run on the push). The tag push
+starts `.github/workflows/release.yml`, which waits for that run (a `merge_group` run, or a `push` run for a commit
+that bypassed the queue). Before building, release preflight confirms the tag commit is reachable
 from `origin/main`, the tag is annotated and matches the workspace version, `Cargo.lock` passes
 locked metadata validation, and the changelog has the version section. The workflow then runs
 `rust-gates.yml` with release gates, builds and smoke-checks Windows x64 and Linux x64, checks the six release files and SHA-256 values,

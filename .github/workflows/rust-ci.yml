@@ -1,12 +1,15 @@
 name: Rust CI
 
+# No `push` trigger: with the merge queue the commit that lands on main is the commit the queue's own run
+# tested (`merge_group` head_sha == the pushed SHA), so a push run repeated the whole gate set on an
+# identical tree. Coverage (formerly the push-only job) is in coverage.yml; release preflight reads the
+# merge_group run.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
-  # Merge queue: every required job runs and reports here (no draft skip, no coverage).
+  # Merge queue: every required job runs and reports here (no draft skip). This is the run on the commit
+  # that lands on main.
   merge_group:
     types: [checks_requested]
 
@@ -19,9 +22,8 @@ env:
 
 # One run per pull request: a new push cancels the superseded run. Runs on main are never cancelled.
 # A merge group keys on its own queue ref and never cancels: each group's run is the final gate for it.
-# Pushes key on the commit, so a queued run for one commit is never replaced by a later one (release
-# preflight waits for the run on its exact commit). The reusable rust-gates.yml sets no group: inside a
-# called workflow github.workflow is the caller's name, so the same group would deadlock the caller.
+# Release preflight finds the merge group's run by the commit that lands on main. The reusable
+# rust-gates.yml sets no group: inside a called workflow github.workflow is the caller's name, so the same group would deadlock the caller.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.merge_group.head_ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -29,7 +31,7 @@ concurrency:
 jobs:
   # Decides whether the diff holds anything beyond docs. A skipped job reports success to branch
   # protection, so the jobs below skip on `code != true` instead of the workflow using `paths-ignore`
-  # (a workflow that never starts leaves its required checks pending forever). Pushes to main always run.
+  # (a workflow that never starts leaves its required checks pending forever).
   changes:
     name: changes
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true }}
@@ -194,35 +196,3 @@ jobs:
           set -o pipefail
           cargo test --profile pg-test-opt -p pg-cli --test all --locked -- result_cache_cli | tee result-cache.log
           grep -q 'test result: ok\. 4 passed' result-cache.log
-
-  coverage:
-    name: coverage (codecov)
-    # Pushes to main only: it is not a required check and was the most often failing job on PRs (#378).
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    # Same claim as the `test` job: this step runs the same default suite, so it needs the same scope.
-    env:
-      PANGLOSS_CONFORMANCE_SCOPE: all
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          # See the `test` job's checkout step: `cargo llvm-cov --workspace` below also runs the
-          # default (non-ignored) suite, which includes the conformance-dependent unit
-          # tests that need the suite in `conformance/` (fetched by the next step) to pass.
-          submodules: true
-      - name: Fetch the conformance suite
-        uses: ./.github/actions/conformance-suite
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: llvm-tools-preview
-      - uses: taiki-e/install-action@cargo-llvm-cov
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-      # Same profile as the `test` job, for the same reason: unoptimized, this suite does not finish.
-      - run: cargo llvm-cov --workspace --profile pg-test-opt --no-fail-fast --lcov --output-path lcov.info
-      - uses: codecov/codecov-action@v4
-        with:
-          files: rust/lcov.info
-          token: ${{ secrets.CODECOV_TOKEN }}
-          fail_ci_if_error: false

@@ -103,7 +103,7 @@ the `conformance/` path prefix the v1 manifest carried.
 The C# driver at the previous oracle pin (`aab4c598`) had a `WordsYamlLoader` that allowed `claimed_cells`
 and no `claims`, so every path that ran the driver over the real suite stopped on the first file. The
 current pin, descended from `4d9b454d`, accepts `claims` (and requires a `note` per word and a `rules` list per parse), so
-`run-conformance.sh`, the `conformance-ci` workflow, `preland.ps1`'s conformance check and
+`run-conformance.sh`, the `build + test` job's conformance step in `rust-gates.yml`, `preland.ps1`'s conformance check and
 `oracle-conformance.ps1 -Scope all` run over the real suite. PanGloss passes only `--fixtures` to the
 driver, never the manifest flags, so the v2 manifest is not a second break.
 PanGloss's own Rust loader (`pg-conformance-fixtures`) reads `claims`.
