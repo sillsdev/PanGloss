@@ -16,7 +16,7 @@ PanGloss is delivered in several capability profiles:
 - **Inference** — browser/WASM, word processors, and native C hosts load a precompiled one-file
   analysis package for bounded analysis, spell checking, and glossing.
 - **Native build and diagnostics** — FieldWorks and AI frameworks use the C ABI or CLI to import
-  grammars, compile FST packages, audit compiler health, and assess grammar revisions with `pg-assess`.
+  grammars, compile FST packages, audit compiler health, and read existing assessment artifacts with the `pg-assess` library.
 - **Reference development tooling** — source in this repository can compare selected words with the
   pinned C# Machine HermitCrab oracle for HC XML. It supports conformance investigation but is not
   distributed in the Runtime or SDK.
@@ -43,7 +43,7 @@ PanGloss treats a linguistic grammar like source code:
 | Build | Compile an FST and bind matching Rust-HermitCrab data |
 | Compiler output | A build report with FST warnings, errors, thresholds, and resource evidence |
 | Test | Run a caller-supplied word set against that compiled model |
-| Test output | An immutable assessment report; use `pg-assess` to compare reports and review a grammar delta |
+| Test output | An immutable assessment report; the `pg-assess` library and schemas process existing artifacts (the `compare`, `golden-diff` and `investigate` commands were removed) |
 | Release | Optionally write one `.pgpack` PanGloss Language Pack |
 | Deploy | Load the Language Pack into PanGloss Runtime |
 
@@ -243,7 +243,11 @@ human- and AI-readable workflow, report semantics, drill-down filters, machine-r
 interpretation cautions.
 
 The immutable SQLite contract is documented in
-[Grammar facts format](docs/grammar-facts-format.md); schema v7 can attach one validated frozen batch run.
+[Grammar facts format](docs/grammar-facts-format.md); schema v10 (`FACT_SCHEMA_VERSION`) can attach one validated frozen batch run.
+
+## `serve` operations
+
+`pangloss serve` is a resident parser speaking JSONL on stdin and stdout (protocol 2, see [serve-protocol.md](docs/formats/serve-protocol.md)). Its operations are `parse` (with `traceDetails`, `ruleTrace` and `ruleCosts`), `generate` (with `morphSpans`), `inventory`, `match`, `effects` and `shutdown`. `pangloss --describe` lists them under `interfaces.serveOps`; [INTERFACES.md](docs/formats/INTERFACES.md) is the inventory.
 
 ## Discovering the CLI's own surface
 
@@ -265,7 +269,7 @@ for pinning an external test double to the real CLI surface rather than to prose
   suite), fetched at the commit in `conformance.commit` by `rust/tools/conformance.ps1`; gitignored.
 - `machine/` — the `sillsdev/machine` submodule, pinned for the C# `hc.dll` founding oracle that
   replays the suite; it no longer holds the fixtures.
-- `samples/data/` — reference grammars (Amharic, Indonesian, Sena). **Local-only and
+- `samples/data/` — reference grammars (for example Amharic, Indonesian, Sena, Aweti and Mbugwe; the set varies by machine). **Local-only and
   gitignored** (real language data is never committed); the test suite skips corpus tests
   when they're absent.
 - `docs/` — active plans (`docs/fst-plan/`, `docs/fwdata-import-plan.md`,
