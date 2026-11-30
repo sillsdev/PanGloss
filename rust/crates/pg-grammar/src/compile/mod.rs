@@ -1446,10 +1446,7 @@ pub(crate) struct Acc {
     pub slot_rules: HashMap<String, Vec<MRuleId>>,
 }
 
-/// The best available string for a `WsForm` list: prefer `preferred_ws`, else the first entry.
-/// Mirrors HCLoader's `BestAnalysisAlternative`/`VernacularDefaultWritingSystem`/
-/// `BestVernacularAlternative` fallback conventions, which this snapshot format flattens to "the
-/// writing system the project declared as default, else whatever's there" (`docs/snapshot-format.md`).
+/// The best available string for a `WsForm` list: prefer `preferred_ws`, else the first entry, as `BestAnalysisAlternative`/`BestVernacularAlternative` do. Allomorph forms use `default_ws_form`, which has no fallback.
 pub(crate) fn best_ws<'a>(
     forms: &'a [pg_snapshot::WsForm],
     preferred_ws: Option<&str>,
@@ -1460,6 +1457,16 @@ pub(crate) fn best_ws<'a>(
         }
     }
     forms.first().map(|f| f.form.as_str())
+}
+
+/// The form in the project's default vernacular writing system only, as HCLoader reads
+/// `VernacularDefaultWritingSystem.Text`; `None` when that alternative is absent, never another writing system.
+pub(crate) fn default_ws_form<'a>(
+    forms: &'a [pg_snapshot::WsForm],
+    default_ws: Option<&str>,
+) -> Option<&'a str> {
+    let ws = default_ws?;
+    forms.iter().find(|f| f.ws == ws).map(|f| f.form.as_str())
 }
 
 /// FieldWorks' headword: the citation form, else the lexeme form (always the last allomorph).

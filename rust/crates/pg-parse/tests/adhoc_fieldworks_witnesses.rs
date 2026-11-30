@@ -106,6 +106,14 @@ fn fieldworks_witness_of_do_not_use_for_parsing_matches_the_unflagged_oracle() {
 }
 
 #[test]
+fn fieldworks_witness_of_default_vernacular_only_forms_matches_the_oracle() {
+    // The project has `fx` (default) and `fs` writing systems; the fs-only stem and suffix must be dropped as HCLoader drops them (#594).
+    let project: &[u8] = include_bytes!("data/vernacular-default-ws-only/project.fwdata");
+    assert!(String::from_utf8_lossy(project).contains("<Uni>fx</Uni>\n<Uni>fs</Uni>"));
+    assert_bundled_witness_agrees("vernacular-default-ws-only", project);
+}
+
+#[test]
 fn fieldworks_witness_of_complex_form_ref_variant_matches_the_oracle() {
     assert_bundled_witness_agrees(
         "variant-complex-form-ref-senseless-entry",

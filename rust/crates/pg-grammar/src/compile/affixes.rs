@@ -601,7 +601,8 @@ fn build_circumfix_allomorphs(
     let mut out = Vec::new();
     for prefix in &prefixes {
         let prefix_form = super::format_form(
-            super::best_ws(&prefix.forms, ctx.default_vernacular_ws.as_deref()).unwrap_or(""),
+            super::default_ws_form(&prefix.forms, ctx.default_vernacular_ws.as_deref())
+                .unwrap_or(""),
         );
         // HCLoader.cs:1055-1069: only the prefix half's classes, and only under an inflectional MSA.
         let (prefix_infl_mpr, mut prefix_outcomes) =
@@ -621,7 +622,8 @@ fn build_circumfix_allomorphs(
             ctx.considered(expansion.clone());
             ctx.selected(expansion.clone());
             let suffix_form = super::format_form(
-                super::best_ws(&suffix.forms, ctx.default_vernacular_ws.as_deref()).unwrap_or(""),
+                super::default_ws_form(&suffix.forms, ctx.default_vernacular_ws.as_deref())
+                    .unwrap_or(""),
             );
             let lead = match insert_segments(&format!("{prefix_form}+"), ctx) {
                 Ok(a) => a,
@@ -887,7 +889,7 @@ pub(crate) fn collect_text_uses(snapshot: &Snapshot, recorder: &mut SelectionRec
 }
 
 fn literal_form(allo: &Allomorph, preferred_ws: Option<&str>) -> String {
-    super::format_form(super::best_ws(&allo.forms, preferred_ws).unwrap_or(""))
+    super::format_form(super::default_ws_form(&allo.forms, preferred_ws).unwrap_or(""))
 }
 
 /// Checks the selected affix form and reports why a selected allomorph cannot become a rule form.
@@ -1185,7 +1187,7 @@ fn build_affix_allomorphs_for(
         .collect();
 
     // C# reads the form as written (HCLoader.cs:1493), not through `FormatForm`.
-    let raw_form = super::best_ws(&allo.forms, ctx.default_vernacular_ws.as_deref())
+    let raw_form = super::default_ws_form(&allo.forms, ctx.default_vernacular_ws.as_deref())
         .unwrap_or("")
         .trim();
     let bracket_form = !matches!(shape, Shape::Infix) && reduplication::is_bracket_form(raw_form);

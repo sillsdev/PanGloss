@@ -1,0 +1,36 @@
+# oracle-provenance: founding-oracle machine-commit=ba6dfa106feaee1b6f6dd1529a0644053d9dd145 verified-date=2026-11-30
+# Replayed on hc.dll (hc-conformance self-check at the Machine pin): the rows below are the oracle's own output on grammar.xml.
+# Synthetic; no real language. grammar.xml is what HCLoader emits for fieldworks/project.fwdata (two vernacular writing
+# systems, fx default, fs second): an allomorph whose fx form is empty is skipped (IsValidLexEntryForm, IsValidRuleForm),
+# so the fs-only stem da and fs-only suffix -da are not in the grammar. HC-XML carries no writing systems, so this replay
+# cannot see the project; the project stays in PanGloss because the suite requires a LibLCM-authored witness; it is replayed in pg-parse/tests/adhoc_fieldworks_witnesses.rs.
+language: VernacularDefaultWsOnly
+inspired_by: ["an allomorph with no form in the default vernacular writing system is dropped, not parsed from another writing system's form"]
+sources: ["HCLoader.cs:549-560 (IsValidRuleForm)", "HCLoader.cs:592-598 (IsValidLexEntryForm)"]
+requires: []
+fieldworks_producible: true
+words:
+  - word: ba
+    note: >-
+      Control: the stem has an fx (default) form, so it is loaded.
+    parses:
+      - signature: "BA|ba"
+        rules: []
+        exercises: ["AffixProcessRule: prefix/suffix/circumfix/infix"]
+  - word: bata
+    note: >-
+      Control: the suffix -ta has an fx form, so it is loaded and attaches to ba.
+    parses:
+      - signature: "BA+TA|bata"
+        rules: [mrTa]
+        exercises: ["AffixProcessRule: prefix/suffix/circumfix/infix"]
+  - word: da
+    note: >-
+      The stem da has an fs form only; HCLoader skips it, so no analysis. A loader that falls back to the fs form parses BA-less DA.
+    expect_fail: true
+    exercises: ["AffixProcessRule: prefix/suffix/circumfix/infix"]
+  - word: bada
+    note: >-
+      The suffix -da has an fs form only; HCLoader skips it, so ba+da has no analysis.
+    expect_fail: true
+    exercises: ["AffixProcessRule: prefix/suffix/circumfix/infix"]
