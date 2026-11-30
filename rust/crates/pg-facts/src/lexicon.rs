@@ -243,7 +243,7 @@ pub(crate) fn insert_gates(
     Ok(())
 }
 
-/// Publishes variant links and their types. A complex-form ref is published too when its entry has no senses, because the compiler (like `HCLoader`) builds every entry ref of a sense-less entry as a variant; it has no types.
+/// Publishes one `entry_ref` row per entry ref, then variant links and their types. A complex-form ref is published too when its entry has no senses, because the compiler (like `HCLoader`) builds every entry ref of a sense-less entry as a variant; it has no types.
 pub(crate) fn insert_entry_variants(
     tx: &Transaction<'_>,
     snapshot: &Snapshot,
@@ -264,11 +264,34 @@ pub(crate) fn insert_entry_variants(
         .collect::<Result<BTreeSet<_>, _>>()?;
     for entry in &snapshot.lexicon.entries {
         let variant_entry_guid = checked_guid(&entry.guid, "lexicon.entries.guid")?;
-        for entry_ref in &entry.entry_refs {
-            if matches!(entry_ref, EntryRef::ComplexForm { .. }) && !entry.senses.is_empty() {
+        for (ref_ordinal, entry_ref) in entry.entry_refs.iter().enumerate() {
+            let guid = entry_ref.guid();
+            let (ref_kind, complex_type_count) = match entry_ref {
+                EntryRef::Variant { .. } => ("variant", 0),
+                EntryRef::ComplexForm {
+                    complex_entry_types,
+                    ..
+                } => ("complex_form", complex_entry_types.len()),
+            };
+            let published_as_variant =
+                !(matches!(entry_ref, EntryRef::ComplexForm { .. }) && !entry.senses.is_empty());
+            crate::sql::execute(
+                tx,
+                "INSERT INTO entry_ref(entry_guid, ref_guid, ordinal, ref_kind, component_count, variant_type_count, complex_type_count, published_as_variant) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    variant_entry_guid,
+                    checked_guid(guid, "entryRef.guid")?,
+                    ref_ordinal as i64,
+                    ref_kind,
+                    entry_ref.component_lexemes().len() as i64,
+                    entry_ref.variant_entry_types().len() as i64,
+                    complex_type_count as i64,
+                    i64::from(published_as_variant),
+                ],
+            )?;
+            if !published_as_variant {
                 continue;
             }
-            let guid = entry_ref.guid();
             let component_lexemes = entry_ref.component_lexemes();
             let variant_entry_types = entry_ref.variant_entry_types();
             let ref_guid = checked_guid(guid, "entryRef.guid")?;

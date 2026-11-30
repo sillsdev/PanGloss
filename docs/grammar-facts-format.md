@@ -1,7 +1,7 @@
-# PanGloss grammar facts format (v9)
+# PanGloss grammar facts format (v10)
 
 **Format:** `pangloss-grammar-facts`. **SQLite application ID:** `1346848321` (`0x50474641`, `PGFA`).
-**Schema version:** `9`. The executable DDL is [schema.sql](../rust/crates/pg-facts/src/schema.sql).
+**Schema version:** `10`. The executable DDL is [schema.sql](../rust/crates/pg-facts/src/schema.sql).
 
 ## Changes from v4
 
@@ -85,7 +85,7 @@ table by table, using the lists below.
 
 **Added tables**
 
-- Entries and gates: `allomorph_gate`, `entry_variant`, `entry_variant_type`, `stem_name`,
+- Entries and gates: `allomorph_gate`, `entry_ref`, `entry_variant`, `entry_variant_type`, `stem_name`,
   `stem_name_region`, `exception_feature`, `lex_entry_infl_type`, `lex_entry_infl_type_slot`.
 - Morphology and compounds: `affix_process_input`, `affix_process_output`, `compound_rule`,
   `compound_rule_side`, `compound_rule_exception_feature`, `category_ancestor`,
@@ -94,6 +94,13 @@ table by table, using the lists below.
 - Compiled output and references: `compiled_output`, `object_state`, `statement_reference`.
 
 Each added table is described under Tables, with its key, columns and section.
+
+## Changes from v9
+
+Schema v10 increments `artifact_meta.schema_version` and `PRAGMA user_version` from 9 to 10. It adds
+`entry_ref`, one row per `LexEntryRef` of every entry, so a ref with no component or no type, and a complex-form
+ref on an entry with senses, are visible. No other table changes. No v9 reader remains: a v9 consumer
+cannot find those refs.
 
 ## Changes from v8
 
@@ -269,7 +276,7 @@ The `artifact_meta` singleton records:
 | `model_fingerprint` | `pg_assess::model_fingerprint(SourceKind::Snapshot, source, compiler_version)`. It covers canonical source JSON, including conversion provenance, and compiler version. |
 | `baseline_token_json`, `baseline_key`, `input_kind`, `dry_run_digest` | The caller-supplied evidence context and its identity. |
 | `compile_options_json`, `compile_options_sha256` | The production default options with `SemanticLossPolicy::Refuse`. Provisional definitions are unconditional and have no option. |
-| `compile_status`, `complete` | `completed` or `refused`; `complete=1` means every row promised by the v9 schema, less what a [light file](#light-files) declares it omits, was written and verified. It does not mean every section is available. |
+| `compile_status`, `complete` | `completed` or `refused`; `complete=1` means every row promised by the v10 schema, less what a [light file](#light-files) declares it omits, was written and verified. It does not mean every section is available. |
 | `light_omissions` | Present only in a light file: JSON list of the omitted tables and rows. |
 | `run_manifest_sha256` | Nullable SHA-256 of the exact accepted stats manifest bytes. NULL when no stats run was requested. |
 
@@ -320,7 +327,7 @@ still means the write finished and verified; it does not say nothing was omitted
 stop at `complete=1`. `load_accounting` is `partial` with reason `light` because it covers the
 `load_fact` family and its rows are cut; its accounting figures are still computed from provenance
 and the compiler's decisions, not from the rows a light file leaves out, so the answer to "were all
-decisions recorded" does not change. A light file is schema v9 and shares `application_id` and
+decisions recorded" does not change. A light file is schema v10 and shares `application_id` and
 `user_version` with a full file.
 
 `statement_reference` in a light file reads as incomplete through its sources: `entries` and `load_accounting` are
@@ -331,7 +338,7 @@ the omitted subject kinds or stages needs a full file.
 
 ## Sections
 
-`artifact_section` has exactly one row for each v9 section. `status` is `complete`, `partial`,
+`artifact_section` has exactly one row for each v10 section. `status` is `complete`, `partial`,
 `unavailable`, or `not_requested`. Readers must check it before treating an absent table or empty
 query result as an empty grammar.
 
@@ -371,7 +378,7 @@ category, class, slot, MSA, allomorph and prohibition references remain visible.
 | Table | Key and columns |
 |---|---|
 | `artifact_meta` | `singleton`, `application_id`, `schema_version`, `format`, `writer_version`, `compiler_version`, `source_revision`, `build_identity`, `snapshot_format`, `snapshot_version`, `provenance_schema_version`, `source_inventory_status`, `source_sha256`, `grammar_hash`, `model_fingerprint`, `baseline_token_json`, `baseline_key`, `input_kind`, `dry_run_digest`, `compile_options_json`, `compile_options_sha256`, `compile_status`, `complete`, and `run_manifest_sha256`, plus `light_omissions` in a light file. One singleton row; each column is described under Identity and publication. |
-| `artifact_section` | `section`, `status`, `source_scope`, and nullable `reason_code`. One row per v9 section; see Sections. |
+| `artifact_section` | `section`, `status`, `source_scope`, and nullable `reason_code`. One row per v10 section; see Sections. |
 | `compiled_output` | `output_id`, `kind`, `key`, nullable `owner_output_id`, nullable `stratum_key`, `bucket`, nullable `compiled_order`, `identity_quality`, and the allomorph shape columns `realization_kind`, `has_phone_condition`, `has_morph_gate`, `gate_signature`, and `is_unconditioned`. Column meanings are under Compiled output keys. |
 | `object_state` | `subject_kind`, `subject_guid`, `final_stage`, nullable `loaded`, `dispositions`, and `primary_reason`, derived by the rule under Final object state. |
 | `category_ancestor` | `category_guid`, `ancestor_guid`, and `depth`; the ancestor closure described under Final object state. |
@@ -408,7 +415,8 @@ category, class, slot, MSA, allomorph and prohibition references remain visible.
 | `lex_entry_infl_type` | `guid`, `name`, `abbreviation`, and nullable `fs_id` for the type's inflection features (owner `inflType`, role `features`). Gloss prepend and append are display-only and not published. |
 | `lex_entry_infl_type_slot` | `(infl_type_guid, ordinal)`, `slot_guid`; the slots the irregular form fills, in source order. The slot has no foreign key. |
 | `sense` | `sense_guid`, owning `entry_guid`, nullable source `msa_guid`. The MSA target is not a foreign key. |
-| `entry_variant` | `(variant_entry_guid, ref_guid, ordinal)`, `component_guid`, and `component_kind` (`entry`, `sense`, or `unresolved`). Each row is one component lexeme of a variant link (`LexEntryRef` with variant types); a component that is neither a loaded entry nor a sense is `unresolved`. A complex-form link (`LexEntryRef` with complex-form types and no variant types) is published too, with no `entry_variant_type` rows, when its entry has no senses, because the compiler then builds it as a variant like `HCLoader`. On an entry with senses it is not published. |
+| `entry_ref` | `(entry_guid, ref_guid)`, `ordinal` (position among the entry's refs), `ref_kind`, `component_count` (`ComponentLexemes`), `variant_type_count` (`VariantEntryTypes`), `complex_type_count` (`ComplexEntryTypes`) and `published_as_variant`. One row per `LexEntryRef`, in full and light files, whatever its kind and even with no components or types. `ref_kind` is `complex_form` when the ref has complex-form types and no variant types, else `variant`, the Snapshot's own classification. FieldWorks' `RefType` is not carried, so a complex-form ref with no types reads `variant`; filter on `component_count` alone to find any ref with no component. `published_as_variant` is 1 when the ref's links are in `entry_variant` and `entry_variant_type`: every variant ref, and a complex-form ref of an entry with no senses. |
+| `entry_variant` | `(variant_entry_guid, ref_guid, ordinal)`, `component_guid`, and `component_kind` (`entry`, `sense`, or `unresolved`). Each row is one component lexeme of a variant link (`LexEntryRef` with variant types); a component that is neither a loaded entry nor a sense is `unresolved`. A complex-form link (`LexEntryRef` with complex-form types and no variant types) is published too, with no `entry_variant_type` rows, when its entry has no senses, because the compiler then builds it as a variant like `HCLoader`. On an entry with senses it is not published here; `entry_ref` still has its row. |
 | `entry_variant_type` | `(ref_guid, ordinal)`, `type_guid`, and `is_infl_type` (1 when the type is a `lex_entry_infl_type`). This is the only table that holds variant types. |
 | `sense_text` | `(sense_guid, kind, ordinal)`, `writing_system`, `text`; kind is `gloss` or `definition`. The table is `WITHOUT ROWID`. |
 | `adhoc_prohibition` | `prohibition_guid`, `kind` (`allomorph` or `morpheme`), `disabled`, `adjacency`, `primary_guid`, `target_kind` (`allomorph` or `msa`). |
@@ -698,7 +706,7 @@ Reverse-lookup indexes serve drill-down views: `allomorph_environment(environmen
 `pattern_node(natural_class_guid)`, `pattern_node(phoneme_guid)`, `msa_slot(slot_guid)`,
 `msa_category(category_guid)`, `msa(entry_guid)`, `template_slot(slot_guid)`,
 `compiled_mapping(source_guid)`, `compiled_allomorph_order(source_allomorph_guid)`, `sense(msa_guid)`,
-and `adhoc_other(target_guid)`; the DDL names them. Every column in that list exists in v9, so none
+and `adhoc_other(target_guid)`; the DDL names them. Every column in that list exists in v10, so none
 was dropped. The closure tables add an index on `ancestor_guid` for the descendants lookup.
 
 ### Frozen parser stats
@@ -784,7 +792,7 @@ GROUP BY o.kind, o.key;
 ## Reader rules
 
 - Check `PRAGMA application_id`, `PRAGMA user_version`, the matching metadata values, and
-  `complete=1` before reading facts. Schema v9 has no migration or upgrade path; rebuild from the exact
+  `complete=1` before reading facts. Schema v10 has no migration or upgrade path; rebuild from the exact
   Snapshot and context when the schema or model fingerprint differs.
 - Check `artifact_section` for every prerequisite. An unavailable ad hoc group section does not
   mean the source had no groups. A NULL `template_slot.compiled_order` means no final order was

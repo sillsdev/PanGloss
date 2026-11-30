@@ -28,6 +28,14 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--dictionary",
+                  "takes_value": true
+                },
+                {
+                  "name": "--max-suggestion-chars",
+                  "takes_value": true
+                },
+                {
                   "name": "--work-cap",
                   "takes_value": true
                 },
@@ -74,6 +82,10 @@
                 },
                 {
                   "name": "--trace-max-events",
+                  "takes_value": true
+                },
+                {
+                  "name": "--trace-max-bytes",
                   "takes_value": true
                 },
                 {
@@ -241,6 +253,26 @@
                 {
                   "name": "--attested",
                   "takes_value": true
+                },
+                {
+                  "name": "--out",
+                  "takes_value": true
+                },
+                {
+                  "name": "--append",
+                  "takes_value": false
+                },
+                {
+                  "name": "--max-rows",
+                  "takes_value": true
+                },
+                {
+                  "name": "--start-line",
+                  "takes_value": true
+                },
+                {
+                  "name": "--trace-all",
+                  "takes_value": false
                 }
               ],
               "hidden": false,
@@ -275,6 +307,10 @@
                 },
                 {
                   "name": "--trace-max-events",
+                  "takes_value": true
+                },
+                {
+                  "name": "--trace-max-bytes",
                   "takes_value": true
                 },
                 {
@@ -406,6 +442,23 @@
               "positionals": [
                 "project.fwdata",
                 "out.json"
+              ]
+            },
+            {
+              "flags": [
+                {
+                  "name": "--out",
+                  "takes_value": true
+                },
+                {
+                  "name": "--json",
+                  "takes_value": false
+                }
+              ],
+              "hidden": false,
+              "name": "export-hc-xml",
+              "positionals": [
+                "snapshot.json"
               ]
             },
             {
@@ -1061,6 +1114,36 @@
                   "shape",
                   "ruleName"
                 ],
+                "batch": {
+                  "extraErrorCodes": [
+                    "unknown_sense",
+                    "sense_not_owned_by_entry"
+                  ],
+                  "noneCauses": [
+                    "no_stem_msa",
+                    "generated_empty",
+                    "cap"
+                  ],
+                  "note": "generate --requests only; serve refuses these fields. One input row gives one output row per root MSA and combination",
+                  "requestFields": {
+                    "cell": "{msas: [ref, ...] | [[ref, ...], ...]}; ref is {entryGuid, msaGuid, msaClass} of an inflectional, derivational or unclassified affix MSA (or stem); an array of refs is one combination, an array of arrays one each",
+                    "maxWorkPerCombo": "integer >= 1; most work one combination may use; maxWork is the total for the whole row, shared by every combination",
+                    "target": "{entryGuid (required), senseGuid?, msaGuid?}; without an msaGuid every stem MSA of the entry is generated, each row naming the msaGuid used; exclusive with request"
+                  },
+                  "rowFields": [
+                    "status",
+                    "cause",
+                    "target",
+                    "cellIndex",
+                    "comboKey",
+                    "trace"
+                  ],
+                  "statuses": [
+                    "ok",
+                    "none",
+                    "error"
+                  ]
+                },
                 "errorCodes": [
                   "bad_request",
                   "request_too_large",
