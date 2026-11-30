@@ -132,9 +132,10 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         "--out" | "--analyses" | "--retire-out" | "--cache" | "--stats-manifest" | "--context"
         | "--stats" | "--snapshot-out" | "--facts-out" | "--facts-context" | "--profile"
         | "--grammar" | "--pack" | "--policy" | "--request" | "--requests" | "--attested"
-        | "--expect-json" | "--realize-map" | "--targets" | "--trace-rejections" | "--project" => {
+        | "--realize-map" | "--targets" | "--counts-out" | "--trace-rejections" | "--project" => {
             PATH
         }
+        "--expect-json" => repeated(PATH),
         "--result-cache" => TEXT,
         // Integers
         "--threads"
@@ -176,9 +177,9 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         "--trace-max-events" => with_default(INT, "128"),
         "--trace-max-bytes" => with_default(INT, "16777216"),
         // Strings and lists
-        "--retire" | "--without" => GUIDS,
-        "--expect" | "--expect-guid" => repeated(TEXT),
-        "--allomorphs" | "--fw-project" | "--kind" | "--object" | "--stratum" | "--word" => TEXT,
+        "--retire" | "--without" => repeated(GUIDS),
+        "--expect" | "--expect-guid" | "--allomorphs" => repeated(TEXT),
+        "--fw-project" | "--kind" | "--object" | "--stratum" | "--word" => TEXT,
         "--dictionary" => repeated(TEXT),
         "--fst-auto-order" => TEXT,
         // Enums
@@ -232,6 +233,9 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--by-kind"
         | "--full"
         | "--allow-unproven"
+        | "--fit-counts"
+        | "--parse-only"
+        | "--keep-capped"
         | "--search-all-families" => NONE,
         "--guess" | "--always-enforce-final-templates" => BOOL,
         "--trace" => optional(PATH),
@@ -285,7 +289,14 @@ pub(crate) struct CommandDetail {
     pub(crate) example: Option<&'static str>,
 }
 
-const OK_OR_FAIL: &[(u8, &str)] = &[(0, "success"), (1, "failure; the message is on stderr")];
+const OK_OR_FAIL: &[(u8, &str)] = &[
+    (0, "success"),
+    (1, "failure; the message is on stderr"),
+    (
+        2,
+        "usage error: unknown or repeated flag, missing or bad value, wrong argument count",
+    ),
+];
 
 const fn row(
     output_schema: &'static [&'static str],
@@ -372,6 +383,7 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             &[
                 (0, "success"),
                 (1, "failure; the message is on stderr"),
+                (2, "usage error: unknown or repeated flag, missing or bad value, wrong argument count"),
                 (3, "the cache holds no per-object facts (a word-only run)"),
             ],
             &[],

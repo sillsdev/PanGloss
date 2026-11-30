@@ -151,44 +151,36 @@ fn sample_indices(len: usize, count: usize) -> Vec<usize> {
 }
 
 pub(crate) fn run_cost_calibrate(args: &[String]) -> Result<(), String> {
-    let mut positional = Vec::new();
+    let cli = crate::cli_args::parse("cost-calibrate", args)?;
+    let positional: Vec<&String> = cli.positionals().iter().collect();
     let mut targets_path = None;
     let mut counts_out = None;
-    let mut fit_counts = false;
-    let mut parse_only = false;
     let mut work_cap = DEFAULT_WORK_CAP;
-    let mut keep_capped = false;
     let mut prefilter_mode = PrefilterMode::Off;
     let mut sample = DEFAULT_WORDS;
-    let mut it = args.iter();
-    while let Some(arg) = it.next() {
-        match arg.as_str() {
-            "--targets" => targets_path = Some(it.next().ok_or("--targets requires a path")?),
-            "--counts-out" => counts_out = Some(it.next().ok_or("--counts-out requires a path")?),
-            "--fit-counts" => fit_counts = true,
-            "--parse-only" => parse_only = true,
-            "--keep-capped" => keep_capped = true,
-            "--work-cap" => {
-                work_cap = parse_work_cap(it.next().ok_or("--work-cap requires a value")?)?
-            }
+    let fit_counts = cli.has("--fit-counts");
+    let parse_only = cli.has("--parse-only");
+    let keep_capped = cli.has("--keep-capped");
+    for flag in cli.flags() {
+        let value = flag.value.as_deref().unwrap_or_default();
+        match flag.name {
+            "--targets" => targets_path = Some(value),
+            "--counts-out" => counts_out = Some(value),
+            "--work-cap" => work_cap = parse_work_cap(value)?,
             "--prefilter" => {
-                let value = it.next().ok_or("--prefilter requires a value")?;
                 prefilter_mode = PrefilterMode::parse(value)?;
                 if prefilter_mode == PrefilterMode::Auto {
                     return Err("--prefilter auto lets a gate decide per batch, so one word's cost would depend on the list; use on or off".into());
                 }
             }
-
             "--words" => {
-                let value = it.next().ok_or("--words requires a value")?;
                 sample = value
                     .parse()
                     .ok()
                     .filter(|n| *n > 0)
                     .ok_or_else(|| format!("invalid --words: {value}"))?;
             }
-            flag if flag.starts_with("--") => return Err(format!("unknown flag {flag}")),
-            path => positional.push(path),
+            _ => {}
         }
     }
     if fit_counts {
@@ -229,7 +221,7 @@ pub(crate) fn run_cost_calibrate(args: &[String]) -> Result<(), String> {
     if words.is_empty() && !parse_only {
         return Err(format!("{words_path}: no words"));
     }
-    let targets = targets_path.map(|path| read_targets(path)).transpose()?;
+    let targets = targets_path.map(read_targets).transpose()?;
     let morpher = Morpher::new(&grammar, work_cap.as_morpher_cap())
         .with_always_enforce_final_templates(grammar.always_enforce_final_templates)
         .with_guess_roots(grammar.guess_roots);

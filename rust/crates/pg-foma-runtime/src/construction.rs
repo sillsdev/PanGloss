@@ -217,17 +217,7 @@ impl FstCompileConfig {
         let (name, inline) = arg
             .split_once('=')
             .map_or((arg.as_str(), None), |(n, v)| (n, Some(v)));
-        if !matches!(
-            name,
-            "--fst-strategy"
-                | "--fst-auto-order"
-                | "--fst-closure-work"
-                | "--fst-structural-work"
-                | "--fst-structural-bytes"
-                | "--fst-closure-depth"
-                | "--fst-derivation-depth"
-                | "--fst-compound-depth"
-        ) {
+        if !Self::is_option(name) {
             return Ok(false);
         }
         let value = match inline {
@@ -238,6 +228,28 @@ impl FstCompileConfig {
                     .ok_or_else(|| format!("{name} requires a value"))?
             }
         };
+        self.apply_option(name, value)?;
+        *index += 1;
+        Ok(true)
+    }
+
+    /// Whether `name` is one of the shared construction options.
+    pub fn is_option(name: &str) -> bool {
+        matches!(
+            name,
+            "--fst-strategy"
+                | "--fst-auto-order"
+                | "--fst-closure-work"
+                | "--fst-structural-work"
+                | "--fst-structural-bytes"
+                | "--fst-closure-depth"
+                | "--fst-derivation-depth"
+                | "--fst-compound-depth"
+        )
+    }
+
+    /// Applies one shared option whose value a caller's own parser already split off.
+    pub fn apply_option(&mut self, name: &str, value: &str) -> Result<(), String> {
         match name {
             "--fst-strategy" => self.strategy = value.parse()?,
             "--fst-auto-order" => {
@@ -254,12 +266,11 @@ impl FstCompileConfig {
                     "--fst-closure-depth" => self.bounds.closure_depth = Some(limit),
                     "--fst-compound-depth" => self.bounds.compound_depth = Some(limit),
                     "--fst-derivation-depth" => self.bounds.derivation_depth = Some(limit),
-                    _ => unreachable!(),
+                    _ => return Err(format!("{name} is not a construction option")),
                 }
             }
         }
-        *index += 1;
-        Ok(true)
+        Ok(())
     }
 }
 

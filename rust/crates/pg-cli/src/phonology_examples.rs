@@ -735,18 +735,11 @@ fn verify_written_output(out: &Path, expected: &[u8]) -> Result<(), String> {
 }
 
 pub(crate) fn run_phonology_examples(args: &[String]) -> Result<(), String> {
-    if let Some(flag) = args.iter().find(|a| a.starts_with("--")) {
-        return Err(format!("unknown option: {flag}"));
-    }
-    let (grammar_path, request_path, out_path) = match args {
-        [g, r] => (g, r, None),
-        [g, r, o] => (g, r, Some(o)),
-        _ => {
-            return Err(
-                "usage: phonology-examples <grammar> <request.json> [<out.json>]".to_string(),
-            )
-        }
+    let cli = crate::cli_args::parse("phonology-examples", args)?;
+    let [grammar_path, request_path] = &cli.positionals()[..2] else {
+        unreachable!("the parser enforces phonology-examples' positionals");
     };
+    let out_path = cli.positionals().get(2);
     if let Some(out) = out_path {
         let out = Path::new(out);
         if out.is_dir() {

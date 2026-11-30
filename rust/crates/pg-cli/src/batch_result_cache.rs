@@ -47,11 +47,6 @@ struct Plan<'a> {
     key_tokens: Vec<String>,
 }
 
-pub(crate) fn requested(args: &[String]) -> bool {
-    args.iter()
-        .any(|a| a == "--result-cache" || a.starts_with("--result-cache="))
-}
-
 fn default_root() -> Result<PathBuf, String> {
     let base = match std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
         Some(dir) => PathBuf::from(dir),
@@ -84,48 +79,43 @@ pub(crate) fn require_rows<V>(words: &[String], have: &HashMap<String, V>) -> Re
     Ok(())
 }
 
-fn plan(args: &[String]) -> Result<Plan<'_>, String> {
+fn plan(parsed: &crate::cli_args::Parsed) -> Result<Plan<'_>, String> {
     refuse_env(crate::parse_affecting_env_set_for_cache())?;
-    let [grammar, words, out, rest @ ..] = args else {
-        return Err("--result-cache needs the three positional arguments first".into());
+    let [grammar, words, out] = parsed.positionals() else {
+        unreachable!("the parser enforces batch's three positionals");
     };
-    if [grammar, words, out].iter().any(|a| a.starts_with("--")) {
-        return Err(
-            "--result-cache needs <grammar> <words.txt> <out.tsv> before any option".into(),
-        );
-    }
     let (mut root, mut max_mib, mut analyses) = (None, DEFAULT_MAX_MIB, None);
     let mut dedicated_root = false;
     let mut inner = Vec::new();
     let mut key_tokens = Vec::new();
-    let mut it = rest.iter();
-    while let Some(arg) = it.next() {
-        if let Some(v) = crate::option_value("--result-cache-max-mib", arg, &mut it)? {
-            max_mib = v
-                .parse()
-                .ok()
-                .filter(|n| *n > 0)
-                .ok_or_else(|| format!("invalid --result-cache-max-mib: {v}"))?;
-        } else if let Some(v) = crate::option_value("--result-cache", arg, &mut it)? {
-            dedicated_root = v == "auto";
-            root = Some(if v == "auto" {
-                default_root()?
-            } else {
-                PathBuf::from(v)
-            });
-        } else if let Some(v) = crate::option_value("--analyses", arg, &mut it)? {
-            analyses = Some(v.to_string());
-        } else if arg == "--threads" {
-            inner.push(arg.clone());
-            inner.push(it.next().ok_or("--threads requires a value")?.clone());
-        } else if arg.starts_with("--threads=") || arg == "--no-flush" {
-            inner.push(arg.clone());
-        } else {
-            if REFUSED.iter().any(|p| arg.starts_with(p)) {
-                return Err(format!("--result-cache cannot be combined with {arg}"));
+    for flag in parsed.flags() {
+        match flag.name {
+            "--result-cache-max-mib" => {
+                let v = flag.arg();
+                max_mib = v
+                    .parse()
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .ok_or_else(|| format!("invalid --result-cache-max-mib: {v}"))?;
             }
-            inner.push(arg.clone());
-            key_tokens.push(arg.clone());
+            "--result-cache" => {
+                let v = flag.arg();
+                dedicated_root = v == "auto";
+                root = Some(if v == "auto" {
+                    default_root()?
+                } else {
+                    PathBuf::from(v)
+                });
+            }
+            "--analyses" => analyses = Some(flag.arg().to_string()),
+            "--threads" | "--no-flush" => inner.push(flag.token()),
+            name => {
+                if REFUSED.iter().any(|p| name.starts_with(p)) {
+                    return Err(format!("--result-cache cannot be combined with {name}"));
+                }
+                inner.push(flag.token());
+                key_tokens.push(flag.token());
+            }
         }
     }
     let analyses = analyses.ok_or("--result-cache requires --analyses")?;
@@ -351,8 +341,11 @@ fn split_analysis(line: &str) -> Option<(usize, &str)> {
     Some((index.parse().ok()?, tail))
 }
 
-pub(crate) fn run(args: &[String], counter: &crate::BatchParseCounter) -> Result<(), String> {
-    let plan = plan(args)?;
+pub(crate) fn run(
+    parsed: &crate::cli_args::Parsed,
+    counter: &crate::BatchParseCounter,
+) -> Result<(), String> {
+    let plan = plan(parsed)?;
     let grammar_before = grammar_digest(plan.grammar)?;
     let key = cache_key(&grammar_before, &executable_digest()?, &plan.key_tokens);
     let dir = plan.root.join(&key);

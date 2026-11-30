@@ -156,17 +156,10 @@ fn compare(
     })
 }
 pub(crate) fn run_cost_compare(args: &[String]) -> Result<(), String> {
-    let mut json = false;
-    let mut paths = Vec::new();
-    for arg in args {
-        match arg.as_str() {
-            "--json" => json = true,
-            flag if flag.starts_with("--") => return Err(format!("unknown flag {flag}")),
-            path => paths.push(path),
-        }
-    }
-    let [before_path, after_path] = paths.as_slice() else {
-        return Err("usage: cost-compare <before.tsv> <after.tsv> [--json]".into());
+    let cli = crate::cli_args::parse("cost-compare", args)?;
+    let json = cli.has("--json");
+    let [before_path, after_path] = cli.positionals() else {
+        unreachable!("the parser enforces cost-compare's two positionals");
     };
     let read = |path: &str| -> Result<BTreeMap<usize, Row>, String> {
         let text = fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?;

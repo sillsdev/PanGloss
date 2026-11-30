@@ -282,49 +282,17 @@ pub(crate) struct Options<'a> {
     bytes: usize,
 }
 
-/// The ordinary invocation reuses its argument slice without constructing trace state.
+/// The ordinary invocation passes its parsed argv through without constructing trace state.
 pub(crate) fn with_options<T>(
-    args: &[String],
-    run: impl FnOnce(&[String], Option<Options<'_>>) -> Result<T, String>,
+    parsed: &crate::cli_args::Parsed,
+    run: impl FnOnce(&crate::cli_args::Parsed, Option<Options<'_>>) -> Result<T, String>,
 ) -> Result<T, String> {
-    fn name(arg: &str) -> &str {
-        arg.split_once('=').map_or(arg, |(name, _)| name)
-    }
-    fn trace_flag(flag: &str) -> bool {
-        matches!(
-            flag,
-            "--trace-rejections"
-                | "--trace-options"
-                | "--trace-max-paths"
-                | "--trace-max-events"
-                | "--trace-max-bytes"
-                | "--trace-max-depth"
-        )
-    }
-    if !args.iter().any(|arg| trace_flag(name(arg))) {
-        return run(args, None);
-    }
-    let mut forwarded = Vec::with_capacity(args.len());
-    let mut flags = BTreeMap::new();
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        let flag = name(arg);
-        if !trace_flag(flag) {
-            forwarded.push(arg.clone());
-            continue;
-        }
-        let value = arg
-            .split_once('=')
-            .map(|(_, value)| value)
-            .or_else(|| {
-                args.next()
-                    .filter(|value| !value.starts_with("--"))
-                    .map(String::as_str)
-            })
-            .ok_or_else(|| error("bad_request", format!("{flag} requires a value")))?;
-        if flags.insert(flag, value).is_some() {
-            return Err(error("bad_request", format!("duplicate {flag}")));
-        }
+    let flags: BTreeMap<&str, &str> = FLAGS
+        .iter()
+        .filter_map(|flag| Some((flag.name, parsed.value(flag.name)?)))
+        .collect();
+    if flags.is_empty() {
+        return run(parsed, None);
     }
     let dest = flags
         .get("--trace-rejections")
@@ -361,24 +329,22 @@ pub(crate) fn with_options<T>(
         }
         None => Request::default(),
     };
-    if forwarded.iter().any(|arg| arg == "--engine=fst")
-        || forwarded
-            .windows(2)
-            .any(|args| args[0] == "--engine" && args[1] == "fst")
-    {
+    if parsed.value("--engine") == Some("fst") {
         return Err(error(
             "unsupported",
             "rejection trace requires the HC engine",
         ));
     }
-    if forwarded.iter().any(|arg| {
-        matches!(
-            name(arg),
-            "--stats" | "--stats-compact" | "--cache" | "--cache-pack" | "--stats-manifest"
-        ) || matches!(arg.as_str(), "--prefilter=on" | "--prefilter=auto")
-    }) || forwarded
-        .windows(2)
-        .any(|args| args[0] == "--prefilter" && matches!(args[1].as_str(), "on" | "auto"))
+    if [
+        "--stats",
+        "--stats-compact",
+        "--cache",
+        "--cache-pack",
+        "--stats-manifest",
+    ]
+    .iter()
+    .any(|name| parsed.has(name))
+        || matches!(parsed.value("--prefilter"), Some("on" | "auto"))
     {
         return Err(error(
             "unsupported",
@@ -387,7 +353,7 @@ pub(crate) fn with_options<T>(
     }
     let published = AtomicBool::new(false);
     run(
-        &forwarded,
+        parsed,
         Some(Options {
             published: &published,
             dest: PathBuf::from(dest),

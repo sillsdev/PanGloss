@@ -1326,8 +1326,6 @@ pub(crate) fn run_batch_stats_hc(
 
 // The `stats` subcommand: read-only, no grammar loaded.
 
-const STATS_USAGE: &str = "usage: stats <project-or-grammar> [--group word|object|allomorph|morpheme|group|never-fires|gate] [--kind K] [--object KEY] [--stratum KEY] [--direction analysis|synthesis] [--word FORM] [--top N] [--sort time|no-root|amp|uses|attempts] [--exclude-censored] [--wide (also work_steps with --group object)] [--by-kind] [--format text|jsonl] [--stats-profile full|word-only] [--cache <path>] [--out FILE]";
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReportGroup {
     Word,
@@ -2724,7 +2722,7 @@ impl From<pg_stats::StatsError> for StatsCommandError {
 }
 
 pub(crate) fn run_stats(args: &[String]) -> Result<(), StatsCommandError> {
-    let mut positional: Vec<&str> = Vec::new();
+    let cli = crate::cli_args::parse("stats", args)?;
     let mut group: Option<String> = None;
     let mut filters = Filters::default();
     let mut sort_arg: Option<String> = None;
@@ -2733,76 +2731,35 @@ pub(crate) fn run_stats(args: &[String]) -> Result<(), StatsCommandError> {
     let mut default_profile = StatsProfile::Full;
     let mut out_path: Option<String> = None;
 
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--group" => group = Some(it.next().ok_or("--group requires a value")?.clone()),
-            s if s.starts_with("--group=") => group = Some(s["--group=".len()..].to_string()),
-            "--kind" => filters.kind = Some(it.next().ok_or("--kind requires a value")?.clone()),
-            s if s.starts_with("--kind=") => filters.kind = Some(s["--kind=".len()..].to_string()),
-            "--object" => {
-                filters.object_key = Some(it.next().ok_or("--object requires a value")?.clone())
-            }
-            s if s.starts_with("--object=") => {
-                filters.object_key = Some(s["--object=".len()..].to_string())
-            }
-            "--stratum" => {
-                filters.stratum_key = Some(it.next().ok_or("--stratum requires a value")?.clone())
-            }
-            s if s.starts_with("--stratum=") => {
-                filters.stratum_key = Some(s["--stratum=".len()..].to_string())
-            }
-            "--direction" => {
-                filters.direction = Some(it.next().ok_or("--direction requires a value")?.clone())
-            }
-            s if s.starts_with("--direction=") => {
-                filters.direction = Some(s["--direction=".len()..].to_string())
-            }
-            "--word" => filters.word = Some(it.next().ok_or("--word requires a value")?.clone()),
-            s if s.starts_with("--word=") => filters.word = Some(s["--word=".len()..].to_string()),
+    for flag in cli.flags() {
+        let value = flag.value.clone().unwrap_or_default();
+        match flag.name {
+            "--group" => group = Some(value),
+            "--kind" => filters.kind = Some(value),
+            "--object" => filters.object_key = Some(value),
+            "--stratum" => filters.stratum_key = Some(value),
+            "--direction" => filters.direction = Some(value),
+            "--word" => filters.word = Some(value),
             "--top" => {
-                let v = it.next().ok_or("--top requires a value")?;
-                filters.top_n = Some(v.parse().map_err(|_| format!("invalid --top: {v}"))?);
+                filters.top_n = Some(
+                    value
+                        .parse()
+                        .map_err(|_| format!("invalid --top: {value}"))?,
+                );
             }
-            s if s.starts_with("--top=") => {
-                let v = &s["--top=".len()..];
-                filters.top_n = Some(v.parse().map_err(|_| format!("invalid --top: {v}"))?);
-            }
-            "--sort" => sort_arg = Some(it.next().ok_or("--sort requires a value")?.clone()),
-            s if s.starts_with("--sort=") => sort_arg = Some(s["--sort=".len()..].to_string()),
+            "--sort" => sort_arg = Some(value),
             "--exclude-censored" => filters.exclude_censored = true,
             "--by-kind" => filters.by_kind = true,
             "--wide" => filters.wide = true,
-            "--format" => format_arg = Some(it.next().ok_or("--format requires a value")?.clone()),
-            s if s.starts_with("--format=") => {
-                format_arg = Some(s["--format=".len()..].to_string())
-            }
-            "--stats-profile" => {
-                default_profile = crate::parse_stats_profile(
-                    it.next().ok_or("--stats-profile requires a value")?,
-                )?;
-            }
-            s if s.starts_with("--stats-profile=") => {
-                default_profile = crate::parse_stats_profile(&s["--stats-profile=".len()..])?;
-            }
-            "--cache" => {
-                cache_override = Some(it.next().ok_or("--cache requires a value")?.clone())
-            }
-            s if s.starts_with("--cache=") => {
-                cache_override = Some(s["--cache=".len()..].to_string())
-            }
-            "--out" => out_path = Some(it.next().ok_or("--out requires a value")?.clone()),
-            s if s.starts_with("--out=") => out_path = Some(s["--out=".len()..].to_string()),
-            s => {
-                crate::reject_unknown_option("stats", s)?;
-                positional.push(s);
-            }
+            "--format" => format_arg = Some(value),
+            "--stats-profile" => default_profile = crate::parse_stats_profile(&value)?,
+            "--cache" => cache_override = Some(value),
+            "--out" => out_path = Some(value),
+            other => unreachable!("stats declares no flag {other}"),
         }
     }
 
-    let [project_path] = positional[..] else {
-        return Err(STATS_USAGE.into());
-    };
+    let project_path = cli.positionals()[0].as_str();
 
     let orientation = group.as_deref();
     let group = match orientation {
@@ -3009,24 +2966,19 @@ fn self_time_value(kind: &str, value: i64) -> Option<i64> {
 }
 
 pub(crate) fn run_stats_cache(args: &[String]) -> Result<(), String> {
-    let usage = "usage: stats-cache pack|unpack --cache PATH [--out PATH (unpack only)]";
-    let Some(action) = args.first() else {
-        return Err(usage.into());
-    };
-    if !matches!(action.as_str(), "pack" | "unpack") {
-        return Err(usage.into());
+    let cli = crate::cli_args::parse("stats-cache", args)?;
+    let action = cli.positionals()[0].as_str();
+    if !matches!(action, "pack" | "unpack") {
+        return Err(crate::cli_args::usage(
+            "stats-cache",
+            format!("the action is `pack` or `unpack`, not `{action}`"),
+        ));
     }
-    let mut cache = None;
-    let mut out = None;
-    let mut it = args[1..].iter();
-    while let Some(arg) = it.next() {
-        match arg.as_str() {
-            "--cache" => cache = Some(it.next().ok_or(usage)?),
-            "--out" => out = Some(it.next().ok_or(usage)?),
-            _ => return Err(usage.into()),
-        }
-    }
-    let path = Path::new(cache.ok_or(usage)?);
+    let cache = cli
+        .value("--cache")
+        .ok_or_else(|| crate::cli_args::usage("stats-cache", "--cache is required"))?;
+    let out = cli.value("--out");
+    let path = Path::new(cache);
     if let Some(out) = out {
         if action != "unpack" {
             return Err("--out requires unpack".into());

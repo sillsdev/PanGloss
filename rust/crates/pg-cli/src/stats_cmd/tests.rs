@@ -244,7 +244,7 @@ mod flag_spec_drives_the_parser {
         let mut args = base_args(&dir);
         args.push("--bogus-flag".to_string());
         let error = run_stats(&args).expect_err("an undeclared flag must be rejected");
-        assert_eq!(error.to_string(), "unknown option: --bogus-flag");
+        assert_eq!(error.to_string(), "PANGLOSS_USAGE_ERROR pangloss stats: unknown flag --bogus-flag (run `pangloss stats --help` for usage)");
     }
 
     /// Drives `run_stats` with each declared flag; acceptance means "not rejected as unknown".
@@ -1371,10 +1371,10 @@ fn invalid_stats_profiles_leave_cache_and_outputs_absent() {
             vec!["--stats-profile=full"],
             "--stats-profile requires --stats",
         ),
-        (vec!["--stats-profile="], "expected full or word-only"),
+        (vec!["--stats-profile="], "needs a non-empty value"),
         (
             vec!["--stats", "--stats-profile", "typo"],
-            "expected full or word-only",
+            "one of full|word-only",
         ),
         (
             vec!["--stats", "--stats-profile=word-only", "--stats-compact"],
@@ -2284,8 +2284,11 @@ fn jsonl_format_requires_group() {
 
 #[test]
 fn public_stats_groups_do_not_expose_internal_stratum_or_direction_orientations() {
-    assert!(!STATS_USAGE.contains("|stratum"));
-    assert!(!STATS_USAGE.contains("|direction"));
+    let groups = crate::surface_detail::flag_detail("stats", "--group")
+        .expect("--group is declared")
+        .values;
+    assert!(!groups.contains(&"stratum"));
+    assert!(!groups.contains(&"direction"));
     for removed in ["stratum", "direction"] {
         let args = vec![
             "unused.xml".to_string(),
@@ -2294,7 +2297,7 @@ fn public_stats_groups_do_not_expose_internal_stratum_or_direction_orientations(
         ];
         let err = run_stats(&args).expect_err("removed report groups must be rejected");
         assert!(
-            err.to_string().contains("invalid --group"),
+            err.to_string().contains("--group expects one of"),
             "{removed}: {err}"
         );
     }

@@ -122,8 +122,8 @@ fn input_errors_exit_nonzero_with_a_reason() {
             "cannot be combined",
         ),
         (&["--expect", "le1", "--word-timeout-ms", "soon"], "integer"),
-        (&["--expect", "le1", "--work-cap", "lots"], "work"),
-        (&["--expect", "le1", "--bogus"], "unknown option"),
+        (&["--expect", "le1", "--work-cap", "lots"], "integer"),
+        (&["--expect", "le1", "--bogus"], "unknown flag"),
     ];
     for (args, needle) in cases {
         let o = run(args);

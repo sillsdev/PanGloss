@@ -254,7 +254,7 @@ fn frozen_word_only_stats_publish_word_reports_and_refuse_facts_ingestion() {
         json!({"rows": 0, "rows_shown": 0, "time_ns": 0, "work": 0})
     );
     assert_eq!(meta["profile"], "word-only");
-    for (group, exit) in [("gate", 3), ("object", 3), ("invalid", 1)] {
+    for (group, exit) in [("gate", 3), ("object", 3), ("invalid", 2)] {
         let mut args = report_args.to_vec();
         args.extend([text("--group"), text(group), text("--format=jsonl")]);
         let result = run(&args.iter().map(PathBuf::as_path).collect::<Vec<_>>());

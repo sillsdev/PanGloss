@@ -346,33 +346,10 @@ fn render_human(summary: &CoverageSummary) -> String {
 
 /// `<out.json>` omitted and `--json` unset prints the human-readable summary to stdout; `--json` alone prints canonical JSON to stdout; `<out.json>` given always writes canonical JSON there regardless of `--json`.
 pub fn run_coverage(args: &[String]) -> Result<(), String> {
-    let mut json = false;
-    let mut grammar_path: Option<String> = None;
-    let mut out_path: Option<String> = None;
-
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--json" => json = true,
-            "--grammar" => {
-                let v = it.next().ok_or("--grammar requires a value")?;
-                grammar_path = Some(v.clone());
-            }
-            s if s.starts_with("--grammar=") => {
-                grammar_path = Some(s["--grammar=".len()..].to_string());
-            }
-            s => {
-                crate::reject_unknown_option("coverage", s)?;
-                if out_path.is_some() {
-                    return Err(format!(
-                        "usage: coverage [--json] [--grammar=<path>] [<out.json>]; unexpected extra \
-                         argument: {s}"
-                    ));
-                }
-                out_path = Some(s.to_string());
-            }
-        }
-    }
+    let cli = crate::cli_args::parse("coverage", args)?;
+    let json = cli.has("--json");
+    let grammar_path = cli.value("--grammar").map(str::to_string);
+    let out_path = cli.positionals().first().cloned();
 
     let loaded_grammar = match &grammar_path {
         Some(path) => {

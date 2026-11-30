@@ -29,12 +29,12 @@ struct JsonChoice {
     guid: Option<GuidRef>,
 }
 
-struct Parsed<'a> {
-    grammar: &'a str,
-    word: &'a str,
+struct Parsed {
+    grammar: String,
+    word: String,
     specs: Vec<Spec>,
     /// A third positional: the suite runner's output file.
-    suite_output: Option<&'a str>,
+    suite_output: Option<String>,
     json: bool,
     work_cap: WorkCap,
     word_timeout: Option<Duration>,
@@ -148,66 +148,46 @@ fn read_expect_json(source: &str) -> Result<Vec<Vec<Vec<JsonChoice>>>, String> {
     Ok(candidates)
 }
 
-fn parse_args(args: &[String]) -> Result<Parsed<'_>, String> {
-    let mut positional: Vec<&str> = Vec::new();
+fn parse_args(args: &[String]) -> Result<Parsed, String> {
+    let cli = crate::cli_args::parse("why-not", args)?;
     let mut specs: Vec<Spec> = Vec::new();
     let mut expect_count = 0usize;
     let mut json_sources: Vec<String> = Vec::new();
     let mut json = false;
     let mut work_cap = crate::DEFAULT_WORK_CAP;
     let mut word_timeout: Option<Duration> = None;
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        let (name, inline) = match a.split_once('=') {
-            Some((n, v)) if n.starts_with("--") => (n, Some(v.to_string())),
-            _ => (a.as_str(), None),
-        };
-        let mut value = |name: &str| -> Result<String, String> {
-            match inline.clone() {
-                Some(v) => Ok(v),
-                None => it
-                    .next()
-                    .cloned()
-                    .ok_or_else(|| format!("{name} requires a value")),
-            }
-        };
-        match name {
+    for flag in cli.flags() {
+        let value = flag.value.as_deref().unwrap_or_default();
+        match flag.name {
             "--json" => json = true,
             "--expect" => {
-                specs.push(Spec::Ids(parse_expect(&value(name)?)?));
+                specs.push(Spec::Ids(parse_expect(value)?));
                 expect_count += 1;
             }
-            "--expect-guid" => specs.push(Spec::Guids(parse_expect_guid(&value(name)?)?)),
-            "--allomorphs" => {
-                let spec = value(name)?;
-                match specs.last_mut() {
-                    Some(Spec::Ids(c)) => apply_allomorphs(c, &spec)?,
-                    Some(Spec::Guids(_) | Spec::Json(_)) => {
-                        return Err(
-                            "--allomorphs pairs with --expect, not --expect-guid; name an allomorph in --expect-json instead"
-                                .into(),
-                        )
-                    }
-                    None => return Err("--allomorphs needs an --expect before it".into()),
+            "--expect-guid" => specs.push(Spec::Guids(parse_expect_guid(value)?)),
+            "--allomorphs" => match specs.last_mut() {
+                Some(Spec::Ids(c)) => apply_allomorphs(c, value)?,
+                Some(Spec::Guids(_) | Spec::Json(_)) => {
+                    return Err(
+                        "--allomorphs pairs with --expect, not --expect-guid; name an allomorph in --expect-json instead"
+                            .into(),
+                    )
                 }
-            }
-            "--expect-json" => {
-                json_sources.push(value(name)?);
-            }
-            "--work-cap" => work_cap = crate::parse_work_cap(&value(name)?)?,
+                None => return Err("--allomorphs needs an --expect before it".into()),
+            },
+            "--expect-json" => json_sources.push(value.to_string()),
+            "--work-cap" => work_cap = crate::parse_work_cap(value)?,
             "--word-timeout-ms" => {
                 word_timeout = Some(Duration::from_millis(
-                    value(name)?
+                    value
                         .parse::<u64>()
                         .map_err(|_| "--word-timeout-ms must be an integer")?,
                 ));
             }
-            s => {
-                crate::reject_unknown_option("why-not", s)?;
-                positional.push(s);
-            }
+            _ => {}
         }
     }
+    let positional: Vec<&str> = cli.positionals().iter().map(String::as_str).collect();
     let used_json = !json_sources.is_empty();
     if used_json && (expect_count > 0 || specs.iter().any(|s| matches!(s, Spec::Guids(_)))) {
         return Err("--expect-json cannot be combined with --expect or --expect-guid".into());
@@ -216,9 +196,16 @@ fn parse_args(args: &[String]) -> Result<Parsed<'_>, String> {
         specs.extend(read_expect_json(source)?.into_iter().map(Spec::Json));
     }
     let (grammar, word, suite_output) = match positional[..] {
-        [grammar, queries, output] if specs.is_empty() => (grammar, queries, Some(output)),
+        [grammar, queries, output] if specs.is_empty() => {
+            (grammar, queries, Some(output.to_string()))
+        }
         [grammar, word] => (grammar, word, None),
-        _ => return Err(USAGE.into()),
+        _ => {
+            return Err(crate::cli_args::usage(
+                "why-not",
+                "three arguments are the suite form, which takes no --expect flags",
+            ))
+        }
     };
     if suite_output.is_some() && (json || !specs.is_empty()) {
         return Err(format!(
@@ -231,8 +218,8 @@ fn parse_args(args: &[String]) -> Result<Parsed<'_>, String> {
         ));
     }
     Ok(Parsed {
-        grammar,
-        word,
+        grammar: grammar.to_string(),
+        word: word.to_string(),
         specs,
         suite_output,
         json,
@@ -298,15 +285,15 @@ pub(crate) fn why_not_morpher(
 
 pub(crate) fn run_why_not(args: &[String]) -> Result<(), String> {
     let parsed = parse_args(args)?;
-    let (grammar, warnings) = crate::load_grammar(parsed.grammar)?;
+    let (grammar, warnings) = crate::load_grammar(&parsed.grammar)?;
     crate::print_grammar_warnings(&warnings);
     let morpher = why_not_morpher(&grammar, parsed.work_cap, parsed.word_timeout);
     if let Some(output) = parsed.suite_output {
         return crate::why_not_suite::run_suite(
             &grammar,
             &morpher,
-            std::path::Path::new(parsed.word),
-            std::path::Path::new(output),
+            std::path::Path::new(&parsed.word),
+            std::path::Path::new(&output),
         );
     }
 
@@ -360,7 +347,7 @@ pub(crate) fn run_why_not(args: &[String]) -> Result<(), String> {
         &grammar,
         &morpher,
         &WhyNotRequest {
-            word: parsed.word,
+            word: &parsed.word,
             candidates,
             root_index: None,
         },

@@ -40,9 +40,10 @@ fn batch(tag: &str, extra: &[&str]) -> (PathBuf, Vec<Vec<String>>) {
         grammar.to_str().unwrap(),
         words.to_str().unwrap(),
         out.to_str().unwrap(),
-        "--threads",
-        "1",
     ];
+    if !extra.contains(&"--threads") {
+        args.extend_from_slice(&["--threads", "1"]);
+    }
     args.extend_from_slice(extra);
     let output = pangloss(&args);
     assert!(
@@ -289,11 +290,12 @@ fn cost_compare_refuses_a_run_without_the_cost_column() {
 #[test]
 fn a_default_build_has_no_cost_calibrate_and_describes_cost_compare() {
     let output = pangloss(&["cost-calibrate", "a", "b"]);
-    assert!(
-        !output.status.success(),
-        "an unknown command prints usage and fails"
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "an unknown command prints usage and exits 2"
     );
-    assert!(!String::from_utf8_lossy(&output.stderr).contains("cost-calibrate"));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("  cost-calibrate  "));
 
     let doc: Value = serde_json::from_slice(&pangloss(&["--describe"]).stdout).unwrap();
     assert_eq!(doc["interfaces"]["batchTsv"], 5);

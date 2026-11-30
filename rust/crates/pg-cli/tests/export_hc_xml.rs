@@ -249,8 +249,8 @@ fn json_reports_the_written_file_and_never_replaces_one() {
 #[test]
 fn json_without_out_is_a_usage_error() {
     let out = export(&evidence("071/kat-snapshot.json"), &["--json"]);
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("usage_error"));
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--json needs --out"));
 }
 
 #[test]

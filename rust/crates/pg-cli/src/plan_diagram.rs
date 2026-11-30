@@ -5,30 +5,13 @@ use std::fs;
 use pg_foma_backend::plan_diagram::{build_plan_document, render_mermaid, NodeVerdict, RenderMode};
 
 pub fn run_plan_diagram(args: &[String]) -> Result<(), String> {
-    let mut json = false;
-    let mut full = false;
-    let mut threshold: Option<usize> = None;
-    let mut positional: Vec<&str> = Vec::new();
-
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--json" => json = true,
-            "--full" => full = true,
-            "--threshold" => {
-                let v = it.next().ok_or("--threshold requires a value")?;
-                threshold = Some(v.parse().map_err(|_| format!("invalid --threshold: {v}"))?);
-            }
-            s if s.starts_with("--threshold=") => {
-                let v = &s["--threshold=".len()..];
-                threshold = Some(v.parse().map_err(|_| format!("invalid --threshold: {v}"))?);
-            }
-            s => {
-                crate::reject_unknown_option("plan-diagram", s)?;
-                positional.push(s);
-            }
-        }
-    }
+    let cli = crate::cli_args::parse("plan-diagram", args)?;
+    let json = cli.has("--json");
+    let full = cli.has("--full");
+    let threshold: Option<usize> = cli
+        .value("--threshold")
+        .map(|v| v.parse().map_err(|_| format!("invalid --threshold: {v}")))
+        .transpose()?;
 
     if full && threshold.is_some() {
         return Err(
@@ -38,16 +21,8 @@ pub fn run_plan_diagram(args: &[String]) -> Result<(), String> {
         );
     }
 
-    let (grammar_path, out_path): (&str, Option<&str>) = match positional[..] {
-        [g] => (g, None),
-        [g, o] => (g, Some(o)),
-        _ => {
-            return Err(
-                "usage: plan-diagram <grammar> [--json] [--full] [--threshold=N] [<out>]"
-                    .to_string(),
-            );
-        }
-    };
+    let grammar_path = cli.positionals()[0].as_str();
+    let out_path = cli.positionals().get(1).map(String::as_str);
 
     let (grammar, warnings) = crate::load_grammar(grammar_path)?;
     crate::print_grammar_warnings(&warnings);

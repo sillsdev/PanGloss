@@ -146,13 +146,15 @@ impl std::fmt::Display for RecipeOptimizeError {
 impl std::error::Error for RecipeOptimizeError {}
 
 pub fn parse_args(args: &[String]) -> Result<RecipeOptimizeArgs, RecipeOptimizeError> {
-    if args.len() < 3 {
-        return Err(RecipeOptimizeError::Usage("usage: recipe-optimize <grammar> <words.txt> <out-dir> [--seed N] [--candidates N] [--evaluations N] [--elapsed-ns N] [--build-ns N] [--memory-bytes N] [--confirmation-work N] [--reserve-ns N] [--oracle-work-cap N] [--oracle-liveness-net-ms N] [--oracle-memory-ceiling-bytes N] [--search-all-families]".into()));
-    }
+    let cli =
+        crate::cli_args::parse("recipe-optimize", args).map_err(RecipeOptimizeError::Usage)?;
+    let [grammar, words, out_dir] = cli.positionals() else {
+        unreachable!("the parser enforces recipe-optimize's three positionals");
+    };
     let mut r = RecipeOptimizeArgs {
-        grammar: args[0].clone(),
-        words: args[1].clone(),
-        out_dir: args[2].clone(),
+        grammar: grammar.clone(),
+        words: words.clone(),
+        out_dir: out_dir.clone(),
         seed: 0,
         budget: Budget::default(),
         oracle_work_cap: None,
@@ -160,47 +162,35 @@ pub fn parse_args(args: &[String]) -> Result<RecipeOptimizeArgs, RecipeOptimizeE
         oracle_memory_ceiling: None,
         search_all_families: false,
     };
-    let mut i = 3;
-    while i < args.len() {
-        let key = args[i].strip_prefix("--").ok_or_else(|| {
-            RecipeOptimizeError::Usage(format!("unexpected argument: {}", args[i]))
-        })?;
-        if key == "search-all-families" {
+    for flag in cli.flags() {
+        if flag.name == "--search-all-families" {
             r.search_all_families = true;
-            i += 1;
             continue;
         }
-        let value = args
-            .get(i + 1)
-            .ok_or_else(|| RecipeOptimizeError::Usage(format!("missing value for --{key}")))?;
+        let value = flag.arg();
         let n = value
             .parse()
             .map_err(|_| RecipeOptimizeError::InvalidValue {
-                option: format!("--{key}"),
-                value: value.clone(),
+                option: flag.name.to_string(),
+                value: value.to_string(),
             })?;
-        match key {
-            "seed" => r.seed = n,
-            "candidates" => r.budget.candidates = n,
-            "evaluations" => r.budget.evaluations = n,
-            "elapsed-ns" => r.budget.elapsed = n,
-            "build-ns" => r.budget.build = n,
-            "memory-bytes" => r.budget.memory = n,
+        match flag.name {
+            "--seed" => r.seed = n,
+            "--candidates" => r.budget.candidates = n,
+            "--evaluations" => r.budget.evaluations = n,
+            "--elapsed-ns" => r.budget.elapsed = n,
+            "--build-ns" => r.budget.build = n,
+            "--memory-bytes" => r.budget.memory = n,
             // No `--confirmation-ns` alias: `Budget::confirmation` counts full-HC confirmation calls, not nanoseconds, unlike every other `*-ns` flag here.
-            "confirmation-work" => r.budget.confirmation = n,
-            "reserve-ns" => r.budget.reserve = n,
+            "--confirmation-work" => r.budget.confirmation = n,
+            "--reserve-ns" => r.budget.reserve = n,
             // `None` here means "use `RuntimeBudget`'s default", never "unbounded".
-            "oracle-work-cap" => r.oracle_work_cap = Some(n as usize),
+            "--oracle-work-cap" => r.oracle_work_cap = Some(n as usize),
             // This flag does not exclude a word on timeout; it only aborts the run.
-            "oracle-liveness-net-ms" => r.oracle_liveness_net = Some(Duration::from_millis(n)),
-            "oracle-memory-ceiling-bytes" => r.oracle_memory_ceiling = Some(n),
-            _ => {
-                // Delegates so the message matches every other subcommand's parser.
-                crate::reject_unknown_option("recipe-optimize", &format!("--{key}"))
-                    .map_err(RecipeOptimizeError::Usage)?;
-            }
+            "--oracle-liveness-net-ms" => r.oracle_liveness_net = Some(Duration::from_millis(n)),
+            "--oracle-memory-ceiling-bytes" => r.oracle_memory_ceiling = Some(n),
+            other => unreachable!("recipe-optimize declares no flag {other}"),
         }
-        i += 2;
     }
     if r.budget.reserve > r.budget.elapsed {
         return Err(RecipeOptimizeError::InvalidValue {

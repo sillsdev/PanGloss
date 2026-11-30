@@ -69,7 +69,6 @@ pub(crate) enum GenerateRequestError {
     GenerationResourceLimit {
         detail: String,
     },
-    RequestPathMissing,
     MixedSelectors,
 }
 
@@ -137,9 +136,6 @@ impl std::fmt::Display for GenerateRequestError {
             ),
             Self::GenerationResourceLimit { detail } => {
                 write!(f, "GenerateRequestResourceLimit: {detail}")
-            }
-            Self::RequestPathMissing => {
-                write!(f, "GenerateRequestPathMissing: --request requires a JSON file path")
             }
             Self::MixedSelectors => write!(
                 f,

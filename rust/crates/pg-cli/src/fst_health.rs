@@ -23,27 +23,16 @@ fn render_admission_summary(report: &HealthReport) -> String {
 
 /// `pangloss fst-health <grammar> [<out.json>]`; `<out.json>` omitted writes the canonical JSON to stdout instead of a file, matching this crate's stdout/stderr split.
 pub fn run_fst_health(args: &[String]) -> Result<(), String> {
+    let cli = crate::cli_args::parse("fst-health", args)?;
     let mut config = pg_foma::construction::FstCompileConfig::default();
     let mut compile = false;
-    let mut positionals = Vec::new();
-    let mut index = 0;
-    while index < args.len() {
-        if config.parse_option(args, &mut index)? {
-            compile = true;
-        } else {
-            if args[index].starts_with("--") {
-                return Err(format!("unknown option: {}", args[index]));
-            }
-            positionals.push(args[index].as_str());
-            index += 1;
-        }
+    for flag in cli.flags() {
+        config.apply_option(flag.name, flag.arg())?;
+        compile = true;
     }
     config.strategies()?;
-    let (grammar_path, out_path) = match positionals.as_slice() {
-        [g] => (*g, None),
-        [g, o] => (*g, Some(*o)),
-        _ => return Err("usage: fst-health <grammar> [<out.json>] [--fst-strategy surface-enum|factored|auto] [--fst-auto-order surface-enum,factored]".to_string()),
-    };
+    let grammar_path = cli.positionals()[0].as_str();
+    let out_path = cli.positionals().get(1).map(String::as_str);
 
     let (grammar, warnings) = crate::load_grammar(grammar_path)?;
     crate::print_grammar_warnings(&warnings);

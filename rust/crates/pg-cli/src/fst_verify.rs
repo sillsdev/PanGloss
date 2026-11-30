@@ -156,41 +156,17 @@ fn reject_collisions(inputs: &[&str], outputs: &[&str]) -> Result<(), String> {
 }
 
 pub(crate) fn run_fst_verify(args: &[String]) -> Result<(), String> {
+    let cli = crate::cli_args::parse("fst-verify", args)?;
     let mut options = Options::default();
     let mut out = None;
     let mut summary_path = None;
-    let mut positionals = Vec::new();
-    let mut index = 0;
-    while index < args.len() {
-        if options.construction.parse_option(args, &mut index)? {
+    for flag in cli.flags() {
+        let name = flag.name;
+        if pg_foma::construction::FstCompileConfig::is_option(name) {
+            options.construction.apply_option(name, flag.arg())?;
             continue;
         }
-        let arg = &args[index];
-        let (name, inline) = arg
-            .split_once('=')
-            .map_or((arg.as_str(), None), |(n, v)| (n, Some(v)));
-        if !name.starts_with("--") {
-            positionals.push(arg.as_str());
-            index += 1;
-            continue;
-        }
-        crate::surface::find_command("fst-verify")
-            .expect("fst-verify surface")
-            .flag(name)
-            .ok_or_else(|| format!("unknown option: {arg}"))?;
-        if name == "--always-enforce-final-templates" && inline.is_none() {
-            options.always_enforce_final_templates = Some(true);
-            index += 1;
-            continue;
-        }
-        let value = match inline {
-            Some(value) => value,
-            None => {
-                index += 1;
-                args.get(index)
-                    .ok_or_else(|| format!("{name} requires a value"))?
-            }
-        };
+        let value = flag.value.as_deref().unwrap_or_default();
         match name {
             "--out" => out = Some(value.to_string()),
             "--json" => summary_path = Some(value.to_string()),
@@ -215,21 +191,21 @@ pub(crate) fn run_fst_verify(args: &[String]) -> Result<(), String> {
                     .map_err(|_| format!("invalid {name}: {value}"))?
             }
             "--always-enforce-final-templates" => {
-                options.always_enforce_final_templates = Some(crate::parse_bool_flag(name, value)?)
+                options.always_enforce_final_templates =
+                    cli.boolean("--always-enforce-final-templates")
             }
-            _ => return Err(format!("unknown option: {arg}")),
+            _ => {}
         }
-        index += 1;
     }
-    let [grammar_path, words_path] = positionals.as_slice() else {
-        return Err("usage: fst-verify <grammar> <words> [--out <tsv>] [--json <path>]".into());
+    let [grammar_path, words_path] = cli.positionals() else {
+        unreachable!("the parser enforces fst-verify's two positionals");
     };
     options.construction.strategies()?;
     let outputs: Vec<_> = [out.as_deref(), summary_path.as_deref()]
         .into_iter()
         .flatten()
         .collect();
-    reject_collisions(&[grammar_path, words_path], &outputs)?;
+    reject_collisions(&[grammar_path.as_str(), words_path.as_str()], &outputs)?;
     let grammar_bytes = fs::read(grammar_path).map_err(|e| format!("read {grammar_path}: {e}"))?;
     let words_bytes = fs::read(words_path).map_err(|e| format!("read {words_path}: {e}"))?;
     let words_text = std::str::from_utf8(&words_bytes).map_err(|e| e.to_string())?;

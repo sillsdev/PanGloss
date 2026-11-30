@@ -732,6 +732,12 @@ fn rejects_explicit_depths_outside_the_wire_range() {
         ]);
         assert!(!out.status.success());
         let stderr = String::from_utf8(out.stderr).unwrap();
+        if depth == "nonnumeric" {
+            assert_eq!(out.status.code(), Some(2), "{stderr}");
+            assert!(stderr.contains("--trace-max-depth expects"), "{stderr}");
+            assert!(!artifact.exists());
+            continue;
+        }
         let error: Value = serde_json::from_str(
             stderr
                 .trim()
@@ -831,6 +837,17 @@ fn unsupported_and_publish_errors_leave_existing_destinations_intact() {
     let artifact = temp.path().join("trace.jsonl");
     fs::write(&grammar, GRAMMAR).unwrap();
     fs::write(&artifact, "previous artifact").unwrap();
+    let aux = tempfile::tempdir().unwrap();
+    let (words, tsv) = (aux.path().join("words.txt"), aux.path().join("out.tsv"));
+    fs::write(&words, "kib\n").unwrap();
+    let batch = [
+        "batch",
+        grammar.to_str().unwrap(),
+        words.to_str().unwrap(),
+        tsv.to_str().unwrap(),
+        "--trace-rejections",
+        artifact.to_str().unwrap(),
+    ];
     let args = [
         "parse",
         grammar.to_str().unwrap(),
@@ -839,7 +856,7 @@ fn unsupported_and_publish_errors_leave_existing_destinations_intact() {
         artifact.to_str().unwrap(),
     ];
     for (flag, value) in [("--engine", "fst"), ("--prefilter", "auto")] {
-        let out = run(&[args.as_slice(), &[flag, value]].concat());
+        let out = run(&[batch.as_slice(), &[flag, value]].concat());
         assert!(!out.status.success());
         let stderr = String::from_utf8(out.stderr).unwrap();
         let error: Value = serde_json::from_str(

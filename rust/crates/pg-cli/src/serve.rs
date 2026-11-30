@@ -37,59 +37,34 @@ pub(crate) struct ServeArgs {
 }
 
 pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
+    let cli = crate::cli_args::parse("serve", args)?;
     let mut project = None;
     let mut work_cap = crate::DEFAULT_WORK_CAP;
     let mut word_mem_cap = Some(pg_parse::morpher::DEFAULT_WORD_MEM_CAP_BYTES);
     let mut word_timeout = None;
     let mut guess_arg = None;
     let mut timing = false;
-    let ms = |v: &str| -> Result<Duration, String> {
-        v.parse::<u64>()
-            .map(Duration::from_millis)
-            .map_err(|_| "--word-timeout-ms must be an integer".to_string())
-    };
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--project" => {
-                project = Some(it.next().ok_or("--project requires a value")?.clone());
-            }
-            s if s.starts_with("--project=") => project = Some(s["--project=".len()..].to_string()),
-            s if s == "--guess" || s.starts_with("--guess=") => {
-                guess_arg = Some(crate::parse_guess_flag(s)?)
-            }
+    for flag in cli.flags() {
+        let value = flag.value.as_deref().unwrap_or_default();
+        match flag.name {
+            "--project" => project = Some(value.to_string()),
+            "--guess" => guess_arg = cli.boolean("--guess"),
             "--timing" => timing = true,
-            "--work-cap" => {
-                let v = it.next().ok_or("--work-cap requires a value")?;
-                work_cap = crate::parse_work_cap(v)?;
-            }
-            s if s.starts_with("--work-cap=") => {
-                work_cap = crate::parse_work_cap(&s["--work-cap=".len()..])?;
-            }
-            "--word-mem-cap-mib" => {
-                word_mem_cap = crate::parse_word_mem_cap(
-                    it.next().ok_or("--word-mem-cap-mib requires a value")?,
-                )?;
-            }
-            s if s.starts_with("--word-mem-cap-mib=") => {
-                word_mem_cap = crate::parse_word_mem_cap(&s["--word-mem-cap-mib=".len()..])?;
-            }
+            "--work-cap" => work_cap = crate::parse_work_cap(value)?,
+            "--word-mem-cap-mib" => word_mem_cap = crate::parse_word_mem_cap(value)?,
             "--word-timeout-ms" => {
-                word_timeout = Some(ms(it
-                    .next()
-                    .ok_or("--word-timeout-ms requires a value")?)?);
+                word_timeout = Some(Duration::from_millis(
+                    value
+                        .parse::<u64>()
+                        .map_err(|_| "--word-timeout-ms must be an integer")?,
+                ));
             }
-            s if s.starts_with("--word-timeout-ms=") => {
-                word_timeout = Some(ms(&s["--word-timeout-ms=".len()..])?);
-            }
-            s => {
-                crate::reject_unknown_option("serve", s)?;
-                return Err(format!("unexpected argument: {s}"));
-            }
+            other => unreachable!("serve declares no flag {other}"),
         }
     }
     Ok(ServeArgs {
-        project: project.ok_or("--project <path> is required")?,
+        project: project
+            .ok_or_else(|| crate::cli_args::usage("serve", "--project <path> is required"))?,
         work_cap,
         word_mem_cap,
         word_timeout,
@@ -116,7 +91,13 @@ fn fatal(code: &str, message: &str) -> ExitCode {
 pub(crate) fn run_serve(args: &[String]) -> ExitCode {
     let parsed = match parse_args(args) {
         Ok(p) => p,
-        Err(e) => return fatal("bad_arguments", &e),
+        Err(e) => match e.strip_prefix(crate::cli_args::USAGE_PREFIX) {
+            Some(usage) => {
+                let _ = fatal("bad_arguments", usage);
+                return ExitCode::from(2);
+            }
+            None => return fatal("bad_arguments", &e),
+        },
     };
     let load_started = Instant::now();
     let (grammar, warnings, metadata) = match crate::load_grammar_for_serve(&parsed.project) {

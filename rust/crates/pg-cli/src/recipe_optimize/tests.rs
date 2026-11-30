@@ -1,9 +1,7 @@
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::{
-    parse_args, read_progress_rows, CandidateProgressRow, ProgressWriter, RecipeOptimizeError,
-};
+use super::{parse_args, read_progress_rows, CandidateProgressRow, ProgressWriter};
 
 /// Drives `parse_args` directly rather than scraping its source for matching literals.
 mod flag_spec_drives_the_parser {
@@ -20,10 +18,12 @@ mod flag_spec_drives_the_parser {
         args.push("--bogus-flag".into());
         args.push("1".into());
         let error = parse_args(&args).expect_err("an undeclared flag must be rejected");
-        assert_eq!(
-            error,
-            RecipeOptimizeError::Usage("unknown option: --bogus-flag".to_string())
-        );
+        match error {
+            RecipeOptimizeError::Usage(message) => {
+                assert!(message.contains("unknown flag --bogus-flag"), "{message}");
+            }
+            other => panic!("expected usage error, got {other:?}"),
+        }
     }
 
     /// Drives `parse_args` with each declared flag in turn, so a value-taking flag gets a value.
@@ -47,13 +47,8 @@ mod flag_spec_drives_the_parser {
 
 #[test]
 fn usage_documents_search_all_families_replay_flag() {
-    let error = parse_args(&["grammar.xml".into(), "words.txt".into()]).unwrap_err();
-    match error {
-        RecipeOptimizeError::Usage(message) => {
-            assert!(message.contains("--search-all-families"));
-        }
-        other => panic!("expected usage error, got {other:?}"),
-    }
+    let spec = crate::surface::find_command("recipe-optimize").unwrap();
+    assert!(spec.flag("--search-all-families").is_some());
 }
 
 #[test]

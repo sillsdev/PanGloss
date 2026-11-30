@@ -35,14 +35,17 @@ fn rows(dir: &Path) -> Vec<Vec<String>> {
 
 #[test]
 fn engine_help_exposes_the_fst_containment_limit() {
-    let output = Command::new(BIN).arg("--help").output().unwrap();
+    let output = Command::new(BIN)
+        .args(["batch", "--help"])
+        .output()
+        .unwrap();
     let help = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     for text in [
-        "--engine hc|fst",
+        "--engine <hc|fst>",
         "foma-tools",
         "no per-word deadline or process RSS bound",
         "external watchdog with a deadline",
@@ -114,8 +117,8 @@ fn engine_values_and_feature_off_are_explicit_errors() {
     fs::write(dir.path().join("out.tsv"), "preserve me").unwrap();
     for value in ["foma", "typo", ""] {
         let output = batch(dir.path(), &[&format!("--engine={value}")]);
-        assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("expected hc|fst"));
+        assert_eq!(output.status.code(), Some(2), "{value:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("--engine"));
     }
     #[cfg(not(feature = "foma-tools"))]
     {
@@ -359,7 +362,12 @@ fn fst_refuses_unhonoured_controls_before_touching_output() {
         "--always-enforce-final-templates",
         "--threads=2",
     ] {
-        let mut args = FST_ARGS.to_vec();
+        let name = option.split('=').next().unwrap();
+        let mut args: Vec<&str> = FST_ARGS
+            .iter()
+            .copied()
+            .filter(|arg| arg.split('=').next() != Some(name))
+            .collect();
         args.push(option);
         let output = batch(dir.path(), &args);
         assert!(!output.status.success(), "accepted {option}");

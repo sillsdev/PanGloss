@@ -53,18 +53,9 @@ fn tally(text: &str, path: &str) -> Result<(Histogram, usize), String> {
 }
 
 pub(crate) fn run_readings_histogram(args: &[String]) -> Result<(), String> {
-    let mut json = false;
-    let mut paths = Vec::new();
-    for arg in args {
-        match arg.as_str() {
-            "--json" => json = true,
-            flag if flag.starts_with("--") => return Err(format!("unknown flag {flag}")),
-            path => paths.push(path),
-        }
-    }
-    let [path] = paths.as_slice() else {
-        return Err("usage: readings-histogram <batch.tsv> [--json]".into());
-    };
+    let cli = crate::cli_args::parse("readings-histogram", args)?;
+    let json = cli.has("--json");
+    let path = &cli.positionals()[0];
     let text = fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?;
     let (histogram, words) = tally(&text, path)?;
     if json {
