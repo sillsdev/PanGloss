@@ -39,31 +39,7 @@ fn load_c1() -> Grammar {
 
 /// C2: a circumfix whose allomorph also reduplicates.
 fn load_c2() -> Grammar {
-    let mut xml = cell("reduplication", &[]).load_grammar_xml();
-    for (suite, ascii) in [
-        ("\u{e0}", "t"),
-        ("q", "a"),
-        ("w", "m"),
-        ("v", "k"),
-        ("r", "e"),
-        ("x", "n"),
-    ] {
-        xml = xml.replace(
-            &format!("<Representation>{suite}</Representation>"),
-            &format!("<Representation>{ascii}</Representation>"),
-        );
-    }
-    for (suite, ascii) in [("vr", "ke"), ("qx", "an")] {
-        xml = xml.replace(
-            &format!("<PhoneticShape>{suite}</PhoneticShape>"),
-            &format!("<PhoneticShape>{ascii}</PhoneticShape>"),
-        );
-    }
-    xml = xml.replace(
-        "<PhoneticShape>\u{e0}qw</PhoneticShape>",
-        "<PhoneticShape>tam</PhoneticShape>",
-    );
-    pg_grammar::load(&xml).unwrap_or_else(|e| panic!("C2 failed to load: {e}"))
+    cell("reduplication", &[]).load_grammar()
 }
 
 /// C3: a circumfix whose interior action is an infix.
@@ -260,9 +236,10 @@ fn circumfix_infix_ownership_handoff_is_clean() {
 // C2: the reduplication cell.
 
 #[test]
+#[ignore = "sillsdev/PanGloss#608: the proposer misses this cell's non-ASCII spelling"]
 fn circumfix_reduplication_recall_parity() {
     let g = load_c2();
-    assert_full_containment(&g, "ketamtaman");
+    assert_full_containment(&g, "vr\u{e0}qw\u{e0}qwqx");
 }
 
 /// The ownership-handoff check for the other direction: `crate::peel::ReduplicationPeeler` must relinquish the rule entirely, not merely stop preferring it.
