@@ -28,7 +28,7 @@ pub use compile::{
     compile_project, compile_project_grammar_only_with_import_warnings, compile_project_measured,
     compile_project_with, compile_project_with_import_warnings,
     compile_project_with_options_and_import_warnings, export_hc_xml, HcXmlExportError,
-    HcXmlRefusal,
+    HcXmlRefusal, HC_XML_REFUSAL_CODES,
 };
 pub use load::load;
 

@@ -260,8 +260,8 @@ struct CommandOut {
     level: Level,
     output_schema: &'static [&'static str],
     exit_codes: Vec<ExitCodeOut>,
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    error_codes: &'static [&'static str],
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    error_codes: Vec<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     example: Option<&'static str>,
 }
@@ -316,7 +316,12 @@ fn command_out(spec: &'static CommandSpec) -> CommandOut {
                 meaning,
             })
             .collect(),
-        error_codes: detail.error_codes,
+        error_codes: detail
+            .error_codes
+            .iter()
+            .chain(detail.engine_error_codes)
+            .copied()
+            .collect(),
         example: detail.example,
     }
 }
