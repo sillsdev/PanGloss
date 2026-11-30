@@ -17,7 +17,9 @@ use std::time::Duration;
 
 mod stage_file;
 use stage_file::StageFile;
-pub use stage_file::{clean_up_stage, STAGE_CLEANUP_ARG};
+pub use stage_file::{
+    clean_up_stage, sweep_stale_stages, StageSweep, STAGE_CLEANUP_ARG, STALE_STAGE_AGE,
+};
 
 const QUEUE_WORDS: usize = 500;
 const QUEUE_RAW_BYTES: usize = 16 * 1024 * 1024;
@@ -307,6 +309,22 @@ impl BatchWriter {
                 .conn
                 .query_row("SELECT NOT EXISTS(SELECT 1 FROM run)", [], |row| row.get(0))?;
         if fresh {
+            let swept = sweep_stale_stages(&directory, STALE_STAGE_AGE).unwrap_or_default();
+            if swept.files > 0 {
+                eprintln!(
+                    "stats: removed {} stale staging files ({} bytes) left by killed batches in {}",
+                    swept.files,
+                    swept.bytes,
+                    directory.display()
+                );
+            }
+            if swept.skipped > 0 {
+                eprintln!(
+                    "stats: skipped {} stale staging files that could not be removed in {}",
+                    swept.skipped,
+                    directory.display()
+                );
+            }
             let file = make_stage(&directory)?;
             let path = file.path().to_owned();
             let schema = cache.schema_version;

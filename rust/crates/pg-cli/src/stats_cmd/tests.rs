@@ -4417,3 +4417,8 @@ fn a_reader_holding_the_cache_turns_a_pack_failure_into_a_warning() {
         .unwrap();
     assert_eq!(kept, 1);
 }
+
+#[test]
+fn a_failed_retention_pass_warns_instead_of_failing_the_batch() {
+    report_retention(Err(pg_stats::StatsError::RunWriteFailed));
+}

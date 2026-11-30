@@ -1022,7 +1022,8 @@ pub(crate) fn finish_batch_stats_hc(
     if matches!(prepared.mode, BatchStatsCacheMode::Frozen { .. }) {
         return Err("frozen stats cache requires the manifest finalizer".into());
     }
-    let (cache, _) = prepared.finish_writing()?;
+    let (mut cache, _) = prepared.finish_writing()?;
+    report_retention(cache.enforce_cap(pg_stats::cache::DEFAULT_MAX_BYTES));
     let prune_totals = prepared.prune_totals;
     if prepared.pack {
         let BatchStatsCacheMode::Reusable { cache_path } = prepared.mode else {
@@ -1036,6 +1037,15 @@ pub(crate) fn finish_batch_stats_hc(
         println!("{}", final_template_stats_line(counters));
     }
     Ok(prune_totals)
+}
+
+/// The batch's words are already committed, so a failed retention pass is a warning and the cache stays valid.
+fn report_retention(outcome: Result<pg_stats::cache::Eviction, pg_stats::StatsError>) {
+    match outcome {
+        Ok(eviction) if eviction.is_notable() => eprintln!("stats: {eviction}"),
+        Ok(_) => {}
+        Err(error) => eprintln!("warning: stats cache retention failed: {error}"),
+    }
 }
 
 /// Packs a reusable cache whose words are already committed. A reader holding the cache can keep the checkpoint or the pack from finishing; the run still succeeded, so that is a warning and the cache stays unpacked but valid.

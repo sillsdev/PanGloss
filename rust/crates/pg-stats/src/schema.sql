@@ -44,3 +44,4 @@ CREATE TABLE IF NOT EXISTS word (
   invalid_shape INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS word_form ON word(form);
+CREATE INDEX IF NOT EXISTS word_run ON word(run_id);
