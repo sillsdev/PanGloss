@@ -120,7 +120,7 @@ fn known_epenthesis_gap_refuses_before_word_comparison() {
 
 #[test]
 fn refusal_json_preserves_typed_witness_counts_without_expanding_the_diagnostics() {
-    let xml = pg_conformance_fixtures::require_fixture("edge-cases", "featureless-literal-target")
+    let xml = pg_conformance_fixtures::require_fixture("edge-cases", "featureless-target")
         .load_grammar_xml()
         .replace(
             "<Representation>k</Representation>",

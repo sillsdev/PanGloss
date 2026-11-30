@@ -159,7 +159,7 @@ fn reachable_variant_coverage_does_not_regress() {
         "variant inventory changed; review the new obligations"
     );
     assert!(
-        // partial-class-disagree-bounded-rtl-right and partial-class-disagree-unbounded-rtl-left cover the three unlowerable variant fixture gaps.
+        // partial-class-disagree-bounded-ltr-left and partial-class-disagree-bounded-ltr-left cover the three unlowerable variant fixture gaps.
         missing_fixture <= 3,
         "{missing_fixture} obligations lack passing fixtures, exceeding 3"
     );
@@ -177,9 +177,7 @@ fn assert_hc_xml_permanent_refusal_fixture(
     refusal: &str,
     loader_citation: &str,
 ) {
-    use pg_conformance_fixtures::{
-        assert_matches_oracle, require_fixture, FieldworksProducibility,
-    };
+    use pg_conformance_fixtures::{assert_matches_oracle, require_fixture};
     use pg_foma::capability::{
         compose_envelope, default_registry, observed_variants, CompileDecision,
     };
@@ -191,13 +189,13 @@ fn assert_hc_xml_permanent_refusal_fixture(
 
     let fixture = require_fixture("edge-cases", name);
     let words = fixture.load_words_yaml();
-    let FieldworksProducibility::EngineOnly { notes } = &words.fieldworks_producible else {
-        panic!(
-            "{} must identify its HCLoader-only authoring gap",
-            fixture.label()
-        );
-    };
-    assert!(notes.contains(loader_citation), "{notes}");
+    let staging = std::fs::read_to_string(fixture.staging_md_path())
+        .unwrap_or_else(|error| panic!("{}: read STAGING.md: {error}", fixture.label()));
+    assert!(
+        staging.contains(loader_citation),
+        "{} must cite its HCLoader-only authoring gap ({loader_citation}) in STAGING.md",
+        fixture.label()
+    );
 
     let grammar = pg_grammar::load(&fixture.load_grammar_xml())
         .unwrap_or_else(|error| panic!("{}: {error}", fixture.label()));

@@ -223,9 +223,9 @@ fn assert_identity_rows(grammar: &Grammar, word: &str, rows: &[ExpectedRow]) {
 }
 
 fn root_right_boundary_grammar() -> Grammar {
-    let fixture = require_fixture("edge-cases", "truncate-morphotactic-identity");
+    let fixture = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
     let xml = fixture.load_grammar_xml();
-    let root_shape = "<PhoneticShape>sag</PhoneticShape>";
+    let root_shape = "<PhoneticShape>qmo</PhoneticShape>";
     assert_eq!(
         xml.matches(root_shape).count(),
         1,
@@ -292,107 +292,107 @@ fn pinned_empty_id_grammar_has_two_a_and_five_ga_derivations() {
 
 #[test]
 fn explicit_id_companion_matches_full_a_morph_and_application_rows() {
-    let fixture = require_fixture("edge-cases", "truncate-morphotactic-identity");
+    let fixture = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
     let grammar = fixture.load_grammar();
 
     let a = [
         ExpectedRow {
-            surface: "a",
-            morph_ids: vec!["ROOT", "A", "B"],
-            applications: vec!["A", "B"],
+            surface: "m",
+            morph_ids: vec!["ROOT_identity", "A_identity", "B_identity"],
+            applications: vec!["A_identity", "B_identity"],
         },
         ExpectedRow {
-            surface: "a",
-            morph_ids: vec!["ROOT", "B", "A"],
-            applications: vec!["B", "A"],
+            surface: "m",
+            morph_ids: vec!["ROOT_identity", "B_identity", "A_identity"],
+            applications: vec!["B_identity", "A_identity"],
         },
     ];
-    assert_identity_rows(&grammar, "a", &a);
+    assert_identity_rows(&grammar, "m", &a);
 }
 
 #[test]
 fn explicit_id_companion_matches_full_ga_morph_and_application_rows() {
-    let fixture = require_fixture("edge-cases", "truncate-morphotactic-identity");
+    let fixture = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
     let grammar = fixture.load_grammar();
     let ga = [
         ExpectedRow {
-            surface: "ga",
-            morph_ids: vec!["ROOT", "A", "C", "B"],
-            applications: vec!["A", "B", "C"],
+            surface: "om",
+            morph_ids: vec!["ROOT_identity", "A_identity", "C_identity", "B_identity"],
+            applications: vec!["A_identity", "B_identity", "C_identity"],
         },
         ExpectedRow {
-            surface: "ga",
-            morph_ids: vec!["ROOT", "B", "C", "A"],
-            applications: vec!["B", "A", "C"],
+            surface: "om",
+            morph_ids: vec!["ROOT_identity", "B_identity", "C_identity", "A_identity"],
+            applications: vec!["B_identity", "A_identity", "C_identity"],
         },
         ExpectedRow {
-            surface: "ga",
-            morph_ids: vec!["C", "B", "ROOT", "A"],
-            applications: vec!["B", "C", "A"],
+            surface: "om",
+            morph_ids: vec!["C_identity", "B_identity", "ROOT_identity", "A_identity"],
+            applications: vec!["B_identity", "C_identity", "A_identity"],
         },
         ExpectedRow {
-            surface: "ga",
-            morph_ids: vec!["ROOT", "C", "A"],
-            applications: vec!["A", "C"],
+            surface: "om",
+            morph_ids: vec!["ROOT_identity", "C_identity", "A_identity"],
+            applications: vec!["A_identity", "C_identity"],
         },
         ExpectedRow {
-            surface: "ga",
-            morph_ids: vec!["C", "ROOT", "A"],
-            applications: vec!["C", "A"],
+            surface: "om",
+            morph_ids: vec!["C_identity", "ROOT_identity", "A_identity"],
+            applications: vec!["C_identity", "A_identity"],
         },
     ];
-    assert_identity_rows(&grammar, "ga", &ga);
+    assert_identity_rows(&grammar, "om", &ga);
 }
 
 #[test]
 fn root_right_boundary_preserves_only_combined_csharp_truncation_rows() {
     let grammar = root_right_boundary_grammar();
     let sa = [ExpectedRow {
-        surface: "sa",
-        morph_ids: vec!["ROOT", "A"],
-        applications: vec!["A"],
+        surface: "qm",
+        morph_ids: vec!["ROOT_identity", "A_identity"],
+        applications: vec!["A_identity"],
     }];
     let sag = [ExpectedRow {
-        surface: "sag",
-        morph_ids: vec!["ROOT"],
+        surface: "qmo",
+        morph_ids: vec!["ROOT_identity"],
         applications: vec![],
     }];
     let sas = [ExpectedRow {
-        surface: "sas",
-        morph_ids: vec!["ROOT33"],
+        surface: "qmq",
+        morph_ids: vec!["ROOT33_identity"],
         applications: vec![],
     }];
     let a = [
         ExpectedRow {
-            surface: "a",
-            morph_ids: vec!["ROOT", "A", "B"],
-            applications: vec!["A", "B"],
+            surface: "m",
+            morph_ids: vec!["ROOT_identity", "A_identity", "B_identity"],
+            applications: vec!["A_identity", "B_identity"],
         },
         ExpectedRow {
-            surface: "a",
-            morph_ids: vec!["ROOT", "B", "A"],
-            applications: vec!["B", "A"],
+            surface: "m",
+            morph_ids: vec!["ROOT_identity", "B_identity", "A_identity"],
+            applications: vec!["B_identity", "A_identity"],
         },
     ];
     let ga = [
         ExpectedRow {
-            surface: "ga",
-            morph_ids: vec!["C", "B", "ROOT", "A"],
-            applications: vec!["B", "C", "A"],
+            surface: "om",
+            morph_ids: vec!["C_identity", "B_identity", "ROOT_identity", "A_identity"],
+            applications: vec!["B_identity", "C_identity", "A_identity"],
         },
         ExpectedRow {
-            surface: "ga",
-            morph_ids: vec!["C", "ROOT", "A"],
-            applications: vec!["C", "A"],
+            surface: "om",
+            morph_ids: vec!["C_identity", "ROOT_identity", "A_identity"],
+            applications: vec!["C_identity", "A_identity"],
         },
     ];
 
-    assert_identity_rows(&grammar, "sa", &sa);
-    assert_identity_rows(&grammar, "sag", &sag);
-    assert_identity_rows(&grammar, "sas", &sas);
-    assert_identity_rows(&grammar, "a", &a);
-    assert_identity_rows(&grammar, "ga", &ga);
-    assert_identity_rows(&grammar, "bag", &[]);
+    assert_identity_rows(&grammar, "qm", &sa);
+    assert_identity_rows(&grammar, "qmo", &sag);
+    assert_identity_rows(&grammar, "qmq", &sas);
+    assert_identity_rows(&grammar, "m", &a);
+    assert_identity_rows(&grammar, "om", &ga);
+    assert_identity_rows(&grammar, "nmo", &[]);
 }
 
 #[test]
@@ -402,48 +402,84 @@ fn explicit_id_copy_u_matches_all_gau_and_au_rows_and_controls() {
     let gau = [
         ExpectedRow {
             surface: "gau",
-            morph_ids: vec!["ROOT", "A", "C", "B", "U"],
-            applications: vec!["A", "B", "C", "U"],
+            morph_ids: vec![
+                "ROOT_copy-u",
+                "A_copy-u",
+                "C_copy-u",
+                "B_copy-u",
+                "U_copy-u",
+            ],
+            applications: vec!["A_copy-u", "B_copy-u", "C_copy-u", "U_copy-u"],
         },
         ExpectedRow {
             surface: "gau",
-            morph_ids: vec!["ROOT", "B", "C", "A", "U"],
-            applications: vec!["B", "A", "C", "U"],
+            morph_ids: vec![
+                "ROOT_copy-u",
+                "B_copy-u",
+                "C_copy-u",
+                "A_copy-u",
+                "U_copy-u",
+            ],
+            applications: vec!["B_copy-u", "A_copy-u", "C_copy-u", "U_copy-u"],
         },
         ExpectedRow {
             surface: "gau",
-            morph_ids: vec!["B", "A", "C", "ROOT", "U"],
-            applications: vec!["B", "C", "A", "U"],
+            morph_ids: vec![
+                "B_copy-u",
+                "A_copy-u",
+                "C_copy-u",
+                "ROOT_copy-u",
+                "U_copy-u",
+            ],
+            applications: vec!["B_copy-u", "C_copy-u", "A_copy-u", "U_copy-u"],
         },
         ExpectedRow {
             surface: "gau",
-            morph_ids: vec!["C", "B", "ROOT", "A", "U"],
-            applications: vec!["A", "B", "U", "C"],
+            morph_ids: vec![
+                "C_copy-u",
+                "B_copy-u",
+                "ROOT_copy-u",
+                "A_copy-u",
+                "U_copy-u",
+            ],
+            applications: vec!["A_copy-u", "B_copy-u", "U_copy-u", "C_copy-u"],
         },
         ExpectedRow {
             surface: "gau",
-            morph_ids: vec!["C", "A", "ROOT", "B", "U"],
-            applications: vec!["B", "A", "U", "C"],
+            morph_ids: vec![
+                "C_copy-u",
+                "A_copy-u",
+                "ROOT_copy-u",
+                "B_copy-u",
+                "U_copy-u",
+            ],
+            applications: vec!["B_copy-u", "A_copy-u", "U_copy-u", "C_copy-u"],
         },
         ExpectedRow {
             surface: "gau",
-            morph_ids: vec!["ROOT", "U", "C", "A", "B"],
-            applications: vec!["A", "U", "B", "C"],
+            morph_ids: vec![
+                "ROOT_copy-u",
+                "U_copy-u",
+                "C_copy-u",
+                "A_copy-u",
+                "B_copy-u",
+            ],
+            applications: vec!["A_copy-u", "U_copy-u", "B_copy-u", "C_copy-u"],
         },
         ExpectedRow {
             surface: "gau",
-            morph_ids: vec!["ROOT", "C", "A", "U"],
-            applications: vec!["A", "C", "U"],
+            morph_ids: vec!["ROOT_copy-u", "C_copy-u", "A_copy-u", "U_copy-u"],
+            applications: vec!["A_copy-u", "C_copy-u", "U_copy-u"],
         },
         ExpectedRow {
             surface: "gau",
-            morph_ids: vec!["C", "A", "ROOT", "U"],
-            applications: vec!["C", "A", "U"],
+            morph_ids: vec!["C_copy-u", "A_copy-u", "ROOT_copy-u", "U_copy-u"],
+            applications: vec!["C_copy-u", "A_copy-u", "U_copy-u"],
         },
         ExpectedRow {
             surface: "gau",
-            morph_ids: vec!["ROOT", "C", "A", "U"],
-            applications: vec!["A", "U", "C"],
+            morph_ids: vec!["ROOT_copy-u", "C_copy-u", "A_copy-u", "U_copy-u"],
+            applications: vec!["A_copy-u", "U_copy-u", "C_copy-u"],
         },
     ];
     assert_identity_rows(&grammar, "gau", &gau);
@@ -451,26 +487,26 @@ fn explicit_id_copy_u_matches_all_gau_and_au_rows_and_controls() {
     let au = [
         ExpectedRow {
             surface: "au",
-            morph_ids: vec!["B", "ROOT", "A", "U"],
-            applications: vec!["A", "B", "U"],
+            morph_ids: vec!["B_copy-u", "ROOT_copy-u", "A_copy-u", "U_copy-u"],
+            applications: vec!["A_copy-u", "B_copy-u", "U_copy-u"],
         },
         ExpectedRow {
             surface: "au",
-            morph_ids: vec!["A", "ROOT", "B", "U"],
-            applications: vec!["B", "A", "U"],
+            morph_ids: vec!["A_copy-u", "ROOT_copy-u", "B_copy-u", "U_copy-u"],
+            applications: vec!["B_copy-u", "A_copy-u", "U_copy-u"],
         },
         ExpectedRow {
             surface: "au",
-            morph_ids: vec!["ROOT", "A", "U", "B"],
-            applications: vec!["A", "U", "B"],
+            morph_ids: vec!["ROOT_copy-u", "A_copy-u", "U_copy-u", "B_copy-u"],
+            applications: vec!["A_copy-u", "U_copy-u", "B_copy-u"],
         },
     ];
     assert_identity_rows(&grammar, "au", &au);
 
     let sagu = [ExpectedRow {
         surface: "sagu",
-        morph_ids: vec!["ROOT", "U"],
-        applications: vec!["U"],
+        morph_ids: vec!["ROOT_copy-u", "U_copy-u"],
+        applications: vec!["U_copy-u"],
     }];
     assert_identity_rows(&grammar, "sagu", &sagu);
     let bau = Morpher::new(&grammar, usize::MAX).parse_word("bau");
@@ -480,83 +516,93 @@ fn explicit_id_copy_u_matches_all_gau_and_au_rows_and_controls() {
 
 #[test]
 fn explicit_id_companion_has_positive_and_impossible_controls() {
-    let fixture = require_fixture("edge-cases", "truncate-morphotactic-identity");
+    let fixture = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
     let grammar = fixture.load_grammar();
     let morpher = Morpher::new(&grammar, usize::MAX);
-    let sag = morpher.parse_word("sag");
-    assert_eq!(result_multiset(&sag.analyses), ["ROOT|sag"]);
-    let sas = morpher.parse_word("sas");
-    assert_eq!(result_multiset(&sas.analyses), ["ROOT33|sas"]);
-    let impossible = morpher.parse_word("bag");
+    let sag = morpher.parse_word("qmo");
+    assert_eq!(result_multiset(&sag.analyses), ["ROOT_identity|qmo"]);
+    let sas = morpher.parse_word("qmq");
+    assert_eq!(result_multiset(&sas.analyses), ["ROOT33_identity|qmq"]);
+    let impossible = morpher.parse_word("nmo");
     assert!(
         impossible.analyses.is_empty(),
-        "bag is an impossible control"
+        "the impossible control has no analysis"
     );
 }
 
 #[test]
 fn explicit_id_subsumed_first_matches_full_ag_identity() {
-    let fixture = require_fixture("edge-cases", "truncate-morphotactic-subsumption");
+    let fixture = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
     let grammar = fixture.load_grammar();
     let ag = [
         ExpectedRow {
-            surface: "ag",
-            morph_ids: vec!["ROOTAG"],
+            surface: "dh",
+            morph_ids: vec!["ROOTAG_subsumption"],
             applications: vec![],
         },
         ExpectedRow {
-            surface: "ag",
-            morph_ids: vec!["ROOTAG", "X", "B"],
-            applications: vec!["X", "B"],
+            surface: "dh",
+            morph_ids: vec!["ROOTAG_subsumption", "X_subsumption", "B_subsumption"],
+            applications: vec!["X_subsumption", "B_subsumption"],
         },
     ];
-    assert_identity_rows(&grammar, "ag", &ag);
+    assert_identity_rows(&grammar, "dh", &ag);
 }
 
 #[test]
 fn explicit_id_subsumed_child_matches_full_gag_identity() {
-    let fixture = require_fixture("edge-cases", "truncate-morphotactic-subsumption");
+    let fixture = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
     let grammar = fixture.load_grammar();
     let gag = [
         ExpectedRow {
-            surface: "gag",
-            morph_ids: vec!["X", "C", "ROOTAG"],
-            applications: vec!["X", "C"],
+            surface: "hdh",
+            morph_ids: vec!["X_subsumption", "C_subsumption", "ROOTAG_subsumption"],
+            applications: vec!["X_subsumption", "C_subsumption"],
         },
         ExpectedRow {
-            surface: "gag",
-            morph_ids: vec!["X", "C", "ROOTAG", "B"],
-            applications: vec!["X", "B", "C"],
+            surface: "hdh",
+            morph_ids: vec![
+                "X_subsumption",
+                "C_subsumption",
+                "ROOTAG_subsumption",
+                "B_subsumption",
+            ],
+            applications: vec!["X_subsumption", "B_subsumption", "C_subsumption"],
         },
         ExpectedRow {
-            surface: "gag",
-            morph_ids: vec!["X", "C", "ROOTAG", "B"],
-            applications: vec!["C", "X", "B"],
+            surface: "hdh",
+            morph_ids: vec![
+                "X_subsumption",
+                "C_subsumption",
+                "ROOTAG_subsumption",
+                "B_subsumption",
+            ],
+            applications: vec!["C_subsumption", "X_subsumption", "B_subsumption"],
         },
         ExpectedRow {
-            surface: "gag",
-            morph_ids: vec!["C", "ROOTAG"],
-            applications: vec!["C"],
+            surface: "hdh",
+            morph_ids: vec!["C_subsumption", "ROOTAG_subsumption"],
+            applications: vec!["C_subsumption"],
         },
     ];
-    assert_identity_rows(&grammar, "gag", &gag);
+    assert_identity_rows(&grammar, "hdh", &gag);
 }
 
 #[test]
 fn explicit_id_subsumption_companion_has_positive_and_impossible_controls() {
-    let fixture = require_fixture("edge-cases", "truncate-morphotactic-subsumption");
+    let fixture = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
     let grammar = fixture.load_grammar();
     let sag = [ExpectedRow {
-        surface: "sag",
-        morph_ids: vec!["X", "ROOTAG"],
-        applications: vec!["X"],
+        surface: "kdh",
+        morph_ids: vec!["X_subsumption", "ROOTAG_subsumption"],
+        applications: vec!["X_subsumption"],
     }];
-    assert_identity_rows(&grammar, "sag", &sag);
+    assert_identity_rows(&grammar, "kdh", &sag);
 
-    let impossible = Morpher::new(&grammar, usize::MAX).parse_word("bag");
+    let impossible = Morpher::new(&grammar, usize::MAX).parse_word("fdh");
     assert!(
         impossible.analyses.is_empty(),
-        "bag is an impossible control"
+        "the impossible control has no analysis"
     );
 }
 
@@ -607,53 +653,97 @@ fn assert_morph_anchor(grammar: &Grammar, word: &Word, id: &str, status: MorphSt
 
 #[test]
 fn trace_paths_cover_floating_and_both_subsumption_states() {
-    let truncation = require_fixture("edge-cases", "truncate-morphotactic-identity");
+    let truncation = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
     let truncation_grammar = truncation.load_grammar();
-    let floating = successful_word_for_applications(&truncation_grammar, "a", &["A", "B"]);
-    assert_morph_anchor(&truncation_grammar, &floating, "A", MorphStatus::Real, 0);
+    let floating =
+        successful_word_for_applications(&truncation_grammar, "m", &["A_identity", "B_identity"]);
     assert_morph_anchor(
         &truncation_grammar,
         &floating,
-        "B",
+        "A_identity",
+        MorphStatus::Real,
+        0,
+    );
+    assert_morph_anchor(
+        &truncation_grammar,
+        &floating,
+        "B_identity",
         MorphStatus::SubsumedFirst,
         0,
     );
-    let reverse = successful_word_for_applications(&truncation_grammar, "a", &["B", "A"]);
-    assert_morph_anchor(&truncation_grammar, &reverse, "B", MorphStatus::Floating, 0);
+    let reverse =
+        successful_word_for_applications(&truncation_grammar, "m", &["B_identity", "A_identity"]);
     assert_morph_anchor(
         &truncation_grammar,
         &reverse,
-        "A",
+        "B_identity",
+        MorphStatus::Floating,
+        0,
+    );
+    assert_morph_anchor(
+        &truncation_grammar,
+        &reverse,
+        "A_identity",
         MorphStatus::SubsumedFirst,
         0,
     );
-    let resolved = successful_word_for_applications(&truncation_grammar, "ga", &["A", "B", "C"]);
+    let resolved = successful_word_for_applications(
+        &truncation_grammar,
+        "om",
+        &["A_identity", "B_identity", "C_identity"],
+    );
     assert_morph_anchor(
         &truncation_grammar,
         &resolved,
-        "A",
+        "A_identity",
         MorphStatus::SubsumedChild,
         0,
     );
-    assert_morph_anchor(&truncation_grammar, &resolved, "B", MorphStatus::Real, 1);
     assert_morph_anchor(
         &truncation_grammar,
         &resolved,
-        "ROOT",
+        "B_identity",
+        MorphStatus::Real,
+        1,
+    );
+    assert_morph_anchor(
+        &truncation_grammar,
+        &resolved,
+        "ROOT_identity",
         MorphStatus::SubsumedChild,
         0,
     );
-    assert_morph_anchor(&truncation_grammar, &resolved, "C", MorphStatus::Real, 0);
+    assert_morph_anchor(
+        &truncation_grammar,
+        &resolved,
+        "C_identity",
+        MorphStatus::Real,
+        0,
+    );
 
-    let subsumption = require_fixture("edge-cases", "truncate-morphotactic-subsumption");
+    let subsumption = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
     let subsumption_grammar = subsumption.load_grammar();
-    let first = successful_word_for_applications(&subsumption_grammar, "ag", &["X", "B"]);
-    assert_morph_anchor(&subsumption_grammar, &first, "X", MorphStatus::Floating, 0);
-    let child = successful_word_for_applications(&subsumption_grammar, "gag", &["X", "C"]);
+    let first = successful_word_for_applications(
+        &subsumption_grammar,
+        "dh",
+        &["X_subsumption", "B_subsumption"],
+    );
+    assert_morph_anchor(
+        &subsumption_grammar,
+        &first,
+        "X_subsumption",
+        MorphStatus::Floating,
+        0,
+    );
+    let child = successful_word_for_applications(
+        &subsumption_grammar,
+        "hdh",
+        &["X_subsumption", "C_subsumption"],
+    );
     assert_morph_anchor(
         &subsumption_grammar,
         &child,
-        "X",
+        "X_subsumption",
         MorphStatus::SubsumedChild,
         0,
     );

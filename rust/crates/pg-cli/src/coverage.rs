@@ -3,9 +3,7 @@
 use std::collections::HashSet;
 use std::fs;
 
-use pg_conformance_fixtures::{
-    discover_scoped, producibility_census, ConformanceScope, ProducibilityCensus,
-};
+use pg_conformance_fixtures::{discover_scoped, ConformanceScope};
 use pg_foma::capability::{default_registry, CharacteristicKind, Disposition, VariantDisposition};
 use pg_foma_backend::conformance_coverage::CoverageStatus;
 use pg_foma_backend::coverage_ledger::{build_ledger, obligation_met, CoverageLedger};
@@ -17,7 +15,7 @@ use pg_grammar::model::Grammar;
 use serde::Serialize;
 
 /// This CLI report's own schema version, independent of `pg_foma_backend::coverage_ledger::COVERAGE_LEDGER_SCHEMA_VERSION`, which the embedded `ledger` field carries in its own right.
-pub const COVERAGE_CLI_SCHEMA_VERSION: u32 = 2;
+pub const COVERAGE_CLI_SCHEMA_VERSION: u32 = 3;
 
 #[derive(Serialize)]
 struct DispositionCounts {
@@ -191,8 +189,6 @@ struct CoverageSummary {
     fixture_load_failure_count: usize,
     fixture_load_failures: Vec<FixtureLoadFailure>,
     invalid_variant_tags: Vec<String>,
-    /// Fixture population, not a claim about the ledger below: only `producible` names FieldWorks-facing coverage.
-    producibility: ProducibilityCensus,
     disposition_counts: DispositionCounts,
     evidence_counts: EvidenceCounts,
     supported_conformance_cross_check: Vec<SupportedConformanceRow>,
@@ -205,7 +201,6 @@ fn build_summary(grammar: Option<(&str, &Grammar)>) -> CoverageSummary {
     let registry = default_registry();
     // Claims its scope: a user running the CLI has no environment claim to inherit.
     let fixtures = discover_scoped(ConformanceScope::All);
-    let producibility = producibility_census(&fixtures);
     let replay = passing_covered_constructs(&fixtures);
     let covered_refs: HashSet<&str> = replay
         .passing_constructs
@@ -226,7 +221,6 @@ fn build_summary(grammar: Option<(&str, &Grammar)>) -> CoverageSummary {
         fixture_load_failure_count: replay.load_failures.len(),
         fixture_load_failures: replay.load_failures,
         invalid_variant_tags: replay.invalid_variant_tags,
-        producibility,
         disposition_counts,
         evidence_counts,
         supported_conformance_cross_check,
@@ -253,12 +247,6 @@ fn render_human(summary: &CoverageSummary) -> String {
         out.push_str(&format!("Invalid variant tag: {error}\n"));
     }
     out.push('\n');
-
-    let p = &summary.producibility;
-    out.push_str("FieldWorks producibility census (this is NOT the ledger below -- only the \"producible\" bucket is FieldWorks-facing coverage):\n");
-    out.push_str(&format!("  producible:  {}\n", p.producible.len()));
-    out.push_str(&format!("  engine-only: {}\n", p.engine_only.len()));
-    out.push_str(&format!("  unmarked:    {}\n\n", p.unmarked.len()));
 
     let d = &summary.disposition_counts;
     out.push_str("Disposition counts:\n");

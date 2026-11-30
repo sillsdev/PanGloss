@@ -1,4 +1,3 @@
-# oracle-provenance: founding-oracle
 # Signatures and rules transcribed from the C# founding oracle (hc-conformance self-check, sillsdev/machine
 # 4d9b454d). Pins a metathesis rule between featureless phonemes (a t k -> a k t): analysis must still
 # find the surface of a root the rule reorders. The rule never applies to itka or tika (no a before t k).
@@ -8,7 +7,6 @@ sources:
   - "src/SIL.Machine.Morphology.HermitCrab/PhonologicalRules/AnalysisMetathesisRuleSpec.cs"
   - "src/SIL.Machine.Morphology.HermitCrab/PhonologicalRules/SynthesisMetathesisRuleSpec.cs"
 requires: [phonology]
-fieldworks_producible: true
 words:
   - word: akta
     note: >-

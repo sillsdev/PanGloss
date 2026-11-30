@@ -1,11 +1,8 @@
-# oracle-provenance: founding-oracle
 # Machine 1ddef2bd2f1503717de95556116df8e4a63846d6; suite a0094a3f97ddaa4a4dc4c4718ba6ea44869e254d.
 language: SpellingCompoundSingletonRootBoundary
 requires: [morpher-settings]
 morpher:
   MaxRoots: 2
-fieldworks_producible: false
-fieldworks_producible_notes: "row 29 of fieldworks-cannot-say.md: a root spells + between two of its own segments, which HCLoader does not write"
 words:
   - word: "a"
     note: Pinned C# occurrence and rule-trace multiset.

@@ -259,7 +259,7 @@ fn an_infix_splits_the_root_into_two_runs() {
 
 #[test]
 fn a_truncation_is_a_typed_null_for_every_morph() {
-    let fixture = ("edge-cases", "truncate-morphotactic-identity");
+    let fixture = ("edge-cases", "truncate-morphotactic-copy-u");
     let g = load(fixture);
     let all = readings(&g, "a");
     assert!(!all.is_empty(), "the fixture parses a");
@@ -330,8 +330,8 @@ fn an_xml_circumfix_gives_each_half_its_own_run() {
 /// A FieldWorks project's circumfix halves are two morphs of one morpheme with their own forms.
 #[test]
 fn a_fieldworks_circumfix_gives_each_half_its_own_run() {
-    let fixture = require_fixture("edge-cases", "adhoc-prohibition-circumfix-pairings");
-    let project = fixture.dir.join("fieldworks").join("project.fwdata");
+    let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data/adhoc-prohibition-circumfix-pairings/project.fwdata");
     let (snapshot, _report) = pg_fwdata::import_file(&project).unwrap();
     let (g, _warnings) = pg_grammar::compile_project(&snapshot).unwrap();
     let morpher = Morpher::new(&g, usize::MAX);

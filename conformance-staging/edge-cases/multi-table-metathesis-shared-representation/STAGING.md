@@ -195,3 +195,17 @@ oracle's own trace (`[mrCrossTableSwap]` for both). `words.yaml`'s header now re
 Not yet proposed upstream. Candidate destination:
 `conformance/edge-cases/multi-table-metathesis-shared-representation/`. On acceptance,
 delete this staged copy in the same change (graduation guard enforces this mechanically).
+
+## Why FieldWorks cannot produce this
+
+PERMANENTLY KEEP-ENGINE-ONLY, not a temporary or deferred verdict (re-examined 2026-09-16): the
+effect itself -- one spelling resolving to different segment identities depending on the table --
+has no single-table analog. HCLoader builds one table from PhonemeSetsOS[0] and reuses it for every
+stratum, and inside that table a second phoneme sharing a grapheme is dropped as DuplicateGrapheme
+(HCLoader.cs:2686-2689); several PhCodes per phoneme run the other way (many spellings, one
+identity). Kept because each two-table fixture pins a distinct Rust seam (see STAGING.md). Core
+premise (cross-table metathesis over a shared representation) requires two distinct
+CharacterDefinitionTables (t0/Inner, t1/Outer) referenced by different Stratum elements; HCLoader
+builds exactly one table per grammar and reuses it for every stratum (HCLoader.cs:204,227-233,374,
+2669-2742) -- same gap as edge-cases/cross-table-root-respelling and edge-cases/bistratal-
+overlapping-segment-representation.

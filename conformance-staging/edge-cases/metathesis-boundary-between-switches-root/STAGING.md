@@ -9,3 +9,8 @@ Oracle: signatures come from C# HermitCrab at Machine `1ddef2bd2f1503717de955561
 FieldWorks-producible: no. The root spells `+` between two of its own segments (fieldworks-cannot-say row 29), so this fixture is engine-only and not for graduation.
 
 upstream: not-producible: row 29 a root spells + between two of its own segments
+
+## Why FieldWorks cannot produce this
+
+row 29 of fieldworks-cannot-say.md: a root spells + between two of its own segments, which HCLoader
+does not write

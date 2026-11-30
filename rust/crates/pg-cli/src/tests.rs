@@ -425,14 +425,16 @@ fn analyses_rows_without_the_flag_keep_their_exact_bytes() {
     );
 }
 
+/// The suite's circumfix witness as it was before the suite merged that case into a sibling.
+fn circumfix_pairings_project() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../pg-parse/tests/data/adhoc-prohibition-circumfix-pairings/project.fwdata")
+}
+
 /// A FieldWorks circumfix reaches the CLI with each half placed, and the output accounts for the surface.
 #[test]
 fn morph_spans_place_each_circumfix_half_through_the_cli() {
-    let fixture = pg_conformance_fixtures::require_fixture(
-        "edge-cases",
-        "adhoc-prohibition-circumfix-pairings",
-    );
-    let project = fixture.dir.join("fieldworks").join("project.fwdata");
+    let project = circumfix_pairings_project();
     let rows = run_batch_sidecar_path(
         "spans-circumfix",
         &project,
@@ -1721,9 +1723,8 @@ fn assert_retire_matches_deleted_copy(
 #[test]
 fn retire_matches_a_real_parse_with_each_entry_deleted() {
     for name in [
-        "adhoc-prohibition-circumfix-pairings",
+        "adhoc-prohibition-affix-environment-copies",
         "adhoc-prohibition-variant-msa-copies",
-        "adhoc-prohibition-stem-msa-copies",
     ] {
         let fixture = pg_conformance_fixtures::require_fixture("edge-cases", name);
         let project = fixture.dir.join("fieldworks").join("project.fwdata");
@@ -1753,8 +1754,10 @@ fn retire_matches_a_real_parse_with_each_entry_deleted() {
 
 #[test]
 fn retire_reports_lost_words_with_the_retired_entry_as_cause() {
-    let fixture =
-        pg_conformance_fixtures::require_fixture("edge-cases", "adhoc-prohibition-stem-msa-copies");
+    let fixture = pg_conformance_fixtures::require_fixture(
+        "edge-cases",
+        "adhoc-prohibition-variant-msa-copies",
+    );
     let project = fixture.dir.join("fieldworks").join("project.fwdata");
     let words = fixture_words(&fixture);
     let entries = pg_fwdata::import_file_lean(&project)
@@ -1844,8 +1847,10 @@ fn retire_of_an_earlier_allomorph_unblocks_the_later_one() {
 
 #[test]
 fn retire_refuses_what_it_cannot_evaluate() {
-    let fixture =
-        pg_conformance_fixtures::require_fixture("edge-cases", "adhoc-prohibition-stem-msa-copies");
+    let fixture = pg_conformance_fixtures::require_fixture(
+        "edge-cases",
+        "adhoc-prohibition-variant-msa-copies",
+    );
     let project = fixture.dir.join("fieldworks").join("project.fwdata");
     let words = vec!["da".to_string()];
     let err = retire_report("retire-unknown", &project, &words, "no-such-guid").unwrap_err();
@@ -1896,9 +1901,8 @@ fn without_readings(
 #[test]
 fn batch_without_matches_a_real_parse_with_each_entry_deleted() {
     for name in [
-        "adhoc-prohibition-circumfix-pairings",
+        "adhoc-prohibition-affix-environment-copies",
         "adhoc-prohibition-variant-msa-copies",
-        "adhoc-prohibition-stem-msa-copies",
     ] {
         let fixture = pg_conformance_fixtures::require_fixture("edge-cases", name);
         let project = fixture.dir.join("fieldworks").join("project.fwdata");
@@ -1951,8 +1955,10 @@ fn batch_without_matches_a_real_parse_with_an_allomorph_deleted() {
 
 #[test]
 fn repeated_without_and_retire_flags_merge_their_ids() {
-    let fixture =
-        pg_conformance_fixtures::require_fixture("edge-cases", "adhoc-prohibition-stem-msa-copies");
+    let fixture = pg_conformance_fixtures::require_fixture(
+        "edge-cases",
+        "adhoc-prohibition-variant-msa-copies",
+    );
     let project = fixture.dir.join("fieldworks").join("project.fwdata");
     let words = fixture_words(&fixture);
     let entries: Vec<String> = pg_fwdata::import_file_lean(&project)
@@ -2027,8 +2033,10 @@ fn repeated_without_and_retire_flags_merge_their_ids() {
 
 #[test]
 fn batch_without_refuses_unknown_unsupported_and_incompatible_requests() {
-    let fixture =
-        pg_conformance_fixtures::require_fixture("edge-cases", "adhoc-prohibition-stem-msa-copies");
+    let fixture = pg_conformance_fixtures::require_fixture(
+        "edge-cases",
+        "adhoc-prohibition-variant-msa-copies",
+    );
     let project = fixture.dir.join("fieldworks").join("project.fwdata");
     let words = vec!["da".to_string()];
     let err = without_readings("without-unknown", &project, &words, "no-such-guid").unwrap_err();
@@ -2078,8 +2086,10 @@ fn batch_without_refuses_unknown_unsupported_and_incompatible_requests() {
 
 #[test]
 fn retire_of_entries_named_by_ad_hoc_prohibitions_drops_the_reference_and_parses() {
-    let fixture =
-        pg_conformance_fixtures::require_fixture("edge-cases", "adhoc-prohibition-stem-msa-copies");
+    let fixture = pg_conformance_fixtures::require_fixture(
+        "edge-cases",
+        "adhoc-prohibition-variant-msa-copies",
+    );
     let project = fixture.dir.join("fieldworks").join("project.fwdata");
     let words = fixture_words(&fixture);
     let snapshot = pg_fwdata::import_file_lean(&project).unwrap().0;
@@ -2130,8 +2140,10 @@ fn retire_of_entries_named_by_ad_hoc_prohibitions_drops_the_reference_and_parses
 
 #[test]
 fn retire_out_refuses_the_grammar_the_word_list_and_the_tsv() {
-    let fixture =
-        pg_conformance_fixtures::require_fixture("edge-cases", "adhoc-prohibition-stem-msa-copies");
+    let fixture = pg_conformance_fixtures::require_fixture(
+        "edge-cases",
+        "adhoc-prohibition-variant-msa-copies",
+    );
     let project = fixture.dir.join("fieldworks").join("project.fwdata");
     let guid = pg_fwdata::import_file_lean(&project)
         .unwrap()
@@ -2191,8 +2203,10 @@ fn retire_cannot_compare_a_word_with_an_unprojectable_reading() {
 
 /// The stem-msa-copies grammar with its prohibitions replaced by one that keeps `ta` away from the co-occurrence of `da` and `ba`.
 fn multi_member_prohibition_snapshot(morpheme_level: bool) -> (std::path::PathBuf, String, String) {
-    let fixture =
-        pg_conformance_fixtures::require_fixture("edge-cases", "adhoc-prohibition-stem-msa-copies");
+    let fixture = pg_conformance_fixtures::require_fixture(
+        "edge-cases",
+        "adhoc-prohibition-variant-msa-copies",
+    );
     let project = fixture.dir.join("fieldworks").join("project.fwdata");
     let mut snapshot = pg_fwdata::import_file_lean(&project).unwrap().0;
     let find = |form: &str| {
@@ -2370,11 +2384,7 @@ fn query_fields_are_refused_without_a_sidecar() {
 /// Signatures come from source guids only, so they repeat across thread counts and give a circumfix's halves one signature.
 #[test]
 fn query_fields_are_deterministic_across_threads_and_share_a_circumfix_signature() {
-    let fixture = pg_conformance_fixtures::require_fixture(
-        "edge-cases",
-        "adhoc-prohibition-circumfix-pairings",
-    );
-    let project = fixture.dir.join("fieldworks").join("project.fwdata");
+    let project = circumfix_pairings_project();
     let args = ["--query-fields", "--morph-spans"];
     let one = run_batch_sidecar_path(
         "qf-t1",

@@ -12,3 +12,8 @@ from the founding oracle Machine e63b8863), except that `fieldworks_producible` 
 reason.
 
 upstream: not-producible: row 20 ExcludedEnvironments on the prefix
+
+## Why FieldWorks cannot produce this
+
+row 20 of fieldworks-cannot-say.md: ExcludedEnvironments on the prefix (every AllomorphEnvironment
+HCLoader builds is Require)

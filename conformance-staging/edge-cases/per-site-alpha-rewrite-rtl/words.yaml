@@ -1,10 +1,8 @@
-# oracle-provenance: founding-oracle machine-commit=4d9b454d42a0da35e058641a65596339a79d115b
 language: PerSiteAlphaRewrite
 inspired_by: ["synthetic vowel fronting with alpha agreement and an opaque second site"]
 sources:
-  - "Derived from edge-cases/overridden-alpha-plain-ltr-left; ordinary regular rewrite and variable-feature environments"
+  - "Derived from edge-cases/overridden-alpha-bounded-ltr-left; ordinary regular rewrite and variable-feature environments"
 requires: [phonology]
-fieldworks_producible: true
 words:
   - word: uiu
     note: "The second u fronts after an agreeing u; that i makes the next alpha environment fail."

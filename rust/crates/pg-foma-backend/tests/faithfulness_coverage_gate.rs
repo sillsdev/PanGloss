@@ -2,7 +2,7 @@
 
 use std::panic::{self, AssertUnwindSafe};
 
-use pg_conformance_fixtures::{claimed_scope, discover, producibility_census, SCOPE_ENV};
+use pg_conformance_fixtures::{claimed_scope, SCOPE_ENV};
 use pg_foma::enumerate::EmissionStrategy;
 use pg_foma_backend::coverage_seam::collect_observations;
 use pg_foma_backend::faithfulness_coverage::{
@@ -80,9 +80,6 @@ fn report_faithfulness_coverage() {
         "wide MPR inventories must add no containment gaps: {added:?}"
     );
     println!("{}", report.render());
-    // "fixtures discovered" is not one FieldWorks-facing population; report the three separately.
-    let census = producibility_census(&discover());
-    println!("fieldworks_producible -- {}", census.summary_line());
 
     if let Err(violations) = report.check(FaithfulnessRequirement::NoMoreThan { failures: 11 }) {
         panic!(

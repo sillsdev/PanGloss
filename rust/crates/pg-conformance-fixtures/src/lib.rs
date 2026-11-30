@@ -27,7 +27,7 @@ pub mod corpus;
 
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 /// Which of the two fixture roots a fixture was found under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -113,57 +113,6 @@ impl FixtureRef {
         serde_yaml::from_str(&text)
             .unwrap_or_else(|e| panic!("{}: parse words.yaml: {e}", self.dir.display()))
     }
-
-    /// This fixture's `# oracle-provenance:` marker, if `words.yaml` carries one. `None` for
-    /// unreadable text or an absent/unrecognized marker — see [`OracleProvenance`] for why this
-    /// lives in a YAML comment rather than a schema field.
-    pub fn oracle_provenance(&self) -> Option<OracleProvenance> {
-        let text = std::fs::read_to_string(self.words_yaml_path()).ok()?;
-        parse_oracle_provenance_marker(&text)
-    }
-}
-
-/// Which oracle a staged fixture's `words.yaml` signatures were checked against — the provenance
-/// ratchet CLAUDE.md's "oracle hierarchy" section requires (`.claude/skills/conformance-grammars/
-/// SKILL.md`'s "Oracle discipline" step).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OracleProvenance {
-    /// Checked against `SIL.Machine.Morphology.HermitCrab`'s C# self-check (`hc-conformance.exe`,
-    /// see `rust/tools/oracle-conformance.ps1`) or its `hc-dotnet-wrapper.sh` adapter, and matched.
-    FoundingOracle,
-    /// Legacy: authored/verified only against `pg_parse::Morpher` (HC-Rust). Records HC-Rust's own
-    /// behavior, not correctness — never re-verified against the founding oracle.
-    RustOnly,
-    /// At least one word records the answer a hand-traced FORWARD synthesis proves, because the
-    /// founding oracle is believed wrong there. Such a fixture is deliberately red against
-    /// `hc.dll` until an upstream fix lands, so this value is a claim that the disagreement is
-    /// known and argued, never that the oracle was not consulted — see
-    /// `.claude/skills/conformance-grammars/SKILL.md`'s "Oracle discipline" step for the four
-    /// obligations that come with it.
-    ForwardSynthesis,
-}
-
-/// Parses a `# oracle-provenance: founding-oracle` / `# oracle-provenance: rust-only` marker line
-/// out of raw `words.yaml` text. This is a plain YAML comment, not a schema field, because the C#
-/// harness's `WordsYamlLoader` is a STRICT parser that hard-errors on any front-matter key outside
-/// its fixed vocabulary (`language`/`inspired_by`/`sources`/`requires`/`budget_ms`/`expect_crash`/
-/// `words`) — a new schema field would make every staged fixture unloadable by the founding oracle
-/// itself, the one thing this marker exists to let a gate check against. Comments are invisible to
-/// both that loader and this crate's own `serde_yaml` parsing, so this is the only channel available
-/// that doesn't break either one.
-pub fn parse_oracle_provenance_marker(words_yaml_text: &str) -> Option<OracleProvenance> {
-    for line in words_yaml_text.lines() {
-        let Some(rest) = line.trim_start().strip_prefix("# oracle-provenance:") else {
-            continue;
-        };
-        return match rest.split_whitespace().next()? {
-            "founding-oracle" => Some(OracleProvenance::FoundingOracle),
-            "rust-only" => Some(OracleProvenance::RustOnly),
-            "forward-synthesis" => Some(OracleProvenance::ForwardSynthesis),
-            _ => None,
-        };
-    }
-    None
 }
 
 /// Repo root, two levels up from this crate's manifest dir (`rust/crates/pg-conformance-fixtures`).
@@ -626,65 +575,6 @@ pub fn pangloss_expectation_violations(
         .collect()
 }
 
-/// The three populations a claimed `FieldworksProducibility` partitions fixtures into, each sorted
-/// by label — a caller reporting "fixtures covered" must show these separately rather than folding
-/// `EngineOnly`/`Unmarked` fixtures into a FieldWorks-facing coverage count.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct ProducibilityCensus {
-    pub producible: Vec<String>,
-    pub engine_only: Vec<String>,
-    pub unmarked: Vec<String>,
-}
-
-impl ProducibilityCensus {
-    /// The one bucket-count rendering shared by every gate that prints this census.
-    pub fn summary_line(&self) -> String {
-        format!(
-            "{} producible, {} engine-only, {} unmarked",
-            self.producible.len(),
-            self.engine_only.len(),
-            self.unmarked.len()
-        )
-    }
-}
-
-/// Partitions already-[`discover`]ed fixtures by their `words.yaml` producibility verdict. Loads
-/// each fixture's `words.yaml` itself (no separate walker) — see [`FieldworksProducibility`] for
-/// what each bucket means.
-pub fn producibility_census(fixtures: &[FixtureRef]) -> ProducibilityCensus {
-    let mut census = ProducibilityCensus::default();
-    for fixture in fixtures {
-        let label = fixture.label();
-        match fixture.load_words_yaml().fieldworks_producible {
-            FieldworksProducibility::Producible => census.producible.push(label),
-            FieldworksProducibility::EngineOnly { .. } => census.engine_only.push(label),
-            FieldworksProducibility::Unmarked => census.unmarked.push(label),
-        }
-    }
-    census.producible.sort();
-    census.engine_only.sort();
-    census.unmarked.sort();
-    census
-}
-
-/// A fixture's `words.yaml` may declare whether it is reachable from a real FieldWorks project
-/// (`fieldworks_producible`, `PROTOCOL.md` section 9) — separate from correctness: `false` names an
-/// HC-engine-only regression fixture, never a claim that anything is wrong with it, and never
-/// evidence of FieldWorks-facing conformance coverage.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FieldworksProducibility {
-    /// `fieldworks_producible: true` — every construct this fixture exercises has an `HCLoader`
-    /// code path from a real FieldWorks project.
-    Producible,
-    /// `fieldworks_producible: false` — `notes` names the offending construct(s) with an
-    /// `HCLoader` citation, required non-empty at parse time (mirrors Machine's own loader).
-    EngineOnly { notes: String },
-    /// The field is absent from this fixture's `words.yaml`. Never treated as [`Self::Producible`]
-    /// — silence must not read as a claim, and this is the honest state for every fixture under a
-    /// suite pin that predates the field existing upstream.
-    Unmarked,
-}
-
 // Validate nested payloads; tolerate unknown top-level metadata.
 
 #[derive(Debug, Clone, Deserialize)]
@@ -702,7 +592,6 @@ pub struct WordsYaml {
     /// from a default self-check run, exercised only with `--include-pathological`. A generic
     /// replay in this repo's default (<60s) suite skips these the same way.
     pub budget_ms: Option<u64>,
-    pub fieldworks_producible: FieldworksProducibility,
     /// The `morpher:` block (`PROTOCOL.md` section 8); empty when absent, meaning the defaults.
     pub morpher: MorpherSettings,
     pub words: Vec<WordEntry>,
@@ -1178,7 +1067,7 @@ fn validate_unique_strings(path: &str, values: Option<&[String]>) -> Result<(), 
     Ok(())
 }
 
-/// Raw front matter, resolved into [`FieldworksProducibility`] by `TryFrom` below.
+/// Raw front matter, resolved into [`WordsYaml`] by `TryFrom` below.
 #[derive(Debug, Clone, Deserialize)]
 struct WordsYamlWire {
     language: String,
@@ -1193,14 +1082,111 @@ struct WordsYamlWire {
     #[serde(default, deserialize_with = "deserialize_present")]
     budget_ms: Option<u64>,
     #[serde(default, deserialize_with = "deserialize_present")]
-    fieldworks_producible: Option<bool>,
-    #[serde(default, deserialize_with = "deserialize_present")]
-    fieldworks_producible_notes: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_present")]
     morpher: Option<serde_yaml::Value>,
     words: Vec<WordEntryWire>,
     #[serde(default, deserialize_with = "deserialize_present")]
+    generated_no_parse: Option<Vec<GeneratedNoParseWire>>,
+    #[serde(default, deserialize_with = "deserialize_present")]
     variants: Option<Vec<SettingsVariantWire>>,
+}
+
+/// One `generated_no_parse` rule (`PROTOCOL.md` section 13).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GeneratedNoParseWire {
+    alphabet: Vec<String>,
+    #[serde(default)]
+    min_length: Option<usize>,
+    max_length: usize,
+    note: String,
+    exercises: Vec<String>,
+}
+
+/// The most words one rule may span, counted before listed words are removed (`PROTOCOL.md` section 13).
+const MAX_GENERATED_SPACE: u64 = 100_000;
+
+impl GeneratedNoParseWire {
+    fn min_length(&self) -> usize {
+        self.min_length.unwrap_or(1)
+    }
+
+    fn validate(&self, path: &str) -> Result<(), String> {
+        validate_nonempty_strings(&format!("{path}.alphabet"), &self.alphabet)?;
+        validate_unique_strings(&format!("{path}.alphabet"), Some(&self.alphabet))?;
+        if self.alphabet.is_empty() {
+            return Err(format!("{path}.alphabet must be nonempty"));
+        }
+        if self.min_length() < 1 || self.min_length() > self.max_length {
+            return Err(format!(
+                "{path}: need 1 <= min_length <= max_length (got {} and {})",
+                self.min_length(),
+                self.max_length
+            ));
+        }
+        if self.note.is_empty() {
+            return Err(format!("{path}.note must be nonempty"));
+        }
+        if self.exercises.is_empty() {
+            return Err(format!("{path}.exercises must list at least one label"));
+        }
+        validate_nonempty_strings(&format!("{path}.exercises"), &self.exercises)?;
+        let mut space = 0u64;
+        for length in self.min_length()..=self.max_length {
+            let count = (self.alphabet.len() as u64)
+                .checked_pow(length as u32)
+                .unwrap_or(u64::MAX);
+            space = space.saturating_add(count);
+        }
+        if space > MAX_GENERATED_SPACE {
+            return Err(format!(
+                "{path} spans more than {MAX_GENERATED_SPACE} words"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Appends this rule's unseen words in `PROTOCOL.md` section 13 order.
+    fn expand_into(
+        &self,
+        words: &mut Vec<WordEntry>,
+        seen: &mut std::collections::HashSet<String>,
+    ) {
+        for length in self.min_length()..=self.max_length {
+            let mut indices = vec![0usize; length];
+            loop {
+                let text: String = indices.iter().map(|&i| self.alphabet[i].as_str()).collect();
+                if seen.insert(text.clone()) {
+                    words.push(WordEntry {
+                        word: text,
+                        note: Some(self.note.clone()),
+                        provenance: None,
+                        expect_fail: true,
+                        blocked_by: Vec::new(),
+                        neutralizes: Vec::new(),
+                        expect_skip: false,
+                        exercises: self.exercises.clone(),
+                        claims: Vec::new(),
+                        parses: Vec::new(),
+                    });
+                }
+                // Odometer: the last position varies fastest.
+                let mut position = length;
+                let mut exhausted = true;
+                while position > 0 {
+                    position -= 1;
+                    indices[position] += 1;
+                    if indices[position] < self.alphabet.len() {
+                        exhausted = false;
+                        break;
+                    }
+                    indices[position] = 0;
+                }
+                if exhausted {
+                    break;
+                }
+            }
+        }
+    }
 }
 
 impl TryFrom<WordsYamlWire> for WordsYaml {
@@ -1219,34 +1205,18 @@ impl TryFrom<WordsYamlWire> for WordsYaml {
         for (index, word) in wire.words.iter().enumerate() {
             word.validate(&format!("words[{index}]"), false, wire.variants.is_some())?;
         }
+        let generated_rules = wire.generated_no_parse.unwrap_or_default();
+        for (index, rule) in generated_rules.iter().enumerate() {
+            rule.validate(&format!("generated_no_parse[{index}]"))?;
+        }
         if wire.budget_ms == Some(0) {
             return Err("budget_ms must be at least 1".to_string());
         }
-        if wire
-            .fieldworks_producible_notes
-            .as_ref()
-            .is_some_and(String::is_empty)
-        {
-            return Err("fieldworks_producible_notes must be nonempty when present".to_string());
-        }
-        let fieldworks_producible = match wire.fieldworks_producible {
-            None => FieldworksProducibility::Unmarked,
-            Some(true) => FieldworksProducibility::Producible,
-            Some(false) => {
-                let notes = wire.fieldworks_producible_notes.unwrap_or_default();
-                if notes.trim().is_empty() {
-                    return Err("fieldworks_producible: false requires a non-empty \
-                         fieldworks_producible_notes naming the offending construct(s)"
-                        .to_string());
-                }
-                FieldworksProducibility::EngineOnly { notes }
-            }
-        };
         let morpher = match &wire.morpher {
             None => MorpherSettings::default(),
             Some(value) => MorpherSettings::from_yaml(value)?,
         };
-        let base_inputs: Vec<&str> = wire.words.iter().map(|word| word.word.as_str()).collect();
+        let base_inputs: Vec<String> = wire.words.iter().map(|word| word.word.clone()).collect();
         let mut names = std::collections::HashSet::new();
         let (variants_present, variant_wires) = match wire.variants {
             None => (false, Vec::new()),
@@ -1285,11 +1255,8 @@ impl TryFrom<WordsYamlWire> for WordsYaml {
                     true,
                 )?;
             }
-            let variant_inputs: Vec<&str> = variant
-                .words
-                .iter()
-                .map(|word| word.word.as_str())
-                .collect();
+            let variant_inputs: Vec<String> =
+                variant.words.iter().map(|word| word.word.clone()).collect();
             if variant_inputs != base_inputs {
                 return Err(format!(
                     "variants.{}.words must contain the exact same ordered word inputs as base words",
@@ -1305,6 +1272,16 @@ impl TryFrom<WordsYamlWire> for WordsYaml {
                     .map(WordEntryWire::into_entry)
                     .collect(),
             });
+        }
+        let mut words: Vec<WordEntry> = wire
+            .words
+            .into_iter()
+            .map(WordEntryWire::into_entry)
+            .collect();
+        let mut seen: std::collections::HashSet<String> =
+            words.iter().map(|word| word.word.clone()).collect();
+        for rule in &generated_rules {
+            rule.expand_into(&mut words, &mut seen);
         }
         let requires_settings = wire
             .requires
@@ -1330,13 +1307,8 @@ impl TryFrom<WordsYamlWire> for WordsYaml {
             requires: wire.requires,
             expect_crash: wire.expect_crash,
             budget_ms: wire.budget_ms,
-            fieldworks_producible,
             morpher,
-            words: wire
-                .words
-                .into_iter()
-                .map(WordEntryWire::into_entry)
-                .collect(),
+            words,
             variants,
         })
     }
@@ -1370,7 +1342,6 @@ impl WordsYaml {
             requires: self.requires.clone(),
             expect_crash: self.expect_crash,
             budget_ms: self.budget_ms,
-            fieldworks_producible: self.fieldworks_producible.clone(),
             morpher: variant.morpher.clone(),
             words: variant.words.clone(),
             variants: Vec::new(),

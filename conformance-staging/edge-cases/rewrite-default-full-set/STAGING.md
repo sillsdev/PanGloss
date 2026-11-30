@@ -20,3 +20,11 @@ so `UseDefaults` substitutes `+` and `bat` has no parse (C#: `|b[ad(aa)]t`). The
 agree. With the fix, all seven agree exactly. Source of the bug: the Rust port.
 
 Upstream PR: (none yet)
+
+## Why FieldWorks cannot produce this
+
+HCLoader does not currently emit SymbolicFeature.defaultSymbol.
+
+fpc#73 refused this case for the suite.
+
+upstream: not-producible: row 2 needs SymbolicFeature.defaultSymbol, which the loader never sets (no upstream FieldWorks issue, so ADR 0001 does not apply)

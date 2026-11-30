@@ -164,10 +164,6 @@ words:
     assert_eq!(parsed.words.len(), 2);
     assert_eq!(parsed.words[0].expected_signature(), "M1|foo");
     assert_eq!(parsed.words[1].expected_signature(), "-");
-    assert_eq!(
-        parsed.fieldworks_producible,
-        FieldworksProducibility::Unmarked
-    );
 }
 
 fn minimal_doc_with(front_matter: &str) -> Result<WordsYaml, serde_yaml::Error> {
@@ -177,134 +173,76 @@ fn minimal_doc_with(front_matter: &str) -> Result<WordsYaml, serde_yaml::Error> 
 }
 
 #[test]
-fn fieldworks_producible_true_parses() {
-    let parsed = minimal_doc_with("fieldworks_producible: true").unwrap();
-    assert_eq!(
-        parsed.fieldworks_producible,
-        FieldworksProducibility::Producible
-    );
-}
-
-#[test]
-fn fieldworks_producible_false_with_notes_parses() {
+fn generated_no_parse_expands_in_protocol_order_after_the_listed_words() {
     let parsed = minimal_doc_with(
-        "fieldworks_producible: false\nfieldworks_producible_notes: RealizationalRule never constructed by HCLoader",
+        "generated_no_parse:\n  - alphabet: [a, p]\n    max_length: 2\n    note: no route\n    exercises: [label]",
     )
     .unwrap();
+    let words: Vec<&str> = parsed.words.iter().map(|w| w.word.as_str()).collect();
+    assert_eq!(words, ["foo", "a", "p", "aa", "ap", "pa", "pp"]);
+    let generated = &parsed.words[1];
+    assert!(generated.expect_fail && generated.parses.is_empty());
+    assert_eq!(generated.note.as_deref(), Some("no route"));
+    assert_eq!(generated.exercises, ["label"]);
+}
+
+#[test]
+fn generated_no_parse_skips_listed_words_and_words_an_earlier_rule_made() {
+    let parsed = minimal_doc_with(
+        "generated_no_parse:\n  - alphabet: [f, o]\n    min_length: 3\n    max_length: 3\n    note: n\n    exercises: [x]\n  - alphabet: [o, f]\n    min_length: 3\n    max_length: 3\n    note: second\n    exercises: [x]",
+    )
+    .unwrap();
+    let words: Vec<&str> = parsed.words.iter().map(|w| w.word.as_str()).collect();
     assert_eq!(
-        parsed.fieldworks_producible,
-        FieldworksProducibility::EngineOnly {
-            notes: "RealizationalRule never constructed by HCLoader".to_string()
-        }
+        words,
+        ["foo", "fff", "ffo", "fof", "off", "ofo", "oof", "ooo"]
+    );
+    assert!(parsed.words[1..]
+        .iter()
+        .all(|w| w.note.as_deref() == Some("n")));
+}
+
+#[test]
+fn generated_no_parse_symbols_may_be_longer_than_one_character() {
+    let parsed = minimal_doc_with(
+        "generated_no_parse:\n  - alphabet: [\"ng\", \"a\\u0301\"]\n    max_length: 2\n    note: n\n    exercises: [x]",
+    )
+    .unwrap();
+    let words: Vec<&str> = parsed
+        .words
+        .iter()
+        .skip(1)
+        .map(|w| w.word.as_str())
+        .collect();
+    assert_eq!(
+        words,
+        [
+            "ng",
+            "a\u{301}",
+            "ngng",
+            "nga\u{301}",
+            "a\u{301}ng",
+            "a\u{301}a\u{301}"
+        ]
     );
 }
 
 #[test]
-fn fieldworks_producible_false_without_notes_is_a_parse_error_naming_the_field() {
-    let error = minimal_doc_with("fieldworks_producible: false")
-        .expect_err("false with no notes must not silently parse");
-    assert!(
-        error.to_string().contains("fieldworks_producible_notes"),
-        "error must name the missing field, got: {error}"
-    );
-}
-
-#[test]
-fn fieldworks_producible_false_with_empty_notes_is_a_parse_error() {
-    let error = minimal_doc_with("fieldworks_producible: false\nfieldworks_producible_notes: \"\"")
-        .expect_err("empty notes must not satisfy the non-empty requirement");
-    assert!(error.to_string().contains("fieldworks_producible_notes"));
-}
-
-#[test]
-fn fieldworks_producible_garbage_value_is_a_parse_error() {
-    let error = minimal_doc_with("fieldworks_producible: sometimes")
-        .expect_err("a non-boolean value must not resolve to a producibility");
-    assert!(error.to_string().contains("fieldworks_producible"));
-}
-
-#[test]
-fn producibility_census_sorts_and_partitions() {
-    let base = std::env::temp_dir().join(format!(
-        "pg-conformance-fixtures-census-test-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    let _ = std::fs::remove_dir_all(&base);
-    let write_fixture = |name: &str, front_matter: &str| -> FixtureRef {
-        let dir = base.join(name);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("grammar.xml"), "<HermitCrabInput/>").unwrap();
-        std::fs::write(
-            dir.join("words.yaml"),
-            format!(
-                "language: Test\n{front_matter}\nwords:\n  - word: test\n    note: Census fixture word.\n    expect_fail: true\n"
-            ),
-        )
-        .unwrap();
-        FixtureRef {
-            root: Root::Staging,
-            category: "edge-cases".to_string(),
-            name: name.to_string(),
-            dir,
-        }
-    };
-
-    let fixtures = vec![
-        write_fixture("z-fixture", "fieldworks_producible: true"),
-        write_fixture("a-fixture", "fieldworks_producible: true"),
-        write_fixture(
-            "m-fixture",
-            "fieldworks_producible: false\nfieldworks_producible_notes: x",
-        ),
-        write_fixture("b-fixture", ""),
-    ];
-
-    let census = producibility_census(&fixtures);
-    std::fs::remove_dir_all(&base).ok();
-
-    assert_eq!(
-        census.producible,
-        vec![
-            "staging:edge-cases/a-fixture".to_string(),
-            "staging:edge-cases/z-fixture".to_string(),
-        ],
-        "producible must be sorted by label"
-    );
-    assert_eq!(
-        census.engine_only,
-        vec!["staging:edge-cases/m-fixture".to_string()]
-    );
-    assert_eq!(
-        census.unmarked,
-        vec!["staging:edge-cases/b-fixture".to_string()]
-    );
-}
-
-#[test]
-fn oracle_provenance_marker_parses_both_recognized_values() {
-    assert_eq!(
-        parse_oracle_provenance_marker(
-            "# oracle-provenance: founding-oracle machine-commit=abc\nlanguage: X\n"
-        ),
-        Some(OracleProvenance::FoundingOracle)
-    );
-    assert_eq!(
-        parse_oracle_provenance_marker("# oracle-provenance: rust-only\nlanguage: X\n"),
-        Some(OracleProvenance::RustOnly)
-    );
-}
-
-#[test]
-fn oracle_provenance_marker_is_none_when_absent_or_unrecognized() {
-    assert_eq!(
-        parse_oracle_provenance_marker("language: X\nwords: []\n"),
-        None
-    );
-    assert_eq!(
-        parse_oracle_provenance_marker("# oracle-provenance: something-else\n"),
-        None
-    );
+fn generated_no_parse_refuses_what_the_protocol_refuses() {
+    for rule in [
+        "alphabet: []\n    max_length: 2",
+        "alphabet: [a, a]\n    max_length: 2",
+        "alphabet: [a]\n    min_length: 3\n    max_length: 2",
+        "alphabet: [a]\n    min_length: 0\n    max_length: 2",
+        "alphabet: [a, b, c, d, e, f, g, h, i, j]\n    max_length: 6",
+    ] {
+        let doc = format!("generated_no_parse:\n  - {rule}\n    note: n\n    exercises: [x]");
+        assert!(minimal_doc_with(&doc).is_err(), "{rule} must be refused");
+    }
+    let unknown = "generated_no_parse:\n  - alphabet: [a]\n    max_length: 1\n    note: n\n    exercises: [x]\n    parses: []";
+    assert!(minimal_doc_with(unknown).is_err());
+    let no_exercises = "generated_no_parse:\n  - alphabet: [a]\n    max_length: 1\n    note: n";
+    assert!(minimal_doc_with(no_exercises).is_err());
 }
 
 #[test]

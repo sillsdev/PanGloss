@@ -5,31 +5,31 @@ use pg_health::capability::{CapabilityRefusal, ProposalRecallGap};
 
 const RECALL_REGRESSIONS: &[(&str, ProposalRecallGap)] = &[
     (
-        "machine:edge-cases/alias-output-0-literal",
+        "machine:edge-cases/featureless-target",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/alias-output-0-singleton",
+        "machine:edge-cases/featureless-target",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/alias-output-1-literal",
+        "machine:edge-cases/alias-output-with-features",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/alias-output-1-singleton",
+        "machine:edge-cases/alias-output-with-features",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/partial-inherited-output-literal",
+        "machine:edge-cases/partial-inherited-output-target",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/partial-inherited-output-singleton",
+        "machine:edge-cases/partial-inherited-output-target",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/partial-inherited-output-feature",
+        "machine:edge-cases/partial-inherited-output-target",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
@@ -37,15 +37,15 @@ const RECALL_REGRESSIONS: &[(&str, ProposalRecallGap)] = &[
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/featureless-literal-target",
+        "machine:edge-cases/featureless-target",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/featureless-singleton-target",
+        "machine:edge-cases/featureless-target",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/featureless-unused-feature",
+        "machine:edge-cases/partial-feature-literal-output",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
@@ -85,7 +85,7 @@ const RECALL_REGRESSIONS: &[(&str, ProposalRecallGap)] = &[
         ProposalRecallGap::TemplateReentry,
     ),
     (
-        "machine:edge-cases/final-template-partial-trace",
+        "machine:edge-cases/final-template-partial-reachability",
         ProposalRecallGap::TemplateReentry,
     ),
     (
@@ -159,7 +159,7 @@ const COLLATERAL_REFUSALS: &[(&str, ProposalRecallGap)] = &[
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/ambiguous-disagree-feature-class-unbounded-ltr",
+        "machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
@@ -243,7 +243,7 @@ const COLLATERAL_REFUSALS: &[(&str, ProposalRecallGap)] = &[
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/ambiguous-disagree-mixed-plus-class",
+        "machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
@@ -251,35 +251,35 @@ const COLLATERAL_REFUSALS: &[(&str, ProposalRecallGap)] = &[
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/nullable-disagree-bounded-ltr-right",
+        "machine:edge-cases/nullable-disagree-bounded-ltr-left",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/nullable-disagree-bounded-rtl-left",
+        "machine:edge-cases/nullable-disagree-bounded-ltr-left",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/nullable-disagree-bounded-rtl-right",
+        "machine:edge-cases/nullable-disagree-bounded-ltr-left",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/nullable-disagree-plain-ltr-right",
+        "machine:edge-cases/nullable-disagree-bounded-ltr-left",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/nullable-disagree-unbounded-ltr-left",
+        "machine:edge-cases/nullable-disagree-bounded-ltr-left",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/nullable-disagree-unbounded-ltr-right",
+        "machine:edge-cases/nullable-disagree-bounded-ltr-left",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/nullable-disagree-unbounded-rtl-left",
+        "machine:edge-cases/nullable-disagree-bounded-ltr-left",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/nullable-disagree-unbounded-rtl-right",
+        "machine:edge-cases/nullable-disagree-bounded-ltr-left",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
@@ -287,23 +287,23 @@ const COLLATERAL_REFUSALS: &[(&str, ProposalRecallGap)] = &[
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/partial-class-disagree-bounded-rtl-left",
+        "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/partial-class-disagree-bounded-rtl-right",
+        "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/partial-class-disagree-unbounded-ltr-right",
+        "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/partial-class-disagree-unbounded-rtl-left",
+        "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/partial-class-disagree-unbounded-rtl-right",
+        "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
@@ -339,11 +339,11 @@ const COLLATERAL_REFUSALS: &[(&str, ProposalRecallGap)] = &[
         ProposalRecallGap::TruncationComposition,
     ),
     (
-        "machine:edge-cases/truncate-morphotactic-identity",
+        "machine:edge-cases/truncate-morphotactic-copy-u",
         ProposalRecallGap::TruncationComposition,
     ),
     (
-        "machine:edge-cases/truncate-morphotactic-subsumption",
+        "machine:edge-cases/truncate-morphotactic-copy-u",
         ProposalRecallGap::TruncationComposition,
     ),
     (
@@ -478,7 +478,7 @@ fn literal_rewrite_and_unreferenced_classes_retain_complete_recall() {
             "staging:edge-cases/featureless-single-member-class-rewrite",
             false,
         ),
-        ("machine:edge-cases/featureless-literal-target", true),
+        ("machine:edge-cases/featureless-target", true),
     ] {
         let fixture = fixtures.iter().find(|f| f.label() == label).expect(label);
         let mut xml = fixture.load_grammar_xml();

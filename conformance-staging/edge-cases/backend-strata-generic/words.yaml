@@ -1,4 +1,3 @@
-# oracle-provenance: founding-oracle machine-commit=caa4ddde8782557c6fb58cac57e4761ffcafc2a6 verified-date=2026-08-31
 # RECONCILED 2026-08-31: rust/tools/oracle-conformance.ps1's hc-conformance.exe self-check PASSED
 # against every word below (signature AND traced rules: both matched). Any older "NOT the C#
 # founding oracle" / "Oracle: pangloss" sentence elsewhere in this file's own header describes how
@@ -43,7 +42,6 @@ sources:
   - "typological literature on derivation strata and noun incorporation"
   - "typological literature on recursive derivational suffixation and postbase ordering"
 requires: [phonology]
-fieldworks_producible: true
 words:
   - word: nuna
     note: NUNA ("land", posN) bare noun root -- no rule touches it, trivially valid.

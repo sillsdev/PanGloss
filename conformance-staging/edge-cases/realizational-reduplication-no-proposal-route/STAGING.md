@@ -23,3 +23,9 @@ cannot be produced by FieldWorks' HCLoader.
 Graduation target: `conformance/edge-cases/realizational-reduplication-no-proposal-route/`.
 
 Upstream PR: none (not opened).
+
+## Why FieldWorks cannot produce this
+
+This fixture uses reduplication in a RealizationalRule. HCLoader.cs:976-979 loads the inflectional
+affix process as AffixProcessRule and leaves realizational affix process support as a TODO, so
+FieldWorks cannot author this HC-XML shape.

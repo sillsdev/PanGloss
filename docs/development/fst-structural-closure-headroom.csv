@@ -1,20 +1,20 @@
 fixture,structural_trace,nodes,work,retained_charge_bytes,tier
 machine:edge-cases/adhoc-prohibition-affix-environment-copies,yes,0,0,0,ok
-machine:edge-cases/adhoc-prohibition-affix-msa-copies,yes,0,0,0,ok
-machine:edge-cases/adhoc-prohibition-allomorph-variant-control,yes,0,0,0,ok
-machine:edge-cases/adhoc-prohibition-circumfix-pairings,yes,3,3,10560,ok
-machine:edge-cases/adhoc-prohibition-stem-msa-copies,yes,0,0,0,ok
+machine:edge-cases/adhoc-prohibition-affix-environment-copies,yes,0,0,0,ok
+machine:edge-cases/adhoc-prohibition-variant-msa-copies,yes,0,0,0,ok
+machine:edge-cases/adhoc-prohibition-affix-environment-copies,yes,3,3,10560,ok
+machine:edge-cases/adhoc-prohibition-variant-msa-copies,yes,0,0,0,ok
 machine:edge-cases/adhoc-prohibition-variant-enclitic-first,yes,0,0,0,ok
-machine:edge-cases/adhoc-prohibition-variant-main-first-enclitic,yes,0,0,0,ok
+machine:edge-cases/adhoc-prohibition-variant-enclitic-first,yes,0,0,0,ok
 machine:edge-cases/adhoc-prohibition-variant-msa-copies,yes,0,0,0,ok
 machine:edge-cases/alpha-variable-name-collision,yes,0,0,0,ok
 machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl,yes,0,0,0,ok
-machine:edge-cases/ambiguous-disagree-feature-class-unbounded-ltr,yes,0,0,0,ok
-machine:edge-cases/ambiguous-disagree-mixed-plus-class,yes,0,0,0,ok
-machine:edge-cases/ambiguous-disagree-repeated-minus-partial-focus,no (refused before structural stage),,,,ok
+machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl,yes,0,0,0,ok
+machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl,yes,0,0,0,ok
+machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl,no (refused before structural stage),,,,ok
 machine:edge-cases/boundary-first-in-narrowing-lhs,yes,0,0,0,ok
 machine:edge-cases/boundary-first-in-narrowing-lhs-strrep,yes,0,0,0,ok
-machine:edge-cases/boundary-leftover-in-narrowing-lhs-strrep,yes,0,0,0,ok
+machine:edge-cases/boundary-first-in-narrowing-lhs-strrep,yes,0,0,0,ok
 machine:edge-cases/boundary-mid-in-narrowing-lhs-strrep,yes,0,0,0,ok
 machine:edge-cases/boundary-narrowing-probe,yes,0,0,0,ok
 machine:edge-cases/chained-output-feature-override-loss,yes,0,0,0,ok
@@ -22,8 +22,8 @@ machine:edge-cases/circumfix-conditioned-halves,yes,4,4,3520,ok
 machine:edge-cases/circumfix-cross-product-and-infix-drop,yes,6,27,8488,ok
 machine:edge-cases/circumfix-in-template-slot,yes,1,1,896,ok
 machine:edge-cases/circumfix-infix-interior-action-precedence,yes,1,1,896,ok
-machine:edge-cases/circumfix-non-first-allomorph-selection,yes,1,1,1752,ok
-machine:edge-cases/circumfix-reduplication-precedence,yes,1,1,912,ok
+machine:edge-cases/circumfix-infix-interior-action-precedence,yes,1,1,1752,ok
+machine:edge-cases/circumfix-infix-interior-action-precedence,yes,1,1,912,ok
 machine:edge-cases/class-deletion-reinsertion-strrep,yes,0,0,0,ok
 machine:edge-cases/clitic-enclitic-and-proclitic,yes,0,0,0,ok
 machine:edge-cases/clitic-flex-layout-blocking-morphology,yes,8,9,1848,ok
@@ -49,8 +49,8 @@ machine:edge-cases/feature-gating-breadth,yes,0,0,0,ok
 machine:edge-cases/feature-rule-before-merge,yes,0,0,0,ok
 machine:edge-cases/final-template-merge-key,yes,0,0,0,ok
 machine:edge-cases/final-template-partial-discriminators,yes,0,0,0,ok
-machine:edge-cases/final-template-partial-root,yes,0,0,0,ok
-machine:edge-cases/final-template-partial-trace,yes,0,0,0,ok
+machine:edge-cases/final-template-partial-reachability,yes,0,0,0,ok
+machine:edge-cases/final-template-partial-reachability,yes,0,0,0,ok
 machine:edge-cases/flex-null-affix-environments,yes,0,0,0,ok
 machine:edge-cases/free-fluctuating-allomorph-pair,yes,0,0,0,ok
 machine:edge-cases/geminate-under-merge,yes,0,0,0,ok
@@ -62,9 +62,9 @@ machine:edge-cases/interposed-optional-multi-rhs,yes,0,0,0,ok
 machine:edge-cases/iterative-epenthesis-cascade,yes,0,0,0,ok
 machine:edge-cases/literal-hash-affix-context,yes,0,0,0,ok
 machine:edge-cases/loader-pattern-shapes,yes,0,0,0,ok
-machine:edge-cases/merge-subrules-pos-ltr-template,yes,0,0,0,ok
-machine:edge-cases/merge-subrules-pos-rtl-template,yes,0,0,0,ok
-machine:edge-cases/merge-subrules-pos-simultaneous-template,yes,0,0,0,ok
+machine:edge-cases/merge-subrules-pos-template,yes,0,0,0,ok
+machine:edge-cases/merge-subrules-pos-template,yes,0,0,0,ok
+machine:edge-cases/merge-subrules-pos-template,yes,0,0,0,ok
 machine:edge-cases/merge-then-metathesis,yes,0,0,0,ok
 machine:edge-cases/morphotactic-attribute-breadth,yes,0,0,0,ok
 machine:edge-cases/mpr-gated-exception,yes,0,0,0,ok
@@ -72,41 +72,41 @@ machine:edge-cases/narrowing-boundary-first-alpha-lhs,yes,0,0,0,ok
 machine:edge-cases/narrowing-boundary-order-alpha-lhs,yes,0,0,0,ok
 machine:edge-cases/non-clitic-after-final-template-layout,yes,0,0,0,ok
 machine:edge-cases/nullable-disagree-bounded-ltr-left,yes,0,0,0,ok
-machine:edge-cases/nullable-disagree-bounded-ltr-right,yes,0,0,0,ok
-machine:edge-cases/nullable-disagree-bounded-rtl-left,yes,0,0,0,ok
-machine:edge-cases/nullable-disagree-bounded-rtl-right,yes,0,0,0,ok
-machine:edge-cases/nullable-disagree-plain-ltr-right,yes,0,0,0,ok
-machine:edge-cases/nullable-disagree-unbounded-ltr-left,yes,0,0,0,ok
-machine:edge-cases/nullable-disagree-unbounded-ltr-right,yes,0,0,0,ok
-machine:edge-cases/nullable-disagree-unbounded-rtl-left,yes,0,0,0,ok
-machine:edge-cases/nullable-disagree-unbounded-rtl-right,yes,0,0,0,ok
+machine:edge-cases/nullable-disagree-bounded-ltr-left,yes,0,0,0,ok
+machine:edge-cases/nullable-disagree-bounded-ltr-left,yes,0,0,0,ok
+machine:edge-cases/nullable-disagree-bounded-ltr-left,yes,0,0,0,ok
+machine:edge-cases/nullable-disagree-bounded-ltr-left,yes,0,0,0,ok
+machine:edge-cases/nullable-disagree-bounded-ltr-left,yes,0,0,0,ok
+machine:edge-cases/nullable-disagree-bounded-ltr-left,yes,0,0,0,ok
+machine:edge-cases/nullable-disagree-bounded-ltr-left,yes,0,0,0,ok
+machine:edge-cases/nullable-disagree-bounded-ltr-left,yes,0,0,0,ok
 machine:edge-cases/optional-template-composite,yes,1548,3000,440752,unsupported
 machine:edge-cases/overridden-alpha-bounded-ltr-left,no (refused before structural stage),,,,ok
-machine:edge-cases/overridden-alpha-bounded-rtl-left,no (refused before structural stage),,,,ok
-machine:edge-cases/overridden-alpha-plain-ltr-left,no (refused before structural stage),,,,ok
-machine:edge-cases/overridden-alpha-unbounded-ltr-left,no (refused before structural stage),,,,ok
+machine:edge-cases/overridden-alpha-bounded-ltr-left,no (refused before structural stage),,,,ok
+machine:edge-cases/overridden-alpha-bounded-ltr-left,no (refused before structural stage),,,,ok
+machine:edge-cases/overridden-alpha-bounded-ltr-left,no (refused before structural stage),,,,ok
 machine:edge-cases/partial-class-disagree-bounded-ltr-left,yes,0,0,0,ok
-machine:edge-cases/partial-class-disagree-bounded-rtl-left,yes,0,0,0,ok
-machine:edge-cases/partial-class-disagree-bounded-rtl-right,yes,0,0,0,ok
-machine:edge-cases/partial-class-disagree-unbounded-ltr-right,yes,0,0,0,ok
-machine:edge-cases/partial-class-disagree-unbounded-rtl-left,yes,0,0,0,ok
-machine:edge-cases/partial-class-disagree-unbounded-rtl-right,yes,0,0,0,ok
+machine:edge-cases/partial-class-disagree-bounded-ltr-left,yes,0,0,0,ok
+machine:edge-cases/partial-class-disagree-bounded-ltr-left,yes,0,0,0,ok
+machine:edge-cases/partial-class-disagree-bounded-ltr-left,yes,0,0,0,ok
+machine:edge-cases/partial-class-disagree-bounded-ltr-left,yes,0,0,0,ok
+machine:edge-cases/partial-class-disagree-bounded-ltr-left,yes,0,0,0,ok
 machine:edge-cases/pattern-root-required-environment,yes,0,0,0,ok
 machine:edge-cases/process-morphology-in-place-mutation,yes,3,3,840,ok
 machine:edge-cases/quantified-alpha-bounded-ltr-left,no (refused before structural stage),,,,ok
-machine:edge-cases/quantified-alpha-bounded-ltr-right,no (refused before structural stage),,,,ok
-machine:edge-cases/quantified-alpha-bounded-rtl-left,no (refused before structural stage),,,,ok
-machine:edge-cases/quantified-alpha-bounded-rtl-right,no (refused before structural stage),,,,ok
-machine:edge-cases/quantified-alpha-bounded-zero-left,no (refused before structural stage),,,,ok
-machine:edge-cases/quantified-alpha-bounded-zero-right,no (refused before structural stage),,,,ok
-machine:edge-cases/quantified-alpha-unbounded-ltr-left,no (refused before structural stage),,,,ok
-machine:edge-cases/quantified-alpha-unbounded-ltr-right,no (refused before structural stage),,,,ok
-machine:edge-cases/quantified-alpha-unbounded-rtl-left,no (refused before structural stage),,,,ok
-machine:edge-cases/quantified-alpha-unbounded-rtl-right,no (refused before structural stage),,,,ok
-machine:edge-cases/quantified-alpha-unbounded-zero-left,no (refused before structural stage),,,,ok
-machine:edge-cases/quantified-alpha-unbounded-zero-right,no (refused before structural stage),,,,ok
+machine:edge-cases/quantified-alpha-bounded-ltr-left,no (refused before structural stage),,,,ok
+machine:edge-cases/quantified-alpha-bounded-ltr-left,no (refused before structural stage),,,,ok
+machine:edge-cases/quantified-alpha-bounded-ltr-left,no (refused before structural stage),,,,ok
+machine:edge-cases/quantified-alpha-bounded-ltr-left,no (refused before structural stage),,,,ok
+machine:edge-cases/quantified-alpha-bounded-ltr-left,no (refused before structural stage),,,,ok
+machine:edge-cases/quantified-alpha-bounded-ltr-left,no (refused before structural stage),,,,ok
+machine:edge-cases/quantified-alpha-bounded-ltr-left,no (refused before structural stage),,,,ok
+machine:edge-cases/quantified-alpha-bounded-ltr-left,no (refused before structural stage),,,,ok
+machine:edge-cases/quantified-alpha-bounded-ltr-left,no (refused before structural stage),,,,ok
+machine:edge-cases/quantified-alpha-bounded-ltr-left,no (refused before structural stage),,,,ok
+machine:edge-cases/quantified-alpha-bounded-ltr-left,no (refused before structural stage),,,,ok
 machine:edge-cases/recursive-endocentric-compounding,yes,0,0,0,ok
-machine:edge-cases/right-to-left-anchor-environment,yes,0,0,0,ok
+machine:edge-cases/right-to-left-bounded-quantifier-rewrite,yes,0,0,0,ok
 machine:edge-cases/right-to-left-bounded-quantifier-rewrite,yes,0,0,0,ok
 machine:edge-cases/right-to-left-metathesis-reversal,yes,0,0,0,ok
 machine:edge-cases/right-to-left-segments-environment,yes,0,0,0,ok
@@ -124,11 +124,11 @@ machine:edge-cases/subrule-morphosyntactic-gating,yes,1,1,856,ok
 machine:edge-cases/template-category-sharing,yes,0,0,0,ok
 machine:edge-cases/truncate-morphotactic,yes,15,33,13928,ok
 machine:edge-cases/truncate-morphotactic-copy-u,yes,41,91,28488,ok
-machine:edge-cases/truncate-morphotactic-identity,yes,15,33,13928,ok
-machine:edge-cases/truncate-morphotactic-subsumption,yes,6,10,4848,ok
+machine:edge-cases/truncate-morphotactic-copy-u,yes,15,33,13928,ok
+machine:edge-cases/truncate-morphotactic-copy-u,yes,6,10,4848,ok
 machine:edge-cases/two-merges-cascade-env,yes,0,0,0,ok
 machine:edge-cases/unbounded-iterative-quantifier-expansion,yes,0,0,0,ok
-machine:edge-cases/word-boundary-affix-rewrite,yes,0,0,0,ok
+machine:edge-cases/literal-hash-affix-context,yes,0,0,0,ok
 machine:languages/metathesis-phase-isolation,yes,19,9,8024,ok
 machine:languages/polysynthetic-stratal-derivation-chain,yes,0,0,0,ok
 machine:languages/suffixing-evidential-adjacency-chain,yes,0,0,0,ok

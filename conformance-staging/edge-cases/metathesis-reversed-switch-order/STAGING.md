@@ -9,3 +9,8 @@ Oracle: signatures come from C# HermitCrab at Machine `1ddef2bd2f1503717de955561
 FieldWorks-producible: no. FieldWorks always names the later group as `leftSwitch` (fieldworks-cannot-say row 5), so this fixture is engine-only and not for graduation; hand-written HermitCrab XML and `pg-grammar-gen`'s metathesis recipe can write it.
 
 upstream: not-producible: row 5 a metathesis whose leftSwitch names the earlier group
+
+## Why FieldWorks cannot produce this
+
+row 5 of fieldworks-cannot-say.md: a metathesis whose leftSwitch names the earlier group, which
+HCLoader does not write

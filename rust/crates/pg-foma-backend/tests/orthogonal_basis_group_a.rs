@@ -160,7 +160,7 @@ const EX_ALLOMORPH_PRIORITY_LATER_REACHABLE: &Exercise = &Exercise {
     mechanism: Mechanism::AllomorphPriority,
     root: Root::Machine,
     category: "edge-cases",
-    name: "circumfix-non-first-allomorph-selection",
+    name: "circumfix-infix-interior-action-precedence",
     independent_falsifier:
         "priority here runs in the REACHABILITY direction: the rule's SECOND-declared allomorph is \
          structurally a circumfix while its first is an ordinary suffix, so an engine that \

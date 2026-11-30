@@ -23,6 +23,10 @@ One line at the repository root: the full 40-hex SHA of a commit on the suite's 
 a commit that edits that file, like any other change, and it is a global path for `-AffectedBase`
 (the whole suite runs). `/conformance/` and `/.conformance-clone-*/` are in `.gitignore`.
 
+A pin bump also applies the suite's renames: read `conformance/docs/renames.tsv` (ids resolve
+transitively, `retired` has no survivor) and move every PanGloss-side reference to a merged test case
+(scoreboard rows, pinned fixture names, docs) to the survivor id; there are no aliases.
+
 To move it: check out or fetch the new suite commit in `conformance/` (or in any clone), put its full SHA
 in `conformance.commit`, run `pwsh rust/tools/conformance.ps1` so `conformance/` follows, run the
 fixture gates, and commit the file. A pin that is not on the suite's `main` is refused by CI.

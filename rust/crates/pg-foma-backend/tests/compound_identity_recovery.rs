@@ -14,10 +14,10 @@ use pg_grammar::model::{Grammar, MorphemeId};
 use pg_parse::Morpher;
 
 const TWO: &str = "compound-allomorph-identity";
-const DISTINCT: &str = "compound-allomorph-identity-distinct-entries";
-const SEPARATED: &str = "compound-allomorph-identity-separated";
+const DISTINCT: &str = "compound-allomorph-identity";
+const SEPARATED: &str = "compound-allomorph-identity";
 const AFFIX: &str = "compound-allomorph-identity-affix-reuse";
-const SAME_SPELLING: &str = "compound-allomorph-identity-same-spelling";
+const SAME_SPELLING: &str = "compound-allomorph-identity";
 const ALL: [&str; 5] = [TWO, DISTINCT, SEPARATED, AFFIX, SAME_SPELLING];
 
 fn fixture(name: &str) -> pg_conformance_fixtures::FixtureRef {

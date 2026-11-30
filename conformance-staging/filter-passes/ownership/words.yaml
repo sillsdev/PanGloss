@@ -1,4 +1,3 @@
-# oracle-provenance: founding-oracle machine-commit=caa4ddde8782557c6fb58cac57e4761ffcafc2a6 verified-date=2026-09-02
 # RECONCILED 2026-09-02: rust/tools/oracle-conformance.ps1 ran hc-conformance.exe self-check (C#
 # founding oracle) against a materialized edge-cases/<name> mirror of this fixture (Fixture.DiscoverAll
 # only scans languages/edge-cases; the real files here were never moved) -- PASSED, every word's
@@ -19,7 +18,6 @@ inspired_by: ["synthetic prefixing grammar with a root/affix homophone (not mode
 sources:
   - "docs/superpowers/specs/2026-08-11-candidate-filter-contract.md (impossible morpheme ownership)"
 requires: []
-fieldworks_producible: true
 words:
   - word: kolo
     note: Bare root, nothing to designate but the lexical entry itself. Plain control.

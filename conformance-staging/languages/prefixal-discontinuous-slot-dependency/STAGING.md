@@ -9,3 +9,11 @@ It tested: a prefixing language where a later slot depends on an earlier, non-ad
 PanGloss still pins this behavior in its own tests and keeps the engine behavior, so the fixture
 stays here as a `local_regression`: it is not proposed upstream and must not graduate. The grammar
 and `words.yaml` are the oracle pin's bytes, unchanged.
+
+## Why FieldWorks cannot produce this
+
+mrModeTrans writes MorphologicalOutput MPRFeatures from inside an AffixTemplate slot;
+LoadInflAffixProcessRule (HCLoader.cs:976-1006) never sets OutMprFeatures on an inflectional rule.
+mrSubj's two subrules (subSubjA/subSubjB) carry different requiredMPRFeatures, but
+LoadInflAffixProcessRule computes one requiredMprFeatures list per MSA and applies it identically to
+every subrule of that rule (HCLoader.cs:994-1002).

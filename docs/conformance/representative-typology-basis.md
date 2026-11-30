@@ -576,7 +576,7 @@ than rewritten, so the pattern research that motivated each fixture stays tracea
    recall gap (`crate::peel::ReduplicationPeeler`'s one-sided scans cannot recall that combined
    shape), not merely an ownership relabeling like C3. Row 11's carve-out itself is unchanged — it is
    a rule-kind distinction, orthogonal to C2's Role-shape one. Fixture
-   `circumfix-reduplication-precedence`.
+   `circumfix-infix-interior-action-precedence`.
 8. `SimultaneousRewrite` — genuine overlap — **ORACLE GAP DISCHARGED 2026-07-26**, which this table
    above still lists as "Needs oracle, not pattern". Fixture
    `simultaneous-subrule-genuine-overlap`, the repo's first with `hc.dll` ground truth: the two engines

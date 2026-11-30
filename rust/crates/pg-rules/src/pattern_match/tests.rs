@@ -286,17 +286,17 @@ fn a_rules_own_environment_text_marks_exactly_where_the_rule_applies() {
 
 #[test]
 fn a_conformance_grammars_rules_agree_with_their_environment_text() {
-    // `word-boundary-affix-rewrite` has two rules that rewrite `r` to `t` at a word edge, next to the class `Vowel`.
-    let g = pg_conformance_fixtures::require_fixture("edge-cases", "word-boundary-affix-rewrite")
+    // The `word-boundary` cell of `literal-hash-affix-context` has two rules that rewrite `f` to `g` at a word edge, next to the class `Vowel_word-boundary`.
+    let g = pg_conformance_fixtures::require_fixture("edge-cases", "literal-hash-affix-context")
         .load_grammar();
     let words = [
-        "ra", "ar", "rar", "rra", "arr", "tra", "ark", "r", "rk", "aar", "raa", "kra", "arar",
+        "fb", "bf", "fbf", "ffb", "bff", "gfb", "bfd", "f", "fd", "bbf", "fbb", "dfb", "bfbf",
     ];
     check_cases(
         &g,
         &[
-            (0, "/r/ / # _ [Vowel]", &words),
-            (1, "/r/ / [Vowel] _ #", &words),
+            (2, "/f/ / # _ [Vowel_word-boundary]", &words),
+            (3, "/f/ / [Vowel_word-boundary] _ #", &words),
         ],
     );
 }

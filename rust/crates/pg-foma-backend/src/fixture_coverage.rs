@@ -37,7 +37,7 @@ pub const UPSTREAM_VARIANT_TAG_EXTENSIONS: &[(&str, pg_foma::capability::Constru
         pg_foma::capability::ConstructVariant::ReduplicationPeel,
     ),
     (
-        "machine:edge-cases/circumfix-reduplication-precedence",
+        "machine:edge-cases/circumfix-infix-interior-action-precedence",
         pg_foma::capability::ConstructVariant::ReduplicationStructural,
     ),
 ];

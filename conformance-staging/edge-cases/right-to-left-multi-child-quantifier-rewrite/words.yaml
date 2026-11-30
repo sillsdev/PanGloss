@@ -1,4 +1,3 @@
-# oracle-provenance: founding-oracle
 # Verified 2026-10-28 with hc-conformance self-check (sillsdev/machine master c2454760).
 # Staged for PanGloss issue 45 / divergence 017: a right-to-left rule whose right environment is a
 # bounded quantifier group with TWO children, (c d){1,2} t.
@@ -8,7 +7,6 @@ inspired_by: ["synthetic right-to-left multi-child quantifier probe (not modelin
 sources:
   - "https://github.com/sillsdev/PanGloss/blob/995cb27a5fbced3d65a1b5dc62f7347c31fd1a3c/docs/divergences/017-rtl-bounded-quantifier-shallow-reverse.md"
 requires: [phonology]
-fieldworks_producible: true
 words:
   - word: ecdt
     note: ROOT1 underlying acdt, a rewritten to e before one (c d) pair and t.

@@ -13,3 +13,7 @@ from the founding oracle Machine e63b8863; the `aat` row keeps C#'s two `B|aat`)
 divergence 134 in `pangloss_expectations` (`staging:edge-cases/family-blocked-generation`).
 
 upstream: not-producible: row 8 family on two entries
+
+## Why FieldWorks cannot produce this
+
+row 8 of fieldworks-cannot-say.md: family=famF on two entries (LoadLexEntry never reads a family)

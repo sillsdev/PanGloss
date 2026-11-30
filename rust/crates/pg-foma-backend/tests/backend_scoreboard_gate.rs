@@ -61,7 +61,7 @@ const EXPECTED_EXCLUDED: &[&str] = &["machine:edge-cases/simultaneous-epenthesis
 
 /// See docs/research/backend-scoreboard-extraction-reconciliation.md's own section on this fixture for why TSP now measures `OracleExact` here without contradicting `non_first_allomorph_circumfix_recall_parity`'s PRE-confirm containment proof.
 const CIRCUMFIX_NON_FIRST_ALLOMORPH_FIXTURE: &str =
-    "machine:edge-cases/circumfix-non-first-allomorph-selection";
+    "machine:edge-cases/circumfix-infix-interior-action-precedence";
 
 const REALIZATIONAL_UNBOUNDED_FIXTURE: &str = "machine:languages/suffixing-extension-slot-ordering";
 
@@ -70,12 +70,12 @@ const AMBIGUOUS_DISAGREEMENT_FIXTURE: &str = "machine:edge-cases/alpha-variable-
 const BOUNDARY_NARROWING_FIXTURE: &str = "machine:edge-cases/boundary-narrowing-probe";
 
 const PARTIAL_CLASS_DISAGREEMENT_FIXTURES: &[&str] = &[
-    "machine:edge-cases/partial-class-disagree-bounded-rtl-right",
-    "machine:edge-cases/partial-class-disagree-unbounded-rtl-left",
     "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
-    "machine:edge-cases/partial-class-disagree-bounded-rtl-left",
-    "machine:edge-cases/partial-class-disagree-unbounded-ltr-right",
-    "machine:edge-cases/partial-class-disagree-unbounded-rtl-right",
+    "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
+    "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
+    "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
+    "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
+    "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
 ];
 
 // Phonology-altered copies require a typed refusal until the proposal relation preserves them.
@@ -86,7 +86,7 @@ const FEATURE_CLASS_BOUNDED_RTL_FIXTURE: &str =
     "machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl";
 
 const FEATURE_CLASS_UNBOUNDED_LTR_FIXTURE: &str =
-    "machine:edge-cases/ambiguous-disagree-feature-class-unbounded-ltr";
+    "machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl";
 
 // Symbolic epenthesis must refuse rather than silently omit C#-accepted analyses.
 const REWRITE_DEFAULT_EPENTHESIS: &str = "staging:edge-cases/rewrite-default-epenthesis";

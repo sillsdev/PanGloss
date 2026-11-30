@@ -258,10 +258,13 @@ fn a_circumfix_and_an_infix_of_one_rule_are_three_runs_around_the_root() {
     let case = Case::of(
         ("edge-cases", "circumfix-infix-interior-action-precedence"),
         "kebzatan",
-        "CIRCINFIX+ROOT2|kebzatan",
+        "CIRCINFIX_interior-action+ROOT2_interior-action|kebzatan",
     );
-    assert_eq!(case.got("CIRCINFIX"), runs(&[(0, 2), (3, 4), (6, 8)]));
-    assert_eq!(case.got("ROOT2"), runs(&[(2, 3), (4, 6)]));
+    assert_eq!(
+        case.got("CIRCINFIX_interior-action"),
+        runs(&[(0, 2), (3, 4), (6, 8)])
+    );
+    assert_eq!(case.got("ROOT2_interior-action"), runs(&[(2, 3), (4, 6)]));
 }
 
 #[test]
@@ -337,21 +340,24 @@ fn a_merger_across_an_edge_has_typed_null_spans_naming_the_rule() {
 #[test]
 fn a_metathesis_across_an_edge_nulls_both_morphemes_and_only_those() {
     let case = Case::of(
-        ("edge-cases", "metathesis-boundary-context-right"),
-        "tsa",
-        "Z+SUF|t+?sa",
+        (
+            "edge-cases",
+            "metathesis-boundary-context-left-right-to-left",
+        ),
+        "gfb",
+        "Z_right+SUF_right|g+?fb",
     );
     assert_eq!(
-        case.got("Z"),
-        Got::Null("span_lost_by_rule", Some("m".to_string()))
+        case.got("Z_right"),
+        Got::Null("span_lost_by_rule", Some("m_right".to_string()))
     );
     assert_eq!(
-        case.got("SUF"),
-        Got::Null("span_lost_by_rule", Some("m".to_string()))
+        case.got("SUF_right"),
+        Got::Null("span_lost_by_rule", Some("m_right".to_string()))
     );
     assert_eq!(
         case.unattributed(),
-        [(0, 3, "span_lost_by_rule", Some("m".to_string()))]
+        [(0, 3, "span_lost_by_rule", Some("m_right".to_string()))]
     );
     // A third morpheme the swap does not touch keeps its span.
     let case = Case::of(
@@ -372,13 +378,33 @@ fn a_metathesis_across_an_edge_nulls_both_morphemes_and_only_those() {
 
 #[test]
 fn a_truncation_leaves_a_typed_null_not_a_span_on_the_roots_segment() {
-    let fixture = ("edge-cases", "truncate-morphotactic-identity");
+    let fixture = ("edge-cases", "truncate-morphotactic-copy-u");
     for (word, signature, morphemes) in [
-        ("a", "ROOT+B+A|a", &["ROOT", "B", "A"][..]),
-        ("a", "ROOT+A+B|a", &["ROOT", "A", "B"][..]),
-        ("ga", "ROOT+C+A|ga", &["ROOT", "C", "A"][..]),
-        ("ga", "ROOT+A+C+B|ga", &["ROOT", "A", "C", "B"][..]),
-        ("ga", "C+ROOT+A|ga", &["C", "ROOT", "A"][..]),
+        (
+            "m",
+            "ROOT_identity+B_identity+A_identity|m",
+            &["ROOT_identity", "B_identity", "A_identity"][..],
+        ),
+        (
+            "m",
+            "ROOT_identity+A_identity+B_identity|m",
+            &["ROOT_identity", "A_identity", "B_identity"][..],
+        ),
+        (
+            "om",
+            "ROOT_identity+C_identity+A_identity|om",
+            &["ROOT_identity", "C_identity", "A_identity"][..],
+        ),
+        (
+            "om",
+            "ROOT_identity+A_identity+C_identity+B_identity|om",
+            &["ROOT_identity", "A_identity", "C_identity", "B_identity"][..],
+        ),
+        (
+            "om",
+            "C_identity+ROOT_identity+A_identity|om",
+            &["C_identity", "ROOT_identity", "A_identity"][..],
+        ),
     ] {
         let case = Case::of(fixture, word, signature);
         for morpheme in morphemes {

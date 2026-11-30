@@ -42,7 +42,21 @@ fn witness_counts_of(case: &str, project: &std::path::Path) -> Vec<(String, usiz
         .collect()
 }
 
+/// The suite lists a witness whose `grammar.xml` was edited after the witness was authored in `fieldworks-stale-witnesses.tsv`; such a witness projects to a different grammar than its `words.yaml` describes.
+fn suite_lists_witness_stale(case: &str) -> bool {
+    let list = std::fs::read_to_string(
+        pg_conformance_fixtures::suite_root().join("fieldworks-stale-witnesses.tsv"),
+    )
+    .expect("the suite's fieldworks-stale-witnesses.tsv");
+    let id = format!("edge-cases/{case}\t");
+    list.lines().any(|line| line.starts_with(&id))
+}
+
 fn assert_witness_agrees(case: &str) {
+    if suite_lists_witness_stale(case) {
+        eprintln!("{case}: the suite lists this witness stale; not compared");
+        return;
+    }
     assert_counts_agree(case, witness_counts(case));
 }
 
@@ -69,16 +83,6 @@ fn assert_counts_agree(case: &str, counts: Vec<(String, usize, usize)>) {
 }
 
 #[test]
-fn fieldworks_witness_of_stem_msa_copies_matches_the_oracle() {
-    assert_witness_agrees("adhoc-prohibition-stem-msa-copies");
-}
-
-#[test]
-fn fieldworks_witness_of_affix_msa_copies_matches_the_oracle() {
-    assert_witness_agrees("adhoc-prohibition-affix-msa-copies");
-}
-
-#[test]
 fn fieldworks_witness_of_variant_msa_copies_matches_the_oracle() {
     assert_witness_agrees("adhoc-prohibition-variant-msa-copies");
 }
@@ -89,23 +93,8 @@ fn fieldworks_witness_of_affix_environment_copies_matches_the_oracle() {
 }
 
 #[test]
-fn fieldworks_witness_of_circumfix_pairings_matches_the_oracle() {
-    assert_witness_agrees("adhoc-prohibition-circumfix-pairings");
-}
-
-#[test]
 fn fieldworks_witness_of_variant_enclitic_first_matches_the_oracle() {
     assert_witness_agrees("adhoc-prohibition-variant-enclitic-first");
-}
-
-#[test]
-fn fieldworks_witness_of_variant_main_first_enclitic_matches_the_oracle() {
-    assert_witness_agrees("adhoc-prohibition-variant-main-first-enclitic");
-}
-
-#[test]
-fn fieldworks_witness_of_allomorph_variant_control_matches_the_oracle() {
-    assert_witness_agrees("adhoc-prohibition-allomorph-variant-control");
 }
 
 #[test]

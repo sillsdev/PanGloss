@@ -1,4 +1,3 @@
-# oracle-provenance: founding-oracle machine-commit=aab4c59819adb7b366915e09df2fb28c62b8c03a (bytes of the oracle pin's own fixture)
 # Converted from conformance/loader/n1-isactive (v1, removed after the v1->v2 migration's parity
 # proof). grammar.xml is the same file, unmodified.
 #
@@ -17,15 +16,6 @@ inspired_by: ["synthetic loader-semantics probe (not modeling any real language)
 sources:
   - "rust/parity-out/audit/phase2/C-loader-parity.md (Phase-2 audit C finding N1)"
 requires: []
-fieldworks_producible: false
-fieldworks_producible_notes: >-
-  PERMANENTLY KEEP-ENGINE-ONLY, not a temporary or deferred verdict: LibLCM has exactly one
-  phonological feature system per project, so no FieldWorks project can ever produce a second,
-  inactive one -- there is no future conversion pending here.
-  Exercises PhonologicalFeatureSystem isActive="no" via a SECOND PhonologicalFeatureSystem block;
-  HCLoader loads exactly one phonological feature system per grammar directly from LibLCM
-  (HCLoader.cs:198, LoadFeatureSystem at :2650-2667, unconditional over FeaturesOC) -- there is no
-  "a second, inactive feature-system block" state a FieldWorks project can produce.
 words:
   - word: kat
     note: Plain lexical root, no affixes -- proves the grammar loaded at all (the active PhonologicalFeatureSystem block's "voi" feature resolved) and that its signature renders as a plain literal string.

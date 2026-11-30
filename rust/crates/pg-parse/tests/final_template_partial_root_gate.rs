@@ -34,13 +34,17 @@ fn assert_all_fixture_runs(name: &str) {
 
 #[test]
 fn machine_480_partial_root_fixture_matches_every_status_and_identity_row() {
-    assert_all_fixture_runs("final-template-partial-root");
+    assert_all_fixture_runs("final-template-partial-reachability");
 }
 
 #[test]
 fn partial_entry_without_partial_rules_skips_its_template_battery() {
-    let fixture = require_fixture("edge-cases", "final-template-partial-root");
-    let grammar = fixture.load_grammar();
+    let xml = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/final-template-partial-root/grammar.xml"),
+    )
+    .unwrap();
+    let grammar = pg_grammar::load(&xml).unwrap();
     let morpher = Morpher::new(&grammar, usize::MAX);
     let (outcome, _, prune_rows) =
         morpher.parse_word_with_stats_and_prunes("pakfaga", &ParseOptions::default());

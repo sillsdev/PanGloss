@@ -110,7 +110,7 @@ not re-diagnosed.
   `tests/circumfix_candidate_selection.rs::circumfix_allomorph_selection_is_order_independent` — the
   invariant the bug actually violated was order-*dependence*, so the test declares the same rule with
   its allomorphs in both orders and requires identical selection. Fixture:
-  `conformance-staging/edge-cases/circumfix-non-first-allomorph-selection`.
+  `conformance-staging/edge-cases/circumfix-infix-interior-action-precedence`.
 - **C3 — closed.** `classify_affix`'s leading-AND-trailing test now runs **before** the
   interior-action test, so a simultaneously-circumfixing-and-infixing RHS classifies
   `CircumfixPrefix` rather than `Infix`. Two reasons were recorded rather than one: `Infix` is simply
@@ -149,7 +149,7 @@ not re-diagnosed.
   `circumfix_reduplication_recall_parity` (full proposer-to-confirm containment),
   `peel_relinquishes_circumfix_reduplication_cleanly` (`ReduplicationPeeler::has_redup_rules() ==
   false` for this grammar), and `c1_and_c3_selection_is_unperturbed_by_the_c2_fix` (C1/C3 re-verified
-  unchanged). Fixture: `conformance-staging/edge-cases/circumfix-reduplication-precedence`.
+  unchanged). Fixture: `conformance-staging/edge-cases/circumfix-infix-interior-action-precedence`.
 
 ## Verdict
 

@@ -1,8 +1,5 @@
-# oracle-provenance: founding-oracle machine-commit=1ddef2bd verified-date=2026-11-19
 language: MetathesisReversedSwitchOrder
 requires: [phonology]
-fieldworks_producible: false
-fieldworks_producible_notes: "row 5 of fieldworks-cannot-say.md: a metathesis whose leftSwitch names the earlier group, which HCLoader does not write"
 words:
   - word: "s"
     note: >-

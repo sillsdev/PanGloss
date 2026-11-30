@@ -143,7 +143,10 @@ fn four_promoted_grammars_have_truthful_recipe_evidence() {
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
 
-    let scalar = run_fixture("edge-cases/circumfix-non-first-allomorph-selection", &root);
+    let scalar = run_fixture(
+        "edge-cases/circumfix-infix-interior-action-precedence",
+        &root,
+    );
     assert_eq!(scalar["termination"], "complete");
     assert_eq!(scalar["counts"]["feasible"]["kind"], "exact");
     // One candidate survives: the baseline. The rewrite families that made more are inapplicable here and the one whole-grammar compiler is the baseline's own, so its duplicate is dropped.
@@ -153,7 +156,7 @@ fn four_promoted_grammars_have_truthful_recipe_evidence() {
     assert_eq!(scalar["replay_parameters"]["beam_width"], "16");
     assert_eq!(scalar["replay_parameters"]["pilot_candidate_cap"], "8");
     assert_eq!(scalar["replay_parameters"]["search_all_families"], "false");
-    accounted_pruning(&scalar, "circumfix-non-first-allomorph-selection");
+    accounted_pruning(&scalar, "circumfix-infix-interior-action-precedence");
     assert_eq!(scalar["candidates"].as_array().unwrap().len(), 1);
     assert_eq!(
         scalar["candidates"][0]["backend_id"], "surface-probe-morphology|topology=baseline",

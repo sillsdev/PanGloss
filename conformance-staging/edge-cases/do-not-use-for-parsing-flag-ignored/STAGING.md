@@ -4,7 +4,7 @@ Synthetic. Pins that an entry flagged `DoNotUseForParsing` parses like an unflag
 
 ## What it pins
 
-`grammar.xml` and `words.yaml` are byte-identical to `adhoc-prohibition-allomorph-variant-control` (the unflagged grammar, recorded from hc.dll at Machine `aab4c59819adb7b366915e09df2fb28c62b8c03a`: la/li 2 each, tala 1, tali 0). `fieldworks/project.fwdata` is that fixture's LibLCM-authored project with `DoNotUseForParsing` flipped from `False` to `True` on two entries, the `ta-` prefix entry and the `la` main entry (the checkbox LibLCM's `LexEntry.DoNotUseForParsing` stores). Importing it must give the same analysis counts as the unflagged grammar. A PanGloss that drops flagged entries loses `la`, `tala` and the variant copies.
+`grammar.xml` and `words.yaml` are byte-identical to `adhoc-prohibition-variant-msa-copies` (the unflagged grammar, recorded from hc.dll at Machine `aab4c59819adb7b366915e09df2fb28c62b8c03a`: la/li 2 each, tala 1, tali 0). `fieldworks/project.fwdata` is that fixture's LibLCM-authored project with `DoNotUseForParsing` flipped from `False` to `True` on two entries, the `ta-` prefix entry and the `la` main entry (the checkbox LibLCM's `LexEntry.DoNotUseForParsing` stores). Importing it must give the same analysis counts as the unflagged grammar. A PanGloss that drops flagged entries loses `la`, `tala` and the variant copies.
 
 ## Oracle and limits
 

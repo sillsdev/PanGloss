@@ -135,7 +135,7 @@ fixtures.
 
 **Fixtures**: `right-to-left-bounded-quantifier-rewrite`, `right-to-left-cross-table-segments-
 environment`, `right-to-left-metathesis-reversal`, `right-to-left-segments-environment`,
-`right-to-left-anchor-environment`, `simultaneous-subrule-genuine-overlap`,
+`right-to-left-bounded-quantifier-rewrite`, `simultaneous-subrule-genuine-overlap`,
 `unbounded-iterative-quantifier-expansion`, `subrule-morphosyntactic-gating`,
 `simultaneous-epenthesis-cascade`, `metathesis-phase-isolation`. (`deep-optional-affix-nesting`,
 `disjunctive-recheck`, `truncate-morphotactic`, `suffixing-evidential-adjacency-chain` declare no
@@ -158,7 +158,7 @@ not a phonological construct.)
      plain net — the "safety-net union," argued safe because each branch is a *complete* replace
      transducer with no spurious "elsewhere" escape. `Slot::Anchor` needs zero anchor-specific code:
      position alone (leading vs. trailing) carries the meaning, so reversal flips it automatically
-     (pinned by `right-to-left-anchor-environment`'s own negative controls).
+     (pinned by `right-to-left-bounded-quantifier-rewrite`'s own negative controls).
    - Metathesis: `compile_metathesis_rule`'s plain path renders every candidate slot assignment as
      one fully-literal branch, unioned (`replace.rs:1625-1644`) — the same "complete transducer, no
      spurious identity path" safety argument, not the sequential-compose argument. Its RTL arm
@@ -247,8 +247,8 @@ claim describes the shipped default path (§1), which uses no rule-automaton com
 
 ## 4. Family: circumfix / discontinuous affixes / interdigitation / reduplication
 
-**Fixtures**: `circumfix-infix-interior-action-precedence`, `circumfix-non-first-allomorph-selection`,
-`circumfix-reduplication-precedence`, `infix-interdigitation`, `deletion-reduplication-exception-
+**Fixtures**: `circumfix-infix-interior-action-precedence`, `circumfix-infix-interior-action-precedence`,
+`circumfix-infix-interior-action-precedence`, `infix-interdigitation`, `deletion-reduplication-exception-
 composite`, plus `templatic-root-modification`'s discontinuous-affix mechanics (its enumeration-scale
 question is §6).
 
@@ -260,7 +260,7 @@ All mechanics here **are** the shipped default path (`emit.rs`/`preexpand.rs`/`p
 tests leading/trailing-insert (→ `CircumfixPrefix`) *before* reduplication-shape, *before* interior-
 action (→ `Infix`). Three staged fixtures each pin one specific ordering bug this precedence used to
 get wrong:
-- `circumfix-non-first-allomorph-selection`: before the fix, `is_structural_rule`'s admission test
+- `circumfix-infix-interior-action-precedence`: before the fix, `is_structural_rule`'s admission test
   only consulted allomorph 0's role, so a `CircumfixPrefix` allomorph declared at index ≥1 was never
   reachable at all — a genuine, declaration-order-dependent **recall gap**, now closed by scanning
   every allomorph.
@@ -270,7 +270,7 @@ get wrong:
   actually lost** here, because `preexpand::extend` calls the identical real-engine resynthesis
   (`pg_rules::morph::synthesize_cached`) `build_structural_composites` does — the fix changes
   *ownership*, not recall, for this specific shape.
-- `circumfix-reduplication-precedence`: a simultaneously-circumfixing-and-reduplicating RHS used to
+- `circumfix-infix-interior-action-precedence`: a simultaneously-circumfixing-and-reduplicating RHS used to
   classify `Reduplication` and route to `peel.rs`. Unlike the previous case, this **was** a real
   recall gap: `ReduplicationPeeler`'s four scans are each one-sided; none can recall a genuine
   wrap-both-sides-plus-reduplication surface. The fix routes this shape to `build_structural_

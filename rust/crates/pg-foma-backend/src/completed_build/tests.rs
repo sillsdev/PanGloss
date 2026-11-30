@@ -171,7 +171,7 @@ fn completed_selection_cannot_relabel_the_construction() {
 
 #[test]
 fn a_covered_composite_uses_the_same_construction_on_both_routes() {
-    let fixture = pg_conformance_fixtures::require_fixture("edge-cases", "circumfix-non-first-allomorph-selection");
+    let fixture = pg_conformance_fixtures::require_fixture("edge-cases", "circumfix-infix-interior-action-precedence");
     let grammar = fixture.load_grammar();
     let config = pg_foma::construction::FstCompileConfig::default();
     let request = CompileAttempt::try_new().unwrap().with_config(config.clone());
