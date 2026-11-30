@@ -578,7 +578,7 @@ fn an_unknown_flag_is_refused() {
         .args(["readings-histogram", "x.tsv", "--nope"])
         .output()
         .unwrap();
-    assert!(!out.status.success());
+    assert_eq!(out.status.code(), Some(2));
 }
 
 #[test]
@@ -645,7 +645,7 @@ fn grammar_reports_kinds_and_how_extra_readings_differ() {
         .args(["readings-histogram", tsv.to_str().unwrap(), "--limit", "1"])
         .output()
         .unwrap();
-    assert!(!refused.status.success());
+    assert_eq!(refused.status.code(), Some(2), "a usage error exits 2");
 }
 
 #[test]
