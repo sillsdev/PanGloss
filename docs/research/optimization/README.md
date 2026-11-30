@@ -21,7 +21,7 @@ Sections: [owner policy on memos](#owner-policy-on-memos-2026-11-27), [2026-11-2
 | analysis-memo-bounds | landed in port, memo later removed | analysis memo OOM on explosive words | divergence 045 | [entry](#analysis-memo-bounds) |
 | analysis-memo-net-cost | rejected: each step about 3x dearer and memory 363 MB against 43 MB (44 words, memo-is-a-net-cost.md) | memo overhead exceeds hits | divergence 045 | [entry](#analysis-memo-net-cost) |
 | live-frontier-streaming | landed (Fix B) | in-flight search frontier memory | none | [entry](#live-frontier-streaming) |
-| work-cap | cap landed (containment, not a speedup); #144 (explicit language bounds) still open | non-terminating words | PanGloss #144 (open) | [entry](#work-cap) |
+| work-cap | landed (the cap; containment, not a speedup; #144 (explicit language bounds) still open) | non-terminating words | PanGloss #144 (open) | [entry](#work-cap) |
 | shape-table-lazy-rows | idea, owner decision needed | shape-table overhead on low-repeat grammars (+0.78% on one light grammar) | follow-up to #481 | [entry](#shape-table-lazy-rows) |
 | fst-dedupe-instances | rejected: 112 of 20,000 fuzz cases differ (machine#594) | duplicate FST traversal instances | machine#594 | [entry](#fst-dedupe-instances) |
 | fst-two-pass-traversal | rejected: arc checks down only 1.6% for 2.3x traversal instances (machine#596) | FST arc checks | machine#596 | [entry](#fst-two-pass-traversal) |
