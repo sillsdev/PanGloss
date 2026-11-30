@@ -2224,3 +2224,38 @@ fn entry_ref_carries_fieldworks_ref_type_even_with_no_types() {
         vec![(pg_snapshot::RefType::Variant, "variant")]
     );
 }
+
+#[test]
+fn an_unknown_ref_type_raises_a_warning_and_reads_variant() {
+    let source = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../pg-parse/tests/data/variant-complex-form-ref-senseless-entry/project.fwdata"),
+    )
+    .unwrap();
+    let odd = source.replacen("<RefType val=\"1\" />", "<RefType val=\"7\" />", 1);
+    assert_ne!(odd, source);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.fwdata");
+    std::fs::write(&path, odd).unwrap();
+    let (snapshot, report) = pg_fwdata::import_file(&path).expect("project must import");
+    let entry_ref = snapshot
+        .lexicon
+        .entries
+        .iter()
+        .flat_map(|entry| &entry.entry_refs)
+        .next()
+        .unwrap();
+    assert_eq!(entry_ref.ref_type(), pg_snapshot::RefType::Variant);
+    let raised = report
+        .warnings
+        .iter()
+        .any(|warning| warning.code.as_str() == "fwdata.unrecognized-enum-value");
+    assert!(raised, "{:?}", report.warnings);
+    let issues = &snapshot.conversion_provenance.import_issues;
+    assert!(
+        issues
+            .iter()
+            .any(|issue| issue.message.contains("unexpected RefType") && !issue.fatal),
+        "{issues:?}"
+    );
+}

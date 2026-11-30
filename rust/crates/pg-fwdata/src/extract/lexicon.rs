@@ -554,8 +554,26 @@ fn extract_entry_ref(ctx: &mut Ctx, guid: &str, owner: &Record) -> Option<EntryR
     let variant_entry_types = rec.node.objsur_list("VariantEntryTypes");
     let complex_entry_types = rec.node.objsur_list("ComplexEntryTypes");
     let ref_type = match rec.node.val_int("RefType") {
+        Some(0) | None => RefType::Variant,
         Some(1) => RefType::ComplexForm,
-        _ => RefType::Variant,
+        other => {
+            let warning = pg_snapshot::Warning::new(
+                super::codes::UNRECOGNIZED_ENUM_VALUE,
+                format!(
+                    "lexicon.entries.entryRefs: {guid} has unexpected RefType {other:?}, defaulting to variant"
+                ),
+            )
+            .with_subject(ctx.subject_for_record(rec, Some("RefType")));
+            ctx.note_with_warning(
+                IssueClass::InvalidSource,
+                Some(SourceRef {
+                    kind: pg_snapshot::FwClass::from_wire("LexEntryRef"),
+                    id: guid.to_string(),
+                }),
+                warning,
+            );
+            RefType::Variant
+        }
     };
     ctx.represented(key);
     // `variant` wins when both, or neither, type list is populated -- see docs/snapshot-format.md §6.

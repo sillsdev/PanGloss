@@ -109,7 +109,7 @@ pub enum SnapshotError {
     #[error("unrecognized snapshot format {found:?}; expected {FORMAT_TAG:?}")]
     UnknownFormat { found: String },
     /// The document parsed and matched the format tag, but its `"version"` is one this build doesn't know how to read.
-    #[error("unsupported snapshot version {found}; this build supports version {FORMAT_VERSION}")]
+    #[error("this snapshot is format {found}; this build reads format {FORMAT_VERSION}; re-run `pangloss import` from the FieldWorks project to write a new one")]
     UnsupportedVersion { found: u32 },
 }
 
@@ -160,16 +160,23 @@ impl Snapshot {
     /// Parse a snapshot from JSON text, rejecting any document whose envelope doesn't match
     /// this crate's `FORMAT_TAG`/`FORMAT_VERSION`.
     pub fn from_json(json: &str) -> Result<Self, SnapshotError> {
-        let snap: Snapshot = serde_json::from_str(json)?;
-        if snap.format != FORMAT_TAG {
-            return Err(SnapshotError::UnknownFormat { found: snap.format });
+        #[derive(Deserialize)]
+        struct Envelope {
+            format: String,
+            version: u32,
         }
-        if snap.version != FORMAT_VERSION {
-            return Err(SnapshotError::UnsupportedVersion {
-                found: snap.version,
+        let envelope: Envelope = serde_json::from_str(json)?;
+        if envelope.format != FORMAT_TAG {
+            return Err(SnapshotError::UnknownFormat {
+                found: envelope.format,
             });
         }
-        Ok(snap)
+        if envelope.version != FORMAT_VERSION {
+            return Err(SnapshotError::UnsupportedVersion {
+                found: envelope.version,
+            });
+        }
+        Ok(serde_json::from_str(json)?)
     }
 
     /// Serialize to deterministic, pretty-printed JSON (see the module doc's "Determinism"

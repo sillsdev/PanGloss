@@ -352,6 +352,19 @@ fn from_json_rejects_wrong_format_tag() {
 }
 
 #[test]
+fn a_version_1_snapshot_with_an_entry_ref_reports_the_version_not_a_missing_field() {
+    let json = r#"{"format":"pangloss-project","version":1,"lexicon":{"entries":[{"entryRefs":[{"kind":"variant","guid":"g","component_lexemes":[],"variant_entry_types":[]}]}]}}"#;
+    let err = Snapshot::from_json(json).unwrap_err();
+    assert!(matches!(
+        err,
+        SnapshotError::UnsupportedVersion { found: 1 }
+    ));
+    let message = err.to_string();
+    assert!(message.contains("format 1") && message.contains("reads format 2"));
+    assert!(message.contains("pangloss import"));
+}
+
+#[test]
 fn from_json_rejects_unsupported_version() {
     let mut snap = sample_snapshot();
     snap.version = 999;

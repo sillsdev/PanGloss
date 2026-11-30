@@ -18,7 +18,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 | `batch` | parse a word list to TSV, about 35 flags | 0.3.x | batchTsv 5 ([batch-tsv.md](batch-tsv.md)) | M, L | stable |
 | `parse` | one word: trace, gloss, realize | 0.3.x | trace-details v5 (v6 opt-in), legacy `--trace` JSON | M | stable |
 | `serve` | resident parser, JSONL on stdin and stdout | 0.3.1 | protocol 2 ([serve-protocol.md](serve-protocol.md)) | M | stable |
-| `import` | fwdata or fwbackup to snapshot | 0.3.0 | snapshot version 1, schemaVersion 2 | M | stable |
+| `import` | fwdata or fwbackup to snapshot | 0.3.0 | snapshot version 2, schemaVersion 2 | M | stable |
 | `export-hc-xml` | snapshot to the HC XML the C# loader reads; refuses what XML cannot say | 0.35.7 | `pangloss.export-hc-xml` 1 ([export-hc-xml.md](export-hc-xml.md)) | D, L | experimental |
 | `facts` | snapshot to facts.sqlite | 0.7.0 | facts schema 10, context 1, stats-manifest 2 | M | stable |
 | `grammar-health` | health report JSON | 0.3.0 | schema_version 5 | M (CLI) | stable |
@@ -86,7 +86,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 | stats cache | 13/14, counters 8 | [stats-cache.md](stats-cache.md) |
 | facts | 10, context 1, stats-manifest 2 | `docs/grammar-facts-format.md` |
 | export-hc-xml | `pangloss.export-hc-xml` 1 | [export-hc-xml.md](export-hc-xml.md) |
-| snapshot | version 1, schemaVersion 2 | `docs/snapshot-format.md` |
+| snapshot | version 2, schemaVersion 2 | `docs/snapshot-format.md` |
 | text analysis | | `docs/text-analysis-format.md` |
 | compile error | schema 1 | `docs/compile-errors.md` |
 | fst-health | 10 | |
