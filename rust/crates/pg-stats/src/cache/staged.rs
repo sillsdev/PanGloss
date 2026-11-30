@@ -309,12 +309,19 @@ impl BatchWriter {
                 .conn
                 .query_row("SELECT NOT EXISTS(SELECT 1 FROM run)", [], |row| row.get(0))?;
         if fresh {
-            let swept = sweep_stale_stages(&directory, STALE_STAGE_AGE)?;
+            let swept = sweep_stale_stages(&directory, STALE_STAGE_AGE).unwrap_or_default();
             if swept.files > 0 {
                 eprintln!(
                     "stats: removed {} stale staging files ({} bytes) left by killed batches in {}",
                     swept.files,
                     swept.bytes,
+                    directory.display()
+                );
+            }
+            if swept.skipped > 0 {
+                eprintln!(
+                    "stats: skipped {} stale staging files that could not be removed in {}",
+                    swept.skipped,
                     directory.display()
                 );
             }

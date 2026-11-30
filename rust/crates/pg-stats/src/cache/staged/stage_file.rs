@@ -14,9 +14,10 @@ pub const STALE_STAGE_AGE: std::time::Duration = std::time::Duration::from_secs(
 pub struct StageSweep {
     pub files: u64,
     pub bytes: u64,
+    pub skipped: u64,
 }
 
-/// Deletes `pangloss-stats-*` staging files in `directory` not modified for `max_age`.
+/// Deletes `pangloss-stats-*` staging files in `directory` not modified for `max_age`; files it cannot inspect or delete are counted in `skipped`.
 pub fn sweep_stale_stages(
     directory: &Path,
     max_age: std::time::Duration,
@@ -24,7 +25,10 @@ pub fn sweep_stale_stages(
     let mut sweep = StageSweep::default();
     let now = std::time::SystemTime::now();
     for entry in std::fs::read_dir(directory)? {
-        let entry = entry?;
+        let Ok(entry) = entry else {
+            sweep.skipped += 1;
+            continue;
+        };
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
         if !name.starts_with(PREFIX)
@@ -34,15 +38,22 @@ pub fn sweep_stale_stages(
         {
             continue;
         }
-        let meta = entry.metadata()?;
+        let Ok(meta) = entry.metadata() else {
+            sweep.skipped += 1;
+            continue;
+        };
         let age = meta
             .modified()
             .ok()
             .and_then(|modified| now.duration_since(modified).ok());
         if meta.is_file() && age.is_some_and(|age| age >= max_age) {
-            std::fs::remove_file(entry.path())?;
-            sweep.files += 1;
-            sweep.bytes += meta.len();
+            match std::fs::remove_file(entry.path()) {
+                Ok(()) => {
+                    sweep.files += 1;
+                    sweep.bytes += meta.len();
+                }
+                Err(_) => sweep.skipped += 1,
+            }
         }
     }
     Ok(sweep)
@@ -175,12 +186,50 @@ mod tests {
             sweep,
             StageSweep {
                 files: 1,
-                bytes: 100
+                bytes: 100,
+                skipped: 0
             }
         );
         assert!(!dir.path().join("pangloss-stats-AbC123").exists());
         assert!(dir.path().join("pangloss-stats-Live99").exists());
         assert!(dir.path().join("pangloss-stats-old.sqlite").exists());
         assert!(dir.path().join("cache.sqlite").exists());
+    }
+
+    #[test]
+    fn a_non_file_entry_with_a_stage_name_is_passed_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = SystemTime::now() - Duration::from_secs(48 * 3600);
+        let make = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, [0u8; 10]).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(old).unwrap();
+        };
+        make("pangloss-stats-Good1");
+        // A directory with a stage-like name is not a file, so it is passed over, and a later entry still sweeps.
+        std::fs::create_dir(dir.path().join("pangloss-stats-Dir1")).unwrap();
+        make("pangloss-stats-Good2");
+        let sweep = sweep_stale_stages(dir.path(), STALE_STAGE_AGE).unwrap();
+        assert_eq!(sweep.files, 2);
+        assert_eq!(sweep.skipped, 0);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_stale_stage_in_a_read_only_directory_is_skipped_not_fatal() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pangloss-stats-Stuck1");
+        std::fs::write(&path, [0u8; 10]).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_secs(48 * 3600))
+            .unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let sweep = sweep_stale_stages(dir.path(), STALE_STAGE_AGE);
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sweep = sweep.unwrap();
+        // Root ignores directory permissions, so only assert the sweep never errors.
+        assert_eq!(sweep.files + sweep.skipped, 1);
     }
 }
