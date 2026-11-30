@@ -561,7 +561,9 @@ fn run() -> ExitCode {
         }
         // `--describe` is a flag alias handled here; `pangloss describe` uses the table below.
         Some("--describe") => surface::run_describe(&args[2..]),
+        Some("--help") | Some("-h") => surface::run_top_help(),
         Some(name) => match surface::find_command(name) {
+            Some(_) if surface::wants_help(&args[2..]) => surface::run_command_help(name),
             Some(spec) => (spec.handler)(&args[2..]),
             None => print_usage_and_fail(),
         },
@@ -570,6 +572,20 @@ fn run() -> ExitCode {
 }
 
 fn print_usage_and_fail() -> ExitCode {
+    eprintln!("{}", usage_text());
+    ExitCode::FAILURE
+}
+
+/// The explanatory notes of the usage text, which follow its per-command lines.
+pub(crate) fn usage_notes() -> String {
+    let text = usage_text();
+    match text.split_once("\n\n") {
+        Some((_, notes)) => notes.to_string(),
+        None => String::new(),
+    }
+}
+
+fn usage_text() -> String {
     let help = format!(
         "pangloss {} — HermitCrab Rust engine CLI\n\
          usage: pangloss batch <grammar> <words.txt> <out.tsv> [--engine hc|fst] [--work-cap N|unbounded] [--word-mem-cap-mib N] [--capture-cap-mib N|unbounded] [--word-timeout-ms N] [--threads N] [--start N] [--analyses <path> [--morph-spans] [--query-fields]] [--result-cache <dir|auto> [--result-cache-max-mib N]] [--retire <guid>[,<guid>...] --retire-out <path>] [--without <guid>[,<guid>...]] [--guess[=true|false]] [--work-columns] [--cost-column] [--no-flush] [--phase-marks] [--stats [--stats-profile full|word-only] [--stats-compact] [--cache-pack]] [--cache <path>] [--stats-manifest <path>] [--always-enforce-final-templates[=true|false]] [--trace-rejections <path> [--trace-options <json>] [--trace-max-paths N] [--trace-max-depth N] [--trace-max-events N] [--trace-max-bytes N]]\n\
@@ -592,6 +608,7 @@ fn print_usage_and_fail() -> ExitCode {
          usage: pangloss stats <project-or-grammar> [options] (run `pangloss stats` with no arguments to print the full current option list)\n\
          usage: pangloss why-not <grammar> <word> (--expect <ids> | --expect-guid <e:m> | --expect-json <file|->)... [--allomorphs <ids>] [--json] [--work-cap N|unbounded] [--word-timeout-ms N]\n\
          usage: pangloss why-not <grammar> <queries.jsonl> <output.jsonl> [--work-cap N|unbounded] [--word-timeout-ms N]\n\
+         usage: pangloss --help | pangloss <command> --help (usage on stdout, exit 0)\n\
          usage: pangloss --describe | pangloss describe (machine-readable JSON of every subcommand and flag, from the same table run() dispatches on)\n\
          \n\
          <grammar> is one of: a HermitCrab XML export (.xml, the legacy path), a\n\
@@ -645,18 +662,19 @@ fn print_usage_and_fail() -> ExitCode {
         env!("CARGO_PKG_VERSION"),
         REPORT_DEVELOPER_HELP
     );
+    let mut text = Vec::new();
     for line in help.lines() {
         if let Some(command) = line
             .strip_prefix("usage: pangloss ")
             .and_then(|usage| usage.split_whitespace().next())
         {
-            if command != "--describe" && surface::find_command(command).is_none() {
+            if !command.starts_with("--") && surface::find_command(command).is_none() {
                 continue;
             }
         }
-        eprintln!("{line}");
+        text.push(line);
     }
-    ExitCode::FAILURE
+    text.join("\n")
 }
 
 /// `import <project.fwdata/.fwbackup> <out.json>`: runs `pg-fwdata` over a FieldWorks project file and writes the snapshot only when its import provenance has no fatal issue; tolerated warnings and snapshot-validation warnings remain visible under separate headings.

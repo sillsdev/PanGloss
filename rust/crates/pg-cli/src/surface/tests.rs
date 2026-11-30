@@ -65,7 +65,7 @@ fn some_string_match_literals(source: &str) -> Vec<String> {
 #[test]
 fn no_dispatch_literal_in_main_escapes_the_table() {
     let source = include_str!("../main.rs");
-    let known_non_command_specials = ["--version", "-V", "--describe"];
+    let known_non_command_specials = ["--version", "-V", "--describe", "--help", "-h"];
     for literal in some_string_match_literals(source) {
         if known_non_command_specials.contains(&literal.as_str()) {
             continue;

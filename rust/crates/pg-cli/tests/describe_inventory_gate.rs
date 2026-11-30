@@ -375,3 +375,85 @@ fn a_positional_named_as_an_output_is_a_listed_debt() {
         "OUTPUT_POSITIONALS_UNTIL_540 lists a positional that is gone: {stale:?}"
     );
 }
+
+/// The flag names a `--help` text lists: every line of its "Flags:" section that starts with two spaces and a dash.
+fn help_flags(text: &str) -> BTreeSet<String> {
+    let mut in_flags = false;
+    let mut flags = BTreeSet::new();
+    for line in text.lines() {
+        if line == "Flags:" {
+            in_flags = true;
+        } else if !line.starts_with("  ") {
+            in_flags = false;
+        } else if in_flags {
+            if let Some(rest) = line.strip_prefix("  -") {
+                let token = rest.split_whitespace().next().unwrap_or_default();
+                let name = token.split('[').next().unwrap_or(token);
+                flags.insert(format!("-{name}"));
+            }
+        }
+    }
+    flags
+}
+
+#[test]
+fn every_command_help_exits_zero_on_stdout_and_lists_exactly_the_described_flags() {
+    let doc = describe();
+    for c in commands(&doc) {
+        let name = c["name"].as_str().unwrap();
+        for switch in ["--help", "-h"] {
+            let out = Command::new(BIN)
+                .args([name, switch])
+                .output()
+                .unwrap_or_else(|e| panic!("run pangloss {name} {switch}: {e}"));
+            assert!(
+                out.status.success(),
+                "{name} {switch}: exit {:?}",
+                out.status
+            );
+            assert!(out.stderr.is_empty(), "{name} {switch}: wrote to stderr");
+            let text = String::from_utf8(out.stdout).expect("help is UTF-8");
+            assert!(
+                text.starts_with(&format!("usage: pangloss {name}")),
+                "{name} {switch}: {text}"
+            );
+            let described: BTreeSet<String> = c["flags"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| f["name"].as_str().unwrap().to_string())
+                .collect();
+            assert_eq!(help_flags(&text), described, "{name} {switch}");
+            if let Some(example) = c.get("example").and_then(Value::as_str) {
+                assert!(text.contains(example), "{name}: example missing from help");
+            }
+        }
+    }
+}
+
+#[test]
+fn top_level_help_lists_every_visible_command_on_stdout_with_exit_zero() {
+    let doc = describe();
+    for switch in ["--help", "-h"] {
+        let out = Command::new(BIN).arg(switch).output().unwrap();
+        assert!(out.status.success(), "{switch}: exit {:?}", out.status);
+        assert!(out.stderr.is_empty(), "{switch}: wrote to stderr");
+        let text = String::from_utf8(out.stdout).unwrap();
+        for c in commands(&doc).iter().filter(|c| c["hidden"] == false) {
+            let name = c["name"].as_str().unwrap();
+            assert!(
+                text.lines().any(|l| l.starts_with(&format!("  {name}  "))),
+                "{switch}: missing command {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn trace_flags_appear_in_the_help_of_the_commands_that_take_them() {
+    for name in ["batch", "parse"] {
+        let out = Command::new(BIN).args([name, "--help"]).output().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.contains("--trace-rejections"), "{name}");
+    }
+}
