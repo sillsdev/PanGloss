@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pg_grammar::compile::{AllomorphGateKind, AllomorphGateOutcome};
-use pg_snapshot::lexicon::{AffixProcess, Allomorph, EntryRef, RuleMapping};
+use pg_snapshot::lexicon::{AffixProcess, Allomorph, EntryRef, RefType, RuleMapping};
 use pg_snapshot::morphology::MorphType;
 use pg_snapshot::phonology::PhonContext;
 use pg_snapshot::Snapshot;
@@ -266,12 +266,16 @@ pub(crate) fn insert_entry_variants(
         let variant_entry_guid = checked_guid(&entry.guid, "lexicon.entries.guid")?;
         for (ref_ordinal, entry_ref) in entry.entry_refs.iter().enumerate() {
             let guid = entry_ref.guid();
-            let (ref_kind, complex_type_count) = match entry_ref {
-                EntryRef::Variant { .. } => ("variant", 0),
+            let ref_kind = match entry_ref.ref_type() {
+                RefType::Variant => "variant",
+                RefType::ComplexForm => "complex_form",
+            };
+            let complex_type_count = match entry_ref {
+                EntryRef::Variant { .. } => 0,
                 EntryRef::ComplexForm {
                     complex_entry_types,
                     ..
-                } => ("complex_form", complex_entry_types.len()),
+                } => complex_entry_types.len(),
             };
             let published_as_variant =
                 !(matches!(entry_ref, EntryRef::ComplexForm { .. }) && !entry.senses.is_empty());

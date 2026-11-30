@@ -17,7 +17,7 @@
 //!
 //! Every snapshot JSON document is wrapped in a versioned envelope:
 //! ```json
-//! { "format": "pangloss-project", "version": 1, "project": { ... }, ... }
+//! { "format": "pangloss-project", "version": 2, "project": { ... }, ... }
 //! ```
 //! A document whose `format`/`version` don't match what this build understands is refused with a
 //! specific `SnapshotError` variant — never a generic parse failure, pinned by
@@ -68,7 +68,8 @@ pub use feature::{
     FeatureValueKind, FeatureValueSymbol,
 };
 pub use lexicon::{
-    AffixProcess, Allomorph, EntryRef, EqualMsas, LexEntry, Lexicon, Msa, RuleMapping, Sense,
+    AffixProcess, Allomorph, EntryRef, EqualMsas, LexEntry, Lexicon, Msa, RefType, RuleMapping,
+    Sense,
 };
 pub use morphology::{
     ActiveParser, AdhocProhibition, AdhocProhibitionGroup, Adjacency, AffixRuleMaxApplications,
@@ -96,7 +97,7 @@ use thiserror::Error;
 /// The `"format"` tag every valid snapshot document carries.
 pub const FORMAT_TAG: &str = "pangloss-project";
 /// The envelope version this build of `pg-snapshot` reads and writes.
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 /// Errors from `Snapshot::from_json`.
 #[derive(Debug, Error)]

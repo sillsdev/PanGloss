@@ -342,7 +342,7 @@ fn structural_zero_resolves_to_the_authored_inflection_type() {
             "msas": [], "senses": [],
             "allomorphs": [{"guid": guid(0x62), "morphType": "stem", "isAbstract": false,
                 "forms": [{"ws": "fx", "form": written}]}],
-            "entryRefs": [{"kind": "variant", "guid": guid(0x63),
+            "entryRefs": [{"kind": "variant", "guid": guid(0x63), "ref_type": "variant",
                 "component_lexemes": [guid(0x40)], "variant_entry_types": [inflection_type]}],
         }));
     let selector = json!({"rootIndex": 0, "morphs": [

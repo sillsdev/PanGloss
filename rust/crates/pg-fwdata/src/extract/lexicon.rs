@@ -2,7 +2,7 @@
 
 use pg_snapshot::{
     AffixProcess, Allomorph, EntryRef, FeatureSystems, InventoryKey, InventoryKind, IssueClass,
-    LexEntry, Lexicon, Morphology, Msa, RuleMapping, Sense, SourceRef,
+    LexEntry, Lexicon, Morphology, Msa, RefType, RuleMapping, Sense, SourceRef,
 };
 
 use super::features::extract_feature_structure;
@@ -553,18 +553,24 @@ fn extract_entry_ref(ctx: &mut Ctx, guid: &str, owner: &Record) -> Option<EntryR
     let component_lexemes = rec.node.objsur_list("ComponentLexemes");
     let variant_entry_types = rec.node.objsur_list("VariantEntryTypes");
     let complex_entry_types = rec.node.objsur_list("ComplexEntryTypes");
+    let ref_type = match rec.node.val_int("RefType") {
+        Some(1) => RefType::ComplexForm,
+        _ => RefType::Variant,
+    };
     ctx.represented(key);
     // `variant` wins when both, or neither, type list is populated -- see docs/snapshot-format.md §6.
     // An empty-typed `Variant` is the more common shape for an otherwise-unclassified `LexEntryRef` in real data.
     if !complex_entry_types.is_empty() && variant_entry_types.is_empty() {
         Some(EntryRef::ComplexForm {
             guid: guid.to_string(),
+            ref_type,
             component_lexemes,
             complex_entry_types,
         })
     } else {
         Some(EntryRef::Variant {
             guid: guid.to_string(),
+            ref_type,
             component_lexemes,
             variant_entry_types,
         })

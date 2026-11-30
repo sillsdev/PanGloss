@@ -10,7 +10,7 @@ The immutable SQLite projection built from this format is specified in
 [`grammar-facts-format.md`](grammar-facts-format.md). It retains the exact Snapshot source digest
 separately from `Snapshot::grammar_hash()` and the compiler-bound model fingerprint.
 
-- **Envelope.** Every document is `{ "format": "pangloss-project", "version": 1, ... }`.
+- **Envelope.** Every document is `{ "format": "pangloss-project", "version": 2, ... }`.
   `Snapshot::from_json` rejects any other format tag or version with a specific error rather
   than a generic parse failure.
 - **Naming.** PanGloss-owned camelCase field names — *not* a mirror of LCM/M3Dump class or
@@ -47,7 +47,7 @@ separately from `Snapshot::grammar_hash()` and the compiler-bound model fingerpr
 | Field | Type | Notes |
 |---|---|---|
 | `format` | string | Always `"pangloss-project"`. |
-| `version` | integer | Always `1` in this build. |
+| `version` | integer | Always `2` in this build. |
 | `project` | [`Project`](#2-project) | |
 | `featureSystems` | [`FeatureSystems`](#3-featuresystems) | |
 | `phonology` | [`Phonology`](#4-phonology) | |
@@ -493,6 +493,8 @@ Rule-based (non-concatenative) allomorph realization — ablaut, templatic morph
 | `msa` | guid, optional | `LexSense.MorphoSyntaxAnalysisRA` — a guid into **this same entry's** `msas` |
 
 ### `EntryRef` (tagged: `kind: "variant" | "complexForm"`)
+
+Both kinds also carry `ref_type: "variant" | "complexForm"` (required; the enum fields serialize snake_case on the wire, unlike the camelCase names in the table below) ← `LexEntryRef.RefType` (0, 1), FieldWorks' own classification. It is independent of `kind`, so a complex-form ref with no types is `kind: "variant"`, `ref_type: "complexForm"`.
 
 ← `LexEntryRef`, discriminated on whether `VariantEntryTypesRS` or `ComplexEntryTypesRS` was
 populated (`pg-fwdata` picks `variant` when both are somehow non-empty, matching FieldWorks UI's

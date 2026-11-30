@@ -261,7 +261,7 @@ fn grammar_hash_changes_when_lexicon_changes() {
 fn grammar_hash_changes_when_version_changes() {
     let snap_a = sample_snapshot();
     let mut snap_b = sample_snapshot();
-    snap_b.version = 2;
+    snap_b.version = 3;
     assert_ne!(snap_a.grammar_hash(), snap_b.grammar_hash());
 }
 
