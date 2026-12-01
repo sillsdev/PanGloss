@@ -1299,7 +1299,7 @@ fn hc_xml_duplicate_representation_skips_the_later_definition_whole() {
     assert_eq!(skipped, [("a2", "a1"), ("b2", "b1")]);
 }
 
-fn skipped_duplicate_grammar(natural_class_member: &str) -> String {
+fn skipped_duplicate_grammar(natural_class_member: &str, rule_input: &str) -> String {
     format!(
         r#"<HermitCrabInput><Language>
           <Name>SkippedDuplicate</Name>
@@ -1311,15 +1311,27 @@ fn skipped_duplicate_grammar(natural_class_member: &str) -> String {
             <BoundaryDefinition id="b"><Representations><Representation>+</Representation></Representations></BoundaryDefinition>
             <BoundaryDefinition id="b2"><Representations><Representation>+</Representation></Representations></BoundaryDefinition>
           </BoundaryDefinitions></CharacterDefinitionTable>
-          <NaturalClasses><SegmentNaturalClass id="nc"><Name>C</Name><Segment segment="{natural_class_member}" /></SegmentNaturalClass></NaturalClasses>
-          <Strata><Stratum characterDefinitionTable="t"><Name>S</Name></Stratum></Strata>
+          <NaturalClasses><SegmentNaturalClass id="nc"><Name>C</Name><Segment segment="c" />{natural_class_member}</SegmentNaturalClass></NaturalClasses>
+          <PhonologicalRuleDefinitions>
+            <PhonologicalRule id="pr1"><Name>PR</Name>
+              <PhoneticInput><PhoneticSequence>{rule_input}</PhoneticSequence></PhoneticInput>
+              <PhonologicalSubrules><PhonologicalSubrule>
+                <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="nc" /></PhoneticSequence></PhoneticOutput>
+              </PhonologicalSubrule></PhonologicalSubrules>
+            </PhonologicalRule>
+          </PhonologicalRuleDefinitions>
+          <Strata><Stratum characterDefinitionTable="t" phonologicalRules="pr1"><Name>S</Name></Stratum></Strata>
         </Language></HermitCrabInput>"#
     )
 }
 
 #[test]
 fn hc_xml_skips_surface_as_the_fieldworks_warning_codes() {
-    let grammar = load(&skipped_duplicate_grammar("c")).unwrap();
+    let grammar = load(&skipped_duplicate_grammar(
+        "",
+        r#"<SimpleContext naturalClass="nc" />"#,
+    ))
+    .unwrap();
     let codes: Vec<_> = char_def_skip_warnings(&grammar)
         .into_iter()
         .map(|w| w.code)
@@ -1334,12 +1346,24 @@ fn hc_xml_skips_surface_as_the_fieldworks_warning_codes() {
 }
 
 #[test]
-fn an_hc_xml_reference_to_a_skipped_id_fails_visibly_instead_of_resolving_to_the_first() {
-    let error = load(&skipped_duplicate_grammar("c2"))
-        .err()
-        .expect("the reference must not resolve");
+fn an_hc_xml_class_keeps_its_other_members_and_a_rule_naming_the_skipped_copy_is_dropped() {
+    let grammar = load(&skipped_duplicate_grammar(
+        r#"<Segment segment="c2" />"#,
+        r#"<Segment segment="c2" />"#,
+    ))
+    .expect("a duplicate-caused loss never refuses the load");
+    let class = &grammar.natural_classes[0];
+    let NaturalClassKind::Segments(members) = &class.kind else {
+        panic!("segments class expected");
+    };
+    assert_eq!(members.len(), 1);
+    assert!(grammar.prules.is_empty());
+    assert_eq!(grammar.skipped_prules[0].guid, "pr1");
+    let warnings = char_def_skip_warnings(&grammar);
+    let codes: Vec<_> = warnings.iter().map(|w| w.code.as_str()).collect();
     assert!(
-        error.to_string().contains("unknown segment 'c2'"),
-        "{error}"
+        codes.contains(&"grammar.natclass.segments-member-unresolved"),
+        "{codes:?}"
     );
+    assert!(codes.contains(&"grammar.rule.build-failed"), "{codes:?}");
 }

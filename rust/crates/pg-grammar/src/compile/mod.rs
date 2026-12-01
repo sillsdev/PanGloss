@@ -429,6 +429,7 @@ pub(crate) fn compile_project_recording_with(
         boundary_of,
         null_bdry,
         morph_bdry,
+        duplicate_skipped,
     } = chardef::finalize(snapshot, completed_raw, &phon_features, &mut recorder)?;
     let table_id = TableId(0);
     for definition in substrate_report
@@ -453,6 +454,7 @@ pub(crate) fn compile_project_recording_with(
         snapshot,
         &phon_features,
         &phoneme_of,
+        &duplicate_skipped,
         &mut recorder,
         &mut lineage,
     );
@@ -485,6 +487,7 @@ pub(crate) fn compile_project_recording_with(
         morph_bdry,
         phoneme_of: &phoneme_of,
         boundary_of: &boundary_of,
+        duplicate_skipped: &duplicate_skipped,
         syn: &syn,
         pos: &pos,
         stem_name_by_guid: &stem_name_by_guid,
@@ -692,6 +695,7 @@ pub(crate) fn compile_project_recording_with(
         allomorph_sources: acc.allomorph_sources,
         prules,
         skipped_prules,
+        skipped_class_members: Vec::new(),
         mrules: acc.mrules,
         templates: acc.templates,
         entries: acc.entries,
@@ -1105,6 +1109,8 @@ pub(crate) struct Ctx<'a> {
     pub morph_bdry: CharDefId,
     pub phoneme_of: &'a HashMap<String, CharDefId>,
     pub boundary_of: &'a HashMap<String, CharDefId>,
+    /// Phonemes and boundary markers dropped for a duplicate representation; a loss that names one never refuses the load.
+    pub duplicate_skipped: &'a hashbrown::HashSet<String>,
     pub syn: &'a SynFeatureSystem,
     pub pos: &'a features::PosTable,
     pub stem_name_by_guid: &'a HashMap<String, StemNameId>,
@@ -1314,6 +1320,11 @@ impl Ctx<'_> {
         fatal: bool,
     ) {
         let source = source.or_else(|| warnings::source_for_key(self.snapshot, &key));
+        let fatal = fatal
+            && !self
+                .duplicate_skipped
+                .iter()
+                .any(|guid| message.contains(&format!("{guid:?}")));
         self.recorder.borrow_mut().rejected(
             key,
             ConversionIssue {

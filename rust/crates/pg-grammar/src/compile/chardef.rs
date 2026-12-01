@@ -20,6 +20,8 @@ pub(crate) struct CharDefBuild {
     pub boundary_of: HashMap<String, CharDefId>,
     pub null_bdry: CharDefId,
     pub morph_bdry: CharDefId,
+    /// Guids of phonemes and boundary markers dropped for a duplicate representation.
+    pub duplicate_skipped: hashbrown::HashSet<String>,
 }
 
 /// Every `RawCharDef` authored so far, before the table is built -- `substrate::complete` appends onto this.
@@ -29,6 +31,7 @@ pub(crate) struct RawCharDefBuild {
     pub phoneme_of: HashMap<String, CharDefId>,
     pub boundary_of: HashMap<String, CharDefId>,
     pub null_bdry: CharDefId,
+    pub duplicate_skipped: hashbrown::HashSet<String>,
 }
 
 /// The authored/synthesized `RawCharDef` inventory alone, before `finalize` builds the real table.
@@ -63,6 +66,7 @@ pub(crate) fn build_raw(
     // xml_id -> index into `raw_defs`, so we can map back to a `CharDefId` once the table is built (dense ids match `raw_defs` order 1:1).
     let mut phoneme_of: HashMap<String, CharDefId> = HashMap::new();
     let mut boundary_of: HashMap<String, CharDefId> = HashMap::new();
+    let mut duplicate_skipped: hashbrown::HashSet<String> = hashbrown::HashSet::new();
 
     for ph in &snapshot.phonology.phonemes {
         let key = InventoryKey::object(InventoryKind::Phoneme, ph.guid.clone());
@@ -100,6 +104,7 @@ pub(crate) fn build_raw(
                     ph.guid
                 ),
             );
+            duplicate_skipped.insert(ph.guid.clone());
             continue;
         }
         let feature_values = phoneme_feature_values(ph, phon, recorder);
@@ -154,6 +159,7 @@ pub(crate) fn build_raw(
                     bd.guid
                 ),
             );
+            duplicate_skipped.insert(bd.guid.clone());
             continue;
         }
         for n in &norm {
@@ -197,6 +203,7 @@ pub(crate) fn build_raw(
         phoneme_of,
         boundary_of,
         null_bdry,
+        duplicate_skipped,
     })
 }
 
@@ -212,6 +219,7 @@ pub(crate) fn finalize(
         phoneme_of,
         boundary_of,
         null_bdry,
+        duplicate_skipped,
         ..
     } = raw;
     let table = CharDefTable::from_raw("main".to_string(), None, raw_defs, phon)?
@@ -247,6 +255,7 @@ pub(crate) fn finalize(
         boundary_of,
         null_bdry,
         morph_bdry,
+        duplicate_skipped,
     })
 }
 

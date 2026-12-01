@@ -20,11 +20,11 @@ LibLCM's standard morpheme boundary (`kguidPhRuleMorphBdry`, `3bde17ce-e39a-4bae
 
 ## A reference to a skipped definition
 
-A rule or environment that names a skipped marker or phoneme by guid fails visibly (`unknown boundary marker "..."`, so the rule is lost and the default load refuses on semantic loss); it never resolves to the definition that kept the spelling. This matches FieldWorks #1273, which leaves a skipped marker out of `m_charDefs`.
+Owner decision 2026-12-01, never refuse: a loss caused by a duplicate never refuses the load, on either path. It never resolves to the definition that kept the spelling. A natural class drops only the skipped member and keeps the rest, with a `grammar.natclass.segments-member-unresolved` warning. A rule naming the skipped copy directly is dropped with a `grammar.rule.build-failed` warning and the grammar still loads. The exemption is keyed on the skip itself; a rule lost for any other reason still refuses the load. FieldWorks #1273 likewise leaves a skipped marker out of `m_charDefs`.
 
 ## HC XML path
 
-`CharDefTable::from_raw` (the loader for hand-authored HermitCrab XML and for the fpc suite) behaves the same way: the later definition is skipped whole and listed in `CharDefTable::skipped_duplicates()`. It no longer returns an error, and the `DuplicateRepresentation` error variants are gone. The record lives on the table; `pg_grammar::char_def_skip_warnings` turns it into the same `grammar.phoneme.nfd-collision` / `grammar.boundary.nfd-collision` warnings, which the CLI prints on an XML load. Grammar health rates both codes a warning.
+`CharDefTable::from_raw` (the loader for hand-authored HermitCrab XML and for the fpc suite) behaves the same way: the later definition is skipped whole and listed in `CharDefTable::skipped_duplicates()`. It no longer returns an error, and the `DuplicateRepresentation` error variants are gone. The record lives on the table; `pg_grammar::char_def_skip_warnings` turns it into the same `grammar.phoneme.nfd-collision` / `grammar.boundary.nfd-collision` warnings, which the CLI prints on an XML load, together with the dropped class members and rules (`skipped_class_members`, `skipped_prules`). Grammar health rates both codes a warning.
 
 ## Rust site
 

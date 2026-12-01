@@ -134,6 +134,7 @@ impl CompileFailure {
                 pg_grammar::GrammarError::Limit { .. } => "limit",
                 pg_grammar::GrammarError::Semantic(_) => "semantic",
                 pg_grammar::GrammarError::UnsegmentableBoundary(_) => "unsegmentable_boundary",
+                pg_grammar::GrammarError::SkippedDefinition(_) => "skipped_definition",
                 pg_grammar::GrammarError::Conversion(_) => unreachable!(),
             };
             let code = match &error {

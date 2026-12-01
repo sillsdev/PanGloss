@@ -61,6 +61,10 @@ pub enum GrammarError {
     Conversion(Box<ConversionError>),
     #[error("cannot compile compounding: {0}")]
     UnsegmentableBoundary(String),
+    #[error(
+        "references character definition '{0}', which was skipped for a duplicate representation"
+    )]
+    SkippedDefinition(String),
 }
 
 impl From<pg_grammar_model::ModelError> for GrammarError {

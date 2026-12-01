@@ -36,6 +36,7 @@ pub(crate) fn build(
     snapshot: &Snapshot,
     phon: &PhonFeatureSystem,
     phoneme_of: &HashMap<String, CharDefId>,
+    duplicate_skipped: &hashbrown::HashSet<String>,
     recorder: &mut SelectionRecorder,
     lineage: &mut Lineage,
 ) -> NatClassBuild {
@@ -59,6 +60,22 @@ pub(crate) fn build(
                 for p in phonemes {
                     match phoneme_of.get(p) {
                         Some(&cd) => resolved.push(cd),
+                        None if duplicate_skipped.contains(p) => {
+                            inventory::note(
+                                recorder,
+                                issue_codes::NATCLASS_SEGMENTS_MEMBER_UNRESOLVED,
+                                IssueClass::InvalidSource,
+                                SourceRef {
+                                    kind: pg_snapshot::FwClass::PhNaturalClass,
+                                    id: guid.clone(),
+                                },
+                                format!(
+                                    "natural class {guid:?} ({name:?}): member phoneme {p:?} was \
+                                     skipped for a duplicate representation; the class keeps its \
+                                     other members"
+                                ),
+                            );
+                        }
                         None => {
                             recorder.selected(key.clone());
                             inventory::reject(

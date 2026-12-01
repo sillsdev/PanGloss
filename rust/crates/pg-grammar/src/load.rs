@@ -237,6 +237,8 @@ struct Ro<'a> {
     natural_class_defs: &'a [NaturalClass],
     /// character-definition XML id → (owning table, per-table id).
     chardef: &'a HashMap<String, (TableId, CharDefId)>,
+    /// Character-definition XML ids skipped for a duplicate representation.
+    skipped: &'a hashbrown::HashSet<String>,
     /// character-definition-table XML id → dense id.
     table: &'a HashMap<String, TableId>,
     /// MPR feature XML id → bit position.
@@ -279,6 +281,20 @@ fn mk_part_ref(kind: PartKind, idx: u16) -> PartRef {
 }
 
 /// A load error that should drop the current allomorph rather than abort the whole load; `Unsupported` is never a drop, since it must propagate to trigger managed fallback.
+fn skipped_for_duplicate(
+    pr: &Node,
+    kind: &'static str,
+    error: &GrammarError,
+) -> crate::model::SkippedPhonRule {
+    crate::model::SkippedPhonRule {
+        guid: pr.attr("id").unwrap_or("").to_string(),
+        name: pr.text_of("Name").map(str::to_string),
+        kind,
+        status: "not_compiled",
+        reason: error.to_string(),
+    }
+}
+
 fn is_droppable(e: &GrammarError) -> bool {
     !matches!(e, GrammarError::Unsupported(_) | GrammarError::Limit { .. })
 }
@@ -328,7 +344,7 @@ fn parse_is_clitic_rule(rule: &Node) -> Result<Option<bool>, GrammarError> {
 pub fn char_def_skip_warnings(grammar: &Grammar) -> Vec<pg_snapshot::Warning> {
     use crate::chardef::CharDefKind;
     use pg_snapshot::ImportWarningCode;
-    grammar
+    let mut warnings: Vec<pg_snapshot::Warning> = grammar
         .char_tables
         .iter()
         .flat_map(|table| table.skipped_duplicates())
@@ -347,7 +363,32 @@ pub fn char_def_skip_warnings(grammar: &Grammar) -> Vec<pg_snapshot::Warning> {
                 ),
             )
         })
-        .collect()
+        .collect();
+    warnings.extend(grammar.skipped_class_members.iter().map(|m| {
+        pg_snapshot::Warning::new(
+            ImportWarningCode::NatclassSegmentsMemberUnresolved,
+            format!(
+                "natural class {:?}: member {:?} was skipped for a duplicate representation; the class keeps its other members",
+                m.class_xml_id, m.definition_xml_id
+            ),
+        )
+    }));
+    warnings.extend(
+        grammar
+            .skipped_prules
+            .iter()
+            .filter(|rule| rule.reason.contains("duplicate representation"))
+            .map(|rule| {
+                pg_snapshot::Warning::new(
+                    ImportWarningCode::RuleBuildFailed,
+                    format!(
+                        "phonological rule {:?} was dropped: {}",
+                        rule.guid, rule.reason
+                    ),
+                )
+            }),
+    );
+    warnings
 }
 
 pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
@@ -457,6 +498,14 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
     }
 
     // --- natural classes ----------------------------------------------------------------------
+    let skipped_definitions: hashbrown::HashSet<String> = phon
+        .tables()
+        .iter()
+        .flat_map(|t| t.skipped_duplicates())
+        .map(|d| d.xml_id.clone())
+        .collect();
+    let mut skipped_class_members: Vec<crate::model::SkippedClassMember> = Vec::new();
+    let mut skipped_prules: Vec<crate::model::SkippedPhonRule> = Vec::new();
     let mut natural_classes: Vec<NaturalClass> = Vec::new();
     let mut natclass_index: HashMap<String, NatClassId> = HashMap::new();
     for nc in lang.under("NaturalClasses").filter(|e| e.is_active()) {
@@ -466,6 +515,13 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
                 let mut segs = Vec::new();
                 for se in nc.elems("Segment") {
                     let seg_id = se.attr("segment").unwrap_or("");
+                    if skipped_definitions.contains(seg_id) {
+                        skipped_class_members.push(crate::model::SkippedClassMember {
+                            class_xml_id: nc.attr("id").unwrap_or("").to_string(),
+                            definition_xml_id: seg_id.to_string(),
+                        });
+                        continue;
+                    }
                     let (_, cd) = chardef_index.get(seg_id).ok_or_else(|| {
                         GrammarError::Semantic(format!(
                             "natural class references unknown segment '{seg_id}'"
@@ -514,6 +570,7 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
         natclass: &natclass_index,
         natural_class_defs: &natural_classes,
         chardef: &chardef_index,
+        skipped: &skipped_definitions,
         table: &table_index,
         mpr: &mpr_index,
         stem_names: &stem_name_index,
@@ -529,13 +586,25 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
     {
         match &*pr.tag {
             "MetathesisRule" => {
-                let def = load_metathesis_rule(pr, &ro)?;
+                let def = match load_metathesis_rule(pr, &ro) {
+                    Err(e @ GrammarError::SkippedDefinition(_)) => {
+                        skipped_prules.push(skipped_for_duplicate(pr, "metathesis", &e));
+                        continue;
+                    }
+                    other => other?,
+                };
                 let id = pr.attr("id").unwrap_or("").to_string();
                 prule_index.insert(id, PRuleId(prules.len() as u32));
                 prules.push(PhonRuleDef::Metathesis(def));
             }
             "PhonologicalRule" => {
-                let def = load_rewrite_rule(pr, &ro)?;
+                let def = match load_rewrite_rule(pr, &ro) {
+                    Err(e @ GrammarError::SkippedDefinition(_)) => {
+                        skipped_prules.push(skipped_for_duplicate(pr, "rewrite", &e));
+                        continue;
+                    }
+                    other => other?,
+                };
                 let id = pr.attr("id").unwrap_or("").to_string();
                 prule_index.insert(id, PRuleId(prules.len() as u32));
                 prules.push(PhonRuleDef::Rewrite(def));
@@ -683,7 +752,8 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
         allomorph_owners: acc.allomorph_owners,
         allomorph_sources: acc.allomorph_sources,
         prules,
-        skipped_prules: Vec::new(),
+        skipped_prules,
+        skipped_class_members,
         mrules: acc.mrules,
         templates: acc.templates,
         entries: acc.entries,
@@ -1095,6 +1165,9 @@ fn load_pattern_nodes(
 }
 
 fn resolve_chardef(ro: &Ro, xml_id: &str) -> Result<CharDefId, GrammarError> {
+    if ro.skipped.contains(xml_id) {
+        return Err(GrammarError::SkippedDefinition(xml_id.to_string()));
+    }
     ro.chardef
         .get(xml_id)
         .map(|(_, cd)| *cd)

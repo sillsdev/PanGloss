@@ -305,3 +305,119 @@ fn with_merge_msas_off_each_equal_msa_applies_its_own_count() {
         "merged, the non-representative count is dropped"
     );
 }
+
+/// The owner's rule: a loss caused by a duplicate never refuses the load.
+mod duplicate_skip_never_refuses {
+    use super::*;
+    use pg_grammar::chardef::CharDefKind;
+    use pg_grammar::model::NaturalClassKind;
+    use pg_snapshot::phonology::{
+        NaturalClass, PhonContext, PhonologicalRule, RewriteRhs, RewriteRule, RuleDirection,
+    };
+
+    fn rewrite(guid: &str, context: PhonContext) -> PhonologicalRule {
+        PhonologicalRule::Rewrite(RewriteRule {
+            guid: guid.to_string(),
+            name: guid.to_string(),
+            direction: RuleDirection::LeftToRight,
+            structural_description: vec![context],
+            feature_constraint_variables: Vec::new(),
+            right_hand_sides: vec![RewriteRhs::default()],
+        })
+    }
+
+    fn with_duplicates() -> Snapshot {
+        let mut s = snapshot(&[]);
+        s.phonology.phonemes.push(Phoneme {
+            guid: "ph-t-dup".to_string(),
+            name: "t again".to_string(),
+            representations: vec![ws("t")],
+            features: None,
+            basic_ipa_symbol: None,
+        });
+        s.phonology.boundary_markers.push(BoundaryMarker {
+            guid: "bd-plus-dup".to_string(),
+            name: "+ again".to_string(),
+            representations: vec![ws("+")],
+        });
+        s.phonology.natural_classes.push(NaturalClass::Segments {
+            guid: "nc-kt".to_string(),
+            name: "kt".to_string(),
+            display_name: None,
+            phonemes: vec!["ph-k".to_string(), "ph-t-dup".to_string()],
+        });
+        s.phonology.rules.push(rewrite(
+            "rule-skipped-phoneme",
+            PhonContext::Segment {
+                phoneme: "ph-t-dup".to_string(),
+            },
+        ));
+        s.phonology.rules.push(rewrite(
+            "rule-skipped-boundary",
+            PhonContext::Boundary {
+                marker: "bd-plus-dup".to_string(),
+            },
+        ));
+        s
+    }
+
+    #[test]
+    fn a_class_and_rules_naming_skipped_copies_load_warn_and_parse() {
+        let snapshot = with_duplicates();
+        let (grammar, warnings) = pg_grammar::compile_project(&snapshot)
+            .expect("a duplicate-caused loss must not refuse the load");
+        let codes: Vec<&str> = warnings.iter().map(|w| w.code.as_str()).collect();
+        for code in [
+            "grammar.phoneme.nfd-collision",
+            "grammar.boundary.nfd-collision",
+            "grammar.natclass.segments-member-unresolved",
+        ] {
+            assert!(codes.contains(&code), "{code} missing from {codes:?}");
+        }
+        let class = grammar
+            .natural_classes
+            .iter()
+            .find(|c| c.xml_id == "nc-kt")
+            .expect("the class survives with its other members");
+        let NaturalClassKind::Segments(members) = &class.kind else {
+            panic!("segments class expected");
+        };
+        let table = &grammar.char_tables[0];
+        let spelled: Vec<_> = members
+            .iter()
+            .map(|id| table.get(*id).representations()[0].clone())
+            .collect();
+        assert_eq!(spelled, ["k"]);
+        for rule in ["rule-skipped-phoneme", "rule-skipped-boundary"] {
+            assert!(
+                warnings
+                    .iter()
+                    .any(|w| w.code == "grammar.rule.build-failed" && w.message.contains(rule)),
+                "{rule} is reported: {warnings:?}"
+            );
+        }
+        assert_eq!(
+            table.get(table.lookup_nfd("t").unwrap()).kind(),
+            CharDefKind::Segment
+        );
+        assert_eq!(
+            pg_parse::Morpher::new(&grammar, usize::MAX)
+                .parse_word("katish")
+                .structured
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_loss_with_another_cause_still_refuses() {
+        let mut s = with_duplicates();
+        s.phonology.rules.push(rewrite(
+            "rule-unknown",
+            PhonContext::Segment {
+                phoneme: "ph-never-existed".to_string(),
+            },
+        ));
+        assert!(pg_grammar::compile_project(&s).is_err());
+    }
+}

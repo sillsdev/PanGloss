@@ -6087,8 +6087,8 @@ fn a_reference_to_a_skipped_boundary_fails_visibly_instead_of_resolving_to_the_f
 
     let strict = compile_project_with(&snapshot, CompileOptions::default());
     assert!(
-        strict.is_err(),
-        "the lost rule must refuse the load by default"
+        strict.is_ok(),
+        "a duplicate-caused loss never refuses the load"
     );
     let output = compile_project_with(
         &snapshot,
