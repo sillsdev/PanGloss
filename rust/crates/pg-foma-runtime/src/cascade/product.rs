@@ -766,9 +766,7 @@ impl<'a> Product<'a> {
                         Some(d) => d,
                         None => {
                             meter.charge_state(state_bytes(width))?;
-                            let d = tables
-                                .index
-                                .insert(&mut tables.keys, width, &key, khash);
+                            let d = tables.index.insert(&mut tables.keys, width, &key, khash);
                             debug_assert_eq!(d as usize, tables.g.len());
                             tables.g.push(u64::MAX);
                             tables.closed.push(false);
