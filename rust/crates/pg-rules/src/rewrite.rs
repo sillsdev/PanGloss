@@ -3325,6 +3325,36 @@ fn ana_feature(
 
 // Narrow: deletion (RHS empty) / narrowing / expansion.
 
+/// A deletion site that holds only by skipping an optional neighbour known to be present in the synthesis input: synthesis rejects what it builds, and the site across that neighbour builds the rest (C# `RewriteRuleSpec.RedundantMatch`, without the Kleene star, since a node of an iterative rule's own insertion is never judged present).
+fn redundant_deletion_site(
+    left: &Option<EnvFst>,
+    right: &Option<EnvFst>,
+    segs: &mut [Segment],
+    site: usize,
+    present: &dyn Fn(usize, &[Segment]) -> bool,
+) -> bool {
+    let left_fails_with_present = |j: usize, segs: &mut [Segment]| {
+        if !present(j, segs) {
+            return false;
+        }
+        segs[j].optional = false;
+        let holds = left_env_ok(left, segs, j + 1);
+        segs[j].optional = true;
+        !holds
+    };
+    if left_fails_with_present(site, segs) {
+        return true;
+    }
+    let next = site + 1;
+    if next >= segs.len() || !present(next, segs) {
+        return false;
+    }
+    segs[next].optional = false;
+    let right_holds = right_env_ok(right, segs, next);
+    segs[next].optional = true;
+    !right_holds && !left_fails_with_present(next, segs)
+}
+
 /// The empty-RHS branch of C#'s narrowing analysis: match a single site node, then re-insert the LHS segments as **optional** after it; sites are collected against the un-mutated shape and applied descending.
 fn ana_narrow_deletion(
     g: &Grammar,
@@ -3348,8 +3378,16 @@ fn ana_narrow_deletion(
 
     // Sites: gaps after each segment node where the (deleted) LHS could sit and both environments hold; insertion goes after the site node.
     let lhs_vars = pattern_var_occurrences(&rule.lhs);
-    let (segs, node_of) = ms.segs(false);
+    let (mut segs, node_of) = ms.segs(false);
     let mut sites: Vec<(usize, Bindings)> = Vec::new(); // shape node index after which to insert
+                                                        // Alpha-variable environments bind through the target, so a site there is never judged redundant.
+    let prune = left.as_ref().is_none_or(|e| e.binding_nodes.is_none())
+        && right.as_ref().is_none_or(|e| e.binding_nodes.is_none())
+        && lhs_vars.iter().all(|v| v.is_empty());
+    let simultaneous = rule.mode == RewriteMode::Simultaneous;
+    let must_be_present = |j: usize, segs: &[Segment]| {
+        segs[j].optional && (ms.nodes[node_of[j]].input_key.is_some() || simultaneous)
+    };
 
     // The word-initial gap is a real site: C#'s substitute pattern matches the left anchor (node 0, here) and inserts right after it; without this a word-initial deletion can't be re-inserted.
     if let Some(bindings) = environment_bindings(g, &segs, 0, 0, left, right, Bindings::default()) {
@@ -3361,6 +3399,9 @@ fn ana_narrow_deletion(
         }
         let left_end = site + 1; // context up to and including the site node
         let right_start = site + 1;
+        if prune && redundant_deletion_site(left, right, &mut segs, site, &must_be_present) {
+            continue;
+        }
         if let Some(bindings) = environment_bindings(
             g,
             &segs,
