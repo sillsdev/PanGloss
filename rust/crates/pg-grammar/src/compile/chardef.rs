@@ -45,7 +45,7 @@ pub(crate) fn build_raw(
 
     let mut raw_defs: Vec<RawCharDef> = Vec::new();
     let mut seen_nfd: hashbrown::HashSet<String> = hashbrown::HashSet::new();
-    // LibLCM's standard morpheme boundary keeps its spelling against any other definition, whatever the order.
+    // The built-in null and syllable boundaries and LibLCM's standard morpheme boundary keep their spellings against any other definition, whatever the order.
     let system_nfd: hashbrown::HashSet<String> = snapshot
         .phonology
         .boundary_markers
@@ -53,6 +53,12 @@ pub(crate) fn build_raw(
         .filter(|bd| bd.guid == MORPH_BOUNDARY_MARKER_GUID)
         .flat_map(|bd| boundary_representations(bd, default_ws))
         .map(|r| nfd(&r))
+        .chain(
+            NULL_BOUNDARY_REPS
+                .iter()
+                .chain(DOT_BOUNDARY_REPS)
+                .map(|r| nfd(r)),
+        )
         .collect();
     // xml_id -> index into `raw_defs`, so we can map back to a `CharDefId` once the table is built (dense ids match `raw_defs` order 1:1).
     let mut phoneme_of: HashMap<String, CharDefId> = HashMap::new();
@@ -172,7 +178,7 @@ pub(crate) fn build_raw(
         &mut raw_defs,
         &mut seen_nfd,
         "__null__",
-        &["^0", "*0", "&0", "\u{2205}"],
+        NULL_BOUNDARY_REPS,
         recorder,
     );
     let null_bdry = CharDefId(null_idx as u32);
@@ -181,7 +187,7 @@ pub(crate) fn build_raw(
         &mut raw_defs,
         &mut seen_nfd,
         "__dot__",
-        &["."],
+        DOT_BOUNDARY_REPS,
         recorder,
     );
 
@@ -243,6 +249,9 @@ pub(crate) fn finalize(
         morph_bdry,
     })
 }
+
+const NULL_BOUNDARY_REPS: &[&str] = &["^0", "*0", "&0", "\u{2205}"];
+const DOT_BOUNDARY_REPS: &[&str] = &["."];
 
 /// `LangProjectTags.kguidPhRuleMorphBdry`: the standard morpheme boundary every FieldWorks project owns.
 const MORPH_BOUNDARY_MARKER_GUID: &str = "3bde17ce-e39a-4bae-8a5c-a8d96fd4cb56";

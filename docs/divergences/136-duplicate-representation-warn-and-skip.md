@@ -16,7 +16,7 @@ A boundary marker colliding with an earlier phoneme, or the reverse, is the same
 
 ## The standard morpheme boundary
 
-LibLCM's standard morpheme boundary (`kguidPhRuleMorphBdry`, `3bde17ce-e39a-4bae-8a5c-a8d96fd4cb56`) keeps its spelling against any phoneme or custom boundary marker, in either order: the custom definition is the one skipped. Everything else is first-wins. The HC XML path carries no such identity, so there the first definition in document order wins.
+LibLCM's standard morpheme boundary (`kguidPhRuleMorphBdry`, `3bde17ce-e39a-4bae-8a5c-a8d96fd4cb56`) keeps its spelling against any phoneme or custom boundary marker, in either order: the custom definition is the one skipped. Everything else is first-wins. HCLoader's built-in null marker (`^0`, `*0`, `&0`, `∅`) and syllable boundary (`.`) are loaded first, so they likewise keep those spellings against any phoneme or custom marker, in either order. The HC XML path carries no such identity, so there the first definition in document order wins.
 
 ## A reference to a skipped definition
 

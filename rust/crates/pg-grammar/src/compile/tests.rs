@@ -6139,6 +6139,51 @@ fn the_standard_morpheme_boundary_wins_a_shared_spelling_in_either_order() {
 }
 
 #[test]
+fn the_built_in_null_and_syllable_boundaries_win_their_spellings_in_either_order() {
+    for authored_first in [true, false] {
+        let (mut snapshot, _) = fixture();
+        let mut phonemes = vec![phoneme("ph-dot", "."), phoneme("ph-null", "^0")];
+        let mut markers = vec![
+            boundary("bd-custom-null", "\u{2205}"),
+            boundary("bd-custom-dot", "."),
+        ];
+        if !authored_first {
+            phonemes.reverse();
+            markers.reverse();
+        }
+        snapshot.phonology.phonemes.extend(phonemes);
+        snapshot.phonology.boundary_markers.extend(markers);
+
+        let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        let table = &output.grammar.char_tables[0];
+        for (rep, owner) in [
+            (".", "__dot__"),
+            ("^0", "__null__"),
+            ("\u{2205}", "__null__"),
+        ] {
+            let def = table.get(table.lookup_nfd(rep).unwrap());
+            assert_eq!(def.xml_id(), owner, "{rep} authored_first={authored_first}");
+            assert_eq!(def.kind(), crate::chardef::CharDefKind::Boundary);
+        }
+        let count = |code: pg_snapshot::ImportWarningCode| {
+            output
+                .warnings
+                .iter()
+                .filter(|w| w.code == code.wire())
+                .count()
+        };
+        assert_eq!(
+            count(pg_snapshot::ImportWarningCode::PhonemeNfdCollision),
+            2
+        );
+        assert_eq!(
+            count(pg_snapshot::ImportWarningCode::BoundaryNfdCollision),
+            2
+        );
+    }
+}
+
+#[test]
 fn empty_stem_bucket_is_reported_with_a_linguist_warning() {
     let (mut snapshot, _) = fixture();
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "\u{0001}")];
