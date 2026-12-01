@@ -2591,7 +2591,11 @@ pub fn analyze(
                 let left = compile_env_analysis(g, table_id, sr.left_env.as_ref());
                 let right = compile_env_analysis(g, table_id, sr.right_env.as_ref());
                 if sr.rhs.nodes.is_empty() {
-                    ana_narrow_deletion(g, table, rule, sr, &mut ms, &left, &right)
+                    {
+                        let all = subrule_envs(g, table_id, rule);
+                        let envs: Vec<_> = all.iter().map(|(l, r)| (l, r)).collect();
+                        ana_narrow_deletion(g, table, rule, sr, &mut ms, &left, &right, &envs)
+                    }
                 } else {
                     let lanes = ana_epenthesis_target_lanes(g, table, sr);
                     let (target, names) =
@@ -2722,7 +2726,23 @@ pub(crate) fn analyze_cached(
             }
             Kind::Narrow => reapply_deletion(g.deletion_reapplications, || {
                 if sr.rhs.nodes.is_empty() {
-                    ana_narrow_deletion(g, table, rule, sr, &mut ms, &sc.ana_left, &sc.ana_right)
+                    {
+                        let envs: Vec<_> = pc
+                            .subrules
+                            .iter()
+                            .map(|c| (&c.ana_left, &c.ana_right))
+                            .collect();
+                        ana_narrow_deletion(
+                            g,
+                            table,
+                            rule,
+                            sr,
+                            &mut ms,
+                            &sc.ana_left,
+                            &sc.ana_right,
+                            &envs,
+                        )
+                    }
                 } else {
                     let names = sc
                         .ana_target_names
@@ -2844,7 +2864,11 @@ pub fn analyze_traced(
                 let left = compile_env_analysis(g, table_id, sr.left_env.as_ref());
                 let right = compile_env_analysis(g, table_id, sr.right_env.as_ref());
                 if sr.rhs.nodes.is_empty() {
-                    ana_narrow_deletion(g, table, rule, sr, &mut ms, &left, &right)
+                    {
+                        let all = subrule_envs(g, table_id, rule);
+                        let envs: Vec<_> = all.iter().map(|(l, r)| (l, r)).collect();
+                        ana_narrow_deletion(g, table, rule, sr, &mut ms, &left, &right, &envs)
+                    }
                 } else {
                     let lanes = ana_epenthesis_target_lanes(g, table, sr);
                     let (target, names) =
@@ -2987,7 +3011,23 @@ pub fn analyze_cached_traced(
             }
             Kind::Narrow => reapply_deletion(g.deletion_reapplications, || {
                 if sr.rhs.nodes.is_empty() {
-                    ana_narrow_deletion(g, table, rule, sr, &mut ms, &sc.ana_left, &sc.ana_right)
+                    {
+                        let envs: Vec<_> = pc
+                            .subrules
+                            .iter()
+                            .map(|c| (&c.ana_left, &c.ana_right))
+                            .collect();
+                        ana_narrow_deletion(
+                            g,
+                            table,
+                            rule,
+                            sr,
+                            &mut ms,
+                            &sc.ana_left,
+                            &sc.ana_right,
+                            &envs,
+                        )
+                    }
                 } else {
                     let names = sc
                         .ana_target_names
@@ -3355,39 +3395,62 @@ fn redundant_deletion_site(
     !right_holds && !left_fails_with_present(next, segs)
 }
 
-/// Whether two adjacent copies of the deleted segment could both delete at `site` under the rule's own mode and direction. Dropping a site leaves one copy per gap, so a site is only redundant when no such stack exists.
+/// Every subrule's compiled analysis environments.
+fn subrule_envs(
+    g: &Grammar,
+    table_id: TableId,
+    rule: &RewriteRuleDef,
+) -> Vec<(Option<EnvFst>, Option<EnvFst>)> {
+    rule.subrules
+        .iter()
+        .map(|s| {
+            (
+                compile_env_analysis(g, table_id, s.left_env.as_ref()),
+                compile_env_analysis(g, table_id, s.right_env.as_ref()),
+            )
+        })
+        .collect()
+}
+
+/// The left and right analysis environments of every subrule of one rewrite rule.
+type SubruleEnvs<'a> = [(&'a Option<EnvFst>, &'a Option<EnvFst>)];
+
+/// Whether a run of two or more adjacent copies of the deleted segment, each deleted by some subrule of the rule, could occur after `site`. Dropping a site leaves one copy per gap, so a site is only redundant when no such run exists; subrules are pooled because one subrule's copy can enable another's.
 fn copies_can_stack(
-    left: &Option<EnvFst>,
-    right: &Option<EnvFst>,
+    envs: &SubruleEnvs,
     segs: &[Segment],
     site: usize,
     copy: &Segment,
     mode: RewriteMode,
     dir: Dir,
 ) -> bool {
-    let mut probe: Vec<Segment> = Vec::with_capacity(segs.len() + 2);
-    probe.extend_from_slice(&segs[..=site]);
-    probe.push(copy.clone());
-    probe.push(copy.clone());
-    probe.extend_from_slice(&segs[site + 1..]);
-    let left_of_first = left_env_ok(left, &probe, site + 1);
-    let right_of_last = right_env_ok(right, &probe, site + 3);
-    let right_of_first = right_env_ok(right, &probe, site + 2);
-    let left_of_last = left_env_ok(left, &probe, site + 2);
-    match (mode, dir) {
-        (RewriteMode::Simultaneous, _) => {
-            left_of_first && right_of_first && left_of_last && right_of_last
-        }
-        (RewriteMode::Iterative, Dir::LeftToRight) => {
-            left_of_first && right_of_first && right_of_last
-        }
-        (RewriteMode::Iterative, Dir::RightToLeft) => {
-            left_of_first && left_of_last && right_of_last
-        }
-    }
+    // Iterative runs shrink one deletion at a time, so a run of n deletes only if a run of two does; Simultaneous reads the whole input at once.
+    let longest = if mode == RewriteMode::Simultaneous {
+        4
+    } else {
+        2
+    };
+    (2..=longest).any(|n| {
+        let mut probe: Vec<Segment> = Vec::with_capacity(segs.len() + n);
+        probe.extend_from_slice(&segs[..=site]);
+        probe.extend(std::iter::repeat_n(copy.clone(), n));
+        probe.extend_from_slice(&segs[site + 1..]);
+        (1..=n).all(|m| {
+            // Copy m sees its left neighbours and right neighbours as the rule's mode and direction leave them.
+            let (left_end, right_start) = match (mode, dir) {
+                (RewriteMode::Simultaneous, _) => (site + m, site + 1 + m),
+                (RewriteMode::Iterative, Dir::LeftToRight) => (site + 1, site + 1 + m),
+                (RewriteMode::Iterative, Dir::RightToLeft) => (site + m, site + 1 + n),
+            };
+            envs.iter().any(|(left, right)| {
+                left_env_ok(left, &probe, left_end) && right_env_ok(right, &probe, right_start)
+            })
+        })
+    })
 }
 
 /// The empty-RHS branch of C#'s narrowing analysis: match a single site node, then re-insert the LHS segments as **optional** after it; sites are collected against the un-mutated shape and applied descending.
+#[allow(clippy::too_many_arguments)]
 fn ana_narrow_deletion(
     g: &Grammar,
     table: &CharDefTable,
@@ -3396,6 +3459,7 @@ fn ana_narrow_deletion(
     ms: &mut MutShape,
     left: &Option<EnvFst>,
     right: &Option<EnvFst>,
+    envs: &SubruleEnvs,
 ) -> bool {
     debug_assert!(
         sr.rhs.nodes.is_empty(),
@@ -3416,7 +3480,8 @@ fn ana_narrow_deletion(
     let prune = left.as_ref().is_none_or(|e| e.binding_nodes.is_none())
         && right.as_ref().is_none_or(|e| e.binding_nodes.is_none())
         && lhs_vars.iter().all(|v| v.is_empty())
-        && lhs_nodes.len() == 1;
+        && lhs_nodes.len() == 1
+        && rule.subrules.iter().all(|s| s.rhs.nodes.is_empty());
     let copy = lhs_nodes.first().map(|n| {
         let mut lanes = n.lanes.clone();
         if let Some(strrep) = ms.strrep.or(ms.identity) {
@@ -3441,9 +3506,9 @@ fn ana_narrow_deletion(
         let right_start = site + 1;
         if prune
             && redundant_deletion_site(left, right, &mut segs, site, &must_be_present)
-            && copy.as_ref().is_some_and(|c| {
-                !copies_can_stack(left, right, &segs, site, c, rule.mode, rule.dir)
-            })
+            && copy
+                .as_ref()
+                .is_some_and(|c| !copies_can_stack(envs, &segs, site, c, rule.mode, rule.dir))
         {
             continue;
         }

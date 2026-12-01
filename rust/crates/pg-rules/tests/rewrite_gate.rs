@@ -1955,3 +1955,22 @@ fn deletion_prune_keeps_both_gaps_when_two_copies_of_the_segment_can_stack() {
     let got = analyzed(&g, &r, &seg_with_optional(&g, "nta", &[1]));
     assert_eq!(got, "n(a)(t)(a)a");
 }
+
+#[test]
+fn deletion_prune_keeps_both_gaps_when_the_copies_are_deleted_by_different_subrules() {
+    let g = load_probe_grammar();
+    let n = || Some(pat_ctx(nat_class(&g, "nc_n")));
+    let t = || Some(pat_ctx(nat_class(&g, "nc_t")));
+    let a = || Some(pat_ctx(nat_class(&g, "nc_vowel")));
+    // a -> 0 / n _ V  and  a -> 0 / n _ t: in `naat` the first a goes by subrule 1 (next to an a), the second by subrule 2 (next to t); neither subrule stacks alone.
+    let r = rule_multi(
+        pat_char(char_def(&g, "char_a")),
+        vec![
+            subrule(Pattern::default(), n(), a()),
+            subrule(Pattern::default(), n(), t()),
+        ],
+        RewriteMode::Iterative,
+    );
+    let got = analyzed(&g, &r, &seg_with_optional(&g, "ndt", &[1]));
+    assert_eq!(got, "n(a)(d)(a)t");
+}
