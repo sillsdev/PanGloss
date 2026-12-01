@@ -1322,24 +1322,50 @@ impl Builder<'_> {
 
     fn compounding(&mut self, edit_stem: bool) {
         let id = self.next("cr");
-        let (h, n) = (self.next("h"), self.next("n"));
-        let modify = if edit_stem {
-            format!(
-                "<ModifyFromInput index=\"{h}\">{}</ModifyFromInput>",
-                sc("sV")
-            )
+        let subrules = if edit_stem || !self.rng.chance(35) {
+            1
         } else {
-            copy(&h)
+            2
+        };
+        let mut xml = String::new();
+        for k in 0..subrules {
+            let (h, n) = (self.next("h"), self.next("n"));
+            let modify = if edit_stem {
+                format!(
+                    "<ModifyFromInput index=\"{h}\">{}</ModifyFromInput>",
+                    sc("sV")
+                )
+            } else {
+                copy(&h)
+            };
+            // Subrule 0 stays head-first; later ones vary order and inserts.
+            let nh_first = k > 0 && self.rng.chance(60);
+            let (lead, trail) = if k > 0 && self.rng.chance(40) {
+                (ins(&self.text(1)), ins(&self.text(1)))
+            } else {
+                (String::new(), String::new())
+            };
+            let body = if nh_first {
+                format!("{lead}{}{}{modify}{trail}", copy(&n), ins("+"))
+            } else {
+                format!("{lead}{modify}{}{}{trail}", ins("+"), copy(&n))
+            };
+            xml.push_str(&format!(
+                "<CompoundingSubrule>\
+                 <HeadMorphologicalInput>{}</HeadMorphologicalInput><NonHeadMorphologicalInput>{}</NonHeadMorphologicalInput>\
+                 <MorphologicalOutput>{body}</MorphologicalOutput></CompoundingSubrule>",
+                seq_any(&h, 1),
+                seq_any(&n, 1),
+            ));
+        }
+        let apps = if !edit_stem && self.rng.chance(50) {
+            2
+        } else {
+            1
         };
         self.strata[0].rule_defs.push_str(&format!(
-            "\n          <CompoundingRule id=\"{id}\" blockable=\"false\" headPartsOfSpeech=\"{POS}\" nonHeadPartsOfSpeech=\"{POS}\">\
-             <Name>{id}</Name><CompoundingSubrules><CompoundingSubrule>\
-             <HeadMorphologicalInput>{}</HeadMorphologicalInput><NonHeadMorphologicalInput>{}</NonHeadMorphologicalInput>\
-             <MorphologicalOutput>{modify}{}{}</MorphologicalOutput></CompoundingSubrule></CompoundingSubrules></CompoundingRule>",
-            seq_any(&h, 1),
-            seq_any(&n, 1),
-            ins("+"),
-            copy(&n),
+            "\n          <CompoundingRule id=\"{id}\" blockable=\"false\" multipleApplication=\"{apps}\" headPartsOfSpeech=\"{POS}\" nonHeadPartsOfSpeech=\"{POS}\">\
+             <Name>{id}</Name><CompoundingSubrules>{xml}</CompoundingSubrules></CompoundingRule>",
         ));
         self.strata[0].rule_ids.push(id.clone());
         let mut feats = vec![Feature::BlockCompounding];
