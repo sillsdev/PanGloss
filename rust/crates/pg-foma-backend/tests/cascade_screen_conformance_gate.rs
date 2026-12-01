@@ -18,7 +18,7 @@ const GUESS_ROOTS_REASON: &str = "construct.guess-roots";
 const SET_CHECK: &str = "not run: --morphemes sets does not exist yet (ADR 0017); until it does a row is judged on its outcome alone";
 
 fn construct_reason(construct: &str) -> String {
-    format!("construct.{}", construct.replace(' ', "-"))
+    format!("construct.{}", construct.replace(' ', "-").to_lowercase())
 }
 
 #[derive(Default)]
@@ -63,6 +63,7 @@ impl Counts {
             "yes": self.yes,
             "no": self.no,
             "undecided": self.undecided,
+            "undecidedOnExpectedWords": self.undecided - self.rejected_undecided,
             "undecidedReasons": self.reasons,
             "wordsHcRejects": self.rejected_words + self.rejected_undecided,
             "rejectedDecided": self.rejected_words,
