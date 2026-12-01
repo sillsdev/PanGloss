@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Census of the `NaturalClassKind::Segments` union over-approximation under id-lane-off matching: on the reference grammars every `Segments`-kind class union is exact, and no unifiable distinct char-def pair occurs in any `<PhoneticShape>`. A failure means the grammar data on disk changed, not that engine code broke. Self-skips when the untracked sample grammars are absent.
 
 use std::collections::HashSet;

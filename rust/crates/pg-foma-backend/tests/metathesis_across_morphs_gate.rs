@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Metathesis that can swap segments of two morphs is refused with a typed cause, and one that cannot stays admitted.
 
 use std::collections::{BTreeMap, BTreeSet};

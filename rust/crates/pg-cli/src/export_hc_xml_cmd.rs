@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! `pangloss export-hc-xml <snapshot.json> [--out <file.xml>] [--json]`: the HC XML the C# loader reads for a snapshot.
 
 use std::io::Write as _;

@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! The C-foma oracle gate for `eliminate flag` fidelity: per-attribute elimination equivalence-tested against the real C foma oracle before any tuner enables an `Eliminate` arm; on any mismatch the design must degrade to `AllFlags`, never to wrong.
 //! Method, battery coverage, and the headline E-flag finding: docs/research/pk2-eliminate-flag-oracle-findings.md.
 

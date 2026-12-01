@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Per-pass filter fixtures: every declared pass has a fixture, and enforcing keeps what Off keeps.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

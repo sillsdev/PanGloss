@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! The emitter: `Grammar -> lexc source`.
 //!
 //! ## Structure: a faithful mirror of `hc-hybrid/src/trie.rs`'s morphotactics

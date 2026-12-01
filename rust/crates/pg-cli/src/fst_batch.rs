@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Sequential FST batch output with the same resume and flush contract as HC.
 
 use std::fs::{self, OpenOptions};

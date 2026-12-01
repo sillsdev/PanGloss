@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Diagnostic dump printing both pipelines' grammar structure so a human can diff where the new (.fwdata) grammar diverges from the legacy (HC-XML oracle) grammar; `#[ignore]`d, self-skipping when the FieldWorks checkout/oracle files are absent.
 
 use std::path::PathBuf;

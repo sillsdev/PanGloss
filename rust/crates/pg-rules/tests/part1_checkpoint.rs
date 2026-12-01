@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Compiles every phonological-rule pattern from two real sample grammars — LHS, each subrule's RHS, and each subrule's environment — through `pg_rules::bridge` into a frozen `pg_fst::Fst` without error, proving the bridge handles real authored constructs, not a hand-built subset. Self-skips when the untracked sample grammars are absent.
 
 use std::path::{Path, PathBuf};

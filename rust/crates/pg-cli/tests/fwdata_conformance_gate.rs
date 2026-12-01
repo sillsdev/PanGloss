@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Oracle conformance gate: imports a real FieldWorks project through the new pipeline, loads the committed HC-XML oracle through the legacy one, and compares `Morpher` behavior across both.
 //! Why behavioral (not ID) comparison, self-skipping, why every test is `#[ignore]`d, the hang investigation, and verified Sena oracle drift: docs/research/pg-cli-fwdata-conformance-gate-notes.md.
 

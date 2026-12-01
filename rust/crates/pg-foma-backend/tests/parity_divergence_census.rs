@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Measures the one soundness hazard the confirmation-free accuracy path in `pg_foma::backend_accuracy`
 //! rests on; see `docs/research/pg-foma-parity-divergence-census-design-notes.md` for the argument.
 

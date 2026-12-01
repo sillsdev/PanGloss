@@ -208,6 +208,11 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: rust
         run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/cost-calibration --locked -- -D warnings
+      # The FST crates sit outside default-members and pg-cli's tool modules behind features; the stderr lints must see them too.
+      - name: clippy (FST crates and feature-gated tools)
+        if: ${{ !cancelled() }}
+        working-directory: rust
+        run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --all-targets --features pg-cli/foma-tools,pg-cli/developer-tools --locked -- -D warnings
       # Every PR and every release. Cheap: no test binaries, only a doc build. One script defines it.
       - name: comment hygiene + rustdoc (-D warnings)
         if: ${{ !cancelled() }}

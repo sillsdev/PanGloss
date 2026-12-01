@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Per-occurrence FST versus plain HC-Rust analysis-set evidence; docs/formats/fst-verify.md.
 use std::collections::BTreeSet;
 use std::fs;

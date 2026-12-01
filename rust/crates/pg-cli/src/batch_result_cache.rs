@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! `batch --result-cache`: replays rows of an unchanged grammar, options and word instead of parsing them again.
 
 use sha2::{Digest, Sha256};

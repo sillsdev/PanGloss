@@ -512,6 +512,7 @@ static GLOBAL_ALLOC: alloc_trace::CountingAlloc = alloc_trace::CountingAlloc;
 #[global_allocator]
 static GLOBAL_ALLOC: pg_cost::CountingAllocator = pg_cost::CountingAllocator;
 
+#[allow(clippy::print_stderr, clippy::disallowed_methods)]
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     if args.next().as_deref() == Some(pg_stats::cache::staged::STAGE_CLEANUP_ARG.as_ref()) {
@@ -557,6 +558,7 @@ fn run() -> ExitCode {
 }
 
 /// `import <project.fwdata/.fwbackup> [--out <out.json>]`: runs `pg-fwdata` over a FieldWorks project file and writes the snapshot only when its import provenance has no fatal issue; tolerated warnings and snapshot-validation warnings remain visible under separate headings.
+#[allow(clippy::print_stderr, clippy::disallowed_methods)]
 fn run_import(args: &[String]) -> Result<(), String> {
     let cli = cli_args::parse("import", args)?;
     let [fwdata_path] = cli.positionals() else {
@@ -935,6 +937,7 @@ fn load_diagnostic_grammar(
     Ok((loaded, capture.diagnostic_slots))
 }
 
+#[allow(clippy::print_stderr, clippy::disallowed_methods)]
 fn print_substrate_report(report: &pg_grammar::compile::issues::SubstrateReport) {
     for inferred in &report.inferred_segments {
         eprintln!(
@@ -957,6 +960,7 @@ fn print_substrate_report(report: &pg_grammar::compile::issues::SubstrateReport)
 }
 
 /// Print grammar warnings to stderr so parser stdout remains machine-readable.
+#[allow(clippy::print_stderr, clippy::disallowed_methods)]
 pub(crate) fn print_grammar_warnings(warnings: &[pg_snapshot::Warning]) {
     for w in warnings {
         eprintln!("warning: {w}");
@@ -969,6 +973,7 @@ fn run_parse(args: &[String]) -> Result<(), String> {
     diagnostic::with_options(&parsed, run_parse_impl)
 }
 
+#[allow(clippy::print_stderr, clippy::disallowed_methods)]
 fn run_parse_impl(
     parsed: &cli_args::Parsed,
     diagnostic: Option<diagnostic::Options<'_>>,
@@ -1235,6 +1240,7 @@ fn incomplete_parse_note(outcome: &pg_parse::ParseOutcome) -> Option<String> {
 }
 
 /// Marks a guessed result so it is never indistinguishable from a confirmed one: a stdout `guessed:` line right after the parity line when `--guess` was passed, otherwise a stderr note, so stdout keeps the layout of a run without `--guess`.
+#[allow(clippy::print_stderr, clippy::disallowed_methods)]
 fn print_guessed_line(guess_requested: bool, guessed: bool) {
     if guess_requested {
         println!("guessed:\t{guessed}");
@@ -1612,6 +1618,7 @@ fn run_batch_with_counter(
     })
 }
 
+#[allow(clippy::print_stderr, clippy::disallowed_methods)]
 fn run_batch_impl(
     parsed: &cli_args::Parsed,
     parse_counter: &BatchParseCounter,
@@ -2755,6 +2762,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
 }
 
 /// `generate <grammar> --requests <file.jsonl|->`: one `serve` `generate` request per input line, one `serve` response per output line on stdout, in input order. A bad line is an error row and the batch goes on; the exit status is 0 once every line is answered, and 1 only for a bad argument, an unreadable input, a grammar that fails to load or a failed write.
+#[allow(clippy::print_stderr, clippy::disallowed_methods)]
 fn run_generate_requests(grammar_path: &str, cli: &cli_args::Parsed) -> Result<(), String> {
     let source = cli
         .value("--requests")

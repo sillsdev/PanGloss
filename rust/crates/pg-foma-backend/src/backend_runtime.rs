@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Production evaluator for backend plans.
 
 use crate::analyzer::FomaProposer;

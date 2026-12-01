@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 use std::env;
 use std::io::Read;
 use std::path::PathBuf;

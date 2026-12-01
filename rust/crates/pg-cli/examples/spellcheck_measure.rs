@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! DEV-ONLY measurement harness for `docs/research/spellcheck/13-first-measurements.md`; usage
 //! and design notes: docs/research/predict-census-design-notes.md.
 

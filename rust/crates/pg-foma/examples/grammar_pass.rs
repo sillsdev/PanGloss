@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Streaming stage-0 differential; every word occurrence survives a compile refusal.
 use pg_foma::construction::FstCompileConfig;
 use pg_foma::differential::measure_word;

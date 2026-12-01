@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Ordered, atomic batch writes for fresh and populated stats caches.
 use super::{insert_run, validate_identity, Record, StatsCache, StatsRunBuffer, StatsRunWriter};
 use crate::{

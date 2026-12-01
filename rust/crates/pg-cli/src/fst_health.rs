@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! `pangloss fst-health <grammar> [<out.json>]`: grammar characterization to one
 //! `HealthReport`. See `docs/research/pg-cli-make-report-design-notes.md`.
 
