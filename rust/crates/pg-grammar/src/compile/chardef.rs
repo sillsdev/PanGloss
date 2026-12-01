@@ -45,6 +45,15 @@ pub(crate) fn build_raw(
 
     let mut raw_defs: Vec<RawCharDef> = Vec::new();
     let mut seen_nfd: hashbrown::HashSet<String> = hashbrown::HashSet::new();
+    // LibLCM's standard morpheme boundary keeps its spelling against any other definition, whatever the order.
+    let system_nfd: hashbrown::HashSet<String> = snapshot
+        .phonology
+        .boundary_markers
+        .iter()
+        .filter(|bd| bd.guid == MORPH_BOUNDARY_MARKER_GUID)
+        .flat_map(|bd| boundary_representations(bd, default_ws))
+        .map(|r| nfd(&r))
+        .collect();
     // xml_id -> index into `raw_defs`, so we can map back to a `CharDefId` once the table is built (dense ids match `raw_defs` order 1:1).
     let mut phoneme_of: HashMap<String, CharDefId> = HashMap::new();
     let mut boundary_of: HashMap<String, CharDefId> = HashMap::new();
@@ -70,7 +79,10 @@ pub(crate) fn build_raw(
         }
         recorder.selected(key.clone());
         let norm: Vec<String> = reps.iter().map(|r| nfd(r)).collect();
-        if norm.iter().any(|n| seen_nfd.contains(n)) {
+        if norm
+            .iter()
+            .any(|n| seen_nfd.contains(n) || system_nfd.contains(n))
+        {
             inventory::reject(
                 recorder,
                 snapshot,
@@ -119,7 +131,11 @@ pub(crate) fn build_raw(
         }
         recorder.selected(key.clone());
         let norm: Vec<String> = reps.iter().map(|r| nfd(r)).collect();
-        if norm.iter().any(|n| seen_nfd.contains(n)) {
+        let is_system = bd.guid == MORPH_BOUNDARY_MARKER_GUID;
+        if norm
+            .iter()
+            .any(|n| seen_nfd.contains(n) || (!is_system && system_nfd.contains(n)))
+        {
             inventory::reject(
                 recorder,
                 snapshot,
@@ -227,6 +243,9 @@ pub(crate) fn finalize(
         morph_bdry,
     })
 }
+
+/// `LangProjectTags.kguidPhRuleMorphBdry`: the standard morpheme boundary every FieldWorks project owns.
+const MORPH_BOUNDARY_MARKER_GUID: &str = "3bde17ce-e39a-4bae-8a5c-a8d96fd4cb56";
 
 fn push_synthetic_boundary(
     snapshot: &Snapshot,

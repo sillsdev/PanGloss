@@ -14,6 +14,14 @@ When two phonemes or boundary markers claim the same NFD-normalized representati
 
 A boundary marker colliding with an earlier phoneme, or the reverse, is the same case. The synthetic `__null__` and `__dot__` boundaries are appended after authored definitions and are skipped the same way.
 
+## The standard morpheme boundary
+
+LibLCM's standard morpheme boundary (`kguidPhRuleMorphBdry`, `3bde17ce-e39a-4bae-8a5c-a8d96fd4cb56`) keeps its spelling against any phoneme or custom boundary marker, in either order: the custom definition is the one skipped. Everything else is first-wins. The HC XML path carries no such identity, so there the first definition in document order wins.
+
+## A reference to a skipped definition
+
+A rule or environment that names a skipped marker or phoneme by guid fails visibly (`unknown boundary marker "..."`, so the rule is lost and the default load refuses on semantic loss); it never resolves to the definition that kept the spelling. This matches FieldWorks #1273, which leaves a skipped marker out of `m_charDefs`.
+
 ## HC XML path
 
 `CharDefTable::from_raw` (the loader for hand-authored HermitCrab XML and for the fpc suite) behaves the same way: the later definition is skipped whole and listed in `CharDefTable::skipped_duplicates()`. It no longer returns an error, and the `DuplicateRepresentation` error variants are gone. The XML loader has no warning channel, so the record lives on the table; callers that surface diagnostics can read it.

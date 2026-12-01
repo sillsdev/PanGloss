@@ -6071,6 +6071,74 @@ fn duplicate_phoneme_and_boundary_representations_load_with_a_warning_and_the_fi
 }
 
 #[test]
+fn a_reference_to_a_skipped_boundary_fails_visibly_instead_of_resolving_to_the_first() {
+    let (mut snapshot, _) = fixture();
+    snapshot
+        .phonology
+        .boundary_markers
+        .push(boundary("bd-plus-duplicate", "+"));
+    add_front_feature_class_and_rewrite_rule(&mut snapshot);
+    let PhonologicalRule::Rewrite(rule) = &mut snapshot.phonology.rules[0] else {
+        panic!("rewrite rule expected");
+    };
+    rule.structural_description = vec![pg_snapshot::phonology::PhonContext::Boundary {
+        marker: "bd-plus-duplicate".to_string(),
+    }];
+
+    let strict = compile_project_with(&snapshot, CompileOptions::default());
+    assert!(
+        strict.is_err(),
+        "the lost rule must refuse the load by default"
+    );
+    let output = compile_project_with(
+        &snapshot,
+        CompileOptions {
+            semantic_loss: SemanticLossPolicy::MeasureOnly,
+        },
+    )
+    .unwrap();
+    let text = format!("{:?} {:?}", output.issues, output.warnings);
+    assert!(text.contains("unknown boundary marker"), "{text}");
+    assert!(text.contains("bd-plus-duplicate"), "{text}");
+}
+
+#[test]
+fn the_standard_morpheme_boundary_wins_a_shared_spelling_in_either_order() {
+    const SYSTEM: &str = "3bde17ce-e39a-4bae-8a5c-a8d96fd4cb56";
+    for custom_first in [true, false] {
+        let (mut snapshot, _) = fixture();
+        snapshot.phonology.boundary_markers.clear();
+        let mut markers = vec![boundary("bd-custom-plus", "+"), boundary(SYSTEM, "+")];
+        if !custom_first {
+            markers.reverse();
+        }
+        snapshot.phonology.boundary_markers = markers;
+        snapshot.phonology.phonemes.push(phoneme("ph-plus", "+"));
+
+        let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        let table = &output.grammar.char_tables[0];
+        let owner = table.get(table.lookup_nfd("+").unwrap());
+        assert_eq!(owner.xml_id(), SYSTEM, "custom_first={custom_first}");
+        assert_eq!(owner.kind(), crate::chardef::CharDefKind::Boundary);
+        let boundary_skips = output
+            .warnings
+            .iter()
+            .filter(|w| w.code == pg_snapshot::ImportWarningCode::BoundaryNfdCollision.wire())
+            .count();
+        let phoneme_skips = output
+            .warnings
+            .iter()
+            .filter(|w| w.code == pg_snapshot::ImportWarningCode::PhonemeNfdCollision.wire())
+            .count();
+        assert_eq!(
+            (boundary_skips, phoneme_skips),
+            (1, 1),
+            "custom_first={custom_first}"
+        );
+    }
+}
+
+#[test]
 fn empty_stem_bucket_is_reported_with_a_linguist_warning() {
     let (mut snapshot, _) = fixture();
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "\u{0001}")];
