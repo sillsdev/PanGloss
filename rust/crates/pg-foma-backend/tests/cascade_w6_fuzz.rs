@@ -689,3 +689,45 @@ fn an_alpha_variable_rule_matches_hc_on_every_word() {
     }
     assert!(tested >= 3, "{tested} tested; skipped {skipped:#?}");
 }
+
+#[test]
+fn an_alpha_bound_in_the_environment_is_not_pinned_to_the_input_segment() {
+    let classes = [seg_class("ncT", &[1]), seg_class("ncK", &[2])];
+    let alpha = |c: &str| {
+        format!(
+            "<SimpleContext naturalClass=\"{c}\"><AlphaVariables><AlphaVariable variableFeature=\"varA\" /></AlphaVariables></SimpleContext>"
+        )
+    };
+    let (mut tested, mut skipped, mut seen) = (0, Vec::new(), Vec::new());
+    for order in ["leftToRightIterative", "rightToLeftIterative"] {
+        for feature in ["f0", "f1", "f2"] {
+            let rule = format!(
+                "<PhonologicalRule id=\"prEn\" multipleApplicationOrder=\"{order}\"><Name>prEn</Name>\
+<VariableFeatures><VariableFeature id=\"varA\" name=\"a\" phonologicalFeature=\"{feature}\" /></VariableFeatures>\
+<PhoneticInput><PhoneticSequence><SimpleContext naturalClass=\"ncT\" /></PhoneticSequence></PhoneticInput>\
+<PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence>{}</PhoneticSequence></PhoneticOutput>\
+<Environment><LeftEnvironment>{}</LeftEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>",
+                alpha("ncK"),
+                template(&alpha("ncAny"))
+            );
+            let strata = [linear(vec![], &["ata", "akt", "tt", "kat", "ttk"])];
+            let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
+            let x = with_rules(&base, &classes, &[rule], &["prEn"]);
+            let grammar = match pg_grammar::load(&x) {
+                Ok(g) => g,
+                Err(e) => {
+                    skipped.push(format!("{order} {feature}: {e}"));
+                    continue;
+                }
+            };
+            let refusals = check_all(&grammar, false);
+            if !refusals.is_empty() {
+                skipped.push(format!("{order} {feature}: {}", refusals[0].text()));
+                continue;
+            }
+            tested += 1;
+            seen.push(format!("{order} {feature}: {}", agree_everywhere(&x, 4)));
+        }
+    }
+    assert!(tested >= 3, "{tested} tested; skipped {skipped:#?}");
+}
