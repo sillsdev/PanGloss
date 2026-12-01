@@ -2100,7 +2100,7 @@ fn run_batch_impl(
     }
 
     // start_idx=0 is a fresh run (truncate); >0 is a resume (append to the prior partial TSV).
-    let sink: Box<dyn Write> = match out_path {
+    let sink: Box<dyn Write + Send> = match out_path {
         None => Box::new(std::io::stdout()),
         Some(out_path) if start_idx == 0 => {
             Box::new(fs::File::create(out_path).map_err(|e| format!("create {out_path}: {e}"))?)
@@ -2183,6 +2183,11 @@ fn run_batch_impl(
     #[cfg(not(feature = "cost-calibration"))]
     let word_phase_marks = false;
     if threads == 1 {
+        // Parse on a fresh thread: the batch worker's glibc arena holds the fragmented grammar-load heap, which made `--threads 1` burn ~2x the CPU of `--threads 2` on a large grammar (#620). A new thread gets an empty arena, as rayon workers do. Same 1 GiB stack as the batch worker; a panic is re-raised below.
+        let serial = std::thread::scope(|scope| -> std::thread::Result<Result<(), String>> {
+            std::thread::Builder::new()
+                .stack_size(1 << 30)
+                .spawn_scoped(scope, || -> Result<(), String> {
         // Legacy sequential path: STARTED sentinel + per-line flush, crash-resumable.
         if phase_marks && !word_phase_marks {
             phase_mark();
@@ -2459,6 +2464,19 @@ fn run_batch_impl(
         }
         if phase_marks && !word_phase_marks {
             phase_mark();
+        }
+        #[cfg(test)]
+        {
+            *SERIAL_PARSE_ALT_YIELD.lock().unwrap() = Some(pg_parse::alt_yield::snapshot());
+        }
+        Ok(())
+                })
+                .expect("spawn serial parse thread")
+                .join()
+        });
+        match serial {
+            Ok(result) => result?,
+            Err(panic) => std::panic::resume_unwind(panic),
         }
     } else {
         // Parallel path: hc_parse_batch parallelizes internally and returns results already reindexed to original word order; buffered and written once, no STARTED lines, so --start only skips work with no per-word crash-resume in this mode.
@@ -2845,6 +2863,11 @@ fn gen_morpheme_by_morpheme_id(g: &Grammar, id: &str) -> Option<GenMorpheme> {
             .map(|_| GenMorpheme::Rule(MRuleId(idx as u32)))
     })
 }
+
+/// The serial parse thread's alt-yield snapshot, handed back because its thread-local counters die with it.
+#[cfg(test)]
+static SERIAL_PARSE_ALT_YIELD: std::sync::Mutex<Option<pg_parse::alt_yield::AltYieldSnapshot>> =
+    std::sync::Mutex::new(None);
 
 #[cfg(test)]
 mod tests;
