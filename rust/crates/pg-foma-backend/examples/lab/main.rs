@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! One example binary for pg-foma's research scripts, so each no longer pays its own link cost.
 //! `cargo`/`pg.ps1` auto-discover this directory as a single example named `lab`; every module
 //! below was formerly its own `examples/<name>.rs` target. Invoke as:
