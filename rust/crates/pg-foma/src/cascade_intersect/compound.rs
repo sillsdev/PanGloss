@@ -81,6 +81,7 @@ pub fn classify_subrule(sub: &CompoundingSubruleDef) -> Result<BlockShape, Strin
                         phase = 1;
                     }
                     (1, Some(f)) if f == side => {}
+                    (1, Some(f)) if f != side => phase = 3,
                     (2, Some(f)) if f != side => phase = 3,
                     (3, Some(f)) if f != side => {}
                     _ => return Err("a part is copied outside its block".into()),
@@ -107,5 +108,104 @@ pub fn classify_subrule(sub: &CompoundingSubruleDef) -> Result<BlockShape, Strin
 
 #[cfg(test)]
 mod tests {
-    // The structure is exercised through the grammar loader in the zone and fuzz tests.
+    use super::*;
+    use pg_grammar::model::{CompoundingRuleDef, Grammar, MorphRuleDef};
+
+    /// Classifies a one-subrule grammar whose output is `spec` (`H`, `N`, anything else inserted).
+    fn classify_spec(spec: &str, heads: usize, nhs: usize) -> Result<BlockShape, String> {
+        let seq = |p: &str, n: usize| -> String {
+            (0..n)
+                .map(|i| {
+                    format!(
+                        "<PhoneticSequence id=\"{p}{i}\"><OptionalSegmentSequence min=\"1\" max=\"-1\">\
+<SimpleContext naturalClass=\"ncAny\" /></OptionalSegmentSequence></PhoneticSequence>"
+                    )
+                })
+                .collect()
+        };
+        let (mut h, mut n) = (0, 0);
+        let out: String = spec
+            .chars()
+            .map(|c| match c {
+                'H' => {
+                    h += 1;
+                    format!("<CopyFromInput index=\"h{}\" />", h - 1)
+                }
+                'N' => {
+                    n += 1;
+                    format!("<CopyFromInput index=\"n{}\" />", n - 1)
+                }
+                'D' => "<CopyFromInput index=\"h0\" />".to_string(),
+                t => format!("<InsertSegments><PhoneticShape>{t}</PhoneticShape></InsertSegments>"),
+            })
+            .collect();
+        let xml = format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?><HermitCrabInput><Language><Name>u</Name>\
+<PartsOfSpeech><PartOfSpeech id=\"posV\"><Name>v</Name></PartOfSpeech></PartsOfSpeech>\
+<PhonologicalFeatureSystem><SymbolicFeature id=\"f0\"><Name>f0</Name><Symbols><Symbol id=\"f0P\">+</Symbol>\
+<Symbol id=\"f0M\">-</Symbol></Symbols></SymbolicFeature></PhonologicalFeatureSystem>\
+<CharacterDefinitionTable id=\"t1\"><Name>t1</Name><SegmentDefinitions><SegmentDefinition id=\"c0\">\
+<Representations><Representation>a</Representation></Representations>\
+<FeatureValue feature=\"f0\" symbolValues=\"f0P\" /></SegmentDefinition><SegmentDefinition id=\"c1\">\
+<Representations><Representation>i</Representation></Representations><FeatureValue feature=\"f0\" symbolValues=\"f0M\" />\
+</SegmentDefinition></SegmentDefinitions><BoundaryDefinitions><BoundaryDefinition id=\"bnd\"><Representations>\
+<Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions>\
+</CharacterDefinitionTable><NaturalClasses><FeatureNaturalClass id=\"ncAny\"><Name>Any</Name></FeatureNaturalClass>\
+</NaturalClasses><PhonologicalRuleDefinitions></PhonologicalRuleDefinitions><Strata>\
+<Stratum characterDefinitionTable=\"t1\" morphologicalRules=\"cr0\"><Name>S</Name><MorphologicalRuleDefinitions>\
+<CompoundingRule id=\"cr0\" blockable=\"false\" headPartsOfSpeech=\"posV\" nonHeadPartsOfSpeech=\"posV\"><Name>cr0</Name>\
+<CompoundingSubrules><CompoundingSubrule><HeadMorphologicalInput>{}</HeadMorphologicalInput>\
+<NonHeadMorphologicalInput>{}</NonHeadMorphologicalInput><MorphologicalOutput>{out}</MorphologicalOutput>\
+</CompoundingSubrule></CompoundingSubrules></CompoundingRule></MorphologicalRuleDefinitions><LexicalEntries>\
+<LexicalEntry id=\"e0\" partOfSpeech=\"posV\"><Allomorphs><Allomorph id=\"e0a0\"><PhoneticShape>a</PhoneticShape>\
+</Allomorph></Allomorphs><MorphemeId>Re0</MorphemeId></LexicalEntry></LexicalEntries></Stratum></Strata>\
+</Language></HermitCrabInput>",
+            seq("h", heads),
+            seq("n", nhs)
+        );
+        let g: Grammar = pg_grammar::load(&xml).unwrap_or_else(|e| panic!("{e}\n{xml}"));
+        let Some(MorphRuleDef::Compounding(CompoundingRuleDef { subrules, .. })) = g.mrules.first()
+        else {
+            return Err("the loader dropped the rule".into());
+        };
+        subrules.first().map_or_else(
+            || Err("the loader dropped the subrule".into()),
+            classify_subrule,
+        )
+    }
+
+    fn ok(spec: &str, heads: usize, nhs: usize) -> BlockShape {
+        classify_spec(spec, heads, nhs).unwrap_or_else(|e| panic!("{spec}: {e}"))
+    }
+
+    #[test]
+    fn adjacent_blocks_with_nothing_between_are_block_compounding() {
+        let hn = ok("HN", 1, 1);
+        assert!(!hn.non_head_first && hn.mid.is_empty());
+        let nh = ok("NH", 1, 1);
+        assert!(nh.non_head_first && nh.mid.is_empty());
+    }
+
+    #[test]
+    fn inserts_around_and_between_the_blocks_land_in_lead_mid_and_trail() {
+        let s = ok("iHiNa", 1, 1);
+        assert_eq!((s.lead.len(), s.mid.len(), s.trail.len()), (1, 1, 1));
+        assert!(!s.non_head_first);
+        let s = ok("N+H", 1, 1);
+        assert!(s.non_head_first && s.mid.len() == 1 && s.lead.is_empty());
+        let s = ok("HH+N", 2, 1);
+        assert!(!s.non_head_first && s.mid.len() == 1);
+        let s = ok("N+HH", 2, 1);
+        assert!(s.non_head_first);
+    }
+
+    #[test]
+    fn a_block_split_by_an_insert_or_a_part_repeated_or_missing_is_stem_editing() {
+        assert!(classify_spec("H+HN", 2, 1).is_err());
+        assert!(classify_spec("HNH", 2, 1).is_err());
+        assert!(classify_spec("HN", 2, 1).is_err());
+        assert!(classify_spec("DHN", 1, 1).is_err());
+        assert!(classify_spec("N", 1, 1).is_err());
+        assert!(classify_spec("HN", 0, 1).is_err());
+    }
 }

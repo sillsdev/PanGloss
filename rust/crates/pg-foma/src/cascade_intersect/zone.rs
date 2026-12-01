@@ -271,9 +271,10 @@ fn nh_block(
     lexicon: &NhLexicon,
     cache: &mut TrieCache,
 ) -> Result<(), BuildRefused> {
-    if sk.finals.len() > SKELETON_STATE_LIMIT {
+    let trie_states: usize = lexicon.iter().map(|(_, t)| t.len()).sum::<usize>() + 2;
+    if sk.finals.len().saturating_add(trie_states) > SKELETON_STATE_LIMIT {
         return Err(BuildRefused {
-            dim: BuildStop::BuildBytes,
+            dim: BuildStop::SkeletonStates,
             what: "compounding non-head trie copies".to_string(),
         });
     }

@@ -197,6 +197,8 @@ impl WordMeter {
 pub enum BuildStop {
     BuildBytes,
     BuildSteps,
+    /// A zone's unmetered skeleton passed its state cap.
+    SkeletonStates,
 }
 
 /// `Refused { ConstructionBudget }` naming the layer or step (3.1, 3.5).

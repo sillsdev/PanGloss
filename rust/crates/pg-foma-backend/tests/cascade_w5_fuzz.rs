@@ -842,3 +842,56 @@ fn a_local_grammar_is_admitted_or_refused_by_name() {
         }
     }
 }
+
+#[test]
+fn a_compound_with_nothing_between_head_and_non_head_agrees_with_hc() {
+    let strata = [linear(vec![rule(&[("", "s")], 1)], &["ta", "ka"])];
+    let base = xml(&[&["a"], &["t"], &["k"], &["s"]], None, &strata);
+    let x = with_compound(&base, 1, &["HN", "NH"]);
+    let analysed = agree(
+        &x,
+        &[
+            "ta", "taka", "kata", "tata", "tasta", "takas", "kakata", "tas",
+        ],
+    );
+    assert!(analysed >= 4, "{analysed}");
+}
+
+#[test]
+fn a_non_head_first_block_nests_with_prefix_affixes_in_a_linear_stratum() {
+    // Prefix rules sit before and after the compounding rule in the declared order.
+    let strata = [linear(
+        vec![
+            rule(&[("t", "")], 1),
+            rule(&[("", "s")], 1),
+            rule(&[("k", "")], 1),
+        ],
+        &["ta", "ka"],
+    )];
+    let base = xml(
+        &[&["a"], &["t"], &["k"], &["s"], &["i"]],
+        Some("+"),
+        &strata,
+    );
+    let x = with_compound(&base, 2, &["N+H", "Hi+N", "H+Ns"]);
+    let analysed = agree(
+        &x,
+        &[
+            "ka+ta",
+            "tka+ta",
+            "kka+ta",
+            "ka+tka",
+            "tka+kta",
+            "ta+ka",
+            "taka+ta",
+            "kata+ka",
+            "tai+ka",
+            "ta+kas",
+            "tas+ka",
+            "ka+ta+ka",
+            "ka+tai+ka",
+            "tka+tas",
+        ],
+    );
+    assert!(analysed >= 6, "{analysed}");
+}
