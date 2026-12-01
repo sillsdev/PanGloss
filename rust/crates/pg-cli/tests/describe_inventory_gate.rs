@@ -14,7 +14,7 @@ const VALUE_FORMS: &[&str] = &["required", "optional", "none"];
 const OUTPUT_POSITIONALS_UNTIL_540: &[(&str, &str)] = &[];
 
 /// Documented flags a default build does not compile.
-const FEATURE_GATED_FLAGS: &[&str] = &["--word-phase-marks"];
+const FEATURE_GATED_FLAGS: &[&str] = &["--word-phase-marks", "--summary-out", "--morphemes"];
 
 fn describe() -> Value {
     let out = Command::new(BIN)

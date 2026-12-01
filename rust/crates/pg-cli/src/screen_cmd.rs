@@ -21,6 +21,14 @@ use crate::formats::SCREEN;
 /// The `reason` of a `no` for a wordform the grammar's character table cannot segment, the parser's invalid shape.
 const SHAPE_INVALID: &str = "shape.invalid";
 
+/// The `reason` of every `undecided` when the host guesses roots: HermitCrab then parses words whose root is not in the lexicon, which the cascade cannot model. The same code as the conformance gate.
+const GUESS_ROOTS_REASON: &str = "construct.guess-roots";
+
+/// The code every wordform carries when the grammar's `GuessRoots` setting is on; the screen never answers `no` then.
+fn guess_roots_refusal(grammar: &Grammar) -> Option<String> {
+    grammar.guess_roots.then(|| GUESS_ROOTS_REASON.to_string())
+}
+
 /// Grammar warnings the summary lists before it only counts them.
 const MAX_LISTED_WARNINGS: usize = 20;
 
@@ -91,7 +99,7 @@ fn parse_input(text: &str, path: &str) -> Result<Input, String> {
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Verdict {
     Yes,
     No,
@@ -321,6 +329,9 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
     };
     let refs = analyzer.as_ref().map(|a| a.layers().layer_refs());
     let mut answerer = match (&analyzer, &refs, &refusal) {
+        _ if guess_roots_refusal(&grammar).is_some() => {
+            Answerer::Refused(GUESS_ROOTS_REASON.to_string())
+        }
         (Some(analyzer), Some(refs), _) => {
             let screen = Screen::new(refs, caps);
             match screen.refusal() {
@@ -486,5 +497,45 @@ mod tests {
             construct_code("class Modify without feature lanes"),
             "construct.class-modify-without-feature-lanes"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grammar() -> Grammar {
+        let dir = std::env::temp_dir().join(format!("pg-screen-guess-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("grammar.xml");
+        std::fs::write(
+            &path,
+            include_str!("../tests/screen_guess_roots_grammar.xml"),
+        )
+        .unwrap();
+        let loaded = crate::load_grammar_impl(
+            path.to_str().unwrap(),
+            false,
+            crate::StatsIdentityRequest::None,
+        )
+        .map_err(|e| e.into_command_error())
+        .unwrap();
+        loaded.grammar
+    }
+
+    #[test]
+    fn a_grammar_that_guesses_roots_is_undecided_for_every_wordform_never_no() {
+        let mut g = grammar();
+        assert_eq!(guess_roots_refusal(&g), None, "HC XML cannot guess roots");
+        g.guess_roots = true;
+        let code = guess_roots_refusal(&g).expect("guess roots refuses");
+        assert_eq!(code, "construct.guess-roots");
+        let mut answerer = Answerer::Refused(code.clone());
+        for word in ["kat", "zzz", "tak"] {
+            assert_eq!(
+                answerer.answer(word),
+                (Verdict::Undecided, Some(code.clone()))
+            );
+        }
     }
 }
