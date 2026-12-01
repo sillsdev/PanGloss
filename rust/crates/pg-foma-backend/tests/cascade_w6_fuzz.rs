@@ -267,7 +267,7 @@ fn a_tight_foma_budget_refuses_the_build_by_naming_the_rule_and_never_returns_fe
                 }
                 Err(BuildError::Budget(b)) => {
                     refused += 1;
-                    assert!(!b.what.is_empty(), "seed {seed}: {b:?}");
+                    assert!(b.what.contains("phonology rule pr"), "seed {seed}: {b:?}");
                 }
                 Err(other) => panic!("seed {seed} units {units}: {}", other.text()),
             }
@@ -290,5 +290,338 @@ fn a_simultaneous_two_token_focus_the_generator_keeps_apart_is_still_refused_by_
             "{t}"
         ),
         other => panic!("{other:?}"),
+    }
+}
+
+// Named cases: small hand-written grammars compared with plain HC word by word.
+
+/// `(pre, suf)` pairs make one subrule each: an edge-only allomorph; both empty is a null one.
+struct RuleSpec {
+    allomorphs: Vec<(&'static str, &'static str)>,
+    max_apps: u32,
+}
+
+struct StratumSpec {
+    order: &'static str,
+    rules: Vec<RuleSpec>,
+    entries: Vec<&'static str>,
+}
+
+fn xml(segments: &[&[&str]], boundary: Option<&str>, strata: &[StratumSpec]) -> String {
+    let mut x = String::from(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?><HermitCrabInput><Language><Name>named</Name>\
+<PartsOfSpeech><PartOfSpeech id=\"posV\"><Name>v</Name></PartOfSpeech></PartsOfSpeech>\
+<PhonologicalFeatureSystem>",
+    );
+    for j in 0..segments.len() {
+        x += &format!(
+            "<SymbolicFeature id=\"f{j}\"><Name>f{j}</Name><Symbols><Symbol id=\"f{j}P\">+</Symbol>\
+<Symbol id=\"f{j}M\">-</Symbol></Symbols></SymbolicFeature>"
+        );
+    }
+    x += "</PhonologicalFeatureSystem><CharacterDefinitionTable id=\"t1\"><Name>t1</Name><SegmentDefinitions>";
+    for (i, reps) in segments.iter().enumerate() {
+        let reps: String = reps
+            .iter()
+            .map(|r| format!("<Representation>{r}</Representation>"))
+            .collect();
+        let values: String = (0..segments.len())
+            .map(|j| {
+                let v = if i == j { "P" } else { "M" };
+                format!("<FeatureValue feature=\"f{j}\" symbolValues=\"f{j}{v}\" />")
+            })
+            .collect();
+        x += &format!(
+            "<SegmentDefinition id=\"c{i}\"><Representations>{reps}</Representations>{values}</SegmentDefinition>"
+        );
+    }
+    x += "</SegmentDefinitions>";
+    if let Some(b) = boundary {
+        x += &format!(
+            "<BoundaryDefinitions><BoundaryDefinition id=\"bnd\"><Representations>\
+<Representation>{b}</Representation></Representations></BoundaryDefinition></BoundaryDefinitions>"
+        );
+    }
+    x += "</CharacterDefinitionTable><NaturalClasses><FeatureNaturalClass id=\"ncAny\"><Name>Any</Name>\
+</FeatureNaturalClass></NaturalClasses><PhonologicalRuleDefinitions></PhonologicalRuleDefinitions><Strata>";
+    let (mut next_rule, mut next_entry) = (0, 0);
+    for s in strata {
+        let ids: Vec<String> = (0..s.rules.len())
+            .map(|k| format!("mr{}", next_rule + k))
+            .collect();
+        x += &format!(
+            "<Stratum characterDefinitionTable=\"t1\" morphologicalRuleOrder=\"{}\" morphologicalRules=\"{}\"><Name>S</Name><MorphologicalRuleDefinitions>",
+            s.order,
+            ids.join(" ")
+        );
+        for (k, r) in s.rules.iter().enumerate() {
+            let id = &ids[k];
+            x += &format!(
+                "<MorphologicalRule id=\"{id}\" requiredPartsOfSpeech=\"posV\" outputPartOfSpeech=\"posV\" multipleApplication=\"{}\"><Name>{id}</Name><MorphologicalSubrules>",
+                r.max_apps
+            );
+            for (j, (pre, suf)) in r.allomorphs.iter().enumerate() {
+                let ins = |t: &str| {
+                    if t.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            "<InsertSegments><PhoneticShape>{t}</PhoneticShape></InsertSegments>"
+                        )
+                    }
+                };
+                x += &format!(
+                    "<MorphologicalSubrule id=\"{id}s{j}\"><MorphologicalInput><PhoneticSequence id=\"{id}in{j}\">\
+<OptionalSegmentSequence min=\"1\" max=\"-1\"><SimpleContext naturalClass=\"ncAny\" /></OptionalSegmentSequence>\
+</PhoneticSequence></MorphologicalInput><MorphologicalOutput>{}<CopyFromInput index=\"{id}in{j}\" />{}</MorphologicalOutput></MorphologicalSubrule>",
+                    ins(pre),
+                    ins(suf)
+                );
+            }
+            x += &format!(
+                "</MorphologicalSubrules><MorphemeId>M{id}</MorphemeId></MorphologicalRule>"
+            );
+        }
+        x += "</MorphologicalRuleDefinitions><LexicalEntries>";
+        for text in &s.entries {
+            let id = format!("e{next_entry}");
+            next_entry += 1;
+            let allomorphs: String = text
+                .split('|')
+                .enumerate()
+                .map(|(k, t)| {
+                    format!(
+                        "<Allomorph id=\"{id}a{k}\"><PhoneticShape>{t}</PhoneticShape></Allomorph>"
+                    )
+                })
+                .collect();
+            x += &format!(
+                "<LexicalEntry id=\"{id}\" partOfSpeech=\"posV\"><Allomorphs>{allomorphs}</Allomorphs>\
+<MorphemeId>R{id}</MorphemeId></LexicalEntry>"
+            );
+        }
+        x += "</LexicalEntries></Stratum>";
+        next_rule += s.rules.len();
+    }
+    x += "</Strata></Language></HermitCrabInput>";
+    x
+}
+
+/// Cascade and plain HC give the same multiset on every word; returns how many words HC analysed.
+fn agree(xml: &str, words: &[&str]) -> usize {
+    let grammar: &'static Grammar = Box::leak(Box::new(
+        pg_grammar::load(xml).unwrap_or_else(|e| panic!("{e}\n{xml}")),
+    ));
+    let morpher = Morpher::new(grammar, 2_000_000);
+    let mut meter = BuildMeter::default_limits();
+    let (layers, _) =
+        build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
+    let analyzer = CascadeAnalyzer::new(layers);
+    let mut analysed = 0;
+    for w in words {
+        let want = hc::parse(&morpher, grammar, w);
+        let got = analyzer.analyze(grammar, &morpher, w);
+        assert_eq!(got.status, CascadeStatus::Complete, "{w:?}");
+        let got_analyses: Vec<_> = got.analyses.into_iter().map(|(a, _, _)| a).collect();
+        let got = outcome_of(grammar, Status::Complete, &got_analyses);
+        assert_eq!(got.multiset, want.multiset, "word {w:?}");
+        if want.analysis_count() > 0 {
+            analysed += 1;
+        }
+    }
+    analysed
+}
+
+fn linear(rules: Vec<RuleSpec>, entries: &[&'static str]) -> StratumSpec {
+    StratumSpec {
+        order: "linear",
+        rules,
+        entries: entries.to_vec(),
+    }
+}
+
+fn seg_class(id: &str, segs: &[usize]) -> String {
+    let members: String = segs
+        .iter()
+        .map(|i| format!("<Segment segment=\"c{i}\" />"))
+        .collect();
+    format!("<SegmentNaturalClass id=\"{id}\"><Name>{id}</Name>{members}</SegmentNaturalClass>")
+}
+
+fn template(nodes: &str) -> String {
+    format!("<PhoneticTemplate><PhoneticSequence>{nodes}</PhoneticSequence></PhoneticTemplate>")
+}
+
+/// One rewrite rule with a single subrule; `focus` and `out` are class ids, `left` and `right` optional.
+fn rewrite(
+    id: &str,
+    order: &str,
+    focus: &str,
+    out: Option<&str>,
+    env: (Option<&str>, Option<&str>),
+) -> String {
+    let node = |c: &str| format!("<SimpleContext naturalClass=\"{c}\" />");
+    let env_xml = match env {
+        (None, None) => String::new(),
+        (l, r) => format!(
+            "<Environment>{}{}</Environment>",
+            l.map(|c| format!("<LeftEnvironment>{}</LeftEnvironment>", template(&node(c))))
+                .unwrap_or_default(),
+            r.map(|c| format!(
+                "<RightEnvironment>{}</RightEnvironment>",
+                template(&node(c))
+            ))
+            .unwrap_or_default(),
+        ),
+    };
+    let rhs = out.map(node).unwrap_or_default();
+    format!(
+        "<PhonologicalRule id=\"{id}\" multipleApplicationOrder=\"{order}\"><Name>{id}</Name>\
+<PhoneticInput><PhoneticSequence>{}</PhoneticSequence></PhoneticInput><PhonologicalSubrules>\
+<PhonologicalSubrule><PhoneticOutput><PhoneticSequence>{rhs}</PhoneticSequence></PhoneticOutput>{env_xml}\
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>",
+        node(focus)
+    )
+}
+
+/// The W5 grammar text with phonological rules added to its only stratum.
+fn with_rules(base: &str, classes: &[String], rules: &[String], ids: &[&str]) -> String {
+    base.replace(
+        "<PhonologicalRuleDefinitions></PhonologicalRuleDefinitions>",
+        &format!(
+            "<PhonologicalRuleDefinitions>{}</PhonologicalRuleDefinitions>",
+            rules.concat()
+        ),
+    )
+    .replace(
+        "</NaturalClasses>",
+        &format!("{}</NaturalClasses>", classes.concat()),
+    )
+    .replace(
+        "<Stratum characterDefinitionTable=\"t1\"",
+        &format!(
+            "<Stratum characterDefinitionTable=\"t1\" phonologicalRules=\"{}\"",
+            ids.join(" ")
+        ),
+    )
+}
+
+/// Every string over `alphabet` up to `len` letters.
+fn all_words(alphabet: &[&str], len: usize) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let mut layer = vec![String::new()];
+    for _ in 0..len {
+        layer = layer
+            .iter()
+            .flat_map(|w| alphabet.iter().map(move |c| format!("{w}{c}")))
+            .collect();
+        out.extend(layer.clone());
+    }
+    out
+}
+
+fn agree_everywhere(xml: &str, len: usize) -> usize {
+    let words = all_words(&["a", "t", "k"], len);
+    let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+    agree(xml, &refs)
+}
+
+#[test]
+fn a_deletion_sees_the_edited_string_for_target_runs_in_both_orientations() {
+    let classes = [seg_class("ncT", &[1]), seg_class("ncA", &[0])];
+    let roots = ["atta", "attta", "atttta", "atta|a", "ttta", "attt"];
+    for order in [
+        "leftToRightIterative",
+        "rightToLeftIterative",
+        "simultaneous",
+    ] {
+        for env in [
+            (Some("ncA"), Some("ncA")),
+            (Some("ncA"), None),
+            (None, Some("ncA")),
+            (None, None),
+        ] {
+            let strata = [linear(vec![], &roots)];
+            let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
+            let rules = [rewrite("prD", order, "ncT", None, env)];
+            let x = with_rules(&base, &classes, &rules, &["prD"]);
+            let analysed = agree_everywhere(&x, 5);
+            assert!(analysed >= 1, "{order} {env:?}: {analysed}");
+        }
+    }
+}
+
+#[test]
+fn a_substitution_rescans_the_edited_string_and_matches_hc() {
+    let classes = [
+        seg_class("ncT", &[1]),
+        seg_class("ncK", &[2]),
+        seg_class("ncA", &[0]),
+    ];
+    let roots = ["atta", "attta", "akta", "tata"];
+    for order in [
+        "leftToRightIterative",
+        "rightToLeftIterative",
+        "simultaneous",
+    ] {
+        let strata = [linear(vec![], &roots)];
+        let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
+        let env = if order == "simultaneous" {
+            (None, None)
+        } else {
+            (Some("ncA"), None)
+        };
+        let rules = [rewrite("prS", order, "ncT", Some("ncK"), env)];
+        let x = with_rules(&base, &classes, &rules, &["prS"]);
+        let analysed = agree_everywhere(&x, 5);
+        assert!(analysed >= 2, "{order}: {analysed}");
+    }
+}
+
+#[test]
+fn the_subrules_of_one_rule_all_apply_and_match_hc() {
+    let classes = [seg_class("ncT", &[1])];
+    let sub = |out: &str, left: &str, right: &str| {
+        let node = |c: &str| format!("<SimpleContext naturalClass=\"{c}\" />");
+        let env = |l: &str, r: &str| {
+            let l = if l.is_empty() {
+                String::new()
+            } else {
+                format!("<LeftEnvironment>{}</LeftEnvironment>", template(&node(l)))
+            };
+            let r = if r.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "<RightEnvironment>{}</RightEnvironment>",
+                    template(&node(r))
+                )
+            };
+            format!("<Environment>{l}{r}</Environment>")
+        };
+        format!(
+            "<PhonologicalSubrule><PhoneticOutput><PhoneticSequence>{}</PhoneticSequence></PhoneticOutput>{}</PhonologicalSubrule>",
+            node(out),
+            env(left, right)
+        )
+    };
+    let classes = [
+        classes.concat(),
+        seg_class("ncK", &[2]),
+        seg_class("ncA", &[0]),
+    ];
+    for order in ["leftToRightIterative", "rightToLeftIterative"] {
+        let rule = format!(
+            "<PhonologicalRule id=\"prM\" multipleApplicationOrder=\"{order}\"><Name>prM</Name>\
+<PhoneticInput><PhoneticSequence><SimpleContext naturalClass=\"ncT\" /></PhoneticSequence></PhoneticInput>\
+<PhonologicalSubrules>{}{}</PhonologicalSubrules></PhonologicalRule>",
+            sub("ncK", "ncA", ""),
+            sub("ncA", "", "ncK")
+        );
+        let strata = [linear(vec![], &["ata", "atk", "tk", "tak", "att"])];
+        let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
+        let x = with_rules(&base, &classes, &[rule], &["prM"]);
+        let analysed = agree_everywhere(&x, 5);
+        assert!(analysed >= 2, "{order}: {analysed}");
     }
 }
