@@ -15,7 +15,8 @@ mod target;
 use evidence::{Identity, Recorder};
 
 pub(crate) const ERROR_PREFIX: &str = "PANGLOSS_DIAGNOSTIC_ERROR ";
-pub(crate) const SCHEMA_VERSION: &str = "pangloss.diagnostic.v1";
+pub(crate) const SCHEMA: &str = "pangloss.diagnostic";
+pub(crate) const SCHEMA_VERSION: u32 = 2;
 const DEFAULT_PATHS: usize = 16;
 const DEFAULT_DEPTH: usize = 32;
 const DEFAULT_EVENTS: usize = 128;
@@ -62,6 +63,7 @@ pub(crate) const FLAGS: &[crate::surface::FlagSpec] = &[
 
 pub(crate) fn describe() -> Value {
     json!({
+        "schema": SCHEMA,
         "schemaVersion": SCHEMA_VERSION,
         "operations": ["parse", "batch"],
         "engine": "hc",
@@ -110,7 +112,8 @@ pub(crate) fn io_error(error_value: io::Error) -> String {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Request {
-    schema_version: String,
+    schema: String,
+    schema_version: u32,
     expected_grammar: Option<ExpectedGrammar>,
     writing_system: Option<String>,
     spelling_policy: Option<SpellingPolicy>,
@@ -318,7 +321,7 @@ pub(crate) fn with_options<T>(
             let data = fs::read(path).map_err(io_error)?;
             let request: Request =
                 serde_json::from_slice(&data).map_err(|e| error("bad_request", e))?;
-            if request.schema_version != SCHEMA_VERSION {
+            if request.schema != SCHEMA || request.schema_version != SCHEMA_VERSION {
                 return Err(error(
                     "unsupported",
                     "unrecognized diagnostic request schema",
@@ -664,7 +667,7 @@ impl<'a> Run<'a> {
             header_bytes: 0,
         };
         let header = json!({
-            "type": "header", "schemaVersion": SCHEMA_VERSION, "operation": "parse",
+            "type": "header", "schema": SCHEMA, "schemaVersion": SCHEMA_VERSION, "operation": "parse",
             "mode": "lineage", "engine": "hc",
             "parserVersion": env!("CARGO_PKG_VERSION"), "parserBuild": env!("PANGLOSS_BUILD_REVISION"),
             "grammar": {"hash": hash, "semantics": semantics, "sourceKind": source_kind},
@@ -858,7 +861,7 @@ mod tests {
         let resource = json!({"state": "bounded", "value": wide});
         let digest = "a".repeat(64);
         let header = json!({
-            "type": "header", "schemaVersion": SCHEMA_VERSION, "operation": "generate",
+            "type": "header", "schema": SCHEMA, "schemaVersion": SCHEMA_VERSION, "operation": "generate",
             "mode": "lineage", "engine": "hc", "parserVersion": "\"".repeat(128),
             "parserBuild": "\"".repeat(128),
             "grammar": {"hash": digest, "semantics": "snapshot-semantic-sha256-v1", "sourceKind": "snapshot"},

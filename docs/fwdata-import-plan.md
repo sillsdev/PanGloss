@@ -71,7 +71,7 @@ machine-submodule oracle still use it.
    Public entry: `pg_grammar::compile_project(&Snapshot) -> Result<Grammar, GrammarError>`.
    Semantically this is a Rust port of FieldWorks' `HCLoader.cs` (see §4).
 
-CLI: `pangloss import <project.fwdata> <out.json>` plus `parse`/`batch`/`fst-stats` accepting a
+CLI: `pangloss import <project.fwdata> --out <out.json>` plus `parse`/`batch`/`fst-stats` accepting a
 `.json` snapshot wherever they accept a grammar XML path (dispatch on extension).
 wasm/demo integration and an XAMPLE backend are explicit follow-ups, not in this branch.
 

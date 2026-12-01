@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::backend_report::{
     BackendOptimizationReport, CandidateReport, PruningWaterfall, SearchAccounting,
-    BACKEND_REPORT_SCHEMA_VERSION, DETERMINISTIC_SCORE_SCHEMA_VERSION,
+    BACKEND_REPORT_SCHEMA, BACKEND_REPORT_SCHEMA_VERSION, DETERMINISTIC_SCORE_SCHEMA_VERSION,
 };
 use pg_foma::capability::{compose_envelope, default_registry, CompileDecision};
 use pg_foma::enumerate::{CandidateRole, LoweredCandidate};
@@ -159,13 +159,18 @@ impl From<RecipeOptimizeError> for String {
 pub fn parse_args(args: &[String]) -> Result<RecipeOptimizeArgs, RecipeOptimizeError> {
     let cli =
         crate::cli_args::parse("recipe-optimize", args).map_err(RecipeOptimizeError::Usage)?;
-    let [grammar, words, out_dir] = cli.positionals() else {
-        unreachable!("the parser enforces recipe-optimize's three positionals");
+    let [grammar, words] = cli.positionals() else {
+        unreachable!("the parser enforces recipe-optimize's two positionals");
     };
+    let out_dir = cli.value("--out").ok_or_else(|| {
+        RecipeOptimizeError::Usage(crate::cli_error::usage(
+            "--out <dir> is required: the directory the search writes its report to",
+        ))
+    })?;
     let mut r = RecipeOptimizeArgs {
         grammar: grammar.clone(),
         words: words.clone(),
-        out_dir: out_dir.clone(),
+        out_dir: out_dir.to_string(),
         seed: 0,
         budget: Budget::default(),
         oracle_work_cap: None,
@@ -174,6 +179,9 @@ pub fn parse_args(args: &[String]) -> Result<RecipeOptimizeArgs, RecipeOptimizeE
         search_all_families: false,
     };
     for flag in cli.flags() {
+        if flag.name == "--out" {
+            continue;
+        }
         if flag.name == "--search-all-families" {
             r.search_all_families = true;
             continue;
@@ -718,6 +726,7 @@ pub fn run_recipe_optimize(args: &[String]) -> Result<(), RecipeOptimizeError> {
     let registry_hash = hash_bytes(registry.canonical_json().as_bytes());
     let tool_hash = hash_current_executable()?;
     let report = BackendOptimizationReport {
+        schema: BACKEND_REPORT_SCHEMA.to_string(),
         schema_version: BACKEND_REPORT_SCHEMA_VERSION,
         score_schema_version: DETERMINISTIC_SCORE_SCHEMA_VERSION,
         input_hash,
@@ -824,7 +833,8 @@ fn write_supervisor_failure_report(
     let _ = fs::create_dir_all(out);
     let candidates = read_progress_rows(&out.join(PROGRESS_FILE_NAME));
     let partial = serde_json::json!({
-        "schema_version": 1,
+        "schema": crate::formats::RECIPE_STATUS.schema,
+        "schemaVersion": crate::formats::RECIPE_STATUS.schema_version,
         "status": "budget-exhausted",
         "certifying": false,
         "termination": "budget-exhausted",

@@ -6,7 +6,7 @@ Every command reads its argv through one parser driven by the flag rows `--descr
 Design rules for changing any of it: `.claude/skills/pangloss-api-design/SKILL.md`. Drift not yet fixed:
 `.claude/skills/pangloss-api-design/references/known-debt.md`.
 
-Snapshot: PanGloss v0.35.4, 2026-11-27. "Added" is the oldest CHANGELOG mention (approximate).
+Snapshot: PanGloss v0.36.0 contract release. "Added" is the oldest CHANGELOG mention (approximate).
 **Callers** are per Motif caller map, 2026-11-27 (source: Motif origin/main `src/`, non-test; Motif pins PanGloss 0.35.0, with a move to 0.35.2 or later in motif#573): M = Motif calls it, L = lane scripts only, D = dev tooling,
 none = no caller and no plan. No caller alone is not grounds for removal; retirement is an owner decision per surface, and a retired surface (**removed**) is deleted outright with no notice or alias.
 
@@ -16,22 +16,22 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 
 | Command | What | Added | Version / output | Callers | Level |
 |---|---|---|---|---|---|
-| `batch` | parse a word list to TSV, about 35 flags | 0.3.x | batchTsv 5 ([batch-tsv.md](batch-tsv.md)) | M, L | stable |
-| `parse` | one word: trace, gloss, realize | 0.3.x | trace-details v5 (v6 opt-in), legacy `--trace` JSON | M | stable |
-| `serve` | resident parser, JSONL on stdin and stdout | 0.3.1 | protocol 2 ([serve-protocol.md](serve-protocol.md)) | M | stable |
-| `import` | fwdata or fwbackup to snapshot | 0.3.0 | snapshot version 2, schemaVersion 2 | M | stable |
+| `batch` | parse a word list to TSV, about 35 flags | 0.3.x | `pangloss.batch-tsv` 5 ([batch-tsv.md](batch-tsv.md)); main output `--out <path>` | M, L | stable |
+| `parse` | one word: trace, gloss, realize | 0.3.x | `pangloss.trace-details` 7, `pangloss.trace` 1 (`--json`) | M | stable |
+| `serve` | resident parser, JSONL on stdin and stdout | 0.3.1 | `pangloss.serve` 3, JSONL ([serve-protocol.md](serve-protocol.md)) | M | stable |
+| `import` | fwdata or fwbackup to snapshot | 0.3.0 | `pangloss.snapshot` 3; output `--out <path>` | M | stable |
 | `export-hc-xml` | snapshot to the HC XML the C# loader reads; refuses what XML cannot say | 0.35.7 | `pangloss.export-hc-xml` 1 ([export-hc-xml.md](export-hc-xml.md)) | D, L | experimental |
-| `facts` | snapshot to facts.sqlite | 0.7.0 | facts schema 10, context 1, stats-manifest 2 | M | stable |
-| `grammar-health` | health report JSON | 0.3.0 | schema_version 5 | M (CLI) | stable |
-| `stats` | read the stats cache | 0.14.0 | cache 13/14, counters 8 ([stats-cache.md](stats-cache.md)) | M, L | stable |
+| `facts` | snapshot to facts.sqlite | 0.7.0 | `pangloss.facts-result` 1; facts.sqlite 10, context 1, `pangloss.batch-stats-manifest` 3 | M | stable |
+| `grammar-health` | health report JSON | 0.3.0 | `pangloss.grammar-health` 6; output `--out <path>` | M (CLI) | stable |
+| `stats` | read the stats cache | 0.14.0 | `pangloss.stats` 1 rows (`--json`), `pangloss.stats-cache` 13 ([stats-cache.md](stats-cache.md)) | M, L | stable |
 | `stats-cache` | cache maintenance (not in USAGE) | 0.21.0 | | none | stable |
-| `phonology-examples` | request, save, check phonology examples | 0.8.5 | | M | stable |
+| `phonology-examples` | request, save, check phonology examples | 0.8.5 | `pangloss.phonology-examples` 3 | M | stable |
 | `generate` | HC XML ids; `--request`, `--requests` JSONL (0.35.3); `--out`, `target`/`cell` rows (batch only) | 0.29.0 | request schemaVersion 1 (`docs/generation.md`) | M (via serve), L; `--requests`: Motif caller planned (motif#278) | stable; `--out`, `target`/`cell`, `--trace-all` experimental |
-| `why-not` | first failing constraint | 0.28.0 | `pangloss.whynot.v1` ([why-not.md](why-not.md)) | M | stable |
-| `analyze-text` | segment text, Language Pack evidence (`--dictionary`, `--max-suggestion-chars`) | 0.17.0 | `docs/text-analysis-format.md` | none | experimental |
-| `cost-compare`, `readings-histogram` | compare batch TSVs | 0.13.0 | | D | experimental |
-| `fst-health`, `fst-verify`, `coverage`, `plan-diagram`, `make-report`, `recipe-optimize` | foma-tools build commands | 0.5.0 to 0.24.0 | fst-health 10; fst-verify ([fst-verify.md](fst-verify.md)) | D | experimental |
-| `describe` / `--describe` | machine-readable surface | 0.3.0 | schema_version 1 | M (capability gate) | stable |
+| `why-not` | first failing constraint | 0.28.0 | `pangloss.whynot` 2, `pangloss.whynot-rows` 1 ([why-not.md](why-not.md)) | M | stable |
+| `analyze-text` | segment text, Language Pack evidence (`--dictionary`, `--max-suggestion-chars`) | 0.17.0 | `pangloss.text-analysis` 3 (`docs/text-analysis-format.md`) | none | experimental |
+| `cost-compare`, `readings-histogram` | compare batch TSVs | 0.13.0 | `pangloss.cost-compare` 1, `pangloss.readings-histogram` 1 | D | experimental |
+| `fst-health`, `fst-verify`, `coverage`, `plan-diagram`, `make-report`, `recipe-optimize` | foma-tools build commands | 0.5.0 to 0.24.0 | `pangloss.fst-health` 11; `pangloss.fst-verify`; main output `--out <path>`; fst-verify `--report-out`; `pangloss.coverage` 4; `pangloss.plan-diagram` 2; `pangloss.backend-report` 7; `pangloss.recipe-optimize-status` 2; fst-verify ([fst-verify.md](fst-verify.md)) | D | experimental |
+| `--describe` | machine-readable surface (the `describe` subcommand was removed) | 0.3.0 | `pangloss.describe` 2 | M (capability gate) | stable |
 | `--version`, `-V` | version | 0.1.0 | text | M | stable |
 | `cost-calibrate`, `__recipe-optimize-child`, `__compile-worker-child` | hidden, internal | | | D | experimental |
 
@@ -42,25 +42,25 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 | batch caps | `--work-cap`, `--word-timeout-ms`, `--threads`, `--work-columns`, `--word-mem-cap-mib`, `--capture-cap-mib` | 0.9.0 to 0.2x | M | stable |
 | batch analyses | `--analyses`, `--morph-spans` (0.34.0), `--query-fields` (0.35.0) | 0.10.0 | M for `--analyses`; `--query-fields`: frozen | stable (`--query-fields` frozen) |
 | batch stats | `--stats`, `--cache`, `--stats-manifest`, `--stats-profile`, `--stats-compact`, `--cache-pack` | 0.14.0+ | M (first three) | stable |
-| batch retire | `--retire`, `--retire-out` (`pangloss-retire/v1`), `--without` | 0.35.0, 0.35.3 | none; supported (stable, future capability) | stable |
+| batch retire | `--retire`, `--retire-out` (`pangloss.retire` 2), `--without` | 0.35.0, 0.35.3 | none; supported (stable, future capability) | stable |
 | batch result cache | `--result-cache` (a folder marked `.pangloss-result-cache`; refused when not empty and unmarked, or when an `HC_*` diagnostic or `HC_RSL` is set), `--result-cache-max-mib` | 0.35.0 | none | stable |
 | batch parser setting | `--always-enforce-final-templates` (also `fst-verify`) | | none | stable |
 | batch engine | `--engine hc/fst`, `--prefilter`, `--partials`, `--start` | 0.18 to 0.24 | L, D | experimental |
 | batch diagnostics | `--cost-column`, `--no-flush`, `--phase-marks`, `--word-phase-marks` | 0.13+ | D, L | experimental |
 | rejection trace (`parse`, `batch`) | `--trace-rejections`, `--trace-options`, `--trace-max-paths`, `--trace-max-events`, `--trace-max-bytes`, `--trace-max-depth` | 0.3.0 | M (parse) | stable |
-| parse | `--trace[=file]`, `--trace-format`, `--trace-details`, `--rule-costs[=N]` (0.35.4), `--gloss`, `--natural-gloss`, `--realize-map`, `--guess`, `--without` | | M for the trace trio; `--rule-costs`: frozen; `--without`: supported; rest none | stable (`--rule-costs` frozen) |
+| parse | `--trace[=file]`, `--json`, `--trace-details`, `--rule-costs[=N]` (0.35.4), `--gloss`, `--natural-gloss`, `--realize-map`, `--guess`, `--without` | | M for the trace trio; `--rule-costs`: frozen; `--without`: supported; rest none | stable (`--rule-costs` frozen) |
 | serve | `--project`, `--work-cap`, `--word-timeout-ms`, `--word-mem-cap-mib`, `--guess`, `--timing` | 0.3.1 | M | stable |
 | grammar-health | `--fw-project`, `--stored-analyses`, `--snapshot-out`, `--facts-out`, `--facts-context`, `--facts-light`, `--shadowed`, `--include-selectable` (0.35.1), `--fst`, `--log-guids` | | M for the first group; `--shadowed` planned (motif#438); `--include-selectable`: frozen | stable (`--include-selectable` frozen) |
 | generate | `--request`, `--requests`, `--attested`, `--out`, `--append`, `--max-rows`, `--start-line`, `--trace-all` | 0.29.0 to 0.35.3 | M | stable; `--out`, `--append`, `--max-rows`, `--start-line`, `--trace-all` experimental |
 | analyze-text | `--profile`, `--pack`, `--dictionary`, `--max-suggestion-chars`, `--max-checked-occurrences`, `--max-alternatives`, `--all-readings` | 0.17.0 | none | experimental |
 | dev tooling flags (foma-tools builds) | for `fst-verify`: `--fst-strategy`, `--fst-auto-order`, `--fst-closure-work`, `--fst-structural-work`, `--fst-structural-bytes`, `--fst-closure-depth`, `--fst-derivation-depth`, `--fst-compound-depth`, `--apply-path-cap`, `--apply-candidate-cap`; `--grammar` (`coverage`); `--threshold`, `--full` (`plan-diagram`); `--policy`, `--allow-unproven` (`make-report`); `--words`, `--targets`, `--counts-out`, `--fit-counts`, `--parse-only`, `--keep-capped` (`cost-calibrate`); `recipe-optimize` (and its hidden child): `--seed`, `--candidates`, `--evaluations`, `--elapsed-ns`, `--build-ns`, `--memory-bytes`, `--confirmation-work`, `--reserve-ns`, `--oracle-work-cap`, `--oracle-liveness-net-ms`, `--oracle-memory-ceiling-bytes`, `--search-all-families` | 0.5.0 to 0.24.0 | D | experimental |
 | why-not | `--expect`, `--expect-guid`, `--expect-json`, `--allomorphs`, `--json` | 0.28.0 | M | stable |
-| stats | `--group`, `--kind`, `--object`, `--stratum`, `--direction`, `--word`, `--top`, `--sort`, `--exclude-censored`, `--wide`, `--by-kind`, `--format`, `--cache`, `--out` | 0.14.0 | M (`--group`, `--format`, `--cache`, `--out`) | stable |
+| stats | `--group`, `--kind`, `--object`, `--stratum`, `--direction`, `--word`, `--top`, `--sort`, `--exclude-censored`, `--wide`, `--by-kind`, `--json`, `--cache`, `--out` | 0.14.0 | M (`--group`, `--json`, `--cache`, `--out`) | stable |
 | readings-histogram | `--grammar`, `--limit` | unreleased | Motif caller planned (#396) | experimental |
 | export-hc-xml | `--out`, `--json` | 0.35.7 | D, L | experimental |
 | facts | `--out`, `--context`, `--stats`, `--stats-manifest`, `--light`, `--json` | | M | stable |
 
-## serve ops (protocol 2; `interfaces.serveOps` in `--describe`)
+## serve ops (`pangloss.serve` 3; `interfaces.serveOps` in `--describe`)
 
 | Op | Added | CLI twin | Callers | Level |
 |---|---|---|---|---|
@@ -73,28 +73,35 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 
 ## Formats and schemas alive
 
-| Format | Version | Doc |
-|---|---|---|
-| batch TSV | 5 | [batch-tsv.md](batch-tsv.md) |
-| serve protocol | 2 | [serve-protocol.md](serve-protocol.md) |
-| trace-details | `pangloss.trace-details.v5` default, `pangloss.trace-details.v6` opt-in (`--rule-costs`) | [trace-details.md](trace-details.md) |
-| legacy trace | unversioned | [trace-format.md](trace-format.md) |
-| rejection diagnostics | `pangloss.diagnostic.v1` | [rejection-trace-v1.md](rejection-trace-v1.md) |
-| why-not | `pangloss.whynot.v1`, expect-v1 | [why-not.md](why-not.md) |
-| generate request | schemaVersion 1 | `docs/generation.md` |
-| retire | `pangloss-retire/v1` | `docs/retire-format.md` |
-| parse-analysis | v1 | `docs/parse-analysis-format.md` |
-| grammar-health | 5 | `docs/grammar-diagnostics.md` |
-| stats cache | 13/14, counters 8 | [stats-cache.md](stats-cache.md) |
-| facts | 10, context 1, stats-manifest 2 | `docs/grammar-facts-format.md` |
-| export-hc-xml | `pangloss.export-hc-xml` 1 | [export-hc-xml.md](export-hc-xml.md) |
-| snapshot | version 2, schemaVersion 2 | `docs/snapshot-format.md` |
-| text analysis | | `docs/text-analysis-format.md` |
-| compile error | schema 1 | `docs/compile-errors.md` |
-| error document | `pangloss.error` 1 | [error.md](error.md) |
-| fst-health | 10 | |
-| fst-verify | `pangloss.fst-verify` | |
-| describe | schema_version 1 | this file |
+Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaVersion`. Streams (serve, JSONL rows), the batch TSV and SQLite files declare theirs in `outputSchema` of `--describe`, with their `form`. Input documents (generate request, phonology-examples request, facts context) keep their own `version` fields.
+
+| Format | Schema id | Version | Form | Doc |
+|---|---|---|---|---|
+| batch TSV | `pangloss.batch-tsv` | 5 | tsv | [batch-tsv.md](batch-tsv.md) |
+| serve protocol | `pangloss.serve` | 3 | jsonl | [serve-protocol.md](serve-protocol.md) |
+| trace-details | `pangloss.trace-details` | 7 | json | [trace-details.md](trace-details.md) |
+| trace | `pangloss.trace` | 1 | json | [trace-format.md](trace-format.md) |
+| rejection diagnostics | `pangloss.diagnostic` | 2 | jsonl | [rejection-trace-v1.md](rejection-trace-v1.md) |
+| why-not | `pangloss.whynot`, rows `pangloss.whynot-rows` | 2, 1 | json, jsonl | [why-not.md](why-not.md) |
+| generate rows | `pangloss.generate-rows` | 1 | jsonl | `docs/generation.md` |
+| retire | `pangloss.retire` | 2 | jsonl | `docs/retire-format.md` |
+| grammar-health | `pangloss.grammar-health` | 6 | json | `docs/grammar-diagnostics.md` |
+| compile error | `pangloss.compile-error` | 2 | json | `docs/compile-errors.md` |
+| stats rows | `pangloss.stats` | 1 | jsonl | [stats-cache.md](stats-cache.md) |
+| stats cache | `pangloss.stats-cache` | 13 | sqlite | [stats-cache.md](stats-cache.md) |
+| stats manifest | `pangloss.batch-stats-manifest` | 3 | json | [stats-cache.md](stats-cache.md) |
+| facts | `pangloss-grammar-facts` | 10 | sqlite | `docs/grammar-facts-format.md` |
+| facts result | `pangloss.facts-result` | 1 | json | `docs/grammar-facts-format.md` |
+| export-hc-xml | `pangloss.export-hc-xml` | 1 | json | [export-hc-xml.md](export-hc-xml.md) |
+| snapshot | `pangloss.snapshot` | 3 | json | `docs/snapshot-format.md` |
+| text analysis | `pangloss.text-analysis` | 3 | json | `docs/text-analysis-format.md` |
+| phonology examples | `pangloss.phonology-examples` | 3 | json | |
+| cost-compare | `pangloss.cost-compare` | 1 | json | |
+| readings-histogram | `pangloss.readings-histogram` | 1 | json | |
+| error document | `pangloss.error` | 1 | json | [error.md](error.md) |
+| describe | `pangloss.describe` | 2 | json | this file |
+| fst-health, fst-verify, coverage, plan-diagram, backend-report, recipe-optimize-status | `pangloss.<name>` | see `--describe` | json | [fst-verify.md](fst-verify.md) |
+| parse-analysis | v1 | | | `docs/parse-analysis-format.md` |
 
 ## Which diagnostic output to use
 
@@ -103,7 +110,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 | Why does this word not parse as these morphs? | `why-not` |
 | What did ordinary parsing reject? | `parse` or `batch` with `--trace-rejections` |
 | Everything one word did, structured | `parse --trace-details` |
-| Which rule spent the work budget? | `parse --rule-costs` (trace-details v6) |
+| Which rule spent the work budget? | `parse --rule-costs` (trace-details with `ruleCosts`) |
 | Full unmerged derivation for reading | `parse --trace` |
 
 ## WASM / JS (`pg-wasm`)

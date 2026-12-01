@@ -96,7 +96,12 @@ fn batch(fixture: &Fixture, tag: &str, extra: &[&str]) -> Result<PathBuf, String
     let _turn = METER.lock().unwrap_or_else(|e| e.into_inner());
     let out = fixture.dir.path().join(format!("{tag}.tsv"));
     let path = |p: &Path| p.to_str().unwrap().to_owned();
-    let mut args = vec![path(&fixture.grammar), path(&fixture.words), path(&out)];
+    let mut args = vec![
+        path(&fixture.grammar),
+        path(&fixture.words),
+        "--out".to_owned(),
+        path(&out),
+    ];
     args.extend(extra.iter().map(|a| (*a).to_owned()));
     crate::run_batch(&args).map(|()| out)
 }

@@ -131,7 +131,8 @@ impl CliError {
         }
         if let Ok(value) = serde_json::from_str::<Value>(text) {
             if value["status"] == "compile_error"
-                && value["schema_version"] == 1
+                && value["schema"] == crate::compile_failure::SCHEMA
+                && value["schemaVersion"] == crate::compile_failure::SCHEMA_VERSION
                 && value["issues"].is_array()
             {
                 let message = value["message"]

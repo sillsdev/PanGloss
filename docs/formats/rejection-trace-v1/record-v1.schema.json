@@ -2105,8 +2105,11 @@
         "type": {
           "const": "header"
         },
+        "schema": {
+          "const": "pangloss.diagnostic"
+        },
         "schemaVersion": {
-          "const": "pangloss.diagnostic.v1"
+          "const": 2
         },
         "operation": {
           "enum": [
@@ -2180,6 +2183,7 @@
       },
       "required": [
         "type",
+        "schema",
         "schemaVersion",
         "operation",
         "mode",

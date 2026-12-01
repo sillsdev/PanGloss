@@ -28,9 +28,16 @@ pub(crate) struct CompileIssue {
     fatal: bool,
 }
 
+/// The `schema` id of the compile-error document.
+pub(crate) const SCHEMA: &str = "pangloss.compile-error";
+/// Its `schemaVersion`.
+pub(crate) const SCHEMA_VERSION: u32 = 2;
+
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct CompileFailure {
-    schema_version: u16,
+    schema: &'static str,
+    schema_version: u32,
     status: &'static str,
     path: String,
     message: String,
@@ -155,7 +162,8 @@ impl CompileFailure {
             diagnostics.push(diagnostic);
         }
         Self {
-            schema_version: 1,
+            schema: SCHEMA,
+            schema_version: SCHEMA_VERSION,
             status: "compile_error",
             path: path.into(),
             message,
@@ -208,7 +216,8 @@ impl CompileFailure {
             });
         }
         Self {
-            schema_version: 1,
+            schema: SCHEMA,
+            schema_version: SCHEMA_VERSION,
             status: "compile_error",
             path: path.into(),
             message,
@@ -258,7 +267,8 @@ impl fmt::Display for GrammarLoadError {
 pub(crate) fn command_error(name: &str, message: &str) -> String {
     if serde_json::from_str::<serde_json::Value>(message).is_ok_and(|value| {
         value["status"] == "compile_error"
-            && value["schema_version"] == 1
+            && value["schema"] == SCHEMA
+            && value["schemaVersion"] == SCHEMA_VERSION
             && value["issues"].is_array()
     }) {
         message.into()

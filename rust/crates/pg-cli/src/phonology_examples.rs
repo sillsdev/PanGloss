@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
-/// The only wire version this command reads or writes.
+/// The only request `version` this command reads.
 const WIRE_VERSION: u32 = 2;
 const MAX_EXAMPLES: usize = 500;
 const MAX_ID_CHARS: usize = 128;
@@ -80,7 +80,8 @@ struct Citation {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Response {
-    version: u32,
+    schema: &'static str,
+    schema_version: u32,
     grammar_sha256: String,
     grammar_dependencies: Vec<GrammarDependency>,
     request_sha256: String,
@@ -664,7 +665,8 @@ fn build_response(
         not_started: count_completion(&rows, Completion::NotStarted),
     };
     Ok(Response {
-        version: WIRE_VERSION,
+        schema: crate::formats::PHONOLOGY_EXAMPLES.schema,
+        schema_version: crate::formats::PHONOLOGY_EXAMPLES.schema_version,
         grammar_sha256: sha256_hex(grammar_bytes),
         grammar_dependencies,
         request_sha256: executable_request_sha256(request)?,

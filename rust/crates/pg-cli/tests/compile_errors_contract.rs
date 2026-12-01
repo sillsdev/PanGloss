@@ -40,7 +40,7 @@ fn parse_refusal_is_a_json_stderr_line_and_health_still_writes_findings() {
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .find(|value| value["status"] == "compile_error")
         .expect("standalone compile JSON on stderr");
-    assert_eq!(failure["schema_version"], 1);
+    assert_eq!(failure["schemaVersion"], 2);
     assert!(failure["issues"]
         .as_array()
         .unwrap()
@@ -54,13 +54,14 @@ fn parse_refusal_is_a_json_stderr_line_and_health_still_writes_findings() {
     let health = Command::new(env!("CARGO_BIN_EXE_pangloss"))
         .arg("grammar-health")
         .arg(&grammar_path)
+        .arg("--out")
         .arg(&health_path)
         .output()
         .unwrap();
     assert!(!health.status.success());
     let report: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(health_path).unwrap()).unwrap();
-    assert_eq!(report["schema_version"], 5);
+    assert_eq!(report["schemaVersion"], 6);
     assert!(report["diagnostics"]
         .as_array()
         .unwrap()
@@ -88,6 +89,7 @@ fn import_refuses_fatal_provenance_without_publishing_snapshot() {
     let output = Command::new(env!("CARGO_BIN_EXE_pangloss"))
         .arg("import")
         .arg(&project_path)
+        .arg("--out")
         .arg(&output_path)
         .output()
         .unwrap();

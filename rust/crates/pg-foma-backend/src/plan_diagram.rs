@@ -88,7 +88,9 @@ use crate::plan_interaction_coverage::plan_for_semantics;
 /// This document's own schema version (same discipline as `crate::coverage_ledger::
 /// COVERAGE_LEDGER_SCHEMA_VERSION`/`crate::health::HEALTH_SCHEMA_VERSION`) — bump only on a
 /// wire-incompatible change to `PlanDocument`'s shape.
-pub const PLAN_DIAGRAM_SCHEMA_VERSION: u32 = 1;
+pub const PLAN_DIAGRAM_SCHEMA_VERSION: u32 = 2;
+/// The `schema` id every plan document carries.
+pub const PLAN_DIAGRAM_SCHEMA: &str = "pangloss.plan-diagram";
 
 // Capability verdicts: DiagnosticView + NodeVerdict, the real evaluation's serializable projection.
 
@@ -466,6 +468,8 @@ pub struct PlanDocumentNode {
 /// See this module's top-doc for the full contract.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlanDocument {
+    pub schema: String,
+    #[serde(rename = "schemaVersion")]
     pub schema_version: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
@@ -633,6 +637,7 @@ pub fn build_plan_document_for_plan_with_semantics(
         .collect();
 
     PlanDocument {
+        schema: PLAN_DIAGRAM_SCHEMA.to_string(),
         schema_version: PLAN_DIAGRAM_SCHEMA_VERSION,
         root: plan.root().map(|r| r.to_string()),
         overall_verdict: NodeVerdict::from_decision(&overall),

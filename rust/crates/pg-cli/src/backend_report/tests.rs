@@ -1,7 +1,7 @@
 use super::*;
 #[test]
 fn the_schema_versions_are_pinned_to_the_work_rename() {
-    assert_eq!(BACKEND_REPORT_SCHEMA_VERSION, 6);
+    assert_eq!(BACKEND_REPORT_SCHEMA_VERSION, 7);
     assert_eq!(DETERMINISTIC_SCORE_SCHEMA_VERSION, 3);
 }
 
@@ -321,6 +321,7 @@ fn confirmed_candidate(id: &str, work: u64) -> CandidateReport {
 
 fn sample() -> BackendOptimizationReport {
     BackendOptimizationReport {
+        schema: BACKEND_REPORT_SCHEMA.into(),
         schema_version: BACKEND_REPORT_SCHEMA_VERSION,
         score_schema_version: DETERMINISTIC_SCORE_SCHEMA_VERSION,
         input_hash: "x".into(),

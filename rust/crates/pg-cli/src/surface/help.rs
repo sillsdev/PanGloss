@@ -86,7 +86,12 @@ fn render_command(command: &CommandOut) -> String {
         let _ = write!(
             out,
             "\nOutput schemas: {}\n",
-            command.output_schema.join(", ")
+            command
+                .output_schema
+                .iter()
+                .map(|f| format!("{} v{}", f.schema, f.schema_version))
+                .collect::<Vec<_>>()
+                .join(", ")
         );
     }
     if !command.exit_codes.is_empty() {

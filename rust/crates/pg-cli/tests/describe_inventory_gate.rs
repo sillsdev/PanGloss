@@ -10,19 +10,10 @@ const BIN: &str = env!("CARGO_BIN_EXE_pangloss");
 const LEVELS: &[&str] = &["experimental", "stable", "frozen"];
 const VALUE_FORMS: &[&str] = &["required", "optional", "none"];
 
-/// Positionals that name an output. #540 (slice S8a) turns each into an `--out`-style flag; delete the entry in the same change. Any other positional named `out*` fails the gate.
+/// Positionals that name an output and are not yet an `--out` flag. Any other positional named `out*` fails the gate.
 const OUTPUT_POSITIONALS_UNTIL_540: &[(&str, &str)] = &[
-    ("batch", "out.tsv"),
-    ("fst-health", "out.json?"),
-    ("grammar-health", "out.json?"),
-    ("coverage", "out.json?"),
-    ("plan-diagram", "out?"),
-    ("make-report", "out.md"),
-    ("import", "out.json"),
     ("phonology-examples", "out.json?"),
-    ("recipe-optimize", "out-dir"),
     ("__recipe-optimize-child", "out-dir"),
-    ("why-not", "output.jsonl?"),
 ];
 
 /// Documented flags a default build does not compile.
@@ -294,8 +285,8 @@ fn inventory_names_every_command_serve_op_and_schema_id() {
         if !inventory.contains(&format!("`{name}`")) {
             missing.insert(format!("command {name}"));
         }
-        for id in c["outputSchema"].as_array().unwrap() {
-            let id = id.as_str().unwrap();
+        for format in c["outputSchema"].as_array().unwrap() {
+            let id = format["schema"].as_str().unwrap();
             if !inventory.contains(id) {
                 missing.insert(format!("schema id {id} (of {name})"));
             }
@@ -308,7 +299,7 @@ fn inventory_names_every_command_serve_op_and_schema_id() {
     }
     for id in [
         doc["interfaces"]["whyNot"]["schema"].as_str().unwrap(),
-        "pangloss.diagnostic.v1",
+        "pangloss.diagnostic",
     ] {
         if !inventory.contains(id) {
             missing.insert(format!("schema id {id}"));
@@ -335,8 +326,8 @@ fn output_schema_ids_are_documented_under_docs_formats() {
         }
     }
     for c in commands(&doc) {
-        for id in c["outputSchema"].as_array().unwrap() {
-            let id = id.as_str().unwrap();
+        for format in c["outputSchema"].as_array().unwrap() {
+            let id = format["schema"].as_str().unwrap();
             assert!(
                 corpus.contains(id),
                 "{id} (output of {}) is in no docs/formats file",
@@ -499,4 +490,156 @@ fn inventory_documents_the_exit_table_and_the_shared_error_codes() {
             );
         }
     }
+}
+
+fn kat_snapshot() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../docs/divergences/evidence/071/kat-snapshot.json")
+}
+
+fn run_json(args: &[&std::ffi::OsStr]) -> Value {
+    let out = Command::new(BIN).args(args).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{args:?} is not JSON: {e}"))
+}
+
+fn run_json_file(args: &[&std::ffi::OsStr], file: &Path) -> Value {
+    let out = Command::new(BIN).args(args).output().unwrap();
+    assert!(out.status.success(), "{args:?}");
+    serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+}
+
+fn assert_envelope(what: &str, doc: &Value) {
+    let schema = doc["schema"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{what} carries no `schema`: {doc}"));
+    assert!(schema.starts_with("pangloss."), "{what}: {schema}");
+    assert!(
+        doc["schemaVersion"].as_u64().is_some_and(|v| v >= 1),
+        "{what} carries no integer `schemaVersion`: {doc}"
+    );
+}
+
+#[test]
+fn every_json_document_carries_schema_and_schema_version() {
+    let kat = kat_snapshot();
+    let kat = kat.as_os_str();
+    let os = |s: &'static str| std::ffi::OsStr::new(s);
+    let dir = std::env::temp_dir().join(format!("pg-envelope-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let facts = dir.join("facts.sqlite");
+    let context = dir.join("context.json");
+    std::fs::write(
+        &context,
+        r#"{"format":"pangloss-facts-context","version":1,"baselineToken":{"id":"envelope"},"inputKind":"baseline","dryRunDigest":null}"#,
+    )
+    .unwrap();
+    let expect = dir.join("expect.json");
+    std::fs::write(
+        &expect,
+        r#"[[[{"guid":{"entry_guid":"00000000-0000-0000-0000-000000000030","msa_guid":"00000000-0000-0000-0000-000000000032"}}]]]"#,
+    )
+    .unwrap();
+    let docs = [
+        ("--describe", run_json(&[os("--describe")])),
+        ("parse --trace --json", {
+            let trace = dir.join("trace.json");
+            let arg = std::ffi::OsString::from(format!("--trace={}", trace.display()));
+            run_json_file(
+                &[os("parse"), kat, os("kad"), arg.as_os_str(), os("--json")],
+                &trace,
+            )
+        }),
+        (
+            "parse --trace-details",
+            run_json(&[
+                os("parse"),
+                kat,
+                os("kad"),
+                os("--trace"),
+                os("--json"),
+                os("--trace-details"),
+            ]),
+        ),
+        (
+            "why-not --json",
+            run_json(&[
+                os("why-not"),
+                kat,
+                os("kad"),
+                os("--expect-json"),
+                expect.as_os_str(),
+                os("--json"),
+            ]),
+        ),
+        ("grammar-health", run_json(&[os("grammar-health"), kat])),
+        (
+            "facts --json",
+            run_json(&[
+                os("facts"),
+                kat,
+                os("--out"),
+                facts.as_os_str(),
+                os("--context"),
+                context.as_os_str(),
+                os("--json"),
+            ]),
+        ),
+        (
+            "export-hc-xml --json",
+            run_json(&[
+                os("export-hc-xml"),
+                kat,
+                os("--out"),
+                dir.join("kat.xml").as_os_str(),
+                os("--json"),
+            ]),
+        ),
+    ];
+    for (what, doc) in &docs {
+        assert_envelope(what, doc);
+    }
+    let error = Command::new(BIN)
+        .args(["parse", "--json", "--no-such-flag"])
+        .output()
+        .unwrap();
+    assert_eq!(error.status.code(), Some(2));
+    assert_envelope(
+        "error document",
+        &serde_json::from_slice(&error.stdout).unwrap(),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn every_output_schema_row_names_a_schema_and_version_and_streams_say_their_form() {
+    let doc = describe();
+    assert_envelope("--describe", &doc);
+    let mut forms = BTreeSet::new();
+    for c in commands(&doc) {
+        for format in c["outputSchema"].as_array().unwrap() {
+            assert!(
+                format["schema"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("pangloss")),
+                "{}: {format}",
+                c["name"]
+            );
+            assert!(format["schemaVersion"].as_u64().is_some(), "{format}");
+            forms.insert(format["form"].as_str().unwrap().to_string());
+        }
+    }
+    for form in ["json", "jsonl", "tsv", "sqlite"] {
+        assert!(forms.contains(form), "no command declares a {form} output");
+    }
+    let serve = commands(&doc)
+        .iter()
+        .find(|c| c["name"] == "serve")
+        .unwrap();
+    assert_eq!(serve["outputSchema"][0]["form"], "jsonl");
+    assert_eq!(doc["interfaces"]["serve"]["form"], "jsonl");
 }

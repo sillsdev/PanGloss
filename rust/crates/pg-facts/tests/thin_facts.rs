@@ -1871,11 +1871,11 @@ fn unsupported_context_and_snapshot_versions_publish_nothing() {
         Err(FactsError::UnsupportedContextVersion(2))
     ));
     let mut snapshot_v2: serde_json::Value = serde_json::from_slice(&source).unwrap();
-    snapshot_v2["version"] = serde_json::json!(3);
+    snapshot_v2["schemaVersion"] = serde_json::json!(4);
     let snapshot_v2 = serde_json::to_vec(&snapshot_v2).unwrap();
     assert!(matches!(
         build(&output, &snapshot_v2, context()),
-        Err(FactsError::UnsupportedSnapshotVersion(3))
+        Err(FactsError::UnsupportedSnapshotVersion(4))
     ));
     assert!(!output.exists());
 }
@@ -1886,7 +1886,7 @@ fn non_snapshot_json_is_rejected_before_publication() {
     let output = temp.path().join("facts.sqlite");
     let mut wrong_format: serde_json::Value =
         serde_json::from_slice(&snapshot().to_json().into_bytes()).unwrap();
-    wrong_format["format"] = serde_json::json!("other");
+    wrong_format["schema"] = serde_json::json!("other");
     let wrong_format = serde_json::to_vec(&wrong_format).unwrap();
     assert!(matches!(
         build(&output, &wrong_format, context()),
@@ -2823,8 +2823,8 @@ fn write_exported_stats_run_mode(compact: bool) -> ExportedStatsRun {
     ];
     let word_bytes = serde_json::to_vec(&words).unwrap();
     let manifest = serde_json::json!({
-        "format": "pangloss-batch-stats-manifest",
-        "version": 2,
+        "schema": "pangloss.batch-stats-manifest",
+        "schemaVersion": 3,
         "source": {
             "kind": "snapshot",
             "source_sha256": pg_assess::source_sha256(&source),

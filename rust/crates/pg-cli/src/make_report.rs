@@ -610,9 +610,10 @@ pub fn run_make_report(args: &[String]) -> Result<(), String> {
     let pack_path = cli.value("--pack").map(str::to_string);
     let policy_path = cli.value("--policy").map(str::to_string);
     let allow_unproven = cli.has("--allow-unproven");
-    let [grammar_path, out_path] = cli.positionals() else {
-        unreachable!("the parser enforces make-report's two positionals");
+    let [grammar_path] = cli.positionals() else {
+        unreachable!("the parser enforces make-report's one positional");
     };
+    let out_path = cli.value("--out");
 
     let (grammar, warnings) = crate::load_grammar(grammar_path)?;
     crate::print_grammar_warnings(&warnings);
@@ -763,7 +764,7 @@ pub fn run_make_report(args: &[String]) -> Result<(), String> {
         &grammar_id,
         grammar_path,
         &grammar_sha256,
-        out_path,
+        out_path.unwrap_or("stdout"),
         &policy,
         &verdict,
         fst_health.as_ref(),
@@ -780,9 +781,13 @@ pub fn run_make_report(args: &[String]) -> Result<(), String> {
         &not_tested,
     );
 
-    fs::write(out_path, &report_md).map_err(|e| format!("write {out_path}: {e}"))?;
+    match out_path {
+        Some(path) => fs::write(path, &report_md).map_err(|e| format!("write {path}: {e}"))?,
+        None => print!("{report_md}"),
+    }
     eprintln!(
-        "make-report complete: {out_path} -- readiness={}, capability={:?}, trust={}",
+        "make-report complete: {} -- readiness={}, capability={:?}, trust={}",
+        out_path.unwrap_or("stdout"),
         verdict.tier.label(),
         verdict.capability,
         if verdict.trust.is_unproven() {

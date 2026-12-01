@@ -1,7 +1,7 @@
 //! Why-not (constrained parse), Motif #386: parse one word along GIVEN morph candidates and report
 //! the first failing constraint instead of searching every path.
 //!
-//! The types, input validation and wire shape (`pangloss.whynot.v1`, `docs/formats/why-not.md`)
+//! The types, input validation and wire shape (`pangloss.whynot` version 2, `docs/formats/why-not.md`)
 //! are what a consumer codes against; [`why_not`] validates its input and answers each candidate
 //! with `engine`. Vocabulary is the
 //! rejection-diagnostics v1 vocabulary (`docs/formats/rejection-trace-v1.md`): `hc_reason` carries
@@ -22,7 +22,10 @@ use pg_rules::trace::FailureReason;
 use crate::Morpher;
 
 /// The wire schema identifier written as `schema` in every report.
-pub const SCHEMA: &str = "pangloss.whynot.v1";
+pub const SCHEMA: &str = "pangloss.whynot";
+
+/// The wire schema version written as `schemaVersion` in every report.
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// FieldWorks identities of one expected morph, as the rejection-diagnostics v1 selector spells them.
 /// Both are optional: HC ids are the required identity, GUIDs are filled in when the caller holds
@@ -498,8 +501,10 @@ impl TryFrom<CandidateWire> for CandidateResult {
 
 /// The whole answer: one result per candidate in input order, and the best candidate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WhyNotReport {
     pub schema: String,
+    pub schema_version: u32,
     pub word: String,
     pub results: Vec<CandidateResult>,
     pub best: Option<usize>,
@@ -921,6 +926,7 @@ pub fn why_not(
     let best = select_best(&results);
     Ok(WhyNotReport {
         schema: SCHEMA.to_string(),
+        schema_version: SCHEMA_VERSION,
         word: req.word.to_string(),
         results,
         best,

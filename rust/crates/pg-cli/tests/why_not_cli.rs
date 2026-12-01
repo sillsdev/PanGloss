@@ -38,7 +38,8 @@ fn json(args: &[&str]) -> Value {
 #[test]
 fn a_single_candidate_still_returns_one_result() {
     let v = json(&["--expect", "le1,le2"]);
-    assert_eq!(v["schema"], "pangloss.whynot.v1");
+    assert_eq!(v["schema"], "pangloss.whynot");
+    assert_eq!(v["schemaVersion"], 2);
     assert_eq!(v["word"], "ata");
     assert_eq!(v["results"].as_array().unwrap().len(), 1);
     let r = &v["results"][0];
@@ -111,7 +112,7 @@ fn expect_json_reads_a_file_and_stdin() {
 #[test]
 fn input_errors_exit_nonzero_with_a_reason() {
     let cases: &[(&[&str], &str)] = &[
-        (&[], "at least one candidate"),
+        (&[], "the second argument is the suite's queries file"),
         (&["--expect", "nope"], "unknown morpheme id nope"),
         (&["--expect", "le1,,le2"], "morpheme id is empty"),
         (&["--expect", "le1|"], "morpheme id is empty"),
@@ -216,7 +217,7 @@ fn describe_lists_why_not_with_its_flags() {
     }
     assert_eq!(
         cmd["positionals"],
-        serde_json::json!(["grammar", "word|queries.jsonl", "output.jsonl?"])
+        serde_json::json!(["grammar", "word|queries.jsonl"])
     );
 }
 
@@ -474,6 +475,7 @@ fn the_suite_runner_writes_one_row_per_query_in_the_suite_shape() {
         .arg("why-not")
         .arg(data("trace-family.xml"))
         .arg(&queries)
+        .arg("--out")
         .arg(&out)
         .output()
         .unwrap();
@@ -513,6 +515,7 @@ fn the_suite_fixture_adhoc_prohibition_row_matches_by_result_and_asserted_failur
         .arg("why-not")
         .arg(dir.join("grammar.xml"))
         .arg(dir.join("queries.jsonl"))
+        .arg("--out")
         .arg(&out)
         .output()
         .unwrap();
@@ -795,7 +798,7 @@ fn suite_mode_refuses_json_and_expect_flags() {
     let o = Command::new(BIN)
         .arg("why-not")
         .arg(data("trace-family.xml"))
-        .args(["q.jsonl", "o.jsonl", "--json"])
+        .args(["q.jsonl", "--out", "o.jsonl", "--json"])
         .output()
         .unwrap();
     assert!(!o.status.success());
@@ -807,7 +810,7 @@ fn describe_declares_the_why_not_capability() {
     let o = Command::new(BIN).arg("--describe").output().unwrap();
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
     let c = &v["interfaces"]["whyNot"];
-    assert_eq!(c["schema"], "pangloss.whynot.v1", "{v}");
+    assert_eq!(c["schema"], "pangloss.whynot", "{v}");
     assert_eq!(c["ids"], "grammar-xml");
     assert_eq!(c["suiteRows"], true);
     assert_eq!(c["expectGuidChoices"], true, "{v}");

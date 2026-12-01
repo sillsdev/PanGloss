@@ -1,16 +1,20 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "pangloss.whynot.v1 report",
+  "title": "pangloss.whynot report",
   "type": "object",
   "required": [
     "schema",
+    "schemaVersion",
     "word",
     "results",
     "best"
   ],
   "properties": {
     "schema": {
-      "const": "pangloss.whynot.v1"
+      "const": "pangloss.whynot"
+    },
+    "schemaVersion": {
+      "const": 2
     },
     "word": {
       "type": "string",

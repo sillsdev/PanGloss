@@ -7,7 +7,7 @@ inventory with versions and callers. Usage lines below were checked against
 
 ## Discovering the CLI's own surface
 
-`pangloss --describe` (or `pangloss describe`) prints every subcommand and flag that `main.rs`
+`pangloss --describe` prints every subcommand and flag that `main.rs`
 dispatches on as JSON, including hidden internal subcommands (marked `"hidden": true`). Use it to
 pin an external test double to the real CLI surface instead of to prose documentation.
 
@@ -38,7 +38,7 @@ For one-word diagnostics as a single JSON document, including the trace, result,
 existing timing statistics:
 
 ```
-pangloss parse <grammar> <word> --trace --trace-format=json --trace-details
+pangloss parse <grammar> <word> --trace --json --trace-details
 ```
 
 This mode is explicit and handles one word per invocation. Its JSON search envelope carries
@@ -50,7 +50,7 @@ the envelope and timing semantics.
 The only engine `batch` runs by default is HermitCrab.
 
 ```
-pangloss batch <grammar> <words.txt> <out.tsv> [--work-cap N|unbounded] [--word-timeout-ms N] [--threads N] [--analyses analyses.jsonl]
+pangloss batch <grammar> <words.txt> --out <out.tsv> [--work-cap N|unbounded] [--word-timeout-ms N] [--threads N] [--analyses analyses.jsonl]
 ```
 
 For approved-analysis comparison, add `--analyses analyses.jsonl` to retain ordered source
@@ -84,7 +84,7 @@ batch or exhaust memory. Supervise each word in a child process when per-word co
 required, and report killed words as incomplete.
 
 ```text
-pangloss batch grammar.xml words.txt out.tsv --engine=fst --threads 1 --work-cap unbounded --word-mem-cap-mib 0 --capture-cap-mib unbounded --guess=false
+pangloss batch grammar.xml words.txt --out out.tsv --engine=fst --threads 1 --work-cap unbounded --word-mem-cap-mib 0 --capture-cap-mib unbounded --guess=false
 ```
 
 This path refuses unadmitted grammars without fallback and appends engine and completion metadata.
@@ -140,7 +140,7 @@ Serve flags: `--work-cap N|unbounded`, `--word-mem-cap-mib N`, `--word-timeout-m
 ## Import a grammar
 
 ```
-pangloss import <project.fwdata> <out.json>
+pangloss import <project.fwdata> --out <out.json>
 ```
 
 This writes the intermediate pg-snapshot JSON for inspection or faster reloads. See
@@ -153,7 +153,7 @@ reports identify expensive object kinds, rules that repeatedly produce nothing, 
 manufacture forms with no lexical root.
 
 ```powershell
-pangloss batch <grammar> <words.txt> out.tsv --stats --threads 1 --word-timeout-ms 1000 --cache <cache.sqlite3>
+pangloss batch <grammar> <words.txt> --out out.tsv --stats --threads 1 --word-timeout-ms 1000 --cache <cache.sqlite3>
 pangloss stats <grammar> --cache <cache.sqlite3> --group group
 pangloss stats <grammar> --cache <cache.sqlite3> --group never-fires
 pangloss stats <grammar> --cache <cache.sqlite3> --group object --sort no-root

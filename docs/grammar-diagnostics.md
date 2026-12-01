@@ -1,6 +1,6 @@
 # Grammar diagnostics
 
-`pangloss grammar-health <grammar> [<out.json>] [--fw-project <project>] [--log-guids]
+`pangloss grammar-health <grammar> [--out <out.json>] [--fw-project <project>] [--log-guids]
 [--stored-analyses bounded|all|off] [--shadowed [--include-selectable]] [--fst] [--snapshot-out <snapshot.json>]
 [--facts-out <facts.sqlite> --facts-context <context.json> [--facts-light]]` reports problems in a grammar that its author should fix in
 FieldWorks. This document explains how each
@@ -207,20 +207,21 @@ It is off by default, needs no parse, and changes no other finding.
   verdicts are not yet replayed against C# HermitCrab.
 
 ```
-pangloss grammar-health project.fwdata report.json --shadowed
+pangloss grammar-health project.fwdata --out report.json --shadowed
 ```
 
 ## Report format
 
-### JSON (schema version 5)
+### JSON (`pangloss.grammar-health`, schemaVersion 6)
 
-Written to `<out.json>`, or to stdout when no output path is given. Version 5 adds FST labels and their retained-construct reasons to diagnostic and summary rows, plus explicit FST-inspection status. It retains version 4's owned advice and navigation. Consumers must explicitly support the schema version; PanGloss's reader rejects other versions and inconsistent counts or navigation. The current producer writes `locale: en`. Readers preserve the producing tag's text and nonblank locale rather than comparing wording with their own catalog.
+Written to `--out <path>`, or to stdout when `--out` is absent. Version 5 added FST labels and their retained-construct reasons to diagnostic and summary rows, plus explicit FST-inspection status. It retains version 4's owned advice and navigation. Consumers must explicitly support the schema version; PanGloss's reader rejects other versions and inconsistent counts or navigation. The current producer writes `locale: en`. Readers preserve the producing tag's text and nonblank locale rather than comparing wording with their own catalog.
 
 Illustrative excerpt (background text is abbreviated):
 
 ```json
 {
-  "schema_version": 5,
+  "schema": "pangloss.grammar-health",
+  "schemaVersion": 6,
   "fst_checked": false,
   "fst_check_error": null,
   "locale": "en",

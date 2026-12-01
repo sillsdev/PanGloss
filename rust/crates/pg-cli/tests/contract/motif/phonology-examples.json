@@ -83,7 +83,8 @@
                 "workSteps": "integer"
               }
             ],
-            "version": 2
+            "schema": "pangloss.phonology-examples",
+            "schemaVersion": 3
           }
         }
       },

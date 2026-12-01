@@ -225,7 +225,8 @@ fn result_binds_the_grammar_and_request_bytes() {
         &request(vec![good_example()]),
     );
     let out = execute(&run).unwrap();
-    assert_eq!(out["version"], 2);
+    assert_eq!(out["schema"], "pangloss.phonology-examples");
+    assert_eq!(out["schemaVersion"], 3);
     assert_eq!(
         out["grammarSha256"],
         sha256_hex(&fs::read(&run.grammar).unwrap())

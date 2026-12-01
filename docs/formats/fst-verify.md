@@ -1,6 +1,6 @@
 # FST verification evidence, version 1
 
-`pangloss fst-verify <grammar> <words> [--out <tsv>] [--json <path>]` compares
+`pangloss fst-verify <grammar> <words> [--out <tsv>] [--report-out <path>]` compares
 the FST propose/peel/HC-confirm pipeline with plain Rust HermitCrab search.
 It requires a build with `foma-tools`. This is a comparison of two Rust
 pipelines, not a C# oracle replay or a linguistic correctness certificate.
@@ -32,8 +32,8 @@ difference arrays because partial analyses cannot establish a mismatch.
 
 ## JSON
 
-`--json` writes a document with `schema: "pangloss.fst-verify"` and
-`schema_version: 1`. `rows` contains every occurrence, its zero-based `index`,
+`--report-out` writes a document with `schema: "pangloss.fst-verify"` and
+`schemaVersion: 2`. `rows` contains every occurrence, its zero-based `index`,
 the four TSV fields, `hc_status`, `fst_status`, and each engine's raw analysis
 count (diagnostic only). `hc_analyses` and `fst_analyses` retain the full
 identity multiplicities from the shared differential driver; on incomparable

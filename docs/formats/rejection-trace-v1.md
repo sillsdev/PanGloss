@@ -46,7 +46,8 @@ exact and a caller making distinct passes can supply a pass ID for each invocati
 
 ```json
 {
-  "schemaVersion": "pangloss.diagnostic.v1",
+  "schema": "pangloss.diagnostic",
+  "schemaVersion": 2,
   "spellingPolicy": "exact",
   "passId": "original",
   "targets": [{"row": 0, "requestId": "example"}]

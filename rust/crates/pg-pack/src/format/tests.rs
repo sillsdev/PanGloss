@@ -94,7 +94,7 @@ fn read_pack_rejects_manifest_v8_with_stale_embedded_health_schema_v6() {
 
     let mut stale_value: serde_json::Value =
         serde_json::from_str(&manifest.to_canonical_json()).expect("valid manifest JSON");
-    stale_value["fst_health"]["schema_version"] = serde_json::json!(6);
+    stale_value["fst_health"]["schemaVersion"] = serde_json::json!(6);
     let stale_json = serde_json::to_string_pretty(&stale_value)
         .expect("stale health JSON serialization must succeed");
     let current_json_len = manifest.to_canonical_json().len();

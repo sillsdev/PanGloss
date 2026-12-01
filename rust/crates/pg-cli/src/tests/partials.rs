@@ -8,6 +8,7 @@ fn partials_bounds_are_checked_before_loading_files() {
             let mut args = vec![
                 "unused.xml".into(),
                 "unused.txt".into(),
+                "--out".into(),
                 "unused.tsv".into(),
             ];
             if flags.is_empty() {

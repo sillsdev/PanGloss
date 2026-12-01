@@ -11,7 +11,7 @@ use pg_parse::why_not::{
 use pg_parse::Morpher;
 use pg_stats::WorkCap;
 
-pub(crate) const USAGE: &str = "usage: why-not <grammar> <word> (--expect <spec> | --expect-guid <spec> | --expect-json <file|->)... [--allomorphs <spec>] [--json] [--work-cap N|unbounded] [--word-timeout-ms N]\n       why-not <grammar> <queries.jsonl> <output.jsonl> [--work-cap N|unbounded] [--word-timeout-ms N]";
+pub(crate) const USAGE: &str = "usage: why-not <grammar> <word> (--expect <spec> | --expect-guid <spec> | --expect-json <file|->)... [--allomorphs <spec>] [--json] [--work-cap N|unbounded] [--word-timeout-ms N]\n       why-not <grammar> <queries.jsonl> [--out <output.jsonl>] [--work-cap N|unbounded] [--word-timeout-ms N]  (no --expect flags: the suite form)";
 
 /// One candidate before its ids are resolved against a grammar.
 enum Spec {
@@ -34,7 +34,8 @@ struct Parsed {
     word: String,
     specs: Vec<Spec>,
     /// A third positional: the suite runner's output file.
-    suite_output: Option<String>,
+    suite: bool,
+    out: Option<String>,
     json: bool,
     work_cap: WorkCap,
     word_timeout: Option<Duration>,
@@ -196,32 +197,27 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
     for source in &json_sources {
         specs.extend(read_expect_json(source)?.into_iter().map(Spec::Json));
     }
-    let (grammar, word, suite_output) = match positional[..] {
-        [grammar, queries, output] if specs.is_empty() => {
-            (grammar, queries, Some(output.to_string()))
-        }
-        [grammar, word] => (grammar, word, None),
-        _ => {
-            return Err(crate::cli_args::usage(
-                "three arguments are the suite form, which takes no --expect flags",
-            ))
-        }
+    let [grammar, word] = positional[..] else {
+        unreachable!("the parser enforces why-not's two positionals");
     };
-    if suite_output.is_some() && (json || !specs.is_empty()) {
+    let out = cli.value("--out").map(str::to_string);
+    let suite = specs.is_empty();
+    if suite && json {
         return Err(crate::cli_error::usage(format!(
-            "the suite form takes no --json or --expect flags: its output file is JSONL already\n{USAGE}"
+            "the suite form (no --expect flags) takes no --json: its output is JSONL already\n{USAGE}"
         )));
     }
-    if suite_output.is_none() && specs.is_empty() {
+    if !suite && out.is_some() {
         return Err(crate::cli_error::usage(format!(
-            "why-not needs at least one candidate: --expect, --expect-guid or --expect-json\n{USAGE}"
+            "--out is for the suite form, which takes no --expect flags\n{USAGE}"
         )));
     }
     Ok(Parsed {
         grammar: grammar.to_string(),
         word: word.to_string(),
         specs,
-        suite_output,
+        suite,
+        out,
         json,
         work_cap,
         word_timeout,
@@ -288,12 +284,12 @@ pub(crate) fn run_why_not(args: &[String]) -> Result<(), String> {
     let (grammar, warnings) = crate::load_grammar(&parsed.grammar)?;
     crate::print_grammar_warnings(&warnings);
     let morpher = why_not_morpher(&grammar, parsed.work_cap, parsed.word_timeout);
-    if let Some(output) = parsed.suite_output {
+    if parsed.suite {
         return crate::why_not_suite::run_suite(
             &grammar,
             &morpher,
             std::path::Path::new(&parsed.word),
-            std::path::Path::new(&output),
+            parsed.out.as_deref().map(std::path::Path::new),
         );
     }
 

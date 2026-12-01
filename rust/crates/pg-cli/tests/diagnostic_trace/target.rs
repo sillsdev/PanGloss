@@ -7,7 +7,7 @@ use super::{event, run, success, trace_parse, GRAMMAR};
 
 const SNAPSHOT: &str =
     include_str!("../../../../../docs/divergences/evidence/071/kat-snapshot.json");
-const SCHEMA: &str = "pangloss.diagnostic.v1";
+const SCHEMA: &str = "pangloss.diagnostic";
 const ROOT: &str = "kkt";
 const SUFFIXED: &str = "kkaas";
 
@@ -78,7 +78,8 @@ fn selected_with_search(
     fs::write(
         &request,
         json!({
-            "schemaVersion": SCHEMA,
+            "schema": SCHEMA,
+            "schemaVersion": 2,
             "targets": [{"row": 0, "requestId": "target-fixture", "selector": selector}]
         })
         .to_string(),

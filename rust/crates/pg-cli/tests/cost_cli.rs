@@ -39,6 +39,7 @@ fn batch(tag: &str, extra: &[&str]) -> (PathBuf, Vec<Vec<String>>) {
         "batch",
         grammar.to_str().unwrap(),
         words.to_str().unwrap(),
+        "--out",
         out.to_str().unwrap(),
     ];
     if !extra.contains(&"--threads") {
@@ -115,6 +116,7 @@ fn phase_marks_leave_the_rows_alone_and_need_one_thread() {
         "batch",
         grammar.to_str().unwrap(),
         words.to_str().unwrap(),
+        "--out",
         dir.join("out.tsv").to_str().unwrap(),
         "--threads",
         "2",
@@ -186,6 +188,7 @@ fn cost_column_with_stats_is_refused() {
         "batch",
         grammar.to_str().unwrap(),
         words.to_str().unwrap(),
+        "--out",
         dir.join("out.tsv").to_str().unwrap(),
         "--cost-column",
         "--stats",
@@ -298,7 +301,7 @@ fn a_default_build_has_no_cost_calibrate_and_describes_cost_compare() {
     assert!(!String::from_utf8_lossy(&output.stderr).contains("  cost-calibrate  "));
 
     let doc: Value = serde_json::from_slice(&pangloss(&["--describe"]).stdout).unwrap();
-    assert_eq!(doc["interfaces"]["batchTsv"], 5);
+    assert_eq!(doc["interfaces"]["batchTsv"]["schemaVersion"], 5);
     let names: Vec<&str> = doc["commands"]
         .as_array()
         .unwrap()

@@ -18,8 +18,8 @@ use serde::Deserialize;
 
 use crate::{FactsError, ProducerIdentity};
 
-const FORMAT: &str = "pangloss-batch-stats-manifest";
-const VERSION: u32 = 2;
+const SCHEMA: &str = crate::STATS_MANIFEST_SCHEMA;
+const SCHEMA_VERSION: u32 = crate::STATS_MANIFEST_FORMAT_VERSION;
 const LOGICAL_COUNTERS: [&str; 7] = [
     "attempts",
     "work",
@@ -77,8 +77,9 @@ pub(crate) struct StatsProjection {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
-    format: String,
-    version: u32,
+    schema: String,
+    #[serde(rename = "schemaVersion")]
+    schema_version: u32,
     #[serde(default)]
     profile: pg_stats::StatsProfile,
     source: ManifestSource,
@@ -386,10 +387,10 @@ fn validate_manifest_context(
     manifest: &Manifest,
     expected: &StatsExpectation<'_>,
 ) -> Result<(), FactsError> {
-    if manifest.format != FORMAT || manifest.version != VERSION {
+    if manifest.schema != SCHEMA || manifest.schema_version != SCHEMA_VERSION {
         return Err(FactsError::StatsContextMismatch(format!(
             "unsupported stats manifest identity {} version {}",
-            manifest.format, manifest.version
+            manifest.schema, manifest.schema_version
         )));
     }
     if manifest.source.kind != "snapshot"
@@ -1909,8 +1910,8 @@ mod tests {
 
     fn manifest_value() -> serde_json::Value {
         serde_json::json!({
-            "format": FORMAT,
-            "version": VERSION,
+            "schema": SCHEMA,
+            "schemaVersion": SCHEMA_VERSION,
             "source": {
                 "kind": "snapshot",
                 "source_sha256": SOURCE_SHA256,
@@ -2171,7 +2172,7 @@ mod tests {
         ));
 
         let mut stale_version = fixture_manifest();
-        stale_version.version += 1;
+        stale_version.schema_version += 1;
         assert!(matches!(
             validate_manifest_context(&stale_version, &expectation()),
             Err(FactsError::StatsContextMismatch(_))

@@ -7,6 +7,7 @@
         "batch",
         "{scratch}/kat-snapshot.json",
         "{scratch}/words.txt",
+        "--out",
         "{scratch}/out.tsv",
         "--work-cap",
         "unbounded",

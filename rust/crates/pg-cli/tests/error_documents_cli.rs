@@ -102,7 +102,7 @@ fn a_grammar_that_does_not_compile_nests_the_compile_report() {
     let doc = error_document(&out, "why-not");
     assert_eq!(doc["code"], "grammar_load_failed");
     assert_eq!(doc["detail"]["status"], "compile_error");
-    assert_eq!(doc["detail"]["schema_version"], 1);
+    assert_eq!(doc["detail"]["schemaVersion"], 2);
     let line = stderr(&out);
     let report: Value = serde_json::from_str(line.lines().last().unwrap()).unwrap();
     assert_eq!(report, doc["detail"], "stderr keeps the compile report");
@@ -198,7 +198,7 @@ fn batch_flag_conflicts_and_a_start_past_the_words_exit_2() {
         &["--threads", "2", "--prefilter", "bogus"],
     ];
     for flags in conflicts {
-        let mut argv = vec!["batch", &grammar, &words, &out_path];
+        let mut argv = vec!["batch", &grammar, &words, "--out", &out_path];
         argv.extend_from_slice(flags);
         let out = run(&argv);
         assert_eq!(out.status.code(), Some(2), "{flags:?}: {}", stderr(&out));

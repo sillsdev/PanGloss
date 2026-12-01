@@ -98,7 +98,8 @@ fn schema_five_supplies_owned_advice_for_every_registered_code() {
         };
         let value =
             serde_json::to_value(GrammarHealthReport::new(vec![diagnostic]).unwrap()).unwrap();
-        assert_eq!(value["schema_version"], 5);
+        assert_eq!(value["schema"], "pangloss.grammar-health");
+        assert_eq!(value["schemaVersion"], 6);
         assert_eq!(value["locale"], "en");
         let finding = &value["diagnostics"][0];
         assert!(
@@ -200,11 +201,12 @@ use crate::grammar_health_presentation::fieldworks_link_from_identity;
 use pg_shape::ShapeBuilder;
 
 #[test]
-fn grammar_health_report_uses_v5_envelope() {
+fn grammar_health_report_uses_the_schema_envelope() {
     let report = GrammarHealthReport::new(Vec::new()).expect("empty report is valid");
     let json = serde_json::to_value(report).expect("report serializes");
 
-    assert_eq!(json["schema_version"], 5);
+    assert_eq!(json["schema"], "pangloss.grammar-health");
+    assert_eq!(json["schemaVersion"], 6);
     assert!(json["fieldworks_project"].is_object());
     assert!(json["summary"].is_array());
     assert!(json["diagnostics"].is_array());
@@ -1447,7 +1449,7 @@ fn an_empty_report_remains_valid() {
     assert_eq!(render_log(&report, false), "");
     let json = render_json(&report).expect("empty report serializes");
     let report: serde_json::Value = serde_json::from_str(&json).expect("versioned report");
-    assert_eq!(report["schema_version"], GRAMMAR_HEALTH_SCHEMA_VERSION);
+    assert_eq!(report["schemaVersion"], GRAMMAR_HEALTH_SCHEMA_VERSION);
     assert_eq!(report["diagnostics"], serde_json::json!([]));
 }
 
@@ -1507,7 +1509,8 @@ fn authored_names_resembling_ids_are_accepted_as_titles() {
 #[test]
 fn direct_report_decode_rejects_an_unsupported_schema_version() {
     let json = serde_json::json!({
-        "schema_version": 99,
+        "schema": "pangloss.grammar-health",
+        "schemaVersion": 99,
         "diagnostics": [],
     });
     let error = GrammarHealthReport::from_json(&json.to_string())
@@ -1516,7 +1519,7 @@ fn direct_report_decode_rejects_an_unsupported_schema_version() {
         error.code,
         GrammarHealthReportErrorCode::UnsupportedSchemaVersion
     );
-    assert_eq!(error.field.as_deref(), Some("schema_version"));
+    assert_eq!(error.field.as_deref(), Some("schemaVersion"));
 }
 
 #[test]
@@ -1626,7 +1629,7 @@ fn log_and_json_render_the_same_guid_fixture_with_explicit_link_state() {
     assert!(!log_with_guids.contains("entry0"));
 
     let json = render_json(&with_project).expect("structured diagnostics serialize");
-    assert!(json.contains("\"schema_version\": 5"));
+    assert!(json.contains("\"schemaVersion\": 6"));
     assert!(json.contains("\"group_name\": \"Stem has no category\""));
     assert!(json.contains("silfw://localhost/link?database%3DFieldWorks+Demo%26tool%3DlexiconEdit"));
     assert!(json.contains("\"internal_id\""));

@@ -20,7 +20,7 @@ common options only; `pangloss --describe` is the complete list.
 
 ```
 pangloss parse project.fwdata kufuna --gloss          # one word
-pangloss batch project.fwdata words.txt out.tsv       # a word list to TSV
+pangloss batch project.fwdata words.txt --out out.tsv       # a word list to TSV
 pangloss serve --project project.fwdata               # resident parser, JSONL on stdin/stdout
 ```
 

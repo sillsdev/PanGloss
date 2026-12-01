@@ -240,7 +240,7 @@ fn a_suggestion_search_over_the_bound_is_incomplete_never_silently_empty() {
 fn new_evidence_fields_are_optional_when_reading_older_json() {
     let result = run(&[], &[english()], "teh", AnalyzeOptions::default());
     let mut value = serde_json::to_value(&result).unwrap();
-    value["schema"] = "pangloss-text-analysis/v1".into();
+    value["schemaVersion"] = 2.into();
     let occurrence = &mut value["texts"][0]["occurrences"][0];
     occurrence
         .as_object_mut()

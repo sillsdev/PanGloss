@@ -7,6 +7,7 @@
         "batch",
         "{scratch}/kat.fwdata",
         "{scratch}/words.txt",
+        "--out",
         "{scratch}/out.tsv",
         "--word-timeout-ms",
         "10000",
@@ -94,7 +95,6 @@
                 }
               ]
             },
-            "format": "string",
             "input": {
               "word_count": "integer",
               "word_list_sha256": "string",
@@ -109,14 +109,15 @@
               "options_hash": "string",
               "options_json": "string"
             },
+            "schema": "pangloss.batch-stats-manifest",
+            "schemaVersion": 3,
             "source": {
               "compile_options_json": "string",
               "grammar_hash": "string",
               "kind": "string",
               "model_fingerprint": "string",
               "source_sha256": "string"
-            },
-            "version": 2
+            }
           }
         }
       },
@@ -158,8 +159,7 @@
         "{scratch}/stats.sqlite",
         "--group",
         "object",
-        "--format",
-        "jsonl"
+        "--json"
       ],
       "exits": [
         0
@@ -169,6 +169,20 @@
           "-": {
             "amp": "null|number",
             "attempts": "integer|null",
+            "identity_quality": "string",
+            "kind": "string",
+            "label": "string",
+            "no_root": "integer|null",
+            "not_applied": "integer|null",
+            "outputs": "integer|null",
+            "surface_mismatch": "integer|null",
+            "time_ns": "integer",
+            "uses": "integer|null",
+            "words": "integer",
+            "work": "integer|null",
+            "work_steps": "integer"
+          },
+          "pangloss.stats": {
             "engine": "string",
             "filters": {
               "by_kind": "boolean",
@@ -182,16 +196,10 @@
               "word": "null"
             },
             "grammar_hash": "string",
-            "identity_quality": "string",
-            "kind": "string",
-            "label": "string",
             "meta": "boolean",
-            "no_root": "integer|null",
-            "not_applied": "integer|null",
             "orientation": "string",
-            "outputs": "integer|null",
-            "surface_mismatch": "integer|null",
-            "time_ns": "integer",
+            "schema": "pangloss.stats",
+            "schemaVersion": 1,
             "totals": {
               "attempts_by_kind": {
                 "lex_entry": "integer",
@@ -208,11 +216,7 @@
               "time_ns": "integer",
               "uses": "integer"
             },
-            "unmeasured": {},
-            "uses": "integer|null",
-            "words": "integer",
-            "work": "integer|null",
-            "work_steps": "integer"
+            "unmeasured": {}
           }
         }
       },
@@ -228,8 +232,7 @@
         "{scratch}/stats.sqlite",
         "--group",
         "word",
-        "--format",
-        "jsonl"
+        "--json"
       ],
       "exits": [
         0
@@ -239,6 +242,13 @@
           "-": {
             "capped": "boolean",
             "elapsed_ns": "integer",
+            "form": "string",
+            "invalid_shape": "boolean",
+            "passes": "integer",
+            "timed_out": "boolean",
+            "work": "integer"
+          },
+          "pangloss.stats": {
             "engine": "string",
             "filters": {
               "by_kind": "boolean",
@@ -251,21 +261,18 @@
               "top": "null",
               "word": "null"
             },
-            "form": "string",
             "grammar_hash": "string",
-            "invalid_shape": "boolean",
             "meta": "boolean",
             "orientation": "string",
-            "passes": "integer",
-            "timed_out": "boolean",
+            "schema": "pangloss.stats",
+            "schemaVersion": 1,
             "totals": {
               "rows": "integer",
               "rows_shown": "integer",
               "time_ns": "integer",
               "work": "integer"
             },
-            "unmeasured": {},
-            "work": "integer"
+            "unmeasured": {}
           }
         }
       },

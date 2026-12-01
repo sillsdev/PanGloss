@@ -755,7 +755,9 @@ impl GrammarHealthDiagnostic {
     }
 }
 
-pub const GRAMMAR_HEALTH_SCHEMA_VERSION: u32 = 5;
+/// The report's `schema` id.
+pub const GRAMMAR_HEALTH_SCHEMA: &str = "pangloss.grammar-health";
+pub const GRAMMAR_HEALTH_SCHEMA_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrammarHealthReportErrorCode {
@@ -945,12 +947,21 @@ impl GrammarHealthReport {
                 "grammar-health report must be an object".to_string(),
             )
         })?;
-        let schema_version = required_field::<u32>(object, "schema_version", None)?;
+        let schema = required_field::<String>(object, "schema", None)?;
+        if schema != GRAMMAR_HEALTH_SCHEMA {
+            return Err(report_error(
+                GrammarHealthReportErrorCode::InvalidShape,
+                None,
+                Some("schema"),
+                format!("unexpected schema {schema}; expected {GRAMMAR_HEALTH_SCHEMA}"),
+            ));
+        }
+        let schema_version = required_field::<u32>(object, "schemaVersion", None)?;
         if schema_version != GRAMMAR_HEALTH_SCHEMA_VERSION {
             return Err(report_error(
                 GrammarHealthReportErrorCode::UnsupportedSchemaVersion,
                 None,
-                Some("schema_version"),
+                Some("schemaVersion"),
                 format!(
                     "unsupported grammar-health schema version {schema_version}; expected {GRAMMAR_HEALTH_SCHEMA_VERSION}"
                 ),
@@ -1072,6 +1083,8 @@ impl serde::Serialize for GrammarHealthReport {
     {
         #[derive(serde::Serialize)]
         struct Wire<'a> {
+            schema: &'static str,
+            #[serde(rename = "schemaVersion")]
             schema_version: u32,
             fst_checked: bool,
             fst_check_error: &'a Option<String>,
@@ -1082,6 +1095,7 @@ impl serde::Serialize for GrammarHealthReport {
         }
 
         Wire {
+            schema: GRAMMAR_HEALTH_SCHEMA,
             schema_version: GRAMMAR_HEALTH_SCHEMA_VERSION,
             fst_checked: self.fst_checked,
             fst_check_error: &self.fst_check_error,

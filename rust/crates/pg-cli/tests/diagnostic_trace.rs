@@ -94,7 +94,8 @@ fn trace_parse(
         .unwrap_or_else(|| panic!("missing rejection trace summary\n{stderr}"));
     assert!(summary.len() < 2048);
     let data = records(artifact);
-    assert_eq!(data[0]["schemaVersion"], "pangloss.diagnostic.v1");
+    assert_eq!(data[0]["schema"], "pangloss.diagnostic");
+    assert_eq!(data[0]["schemaVersion"], 2);
     assert_eq!(data.last().unwrap()["processedRows"], 1);
     check_joins(&data);
     data
@@ -623,7 +624,8 @@ fn artifacts_are_input_ordered_and_cold_work_is_unchanged() {
     fs::write(
         &request,
         serde_json::to_vec(&json!({
-            "schemaVersion": "pangloss.diagnostic.v1",
+            "schema": "pangloss.diagnostic",
+            "schemaVersion": 2,
             "targets": [{"row": 2, "requestId": "\"".repeat(127), "selector": {
                 "rootIndex": 0, "morphs": [{"kind": "unavailable"}]
             }}]
@@ -639,6 +641,7 @@ fn artifacts_are_input_ordered_and_cold_work_is_unchanged() {
             "batch",
             grammar.to_str().unwrap(),
             words.to_str().unwrap(),
+            "--out",
             tsv.to_str().unwrap(),
             "--start",
             "1",
@@ -790,6 +793,7 @@ fn batch_marks_traced_cost_and_refuses_stats_before_loading() {
         "batch",
         grammar.to_str().unwrap(),
         words.to_str().unwrap(),
+        "--out",
         tsv.to_str().unwrap(),
         "--threads",
         "1",
@@ -844,6 +848,7 @@ fn unsupported_and_publish_errors_leave_existing_destinations_intact() {
         "batch",
         grammar.to_str().unwrap(),
         words.to_str().unwrap(),
+        "--out",
         tsv.to_str().unwrap(),
         "--trace-rejections",
         artifact.to_str().unwrap(),

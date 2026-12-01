@@ -64,6 +64,33 @@ impl Parsed {
     }
 }
 
+/// What replaced a flag that was removed: the usage error says so instead of only calling it unknown.
+fn retired_flag(command: &str, flag: &str) -> Option<&'static str> {
+    Some(match (command, flag) {
+        ("stats", "--format") => {
+            "--format was removed: --json prints JSON Lines rows; the text table is the default"
+        }
+        ("parse", "--trace-format") => {
+            "--trace-format was removed: --json writes the trace as JSON; text is the default"
+        }
+        ("fst-verify", "--json") => "--json <path> was renamed --report-out <path>",
+        _ => return None,
+    })
+}
+
+/// Commands whose main output used to be a trailing positional and is now `--out <path>`.
+const OUTPUT_WAS_POSITIONAL: &[&str] = &[
+    "batch",
+    "import",
+    "grammar-health",
+    "fst-health",
+    "coverage",
+    "plan-diagram",
+    "make-report",
+    "recipe-optimize",
+    "why-not",
+];
+
 /// How the shared parser reads one declared flag.
 fn value_form(spec: &CommandSpec, flag: &FlagSpec) -> ValueForm {
     if !flag.takes_value {
@@ -138,7 +165,10 @@ pub(crate) fn parse(command: &str, args: &[String]) -> Result<Parsed, String> {
             None => (arg.clone(), None),
         };
         let Some(flag) = spec.flag(&name) else {
-            return Err(usage(format!("unknown flag {name}")));
+            return Err(usage(match retired_flag(command, &name) {
+                Some(replacement) => format!("unknown flag {name}: {replacement}"),
+                None => format!("unknown flag {name}"),
+            }));
         };
         let value = match (value_form(spec, flag), inline) {
             (ValueForm::None, Some(_)) => {
@@ -171,8 +201,13 @@ pub(crate) fn parse(command: &str, args: &[String]) -> Result<Parsed, String> {
         )));
     }
     if let Some(most) = most.filter(|most| positionals.len() > *most) {
+        let moved = if OUTPUT_WAS_POSITIONAL.contains(&command) {
+            ": the output is no longer a positional argument, pass --out <path>"
+        } else {
+            ""
+        };
         return Err(usage(format!(
-            "unexpected argument `{}`",
+            "unexpected argument `{}`{moved}",
             positionals[most]
         )));
     }

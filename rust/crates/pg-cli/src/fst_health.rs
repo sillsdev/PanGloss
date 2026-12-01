@@ -21,18 +21,18 @@ fn render_admission_summary(report: &HealthReport) -> String {
     )
 }
 
-/// `pangloss fst-health <grammar> [<out.json>]`; `<out.json>` omitted writes the canonical JSON to stdout instead of a file, matching this crate's stdout/stderr split.
+/// `pangloss fst-health <grammar> [--out <out.json>]`; `--out` omitted writes the canonical JSON to stdout instead of a file, matching this crate's stdout/stderr split.
 pub fn run_fst_health(args: &[String]) -> Result<(), String> {
     let cli = crate::cli_args::parse("fst-health", args)?;
     let mut config = pg_foma::construction::FstCompileConfig::default();
     let mut compile = false;
-    for flag in cli.flags() {
+    for flag in cli.flags().iter().filter(|flag| flag.name != "--out") {
         config.apply_option(flag.name, flag.arg())?;
         compile = true;
     }
     config.strategies()?;
     let grammar_path = cli.positionals()[0].as_str();
-    let out_path = cli.positionals().get(1).map(String::as_str);
+    let out_path = cli.value("--out");
 
     let (grammar, warnings) = crate::load_grammar(grammar_path)?;
     crate::print_grammar_warnings(&warnings);

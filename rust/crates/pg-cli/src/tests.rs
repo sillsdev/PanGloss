@@ -95,6 +95,7 @@ fn run_batch_tsv_custom(
     let mut args: Vec<String> = vec![
         grammar_path.to_string_lossy().into_owned(),
         words_path.to_string_lossy().into_owned(),
+        "--out".to_string(),
         out_path.to_string_lossy().into_owned(),
     ];
     args.extend(extra_args.iter().map(|s| s.to_string()));
@@ -129,6 +130,7 @@ fn run_batch_alt_yield_snapshot(
         run_batch(&[
             grammar_path.to_string_lossy().into_owned(),
             words_path.to_string_lossy().into_owned(),
+            "--out".to_string(),
             out_path.to_string_lossy().into_owned(),
             "--threads".to_string(),
             "1".to_string(),
@@ -220,6 +222,7 @@ fn run_batch_sidecar_path(
     let mut args: Vec<String> = vec![
         grammar_path.to_string_lossy().into_owned(),
         words_path.to_string_lossy().into_owned(),
+        "--out".to_string(),
         out_path.to_string_lossy().into_owned(),
         "--analyses".to_string(),
         analyses_path.to_string_lossy().into_owned(),
@@ -367,6 +370,7 @@ fn morph_spans_are_refused_where_they_cannot_run() {
         let mut args: Vec<String> = vec![
             fixture.to_string_lossy().into_owned(),
             words.to_string_lossy().into_owned(),
+            "--out".to_string(),
             dir.join("out.tsv").to_string_lossy().into_owned(),
             "--morph-spans".to_string(),
         ];
@@ -407,6 +411,7 @@ fn analyses_rows_without_the_flag_keep_their_exact_bytes() {
     let args: Vec<String> = vec![
         fixture.to_string_lossy().into_owned(),
         words.to_string_lossy().into_owned(),
+        "--out".to_string(),
         dir.join("out.tsv").to_string_lossy().into_owned(),
         "--analyses".to_string(),
         analyses.to_string_lossy().into_owned(),
@@ -547,6 +552,7 @@ fn analyses_sidecar_rejects_resume_and_path_collisions() {
     let err = run_batch(&[
         grammar_path.to_string_lossy().into_owned(),
         words_path.to_string_lossy().into_owned(),
+        "--out".to_string(),
         out_path.to_string_lossy().into_owned(),
         "--start".to_string(),
         "1".to_string(),
@@ -559,6 +565,7 @@ fn analyses_sidecar_rejects_resume_and_path_collisions() {
     let err = run_batch(&[
         grammar_path.to_string_lossy().into_owned(),
         words_path.to_string_lossy().into_owned(),
+        "--out".to_string(),
         out_path.to_string_lossy().into_owned(),
         "--analyses".to_string(),
         words_path.to_string_lossy().into_owned(),
@@ -570,6 +577,7 @@ fn analyses_sidecar_rejects_resume_and_path_collisions() {
     let err = run_batch(&[
         grammar_path.to_string_lossy().into_owned(),
         words_path.to_string_lossy().into_owned(),
+        "--out".to_string(),
         out_path.to_string_lossy().into_owned(),
         "--analyses".to_string(),
         analyses_path.to_string_lossy().into_owned(),
@@ -588,6 +596,7 @@ fn analyses_sidecar_rejects_resume_and_path_collisions() {
     let err = run_batch(&[
         grammar_path.to_string_lossy().into_owned(),
         words_path.to_string_lossy().into_owned(),
+        "--out".to_string(),
         default_out.to_string_lossy().into_owned(),
         "--analyses".to_string(),
         default_cache_text,
@@ -850,6 +859,7 @@ fn word_only_reuse_matches_fresh_cache_after_search_settings_change() {
         let mut args = vec![
             grammar.to_str().unwrap(),
             words.to_str().unwrap(),
+            "--out",
             out.to_str().unwrap(),
             "--threads",
             "1",
@@ -995,6 +1005,7 @@ fn work_cap_zero_is_rejected_with_a_specific_message() {
     let err = run_batch(&[
         "unused.xml".to_string(),
         "unused.txt".to_string(),
+        "--out".to_string(),
         "unused.tsv".to_string(),
         "--work-cap".to_string(),
         "0".to_string(),
@@ -1064,6 +1075,7 @@ fn batch_stats_identities_match_full_import_and_legacy_fingerprints() {
         let args = [
             grammar.to_str().unwrap(),
             words.to_str().unwrap(),
+            "--out",
             tsv.to_str().unwrap(),
             "--threads",
             "1",
@@ -1152,6 +1164,7 @@ fn project_make_partials_final_reaches_batch_and_an_explicit_flag_overrides_it()
         let mut args = vec![
             project_arg.clone(),
             words.to_string_lossy().into_owned(),
+            "--out".to_string(),
             dir.join("out.tsv").to_string_lossy().into_owned(),
             "--threads".into(),
             "1".into(),
@@ -1208,6 +1221,7 @@ fn run_pattern_batch(
     let mut args = vec![
         project.to_string_lossy().into_owned(),
         words_path.to_string_lossy().into_owned(),
+        "--out".to_string(),
         out.to_string_lossy().into_owned(),
         "--analyses".into(),
         analyses.to_string_lossy().into_owned(),
@@ -1538,6 +1552,7 @@ fn work_cap_flag_rejects_zero_before_file_access() {
         let mut args = vec![
             "unused.xml".into(),
             "unused.txt".into(),
+            "--out".into(),
             "unused.tsv".into(),
         ];
         args.extend(flags.into_iter().map(str::to_string));
@@ -1569,6 +1584,7 @@ fn retire_report(
     let args: Vec<String> = [
         grammar.to_str().unwrap(),
         words_path.to_str().unwrap(),
+        "--out",
         dir.join("out.tsv").to_str().unwrap(),
         "--retire",
         ids,
@@ -1601,6 +1617,7 @@ fn analysed_readings(
     let args: Vec<String> = [
         grammar.to_str().unwrap(),
         words_path.to_str().unwrap(),
+        "--out",
         dir.join("out.tsv").to_str().unwrap(),
         "--analyses",
         analyses.to_str().unwrap(),
@@ -1870,6 +1887,7 @@ fn without_readings(
     let args: Vec<String> = [
         grammar.to_str().unwrap(),
         words_path.to_str().unwrap(),
+        "--out",
         dir.join("out.tsv").to_str().unwrap(),
         "--analyses",
         analyses.to_str().unwrap(),
@@ -1975,6 +1993,7 @@ fn repeated_without_and_retire_flags_merge_their_ids() {
     let args: Vec<String> = [
         project.to_str().unwrap(),
         dir.join("words.txt").to_str().unwrap(),
+        "--out",
         dir.join("out.tsv").to_str().unwrap(),
         "--analyses",
         analyses.to_str().unwrap(),
@@ -2008,6 +2027,7 @@ fn repeated_without_and_retire_flags_merge_their_ids() {
     let args: Vec<String> = [
         project.to_str().unwrap(),
         dir.join("words.txt").to_str().unwrap(),
+        "--out",
         dir.join("out.tsv").to_str().unwrap(),
         "--retire",
         a,
@@ -2068,6 +2088,7 @@ fn batch_without_refuses_unknown_unsupported_and_incompatible_requests() {
         let mut args = vec![
             project.to_str().unwrap().to_string(),
             dir.join("words.txt").to_str().unwrap().to_string(),
+            "--out".to_string(),
             dir.join("out.tsv").to_str().unwrap().to_string(),
             "--without".to_string(),
             entry.guid.clone(),
@@ -2166,6 +2187,7 @@ fn retire_out_refuses_the_grammar_the_word_list_and_the_tsv() {
         let args: Vec<String> = [
             grammar_copy.to_str().unwrap(),
             words.to_str().unwrap(),
+            "--out",
             tsv.to_str().unwrap(),
             "--retire",
             &guid,
@@ -2368,6 +2390,7 @@ fn query_fields_are_refused_without_a_sidecar() {
     let error = run_batch(&[
         fixture.to_string_lossy().into_owned(),
         words.to_string_lossy().into_owned(),
+        "--out".to_string(),
         dir.join("out.tsv").to_string_lossy().into_owned(),
         "--query-fields".to_string(),
     ])
@@ -2604,6 +2627,7 @@ fn cached_run(
     let mut args: Vec<String> = vec![
         grammar.to_string_lossy().into_owned(),
         words_path.to_string_lossy().into_owned(),
+        "--out".to_string(),
         dir.join("out.tsv").to_string_lossy().into_owned(),
         "--analyses".to_string(),
         dir.join("a.jsonl").to_string_lossy().into_owned(),
@@ -2704,6 +2728,7 @@ fn result_cache_is_refused_where_rows_cannot_be_replayed_and_is_size_bounded() {
         let mut args: Vec<String> = vec![
             fixture.to_string_lossy().into_owned(),
             words.to_string_lossy().into_owned(),
+            "--out".to_string(),
             dir.join("out.tsv").to_string_lossy().into_owned(),
             "--analyses".to_string(),
             dir.join("a.jsonl").to_string_lossy().into_owned(),
@@ -2755,6 +2780,7 @@ fn result_cache_refuses_a_root_it_did_not_create() {
     let args = [
         fixture.to_string_lossy().into_owned(),
         words.to_string_lossy().into_owned(),
+        "--out".to_string(),
         dir.join("out.tsv").to_string_lossy().into_owned(),
         "--analyses".into(),
         dir.join("a.jsonl").to_string_lossy().into_owned(),
@@ -2852,6 +2878,7 @@ fn result_cache_refuses_outputs_that_would_overwrite_inputs() {
         run_batch_counted(&[
             fixture.to_string_lossy().into_owned(),
             words.to_string_lossy().into_owned(),
+            "--out".to_string(),
             out.to_string_lossy().into_owned(),
             "--analyses".into(),
             analyses.to_string_lossy().into_owned(),

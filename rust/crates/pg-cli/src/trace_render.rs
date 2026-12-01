@@ -119,8 +119,14 @@ fn json_escape(s: &str) -> String {
 }
 
 pub fn render_json(g: &Grammar, sink: &TreeTraceSink, root: TraceHandle) -> String {
-    let mut out = String::new();
-    render_json_node(g, sink, root, &mut out);
+    let mut out = format!(
+        "{{\"schema\":\"{}\",\"schemaVersion\":{},",
+        crate::formats::TRACE.schema,
+        crate::formats::TRACE.schema_version
+    );
+    let mut root_node = String::new();
+    render_json_node(g, sink, root, &mut root_node);
+    out.push_str(&root_node[1..]);
     out
 }
 

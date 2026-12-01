@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Schema identifier written to every result.
-pub const SCHEMA: &str = "pangloss-text-analysis/v2";
+pub const SCHEMA: &str = "pangloss.text-analysis";
+/// The `schemaVersion` the document carries.
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// A loaded grammar and the identity its evidence is attributed to.
 pub struct LanguagePack<'a> {
@@ -267,6 +269,8 @@ pub struct TextResult {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TextAnalysis {
     pub schema: String,
+    #[serde(rename = "schemaVersion")]
+    pub schema_version: u32,
     pub profile: SegmentationProfile,
     /// The profile, then each pack, then each Dictionary pack, in request order.
     pub resources: Vec<ResourceIdentity>,
@@ -374,6 +378,7 @@ pub fn analyze_text(request: &TextRequest<'_>) -> Result<TextAnalysis, String> {
     );
     Ok(TextAnalysis {
         schema: SCHEMA.into(),
+        schema_version: SCHEMA_VERSION,
         profile,
         resources,
         texts: results,

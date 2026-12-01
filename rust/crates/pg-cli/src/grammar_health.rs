@@ -102,11 +102,10 @@ pub(crate) fn run_grammar_health_with_limits(
             _ => {}
         }
     }
-    let (grammar_path, out_path) = match cli.positionals() {
-        [grammar] => (grammar.as_str(), None),
-        [grammar, output] => (grammar.as_str(), Some(output.as_str())),
-        _ => unreachable!("the parser enforces grammar-health's positionals"),
+    let [grammar] = cli.positionals() else {
+        unreachable!("the parser enforces grammar-health's positionals");
     };
+    let (grammar_path, out_path) = (grammar.as_str(), cli.value("--out"));
 
     if include_selectable && !shadowed {
         return Err(crate::cli_error::usage(

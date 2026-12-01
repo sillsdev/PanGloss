@@ -261,7 +261,7 @@ fn grammar_hash_changes_when_lexicon_changes() {
 fn grammar_hash_changes_when_version_changes() {
     let snap_a = sample_snapshot();
     let mut snap_b = sample_snapshot();
-    snap_b.version = 3;
+    snap_b.schema_version = 4;
     assert_ne!(snap_a.grammar_hash(), snap_b.grammar_hash());
 }
 
@@ -269,7 +269,7 @@ fn grammar_hash_changes_when_version_changes() {
 fn grammar_hash_changes_when_format_changes() {
     let snap_a = sample_snapshot();
     let mut snap_b = sample_snapshot();
-    snap_b.format = "different-format".to_string();
+    snap_b.schema = "different-format".to_string();
     assert_ne!(snap_a.grammar_hash(), snap_b.grammar_hash());
 }
 
@@ -328,8 +328,8 @@ fn snapshot_loaded_from_provenance_lacking_json_hashes_stably_after_reserializat
 fn to_json_emits_envelope_first() {
     let snap = sample_snapshot();
     let json = snap.to_json();
-    let format_pos = json.find("\"format\"").unwrap();
-    let version_pos = json.find("\"version\"").unwrap();
+    let format_pos = json.find("\"schema\"").unwrap();
+    let version_pos = json.find("\"schemaVersion\"").unwrap();
     let project_pos = json.find("\"project\"").unwrap();
     assert!(format_pos < version_pos);
     assert!(version_pos < project_pos);
@@ -345,7 +345,7 @@ fn sample_snapshot_validates_clean() {
 #[test]
 fn from_json_rejects_wrong_format_tag() {
     let mut snap = sample_snapshot();
-    snap.format = "some-other-format".to_string();
+    snap.schema = "some-other-format".to_string();
     let json = snap.to_json();
     let err = Snapshot::from_json(&json).unwrap_err();
     assert!(matches!(err, SnapshotError::UnknownFormat { found } if found == "some-other-format"));
@@ -353,7 +353,7 @@ fn from_json_rejects_wrong_format_tag() {
 
 #[test]
 fn a_version_1_snapshot_with_an_entry_ref_reports_the_version_not_a_missing_field() {
-    let json = r#"{"format":"pangloss-project","version":1,"lexicon":{"entries":[{"entryRefs":[{"kind":"variant","guid":"g","component_lexemes":[],"variant_entry_types":[]}]}]}}"#;
+    let json = r#"{"schema":"pangloss.snapshot","schemaVersion":1,"lexicon":{"entries":[{"entryRefs":[{"kind":"variant","guid":"g","component_lexemes":[],"variant_entry_types":[]}]}]}}"#;
     let err = Snapshot::from_json(json).unwrap_err();
     assert!(matches!(
         err,
@@ -367,7 +367,7 @@ fn a_version_1_snapshot_with_an_entry_ref_reports_the_version_not_a_missing_fiel
 #[test]
 fn from_json_rejects_unsupported_version() {
     let mut snap = sample_snapshot();
-    snap.version = 999;
+    snap.schema_version = 999;
     let json = snap.to_json();
     let err = Snapshot::from_json(&json).unwrap_err();
     assert!(matches!(

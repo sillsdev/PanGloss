@@ -60,7 +60,7 @@ $ErrorActionPreference = 'Stop'
 
 
 function Start-BatchRun([string]$Exe, [string]$Grammar, [string]$WordList, [string]$OutTsv, [string]$ErrFile, [string]$OutFile, [string]$Tool, [string[]]$ToolArgs) {
-    $batch = @('batch', $Grammar, $WordList, $OutTsv, '--threads', '1') + $BatchArgs
+    $batch = @('batch', $Grammar, $WordList, '--out', $OutTsv, '--threads', '1') + $BatchArgs
     $file = $Exe
     $argList = $batch
     if ($Tool) { $file = $Tool; $argList = $ToolArgs + @($Exe) + $batch }

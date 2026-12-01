@@ -68,6 +68,7 @@ fn recipe_optimize_deadline_banks_complete_rows_but_not_a_malformed_tail() {
             "recipe-optimize",
             grammar.to_str().unwrap(),
             words.to_str().unwrap(),
+            "--out",
             out.to_str().unwrap(),
             "--candidates",
             "1",

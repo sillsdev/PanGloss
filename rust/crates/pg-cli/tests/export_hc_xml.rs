@@ -44,6 +44,7 @@ fn parses(dir: &Path, grammar: &Path, from_snapshot: bool) -> Vec<(String, Vec<P
         "batch".as_ref(),
         grammar.as_os_str(),
         words.as_os_str(),
+        "--out".as_ref(),
         tsv.as_os_str(),
         "--analyses".as_ref(),
         jsonl.as_os_str(),

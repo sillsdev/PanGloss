@@ -5,7 +5,7 @@ fn coverage_summary_json_round_trips_and_counts_match_the_ledger() {
     let summary = build_summary(None);
     let json = serde_json::to_string_pretty(&summary).expect("serialize");
     let value: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
-    assert_eq!(value["schema_version"], COVERAGE_CLI_SCHEMA_VERSION);
+    assert_eq!(value["schemaVersion"], COVERAGE_CLI_SCHEMA_VERSION);
 
     // No independent recount: every count must equal a direct tally over the embedded ledger's own rows.
     let ledger = &summary.ledger;

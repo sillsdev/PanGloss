@@ -510,7 +510,8 @@ fn representative_inputs() -> (u64, EmitReport) {
 }
 
 const GOLDEN_JSON: &str = r#"{
-  "schema_version": 10,
+  "schema": "pangloss.fst-health",
+  "schemaVersion": 11,
   "findings": [
     {
       "code": "PGF0001",

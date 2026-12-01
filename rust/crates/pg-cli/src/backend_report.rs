@@ -11,7 +11,9 @@ use pg_foma_backend::backend_optimizer::{
 /// `oracle_work_cap`, so a report of attempts is not read as work. The score schema, 2 -> 3, covers the
 /// same rename and the work-denominated ranking key.
 /// Reports from a prior schema are not comparable and must not silently deserialize as if current.
-pub const BACKEND_REPORT_SCHEMA_VERSION: u32 = 6;
+pub const BACKEND_REPORT_SCHEMA_VERSION: u32 = 7;
+/// The `schema` id every backend optimization report carries.
+pub const BACKEND_REPORT_SCHEMA: &str = "pangloss.backend-report";
 pub const DETERMINISTIC_SCORE_SCHEMA_VERSION: u32 = 3;
 use pg_foma_backend::backend_space::FeasibleCount;
 use pg_foma_backend::backend_space::PilotSummary;
@@ -97,6 +99,8 @@ pub struct SearchAccounting {
 }
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BackendOptimizationReport {
+    pub schema: String,
+    #[serde(rename = "schemaVersion")]
     pub schema_version: u32,
     /// Version of the deterministic score evidence carried by every scored candidate.
     ///
@@ -169,7 +173,9 @@ pub struct BackendOptimizationReport {
 }
 impl BackendOptimizationReport {
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.schema_version != BACKEND_REPORT_SCHEMA_VERSION {
+        if self.schema != BACKEND_REPORT_SCHEMA
+            || self.schema_version != BACKEND_REPORT_SCHEMA_VERSION
+        {
             return Err("unsupported backend report schema version");
         }
         if let Some(error) = self.pruning.reconciliation_error() {

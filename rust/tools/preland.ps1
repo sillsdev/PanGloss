@@ -406,7 +406,7 @@ if (-not $conformanceGate.Run) {
         } else {
             Write-Host "[preland] conformance: pangloss $pangloss (written $((Get-Item -LiteralPath $pangloss).LastWriteTimeUtc.ToString('u'))); driver $($driver.ExePath)" -ForegroundColor Cyan
             $driverLines = @(& $driver.ExePath --fixtures (Join-Path $repoRoot 'conformance') `
-                    --adapter "$pangloss batch {grammar} {words} {output}" --capabilities phonology 2>&1 | ForEach-Object { "$_" })
+                    --adapter "$pangloss batch {grammar} {words} --out {output}" --capabilities phonology 2>&1 | ForEach-Object { "$_" })
             $driverExit = $LASTEXITCODE
             $driverLines | Where-Object { $_ -notmatch '^\[PASS\]' } | ForEach-Object { Write-Host "  $_" }
             $known = Get-KnownConformanceDivergences -Path (Join-Path $PSScriptRoot 'known-conformance-divergences.txt')

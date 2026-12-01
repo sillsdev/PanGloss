@@ -18,6 +18,7 @@ fn batch(dir: &Path, extra: &[&str]) -> Output {
         .arg("batch")
         .arg(fixture())
         .arg(dir.join("words.txt"))
+        .arg("--out")
         .arg(dir.join("out.tsv"))
         .args(extra)
         .output()
@@ -392,6 +393,7 @@ fn fst_unadmitted_grammar_prints_typed_refusal_without_fallback_or_truncation() 
         .arg("batch")
         .arg(grammar)
         .arg(dir.path().join("words.txt"))
+        .arg("--out")
         .arg(dir.path().join("out.tsv"))
         .args(FST_ARGS)
         .output()
@@ -440,6 +442,7 @@ fn fst_affix_batch_matches_complete_hc_signatures_and_sidecar_availability() {
             .arg("batch")
             .arg(fixture.grammar_path())
             .arg(dir.path().join("words.txt"))
+            .arg("--out")
             .arg(dir.path().join("out.tsv"))
             .args([
                 "--threads=1",
@@ -641,6 +644,6 @@ fn text_trace_reports_work_for_finished_and_capped_words() {
     assert!(stopped >= 1, "{stopped}");
     assert_eq!(cap, "1");
 
-    let json = parse_stdout(&[project, "da", "--trace", "--trace-format", "json"]);
+    let json = parse_stdout(&[project, "da", "--trace", "--json"]);
     assert!(!String::from_utf8_lossy(&json.stdout).contains("\nwork:\t"));
 }

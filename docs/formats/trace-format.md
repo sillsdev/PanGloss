@@ -7,7 +7,7 @@ when it refused. It is the only thing in the system that can answer "why didn't 
 ## How you get it
 
 ```
-pangloss parse <grammar> <word> --trace --trace-format=json
+pangloss parse <grammar> <word> --trace --json
 ```
 
 `<grammar>` is a HermitCrab XML export, a PanGloss snapshot (`grammar.json`), or a `.fwdata`
@@ -20,12 +20,12 @@ result line.
 For a single JSON document containing the trace plus the parse result and existing timing counters, add `--trace-details`:
 
 ```text
-pangloss parse <grammar> <word> --trace --trace-format=json --trace-details
+pangloss parse <grammar> <word> --trace --json --trace-details
 ```
 
 This flag is valid only for JSON tracing on `parse`. With `--trace` alone it writes the document to standard output; with `--trace=<path>` it writes the document to that file. `--gloss` and `--natural-gloss` cannot be combined with it because they produce text output.
 
-The `pangloss.trace-details.v5` object (v6 when `--rule-costs` is given) contains the v1 search and category fields plus parser provenance, writing systems, stable document-local analysis IDs, FieldWorks projection status, captured morph display data when a snapshot supplies it, typed source identities, attempted morph snapshots, branch outcomes, and owner-published failure context. The exact contract is in [trace-details.md](trace-details.md). The CLI-emitted [historical v2 example](examples/trace-details-v2-matinlu.json) documents the previous profile. `search` reports completion flags, `workSteps`, and parser `elapsedNs`; it does not contain per-node timers. `categories` includes work-step attribution with an explicit remainder, and, in v6 only, `ruleCosts` ranks the costliest objects. The ordinary `--trace` tree remains embedded under `trace`, with its source order and fields preserved.
+The `pangloss.trace-details` object (`schemaVersion` 7) contains the v1 search and category fields plus parser provenance, writing systems, stable document-local analysis IDs, FieldWorks projection status, captured morph display data when a snapshot supplies it, typed source identities, attempted morph snapshots, branch outcomes, and owner-published failure context. The exact contract is in [trace-details.md](trace-details.md). The CLI-emitted [historical v2 example](examples/trace-details-v2-matinlu.json) documents the previous profile. `search` reports completion flags, `workSteps`, and parser `elapsedNs`; it does not contain per-node timers. `categories` includes work-step attribution with an explicit remainder, and, when `--rule-costs` is given, `ruleCosts` ranks the costliest objects. The ordinary `--trace` tree remains embedded under `trace`, with its source order and fields preserved.
 
 The detailed mode runs the same unmerged traced search described below. It adds no per-node timers or inferred failure details. Omitting `--trace-details` uses the ordinary trace tree without rich payload fields. Compound analysis attempts use their own `CompoundingRuleAnalysis` event type in both modes.
 
@@ -35,12 +35,12 @@ phonological `nonUnapplicationReason`. Each field is optional except `stepId` on
 For example, a completed lookup with no root candidates carries
 `"lookupResult": {"status":"zeroMatches","completed":true,"matchCount":0,"mode":"lexicon"}`.
 The [details contract](trace-details.md) documents every new payload and its capture boundary.
-`--trace-format` also accepts `text`, an indented, one-line-per-step rendering of exactly the same
+Without `--json`, `--trace` writes a text rendering instead: an indented, one-line-per-step rendering of exactly the same
 tree, meant for a person reading a terminal rather than a program or a model reading JSON. Nothing
-in the tree differs between the two — `text` and `json` are two renderings of the same underlying
-trace.
+in the tree differs between the two: text and JSON are two renderings of the same underlying
+trace. The JSON document carries `schema: "pangloss.trace"` and `schemaVersion: 1`.
 
-With `--trace-format text` (the default) stdout carries a `work:\t<W> of <N>` line right after the signature (and `guessed:`) line, for every word, finished or stopped: `W` is the word's work steps, the count `--work-cap` bounds (`N`, or `unbounded`), so a lane can see how close a word came to the cap. A word that stops at the cap reports `W` at or just above `N`. It is a traced parse's count, which can differ from an untraced one (see below); `--trace-format json` keeps its bytes, and its `--trace-details` document carries the count as `search.workSteps`. For untraced counts use `batch --work-columns` or the serve `workSteps` response field.
+With the text rendering (the default) stdout carries a `work:\t<W> of <N>` line right after the signature (and `guessed:`) line, for every word, finished or stopped: `W` is the word's work steps, the count `--work-cap` bounds (`N`, or `unbounded`), so a lane can see how close a word came to the cap. A word that stops at the cap reports `W` at or just above `N`. It is a traced parse's count, which can differ from an untraced one (see below); `--json` keeps its bytes, and its `--trace-details` document carries the count as `search.workSteps`. For untraced counts use `batch --work-columns` or the serve `workSteps` response field.
 
 Tracing exists only on `parse`, one word per invocation. `batch` — the many-words-at-once command
 — cannot trace. `parse --trace` accepts `--work-cap` and `--word-timeout-ms`, and reports whether either limit fired in the details envelope.

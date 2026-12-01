@@ -10,8 +10,8 @@ use pg_assess::model::{model_fingerprint, source_sha256, SourceKind};
 use pg_snapshot::Snapshot;
 use serde::Serialize;
 
-pub(crate) const FORMAT: &str = "pangloss-batch-stats-manifest";
-pub(crate) const VERSION: u32 = 2;
+pub(crate) const SCHEMA: &str = pg_facts::STATS_MANIFEST_SCHEMA;
+pub(crate) const SCHEMA_VERSION: u32 = pg_facts::STATS_MANIFEST_FORMAT_VERSION;
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct SourceIdentity {
@@ -156,8 +156,9 @@ pub(crate) struct CompletionCensus {
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct StatsRunManifest {
-    pub(crate) format: &'static str,
-    pub(crate) version: u32,
+    pub(crate) schema: &'static str,
+    #[serde(rename = "schemaVersion")]
+    pub(crate) schema_version: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) profile: Option<pg_stats::StatsProfile>,
     pub(crate) source: SourceIdentity,

@@ -7,7 +7,7 @@ Run `pangloss --describe` for the current flag list; the notes below name the fl
 
 | Question | Command |
 |---|---|
-| Which words are heavy? | `pangloss batch <grammar> <words> <out.tsv> --threads=1 --work-columns` (work per word; CAP and MEMCAP rows are the blowups) |
+| Which words are heavy? | `pangloss batch <grammar> <words> --out <out.tsv> --threads=1 --work-columns` (work per word; CAP and MEMCAP rows are the blowups) |
 | Where does the work go, per rule or entry? | `pangloss batch ... --stats` (see `--stats-profile`, `--stats-compact`), then `pangloss stats <grammar> --group object --word <w>` |
 | Does this object cause it? | `pangloss parse <grammar> <word> --without <guid>[,<guid>]` (and `batch --without`): compare work and results with and without |
 | Which step wastes it? | `pangloss parse <grammar> <word> --trace`, `--rule-costs[=N]` |

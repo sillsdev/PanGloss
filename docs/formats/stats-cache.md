@@ -122,7 +122,7 @@ reservations, so parser work is comparable with stats off.
 
 ```text
 pangloss stats grammar.xml --cache cache.sqlite --group gate
-pangloss stats grammar.xml --cache cache.sqlite --group gate --format jsonl
+pangloss stats grammar.xml --cache cache.sqlite --group gate --json
 ```
 
 Rows show object and feature keys, feature kind, polarity, passed, and blocked. They sort by

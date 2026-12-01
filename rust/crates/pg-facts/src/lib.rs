@@ -26,7 +26,7 @@ use thiserror::Error;
 
 pub use metadata::{
     ProducerIdentity, SectionStatus, APPLICATION_ID, FACTS_CONTEXT_FORMAT, FACTS_CONTEXT_VERSION,
-    FACT_FORMAT, FACT_SCHEMA_VERSION, STATS_MANIFEST_FORMAT_VERSION,
+    FACT_FORMAT, FACT_SCHEMA_VERSION, STATS_MANIFEST_FORMAT_VERSION, STATS_MANIFEST_SCHEMA,
 };
 pub use stats::StatsInput;
 pub use write::write_facts;

@@ -86,6 +86,8 @@ pub(crate) fn run_readings_histogram(args: &[String]) -> Result<(), String> {
     };
     if json {
         let mut doc = serde_json::json!({
+            "schema": crate::formats::READINGS_HISTOGRAM.schema,
+            "schemaVersion": crate::formats::READINGS_HISTOGRAM.schema_version,
             "words": words,
             "readings": histogram.by_readings.iter().map(|(n, c)| serde_json::json!({"readings": n, "words": c})).collect::<Vec<_>>(),
             "notOk": histogram.not_ok,

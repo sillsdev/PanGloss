@@ -1,12 +1,9 @@
-# Trace details v5, and v6 on request (including the v2, v3 and v4 fields)
+# Trace details (`pangloss.trace-details`, schemaVersion 7)
 
-`pangloss parse <grammar> <word> --trace --trace-format=json --trace-details` writes one
-`pangloss.trace-details.v5` JSON document, or a `pangloss.trace-details.v6` document when `--rule-costs` is added. Use `--trace=<path>` when a file must contain only the
+`pangloss parse <grammar> <word> --trace --json --trace-details` writes one JSON document with `schema: "pangloss.trace-details"` and `schemaVersion: 7`. Use `--trace=<path>` when a file must contain only the
 JSON; stdout from the managed runner may include diagnostics.
 
-Version 6 is opt-in: it is written only when rule costs are requested (`--trace-details --rule-costs[=N]`, or `serve parse` with `traceDetails` and `ruleCosts`), and adds the top-level `ruleCosts` object (see "Rule costs (v6)"); nothing else changes. Without the request the document is byte-for-byte the v5 document, with no `ruleCosts` key, so a reader pinned to v5 is unaffected. A reader written for version 5 must refuse a document whose `schemaVersion` is `pangloss.trace-details.v6`.
-
-Version 5 removes `search.steps` (the analysis-attempt count); `search.workSteps` is the word's one cost figure. A reader written for version 4 must refuse a document whose `schemaVersion` is `pangloss.trace-details.v5`.
+The top-level `ruleCosts` object (see "Rule costs") is present only when rule costs are requested (`--trace-details --rule-costs[=N]`, or `serve parse` with `traceDetails` and `ruleCosts`); without the request the document has no `ruleCosts` key. `search.steps` (the analysis-attempt count) is gone; `search.workSteps` is the word's one cost figure. A reader must refuse a `schemaVersion` it does not know.
 
 The envelope keeps the existing unmerged trace tree and category counters. It adds evidence needed
 to inspect one parse offline without reopening the project:
@@ -43,7 +40,7 @@ A reader must explicitly support the profile before accepting it. Unknown future
 versions must be rejected clearly. A details document is self-contained: consumers must not replace its
 captured labels, writing systems, or source IDs with a live project lookup.
 
-## Rule costs (v6)
+## Rule costs
 
 `ruleCosts` ranks the objects that reserved the most work steps for this word, so a word the parser stopped on shows which rule spent the budget. It is the per-object form of the `categories.<kind>.work_steps` totals and works whether or not the word finished.
 

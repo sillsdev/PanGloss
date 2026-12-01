@@ -85,7 +85,8 @@
           "fst_check_error": "null",
           "fst_checked": "boolean",
           "locale": "string",
-          "schema_version": 5,
+          "schema": "pangloss.grammar-health",
+          "schemaVersion": 6,
           "summary": [
             {
               "blocks_fst": "boolean",
@@ -177,7 +178,8 @@
           "fst_check_error": "null",
           "fst_checked": "boolean",
           "locale": "string",
-          "schema_version": 5,
+          "schema": "pangloss.grammar-health",
+          "schemaVersion": 6,
           "summary": [
             {
               "blocks_fst": "boolean",
@@ -262,7 +264,8 @@
           "fst_check_error": "null",
           "fst_checked": "boolean",
           "locale": "string",
-          "schema_version": 5,
+          "schema": "pangloss.grammar-health",
+          "schemaVersion": 6,
           "summary": [
             {
               "blocks_fst": "boolean",
@@ -283,6 +286,7 @@
       "argv": [
         "import",
         "{scratch}/kat.fwdata",
+        "--out",
         "{scratch}/imported.json"
       ],
       "exits": [
@@ -469,7 +473,6 @@
                 "complexFeatures": []
               }
             },
-            "format": "string",
             "lexicon": {
               "entries": [
                 {
@@ -669,7 +672,8 @@
                 "string"
               ]
             },
-            "version": 2
+            "schema": "pangloss.snapshot",
+            "schemaVersion": 3
           }
         }
       },
@@ -705,13 +709,15 @@
           "baselineKey": "string",
           "compileStatus": "string",
           "dryRunDigest": "null",
+          "factsSchemaVersion": 10,
           "format": "string",
           "grammarHash": "string",
           "inputKind": "string",
           "modelFingerprint": "string",
           "outputBytes": "integer",
           "outputSha256": "string",
-          "schemaVersion": 10,
+          "schema": "pangloss.facts-result",
+          "schemaVersion": 1,
           "sections": [
             {
               "reasonCode": "null|string",
@@ -738,6 +744,7 @@
         "batch",
         "{scratch}/kat-snapshot.json",
         "{scratch}/words.txt",
+        "--out",
         "{scratch}/facts-out.tsv",
         "--word-timeout-ms",
         "10000",
@@ -799,7 +806,6 @@
                 }
               ]
             },
-            "format": "string",
             "input": {
               "word_count": "integer",
               "word_list_sha256": "string",
@@ -814,14 +820,15 @@
               "options_hash": "string",
               "options_json": "string"
             },
+            "schema": "pangloss.batch-stats-manifest",
+            "schemaVersion": 3,
             "source": {
               "compile_options_json": "string",
               "grammar_hash": "string",
               "kind": "string",
               "model_fingerprint": "string",
               "source_sha256": "string"
-            },
-            "version": 2
+            }
           }
         }
       },
@@ -864,13 +871,15 @@
           "baselineKey": "string",
           "compileStatus": "string",
           "dryRunDigest": "null",
+          "factsSchemaVersion": 10,
           "format": "string",
           "grammarHash": "string",
           "inputKind": "string",
           "modelFingerprint": "string",
           "outputBytes": "integer",
           "outputSha256": "string",
-          "schemaVersion": 10,
+          "schema": "pangloss.facts-result",
+          "schemaVersion": 1,
           "sections": [
             {
               "reasonCode": "null|string",

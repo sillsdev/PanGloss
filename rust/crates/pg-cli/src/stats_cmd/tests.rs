@@ -267,7 +267,6 @@ mod flag_spec_drives_the_parser {
                     "--stats-profile" => "full",
                     "--direction" => "analysis",
                     "--sort" => "time",
-                    "--format" => "text",
                     "--top" => "1",
                     _ => "x",
                 };
@@ -541,6 +540,7 @@ fn run_batch_args(
     let mut args: Vec<String> = vec![
         grammar_path.to_string_lossy().into_owned(),
         words_path.to_string_lossy().into_owned(),
+        "--out".to_string(),
         out_path.to_string_lossy().into_owned(),
     ];
     args.extend(extra.iter().map(|s| s.to_string()));
@@ -2235,12 +2235,11 @@ fn run_stats_end_to_end_group_object_writes_jsonl_and_default_view_succeeds() {
         "object".to_string(),
         "--cache".to_string(),
         cache_path.to_string_lossy().into_owned(),
-        "--format".to_string(),
-        "jsonl".to_string(),
+        "--json".to_string(),
         "--out".to_string(),
         jsonl_path.to_string_lossy().into_owned(),
     ];
-    run_stats(&stats_args).expect("run_stats --group object --format jsonl --out must succeed");
+    run_stats(&stats_args).expect("run_stats --group object --json --out must succeed");
     let jsonl_text = fs::read_to_string(&jsonl_path).unwrap();
     let mut lines = jsonl_text.lines();
     let meta: serde_json::Value = serde_json::from_str(lines.next().unwrap()).unwrap();
@@ -2278,11 +2277,10 @@ fn jsonl_format_requires_group() {
         grammar_path.to_string_lossy().into_owned(),
         "--cache".to_string(),
         cache_path.to_string_lossy().into_owned(),
-        "--format".to_string(),
-        "jsonl".to_string(),
+        "--json".to_string(),
     ];
     let err = run_stats(&args).expect_err("--format jsonl with no --group must be refused");
-    assert!(err.to_string().contains("--format jsonl requires --group"));
+    assert!(err.to_string().contains("--json requires --group"));
 }
 
 #[test]
@@ -3045,8 +3043,8 @@ fn frozen_manifest_identity(compact: bool) {
     crate::run_batch(&args).expect("frozen batch stats run");
     let value: serde_json::Value =
         serde_json::from_slice(&fs::read(&manifest_path).unwrap()).expect("manifest JSON");
-    assert_eq!(value["format"], "pangloss-batch-stats-manifest");
-    assert_eq!(value["version"], 2);
+    assert_eq!(value["schema"], "pangloss.batch-stats-manifest");
+    assert_eq!(value["schemaVersion"], 3);
     assert_eq!(value["source"]["kind"], "hc-xml");
     assert!(value["source"]["compile_options_json"].is_null());
     assert_eq!(
@@ -3145,8 +3143,7 @@ fn frozen_manifest_identity(compact: bool) {
         cache.clone(),
         "--group".into(),
         "object".into(),
-        "--format".into(),
-        "jsonl".into(),
+        "--json".into(),
         "--out".into(),
         replay_path.to_string_lossy().into_owned(),
     ])
@@ -3494,6 +3491,7 @@ fn frozen_batch_manifest_rejects_colliding_paths_before_creating_outputs() {
         let args = vec![
             grammar_path.to_string_lossy().into_owned(),
             words_path.to_string_lossy().into_owned(),
+            "--out".to_string(),
             out_path.to_string_lossy().into_owned(),
             "--stats".into(),
             "--cache".into(),
@@ -3524,8 +3522,7 @@ fn jsonl_rows_of(
         group.to_string(),
         "--cache".to_string(),
         cache_path.to_string_lossy().into_owned(),
-        "--format".to_string(),
-        "jsonl".to_string(),
+        "--json".to_string(),
         "--out".to_string(),
         out.to_string_lossy().into_owned(),
     ];
@@ -3782,8 +3779,7 @@ fn packed_batch_replay_resume_and_frozen_manifest_cover_exact_packed_bytes() {
                     path.to_string_lossy().into_owned(),
                     "--group".into(),
                     group.into(),
-                    "--format".into(),
-                    "jsonl".into(),
+                    "--json".into(),
                     "--out".into(),
                     out.to_string_lossy().into_owned(),
                 ])
@@ -3863,8 +3859,7 @@ fn packed_stats_corruption_emits_error_before_touching_report_output() {
         cache.to_string_lossy().into_owned(),
         "--group".into(),
         "object".into(),
-        "--format".into(),
-        "jsonl".into(),
+        "--json".into(),
         "--out".into(),
         report.to_string_lossy().into_owned(),
     ])
@@ -4296,8 +4291,7 @@ fn wide_mpr_cache_profiles_preserve_replay_and_attribution() {
                 cache.to_string_lossy().into_owned(),
                 "--group".into(),
                 "object".into(),
-                "--format".into(),
-                "jsonl".into(),
+                "--json".into(),
                 "--top".into(),
                 "1000".into(),
                 "--out".into(),

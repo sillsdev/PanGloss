@@ -1,11 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "pangloss-retire/v1 row",
+  "title": "pangloss.retire row",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "index", "word", "status", "reparsed", "baselineReadings", "retiredReadings", "lost", "gained"],
+  "required": ["schema", "schemaVersion", "index", "word", "status", "reparsed", "baselineReadings", "retiredReadings", "lost", "gained"],
   "properties": {
-    "schema": { "const": "pangloss-retire/v1" },
+    "schema": { "const": "pangloss.retire" },
+    "schemaVersion": { "const": 2 },
     "index": { "type": "integer", "minimum": 0 },
     "word": { "type": "string" },
     "status": { "enum": ["unchanged", "lost", "reduced", "gained", "changed", "incomplete"] },

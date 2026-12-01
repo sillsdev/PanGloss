@@ -15,7 +15,7 @@ use pg_grammar::model::Grammar;
 use serde::Serialize;
 
 /// This CLI report's own schema version, independent of `pg_foma_backend::coverage_ledger::COVERAGE_LEDGER_SCHEMA_VERSION`, which the embedded `ledger` field carries in its own right.
-pub const COVERAGE_CLI_SCHEMA_VERSION: u32 = 3;
+pub const COVERAGE_CLI_SCHEMA_VERSION: u32 = 4;
 
 #[derive(Serialize)]
 struct DispositionCounts {
@@ -184,6 +184,8 @@ fn build_headline(ledger: &CoverageLedger) -> String {
 
 #[derive(Serialize)]
 struct CoverageSummary {
+    schema: &'static str,
+    #[serde(rename = "schemaVersion")]
     schema_version: u32,
     headline: String,
     fixture_load_failure_count: usize,
@@ -216,6 +218,7 @@ fn build_summary(grammar: Option<(&str, &Grammar)>) -> CoverageSummary {
     let plan_interaction = grammar.map(|(path, g)| plan_interaction_summary(path, g));
 
     CoverageSummary {
+        schema: crate::formats::COVERAGE.schema,
         schema_version: COVERAGE_CLI_SCHEMA_VERSION,
         headline,
         fixture_load_failure_count: replay.load_failures.len(),
@@ -344,12 +347,12 @@ fn render_human(summary: &CoverageSummary) -> String {
     out
 }
 
-/// `<out.json>` omitted and `--json` unset prints the human-readable summary to stdout; `--json` alone prints canonical JSON to stdout; `<out.json>` given always writes canonical JSON there regardless of `--json`.
+/// `--out` omitted and `--json` unset prints the human-readable summary to stdout; `--json` alone prints canonical JSON to stdout; `--out <path>` given always writes canonical JSON there regardless of `--json`.
 pub fn run_coverage(args: &[String]) -> Result<(), String> {
     let cli = crate::cli_args::parse("coverage", args)?;
     let json = cli.has("--json");
     let grammar_path = cli.value("--grammar").map(str::to_string);
-    let out_path = cli.positionals().first().cloned();
+    let out_path = cli.value("--out").map(str::to_string);
 
     let loaded_grammar = match &grammar_path {
         Some(path) => {
