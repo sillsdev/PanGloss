@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # `pangloss screen` never loses an HermitCrab reading, and the conformance grammars are its gate
@@ -10,13 +10,12 @@ This is a target contract, not a claim that it is implemented.
 ## Context
 
 Motif uses `screen` to estimate, per Baseline, the share of a corpus that may parse, and in a Trial to
-turn words that switch from possible to impossible into test words (#635). It reads three outcomes per
-word: `yes` (with candidate morpheme sets), `no`, and an outcome that is neither. #635 calls the third
-`unknown`; this ADR calls it `undecided(reason)`, and the row format follows whichever name the CLI
-slice settles on.
+turn wordforms that switch from possible to impossible into test wordforms (#635). Each wordform gets
+one outcome: `yes` (with candidate morpheme sets), `no`, or `undecided`, whose `reason` field holds a
+stable code.
 
 The backend is the fst-2 cascade backbone, run as the edit-0 probe with no confirm. ADR 0013 makes the
-FST a conservative proposer and sends a word whose budget is spent to HC-Rust; `screen` has no HC
+FST a conservative proposer and sends a wordform whose budget is spent to HC-Rust; `screen` has no HC
 confirm to fall back to, so it reports `undecided` instead. ADR 0001 says PanGloss either models a
 construct faithfully or declares that it cannot.
 
@@ -27,9 +26,11 @@ construct faithfully or declares that it cannot.
 `screen` is lossless with respect to HermitCrab. Two things count as a defect, and nothing else does:
 
 - a `no` on a wordform HC analyses;
-- a `yes` whose candidate morpheme sets omit one of the sets HC returns for that wordform.
+- a complete `yes` whose candidate morpheme sets omit one of the sets HC returns for that wordform. Sets are
+  judged before any per-wordform cap, on the true total, and in `--morphemes sets` mode only; in
+  `--morphemes none` mode a row is judged on its outcome alone.
 
-Extra accepts are not defects: a `yes` on a word HC rejects, or candidate sets HC does not return.
+Extra accepts are not defects: a `yes` on a wordform HC rejects, or candidate sets HC does not return.
 They cost precision, which is measured (below), not correctness.
 
 `undecided(reason)` is always allowed and is never folded into `no`. Every consumer counts it
@@ -38,10 +39,11 @@ example `budget.states` or `construct.stack-loop`.
 
 ### A grammar the backbone cannot model answers `undecided`
 
-A grammar, or a word in it, that uses a construct the cascade has no layer for answers
+A grammar, or a wordform in it, that uses a construct the cascade has no layer for answers
 `undecided(construct.<name>)`. It never answers `no`, and it never answers `yes` from a partial model.
-This is ADR 0001's fail-closed boundary applied per word: the capability envelope decides, and a refusal
-is typed. Constructs move from `undecided` to decided one at a time, each with its conformance coverage.
+This is ADR 0001's fail-closed boundary applied per wordform: the capability envelope decides, and a
+grammar the cascade cannot model answers `undecided` with a typed reason. A grammar refused wholesale still
+emits one `undecided(construct.*)` row per wordform; an absent row is not an `undecided` and counts as a loss. Constructs move from `undecided` to decided one at a time, each with its conformance coverage.
 
 ### The conformance grammars are the contract and the completeness gate
 
