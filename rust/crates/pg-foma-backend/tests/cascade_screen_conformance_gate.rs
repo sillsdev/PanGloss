@@ -1,0 +1,240 @@
+//! ADR 0017's completeness gate: the screen answers no to no conformance word with an expected analysis (#655).
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use pg_foma::cascade_intersect::{build_cascade, check_all, BuildError};
+use pg_foma_runtime::cascade::analyzer::CascadeAnalyzer;
+use pg_foma_runtime::cascade::layer::Layer;
+use pg_foma_runtime::cascade::screen::{Screen, ScreenCaps, Screened};
+use pg_foma_runtime::cascade::BuildMeter;
+use pg_grammar::model::Grammar;
+use serde_json::{json, Value};
+
+/// The reason a run that asks HermitCrab to guess roots answers: the cascade has no lexicon for them.
+const GUESS_ROOTS_REASON: &str = "construct.guess-roots";
+
+/// The `--morphemes sets` completeness check. It does not exist yet, so the summary says it did not run.
+const SET_CHECK: &str = "not run: --morphemes sets does not exist yet (ADR 0017); until it does a row is judged on its outcome alone";
+
+fn construct_reason(construct: &str) -> String {
+    format!("construct.{}", construct.replace(' ', "-"))
+}
+
+#[derive(Default)]
+struct Counts {
+    expected_words: u64,
+    yes: u64,
+    no: u64,
+    undecided: u64,
+    rejected_words: u64,
+    rejected_undecided: u64,
+    over_report: u64,
+    reasons: BTreeMap<String, u64>,
+}
+
+impl Counts {
+    fn undecided(&mut self, expected: bool, reason: String) {
+        self.undecided += 1;
+        self.rejected_undecided += u64::from(!expected);
+        *self.reasons.entry(reason).or_default() += 1;
+    }
+
+    fn words(&self) -> u64 {
+        self.expected_words + self.rejected_words + self.undecided
+    }
+
+    fn add(&mut self, other: &Counts) {
+        self.expected_words += other.expected_words;
+        self.yes += other.yes;
+        self.no += other.no;
+        self.undecided += other.undecided;
+        self.rejected_words += other.rejected_words;
+        self.rejected_undecided += other.rejected_undecided;
+        self.over_report += other.over_report;
+        for (reason, n) in &other.reasons {
+            *self.reasons.entry(reason.clone()).or_default() += n;
+        }
+    }
+
+    fn json(&self) -> Value {
+        json!({
+            "expectedWords": self.expected_words,
+            "yes": self.yes,
+            "no": self.no,
+            "undecided": self.undecided,
+            "undecidedReasons": self.reasons,
+            "wordsHcRejects": self.rejected_words + self.rejected_undecided,
+            "rejectedDecided": self.rejected_words,
+            "overReport": self.over_report,
+        })
+    }
+}
+
+fn tokens_of(analyzer: &CascadeAnalyzer, word: &str) -> Option<Vec<u32>> {
+    let ids = &analyzer.layers().char_ids;
+    pg_grammar::nfd::nfd(word)
+        .chars()
+        .map(|c| ids.get(&c).copied())
+        .collect()
+}
+
+/// How one run's grammar answers: a build refusal for every word, or a screen.
+enum Engine {
+    Refused(String),
+    Screen(&'static CascadeAnalyzer, Box<Screen<'static>>),
+}
+
+fn engine(grammar: &'static Grammar, refused: &mut BTreeMap<String, u64>) -> Engine {
+    let refusals = check_all(grammar, false);
+    for r in &refusals {
+        *refused.entry(r.construct.to_string()).or_default() += 1;
+    }
+    if let Some(first) = refusals.first() {
+        return Engine::Refused(construct_reason(first.construct));
+    }
+    let mut meter = BuildMeter::default_limits();
+    match build_cascade(grammar, false, &mut meter) {
+        Ok((layers, _)) => {
+            // leaked: the screen borrows the layers for the run, and a test process is short
+            let analyzer: &'static CascadeAnalyzer =
+                Box::leak(Box::new(CascadeAnalyzer::new(layers)));
+            let refs: &'static [&'static dyn Layer] =
+                Box::leak(analyzer.layers().layer_refs().into_boxed_slice());
+            Engine::Screen(analyzer, Box::new(Screen::new(refs, ScreenCaps::default())))
+        }
+        Err(BuildError::Refused(r)) => Engine::Refused(construct_reason(r.construct)),
+        Err(BuildError::Budget(_)) => Engine::Refused("budget.construction".into()),
+        Err(BuildError::Accounting(_)) => Engine::Refused("construct.unaccounted".into()),
+    }
+}
+
+#[test]
+fn the_screen_loses_no_conformance_reading() {
+    let fixtures = pg_conformance_fixtures::discover();
+    let mut total = Counts::default();
+    let mut per_grammar = BTreeMap::new();
+    let mut refused_by_construct: BTreeMap<String, u64> = BTreeMap::new();
+    let mut losses: Vec<Value> = Vec::new();
+    let (mut runs, mut admitted_runs, mut refused_runs) = (0u64, 0u64, 0u64);
+    let (mut grammars, mut admitted_grammars) = (0u64, 0u64);
+
+    for fixture in &fixtures {
+        let listed = fixture.load_words_yaml();
+        if listed.expect_crash {
+            continue;
+        }
+        let more = listed.variants.iter().map(|v| (&v.morpher, &v.words));
+        let mut counts = Counts::default();
+        let mut any_admitted = false;
+        let mut any_run = false;
+        for (settings, entries) in std::iter::once((&listed.morpher, &listed.words)).chain(more) {
+            let Ok(mut loaded) = pg_grammar::load(&fixture.load_grammar_xml()) else {
+                continue;
+            };
+            settings.apply_to(&mut loaded);
+            let grammar: &'static Grammar = Box::leak(Box::new(loaded));
+            let explicit_guess = settings.guess_roots.is_some();
+            let guessing = settings.guess_roots == Some(true);
+            let mut engine = engine(grammar, &mut refused_by_construct);
+            runs += 1;
+            any_run = true;
+            match &engine {
+                Engine::Screen(..) => {
+                    admitted_runs += 1;
+                    any_admitted = true;
+                }
+                Engine::Refused(_) => refused_runs += 1,
+            }
+            for entry in entries {
+                if entry.expect_skip || !entry.adapter_visible_for_guess_roots(explicit_guess) {
+                    continue;
+                }
+                let expected = !entry.expect_fail && !entry.parses.is_empty();
+                let outcome: Result<Screened, String> = match &mut engine {
+                    Engine::Refused(reason) => Err(reason.clone()),
+                    _ if guessing => Err(GUESS_ROOTS_REASON.to_string()),
+                    Engine::Screen(analyzer, screen) => match tokens_of(analyzer, &entry.word) {
+                        Some(tokens) => Ok(screen.screen(&tokens)),
+                        None => Err("construct.unknown-character".to_string()),
+                    },
+                };
+                let (is_yes, is_no) = match outcome {
+                    Ok(Screened::Yes) => (true, false),
+                    Ok(Screened::No) => (false, true),
+                    Ok(Screened::Undecided(r)) => {
+                        counts.undecided(expected, r.code().to_string());
+                        continue;
+                    }
+                    Err(reason) => {
+                        counts.undecided(expected, reason);
+                        continue;
+                    }
+                };
+                if expected {
+                    counts.expected_words += 1;
+                    counts.yes += u64::from(is_yes);
+                    counts.no += u64::from(is_no);
+                    if is_no {
+                        losses.push(json!({
+                            "grammar": fixture.label(),
+                            "wordform": entry.word,
+                            "expected": entry.expected_signature(),
+                        }));
+                    }
+                } else {
+                    counts.rejected_words += 1;
+                    counts.over_report += u64::from(is_yes);
+                }
+            }
+        }
+        if any_run {
+            grammars += 1;
+            admitted_grammars += u64::from(any_admitted);
+        }
+        total.add(&counts);
+        per_grammar.insert(fixture.label(), counts.json());
+    }
+
+    let rate = |n: u64, d: u64| if d == 0 { 0.0 } else { n as f64 / d as f64 };
+    let summary = json!({
+        "gate": "ADR 0017 screen completeness, --morphemes none",
+        "conformanceCommit": std::fs::read_to_string(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../conformance.commit"))
+            .unwrap_or_default().trim(),
+        "scope": std::env::var(pg_conformance_fixtures::SCOPE_ENV).unwrap_or_default(),
+        "setCheck": SET_CHECK,
+        "losses": losses,
+        "lossCount": losses.len(),
+        "grammars": grammars,
+        "admittedGrammars": admitted_grammars,
+        "runs": runs,
+        "admittedRuns": admitted_runs,
+        "refusedRuns": refused_runs,
+        "refusalsByConstruct": refused_by_construct,
+        "totals": total.json(),
+        "overReportRate": rate(total.over_report, total.rejected_words),
+        "undecidedRate": rate(total.undecided, total.words()),
+        "perGrammar": per_grammar,
+    });
+    let out = std::env::var_os("PANGLOSS_SCREEN_GATE_SUMMARY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cascade-screen-conformance-gate.json")
+        });
+    std::fs::write(&out, serde_json::to_string_pretty(&summary).unwrap())
+        .unwrap_or_else(|e| panic!("write {}: {e}", out.display()));
+
+    assert!(
+        !fixtures.is_empty() && total.words() > 300,
+        "the gate saw too little: {}",
+        summary["totals"]
+    );
+    assert!(
+        losses.is_empty(),
+        "the screen lost {} HermitCrab readings; summary at {}: {}",
+        losses.len(),
+        out.display(),
+        serde_json::to_string(&losses).unwrap()
+    );
+}
