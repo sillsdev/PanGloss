@@ -170,15 +170,14 @@ pub(crate) fn run_cost_calibrate(args: &[String]) -> Result<(), String> {
             "--prefilter" => {
                 prefilter_mode = PrefilterMode::parse(value)?;
                 if prefilter_mode == PrefilterMode::Auto {
-                    return Err("--prefilter auto lets a gate decide per batch, so one word's cost would depend on the list; use on or off".into());
+                    return Err(crate::cli_error::usage("--prefilter auto lets a gate decide per batch, so one word's cost would depend on the list; use on or off"));
                 }
             }
             "--words" => {
-                sample = value
-                    .parse()
-                    .ok()
-                    .filter(|n| *n > 0)
-                    .ok_or_else(|| format!("invalid --words: {value}"))?;
+                sample =
+                    value.parse().ok().filter(|n| *n > 0).ok_or_else(|| {
+                        crate::cli_error::usage(format!("invalid --words: {value}"))
+                    })?;
             }
             _ => {}
         }
@@ -203,10 +202,14 @@ pub(crate) fn run_cost_calibrate(args: &[String]) -> Result<(), String> {
         );
     };
     if parse_only && (counts_out.is_some() || targets_path.is_some()) {
-        return Err("--parse-only takes no --targets or --counts-out".into());
+        return Err(crate::cli_error::usage(
+            "--parse-only takes no --targets or --counts-out",
+        ));
     }
     if counts_out.is_some() && targets_path.is_none() {
-        return Err("--counts-out needs --targets: its rows pair counts with instructions".into());
+        return Err(crate::cli_error::usage(
+            "--counts-out needs --targets: its rows pair counts with instructions",
+        ));
     }
     if !parse_only {
         pg_cost::enable().map_err(|e| e.to_string())?;

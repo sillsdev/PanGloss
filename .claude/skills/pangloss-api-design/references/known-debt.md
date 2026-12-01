@@ -12,9 +12,8 @@ surface; fix them in one release window with Motif, with no aliases or legacy sp
 - Casing: kebab-case flags; serve and `--describe` `interfaces` keys camelCase; `--describe` top level snake_case.
 
 ## Errors and exit codes
-- CLI errors are free text on stderr, `pangloss <cmd>: ...`, exit 1. Only serve, why-not and compile failures are typed.
-- Exit codes: everything is 1 except `stats` (3, missing object facts). Usage errors are not distinguished (should be 2).
-- Three error shapes: serve `{type:error,code}`, diagnostic `PANGLOSS_DIAGNOSTIC_ERROR`, compile-error schema 1.
+- Exit codes and typed `--json` errors are fixed (`docs/formats/error.md`): 0 ran, 1 failed, 2 usage, 3 missing prerequisite; one `pangloss.error` document. Commands without a bare `--json` still print free text on stderr only.
+- Error shapes still differ: serve `{type:error,code}` per request, diagnostic `PANGLOSS_DIAGNOSTIC_ERROR`, compile-error schema 1 (nested in `detail` of `grammar_load_failed`).
 - Batch stderr lines (`TIMEOUT`, `WORK_STEPS`) are machine-parsed: stderr is not only for humans there.
 
 ## Discovery

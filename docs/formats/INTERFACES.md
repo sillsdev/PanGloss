@@ -2,7 +2,7 @@
 
 Every command, serve op, output format, environment variable and WASM item PanGloss exposes, with its version and known callers.
 `pangloss --describe` is the machine twin and wins where the two disagree; fix this table in the same PR that changes surface. `pangloss --help` and `pangloss <command> --help` print the same rows as text to stdout (exit 0).
-Every command reads its argv through one parser driven by the flag rows `--describe` prints: an unknown flag, a missing or empty value, a value of the wrong type or outside its enum, a repeated flag (unless `repeatable`) and a wrong argument count are usage errors, written to stderr with exit 2. `--` ends flags; everything after it is positional, and `-h`/`--help` count only before it. Flags may sit among positionals; `--flag=value` and `--flag value` both work for a flag that needs a value, and an optional-value flag takes `=value` only. The grammar positional is spelled `<grammar>` everywhere. Other exit codes per command are in `--describe` `exitCodes`.
+Every command reads its argv through one parser driven by the flag rows `--describe` prints: an unknown flag, a missing or empty value, a value of the wrong type or outside its enum, a repeated flag (unless `repeatable`) and a wrong argument count are usage errors, written to stderr with exit 2. `--` ends flags; everything after it is positional, and `-h`/`--help` count only before it. Flags may sit among positionals; `--flag=value` and `--flag value` both work for a flag that needs a value, and an optional-value flag takes `=value` only. The grammar positional is spelled `<grammar>` everywhere. The exit-code table and the `pangloss.error` document are in [error.md](error.md): 0 ran (honest non-answers included), 1 ran and failed, 2 usage, 3 missing prerequisite; under `--json` a failure prints one error document on stdout. Each command declares its `exitCodes`, and a `--json` command its `errorCodes`, in `--describe` (`interfaces.error` names the schema and the shared codes).
 Design rules for changing any of it: `.claude/skills/pangloss-api-design/SKILL.md`. Drift not yet fixed:
 `.claude/skills/pangloss-api-design/references/known-debt.md`.
 
@@ -91,6 +91,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 | snapshot | version 2, schemaVersion 2 | `docs/snapshot-format.md` |
 | text analysis | | `docs/text-analysis-format.md` |
 | compile error | schema 1 | `docs/compile-errors.md` |
+| error document | `pangloss.error` 1 | [error.md](error.md) |
 | fst-health | 10 | |
 | fst-verify | `pangloss.fst-verify` | |
 | describe | schema_version 1 | this file |

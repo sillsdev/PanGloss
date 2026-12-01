@@ -145,6 +145,17 @@ impl std::fmt::Display for RecipeOptimizeError {
 }
 impl std::error::Error for RecipeOptimizeError {}
 
+impl From<RecipeOptimizeError> for String {
+    fn from(error: RecipeOptimizeError) -> Self {
+        match error {
+            RecipeOptimizeError::Usage(text) if crate::cli_error::is_encoded(&text) => text,
+            RecipeOptimizeError::Usage(text) => crate::cli_error::usage(text),
+            RecipeOptimizeError::InvalidValue { .. } => crate::cli_error::usage(error),
+            other => other.to_string(),
+        }
+    }
+}
+
 pub fn parse_args(args: &[String]) -> Result<RecipeOptimizeArgs, RecipeOptimizeError> {
     let cli =
         crate::cli_args::parse("recipe-optimize", args).map_err(RecipeOptimizeError::Usage)?;

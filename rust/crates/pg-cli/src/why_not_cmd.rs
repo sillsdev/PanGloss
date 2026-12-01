@@ -44,7 +44,7 @@ struct Parsed {
 fn parse_id(token: &str, what: &str) -> Result<String, String> {
     let token = token.trim();
     if token.is_empty() {
-        return Err(format!("{what} is empty"));
+        return Err(crate::cli_error::usage(format!("{what} is empty")));
     }
     Ok(token.to_string())
 }
@@ -72,20 +72,20 @@ fn parse_expect(spec: &str) -> Result<Candidate, String> {
 fn apply_allomorphs(candidate: &mut Candidate, spec: &str) -> Result<(), String> {
     let positions: Vec<&str> = spec.split(',').collect();
     if positions.len() != candidate.positions.len() {
-        return Err(format!(
+        return Err(crate::cli_error::usage(format!(
             "--allomorphs lists {} positions but the --expect before it has {}",
             positions.len(),
             candidate.positions.len()
-        ));
+        )));
     }
     for (pi, (position, choices)) in positions.iter().zip(&mut candidate.positions).enumerate() {
         let ids: Vec<&str> = position.split('|').collect();
         if ids.len() != choices.len() {
-            return Err(format!(
+            return Err(crate::cli_error::usage(format!(
                 "--allomorphs position {pi} lists {} choices but the --expect before it has {}",
                 ids.len(),
                 choices.len()
-            ));
+            )));
         }
         for (id, choice) in ids.iter().zip(choices.iter_mut()) {
             let id = id.trim();
@@ -93,10 +93,10 @@ fn apply_allomorphs(candidate: &mut Candidate, spec: &str) -> Result<(), String>
                 continue;
             }
             if choice.allomorph.is_some() {
-                return Err(format!(
+                return Err(crate::cli_error::usage(format!(
                     "morpheme {} already names an allomorph with `@`; drop it from --allomorphs",
                     choice.morpheme
-                ));
+                )));
             }
             choice.allomorph = Some(id.to_string());
         }
@@ -115,9 +115,9 @@ fn parse_expect_guid(spec: &str) -> Result<Vec<Vec<GuidRef>>, String> {
                         entry_guid: Some(e.to_string()),
                         msa_guid: Some(m.to_string()),
                     }),
-                    _ => Err(format!(
+                    _ => Err(crate::cli_error::usage(format!(
                         "--expect-guid choice `{choice}` must be entry_guid:msa_guid"
-                    )),
+                    ))),
                 })
                 .collect()
         })
@@ -135,12 +135,12 @@ fn read_expect_json(source: &str) -> Result<Vec<Vec<Vec<JsonChoice>>>, String> {
         std::fs::read_to_string(source).map_err(|e| format!("read {source}: {e}"))?
     };
     let candidates = serde_json::from_str::<Vec<Vec<Vec<JsonChoice>>>>(&text)
-        .map_err(|e| format!("--expect-json must be an array of candidates, each an array of positions, each an array of {{\"morpheme\":\"id\"}} or {{\"guid\":{{\"entry_guid\":..,\"msa_guid\":..}}}} choices: {e}"))?;
+        .map_err(|e| crate::cli_error::usage(format!("--expect-json must be an array of candidates, each an array of positions, each an array of {{\"morpheme\":\"id\"}} or {{\"guid\":{{\"entry_guid\":..,\"msa_guid\":..}}}} choices: {e}")))?;
     for choice in candidates.iter().flatten().flatten() {
         match (&choice.morpheme, &choice.guid) {
-            (None, None) => return Err("--expect-json choice needs a `morpheme` id or a `guid`".into()),
+            (None, None) => return Err(crate::cli_error::usage("--expect-json choice needs a `morpheme` id or a `guid`")),
             (None, Some(g)) if g.entry_guid.is_none() || g.msa_guid.is_none() => {
-                return Err("--expect-json choice without a `morpheme` needs both guid.entry_guid and guid.msa_guid".into())
+                return Err(crate::cli_error::usage("--expect-json choice without a `morpheme` needs both guid.entry_guid and guid.msa_guid"))
             }
             _ => {}
         }
@@ -168,12 +168,11 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
             "--allomorphs" => match specs.last_mut() {
                 Some(Spec::Ids(c)) => apply_allomorphs(c, value)?,
                 Some(Spec::Guids(_) | Spec::Json(_)) => {
-                    return Err(
+                    return Err(crate::cli_error::usage(
                         "--allomorphs pairs with --expect, not --expect-guid; name an allomorph in --expect-json instead"
-                            .into(),
-                    )
+                            ))
                 }
-                None => return Err("--allomorphs needs an --expect before it".into()),
+                None => return Err(crate::cli_error::usage("--allomorphs needs an --expect before it")),
             },
             "--expect-json" => json_sources.push(value.to_string()),
             "--work-cap" => work_cap = crate::parse_work_cap(value)?,
@@ -181,7 +180,7 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
                 word_timeout = Some(Duration::from_millis(
                     value
                         .parse::<u64>()
-                        .map_err(|_| "--word-timeout-ms must be an integer")?,
+                        .map_err(|_| crate::cli_error::usage("--word-timeout-ms must be an integer"))?,
                 ));
             }
             _ => {}
@@ -190,7 +189,9 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
     let positional: Vec<&str> = cli.positionals().iter().map(String::as_str).collect();
     let used_json = !json_sources.is_empty();
     if used_json && (expect_count > 0 || specs.iter().any(|s| matches!(s, Spec::Guids(_)))) {
-        return Err("--expect-json cannot be combined with --expect or --expect-guid".into());
+        return Err(crate::cli_error::usage(
+            "--expect-json cannot be combined with --expect or --expect-guid",
+        ));
     }
     for source in &json_sources {
         specs.extend(read_expect_json(source)?.into_iter().map(Spec::Json));
@@ -202,20 +203,19 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
         [grammar, word] => (grammar, word, None),
         _ => {
             return Err(crate::cli_args::usage(
-                "why-not",
                 "three arguments are the suite form, which takes no --expect flags",
             ))
         }
     };
     if suite_output.is_some() && (json || !specs.is_empty()) {
-        return Err(format!(
+        return Err(crate::cli_error::usage(format!(
             "the suite form takes no --json or --expect flags: its output file is JSONL already\n{USAGE}"
-        ));
+        )));
     }
     if suite_output.is_none() && specs.is_empty() {
-        return Err(format!(
+        return Err(crate::cli_error::usage(format!(
             "why-not needs at least one candidate: --expect, --expect-guid or --expect-json\n{USAGE}"
-        ));
+        )));
     }
     Ok(Parsed {
         grammar: grammar.to_string(),
@@ -315,7 +315,7 @@ pub(crate) fn run_why_not(args: &[String]) -> Result<(), String> {
                             let guid = guid.expect("checked when read");
                             choices.extend(
                                 expand_guid(&grammar, &guid, allomorph.as_deref())
-                                    .map_err(|e| e.to_string())?,
+                                    .map_err(crate::cli_error::bad_request)?,
                             );
                             continue;
                         };
@@ -333,8 +333,10 @@ pub(crate) fn run_why_not(args: &[String]) -> Result<(), String> {
                 for position in positions {
                     let mut choices = Vec::new();
                     for guid in position {
-                        choices
-                            .extend(expand_guid(&grammar, &guid, None).map_err(|e| e.to_string())?);
+                        choices.extend(
+                            expand_guid(&grammar, &guid, None)
+                                .map_err(crate::cli_error::bad_request)?,
+                        );
                     }
                     out.push(choices);
                 }
@@ -352,7 +354,7 @@ pub(crate) fn run_why_not(args: &[String]) -> Result<(), String> {
             root_index: None,
         },
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(crate::cli_error::bad_request)?;
     if parsed.json {
         println!(
             "{}",

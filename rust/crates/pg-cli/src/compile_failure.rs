@@ -228,6 +228,16 @@ pub(crate) enum GrammarLoadError {
     Compile(Box<CompileFailure>),
 }
 
+impl GrammarLoadError {
+    /// The text a handler returns in `Err`: an unreadable input is `grammar_load_failed`, a compile refusal stays the report JSON.
+    pub(crate) fn into_command_error(self) -> String {
+        match self {
+            Self::Input(message) => crate::cli_error::grammar_load_failed(message),
+            Self::Compile(report) => Self::Compile(report).to_string(),
+        }
+    }
+}
+
 impl From<String> for GrammarLoadError {
     fn from(message: String) -> Self {
         Self::Input(message)

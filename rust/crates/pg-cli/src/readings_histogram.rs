@@ -58,17 +58,14 @@ pub(crate) fn run_readings_histogram(args: &[String]) -> Result<(), String> {
     let path = &cli.positionals()[0];
     let grammar_path = cli.value("--grammar");
     let limit = match cli.value("--limit") {
-        Some(v) => Some(v.parse::<usize>().map_err(|_| {
-            crate::cli_args::usage(
-                "readings-histogram",
-                "--limit must be a non-negative integer",
-            )
-        })?),
+        Some(v) => Some(
+            v.parse::<usize>()
+                .map_err(|_| crate::cli_args::usage("--limit must be a non-negative integer"))?,
+        ),
         None => None,
     };
     if limit.is_some() && grammar_path.is_none() {
         return Err(crate::cli_args::usage(
-            "readings-histogram",
             "--limit lists words of the --grammar report; pass --grammar <grammar>",
         ));
     }

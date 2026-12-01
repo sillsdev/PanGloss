@@ -320,7 +320,7 @@ fn an_incomplete_parse_is_a_result_with_the_cold_exit_code() {
     assert_warm_equals_cold(&mut server, &project, "zodut", true, &["--work-cap", "100"]);
     let r = server.parse("p", "zodut", false);
     assert_eq!(r["type"], "result", "{r}");
-    assert_eq!(r["exitCode"], 1);
+    assert_eq!(r["exitCode"], 0);
     assert_warm_equals_cold(
         &mut server,
         &project,
@@ -499,19 +499,19 @@ fn eof_on_stdin_exits_zero_without_output() {
 fn load_failure_reports_fatal_and_exits_non_zero() {
     let (server, fatal) = Server::start("no-such-project.fwdata", &[]);
     assert_eq!(fatal["type"], "fatal");
-    assert_eq!(fatal["code"], "load_failed");
+    assert_eq!(fatal["code"], "grammar_load_failed");
     assert!(fatal["message"].as_str().is_some_and(|m| !m.is_empty()));
     assert!(!server.finish().success());
 }
 
 #[test]
-fn a_missing_project_flag_is_fatal_bad_arguments() {
+fn a_missing_project_flag_is_a_fatal_usage_error() {
     let output = Command::new(BIN).arg("serve").output().unwrap();
     assert!(!output.status.success());
     let line: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         (line["type"].as_str(), line["code"].as_str()),
-        (Some("fatal"), Some("bad_arguments"))
+        (Some("fatal"), Some("usage"))
     );
 }
 

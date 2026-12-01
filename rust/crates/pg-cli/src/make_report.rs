@@ -714,12 +714,11 @@ pub fn run_make_report(args: &[String]) -> Result<(), String> {
                 )
             }
             None => {
-                return Err(
+                return Err(crate::cli_error::usage(
                     "make-report has no artifact to report on: pass --pack <path>. This \
                      command reports on an already-completed artifact and no longer \
-                     compiles a grammar of its own."
-                        .to_string(),
-                )
+                     compiles a grammar of its own.",
+                ))
             }
         };
         pack_pin = pack_pin_line;

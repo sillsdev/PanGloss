@@ -23,9 +23,9 @@ impl PrefilterMode {
             "off" => Ok(Self::Off),
             "auto" => Ok(Self::Auto),
             "on" => Ok(Self::On),
-            other => Err(format!(
+            other => Err(crate::cli_error::usage(format!(
                 "invalid --prefilter: {other} (expected auto, on or off)"
-            )),
+            ))),
         }
     }
 
@@ -51,7 +51,7 @@ pub(crate) fn check(mode: PrefilterMode, options: &SearchDependent) -> Result<()
         return Ok(());
     }
     if !cfg!(feature = "foma-tools") {
-        return Err(format!("--prefilter {} needs a build with the `foma-tools` feature; this build has none (use --prefilter off)", mode.name()));
+        return Err(crate::cli_error::usage(format!("--prefilter {} needs a build with the `foma-tools` feature; this build has none (use --prefilter off)", mode.name())));
     }
     let refused = [
         (options.stats, "--stats", "it records the rules the full search attempts, and a restricted search attempts fewer"),
@@ -60,10 +60,10 @@ pub(crate) fn check(mode: PrefilterMode, options: &SearchDependent) -> Result<()
     ];
     for (given, name, why) in refused {
         if given {
-            return Err(format!(
+            return Err(crate::cli_error::usage(format!(
                 "--prefilter {} cannot be combined with {name}: {why}",
                 mode.name()
-            ));
+            )));
         }
     }
     Ok(())
@@ -292,10 +292,10 @@ mod without_foma {
             _words: &[String],
             _start: usize,
         ) -> Result<Self, String> {
-            Err(format!(
+            Err(crate::cli_error::usage(format!(
                 "--prefilter {} needs a build with the `foma-tools` feature",
                 mode.name()
-            ))
+            )))
         }
 
         pub(crate) fn total_line(&self) -> String {

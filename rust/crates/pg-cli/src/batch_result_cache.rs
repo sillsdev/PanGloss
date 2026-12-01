@@ -64,9 +64,9 @@ fn default_root() -> Result<PathBuf, String> {
 
 pub(crate) fn refuse_env(set: Option<&str>) -> Result<(), String> {
     match set {
-        Some(name) => Err(format!(
+        Some(name) => Err(crate::cli_error::usage(format!(
             "--result-cache cannot be used while {name} is set: it changes or profiles the parse, and the cache neither keys nor replays it"
-        )),
+        ))),
         None => Ok(()),
     }
 }
@@ -92,11 +92,9 @@ fn plan(parsed: &crate::cli_args::Parsed) -> Result<Plan<'_>, String> {
         match flag.name {
             "--result-cache-max-mib" => {
                 let v = flag.arg();
-                max_mib = v
-                    .parse()
-                    .ok()
-                    .filter(|n| *n > 0)
-                    .ok_or_else(|| format!("invalid --result-cache-max-mib: {v}"))?;
+                max_mib = v.parse().ok().filter(|n| *n > 0).ok_or_else(|| {
+                    crate::cli_error::usage(format!("invalid --result-cache-max-mib: {v}"))
+                })?;
             }
             "--result-cache" => {
                 let v = flag.arg();
@@ -111,14 +109,17 @@ fn plan(parsed: &crate::cli_args::Parsed) -> Result<Plan<'_>, String> {
             "--threads" | "--no-flush" => inner.push(flag.token()),
             name => {
                 if REFUSED.iter().any(|p| name.starts_with(p)) {
-                    return Err(format!("--result-cache cannot be combined with {name}"));
+                    return Err(crate::cli_error::usage(format!(
+                        "--result-cache cannot be combined with {name}"
+                    )));
                 }
                 inner.push(flag.token());
                 key_tokens.push(flag.token());
             }
         }
     }
-    let analyses = analyses.ok_or("--result-cache requires --analyses")?;
+    let analyses =
+        analyses.ok_or_else(|| crate::cli_error::usage("--result-cache requires --analyses"))?;
     crate::reject_analysis_path_collisions(grammar, words, out, &analyses, None)?;
     crate::reject_tsv_path_collisions(grammar, words, out)?;
     Ok(Plan {

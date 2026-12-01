@@ -33,19 +33,23 @@ pub(crate) fn validate(
     .filter(|name| parsed.has(name))
     .collect();
     if !forbidden.is_empty() {
-        return Err(format!(
+        return Err(crate::cli_error::usage(format!(
             "--engine=fst cannot honour {}",
             forbidden.join(", ")
-        ));
+        )));
     }
     if crate::per_word_diagnostics_requested() {
-        return Err("--engine=fst cannot honour per-word HC profiling diagnostics".into());
+        return Err(crate::cli_error::usage(
+            "--engine=fst cannot honour per-word HC profiling diagnostics",
+        ));
     }
     if work_cap != WorkCap::Unbounded || word_mem_cap.is_some() || capture_cap.is_some() {
-        return Err("--engine=fst cannot honour HC work/memory caps; explicitly pass --work-cap unbounded --word-mem-cap-mib 0 --capture-cap-mib unbounded; FST proposal limits still apply".into());
+        return Err(crate::cli_error::usage("--engine=fst cannot honour HC work/memory caps; explicitly pass --work-cap unbounded --word-mem-cap-mib 0 --capture-cap-mib unbounded; FST proposal limits still apply"));
     }
     if threads != 1 {
-        return Err("--engine=fst currently requires --threads 1".into());
+        return Err(crate::cli_error::usage(
+            "--engine=fst currently requires --threads 1",
+        ));
     }
     Ok(())
 }
@@ -63,7 +67,9 @@ pub(crate) struct Args<'a> {
 
 pub(crate) fn run(args: Args<'_>) -> Result<(), String> {
     if args.start_idx > 0 && args.analyses_path.is_some() {
-        return Err("--start cannot be combined with --analyses".into());
+        return Err(crate::cli_error::usage(
+            "--start cannot be combined with --analyses",
+        ));
     }
     if let Some(path) = args.analyses_path {
         crate::reject_analysis_path_collisions(
@@ -78,10 +84,9 @@ pub(crate) fn run(args: Args<'_>) -> Result<(), String> {
     let (grammar, warnings) = crate::load_grammar(args.grammar_path)?;
     crate::print_grammar_warnings(&warnings);
     if args.guess_arg.unwrap_or(grammar.guess_roots) {
-        return Err(
-            "--engine=fst cannot honour the project's GuessRoots setting; pass --guess=false"
-                .into(),
-        );
+        return Err(crate::cli_error::usage(
+            "--engine=fst cannot honour the project's GuessRoots setting; pass --guess=false",
+        ));
     }
     let grammar_load_ms = started.elapsed().as_secs_f64() * 1e3;
     let build_started = Instant::now();
@@ -96,11 +101,11 @@ pub(crate) fn run(args: Args<'_>) -> Result<(), String> {
         .filter(|word| !word.is_empty())
         .collect();
     if args.start_idx > words.len() {
-        return Err(format!(
+        return Err(crate::cli_error::usage(format!(
             "--start {} exceeds word count {}",
             args.start_idx,
             words.len()
-        ));
+        )));
     }
     // Admission and argument errors leave an existing output intact.
     let file = if args.start_idx == 0 {

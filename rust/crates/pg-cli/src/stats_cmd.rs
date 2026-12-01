@@ -903,7 +903,9 @@ fn prepare_batch_stats_hc_inner(
         refuse_nonempty_frozen_cache(&cache_path)?;
     }
     if profile == StatsProfile::WordOnly && compact {
-        return Err("--stats-compact requires full stats".into());
+        return Err(crate::cli_error::usage(
+            "--stats-compact requires full stats",
+        ));
     }
     let outcome = pg_stats::StatsCache::open_batch(&cache_path, grammar_hash, profile, compact)
         .map_err(|e| e.to_string())?;
@@ -2744,7 +2746,7 @@ pub(crate) fn run_stats(args: &[String]) -> Result<(), StatsCommandError> {
                 filters.top_n = Some(
                     value
                         .parse()
-                        .map_err(|_| format!("invalid --top: {value}"))?,
+                        .map_err(|_| crate::cli_error::usage(format!("invalid --top: {value}")))?,
                 );
             }
             "--sort" => sort_arg = Some(value),
@@ -2772,21 +2774,24 @@ pub(crate) fn run_stats(args: &[String]) -> Result<(), StatsCommandError> {
         Some("never-fires") => Some(ReportGroup::NeverFires),
         Some("gate") => Some(ReportGroup::Gate),
         Some(other) => {
-            return Err(format!(
+            return Err(crate::cli_error::usage(format!(
             "invalid --group: {other} (expected word|object|allomorph|morpheme|group|never-fires|gate)"
-        ).into())
+        )).into())
         }
     };
     if let Some(d) = filters.direction.as_deref() {
         if d != "analysis" && d != "synthesis" {
-            return Err(format!("invalid --direction: {d} (expected analysis|synthesis)").into());
+            return Err(crate::cli_error::usage(format!(
+                "invalid --direction: {d} (expected analysis|synthesis)"
+            ))
+            .into());
         }
     }
     if filters.direction.is_some() && matches!(group, Some(ReportGroup::Word)) {
-        return Err(
-            "--direction does not apply to --group word: word rows have no direction dimension"
-                .into(),
-        );
+        return Err(crate::cli_error::usage(
+            "--direction does not apply to --group word: word rows have no direction dimension",
+        )
+        .into());
     }
     filters.sort = match sort_arg.as_deref() {
         None => None,
@@ -2796,29 +2801,34 @@ pub(crate) fn run_stats(args: &[String]) -> Result<(), StatsCommandError> {
         Some("uses") => Some(pg_stats::SortKey::Uses),
         Some("attempts") => Some(pg_stats::SortKey::Attempts),
         Some(other) => {
-            return Err(format!(
+            return Err(crate::cli_error::usage(format!(
                 "invalid --sort: {other} (expected time|no-root|amp|uses|attempts)"
-            )
+            ))
             .into())
         }
     };
     if matches!(group, Some(ReportGroup::Gate)) && (filters.direction.is_some() || filters.wide) {
-        return Err("--group gate has no direction or wide dimensions".into());
+        return Err(
+            crate::cli_error::usage("--group gate has no direction or wide dimensions").into(),
+        );
     }
     if filters.sort.is_some() && !matches!(group, None | Some(ReportGroup::Object)) {
-        return Err("--sort only applies to --group object (or the default view)".into());
+        return Err(crate::cli_error::usage(
+            "--sort only applies to --group object (or the default view)",
+        )
+        .into());
     }
     if matches!(group, None | Some(ReportGroup::Object))
         && filters.kind.is_none()
         && !matches!(filters.sort, None | Some(pg_stats::SortKey::SelfTimeNs))
     {
-        return Err(
-            "non-time object sorting requires --kind because counter units are only comparable within a kind"
-                .into(),
-        );
+        return Err(crate::cli_error::usage("non-time object sorting requires --kind because counter units are only comparable within a kind").into());
     }
     if filters.stratum_key.is_some() && !matches!(group, None | Some(ReportGroup::Object)) {
-        return Err("--stratum only applies to --group object (or the default view)".into());
+        return Err(crate::cli_error::usage(
+            "--stratum only applies to --group object (or the default view)",
+        )
+        .into());
     }
     if filters.object_key.is_some()
         && matches!(
@@ -2829,10 +2839,13 @@ pub(crate) fn run_stats(args: &[String]) -> Result<(), StatsCommandError> {
                 | Some(ReportGroup::NeverFires)
         )
     {
-        return Err("--object does not apply to this --group".into());
+        return Err(crate::cli_error::usage("--object does not apply to this --group").into());
     }
     if filters.kind.is_some() && matches!(group, Some(ReportGroup::Morpheme)) {
-        return Err("--kind does not apply to --group morpheme: always scoped to lex_entry".into());
+        return Err(crate::cli_error::usage(
+            "--kind does not apply to --group morpheme: always scoped to lex_entry",
+        )
+        .into());
     }
     if filters.by_kind
         && !matches!(
@@ -2840,10 +2853,7 @@ pub(crate) fn run_stats(args: &[String]) -> Result<(), StatsCommandError> {
             Some(ReportGroup::Object) | Some(ReportGroup::Allomorph)
         )
     {
-        return Err(
-            "--by-kind applies to --group object and --group allomorph only: every other orientation is either one row per kind already or carries no kind at all"
-                .into(),
-        );
+        return Err(crate::cli_error::usage("--by-kind applies to --group object and --group allomorph only: every other orientation is either one row per kind already or carries no kind at all").into());
     }
     if matches!(group, Some(ReportGroup::NeverFires))
         && filters
@@ -2851,29 +2861,27 @@ pub(crate) fn run_stats(args: &[String]) -> Result<(), StatsCommandError> {
             .as_deref()
             .is_some_and(|k| k != "morph_rule" && k != "phon_rule")
     {
-        return Err(
-            "--group never-fires covers morph_rule and phon_rule only: no other kind wires an `outputs` counter, so \"zero outputs\" would be an artifact there"
-                .into(),
-        );
+        return Err(crate::cli_error::usage("--group never-fires covers morph_rule and phon_rule only: no other kind wires an `outputs` counter, so \"zero outputs\" would be an artifact there").into());
     }
 
     let format = match format_arg.as_deref() {
         None | Some("text") => OutputFormat::Text,
         Some("jsonl") => OutputFormat::Jsonl,
         Some(other) => {
-            return Err(format!("invalid --format: {other} (expected text|jsonl)").into())
+            return Err(crate::cli_error::usage(format!(
+                "invalid --format: {other} (expected text|jsonl)"
+            ))
+            .into())
         }
     };
     if out_path.is_some() && group.is_none() {
-        return Err(
-            "--out requires --group (a single file holds one report shape; the default view renders several)"
-                .into(),
-        );
+        return Err(crate::cli_error::usage("--out requires --group (a single file holds one report shape; the default view renders several)").into());
     }
     if matches!(format, OutputFormat::Jsonl) && group.is_none() {
-        return Err(
-            "--format jsonl requires --group (the default view has no single row shape)".into(),
-        );
+        return Err(crate::cli_error::usage(
+            "--format jsonl requires --group (the default view has no single row shape)",
+        )
+        .into());
     }
 
     let cache_path = resolve_cache_path(project_path, cache_override.as_deref(), default_profile)?;
@@ -2969,19 +2977,18 @@ pub(crate) fn run_stats_cache(args: &[String]) -> Result<(), String> {
     let cli = crate::cli_args::parse("stats-cache", args)?;
     let action = cli.positionals()[0].as_str();
     if !matches!(action, "pack" | "unpack") {
-        return Err(crate::cli_args::usage(
-            "stats-cache",
-            format!("the action is `pack` or `unpack`, not `{action}`"),
-        ));
+        return Err(crate::cli_args::usage(format!(
+            "the action is `pack` or `unpack`, not `{action}`"
+        )));
     }
     let cache = cli
         .value("--cache")
-        .ok_or_else(|| crate::cli_args::usage("stats-cache", "--cache is required"))?;
+        .ok_or_else(|| crate::cli_args::usage("--cache is required"))?;
     let out = cli.value("--out");
     let path = Path::new(cache);
     if let Some(out) = out {
         if action != "unpack" {
-            return Err("--out requires unpack".into());
+            return Err(crate::cli_error::usage("--out requires unpack"));
         }
         if Path::new(out).exists() {
             return Err(format!("output_exists: {out}"));

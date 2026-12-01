@@ -33,10 +33,10 @@ After loading and compiling, one line:
 If startup fails, one line and a non-zero exit:
 
 ```json
-{"type":"fatal","code":"load_failed","message":"..."}
+{"type":"fatal","code":"grammar_load_failed","message":"..."}
 ```
 
-Codes: `bad_arguments` (command line refused), `load_failed` (import or compile failed).
+Codes: `usage` (command line refused, exit 2), `grammar_load_failed` (import or compile failed, exit 1).
 
 ## Requests
 
@@ -98,6 +98,8 @@ The process keeps running after every `error`.
 | `request_too_large` | the line exceeds 1,048,576 bytes (newline excluded); the line is discarded, `id` is `null` |
 | `render_failed` | the trace document could not be built (the cold command would exit 1 with no output) |
 | `internal` | the parser panicked on this word; the details are on stderr |
+
+These codes are one vocabulary with the command-line error document ([error.md](error.md)). A start that cannot proceed prints one `{"type":"fatal","code":...,"message":...}` line and exits: `usage` (exit 2) for a bad command line, `grammar_load_failed` (exit 1) when the project does not load.
 
 ## The `generate` op
 

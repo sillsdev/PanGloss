@@ -633,7 +633,10 @@ fn text_trace_reports_work_for_finished_and_capped_words() {
     assert_eq!(trace_work(&unbounded), (work, "unbounded".to_string()));
 
     let capped = parse_stdout(&[project, "da", "--trace", "--work-cap", "1"]);
-    assert!(!capped.status.success());
+    assert!(
+        capped.status.success(),
+        "a capped word is an honest non-answer"
+    );
     let (stopped, cap) = trace_work(&capped);
     assert!(stopped >= 1, "{stopped}");
     assert_eq!(cap, "1");

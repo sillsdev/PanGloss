@@ -45,9 +45,9 @@ impl Coverage {
             "bounded" => Ok(Self::Budget(limits.work_budget)),
             "all" => Ok(Self::All),
             "off" => Ok(Self::Off),
-            _ => Err(format!(
+            _ => Err(crate::cli_error::usage(format!(
                 "--stored-analyses must be bounded, all or off, not {value:?}"
-            )),
+            ))),
         }
     }
 

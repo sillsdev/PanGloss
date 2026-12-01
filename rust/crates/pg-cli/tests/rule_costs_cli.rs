@@ -74,7 +74,7 @@ fn assert_stopped_in_the_alpha_rule(costs: &Value) {
 #[test]
 fn rule_costs_name_the_alpha_rule_that_spent_the_budget_of_a_stopped_word() {
     let (ok, lines) = parse(&["--rule-costs"]);
-    assert!(!ok, "a capped word exits non-zero: {lines:?}");
+    assert!(ok, "a capped word is a non-answer and exits 0: {lines:?}");
     assert_stopped_in_the_alpha_rule(&costs_of(&lines));
 }
 
