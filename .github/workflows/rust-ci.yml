@@ -32,6 +32,9 @@ jobs:
   # Decides whether the diff holds anything beyond docs. A skipped job reports success to branch
   # protection, so the jobs below skip on `code != true` instead of the workflow using `paths-ignore`
   # (a workflow that never starts leaves its required checks pending forever).
+  # Fail closed: a skipped job counts as passing, so every required job below runs in full when this job
+  # fails or is cancelled (its result is not `success` and not the draft `skipped`), and in the merge
+  # queue it never reads this job's outputs. Only a draft pull request (changes skipped) skips everything.
   changes:
     name: changes
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true }}
@@ -108,7 +111,7 @@ jobs:
             while IFS= read -r f; do
               # cfg(windows) and std::os::unix files, every manifest and lock, and the build, tool and CI inputs.
               case "$f" in
-                rust/Cargo.toml|rust/Cargo.lock|rust/rust-toolchain.toml|rust/.config/*|rust/crates/*/Cargo.toml|rust/tools/*|tools/*|.github/*|.cargo/*|rust-toolchain|rust-toolchain.toml|conformance-staging/*|conformance.commit|machine) windows=true ;;
+                rust/Cargo.toml|rust/Cargo.lock|rust/rust-toolchain.toml|rust/.config/*|rust/crates/*/Cargo.toml|rust/crates/*/build.rs|.gitattributes|rust/tools/*|tools/*|.github/*|.cargo/*|rust-toolchain|rust-toolchain.toml|conformance-staging/*|conformance.commit|machine) windows=true ;;
                 rust/crates/pg-worker-containment/*|rust/crates/pg-cost/src/lib.rs|rust/crates/pg-ffi/tests/header_abi.rs) windows=true ;;
                 rust/crates/pg-stats/src/path.rs|rust/crates/pg-stats/src/cache/staged/stage_file.rs|rust/crates/pg-facts/src/write.rs|rust/crates/pg-foma-runtime/src/construction.rs) windows=true ;;
                 rust/crates/pg-rules/tests/shape_graph_heap.rs) windows=true ;;
@@ -135,12 +138,12 @@ jobs:
     uses: ./.github/workflows/rust-gates.yml
     with:
       timeout_minutes: 360
-      run_gates: ${{ needs.changes.outputs.code == 'true' }}
-      run_fst: ${{ needs.changes.outputs.fst == 'true' }}
+      run_gates: ${{ github.event_name == 'merge_group' || needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.code == 'true' }}
+      run_fst: ${{ github.event_name == 'merge_group' || needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.fst == 'true' }}
 
   linux-containment:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && (github.event_name == 'merge_group' || needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.code == 'true') }}
     name: Linux containment (required)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -160,7 +163,7 @@ jobs:
 
   wasm-js-smoke:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && (github.event_name == 'merge_group' || needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.code == 'true') }}
     name: HC-only WASM JS smoke (required)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -184,7 +187,7 @@ jobs:
   windows:
     needs: changes
     # A pull request runs it only when the diff can reach cfg(windows) code (see `changes`); the merge queue always does.
-    if: needs.changes.outputs.windows == 'true'
+    if: ${{ !cancelled() && (github.event_name == 'merge_group' || needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.windows == 'true') }}
     # The Linux gates never compile cfg(windows) code; v0.8.0's Windows release build broke unseen.
     name: Windows clippy, build, tool + hard-link tests (required)
     runs-on: windows-latest
