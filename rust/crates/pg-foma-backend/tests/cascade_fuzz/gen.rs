@@ -809,8 +809,11 @@ impl Builder<'_> {
                 );
                 focus_out = "<PhoneticOutput><PhoneticSequence /></PhoneticOutput>".to_string();
                 let v = self.class(Role::Vowel, &mut feats);
-                env_left = Some(template(&sc(&v), spec.anchor == Some(false), false));
-                env_right = Some(template(&sc(&v), false, spec.anchor == Some(true)));
+                let side = self.rng.below(3);
+                env_left = (side != 2 || spec.anchor == Some(false))
+                    .then(|| template(&sc(&v), spec.anchor == Some(false), false));
+                env_right = (side != 1 || spec.anchor == Some(true))
+                    .then(|| template(&sc(&v), false, spec.anchor == Some(true)));
                 nodes += 2;
             }
             Kind::Substitute => {
@@ -874,6 +877,7 @@ impl Builder<'_> {
                     && spec.focus == Focus::Single
                     && spec.alpha == AlphaUse::None
                     && !spec.free
+                    && spec.order != Order::Simultaneous
                 {
                     let v = self.class(Role::Vowel, &mut feats);
                     left.push(sc(&v));
@@ -981,7 +985,11 @@ impl Builder<'_> {
             (Feature::RewriteInsert, Kind::Insert),
         ] {
             if w(self, f) {
-                specs.push(new_spec(kind));
+                let mut spec = new_spec(kind);
+                if kind == Kind::Insert {
+                    spec.order = Order::Simultaneous;
+                }
+                specs.push(spec);
             }
         }
         let sub_spec = |specs: &mut Vec<PhonSpec>, ok: &dyn Fn(&PhonSpec) -> bool| -> usize {
@@ -1127,6 +1135,25 @@ impl Builder<'_> {
             shapes.push(units);
         }
         shapes.extend(self.alpha.kind_roots.clone());
+        if self.wants(Feature::RewriteDelete) && self.alpha.kind_roots.is_empty() {
+            // Target runs `x y^n` in both orientations: a deletion must see the edited string.
+            let c = self.alpha.consonants();
+            let v = self.alpha.vowels();
+            for orient in [false, true] {
+                let n = self.rng.range(2, 4);
+                let ci = *self.rng.pick(&c);
+                let vi = *self.rng.pick(&v);
+                let run: Vec<String> = (0..n)
+                    .map(|_| self.alpha.segs[ci].spelled().to_string())
+                    .collect();
+                let x = self.alpha.segs[vi].spelled().to_string();
+                shapes.push(if orient {
+                    run.into_iter().chain([x]).collect()
+                } else {
+                    std::iter::once(x).chain(run).collect()
+                });
+            }
+        }
         if self.plan.refusal == Some(Refusal::OverlappingSimultaneousFocus) {
             let stop = self.alpha.segs[members(&self.alpha, Role::Stop)[0]]
                 .spelled()
