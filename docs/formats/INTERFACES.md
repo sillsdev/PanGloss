@@ -120,6 +120,8 @@ Every command exits by the table in [error.md](error.md): 0 ran (honest non-answ
 
 A `parse` stopped at a work cap, timeout or invalid word shape exits 0; its verdict is in the data (`--trace --json` document, serve response, batch status column) or, in plain text, the `parse incomplete` note on stderr.
 
+The `--describe` `facts` block is `{format: "pangloss-grammar-facts", schemaVersion, applicationId, contextSchema: "pangloss.facts-context", contextSchemaVersion, statsManifestVersion}`: the facts SQLite identity, the input context document's schema id and version (`contextFormat` and `contextVersion` are gone), and the stats manifest `schemaVersion` it reads.
+
 ## Which diagnostic output to use
 
 | Question | Use |
