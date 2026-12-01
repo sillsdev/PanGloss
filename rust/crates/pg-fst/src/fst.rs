@@ -37,6 +37,14 @@ pub struct Arc {
     pub priority: i32,
 }
 
+/// The arcs that end a capture group for good, and the registers its start and end are reported from.
+#[derive(Clone, Debug)]
+pub struct GroupClose {
+    pub arcs: Vec<bool>,
+    pub start_reg: i32,
+    pub end_reg: i32,
+}
+
 /// A CSR state: accept flag plus ranges into the shared `accept_infos`, `commands`, and `arcs` pools.
 #[derive(Copy, Clone, Debug)]
 pub struct StateMeta {
@@ -164,6 +172,78 @@ impl Fst {
             events.push((closes, opens));
         }
         Some(events)
+    }
+
+    /// Per arc: whether it leaves the states from which an arc can still write the start or end of group `name`, so the registers it carries are the ones a finisher reports. `None` when the automaton uses register copies, finisher chains, initializers on the end register, or accepting states that route the group's registers differently; and when no arc qualifies.
+    pub fn final_group_close_arcs(&self, name: &str) -> Option<GroupClose> {
+        let tag = self.group_tag(name)?;
+        // Register each accepting state reports the group's start and end from, which every accepting state must agree on.
+        let mut reported: Option<(i32, i32)> = None;
+        for state in self.states.iter().filter(|s| s.accepting) {
+            let fin = &self.commands[state.fin_lo as usize..state.fin_hi as usize];
+            if fin
+                .iter()
+                .any(|c| c.src == crate::CURRENT_POSITION || fin.iter().any(|d| d.dest == c.src))
+            {
+                return None;
+            }
+            let source = |dest: i32| fin.iter().find(|c| c.dest == dest).map_or(dest, |c| c.src);
+            let here = (source(tag), source(tag + 1));
+            if *reported.get_or_insert(here) != here {
+                return None;
+            }
+        }
+        let (start_reg, end_reg) = reported?;
+        if self.initializers.iter().any(|c| c.dest == end_reg) {
+            return None;
+        }
+        let writes = |arc: &Arc, reg: i32| {
+            self.commands[arc.cmd_lo as usize..arc.cmd_hi as usize]
+                .iter()
+                .any(|c| c.dest == reg)
+        };
+        if self.arcs.iter().any(|arc| {
+            self.commands[arc.cmd_lo as usize..arc.cmd_hi as usize]
+                .iter()
+                .any(|c| c.src != crate::CURRENT_POSITION)
+        }) {
+            return None;
+        }
+        // A state is live when some arc reachable from it writes the group's start or end; the group's registers are final once an arc leads out of the live states.
+        let writer = |arc: &Arc| writes(arc, end_reg) || writes(arc, start_reg);
+        let mut live = vec![false; self.states.len()];
+        loop {
+            let mut changed = false;
+            for (i, m) in self.states.iter().enumerate() {
+                if !live[i]
+                    && self.arcs[m.arc_lo as usize..m.arc_hi as usize]
+                        .iter()
+                        .any(|arc| writer(arc) || live[arc.target as usize])
+                {
+                    live[i] = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let mut closing = vec![false; self.arcs.len()];
+        for (i, m) in self.states.iter().enumerate() {
+            if live[i] {
+                for arc in m.arc_lo as usize..m.arc_hi as usize {
+                    closing[arc] = !live[self.arcs[arc].target as usize];
+                }
+            }
+        }
+        if !closing.contains(&true) {
+            return None;
+        }
+        Some(GroupClose {
+            arcs: closing,
+            start_reg,
+            end_reg,
+        })
     }
 
     /// Resolve a group's tag (C# `_groups[name]`).

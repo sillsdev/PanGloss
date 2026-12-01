@@ -30,7 +30,7 @@ mod traverse;
 pub mod work;
 
 pub use compile::{CompileInput, CompileNode, ENTIRE_MATCH};
-pub use fst::{Arc, Fst, StateMeta};
+pub use fst::{Arc, Fst, GroupClose, StateMeta};
 pub use traverse::{profile, FstResult, Segment, Transduce};
 
 /// Dense FST state id (CSR index).

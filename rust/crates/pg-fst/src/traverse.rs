@@ -664,6 +664,26 @@ pub struct Transduce<'f> {
     start_anchor: bool,
     end_anchor: bool,
     interchange: Option<Interchange>,
+    group_mask: Option<GroupEndMask<'f>>,
+}
+
+/// Drops an instance on the arc that closes `group` when its end is not in `end_ok`; see `Transduce::group_end_mask`.
+struct GroupEndMask<'f> {
+    /// Per arc index: whether the arc writes the group's end, and nothing later in the automaton writes it or its start again.
+    closing: Vec<bool>,
+    /// The registers a finisher reports the group's start and end from.
+    start_reg: usize,
+    end_reg: usize,
+    end_ok: &'f [bool],
+    /// Segments before this many are all optional.
+    optional_lead: usize,
+}
+
+/// What `advance` needs to know about the arc beyond the arc itself.
+#[derive(Copy, Clone)]
+struct ArcCtx {
+    guard: u32,
+    closes_masked_group: bool,
 }
 
 /// The caller's tiling-canonicalisation contract; see `Transduce::interchangeable_runs`.
@@ -684,6 +704,7 @@ impl<'f> Transduce<'f> {
             start_anchor: false,
             end_anchor: false,
             interchange: None,
+            group_mask: None,
         }
     }
 
@@ -704,6 +725,53 @@ impl<'f> Transduce<'f> {
             self.interchange = Some(Interchange { run_end, arc_ok });
         }
         self
+    }
+
+    /// Drop every instance that closes `group` at an end `e` with `!end_ok[e]`, when the group's start is preceded by optional segments only; the match list is then the unmasked one minus those matches, in the same order. Does nothing (every match kept) unless the automaton writes the group's registers in a way the proof covers: see `Fst::final_group_close_arcs`.
+    pub fn group_end_mask(mut self, group: &str, end_ok: &'f [bool]) -> Self {
+        if self.dir != Direction::LeftToRight {
+            return self;
+        }
+        if let Some(close) = self.fst.final_group_close_arcs(group) {
+            let optional_lead = self.segs.iter().take_while(|s| s.optional).count();
+            self.group_mask = Some(GroupEndMask {
+                closing: close.arcs,
+                start_reg: close.start_reg as usize,
+                end_reg: close.end_reg as usize,
+                end_ok,
+                optional_lead,
+            });
+        }
+        self
+    }
+
+    #[inline]
+    fn arc_ctx(&self, index: usize, arc_index: usize) -> ArcCtx {
+        ArcCtx {
+            guard: self.run_guard(index, arc_index),
+            closes_masked_group: self
+                .group_mask
+                .as_ref()
+                .is_some_and(|m| m.closing[arc_index]),
+        }
+    }
+
+    /// True when the registers just written by a closing arc put the group's end at a position the caller marked as not ending a root.
+    #[inline]
+    fn masked_out(&self, registers: &[Packed]) -> bool {
+        let Some(m) = &self.group_mask else {
+            return false;
+        };
+
+        let (start, end) = (registers[m.start_reg * 2], registers[m.end_reg * 2 + 1]);
+        if start.0 & 1 == 0 || end.0 & 1 == 0 {
+            return false;
+        }
+        if start.0 >> 1 == end.0 >> 1 {
+            return false; // `Fst::get_offsets` reads an empty capture as unset
+        }
+        let (start, end) = ((start.0 >> 2) as usize, (end.0 >> 2) as usize);
+        start <= end && end < m.end_ok.len() && start <= m.optional_lead && !m.end_ok[end]
     }
 
     /// The end of the run holding `index` when the arc is `ok`, else 0.
@@ -873,7 +941,7 @@ impl<'f> Transduce<'f> {
         &self,
         mut inst: Inst,
         arc: &crate::fst::Arc,
-        guard: u32,
+        ctx: ArcCtx,
         optional: bool,
         cur_results: &mut Vec<FstResult>,
         out: &mut Vec<Inst>,
@@ -895,11 +963,11 @@ impl<'f> Transduce<'f> {
             if self.seg(next_index).optional {
                 let mut ti = inst.clone(); // O(1): registers shared, deep-copied only on write
                 ti.ann_index = next_index;
-                self.advance(ti, arc, guard, true, cur_results, out);
+                self.advance(ti, arc, ctx, true, cur_results, out);
             }
 
             // A skip that stops inside the run the consumed node belongs to is a non-canonical tiling.
-            if optional && (next_index as u32) < guard {
+            if optional && (next_index as u32) < ctx.guard {
                 return;
             }
 
@@ -914,6 +982,9 @@ impl<'f> Transduce<'f> {
                     Packed::at(next_offset, next_start),
                     Packed::at(end, false),
                 );
+            }
+            if ctx.closes_masked_group && self.masked_out(&inst.registers) {
+                return;
             }
             if !optional || self.end_anchor {
                 self.check_accepting(
@@ -939,6 +1010,9 @@ impl<'f> Transduce<'f> {
                     Packed::at(next_offset, false),
                     Packed::at(end, false),
                 );
+            }
+            if ctx.closes_masked_group && self.masked_out(&inst.registers) {
+                return;
             }
             self.check_accepting(self.n(), &inst.registers, arc.target as usize, cur_results);
             inst.state = arc.target as usize;
@@ -1032,15 +1106,8 @@ impl<'f> Transduce<'f> {
                         return Vec::new();
                     }
                     if self.check_input_match(arc, inst.ann_index) {
-                        let guard = self.run_guard(inst.ann_index, arc_index);
-                        self.advance(
-                            inst,
-                            arc,
-                            guard,
-                            false,
-                            &mut cur_results,
-                            &mut continuations,
-                        );
+                        let ctx = self.arc_ctx(inst.ann_index, arc_index);
+                        self.advance(inst, arc, ctx, false, &mut cur_results, &mut continuations);
                         for ni in continuations.drain(..) {
                             stack.push(ni);
                         }
@@ -1088,11 +1155,11 @@ impl<'f> Transduce<'f> {
                                 continue;
                             }
                         }
-                        let guard = self.run_guard(inst.ann_index, arc_index);
+                        let ctx = self.arc_ctx(inst.ann_index, arc_index);
                         self.advance(
                             inst.clone(),
                             arc,
-                            guard,
+                            ctx,
                             false,
                             &mut cur_results,
                             &mut continuations,
