@@ -625,3 +625,67 @@ fn the_subrules_of_one_rule_all_apply_and_match_hc() {
         assert!(analysed >= 2, "{order}: {analysed}");
     }
 }
+
+#[test]
+fn a_right_to_left_rule_feeds_from_the_right_and_a_left_to_right_rule_from_the_left() {
+    let classes = [seg_class("ncT", &[1]), seg_class("ncA", &[0])];
+    for order in ["leftToRightIterative", "rightToLeftIterative"] {
+        for env in [(Some("ncA"), None), (None, Some("ncA"))] {
+            let strata = [linear(vec![], &["attt", "atta", "ttta", "tttta", "tata"])];
+            let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
+            let rules = [rewrite("prF", order, "ncT", Some("ncA"), env)];
+            let x = with_rules(&base, &classes, &rules, &["prF"]);
+            let analysed = agree_everywhere(&x, 5);
+            assert!(analysed >= 2, "{order} {env:?}: {analysed}");
+        }
+    }
+}
+
+#[test]
+fn an_alpha_variable_rule_matches_hc_on_every_word() {
+    let classes = [
+        seg_class("ncT", &[1]),
+        seg_class("ncK", &[2]),
+        seg_class("ncA", &[0]),
+    ];
+    let alpha = |c: &str| {
+        format!(
+            "<SimpleContext naturalClass=\"{c}\"><AlphaVariables><AlphaVariable variableFeature=\"varA\" /></AlphaVariables></SimpleContext>"
+        )
+    };
+    let (mut tested, mut skipped) = (0, Vec::new());
+    for order in [
+        "leftToRightIterative",
+        "rightToLeftIterative",
+        "simultaneous",
+    ] {
+        for feature in ["f0", "f1", "f2"] {
+            let rule = format!(
+                "<PhonologicalRule id=\"prAl\" multipleApplicationOrder=\"{order}\"><Name>prAl</Name>\
+<VariableFeatures><VariableFeature id=\"varA\" name=\"a\" phonologicalFeature=\"{feature}\" /></VariableFeatures>\
+<PhoneticInput><PhoneticSequence>{}</PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule>\
+<PhoneticOutput><PhoneticSequence>{}</PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>",
+                alpha("ncT"),
+                alpha("ncK")
+            );
+            let strata = [linear(vec![], &["ata", "akt", "tt", "kat"])];
+            let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
+            let x = with_rules(&base, &classes, &[rule], &["prAl"]);
+            let grammar = match pg_grammar::load(&x) {
+                Ok(g) => g,
+                Err(e) => {
+                    skipped.push(format!("{order} {feature}: {e}"));
+                    continue;
+                }
+            };
+            let refusals = check_all(&grammar, false);
+            if !refusals.is_empty() {
+                skipped.push(format!("{order} {feature}: {}", refusals[0].text()));
+                continue;
+            }
+            tested += 1;
+            agree_everywhere(&x, 4);
+        }
+    }
+    assert!(tested >= 3, "{tested} tested; skipped {skipped:#?}");
+}
