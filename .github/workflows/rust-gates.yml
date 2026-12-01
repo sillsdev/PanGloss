@@ -212,6 +212,10 @@ jobs:
       - name: comment hygiene + rustdoc (-D warnings)
         if: ${{ !cancelled() }}
         run: bash rust/tools/ci-doc-gate.sh
+      # Root-level test files must be registered in a harness; the Windows job sees this only in the merge queue.
+      - name: test-harness consolidation (PowerShell)
+        if: ${{ !cancelled() }}
+        run: pwsh -NoProfile -File rust/tools/tests/test-harness-consolidation.tests.ps1
       # Offline against the fetched registry: fails when THIRD_PARTY_NOTICES.md no longer matches Cargo.lock.
       - name: third-party notices are current
         if: ${{ !cancelled() }}
