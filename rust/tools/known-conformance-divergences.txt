@@ -44,3 +44,8 @@ edge-cases/metathesis-swap-then-gap
 # docs/divergences/127-metathesis-analysis-drops-the-middle-context.md; the gate's per-word record is
 # `pangloss_expectations` in oracle-conformance-known-divergences.json.
 edge-cases/metathesis-middle-context-emptied-edges
+
+# edge-cases/archiphoneme-environment-surface-input -- open parity gap, not a planned difference: `Nka` parses in PanGloss because the
+# root's [place:lab] left environment accepts the unspecified archiphoneme N; the suite and C# give no analysis.
+# Tracked by sillsdev/PanGloss#629; the gate's per-word record is `pangloss_expectations` in oracle-conformance-known-divergences.json.
+edge-cases/archiphoneme-environment-surface-input
