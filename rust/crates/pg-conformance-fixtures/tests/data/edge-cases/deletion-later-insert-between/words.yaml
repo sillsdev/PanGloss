@@ -1,0 +1,37 @@
+# oracle-provenance: founding-oracle
+# Signatures OBSERVED from the C# founding oracle: hc-conformance self-check (in-process hc.dll, Machine ba6dfa106)
+# with --propose, 2026-12-01, signatures and traced rules.
+# Pins sillsdev/PanGloss#626 (fuzz seed 346): a deletion-site prune that drops a site beside an optional node loses
+# root ttti for "t". Analysed order pr2 (p -> 0 / t _), pr1 (i -> 0 / t _, right-to-left iterative), pr0
+# (simultaneous t -> 0 / _ t and / i _ C). pr0, analysed last, inserts between the restored copy and the optional
+# node, so the gaps on the two sides of that node give different lexical shapes (ttitp and ttitpi), and only the
+# second matches ttti. The grammar is the fuzz grammar cut to eight roots.
+language: F346
+inspired_by: ["randomly generated deletion grammar (not modeling any real language)"]
+sources:
+  - "sillsdev/machine PR 655: prune redundant deletion matches in HermitCrab analysis"
+requires: [phonology]
+words:
+  - word: t
+    note: "R313 is root ttti, found only through the site a redundant-match prune drops"
+    parses:
+      - signature: "R11|t"
+        rules: [pr0, pr1]
+      - signature: "R13|t"
+        rules: [pr0, pr1]
+      - signature: "R1|t"
+        rules: [pr0, pr1]
+      - signature: "R313|t"
+        rules: [pr0, pr1]
+      - signature: "R63|t"
+        rules: [pr0, pr1]
+  - word: tt
+    note: control
+    parses:
+      - signature: "R321|tt"
+        rules: [pr0, pr1]
+      - signature: "R71|tt"
+        rules: [pr0, pr1]
+  - word: ti
+    note: "control: no root surfaces as ti"
+    expect_fail: true
