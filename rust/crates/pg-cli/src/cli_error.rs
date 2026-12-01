@@ -225,7 +225,7 @@ pub(crate) fn finish(command: &str, args: &[String], result: Result<(), String>)
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(text) => {
-            crate::diagnostics_out::abandon();
+            crate::diagnostics_out::fail();
             report(
                 command,
                 json_requested(command, args),

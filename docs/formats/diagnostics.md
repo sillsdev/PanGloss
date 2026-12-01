@@ -11,6 +11,7 @@ Commands that take the flag: `batch`, `parse`, `generate`, `why-not`, `import`, 
   "schema": "pangloss.diagnostics",
   "schemaVersion": 1,
   "command": "batch",
+  "outcome": "ok",
   "count": 1,
   "byLevel": {"error": 1, "warning": 0, "info": 0},
   "items": [ { "level": "error", "code": "grammar.boundary.nfd-collision", "description": "...", "subjects": [ ... ] } ]
@@ -18,7 +19,8 @@ Commands that take the flag: `batch`, `parse`, `generate`, `why-not`, `import`, 
 ```
 
 - `command` is the command that wrote the file.
-- `items` holds every diagnostic the command's grammar loads produced, in load order; there is no size bound and no truncation. A command that loads more than one grammar lists each load's items one after the other.
+- `outcome` is `ok` when the command succeeded and `failed` when it did not. A failed command still writes the file with what it had loaded; when the grammar did not compile, `items` are the compile failure's diagnostics.
+- `items` holds every diagnostic the command's grammar loads produced, in load order; there is no size bound and no truncation, unlike serve's `ready.diagnostics`, which truncates a long list. A command that loads more than one grammar lists each load's items one after the other.
 - `count` is `items.length`; `byLevel` counts `items` by `level` (`error`, `warning`, `info`).
 - Each item is a `GrammarHealthDiagnostic`: `level`, `code`, `group_name`, `origin`, `description`, `guidance`, `title`, `explanation`, `help_path`, `help_body`, `fieldworks_places`, `scope`, `subjects` and the FST fields, as described in [grammar-diagnostics.md](../grammar-diagnostics.md). Every `code` has a page under [docs/diagnostics](../diagnostics/).
 
@@ -26,6 +28,7 @@ A clean grammar gives `"count": 0` and `"items": []`.
 
 ## When it is written
 
-- The file is written when the command succeeds, after its own output. A command that fails writes no file, so a missing file never reads as a clean grammar; the failure itself is the `pangloss.error` document or stderr line, and a grammar that did not compile carries its diagnostics in `detail` of `grammar_load_failed`.
+- The file is written when the command ends, whether it succeeded or failed, after its own output. At the start of the command any earlier file at the path is removed, so a crash leaves no stale file and a file that exists belongs to this run; read `outcome` before trusting `count`.
+- `recipe-optimize` runs the work in a child process; only the child writes the file.
 - The directory of `<path>` must exist; otherwise the command refuses with a usage error (exit 2) before doing any work. An existing file is replaced.
 - The stderr echo of the same findings (`warning: ...` lines and the `import warnings` blocks) is unchanged and stays on. It is a copy for a person at a terminal, not a second source of truth.

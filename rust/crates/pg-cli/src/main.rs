@@ -652,9 +652,17 @@ pub(crate) fn load_grammar_capturing(
     stats_request: StatsIdentityRequest,
     capture: Option<&mut ImportCapture>,
 ) -> Result<LoadedGrammar, compile_failure::GrammarLoadError> {
-    let loaded = load_grammar_unrecorded(path, capture_metadata, stats_request, capture)?;
-    diagnostics_out::record_load(&loaded.warnings);
-    Ok(loaded)
+    match load_grammar_unrecorded(path, capture_metadata, stats_request, capture) {
+        Ok(loaded) => {
+            diagnostics_out::record_load(&loaded.warnings);
+            Ok(loaded)
+        }
+        Err(compile_failure::GrammarLoadError::Compile(failure)) => {
+            diagnostics_out::record_items(&failure.diagnostics);
+            Err(compile_failure::GrammarLoadError::Compile(failure))
+        }
+        Err(other) => Err(other),
+    }
 }
 
 fn load_grammar_unrecorded(

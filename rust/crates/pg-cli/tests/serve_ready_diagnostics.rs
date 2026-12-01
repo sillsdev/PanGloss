@@ -206,7 +206,7 @@ fn run_with_diagnostics_out(
 }
 
 #[test]
-fn diagnostics_out_equals_the_serve_ready_items_for_every_loading_command() {
+fn diagnostics_out_equals_the_serve_ready_items_for_batch_and_parse() {
     let snapshot = snapshot(vec![marker("bd-plus"), marker("bd-plus-again")]);
     let (ready, _) = ready_of(&snapshot);
     let served = ready["diagnostics"].clone();
@@ -222,6 +222,7 @@ fn diagnostics_out_equals_the_serve_ready_items_for_every_loading_command() {
         assert_eq!(document["schema"], "pangloss.diagnostics", "{command:?}");
         assert_eq!(document["schemaVersion"], 1);
         assert_eq!(document["command"], command[0]);
+        assert_eq!(document["outcome"], "ok");
         assert_eq!(document["count"], 1);
         assert_eq!(document["byLevel"]["error"], 1, "{document}");
         assert_eq!(document["items"], served, "{command:?}");
@@ -271,11 +272,10 @@ fn without_the_flag_no_file_is_written_and_stdout_is_unchanged() {
 }
 
 #[test]
-fn a_missing_directory_is_a_usage_refusal_and_a_failed_run_writes_no_file() {
+fn a_missing_directory_is_a_usage_refusal() {
     let dir = tempfile::tempdir().unwrap();
     let grammar = dir.path().join("grammar.json");
     std::fs::write(&grammar, snapshot(vec![marker("bd-plus")]).to_json()).unwrap();
-
     let nowhere = dir.path().join("absent").join("d.json");
     let refused = Command::new(BIN)
         .arg("parse")
@@ -287,8 +287,13 @@ fn a_missing_directory_is_a_usage_refusal_and_a_failed_run_writes_no_file() {
         .unwrap();
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
     assert!(String::from_utf8_lossy(&refused.stderr).contains("--diagnostics-out"));
+}
 
+#[test]
+fn a_failed_run_replaces_an_earlier_file_with_a_failed_document() {
+    let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("d.json");
+    std::fs::write(&out, r#"{"outcome":"ok","count":99}"#).unwrap();
     let failed = Command::new(BIN)
         .arg("parse")
         .arg(dir.path().join("missing.json"))
@@ -298,5 +303,66 @@ fn a_missing_directory_is_a_usage_refusal_and_a_failed_run_writes_no_file() {
         .output()
         .unwrap();
     assert!(!failed.status.success(), "{failed:?}");
-    assert!(!out.exists(), "a failed run must not write the file");
+    let document: Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+    assert_eq!(document["schema"], "pangloss.diagnostics");
+    assert_eq!(document["outcome"], "failed");
+    assert_eq!(document["count"], 0);
+}
+
+#[test]
+fn a_failure_after_the_grammar_loaded_keeps_its_diagnostics() {
+    let snapshot = snapshot(vec![marker("bd-plus"), marker("bd-plus-again")]);
+    let (output, document) = run_with_diagnostics_out(
+        &snapshot,
+        &["batch", "--analyses", "/no-such-dir/a.jsonl"],
+        Some("ka\n"),
+    );
+    assert!(!output.status.success(), "{output:?}");
+    let document = document.expect("a failed run still writes the file");
+    assert_eq!(document["outcome"], "failed");
+    assert_eq!(document["count"], 1, "{document}");
+}
+
+#[test]
+fn every_command_that_declares_the_flag_is_covered_here() {
+    let describe = Command::new(BIN).arg("--describe").output().unwrap();
+    let describe: Value = serde_json::from_slice(&describe.stdout).unwrap();
+    let declared: Vec<&str> = describe["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| {
+            c["flags"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["name"] == "--diagnostics-out")
+        })
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    // Commands whose own tests need a FieldWorks project, a text, or the foma-tools build; the flag is shared code.
+    let run_here = ["batch", "parse"];
+    let not_run_here = [
+        "analyze-text",
+        "coverage",
+        "fst-health",
+        "fst-verify",
+        "generate",
+        "import",
+        "make-report",
+        "phonology-examples",
+        "plan-diagram",
+        "readings-histogram",
+        "recipe-optimize",
+        "why-not",
+    ];
+    for name in &declared {
+        assert!(
+            run_here.contains(name) || not_run_here.contains(name),
+            "{name} takes --diagnostics-out: add it to a list here"
+        );
+    }
+    for name in run_here {
+        assert!(declared.contains(&name), "{name} lost the flag");
+    }
 }

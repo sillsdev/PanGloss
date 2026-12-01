@@ -887,6 +887,7 @@ fn merge_supervisor_memory_peak(
 }
 fn run_recipe_optimize_supervised(args: &[String]) -> Result<(), RecipeOptimizeError> {
     let parsed = parse_args(args)?;
+    crate::diagnostics_out::hand_over_to_child();
     let timeout = Duration::from_nanos(parsed.budget.elapsed);
     let mut command =
         Command::new(std::env::current_exe().map_err(|e| {
