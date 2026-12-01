@@ -54,34 +54,38 @@ grammar and every wordform with expected HC analyses, `screen` must return eithe
 - `yes` whose candidate sets contain each expected morpheme set, or
 - `undecided` with a named reason.
 
-Any other result is a loss and fails the gate. The gate runs in CI against the pinned suite; moving the
-pin re-runs it. A `screen` backend does not ship, and a construct does not leave `undecided`, while the
+Sets are compared as sets of #471 signatures, order-free. The gate runs with `--morphemes sets` and no
+segmentation cap, or a cap large enough that nothing truncates. A row reporting `segmentationsTruncated`
+is outside the gate: the run is invalid, not a defect. Any other result is a loss and fails the gate.
+The gate runs in CI against the pinned suite; moving the pin re-runs it. No job runs it yet. The required
+`build + test` job in `.github/workflows/rust-gates.yml` (which already fetches the suite) will carry it
+once the backend exists. A `screen` backend does not ship, and a construct does not leave `undecided`, while the
 gate fails.
 
 ### Accuracy is reported, not gated
 
-Over the same grammars, and over real-corpus words where Motif supplies HC verdicts, `screen` reports:
+Over the conformance grammars, where PanGloss owns the HC oracle, `screen` reports:
 
 - the over-report rate: `yes` where HC has no analysis, and candidate sets beyond HC's;
 - the undecided rate, per reason.
 
-These are published with each run and tracked over time. They are the measure of how useful `screen` is.
+The undecided counts per reason also appear in each run's summary. Together they are the measure of how useful `screen` is.
 They never fail a build, because precision is bought with construct coverage, and coverage work is
 exactly what the numbers steer.
 
 ### Motif's check stays in place
 
-Motif reports any measured word that HC parses but `screen` said `no` as a `screen-miss` and files it on
-#635 with the word and grammar identity. Under this decision a `screen-miss` is a gate failure in the
-same sense as a conformance loss, and the missing case becomes a conformance case (CLAUDE.md, "Every bug
+Motif measures real-corpus over-report and `screen-miss` (a measured wordform that HC parses but `screen`
+said `no`) from Trial parses, and files each miss on #635 with the wordform and grammar identity. PanGloss
+keeps no rows and no corpus HC verdicts. A `screen-miss` is a PanGloss bug, fixed with a conformance case (CLAUDE.md, "Every bug
 gets a C# verdict and a conformance case").
 
 ## Consequences
 
 - `screen` needs no confirm pass and no sampled HC check; the conformance gate and Motif's per-Trial
   `screen-miss` check supply the evidence.
-- A first `screen` can be mostly `undecided` and still be correct. Its value grows as constructs are
-  modelled; the undecided rate per reason says which to model next.
+- A first `screen` can be mostly `undecided` and still pass the gate, but that is not a useful `screen`: the
+  undecided rate is reported, not gated. Value grows as constructs are modelled; the undecided rate per reason says which to model next.
 - Deletion rules can lose HC readings in a cascade that does not model them (the fst-2 W6 layer). Until
   that layer lands, grammars that use them answer `undecided`.
 - The row format, cache and `--morphemes` options in #635 are separate slices; this ADR fixes only the
@@ -89,9 +93,9 @@ gets a C# verdict and a conformance case").
 
 ## Considered and rejected
 
-- **Gate on precision too** (no `yes` on a word HC rejects). It would force the cascade to model every
+- **Gate on precision too** (no `yes` on a wordform HC rejects). It would force the cascade to model every
   construct before shipping anything, and an over-report costs Motif only a wasted full parse.
 - **Fall back to HC on budget exhaustion**, as ADR 0013 does for the parser. `screen` exists to avoid
-  running HC across a million words, so it reports `undecided`.
+  running HC across a million wordforms, so it reports `undecided`.
 - **Fold `undecided` into `no`** to raise the apparent decided rate. That turns a capability gap into a
   silent loss, the failure ADR 0001 exists to prevent.
