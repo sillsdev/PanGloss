@@ -136,7 +136,11 @@ fn run_batch_alt_yield_snapshot(
             "1".to_string(),
         ])
         .expect("run batch with per-word profiling");
-        pg_parse::alt_yield::snapshot()
+        crate::SERIAL_PARSE_ALT_YIELD
+            .lock()
+            .unwrap()
+            .take()
+            .expect("the serial parse thread records its snapshot")
     })
     .join()
     .expect("batch profiling thread must complete")
