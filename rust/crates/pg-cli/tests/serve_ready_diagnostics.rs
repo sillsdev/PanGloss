@@ -343,6 +343,7 @@ fn every_command_that_declares_the_flag_is_covered_here() {
     // Commands whose own tests need a FieldWorks project, a text, or the foma-tools build; the flag is shared code.
     let run_here = ["batch", "parse"];
     let not_run_here = [
+        "__recipe-optimize-child",
         "analyze-text",
         "coverage",
         "fst-health",

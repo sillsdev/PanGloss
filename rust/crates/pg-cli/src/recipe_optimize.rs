@@ -180,7 +180,8 @@ pub fn parse_args(args: &[String]) -> Result<RecipeOptimizeArgs, RecipeOptimizeE
         search_all_families: false,
     };
     for flag in cli.flags() {
-        if flag.name == "--out" {
+        // `--diagnostics-out` is consumed by the shared parser; the child process writes the file.
+        if flag.name == "--out" || flag.name == crate::diagnostics_out::FLAG.name {
             continue;
         }
         if flag.name == "--search-all-families" {
