@@ -35,7 +35,9 @@ pub enum InteriorKind {
     InsertContext,
     /// Some part of the left-hand side is not copied (and the copies are otherwise in order).
     Truncation,
-    /// Infix, reduplication, reordering or no copy at all.
+    /// A part copied more than once, but not around one faithful run of the parts (see [`RedupEdges`]).
+    Reduplication,
+    /// Infix, reordering or no copy at all.
     Other,
 }
 
@@ -134,6 +136,23 @@ pub(super) fn insert_tokens(shape: &SegmentedText) -> Vec<u32> {
     shape.shape.interior().map(|(_, _, cd, _)| cd).collect()
 }
 
+/// The reduplication shape, or the interior kind it falls under when it has no such shape.
+fn redup_or(a: &AffixAllomorphDef) -> AlloShape {
+    if let Some(r) = redup_shape(a) {
+        return AlloShape::Redup(r);
+    }
+    let mut seen = std::collections::HashSet::new();
+    let repeated = a.rhs.iter().any(|x| match x {
+        OutputAction::Copy(PartRef::Input(k)) => !seen.insert(*k),
+        _ => false,
+    });
+    AlloShape::Interior(if repeated {
+        InteriorKind::Reduplication
+    } else {
+        InteriorKind::Other
+    })
+}
+
 pub fn classify(a: &AffixAllomorphDef) -> AlloShape {
     if a.rhs.iter().any(|x| matches!(x, OutputAction::Modify(..))) {
         return AlloShape::Interior(InteriorKind::Modify);
@@ -163,8 +182,7 @@ pub fn classify(a: &AffixAllomorphDef) -> AlloShape {
             }
             OutputAction::Copy(PartRef::Input(k)) => {
                 if phase == 2 {
-                    return redup_shape(a)
-                        .map_or(AlloShape::Interior(InteriorKind::Other), AlloShape::Redup);
+                    return redup_or(a);
                 }
                 phase = 1;
                 copies.push(*k);
@@ -175,7 +193,7 @@ pub fn classify(a: &AffixAllomorphDef) -> AlloShape {
     }
     let in_order = copies.windows(2).all(|w| w[0] < w[1]);
     if !in_order || copies.iter().any(|&k| k as usize >= n) {
-        return redup_shape(a).map_or(AlloShape::Interior(InteriorKind::Other), AlloShape::Redup);
+        return redup_or(a);
     }
     if copies.len() == n && n > 0 {
         return AlloShape::Edge { pre, suf };
@@ -256,6 +274,8 @@ struct SArc {
 
 #[derive(Default)]
 struct Skel {
+    /// Free copies already built, by `(exit, bound)`: any source may enter the one chain.
+    copies: std::collections::HashMap<(usize, Option<u32>), usize>,
     finals: Vec<bool>,
     arcs: Vec<SArc>,
     eps: Vec<(usize, usize)>,
@@ -324,9 +344,15 @@ impl Skel {
         units: &[u32],
         boundaries: &[u32],
     ) {
+        let bound = bound.filter(|&b| b <= MAX_FREE_BOUND);
+        if let Some(&g0) = self.copies.get(&(to, bound)) {
+            self.eps.push((from, g0));
+            return;
+        }
         let g0 = self.state(false);
+        self.copies.insert((to, bound), g0);
         self.eps.push((from, g0));
-        match bound.filter(|&b| b <= MAX_FREE_BOUND) {
+        match bound {
             None => {
                 for &t in units {
                     self.arc(g0, Input::Eps, Output::Tok(t), g0, &[]);

@@ -47,7 +47,11 @@ impl Plan {
         // These switches fall out of the in-bound set when mixed, so they are drawn alone.
         let alone = matches!(
             primary,
-            Feature::Circumfix | Feature::MaxAppsTwo | Feature::TwoNullAffixesOneZone
+            Feature::Circumfix
+                | Feature::MaxAppsTwo
+                | Feature::TwoNullAffixesOneZone
+                | Feature::PartialReduplication
+                | Feature::FullReduplication
         );
         for _ in 0..if alone { 0 } else { rng.below(3) } {
             features.insert(*rng.pick(&Feature::ALL));
