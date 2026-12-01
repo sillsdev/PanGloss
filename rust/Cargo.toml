@@ -91,6 +91,7 @@ unused_variables = "deny"
 # `tools/ci-doc-gate.sh` lets only shrink. Tests are exempt via `allow-print-in-tests` in clippy.toml.
 [workspace.lints.clippy]
 print_stderr = "deny"
+dbg_macro = "deny"
 disallowed_methods = "deny"
 
 [workspace.package]

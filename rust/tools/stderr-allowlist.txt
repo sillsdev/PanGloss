@@ -1,6 +1,8 @@
 # Product source files allowed to write stderr. `tools/stderr-gate.sh` (run by ci-doc-gate.sh) fails when a
 # file allows the stderr lints without an entry here, when an entry is stale, or when an entry or
-# its count grows against the merge base. Columns: path, number of allow attributes, reason.
+# its count grows against the merge base. Columns: path, number of exemption attributes, reason.
+# The count is of attributes, not of write sites: a listed file can still add a write under its
+# existing exemption, so each slice deletes the exemption rather than relying on this count.
 
 crates/pg-analyzer/src/bin/parity.rs	1	standalone dev binary: parity tool output
 crates/pg-cli/src/batch_prefilter.rs	1	pangloss CLI: output a caller could not otherwise see; to move onto the diagnostics channel or the single echo module
