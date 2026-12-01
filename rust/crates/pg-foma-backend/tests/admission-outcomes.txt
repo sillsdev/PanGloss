@@ -2,12 +2,15 @@ machine:edge-cases/adhoc-prohibition-affix-environment-copies	TunedSurfaceProbed
 machine:edge-cases/adhoc-prohibition-variant-enclitic-first	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/adhoc-prohibition-variant-msa-copies	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/adhoc-prohibition-whynot	TunedSurfaceProbed	oracle_exact
+machine:edge-cases/affix-free-fluctuation-class-tags	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/affix-multiple-application	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/affix-optional-parts-late-mismatch	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/affix-optional-parts-skip-only	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/alias-output-with-features	TunedSurfaceProbed	refused
+machine:edge-cases/allomorph-prohibition-merged-alternatives	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/alpha-variable-name-collision	TunedSurfaceProbed	refused
 machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl	TunedSurfaceProbed	refused
+machine:edge-cases/archiphoneme-environment-surface-input	TunedSurfaceProbed	refused
 machine:edge-cases/authored-null-affix-allomorph	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/boundary-first-in-narrowing-lhs	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/boundary-first-in-narrowing-lhs-strrep	TunedSurfaceProbed	refused
@@ -29,6 +32,7 @@ machine:edge-cases/clitic-stem-entry	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/compound-after-an-insertion-keeps-the-bare-node	TunedSurfaceProbed	refused
 machine:edge-cases/compound-allomorph-identity	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/compound-max-applications	TunedSurfaceProbed	oracle_exact
+machine:edge-cases/compound-nonhead-stem-name	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/compounding-breadth	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/compounding-non-recursive	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/convergent-affix-multiple-application	TunedSurfaceProbed	oracle_exact
