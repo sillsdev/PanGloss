@@ -361,13 +361,14 @@ fn test_02_blocking_replaces_the_derivation_at_the_confirm_seam() {
         "the family replaces A+T by B's seed"
     );
     assert_eq!(analyses(&fam, "aa"), ["A"]);
-    // PINS PARITY BUG sillsdev/PanGloss#423 (confirmed vs C#; flip when fixed)
-    assert!(generate(&fam, "A", &["T"]).is_empty());
+    // Fixed by #432 (#423): the blocked derivation now generates the relative's word, as C# does.
+    assert_eq!(generate(&fam, "A", &["T"]), ["aat"]);
     assert_eq!(generate(&fam, "B", &[]), ["aat"]);
-    // PINS PARITY BUG sillsdev/PanGloss#423 (forward half confirmed vs C#; this pinned-confirm half is inferred from the same -2 path, C# has no pin API; flip when fixed)
-    assert!(
-        restricted(&fam, "aat", &["A"], &["T"]).is_empty(),
-        "the pins {{A, T}} confirm nothing"
+    // Fixed by #432 (#423): the pins {A, T} now confirm, reporting the relative's identity B as the parse side does.
+    assert_eq!(
+        restricted(&fam, "aat", &["A"], &["T"]),
+        ["B"],
+        "the pins {{A, T}} confirm as the relative"
     );
     assert_eq!(restricted(&fam, "aat", &["B"], &[]), ["B"]);
 }

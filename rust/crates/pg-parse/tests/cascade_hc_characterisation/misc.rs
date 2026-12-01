@@ -183,7 +183,7 @@ fn test_31_every_mark_permutation_is_accepted_iff_its_nfd_form_is() {
     }
 }
 
-/// TEST 33: one `WordBudget` shared by restricted parses of different strings carries nothing between them but the work count and the latched flags.
+/// TEST 33: one `WordBudget` shared by restricted parses of different strings carries between them the work count, the latched flags and the word's shape graph, so later strings can cost less than alone.
 #[test]
 fn test_33_a_shared_word_budget_carries_only_work_and_latches_between_strings() {
     let g = Lang::new("kabs")
@@ -209,6 +209,7 @@ fn test_33_a_shared_word_budget_carries_only_work_and_latches_between_strings() 
     ] {
         let budget = m.word_budget();
         let mut total = 0usize;
+        let mut done = 0usize;
         for w in &order {
             let shared = m.parse_word_selected_with_budget(w, &opts, None, None, &budget);
             let alone = &fresh[words.iter().position(|x| x == w).unwrap()];
@@ -219,10 +220,11 @@ fn test_33_a_shared_word_budget_carries_only_work_and_latches_between_strings() 
             );
             assert!(!shared.capped);
             total += alone.work_steps;
-            assert_eq!(
-                shared.work_steps, total,
-                "{w}: work_steps is cumulative within the budget"
+            assert!(
+                shared.work_steps >= done && shared.work_steps <= total,
+                "{w}: work_steps grows within the budget and never exceeds the strings parsed alone"
             );
+            done = shared.work_steps;
         }
     }
     // A budget that latches stays latched for the next string.
