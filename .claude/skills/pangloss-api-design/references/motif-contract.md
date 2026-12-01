@@ -18,21 +18,20 @@ Windows clone (`herdr-x run win`). Motif is under an owner order of no legacy an
 
 ## What is frozen
 
-Anything Motif parses keeps its shape and its default bytes: batch TSV 5, `pangloss.trace-details` 7, `pangloss.diagnostic`,
-grammar-health 5, facts 10, stats cache 13, the serve `parse` result, `--describe`. Only additive keys until the pin moves.
+Anything Motif parses keeps its shape and its default bytes: batch TSV 5, `pangloss.trace-details` 7, `pangloss.diagnostic` 2,
+`pangloss.grammar-health` 6, facts 10, stats cache 13, the serve `parse` result, `--describe`. Only additive keys until the pin moves.
 
 ## The near-miss (#521)
 
 The first draft of #521 made trace-details v6 the default. The LAND review caught it, and the merged version made v6 opt-in
-with the default byte-identical v5. It shipped no break. The lesson: no test compares the shipped binary's default output
-bytes against the version Motif pins, so only a reviewer stood between the draft and a break.
+with the default byte-identical v5. It shipped no break. The lesson: a test must compare the shipped binary's default output
+bytes against the version Motif pins (the contract test below), so a reviewer is not the only defence.
 
-## The contract test (proposed shape)
+## The contract test
 
-- A directory of fixtures for each PanGloss call Motif makes (argv or serve request): the minimal expected response shape
-  (JSON Schema open for objects, closed for version fields) plus the format ids pinned.
-- A PanGloss CI job builds `pangloss`, runs each request on a tiny synthetic grammar, validates the response, asserts
-  `--describe` lists every flag, op and field in the contract, and asserts default bytes of the pinned formats equal Motif's golden.
-- Motif CI validates FakePanGloss against the same files.
-- A PanGloss PR that must change a contract file is a breaking PR: Motif issue linked, Motif pin move linked.
-- Open: where the fixtures live (Motif repo, PanGloss repo, release asset); owner decision.
+- `rust/crates/pg-cli/tests/contract/motif/` holds a fixture for each PanGloss call Motif makes (argv or serve request): the
+  minimal expected response shape plus the format ids pinned, and `CHANGES.md` records each fixture change. The fixtures ship
+  with each tag, and Motif validates `FakePanGloss` against the same files.
+- The PanGloss test runs the built binary on a tiny synthetic grammar, validates the response, asserts `--describe` lists every
+  flag, op and field in the contract and asserts default bytes of the pinned formats.
+- A PR that must change a contract fixture is a breaking PR: Motif issue linked, Motif pin move linked.

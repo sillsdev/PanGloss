@@ -15,10 +15,10 @@ The risk is drift, not size. This skill says how to add, change and retire surfa
 ## The surface in five lines
 
 1. One parser engine, two hosts: `batch` (files in, TSV out; `parse` is its one-word form) and `serve` (resident JSONL).
-2. Grammar-analysis family: `grammar-health`, `stats`, `facts`, `why-not`, `analyze-text`; each output has its own schema version.
+2. Grammar-analysis family: `grammar-health`, `stats`, `facts`, `why-not`, `analyze-text`; each output has its own `schema` id and `schemaVersion`.
 3. Grammar queries (`generate`, serve `match` / `effects` / `inventory`): serve-first, `generate --request(s)` is the CLI twin.
 4. Dev tooling (`fst-*`, `cost-*`, `recipe-optimize`, env knobs, hidden commands) is not a contract.
-5. `pangloss --describe` is the contract. Which diagnostic output? Why a word fails to parse here: `why-not`. Rejections seen
+5. `pangloss --describe` is the contract (there is no `describe` subcommand). Which diagnostic output? Why a word fails to parse here: `why-not`. Rejections seen
    during an ordinary parse: `--trace-rejections` (`pangloss.diagnostic`). Everything one word did, for a UI: `--trace-details`
    (`pangloss.trace-details`, `ruleCosts` on request). Full unmerged derivation for a human or model: `--trace --json`. Slow word: `--rule-costs`.
 
@@ -32,13 +32,16 @@ Full table with versions and callers: `docs/formats/INTERFACES.md`.
 2. **Additive within a version.** New optional field, enum value, error code, op: same version. Removed, renamed, retyped or
    re-meant field, new required field, changed row status: new version. Why: Motif pins versions and refuses unknown ones.
 3. **Absent flag means old bytes.** New output is reachable only through a new flag or request field, and a golden pins the
-   default bytes. Why: #521 nearly made v6 the default; review caught it, no test would have.
+   default bytes. Why: #521 nearly made v6 the default; review caught it, and the Motif contract test now pins the default bytes.
 4. **Refuse unknown input.** Unknown flag, field, guid or conflicting flags are a named refusal, never silently ignored.
    Why: a silent ignore reads as success. A flag that needs more than about 4 refusal rows is a mode: split it.
 5. **Refusal, error and non-answer are three typed things.** Refusal: the request did not run (`bad_request`). Error: it ran
    and failed (`internal`). Non-answer: it ran and honestly does not know (`unknown`, `complete:false`, `stopReason`), exit 0,
    in the document. Branch on `code`, never on message. Why: callers retry, fix input or accept, respectively.
-6. **stdout is data, stderr is logs.** One JSON document (`--json`) or JSONL with a `type` per line for streams. Why: hosts
+   Exit codes are one table (`docs/formats/error.md`): 0 ran (non-answers included), 1 ran and failed or refused, 2 usage,
+   3 missing prerequisite. Under `--json` a failure is one `pangloss.error` document on stdout (`code`, `message`, `hint?`, `detail?`);
+   declare `exitCodes` (and `errorCodes` for a `--json` command) in `--describe`; a test fails on an undeclared exit.
+6. **stdout is data, stderr is logs.** One JSON document (`--json`, a boolean) or JSONL with a `type` per line for streams. Why: hosts
    read stdout only. (Batch sideband lines on stderr are a documented exception; do not add more.)
 7. **Bound the output.** Every JSON-emitting path states a size or row bound, sets `truncated: true` and says which flag lifts
    it. Why: callers, especially models, cannot digest unbounded output.
@@ -46,7 +49,9 @@ Full table with versions and callers: `docs/formats/INTERFACES.md`.
    --requests` equals the `serve` rows). A serve-only or CLI-only capability is declared so in `--describe`.
 9. **Agent-friendly.** Errors name the fix ("pass `--x`", the valid list), not just the fault; no prompts; every input has a flag.
 10. **One naming convention.** Kebab-case flags, `--flag=value` and `--flag value` both accepted, `--json` is a boolean,
-    `--out <path>`, camelCase JSON keys for new documents. Match the existing command before inventing a spelling.
+    the main output is `--out <path>` (stdout when absent) and an extra output is `--<thing>-out`, never a positional; only
+    `-h` and `-V` have short forms; camelCase JSON keys. Declare every flag in the table the shared parser reads (`--describe`
+    and `--help` print the same rows); an undeclared flag is a usage error. Match the existing command before inventing a spelling.
 11. **Reuse, do not re-derive.** Call the function that already decides it (AGENTS.md "Never re-derive"). One reduction, one
     computation, two entry points.
 12. **Docs and tests ship with the surface**: `--describe` entry, a test that declared equals emitted, `docs/formats/` text
@@ -68,12 +73,13 @@ only reason is "might be handy"; it needs a new error shape instead of the exist
 
 ## Versioning, stability, retirement
 
-- One scheme: every JSON document carries `schema: "pangloss.<name>"` plus an integer `schemaVersion`. Existing formats switch
-  on their next version bump, coordinated with Motif, with no compatibility layer (the follow-up issue lists which differ today). Writers never emit a new version unless asked.
+- One scheme: every JSON document, input or output, carries `schema: "pangloss.<name>"` plus an integer `schemaVersion`.
+  Streams, the batch TSV and SQLite files declare theirs in the `outputSchema` rows of `--describe`. The one deliberate
+  exception is the facts SQLite identity `pangloss-grammar-facts`. No reader accepts an old id. Writers never emit a new version unless asked.
 - Readers refuse an unknown version, may ignore unknown fields, and degrade on an unknown enum value only where the doc says so.
 - Default output stays the oldest version Motif reads. The default moves only after Motif's pin moves, in a release listed under
   "Breaking and format changes".
-- Stability levels, shown in `--describe` and INTERFACES.md (the `--describe` part is a follow-up): experimental (may change
+- Stability levels, shown in `--describe` and INTERFACES.md: experimental (may change
   without coordinating with Motif; it still needs a named caller), stable (changes only additively, or with a version bump
   coordinated with Motif), frozen (never grows).
 - Retirement (owner policy 2026-11-27): when the owner retires a surface it is removed outright in the next release. No alias
@@ -86,9 +92,10 @@ only reason is "might be handy"; it needs a new error shape instead of the exist
 - [ ] Need: named caller (Motif issue, or lane and use) and the wiring plan; stability level stated.
 - [ ] Placement: why not compose, option, serve op, subcommand (see guide above).
 - [ ] Default bytes: unchanged with the new surface absent; golden test named.
-- [ ] Version: additive in version N, or new version M opt-in; pinned versions untouched.
+- [ ] Version: additive in version N, or new version M opt-in; pinned versions untouched; every new JSON document has `schema` + `schemaVersion` and an `outputSchema` row.
 - [ ] Refusals: every conflicting flag or field is a tested refusal naming its reason.
-- [ ] Errors: stable codes listed in docs and `--describe`; no new free-text-only failure for a host.
+- [ ] Errors: exit by the table (0/1/2/3) with `exitCodes` declared; a `--json` command prints `pangloss.error` and declares `errorCodes`; codes listed in docs and `--describe`; no new free-text-only failure for a host.
+- [ ] Flags: main output `--out`, extra `--<thing>-out`, no output positional; declared in the flag table with type and default.
 - [ ] Bounds: size bound, `truncated`, the lifting flag.
 - [ ] Discoverable: `--describe` entry and declared-equals-emitted test, `docs/formats/` text, `docs/formats/INTERFACES.md` row.
 - [ ] Reuse: names the existing function it calls.
@@ -100,18 +107,19 @@ only reason is "might be handy"; it needs a new error shape instead of the exist
 Motif pins a PanGloss tag (`SourceTag`) and each format in `src/SIL.Motif.Host/PanGloss/PanGlossInterfaceVersions.cs`
 (in the Motif repo): trace-details id, grammar-health, facts, batch-TSV columns. Its `FakePanGloss` imitates the pinned binary
 and has its own surface test, so it can drift from both. Motif fails its build on a format mismatch. Treat anything Motif parses
-as frozen except additive keys until its pin moves. The missing piece is a contract test that runs the built binary and pins
-default output bytes (trace-details 7, diagnostic, batch TSV, `--describe` keys) against Motif's fixtures. Until it exists,
-Principle 3 is enforced by review only. Never read Motif's pins or callers from the WSL clone (stale; Motif lands on Windows): ask the motif-cli lead or read the Windows clone via `herdr-x run win`. Details and the #521 near-miss: `references/motif-contract.md`.
+as frozen except additive keys until its pin moves. The contract test lives in this repo: fixtures in
+`rust/crates/pg-cli/tests/contract/motif/` run the built binary and pin default bytes (trace-details 7, diagnostic, batch TSV,
+`--describe` keys); a PR that must change one is a breaking PR (Motif issue and pin move linked), and the fixtures ship with each tag.
+Never read Motif's pins or callers from the WSL clone (stale; Motif lands on Windows): ask the motif-cli lead or read the Windows clone via `herdr-x run win`. Details and the #521 near-miss: `references/motif-contract.md`.
 
 ## The inventory
 
-`docs/formats/INTERFACES.md` is the human table of every command, serve op, format, env var and WASM item with version and known
-callers; `--describe` is the machine twin. A change that touches surface updates both in the same PR. When the table and the
-code disagree, the code wins and the table gets fixed. A gate test that enforces this is a follow-up, not yet code.
+`docs/formats/INTERFACES.md` is the human table of every command, serve op, format, env var and WASM item with version, exit
+and error codes and known callers; `--describe` is the machine twin. A change that touches surface updates both in the same PR.
+When the table and the code disagree, the code wins and the table gets fixed. `cargo test -p pg-cli describe_inventory_gate`
+fails when a command, flag, serve op or output schema id is in one and not the other.
 
 ## Known drift
 
-This skill describes the target. The code does not yet meet all of it: `--json` and `--out` mean different things in different
-commands, CLI errors are untyped free text, there is no `--help`, and docs trail code. See `references/known-debt.md` and do not
-copy a debt item into new surface. New commands follow the principles above, not the nearest existing violation.
+This skill describes the shipped contract. A few departures remain: see `references/known-debt.md` and do not copy a debt
+item into new surface. New commands follow the principles above, not the nearest existing violation.

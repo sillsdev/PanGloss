@@ -7,7 +7,7 @@ Design rules for changing any of it: `.claude/skills/pangloss-api-design/SKILL.m
 `.claude/skills/pangloss-api-design/references/known-debt.md`.
 
 Snapshot: PanGloss v0.36.0 contract release. "Added" is the oldest CHANGELOG mention (approximate).
-**Callers** are per Motif caller map, 2026-11-27 (source: Motif origin/main `src/`, non-test; Motif pins PanGloss 0.35.0, with a move to 0.35.2 or later in motif#573): M = Motif calls it, L = lane scripts only, D = dev tooling,
+**Callers** are per Motif caller map, 2026-11-27 (source: Motif origin/main `src/`, non-test; Motif pins PanGloss 0.35.5 until its pin moves to v0.36.0 with the contract release, sillsdev/PanGloss#552): M = Motif calls it, L = lane scripts only, D = dev tooling,
 none = no caller and no plan. No caller alone is not grounds for removal; retirement is an owner decision per surface, and a retired surface (**removed**) is deleted outright with no notice or alias.
 
 **Level** (owner decision 2026-11-27): **experimental** = may change without coordinating with Motif; **stable** = changes only additively, or with a version bump coordinated with Motif; **frozen** = never grows. `--without` and `--retire` are stable; `--rule-costs`, `--query-fields` and `--include-selectable` are frozen. Other rows carry a provisional level (stable if Motif or a lane calls it, experimental for dev tooling) until the owner sets it. Showing the level in `--describe` is code: see the follow-up issue.
@@ -102,7 +102,23 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | error document | `pangloss.error` | 1 | json | [error.md](error.md) |
 | describe | `pangloss.describe` | 2 | json | this file |
 | fst-health, fst-verify, coverage, plan-diagram, backend-report, recipe-optimize-status | `pangloss.<name>` | see `--describe` | json | [fst-verify.md](fst-verify.md) |
-| parse-analysis | v1 | | | `docs/parse-analysis-format.md` |
+
+## Exit codes and error codes
+
+Every command exits by the table in [error.md](error.md): 0 ran (honest non-answers included), 1 ran and failed or refused, 2 usage, 3 missing prerequisite. `--describe` declares each command's `exitCodes`; a test fails when a command returns an undeclared code. Under a bare `--json` a failure prints one `pangloss.error` document on stdout (`interfaces.error` in `--describe` names the schema and shared codes; `commands[].errorCodes` lists a command's codes). Commands without `--json` write free text to stderr only.
+
+| Command | Exits | `--json` error codes |
+|---|---|---|
+| `batch`, `generate`, `import`, `grammar-health`, `analyze-text`, `stats-cache`, `phonology-examples` | 0, 1, 2 | none (stderr text; `grammar-health` and `import` print `pangloss.compile-error` on stderr for a grammar that cannot compile) |
+| `parse`, `serve`, `why-not` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `internal`; `serve` startup `fatal` line uses `usage` and `grammar_load_failed` |
+| `stats` | 0, 1, 2, 3 (3: the cache holds no per-object facts) | `usage`, `missing_prerequisite`, `internal` |
+| `facts` | 0, 1, 2, 3 | `usage`, `missing_prerequisite`, plus its typed codes (`invalid_context`, `output_exists`, `model_mismatch`, ...; see `--describe`) |
+| `export-hc-xml` | 0, 1, 2 | `usage`, `bad_request`, plus its typed refusal codes (`snapshot_unreadable`, `affix_process_unsupported`, ...; see `--describe`) |
+| `cost-compare` | 0, 1, 2, 3 | `usage`, `missing_prerequisite`, `internal` |
+| `readings-histogram` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `internal` |
+| `coverage`, `plan-diagram`, `make-report`, `fst-health`, `fst-verify`, `recipe-optimize` (foma-tools builds) | 0, 1, 2 | `coverage`, `plan-diagram`: the shared codes; others none |
+
+A `parse` stopped at a work cap, timeout or invalid word shape exits 0; its verdict is in the data (`--trace --json` document, serve response, batch status column) or, in plain text, the `parse incomplete` note on stderr.
 
 ## Which diagnostic output to use
 
