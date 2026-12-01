@@ -210,6 +210,18 @@ It is off by default, needs no parse, and changes no other finding.
 pangloss grammar-health project.fwdata --out report.json --shadowed
 ```
 
+## Loose deletion rules
+
+Every `pangloss grammar-health` run reports `grammar.rule.loose-deletion` (a warning) for a phonological
+rule that deletes a segment and does not say which one. The rule must have a one-node input that is a
+natural class with at least two segments (a segment list or a feature class), an empty right-hand side,
+and a left or right neighbour that is a natural class admitting every segment of the input class (the
+same class or a wider one). It does not fire when an alpha variable is shared by the input and that
+neighbour, when the input is a single segment or a one-member class, or when the neighbour is narrower
+or disjoint. Such a rule deletes any member after (or before) any member, not only an identical one, and
+analysis restores a member at every such position. One finding per rule and side. The new code adds no
+field, so schema version 6 stays.
+
 ## Report format
 
 ### JSON (`pangloss.grammar-health`, schemaVersion 6)

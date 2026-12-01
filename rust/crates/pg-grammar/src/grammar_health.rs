@@ -32,6 +32,7 @@ pub enum GrammarHealthCode {
     StoredAnalysisBudgetReached,
     StoredAnalysisExtraReading,
     ShadowedAlternate,
+    LooseDeletion,
     FstPatternRootShape,
     FstCircumfixNoRoute,
     FstReduplicationNoRoute,
@@ -55,6 +56,7 @@ impl GrammarHealthCode {
         Self::StoredAnalysisBudgetReached,
         Self::StoredAnalysisExtraReading,
         Self::ShadowedAlternate,
+        Self::LooseDeletion,
         Self::FstPatternRootShape,
         Self::FstCircumfixNoRoute,
         Self::FstReduplicationNoRoute,
@@ -79,6 +81,7 @@ impl GrammarHealthCode {
             Self::StoredAnalysisBudgetReached => "grammar.stored-analysis.budget-reached",
             Self::StoredAnalysisExtraReading => "grammar.stored-analysis.extra-reading",
             Self::ShadowedAlternate => "grammar.allomorph.shadowed",
+            Self::LooseDeletion => "grammar.rule.loose-deletion",
             Self::FstPatternRootShape => "fst.pattern-root-shape",
             Self::FstCircumfixNoRoute => "fst.circumfix-no-route",
             Self::FstReduplicationNoRoute => "fst.reduplication-no-route",
@@ -104,7 +107,7 @@ impl GrammarHealthCode {
             Self::DuplicateFeatureBundle | Self::ProvisionalPhonemeFeatures
             | Self::StoredAnalysisNoLongerParses | Self::StoredAnalysisIncomplete
             | Self::StoredAnalysisBudgetReached | Self::StoredAnalysisExtraReading
-            | Self::ShadowedAlternate
+            | Self::ShadowedAlternate | Self::LooseDeletion
             | Self::ImportWarning(_) => None,
         }
     }
@@ -221,6 +224,12 @@ fn check_diagnostic_metadata(code: &GrammarHealthCode) -> Option<CheckDiagnostic
             "In Lexicon > Lexicon Edit, open the named entry. Remove the allomorph (or, for an affix, its alternate form) whose GUID is listed as removable, or move it before the allomorph that shadows it and give it a narrower environment. Act only on the removable GUIDs named in the description.",
             vec![place("lexiconEdit", "Allomorphs")], ALLOMORPHS_HELP,
         ),
+        GrammarHealthCode::LooseDeletion => (
+            "Deletion rule too general", Warning,
+            "This phonological rule deletes a segment of a class next to a segment of the same class (or a wider one), and nothing requires the two to be the same segment. It therefore deletes any member of the class after (or before) any member, not only an identical one such as a geminate. When PanGloss analyses a word it must undo the deletion, so it restores a member of the class at every such position, which multiplies the analyses and the work for long words and compounds. Rules with a variable that ties the input to its neighbour, a single-segment input, or a narrower input class are not reported.",
+            "In Grammar > Phonological Rules, open the named rule. If it should delete only the second half of a geminate, write one right-hand side per segment (for example k \u{2192} \u{2205} / k __), or give the segments phonological features and bind the input and its neighbour with the same variable. If the wide deletion is intended, narrow the input class or the environment.",
+            vec![place("PhonologicalRuleEdit", "Environment")], PARSER_HELP,
+        ),
         GrammarHealthCode::FstPatternRootShape => (
             "Pattern root has no FST route", Warning,
             "The lexical pattern root is retained in the Grammar but its complete spelling set has no supported FST route.",
@@ -322,6 +331,7 @@ impl<'de> serde::Deserialize<'de> for GrammarHealthCode {
             "grammar.stored-analysis.budget-reached" => Self::StoredAnalysisBudgetReached,
             "grammar.stored-analysis.extra-reading" => Self::StoredAnalysisExtraReading,
             "grammar.allomorph.shadowed" => Self::ShadowedAlternate,
+            "grammar.rule.loose-deletion" => Self::LooseDeletion,
             "fst.pattern-root-shape" => Self::FstPatternRootShape,
             "fst.circumfix-no-route" => Self::FstCircumfixNoRoute,
             "fst.reduplication-no-route" => Self::FstReduplicationNoRoute,
@@ -1531,6 +1541,7 @@ pub fn check_grammar_health_diagnostics(
     let mut diagnostics = Vec::new();
     check_duplicate_feature_bundles(grammar, None, &mut diagnostics)?;
     check_undeclared_segments(grammar, None, &mut diagnostics)?;
+    loose_deletion::check(grammar, None, &mut diagnostics);
     check_partial_morphemes(grammar, None, &partial_facts, &mut diagnostics)?;
     let feature_class_affects_membership = grammar.natural_classes.iter().any(|class| {
         pg_grammar_model::membership::requires_feature_value(
@@ -2025,6 +2036,8 @@ fn partial_diagnostic(
     };
     GrammarHealthDiagnostic::checked(code, message, vec![subject])
 }
+
+mod loose_deletion;
 
 #[cfg(test)]
 mod tests;

@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>LooseDeletion</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <PhonologicalFeatureSystem>
+      <SymbolicFeature id="featVoice"><Name>voice</Name>
+        <Symbols><Symbol id="vPos">+</Symbol><Symbol id="vNeg">-</Symbol></Symbols>
+      </SymbolicFeature>
+      <SymbolicFeature id="featCons"><Name>cons</Name>
+        <Symbols><Symbol id="cPos">+</Symbol><Symbol id="cNeg">-</Symbol></Symbols>
+      </SymbolicFeature>
+    </PhonologicalFeatureSystem>
+    <CharacterDefinitionTable id="tbl">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cP"><Representations><Representation>p</Representation></Representations><FeatureValue feature="featVoice" symbolValues="vNeg" /><FeatureValue feature="featCons" symbolValues="cPos" /></SegmentDefinition>
+        <SegmentDefinition id="cB"><Representations><Representation>b</Representation></Representations><FeatureValue feature="featVoice" symbolValues="vPos" /><FeatureValue feature="featCons" symbolValues="cPos" /></SegmentDefinition>
+        <SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations><FeatureValue feature="featVoice" symbolValues="vNeg" /><FeatureValue feature="featCons" symbolValues="cPos" /></SegmentDefinition>
+        <SegmentDefinition id="cD"><Representations><Representation>d</Representation></Representations><FeatureValue feature="featVoice" symbolValues="vPos" /><FeatureValue feature="featCons" symbolValues="cPos" /></SegmentDefinition>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations><FeatureValue feature="featVoice" symbolValues="vPos" /><FeatureValue feature="featCons" symbolValues="cNeg" /></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncCons"><Name>C</Name><FeatureValue feature="featCons" symbolValues="cPos" /></FeatureNaturalClass>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+      <SegmentNaturalClass id="ncV"><Name>V</Name><Segment segment="cA" /></SegmentNaturalClass>
+      <SegmentNaturalClass id="ncP"><Name>P</Name><Segment segment="cP" /></SegmentNaturalClass>
+      <SegmentNaturalClass id="ncStop"><Name>Stop</Name><Segment segment="cP" /><Segment segment="cB" /><Segment segment="cT" /><Segment segment="cD" /></SegmentNaturalClass>
+    </NaturalClasses>
+    <PhonologicalRuleDefinitions>
+      <PhonologicalRule id="rList" multipleApplicationOrder="simultaneous"><Name>list class after itself</Name>
+        <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncStop" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules><PhonologicalSubrule>
+          <PhoneticOutput><PhoneticSequence></PhoneticSequence></PhoneticOutput>
+          <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncStop" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
+        </PhonologicalSubrule></PhonologicalSubrules>
+      </PhonologicalRule>
+      <PhonologicalRule id="rFeat" multipleApplicationOrder="simultaneous"><Name>feature class after itself</Name>
+        <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncCons" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules><PhonologicalSubrule>
+          <PhoneticOutput><PhoneticSequence></PhoneticSequence></PhoneticOutput>
+          <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncCons" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
+        </PhonologicalSubrule></PhonologicalSubrules>
+      </PhonologicalRule>
+      <PhonologicalRule id="rWide" multipleApplicationOrder="simultaneous"><Name>list class before anything</Name>
+        <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncStop" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules><PhonologicalSubrule>
+          <PhoneticOutput><PhoneticSequence></PhoneticSequence></PhoneticOutput>
+          <Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncAny" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment>
+        </PhonologicalSubrule></PhonologicalSubrules>
+      </PhonologicalRule>
+      <PhonologicalRule id="rLinked" multipleApplicationOrder="simultaneous"><Name>feature class tied by a variable</Name>
+        <VariableFeatures><VariableFeature id="varVoice" name="alpha" phonologicalFeature="featVoice" /></VariableFeatures><PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncCons"><AlphaVariables><AlphaVariable variableFeature="varVoice" /></AlphaVariables></SimpleContext></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules><PhonologicalSubrule>
+          <PhoneticOutput><PhoneticSequence></PhoneticSequence></PhoneticOutput>
+          <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncCons"><AlphaVariables><AlphaVariable variableFeature="varVoice" /></AlphaVariables></SimpleContext></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
+        </PhonologicalSubrule></PhonologicalSubrules>
+      </PhonologicalRule>
+      <PhonologicalRule id="rSegment" multipleApplicationOrder="simultaneous"><Name>one consonant after itself</Name>
+        <PhoneticInput><PhoneticSequence><Segment segment="cP" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules><PhonologicalSubrule>
+          <PhoneticOutput><PhoneticSequence></PhoneticSequence></PhoneticOutput>
+          <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="cP" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
+        </PhonologicalSubrule></PhonologicalSubrules>
+      </PhonologicalRule>
+      <PhonologicalRule id="rSingle" multipleApplicationOrder="simultaneous"><Name>single-member class after a class</Name>
+        <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncP" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules><PhonologicalSubrule>
+          <PhoneticOutput><PhoneticSequence></PhoneticSequence></PhoneticOutput>
+          <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncStop" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
+        </PhonologicalSubrule></PhonologicalSubrules>
+      </PhonologicalRule>
+      <PhonologicalRule id="rNarrow" multipleApplicationOrder="simultaneous"><Name>class after a narrower class</Name>
+        <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncStop" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules><PhonologicalSubrule>
+          <PhoneticOutput><PhoneticSequence></PhoneticSequence></PhoneticOutput>
+          <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncP" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
+        </PhonologicalSubrule></PhonologicalSubrules>
+      </PhonologicalRule>
+      <PhonologicalRule id="rVowel" multipleApplicationOrder="simultaneous"><Name>class after a disjoint class</Name>
+        <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncStop" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules><PhonologicalSubrule>
+          <PhoneticOutput><PhoneticSequence></PhoneticSequence></PhoneticOutput>
+          <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncV" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
+        </PhonologicalSubrule></PhonologicalSubrules>
+      </PhonologicalRule>
+      <PhonologicalRule id="rChange" multipleApplicationOrder="simultaneous"><Name>class changes rather than deletes</Name>
+        <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncStop" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules><PhonologicalSubrule>
+          <PhoneticOutput><PhoneticSequence><Segment segment="cA" /></PhoneticSequence></PhoneticOutput>
+          <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncStop" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
+        </PhonologicalSubrule></PhonologicalSubrules>
+      </PhonologicalRule>
+    </PhonologicalRuleDefinitions>
+    <Strata>
+      <Stratum characterDefinitionTable="tbl" phonologicalRules="rList rFeat rWide rLinked rSegment rSingle rNarrow rVowel rChange">
+        <Name>S</Name>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>
