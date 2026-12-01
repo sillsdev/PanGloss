@@ -427,6 +427,7 @@ fn env_with_defaults(defaults: Vec<(usize, u64, u64)>) -> EnvFst {
         agreement: None,
         binding_nodes: None,
         defaults,
+        absent_sentinels: Vec::new(),
         synthesis: false,
     }
 }
@@ -460,4 +461,30 @@ fn env_input_borrows_without_defaults_and_copies_with_them() {
         vec![0b11, 0b1],
         "caller's segments untouched"
     );
+}
+
+/// An allomorph environment's `env_input` gives a segment lacking a feature the sentinel bit outside the feature's mask, so a pinned value no longer unifies with it, while an authored full value and an unpinned arc are unaffected.
+#[test]
+fn env_input_marks_absent_features_for_allomorph_environments() {
+    let mut env = env_with_defaults(Vec::new());
+    env.absent_sentinels = vec![(0, 0b11, 0b100)];
+    let mut authored = Segment::new(vec![0b11, 0b1]);
+    authored.explicit_full = vec![0];
+    let segs = vec![
+        Segment::new(vec![0b11, 0b1]),
+        Segment::new(vec![0b01, 0b1]),
+        authored,
+    ];
+    let input = env_input(&env, &segs);
+    assert_eq!(input[0].lanes, vec![0b100, 0b1], "absent: sentinel");
+    assert_eq!(input[1].lanes, vec![0b01, 0b1], "valued: kept");
+    assert_eq!(input[2].lanes, vec![0b11, 0b1], "authored full: kept");
+    assert!(!pg_featstruct::flat_unifiable(
+        &input[0].lanes,
+        &[0b01, u64::MAX]
+    ));
+    assert!(pg_featstruct::flat_unifiable(
+        &input[0].lanes,
+        &[u64::MAX, u64::MAX]
+    ));
 }

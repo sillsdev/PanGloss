@@ -586,6 +586,8 @@ pub(crate) struct EnvFst {
     agreement: Option<Vec<AgreementNode>>,
     binding_nodes: Option<Vec<AgreementNode>>,
     defaults: Vec<(usize, u64, u64)>,
+    /// `(feature, full mask, sentinel bit)` per feature; an allomorph environment gives a segment lacking the feature the sentinel, so a pinned value fails as in C# subsumption.
+    absent_sentinels: Vec<(usize, u64, u64)>,
     synthesis: bool,
 }
 
@@ -777,6 +779,17 @@ fn try_compile_env_impl(
         agreement,
         binding_nodes: (synthesis || compiled.uses_alpha_vars).then_some(compiled.agreement_nodes),
         synthesis,
+        absent_sentinels: if id_lane {
+            (0..g.phon_features.len())
+                .filter_map(|f| {
+                    let full = full_mask(g, f);
+                    let outside = !full;
+                    (outside != 0).then(|| (f, full, outside & outside.wrapping_neg()))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
         defaults: if id_lane {
             Vec::new()
         } else {
@@ -822,11 +835,18 @@ impl EnvFst {
 }
 
 fn env_input<'a>(env: &EnvFst, segs: &'a [Segment]) -> std::borrow::Cow<'a, [Segment]> {
-    if env.defaults.is_empty() {
+    if env.defaults.is_empty() && env.absent_sentinels.is_empty() {
         return std::borrow::Cow::Borrowed(segs);
     }
     let mut input = segs.to_vec();
     for segment in &mut input {
+        for &(feature, full, sentinel) in &env.absent_sentinels {
+            if segment.lanes.get(feature) == Some(&full)
+                && !segment.explicit_full.contains(&(feature as u32))
+            {
+                segment.lanes[feature] = sentinel;
+            }
+        }
         for &(feature, mask, default) in &env.defaults {
             if segment.lanes.get(feature) == Some(&mask)
                 && !segment.explicit_full.contains(&(feature as u32))

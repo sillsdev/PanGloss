@@ -953,3 +953,19 @@ fn unspecified_feature_satisfies_a_minus_target() {
     assert_eq!(count("ata"), 0, "the rule is obligatory");
     assert_eq!(count("pa"), 0, "the rule is obligatory");
 }
+
+/// Allomorph environments match by subsumption as hc.dll does, with no divergence 129 exception: the archiphoneme `N` has no place, so a root requiring `[place:lab]` on its left fails after it, while `mpa` (rule fills `m`) parses and `nta` (rule fills `n`) does not. Fixture `edge-cases/archiphoneme-environment-surface-input` (#629).
+#[test]
+fn allomorph_environment_rejects_a_segment_lacking_the_pinned_feature() {
+    let fixture = pg_conformance_fixtures::require_fixture(
+        "edge-cases",
+        "archiphoneme-environment-surface-input",
+    );
+    let xml = std::fs::read_to_string(fixture.dir.join("grammar.xml")).expect("grammar reads");
+    let grammar = pg_grammar::load(&xml).expect("grammar loads");
+    let morpher = Morpher::new(&grammar, usize::MAX);
+    let count = |word: &str| morpher.parse_word(word).analyses.len();
+    assert_eq!(count("Nka"), 0, "N has no place, so [place:lab] fails");
+    assert_eq!(count("mpa"), 1, "m is labial");
+    assert_eq!(count("nta"), 0, "n is coronal");
+}
