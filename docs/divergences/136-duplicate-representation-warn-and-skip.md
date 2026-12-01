@@ -14,13 +14,13 @@ When two phonemes or boundary markers claim the same NFD-normalized representati
 
 A boundary marker colliding with an earlier phoneme, or the reverse, is the same case. The synthetic `__null__` and `__dot__` boundaries are appended after authored definitions and are skipped the same way.
 
-## Gap: the HC XML path still refuses
+## HC XML path
 
-Only the FieldWorks/snapshot compile path skips. A hand-authored HermitCrab XML grammar with a repeated spelling reaches `CharDefTable::from_raw`, which returns `DuplicateRepresentation` (pinned by `pg-grammar-model/src/chardef/tests.rs`), matching hc.dll today. Once Machine adopts warn-and-skip the XML path should skip too; it is not changed here.
+`CharDefTable::from_raw` (the loader for hand-authored HermitCrab XML and for the fpc suite) behaves the same way: the later definition is skipped whole and listed in `CharDefTable::skipped_duplicates()`. It no longer returns an error, and the `DuplicateRepresentation` error variants are gone. The XML loader has no warning channel, so the record lives on the table; callers that surface diagnostics can read it.
 
 ## Rust site
 
-`pg-grammar/src/compile/chardef.rs::build_raw` (the `seen_nfd` check before a definition is admitted).
+`pg-grammar/src/compile/chardef.rs::build_raw` (the `seen_nfd` check before a definition is admitted) for the FieldWorks path; `pg-grammar-model/src/chardef.rs::from_raw` for the HC XML path.
 
 ## C# site
 
@@ -30,4 +30,6 @@ machine `CharacterDefinitionTable.cs:60-66` (`Add`).
 
 `pg-grammar/src/compile/tests.rs::duplicate_phoneme_and_boundary_representations_load_with_a_warning_and_the_first_wins` pins: load succeeds, one warning and one issue per duplicate, first definition keeps its spelling, the later definition's extra spellings are not registered, and the table has the same size and owners as the table without the duplicates. `phoneme_collision_warning_names_the_other_phoneme` pins the warning text.
 
-The fieldworks-parser-conformance branch `dup-representation-warn` holds `edge-cases/duplicate-representation-first-wins`, written for the fixed reference; it cannot land until the reference contains the Machine change, and PanGloss would fail it through the XML path until the gap above is closed. No `known-conformance-divergences` entry is added because the case is not in the pinned suite.
+`pg-grammar/src/load/tests.rs::hc_xml_duplicate_representation_skips_the_later_definition_whole` and `pg-grammar-model/src/chardef/tests.rs::duplicate_representation_across_defs_skips_the_later_one_whole` pin the XML path.
+
+The fieldworks-parser-conformance branch `dup-representation-warn` holds `edge-cases/duplicate-representation-first-wins`, written for the fixed reference; it cannot land until the reference contains the Machine change. Until then it is a known divergence from hc.dll in the suite (the reference throws).

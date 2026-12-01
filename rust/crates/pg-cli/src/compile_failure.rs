@@ -133,7 +133,6 @@ impl CompileFailure {
                 pg_grammar::GrammarError::Unsupported(_) => "unsupported",
                 pg_grammar::GrammarError::Limit { .. } => "limit",
                 pg_grammar::GrammarError::Semantic(_) => "semantic",
-                pg_grammar::GrammarError::DuplicateRepresentation(_) => "duplicate_representation",
                 pg_grammar::GrammarError::UnsegmentableBoundary(_) => "unsegmentable_boundary",
                 pg_grammar::GrammarError::Conversion(_) => unreachable!(),
             };

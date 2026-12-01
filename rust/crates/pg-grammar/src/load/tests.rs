@@ -1275,3 +1275,26 @@ fn a_missing_allomorph_xml_key_or_id_is_reported_not_guessed() {
     assert_eq!(g.allomorph_xml_key(keyless), None);
     assert_eq!(g.allomorph_xml_key(AllomorphId(u32::MAX)), None);
 }
+
+#[test]
+fn hc_xml_duplicate_representation_skips_the_later_definition_whole() {
+    let xml = r#"<HermitCrabInput><Language><CharacterDefinitionTable id="t"><SegmentDefinitions>
+<SegmentDefinition id="a1"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="a2"><Representations><Representation>a</Representation><Representation>q</Representation></Representations></SegmentDefinition>
+</SegmentDefinitions><BoundaryDefinitions>
+<BoundaryDefinition id="b1"><Representations><Representation>+</Representation></Representations></BoundaryDefinition>
+<BoundaryDefinition id="b2"><Representations><Representation>+</Representation><Representation>#</Representation></Representations></BoundaryDefinition>
+</BoundaryDefinitions></CharacterDefinitionTable></Language></HermitCrabInput>"#;
+    let phonology = load_char_def_table_from_xml(xml).expect("a duplicate must not fail the load");
+    let table = phonology.main_table().unwrap();
+    assert_eq!(table.len(), 2);
+    assert_eq!(table.get(table.lookup_nfd("a").unwrap()).xml_id(), "a1");
+    assert_eq!(table.get(table.lookup_nfd("+").unwrap()).xml_id(), "b1");
+    assert!(table.lookup_nfd("q").is_none() && table.lookup_nfd("#").is_none());
+    let skipped: Vec<_> = table
+        .skipped_duplicates()
+        .iter()
+        .map(|d| (d.xml_id.as_str(), d.claimed_by.as_str()))
+        .collect();
+    assert_eq!(skipped, [("a2", "a1"), ("b2", "b1")]);
+}

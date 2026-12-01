@@ -15,8 +15,6 @@ pub enum ModelError {
     Unsupported(String),
     #[error("grammar semantic error: {0}")]
     Semantic(String),
-    #[error("duplicate character-definition representation: {0}")]
-    DuplicateRepresentation(String),
 }
 
 mod mpr;

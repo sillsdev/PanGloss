@@ -59,8 +59,6 @@ pub enum GrammarError {
     Semantic(String),
     #[error(transparent)]
     Conversion(Box<ConversionError>),
-    #[error("duplicate character-definition representation: {0}")]
-    DuplicateRepresentation(String),
     #[error("cannot compile compounding: {0}")]
     UnsegmentableBoundary(String),
 }
@@ -70,9 +68,6 @@ impl From<pg_grammar_model::ModelError> for GrammarError {
         match error {
             pg_grammar_model::ModelError::Unsupported(message) => Self::Unsupported(message),
             pg_grammar_model::ModelError::Semantic(message) => Self::Semantic(message),
-            pg_grammar_model::ModelError::DuplicateRepresentation(message) => {
-                Self::DuplicateRepresentation(message)
-            }
         }
     }
 }
