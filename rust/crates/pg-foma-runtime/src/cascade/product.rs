@@ -912,10 +912,15 @@ mod key_index_tests {
             assert_eq!(idx.find(&arena, width, &k, 42), None);
             assert_eq!(idx.insert(&mut arena, width, &k, 42), x);
         }
-        // grow rehashed with the real hash; look everything up with the real hash
+        // regrow rehashes every key with the real hash; each must map back to its own id
+        idx.grow(&arena, width);
         for x in 0..5_000u32 {
             let k = [x, x ^ 1];
             assert_eq!(idx.find(&arena, width, &k, hash_key(&k)), Some(x));
+        }
+        for x in 5_000..6_000u32 {
+            let k = [x, x ^ 1];
+            assert_eq!(idx.find(&arena, width, &k, hash_key(&k)), None);
         }
     }
 }
