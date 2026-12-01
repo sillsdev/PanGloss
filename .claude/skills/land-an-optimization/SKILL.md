@@ -110,6 +110,7 @@ skips) whose results depend on word order or thread count.
 
 The verdict needs the Windows counters (see "Timing truth"). Do not skip the step and do not report WSL callgrind as the verdict. From WSL, place the run on Windows with `herdr-x run win` and the steps in
 `sweep.md` ("Windows"). One Windows run at a time: the lock is machine-wide.
+- Known limit: instruction-compare's phase-mark reader refuses very small parses (indonesian, 70 words). That grammar gets a provisional WSL callgrind verdict, labelled so; details in `sweep.md`, "Windows".
 - If Windows is unreachable, say so in the PR, give the WSL callgrind result labelled provisional, and leave the PR draft.
 - `retune-parser-work` runs on Linux and WSL as is.
 

@@ -13,10 +13,10 @@ The sweep takes one core. One grammar at a time, `--threads=1`, one process, nev
 
 ```
 nice -n 19 ionice -c3 /usr/bin/time -v <bin> batch --threads=1 --work-columns --analyses=<abs>/out.analyses \
-  --word-timeout-ms 20000 <grammar> <words> <abs>/out.tsv 2> <abs>/time.txt
+  --word-timeout-ms 20000 --out <abs>/out.tsv <grammar> <words> 2> <abs>/time.txt
 ```
 
-`<abs>/out.tsv` is the positional third argument; stdout carries nothing the sweep keeps, so redirecting it leaves `out.tsv` unwritten.
+Since v0.36.0 the TSV path is `--out <abs>/out.tsv`; a positional third argument is refused. Stdout carries nothing the sweep keeps.
 Defaults when the flags are omitted: `--work-cap` 5,000,000,000 per word, `--word-mem-cap-mib` 100. Both are real bounds
 (Mbugwe `maanja` hits the work cap under them), so "default caps" in `SKILL.md` means these two.
 Before any tree or build, `df -h /home`: each tree's release target is large and the sweep data adds more. Below 30 GB free, run
@@ -126,6 +126,11 @@ The inventory leaves three choices open; the v0.35.0 sweep took these, and the P
   as a bash list and not through a nested `pwsh -File`. `herdr-x run win` also consumes stdin, so never pipe it into or feed it from a loop; run one command per call.
 - `rust/tools/instruction-compare.ps1 -Before <exe> -After <exe> -Grammars <g> -Words <w>` with Windows paths; data on a Windows drive
   (WSL `/mnt/h/...` paths work). Run the control (Before against Before) once per session.
+- Pass batch flags with `-BatchArgsFile <file>` (one argument per line, no quoting), not `-BatchArgs @(...)`: through `herdr-x run win` the array
+  was rewritten into `-Cpu 20000` on #631. Plain `-BatchArgs` is fine from a local shell.
+- Known limit: the phase-mark reader finds the two marker threads by their instruction band (51M to 69M), so a very small parse (indonesian,
+  70 words) is refused and that grammar gets no Windows verdict. Report it as `no Windows verdict: parse too small for phase marks`, give the
+  WSL callgrind result for it labelled provisional (`SKILL.md`, "Timing truth"), and gate on the other grammars.
 - The PMC lock is machine-wide: one grammar per run, one run at a time. Each takes 1 to 6 minutes at 5 repeats.
 
 ## Expected wall per grammar (one side, 1 thread, loaded box)

@@ -58,8 +58,8 @@ figure: on Swahili (load 2.55G, parse 0.51G) a build against itself read +4.3% a
 27.6G, parse 3.2G) it read -15% or refused, and #272 read +3.88% on Cebuano while the instructions
 inside `parse_word_opts` moved +0.30% (#277, #278). So each backend counts the parse phase directly:
 
-- **callgrind** collects only while `Morpher::parse_word_opts` is on the stack (`--collect-atstart=no
-  --toggle-collect=*parse_word_opts*`), callees included. It needs no change to the binary.
+- **callgrind** collects only while `Morpher::parse_word_core_spans` is on the stack (`--collect-atstart=no
+  --toggle-collect=*parse_word_core_spans*`), callees included. It needs no change to the binary.
 - **PMC** needs the binary to mark the phase. `batch --phase-marks` (with `--threads 1`) starts and
   joins one thread that spins about 60M instructions before the first word and one after the last. The
   trace carries thread starts and a context switch with a counter snapshot at each join. A process also
@@ -69,7 +69,7 @@ inside `parse_word_opts` moved +0.30% (#277, #278). So each backend counts the p
   switch-out and the second marker's first switch-in (`parse_instructions`). It refuses a trace that
   does not yield exactly two markers. The marks cost a thread start each and are equal on both sides.
 
-**The backends measure different scopes.** Callgrind counts only inside `parse_word_opts`. The PMC
+**The backends measure different scopes.** Callgrind counts only inside `parse_word_core_spans`. The PMC
 parse phase counts everything the parse thread runs between the two markers: the STARTED write,
 status/signature and TSV formatting, buffer writes, kernel time, and any path that bypasses
 `parse_word_opts`. Known caveat (#294): on cebuano.json the `HC_RSL=off` pair reads +5.59% on PMC

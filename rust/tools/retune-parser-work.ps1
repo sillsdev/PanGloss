@@ -206,8 +206,9 @@ try {
     if ($refusals.Count -gt 0) { Stop-Refused ($refusals -join '; ') }
     foreach ($exe in $Before, $After) {
         $err = Join-Path $work 'probe.err'
-        $null = Invoke-Tool $exe @('cost-calibrate', '--fit-counts') $err (Join-Path $work 'probe.out')
-        if (-not ((Get-Content -LiteralPath $err -Raw) -match '--fit-counts')) { Stop-Refused "$([IO.Path]::GetFileName($exe)) has no cost-calibrate --counts-out/--fit-counts: build it with --features cost-calibration from a tree that has the retune tool" }
+        $probeOut = Join-Path $work 'probe.out'
+        $null = Invoke-Tool $exe @('cost-calibrate', '--help') $err $probeOut
+        if (-not ((Get-Content -LiteralPath $probeOut -Raw) -match '--fit-counts')) { Stop-Refused "$([IO.Path]::GetFileName($exe)) has no cost-calibrate --counts-out/--fit-counts: build it with --features cost-calibration from a tree that has the retune tool" }
     }
 
     $script:Sample = @{}
