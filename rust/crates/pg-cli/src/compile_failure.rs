@@ -56,12 +56,9 @@ impl CompileFailure {
         let mut diagnostics = Vec::new();
         let message = error.to_string();
         if let pg_grammar::GrammarError::Conversion(ref conversion) = error {
-            diagnostics.extend(
-                conversion
-                    .warnings
-                    .iter()
-                    .map(GrammarHealthDiagnostic::from_import_warning),
-            );
+            diagnostics.extend(crate::grammar_health::load_diagnostics(
+                &conversion.warnings,
+            ));
             for issue in &conversion.issues {
                 let mut warning = conversion
                     .warnings

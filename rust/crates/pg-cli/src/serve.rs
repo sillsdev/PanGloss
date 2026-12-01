@@ -7,7 +7,6 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use pg_grammar::grammar_health::GrammarHealthDiagnostic;
 use pg_grammar::model::Grammar;
 use pg_parse::Morpher;
 use pg_stats::WorkCap;
@@ -104,10 +103,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         }
     };
     crate::print_grammar_warnings(&warnings);
-    let diagnostics: Vec<GrammarHealthDiagnostic> = warnings
-        .iter()
-        .map(GrammarHealthDiagnostic::from_import_warning)
-        .collect();
+    let diagnostics = crate::grammar_health::load_diagnostics(&warnings);
     let morpher = crate::with_guess_override(
         Morpher::new(&grammar, parsed.work_cap.as_morpher_cap())
             .with_word_mem_cap(parsed.word_mem_cap)

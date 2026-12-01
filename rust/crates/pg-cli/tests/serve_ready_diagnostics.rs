@@ -151,3 +151,31 @@ fn duplicate_boundary_marker_is_a_ready_diagnostic_and_still_echoed_on_stderr() 
     );
     assert!(stderr.contains("warning:"), "stderr echo lost: {stderr}");
 }
+
+#[test]
+fn ready_diagnostics_equal_the_grammar_health_load_diagnostics() {
+    let snapshot = snapshot(vec![marker("bd-plus"), marker("bd-plus-again")]);
+    let (ready, _) = ready_of(&snapshot);
+    let dir = tempfile::tempdir().unwrap();
+    let grammar = dir.path().join("grammar.json");
+    let out = dir.path().join("health.json");
+    std::fs::write(&grammar, snapshot.to_json()).unwrap();
+    let status = Command::new(BIN)
+        .arg("grammar-health")
+        .arg(&grammar)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&std::fs::read(&out).unwrap())
+        .unwrap_or_else(|e| panic!("{e}: {status:?}"));
+    let loaded: Vec<&Value> = report["diagnostics"]
+        .as_array()
+        .expect("grammar-health diagnostics")
+        .iter()
+        .filter(|d| d["origin"] == "import")
+        .collect();
+    let served: Vec<&Value> = ready["diagnostics"].as_array().unwrap().iter().collect();
+    assert!(!served.is_empty(), "{ready}");
+    assert_eq!(served, loaded);
+}
