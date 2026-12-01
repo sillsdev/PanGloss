@@ -2,12 +2,12 @@ name: Coverage
 
 # Line coverage to Codecov. Not a gate: it is not a required check and was the most often failing job on
 # pull requests (#378). It re-runs the whole default test suite under llvm-cov (about 20 minutes), so it runs
-# once a night on main instead of on every merge: the queue lands 15 to 25 commits a day, and nothing
+# once a week on main (Monday) instead of on every merge: the queue lands 15 to 25 commits a day, and nothing
 # compares coverage per commit (no codecov.yml, and pull requests upload nothing). Run it by hand from the
 # Actions tab for an on-demand number.
 on:
   schedule:
-    - cron: '17 7 * * *'
+    - cron: '17 7 * * 1'
   workflow_dispatch:
 
 env:

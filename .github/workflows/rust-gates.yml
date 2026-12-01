@@ -32,7 +32,12 @@ on:
         default: false
         type: boolean
       run_gates:
-        description: Run the lint and test jobs. Rust CI passes false for a draft or docs-only pull request; every job then reports skipped.
+        description: Run the lint, test and FST jobs. Rust CI passes false for a draft or docs-only pull request, and Release passes false because Rust CI already passed on its commit; every job then reports skipped.
+        required: false
+        default: true
+        type: boolean
+      run_fst:
+        description: Run the FST job. Rust CI passes false for a pull request whose diff cannot reach the FST crates; the merge queue always passes true.
         required: false
         default: true
         type: boolean
@@ -131,16 +136,18 @@ jobs:
             echo '::error::Cargo.lock is inconsistent with the release workspace; refresh and commit it before tagging'
             exit 1
           fi
-      - name: Wait for green Rust CI on the release source
+      - name: Require a green Rust CI run on the release source
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
         run: |
           set -euo pipefail
-          # Rust CI no longer runs on the push to main: the merge queue's run (`merge_group`) tested this
-          # exact commit, because the queue fast-forwards main to the commit it built. A `push` run is
-          # still accepted for a commit that reached main some other way.
-          for attempt in $(seq 1 120); do
+          # Release does not re-run lint, build + test or FST: the merge queue's run (`merge_group`) tested
+          # this exact commit, because the queue fast-forwards main to the commit it built. A `push` run is
+          # still accepted for a commit that reached main some other way. One lookup settles a tag cut after
+          # the queue finished; it polls only while that run is still going, or briefly while it is not yet visible.
+          absent=0
+          for attempt in $(seq 1 40); do
             if ! runs="$(gh run list -R "${{ github.repository }}" --workflow rust-ci.yml --commit "$SOURCE_SHA" \
               --limit 20 --json event,status,conclusion,url \
               --jq '[.[] | select(.event == "merge_group" or .event == "push")]')"; then
@@ -159,11 +166,16 @@ jobs:
               echo "::error::Rust CI for $SOURCE_SHA did not succeed: $(jq -r 'map("\(.event) \(.conclusion) \(.url)") | join("; ")' <<<"$runs")"
               exit 1
             else
+              absent=$((absent + 1))
+              if [[ $absent -ge 6 ]]; then
+                echo "::error::no Rust CI run (merge queue or push) for $SOURCE_SHA; only a commit that passed the merge queue can be released"
+                exit 1
+              fi
               echo "Rust CI run (merge queue or push) for $SOURCE_SHA is not visible yet; waiting"
             fi
             sleep 30
           done
-          echo "::error::Rust CI for $SOURCE_SHA did not complete successfully within 60 minutes"
+          echo "::error::Rust CI for $SOURCE_SHA did not complete successfully within 20 minutes"
           exit 1
 
   # One job for the three cheap lint gates: they shared a checkout, toolchain and rust-cache restore
@@ -207,9 +219,11 @@ jobs:
           cargo fetch --locked --manifest-path rust/Cargo.toml
           pwsh -NoProfile -File rust/tools/third-party-notices.ps1 -Mode Check
 
+  # build + test and FST wait for lint (about 2 minutes), so a fmt or clippy failure does not spend the
+  # 10-minute jobs. A needs list cannot depend on the event, so the merge queue waits too.
   test:
     name: build + test
-    needs: preflight
+    needs: [preflight, lint]
     if: ${{ !failure() && !cancelled() && inputs.run_gates }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout_minutes }}
@@ -271,8 +285,8 @@ jobs:
 
   fst-test:
     name: FST build + test (required)
-    needs: preflight
-    if: ${{ !failure() && !cancelled() && inputs.run_gates }}
+    needs: [preflight, lint]
+    if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_fst }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -285,54 +299,29 @@ jobs:
           ref: ${{ inputs.source_sha || github.sha }}
           submodules: true
           fetch-depth: 0
-      - name: Select FST-relevant changes
-        id: changes
-        shell: bash
-        env:
-          FST_RELEASE: ${{ inputs.include_release_gates }}
-          FST_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-        run: |
-          set -euo pipefail
-          run=true
-          if [[ "$FST_RELEASE" != true && -n "$FST_BASE" ]] && git cat-file -e "$FST_BASE^{commit}" 2>/dev/null; then
-            # Include all Rust dependencies and build inputs; unknown bases conservatively run.
-            if git diff --quiet "$FST_BASE" HEAD -- rust/ conformance-staging/ conformance.commit machine \
-              .github/workflows/ .github/actions/conformance-suite/ .cargo/ rust-toolchain rust-toolchain.toml \
-              docs/ .claude/ CLAUDE.md openspec/ samples/ tools/underdefined-identity-capture/; then
-              run=false
-            fi
-          fi
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-          echo "FST tests selected: $run (release=$FST_RELEASE, base=$FST_BASE)"
       - name: Fetch the conformance suite
-        if: steps.changes.outputs.run == 'true'
         uses: ./.github/actions/conformance-suite
       - uses: dtolnay/rust-toolchain@stable
-        if: steps.changes.outputs.run == 'true'
       - uses: Swatinem/rust-cache@v2
-        if: steps.changes.outputs.run == 'true'
         with:
           workspaces: rust
           key: fst
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
-        if: steps.changes.outputs.run == 'true'
         with:
           tool: nextest@0.9.100
       # Explicit packages: the three FST crates are outside default-members. pg-cli owns foma-tools.
       - name: FST nextest (ci profile)
-        if: steps.changes.outputs.run == 'true'
         working-directory: rust
         run: >-
           cargo nextest run --profile ci --cargo-profile pg-test-opt --no-fail-fast --locked
           -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --features pg-cli/foma-tools
       - name: FST doctests
-        if: steps.changes.outputs.run == 'true'
         working-directory: rust
         run: >-
           cargo test --doc --profile pg-test-opt --no-fail-fast --locked
           -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --features pg-cli/foma-tools
       - name: Upload FST JUnit report
-        if: ${{ !cancelled() && steps.changes.outputs.run == 'true' }}
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: fst-nextest-junit

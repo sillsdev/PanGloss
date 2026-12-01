@@ -16,7 +16,8 @@ concurrency:
 jobs:
   ledger-line:
     name: ledger-line
-    if: ${{ github.event_name == 'pull_request' }}
+    # A draft skips; marking it ready for review re-runs this, and the check is not required.
+    if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

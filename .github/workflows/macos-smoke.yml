@@ -1,0 +1,109 @@
+name: macOS smoke
+
+# macOS builds are not released (Windows and Linux only), so they are smoke-checked nightly on main
+# instead of once per release tag. Not a required check, and it runs only when main moved in the last day.
+on:
+  schedule:
+    - cron: '47 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: macos-smoke
+  cancel-in-progress: false
+
+jobs:
+  changed:
+    name: main moved
+    # A scheduled workflow also runs in forks.
+    if: ${{ github.repository == 'sillsdev/PanGloss' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.moved.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - id: moved
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          run=true
+          if [[ "$EVENT" == schedule ]]; then
+            committed=$(git log -1 --format=%ct)
+            if (( $(date +%s) - committed > 90000 )); then run=false; fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "macOS smoke selected: $run"
+
+  smoke:
+    name: macOS smoke check (${{ matrix.target }})
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+          - target: x86_64-apple-darwin
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Fetch the conformance suite
+        uses: ./.github/actions/conformance-suite
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          target: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Build pg-cli
+        working-directory: rust
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release -p pg-cli --locked --features foma-tools --target "$TARGET"
+
+      - name: Smoke-test the macOS binary
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          version="$(awk '
+            /^\[workspace\.package\]/ { in_workspace=1; next }
+            /^\[/ { if (in_workspace) exit; in_workspace=0 }
+            in_workspace && /^version[[:space:]]*=/ { gsub(/["\r]/, "", $3); print $3; exit }
+          ' rust/Cargo.toml)"
+          source="rust/target/$TARGET/release/pangloss"
+          test -f "$source"
+          smoke_binary="$RUNNER_TEMP/pangloss-smoke"
+          cp "$source" "$smoke_binary"
+
+          if [[ "$TARGET" == x86_64-apple-darwin && "$(uname -m)" == arm64 ]]; then
+            if ! arch -x86_64 /usr/bin/true >/dev/null 2>&1; then
+              sudo softwareupdate --install-rosetta --agree-to-license
+            fi
+            actual="$(arch -x86_64 "$smoke_binary" --version)"
+          else
+            actual="$("$smoke_binary" --version)"
+          fi
+          expected="pangloss $version"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::expected '$expected', got '$actual'"
+            exit 1
+          fi
+          echo "smoke passed: $actual ($TARGET)"
