@@ -130,7 +130,7 @@ is not surface order. In one Swahili analysis, surface `SM + stem + FV + RELSUF`
 ## Serve
 
 `pangloss serve --project <project.fwdata|snapshot.json>` is a resident parser speaking JSONL on
-stdin and stdout (protocol 2, see [serve-protocol.md](formats/serve-protocol.md)). Its operations
+stdin and stdout (`pangloss.serve` 3, see [serve-protocol.md](formats/serve-protocol.md)). Its operations
 are `parse` (with `traceDetails`, `ruleTrace` and `ruleCosts`), `generate` (with `morphSpans`),
 `inventory`, `match`, `effects` and `shutdown`. `pangloss --describe` lists them under
 `interfaces.serveOps`.

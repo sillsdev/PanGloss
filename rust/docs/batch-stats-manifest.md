@@ -13,7 +13,7 @@ pangloss batch grammar.json words.txt --out results.tsv \
 ~~~
 
 Add `--stats-compact` to opt in to compact cache schema 14. Full caches remain schema 13.
-The manifest format stays version 2: `cache.schema_version` distinguishes the representations,
+The manifest `schemaVersion` does not change with the cache representation: `cache.schema_version` distinguishes the representations,
 and the digest still covers the exact checkpointed SQLite bytes. Both `pangloss stats` and
 `pangloss facts --stats ... --stats-manifest ...` accept a compact cache. Its stratum/allomorph
 locators are zero sentinels for compatibility with existing cost queries, not measured breakdowns;
@@ -34,7 +34,7 @@ paths, including a hard link to an existing input (compared by file identity, no
 spelling). The manifest flag requires both --stats and an explicit --cache. Without the manifest
 flag, batch keeps its existing cache reuse, TSV, analyses and multiplicity behavior.
 
-The manifest has format pangloss-batch-stats-manifest, version 2 (version 1 carried a separate step cap and a numeric work cap), and these sections:
+The manifest is a JSON document with `schema: "pangloss.batch-stats-manifest"` and `schemaVersion: 3` (version 1 carried a separate step cap and a numeric work cap), and these sections:
 
 | Section | Recorded values |
 |---|---|
@@ -56,10 +56,9 @@ not recorded as identity.
 
 `word_mem_cap` belongs to the measurement identity because it can stop a search early.
 Facts checks it against the cache's `run.options_json` and retains it in
-`stats_run.batch_options_json`. A missing field in older version-2 manifests and run options
+`stats_run.batch_options_json`. A missing field in older manifests and run options
 means no recorded cap, as does `null`; a numeric cap must agree on both sides. Unknown fields
-remain errors. The manifest stays version 2 and the facts schema stays version 9: this repairs
-the reader of an existing writer field and preserves it in an existing JSON column.
+remain errors. This repairs the reader of an existing writer field and preserves it in an existing JSON column.
 
 The producer writes all words through one stats transaction, commits it, checkpoints the WAL and
 closes the cache. It then opens one read transaction to confirm the sole run, its options and owner

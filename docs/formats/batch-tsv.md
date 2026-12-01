@@ -8,7 +8,7 @@ project that guesses roots by default (`<HC><GuessRoots>`, see below) still writ
 `--guess` is passed. The parser-work column appears only when `--work-columns` is passed.
 
 A host can find out whether the flag exists. `pangloss --describe` reports
-`"interfaces": {"batchTsv": 5}` and lists `--work-columns` and `--cost-column` under `batch`. Version 5
+`"interfaces": {"batchTsv": {"schema": "pangloss.batch-tsv", "schemaVersion": 5, "form": "tsv"}}` and lists `--work-columns` and `--cost-column` under `batch`. Version 5
 removes the `steps` column: `--work-columns` now writes only `work_steps`, `--cost-column` writes `work_steps` before `cost`, and `--step-cap` is refused
 like any unknown option (use `--work-cap`). The default 5- and 6-column layout is unchanged, so a
 reader that never passes `--work-columns` need not change. Version 4 added `--cost-column` and changed
@@ -77,7 +77,7 @@ containment is required, and report killed words as incomplete.
 `--engine=hc|fst` (also `--engine hc|fst`) selects the engine and adds one `completion` column.
 Omitting the flag keeps HC and the existing layout and bytes for the same row values; elapsed time
 still varies. `--engine=hc` keeps all HC options and adds the completion object. Discover this
-extension through the batch `--engine` flag in `--describe`; `batchTsv` stays 5. A `STARTED`
+extension through the batch `--engine` flag in `--describe`; `interfaces.batchTsv.schemaVersion` stays 5. A `STARTED`
 sentinel keeps its three fields. A `--analyses` JSONL sidecar also includes `completion` only when
 the engine flag was supplied.
 

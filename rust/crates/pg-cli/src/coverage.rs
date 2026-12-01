@@ -1,4 +1,4 @@
-//! `pangloss coverage [--json] [--grammar=<path>] [<out.json>]`: renders `pg_foma`'s own coverage/capability primitives (`coverage_ledger::build_ledger`, `conformance_coverage`, optionally `plan_interaction_coverage` when `--grammar` is given), never inventing a parallel data source or count.
+//! `pangloss coverage [--json] [--grammar=<path>] [--out <out.json>]`: renders `pg_foma`'s own coverage/capability primitives (`coverage_ledger::build_ledger`, `conformance_coverage`, optionally `plan_interaction_coverage` when `--grammar` is given), never inventing a parallel data source or count.
 
 use std::collections::HashSet;
 use std::fs;

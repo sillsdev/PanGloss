@@ -241,15 +241,15 @@ adds optional `nonUnapplicationReason`, without a `failureReason`:
  "nonUnapplicationReason":{"status":"unavailable","unavailableReason":"evaluator-returned-boolean-only"}}
 ```
 
-## Historical examples
+## Examples
 
-The examples below were emitted under v2 and retain their original schema labels.
+The examples below were emitted by the current binary (`pangloss.trace-details`, `schemaVersion` 7) with `parse <grammar> <word> --trace --json --trace-details`.
 
-The XML example [trace-details-v2-matinlu.json](examples/trace-details-v2-matinlu.json) was emitted by
+The XML example [trace-details-matinlu.json](examples/trace-details-matinlu.json) was emitted by
 PanGloss from `conformance-staging/filter-passes/exact-span/grammar.xml` with the word `matinlu`.
 That grammar has structural IDs and no authored MSA GUIDs, so it intentionally shows successful parser branches
 alongside explicit unavailable FieldWorks projections.
 
-The snapshot example [trace-details-v2-snapshot.json](examples/trace-details-v2-snapshot.json) was emitted from
+The snapshot example [trace-details-snapshot.json](examples/trace-details-snapshot.json) was emitted from
 the reproducible [canonical snapshot input](examples/trace-details-v2-sample.snapshot.json) with the surface
 `kumata`; it demonstrates available morph projection with stable IDs, writing systems, categories, slots, and glosses.

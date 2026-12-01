@@ -1,7 +1,7 @@
 //! `pangloss` — the standalone CLI mirroring C# `hc batch`'s TSV protocol so parity diffs against
 //! managed golden runs are line-for-line comparable.
 //!
-//! `batch <grammar.xml> <words.txt> <out.tsv> [--work-cap N|unbounded] [--word-mem-cap-mib N] [--capture-cap-mib N|unbounded] [--word-timeout-ms N] [--threads N] [--analyses <path>] [--always-enforce-final-templates[=true|false]]`
+//! `batch <grammar.xml> <words.txt> [--out <out.tsv>] [--work-cap N|unbounded] [--word-mem-cap-mib N] [--capture-cap-mib N|unbounded] [--word-timeout-ms N] [--threads N] [--analyses <path>] [--always-enforce-final-templates[=true|false]]`
 //! loads the grammar once and parses every word, writing the `BatchCommand`-compatible TSV.
 //! `--analyses` additionally writes one FieldWorks `ParseAnalysis` JSONL row per input case while
 //! preserving partial projections when a cap or timeout fires.
@@ -44,8 +44,8 @@
 //! choice (C# keys the split on flag presence; we key it on thread count).
 //!
 //! ## `import` and `.json`/`.fwdata`/`.fwbackup` grammar dispatch
-//! `import <project.fwdata/.fwbackup> <out.json>` runs `pg_fwdata::import_file` and writes the resulting
-//! `pg_snapshot::Snapshot::to_json()` to `<out.json>`. `ImportReport` warnings (dangling refs,
+//! `import <project.fwdata/.fwbackup> [--out <out.json>]` runs `pg_fwdata::import_file` and writes the resulting
+//! `pg_snapshot::Snapshot::to_json()` to `--out <out.json>`. `ImportReport` warnings (dangling refs,
 //! unsupported constructs, log-and-skip decisions) and `Snapshot::validate()` warnings (dangling
 //! GUID cross-references *within* the snapshot) are printed to stderr, clearly labeled and kept
 //! separate since they come from different stages of the pipeline. A fatal provenance issue
@@ -53,17 +53,17 @@
 //! warnings remain visible while import can complete.
 //!
 //! ## `fst-health` (see `fst_health.rs`'s own doc for the full contract)
-//! `fst-health <grammar> [<out.json>]` runs the cheap, grammar-only
+//! `fst-health <grammar> [--out <out.json>]` runs the cheap, grammar-only
 //! `pg_foma::characterization::characterization_findings` pass and writes one canonical
 //! `pg_foma_backend::health::HealthReport`. It never compiles a backend or evaluates a corpus; corpus
 //! measurements belong to a separate post-build operation over an explicitly completed artifact.
-//! `<out.json>` omitted prints the JSON to stdout.
+//! `--out` omitted prints the JSON to stdout.
 //!
-//! `fst-verify <grammar> <words> [--out <tsv>] [--json <path>]` compares complete
+//! `fst-verify <grammar> <words> [--out <tsv>] [--report-out <path>]` compares complete
 //! FST-plus-confirmation and plain HC-Rust analysis sets. See `docs/formats/fst-verify.md`.
 //!
 //! ## `grammar-health` (see `grammar_health.rs`'s own doc for the full contract)
-//! `grammar-health <grammar> [<out.json>] [--fw-project <project>] [--log-guids]
+//! `grammar-health <grammar> [--out <out.json>] [--fw-project <project>] [--log-guids]
 //! [--stored-analyses bounded|all|off] [--shadowed [--include-selectable]]` runs the ported
 //! `hc-*` HermitCrab grammar-authoring checks
 //! (`pg_grammar::grammar_health::check_grammar_health`) and prints/writes a versioned JSON
