@@ -1,0 +1,25 @@
+# oracle-provenance: founding-oracle
+# Signatures OBSERVED from the C# founding oracle: hc-conformance self-check (in-process hc.dll, Machine ba6dfa106),
+# 2026-12-01, signatures and traced rules.
+# Pins sillsdev/PanGloss#626 against a lexicon-derived trigger lookahead. Synthesis order prJ (b -> 0 / C _,
+# simultaneous), prK (b -> 0 / _ T), prD (T -> 0). No root or affix holds T, so every T analysis restores is dead.
+# Analysis still finds kbb and kbbb for "k": prK puts a b copy before each optional T, and prJ, analysed last, stacks
+# a second copy beside it. Without the dead T nodes analysis restores one b per gap and finds only k and kb, though
+# prJ alone synthesizes kbb and kbbb as "k".
+language: Kbb
+inspired_by: ["synthetic probe (not modeling any real language)"]
+sources:
+  - "src/SIL.Machine.Morphology.HermitCrab/PhonologicalRules/AnalysisRewriteRule.cs"
+requires: [phonology]
+words:
+  - word: k
+    note: "RKBB and RKBBB are found only through the dead T nodes"
+    parses:
+      - signature: "RKBBB|k"
+        rules: [prJ]
+      - signature: "RKBB|k"
+        rules: [prJ]
+      - signature: "RKB|k"
+        rules: [prJ]
+      - signature: "RK|k"
+        rules: [prJ]

@@ -1,0 +1,90 @@
+# oracle-provenance: founding-oracle
+# Verbatim copy of fieldworks-parser-conformance branch fix-626-deletion-prune (43e99e9), closed upstream as fpc #103 under
+# fpc ADR 0008 (no engine fails it). Replayed on the C# hc-conformance self-check (Machine ba6dfa106), 2026-12-01: PASS.
+# Pins sillsdev/PanGloss#626: analysis of a deletion rule must not lose a reading when it skips a site that only
+# holds by stepping over an optional node that synthesis must see. The trigger rule prTrig (X -> 0, last in
+# synthesis) makes analysis insert optional X nodes at every position before prDelB (b -> 0 / C _ C) and
+# prSimP (simultaneous, p -> 0 / V _ and / C _) are un-applied. prDelI (i -> 0 / n _ V) deletes two i's in a
+# row, which analysis restores only through the gaps on each side of an optional X, so a prune that drops one of
+# the two gaps loses root kaniia for kana.
+language: DeletionPruneOptionalSites
+inspired_by: ["synthetic probe (not modeling any real language)"]
+sources:
+  - "sillsdev/machine PR 655: prune redundant deletion matches in HermitCrab analysis"
+  - "FieldWorks HCLoader.LoadRewriteRule (deletion and simultaneous rules), HCLoader.LoadAffixProcessRule (suffix)"
+requires: [phonology]
+words:
+  - word: "kanta"
+    note: "two roots, no suffix: kanta, and kanbta whose b deletes between n and t"
+    parses:
+      - signature: "R1|kanta"
+        rules: [prDelB]
+      - signature: "R2|kanta"
+        rules: [prDelB]
+    exercises:
+      - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "kantai"
+    note: "trigger suffix -Xi: X is deleted last, after prDelB"
+    parses:
+      - signature: "R1+SUFX|kantai"
+        rules: [prDelB, prTrig, sufX]
+      - signature: "R2+SUFX|kantai"
+        rules: [prDelB, prTrig, sufX]
+    exercises:
+      - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "kana"
+    note: "root kaniia: both i's delete after n (the second only once the first is gone), so analysis must restore two i's; root kania restores one"
+    parses:
+      - signature: "R6|kana"
+        rules: [prDelI]
+      - signature: "R7|kana"
+        rules: [prDelI]
+    exercises:
+      - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "a"
+    note: "root app: prSimP deletes both p's, the second after a consonant that is the first p"
+    parses:
+      - signature: "R4|a"
+        rules: [prSimP]
+    exercises:
+      - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "taa"
+    note: "root tapa: prSimP deletes p after the vowel"
+    parses:
+      - signature: "R5|taa"
+        rules: [prSimP]
+    exercises:
+      - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "kantik"
+    note: "root kan plus suffix btik: b deletes between n and t"
+    parses:
+      - signature: "R3+SUFB|kantik"
+        rules: [prDelB, sufB]
+    exercises:
+      - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "kantaibtik"
+    note: "long word: root, trigger suffix and b-initial suffix; the b after i stays"
+    parses:
+      - signature: "R1+SUFX+SUFB|kantaibtik"
+        rules: [prDelB, prTrig, sufB, sufX]
+      - signature: "R2+SUFX+SUFB|kantaibtik"
+        rules: [prDelB, prTrig, sufB, sufX]
+    exercises:
+      - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "kanibtik"
+    note: "root kan with both suffixes: i after n is not deleted because X stands between"
+    parses:
+      - signature: "R3+SUFX+SUFB|kanibtik"
+        rules: [prTrig, sufB, sufX]
+    exercises:
+      - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "kantaitik"
+    note: "no parse: the b of -btik is after i and never deletes"
+    expect_fail: true
+    exercises:
+      - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"
+  - word: "kanbta"
+    note: "no parse: b between n and t always deletes"
+    expect_fail: true
+    exercises:
+      - "RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"

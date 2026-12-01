@@ -957,3 +957,47 @@ fn an_unused_staging_key_is_stale_only_against_its_staged_fixture() {
         "a suite fixture never satisfies a staging key"
     );
 }
+
+/// A fixture under `tests/data/edge-cases`, kept outside both discovery roots.
+fn local_edge_case_fixture(name: &str) -> FixtureRef {
+    FixtureRef {
+        root: Root::Staging,
+        category: "edge-cases".to_string(),
+        name: name.to_string(),
+        dir: Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/edge-cases")
+            .join(name),
+    }
+}
+
+/// Replays a local fixture against its oracle rows and returns how many words it checked.
+fn replay_local_fixture(name: &str) -> usize {
+    let fixture = local_edge_case_fixture(name);
+    let words = fixture.load_words_yaml();
+    let grammar = fixture.load_grammar();
+    let replay = replay_against_oracle(&words, &pg_parse::Morpher::new(&grammar, usize::MAX));
+    assert!(
+        replay.mismatches.is_empty(),
+        "{name}: {:?}",
+        replay.mismatches
+    );
+    replay.checked
+}
+
+/// Guards the deletion-site prune: `kana` keeps both C# readings, R6;R7, when two deleted copies stack beside an optional node.
+#[test]
+fn deletion_analysis_keeps_both_gaps_beside_an_optional_trigger() {
+    assert!(replay_local_fixture("deletion-prune-optional-sites") > 0);
+}
+
+/// Guards the deletion-site prune: a later-analysed insertion tells the two gaps apart, so "t" keeps root `ttti` as in C#.
+#[test]
+fn deletion_analysis_keeps_the_site_a_later_insertion_tells_apart() {
+    assert_eq!(replay_local_fixture("deletion-later-insert-between"), 3);
+}
+
+/// Guards trigger lookahead: copies that stack beside a trigger no morpheme supplies still yield C#'s roots `kbb` and `kbbb`.
+#[test]
+fn deletion_analysis_keeps_copies_that_stack_beside_a_dead_trigger() {
+    assert_eq!(replay_local_fixture("deletion-dead-trigger-stack"), 1);
+}
