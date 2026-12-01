@@ -14,7 +14,7 @@ A phoneme builds up features organically, one at a time, and every point on the 
 
 ## Consequences
 
-- A parse must not change because an author adds a feature to a phoneme that already behaved as the feature would say. Missing features are compatible with a condition (unification), never a failure.
+- A parse must not change because an author adds a feature to a phoneme that already behaved as the feature would say. Missing features are compatible with a condition (unification), never a failure. This holds for rewrite-rule targets and environments only. An allomorph environment (a root or affix allomorph's required or excluded environment) follows hc.dll subsumption (#629): a segment that lacks a feature the environment pins fails the match, because an archiphoneme such as an unplaced nasal is underspecified on purpose, and a literal or segment class that lacks a feature pins nothing. Divergence 129 does not extend to it.
 - Each such behaviour is its own ledger entry under `docs/divergences/` and a staged fixture whose `words.yaml` records PanGloss's answers (`# oracle-provenance: forward-synthesis`), with hc.dll's mismatch pinned in `rust/tools/oracle-conformance-known-divergences.json`. Current entries: 128 (undoing a featureless `ModifyFromInput` recovers every root) and 129 (a segment with no value for a feature satisfies `[feature:-]` in synthesis targets and environments).
 - This is not a license to improve on hc.dll elsewhere. A difference that does not come from a missing feature remains a parity bug under the oracle hierarchy in `CLAUDE.md`. A fully featured grammar still parses exactly as hc.dll does.
 - The FST must never under-propose relative to the parser; over-proposal is fine, because confirmation uses the parser.

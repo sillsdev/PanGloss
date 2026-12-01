@@ -969,3 +969,49 @@ fn allomorph_environment_rejects_a_segment_lacking_the_pinned_feature() {
     assert_eq!(count("mpa"), 1, "m is labial");
     assert_eq!(count("nta"), 0, "n is coronal");
 }
+
+/// The archiphoneme fixture with the root `ka`'s left environment replaced (the last `ncLab` environment in the grammar), optionally with the prefix output changed, parsed for `word`.
+fn archiphoneme_probe_count(env_context: &str, prefix: &str, word: &str) -> usize {
+    let fixture = pg_conformance_fixtures::require_fixture(
+        "edge-cases",
+        "archiphoneme-environment-surface-input",
+    );
+    let xml = std::fs::read_to_string(fixture.dir.join("grammar.xml")).expect("grammar reads");
+    let lab = r#"<SimpleContext naturalClass="ncLab" />"#;
+    let at = xml.rfind(lab).expect("the ka environment");
+    let mut xml = format!("{}{}{}", &xml[..at], env_context, &xml[at + lab.len()..]);
+    xml = xml.replace(
+        "<PhoneticShape>N</PhoneticShape></InsertSegments>",
+        &format!("<PhoneticShape>{prefix}</PhoneticShape></InsertSegments>"),
+    );
+    let grammar = pg_grammar::load(&xml).expect("grammar loads");
+    Morpher::new(&grammar, usize::MAX)
+        .parse_word(word)
+        .analyses
+        .len()
+}
+
+/// A literal segment, or a segment class, in an allomorph environment matches a segment that lacks a feature the literal or class lacks too, as hc.dll does (it iterates only the constraint's own features): `N` after the literal `N`, `N` after the class `{N}`, `a` after the literal `a` (#629 review probes p1 to p3).
+#[test]
+fn allomorph_environment_literal_and_class_match_a_featureless_segment() {
+    assert_eq!(
+        archiphoneme_probe_count(r#"<Segment segment="cN" />"#, "N", "Nka"),
+        1,
+        "literal N"
+    );
+    assert_eq!(
+        archiphoneme_probe_count(r#"<SimpleContext naturalClass="ncArch" />"#, "N", "Nka"),
+        1,
+        "class of N"
+    );
+    assert_eq!(
+        archiphoneme_probe_count(r#"<Segment segment="cA" />"#, "a", "aka"),
+        1,
+        "literal a"
+    );
+    assert_eq!(
+        archiphoneme_probe_count(r#"<SimpleContext naturalClass="ncLab" />"#, "N", "Nka"),
+        0,
+        "the pinned feature class still fails"
+    );
+}

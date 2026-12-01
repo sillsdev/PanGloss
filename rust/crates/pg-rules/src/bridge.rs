@@ -2,6 +2,7 @@
 
 use pg_fst::{CompileInput, CompileNode, Fst};
 use pg_grammar_model::chardef::{CharDefId, CharDefTable};
+use pg_grammar_model::featsys::FlatIndex;
 use pg_grammar_model::model::{
     AnchorSide, Grammar, NatClassId, NaturalClass, NaturalClassKind, Pattern, PatternNode,
     SimpleContext, TableId,
@@ -348,6 +349,19 @@ impl<'g> PatternBridge<'g> {
         self
     }
 
+    /// An allomorph environment lane at its feature's full mask is a feature the literal or class lacks, which pins nothing; hc.dll's subsumption iterates only the constraint's own features, so it must not reject a segment that also lacks the feature.
+    fn unpin_absent_lanes(&self, lanes: &mut [u64]) {
+        if !self.id_lane {
+            return;
+        }
+        let phon = &self.grammar.phon_features;
+        for (f, lane) in lanes.iter_mut().enumerate().take(phon.len()) {
+            if *lane == phon.mask(FlatIndex(f as u32)) {
+                *lane = UNCONSTRAINED;
+            }
+        }
+    }
+
     fn feature_width(&self) -> usize {
         pg_grammar_model::membership::width(&self.grammar.phon_features)
     }
@@ -386,6 +400,7 @@ impl<'g> PatternBridge<'g> {
                     nc,
                     self.grammar.phon_features.type_flat(),
                 );
+                self.unpin_absent_lanes(&mut lanes);
                 // Member-set bits preserve identity where feature unions lose correlation.
                 if self.id_lane {
                     if let Some(idw) = id_lane_width(self.grammar, self.table) {
@@ -417,6 +432,7 @@ impl<'g> PatternBridge<'g> {
             return Err(BridgeError::BadCharDef(cd));
         }
         let mut lanes = table.get(cd).literal_constraint_lanes();
+        self.unpin_absent_lanes(&mut lanes);
         // Literal membership is narrower than feature unifiability.
         if self.id_lane {
             if let Some(idw) = id_lane_width(self.grammar, self.table) {
@@ -496,6 +512,7 @@ impl<'g> PatternBridge<'g> {
                         let mut lanes = seg_table
                             .get(CharDefId(char_def))
                             .literal_constraint_lanes();
+                        self.unpin_absent_lanes(&mut lanes);
                         // Membership bits use the owning table's character-definition ids.
                         if self.id_lane && *table == self.table {
                             if let Some(idw) = id_lane_width(self.grammar, *table) {
