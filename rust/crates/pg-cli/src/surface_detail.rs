@@ -313,7 +313,6 @@ const OK_FAIL_PREREQUISITE: &[(u8, &str)] = &[RAN_EXIT, FAILED_EXIT, USAGE_EXIT,
 
 /// The typed codes a `--json` command's error document can carry beyond the facts of its own: usage and what a grammar load or a failed run gives.
 const JSON_ERRORS_GRAMMAR: &[&str] = &["usage", "grammar_load_failed", "bad_request", "internal"];
-const JSON_ERRORS_INPUT: &[&str] = &["usage", "internal"];
 
 const fn row(
     output_schema: &'static [&'static str],
@@ -424,7 +423,7 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             None,
         ),
         "cost-compare" => row(&[], OK_FAIL_PREREQUISITE, &["usage", "missing_prerequisite", "internal"], None),
-        "readings-histogram" => row(&[], OK_OR_FAIL, JSON_ERRORS_INPUT, None),
+        "readings-histogram" => row(&[], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         "coverage" | "plan-diagram" => row(&[], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         "fst-verify" => row(&["pangloss.fst-verify"], OK_OR_FAIL, &[], None),
         _ => row(&[], OK_OR_FAIL, &[], None),

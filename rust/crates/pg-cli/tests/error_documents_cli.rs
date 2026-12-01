@@ -398,3 +398,40 @@ fn json_commands_declare_the_error_vocabulary() {
         }
     }
 }
+
+#[test]
+fn generate_with_a_bad_flag_or_no_request_exits_2() {
+    for args in [
+        &["generate", "--no-such-flag-zz"][..],
+        &["generate", "g.xml"][..],
+    ] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", stderr(&out));
+    }
+}
+
+#[test]
+fn make_report_with_a_bad_flag_or_no_pack_exits_2() {
+    for args in [
+        &["make-report", "--no-such-flag-zz"][..],
+        &["make-report"][..],
+    ] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", stderr(&out));
+    }
+}
+
+#[test]
+fn readings_histogram_usage_errors_are_error_documents() {
+    let out = run(&[
+        "readings-histogram",
+        "rows.tsv",
+        "--limit",
+        "x",
+        "--grammar",
+        "g.xml",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert_eq!(error_document(&out, "readings-histogram")["code"], "usage");
+}
