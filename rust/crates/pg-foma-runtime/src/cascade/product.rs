@@ -141,8 +141,7 @@ impl Outcome {
     }
 }
 
-/// Open-addressing index over a flat key arena: slot value 0 is empty, else `id + 1`. The keys
-/// live once, in the arena (`width` words per id); the index never copies them.
+/// Open-addressing index over the flat key arena; slot 0 is empty, else `id + 1`.
 #[derive(Default)]
 struct KeyIndex {
     slots: Vec<u32>,
@@ -850,5 +849,73 @@ impl<'a> Product<'a> {
             tag_sets: t.tag_sets,
         });
         Outcome::Complete { graph, report }
+    }
+}
+
+#[cfg(test)]
+mod key_index_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn run(width: usize, n: u32, make: impl Fn(u32) -> Vec<u32>) {
+        let mut arena = Vec::new();
+        let mut idx = KeyIndex::default();
+        let mut oracle: HashMap<Vec<u32>, u32> = HashMap::new();
+        for x in 0..n {
+            let k = make(x);
+            assert_eq!(k.len(), width);
+            let h = hash_key(&k);
+            let got = idx.find(&arena, width, &k, h);
+            assert_eq!(got, oracle.get(&k).copied(), "find before insert {k:?}");
+            if got.is_none() {
+                let id = idx.insert(&mut arena, width, &k, h);
+                assert_eq!(id as usize, oracle.len());
+                oracle.insert(k, id);
+            }
+        }
+        assert_eq!(idx.len(), oracle.len());
+        for (k, &id) in &oracle {
+            assert_eq!(idx.find(&arena, width, k, hash_key(k)), Some(id));
+            assert_eq!(
+                &arena[id as usize * width..(id as usize + 1) * width],
+                &k[..]
+            );
+        }
+        // absent keys stay absent
+        for x in 0..1000u32 {
+            let k = vec![u32::MAX - x; width];
+            if !oracle.contains_key(&k) {
+                assert_eq!(idx.find(&arena, width, &k, hash_key(&k)), None);
+            }
+        }
+    }
+
+    #[test]
+    fn key_index_matches_hashmap() {
+        // duplicates, keys differing only in one word, structured product-like keys
+        run(5, 300_000, |x| {
+            vec![x % 7, (x / 7) % 3, x % 101, (x * 31) % 977, x % 50_000]
+        });
+        run(1, 200_000, |x| vec![(x % 70_000) << 16]);
+        run(3, 200_000, |x| vec![0, 0, x % 90_000]);
+        run(2, 100_000, |x| vec![x % 300, (x / 300) % 300]);
+    }
+
+    #[test]
+    fn key_index_forced_collisions() {
+        // every key hashes to the same slot: equality must still separate them
+        let width = 2;
+        let mut arena = Vec::new();
+        let mut idx = KeyIndex::default();
+        for x in 0..5_000u32 {
+            let k = [x, x ^ 1];
+            assert_eq!(idx.find(&arena, width, &k, 42), None);
+            assert_eq!(idx.insert(&mut arena, width, &k, 42), x);
+        }
+        // grow rehashed with the real hash; look everything up with the real hash
+        for x in 0..5_000u32 {
+            let k = [x, x ^ 1];
+            let _ = idx.find(&arena, width, &k, hash_key(&k));
+        }
     }
 }

@@ -862,40 +862,44 @@ fn each_budget_is_incomplete_not_truncation_c20_c36() {
         (CascadeStop::ProductSteps, rep.steps),
         (CascadeStop::ProductBytes, rep.bytes),
     ];
-    for (stop, n) in used {
-        assert!(n > 10, "{stop:?} too small to test");
-        let limit = |b: &mut WordBudget, v: u64| match stop {
-            CascadeStop::ProductStates => b.states = v,
-            CascadeStop::ProductArcs => b.arcs = v,
-            CascadeStop::ProductSteps => b.steps = v,
-            CascadeStop::ProductBytes => b.bytes = v,
-        };
-        match f.run(&word, |r| {
-            r.budget = WordBudget::UNLIMITED;
-            limit(&mut r.budget, n - 1)
-        }) {
-            Outcome::Incomplete { stop: s, report } => {
-                assert_eq!(s, stop);
-                let counted = match stop {
-                    CascadeStop::ProductStates => report.states,
-                    CascadeStop::ProductArcs => report.arcs,
-                    CascadeStop::ProductSteps => report.steps,
-                    CascadeStop::ProductBytes => report.bytes,
-                };
-                assert!(
-                    counted < n,
-                    "{stop:?}: counter {counted} reached the limit {}",
-                    n - 1
-                );
+    for plan in [PrepassPlan::exact(), PrepassPlan::none()] {
+        for (stop, n) in used {
+            assert!(n > 10, "{stop:?} too small to test");
+            let limit = |b: &mut WordBudget, v: u64| match stop {
+                CascadeStop::ProductStates => b.states = v,
+                CascadeStop::ProductArcs => b.arcs = v,
+                CascadeStop::ProductSteps => b.steps = v,
+                CascadeStop::ProductBytes => b.bytes = v,
+            };
+            match f.run(&word, |r| {
+                r.budget = WordBudget::UNLIMITED;
+                r.prepass = plan.clone();
+                limit(&mut r.budget, n - 1)
+            }) {
+                Outcome::Incomplete { stop: s, report } => {
+                    assert_eq!(s, stop);
+                    let counted = match stop {
+                        CascadeStop::ProductStates => report.states,
+                        CascadeStop::ProductArcs => report.arcs,
+                        CascadeStop::ProductSteps => report.steps,
+                        CascadeStop::ProductBytes => report.bytes,
+                    };
+                    assert!(
+                        counted < n,
+                        "{stop:?}: counter {counted} reached the limit {}",
+                        n - 1
+                    );
+                }
+                Outcome::Complete { .. } => panic!("{stop:?}: budget overrun returned Complete"),
             }
-            Outcome::Complete { .. } => panic!("{stop:?}: budget overrun returned Complete"),
-        }
-        match f.run(&word, |r| {
-            r.budget = WordBudget::UNLIMITED;
-            limit(&mut r.budget, n)
-        }) {
-            Outcome::Complete { graph, .. } => assert_eq!(graph, g0),
-            o => panic!("{stop:?}: exact limit must complete: {o:?}"),
+            match f.run(&word, |r| {
+                r.budget = WordBudget::UNLIMITED;
+                r.prepass = plan.clone();
+                limit(&mut r.budget, n)
+            }) {
+                Outcome::Complete { graph, .. } => assert_eq!(graph, g0),
+                o => panic!("{stop:?}: exact limit must complete: {o:?}"),
+            }
         }
     }
 }

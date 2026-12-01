@@ -18,7 +18,7 @@ pub enum CascadeStop {
 }
 
 /// Nominal bytes, not allocator bytes: fixed figures so the same word gives the same outcome on any
-/// machine (3.5). A state costs its key (twice, table plus index), a hash entry and its record.
+/// machine (3.5). A state is charged 8 bytes a key word (a nominal figure, not the one arena copy), a hash entry and its record.
 pub const STATE_FIXED_BYTES: u64 = 64;
 pub const ARC_BYTES: u64 = 32;
 pub const TAGSET_FIXED_BYTES: u64 = 16;
