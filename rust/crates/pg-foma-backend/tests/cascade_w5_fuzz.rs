@@ -813,3 +813,32 @@ fn a_non_head_from_the_same_or_another_stratum_agrees_with_hc() {
     );
     assert!(analysed >= 2, "{analysed}");
 }
+
+/// Reports what the backend says about a real grammar: `PG_CASCADE_XML=<hc xml> --ignored`.
+#[test]
+#[ignore = "reads a local grammar named by PG_CASCADE_XML"]
+fn a_local_grammar_is_admitted_or_refused_by_name() {
+    let Ok(path) = std::env::var("PG_CASCADE_XML") else {
+        return;
+    };
+    let text = std::fs::read_to_string(&path).unwrap();
+    let grammar: &'static Grammar = Box::leak(Box::new(pg_grammar::load(&text).unwrap()));
+    let refusals = check_all(grammar, false);
+    println!("refusals: {}", refusals.len());
+    for r in &refusals {
+        println!("  {}", r.text());
+    }
+    if refusals.is_empty() {
+        let started = std::time::Instant::now();
+        let mut meter = BuildMeter::default_limits();
+        match build_cascade(grammar, false, &mut meter) {
+            Ok((_, acct)) => println!(
+                "admitted: {} layers, {} bytes charged, {:?}",
+                acct.layers,
+                meter.bytes(),
+                started.elapsed()
+            ),
+            Err(e) => println!("build failed: {}", e.text()),
+        }
+    }
+}
