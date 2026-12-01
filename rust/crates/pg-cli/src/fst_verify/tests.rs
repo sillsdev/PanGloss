@@ -18,7 +18,7 @@ fn execute(
         input.display().to_string(),
         "--out".into(),
         output.display().to_string(),
-        "--json".into(),
+        "--report-out".into(),
         summary.display().to_string(),
     ];
     args.extend(flags.iter().map(|s| s.to_string()));
@@ -47,7 +47,7 @@ fn embedded_tsv_delimiters_are_rejected_before_outputs_are_opened() {
                 words.display().to_string(),
                 "--out".into(),
                 output.display().to_string(),
-                "--json".into(),
+                "--report-out".into(),
                 summary.display().to_string(),
             ];
             let error = run_fst_verify(&args).unwrap_err();
@@ -252,10 +252,10 @@ fn output_collisions_and_bad_options_are_rejected_before_writes() {
     let input = input.display().to_string();
     for tail in [
         vec!["--out", input.as_str()],
-        vec!["--json", input.as_str()],
+        vec!["--report-out", input.as_str()],
         vec!["--unknown=1"],
         vec!["--word-timeout-ms=no"],
-        vec!["--json"],
+        vec!["--report-out"],
     ] {
         let mut args = vec![input.clone(), input.clone()];
         args.extend(tail.iter().map(|s| s.to_string()));

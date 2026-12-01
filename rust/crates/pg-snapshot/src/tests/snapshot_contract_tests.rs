@@ -360,7 +360,7 @@ fn a_version_1_snapshot_with_an_entry_ref_reports_the_version_not_a_missing_fiel
         SnapshotError::UnsupportedVersion { found: 1 }
     ));
     let message = err.to_string();
-    assert!(message.contains("format 1") && message.contains("reads format 2"));
+    assert!(message.contains("format 1") && message.contains("reads format 3"));
     assert!(message.contains("pangloss import"));
 }
 

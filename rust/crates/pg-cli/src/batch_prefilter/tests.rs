@@ -208,6 +208,7 @@ mod with_foma {
             let mut args = vec![
                 fixture.grammar.to_str().unwrap().to_owned(),
                 fixture.words.to_str().unwrap().to_owned(),
+                "--out".to_owned(),
                 fixture
                     .dir
                     .path()

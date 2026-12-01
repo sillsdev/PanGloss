@@ -46,6 +46,7 @@ fn plan_diagram_cli_writes_mermaid_by_default() {
 
     run_plan_diagram(&[
         grammar_path.to_str().unwrap().to_string(),
+        "--out".to_string(),
         out_path.to_str().unwrap().to_string(),
     ])
     .expect("plan-diagram must succeed");
@@ -66,13 +67,14 @@ fn plan_diagram_cli_writes_json_with_flag() {
     run_plan_diagram(&[
         "--json".to_string(),
         grammar_path.to_str().unwrap().to_string(),
+        "--out".to_string(),
         out_path.to_str().unwrap().to_string(),
     ])
     .expect("plan-diagram --json must succeed");
 
     let text = fs::read_to_string(&out_path).expect("read output");
     let value: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
-    assert!(value.get("schema_version").is_some());
+    assert!(value.get("schemaVersion").is_some());
     assert!(value.get("nodes").is_some());
 
     let _ = fs::remove_file(&grammar_path);

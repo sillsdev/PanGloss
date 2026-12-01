@@ -205,6 +205,7 @@ fn fst_refuses_or_matches_hc(category: &str, name: &str, positive: &str) {
             .arg("batch")
             .arg(fixture.grammar_path())
             .arg(&words)
+            .arg("--out")
             .arg(&path)
             .args(&FST_ARGS[1..])
             .arg(format!("--engine={engine}"))

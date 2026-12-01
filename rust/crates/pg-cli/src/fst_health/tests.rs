@@ -54,6 +54,7 @@ fn explicit_strategy_is_reachable_from_fst_health_and_records_typed_refusal() {
     fs::write(&input, CLEAN_GRAMMAR_XML).unwrap();
     run_fst_health(&[
         input.to_string_lossy().into_owned(),
+        "--out".into(),
         output.to_string_lossy().into_owned(),
         "--fst-strategy".into(),
         "factored".into(),

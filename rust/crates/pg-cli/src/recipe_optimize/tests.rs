@@ -9,7 +9,12 @@ mod flag_spec_drives_the_parser {
     use crate::surface::find_command;
 
     fn base_args() -> Vec<String> {
-        vec!["grammar.xml".into(), "words.txt".into(), "out".into()]
+        vec![
+            "grammar.xml".into(),
+            "words.txt".into(),
+            "--out".into(),
+            "out".into(),
+        ]
     }
 
     #[test]
@@ -30,7 +35,7 @@ mod flag_spec_drives_the_parser {
     #[test]
     fn every_declared_flag_is_accepted_by_parse_args() {
         let spec = find_command("recipe-optimize").expect("recipe-optimize must be in COMMANDS");
-        for flag in spec.flags {
+        for flag in spec.flags.iter().filter(|flag| flag.name != "--out") {
             let mut args = base_args();
             args.push(flag.name.to_string());
             if flag.takes_value {
@@ -56,6 +61,7 @@ fn search_all_families_parses_as_replay_opt_in() {
     let args = vec![
         "grammar.xml".into(),
         "words.txt".into(),
+        "--out".into(),
         "out".into(),
         "--search-all-families".into(),
     ];

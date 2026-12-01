@@ -11,10 +11,7 @@ const LEVELS: &[&str] = &["experimental", "stable", "frozen"];
 const VALUE_FORMS: &[&str] = &["required", "optional", "none"];
 
 /// Positionals that name an output and are not yet an `--out` flag. Any other positional named `out*` fails the gate.
-const OUTPUT_POSITIONALS_UNTIL_540: &[(&str, &str)] = &[
-    ("phonology-examples", "out.json?"),
-    ("__recipe-optimize-child", "out-dir"),
-];
+const OUTPUT_POSITIONALS_UNTIL_540: &[(&str, &str)] = &[("phonology-examples", "out.json?")];
 
 /// Documented flags a default build does not compile.
 const FEATURE_GATED_FLAGS: &[&str] = &["--word-phase-marks"];

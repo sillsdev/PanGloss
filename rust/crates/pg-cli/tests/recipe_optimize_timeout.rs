@@ -25,6 +25,7 @@ fn recipe_optimize_kills_slow_child_and_writes_non_certifying_status() {
             "recipe-optimize",
             "missing.xml",
             "missing.words",
+            "--out",
             out.to_str().unwrap(),
             "--elapsed-ns",
             "10000000",
