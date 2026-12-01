@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! `pangloss --help` and `pangloss <command> --help`, rendered from the rows `--describe` serializes.
 
 use std::fmt::Write as _;

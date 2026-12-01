@@ -9,3 +9,8 @@ cd "$(dirname "$0")/.."
 
 cargo run --locked -p pg-comment-hygiene -- --repo-root .. --list
 RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --locked
+
+# Stderr ratchet: a product file may switch off the workspace stderr lints only if it is listed in
+# `tools/stderr-allowlist.txt`, and the list may shrink but not grow. Tests, examples and benches
+# are exempt and not scanned.
+bash tools/stderr-gate.sh

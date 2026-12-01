@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Differential measurement for the backend-seam consolidation: what `backend_selection::capability_shape_key` resolves for every fixture-observed diagnostic, and which dispatcher realizes each `EmissionStrategy`, pinned so a later change to either is checked against it inside one build cycle.
 
 use std::collections::BTreeSet;

@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Grammar handle: load, free, and the self-referential `Morpher` construction (plan §4.2).
 //!
 //! The handle is immutable and `Send + Sync` once built (compile-time-checked below): one

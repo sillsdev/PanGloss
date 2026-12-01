@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Offline, evidence-backed recipe optimization.
 
 use std::collections::BTreeMap;

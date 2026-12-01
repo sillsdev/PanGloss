@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 #[cfg(windows)]
 mod windows_child {
     use std::ffi::OsString;

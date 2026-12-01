@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! `pangloss batch --prefilter auto|on|off`: the load-time gate of `pg_foma::admission::gate` behind the batch command.
 
 #[cfg(test)]

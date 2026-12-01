@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Structural gate for the root-allomorph trie: build the per-stratum tries over the real Sena and Indonesian grammars, and confirm that searching a real root's own surface returns that root's allomorph id.
 
 use std::path::{Path, PathBuf};

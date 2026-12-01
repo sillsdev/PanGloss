@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Import warnings pair stable codes with messages and source subjects.
 use std::fmt;
 use std::ops::Deref;

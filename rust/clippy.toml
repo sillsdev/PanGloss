@@ -1,2 +1,7 @@
 # ShapeData stores its content hash lazily in an atomic; that cell is derived from the columns, excluded from equality, and never changes what the type hashes or compares as.
 ignore-interior-mutability = ["pg_shape::ShapeData"]
+
+allow-print-in-tests = true
+disallowed-methods = [
+    { path = "std::io::stderr", reason = "diagnostics go through the structured channel, not stderr" },
+]

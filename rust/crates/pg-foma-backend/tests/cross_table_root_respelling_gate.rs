@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Cross-table respelling (`CharacteristicKind::CrossTableRespelling`), ratcheted in both directions: which fixtures the characterizer flags, and what the backend does with each. A fixture gaining or losing the construct, or a backend flipping between exact and refused, fails here by name.
 //! See docs/research/grill-me-queue.md (G11) for how the construct was misattributed to rewrite-rule feature erasure and how hc.dll settled it.
 

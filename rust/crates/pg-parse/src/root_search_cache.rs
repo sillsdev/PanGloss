@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Per-word cache of complete, ordered grammar-trie results.
 
 #[cfg(test)]

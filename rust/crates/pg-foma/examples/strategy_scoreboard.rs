@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! One column set per construction, using every word in the shared fixture inventory.
 use pg_foma::construction::{ConstructionStrategy, FstCompileConfig};
 use pg_foma::differential::{measure_word, DifferentialSummary};

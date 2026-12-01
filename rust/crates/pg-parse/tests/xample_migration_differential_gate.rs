@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! The XAMPLE migration differential gate: real XAmple vs real HC-Rust over the checked-in FieldWorks witness, before and after its empty-phoneme-inventory mutation.
 
 use std::collections::BTreeMap;

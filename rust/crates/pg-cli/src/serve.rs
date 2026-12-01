@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! `pangloss serve`: loads a project once, then answers line-delimited JSON parse requests on stdin/stdout.
 //! Protocol: `docs/formats/serve-protocol.md`.
 

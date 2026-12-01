@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Mbugwe-derived containment regression for a structural anchor reached after four ordinary rules.
 
 #[path = "common/mod.rs"]

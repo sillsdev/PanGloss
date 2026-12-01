@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Shared compile/apply seam for CLI consumers of the admitted FST pipeline.
 
 use pg_foma::composite::{FomaAnalyzer, FomaApplyOutcome};

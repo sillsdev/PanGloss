@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 use pg_analyzer::{analyze, ProfileInput, StyledRun};
 use serde::Deserialize;
 use std::collections::HashMap;

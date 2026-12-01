@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! The one failure path every command shares: a stderr line, the exit status from the table, and under `--json` one `pangloss.error` document on stdout.
 
 use std::process::ExitCode;

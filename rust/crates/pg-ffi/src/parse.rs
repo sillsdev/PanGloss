@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! `hc_parse_word` / `hc_parse_batch`: the two result-producing entry points. Both encode
 //! through the same `crate::buffer` writer (`hc_parse_word` is the `word_count == 1` case),
 //! and both wrap their **entire** body in `catch_unwind` — including, for `hc_parse_batch`,

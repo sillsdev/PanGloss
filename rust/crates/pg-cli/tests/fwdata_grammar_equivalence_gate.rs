@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! The T4 grammar-equivalence gate for the `.fwdata` import pipeline: imports Sena 3/Amharic through the new pipeline, independently loads the committed HC-XML oracle through the legacy pipeline, and compares the two `Grammar` structs for semantic equivalence with no `Morpher`, analysis, or parsing at all.
 //! Method, comparison strategy, and known drift: docs/research/pg-cli-fwdata-conformance-gate-notes.md.
 

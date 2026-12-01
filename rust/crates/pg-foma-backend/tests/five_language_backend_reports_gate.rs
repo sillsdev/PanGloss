@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Static backend reports for the five private reference grammars.
 
 use pg_conformance_fixtures::corpus;

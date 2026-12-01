@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! `pangloss grammar-health <grammar> [<out.json>] [--fw-project <project>] [--log-guids]
 //! [--stored-analyses bounded|all|off] [--fst] [--shadowed [--include-selectable]]`: run the ported `hc-*` HermitCrab grammar-authoring checks
 //! (`pg_grammar::grammar_health`) and print/serialize the diagnostics.

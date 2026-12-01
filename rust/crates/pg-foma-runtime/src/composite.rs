@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! `FomaAnalyzer`: the public
 //! product API tying `crate::analyzer::FomaProposer` (propose), `crate::peel::ReduplicationPeeler`
 //! (the redup peel), and `crate::confirm` (verify + multiplicity recovery) into one `analyze_word` call

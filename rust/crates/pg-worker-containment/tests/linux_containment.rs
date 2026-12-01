@@ -1,3 +1,4 @@
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 #![cfg(target_os = "linux")]
 
 use pg_worker_containment::{

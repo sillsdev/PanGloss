@@ -86,6 +86,14 @@ broken_intra_doc_links = "deny"
 [workspace.lints.rust]
 unused_variables = "deny"
 
+# Product code writes no stderr: a diagnostic that exists only on stderr is invisible to every caller
+# that reads structured output. Existing sites are frozen in `tools/stderr-allowlist.txt`, which
+# `tools/ci-doc-gate.sh` lets only shrink. Tests are exempt via `allow-print-in-tests` in clippy.toml.
+[workspace.lints.clippy]
+print_stderr = "deny"
+dbg_macro = "deny"
+disallowed_methods = "deny"
+
 [workspace.package]
 version = "0.36.0"
 edition = "2021"
