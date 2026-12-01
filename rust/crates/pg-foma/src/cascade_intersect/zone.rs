@@ -21,7 +21,7 @@
 use std::collections::BTreeSet;
 
 use pg_foma_runtime::cascade::{
-    BuildMeter, BuildRefused, Input, NfaBuilder, NfaLayer, Output, Tag, TokenSet,
+    BuildMeter, BuildRefused, BuildStop, Input, NfaBuilder, NfaLayer, Output, Tag, TokenSet,
 };
 use pg_grammar::model::{AffixAllomorphDef, MRuleId, OutputAction, PartRef, SegmentedText};
 
@@ -43,7 +43,7 @@ pub enum AlloShape {
     Interior(InteriorKind),
 }
 
-fn insert_tokens(shape: &SegmentedText) -> Vec<u32> {
+pub(super) fn insert_tokens(shape: &SegmentedText) -> Vec<u32> {
     shape.shape.interior().map(|(_, _, cd, _)| cd).collect()
 }
 
@@ -102,10 +102,27 @@ pub fn classify(a: &AffixAllomorphDef) -> AlloShape {
 #[derive(Clone, Debug)]
 pub struct Alt {
     pub rule: MRuleId,
+    /// The allomorph index, or the subrule index of a compounding rule.
     pub allomorph: usize,
     pub pre: Vec<u32>,
     pub suf: Vec<u32>,
+    /// A compounding subrule's non-head block, next to the plain `pre` / `suf` inserts.
+    pub nonhead: Option<NhBlock>,
 }
+
+/// A block `before · NH · after` written on one side of the stem; `NH` is any lexicon entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NhBlock {
+    pub prefix: bool,
+    pub before: Vec<u32>,
+    pub after: Vec<u32>,
+}
+
+/// Every `(entry, token string)` of the lexicon's allomorphs: what a non-head can be.
+pub type NhLexicon = Vec<(u32, Vec<u32>)>;
+
+/// The most states one zone's skeleton may hold before it is built (it is not metered until emitted).
+const SKELETON_STATE_LIMIT: usize = 8_000_000;
 
 /// A rule (or a template slot) in a chain: applied `copies` times at most; `looping` replaces
 /// the unrolled copies by a plain loop.
@@ -181,26 +198,112 @@ impl Skel {
         }
     }
 
-    fn closure(&self, s: usize) -> Vec<usize> {
-        let mut seen = vec![false; self.finals.len()];
+    /// Emits `tokens` from `from` to `to`, no tag.
+    fn path_untagged(&mut self, from: usize, to: usize, tokens: &[u32]) {
+        let mut cur = from;
+        for (k, &t) in tokens.iter().enumerate() {
+            let next = if k + 1 == tokens.len() {
+                to
+            } else {
+                self.state(false)
+            };
+            self.arc(cur, Input::Eps, Output::Tok(t), next, &[]);
+            cur = next;
+        }
+    }
+
+    /// Epsilon closure of `s`.
+    fn closure(&self, s: usize, eps_from: &[Vec<usize>]) -> Vec<usize> {
+        if eps_from[s].is_empty() {
+            return vec![s];
+        }
+        let mut seen = std::collections::HashSet::new();
         let mut stack = vec![s];
-        seen[s] = true;
+        seen.insert(s);
         let mut out = Vec::new();
         while let Some(x) = stack.pop() {
             out.push(x);
-            for &(a, b) in &self.eps {
-                if a == x && !seen[b] {
-                    seen[b] = true;
+            for &b in &eps_from[x] {
+                if seen.insert(b) {
                     stack.push(b);
                 }
             }
         }
         out
     }
+
+    /// A lexicon trie copy ending at `exit` (entries end in a `nonhead` arc); its root.
+    fn trie(&mut self, lexicon: &NhLexicon, exit: usize) -> usize {
+        let root = self.state(false);
+        let mut children: std::collections::HashMap<(usize, u32), usize> = Default::default();
+        let mut ends = std::collections::HashSet::new();
+        for (entry, tokens) in lexicon {
+            let mut at = root;
+            for &t in tokens {
+                at = match children.get(&(at, t)) {
+                    Some(&n) => n,
+                    None => {
+                        let n = self.state(false);
+                        self.arc(at, Input::Eps, Output::Tok(t), n, &[]);
+                        children.insert((at, t), n);
+                        n
+                    }
+                };
+            }
+            if ends.insert((at, *entry)) {
+                self.arc(at, Input::Eps, Output::Eps, exit, &[Tag::nonhead(*entry)]);
+            }
+        }
+        root
+    }
+}
+
+/// Trie copies already placed in a zone, by `(after, to)`; the root of each.
+type TrieCache = std::collections::HashMap<(Vec<u32>, usize), usize>;
+
+/// A non-head block from `from` to `to`: tagged entering arc, `before`, a trie, `after`.
+fn nh_block(
+    sk: &mut Skel,
+    from: usize,
+    to: usize,
+    nh: &NhBlock,
+    tag: Tag,
+    lexicon: &NhLexicon,
+    cache: &mut TrieCache,
+) -> Result<(), BuildRefused> {
+    if sk.finals.len() > SKELETON_STATE_LIMIT {
+        return Err(BuildRefused {
+            dim: BuildStop::BuildBytes,
+            what: "compounding non-head trie copies".to_string(),
+        });
+    }
+    let key = (nh.after.clone(), to);
+    let root = match cache.get(&key) {
+        Some(&r) => r,
+        None => {
+            let exit = sk.state(false);
+            if nh.after.is_empty() {
+                sk.eps.push((exit, to));
+            } else {
+                sk.path_untagged(exit, to, &nh.after);
+            }
+            let r = sk.trie(lexicon, exit);
+            cache.insert(key, r);
+            r
+        }
+    };
+    if nh.before.is_empty() {
+        sk.arc(from, Input::Eps, Output::Eps, root, &[tag]);
+    } else {
+        let m = sk.state(false);
+        sk.arc(from, Input::Eps, Output::Eps, m, &[tag]);
+        sk.path_untagged(m, root, &nh.before);
+    }
+    Ok(())
 }
 
 fn is_null(a: &Alt) -> bool {
-    a.pre.is_empty() && a.suf.is_empty()
+    a.nonhead.is_none() && a.pre.is_empty() && a.suf.is_empty()
 }
 
 pub fn build_zone(
@@ -209,6 +312,7 @@ pub fn build_zone(
     boundaries: &[u32],
     kind: ZoneKind,
     positions: &[Position],
+    lexicon: &NhLexicon,
     meter: &mut BuildMeter,
 ) -> Result<ZoneBuilt, BuildRefused> {
     let mut b = NfaBuilder::new(name, universe, meter);
@@ -220,6 +324,7 @@ pub fn build_zone(
     };
     let mut sk = Skel::default();
     let mut placed = BTreeSet::new();
+    let mut cache = TrieCache::new();
     let start = sk.state(false);
     let ident = sk.state(true);
     sk.arc(ident, Input::Class(all), Output::Same, ident, &[]);
@@ -248,6 +353,10 @@ pub fn build_zone(
                     if !a.suf.is_empty() {
                         sk.path(suffix, suffix, &a.suf, tag);
                     }
+                    if let Some(nh) = &a.nonhead {
+                        let side = if nh.prefix { start } else { suffix };
+                        nh_block(&mut sk, side, side, nh, tag, lexicon, &mut cache)?;
+                    }
                 }
             }
         }
@@ -266,6 +375,10 @@ pub fn build_zone(
                             let to = if p.looping { cur } else { next };
                             sk.path(cur, to, &a.pre, tag);
                         }
+                        if let Some(nh) = a.nonhead.as_ref().filter(|n| n.prefix) {
+                            let to = if p.looping { cur } else { next };
+                            nh_block(&mut sk, cur, to, nh, tag, lexicon, &mut cache)?;
+                        }
                     }
                     cur = next;
                 }
@@ -282,6 +395,11 @@ pub fn build_zone(
                         if !a.suf.is_empty() {
                             let to = if p.looping { r } else { next };
                             sk.path(r, to, &a.suf, Tag::rule(a.rule.0));
+                        }
+                        if let Some(nh) = a.nonhead.as_ref().filter(|n| !n.prefix) {
+                            let to = if p.looping { r } else { next };
+                            let tag = Tag::rule(a.rule.0);
+                            nh_block(&mut sk, r, to, nh, tag, lexicon, &mut cache)?;
                         }
                     }
                     r = next;
@@ -302,7 +420,13 @@ fn emit(sk: Skel, start: usize, b: &mut NfaBuilder) -> Result<(), BuildRefused> 
     for (i, a) in sk.arcs.iter().enumerate() {
         by_from[a.from].push(i);
     }
-    let closures: Vec<Vec<usize>> = (0..sk.finals.len()).map(|s| sk.closure(s)).collect();
+    let mut eps_from: Vec<Vec<usize>> = vec![Vec::new(); sk.finals.len()];
+    for &(a, c) in &sk.eps {
+        eps_from[a].push(c);
+    }
+    let closures: Vec<Vec<usize>> = (0..sk.finals.len())
+        .map(|s| sk.closure(s, &eps_from))
+        .collect();
     let mut ids: Vec<Option<u32>> = vec![None; sk.finals.len()];
     let mut queue = Vec::new();
     let intern = |s: usize,

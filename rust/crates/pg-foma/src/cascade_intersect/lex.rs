@@ -78,3 +78,23 @@ pub fn build_lex(
         allomorphs,
     })
 }
+
+/// Every `(entry, token string)` of every root allomorph, each pair once: what a compounding
+/// non-head can be (plan 2.4.6). An allomorph that does not segment is left out here; the
+/// refusal function names it and `build_lex` fails on it.
+pub fn non_head_lexicon(g: &Grammar) -> Vec<(u32, Vec<u32>)> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for (ei, entry) in g.entries.iter().enumerate() {
+        let stratum = g.morphemes[entry.morpheme.0 as usize].stratum;
+        let table = &g.char_tables[g.strata[stratum.0 as usize].table.0 as usize];
+        for allo in &entry.allomorphs {
+            if let Some(tokens) = root_tokens(table, &allo.shape.text) {
+                if seen.insert((ei as u32, tokens.clone())) {
+                    out.push((ei as u32, tokens));
+                }
+            }
+        }
+    }
+    out
+}
