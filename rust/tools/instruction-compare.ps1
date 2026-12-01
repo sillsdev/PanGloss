@@ -6,7 +6,7 @@
   The standard check for an algorithm improvement: wall time and work_steps do not decide it.
   For each grammar/word-list pair, runs `pangloss batch --threads 1` with both binaries, -Repeats rounds each,
   alternating which side goes first. Each round gives one parse count per side, counted directly where the backend can:
-    callgrind  collects only inside `Morpher::parse_word_opts` (--toggle-collect), so the grammar load is never counted.
+    callgrind  collects only inside `Morpher::parse_word_core_spans` (--toggle-collect), so the grammar load is never counted.
     PMC        when both binaries list `batch --phase-marks`, the run passes it: the process starts and joins a spinning thread
                at each edge of the parse loop, and the trace reader totals what the process runs between them.
   Otherwise (PMC, a binary without the flag) each round also runs each side on an empty word list; that run is the
@@ -50,6 +50,8 @@ param(
     [int]$Cpu = 4,
     [double]$MinPercent = 0.5,
     [string[]]$BatchArgs = @(),
+    # One batch argument per line, appended to -BatchArgs; use it where a shell rewrites a `--flag value` array (herdr-x run win).
+    [string]$BatchArgsFile = '',
     [ValidateSet('auto', 'pmc', 'callgrind')][string]$Backend = 'auto',
     [string]$PmcTaskPath = '\PanGloss\',
     # Subtraction only: refuse a grammar whose load is more than this many times its parse.
@@ -87,6 +89,10 @@ $work = $null
 $lock = $null
 try {
     foreach ($exe in $Before, $After) { if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "binary not found: $exe" } }
+    if ($BatchArgsFile) {
+        if (-not (Test-Path -LiteralPath $BatchArgsFile -PathType Leaf)) { throw "-BatchArgsFile not found: $BatchArgsFile" }
+        $BatchArgs = @($BatchArgs) + @([IO.File]::ReadAllLines($BatchArgsFile) | Where-Object { $_ -ne '' })
+    }
     if ($Repeats -ne 0 -and $Repeats -lt 2) { throw '-Repeats must be at least 2: the verdict needs a variance from each side' }
     if ($Words.Count -ne 1 -and $Words.Count -ne $Grammars.Count) { throw "-Words has $($Words.Count) path(s) for $($Grammars.Count) grammar(s); give one per grammar, or one for all" }
     foreach ($p in $Grammars + $Words) { if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "input not found: $p" } }
@@ -193,7 +199,7 @@ try {
                 $launch = { param($Job) Start-BatchRun $Job.Exe $Grammars[$Job.Grammar] $Job.Words $Job.Tsv $Job.Err $Job.Out 'valgrind' (@('--tool=callgrind') + (Get-CallgrindParseArguments) + @("--callgrind-out-file=$cg")) }
                 & $runJobs $job $launch
                 $job.Instructions = Get-CallgrindTotal -Lines (Get-Content -LiteralPath $cg)
-                if ($job.Instructions -le 0) { throw "callgrind collected no instructions inside Morpher::parse_word_opts for $($job.Tag); the binary lacks the symbol (stripped or inlined) or never parsed" }
+                if ($job.Instructions -le 0) { throw "callgrind collected no instructions inside Morpher::parse_word_core_spans for $($job.Tag); the binary is stripped of that symbol or never parsed" }
             }
         } finally { Remove-Item Env:LD_PRELOAD -ErrorAction SilentlyContinue }
         foreach ($g in 0..($Grammars.Count - 1)) {
@@ -202,7 +208,7 @@ try {
                 if (-not (Test-RepeatsIdentical $vals -RelativeTolerance 5e-5)) { throw "callgrind repeats of the $s side of grammar #$($g + 1) differ by more than 0.005% although hash keys are pinned; the pinning did not act" }
             }
         }
-        $backendNote = 'valgrind callgrind, collecting only inside Morpher::parse_word_opts (callees included), std HashMap keys pinned by shim. repeats within 0.005%; counts only parse_word_opts, whereas PMC counts all per-word batch work between the markers, and the cebuano.json HC_RSL pair disagrees between them (#294)'
+        $backendNote = 'valgrind callgrind, collecting only inside Morpher::parse_word_core_spans (callees included), std HashMap keys pinned by shim. repeats within 0.005%; counts only the parse function, whereas PMC counts all per-word batch work between the markers, and the cebuano.json HC_RSL pair disagrees between them (#294)'
     }
 
     Write-Host "instruction-compare: before=$([IO.Path]::GetFileName($Before)) after=$([IO.Path]::GetFileName($After)) repeats=$Repeats backend=$Backend"

@@ -394,10 +394,10 @@ Test-Case 'load ratio: a load many times the parse is refused, a modest one is n
     Assert-True ($null -eq (Get-LoadRatioProblem -Startup 5e9 -Parse 1e9 -MaxRatio 6))
 }
 
-Test-Case 'callgrind counts the parse by collecting only inside parse_word_opts' {
+Test-Case 'callgrind counts the parse by collecting only inside parse_word_core_spans' {
     $a = @(Get-CallgrindParseArguments)
     Assert-Contains $a '--collect-atstart=no'
-    Assert-Contains $a '--toggle-collect=*parse_word_opts*'
+    Assert-Contains $a '--toggle-collect=*parse_word_core_spans*'
 }
 
 Test-Case 'describe probe: only a batch command that lists the flag counts' {

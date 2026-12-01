@@ -193,8 +193,8 @@ function Get-LoadRatioProblem {
 }
 
 function Get-CallgrindParseArguments {
-    # Collects only while `Morpher::parse_word_opts` is on the stack, callees included, so the total is the parse and the grammar load is never counted.
-    return @('--collect-atstart=no', '--toggle-collect=*parse_word_opts*')
+    # parse_word_core_spans is the body every parse path runs and is too large to inline; the thin parse_word_opts wrapper is inlined by fat LTO, so toggling on it collects nothing.
+    return @('--collect-atstart=no', '--toggle-collect=*parse_word_core_spans*')
 }
 
 function Get-CallgrindTotal {
