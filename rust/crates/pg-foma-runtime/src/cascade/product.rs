@@ -23,7 +23,10 @@
 //! edit is inside the suffix; the effective cut is therefore pulled up to the first such layer.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::BinaryHeap;
+use std::hash::Hasher;
+
+use rustc_hash::{FxHashMap, FxHasher};
 
 use super::budget::{
     state_bytes, tagset_bytes, CascadeStop, PrepassBudget, WordBudget, WordMeter, ID_LIMIT,
@@ -48,6 +51,15 @@ impl PrepassPlan {
     pub fn none() -> Self {
         PrepassPlan {
             cuts: Vec::new(),
+            budget: PrepassBudget::default(),
+        }
+    }
+
+    /// The exact pre-pass over the suffix from layer 1 (the layers below the lexicon), under the
+    /// default budget. It prunes only states with no accepting path; an overrun means no heuristic.
+    pub fn exact() -> Self {
+        PrepassPlan {
+            cuts: vec![1],
             budget: PrepassBudget::default(),
         }
     }
@@ -129,17 +141,89 @@ impl Outcome {
     }
 }
 
+/// Open-addressing index over a flat key arena: slot value 0 is empty, else `id + 1`. The keys
+/// live once, in the arena (`width` words per id); the index never copies them.
+#[derive(Default)]
+struct KeyIndex {
+    slots: Vec<u32>,
+    len: usize,
+}
+
+fn hash_key(key: &[u32]) -> u64 {
+    let mut h = FxHasher::default();
+    for &w in key {
+        h.write_u32(w);
+    }
+    h.finish()
+}
+
+impl KeyIndex {
+    fn find(&self, arena: &[u32], width: usize, key: &[u32], hash: u64) -> Option<u32> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut at = hash as usize & mask;
+        loop {
+            match self.slots[at] {
+                0 => return None,
+                s => {
+                    let id = (s - 1) as usize;
+                    if &arena[id * width..(id + 1) * width] == key {
+                        return Some(id as u32);
+                    }
+                }
+            }
+            at = (at + 1) & mask;
+        }
+    }
+
+    /// Append `key` (known absent) to the arena and index it; returns its id.
+    fn insert(&mut self, arena: &mut Vec<u32>, width: usize, key: &[u32], hash: u64) -> u32 {
+        if (self.len + 1) * 2 > self.slots.len() {
+            self.grow(arena, width);
+        }
+        let id = (arena.len() / width) as u32;
+        arena.extend_from_slice(key);
+        self.place(id, hash);
+        self.len += 1;
+        id
+    }
+
+    fn place(&mut self, id: u32, hash: u64) {
+        let mask = self.slots.len() - 1;
+        let mut at = hash as usize & mask;
+        while self.slots[at] != 0 {
+            at = (at + 1) & mask;
+        }
+        self.slots[at] = id + 1;
+    }
+
+    fn grow(&mut self, arena: &[u32], width: usize) {
+        let cap = (self.slots.len() * 2).max(64);
+        self.slots = vec![0; cap];
+        for id in 0..self.len {
+            let h = hash_key(&arena[id * width..(id + 1) * width]);
+            self.place(id as u32, h);
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.len
+    }
+}
+
 #[derive(Default)]
 struct Tables {
     keys: Vec<u32>,
-    index: HashMap<Box<[u32]>, u32>,
+    index: KeyIndex,
     g: Vec<u64>,
     closed: Vec<bool>,
     accepting: Vec<bool>,
     arcs: Vec<GraphArc>,
-    arc_index: HashMap<(u32, u32, u32, u8), u32>,
+    arc_index: FxHashMap<(u32, u32, u32, u8), u32>,
     tag_sets: Vec<Box<[Tag]>>,
-    tag_index: HashMap<Box<[Tag]>, u32>,
+    tag_index: FxHashMap<Box<[Tag]>, u32>,
 }
 
 /// Everything a word changes. The layers stay shared and immutable; this is reset per word.
@@ -276,7 +360,7 @@ impl<'a> Walk<'_, 'a> {
 
 struct PrepassTable {
     cut: usize,
-    dist: HashMap<Box<[u32]>, u32>,
+    dist: FxHashMap<Box<[u32]>, u32>,
 }
 
 enum PrepassResult {
@@ -390,22 +474,28 @@ impl<'a> Product<'a> {
         let width = KEY_PREFIX + (l - cut);
         let mut lscr: Vec<LayerScratch> = (0..l).map(|_| LayerScratch::default()).collect();
         let mut keys: Vec<u32> = Vec::new();
-        let mut index: HashMap<Box<[u32]>, u32> = HashMap::new();
+        let mut index = KeyIndex::default();
         let mut arcs: Vec<(u32, u32, u32)> = Vec::new();
         let mut start_key = vec![0u32; width];
         for k in cut..l {
             start_key[KEY_PREFIX + k - cut] = self.layers[k].start(&mut lscr[k]);
         }
         meter.charge_state(state_bytes(width))?;
-        keys.extend_from_slice(&start_key);
-        index.insert(start_key.into(), 0);
+        index.insert(&mut keys, width, &start_key, hash_key(&start_key));
         let mut next = 0usize;
+        // buffers reused across expansions
+        let mut cur: Vec<u32> = Vec::with_capacity(width);
+        let mut q = vec![0u32; l];
+        let mut pend_keys: Vec<u32> = Vec::new();
+        let mut pend_w: Vec<u32> = Vec::new();
         while next < index.len() {
-            let cur: Vec<u32> = keys[next * width..(next + 1) * width].to_vec();
+            cur.clear();
+            cur.extend_from_slice(&keys[next * width..(next + 1) * width]);
             let cur_id = next as u32;
             next += 1;
-            let mut q = vec![0u32; l];
             q[cut..].copy_from_slice(&cur[KEY_PREFIX..]);
+            pend_keys.clear();
+            pend_w.clear();
             let meter_cell = std::cell::RefCell::new(&mut *meter);
             let mut steps = |s: u64, b: u64| {
                 let mut m = meter_cell.borrow_mut();
@@ -416,19 +506,20 @@ impl<'a> Product<'a> {
                 let m = meter_cell.borrow();
                 m.limits().bytes.saturating_sub(m.bytes)
             };
-            let mut pending: Vec<(Vec<u32>, u32)> = Vec::new();
             let mut emit = |acc: &Acc| -> Result<(), CascadeStop> {
                 let u2 = cur[1] + acc.edits;
                 if u2 > e_max {
                     return Ok(());
                 }
-                let mut key = cur.clone();
+                let at = pend_keys.len();
+                pend_keys.extend_from_slice(&cur);
+                let key = &mut pend_keys[at..];
                 key[0] = acc.i as u32;
                 key[1] = u2;
                 for &(ly, s) in &acc.changed {
                     key[KEY_PREFIX + ly - cut] = s;
                 }
-                pending.push((key, acc.weight.min(INF as u64 - 1) as u32));
+                pend_w.push(acc.weight.min(INF as u64 - 1) as u32);
                 Ok(())
             };
             let mut walk = Walk {
@@ -442,16 +533,14 @@ impl<'a> Product<'a> {
             };
             walk.all_moves(cut, true, cur[0] as usize)?;
             // transient: the moves of this one state, charged to the pre-pass meter
-            meter.charge_bytes(pending.len() as u64 * (4 * width as u64 + 8))?;
-            for (key, w) in pending {
-                let id = match index.get(key.as_slice()) {
-                    Some(&id) => id,
+            meter.charge_bytes(pend_w.len() as u64 * (4 * width as u64 + 8))?;
+            for (key, &w) in pend_keys.chunks_exact(width).zip(&pend_w) {
+                let hash = hash_key(key);
+                let id = match index.find(&keys, width, key, hash) {
+                    Some(id) => id,
                     None => {
                         meter.charge_state(state_bytes(width))?;
-                        let id = index.len() as u32;
-                        keys.extend_from_slice(&key);
-                        index.insert(key.into_boxed_slice(), id);
-                        id
+                        index.insert(&mut keys, width, key, hash)
                     }
                 };
                 meter.charge_bytes(super::budget::ARC_BYTES)?;
@@ -470,7 +559,7 @@ impl<'a> Product<'a> {
         // transient: reverse adjacency, distances and the table, charged before they are built
         meter.charge_bytes(count as u64 * 48 + arcs.len() as u64 * 24)?;
         let dist = distance_to_accept(count, &arcs, &accepting);
-        let mut table = HashMap::new();
+        let mut table = FxHashMap::default();
         for s in 0..count {
             if dist[s] != INF {
                 table.insert(keys[s * width..(s + 1) * width].into(), dist[s]);
@@ -539,11 +628,13 @@ impl<'a> Product<'a> {
                 PrepassResult::Overrun => report.prepass_attempts_overrun += 1,
             }
         }
+        let h_buf = std::cell::RefCell::new(Vec::<u32>::with_capacity(width));
         let h_of = |key: &[u32]| -> u32 {
             match &table {
                 None => 0,
                 Some(t) => {
-                    let mut k = Vec::with_capacity(KEY_PREFIX + l - t.cut);
+                    let mut k = h_buf.borrow_mut();
+                    k.clear();
                     k.extend_from_slice(&key[..KEY_PREFIX]);
                     k.extend_from_slice(&key[KEY_PREFIX + t.cut..]);
                     t.dist.get(k.as_slice()).copied().unwrap_or(INF)
@@ -600,14 +691,20 @@ impl<'a> Product<'a> {
         if let Err(s) = meter.charge_bytes(QUEUE_ENTRY_BYTES) {
             finish_incomplete!(s)
         }
-        tables.keys.extend_from_slice(&start_key);
-        tables.index.insert(start_key.into(), 0);
+        tables
+            .index
+            .insert(&mut tables.keys, width, &start_key, hash_key(&start_key));
         tables.g.push(0);
         tables.closed.push(false);
         tables.accepting.push(false);
         heap.push(Reverse((h0 as u64, 0, 0)));
 
         let mut last_f = 0u64;
+        // buffers reused across expansions
+        let mut cur: Vec<u32> = Vec::with_capacity(width);
+        let mut q: Vec<u32> = Vec::with_capacity(l);
+        let mut key: Vec<u32> = Vec::with_capacity(width);
+        let mut tags: Vec<Tag> = Vec::new();
         while let Some(Reverse((f, id, g))) = heap.pop() {
             report.peak_queue = report.peak_queue.max(heap.len() + 1);
             let idu = id as usize;
@@ -620,14 +717,16 @@ impl<'a> Product<'a> {
                 report.f_monotone = false;
             }
             last_f = f;
-            let cur: Vec<u32> = tables.keys[idu * width..(idu + 1) * width].to_vec();
+            cur.clear();
+            cur.extend_from_slice(&tables.keys[idu * width..(idu + 1) * width]);
             let accepting = cur[0] as usize == n
                 && (0..l).all(|k| self.layers[k].is_final(&layer[k], cur[KEY_PREFIX + k]));
             if accepting {
                 tables.accepting[idu] = true;
                 report.best_weight = Some(report.best_weight.map_or(g, |b| b.min(g)));
             }
-            let q: Vec<u32> = cur[KEY_PREFIX..].to_vec();
+            q.clear();
+            q.extend_from_slice(&cur[KEY_PREFIX..]);
             let result = {
                 let tables = &mut *tables;
                 let meter_cell = std::cell::RefCell::new(&mut meter);
@@ -646,7 +745,8 @@ impl<'a> Product<'a> {
                     if u2 > e_max {
                         return Ok(());
                     }
-                    let mut key = cur.clone();
+                    key.clear();
+                    key.extend_from_slice(&cur);
                     key[0] = acc.i as u32;
                     key[1] = u2;
                     for &(ly, s) in &acc.changed {
@@ -661,13 +761,15 @@ impl<'a> Product<'a> {
                         return Ok(());
                     }
                     let mut meter = meter_cell.borrow_mut();
-                    let dst = match tables.index.get(key.as_slice()) {
-                        Some(&d) => d,
+                    let khash = hash_key(&key);
+                    let dst = match tables.index.find(&tables.keys, width, &key, khash) {
+                        Some(d) => d,
                         None => {
                             meter.charge_state(state_bytes(width))?;
-                            let d = tables.g.len() as u32;
-                            tables.keys.extend_from_slice(&key);
-                            tables.index.insert(key.into_boxed_slice(), d);
+                            let d = tables
+                                .index
+                                .insert(&mut tables.keys, width, &key, khash);
+                            debug_assert_eq!(d as usize, tables.g.len());
                             tables.g.push(u64::MAX);
                             tables.closed.push(false);
                             tables.accepting.push(false);
@@ -683,7 +785,8 @@ impl<'a> Product<'a> {
                             .borrow_mut()
                             .push(Reverse((g2 + hd as u64, dst, g2)));
                     }
-                    let mut tags = acc.tags.clone();
+                    tags.clear();
+                    tags.extend_from_slice(&acc.tags);
                     tags.sort();
                     tags.dedup();
                     let w32 = acc.weight.min(INF as u64 - 1) as u32;
