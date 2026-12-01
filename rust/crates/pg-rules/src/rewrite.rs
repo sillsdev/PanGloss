@@ -3504,11 +3504,20 @@ fn ana_narrow_deletion(
         }
         let left_end = site + 1; // context up to and including the site node
         let right_start = site + 1;
+        // A neighbouring optional node the rule could itself delete stacks with the re-inserted copy, so its site is kept.
+        let neighbour_deletable = |segs: &[Segment], c: &Segment| {
+            [site, site + 1].iter().any(|&j| {
+                segs.get(j).is_some_and(|x| {
+                    x.optional && x.lanes.iter().zip(&c.lanes).all(|(x, c)| x & !c == 0)
+                })
+            })
+        };
         if prune
             && redundant_deletion_site(left, right, &mut segs, site, &must_be_present)
-            && copy
-                .as_ref()
-                .is_some_and(|c| !copies_can_stack(envs, &segs, site, c, rule.mode, rule.dir))
+            && copy.as_ref().is_some_and(|c| {
+                !neighbour_deletable(&segs, c)
+                    && !copies_can_stack(envs, &segs, site, c, rule.mode, rule.dir)
+            })
         {
             continue;
         }
