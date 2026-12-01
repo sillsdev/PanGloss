@@ -82,7 +82,7 @@ impl<'w> Request<'w> {
             max_edits,
             theta: None,
             budget: WordBudget::for_edits(max_edits),
-            prepass: PrepassPlan::none(),
+            prepass: PrepassPlan::exact(),
         }
     }
 }
