@@ -1,1 +1,0 @@
-- An allomorph environment now fails on a segment that has no value for a feature the environment pins, as hc.dll's subsumption does: an archiphoneme with no place no longer satisfies a root's `[place:lab]` left environment, so `edge-cases/archiphoneme-environment-surface-input` `Nka` has no analysis (#629).

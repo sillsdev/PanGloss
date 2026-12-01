@@ -5,6 +5,14 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.36.1
+
+Released 2026-12-01.
+
+- Compounding-rule analysis skips each split whose first member ends where no eligible root can end, before the root search and the shape build; analyses, their order and traces are unchanged, work and stats counters drop, and long North Sami compounds do less work (#437)
+- `pangloss grammar-health` warns (`grammar.rule.loose-deletion`) about a phonological deletion rule whose input class is no tighter than its neighbouring context and has no variable tying the two, such as `C → ∅ / C __`, which deletes any consonant after any consonant instead of only a geminate; analysis restores a consonant at every such position. No schema change (#626).
+- An allomorph environment now fails on a segment that has no value for a feature the environment pins, as hc.dll's subsumption does: an archiphoneme with no place no longer satisfies a root's `[place:lab]` left environment, so `edge-cases/archiphoneme-environment-surface-input` `Nka` has no analysis (#629).
+
 ## 0.36.0
 
 Released 2026-11-30.

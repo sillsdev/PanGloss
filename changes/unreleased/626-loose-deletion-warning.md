@@ -1,1 +1,0 @@
-- `pangloss grammar-health` warns (`grammar.rule.loose-deletion`) about a phonological deletion rule whose input class is no tighter than its neighbouring context and has no variable tying the two, such as `C → ∅ / C __`, which deletes any consonant after any consonant instead of only a geminate; analysis restores a consonant at every such position. No schema change (#626).
