@@ -1455,7 +1455,7 @@ fn an_empty_report_remains_valid() {
 
 #[test]
 fn every_code_variant_occurs_once_in_all() {
-    assert_eq!(GrammarHealthCode::ALL.len(), 17);
+    assert_eq!(GrammarHealthCode::ALL.len(), 18);
     for code in [
         GrammarHealthCode::UndeclaredSegment,
         GrammarHealthCode::DuplicateFeatureBundle,
@@ -1469,6 +1469,7 @@ fn every_code_variant_occurs_once_in_all() {
         GrammarHealthCode::StoredAnalysisBudgetReached,
         GrammarHealthCode::StoredAnalysisExtraReading,
         GrammarHealthCode::ShadowedAlternate,
+        GrammarHealthCode::LooseDeletion,
         GrammarHealthCode::FstPatternRootShape,
         GrammarHealthCode::FstCircumfixNoRoute,
         GrammarHealthCode::FstReduplicationNoRoute,
