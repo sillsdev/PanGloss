@@ -231,6 +231,11 @@ impl BuildMeter {
         Self::new(4096 * MIB, 2_000_000_000)
     }
 
+    /// The (bytes, steps) limits this meter refuses at.
+    pub fn limits(&self) -> (u64, u64) {
+        (self.bytes_limit, self.steps_limit)
+    }
+
     pub fn bytes(&self) -> u64 {
         self.bytes
     }

@@ -1,0 +1,457 @@
+//! `pangloss screen`: FST-only yes/no/undecided over a wordform list (docs/formats/screen.md).
+
+use std::collections::{BTreeMap, HashSet};
+use std::fs::{self, File};
+use std::io::{self, BufWriter, Write};
+use std::path::Path;
+use std::time::Instant;
+
+use pg_foma::cascade_intersect::{build_cascade, BuildError};
+use pg_foma_runtime::cascade::analyzer::CascadeAnalyzer;
+use pg_foma_runtime::cascade::screen::{Screen, ScreenCaps, ScreenReason, Screened};
+use pg_foma_runtime::cascade::BuildMeter;
+use pg_grammar::model::Grammar;
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use crate::cli_args::usage;
+use crate::cli_error;
+use crate::formats::SCREEN;
+
+/// Grammar warnings the summary lists before it only counts them.
+const MAX_LISTED_WARNINGS: usize = 20;
+
+/// One input line that names a wordform.
+#[derive(Debug)]
+struct Entry {
+    /// 0-based input line, blank lines included.
+    index: usize,
+    wordform: String,
+    count: u64,
+}
+
+#[derive(Debug)]
+struct Input {
+    entries: Vec<Entry>,
+    blank_lines: usize,
+}
+
+/// Parses `wordform<TAB>count`; a line with no count counts once. Every fault names its line, and nothing is written before the whole file is read.
+fn parse_input(text: &str, path: &str) -> Result<Input, String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut entries = Vec::new();
+    let mut blank_lines: usize = 0;
+    for (index, line) in text.split('\n').enumerate() {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.trim().is_empty() {
+            blank_lines += 1;
+            continue;
+        }
+        let bad = |why: String| cli_error::bad_request(format!("{path} line {}: {why}", index + 1));
+        let mut fields = line.split('\t');
+        let wordform = fields.next().unwrap_or("");
+        let count = match (fields.next(), fields.next()) {
+            (None, _) => 1,
+            (Some(count), None) => count.trim().parse::<u64>().map_err(|_| {
+                bad(format!(
+                    "the count `{}` is not a non-negative integer",
+                    count.trim()
+                ))
+            })?,
+            (Some(_), Some(_)) => {
+                return Err(bad(
+                    "expected `wordform<TAB>count`, found more than two fields".to_string(),
+                ))
+            }
+        };
+        if wordform.trim().is_empty() {
+            return Err(bad("the wordform is empty".to_string()));
+        }
+        entries.push(Entry {
+            index,
+            wordform: wordform.to_string(),
+            count,
+        });
+    }
+    // `split` yields one final empty piece after the closing newline; it is not a blank line of the file.
+    if text.ends_with('\n') {
+        blank_lines = blank_lines.saturating_sub(1);
+    }
+    if entries.is_empty() {
+        return Err(cli_error::bad_request(format!(
+            "{path} holds no wordforms; expected one `wordform<TAB>count` per line"
+        )));
+    }
+    Ok(Input {
+        entries,
+        blank_lines,
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Yes,
+    No,
+    Undecided,
+}
+
+impl Verdict {
+    fn label(self) -> &'static str {
+        match self {
+            Verdict::Yes => "yes",
+            Verdict::No => "no",
+            Verdict::Undecided => "undecided",
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Row<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    index: usize,
+    wordform: &'a str,
+    outcome: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'a str>,
+}
+
+/// A stable code from a construct's name: `phonology rules` is `construct.phonology-rules`.
+fn construct_code(construct: &str) -> String {
+    let slug: Vec<&str> = construct
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect();
+    format!("construct.{}", slug.join("-").to_ascii_lowercase())
+}
+
+/// Why the cascade could not be built, as the code every wordform then carries and the text the summary keeps.
+fn refusal_of(error: &BuildError) -> (String, String) {
+    let code = match error {
+        BuildError::Refused(refusal) => construct_code(refusal.construct),
+        BuildError::Budget(_) => "budget.construction".to_string(),
+        BuildError::Accounting(_) => "construct.accounting".to_string(),
+    };
+    (code, error.text())
+}
+
+#[derive(Default)]
+struct Tally {
+    rows: [u64; 3],
+    tokens: [u64; 3],
+    reasons: BTreeMap<String, (u64, u64)>,
+}
+
+impl Tally {
+    fn add(&mut self, verdict: Verdict, reason: Option<&str>, count: u64) {
+        let slot = verdict as usize;
+        self.rows[slot] += 1;
+        self.tokens[slot] = self.tokens[slot].saturating_add(count);
+        if let Some(reason) = reason {
+            let entry = self.reasons.entry(reason.to_string()).or_default();
+            entry.0 += 1;
+            entry.1 = entry.1.saturating_add(count);
+        }
+    }
+}
+
+/// What answers a wordform: the built screen, or the reason every wordform is undecided.
+enum Answerer<'a, 'l> {
+    Screen {
+        grammar: &'a Grammar,
+        analyzer: &'a CascadeAnalyzer,
+        screen: Box<Screen<'l>>,
+    },
+    Refused(String),
+}
+
+impl Answerer<'_, '_> {
+    fn answer(&mut self, wordform: &str) -> (Verdict, Option<String>) {
+        match self {
+            Answerer::Refused(code) => (Verdict::Undecided, Some(code.clone())),
+            Answerer::Screen {
+                grammar,
+                analyzer,
+                screen,
+            } => {
+                let Some(surface) = grammar.strata.last() else {
+                    return (
+                        Verdict::Undecided,
+                        Some(ScreenReason::NoLayers.code().to_string()),
+                    );
+                };
+                let table = &grammar.char_tables[surface.table.0 as usize];
+                let nfd = pg_grammar::nfd::nfd(wordform);
+                // The parser rejects a shape its character table cannot segment; the screen says so too.
+                if pg_grammar::segment::segment(table, &nfd).is_err() {
+                    return (Verdict::No, None);
+                }
+                let ids = &analyzer.layers().char_ids;
+                let tokens: Option<Vec<u32>> = nfd.chars().map(|c| ids.get(&c).copied()).collect();
+                let Some(tokens) = tokens else {
+                    return (
+                        Verdict::Undecided,
+                        Some(ScreenReason::TokenOutsideAlphabet.code().to_string()),
+                    );
+                };
+                match screen.screen(&tokens) {
+                    Screened::Yes => (Verdict::Yes, None),
+                    Screened::No => (Verdict::No, None),
+                    Screened::Undecided(reason) => {
+                        (Verdict::Undecided, Some(reason.code().to_string()))
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn create(path: &str, what: &str) -> Result<File, String> {
+    File::create(path)
+        .map_err(|e| cli_error::typed("output_unwritable", format!("{what} {path}: {e}")))
+}
+
+fn same(left: &str, right: &str) -> bool {
+    crate::same_path(
+        &crate::path_key(Path::new(left)),
+        &crate::path_key(Path::new(right)),
+    )
+}
+
+fn check_paths(
+    grammar: &str,
+    wordlist: &str,
+    out: Option<&str>,
+    summary: &str,
+) -> Result<(), String> {
+    for (label, path) in [
+        ("grammar", Some(grammar)),
+        ("word list", Some(wordlist)),
+        ("--out", out),
+    ] {
+        if let Some(path) = path {
+            if same(path, summary) {
+                return Err(usage(format!(
+                    "--summary-out cannot overwrite the {label} path: {summary}"
+                )));
+            }
+            if label != "--out" {
+                if let Some(out) = out {
+                    if same(path, out) {
+                        return Err(usage(format!(
+                            "--out cannot overwrite the {label} path: {out}"
+                        )));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn run_screen(args: &[String]) -> Result<(), String> {
+    let cli = crate::cli_args::parse("screen", args)?;
+    let grammar_path = cli.positionals()[0].as_str();
+    let wordlist_path = cli.positionals()[1].as_str();
+    let out_path = cli.value("--out");
+    let morphemes = cli.value("--morphemes").unwrap_or("none");
+    if morphemes == "sets" {
+        return Err(cli_error::typed(
+            "not_implemented",
+            "--morphemes sets is not implemented yet: this slice answers yes, no or undecided per wordform with no morpheme sets; pass --morphemes none (the default)",
+        ));
+    }
+    let Some(summary_path) = cli.value("--summary-out") else {
+        return Err(usage(
+            "--summary-out <path> is required: the summary is a separate document from the rows",
+        ));
+    };
+    check_paths(grammar_path, wordlist_path, out_path, summary_path)?;
+
+    let bytes = fs::read(wordlist_path)
+        .map_err(|e| cli_error::bad_request(format!("read {wordlist_path}: {e}")))?;
+    let text = String::from_utf8(bytes)
+        .map_err(|e| cli_error::bad_request(format!("{wordlist_path} is not UTF-8: {e}")))?;
+    let input = parse_input(&text, wordlist_path)?;
+    drop(text);
+
+    let load_started = Instant::now();
+    let grammar_bytes = fs::read(grammar_path)
+        .map_err(|e| cli_error::grammar_load_failed(format!("read {grammar_path}: {e}")))?;
+    let fingerprint = format!(
+        "sha256:{}",
+        crate::stats_manifest::sha256_hex(&grammar_bytes)
+    );
+    drop(grammar_bytes);
+    let loaded = crate::load_grammar_impl(grammar_path, false, crate::StatsIdentityRequest::None)
+        .map_err(|error| error.into_command_error())?;
+    let grammar: Grammar = loaded.grammar;
+    let warnings: Vec<String> = loaded.warnings.iter().map(|w| w.to_string()).collect();
+    let load_seconds = load_started.elapsed().as_secs_f64();
+
+    let build_started = Instant::now();
+    let mut meter = BuildMeter::default_limits();
+    let (build_bytes, build_steps) = meter.limits();
+    let caps = ScreenCaps::default();
+    let built = build_cascade(&grammar, false, &mut meter);
+    let (analyzer, refusal) = match built {
+        Ok((layers, _)) => (Some(CascadeAnalyzer::new(layers)), None),
+        Err(error) => (None, Some(refusal_of(&error))),
+    };
+    let refs = analyzer.as_ref().map(|a| a.layers().layer_refs());
+    let mut answerer = match (&analyzer, &refs, &refusal) {
+        (Some(analyzer), Some(refs), _) => {
+            let screen = Screen::new(refs, caps);
+            match screen.refusal() {
+                Some(reason) => Answerer::Refused(reason.code().to_string()),
+                None => Answerer::Screen {
+                    grammar: &grammar,
+                    analyzer,
+                    screen: Box::new(screen),
+                },
+            }
+        }
+        (_, _, Some((code, _))) => Answerer::Refused(code.clone()),
+        _ => unreachable!("a build either yields layers or a refusal"),
+    };
+    let build_seconds = build_started.elapsed().as_secs_f64();
+
+    let run_started = Instant::now();
+    let sink: Box<dyn Write> = match out_path {
+        Some(path) => Box::new(create(path, "write")?),
+        None => Box::new(io::stdout().lock()),
+    };
+    let mut rows = BufWriter::with_capacity(1 << 16, sink);
+    let mut tally = Tally::default();
+    let mut distinct = HashSet::new();
+    for entry in &input.entries {
+        let (verdict, reason) = answerer.answer(&entry.wordform);
+        tally.add(verdict, reason.as_deref(), entry.count);
+        distinct.insert(pg_grammar::nfd::nfd(&entry.wordform));
+        let row = Row {
+            kind: "screen-row",
+            index: entry.index,
+            wordform: &entry.wordform,
+            outcome: verdict.label(),
+            reason: reason.as_deref(),
+        };
+        serde_json::to_writer(&mut rows, &row).map_err(|e| e.to_string())?;
+        rows.write_all(b"\n")
+            .map_err(|e| cli_error::typed("output_unwritable", format!("write rows: {e}")))?;
+    }
+    rows.flush()
+        .map_err(|e| cli_error::typed("output_unwritable", format!("write rows: {e}")))?;
+    drop(rows);
+    let run_seconds = run_started.elapsed().as_secs_f64();
+
+    let stats = match &answerer {
+        Answerer::Screen { screen, .. } => Some(screen.stats()),
+        Answerer::Refused(_) => None,
+    };
+    let reasons: serde_json::Map<String, Value> = tally
+        .reasons
+        .iter()
+        .map(|(code, (rows, _))| (code.clone(), json!(rows)))
+        .collect();
+    let reason_tokens: serde_json::Map<String, Value> = tally
+        .reasons
+        .iter()
+        .map(|(code, (_, tokens))| (code.clone(), json!(tokens)))
+        .collect();
+    let counts = |slots: &[u64; 3]| json!({"yes": slots[0], "no": slots[1], "undecided": slots[2]});
+    let token_total = tally.tokens.iter().fold(0u64, |a, t| a.saturating_add(*t));
+    let summary = crate::formats::stamp(
+        json!({
+            "pangloss": env!("CARGO_PKG_VERSION"),
+            "fstBuildId": crate::build_info::embedded_build_info(),
+            "grammar": {"fingerprint": fingerprint},
+            "morphemes": morphemes,
+            "budgets": {
+                "build": {"bytes": build_bytes, "steps": build_steps},
+                "screen": {
+                    "maxDstates": caps.max_dstates,
+                    "maxTuples": caps.max_tuples,
+                    "maxBytes": caps.max_bytes,
+                },
+            },
+            "build": match &refusal {
+                None => json!({"status": "built"}),
+                Some((code, text)) => json!({"status": "refused", "reason": code, "detail": text}),
+            },
+            "grammarWarnings": {
+                "count": warnings.len(),
+                "listed": warnings.iter().take(MAX_LISTED_WARNINGS).collect::<Vec<_>>(),
+                "truncated": warnings.len() > MAX_LISTED_WARNINGS,
+            },
+            "loadSeconds": load_seconds,
+            "buildSeconds": build_seconds,
+            "runSeconds": run_seconds,
+            "wordforms": {
+                "rows": input.entries.len(),
+                "distinct": distinct.len(),
+                "blankLinesSkipped": input.blank_lines,
+            },
+            "counts": counts(&tally.rows),
+            "tokenCounts": {
+                "yes": tally.tokens[0],
+                "no": tally.tokens[1],
+                "undecided": tally.tokens[2],
+                "total": token_total,
+            },
+            "undecidedByReason": reasons,
+            "undecidedTokensByReason": reason_tokens,
+            "screen": stats.map(|s| json!({
+                "dstates": s.dstates,
+                "tuples": s.tuples,
+                "bytes": s.bytes,
+                "flushes": s.flushes,
+                "prunedTuples": s.pruned_tuples,
+            })),
+        }),
+        SCREEN,
+        &[],
+    );
+    let mut file = create(summary_path, "write summary")?;
+    serde_json::to_writer_pretty(&mut file, &summary).map_err(|e| e.to_string())?;
+    file.write_all(b"\n")
+        .map_err(|e| cli_error::typed("output_unwritable", format!("write summary: {e}")))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_lines_parse_counts_blank_lines_and_a_bom() {
+        let text = "\u{feff}kat\t3\n\nmbwa\nkati\t0\r\n";
+        let input = parse_input(text, "w.tsv").unwrap();
+        let got: Vec<(usize, &str, u64)> = input
+            .entries
+            .iter()
+            .map(|e| (e.index, e.wordform.as_str(), e.count))
+            .collect();
+        assert_eq!(got, vec![(0, "kat", 3), (2, "mbwa", 1), (3, "kati", 0)]);
+        assert_eq!(input.blank_lines, 1);
+    }
+
+    #[test]
+    fn a_bad_count_names_its_line() {
+        let error = parse_input("kat\t3\nmbwa\tmany\n", "w.tsv").unwrap_err();
+        assert!(error.contains("w.tsv line 2"), "{error}");
+        assert!(parse_input("a\t1\t2\n", "w.tsv").is_err());
+        assert!(parse_input("\n\n", "w.tsv").is_err());
+    }
+
+    #[test]
+    fn construct_codes_are_slugs() {
+        assert_eq!(
+            construct_code("phonology rules"),
+            "construct.phonology-rules"
+        );
+        assert_eq!(
+            construct_code("class Modify without feature lanes"),
+            "construct.class-modify-without-feature-lanes"
+        );
+    }
+}

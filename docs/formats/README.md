@@ -16,6 +16,7 @@ assuming you have this repository open or know its internal vocabulary.
 - [`why-not.md`](why-not.md) — `pangloss why-not` (`pangloss.whynot`): parse one word along given morph candidates and name the first failing constraint. Slice 0: the contract, answering `unknown`.
 - [`batch-tsv.md`](batch-tsv.md) — the per-word result rows `pangloss batch` writes and, with
   `--work-columns`, each word's deterministic parser work (`work_steps`).
+- [`screen.md`](screen.md) — `pangloss screen` (`pangloss.screen`, `pangloss.screen-row`): FST-only yes/no/undecided per wordform.
 - [`fst-verify.md`](fst-verify.md) — per-word FST versus HC-Rust analysis-set comparison, incomplete outcomes and provenance.
 - [`stats-cache.md`](stats-cache.md) — feature-gate counters, authored identities, measurement state, and replay.
 - [`serve-protocol.md`](serve-protocol.md) — the line-delimited JSON protocol of `pangloss serve`.

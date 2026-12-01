@@ -29,7 +29,7 @@ required-features = ["foma-tools"]
 
 [features]
 examples = []
-foma-tools = ["dep:pg-foma", "dep:pg-foma-backend", "pg-assess/foma-tools", "pg-pack/foma-tools"]
+foma-tools = ["dep:pg-foma", "dep:pg-foma-backend", "dep:pg-foma-runtime", "pg-assess/foma-tools", "pg-pack/foma-tools"]
 developer-tools = ["foma-tools", "pg-foma/developer-tools", "pg-foma-backend/developer-tools"]
 # Ground-truth allocator instrumentation for docs/research/word-memory-trace.md; default off, see
 # `src/alloc_trace.rs`.
@@ -56,6 +56,8 @@ pg-fwdata.workspace = true
 # Explicit batch FST selection; absent from the default dependency closure.
 pg-foma = { workspace = true, optional = true }
 pg-foma-backend = { workspace = true, optional = true }
+# `pangloss screen` drives the cascade screen directly.
+pg-foma-runtime = { workspace = true, optional = true }
 pg-assess.workspace = true
 pg-facts.workspace = true
 pg-pack.workspace = true

@@ -151,6 +151,8 @@ mod fst_batch;
 mod fst_engine;
 mod generate_request;
 mod readings_histogram;
+#[cfg(feature = "foma-tools")]
+mod screen_cmd;
 // `pub` changes nothing for a binary crate; it marks these moved library modules' long docs as interface for comment-hygiene.
 #[cfg(feature = "foma-tools")]
 pub mod backend_report;
