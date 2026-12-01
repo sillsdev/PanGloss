@@ -90,6 +90,7 @@ mod batch_prefilter;
 mod batch_query;
 mod batch_result_cache;
 mod batch_spans;
+mod formats;
 mod retire;
 #[cfg(test)]
 mod test_support;
@@ -109,7 +110,10 @@ use std::sync::{
 use pg_grammar::model::{Grammar, LexEntryId, MRuleId, MorphRuleDef};
 use pg_parse::{
     hc_parse_batch,
-    parse_morph::{project_parse_analysis, ParseAnalysis, PARSE_ANALYSIS_PROFILE},
+    parse_morph::{
+        project_parse_analysis, ParseAnalysis, PARSE_ANALYSIS_PROFILE,
+        PARSE_ANALYSIS_SCHEMA_VERSION,
+    },
     GenMorpheme, Morpher, WordAnalysis,
 };
 use pg_stats::{StatsProfile, WorkCap};
@@ -208,6 +212,8 @@ fn outcome_status(outcome: &pg_parse::ParseOutcome) -> &'static str {
 #[derive(serde::Serialize)]
 struct ParseAnalysisBatchRow {
     schema: &'static str,
+    #[serde(rename = "schemaVersion")]
+    schema_version: u32,
     index: usize,
     word: String,
     #[serde(rename = "elapsedMs")]
@@ -310,6 +316,7 @@ fn write_parse_analysis_row_spans<W: Write>(
         query.map(|fields| batch_query::row_fields(fields, outcome, &analyses, &unavailable));
     let row = ParseAnalysisBatchRow {
         schema: PARSE_ANALYSIS_PROFILE,
+        schema_version: PARSE_ANALYSIS_SCHEMA_VERSION,
         index,
         word: word.to_string(),
         elapsed_ms,
@@ -384,16 +391,19 @@ pub(crate) fn reject_tsv_path_collisions(
 fn reject_analysis_path_collisions(
     grammar_path: &str,
     words_path: &str,
-    out_path: &str,
+    out_path: Option<&str>,
     analyses_path: &str,
     cache_path: Option<&str>,
 ) -> Result<(), String> {
     let analyses_key = path_key(std::path::Path::new(analyses_path));
     for (label, path) in [
-        ("grammar", grammar_path),
-        ("word list", words_path),
+        ("grammar", Some(grammar_path)),
+        ("word list", Some(words_path)),
         ("TSV output", out_path),
-    ] {
+    ]
+    .into_iter()
+    .filter_map(|(label, path)| Some((label, path?)))
+    {
         let other_key = path_key(std::path::Path::new(path));
         if same_path(&analyses_key, &other_key) {
             return Err(format!(
@@ -415,7 +425,7 @@ fn reject_analysis_path_collisions(
 fn reject_frozen_stats_path_collisions(
     grammar_path: &str,
     words_path: &str,
-    out_path: &str,
+    out_path: Option<&str>,
     analyses_path: Option<&str>,
     cache_path: &str,
     manifest_path: &str,
@@ -423,10 +433,12 @@ fn reject_frozen_stats_path_collisions(
     let mut paths = vec![
         ("grammar", grammar_path),
         ("word list", words_path),
-        ("TSV output", out_path),
         ("stats cache", cache_path),
         ("stats manifest", manifest_path),
     ];
+    if let Some(out_path) = out_path {
+        paths.push(("TSV output", out_path));
+    }
     if let Some(analyses_path) = analyses_path {
         paths.push(("analyses output", analyses_path));
     }
@@ -531,6 +543,9 @@ fn run() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("--describe") => surface::run_describe(&args[2..]),
+        Some("describe") => surface::top_usage_error(
+            "the `describe` subcommand was removed: run `pangloss --describe`",
+        ),
         Some("--help") | Some("-h") => surface::run_top_help(),
         Some(name) => match surface::find_command(name) {
             Some(_) if cli_args::wants_help(&args[2..]) => surface::run_command_help(name),
@@ -541,12 +556,13 @@ fn run() -> ExitCode {
     }
 }
 
-/// `import <project.fwdata/.fwbackup> <out.json>`: runs `pg-fwdata` over a FieldWorks project file and writes the snapshot only when its import provenance has no fatal issue; tolerated warnings and snapshot-validation warnings remain visible under separate headings.
+/// `import <project.fwdata/.fwbackup> [--out <out.json>]`: runs `pg-fwdata` over a FieldWorks project file and writes the snapshot only when its import provenance has no fatal issue; tolerated warnings and snapshot-validation warnings remain visible under separate headings.
 fn run_import(args: &[String]) -> Result<(), String> {
     let cli = cli_args::parse("import", args)?;
-    let [fwdata_path, out_path] = cli.positionals() else {
-        unreachable!("the parser enforces import's two positionals");
+    let [fwdata_path] = cli.positionals() else {
+        unreachable!("the parser enforces import's one positional");
     };
+    let out_path = cli.value("--out");
 
     let (snapshot, report) = pg_fwdata::import_file(std::path::Path::new(fwdata_path))
         .map_err(|e| format!("import {fwdata_path}: {e}"))?;
@@ -571,11 +587,17 @@ fn run_import(args: &[String]) -> Result<(), String> {
         eprintln!("  {w}");
     }
 
-    fs::write(out_path, snapshot.to_json()).map_err(|e| format!("write {out_path}: {e}"))?;
+    match out_path {
+        Some(out_path) => {
+            fs::write(out_path, snapshot.to_json()).map_err(|e| format!("write {out_path}: {e}"))?
+        }
+        None => println!("{}", snapshot.to_json()),
+    }
     eprintln!(
-        "import complete: {} lex entries, {} phonemes -> {out_path}",
+        "import complete: {} lex entries, {} phonemes -> {}",
         snapshot.lexicon.entries.len(),
-        snapshot.phonology.phonemes.len()
+        snapshot.phonology.phonemes.len(),
+        out_path.unwrap_or("stdout")
     );
     Ok(())
 }
@@ -952,7 +974,7 @@ fn run_parse_impl(
     diagnostic: Option<diagnostic::Options<'_>>,
 ) -> Result<(), String> {
     let mut trace_dest: Option<Option<String>> = None; // None = --trace not given; Some(None) = stdout; Some(Some(path)) = file
-    let mut trace_format = "text".to_string();
+    let mut json_trace = false;
     let mut trace_details = false;
     let mut gloss = false;
     let mut natural_gloss: Option<String> = None;
@@ -981,7 +1003,7 @@ fn run_parse_impl(
                 );
             }
             "--trace" => trace_dest = Some(flag.value.clone()),
-            "--trace-format" => trace_format = flag.arg().to_string(),
+            "--json" => json_trace = true,
             "--trace-details" => trace_details = true,
             "--gloss" => gloss = true,
             "--natural-gloss" => natural_gloss = Some(flag.arg().to_string()),
@@ -1018,14 +1040,14 @@ fn run_parse_impl(
             "--rule-costs cannot be combined with --trace without --trace-details, --without or a rejection trace"
                 ));
     }
-    if trace_format != "text" && trace_format != "json" {
-        return Err(crate::cli_error::usage(format!(
-            "invalid --trace-format: {trace_format} (expected text|json)"
-        )));
+    if json_trace && trace_dest.is_none() {
+        return Err(crate::cli_error::usage(
+            "--json writes the trace as JSON, so it needs --trace",
+        ));
     }
     rich_trace::validate_details(
         trace_dest.is_some(),
-        &trace_format,
+        json_trace,
         trace_details,
         gloss || natural_gloss.is_some(),
     )?;
@@ -1114,15 +1136,13 @@ fn run_parse_impl(
         let outcome = morpher.parse_word_traced(word, &opts, &sink);
         println!("{}\t{}", word, outcome.signature());
         print_guessed_line(guess, outcome.guessed);
-        if trace_format != "json" {
+        if !json_trace {
             println!("{}", work_line(outcome.work_steps, work_cap));
         }
         print_realize_lines(&grammar, &outcome.structured, word, gloss, natural.as_ref());
 
         let rendered = match sink.root() {
-            Some(root) if trace_format == "json" => {
-                trace_render::render_json(&grammar, &sink, root)
-            }
+            Some(root) if json_trace => trace_render::render_json(&grammar, &sink, root),
             Some(root) => trace_render::render_text(&grammar, &sink, root),
             None => String::new(), // no strata / invalid shape: nothing was ever traced
         };
@@ -1712,9 +1732,15 @@ fn run_batch_impl(
             "per-word profiling diagnostics require --threads 1 (received --threads {threads})"
         )));
     }
-    let [grammar_path, words_path, out_path] = parsed.positionals() else {
-        unreachable!("the parser enforces batch's three positionals");
+    let [grammar_path, words_path] = parsed.positionals() else {
+        unreachable!("the parser enforces batch's two positionals");
     };
+    let out_path = parsed.value("--out");
+    if start_idx > 0 && out_path.is_none() {
+        return Err(crate::cli_error::usage(
+            "--start resumes by appending to the TSV, so it needs --out <path>",
+        ));
+    }
     if let Some(options) = &diagnostic {
         if prefilter_mode != batch_prefilter::PrefilterMode::Off
             || stats_requested
@@ -1728,9 +1754,10 @@ fn run_batch_impl(
             ));
         }
         options.distinct_from(
-            [grammar_path, words_path, out_path]
+            [grammar_path, words_path]
                 .into_iter()
                 .map(String::as_str)
+                .chain(out_path)
                 .chain(analyses_path_arg.as_deref()),
         )?;
     }
@@ -1962,10 +1989,13 @@ fn run_batch_impl(
     if let (Some(ids), Some(retire_out)) = (&retire_arg, &retire_out_arg) {
         let out_key = path_key(std::path::Path::new(retire_out));
         for (label, path) in [
-            ("grammar", grammar_path),
-            ("word list", words_path),
+            ("grammar", Some(grammar_path.as_str())),
+            ("word list", Some(words_path.as_str())),
             ("TSV output", out_path),
-        ] {
+        ]
+        .into_iter()
+        .filter_map(|(label, path)| Some((label, path?)))
+        {
             if same_path(&out_key, &path_key(std::path::Path::new(path))) {
                 return Err(format!(
                     "--retire-out path cannot overwrite {label} path: {retire_out}"
@@ -2070,16 +2100,20 @@ fn run_batch_impl(
     }
 
     // start_idx=0 is a fresh run (truncate); >0 is a resume (append to the prior partial TSV).
-    let file = if start_idx == 0 {
-        fs::File::create(out_path).map_err(|e| format!("create {out_path}: {e}"))?
-    } else {
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(out_path)
-            .map_err(|e| format!("open {out_path} for append: {e}"))?
+    let sink: Box<dyn Write> = match out_path {
+        None => Box::new(std::io::stdout()),
+        Some(out_path) if start_idx == 0 => {
+            Box::new(fs::File::create(out_path).map_err(|e| format!("create {out_path}: {e}"))?)
+        }
+        Some(out_path) => Box::new(
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(out_path)
+                .map_err(|e| format!("open {out_path} for append: {e}"))?,
+        ),
     };
-    let mut w = BufWriter::new(file);
+    let mut w = BufWriter::new(sink);
     let mut analyses_w = analyses_path_arg
         .as_deref()
         .map(|path| {

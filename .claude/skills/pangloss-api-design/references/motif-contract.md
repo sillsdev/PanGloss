@@ -5,7 +5,7 @@ Motif is the one pinned consumer. It lives in a separate repository; paths below
 ## Where Motif pins
 
 - `src/SIL.Motif.Host/PanGloss/PanGlossInterfaceVersions.cs`: `SourceTag` (a PanGloss tag; `pangloss-release.json` `interfaces.sourceTag` is the other place; read the current value there),
-  `TraceDetailsSchemaId` (`pangloss.trace-details.v5`), grammar-health schema 5, facts schema 10, batch-TSV column positions.
+  `TraceDetailsSchemaId` (`pangloss.trace-details`, schemaVersion 7), grammar-health schemaVersion 6, facts schema 10, batch-TSV column positions.
 - `PanGlossRequest.cs` and `WarmPanGlossPool.cs`: the argv and serve requests it sends (serve `parse` only, with `traceDetails`).
 - `PanGlossSurface` probes `--describe`; a missing key means the op is absent.
 - `FakePanGloss`: a test double "matching the pinned binary" (Motif ADR 0019), with its own surface test. A third copy of
@@ -18,7 +18,7 @@ Windows clone (`herdr-x run win`). Motif is under an owner order of no legacy an
 
 ## What is frozen
 
-Anything Motif parses keeps its shape and its default bytes: batch TSV 5, trace-details v5, `pangloss.diagnostic.v1`,
+Anything Motif parses keeps its shape and its default bytes: batch TSV 5, `pangloss.trace-details` 7, `pangloss.diagnostic`,
 grammar-health 5, facts 10, stats cache 13, the serve `parse` result, `--describe`. Only additive keys until the pin moves.
 
 ## The near-miss (#521)

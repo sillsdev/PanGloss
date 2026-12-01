@@ -1118,8 +1118,8 @@ pub(crate) fn finish_frozen_batch_stats_hc(
     refuse_uncheckpointed_wal(&cache_path)?;
     let (cache_sha256, cache_bytes) = hash_cache_file(&cache_path)?;
     let manifest = crate::stats_manifest::StatsRunManifest {
-        format: crate::stats_manifest::FORMAT,
-        version: crate::stats_manifest::VERSION,
+        schema: crate::stats_manifest::SCHEMA,
+        schema_version: crate::stats_manifest::SCHEMA_VERSION,
         profile: (profile == StatsProfile::WordOnly).then_some(profile),
         source,
         compiler: crate::stats_manifest::CompilerIdentity {
@@ -2098,6 +2098,8 @@ fn jsonl_meta_value(
     let omitted = omitted_counters(&engine, orientation);
     let mut meta = serde_json::json!({
         "meta": true,
+    "schema": crate::formats::STATS_ROWS.schema,
+    "schemaVersion": crate::formats::STATS_ROWS.schema_version,
         "orientation": orientation,
         "grammar_hash": grammar_hash,
         "engine": engine,
@@ -2431,6 +2433,8 @@ fn word_report_meta(
     let (grammar_hash, engine) = run_identity(conn)?;
     let mut meta = serde_json::json!({
         "meta": true,
+    "schema": crate::formats::STATS_ROWS.schema,
+    "schemaVersion": crate::formats::STATS_ROWS.schema_version,
         "orientation": "word",
         "grammar_hash": grammar_hash,
         "engine": engine,
@@ -2567,6 +2571,8 @@ fn render_never_fires(
             OutputFormat::Jsonl => {
                 let mut value = serde_json::json!({
                     "meta": true,
+                "schema": crate::formats::STATS_ROWS.schema,
+                "schemaVersion": crate::formats::STATS_ROWS.schema_version,
                     "orientation": "never-fires",
                     "grammar_hash": grammar_hash,
                     "engine": engine,
@@ -2642,6 +2648,8 @@ fn render_never_fires(
             let (grammar_hash, engine) = run_identity(conn)?;
             let mut meta = serde_json::json!({
                 "meta": true,
+            "schema": crate::formats::STATS_ROWS.schema,
+            "schemaVersion": crate::formats::STATS_ROWS.schema_version,
                 "orientation": "never-fires",
                 "grammar_hash": grammar_hash,
                 "engine": engine,
@@ -2728,7 +2736,7 @@ pub(crate) fn run_stats(args: &[String]) -> Result<(), StatsCommandError> {
     let mut group: Option<String> = None;
     let mut filters = Filters::default();
     let mut sort_arg: Option<String> = None;
-    let mut format_arg: Option<String> = None;
+    let mut json = false;
     let mut cache_override: Option<String> = None;
     let mut default_profile = StatsProfile::Full;
     let mut out_path: Option<String> = None;
@@ -2753,7 +2761,7 @@ pub(crate) fn run_stats(args: &[String]) -> Result<(), StatsCommandError> {
             "--exclude-censored" => filters.exclude_censored = true,
             "--by-kind" => filters.by_kind = true,
             "--wide" => filters.wide = true,
-            "--format" => format_arg = Some(value),
+            "--json" => json = true,
             "--stats-profile" => default_profile = crate::parse_stats_profile(&value)?,
             "--cache" => cache_override = Some(value),
             "--out" => out_path = Some(value),
@@ -2864,22 +2872,17 @@ pub(crate) fn run_stats(args: &[String]) -> Result<(), StatsCommandError> {
         return Err(crate::cli_error::usage("--group never-fires covers morph_rule and phon_rule only: no other kind wires an `outputs` counter, so \"zero outputs\" would be an artifact there").into());
     }
 
-    let format = match format_arg.as_deref() {
-        None | Some("text") => OutputFormat::Text,
-        Some("jsonl") => OutputFormat::Jsonl,
-        Some(other) => {
-            return Err(crate::cli_error::usage(format!(
-                "invalid --format: {other} (expected text|jsonl)"
-            ))
-            .into())
-        }
+    let format = if json {
+        OutputFormat::Jsonl
+    } else {
+        OutputFormat::Text
     };
     if out_path.is_some() && group.is_none() {
         return Err(crate::cli_error::usage("--out requires --group (a single file holds one report shape; the default view renders several)").into());
     }
     if matches!(format, OutputFormat::Jsonl) && group.is_none() {
         return Err(crate::cli_error::usage(
-            "--format jsonl requires --group (the default view has no single row shape)",
+            "--json requires --group (the default view has no single row shape)",
         )
         .into());
     }
@@ -2919,6 +2922,8 @@ pub(crate) fn run_stats(args: &[String]) -> Result<(), StatsCommandError> {
             OutputFormat::Jsonl => {
                 let mut meta = serde_json::json!({
                     "meta": true,
+                "schema": crate::formats::STATS_ROWS.schema,
+                "schemaVersion": crate::formats::STATS_ROWS.schema_version,
                     "orientation": orientation,
                     "filters": filters_json(&filters),
                     "empty_reason": "no_runs",
@@ -3034,7 +3039,7 @@ fn render_gate(
         OutputFormat::Text => format!("gate statistics: measured_words={measured}, unmeasured_words={unmeasured}, censored_words={censored}\n"),
         OutputFormat::Jsonl => {
             let (grammar_hash, engine) = run_identity(conn)?;
-            let mut meta = serde_json::json!({"meta":true,"orientation":"gate","grammar_hash":grammar_hash,"engine":engine,"filters":filters_json(filters),"schema_version":version,"measured_words":measured,"unmeasured_words":unmeasured,"censored_words":censored});
+            let mut meta = serde_json::json!({"meta":true,"schema":crate::formats::STATS_ROWS.schema,"schemaVersion":crate::formats::STATS_ROWS.schema_version,"orientation":"gate","grammar_hash":grammar_hash,"engine":engine,"filters":filters_json(filters),"cache_schema_version":version,"measured_words":measured,"unmeasured_words":unmeasured,"censored_words":censored});
             add_cache_capabilities(conn, &mut meta)?;
             format!("{meta}\n")
         },

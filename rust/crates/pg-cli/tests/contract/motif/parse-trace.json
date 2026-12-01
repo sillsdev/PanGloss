@@ -8,8 +8,7 @@
         "{scratch}/kat-snapshot.json",
         "kad",
         "--trace",
-        "--trace-format",
-        "json",
+        "--json",
         "--trace-details",
         "--work-cap",
         "20000000"
@@ -257,7 +256,8 @@
             "guessed": "boolean",
             "signature": "string"
           },
-          "schemaVersion": "string",
+          "schema": "pangloss.trace-details",
+          "schemaVersion": 7,
           "search": {
             "capped": "boolean",
             "completed": "boolean",
@@ -399,8 +399,7 @@
         "{scratch}/kat-snapshot.json",
         "kat",
         "--trace",
-        "--trace-format",
-        "json",
+        "--json",
         "--trace-details"
       ],
       "exits": [
@@ -561,7 +560,8 @@
             "guessed": "boolean",
             "signature": "string"
           },
-          "schemaVersion": "string",
+          "schema": "pangloss.trace-details",
+          "schemaVersion": 7,
           "search": {
             "capped": "boolean",
             "completed": "boolean",
@@ -803,7 +803,8 @@
               "operation": "string",
               "parserBuild": "string",
               "parserVersion": "string",
-              "schemaVersion": "string",
+              "schema": "pangloss.diagnostic",
+              "schemaVersion": 2,
               "scope": {
                 "inputSha256": "string",
                 "passId": "null",

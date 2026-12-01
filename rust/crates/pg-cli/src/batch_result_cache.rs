@@ -12,7 +12,8 @@ const MAX_SEGMENTS: usize = 16;
 const ROOT_MARKER: &str = ".pangloss-result-cache";
 /// Written in every key directory this cache created; eviction removes only directories that hold it.
 const KEY_MARKER: &str = ".pangloss-result-cache-key";
-const ROW_PREFIX_HEAD: &str = "{\"schema\":\"fieldworks-parse-analysis/v1\",\"index\":";
+const ROW_PREFIX_HEAD: &str =
+    "{\"schema\":\"pangloss.parse-analysis\",\"schemaVersion\":1,\"index\":";
 
 /// Options that cannot be replayed from stored rows.
 const REFUSED: &[&str] = &[
@@ -38,7 +39,7 @@ struct Entry {
 struct Plan<'a> {
     grammar: &'a str,
     words: &'a str,
-    out: &'a str,
+    out: Option<&'a str>,
     analyses: String,
     root: PathBuf,
     dedicated_root: bool,
@@ -81,9 +82,10 @@ pub(crate) fn require_rows<V>(words: &[String], have: &HashMap<String, V>) -> Re
 
 fn plan(parsed: &crate::cli_args::Parsed) -> Result<Plan<'_>, String> {
     refuse_env(crate::parse_affecting_env_set_for_cache())?;
-    let [grammar, words, out] = parsed.positionals() else {
-        unreachable!("the parser enforces batch's three positionals");
+    let [grammar, words] = parsed.positionals() else {
+        unreachable!("the parser enforces batch's two positionals");
     };
+    let out = parsed.value("--out");
     let (mut root, mut max_mib, mut analyses) = (None, DEFAULT_MAX_MIB, None);
     let mut dedicated_root = false;
     let mut inner = Vec::new();
@@ -106,6 +108,7 @@ fn plan(parsed: &crate::cli_args::Parsed) -> Result<Plan<'_>, String> {
                 });
             }
             "--analyses" => analyses = Some(flag.arg().to_string()),
+            "--out" => {}
             "--threads" | "--no-flush" => inner.push(flag.token()),
             name => {
                 if REFUSED.iter().any(|p| name.starts_with(p)) {
@@ -121,7 +124,9 @@ fn plan(parsed: &crate::cli_args::Parsed) -> Result<Plan<'_>, String> {
     let analyses =
         analyses.ok_or_else(|| crate::cli_error::usage("--result-cache requires --analyses"))?;
     crate::reject_analysis_path_collisions(grammar, words, out, &analyses, None)?;
-    crate::reject_tsv_path_collisions(grammar, words, out)?;
+    if let Some(out) = out {
+        crate::reject_tsv_path_collisions(grammar, words, out)?;
+    }
     Ok(Plan {
         grammar,
         words,
@@ -385,6 +390,7 @@ pub(crate) fn run(
         let mut inner = vec![
             plan.grammar.to_string(),
             tmp_words.to_string_lossy().into_owned(),
+            "--out".to_string(),
             tmp_out.to_string_lossy().into_owned(),
             "--analyses".to_string(),
             tmp_an.to_string_lossy().into_owned(),
@@ -427,9 +433,11 @@ pub(crate) fn run(
         }
     }
     require_rows(&words, &have)?;
-    let mut out = std::io::BufWriter::new(
-        fs::File::create(plan.out).map_err(|e| format!("create {}: {e}", plan.out))?,
-    );
+    let sink: Box<dyn Write> = match plan.out {
+        Some(path) => Box::new(fs::File::create(path).map_err(|e| format!("create {path}: {e}"))?),
+        None => Box::new(std::io::stdout()),
+    };
+    let mut out = std::io::BufWriter::new(sink);
     let mut sidecar = std::io::BufWriter::new(
         fs::File::create(&plan.analyses).map_err(|e| format!("create {}: {e}", plan.analyses))?,
     );

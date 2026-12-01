@@ -31,7 +31,7 @@ fn fixture(dir: &Path) -> PathBuf {
 fn write_context(path: &Path) {
     std::fs::write(
         path,
-        br#"{"format":"pangloss-facts-context","version":1,"baselineToken":{"id":"health-test"},"inputKind":"baseline","dryRunDigest":null}"#,
+        br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{"id":"health-test"},"inputKind":"baseline","dryRunDigest":null}"#,
     )
     .unwrap();
 }
@@ -50,7 +50,7 @@ fn snapshot_and_facts_equal_import_then_facts() {
     let project = fixture(dir);
 
     let import_snapshot = dir.join("import.json");
-    let imported = run(&[&text("import"), &project, &import_snapshot]);
+    let imported = run(&[&text("import"), &project, &text("--out"), &import_snapshot]);
     assert!(imported.status.success(), "{}", stderr(&imported));
     let facts_reference = dir.join("reference.sqlite");
     let facts = run(&[
@@ -69,6 +69,7 @@ fn snapshot_and_facts_equal_import_then_facts() {
     let health = run(&[
         &text("grammar-health"),
         &project,
+        &text("--out"),
         &health_report,
         &text("--snapshot-out"),
         &health_snapshot,
@@ -97,7 +98,12 @@ fn snapshot_and_facts_equal_import_then_facts() {
 
     // The report is the one a plain run writes.
     let plain_report = dir.join("plain-report.json");
-    let plain = run(&[&text("grammar-health"), &project, &plain_report]);
+    let plain = run(&[
+        &text("grammar-health"),
+        &project,
+        &text("--out"),
+        &plain_report,
+    ]);
     assert!(plain.status.success(), "{}", stderr(&plain));
     assert_eq!(
         std::fs::read(&plain_report).unwrap(),
@@ -116,6 +122,7 @@ fn facts_record_the_hash_of_the_snapshot_file_written() {
     let health = run(&[
         &text("grammar-health"),
         &fixture(dir),
+        &text("--out"),
         &dir.join("r.json"),
         &text("--snapshot-out"),
         &snapshot,
@@ -159,15 +166,18 @@ fn snapshot_only_and_bad_flag_combinations() {
     let only = run(&[
         &text("grammar-health"),
         &fixture(dir),
+        &text("--out"),
         &dir.join("r.json"),
         &text("--snapshot-out"),
         &snapshot,
     ]);
     assert!(only.status.success(), "{}", stderr(&only));
     let reference = dir.join("i.json");
-    assert!(run(&[&text("import"), &fixture(dir), &reference])
-        .status
-        .success());
+    assert!(
+        run(&[&text("import"), &fixture(dir), &text("--out"), &reference])
+            .status
+            .success()
+    );
     assert_eq!(
         std::fs::read(&reference).unwrap(),
         std::fs::read(&snapshot).unwrap()
@@ -214,7 +224,12 @@ fn a_refused_import_writes_the_report_but_no_snapshot_or_facts() {
     let snapshot = dir.join("s.json");
     let facts = dir.join("f.sqlite");
     let broken = broken_fixture();
-    let reference = run(&[&text("import"), &broken, &dir.join("i.json")]);
+    let reference = run(&[
+        &text("import"),
+        &broken,
+        &text("--out"),
+        &dir.join("i.json"),
+    ]);
     assert!(
         !reference.status.success(),
         "fixture must be refused by import"
@@ -222,6 +237,7 @@ fn a_refused_import_writes_the_report_but_no_snapshot_or_facts() {
     let health = run(&[
         &text("grammar-health"),
         &broken,
+        &text("--out"),
         &report,
         &text("--snapshot-out"),
         &snapshot,

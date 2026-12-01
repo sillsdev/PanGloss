@@ -5,6 +5,7 @@
   "additionalProperties": false,
   "required": [
     "schema",
+    "schemaVersion",
     "index",
     "word",
     "elapsedMs",
@@ -16,7 +17,10 @@
   ],
   "properties": {
     "schema": {
-      "const": "fieldworks-parse-analysis/v1"
+      "const": "pangloss.parse-analysis"
+    },
+    "schemaVersion": {
+      "const": 1
     },
     "index": {
       "type": "integer",

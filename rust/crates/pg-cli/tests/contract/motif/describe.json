@@ -65,6 +65,10 @@
             {
               "flags": [
                 {
+                  "name": "--out",
+                  "takes_value": true
+                },
+                {
                   "name": "--trace-rejections",
                   "takes_value": true
                 },
@@ -209,8 +213,7 @@
               "name": "batch",
               "positionals": [
                 "grammar",
-                "words.txt",
-                "out.tsv"
+                "words.txt"
               ]
             },
             {
@@ -232,6 +235,14 @@
                 {
                   "name": "--json",
                   "takes_value": false
+                },
+                {
+                  "name": "--grammar",
+                  "takes_value": true
+                },
+                {
+                  "name": "--limit",
+                  "takes_value": true
                 }
               ],
               "hidden": false,
@@ -330,8 +341,8 @@
                   "takes_value": true
                 },
                 {
-                  "name": "--trace-format",
-                  "takes_value": true
+                  "name": "--json",
+                  "takes_value": false
                 },
                 {
                   "name": "--rule-costs",
@@ -368,6 +379,10 @@
             {
               "flags": [
                 {
+                  "name": "--out",
+                  "takes_value": true
+                },
+                {
                   "name": "--expect",
                   "takes_value": true
                 },
@@ -400,8 +415,7 @@
               "name": "why-not",
               "positionals": [
                 "grammar",
-                "word|queries.jsonl",
-                "output.jsonl?"
+                "word|queries.jsonl"
               ]
             },
             {
@@ -436,12 +450,16 @@
               "positionals": []
             },
             {
-              "flags": [],
+              "flags": [
+                {
+                  "name": "--out",
+                  "takes_value": true
+                }
+              ],
               "hidden": false,
               "name": "import",
               "positionals": [
-                "project.fwdata",
-                "out.json"
+                "project.fwdata"
               ]
             },
             {
@@ -497,6 +515,10 @@
             {
               "flags": [
                 {
+                  "name": "--out",
+                  "takes_value": true
+                },
+                {
                   "name": "--fst",
                   "takes_value": false
                 },
@@ -540,8 +562,7 @@
               "hidden": false,
               "name": "grammar-health",
               "positionals": [
-                "grammar",
-                "out.json?"
+                "grammar"
               ]
             },
             {
@@ -612,8 +633,8 @@
                   "takes_value": false
                 },
                 {
-                  "name": "--format",
-                  "takes_value": true
+                  "name": "--json",
+                  "takes_value": false
                 },
                 {
                   "name": "--cache",
@@ -631,24 +652,26 @@
               ]
             },
             {
-              "flags": [],
+              "flags": [
+                {
+                  "name": "--out",
+                  "takes_value": true
+                }
+              ],
               "hidden": false,
               "name": "phonology-examples",
               "positionals": [
                 "grammar",
-                "request.json",
-                "out.json?"
+                "request.json"
               ]
-            },
-            {
-              "flags": [],
-              "hidden": false,
-              "name": "describe",
-              "positionals": []
             }
           ],
           "interfaces": {
-            "batchTsv": 5,
+            "batchTsv": {
+              "form": "tsv",
+              "schema": "pangloss.batch-tsv",
+              "schemaVersion": 5
+            },
             "diagnostic": {
               "batchCostColumn": "unavailable_when_tracing",
               "engine": "hc",
@@ -950,7 +973,8 @@
                 "authored_morphs",
                 "syntactic_features"
               ],
-              "schemaVersion": "pangloss.diagnostic.v1",
+              "schema": "pangloss.diagnostic",
+              "schemaVersion": 2,
               "selectors": [
                 "authored_morphs",
                 "structural_zero",
@@ -964,6 +988,22 @@
                 "cache",
                 "stats_manifest"
               ]
+            },
+            "error": {
+              "schema": "pangloss.error",
+              "schemaVersion": 1,
+              "sharedCodes": [
+                "usage",
+                "missing_prerequisite",
+                "grammar_load_failed",
+                "bad_request",
+                "internal"
+              ]
+            },
+            "serve": {
+              "form": "jsonl",
+              "schema": "pangloss.serve",
+              "schemaVersion": 3
             },
             "serveOps": {
               "effects": {
@@ -1392,7 +1432,6 @@
                 "ruleTrace": "with traceDetails false, the JSON rule-trace tree is appended to result only when ruleTrace is true; it is neither built nor sent otherwise. traceDetails true ignores ruleTrace"
               }
             },
-            "serveProtocol": 2,
             "whyNot": {
               "expectGuidChoices": true,
               "ids": "grammar-xml",
@@ -1405,11 +1444,11 @@
                 "other_gate",
                 "required_co_occurrence"
               ],
-              "schema": "pangloss.whynot.v1",
+              "schema": "pangloss.whynot",
               "suiteRows": true
             }
           },
-          "schema_version": 1
+          "schema_version": null
         }
       },
       "motifSource": "src/SIL.Motif.Host/PanGloss/PanGlossSurface.cs CheckAsync",

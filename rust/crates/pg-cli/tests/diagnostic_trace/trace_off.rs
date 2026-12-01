@@ -37,6 +37,7 @@ fn ordinary_bytes_and_diagnostic_file_opens() {
         "batch",
         gram,
         words.to_str().unwrap(),
+        "--out",
         tsv.to_str().unwrap(),
         "--threads",
         "1",

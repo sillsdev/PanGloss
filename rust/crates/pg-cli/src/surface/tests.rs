@@ -65,7 +65,7 @@ fn some_string_match_literals(source: &str) -> Vec<String> {
 #[test]
 fn no_dispatch_literal_in_main_escapes_the_table() {
     let source = include_str!("../main.rs");
-    let known_non_command_specials = ["--version", "-V", "--describe", "--help", "-h"];
+    let known_non_command_specials = ["--version", "-V", "--describe", "--help", "-h", "describe"];
     for literal in some_string_match_literals(source) {
         if known_non_command_specials.contains(&literal.as_str()) {
             continue;
@@ -115,14 +115,22 @@ fn describe_json_publishes_the_facts_identity_contract() {
     let value: serde_json::Value = serde_json::to_value(super::describe_doc()).unwrap();
     assert_eq!(value["facts"]["format"], "pangloss-grammar-facts");
     assert_eq!(value["facts"]["schemaVersion"], 10);
-    assert_eq!(value["facts"]["statsManifestVersion"], 2);
+    assert_eq!(value["facts"]["statsManifestVersion"], 3);
     assert_eq!(value["facts"]["applicationId"], 1_346_848_321);
-    assert_eq!(value["facts"]["contextFormat"], "pangloss-facts-context");
-    assert_eq!(value["facts"]["contextVersion"], 1);
+    assert_eq!(value["facts"]["contextSchema"], "pangloss.facts-context");
+    assert_eq!(value["facts"]["contextSchemaVersion"], 1);
     assert!(find_command("facts").is_some());
-    assert_eq!(value["interfaces"]["serveProtocol"], 2);
-    assert_eq!(value["schema_version"], 1);
-    assert_eq!(value["interfaces"]["batchTsv"], 5);
+    assert_eq!(value["interfaces"]["serve"]["schema"], "pangloss.serve");
+    assert_eq!(value["interfaces"]["serve"]["schemaVersion"], 3);
+    assert_eq!(value["interfaces"]["serve"]["form"], "jsonl");
+    assert_eq!(value["schema"], "pangloss.describe");
+    assert_eq!(value["schemaVersion"], 2);
+    assert_eq!(
+        value["interfaces"]["batchTsv"]["schema"],
+        "pangloss.batch-tsv"
+    );
+    assert_eq!(value["interfaces"]["batchTsv"]["schemaVersion"], 5);
+    assert_eq!(value["interfaces"]["batchTsv"]["form"], "tsv");
     assert!(find_command("serve").is_some());
 }
 
@@ -214,7 +222,7 @@ fn make_report_allow_unproven_flag_is_cfg_gated_the_same_way_as_the_parser() {
 fn describe_json_publishes_the_why_not_capability_and_its_answered_kinds() {
     let v = serde_json::to_value(super::describe_doc()).unwrap();
     let w = &v["interfaces"]["whyNot"];
-    assert_eq!(w["schema"], "pangloss.whynot.v1");
+    assert_eq!(w["schema"], "pangloss.whynot");
     assert_eq!(w["ids"], "grammar-xml");
     assert_eq!(w["suiteRows"], true);
     assert_eq!(w["expectGuidChoices"], true);

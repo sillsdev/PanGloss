@@ -8,3 +8,5 @@ One line per regeneration: the reason, then the digest of the fixtures it produc
 - facts schema 10 adds entry_ref (changes/unreleased/266-facts-entry-ref.md, #266) (fixtures sha256 b9bc49a41f66ef0f2b245dfc4c46fd69eb736f817121cf9cb5699e598c8334b4)
 - changes/unreleased/607-entry-ref-ref-type.md: snapshot format version 2 (fixtures sha256 c9f893b47734c5cdaa6dd419477f39439f5eb93a9ce9cd2697449d37e781a00e)
 - S6 shared parser: --guess/--always-enforce-final-templates take optional =bool, generate positionals, fst/cost flags (changes/unreleased/540-shared-argument-parser.md, #540) (fixtures sha256 fc1b010847404dc1b235df61a0a66a549d92a0b11f4c7482d0ef868b6527e78e)
+- S8 of #552: outputs become flags; schema + schemaVersion on every JSON document (changes/unreleased/540-outputs-become-flags.md, #540, #546) (fixtures sha256 a25ced518d6c29147ea5575d244b2b457bf657e9dbd3ab242cf9dfe9df42ce4b)
+- parse-analysis id, phonology-examples --out and schemaVersion, facts context schema (fixtures sha256 f11a3928cf3b68801a402e6aab74f46e7c6904d63e1af824ec5dbb98eecd7056)

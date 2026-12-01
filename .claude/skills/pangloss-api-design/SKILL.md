@@ -19,8 +19,8 @@ The risk is drift, not size. This skill says how to add, change and retire surfa
 3. Grammar queries (`generate`, serve `match` / `effects` / `inventory`): serve-first, `generate --request(s)` is the CLI twin.
 4. Dev tooling (`fst-*`, `cost-*`, `recipe-optimize`, env knobs, hidden commands) is not a contract.
 5. `pangloss --describe` is the contract. Which diagnostic output? Why a word fails to parse here: `why-not`. Rejections seen
-   during an ordinary parse: `--trace-rejections` (`pangloss.diagnostic.v1`). Everything one word did, for a UI: `--trace-details`
-   (`trace-details` v5, v6 opt-in). Full unmerged derivation for a human or model: legacy `--trace` JSON. Slow word: `--rule-costs`.
+   during an ordinary parse: `--trace-rejections` (`pangloss.diagnostic`). Everything one word did, for a UI: `--trace-details`
+   (`pangloss.trace-details`, `ruleCosts` on request). Full unmerged derivation for a human or model: `--trace --json`. Slow word: `--rule-costs`.
 
 Full table with versions and callers: `docs/formats/INTERFACES.md`.
 
@@ -101,7 +101,7 @@ Motif pins a PanGloss tag (`SourceTag`) and each format in `src/SIL.Motif.Host/P
 (in the Motif repo): trace-details id, grammar-health, facts, batch-TSV columns. Its `FakePanGloss` imitates the pinned binary
 and has its own surface test, so it can drift from both. Motif fails its build on a format mismatch. Treat anything Motif parses
 as frozen except additive keys until its pin moves. The missing piece is a contract test that runs the built binary and pins
-default output bytes (trace-details v5, diagnostic.v1, batch TSV, `--describe` keys) against Motif's fixtures. Until it exists,
+default output bytes (trace-details 7, diagnostic, batch TSV, `--describe` keys) against Motif's fixtures. Until it exists,
 Principle 3 is enforced by review only. Never read Motif's pins or callers from the WSL clone (stale; Motif lands on Windows): ask the motif-cli lead or read the Windows clone via `herdr-x run win`. Details and the #521 near-miss: `references/motif-contract.md`.
 
 ## The inventory

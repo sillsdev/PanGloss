@@ -1,4 +1,4 @@
-# `pangloss serve` protocol (version 2)
+# `pangloss serve` protocol (`pangloss.serve`, schemaVersion 3)
 
 `pangloss serve` keeps one compiled project resident and answers parse requests over stdin and stdout, so a host pays the project load and grammar compile once instead of on every word. Measured on a 22,237-entry project: load and compile cost 7-9 s per process, the parse itself 70-90 ms.
 
@@ -12,7 +12,7 @@ Version 2 removes the `steps` field from every `result` response and from the tr
 
 Root guessing follows the project: a FieldWorks project guesses unless its `<HC><GuessRoots>` is false, and a HermitCrab XML grammar never guesses. `--guess` (or `--guess=true`) forces it on and `--guess=false` forces it off.
 
-A host can gate on this mode: `pangloss --describe` carries `"interfaces": {"serveProtocol": 2}` and lists a `serve` command.
+A host can gate on this mode: `pangloss --describe` carries `"interfaces": {"serve": {"schema": "pangloss.serve", "schemaVersion": 3, "form": "jsonl"}}` and lists a `serve` command.
 
 ## Streams
 
@@ -25,7 +25,7 @@ A host can gate on this mode: `pangloss --describe` carries `"interfaces": {"ser
 After loading and compiling, one line:
 
 ```json
-{"type":"ready","protocol":2,"loadMs":8421}
+{"type":"ready","schema":"pangloss.serve","schemaVersion":3,"loadMs":8421}
 ```
 
 `loadMs` is wall-clock load plus compile. With `--timing` the line also carries `"timing":{"importMs":N,"compileMs":N}` (`importMs` is the fwdata import, or the snapshot read for `.json`).
@@ -66,8 +66,8 @@ A request that ran a parse always yields a `result`, including a parse that stop
 
 | `traceDetails` | cold argv | `result` | `exitCode` |
 |---|---|---|---|
-| `true` | `pangloss parse <project> <word> --trace --trace-format json --trace-details` | the JSON document the command prints (the trace-details envelope, see `trace-details.md`), as a JSON value | always 0 (the command exits 0 even when capped or timed out; read `search.capped` / `search.timedOut` in the document) |
-| `false` (default) | `pangloss parse <project> <word> --trace --trace-format json` with `ruleTrace: true`; the default is that output without the tree | the command's whole stdout as one JSON string: the line `<word>\t<signature>\n`, then `guessed:\t<true\|false>\n` only when the server runs with `--guess` or `--guess=true` (never because the project guesses), then, only when the request has `ruleTrace: true`, the JSON trace tree (absent when no trace exists); without `ruleTrace` the string ends after those lines and the tree is not built | 1 when the parse was incomplete (capped, timed out, invalid shape), else 0; the string is still the full stdout |
+| `true` | `pangloss parse <project> <word> --trace --json --trace-details` | the JSON document the command prints (the trace-details envelope, see `trace-details.md`), as a JSON value | always 0 (the command exits 0 even when capped or timed out; read `search.capped` / `search.timedOut` in the document) |
+| `false` (default) | `pangloss parse <project> <word> --trace --json` with `ruleTrace: true`; the default is that output without the tree | the command's whole stdout as one JSON string: the line `<word>\t<signature>\n`, then `guessed:\t<true\|false>\n` only when the server runs with `--guess` or `--guess=true` (never because the project guesses), then, only when the request has `ruleTrace: true`, the JSON trace tree (absent when no trace exists); without `ruleTrace` the string ends after those lines and the tree is not built | 1 when the parse was incomplete (capped, timed out, invalid shape), else 0; the string is still the full stdout |
 
 For `traceDetails: true`, every field is identical to the cold document except the wall-clock measurements: `elapsedNs`, `timedNs`, `timingOverrunNs`, `unattributedNs` and every `*ElapsedNs` field. For `traceDetails: false` with `ruleTrace: true` the string is byte-identical; without `ruleTrace` it is that string up to the end of the signature (and `guessed:`) lines, with no trace tree.
 
@@ -82,7 +82,7 @@ This is the same count as the `work_steps` column that `pangloss batch --work-co
 
 Every `result` response also carries `guessed`: `true` when the analyses were guessed from a lexical pattern rather than found in the lexicon, whatever the `--guess` flag. A project that guesses by default can return guessed analyses without the `guessed:` line, so read this field, not the string. Treat it as optional: older servers omit it.
 
-When the request has `ruleCosts` and `traceDetails` is false, the `result` response also carries `ruleCosts`; with `traceDetails: true` the document itself becomes `pangloss.trace-details.v6` and carries it (the response does not repeat it), and without `ruleCosts` the document stays v5. The object lists the N objects that reserved the most work steps for this word, `{topN, objectCount, workSteps, attributedWorkSteps, unattributedWorkSteps, stopped, reproducible, objects}`, with each object `{kind, key, label, stratum, direction, work_steps, attempts, outputs, selfElapsedNs}`. It is the same object the v6 document carries (`trace-details.md`, "Rule costs (v6)") and `pangloss parse --rule-costs=N` prints on a `ruleCosts:` line. It works on a word the parser stops on (`status` `CAP`, `MEMCAP` or `TIMEOUT`), where it shows which rule spent the budget. The parse runs with a stats collector, which does not change `workSteps`; with `traceDetails` false and no `ruleTrace` it stays untraced. The request costs one collector per word and builds the grammar's identity catalog on first use, so leave it off for bulk parsing. Without the field the response is unchanged.
+When the request has `ruleCosts` and `traceDetails` is false, the `result` response also carries `ruleCosts`; with `traceDetails: true` the document itself carries it (the response does not repeat it), and without `ruleCosts` the document has no `ruleCosts` key. The object lists the N objects that reserved the most work steps for this word, `{topN, objectCount, workSteps, attributedWorkSteps, unattributedWorkSteps, stopped, reproducible, objects}`, with each object `{kind, key, label, stratum, direction, work_steps, attempts, outputs, selfElapsedNs}`. It is the same object the trace-details document carries (`trace-details.md`, "Rule costs") and `pangloss parse --rule-costs=N` prints on a `ruleCosts:` line. It works on a word the parser stops on (`status` `CAP`, `MEMCAP` or `TIMEOUT`), where it shows which rule spent the budget. The parse runs with a stats collector, which does not change `workSteps`; with `traceDetails` false and no `ruleTrace` it stays untraced. The request costs one collector per word and builds the grammar's identity catalog on first use, so leave it off for bulk parsing. Without the field the response is unchanged.
 
 With `--timing`, a `result` response also carries `"timing":{"parseMs":N,"renderMs":N}`.
 
@@ -245,4 +245,4 @@ End of input on stdin exits 0 immediately, even in the middle of a parse: the in
 
 ## Versioning
 
-`protocol` in the ready line and `interfaces.serveProtocol` in `--describe` change only for an incompatible wire change. Adding optional fields or error codes does not bump it.
+`schemaVersion` in the ready line and `interfaces.serve` in `--describe` change only for an incompatible wire change. Adding optional fields or error codes does not bump it.

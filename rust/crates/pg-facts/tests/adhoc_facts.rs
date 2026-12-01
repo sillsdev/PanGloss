@@ -96,7 +96,7 @@ fn grouped_fwdata_rationale_reaches_the_facts_artifact() {
     assert_eq!(groups[1].guid, NESTED_GROUP_GUID);
     assert_eq!(groups[1].members, vec![RULE_GUID.to_string()]);
 
-    let context = br#"{"format":"pangloss-facts-context","version":1,"baselineToken":{"id":"grouped-fwdata"},"inputKind":"baseline","dryRunDigest":null}"#;
+    let context = br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{"id":"grouped-fwdata"},"inputKind":"baseline","dryRunDigest":null}"#;
     let output_path = temp.path().join("grammar-facts.sqlite");
     let facts = pg_facts::write_facts(
         snapshot.to_json().as_bytes(),

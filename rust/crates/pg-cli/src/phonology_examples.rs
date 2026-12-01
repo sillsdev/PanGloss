@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
-/// The only wire version this command reads or writes.
+/// The only request `schemaVersion` this command reads.
 const WIRE_VERSION: u32 = 2;
 const MAX_EXAMPLES: usize = 500;
 const MAX_ID_CHARS: usize = 128;
@@ -34,7 +34,7 @@ const MAX_OBSERVED_CHARS: usize = 512;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Request {
-    version: u32,
+    schema_version: u32,
     limits: Limits,
     examples: Vec<Example>,
 }
@@ -80,7 +80,8 @@ struct Citation {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Response {
-    version: u32,
+    schema: &'static str,
+    schema_version: u32,
     grammar_sha256: String,
     grammar_dependencies: Vec<GrammarDependency>,
     request_sha256: String,
@@ -213,10 +214,10 @@ fn char_len_in(text: &str, min: usize, max: usize) -> bool {
 
 /// Every bound is checked here, before the grammar is loaded or any search runs.
 fn validate(request: &Request) -> Result<(), String> {
-    if request.version != WIRE_VERSION {
+    if request.schema_version != WIRE_VERSION {
         return Err(format!(
-            "request version {} is not supported; this command reads version {WIRE_VERSION}",
-            request.version
+            "request schemaVersion {} is not supported; this command reads version {WIRE_VERSION}",
+            request.schema_version
         ));
     }
     let limits = request.limits;
@@ -480,7 +481,7 @@ fn update_hashed_string(hasher: &mut Sha256, value: &str) -> Result<(), String> 
 fn executable_request_sha256(request: &Request) -> Result<String, String> {
     let mut hasher = Sha256::new();
     hasher.update(b"pangloss phonology examples request v2\0");
-    hasher.update(request.version.to_be_bytes());
+    hasher.update(request.schema_version.to_be_bytes());
     hasher.update(request.limits.work_cap.to_be_bytes());
     hasher.update(request.limits.timeout_ms.to_be_bytes());
     let example_count = u32::try_from(request.examples.len())
@@ -664,7 +665,8 @@ fn build_response(
         not_started: count_completion(&rows, Completion::NotStarted),
     };
     Ok(Response {
-        version: WIRE_VERSION,
+        schema: crate::formats::PHONOLOGY_EXAMPLES.schema,
+        schema_version: crate::formats::PHONOLOGY_EXAMPLES.schema_version,
         grammar_sha256: sha256_hex(grammar_bytes),
         grammar_dependencies,
         request_sha256: executable_request_sha256(request)?,
@@ -739,8 +741,8 @@ pub(crate) fn run_phonology_examples(args: &[String]) -> Result<(), String> {
     let [grammar_path, request_path] = &cli.positionals()[..2] else {
         unreachable!("the parser enforces phonology-examples' positionals");
     };
-    let out_path = cli.positionals().get(2);
-    if let Some(out) = out_path {
+    let out_path = cli.value("--out").map(str::to_owned);
+    if let Some(out) = &out_path {
         let out = Path::new(out);
         if out.is_dir() {
             return Err(format!("{} is a directory", out.display()));
@@ -764,7 +766,7 @@ pub(crate) fn run_phonology_examples(args: &[String]) -> Result<(), String> {
         &grammar_bytes,
         &request_bytes,
         &request,
-        out_path.map(|path| Path::new(path.as_str())),
+        out_path.as_deref().map(Path::new),
     )?;
     let mut text = serde_json::to_string_pretty(&response)
         .map_err(|e| format!("serialize the result: {e}"))?;
@@ -775,7 +777,7 @@ pub(crate) fn run_phonology_examples(args: &[String]) -> Result<(), String> {
         ));
     }
     match out_path {
-        Some(out) => write_atomically(Path::new(out), &text),
+        Some(out) => write_atomically(Path::new(&out), &text),
         None => {
             print!("{text}");
             Ok(())

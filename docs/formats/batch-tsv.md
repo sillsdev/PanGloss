@@ -1,6 +1,6 @@
 # `pangloss batch` TSV
 
-`pangloss batch <grammar> <words.txt> <out.tsv>` writes one tab-separated result row per word.
+`pangloss batch <grammar> <words.txt> --out <out.tsv>` writes one tab-separated result row per word.
 
 By default a row has 5 columns, or 6 with `--guess`. External adapters, such as the conformance
 suite's driver, depend on exactly that layout. Only the command line decides it: a FieldWorks
@@ -13,8 +13,8 @@ removes the `steps` column: `--work-columns` now writes only `work_steps`, `--co
 like any unknown option (use `--work-cap`). The default 5- and 6-column layout is unchanged, so a
 reader that never passes `--work-columns` need not change. Version 4 added `--cost-column` and changed
 nothing without it. Version 3 keeps version 2's layout and shares the result-status decision with
-`serve`; version 2 already supports `--work-columns`. The describe `schema_version` stays 1 because the
-default output did not change. Pass `--work-columns` only when `interfaces.batchTsv` is at least 2,
+`serve`; version 2 already supports `--work-columns`. The describe document is unaffected because the
+default output did not change. Pass `--work-columns` only when `interfaces.batchTsv.schemaVersion` is at least 2,
 and read it as one column only when it is at least 5 (versions 2 to 4 wrote `steps` before
 `work_steps`). Pass `--cost-column` only when it is at least 4. A host pinned to an older version must
 refuse a binary that reports 5, and an older binary refuses a flag it does not have.
@@ -85,7 +85,7 @@ FST selection requires a `foma-tools` build and explicit opt-out of the HC contr
 cannot honour:
 
 ```text
-pangloss batch grammar.xml words.txt out.tsv --engine=fst --threads 1 --work-cap unbounded --word-mem-cap-mib 0 --capture-cap-mib unbounded --guess=false
+pangloss batch grammar.xml words.txt --out out.tsv --engine=fst --threads 1 --work-cap unbounded --word-mem-cap-mib 0 --capture-cap-mib unbounded --guess=false
 ```
 
 The FST compiles once through its own admission gate. A typed construction or representability
@@ -209,7 +209,7 @@ with keys `candidate_expansion`, `stratum_transition`, and `surface_match`. Vers
 final allomorph-environment matching to its owner.
 
 `pangloss stats --group object` reports `work_steps` per object: the sum of `fact.work_steps` over the
-object's rows under the report's filters, as a `work_steps` field on each `--format jsonl` row and a
+object's rows under the report's filters, as a `work_steps` field on each `--json` row and a
 `work_steps` column with `--wide`. It is the same unit as `word.work`. The `unattributed` remainder is
 not a grammar object, so it has no row: with no filter, the object rows' `work_steps` plus the
 remainder equal the sum of `word.work`. A cache whose engine records no work reservations

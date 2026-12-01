@@ -490,7 +490,7 @@ fn snapshot() -> Snapshot {
 }
 
 fn context() -> &'static [u8] {
-    br#"{"format":"pangloss-facts-context","version":1,"baselineToken":{"id":"baseline-1"},"inputKind":"baseline","dryRunDigest":null}"#
+    br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{"id":"baseline-1"},"inputKind":"baseline","dryRunDigest":null}"#
 }
 
 fn producer() -> ProducerIdentity<'static> {
@@ -1792,7 +1792,7 @@ fn repeated_export_is_byte_deterministic_and_does_not_replace_an_existing_file()
 fn malformed_or_mismatched_context_publishes_nothing() {
     let temp = tempfile::tempdir().unwrap();
     let source = snapshot().to_json().into_bytes();
-    let bad_context = br#"{"format":"pangloss-facts-context","version":1,"baselineToken":{},"inputKind":"proposal-dry-run","dryRunDigest":null}"#;
+    let bad_context = br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{},"inputKind":"proposal-dry-run","dryRunDigest":null}"#;
     let output = temp.path().join("facts.sqlite");
     assert!(matches!(
         build(&output, &source, bad_context),
@@ -1800,7 +1800,7 @@ fn malformed_or_mismatched_context_publishes_nothing() {
     ));
     assert!(!output.exists());
 
-    let mismatch = br#"{"format":"pangloss-facts-context","version":1,"baselineToken":{},"inputKind":"baseline","dryRunDigest":null,"expectedModelFingerprint":"sha256:0000000000000000000000000000000000000000000000000000000000000000"}"#;
+    let mismatch = br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{},"inputKind":"baseline","dryRunDigest":null,"expectedModelFingerprint":"sha256:0000000000000000000000000000000000000000000000000000000000000000"}"#;
     assert!(matches!(
         build(&output, &source, mismatch),
         Err(FactsError::ModelMismatch { .. })
@@ -1813,12 +1813,12 @@ fn context_rejects_unknown_properties_and_invalid_dry_run_scope() {
     let temp = tempfile::tempdir().unwrap();
     let source = snapshot().to_json().into_bytes();
     let output = temp.path().join("facts.sqlite");
-    let unknown = br#"{"format":"pangloss-facts-context","version":1,"baselineToken":{},"inputKind":"baseline","dryRunDigest":null,"extra":true}"#;
+    let unknown = br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{},"inputKind":"baseline","dryRunDigest":null,"extra":true}"#;
     assert!(matches!(
         build(&output, &source, unknown),
         Err(FactsError::InvalidContext(_))
     ));
-    let dry_run_without_digest = br#"{"format":"pangloss-facts-context","version":1,"baselineToken":{},"inputKind":"proposal-dry-run","dryRunDigest":null}"#;
+    let dry_run_without_digest = br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{},"inputKind":"proposal-dry-run","dryRunDigest":null}"#;
     assert!(matches!(
         build(&output, &source, dry_run_without_digest),
         Err(FactsError::InvalidContext(_))
@@ -1832,8 +1832,8 @@ fn proposal_dry_run_identity_is_preserved_in_the_result_and_metadata() {
     let source = snapshot().to_json().into_bytes();
     let output = temp.path().join("proposal-facts.sqlite");
     let context = br#"{
-        "format":"pangloss-facts-context",
-        "version":1,
+        "schema":"pangloss.facts-context",
+        "schemaVersion":1,
         "baselineToken":{"id":"baseline-1"},
         "inputKind":"proposal-dry-run",
         "dryRunDigest":"sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
@@ -1865,17 +1865,17 @@ fn unsupported_context_and_snapshot_versions_publish_nothing() {
     let temp = tempfile::tempdir().unwrap();
     let source = snapshot().to_json().into_bytes();
     let output = temp.path().join("facts.sqlite");
-    let context_v2 = br#"{"format":"pangloss-facts-context","version":2,"baselineToken":{},"inputKind":"baseline","dryRunDigest":null}"#;
+    let context_v2 = br#"{"schema":"pangloss.facts-context","schemaVersion":2,"baselineToken":{},"inputKind":"baseline","dryRunDigest":null}"#;
     assert!(matches!(
         build(&output, &source, context_v2),
         Err(FactsError::UnsupportedContextVersion(2))
     ));
     let mut snapshot_v2: serde_json::Value = serde_json::from_slice(&source).unwrap();
-    snapshot_v2["version"] = serde_json::json!(3);
+    snapshot_v2["schemaVersion"] = serde_json::json!(4);
     let snapshot_v2 = serde_json::to_vec(&snapshot_v2).unwrap();
     assert!(matches!(
         build(&output, &snapshot_v2, context()),
-        Err(FactsError::UnsupportedSnapshotVersion(3))
+        Err(FactsError::UnsupportedSnapshotVersion(4))
     ));
     assert!(!output.exists());
 }
@@ -1886,7 +1886,7 @@ fn non_snapshot_json_is_rejected_before_publication() {
     let output = temp.path().join("facts.sqlite");
     let mut wrong_format: serde_json::Value =
         serde_json::from_slice(&snapshot().to_json().into_bytes()).unwrap();
-    wrong_format["format"] = serde_json::json!("other");
+    wrong_format["schema"] = serde_json::json!("other");
     let wrong_format = serde_json::to_vec(&wrong_format).unwrap();
     assert!(matches!(
         build(&output, &wrong_format, context()),
@@ -2823,8 +2823,8 @@ fn write_exported_stats_run_mode(compact: bool) -> ExportedStatsRun {
     ];
     let word_bytes = serde_json::to_vec(&words).unwrap();
     let manifest = serde_json::json!({
-        "format": "pangloss-batch-stats-manifest",
-        "version": 2,
+        "schema": "pangloss.batch-stats-manifest",
+        "schemaVersion": 3,
         "source": {
             "kind": "snapshot",
             "source_sha256": pg_assess::source_sha256(&source),

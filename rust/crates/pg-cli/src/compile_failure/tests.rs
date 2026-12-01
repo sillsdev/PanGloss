@@ -41,7 +41,10 @@ fn compiler_errors_are_json_and_keep_codes_subjects_fields_and_advice() {
     let error = GrammarLoadError::Compile(Box::new(failure));
     let rendered = command_error("parse", &error.to_string());
     let wire: serde_json::Value = serde_json::from_str(&rendered).unwrap();
-    assert_eq!(wire["schema_version"], 1);
+    assert_eq!(
+        wire["schemaVersion"],
+        crate::compile_failure::SCHEMA_VERSION
+    );
     assert_eq!(wire["status"], "compile_error");
     let issue = &wire["issues"][0];
     assert_eq!(issue["code"], "grammar.environment.unresolved");

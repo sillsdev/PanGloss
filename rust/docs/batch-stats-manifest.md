@@ -7,7 +7,7 @@ exact effective input list a later reader may use.
 Use an explicit, new cache path:
 
 ~~~text
-pangloss batch grammar.json words.txt results.tsv \
+pangloss batch grammar.json words.txt --out results.tsv \
   --stats --cache private-run-cache.sqlite \
   --stats-manifest stats-run.json --threads 1
 ~~~

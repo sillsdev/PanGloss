@@ -273,7 +273,8 @@
                 "guessed": "boolean",
                 "signature": "string"
               },
-              "schemaVersion": "string",
+              "schema": "pangloss.trace-details",
+              "schemaVersion": 7,
               "search": {
                 "capped": "boolean",
                 "completed": "boolean",
@@ -414,7 +415,8 @@
           },
           "ready": {
             "loadMs": "integer",
-            "protocol": 2,
+            "schema": "pangloss.serve",
+            "schemaVersion": 3,
             "type": "ready"
           }
         }
@@ -507,7 +509,8 @@
           },
           "ready": {
             "loadMs": "integer",
-            "protocol": 2,
+            "schema": "pangloss.serve",
+            "schemaVersion": 3,
             "type": "ready"
           }
         }

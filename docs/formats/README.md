@@ -13,7 +13,7 @@ assuming you have this repository open or know its internal vocabulary.
 - [`trace-format.md`](trace-format.md) — the JSON `pangloss parse --trace` writes: the full,
   unmerged derivation tree behind one word's parse or failure.
 - [`rejection-trace-v1.md`](rejection-trace-v1.md) covers bounded rejection observations from ordinary HC parse and batch.
-- [`why-not.md`](why-not.md) — `pangloss why-not` (`pangloss.whynot.v1`): parse one word along given morph candidates and name the first failing constraint. Slice 0: the contract, answering `unknown`.
+- [`why-not.md`](why-not.md) — `pangloss why-not` (`pangloss.whynot`): parse one word along given morph candidates and name the first failing constraint. Slice 0: the contract, answering `unknown`.
 - [`batch-tsv.md`](batch-tsv.md) — the per-word result rows `pangloss batch` writes and, with
   `--work-columns`, each word's deterministic parser work (`work_steps`).
 - [`fst-verify.md`](fst-verify.md) — per-word FST versus HC-Rust analysis-set comparison, incomplete outcomes and provenance.
@@ -22,7 +22,7 @@ assuming you have this repository open or know its internal vocabulary.
 - [`error.md`](error.md) — the exit-code table and the `pangloss.error` document a failing `--json` command prints.
 - [`INTERFACES.md`](INTERFACES.md) — the one inventory: every command, serve op, format, env var and WASM item, with versions and known callers.
 - The formats that live one level up in `docs/` rather than here: [`generation.md`](../generation.md) (generate request),
-  [`retire-format.md`](../retire-format.md) (`pangloss-retire/v1`), [`parse-analysis-format.md`](../parse-analysis-format.md),
+  [`retire-format.md`](../retire-format.md) (`pangloss.retire`), [`parse-analysis-format.md`](../parse-analysis-format.md),
   [`grammar-diagnostics.md`](../grammar-diagnostics.md) (grammar-health), [`text-analysis-format.md`](../text-analysis-format.md),
   [`snapshot-format.md`](../snapshot-format.md).
 - [`trace-details.md`](trace-details.md) — the opt-in one-word diagnostic envelope: recorded analyses, morph metadata, rejection context, provenance, and aggregate timing.

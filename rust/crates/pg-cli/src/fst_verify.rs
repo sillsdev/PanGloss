@@ -169,7 +169,7 @@ pub(crate) fn run_fst_verify(args: &[String]) -> Result<(), String> {
         let value = flag.value.as_deref().unwrap_or_default();
         match name {
             "--out" => out = Some(value.to_string()),
-            "--json" => summary_path = Some(value.to_string()),
+            "--report-out" => summary_path = Some(value.to_string()),
             "--work-cap" => options.work_cap = crate::parse_work_cap(value)?,
             "--word-timeout-ms" => {
                 options.word_timeout_ms = Some(
@@ -290,7 +290,7 @@ pub(crate) fn run_fst_verify(args: &[String]) -> Result<(), String> {
         rows.push(row);
     }
     let document = json!({
-        "schema": "pangloss.fst-verify", "schema_version": 1,
+        "schema": crate::formats::FST_VERIFY.schema, "schemaVersion": crate::formats::FST_VERIFY.schema_version,
         "identity_profile": pg_parse::identity::IDENTITY_PROFILE,
         "grammar_sha256": format!("{:x}", Sha256::digest(&grammar_bytes)),
         "words_sha256": format!("{:x}", Sha256::digest(&words_bytes)),

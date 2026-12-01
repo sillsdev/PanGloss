@@ -596,8 +596,8 @@ fn insert_metadata(
             metadata.compiler_version,
             metadata.source_revision,
             metadata.build_identity,
-            metadata.snapshot.format,
-            i64::from(metadata.snapshot.version),
+            metadata.snapshot.schema,
+            i64::from(metadata.snapshot.schema_version),
             i64::from(metadata.snapshot.conversion_provenance.schema_version),
             source_inventory_status(metadata.snapshot.conversion_provenance.source_inventory_status),
             metadata.source_sha256,
@@ -685,7 +685,7 @@ mod tests {
     use crate::FactsError;
     use crate::FactsOptions;
 
-    const CONTEXT: &[u8] = br#"{"format":"pangloss-facts-context","version":1,"baselineToken":{"id":"commit-count"},"inputKind":"baseline","dryRunDigest":null}"#;
+    const CONTEXT: &[u8] = br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{"id":"commit-count"},"inputKind":"baseline","dryRunDigest":null}"#;
 
     fn fixture_source() -> Vec<u8> {
         let snapshot = Snapshot::new(

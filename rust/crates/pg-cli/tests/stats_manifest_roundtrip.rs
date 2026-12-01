@@ -51,14 +51,15 @@ impl Measurement {
         std::fs::write(&words, "a\n").unwrap();
         std::fs::write(
             &context,
-            br#"{"format":"pangloss-facts-context","version":1,"baselineToken":{"id":"manifest-roundtrip"},"inputKind":"baseline","dryRunDigest":null}"#,
+            br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{"id":"manifest-roundtrip"},"inputKind":"baseline","dryRunDigest":null}"#,
         )
         .unwrap();
-        succeeds(run(&[&text("import"), &project, &snapshot]));
+        succeeds(run(&[&text("import"), &project, &text("--out"), &snapshot]));
         let mut args = vec![
             text("batch"),
             snapshot.clone(),
             words,
+            text("--out"),
             dir.path().join("batch.tsv"),
             text("--threads"),
             text("1"),
@@ -177,8 +178,7 @@ fn real_batch_manifest_roundtrips_through_facts_and_stats_replay() {
             &measurement.cache,
             &text("--group"),
             &text("object"),
-            &text("--format"),
-            &text("jsonl"),
+            &text("--json"),
         ]));
         assert!(!replay.stdout.is_empty());
     }
@@ -203,8 +203,7 @@ fn frozen_word_only_stats_publish_word_reports_and_refuse_facts_ingestion() {
         &measurement.cache,
         &text("--group"),
         &text("word"),
-        &text("--format"),
-        &text("jsonl"),
+        &text("--json"),
     ]));
     let rows: Vec<Value> = String::from_utf8(output.stdout)
         .unwrap()
@@ -236,17 +235,7 @@ fn frozen_word_only_stats_publish_word_reports_and_refuse_facts_ingestion() {
         measurement.cache.clone(),
     ];
     let mut empty = report_args.to_vec();
-    empty.extend(
-        [
-            "--group",
-            "word",
-            "--word",
-            "synthetic-absent",
-            "--format",
-            "jsonl",
-        ]
-        .map(text),
-    );
+    empty.extend(["--group", "word", "--word", "synthetic-absent", "--json"].map(text));
     let output = succeeds(run(&empty.iter().map(PathBuf::as_path).collect::<Vec<_>>()));
     let meta: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
@@ -256,10 +245,11 @@ fn frozen_word_only_stats_publish_word_reports_and_refuse_facts_ingestion() {
     assert_eq!(meta["profile"], "word-only");
     for (group, exit) in [("gate", 3), ("object", 3), ("invalid", 2)] {
         let mut args = report_args.to_vec();
-        args.extend([text("--group"), text(group), text("--format=jsonl")]);
+        args.extend([text("--group"), text(group), text("--json")]);
         let result = run(&args.iter().map(PathBuf::as_path).collect::<Vec<_>>());
         assert_eq!(result.status.code(), Some(exit));
-        assert!(result.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(error["schema"], "pangloss.error");
         if exit == 3 {
             let error = String::from_utf8_lossy(&result.stderr);
             assert!(error.contains("missing_object_facts"), "{error}");
@@ -287,10 +277,11 @@ fn separate_default_stats_paths_and_cross_profile_refusal_preserve_outputs() {
             .output()
             .unwrap()
     };
-    let batch: [&Path; 6] = [
+    let batch: [&Path; 7] = [
         &text("batch"),
         &measurement.snapshot,
         &words,
+        &text("--out"),
         &tsv,
         &text("--threads=1"),
         &text("--stats"),
@@ -321,7 +312,7 @@ fn separate_default_stats_paths_and_cross_profile_refusal_preserve_outputs() {
         &measurement.snapshot,
         &text("--stats-profile=word-only"),
         &text("--group=word"),
-        &text("--format=jsonl"),
+        &text("--json"),
     ]));
     let meta: Value =
         serde_json::from_slice(report.stdout.split(|&b| b == b'\n').next().unwrap()).unwrap();
@@ -378,14 +369,15 @@ fn attribution_reports_refuse_when_a_word_owns_a_scoped_run_in_a_full_cache() {
             &measurement.cache,
             &text("--group"),
             &text(group),
-            &text("--format=jsonl"),
+            &text("--json"),
             &text("--word=a"),
         ])
     };
     for group in ["gate", "object"] {
         let refused = report(group);
         assert_eq!(refused.status.code(), Some(3));
-        assert!(refused.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&refused.stdout).unwrap();
+        assert_eq!(error["schema"], "pangloss.error");
     }
     succeeds(report("word"));
 }
@@ -404,7 +396,7 @@ fn empty_initialized_caches_emit_jsonl_metadata() {
             &text("stats"),
             &text("grammar.xml"),
             &text("--group=word"),
-            &text("--format=jsonl"),
+            &text("--json"),
             &text("--cache"),
             &cache,
             &text("--out"),
@@ -452,6 +444,7 @@ fn batch_and_facts_without_stats_preserve_the_optional_measurement_contract() {
         &text("batch"),
         &measurement.snapshot,
         &dir.join("words.txt"),
+        &text("--out"),
         &dir.join("plain.tsv"),
         &text("--threads"),
         &text("1"),
@@ -486,6 +479,7 @@ fn batch_and_facts_without_stats_preserve_the_optional_measurement_contract() {
             text("batch"),
             measurement.snapshot.clone(),
             dir.join("words.txt"),
+            text("--out"),
             dir.join("refused.tsv"),
             text("--stats-manifest"),
             unpublished.clone(),

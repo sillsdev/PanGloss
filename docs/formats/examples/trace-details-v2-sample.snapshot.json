@@ -1,6 +1,6 @@
 {
-  "format": "pangloss-project",
-  "version": 2,
+  "schema": "pangloss.snapshot",
+  "schemaVersion": 3,
   "project": {
     "name": "Test",
     "vernacularWritingSystems": [

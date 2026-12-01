@@ -23,6 +23,7 @@ fn health(project: &PathBuf, extra: &[&str]) -> (Value, std::process::Output) {
     let output = Command::new(BIN)
         .arg("grammar-health")
         .arg(project)
+        .arg("--out")
         .arg(&out)
         .args(extra)
         .output()

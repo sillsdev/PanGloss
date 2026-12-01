@@ -180,6 +180,8 @@ pub(crate) fn run_cost_compare(args: &[String]) -> Result<(), String> {
         println!(
             "{}",
             serde_json::json!({
+                "schema": crate::formats::COST_COMPARE.schema,
+                "schemaVersion": crate::formats::COST_COMPARE.schema_version,
                 "words": result.words,
                 "before": result.before,
                 "after": result.after,

@@ -36,7 +36,7 @@ fn minimal_snapshot() -> Snapshot {
 fn write_context(path: &Path) {
     std::fs::write(
         path,
-        br#"{"format":"pangloss-facts-context","version":1,"baselineToken":{"id":"cli-test"},"inputKind":"baseline","dryRunDigest":null}"#,
+        br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{"id":"cli-test"},"inputKind":"baseline","dryRunDigest":null}"#,
     )
     .unwrap();
 }
@@ -68,7 +68,9 @@ fn facts_command_writes_one_json_result_and_rejects_input_collision() {
     );
     let response: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(response["applicationId"], 1_346_848_321);
-    assert_eq!(response["schemaVersion"], 10);
+    assert_eq!(response["schema"], "pangloss.facts-result");
+    assert_eq!(response["schemaVersion"], 1);
+    assert_eq!(response["factsSchemaVersion"], 10);
     assert_eq!(response["compileStatus"], "completed");
     assert!(response["outputBytes"].as_u64().unwrap() > 0);
     assert!(output_path.exists());

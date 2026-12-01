@@ -14,7 +14,7 @@ def measure(binary, grammar, words, scratch):
     cache = scratch / "stats.sqlite"
     args = [
         "valgrind", "--tool=callgrind", f"--callgrind-out-file={profile}",
-        str(binary), "batch", str(grammar), str(words), str(scratch / "out.tsv"),
+        str(binary), "batch", str(grammar), str(words), "--out", str(scratch / "out.tsv"),
         "--threads", "1", "--no-flush", "--stats", "--cache", str(cache),
         "--stats-manifest", str(scratch / "manifest.json"),
     ]

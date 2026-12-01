@@ -98,7 +98,7 @@ fn strip_timing(value: &mut Value) {
 
 /// The cold command's stdout and exit code.
 fn cold_raw(project: &str, word: &str, details: bool, extra: &[&str]) -> (String, i32) {
-    let mut args = vec!["parse", project, word, "--trace", "--trace-format", "json"];
+    let mut args = vec!["parse", project, word, "--trace", "--json"];
     if details {
         args.push("--trace-details");
     }
@@ -146,10 +146,11 @@ fn assert_warm_equals_cold(
 }
 
 #[test]
-fn ready_line_announces_protocol_two_and_load_time() {
+fn ready_line_announces_its_schema_and_load_time() {
     let (server, ready) = Server::start(&data("trace-family.xml"), &[]);
     assert_eq!(ready["type"], "ready");
-    assert_eq!(ready["protocol"], 2);
+    assert_eq!(ready["schema"], "pangloss.serve");
+    assert_eq!(ready["schemaVersion"], 3);
     assert!(ready["loadMs"].is_u64(), "{ready}");
     assert!(ready.get("timing").is_none());
     assert!(server.finish().success());
@@ -250,6 +251,7 @@ fn batch_work_steps(project: &str, word: &str, extra: &[&str]) -> (String, u64) 
     let status = Command::new(BIN)
         .args(["batch", project])
         .arg(&words)
+        .arg("--out")
         .arg(&out)
         .args(["--work-columns"])
         .args(extra)
@@ -532,9 +534,11 @@ fn timing_flag_adds_phase_timings() {
 fn describe_publishes_the_serve_protocol_version() {
     let output = Command::new(BIN).arg("--describe").output().unwrap();
     let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(doc["interfaces"]["serveProtocol"], 2);
-    assert_eq!(doc["schema_version"], 1);
-    assert_eq!(doc["interfaces"]["batchTsv"], 5);
+    assert_eq!(doc["interfaces"]["serve"]["schema"], "pangloss.serve");
+    assert_eq!(doc["interfaces"]["serve"]["schemaVersion"], 3);
+    assert_eq!(doc["schema"], "pangloss.describe");
+    assert_eq!(doc["schemaVersion"], 2);
+    assert_eq!(doc["interfaces"]["batchTsv"]["schemaVersion"], 5);
     assert!(doc["commands"]
         .as_array()
         .unwrap()

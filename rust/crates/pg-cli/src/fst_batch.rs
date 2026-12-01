@@ -57,7 +57,7 @@ pub(crate) fn validate(
 pub(crate) struct Args<'a> {
     pub grammar_path: &'a str,
     pub words_path: &'a str,
-    pub out_path: &'a str,
+    pub out_path: Option<&'a str>,
     pub analyses_path: Option<&'a str>,
     pub start_idx: usize,
     pub flush_each_word: bool,
@@ -108,16 +108,18 @@ pub(crate) fn run(args: Args<'_>) -> Result<(), String> {
         )));
     }
     // Admission and argument errors leave an existing output intact.
-    let file = if args.start_idx == 0 {
-        fs::File::create(args.out_path)
-    } else {
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(args.out_path)
-    }
-    .map_err(|error| format!("open {}: {error}", args.out_path))?;
-    let mut writer = BufWriter::new(file);
+    let sink: Box<dyn std::io::Write> = match args.out_path {
+        None => Box::new(std::io::stdout()),
+        Some(path) => Box::new(
+            if args.start_idx == 0 {
+                fs::File::create(path)
+            } else {
+                OpenOptions::new().create(true).append(true).open(path)
+            }
+            .map_err(|error| format!("open {path}: {error}"))?,
+        ),
+    };
+    let mut writer = BufWriter::new(sink);
     let mut analyses_writer = args
         .analyses_path
         .map(|path| fs::File::create(path).map(BufWriter::new))

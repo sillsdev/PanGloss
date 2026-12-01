@@ -81,7 +81,7 @@ moves `distinct_ms`/`nondet_ms` down.
 ## Words profiled
 
 Both from `samples/data/amharic-words.txt` (idx 32 = ሌባዬ, idx 172 = በመጨረሻ). Ran
-`pangloss batch amharic-hc.xml <one-word-file> out.tsv --threads 1` with `HC_STEP_STATS=1
+`pangloss batch amharic-hc.xml <one-word-file> --out out.tsv --threads 1` with `HC_STEP_STATS=1
 HC_FST_PROFILE=1`, three times each (once step-stats-only, twice with the full instrumentation) to
 check run-to-run stability. Numbers below are from the final (fullest-instrumentation) run of each;
 earlier runs agreed within run-to-run noise (~5%) on every ratio.

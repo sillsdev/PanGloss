@@ -515,6 +515,7 @@ fn plan_diagram_render_collapsing_leaves_non_leaf_structure_intact() {
 #[test]
 fn plan_diagram_render_empty_plan_is_handled() {
     let empty = PlanDocument {
+        schema: PLAN_DIAGRAM_SCHEMA.to_string(),
         schema_version: PLAN_DIAGRAM_SCHEMA_VERSION,
         root: None,
         overall_verdict: NodeVerdict::Admit,

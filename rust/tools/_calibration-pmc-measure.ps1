@@ -65,7 +65,7 @@ function Invoke-CalibrationPmc {
             $flags = @($entry.flags | Where-Object { $_ -ne '--keep-capped' })
             $rows = @((($calibration.Sets | Where-Object Name -eq $name).Rows))
             $baseline = Join-Path $work 'baseline.tsv'
-            $baselineArgs = @('batch', $grammar, $words, $baseline, '--threads', '1', '--no-flush') + $flags
+            $baselineArgs = @('batch', $grammar, $words, '--out', $baseline, '--threads', '1', '--no-flush') + $flags
             $baselineProc = Start-Process -FilePath $Exe -ArgumentList (ConvertTo-ArgumentString $baselineArgs) -WindowStyle Hidden -PassThru -Wait -RedirectStandardError (Join-Path $work 'baseline.err') -RedirectStandardOutput (Join-Path $work 'baseline.out')
             try { if ($baselineProc.ExitCode -ne 0) { throw "$name unmarked identity control failed ($($baselineProc.ExitCode))" } } finally { $baselineProc.Dispose() }
             $reference = Read-BatchSignatures $baseline
@@ -82,7 +82,7 @@ function Invoke-CalibrationPmc {
                     $name = $plan.Name; $n = $plan.N
                     Write-Host "PMC REPORT-ONLY $name round $($round + 1)/$Rounds ($n word phases)"
                     $out = Join-Path $work 'batch.tsv'
-                    $arguments = @('batch', $plan.Grammar, $plan.Words, $out, '--threads', '1', '--phase-marks', '--word-phase-marks', '--no-flush') + $plan.Flags
+                    $arguments = @('batch', $plan.Grammar, $plan.Words, '--out', $out, '--threads', '1', '--phase-marks', '--word-phase-marks', '--no-flush') + $plan.Flags
                     $proc = Start-Process -FilePath $Exe -ArgumentList (ConvertTo-ArgumentString $arguments) -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $work 'batch.err') -RedirectStandardOutput (Join-Path $work 'batch.out')
                     $null = $proc.Handle
                     $handles += $proc

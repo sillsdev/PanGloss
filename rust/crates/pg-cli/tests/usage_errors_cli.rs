@@ -32,7 +32,7 @@ fn assert_usage_error(args: &[&str], needle: &str) {
 fn unknown_flags_exit_2_on_every_kind_of_command() {
     for args in [
         &["parse", "g.xml", "w", "--bogus"][..],
-        &["batch", "g.xml", "w.txt", "o.tsv", "--bogus=1"],
+        &["batch", "g.xml", "w.txt", "--out", "o.tsv", "--bogus=1"],
         &["why-not", "g.xml", "w", "--bogus"],
         &["stats", "g.xml", "--bogus"],
         &["generate", "g.xml", "--bogus"],
@@ -45,12 +45,13 @@ fn unknown_flags_exit_2_on_every_kind_of_command() {
 #[test]
 fn missing_values_exit_2() {
     for args in [
-        &["parse", "g.xml", "w", "--trace-format"][..],
-        &["batch", "g.xml", "w.txt", "o.tsv", "--threads"],
+        &["parse", "g.xml", "w", "--work-cap"][..],
+        &["batch", "g.xml", "w.txt", "--out", "o.tsv", "--threads"],
         &[
             "batch",
             "g.xml",
             "w.txt",
+            "--out",
             "o.tsv",
             "--threads",
             "--work-cap",
@@ -66,20 +67,28 @@ fn missing_values_exit_2() {
 fn bad_value_types_exit_2() {
     for (args, flag) in [
         (
-            &["batch", "g.xml", "w.txt", "o.tsv", "--threads", "many"][..],
+            &[
+                "batch",
+                "g.xml",
+                "w.txt",
+                "--out",
+                "o.tsv",
+                "--threads",
+                "many",
+            ][..],
             "--threads",
         ),
         (
-            &["batch", "g.xml", "w.txt", "o.tsv", "--guess=maybe"][..],
+            &["batch", "g.xml", "w.txt", "--out", "o.tsv", "--guess=maybe"][..],
             "--guess",
         ),
         (
-            &["parse", "g.xml", "w", "--trace-format", "xml"][..],
-            "--trace-format",
+            &["parse", "g.xml", "w", "--work-cap", "xml"][..],
+            "--work-cap",
         ),
         (&["stats", "g.xml", "--top", "-3"][..], "--top"),
         (
-            &["batch", "g.xml", "w.txt", "o.tsv", "--threads="][..],
+            &["batch", "g.xml", "w.txt", "--out", "o.tsv", "--threads="][..],
             "--threads",
         ),
     ] {
@@ -94,6 +103,7 @@ fn duplicate_flags_exit_2() {
             "batch",
             "g.xml",
             "w.txt",
+            "--out",
             "o.tsv",
             "--threads",
             "1",
@@ -109,7 +119,7 @@ fn duplicate_flags_exit_2() {
 #[test]
 fn wrong_positional_counts_exit_2() {
     assert_usage_error(&["parse", "g.xml"], "missing argument");
-    assert_usage_error(&["batch", "g.xml", "w.txt"], "missing argument");
+    assert_usage_error(&["batch", "g.xml"], "missing argument");
     assert_usage_error(
         &["parse", "g.xml", "w", "extra"],
         "unexpected argument `extra`",
@@ -161,4 +171,59 @@ fn no_declared_subcommand_bypasses_the_shared_parser() {
             stderr(&out)
         );
     }
+}
+
+/// Whether this build has the command; the foma-tools commands are absent from a default build.
+fn has_command(name: &str) -> bool {
+    let doc: Value = serde_json::from_slice(&run(&["--describe"]).stdout).unwrap();
+    doc["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["name"] == name)
+}
+
+#[test]
+fn an_output_that_was_positional_is_refused_naming_out() {
+    for args in [
+        &["batch", "g.xml", "w.txt", "o.tsv"][..],
+        &["import", "p.fwdata", "o.json"],
+        &["grammar-health", "g.xml", "o.json"],
+        &["why-not", "g.xml", "queries.jsonl", "o.jsonl"],
+        &["phonology-examples", "g.xml", "request.json", "o.json"],
+        &["fst-health", "g.xml", "o.json"],
+        &["coverage", "g.xml", "o.json"],
+        &["plan-diagram", "g.xml", "o.json"],
+        &["make-report", "g.xml", "o.md"],
+        &["recipe-optimize", "g.xml", "w.txt", "outdir"],
+    ] {
+        if !has_command(args[0]) {
+            continue;
+        }
+        assert_usage_error(args, "pass --out <path>");
+    }
+}
+
+#[test]
+fn removed_format_flags_are_refused_naming_their_replacement() {
+    assert_usage_error(
+        &["stats", "g.xml", "--format", "jsonl"],
+        "--json prints JSON Lines rows",
+    );
+    assert_usage_error(
+        &["parse", "g.xml", "w", "--trace", "--trace-format", "json"],
+        "--json writes the trace as JSON",
+    );
+    if has_command("fst-verify") {
+        assert_usage_error(
+            &["fst-verify", "g.xml", "w.txt", "--json", "report.json"],
+            "renamed --report-out",
+        );
+    }
+}
+
+#[test]
+fn the_describe_subcommand_is_refused_and_the_flag_still_works() {
+    assert_usage_error(&["describe"], "pangloss --describe");
+    assert_eq!(run(&["--describe"]).status.code(), Some(0));
 }

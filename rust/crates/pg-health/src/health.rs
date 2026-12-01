@@ -95,7 +95,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// This schema's own version, written into every `HealthReport`. Bump only on a
 /// wire-incompatible change to this module's types.
-pub const HEALTH_SCHEMA_VERSION: u32 = 10;
+pub const HEALTH_SCHEMA_VERSION: u32 = 11;
+/// The `schema` id every health report carries.
+pub const HEALTH_SCHEMA: &str = "pangloss.fst-health";
 
 // Severity + payload-size threshold
 
@@ -572,7 +574,10 @@ fn severity_axis(severity: Severity) -> Option<FindingClass> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[must_use = "a health report that is computed and dropped reports nothing"]
 pub struct HealthReport {
+    /// Always `HEALTH_SCHEMA`.
+    pub schema: String,
     /// This schema's version (`HEALTH_SCHEMA_VERSION`) at the time this report was produced.
+    #[serde(rename = "schemaVersion")]
     pub schema_version: u32,
     /// Every finding for this compilation, in producer order (not sorted or deduplicated by this
     /// type).
@@ -621,6 +626,7 @@ impl HealthReport {
     /// Builds a report stamped with the current `HEALTH_SCHEMA_VERSION`.
     pub fn new(findings: Vec<HealthFinding>) -> Self {
         Self {
+            schema: HEALTH_SCHEMA.to_string(),
             schema_version: HEALTH_SCHEMA_VERSION,
             findings,
         }
@@ -668,11 +674,11 @@ impl HealthReport {
     pub fn from_json(json: &str) -> serde_json::Result<Self> {
         let value: serde_json::Value = serde_json::from_str(json)?;
         let schema_version = value
-            .get("schema_version")
+            .get("schemaVersion")
             .and_then(serde_json::Value::as_u64)
             .ok_or_else(|| {
                 <serde_json::Error as serde::de::Error>::custom(
-                    "health report is missing an unsigned schema_version",
+                    "health report is missing an unsigned schemaVersion",
                 )
             })?;
         if schema_version != u64::from(HEALTH_SCHEMA_VERSION) {

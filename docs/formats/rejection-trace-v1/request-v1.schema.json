@@ -266,8 +266,11 @@
     {
       "type": "object",
       "properties": {
+        "schema": {
+          "const": "pangloss.diagnostic"
+        },
         "schemaVersion": {
-          "const": "pangloss.diagnostic.v1"
+          "const": 2
         },
         "expectedGrammar": {
           "oneOf": [
@@ -372,6 +375,7 @@
         }
       },
       "required": [
+        "schema",
         "schemaVersion"
       ],
       "additionalProperties": false
@@ -382,8 +386,11 @@
         "type": {
           "const": "generation_request"
         },
+        "schema": {
+          "const": "pangloss.diagnostic"
+        },
         "schemaVersion": {
-          "const": "pangloss.diagnostic.v1"
+          "const": 2
         },
         "requestId": {
           "type": "string",
@@ -397,6 +404,7 @@
       },
       "required": [
         "type",
+        "schema",
         "schemaVersion",
         "selector"
       ],

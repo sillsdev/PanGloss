@@ -6,7 +6,7 @@ was captured — not necessarily whatever the linguist has typed into FieldWorks
 
 ## What produced it, and what it is a snapshot of
 
-`grammar.json` is written by `pangloss import <baseline.fwdata> grammar.json`, run once against
+`grammar.json` is written by `pangloss import <baseline.fwdata> --out grammar.json`, run once against
 the Baseline copy that `motif handoff` captured. It is PanGloss's own JSON snapshot format, in
 PanGloss's own camelCase field names — Motif does not invent a competing grammar format, and does
 not write HermitCrab XML into the Handoff. PanGloss's import path (`pg-fwdata` → `pg_snapshot` →

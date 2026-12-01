@@ -10,7 +10,7 @@ The immutable SQLite projection built from this format is specified in
 [`grammar-facts-format.md`](grammar-facts-format.md). It retains the exact Snapshot source digest
 separately from `Snapshot::grammar_hash()` and the compiler-bound model fingerprint.
 
-- **Envelope.** Every document is `{ "format": "pangloss-project", "version": 2, ... }`.
+- **Envelope.** Every document is `{ "schema": "pangloss.snapshot", "schemaVersion": 3, ... }`.
   `Snapshot::from_json` rejects any other format tag or version with a specific error rather
   than a generic parse failure.
 - **Naming.** PanGloss-owned camelCase field names — *not* a mirror of LCM/M3Dump class or

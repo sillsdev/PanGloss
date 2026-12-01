@@ -7,6 +7,7 @@
         "phonology-examples",
         "{scratch}/kat-snapshot.json",
         "{scratch}/request.json",
+        "--out",
         "{scratch}/result.json"
       ],
       "exits": [
@@ -83,7 +84,8 @@
                 "workSteps": "integer"
               }
             ],
-            "version": 2
+            "schema": "pangloss.phonology-examples",
+            "schemaVersion": 3
           }
         }
       },
@@ -93,7 +95,7 @@
       "motifSource": "src/SIL.Motif.Host/PanGloss/PanGlossRequest.cs PhonologyExamples.AddArguments and PhonologyInvocationInputs.cs",
       "name": "phonology-examples",
       "writeFiles": {
-        "request.json": "{\"version\":2,\"limits\":{\"workCap\":5000000,\"timeoutMs\":10000},\"examples\":[{\"id\":\"e1\",\"context\":{\"kind\":\"fwdataEntry\",\"entryGuid\":\"00000000-0000-0000-0000-000000000030\",\"msaGuid\":\"00000000-0000-0000-0000-000000000032\",\"msaClass\":\"MoStemMsa\"},\"underlying\":\"kat\",\"expected\":[\"kad\"]}]}"
+        "request.json": "{\"schemaVersion\":2,\"limits\":{\"workCap\":5000000,\"timeoutMs\":10000},\"examples\":[{\"id\":\"e1\",\"context\":{\"kind\":\"fwdataEntry\",\"entryGuid\":\"00000000-0000-0000-0000-000000000030\",\"msaGuid\":\"00000000-0000-0000-0000-000000000032\",\"msaClass\":\"MoStemMsa\"},\"underlying\":\"kat\",\"expected\":[\"kad\"]}]}"
       }
     }
   ]

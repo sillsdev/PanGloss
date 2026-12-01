@@ -19,7 +19,7 @@ Start with a representative UTF-8 word list containing one form per line. Use an
 the collection and reporting commands unambiguously share the same data:
 
 ```powershell
-pangloss batch <grammar> <words.txt> out.tsv --stats --threads 1 --word-timeout-ms 1000 --cache <cache.sqlite3>
+pangloss batch <grammar> <words.txt> --out out.tsv --stats --threads 1 --word-timeout-ms 1000 --cache <cache.sqlite3>
 ```
 
 `<grammar>` may be a `.fwdata`, PanGloss snapshot `.json`, or HermitCrab `.xml` file. Statistics are
@@ -86,7 +86,7 @@ For callers that retain word timing and correctness measurements in SQLite, use 
 Motif's `ParseTime, Correctness` Trial scope already uses the TSV and analyses sidecar directly.
 
 ```text
-pangloss batch <grammar> <words.txt> out.tsv --stats --stats-profile word-only --cache <words.sqlite3> --analyses analyses.jsonl
+pangloss batch <grammar> <words.txt> --out out.tsv --stats --stats-profile word-only --cache <words.sqlite3> --analyses analyses.jsonl
 pangloss stats <grammar> --cache <words.sqlite3> --group word
 ```
 
@@ -102,7 +102,7 @@ Read that default path with `stats --stats-profile word-only --group word`.
 For a smaller cache when only object costs are needed, opt in with `--stats-compact`:
 
 ```text
-pangloss batch <grammar> <words.txt> out.tsv --stats --stats-compact --cache <compact.sqlite3>
+pangloss batch <grammar> <words.txt> --out out.tsv --stats --stats-compact --cache <compact.sqlite3>
 ```
 
 Compact caches use schema version **14**; the default full cache keeps version **13** and its
@@ -150,7 +150,7 @@ surface-mismatch counter can appear in synthesis without a lexical-entry synthes
 Zero measured time means the supported path did not run in that selection (or rounded to
 zero), not that the category is unsupported.
 
-`parse --trace --trace-format json --trace-details` also reports each category's
+`parse --trace --json --trace-details` also reports each category's
 `analysisSelfElapsedNs` and `synthesisSelfElapsedNs`. Under `search`, `timedNs` sums the
 disjoint object self-times and `unattributedNs` is the remainder of `elapsedNs`. The
 remainder includes segmentation, search orchestration, validation, result assembly, and
@@ -221,7 +221,7 @@ pangloss stats <grammar> --cache <cache.sqlite3> --group object --kind morph_rul
 segments examined, `work_steps` adds up: with no filter, the object rows plus the unattributed
 remainder equal the words' total work.
 
-`--group object` and `--group allomorph` end with a `words` column (and a `words` field in `--format jsonl`):
+`--group object` and `--group allomorph` end with a `words` column (and a `words` field in `--json`):
 the number of distinct input words in which the object, or the object's allomorph, has at least one use.
 `uses` counts appearances, so a word with two readings that both use an object adds 2 to `uses` and 1 to
 `words`. It is `-` wherever `uses` is (named allomorphs of a morphological rule, kinds that record no uses)
@@ -246,13 +246,13 @@ Run `pangloss stats` without arguments for the complete current option list.
 Select one report orientation when producing JSON Lines:
 
 ```powershell
-pangloss stats <grammar> --cache <cache.sqlite3> --group object --kind morph_rule --format jsonl --out stats.jsonl
+pangloss stats <grammar> --cache <cache.sqlite3> --group object --kind morph_rule --json --out stats.jsonl
 ```
 
 The first line is metadata containing run identity, filters, totals, and unavailable-measurement
 explanations. Each following line is one report row. Unavailable measurements are JSON `null`; do not
 coerce them to zero. A single output file cannot contain the multi-orientation default view, so
-`--format jsonl` and `--out` require an explicit `--group`.
+`--json` and `--out` require an explicit `--group`.
 
 ## 5. Interpret the numbers safely
 

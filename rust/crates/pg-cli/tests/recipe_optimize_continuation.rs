@@ -91,6 +91,7 @@ fn optimize(tag: &str, extra: &[String]) -> Run {
         "recipe-optimize".to_owned(),
         grammar.to_str().unwrap().to_owned(),
         words.to_str().unwrap().to_owned(),
+        "--out".to_owned(),
         out.to_str().unwrap().to_owned(),
         "--seed".to_owned(),
         "7".to_owned(),

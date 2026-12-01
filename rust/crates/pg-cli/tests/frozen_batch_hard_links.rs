@@ -18,6 +18,7 @@ fn frozen_batch(grammar: &Path, words: &Path, out: &Path, cache: &Path, manifest
         .arg("batch")
         .arg(grammar)
         .arg(words)
+        .arg("--out")
         .arg(out)
         .args(["--stats", "--cache"])
         .arg(cache)

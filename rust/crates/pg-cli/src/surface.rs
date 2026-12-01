@@ -16,6 +16,15 @@ pub(crate) struct FlagSpec {
     pub(crate) summary: &'static str,
 }
 
+/// The shared `--out <path>` row: a command's main output, stdout when absent.
+const fn out(summary: &'static str) -> FlagSpec {
+    FlagSpec {
+        name: "--out",
+        takes_value: true,
+        summary,
+    }
+}
+
 /// One subcommand row: identity, help text, visibility, and its declared positional/flag surface.
 pub(crate) struct CommandSpec {
     pub(crate) name: &'static str,
@@ -168,7 +177,9 @@ fn dispatch_compile_worker_child(args: &[String]) -> ExitCode {
 
 /// The top-level identity and command document printed by `pangloss --describe`.
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Describe {
+    schema: &'static str,
     schema_version: u32,
     binary: &'static str,
     facts: FactsDescribe,
@@ -217,7 +228,7 @@ struct CommandOut {
     positionals: &'static [&'static str],
     flags: Vec<FlagOut>,
     level: Level,
-    output_schema: &'static [&'static str],
+    output_schema: &'static [crate::formats::Format],
     exit_codes: Vec<ExitCodeOut>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     error_codes: Vec<&'static str>,
@@ -291,20 +302,21 @@ struct FactsDescribe {
     format: &'static str,
     schema_version: u32,
     application_id: i64,
-    context_format: &'static str,
-    context_version: u32,
+    context_schema: &'static str,
+    context_schema_version: u32,
     stats_manifest_version: u32,
 }
 
 /// The `--describe` document version; additive capabilities such as `interfaces.batchTsv` do not change it.
-pub(crate) const DESCRIBE_SCHEMA_VERSION: u32 = 1;
+pub(crate) const DESCRIBE_SCHEMA_VERSION: u32 = 2;
 
 /// Wire-protocol versions this binary speaks, so a host can gate on them before launching a mode.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct InterfacesDescribe {
-    serve_protocol: u32,
-    batch_tsv: u32,
+    /// The serve stream's declared format; its `ready` line carries the same `schema` and `schemaVersion`.
+    serve: crate::formats::Format,
+    batch_tsv: crate::formats::Format,
     diagnostic: serde_json::Value,
     why_not: WhyNotDescribe,
     serve_ops: serde_json::Value,
@@ -327,8 +339,8 @@ struct WhyNotDescribe {
 
 fn interfaces() -> InterfacesDescribe {
     InterfacesDescribe {
-        serve_protocol: crate::serve::SERVE_PROTOCOL_VERSION,
-        batch_tsv: crate::BATCH_TSV_VERSION,
+        serve: crate::formats::SERVE,
+        batch_tsv: crate::formats::BATCH_TSV,
         diagnostic: crate::diagnostic::describe(),
         why_not: WhyNotDescribe {
             schema: pg_parse::why_not::SCHEMA,
@@ -354,14 +366,15 @@ fn interfaces() -> InterfacesDescribe {
 
 fn describe_doc() -> Describe {
     Describe {
+        schema: crate::formats::DESCRIBE.schema,
         schema_version: DESCRIBE_SCHEMA_VERSION,
         binary: "pangloss",
         facts: FactsDescribe {
             format: pg_facts::FACT_FORMAT,
             schema_version: pg_facts::FACT_SCHEMA_VERSION,
             application_id: pg_facts::APPLICATION_ID,
-            context_format: pg_facts::FACTS_CONTEXT_FORMAT,
-            context_version: pg_facts::FACTS_CONTEXT_VERSION,
+            context_schema: pg_facts::FACTS_CONTEXT_SCHEMA,
+            context_schema_version: pg_facts::FACTS_CONTEXT_SCHEMA_VERSION,
             stats_manifest_version: pg_facts::STATS_MANIFEST_FORMAT_VERSION,
         },
         interfaces: interfaces(),
@@ -372,13 +385,19 @@ fn describe_doc() -> Describe {
 
 /// Prints `COMMANDS` as JSON, hidden rows marked `"hidden": true` rather than omitted.
 pub(crate) fn run_describe(args: &[String]) -> ExitCode {
-    let result = crate::cli_args::parse("describe", args).and_then(|_| {
-        let json = serde_json::to_string_pretty(&describe_doc())
-            .map_err(|e| format!("serialize surface: {e}"))?;
-        println!("{json}");
-        Ok(())
-    });
-    crate::cli_error::finish("describe", args, result)
+    if let Some(extra) = args.first() {
+        return top_usage_error(&format!("--describe takes no arguments, got `{extra}`"));
+    }
+    match serde_json::to_string_pretty(&describe_doc()) {
+        Ok(json) => {
+            println!("{json}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("pangloss: serialize surface: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 const ANALYZE_TEXT_FLAGS: &[FlagSpec] = &[
@@ -431,6 +450,7 @@ const ANALYZE_TEXT_FLAGS: &[FlagSpec] = &[
 ];
 
 const BATCH_FLAGS: &[FlagSpec] = &[
+    out("the batch TSV path (default stdout); --start resumes by appending to it, so it needs --out"),
     crate::diagnostic::FLAGS[0],
     crate::diagnostic::FLAGS[1],
     crate::diagnostic::FLAGS[2],
@@ -482,12 +502,12 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--retire",
         takes_value: true,
-        summary: "comma-separated entry or allomorph guids: what-if-retire; parse with them deleted in memory and write one pangloss-retire/v1 row per word to --retire-out; needs a .fwdata, .fwbackup or snapshot .json grammar",
+        summary: "comma-separated entry or allomorph guids: what-if-retire; parse with them deleted in memory and write one pangloss.retire row per word to --retire-out; needs a .fwdata, .fwbackup or snapshot .json grammar",
     },
     FlagSpec {
         name: "--retire-out",
         takes_value: true,
-        summary: "the pangloss-retire/v1 JSONL report path for --retire; <out.tsv> is not written",
+        summary: "the pangloss.retire JSONL report path for --retire; no batch TSV is written",
     },
     FlagSpec {
         name: "--without",
@@ -576,6 +596,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
 ];
 
 const WHY_NOT_FLAGS: &[FlagSpec] = &[
+    out("the suite form only: write the answer lines (JSONL) to this path (default stdout)"),
     FlagSpec {
         name: "--expect",
         takes_value: true,
@@ -599,7 +620,7 @@ const WHY_NOT_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--json",
         takes_value: false,
-        summary: "write the pangloss.whynot.v1 report (docs/formats/why-not.md)",
+        summary: "write the pangloss.whynot report (docs/formats/why-not.md)",
     },
     FlagSpec {
         name: "--work-cap",
@@ -716,9 +737,9 @@ const PARSE_FLAGS: &[FlagSpec] = &[
         summary: "trace to stdout, or to a file with --trace=<file>",
     },
     FlagSpec {
-        name: "--trace-format",
-        takes_value: true,
-        summary: "text|json (default text)",
+        name: "--json",
+        takes_value: false,
+        summary: "write the trace as JSON instead of text (requires --trace)",
     },
     FlagSpec {
         name: "--rule-costs",
@@ -728,7 +749,7 @@ const PARSE_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--trace-details",
         takes_value: false,
-        summary: "emit the opt-in Try-a-Word-style JSON envelope (requires JSON tracing)",
+        summary: "emit the opt-in Try-a-Word-style JSON envelope (requires --trace and --json)",
     },
     FlagSpec {
         name: "--gloss",
@@ -752,9 +773,10 @@ const PARSE_FLAGS: &[FlagSpec] = &[
     },
 ];
 
-const IMPORT_FLAGS: &[FlagSpec] = &[];
+const IMPORT_FLAGS: &[FlagSpec] = &[out("write the snapshot JSON to this path (default stdout)")];
 
-const PHONOLOGY_EXAMPLES_FLAGS: &[FlagSpec] = &[];
+const PHONOLOGY_EXAMPLES_FLAGS: &[FlagSpec] =
+    &[out("write the result JSON to this path (default stdout)")];
 
 const EXPORT_HC_XML_FLAGS: &[FlagSpec] = &[
     FlagSpec {
@@ -804,6 +826,7 @@ const FACTS_FLAGS: &[FlagSpec] = &[
 ];
 #[cfg(feature = "foma-tools")]
 const FST_HEALTH_FLAGS: &[FlagSpec] = &[
+    out("write the health JSON to this path (default stdout)"),
     FlagSpec {
         name: "--fst-strategy",
         takes_value: true,
@@ -854,9 +877,9 @@ const FST_VERIFY_FLAGS: &[FlagSpec] = &[
         summary: "per-word TSV output (default stdout)",
     },
     FlagSpec {
-        name: "--json",
+        name: "--report-out",
         takes_value: true,
-        summary: "JSON totals, identities and per-word verdicts",
+        summary: "write the JSON report (totals, identities and per-word verdicts) to this path",
     },
     FlagSpec {
         name: "--work-cap",
@@ -936,6 +959,7 @@ const FST_VERIFY_FLAGS: &[FlagSpec] = &[
 ];
 
 const GRAMMAR_HEALTH_FLAGS: &[FlagSpec] = &[
+    out("write the health JSON to this path (default stdout)"),
     #[cfg(feature = "foma-tools")]
     FlagSpec {
         name: "--fst-strategy",
@@ -1038,6 +1062,7 @@ const GRAMMAR_HEALTH_FLAGS: &[FlagSpec] = &[
 
 #[cfg(feature = "foma-tools")]
 const COVERAGE_FLAGS: &[FlagSpec] = &[
+    out("write the canonical JSON to this path (default: the human-readable summary on stdout, or JSON with --json)"),
     FlagSpec {
         name: "--json",
         takes_value: false,
@@ -1052,6 +1077,7 @@ const COVERAGE_FLAGS: &[FlagSpec] = &[
 
 #[cfg(feature = "foma-tools")]
 const PLAN_DIAGRAM_FLAGS: &[FlagSpec] = &[
+    out("write the diagram or JSON to this path (default stdout)"),
     FlagSpec {
         name: "--json",
         takes_value: false,
@@ -1072,6 +1098,7 @@ const PLAN_DIAGRAM_FLAGS: &[FlagSpec] = &[
 
 #[cfg(all(feature = "foma-tools", feature = "developer-tools"))]
 const MAKE_REPORT_FLAGS: &[FlagSpec] = &[
+    out("write the markdown report to this path (default stdout)"),
     FlagSpec {
         name: "--pack",
         takes_value: true,
@@ -1090,6 +1117,7 @@ const MAKE_REPORT_FLAGS: &[FlagSpec] = &[
 ];
 #[cfg(all(feature = "foma-tools", not(feature = "developer-tools")))]
 const MAKE_REPORT_FLAGS: &[FlagSpec] = &[
+    out("write the markdown report to this path (default stdout)"),
     FlagSpec {
         name: "--pack",
         takes_value: true,
@@ -1177,9 +1205,9 @@ const STATS_FLAGS: &[FlagSpec] = &[
         summary: "one section per kind, each with its share of the run's total time",
     },
     FlagSpec {
-        name: "--format",
-        takes_value: true,
-        summary: "text|jsonl (default text)",
+        name: "--json",
+        takes_value: false,
+        summary: "print JSON Lines rows (a meta line, then one row per result; requires --group) instead of the text table",
     },
     FlagSpec {
         name: "--cache",
@@ -1195,6 +1223,7 @@ const STATS_FLAGS: &[FlagSpec] = &[
 
 #[cfg(feature = "foma-tools")]
 const RECIPE_OPTIMIZE_FLAGS: &[FlagSpec] = &[
+    out("the directory the search writes its report and artifacts to (required)"),
     FlagSpec {
         name: "--seed",
         takes_value: true,
@@ -1338,7 +1367,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         name: "batch",
         summary: "Parse every word in a word list against a grammar and write a batch TSV.",
         hidden: false,
-        positionals: &["grammar", "words.txt", "out.tsv"],
+        positionals: &["grammar", "words.txt"],
         flags: BATCH_FLAGS,
         handler: dispatch_batch,
     },
@@ -1385,9 +1414,9 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "why-not",
-        summary: "Explain why a word is not parsed along given morph candidates: the first failing constraint, typed; or run a JSONL suite of such queries (`why-not <grammar> <queries.jsonl> <output.jsonl>`).",
+        summary: "Explain why a word is not parsed along given morph candidates: the first failing constraint, typed; or run a JSONL suite of such queries (`why-not <grammar> <queries.jsonl> [--out <output.jsonl>]`).",
         hidden: false,
-        positionals: &["grammar", "word|queries.jsonl", "output.jsonl?"],
+        positionals: &["grammar", "word|queries.jsonl"],
         flags: WHY_NOT_FLAGS,
         handler: dispatch_why_not,
     },
@@ -1403,7 +1432,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         name: "import",
         summary: "Import a FieldWorks .fwdata project into a pg-snapshot JSON file.",
         hidden: false,
-        positionals: &["project.fwdata", "out.json"],
+        positionals: &["project.fwdata"],
         flags: IMPORT_FLAGS,
         handler: dispatch_import,
     },
@@ -1428,7 +1457,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         name: "fst-health",
         summary: "Run grammar-only FST characterization and write a HealthReport.",
         hidden: false,
-        positionals: &["grammar", "out.json?"],
+        positionals: &["grammar"],
         flags: FST_HEALTH_FLAGS,
         handler: dispatch_fst_health,
     },
@@ -1445,7 +1474,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         name: "grammar-health",
         summary: "Run the ported hc-* HermitCrab grammar-authoring checks and print the findings.",
         hidden: false,
-        positionals: &["grammar", "out.json?"],
+        positionals: &["grammar"],
         flags: GRAMMAR_HEALTH_FLAGS,
         handler: dispatch_grammar_health,
     },
@@ -1455,7 +1484,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         summary:
             "Report capability/conformance coverage over the registered characteristic ledger.",
         hidden: false,
-        positionals: &["out.json?"],
+        positionals: &[],
         flags: COVERAGE_FLAGS,
         handler: dispatch_coverage,
     },
@@ -1464,7 +1493,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         name: "plan-diagram",
         summary: "Render a grammar's compiled Plan as JSON or a mermaid diagram.",
         hidden: false,
-        positionals: &["grammar", "out?"],
+        positionals: &["grammar"],
         flags: PLAN_DIAGRAM_FLAGS,
         handler: dispatch_plan_diagram,
     },
@@ -1473,7 +1502,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         name: "make-report",
         summary: "Compose a markdown readiness report from an already-built artifact.",
         hidden: false,
-        positionals: &["grammar", "out.md"],
+        positionals: &["grammar"],
         flags: MAKE_REPORT_FLAGS,
         handler: dispatch_make_report,
     },
@@ -1498,7 +1527,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         summary:
             "Measure ordered phonology with a bounded, versioned JSON request under exact lexical context.",
         hidden: false,
-        positionals: &["grammar", "request.json", "out.json?"],
+        positionals: &["grammar", "request.json"],
         flags: PHONOLOGY_EXAMPLES_FLAGS,
         handler: dispatch_phonology_examples,
     },
@@ -1507,24 +1536,16 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         name: "recipe-optimize",
         summary: "Search backend recipe candidates for a grammar under a fixed evidence budget.",
         hidden: false,
-        positionals: &["grammar", "words.txt", "out-dir"],
+        positionals: &["grammar", "words.txt"],
         flags: RECIPE_OPTIMIZE_FLAGS,
         handler: dispatch_recipe_optimize,
-    },
-    CommandSpec {
-        name: "describe",
-        summary: "Print this CLI's subcommand/flag surface as machine-readable JSON.",
-        hidden: false,
-        positionals: &[],
-        flags: &[],
-        handler: run_describe,
     },
     #[cfg(feature = "foma-tools")]
     CommandSpec {
         name: "__recipe-optimize-child",
         summary: "Internal recipe-optimize worker process; not for direct use.",
         hidden: true,
-        positionals: &["grammar", "words.txt", "out-dir"],
+        positionals: &["grammar", "words.txt"],
         flags: RECIPE_OPTIMIZE_FLAGS,
         handler: dispatch_recipe_optimize_child,
     },

@@ -589,7 +589,7 @@ fn cli_plain_and_ordinary_trace_report_owner_completion_status() {
             if trace {
                 command
                     .arg(format!("--trace={}", trace_path.display()))
-                    .args(["--trace-format", "json"]);
+                    .args(["--json"]);
             }
             let output = command.output().unwrap();
             let stderr = String::from_utf8_lossy(&output.stderr);

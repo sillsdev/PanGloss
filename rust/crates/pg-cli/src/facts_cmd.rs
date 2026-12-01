@@ -67,7 +67,14 @@ pub(crate) fn run_facts(args: &[String]) -> ExitCode {
         Err(error) => return fail(error.code(), &error.to_string()),
     };
     if parsed.json {
-        match serde_json::to_string_pretty(&result) {
+        let document = serde_json::to_value(&result).map(|value| {
+            crate::formats::stamp(
+                value,
+                crate::formats::FACTS_RESULT,
+                &[("schemaVersion", "factsSchemaVersion")],
+            )
+        });
+        match document.and_then(|value| serde_json::to_string_pretty(&value)) {
             Ok(json) => println!("{json}"),
             Err(error) => return fail("facts_write_failed", &error.to_string()),
         }

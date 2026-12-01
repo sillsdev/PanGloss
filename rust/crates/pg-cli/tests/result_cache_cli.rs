@@ -37,6 +37,7 @@ fn batch(s: &Scratch, extra: &[String], env: &[(&str, &str)]) -> Output {
         .arg("batch")
         .arg(&s.grammar)
         .arg(&s.words)
+        .arg("--out")
         .arg(&s.out)
         .args(extra);
     for (key, value) in env {

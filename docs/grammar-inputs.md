@@ -28,10 +28,10 @@ is taken.
 To write the intermediate snapshot for inspection or faster reloads:
 
 ```
-pangloss import <project.fwdata> <out.json>
+pangloss import <project.fwdata> --out <out.json>
 ```
 
-`pangloss grammar-health <project.fwdata> <report.json> --snapshot-out <out.json>` (optionally with
+`pangloss grammar-health <project.fwdata> --out <report.json> --snapshot-out <out.json>` (optionally with
 `--facts-out`/`--facts-context`) writes that same snapshot, and the `facts` database, from the one
 import that also yields the health report.
 

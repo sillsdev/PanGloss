@@ -86,6 +86,7 @@ fn command_fst_analysis_is_explicit_and_feature_gated() {
     fs::write(&input, CLEAN_GRAMMAR_XML).unwrap();
     let args = [
         input.display().to_string(),
+        "--out".to_string(),
         output.display().to_string(),
         "--fst".to_string(),
         "--stored-analyses=off".to_string(),
@@ -110,7 +111,10 @@ fn clean_grammar_serializes_to_an_empty_versioned_report() {
     assert!(report.is_empty());
     let json = render_json(&report).expect("empty diagnostics serialize");
     let report_value: serde_json::Value = serde_json::from_str(&json).expect("versioned report");
-    assert_eq!(report_value["schema_version"], 5);
+    assert_eq!(
+        report_value["schemaVersion"],
+        pg_grammar::grammar_health::GRAMMAR_HEALTH_SCHEMA_VERSION
+    );
     assert!(report_value["diagnostics"].is_array());
     assert_eq!(
         render_level_counts(&report),
@@ -124,7 +128,10 @@ fn json_is_versioned_by_default() {
     let report = check_grammar_health(&g, None).expect("clean grammar checks");
     let json = render_json(&report).expect("structured diagnostics serialize");
     let value: serde_json::Value = serde_json::from_str(&json).expect("structured JSON");
-    assert_eq!(value["schema_version"], 5);
+    assert_eq!(
+        value["schemaVersion"],
+        pg_grammar::grammar_health::GRAMMAR_HEALTH_SCHEMA_VERSION
+    );
     assert!(value["diagnostics"].is_array());
 }
 
@@ -139,6 +146,7 @@ fn command_emits_versioned_json_by_default() {
 
     let error = run_grammar_health(&[
         grammar_path.to_string_lossy().into_owned(),
+        "--out".to_string(),
         output_path.to_string_lossy().into_owned(),
     ])
     .expect_err("a partial morpheme fails the command");
@@ -146,7 +154,10 @@ fn command_emits_versioned_json_by_default() {
     let report: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&output_path).expect("read output"))
             .expect("the report is still written");
-    assert_eq!(report["schema_version"], 5);
+    assert_eq!(
+        report["schemaVersion"],
+        pg_grammar::grammar_health::GRAMMAR_HEALTH_SCHEMA_VERSION
+    );
     assert!(report["diagnostics"].is_array());
     assert_eq!(report["diagnostics"][0]["level"], "error");
     assert_eq!(report["diagnostics"].as_array().unwrap().len(), 1);
@@ -189,6 +200,7 @@ fn command_includes_import_warnings_and_infers_fwdata_project() {
 
     run_grammar_health(&[
         grammar_path.to_string_lossy().into_owned(),
+        "--out".to_string(),
         output_path.to_string_lossy().into_owned(),
     ])
     .expect("provisional letters keep the fixture runnable");
@@ -196,7 +208,10 @@ fn command_includes_import_warnings_and_infers_fwdata_project() {
         serde_json::from_str(&fs::read_to_string(&output_path).expect("read output"))
             .expect("the report is still written");
 
-    assert_eq!(report["schema_version"], 5);
+    assert_eq!(
+        report["schemaVersion"],
+        pg_grammar::grammar_health::GRAMMAR_HEALTH_SCHEMA_VERSION
+    );
     let error_count = report["diagnostics"]
         .as_array()
         .expect("diagnostics array")
@@ -254,6 +269,7 @@ fn command_includes_import_warnings_and_infers_fwdata_project() {
     let named_output_path = scratch.join("named-report.json");
     run_grammar_health(&[
         grammar_path.to_string_lossy().into_owned(),
+        "--out".to_string(),
         named_output_path.to_string_lossy().into_owned(),
         "--fw-project".to_string(),
         "  Chosen Project  ".to_string(),
@@ -280,6 +296,7 @@ fn command_includes_import_warnings_and_infers_fwdata_project() {
     fs::write(&control_path, snapshot.to_json()).unwrap();
     let error = run_grammar_health(&[
         control_path.to_string_lossy().into_owned(),
+        "--out".to_string(),
         control_output.to_string_lossy().into_owned(),
     ])
     .expect_err("an unclassifiable control still refuses the grammar");
@@ -370,6 +387,7 @@ fn run_stored_analysis_health_at(
     .expect("write stored-analysis project");
     let mut args = vec![
         project_path.to_string_lossy().into_owned(),
+        "--out".to_string(),
         output_path.to_string_lossy().into_owned(),
     ];
     args.extend(extra_args.iter().map(|arg| arg.to_string()));
@@ -1310,6 +1328,7 @@ fn fatal_conversion_issues_are_written_as_health_findings() {
     fs::write(&path, snapshot.to_json()).unwrap();
     let error = run_grammar_health(&[
         path.to_string_lossy().into_owned(),
+        "--out".to_string(),
         output.to_string_lossy().into_owned(),
     ])
     .expect_err("fatal conversion must remain a failure");
@@ -1333,6 +1352,7 @@ fn invalid_xml_is_reported_before_grammar_health_returns_failure() {
     fs::write(&path, "<HermitCrabInput>").unwrap();
     run_grammar_health(&[
         path.to_string_lossy().into_owned(),
+        "--out".to_string(),
         output.to_string_lossy().into_owned(),
     ])
     .expect_err("the invalid grammar remains unusable");
@@ -1358,6 +1378,7 @@ fn fst_switch_and_auto_order_are_reachable_from_grammar_health() {
     .unwrap();
     run_grammar_health(&[
         input.to_string_lossy().into_owned(),
+        "--out".to_string(),
         output.to_string_lossy().into_owned(),
         "--fst".into(),
         "--fst-strategy=auto".into(),

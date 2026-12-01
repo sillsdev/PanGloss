@@ -46,9 +46,16 @@ fn production_commands_reject_developer_flags_as_unknown_options() {
     for flag in DEVELOPER_FLAGS.into_iter().chain(REMOVED_FLAGS) {
         for args in [
             vec!["parse", "missing.xml", "word", flag],
-            vec!["batch", "missing.xml", "words.txt", "out.tsv", flag],
+            vec![
+                "batch",
+                "missing.xml",
+                "words.txt",
+                "--out",
+                "out.tsv",
+                flag,
+            ],
             #[cfg(feature = "foma-tools")]
-            vec!["make-report", "missing.xml", "out.md", flag],
+            vec!["make-report", "missing.xml", "--out", "out.md", flag],
         ] {
             let output = pangloss(&args);
             let text = combined_output(&output);
@@ -64,7 +71,13 @@ fn production_commands_reject_developer_flags_as_unknown_options() {
 #[cfg(feature = "developer-tools")]
 #[test]
 fn developer_build_accepts_flags_without_building_a_grammar() {
-    let args = ["make-report", "missing.xml", "out.md", "--allow-unproven"];
+    let args = [
+        "make-report",
+        "missing.xml",
+        "--out",
+        "out.md",
+        "--allow-unproven",
+    ];
     let output = pangloss(&args);
     let text = combined_output(&output);
     assert!(
@@ -80,9 +93,16 @@ fn developer_build_rejects_removed_flags_on_all_commands() {
     for flag in REMOVED_FLAGS {
         for args in [
             vec!["parse", "missing.xml", "word", flag],
-            vec!["batch", "missing.xml", "words.txt", "out.tsv", flag],
+            vec![
+                "batch",
+                "missing.xml",
+                "words.txt",
+                "--out",
+                "out.tsv",
+                flag,
+            ],
             #[cfg(feature = "foma-tools")]
-            vec!["make-report", "missing.xml", "out.md", flag],
+            vec!["make-report", "missing.xml", "--out", "out.md", flag],
         ] {
             let output = pangloss(&args);
             let text = combined_output(&output);

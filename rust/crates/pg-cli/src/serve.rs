@@ -15,7 +15,7 @@ use serde_json::{json, Map, Value};
 use crate::rich_trace;
 
 /// The serve protocol version; bump only for an incompatible wire change.
-pub(crate) const SERVE_PROTOCOL_VERSION: u32 = 2;
+pub(crate) const SERVE_PROTOCOL_VERSION: u32 = 3;
 
 /// Wall-clock milliseconds of the snapshot read (json) or fwdata import, recorded by the grammar loader for `--timing`.
 pub(crate) static IMPORT_MS: AtomicU64 = AtomicU64::new(0);
@@ -112,7 +112,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
     let opts = morpher.project_parse_options();
     let load_ms = load_started.elapsed().as_millis() as u64;
 
-    let mut ready = json!({"type": "ready", "protocol": SERVE_PROTOCOL_VERSION, "loadMs": load_ms});
+    let mut ready = json!({"type": "ready", "schema": crate::formats::SERVE.schema, "schemaVersion": SERVE_PROTOCOL_VERSION, "loadMs": load_ms});
     if parsed.timing {
         ready["timing"] = json!({
             "importMs": IMPORT_MS.load(Ordering::Relaxed),
@@ -448,7 +448,7 @@ pub(crate) fn describe_parse() -> Value {
     })
 }
 
-/// The same work `pangloss parse` does after loading. `traceDetails: true` is `parse <p> <w> --trace --trace-format json --trace-details`; `false` is `parse <p> <w> --trace --trace-format json`, minus the rule-trace tree unless `rule_trace`. `result` is the cold stdout: a JSON document, or the verbatim text for `false`.
+/// The same work `pangloss parse` does after loading. `traceDetails: true` is `parse <p> <w> --trace --json --trace-details`; `false` is `parse <p> <w> --trace --json`, minus the rule-trace tree unless `rule_trace`. `result` is the cold stdout: a JSON document, or the verbatim text for `false`.
 fn parse_word(
     ctx: &Context,
     word: &str,

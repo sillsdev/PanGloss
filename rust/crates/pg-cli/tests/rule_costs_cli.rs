@@ -1,4 +1,4 @@
-//! `parse --rule-costs`, the `serve` `ruleCosts` field and trace-details v6: the per-object `work_steps` rows of one word, on a grammar whose alpha deletion rule feeds itself so a low work cap stops the word inside that rule (#390).
+//! `parse --rule-costs`, the `serve` `ruleCosts` field and trace-details: the per-object `work_steps` rows of one word, on a grammar whose alpha deletion rule feeds itself so a low work cap stops the word inside that rule (#390).
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -166,17 +166,19 @@ fn serve_parse_returns_rule_costs_only_when_asked_and_leaves_work_steps_alone() 
     assert_eq!(two["ruleCosts"]["objects"].as_array().unwrap().len(), 2);
     assert_eq!(traced["ruleCosts"]["workSteps"], traced["workSteps"]);
     let doc = &details["result"];
-    assert_eq!(doc["schemaVersion"], "pangloss.trace-details.v6");
+    assert_eq!(doc["schema"], "pangloss.trace-details");
+    assert_eq!(doc["schemaVersion"], 7);
     assert_stopped_in_the_alpha_rule(&doc["ruleCosts"]);
     assert_eq!(
         doc["ruleCosts"]["workSteps"], doc["search"]["workSteps"],
         "{doc}"
     );
     let default_doc = &plain_details["result"];
-    assert_eq!(default_doc["schemaVersion"], "pangloss.trace-details.v5");
+    assert_eq!(default_doc["schema"], "pangloss.trace-details");
+    assert_eq!(default_doc["schemaVersion"], 7);
     assert_eq!(
         default_doc["provenance"]["parser"]["traceProfile"],
-        "pangloss.trace-details.v5"
+        "pangloss.trace-details"
     );
     assert!(default_doc.get("ruleCosts").is_none(), "{default_doc}");
     assert!(plain_details.get("ruleCosts").is_none());
@@ -211,7 +213,7 @@ fn cli_stderr(extra: &[&str]) -> String {
 }
 
 #[test]
-fn cli_trace_details_is_v5_unless_rule_costs_are_requested() {
+fn cli_trace_details_carries_rule_costs_only_when_requested() {
     let details = |extra: &[&str]| -> Value {
         let output = Command::new(BIN)
             .args([
@@ -219,7 +221,7 @@ fn cli_trace_details_is_v5_unless_rule_costs_are_requested() {
                 &grammar(),
                 WORD,
                 "--trace",
-                "--trace-format=json",
+                "--json",
                 "--trace-details",
             ])
             .args(extra)
@@ -228,10 +230,11 @@ fn cli_trace_details_is_v5_unless_rule_costs_are_requested() {
         serde_json::from_slice(&output.stdout).unwrap()
     };
     let default = details(&[]);
-    assert_eq!(default["schemaVersion"], "pangloss.trace-details.v5");
+    assert_eq!(default["schema"], "pangloss.trace-details");
+    assert_eq!(default["schemaVersion"], 7);
     assert!(default.get("ruleCosts").is_none());
     let costs = details(&["--rule-costs=3"]);
-    assert_eq!(costs["schemaVersion"], "pangloss.trace-details.v6");
+    assert_eq!(costs["schemaVersion"], 7);
     assert_eq!(costs["ruleCosts"]["topN"], 3);
     assert_eq!(
         costs["ruleCosts"]["workSteps"],

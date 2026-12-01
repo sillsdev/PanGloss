@@ -1,5 +1,6 @@
 //! The value type, default, level, output schema and exit codes `pangloss --describe` declares beyond a flag or command name.
 
+use crate::formats::{self as f, Format};
 use serde::Serialize;
 
 /// How settled a flag, command or env var is, as in `docs/formats/INTERFACES.md`.
@@ -119,7 +120,6 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("generate", "--out" | "--append" | "--max-rows" | "--start-line" | "--trace-all") => {
             at(by_name(flag)?, Level::Experimental)
         }
-        ("fst-verify" | "fst-health", "--json") => PATH,
         _ => return None,
     };
     Some(d)
@@ -132,9 +132,8 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         "--out" | "--analyses" | "--retire-out" | "--cache" | "--stats-manifest" | "--context"
         | "--stats" | "--snapshot-out" | "--facts-out" | "--facts-context" | "--profile"
         | "--grammar" | "--pack" | "--policy" | "--request" | "--requests" | "--attested"
-        | "--realize-map" | "--targets" | "--counts-out" | "--trace-rejections" | "--project" => {
-            PATH
-        }
+        | "--realize-map" | "--targets" | "--counts-out" | "--trace-rejections" | "--project"
+        | "--report-out" => PATH,
         "--expect-json" => repeated(PATH),
         "--result-cache" => TEXT,
         // Integers
@@ -187,7 +186,6 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         "--engine" => with_default(choice(&["hc", "fst"]), "hc"),
         "--prefilter" => with_default(choice(&["auto", "on", "off"]), "off"),
         "--stats-profile" => choice(&["full", "word-only"]),
-        "--trace-format" => with_default(choice(&["text", "json"]), "text"),
         "--natural-gloss" => choice(&["eng"]),
         "--stored-analyses" => with_default(choice(&["bounded", "all", "off"]), "bounded"),
         "--direction" => choice(&["analysis", "synthesis"]),
@@ -204,7 +202,6 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
             "object",
         ),
         "--sort" => choice(&["time", "no-root", "amp", "uses", "attempts"]),
-        "--format" => with_default(choice(&["text", "jsonl"]), "text"),
         "--fst-strategy" => choice(&["surface-enum", "factored", "auto"]),
         // Booleans written bare
         "--all-readings"
@@ -258,8 +255,8 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
 pub(crate) fn command_level(command: &str) -> Option<Level> {
     use Level::{Experimental, Stable};
     Some(match command {
-        "batch" | "parse" | "serve" | "import" | "facts" | "grammar-health" | "describe"
-        | "stats" | "stats-cache" | "phonology-examples" | "generate" | "why-not" => Stable,
+        "batch" | "parse" | "serve" | "import" | "facts" | "grammar-health" | "stats"
+        | "stats-cache" | "phonology-examples" | "generate" | "why-not" => Stable,
         "export-hc-xml" => Experimental,
         "analyze-text"
         | "cost-compare"
@@ -279,8 +276,8 @@ pub(crate) fn command_level(command: &str) -> Option<Level> {
 
 /// The detail of one command beyond its name, summary and flags.
 pub(crate) struct CommandDetail {
-    /// Schema ids of the JSON documents the command can write; empty for TSV, text or no JSON.
-    pub(crate) output_schema: &'static [&'static str],
+    /// Every format the command can write, with its `schema` id and `schemaVersion`; streams, TSV and SQLite declare their version here.
+    pub(crate) output_schema: &'static [Format],
     /// Exit codes the command returns today and what each means.
     pub(crate) exit_codes: &'static [(u8, &'static str)],
     /// Typed error codes a host can branch on; empty when the command has none (errors are free text on stderr).
@@ -315,7 +312,7 @@ const OK_FAIL_PREREQUISITE: &[(u8, &str)] = &[RAN_EXIT, FAILED_EXIT, USAGE_EXIT,
 const JSON_ERRORS_GRAMMAR: &[&str] = &["usage", "grammar_load_failed", "bad_request", "internal"];
 
 const fn row(
-    output_schema: &'static [&'static str],
+    output_schema: &'static [Format],
     exit_codes: &'static [(u8, &'static str)],
     error_codes: &'static [&'static str],
     example: Option<&'static str>,
@@ -332,49 +329,51 @@ const fn row(
 pub(crate) fn command_detail(command: &str) -> CommandDetail {
     match command {
         "batch" => row(
-            &["pangloss.diagnostic.v1", "pangloss-retire/v1"],
-            OK_OR_FAIL,
-            &[],
-            Some("pangloss batch grammar.xml words.txt out.tsv --threads 4"),
-        ),
-        "parse" => row(
             &[
-                "pangloss.trace-details.v5",
-                "pangloss.trace-details.v6",
-                "pangloss.diagnostic.v1",
+                f::BATCH_TSV,
+                f::PARSE_ANALYSIS,
+                f::DIAGNOSTIC,
+                f::RETIRE,
+                f::STATS_MANIFEST,
             ],
             OK_OR_FAIL,
             &[],
+            Some("pangloss batch grammar.xml words.txt --out out.tsv --threads 4"),
+        ),
+        "parse" => row(
+&[f::TRACE, f::TRACE_DETAILS, f::DIAGNOSTIC],
+            OK_OR_FAIL,
+            JSON_ERRORS_GRAMMAR,
             Some("pangloss parse grammar.xml walked"),
         ),
         "serve" => row(
-            &[],
+            &[f::SERVE, f::DIAGNOSTIC],
             OK_OR_FAIL,
             &["usage", "grammar_load_failed", "bad_request", "internal"],
             Some("pangloss serve --project project.fwdata"),
         ),
         "why-not" => row(
-            &["pangloss.whynot.v1"],
+            &[f::WHY_NOT, f::WHY_NOT_ROWS],
             OK_OR_FAIL,
             JSON_ERRORS_GRAMMAR,
             Some("pangloss why-not grammar.xml walked --expect w1,s1 --json"),
         ),
         "grammar-health" => row(
-            &[],
+            &[f::GRAMMAR_HEALTH, f::COMPILE_ERROR],
             OK_OR_FAIL,
             &[],
-            Some("pangloss grammar-health project.fwdata health.json"),
+            Some("pangloss grammar-health project.fwdata --out health.json"),
         ),
         "import" => row(
-            &[],
+            &[f::SNAPSHOT],
             OK_OR_FAIL,
             &[],
-            Some("pangloss import project.fwdata snapshot.json"),
+            Some("pangloss import project.fwdata --out snapshot.json"),
         ),
         "export-hc-xml" => CommandDetail {
             engine_error_codes: pg_grammar::HC_XML_REFUSAL_CODES,
             ..row(
-                &["pangloss.export-hc-xml"],
+                &[f::EXPORT_HC_XML],
                 &[
                     RAN_EXIT,
                     (1, "failed or refused; the reasons are on stderr, and in the --json error document's `detail` when a refusal"),
@@ -391,7 +390,7 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             )
         },
         "facts" => row(
-            &[],
+            &[f::FACTS_RESULT, f::FACTS],
             OK_FAIL_PREREQUISITE,
             &[
                 "usage",
@@ -412,20 +411,31 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             Some("pangloss facts snapshot.json --out facts.sqlite --context context.json"),
         ),
         "stats" => row(
-            &[],
+            &[f::STATS_ROWS, f::STATS_CACHE],
             &[
                 RAN_EXIT,
                 FAILED_EXIT,
                 USAGE_EXIT,
                 (3, "the cache holds no per-object facts (a word-only run)"),
             ],
-            &[],
+            &["usage", "missing_prerequisite", "internal"],
             None,
         ),
-        "cost-compare" => row(&[], OK_FAIL_PREREQUISITE, &["usage", "missing_prerequisite", "internal"], None),
-        "readings-histogram" => row(&[], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
-        "coverage" | "plan-diagram" => row(&[], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
-        "fst-verify" => row(&["pangloss.fst-verify"], OK_OR_FAIL, &[], None),
+        "cost-compare" => row(&[f::COST_COMPARE], OK_FAIL_PREREQUISITE, &["usage", "missing_prerequisite", "internal"], None),
+        "readings-histogram" => row(&[f::READINGS_HISTOGRAM], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
+        #[cfg(feature = "foma-tools")]
+        "coverage" => row(&[f::COVERAGE], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
+        #[cfg(feature = "foma-tools")]
+        "plan-diagram" => row(&[f::PLAN_DIAGRAM], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
+        #[cfg(feature = "foma-tools")]
+        "fst-health" => row(&[f::FST_HEALTH], OK_OR_FAIL, &[], None),
+        "analyze-text" => row(&[f::TEXT_ANALYSIS], OK_OR_FAIL, &[], None),
+        "phonology-examples" => row(&[f::PHONOLOGY_EXAMPLES], OK_OR_FAIL, &[], None),
+        #[cfg(feature = "foma-tools")]
+        "recipe-optimize" => row(&[f::BACKEND_REPORT, f::RECIPE_STATUS], OK_OR_FAIL, &[], None),
+        "generate" => row(&[f::GENERATE_ROWS], OK_OR_FAIL, &[], None),
+        #[cfg(feature = "foma-tools")]
+        "fst-verify" => row(&[f::FST_VERIFY], OK_OR_FAIL, &[], None),
         _ => row(&[], OK_OR_FAIL, &[], None),
     }
 }

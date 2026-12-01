@@ -8,7 +8,9 @@ use pg_grammar_model::model::{Grammar, MorphemeId, SourceMorphPlacement};
 use serde::{Deserialize, Serialize};
 
 /// The versioned FieldWorks-compatible morphology projection.
-pub const PARSE_ANALYSIS_PROFILE: &str = "fieldworks-parse-analysis/v1";
+pub const PARSE_ANALYSIS_PROFILE: &str = "pangloss.parse-analysis";
+/// The `schemaVersion` of a `batch --analyses` row.
+pub const PARSE_ANALYSIS_SCHEMA_VERSION: u32 = 1;
 
 /// One confirmed analysis in surface morphological order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

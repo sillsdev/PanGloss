@@ -529,7 +529,7 @@ Counter-bearing orientations use the narrow column set `label`, `time_ms`, `time
 `attempts%`, `amp`, and `uses` where those measurements exist. Unsupported cells render as
 unavailable; a column that the engine or orientation cannot measure is omitted from text and null in
 JSON. The word and never-fires reports keep purpose-specific shapes. `--wide` appends `work`,
-`not_applied`, `no_root`, `surface_mismatch`, and `identity_quality`. `--format jsonl` prefixes rows
+`not_applied`, `no_root`, `surface_mismatch`, and `identity_quality`. `--json` prefixes rows
 with a meta line carrying run identity, active filters, totals, and unmeasured-field explanations.
 
 **Every orientation ends with a TOTAL line**, carrying the row count, the summed time, and that

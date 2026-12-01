@@ -7,7 +7,7 @@
 # logic duplicated here — that's exactly
 # what the driver already does, correctly, for every engine that implements the adapter contract).
 #
-# `pangloss batch <grammar> <words> <output>` already speaks that exact contract (5-column
+# `pangloss batch <grammar> <words> --out <output>` already speaks that exact contract (5-column
 # idx/word/ms/status/signature TSV, `--start` resumption) — nothing engine-side needed to run this.
 #
 # Usage: rust/tools/run-conformance.sh [--include-pathological] [--skip-build] [--engine=default|foma]
@@ -93,7 +93,7 @@ set +e
 echo "[run-conformance] engine=$engine" >&2
 dotnet run --no-build --project "$conformance_project" -- \
   --fixtures "$conformance_dir" \
-  --adapter "$pangloss_bin batch {grammar} {words} {output} $engine_flag" \
+  --adapter "$pangloss_bin batch {grammar} {words} --out {output} $engine_flag" \
   --capabilities phonology \
   $include_pathological | tee "$out"
 driver_exit="${PIPESTATUS[0]}"

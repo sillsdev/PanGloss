@@ -1,4 +1,9 @@
-//! Renders opt-in rich trace-details envelopes: v5, or v6 when `ruleCosts` is requested.
+//! Renders opt-in rich trace-details envelopes; `ruleCosts` is present only when requested.
+
+/// The document's `schema` id.
+pub(crate) const SCHEMA: &str = "pangloss.trace-details";
+/// The document's `schemaVersion`: 7 carries every v5 field, and `ruleCosts` when requested.
+pub(crate) const SCHEMA_VERSION: u32 = 7;
 
 use std::time::Duration;
 
@@ -252,17 +257,15 @@ pub fn metadata_from_xml(grammar: &Grammar, hash: String) -> TraceMetadata {
 }
 pub fn validate_details(
     trace_requested: bool,
-    trace_format: &str,
+    json: bool,
     details: bool,
     has_text_output_flags: bool,
 ) -> Result<(), String> {
     if details && !trace_requested {
         return Err(crate::cli_error::usage("--trace-details requires --trace"));
     }
-    if details && trace_format != "json" {
-        return Err(crate::cli_error::usage(
-            "--trace-details requires --trace-format=json",
-        ));
+    if details && !json {
+        return Err(crate::cli_error::usage("--trace-details requires --json"));
     }
     if details && has_text_output_flags {
         return Err(crate::cli_error::usage(
@@ -1186,24 +1189,19 @@ fn envelope_json(
     analyses: Vec<Value>,
     rule_costs: Option<Value>,
 ) -> Result<String, String> {
-    // v5 stays the default so a reader pinned to it keeps working; v6 is only the version that carries ruleCosts.
-    let schema = if rule_costs.is_some() {
-        "pangloss.trace-details.v6"
-    } else {
-        "pangloss.trace-details.v5"
-    };
     let elapsed_ns = elapsed.as_nanos().min(u128::from(u64::MAX)) as u64;
     let timed_ns = rows.iter().fold(0u64, |total, row| {
         total.saturating_add(row.counters.self_time_ns)
     });
     let mut document = json!({
-        "schemaVersion": schema,
+        "schema": SCHEMA,
+        "schemaVersion": SCHEMA_VERSION,
         "word": word,
         "provenance": {
             "parser": {
                 "name": "pangloss",
                 "version": env!("CARGO_PKG_VERSION"),
-                "traceProfile": schema
+                "traceProfile": SCHEMA
             },
             "grammar": {
                 "name": metadata.grammar_name,

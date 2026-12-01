@@ -17,9 +17,9 @@
 //!
 //! Every snapshot JSON document is wrapped in a versioned envelope:
 //! ```json
-//! { "format": "pangloss-project", "version": 2, "project": { ... }, ... }
+//! { "schema": "pangloss.snapshot", "schemaVersion": 3, "project": { ... }, ... }
 //! ```
-//! A document whose `format`/`version` don't match what this build understands is refused with a
+//! A document whose `schema`/`schemaVersion` don't match what this build understands is refused with a
 //! specific `SnapshotError` variant — never a generic parse failure, pinned by
 //! `from_json_rejects_wrong_format_tag`/`from_json_rejects_unsupported_version`.
 //!
@@ -94,10 +94,10 @@ pub use warning_metadata::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// The `"format"` tag every valid snapshot document carries.
-pub const FORMAT_TAG: &str = "pangloss-project";
+/// The `"schema"` id every valid snapshot document carries.
+pub const SCHEMA: &str = "pangloss.snapshot";
 /// The envelope version this build of `pg-snapshot` reads and writes.
-pub const FORMAT_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// Errors from `Snapshot::from_json`.
 #[derive(Debug, Error)]
@@ -106,10 +106,10 @@ pub enum SnapshotError {
     #[error("invalid snapshot JSON: {0}")]
     Json(#[from] serde_json::Error),
     /// The document parsed, but its `"format"` tag isn't the one this crate understands.
-    #[error("unrecognized snapshot format {found:?}; expected {FORMAT_TAG:?}")]
+    #[error("unrecognized snapshot format {found:?}; expected {SCHEMA:?}")]
     UnknownFormat { found: String },
-    /// The document parsed and matched the format tag, but its `"version"` is one this build doesn't know how to read.
-    #[error("this snapshot is format {found}; this build reads format {FORMAT_VERSION}; re-run `pangloss import` from the FieldWorks project to write a new one")]
+    /// The document parsed and matched the format tag, but its `"schemaVersion"` is one this build doesn't know how to read.
+    #[error("this snapshot is format {found}; this build reads format {SCHEMA_VERSION}; re-run `pangloss import` from the FieldWorks project to write a new one")]
     UnsupportedVersion { found: u32 },
 }
 
@@ -117,14 +117,14 @@ pub enum SnapshotError {
 /// `docs/fwdata-import-plan.md` §3 / `docs/snapshot-format.md`.
 ///
 /// Field declaration order below is exactly the order `Snapshot::to_json` emits keys in
-/// (serde_json's struct default), and is deliberately envelope-first: `format`/`version` are the
+/// (serde_json's struct default), and is deliberately envelope-first: `schema`/`schemaVersion` are the
 /// first two keys of every emitted document. `conversion_provenance` is last and is excluded from
 /// [`Snapshot::grammar_hash`]'s semantic projection — see that method's doc.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
-    pub format: String,
-    pub version: u32,
+    pub schema: String,
+    pub schema_version: u32,
     pub project: Project,
     pub feature_systems: FeatureSystems,
     pub phonology: Phonology,
@@ -135,9 +135,9 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    /// Build a new snapshot with the current `FORMAT_TAG`/`FORMAT_VERSION` envelope
-    /// already filled in — the normal way to construct one (rather than setting `format`/
-    /// `version` by hand).
+    /// Build a new snapshot with the current `SCHEMA`/`SCHEMA_VERSION` envelope
+    /// already filled in — the normal way to construct one (rather than setting `schema`/
+    /// `schemaVersion` by hand).
     pub fn new(
         project: Project,
         feature_systems: FeatureSystems,
@@ -146,8 +146,8 @@ impl Snapshot {
         lexicon: Lexicon,
     ) -> Self {
         Snapshot {
-            format: FORMAT_TAG.to_string(),
-            version: FORMAT_VERSION,
+            schema: SCHEMA.to_string(),
+            schema_version: SCHEMA_VERSION,
             project,
             feature_systems,
             phonology,
@@ -158,22 +158,23 @@ impl Snapshot {
     }
 
     /// Parse a snapshot from JSON text, rejecting any document whose envelope doesn't match
-    /// this crate's `FORMAT_TAG`/`FORMAT_VERSION`.
+    /// this crate's `SCHEMA`/`SCHEMA_VERSION`.
     pub fn from_json(json: &str) -> Result<Self, SnapshotError> {
         #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
         struct Envelope {
-            format: String,
-            version: u32,
+            schema: String,
+            schema_version: u32,
         }
         let envelope: Envelope = serde_json::from_str(json)?;
-        if envelope.format != FORMAT_TAG {
+        if envelope.schema != SCHEMA {
             return Err(SnapshotError::UnknownFormat {
-                found: envelope.format,
+                found: envelope.schema,
             });
         }
-        if envelope.version != FORMAT_VERSION {
+        if envelope.schema_version != SCHEMA_VERSION {
             return Err(SnapshotError::UnsupportedVersion {
-                found: envelope.version,
+                found: envelope.schema_version,
             });
         }
         Ok(serde_json::from_str(json)?)
@@ -223,8 +224,8 @@ impl Snapshot {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct GrammarHashInput<'a> {
-    format: &'a str,
-    version: u32,
+    schema: &'a str,
+    schema_version: u32,
     project: &'a Project,
     feature_systems: &'a FeatureSystems,
     phonology: &'a Phonology,
@@ -235,8 +236,8 @@ struct GrammarHashInput<'a> {
 impl<'a> From<&'a Snapshot> for GrammarHashInput<'a> {
     fn from(snapshot: &'a Snapshot) -> Self {
         let Snapshot {
-            format,
-            version,
+            schema,
+            schema_version,
             project,
             feature_systems,
             phonology,
@@ -245,8 +246,8 @@ impl<'a> From<&'a Snapshot> for GrammarHashInput<'a> {
             conversion_provenance: _,
         } = snapshot;
         GrammarHashInput {
-            format: format.as_str(),
-            version: *version,
+            schema: schema.as_str(),
+            schema_version: *schema_version,
             project,
             feature_systems,
             phonology,

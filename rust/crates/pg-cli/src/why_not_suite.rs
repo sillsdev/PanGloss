@@ -218,16 +218,28 @@ pub(crate) fn run_suite(
     g: &Grammar,
     morpher: &Morpher<'_>,
     queries: &Path,
-    output: &Path,
+    output: Option<&Path>,
 ) -> Result<(), String> {
-    let text =
-        std::fs::read_to_string(queries).map_err(|e| format!("read {}: {e}", queries.display()))?;
+    let text = std::fs::read_to_string(queries).map_err(|e| {
+        format!(
+            "read {}: {e} (without --expect flags the second argument is the suite's queries file)",
+            queries.display()
+        )
+    })?;
     let mut out = String::new();
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
         out.push_str(&answer_line(g, morpher, line).to_string());
         out.push('\n');
     }
-    std::fs::write(output, out).map_err(|e| format!("write {}: {e}", output.display()))
+    match output {
+        Some(output) => {
+            std::fs::write(output, out).map_err(|e| format!("write {}: {e}", output.display()))
+        }
+        None => {
+            print!("{out}");
+            Ok(())
+        }
+    }
 }
 
 #[cfg(test)]

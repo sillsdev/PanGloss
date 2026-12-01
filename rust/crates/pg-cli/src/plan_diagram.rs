@@ -1,4 +1,4 @@
-//! `pangloss plan-diagram <grammar> [--json] [--full] [--threshold=N] [<out>]` renders `pg_foma::plan_diagram`'s JSON projection of a grammar's reified `Plan`, and/or the mermaid diagram from it (default: mermaid; `--json` prints the always-complete JSON instead, ignoring the mermaid-only `--full`/`--threshold`; `<out>` writes to a file instead of stdout).
+//! `pangloss plan-diagram <grammar> [--json] [--full] [--threshold=N] [--out <path>]` renders `pg_foma::plan_diagram`'s JSON projection of a grammar's reified `Plan`, and/or the mermaid diagram from it (default: mermaid; `--json` prints the always-complete JSON instead, ignoring the mermaid-only `--full`/`--threshold`; `--out` writes to a file instead of stdout).
 
 use std::fs;
 
@@ -24,7 +24,7 @@ pub fn run_plan_diagram(args: &[String]) -> Result<(), String> {
     }
 
     let grammar_path = cli.positionals()[0].as_str();
-    let out_path = cli.positionals().get(1).map(String::as_str);
+    let out_path = cli.value("--out");
 
     let (grammar, warnings) = crate::load_grammar(grammar_path)?;
     crate::print_grammar_warnings(&warnings);

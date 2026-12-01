@@ -114,7 +114,7 @@ or a second `words.yaml` parser — extend that crate instead.
    and transcribe its output — this repo's own engine is fast enough that guessing is both slower
    and riskier than measuring:
    ```powershell
-   & .\rust\tools\pg.ps1 -Mode run -Bin pangloss -- batch <grammar.xml> <words.txt> out.tsv --threads 1
+   & .\rust\tools\pg.ps1 -Mode run -Bin pangloss -- batch <grammar.xml> <words.txt> --out out.tsv --threads 1
    ```
    `out.tsv`'s 5th column (`signature`) is what `words.yaml`'s `parses[].signature` values must
    equal, per fixture word. `words.yaml`'s `expected_signature()` (sorted, `;`-joined,

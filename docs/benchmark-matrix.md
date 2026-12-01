@@ -155,7 +155,7 @@ consult until this column is filled properly.
 
 ```
 cargo build --release -p pg-cli
-pangloss batch samples/data/<g>-hc.xml samples/data/<g>-words.txt out.tsv \
+pangloss batch samples/data/<g>-hc.xml samples/data/<g>-words.txt --out out.tsv \
     --threads 1 --engine=default
 # percentiles from column 3, skipping the STARTED progress rows that --threads 1 emits
 awk -F'\t' '$3!="STARTED"{print $3}' out.tsv | sort -n | ...

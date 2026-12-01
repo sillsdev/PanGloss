@@ -68,7 +68,8 @@
               "stop": "null"
             }
           ],
-          "schema": "pangloss.whynot.v1",
+          "schema": "pangloss.whynot",
+          "schemaVersion": 2,
           "word": "string"
         }
       },

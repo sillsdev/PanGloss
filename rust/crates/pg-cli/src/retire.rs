@@ -11,7 +11,8 @@ use serde::Serialize;
 use crate::without::{guid_eq, mentions};
 
 /// The schema tag on every report row.
-pub(crate) const RETIRE_SCHEMA: &str = "pangloss-retire/v1";
+pub(crate) const RETIRE_SCHEMA: &str = "pangloss.retire";
+pub(crate) const RETIRE_VERSION: u32 = 2;
 
 /// The parse settings both passes share.
 pub(crate) struct Settings<'a> {
@@ -48,6 +49,8 @@ struct Cause {
 #[derive(Serialize)]
 struct Row<'a> {
     schema: &'static str,
+    #[serde(rename = "schemaVersion")]
+    schema_version: u32,
     index: usize,
     word: &'a str,
     status: &'static str,
@@ -505,6 +508,7 @@ pub(crate) fn run(
         *counts.entry(status).or_default() += 1;
         let row = Row {
             schema: RETIRE_SCHEMA,
+            schema_version: RETIRE_VERSION,
             index,
             word,
             status,

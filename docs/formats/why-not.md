@@ -1,4 +1,4 @@
-# why-not (`pangloss.whynot.v1`)
+# why-not (`pangloss.whynot`)
 
 `pangloss why-not` answers one question: *why was this word not parsed along these morphs?* You
 give it a word and one or more **candidates** (a candidate is the morph sequence you expected, in
@@ -38,7 +38,7 @@ pangloss why-not <grammar> <word> (--expect <spec> | --expect-guid <spec> | --ex
 * `--json` writes the report below to standard output; without it a short text summary is written.
 * `--work-cap`, `--word-timeout-ms` bound the search for each concrete morph sequence (a hit
   produces `unknown` with `stop: "work_cap"` or `"deadline"`).
-* `pangloss why-not <grammar> <queries.jsonl> <output.jsonl>` runs the shared conformance suite's
+* `pangloss why-not <grammar> <queries.jsonl> --out <output.jsonl>` runs the shared conformance suite's
   why-not queries (see Suite runner).
 
 ### Candidate syntax
@@ -122,7 +122,7 @@ The report **always** has `results`, even for a single candidate, so one shape s
 
 | Field | Meaning |
 |---|---|
-| `schema` | `pangloss.whynot.v1` |
+| `schema` | `pangloss.whynot` |
 | `word` | the word as given |
 | `results[]` | one entry per candidate, in input order |
 | `results[].expect` | the candidate as parsed: positions, each a list of `{morpheme, guid?}` choices (the same shape as `--expect-json`; `allomorph` is present when the caller pinned one) |
@@ -244,7 +244,7 @@ spellings.
 A host reads `pangloss --describe` and requires, before launching why-not:
 
 * a `why-not` row in `commands`, and
-* `interfaces.whyNot` with `schema` equal to `pangloss.whynot.v1`, `ids` equal to `grammar-xml` (the
+* `interfaces.whyNot` with `schema` equal to `pangloss.whynot`, `ids` equal to `grammar-xml` (the
   promise above), `kinds` (the failure kinds answered today, taken from the engine; every other
   kind comes back `unknown`, so a host can say so up front) and, to use the queries form,
   `suiteRows` true, and `expectGuidChoices` true when `--expect-json` must accept a choice that carries only a `guid` (a
@@ -279,7 +279,8 @@ the report schema.
 
 ```json
 {
-  "schema": "pangloss.whynot.v1",
+  "schema": "pangloss.whynot",
+  "schemaVersion": 2,
   "word": "kibakek",
   "results": [
     {
@@ -316,7 +317,8 @@ The word parses along the candidate. Position 1 offered two choices; `used` says
 
 ```json
 {
-  "schema": "pangloss.whynot.v1",
+  "schema": "pangloss.whynot",
+  "schemaVersion": 2,
   "word": "kibakek",
   "results": [
     {
@@ -389,7 +391,8 @@ The candidate is `kib,ak,ek` unless the example says otherwise.
 
 ```json
 {
-  "schema": "pangloss.whynot.v1",
+  "schema": "pangloss.whynot",
+  "schemaVersion": 2,
   "word": "kibakek",
   "results": [
     {
@@ -445,7 +448,8 @@ The candidate is `kib,ak,ek` unless the example says otherwise.
 
 ```json
 {
-  "schema": "pangloss.whynot.v1",
+  "schema": "pangloss.whynot",
+  "schemaVersion": 2,
   "word": "kibakek",
   "results": [
     {
@@ -504,7 +508,8 @@ The candidate is `kib,ak,ek` unless the example says otherwise.
 
 ```json
 {
-  "schema": "pangloss.whynot.v1",
+  "schema": "pangloss.whynot",
+  "schemaVersion": 2,
   "word": "kibakek",
   "results": [
     {
@@ -563,7 +568,8 @@ The candidate is `kib,ak,ek` unless the example says otherwise.
 
 ```json
 {
-  "schema": "pangloss.whynot.v1",
+  "schema": "pangloss.whynot",
+  "schemaVersion": 2,
   "word": "kibakek",
   "results": [
     {
@@ -620,7 +626,8 @@ The candidate is `kib,ak,ek` unless the example says otherwise.
 
 ```json
 {
-  "schema": "pangloss.whynot.v1",
+  "schema": "pangloss.whynot",
+  "schemaVersion": 2,
   "word": "kibakek",
   "results": [
     {
@@ -682,7 +689,8 @@ The candidate is `kib,ak,ek` unless the example says otherwise.
 
 ```json
 {
-  "schema": "pangloss.whynot.v1",
+  "schema": "pangloss.whynot",
+  "schemaVersion": 2,
   "word": "kibakek",
   "results": [
     {
@@ -741,7 +749,8 @@ The candidate is `kib,ak,ek` unless the example says otherwise.
 
 ```json
 {
-  "schema": "pangloss.whynot.v1",
+  "schema": "pangloss.whynot",
+  "schemaVersion": 2,
   "word": "kibakek",
   "results": [
     {
@@ -805,7 +814,8 @@ The candidate is `kib,ak,ek` unless the example says otherwise.
 
 ```json
 {
-  "schema": "pangloss.whynot.v1",
+  "schema": "pangloss.whynot",
+  "schemaVersion": 2,
   "word": "kibakek",
   "results": [
     {
@@ -857,7 +867,8 @@ The candidate is `kib,ak,ek` unless the example says otherwise.
 
 ```json
 {
-  "schema": "pangloss.whynot.v1",
+  "schema": "pangloss.whynot",
+  "schemaVersion": 2,
   "word": "kibakek",
   "results": [
     {
@@ -916,7 +927,8 @@ The candidate is `kib,ak,ek` unless the example says otherwise.
 
 ```json
 {
-  "schema": "pangloss.whynot.v1",
+  "schema": "pangloss.whynot",
+  "schemaVersion": 2,
   "word": "kipak",
   "results": [
     {
@@ -971,7 +983,8 @@ The candidate is `kib,ak,ek` unless the example says otherwise.
 
 ```json
 {
-  "schema": "pangloss.whynot.v1",
+  "schema": "pangloss.whynot",
+  "schemaVersion": 2,
   "word": "kibakek",
   "results": [
     {
@@ -1029,7 +1042,8 @@ Three candidates; the second offers two choices at position 1. Candidate 0 fails
 
 ```json
 {
-  "schema": "pangloss.whynot.v1",
+  "schema": "pangloss.whynot",
+  "schemaVersion": 2,
   "word": "kib-ek",
   "results": [
     {
@@ -1141,7 +1155,7 @@ Three candidates; the second offers two choices at position 1. Candidate 0 fails
 
 ## Suite runner
 
-`pangloss why-not <grammar> <queries.jsonl> <output.jsonl>` reads one query per line,
+`pangloss why-not <grammar> <queries.jsonl> --out <output.jsonl>` reads one query per line,
 `{"word", "expect": [{"morpheme", "allomorph"}...]}`, and writes one output object per query, in
 order, in the shape of the shared suite's `schema/whynot-output.schema.json`: `word`, `expect`,
 `result` and, when rejected, `failure`, or, when unknown, `stop {reason, note}`. It runs the same

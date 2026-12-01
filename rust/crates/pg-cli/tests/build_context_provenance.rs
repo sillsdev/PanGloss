@@ -35,6 +35,7 @@ fn run_stats(directory: &Path) -> String {
             "batch",
             "grammar.xml",
             "words.txt",
+            "--out",
             "out.tsv",
             "--threads",
             "1",

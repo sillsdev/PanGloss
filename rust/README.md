@@ -55,7 +55,7 @@ Alongside the legacy HermitCrab-XML-export path, PanGloss can ingest a FieldWork
   a snapshot into the same `Grammar` the legacy XML loader (`pg_grammar::load`) produces — a Rust
   port of FieldWorks' `HCLoader.cs` (LCM → HermitCrab semantics), sibling to `load.rs` and reusing
   its char-def/feature-system/segment machinery.
-- `pangloss import <project.fwdata> <out.json>` runs the importer and writes `Snapshot::to_json()`;
+- `pangloss import <project.fwdata> --out <out.json>` runs the importer and writes `Snapshot::to_json()`;
   `pangloss parse|batch|fst-stats|generate` all accept a grammar path of any of three shapes,
   dispatched by extension: `.xml` (legacy HC-XML), `.json` (a `pg-snapshot` Snapshot,
   `from_json` + `compile_project`), or `.fwdata` (imported in-memory and compiled on the fly, no

@@ -8,10 +8,10 @@ use serde_json::json;
 
 #[test]
 fn details_requires_trace_and_json() {
-    assert!(validate_details(true, "json", true, false).is_ok());
-    assert!(validate_details(false, "json", true, false).is_err());
-    assert!(validate_details(true, "text", true, false).is_err());
-    assert!(validate_details(true, "json", true, true).is_err());
+    assert!(validate_details(true, true, true, false).is_ok());
+    assert!(validate_details(false, true, true, false).is_err());
+    assert!(validate_details(true, false, true, false).is_err());
+    assert!(validate_details(true, true, true, true).is_err());
 }
 
 #[test]
@@ -123,7 +123,8 @@ fn envelope_keeps_tree_result_and_unmeasured_timing_explicit() {
         .expect("rich envelope serializes"),
     )
     .expect("rich envelope is JSON");
-    assert_eq!(value["schemaVersion"], "pangloss.trace-details.v5");
+    assert_eq!(value["schema"], "pangloss.trace-details");
+    assert_eq!(value["schemaVersion"], 7);
     assert_eq!(value["trace"], tree);
     assert_eq!(value["search"]["completed"], true);
     assert_eq!(value["search"]["workSteps"], 41);
@@ -200,7 +201,8 @@ fn v2_retains_analysis_when_projection_is_unavailable() {
         .expect("v2 envelope serializes"),
     )
     .expect("v2 envelope is JSON");
-    assert_eq!(value["schemaVersion"], "pangloss.trace-details.v5");
+    assert_eq!(value["schema"], "pangloss.trace-details");
+    assert_eq!(value["schemaVersion"], 7);
     assert_eq!(value["provenance"]["grammar"]["name"], "Test");
     assert_eq!(
         value["provenance"]["grammar"]["grammarHashSemantics"],
@@ -243,7 +245,8 @@ fn rich_tree_preserves_nodes_beyond_default_json_parse_depth() {
     .unwrap();
     assert_eq!(rich.matches("\"type\":").count(), sink.len());
     assert_eq!(ordinary.matches("\"type\":").count(), sink.len());
-    assert!(rich.contains("\"schemaVersion\":\"pangloss.trace-details.v5\""));
+    assert!(rich.contains("\"schema\":\"pangloss.trace-details\""));
+    assert!(rich.contains("\"schemaVersion\":7"));
 }
 
 #[test]
