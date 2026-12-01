@@ -4759,6 +4759,15 @@ fn ana_compound_subrule(
         if !head_captured {
             continue;
         }
+        // A split whose first member is a prefix no kept root can match would come back empty from the root search, so it is skipped before the search.
+        if let Some(ends) = prefix_ends {
+            let nh_span = fst.get_offsets(&group_name("n0", 0), &result.registers);
+            if nh_span
+                .is_some_and(|(s, e)| s == 0 && !ends.get(e as usize).copied().unwrap_or(true))
+            {
+                continue;
+            }
+        }
         let head_out = generate_shape(
             g,
             table,

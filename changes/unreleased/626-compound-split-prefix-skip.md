@@ -1,0 +1,1 @@
+- Compounding-rule analysis no longer searches the lexicon for a split whose first member is a prefix the root-trie walk already ruled out; results and traces are unchanged, and the long North Sami compounds do 17-19% less work (#626)

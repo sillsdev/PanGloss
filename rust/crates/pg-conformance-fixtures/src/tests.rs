@@ -957,3 +957,47 @@ fn an_unused_staging_key_is_stale_only_against_its_staged_fixture() {
         "a suite fixture never satisfies a staging key"
     );
 }
+
+/// A fixture under `tests/data/edge-cases`, kept outside both discovery roots.
+fn local_edge_case_fixture(name: &str) -> FixtureRef {
+    FixtureRef {
+        root: Root::Staging,
+        category: "edge-cases".to_string(),
+        name: name.to_string(),
+        dir: Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/edge-cases")
+            .join(name),
+    }
+}
+
+/// Replays a local fixture against its oracle rows and returns how many words it checked.
+fn replay_local_fixture(name: &str) -> usize {
+    let fixture = local_edge_case_fixture(name);
+    let words = fixture.load_words_yaml();
+    let grammar = fixture.load_grammar();
+    let replay = replay_against_oracle(&words, &pg_parse::Morpher::new(&grammar, usize::MAX));
+    assert!(
+        replay.mismatches.is_empty(),
+        "{name}: {:?}",
+        replay.mismatches
+    );
+    replay.checked
+}
+
+#[test]
+fn deletion_analysis_keeps_both_gaps_beside_an_optional_trigger() {
+    // Pins #626: a site that only holds by stepping over an optional node must not be pruned when two deleted copies stack.
+    assert!(replay_local_fixture("deletion-prune-optional-sites") > 0);
+}
+
+#[test]
+fn deletion_analysis_keeps_the_site_a_later_insertion_tells_apart() {
+    // Pins #626 (fuzz seed 346): a later-analysed rule inserts between the restored copy and the optional node, so only one of the two gaps yields root ttti.
+    assert_eq!(replay_local_fixture("deletion-later-insert-between"), 3);
+}
+
+#[test]
+fn deletion_analysis_keeps_copies_that_stack_beside_a_dead_trigger() {
+    // Pins #626 against a lexicon-derived trigger lookahead: kbb and kbbb are found only through T nodes no morpheme can supply.
+    assert_eq!(replay_local_fixture("deletion-dead-trigger-stack"), 1);
+}

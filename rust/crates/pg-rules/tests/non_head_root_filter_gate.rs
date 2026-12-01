@@ -461,3 +461,17 @@ fn prefix_answer_with_an_eligible_end_still_searches() {
     assert!(!unskipped.is_empty(), "the 'ka' split must survive");
     assert!(searches > 0);
 }
+
+#[test]
+fn prefix_answer_searches_only_the_splits_it_marks_eligible() {
+    // "kaapa" splits after 1, 2, 3 and 4 segments; an honest answer marks only length 2 ("ka"), so one root search runs and the analyses match the unanswered run's.
+    let (unskipped, every_split) = run_with_prefix("kaapa", None);
+    let (answered, searches) =
+        run_with_prefix("kaapa", Some(vec![false, false, true, false, false, false]));
+    assert_eq!(answered, unskipped);
+    assert_eq!(every_split, 4, "without an answer every split is searched");
+    assert_eq!(
+        searches, 1,
+        "only the split ending at an eligible prefix is searched"
+    );
+}
