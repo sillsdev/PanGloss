@@ -57,6 +57,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 | why-not | `--expect`, `--expect-guid`, `--expect-json`, `--allomorphs`, `--json` | 0.28.0 | M | stable |
 | stats | `--group`, `--kind`, `--object`, `--stratum`, `--direction`, `--word`, `--top`, `--sort`, `--exclude-censored`, `--wide`, `--by-kind`, `--json`, `--cache`, `--out` | 0.14.0 | M (`--group`, `--json`, `--cache`, `--out`) | stable |
 | readings-histogram | `--grammar`, `--limit` | unreleased | Motif caller planned (#396) | experimental |
+| diagnostics out (`batch`, `parse`, `generate`, `why-not`, `import`, `analyze-text`, `phonology-examples`, `readings-histogram`, foma-tools commands) | `--diagnostics-out` | unreleased | none (no caller yet) | experimental |
 | export-hc-xml | `--out`, `--json` | 0.35.7 | D, L | experimental |
 | facts | `--out`, `--context`, `--stats`, `--stats-manifest`, `--light`, `--json` | | M | stable |
 
@@ -87,6 +88,7 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | retire | `pangloss.retire` | 2 | jsonl | `docs/retire-format.md` |
 | parse analysis rows | `pangloss.parse-analysis` | 1 | jsonl | [parse-analysis-format.md](../parse-analysis-format.md) |
 | grammar-health | `pangloss.grammar-health` | 6 | json | `docs/grammar-diagnostics.md` |
+| load diagnostics (`--diagnostics-out`) | `pangloss.diagnostics` | 1 | json | [diagnostics.md](diagnostics.md) |
 | compile error | `pangloss.compile-error` | 2 | json | `docs/compile-errors.md` |
 | stats rows | `pangloss.stats` | 1 | jsonl | [stats-cache.md](stats-cache.md) |
 | stats cache | `pangloss.stats-cache` | 13 | sqlite | [stats-cache.md](stats-cache.md) |

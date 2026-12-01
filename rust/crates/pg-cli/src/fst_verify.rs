@@ -222,7 +222,7 @@ pub(crate) fn run_fst_verify(args: &[String]) -> Result<(), String> {
         return Err("fst-verify words must not contain embedded tabs or newlines".into());
     }
     let (grammar, warnings) = crate::load_grammar(grammar_path)?;
-    crate::print_grammar_warnings(&warnings);
+    crate::grammar_health::echo_load_warnings(&warnings);
     options.always_enforce_final_templates = Some(
         options
             .always_enforce_final_templates

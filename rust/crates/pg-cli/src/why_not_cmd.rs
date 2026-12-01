@@ -282,7 +282,7 @@ pub(crate) fn why_not_morpher(
 pub(crate) fn run_why_not(args: &[String]) -> Result<(), String> {
     let parsed = parse_args(args)?;
     let (grammar, warnings) = crate::load_grammar(&parsed.grammar)?;
-    crate::print_grammar_warnings(&warnings);
+    crate::grammar_health::echo_load_warnings(&warnings);
     let morpher = why_not_morpher(&grammar, parsed.work_cap, parsed.word_timeout);
     if parsed.suite {
         return crate::why_not_suite::run_suite(

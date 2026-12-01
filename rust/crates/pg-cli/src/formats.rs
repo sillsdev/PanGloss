@@ -51,6 +51,7 @@ pub(crate) const GRAMMAR_HEALTH: Format = doc(
     pg_grammar::grammar_health::GRAMMAR_HEALTH_SCHEMA,
     pg_grammar::grammar_health::GRAMMAR_HEALTH_SCHEMA_VERSION,
 );
+pub(crate) const DIAGNOSTICS: Format = doc("pangloss.diagnostics", 1);
 pub(crate) const COMPILE_ERROR: Format = doc(
     crate::compile_failure::SCHEMA,
     crate::compile_failure::SCHEMA_VERSION,

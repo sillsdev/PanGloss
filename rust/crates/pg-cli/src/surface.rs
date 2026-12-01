@@ -448,6 +448,7 @@ const ANALYZE_TEXT_FLAGS: &[FlagSpec] = &[
         takes_value: false,
         summary: "also enumerate alternatives for an Occurrence whose primary split is already analysed",
     },
+    crate::diagnostics_out::FLAG,
 ];
 
 const BATCH_FLAGS: &[FlagSpec] = &[
@@ -594,6 +595,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
         takes_value: true,
         summary: "auto|on|off (default off); on is a verification and measurement mode: no warm-up, calibration, budget or minimum batch length, every stage that is valid for the grammar runs on every word (a stage that is not valid is off with its reason) and the whole construction is paid whatever the batch length; auto lets a load-time calibration decide whether a rule-admission filter and a tiled whole-word test, built from the grammar, narrow each word's parse; needs the foma-tools build feature (auto and on); refused with --stats and --word-timeout-ms; --work-columns and --cost-column give the work the selected pipeline spent; prints PREFILTER and PREFILTER-TOTAL lines on stderr; the gate prices parses in full parser work (auto and on turn the cost meter on, with or without --cost-column, so the decision line is the same either way; auto turns it off again after the calibration unless --cost-column is given); analyses equal off on every word whose parse completes in both modes, and a word that is incomplete in either mode (work cap, capture cap) can have a different partial list; batches under 512 words stay plain",
     },
+    crate::diagnostics_out::FLAG,
 ];
 
 const WHY_NOT_FLAGS: &[FlagSpec] = &[
@@ -633,6 +635,7 @@ const WHY_NOT_FLAGS: &[FlagSpec] = &[
         takes_value: true,
         summary: "bound the time spent on each concrete morph sequence; a hit answers unknown with stop deadline",
     },
+    crate::diagnostics_out::FLAG,
 ];
 
 const GENERATE_FLAGS: &[FlagSpec] = &[
@@ -676,6 +679,7 @@ const GENERATE_FLAGS: &[FlagSpec] = &[
         takes_value: false,
         summary: "with --requests: every `target` row carries trace and per-surface rule steps, not only its none rows",
     },
+    crate::diagnostics_out::FLAG,
 ];
 
 const SERVE_FLAGS: &[FlagSpec] = &[
@@ -772,12 +776,18 @@ const PARSE_FLAGS: &[FlagSpec] = &[
         takes_value: true,
         summary: "retry an out-of-lexicon empty analysis via the lexical-pattern guesser; =false turns it off; overrides the project's <HC><GuessRoots> (default true), which applies when the flag is absent",
     },
+    crate::diagnostics_out::FLAG,
 ];
 
-const IMPORT_FLAGS: &[FlagSpec] = &[out("write the snapshot JSON to this path (default stdout)")];
+const IMPORT_FLAGS: &[FlagSpec] = &[
+    out("write the snapshot JSON to this path (default stdout)"),
+    crate::diagnostics_out::FLAG,
+];
 
-const PHONOLOGY_EXAMPLES_FLAGS: &[FlagSpec] =
-    &[out("write the result JSON to this path (default stdout)")];
+const PHONOLOGY_EXAMPLES_FLAGS: &[FlagSpec] = &[
+    out("write the result JSON to this path (default stdout)"),
+    crate::diagnostics_out::FLAG,
+];
 
 const EXPORT_HC_XML_FLAGS: &[FlagSpec] = &[
     FlagSpec {
@@ -868,6 +878,7 @@ const FST_HEALTH_FLAGS: &[FlagSpec] = &[
         takes_value: true,
         summary: "construction compound depth allowance",
     },
+    crate::diagnostics_out::FLAG,
 ];
 
 #[cfg(feature = "foma-tools")]
@@ -957,6 +968,7 @@ const FST_VERIFY_FLAGS: &[FlagSpec] = &[
         takes_value: true,
         summary: "construction compound depth allowance",
     },
+    crate::diagnostics_out::FLAG,
 ];
 
 const GRAMMAR_HEALTH_FLAGS: &[FlagSpec] = &[
@@ -1074,6 +1086,7 @@ const COVERAGE_FLAGS: &[FlagSpec] = &[
         takes_value: true,
         summary: "also compute plan-node interaction coverage for this grammar",
     },
+    crate::diagnostics_out::FLAG,
 ];
 
 #[cfg(feature = "foma-tools")]
@@ -1095,6 +1108,7 @@ const PLAN_DIAGRAM_FLAGS: &[FlagSpec] = &[
         takes_value: true,
         summary: "sibling-leaf collapse threshold (mutually exclusive with --full)",
     },
+    crate::diagnostics_out::FLAG,
 ];
 
 #[cfg(all(feature = "foma-tools", feature = "developer-tools"))]
@@ -1115,6 +1129,7 @@ const MAKE_REPORT_FLAGS: &[FlagSpec] = &[
         takes_value: false,
         summary: "developer-tools only; force-compile and measure a capability-refused grammar",
     },
+    crate::diagnostics_out::FLAG,
 ];
 #[cfg(all(feature = "foma-tools", not(feature = "developer-tools")))]
 const MAKE_REPORT_FLAGS: &[FlagSpec] = &[
@@ -1129,6 +1144,7 @@ const MAKE_REPORT_FLAGS: &[FlagSpec] = &[
         takes_value: true,
         summary: "readiness threshold policy JSON override (default: policy_v1)",
     },
+    crate::diagnostics_out::FLAG,
 ];
 
 const STATS_CACHE_FLAGS: &[FlagSpec] = &[
@@ -1285,6 +1301,7 @@ const RECIPE_OPTIMIZE_FLAGS: &[FlagSpec] = &[
         takes_value: false,
         summary: "search every backend family regardless of the compositional-topology heuristic",
     },
+    crate::diagnostics_out::FLAG,
 ];
 
 const READINGS_HISTOGRAM_FLAGS: &[FlagSpec] = &[
@@ -1303,6 +1320,7 @@ const READINGS_HISTOGRAM_FLAGS: &[FlagSpec] = &[
         takes_value: true,
         summary: "with --grammar, list at most N words that have several Readings (default 100); the counts always cover every word",
     },
+    crate::diagnostics_out::FLAG,
 ];
 
 const COST_COMPARE_FLAGS: &[FlagSpec] = &[FlagSpec {

@@ -179,3 +179,124 @@ fn ready_diagnostics_equal_the_grammar_health_load_diagnostics() {
     assert!(!served.is_empty(), "{ready}");
     assert_eq!(served, loaded);
 }
+
+/// Runs `args` after writing `snapshot` as the grammar; returns the output and the document `--diagnostics-out` wrote, if any.
+fn run_with_diagnostics_out(
+    snapshot: &Snapshot,
+    command: &[&str],
+    word_list: Option<&str>,
+) -> (std::process::Output, Option<Value>) {
+    let dir = tempfile::tempdir().unwrap();
+    let grammar = dir.path().join("grammar.json");
+    let out = dir.path().join("diagnostics.json");
+    std::fs::write(&grammar, snapshot.to_json()).unwrap();
+    let mut cmd = Command::new(BIN);
+    cmd.arg(command[0]).arg(&grammar);
+    if let Some(words) = word_list {
+        let path = dir.path().join("words.txt");
+        std::fs::write(&path, words).unwrap();
+        cmd.arg(path);
+    }
+    cmd.args(&command[1..]).arg("--diagnostics-out").arg(&out);
+    let output = cmd.output().unwrap();
+    let document = std::fs::read(&out)
+        .ok()
+        .map(|bytes| serde_json::from_slice(&bytes).expect("--diagnostics-out wrote JSON"));
+    (output, document)
+}
+
+#[test]
+fn diagnostics_out_equals_the_serve_ready_items_for_every_loading_command() {
+    let snapshot = snapshot(vec![marker("bd-plus"), marker("bd-plus-again")]);
+    let (ready, _) = ready_of(&snapshot);
+    let served = ready["diagnostics"].clone();
+    assert_eq!(served.as_array().map(Vec::len), Some(1), "{ready}");
+
+    for (command, words) in [
+        (["batch"].as_slice(), Some("ka\n")),
+        (&["parse", "ka"], None),
+    ] {
+        let (output, document) = run_with_diagnostics_out(&snapshot, command, words);
+        assert!(output.status.success(), "{command:?}: {output:?}");
+        let document = document.unwrap_or_else(|| panic!("{command:?} wrote no file"));
+        assert_eq!(document["schema"], "pangloss.diagnostics", "{command:?}");
+        assert_eq!(document["schemaVersion"], 1);
+        assert_eq!(document["command"], command[0]);
+        assert_eq!(document["count"], 1);
+        assert_eq!(document["byLevel"]["error"], 1, "{document}");
+        assert_eq!(document["items"], served, "{command:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("warning: "),
+            "the stderr echo must stay: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn a_clean_grammar_writes_an_empty_document() {
+    let (output, document) =
+        run_with_diagnostics_out(&snapshot(vec![marker("bd-plus")]), &["parse", "ka"], None);
+    assert!(output.status.success(), "{output:?}");
+    let document = document.expect("file written");
+    assert_eq!(document["count"], 0);
+    assert_eq!(document["items"], serde_json::json!([]));
+    assert_eq!(
+        document["byLevel"],
+        serde_json::json!({"error": 0, "warning": 0, "info": 0})
+    );
+}
+
+#[test]
+fn without_the_flag_no_file_is_written_and_stdout_is_unchanged() {
+    let snapshot = snapshot(vec![marker("bd-plus"), marker("bd-plus-again")]);
+    let dir = tempfile::tempdir().unwrap();
+    let grammar = dir.path().join("grammar.json");
+    std::fs::write(&grammar, snapshot.to_json()).unwrap();
+    let run = |extra: &[&std::ffi::OsStr]| {
+        let output = Command::new(BIN)
+            .args(["parse"])
+            .arg(&grammar)
+            .arg("ka")
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    let plain = run(&[]);
+    let out = dir.path().join("d.json");
+    let with = run(&["--diagnostics-out".as_ref(), out.as_os_str()]);
+    assert_eq!(plain, with, "the flag must not change stdout");
+}
+
+#[test]
+fn a_missing_directory_is_a_usage_refusal_and_a_failed_run_writes_no_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let grammar = dir.path().join("grammar.json");
+    std::fs::write(&grammar, snapshot(vec![marker("bd-plus")]).to_json()).unwrap();
+
+    let nowhere = dir.path().join("absent").join("d.json");
+    let refused = Command::new(BIN)
+        .arg("parse")
+        .arg(&grammar)
+        .arg("ka")
+        .arg("--diagnostics-out")
+        .arg(&nowhere)
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("--diagnostics-out"));
+
+    let out = dir.path().join("d.json");
+    let failed = Command::new(BIN)
+        .arg("parse")
+        .arg(dir.path().join("missing.json"))
+        .arg("ka")
+        .arg("--diagnostics-out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(!failed.status.success(), "{failed:?}");
+    assert!(!out.exists(), "a failed run must not write the file");
+}

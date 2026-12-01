@@ -355,7 +355,7 @@ pub fn run_recipe_optimize(args: &[String]) -> Result<(), RecipeOptimizeError> {
     let run_started = Instant::now();
     let (grammar, warnings) =
         crate::load_grammar(&a.grammar).map_err(RecipeOptimizeError::Runtime)?;
-    crate::print_grammar_warnings(&warnings);
+    crate::grammar_health::echo_load_warnings(&warnings);
     let words = fs::read_to_string(&a.words)
         .map_err(|e| RecipeOptimizeError::Io(format!("read {}: {e}", a.words)))?
         .lines()

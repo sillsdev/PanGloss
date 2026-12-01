@@ -83,7 +83,7 @@ pub(crate) fn run(args: Args<'_>) -> Result<(), String> {
     }
     let started = Instant::now();
     let (grammar, warnings) = crate::load_grammar(args.grammar_path)?;
-    crate::print_grammar_warnings(&warnings);
+    crate::grammar_health::echo_load_warnings(&warnings);
     if args.guess_arg.unwrap_or(grammar.guess_roots) {
         return Err(crate::cli_error::usage(
             "--engine=fst cannot honour the project's GuessRoots setting; pass --guess=false",

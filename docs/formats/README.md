@@ -19,6 +19,7 @@ assuming you have this repository open or know its internal vocabulary.
 - [`fst-verify.md`](fst-verify.md) — per-word FST versus HC-Rust analysis-set comparison, incomplete outcomes and provenance.
 - [`stats-cache.md`](stats-cache.md) — feature-gate counters, authored identities, measurement state, and replay.
 - [`serve-protocol.md`](serve-protocol.md) — the line-delimited JSON protocol of `pangloss serve`.
+- [`diagnostics.md`](diagnostics.md) — the `pangloss.diagnostics` document `--diagnostics-out` writes: a grammar's load diagnostics, the same records `grammar-health` and serve's `ready` carry.
 - [`error.md`](error.md) — the exit-code table and the `pangloss.error` document a failing `--json` command prints.
 - [`INTERFACES.md`](INTERFACES.md) — the one inventory: every command, serve op, format, env var and WASM item, with versions and known callers.
 - The formats that live one level up in `docs/` rather than here: [`generation.md`](../generation.md) (generate request),

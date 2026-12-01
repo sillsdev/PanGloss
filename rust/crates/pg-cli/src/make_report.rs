@@ -617,7 +617,7 @@ pub fn run_make_report(args: &[String]) -> Result<(), String> {
     let out_path = cli.value("--out");
 
     let (grammar, warnings) = crate::load_grammar(grammar_path)?;
-    crate::print_grammar_warnings(&warnings);
+    crate::grammar_health::echo_load_warnings(&warnings);
 
     let grammar_bytes = fs::read(grammar_path).map_err(|e| format!("read {grammar_path}: {e}"))?;
     let grammar_sha256 = sha256_hex(&grammar_bytes);

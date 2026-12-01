@@ -77,7 +77,7 @@ pub(crate) fn run_analyze_text(args: &[String]) -> Result<(), String> {
     for (language, path) in &pack_args {
         let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
         let (grammar, warnings) = crate::load_grammar(path)?;
-        crate::print_grammar_warnings(&warnings);
+        crate::grammar_health::echo_load_warnings(&warnings);
         grammars.push((
             language,
             path,

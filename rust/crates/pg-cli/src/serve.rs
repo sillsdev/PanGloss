@@ -103,7 +103,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             return fatal(crate::cli_error::GRAMMAR_LOAD_FAILED, &error.message);
         }
     };
-    crate::print_grammar_warnings(&warnings);
+    crate::grammar_health::echo_load_warnings(&warnings);
     let diagnostics = crate::grammar_health::load_diagnostics(&warnings);
     let morpher = crate::with_guess_override(
         Morpher::new(&grammar, parsed.work_cap.as_morpher_cap())
