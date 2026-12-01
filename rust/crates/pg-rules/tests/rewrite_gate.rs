@@ -1814,3 +1814,144 @@ fn expansion_cascade_preserves_symbolic_captured_output() {
     }
     assert_eq!(shape.len(), 12, "C# retains ten segments and two anchors");
 }
+
+// Deletion analysis prunes a site that only holds by stepping over an optional node synthesis must see (inserted by an earlier analysis step, or any node of a Simultaneous rule); never one over a node the rule's own earlier subrule inserted in an Iterative rule.
+
+/// The interior as letters (`a`, `t`, `d`, `n`), an optional node in parentheses.
+fn letters(g: &Grammar, s: &Shape) -> String {
+    let names = [
+        ("char_a", 'a'),
+        ("char_t", 't'),
+        ("char_d", 'd'),
+        ("char_n", 'n'),
+    ];
+    interior(s)
+        .iter()
+        .map(|(_, cd, _, opt)| {
+            let c = names
+                .iter()
+                .find(|(id, _)| char_def(g, id).0 == *cd)
+                .map(|(_, c)| *c)
+                .expect("known segment");
+            if *opt {
+                format!("({c})")
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
+/// `word` with the interior nodes at `optional` re-flagged OPTIONAL, as an earlier analysis step leaves them.
+fn seg_with_optional(g: &Grammar, word: &str, optional: &[usize]) -> Shape {
+    optional
+        .iter()
+        .fold(seg(g, word), |s, &i| mark_optional(&s, i))
+}
+
+fn t_deletion(g: &Grammar, left: Option<Pattern>, right: Option<Pattern>) -> RewriteRuleDef {
+    rule(
+        pat_char(char_def(g, "char_t")),
+        subrule(Pattern::default(), left, right),
+    )
+}
+
+fn analyzed(g: &Grammar, r: &RewriteRuleDef, input: &Shape) -> String {
+    let out = pg_rules::rewrite::analyze(g, r, input, None);
+    assert_eq!(out.len(), 1, "the rule un-applies");
+    letters(g, &out[0])
+}
+
+#[test]
+fn deletion_prune_drops_the_site_across_an_inherited_optional_node() {
+    let g = load_probe_grammar();
+    let v = || Some(pat_ctx(nat_class(&g, "nc_vowel")));
+    let r = t_deletion(&g, v(), v());
+    // a(t)a: the site after the optional t needs it skipped, and with it present V _ V fails; the site before it carries that candidate.
+    let got = analyzed(&g, &r, &seg_with_optional(&g, "ata", &[1]));
+    assert_eq!(got, "a(t)(t)a");
+}
+
+#[test]
+fn deletion_prune_keeps_one_site_with_an_optional_node_on_each_side() {
+    let g = load_probe_grammar();
+    let v = || Some(pat_ctx(nat_class(&g, "nc_vowel")));
+    let r = t_deletion(&g, v(), v());
+    let got = analyzed(&g, &r, &seg_with_optional(&g, "atta", &[1, 2]));
+    assert_eq!(got, "a(t)(t)(t)a");
+}
+
+#[test]
+fn deletion_prune_leaves_the_word_initial_site_and_drops_the_one_after_an_optional_first_node() {
+    let g = load_probe_grammar();
+    let left = Some(Pattern {
+        nodes: vec![PatternNode::Anchor(AnchorSide::Left)],
+    });
+    let r = t_deletion(&g, left, Some(pat_ctx(nat_class(&g, "nc_vowel"))));
+    let got = analyzed(&g, &r, &seg_with_optional(&g, "ta", &[0]));
+    assert_eq!(got, "(t)(t)a");
+}
+
+#[test]
+fn deletion_prune_at_the_word_end_keeps_the_site_before_an_optional_last_node() {
+    let g = load_probe_grammar();
+    let right = Some(Pattern {
+        nodes: vec![PatternNode::Anchor(AnchorSide::Right)],
+    });
+    let r = t_deletion(&g, Some(pat_ctx(nat_class(&g, "nc_vowel"))), right);
+    let got = analyzed(&g, &r, &seg_with_optional(&g, "at", &[1]));
+    assert_eq!(got, "a(t)(t)");
+}
+
+#[test]
+fn iterative_deletion_stacks_on_its_own_earlier_subrule_inserts() {
+    let g = load_probe_grammar();
+    let v = || Some(pat_ctx(nat_class(&g, "nc_vowel")));
+    let sr = || subrule(Pattern::default(), v(), None);
+    let r = rule_multi(
+        pat_char(char_def(&g, "char_t")),
+        vec![sr(), sr()],
+        RewriteMode::Iterative,
+    );
+    // Underlying `attt`: subrule 1 deletes one t after the a and subrule 2 deletes two more, each in turn adjacent to the a.
+    assert_eq!(analyzed(&g, &r, &seg(&g, "a")), "a(t)(t)(t)");
+}
+
+#[test]
+fn simultaneous_deletion_subrule_two_sees_the_segment_subrule_one_deletes() {
+    let g = load_probe_grammar();
+    let r = rule_multi(
+        pat_char(char_def(&g, "char_t")),
+        vec![
+            subrule(
+                Pattern::default(),
+                Some(pat_ctx(nat_class(&g, "nc_vowel"))),
+                None,
+            ),
+            subrule(
+                Pattern::default(),
+                Some(pat_ctx(nat_class(&g, "nc_cons"))),
+                None,
+            ),
+        ],
+        RewriteMode::Simultaneous,
+    );
+    // Underlying `att`: both t's match against the full input, the second after the first (a consonant), so surface `a` keeps both.
+    assert_eq!(analyzed(&g, &r, &seg(&g, "a")), "a(t)(t)");
+}
+
+#[test]
+fn deletion_prune_keeps_both_gaps_when_two_copies_of_the_segment_can_stack() {
+    let g = load_probe_grammar();
+    // a -> 0 / n _ V, left to right: `naa` deletes both a's in turn, so `n(t)a` needs a copy on each side of the optional t.
+    let r = rule(
+        pat_char(char_def(&g, "char_a")),
+        subrule(
+            Pattern::default(),
+            Some(pat_ctx(nat_class(&g, "nc_n"))),
+            Some(pat_ctx(nat_class(&g, "nc_vowel"))),
+        ),
+    );
+    let got = analyzed(&g, &r, &seg_with_optional(&g, "nta", &[1]));
+    assert_eq!(got, "n(a)(t)(a)a");
+}

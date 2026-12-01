@@ -21,8 +21,8 @@ use pg_fst::{
 use pg_grammar_model::chardef::{CharDefId, CharDefKind, CharDefTable};
 use pg_grammar_model::featsys::FlatIndex;
 use pg_grammar_model::model::{
-    Grammar, MprSet, NaturalClass, NaturalClassKind, PRuleId, Pattern, PatternNode, RewriteMode,
-    RewriteRuleDef, RewriteSubruleDef, StratumId, TableId,
+    Dir, Grammar, MprSet, NaturalClass, NaturalClassKind, PRuleId, Pattern, PatternNode,
+    RewriteMode, RewriteRuleDef, RewriteSubruleDef, StratumId, TableId,
 };
 use pg_shape::{CdBits, CdSet, EffectiveCdSet, NodeFlags, NodeKind, Shape, ShapeBuilder};
 
@@ -3355,6 +3355,38 @@ fn redundant_deletion_site(
     !right_holds && !left_fails_with_present(next, segs)
 }
 
+/// Whether two adjacent copies of the deleted segment could both delete at `site` under the rule's own mode and direction. Dropping a site leaves one copy per gap, so a site is only redundant when no such stack exists.
+fn copies_can_stack(
+    left: &Option<EnvFst>,
+    right: &Option<EnvFst>,
+    segs: &[Segment],
+    site: usize,
+    copy: &Segment,
+    mode: RewriteMode,
+    dir: Dir,
+) -> bool {
+    let mut probe: Vec<Segment> = Vec::with_capacity(segs.len() + 2);
+    probe.extend_from_slice(&segs[..=site]);
+    probe.push(copy.clone());
+    probe.push(copy.clone());
+    probe.extend_from_slice(&segs[site + 1..]);
+    let left_of_first = left_env_ok(left, &probe, site + 1);
+    let right_of_last = right_env_ok(right, &probe, site + 3);
+    let right_of_first = right_env_ok(right, &probe, site + 2);
+    let left_of_last = left_env_ok(left, &probe, site + 2);
+    match (mode, dir) {
+        (RewriteMode::Simultaneous, _) => {
+            left_of_first && right_of_first && left_of_last && right_of_last
+        }
+        (RewriteMode::Iterative, Dir::LeftToRight) => {
+            left_of_first && right_of_first && right_of_last
+        }
+        (RewriteMode::Iterative, Dir::RightToLeft) => {
+            left_of_first && left_of_last && right_of_last
+        }
+    }
+}
+
 /// The empty-RHS branch of C#'s narrowing analysis: match a single site node, then re-insert the LHS segments as **optional** after it; sites are collected against the un-mutated shape and applied descending.
 fn ana_narrow_deletion(
     g: &Grammar,
@@ -3383,7 +3415,15 @@ fn ana_narrow_deletion(
                                                         // Alpha-variable environments bind through the target, so a site there is never judged redundant.
     let prune = left.as_ref().is_none_or(|e| e.binding_nodes.is_none())
         && right.as_ref().is_none_or(|e| e.binding_nodes.is_none())
-        && lhs_vars.iter().all(|v| v.is_empty());
+        && lhs_vars.iter().all(|v| v.is_empty())
+        && lhs_nodes.len() == 1;
+    let copy = lhs_nodes.first().map(|n| {
+        let mut lanes = n.lanes.clone();
+        if let Some(strrep) = ms.strrep.or(ms.identity) {
+            strrep.input(&mut lanes, n.char_def, &n.cd_set);
+        }
+        Segment::new(lanes).with_explicit_full(segment_full_markers(n))
+    });
     let simultaneous = rule.mode == RewriteMode::Simultaneous;
     let must_be_present = |j: usize, segs: &[Segment]| {
         segs[j].optional && (ms.nodes[node_of[j]].input_key.is_some() || simultaneous)
@@ -3399,7 +3439,12 @@ fn ana_narrow_deletion(
         }
         let left_end = site + 1; // context up to and including the site node
         let right_start = site + 1;
-        if prune && redundant_deletion_site(left, right, &mut segs, site, &must_be_present) {
+        if prune
+            && redundant_deletion_site(left, right, &mut segs, site, &must_be_present)
+            && copy.as_ref().is_some_and(|c| {
+                !copies_can_stack(left, right, &segs, site, c, rule.mode, rule.dir)
+            })
+        {
             continue;
         }
         if let Some(bindings) = environment_bindings(
