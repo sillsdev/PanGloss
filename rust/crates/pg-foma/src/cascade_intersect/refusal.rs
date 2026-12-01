@@ -5,9 +5,7 @@
 //! this module cannot classify is refused as `unclassified`.
 
 use pg_foma_runtime::cascade::BuildRefused;
-use pg_grammar::model::{
-    Grammar, MorphRuleDef, OutputAction, PartRef, PatternNode, PhonRuleDef, RewriteMode,
-};
+use pg_grammar::model::{Grammar, MorphRuleDef, OutputAction, PartRef, PatternNode, PhonRuleDef};
 
 use super::compound::classify_subrule;
 use super::zone::{classify, AlloShape, InteriorKind};
@@ -29,6 +27,7 @@ pub mod construct {
     pub const MODIFY: &str = "Modify or InsertContext allomorph";
     pub const PATTERN_ROOT: &str = "pattern root allomorph";
     pub const LAYERS: &str = "layer count";
+    pub const PHONOLOGY_SHAPE: &str = "phonology rule shape";
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,7 +37,7 @@ pub struct Refusal {
 }
 
 impl Refusal {
-    fn new(construct: &'static str, detail: impl Into<String>) -> Self {
+    pub(super) fn new(construct: &'static str, detail: impl Into<String>) -> Self {
         Refusal {
             construct,
             detail: detail.into(),
@@ -160,19 +159,10 @@ pub fn check_all(g: &Grammar, supplied_roots: bool) -> Vec<Refusal> {
                     )
                 }
             }
-            PhonRuleDef::Rewrite(r) => {
-                if r.mode == RewriteMode::Simultaneous && r.lhs.nodes.len() >= 2 {
-                    Refusal::new(
-                        construct::OVERLAPPING_FOCUS,
-                        format!(
-                            "rule {}: simultaneous multi-token focus (sites may overlap)",
-                            r.xml_id
-                        ),
-                    )
-                } else {
-                    Refusal::new(construct::PHONOLOGY, format!("rewrite rule {}", r.xml_id))
-                }
-            }
+            PhonRuleDef::Rewrite(r) => match super::phon::rewrite_refusal(g, r) {
+                Some(refusal) => refusal,
+                None => continue,
+            },
         });
     }
     let featureless = g.char_tables[0]

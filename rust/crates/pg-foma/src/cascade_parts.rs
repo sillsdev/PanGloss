@@ -28,6 +28,16 @@ fn on_large_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
     })
 }
 
+/// A feature bundle only a rule can produce, with what it may be written as.
+#[derive(Debug, Clone)]
+pub(crate) struct PrivateRow {
+    pub id: CharDefId,
+    /// Attested segments compatible with the row; empty means it is written as nothing.
+    pub spellings: Vec<CharDefId>,
+    /// Some lane is zero: an alpha output wrote any value (or no value, which is written as nothing).
+    pub any_value: bool,
+}
+
 /// One rule's minimized relation, in cascade order.
 #[derive(Debug, Clone)]
 pub struct RulePart {
@@ -95,7 +105,17 @@ impl CascadeParts {
         prules_in_order: &[&PhonRuleDef],
         meter: &Meter,
     ) -> Result<Self, PhonologyLoweringError> {
-        on_large_stack(|| Self::build_on_this_stack(opts, g, prules_in_order, meter))
+        on_large_stack(|| Self::build_on_this_stack(opts, g, prules_in_order, meter, false))
+    }
+
+    /// [`CascadeParts::build_within`] with the rows closed to the joint fixpoint of every rule, `Modify` and `InsertContext` and no `Exact` block plan, for the cascade-intersection backend (plan 2.0).
+    pub(crate) fn build_joint_within(
+        opts: &FomaOptions,
+        g: &Grammar,
+        prules_in_order: &[&PhonRuleDef],
+        meter: &Meter,
+    ) -> Result<Self, PhonologyLoweringError> {
+        on_large_stack(|| Self::build_on_this_stack(opts, g, prules_in_order, meter, true))
     }
 
     fn build_on_this_stack(
@@ -103,6 +123,7 @@ impl CascadeParts {
         g: &Grammar,
         prules_in_order: &[&PhonRuleDef],
         meter: &Meter,
+        joint: bool,
     ) -> Result<Self, PhonologyLoweringError> {
         if g.char_tables.len() != 1 {
             return Err(PhonologyLoweringError::MultipleCascadeTablesUnavailable);
@@ -124,7 +145,11 @@ impl CascadeParts {
                 }
             }
         }
-        let mut bundles = IntermediateBundles::build(g, table_id, &rewrites)?;
+        let mut bundles = if joint {
+            IntermediateBundles::build_joint(g, table_id, &rewrites)?
+        } else {
+            IntermediateBundles::build(g, table_id, &rewrites)?
+        };
         let mut rules = Vec::new();
         let mut reports = Vec::new();
         for rule in rewrites {
@@ -181,6 +206,11 @@ impl CascadeParts {
             reports,
             bundles,
         })
+    }
+
+    /// Every closure row after the attested ones, with what it may be written as.
+    pub(crate) fn private_rows(&self, g: &Grammar) -> Vec<PrivateRow> {
+        self.bundles.private_rows(g)
     }
 
     /// The tokens a `CharDef` or `Context` node matches; `None` for any other node.

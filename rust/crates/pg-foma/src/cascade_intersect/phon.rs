@@ -1,0 +1,349 @@
+//! Phonology layers: one layer per rewrite rule, read from the reused foma nets (plan 2.3, W6).
+//!
+//! The rule relations are `CascadeParts` nets built under the joint row closure and a foma
+//! [`Meter`]. The wrapper checks the meter after the build and turns a refusal into
+//! `Refused { ConstructionBudget }` naming the rules; a net from a refused call, or a rule list
+//! shorter than the grammar's, is never used (that layer would be narrower than HC). The nets are
+//! copied into the backend's own tables, one token per foma symbol, so the per-word path calls no
+//! foma. Every layer contains the identity from its start state: a net that does not pass the
+//! linear test is widened with an identity loop at a new start state (a superset).
+//!
+//! A deletion subrule is built with both environments dropped: HC rescans the edited string after
+//! each deletion, so an environment that holds only after an earlier deletion is outside the
+//! one-pass net (plan section 19.x, option b). That costs precision, never recall.
+
+use std::collections::BTreeSet;
+
+use foma::options::FomaOptions;
+use foma::types::{Fsm, EPSILON, IDENTITY, UNKNOWN};
+use pg_foma_runtime::cascade::{
+    BuildMeter, BuildRefused, BuildStop, Input, NfaBuilder, NfaLayer, Output, TokenSet,
+};
+use pg_grammar::model::{Grammar, PatternNode, PhonRuleDef, RewriteMode, RewriteRuleDef};
+
+use super::refusal::{construct, BuildError, Refusal};
+use crate::admission::meter::Meter;
+use crate::cascade_parts::{CascadeParts, PrivateRow};
+use crate::lower::is_block_rule;
+use crate::replace::PhonologyLoweringError;
+
+const PUA_BASE: u32 = 0xE000;
+
+/// Why a rewrite rule is outside this backend's phonology, from the grammar alone.
+pub fn rewrite_refusal(g: &Grammar, r: &RewriteRuleDef) -> Option<Refusal> {
+    let simple = |nodes: &[PatternNode]| {
+        nodes
+            .iter()
+            .all(|n| matches!(n, PatternNode::CharDef(_) | PatternNode::Context(_)))
+    };
+    let shape = |why: &str| {
+        Some(Refusal::new(
+            construct::PHONOLOGY_SHAPE,
+            format!("rule {}: {why}", r.xml_id),
+        ))
+    };
+    if r.mode == RewriteMode::Simultaneous && r.lhs.nodes.len() >= 2 {
+        return Some(Refusal::new(
+            construct::OVERLAPPING_FOCUS,
+            format!(
+                "rule {}: simultaneous multi-token focus (sites may overlap)",
+                r.xml_id
+            ),
+        ));
+    }
+    if r.mode == RewriteMode::Iterative && r.lhs.nodes.len() >= 2 {
+        return shape("iterative multi-token focus");
+    }
+    if !simple(&r.lhs.nodes) || r.subrules.iter().any(|s| !simple(&s.rhs.nodes)) {
+        return shape("quantified or grouped focus or replacement");
+    }
+    if r.mode == RewriteMode::Iterative && r.lhs.nodes.is_empty() {
+        return shape("iterative epenthesis");
+    }
+    if let Err(why) = crate::capability::simultaneous_rule_admitted_for_compile(g, r) {
+        return shape(&format!(
+            "simultaneous rule the compiler does not admit: {why}"
+        ));
+    }
+    if is_block_rule(g, r) {
+        return shape("block-shaped focus");
+    }
+    None
+}
+
+/// The rule with both environments of every deletion subrule dropped (plan 19.x option b).
+fn widened(r: &RewriteRuleDef) -> RewriteRuleDef {
+    let mut w = r.clone();
+    for s in &mut w.subrules {
+        if s.rhs.nodes.is_empty() && !r.lhs.nodes.is_empty() {
+            s.left_env = None;
+            s.right_env = None;
+        }
+    }
+    w
+}
+
+fn lowering_refusal(e: &PhonologyLoweringError) -> BuildError {
+    BuildError::Refused(Refusal::new(construct::PHONOLOGY_SHAPE, e.to_string()))
+}
+
+fn budget_error(what: String) -> BuildError {
+    BuildError::Budget(BuildRefused {
+        dim: BuildStop::BuildSteps,
+        what,
+    })
+}
+
+/// The compiled rule relations of a grammar, before they are laid out as layers.
+pub struct PhonNets {
+    parts: CascadeParts,
+    /// `(stratum, xml id, prule index)` for each net, in cascade order.
+    pub order: Vec<(usize, String, usize)>,
+    /// Extra tokens after the table's.
+    pub(crate) private: Vec<PrivateRow>,
+}
+
+/// One phonology layer.
+pub struct PhonLayer {
+    pub stratum: usize,
+    pub rule: String,
+    pub prule: usize,
+    pub layer: NfaLayer,
+    /// Subrules of the rule this layer relates.
+    pub subrules: usize,
+    pub identity_wrapped: bool,
+}
+
+fn rewrites_of(g: &Grammar) -> Vec<(usize, usize, &RewriteRuleDef)> {
+    let mut out = Vec::new();
+    for (si, s) in g.strata.iter().enumerate() {
+        for id in &s.prules {
+            if let PhonRuleDef::Rewrite(r) = &g.prules[id.0 as usize] {
+                out.push((si, id.0 as usize, r));
+            }
+        }
+    }
+    out
+}
+
+/// Builds the nets of every rewrite rule of every stratum under a foma budget of `units`.
+pub fn compile_nets(g: &Grammar, units: u64) -> Result<Option<PhonNets>, BuildError> {
+    let list = rewrites_of(g);
+    if list.is_empty() {
+        return Ok(None);
+    }
+    for (_, _, r) in &list {
+        if let Some(refusal) = rewrite_refusal(g, r) {
+            return Err(refusal.into());
+        }
+    }
+    let widened: Vec<PhonRuleDef> = list
+        .iter()
+        .map(|(_, _, r)| PhonRuleDef::Rewrite(widened(r)))
+        .collect();
+    let refs: Vec<&PhonRuleDef> = widened.iter().collect();
+    let meter = Meter::within(units);
+    let opts = FomaOptions::default();
+    let built = CascadeParts::build_joint_within(&opts, g, &refs, &meter);
+    let names = || {
+        list.iter()
+            .map(|(_, _, r)| r.xml_id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if meter.check(0).is_err() {
+        return Err(budget_error(format!("phonology rules {}", names())));
+    }
+    let parts = built.map_err(|e| lowering_refusal(&e))?;
+    if parts.rules.len() != list.len() {
+        return Err(budget_error(format!(
+            "phonology rules {}: {} of {} built",
+            names(),
+            parts.rules.len(),
+            list.len()
+        )));
+    }
+    let private = parts.private_rows(g);
+    let order = list
+        .iter()
+        .map(|(s, p, r)| (*s, r.xml_id.clone(), *p))
+        .collect();
+    Ok(Some(PhonNets {
+        parts,
+        order,
+        private,
+    }))
+}
+
+struct Skeleton {
+    finals: Vec<bool>,
+    start: usize,
+    arcs: Vec<(usize, Input, Output, usize)>,
+}
+
+fn read_net(
+    net: &Fsm,
+    rule: &str,
+    tokens: u32,
+    universe: u32,
+    set_of: &mut dyn FnMut(TokenSet) -> Result<u32, BuildRefused>,
+) -> Result<Skeleton, BuildError> {
+    let bad = |what: String| {
+        BuildError::Refused(Refusal::new(
+            construct::PHONOLOGY_SHAPE,
+            format!("rule {rule}: {what}"),
+        ))
+    };
+    let mut symbol: std::collections::HashMap<i32, u32> = Default::default();
+    let mut named = BTreeSet::new();
+    for s in &net.sigma {
+        if s.number <= IDENTITY {
+            continue;
+        }
+        let mut chars = s.symbol.chars();
+        let id = match (chars.next(), chars.next()) {
+            (Some(c), None) if (c as u32) >= PUA_BASE && (c as u32) - PUA_BASE < tokens => {
+                c as u32 - PUA_BASE
+            }
+            _ => return Err(bad(format!("foma symbol {:?} is not a token", s.symbol))),
+        };
+        symbol.insert(s.number, id);
+        named.insert(id);
+    }
+    let other: Vec<u32> = (0..universe).filter(|t| !named.contains(t)).collect();
+    let other_set = TokenSet::from_tokens(universe, &other);
+    let mut other_id: Option<u32> = None;
+    let mut sk = Skeleton {
+        finals: vec![false; net.statecount.max(0) as usize],
+        start: 0,
+        arcs: Vec::new(),
+    };
+    for (block, arcs) in net.states.iter_blocks() {
+        let from = block.state_no as usize;
+        sk.finals[from] = block.final_state != 0;
+        if block.start_state != 0 {
+            sk.start = from;
+        }
+        for a in arcs {
+            if a.target < 0 {
+                continue;
+            }
+            let (i, o, to) = (i32::from(a.r#in), i32::from(a.out), a.target as usize);
+            let mut class = |sk: &mut Skeleton, out: Output| -> Result<(), BuildError> {
+                let id = match other_id {
+                    Some(id) => id,
+                    None => {
+                        let id = set_of(other_set.clone())?;
+                        other_id = Some(id);
+                        id
+                    }
+                };
+                sk.arcs.push((from, Input::Class(id), out, to));
+                Ok(())
+            };
+            match (i, o) {
+                (EPSILON, EPSILON) => sk.arcs.push((from, Input::Eps, Output::Eps, to)),
+                (IDENTITY, IDENTITY) => class(&mut sk, Output::Same)?,
+                (UNKNOWN, EPSILON) | (IDENTITY, EPSILON) => class(&mut sk, Output::Eps)?,
+                (UNKNOWN, y) if y > IDENTITY => {
+                    class(&mut sk, Output::Tok(symbol[&y]))?;
+                }
+                (x, y) if x > IDENTITY && y > IDENTITY => {
+                    sk.arcs
+                        .push((from, Input::Tok(symbol[&x]), Output::Tok(symbol[&y]), to));
+                }
+                (x, EPSILON) if x > IDENTITY => {
+                    sk.arcs
+                        .push((from, Input::Tok(symbol[&x]), Output::Eps, to));
+                }
+                (EPSILON, y) if y > IDENTITY => {
+                    sk.arcs
+                        .push((from, Input::Eps, Output::Tok(symbol[&y]), to));
+                }
+                (x, UNKNOWN) | (x, IDENTITY) if x > IDENTITY => {
+                    for &t in &other {
+                        sk.arcs
+                            .push((from, Input::Tok(symbol[&x]), Output::Tok(t), to));
+                    }
+                }
+                _ => return Err(bad(format!("foma arc {i}:{o} is not modelled"))),
+            }
+        }
+    }
+    Ok(sk)
+}
+
+/// One layer per net, each checked for the identity from its start state.
+pub fn layers(
+    g: &Grammar,
+    nets: &PhonNets,
+    tokens: u32,
+    universe: u32,
+    meter: &mut BuildMeter,
+) -> Result<Vec<PhonLayer>, BuildError> {
+    let rules = rewrites_of(g);
+    let mut out = Vec::new();
+    for (k, part) in nets.parts.rules.iter().enumerate() {
+        let (stratum, prule, r) = rules[k];
+        let name = format!("Phon {} (stratum {stratum})", r.xml_id);
+        let mut pending: Vec<TokenSet> = Vec::new();
+        let sk = read_net(&part.net, &r.xml_id, tokens, universe, &mut |s| {
+            pending.push(s);
+            Ok(pending.len() as u32 - 1)
+        })?;
+        let build = |wrap: bool, meter: &mut BuildMeter| -> Result<NfaLayer, BuildRefused> {
+            let mut b = NfaBuilder::new(&name, universe, meter);
+            for set in &pending {
+                b.add_set(set.clone())?;
+            }
+            for &f in &sk.finals {
+                b.add_state(f)?;
+            }
+            let mut start = sk.start as u32;
+            if wrap {
+                let all = b.add_set(TokenSet::from_tokens(
+                    universe,
+                    &(0..universe).collect::<Vec<_>>(),
+                ))?;
+                let s = b.add_state(true)?;
+                b.add_arc(s, Input::Class(all), Output::Same, s, &[], 0, 0)?;
+                for (from, i, o, to) in &sk.arcs {
+                    if *from == sk.start {
+                        b.add_arc(s, *i, *o, *to as u32, &[], 0, 0)?;
+                    }
+                }
+                start = s;
+            }
+            b.set_start(start);
+            for (from, i, o, to) in &sk.arcs {
+                b.add_arc(*from as u32, *i, *o, *to as u32, &[], 0, 0)?;
+            }
+            Ok(b.finish())
+        };
+        let mut layer = build(false, meter)?;
+        let mut wrapped = false;
+        if !layer.identity_test(meter)? {
+            layer = build(true, meter)?;
+            wrapped = true;
+            if !layer.identity_test(meter)? {
+                return Err(BuildError::Accounting(format!(
+                    "{name} does not contain the identity after widening"
+                )));
+            }
+        }
+        out.push(PhonLayer {
+            stratum,
+            rule: r.xml_id.clone(),
+            prule,
+            layer,
+            subrules: r.subrules.len(),
+            identity_wrapped: wrapped,
+        });
+    }
+    Ok(out)
+}
+
+/// The strata that own at least one rewrite rule.
+pub fn strata_with_rules(g: &Grammar) -> BTreeSet<usize> {
+    rewrites_of(g).into_iter().map(|(s, _, _)| s).collect()
+}

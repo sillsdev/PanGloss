@@ -9,10 +9,11 @@
 pub mod build;
 pub mod compound;
 pub mod lex;
+pub mod phon;
 pub mod refusal;
 pub mod repr;
 pub mod spell;
 pub mod zone;
 
-pub use build::{build_cascade, Accounting};
+pub use build::{build_cascade, build_cascade_within, Accounting};
 pub use refusal::{check_all, BuildError, Refusal};
