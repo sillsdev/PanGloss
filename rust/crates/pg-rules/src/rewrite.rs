@@ -588,6 +588,8 @@ pub(crate) struct EnvFst {
     defaults: Vec<(usize, u64, u64)>,
     /// `(feature, full mask, sentinel bit)` per feature; an allomorph environment gives a segment lacking the feature the sentinel, so a pinned value fails as in C# subsumption.
     absent_sentinels: Vec<(usize, u64, u64)>,
+    /// Per pinned feature, the distinct value sets the allomorph environment pins; `env_input` recodes a segment's lane to the sets it lies inside, so a segment with several values passes only a pin that contains all of them, as in C# subsumption.
+    containment: Vec<crate::bridge::ContainmentTable>,
     synthesis: bool,
 }
 
@@ -742,6 +744,11 @@ fn try_compile_env_impl(
         .then(|| compiled.agreement_nodes.clone());
 
     // Wrap each var-bearing top-level node in a named capture group so its matched segment is recoverable independent of any quantifier elsewhere in the pattern; see `EnvFst::group_names`.
+    let containment = if id_lane {
+        compiled.encode_containment(g)
+    } else {
+        Vec::new()
+    };
     let group_names: Vec<Option<String>> = compiled
         .node_vars
         .iter()
@@ -779,6 +786,7 @@ fn try_compile_env_impl(
         agreement,
         binding_nodes: (synthesis || compiled.uses_alpha_vars).then_some(compiled.agreement_nodes),
         synthesis,
+        containment,
         absent_sentinels: if id_lane {
             (0..g.phon_features.len())
                 .filter_map(|f| {
@@ -835,7 +843,7 @@ impl EnvFst {
 }
 
 fn env_input<'a>(env: &EnvFst, segs: &'a [Segment]) -> std::borrow::Cow<'a, [Segment]> {
-    if env.defaults.is_empty() && env.absent_sentinels.is_empty() {
+    if env.defaults.is_empty() && env.absent_sentinels.is_empty() && env.containment.is_empty() {
         return std::borrow::Cow::Borrowed(segs);
     }
     let mut input = segs.to_vec();
@@ -845,6 +853,19 @@ fn env_input<'a>(env: &EnvFst, segs: &'a [Segment]) -> std::borrow::Cow<'a, [Seg
                 && !segment.explicit_full.contains(&(feature as u32))
             {
                 segment.lanes[feature] = sentinel;
+            }
+        }
+        for (feature, sets) in &env.containment {
+            // An all-ones lane is a producer's padding for "no information", which keeps matching any pin.
+            if let Some(lane) = segment.lanes.get_mut(*feature).filter(|l| **l != u64::MAX) {
+                let value = *lane;
+                *lane = sets
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, set)| value & !**set == 0)
+                    .fold(crate::bridge::CONTAIN_RESERVED, |bits, (j, _)| {
+                        bits | 1 << j
+                    });
             }
         }
         for &(feature, mask, default) in &env.defaults {

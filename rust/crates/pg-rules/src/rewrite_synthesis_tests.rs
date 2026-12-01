@@ -428,6 +428,7 @@ fn env_with_defaults(defaults: Vec<(usize, u64, u64)>) -> EnvFst {
         binding_nodes: None,
         defaults,
         absent_sentinels: Vec::new(),
+        containment: Vec::new(),
         synthesis: false,
     }
 }
@@ -487,4 +488,30 @@ fn env_input_marks_absent_features_for_allomorph_environments() {
         &input[0].lanes,
         &[u64::MAX, u64::MAX]
     ));
+}
+
+/// With one pin on feature 0 (value set `0b01`), `env_input` recodes a segment's lane to the pin it lies inside: a segment with values `0b11` is not inside `0b01`, so an arc pinned to `0b01` (bit 0 after encoding) no longer matches it, while a single-valued segment inside the pin does, an all-ones padding lane is left alone, and an unpinned arc matches every segment (#634).
+#[test]
+fn env_input_recodes_a_multi_valued_segment_so_a_pin_must_contain_it() {
+    let mut env = env_with_defaults(Vec::new());
+    env.containment = vec![(0, vec![0b01])];
+    let segs = vec![
+        Segment::new(vec![0b11, 0b1]),
+        Segment::new(vec![0b01, 0b1]),
+        Segment::new(vec![0b10, 0b1]),
+        Segment::new(vec![u64::MAX, 0b1]),
+    ];
+    let input = env_input(&env, &segs);
+    let pin = [0b01, u64::MAX];
+    let unpinned = [u64::MAX, u64::MAX];
+    assert!(!pg_featstruct::flat_unifiable(&input[0].lanes, &pin));
+    assert!(pg_featstruct::flat_unifiable(&input[1].lanes, &pin));
+    assert!(!pg_featstruct::flat_unifiable(&input[2].lanes, &pin));
+    assert!(
+        pg_featstruct::flat_unifiable(&input[3].lanes, &pin),
+        "an all-ones padding lane keeps matching"
+    );
+    for segment in input.iter() {
+        assert!(pg_featstruct::flat_unifiable(&segment.lanes, &unpinned));
+    }
 }
