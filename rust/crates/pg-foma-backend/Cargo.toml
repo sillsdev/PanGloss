@@ -98,3 +98,7 @@ required-features = ["examples"]
 name = "regenerate_backend_cards"
 path = "examples/regenerate_backend_cards.rs"
 required-features = ["examples"]
+
+[[test]]
+name = "cascade_sena_recall"
+path = "tests/cascade_sena_recall.rs"
