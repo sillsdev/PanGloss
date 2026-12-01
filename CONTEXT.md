@@ -239,6 +239,22 @@ The absence of a valid language analysis among completed checks for an occurrenc
 Misspelling candidates remain separate evidence; incomplete or unattempted checks are not negative results.
 _Avoid_: Nonword, incomplete analysis
 
+**Screen**:
+An FST-only pass over a list of wordforms that gives each one a screen outcome, with no HermitCrab
+confirm. It keeps no results between runs; the caller stores, compares and queries them.
+_Avoid_: Parse, scan, propose (for the command)
+
+**Screen outcome**:
+One of `yes` (with candidate morpheme sets, a proven superset of HermitCrab's readings), `no`
+(no HermitCrab analysis exists) or `undecided` (the check did not finish, with a named budget or
+construct as the reason).
+_Avoid_: Unknown (already means an Unknown word), coverage (for a `yes`)
+
+**Undecided**:
+A screen outcome for a wordform whose check stopped at a budget or a construct the FST cannot build.
+It is never a negative result.
+_Avoid_: Unknown, no, refused (for the outcome)
+
 **Construct disposition**:
 One of compiled, safely overapproximated, peeled outside the FST, confirm-only, or detected unsupported.
 _Avoid_: Done, covered
