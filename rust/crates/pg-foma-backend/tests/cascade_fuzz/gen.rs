@@ -570,6 +570,50 @@ impl<'a> Builder<'a> {
                     "",
                 )
             }
+            Shape::PartialRedupSuffix => {
+                feats.push(Feature::PartialReduplication);
+                let (rest, pc, pv) = (self.next("rest"), self.next("pc"), self.next("pv"));
+                let cc = self.class(Role::Cons, &mut feats);
+                let vc = self.class(Role::Vowel, &mut feats);
+                self.sub(
+                    &format!(
+                        "{}{}{}",
+                        seq_star(&rest, "ncAny"),
+                        seq_one(&pc, &cc),
+                        seq_one(&pv, &vc)
+                    ),
+                    &ia,
+                    &format!(
+                        "{}{}{}{}{}",
+                        copy(&rest),
+                        copy(&pc),
+                        copy(&pv),
+                        copy(&pc),
+                        copy(&pv)
+                    ),
+                    "",
+                )
+            }
+            Shape::FullRedupInsert => {
+                feats.push(Feature::FullReduplication);
+                let t = self.text(2);
+                self.sub(
+                    &seq_any(&stem, 1),
+                    &ia,
+                    &format!("{}{}{}", copy(&stem), ins(&t), copy(&stem)),
+                    "",
+                )
+            }
+            Shape::FullRedupAffix => {
+                feats.push(Feature::FullReduplication);
+                let t = self.text(2);
+                self.sub(
+                    &seq_any(&stem, 1),
+                    &ia,
+                    &format!("{}{}{}", ins(&t), copy(&stem), copy(&stem)),
+                    "",
+                )
+            }
             Shape::Reorder => {
                 interior = true;
                 feats.push(Feature::Reordering);
@@ -713,6 +757,12 @@ enum Shape {
     InsertContext,
     PartialRedup,
     FullRedup,
+    /// Reduplication written after the stem: `rest c v c v`.
+    PartialRedupSuffix,
+    /// `stem ins stem`: a copy, an inserted affix and a copy.
+    FullRedupInsert,
+    /// `ins stem stem`: an affix and a copy before the stem.
+    FullRedupAffix,
     Reorder,
     Null,
     DoubleDerivation,
@@ -1290,6 +1340,26 @@ impl Builder<'_> {
                 let s = pick(self);
                 self.affix(shape, s, true);
             }
+        }
+        // Reduplications in prefix and suffix position, then plain affixes declared after them.
+        let redup_stratum = if self.wants(Feature::PartialReduplication)
+            || self.wants(Feature::FullReduplication)
+        {
+            let s = pick(self);
+            if self.wants(Feature::PartialReduplication) {
+                self.affix(Shape::PartialRedupSuffix, s, true);
+            }
+            if self.wants(Feature::FullReduplication) {
+                self.affix(Shape::FullRedupInsert, s, true);
+                self.affix(Shape::FullRedupAffix, s, true);
+            }
+            Some(s)
+        } else {
+            None
+        };
+        if let Some(s) = redup_stratum {
+            self.affix(Shape::Suffix, s, true);
+            self.affix(Shape::Prefix, s, true);
         }
         if self.wants(Feature::NullAffix) || self.wants(Feature::TwoNullAffixesOneZone) {
             let s = pick(self);

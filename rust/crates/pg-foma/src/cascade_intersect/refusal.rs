@@ -206,7 +206,9 @@ pub fn check_all(g: &Grammar, supplied_roots: bool) -> Vec<Refusal> {
                 }
                 InteriorKind::Other => Refusal::new(
                     construct::INTERIOR,
-                    format!("{at}: infix, reduplication or reordering"),
+                    format!(
+                        "{at}: infix, reordering, or reduplication that drops or reorders a part"
+                    ),
                 ),
             });
         }

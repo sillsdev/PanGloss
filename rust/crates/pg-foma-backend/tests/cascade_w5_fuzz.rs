@@ -146,7 +146,9 @@ fn assert_green(report: &Report) {
 }
 
 /// The switches W5 builds; each must be exercised by grammars and by words HC applied it on.
-const W5_FEATURES: [Feature; 18] = [
+const W5_FEATURES: [Feature; 20] = [
+    Feature::PartialReduplication,
+    Feature::FullReduplication,
     Feature::BlockCompounding,
     Feature::CompoundTwoAllomorphs,
     Feature::Prefix,
@@ -223,6 +225,24 @@ fn every_admitted_grammar_has_a_complete_accounting() {
 struct RuleSpec {
     allomorphs: Vec<(&'static str, &'static str)>,
     max_apps: u32,
+    /// Further subrules written as left-hand parts and right-hand actions (reduplication).
+    raw: Vec<(Vec<P>, Vec<O>)>,
+}
+
+/// A left-hand part: exactly one unit, exactly two, any number from 0, or any number from 1.
+#[derive(Clone, Copy)]
+enum P {
+    One,
+    Two,
+    Star,
+    Any,
+}
+
+/// A right-hand action: copy a left-hand part, or insert text.
+#[derive(Clone, Copy)]
+enum O {
+    Copy(usize),
+    Ins(&'static str),
 }
 
 struct StratumSpec {
@@ -235,6 +255,16 @@ fn rule(allomorphs: &[(&'static str, &'static str)], max_apps: u32) -> RuleSpec 
     RuleSpec {
         allomorphs: allomorphs.to_vec(),
         max_apps,
+        raw: Vec::new(),
+    }
+}
+
+/// A rule whose subrules are all raw (reduplicating) ones.
+fn redup(subs: &[(&[P], &[O])]) -> RuleSpec {
+    RuleSpec {
+        allomorphs: Vec::new(),
+        max_apps: 1,
+        raw: subs.iter().map(|(l, r)| (l.to_vec(), r.to_vec())).collect(),
     }
 }
 
@@ -307,6 +337,38 @@ fn xml(segments: &[&[&str]], boundary: Option<&str>, strata: &[StratumSpec]) -> 
 </PhoneticSequence></MorphologicalInput><MorphologicalOutput>{}<CopyFromInput index=\"{id}in{j}\" />{}</MorphologicalOutput></MorphologicalSubrule>",
                     ins(pre),
                     ins(suf)
+                );
+            }
+            for (j, (lhs, rhs)) in r.raw.iter().enumerate() {
+                let seq = |i: usize, p: &P| {
+                    let node = "<SimpleContext naturalClass=\"ncAny\" />";
+                    let (inner, wrap) = match p {
+                        P::One => (node.to_string(), None),
+                        P::Two => (format!("{node}{node}"), None),
+                        P::Star => (node.to_string(), Some(0)),
+                        P::Any => (node.to_string(), Some(1)),
+                    };
+                    let inner = match wrap {
+                        Some(min) => format!(
+                            "<OptionalSegmentSequence min=\"{min}\" max=\"-1\">{inner}</OptionalSegmentSequence>"
+                        ),
+                        None => inner,
+                    };
+                    format!("<PhoneticSequence id=\"{id}r{j}p{i}\">{inner}</PhoneticSequence>")
+                };
+                let input: String = lhs.iter().enumerate().map(|(i, p)| seq(i, p)).collect();
+                let output: String = rhs
+                    .iter()
+                    .map(|o| match o {
+                        O::Copy(i) => format!("<CopyFromInput index=\"{id}r{j}p{i}\" />"),
+                        O::Ins(t) => format!(
+                            "<InsertSegments><PhoneticShape>{t}</PhoneticShape></InsertSegments>"
+                        ),
+                    })
+                    .collect();
+                x += &format!(
+                    "<MorphologicalSubrule id=\"{id}r{j}\"><MorphologicalInput>{input}</MorphologicalInput>\
+<MorphologicalOutput>{output}</MorphologicalOutput></MorphologicalSubrule>"
                 );
             }
             x += &format!(
@@ -907,4 +969,256 @@ fn a_non_head_first_block_nests_with_prefix_affixes_in_a_linear_stratum() {
         ],
     );
     assert!(analysed >= 6, "{analysed}");
+}
+
+// Reduplication: the cascade may accept more than HC but never lose a reading; each case compares with HC.
+
+fn pool(rules: Vec<RuleSpec>, entries: &[&'static str]) -> StratumSpec {
+    StratumSpec {
+        order: "unordered",
+        rules,
+        entries: entries.to_vec(),
+    }
+}
+
+const SEGS: [&[&str]; 4] = [&["a"], &["t"], &["k"], &["s"]];
+
+/// Runs `strata` in both rule orders of the stratum kind and returns the HC analysis counts.
+fn agree_redup(strata: &[StratumSpec], words: &[&str]) -> usize {
+    agree(&xml(&SEGS, None, strata), words)
+}
+
+#[test]
+fn full_reduplication_after_the_stem_agrees_with_hc() {
+    let rules = || vec![redup(&[(&[P::Any], &[O::Copy(0), O::Copy(0)])])];
+    let words = [
+        "ta", "tata", "kaka", "takak", "tak", "takatak", "tataa", "kakaka",
+    ];
+    for strata in [
+        [linear(rules(), &["ta", "ka", "tak"])],
+        [pool(rules(), &["ta", "ka", "tak"])],
+    ] {
+        let analysed = agree_redup(&strata, &words);
+        assert!(analysed >= 5, "{analysed}");
+    }
+}
+
+#[test]
+fn prefixing_partial_reduplication_of_one_unit_agrees_with_hc() {
+    let rules = || {
+        vec![redup(&[(
+            &[P::One, P::Star],
+            &[O::Copy(0), O::Copy(0), O::Copy(1)],
+        )])]
+    };
+    let words = ["tta", "kka", "ttak", "ta", "tak", "ttta", "tka", "kkak"];
+    for strata in [
+        [linear(rules(), &["ta", "ka", "tak"])],
+        [pool(rules(), &["ta", "ka", "tak"])],
+    ] {
+        let analysed = agree_redup(&strata, &words);
+        assert!(analysed >= 6, "{analysed}");
+    }
+}
+
+#[test]
+fn suffixing_partial_reduplication_agrees_with_hc() {
+    let rules = || {
+        vec![redup(&[(
+            &[P::Star, P::One],
+            &[O::Copy(0), O::Copy(1), O::Copy(1)],
+        )])]
+    };
+    let words = ["taa", "kaa", "takk", "tak", "tatt", "kaaa", "ta", "tasa"];
+    for strata in [
+        [linear(rules(), &["ta", "ka", "tak"])],
+        [pool(rules(), &["ta", "ka", "tak"])],
+    ] {
+        let analysed = agree_redup(&strata, &words);
+        assert!(analysed >= 5, "{analysed}");
+    }
+}
+
+#[test]
+fn a_two_unit_copy_needs_a_free_copy_of_two_units() {
+    // Part 0 is exactly two units: the free copy has bound 2 (a bound of 1 loses "tatak").
+    let rules = || {
+        vec![redup(&[(
+            &[P::Two, P::Star],
+            &[O::Copy(0), O::Copy(0), O::Copy(1)],
+        )])]
+    };
+    let words = ["tatak", "katkat", "takak", "tak", "kat", "tataka", "kakat"];
+    for strata in [
+        [linear(rules(), &["tak", "kat", "ta"])],
+        [pool(rules(), &["tak", "kat", "ta"])],
+    ] {
+        let analysed = agree_redup(&strata, &words);
+        assert!(analysed >= 4, "{analysed}");
+    }
+}
+
+#[test]
+fn a_copy_with_an_affix_around_it_agrees_with_hc() {
+    let rules = || {
+        vec![
+            redup(&[(&[P::Any], &[O::Ins("s"), O::Copy(0), O::Copy(0)])]),
+            redup(&[(&[P::Any], &[O::Copy(0), O::Ins("s"), O::Copy(0)])]),
+        ]
+    };
+    let words = [
+        "stata", "tasta", "skaka", "kaska", "ta", "stataa", "tastat", "sta",
+    ];
+    for strata in [
+        [linear(rules(), &["ta", "ka"])],
+        [pool(rules(), &["ta", "ka"])],
+    ] {
+        let analysed = agree_redup(&strata, &words);
+        assert!(analysed >= 5, "{analysed}");
+    }
+}
+
+#[test]
+fn reduplication_before_and_after_a_later_affix_agrees_with_hc() {
+    let red = || redup(&[(&[P::Any], &[O::Copy(0), O::Copy(0)])]);
+    let words = [
+        "ta", "tak", "tata", "tatak", "taktak", "tataktak", "takk", "tatakk", "tatatak",
+    ];
+    // Declared before the suffix (the suffix is outside the copy) and after it (the copy holds it).
+    for strata in [
+        [linear(vec![red(), rule(&[("", "k")], 1)], &["ta"])],
+        [linear(vec![rule(&[("", "k")], 1), red()], &["ta"])],
+        [pool(vec![red(), rule(&[("", "k")], 1)], &["ta"])],
+        [pool(vec![rule(&[("", "k")], 1), red()], &["ta"])],
+    ] {
+        let analysed = agree_redup(&strata, &words);
+        assert!(analysed >= 5, "{analysed}");
+    }
+}
+
+#[test]
+fn a_prefix_before_a_copy_and_two_copies_in_a_row_agree_with_hc() {
+    let red = || redup(&[(&[P::One, P::Star], &[O::Copy(0), O::Copy(0), O::Copy(1)])]);
+    let words = [
+        "sta", "ssta", "stta", "sttta", "ttsa", "tsta", "ta", "tta", "ttta",
+    ];
+    for strata in [
+        [linear(vec![rule(&[("s", "")], 1), red(), red()], &["ta"])],
+        [linear(vec![red(), rule(&[("s", "")], 1), red()], &["ta"])],
+        [pool(vec![rule(&[("s", "")], 1), red()], &["ta"])],
+    ] {
+        let analysed = agree_redup(&strata, &words);
+        assert!(analysed >= 4, "{analysed}");
+    }
+}
+
+#[test]
+fn a_boundary_inside_a_copied_part_agrees_with_hc() {
+    let strata = [linear(
+        vec![redup(&[(&[P::Any], &[O::Copy(0), O::Copy(0)])])],
+        &["t+a", "ta+k"],
+    )];
+    let x = xml(&SEGS, Some("+"), &strata);
+    let analysed = agree(&x, &["tata", "ta", "tatak", "takta", "taktak", "tatata"]);
+    assert!(analysed >= 3, "{analysed}");
+}
+
+#[test]
+fn reduplication_with_a_second_allomorph_and_max_apps_two_agrees_with_hc() {
+    let mut r = redup(&[(&[P::Any], &[O::Copy(0), O::Copy(0)])]);
+    r.max_apps = 2;
+    r.allomorphs = vec![("", "k")];
+    let strata = [linear(vec![r], &["ta"])];
+    let words = [
+        "ta", "tak", "tata", "tatata", "tatatata", "takk", "tatak", "taktak",
+    ];
+    let analysed = agree_redup(&strata, &words);
+    assert!(analysed >= 5, "{analysed}");
+}
+
+fn refusal_texts(rules: Vec<RuleSpec>) -> Vec<String> {
+    let strata = [linear(rules, &["ta"])];
+    let grammar = pg_grammar::load(&xml(&SEGS, None, &strata)).unwrap();
+    check_all(&grammar, false)
+        .iter()
+        .map(|r| r.text())
+        .collect()
+}
+
+#[test]
+fn reduplication_that_reorders_or_drops_a_part_is_refused_by_name() {
+    // A reordering, a copy that cuts a part inside the faithful run, a dropped part.
+    for rhs in [
+        vec![O::Copy(1), O::Copy(0), O::Copy(0), O::Copy(2)],
+        vec![O::Copy(0), O::Ins("s"), O::Copy(1), O::Copy(2), O::Copy(0)],
+        vec![O::Copy(0), O::Copy(0), O::Copy(2)],
+    ] {
+        let texts = refusal_texts(vec![redup(&[(&[P::One, P::One, P::Star], &rhs)])]);
+        assert!(
+            texts.iter().any(|t| t.contains("interior affix allomorph")),
+            "{texts:?}"
+        );
+    }
+}
+
+#[test]
+fn the_free_copy_bound_comes_from_the_pattern() {
+    use pg_foma::cascade_intersect::zone::{classify, AlloShape, Piece};
+    let bound = |lhs: &[P], rhs: &[O]| {
+        let strata = [linear(vec![redup(&[(lhs, rhs)])], &["ta"])];
+        let g = pg_grammar::load(&xml(&SEGS, None, &strata)).unwrap();
+        let a = &g.mrules[0].affix_allomorphs().unwrap()[0];
+        match classify(a) {
+            AlloShape::Redup(r) => (r.pre, r.suf),
+            other => panic!("{other:?}"),
+        }
+    };
+    let (pre, suf) = bound(&[P::Two, P::Star], &[O::Copy(0), O::Copy(0), O::Copy(1)]);
+    assert_eq!((pre, suf), (vec![Piece::Free(Some(2))], vec![]));
+    let (pre, suf) = bound(&[P::Any], &[O::Copy(0), O::Ins("s"), O::Copy(0)]);
+    assert_eq!(
+        (pre, suf),
+        (vec![], vec![Piece::Tok(vec![3]), Piece::Free(None)])
+    );
+    let (pre, suf) = bound(&[P::One], &[O::Copy(0), O::Copy(0), O::Copy(0)]);
+    assert_eq!(
+        (pre, suf),
+        (vec![], vec![Piece::Free(Some(1)), Piece::Free(Some(1))])
+    );
+}
+
+/// Prints refusals by construct and the build outcome for each grammar in `CASCADE_ADMIT`.
+#[test]
+#[ignore = "reads grammar files named by CASCADE_ADMIT"]
+fn admission_census_of_named_grammars() {
+    let Ok(list) = std::env::var("CASCADE_ADMIT") else {
+        return;
+    };
+    for path in list.split(',') {
+        let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let grammar = match pg_grammar::load(&text) {
+            Ok(g) => g,
+            Err(e) => {
+                println!("{path}: load error {e}");
+                continue;
+            }
+        };
+        let refusals = check_all(&grammar, false);
+        let mut by: std::collections::BTreeMap<&str, usize> = Default::default();
+        for r in &refusals {
+            *by.entry(r.construct).or_default() += 1;
+        }
+        println!("{path}: {} refusals {by:?}", refusals.len());
+        let started = std::time::Instant::now();
+        let mut meter = BuildMeter::default_limits();
+        match build_cascade(&grammar, false, &mut meter) {
+            Ok((layers, acct)) => println!(
+                "{path}: built {} layers in {:?}, zones {}",
+                layers.layers.len(),
+                started.elapsed(),
+                acct.zones.len()
+            ),
+            Err(e) => println!("{path}: not built: {}", e.text()),
+        }
+    }
 }

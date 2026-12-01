@@ -7,6 +7,7 @@
 //! layer fails the build (mutations C23, C46).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use pg_foma_runtime::cascade::analyzer::CascadeLayers;
 use pg_foma_runtime::cascade::BuildMeter;
@@ -42,7 +43,7 @@ pub struct Accounting {
     pub epsilon_only_tokens: usize,
 }
 
-fn rule_alts(g: &Grammar, id: MRuleId) -> Result<(Vec<Alt>, u32), BuildError> {
+fn rule_alts(g: &Grammar, id: MRuleId, units: &Arc<[u32]>) -> Result<(Vec<Alt>, u32), BuildError> {
     let rule = &g.mrules[id.0 as usize];
     let (allomorphs, max_apps) = match rule {
         MorphRuleDef::AffixProcess(r) => (&r.allomorphs, u32::from(r.max_apps)),
@@ -64,6 +65,7 @@ fn rule_alts(g: &Grammar, id: MRuleId) -> Result<(Vec<Alt>, u32), BuildError> {
                 };
                 alts.push(if shape.non_head_first {
                     Alt {
+                        redup: None,
                         rule: id,
                         allomorph: k,
                         pre: Vec::new(),
@@ -72,6 +74,7 @@ fn rule_alts(g: &Grammar, id: MRuleId) -> Result<(Vec<Alt>, u32), BuildError> {
                     }
                 } else {
                     Alt {
+                        redup: None,
                         rule: id,
                         allomorph: k,
                         pre: shape.lead,
@@ -85,13 +88,18 @@ fn rule_alts(g: &Grammar, id: MRuleId) -> Result<(Vec<Alt>, u32), BuildError> {
     };
     let mut alts = Vec::new();
     for (k, a) in allomorphs.iter().enumerate() {
-        let AlloShape::Edge { pre, suf } = classify(a) else {
-            return Err(BuildError::Accounting(format!(
-                "interior allomorph {k} of rule {} reached the zone builder",
-                id.0
-            )));
+        let (pre, suf, redup) = match classify(a) {
+            AlloShape::Edge { pre, suf } => (pre, suf, None),
+            AlloShape::Redup(r) => (Vec::new(), Vec::new(), Some((r, units.clone()))),
+            AlloShape::Interior(_) => {
+                return Err(BuildError::Accounting(format!(
+                    "interior allomorph {k} of rule {} reached the zone builder",
+                    id.0
+                )))
+            }
         };
         alts.push(Alt {
+            redup,
             rule: id,
             allomorph: k,
             pre,
@@ -163,6 +171,8 @@ pub fn build_cascade_within(
         epsilon_only_tokens: spelling.epsilon_only,
         ..Accounting::default()
     };
+    // The unit tokens: what a free copy of a reduplicating allomorph may write.
+    let units: Arc<[u32]> = (0..table.len() as u32).collect();
     let lex = build_lex(g, universe, meter)?;
     acct.root_allomorphs = lex.allomorphs;
     let mut layers = vec![lex.layer];
@@ -182,14 +192,14 @@ pub fn build_cascade_within(
     for (si, stratum) in g.strata.iter().enumerate() {
         let mut positions = Vec::new();
         for &id in &stratum.mrules {
-            let (alts, max_apps) = rule_alts(g, id)?;
+            let (alts, max_apps) = rule_alts(g, id, &units)?;
             positions.push(Position::new(max_apps, alts));
         }
         for &tid in &stratum.templates {
             for (k, slot) in g.templates[tid.0 as usize].slots.iter().enumerate() {
                 let mut alts = Vec::new();
                 for &id in &slot.rules {
-                    alts.extend(rule_alts(g, id)?.0);
+                    alts.extend(rule_alts(g, id, &units)?.0);
                 }
                 acct.slots.insert((tid.0 as usize, k));
                 positions.push(Position::new(1, alts));

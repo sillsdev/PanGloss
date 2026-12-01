@@ -23,7 +23,9 @@ use std::collections::BTreeSet;
 use pg_foma_runtime::cascade::{
     BuildMeter, BuildRefused, BuildStop, Input, NfaBuilder, NfaLayer, Output, Tag, TokenSet,
 };
-use pg_grammar::model::{AffixAllomorphDef, MRuleId, OutputAction, PartRef, SegmentedText};
+use pg_grammar::model::{
+    AffixAllomorphDef, MRuleId, OutputAction, PartRef, PatternNode, SegmentedText,
+};
 
 pub const MAX_UNROLL: u32 = 4;
 
@@ -39,8 +41,93 @@ pub enum InteriorKind {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AlloShape {
-    Edge { pre: Vec<u32>, suf: Vec<u32> },
+    Edge {
+        pre: Vec<u32>,
+        suf: Vec<u32>,
+    },
+    /// Reduplication around a whole faithful copy of the input: see [`RedupEdges`].
+    Redup(RedupEdges),
     Interior(InteriorKind),
+}
+
+/// One piece of material a reduplicating allomorph writes outside its faithful copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Piece {
+    /// Inserted segments.
+    Tok(Vec<u32>),
+    /// A copy of a part of the input that is not the faithful one: any string of at most this
+    /// many non-boundary units, boundaries anywhere; any string when `None` or above
+    /// [`MAX_FREE_BOUND`]. The bound is the longest the part's pattern can match.
+    Free(Option<u32>),
+}
+
+/// A reduplicating allomorph read as an edge shape (plan 2.4.4, W10).
+///
+/// Its right-hand side holds the input parts `0 .. n-1` copied in order and adjacent (the
+/// faithful copy: the whole input, as for an edge allomorph) with inserts and further copies
+/// of parts around that run. Each further copy is HC's copy of a part of the input, so it is a
+/// string of at most the part's length bound over the unit alphabet: a superset, and a regular
+/// one, of every copy HC can write. `pre` is written before the input and `suf` after it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RedupEdges {
+    pub pre: Vec<Piece>,
+    pub suf: Vec<Piece>,
+}
+
+/// The most tokens a bounded free copy writes before it widens to any length.
+pub const MAX_FREE_BOUND: u32 = 4;
+
+/// The most shape nodes a pattern matches (an upper bound on its non-boundary tokens); `None` if unbounded.
+fn pattern_max_len(nodes: &[PatternNode]) -> Option<u32> {
+    let mut total = 0u32;
+    for n in nodes {
+        let one = match n {
+            PatternNode::Context(_) | PatternNode::CharDef(_) => 1,
+            PatternNode::Segments { shape, .. } => shape.shape.interior().count() as u32,
+            PatternNode::Anchor(_) => 0,
+            PatternNode::Quantifier { max, children, .. } => {
+                (*max)?.saturating_mul(pattern_max_len(children)?)
+            }
+        };
+        total = total.saturating_add(one);
+    }
+    Some(total)
+}
+
+/// `Some` when parts `0 .. n-1` appear as one adjacent run on the right and some further copy exists.
+fn redup_shape(a: &AffixAllomorphDef) -> Option<RedupEdges> {
+    let n = a.lhs.len();
+    // `items[i]` is the part a copy refers to (`Some`) or an insert (`None`), parallel to `pieces`.
+    let mut items: Vec<Option<u16>> = Vec::new();
+    let mut pieces: Vec<Piece> = Vec::new();
+    for action in &a.rhs {
+        match action {
+            OutputAction::InsertSegments { shape, .. } => {
+                let t = insert_tokens(shape);
+                if !t.is_empty() {
+                    items.push(None);
+                    pieces.push(Piece::Tok(t));
+                }
+            }
+            OutputAction::Copy(PartRef::Input(k)) if usize::from(*k) < n => {
+                items.push(Some(*k));
+                pieces.push(Piece::Free(pattern_max_len(&a.lhs[usize::from(*k)].nodes)));
+            }
+            _ => return None,
+        }
+    }
+    if n == 0 {
+        return None;
+    }
+    let start = (0..=items.len().checked_sub(n)?)
+        .find(|&s| (0..n).all(|j| items[s + j] == Some(j as u16)))?;
+    let pre = pieces[..start].to_vec();
+    let suf = pieces[start + n..].to_vec();
+    if pre.iter().chain(&suf).all(|p| matches!(p, Piece::Tok(_))) {
+        // No further copy: an edge shape (or an infix), not reduplication.
+        return None;
+    }
+    Some(RedupEdges { pre, suf })
 }
 
 pub(super) fn insert_tokens(shape: &SegmentedText) -> Vec<u32> {
@@ -76,7 +163,8 @@ pub fn classify(a: &AffixAllomorphDef) -> AlloShape {
             }
             OutputAction::Copy(PartRef::Input(k)) => {
                 if phase == 2 {
-                    return AlloShape::Interior(InteriorKind::Other);
+                    return redup_shape(a)
+                        .map_or(AlloShape::Interior(InteriorKind::Other), AlloShape::Redup);
                 }
                 phase = 1;
                 copies.push(*k);
@@ -87,7 +175,7 @@ pub fn classify(a: &AffixAllomorphDef) -> AlloShape {
     }
     let in_order = copies.windows(2).all(|w| w[0] < w[1]);
     if !in_order || copies.iter().any(|&k| k as usize >= n) {
-        return AlloShape::Interior(InteriorKind::Other);
+        return redup_shape(a).map_or(AlloShape::Interior(InteriorKind::Other), AlloShape::Redup);
     }
     if copies.len() == n && n > 0 {
         return AlloShape::Edge { pre, suf };
@@ -102,6 +190,9 @@ pub fn classify(a: &AffixAllomorphDef) -> AlloShape {
 #[derive(Clone, Debug)]
 pub struct Alt {
     pub rule: MRuleId,
+    /// Reduplication: pieces written on each side instead of `pre` / `suf` (both empty), and the
+    /// unit alphabet a free copy draws from.
+    pub redup: Option<(RedupEdges, std::sync::Arc<[u32]>)>,
     /// The allomorph index, or the subrule index of a compounding rule.
     pub allomorph: usize,
     pub pre: Vec<u32>,
@@ -195,6 +286,69 @@ impl Skel {
             let tags: &[Tag] = if k == 0 { &[tag] } else { &[] };
             self.arc(cur, Input::Eps, Output::Tok(t), next, tags);
             cur = next;
+        }
+    }
+
+    /// Writes `pieces` (never empty) from `from` to `to`; `tag` is on a first epsilon arc.
+    fn block(
+        &mut self,
+        from: usize,
+        to: usize,
+        pieces: &[Piece],
+        tag: Tag,
+        units: &[u32],
+        boundaries: &[u32],
+    ) {
+        let mut cur = self.state(false);
+        self.arc(from, Input::Eps, Output::Eps, cur, &[tag]);
+        for (i, p) in pieces.iter().enumerate() {
+            let next = if i + 1 == pieces.len() {
+                to
+            } else {
+                self.state(false)
+            };
+            match p {
+                Piece::Tok(t) => self.path_untagged(cur, next, t),
+                Piece::Free(bound) => self.free_copy(cur, next, *bound, units, boundaries),
+            }
+            cur = next;
+        }
+    }
+
+    /// A free copy from `from` to `to` (see [`Piece::Free`]).
+    fn free_copy(
+        &mut self,
+        from: usize,
+        to: usize,
+        bound: Option<u32>,
+        units: &[u32],
+        boundaries: &[u32],
+    ) {
+        let g0 = self.state(false);
+        self.eps.push((from, g0));
+        match bound.filter(|&b| b <= MAX_FREE_BOUND) {
+            None => {
+                for &t in units {
+                    self.arc(g0, Input::Eps, Output::Tok(t), g0, &[]);
+                }
+                self.eps.push((g0, to));
+            }
+            Some(b) => {
+                let mut cur = g0;
+                for step in 0..=b {
+                    for &t in boundaries {
+                        self.arc(cur, Input::Eps, Output::Tok(t), cur, &[]);
+                    }
+                    self.eps.push((cur, to));
+                    if step < b {
+                        let next = self.state(false);
+                        for &t in units.iter().filter(|t| !boundaries.contains(t)) {
+                            self.arc(cur, Input::Eps, Output::Tok(t), next, &[]);
+                        }
+                        cur = next;
+                    }
+                }
+            }
         }
     }
 
@@ -304,7 +458,7 @@ fn nh_block(
 }
 
 fn is_null(a: &Alt) -> bool {
-    a.nonhead.is_none() && a.pre.is_empty() && a.suf.is_empty()
+    a.nonhead.is_none() && a.redup.is_none() && a.pre.is_empty() && a.suf.is_empty()
 }
 
 pub fn build_zone(
@@ -354,6 +508,14 @@ pub fn build_zone(
                     if !a.suf.is_empty() {
                         sk.path(suffix, suffix, &a.suf, tag);
                     }
+                    if let Some((r, units)) = &a.redup {
+                        if !r.pre.is_empty() {
+                            sk.block(start, start, &r.pre, tag, units, boundaries);
+                        }
+                        if !r.suf.is_empty() {
+                            sk.block(suffix, suffix, &r.suf, tag, units, boundaries);
+                        }
+                    }
                     if let Some(nh) = &a.nonhead {
                         let side = if nh.prefix { start } else { suffix };
                         nh_block(&mut sk, side, side, nh, tag, lexicon, &mut cache)?;
@@ -376,6 +538,12 @@ pub fn build_zone(
                             let to = if p.looping { cur } else { next };
                             sk.path(cur, to, &a.pre, tag);
                         }
+                        if let Some((rd, units)) =
+                            a.redup.as_ref().filter(|(d, _)| !d.pre.is_empty())
+                        {
+                            let to = if p.looping { cur } else { next };
+                            sk.block(cur, to, &rd.pre, tag, units, boundaries);
+                        }
                         if let Some(nh) = a.nonhead.as_ref().filter(|n| n.prefix) {
                             let to = if p.looping { cur } else { next };
                             nh_block(&mut sk, cur, to, nh, tag, lexicon, &mut cache)?;
@@ -396,6 +564,13 @@ pub fn build_zone(
                         if !a.suf.is_empty() {
                             let to = if p.looping { r } else { next };
                             sk.path(r, to, &a.suf, Tag::rule(a.rule.0));
+                        }
+                        if let Some((rd, units)) =
+                            a.redup.as_ref().filter(|(d, _)| !d.suf.is_empty())
+                        {
+                            let to = if p.looping { r } else { next };
+                            let tag = Tag::rule(a.rule.0);
+                            sk.block(r, to, &rd.suf, tag, units, boundaries);
                         }
                         if let Some(nh) = a.nonhead.as_ref().filter(|n| !n.prefix) {
                             let to = if p.looping { r } else { next };
