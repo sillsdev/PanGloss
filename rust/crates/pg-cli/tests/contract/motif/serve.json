@@ -414,9 +414,49 @@
             "workSteps": "integer"
           },
           "ready": {
+            "diagnostics": [
+              {
+                "blocks_fst": "boolean",
+                "code": "string",
+                "description": "string",
+                "explanation": "string",
+                "fieldworks_places": [
+                  {
+                    "field": "string",
+                    "tool": "string"
+                  }
+                ],
+                "fst_reason": "null",
+                "group_name": "string",
+                "guidance": "string",
+                "help_body": "string",
+                "help_path": "string",
+                "level": "string",
+                "origin": "string",
+                "scope": "string",
+                "subjects": [
+                  {
+                    "field": "null",
+                    "fieldworks": {
+                      "guid": "string",
+                      "reason": "string",
+                      "status": "string"
+                    },
+                    "guid": "string",
+                    "internal_id": "null",
+                    "kind": "string",
+                    "source_class": "null",
+                    "status": "string",
+                    "subtitle": "null",
+                    "title": "string"
+                  }
+                ],
+                "title": "string"
+              }
+            ],
             "loadMs": "integer",
             "schema": "pangloss.serve",
-            "schemaVersion": 3,
+            "schemaVersion": 4,
             "type": "ready"
           }
         }
@@ -508,9 +548,10 @@
             ]
           },
           "ready": {
+            "diagnostics": [],
             "loadMs": "integer",
             "schema": "pangloss.serve",
-            "schemaVersion": 3,
+            "schemaVersion": 4,
             "type": "ready"
           }
         }

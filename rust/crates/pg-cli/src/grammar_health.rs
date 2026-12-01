@@ -267,16 +267,20 @@ pub(crate) fn run_checks(
         checks.coverage,
     );
     diagnostics.extend(compared.diagnostics);
-    diagnostics.extend(
-        warnings
-            .iter()
-            .map(GrammarHealthDiagnostic::from_import_warning),
-    );
+    diagnostics.extend(load_diagnostics(warnings));
     Ok(CheckRun {
         diagnostics,
         shadowed_report,
         stored_words: compared.words,
     })
+}
+
+/// The one map from a grammar's load warnings to wire diagnostics, shared by `grammar-health`, the compile-failure report and serve's `ready`.
+pub(crate) fn load_diagnostics(warnings: &[pg_snapshot::Warning]) -> Vec<GrammarHealthDiagnostic> {
+    warnings
+        .iter()
+        .map(GrammarHealthDiagnostic::from_import_warning)
+        .collect()
 }
 
 /// The `--fst` part of a report: whether it was asked for, its compile report, and why it could not finish.

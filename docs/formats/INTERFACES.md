@@ -18,7 +18,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 |---|---|---|---|---|---|
 | `batch` | parse a word list to TSV, about 35 flags | 0.3.x | `pangloss.batch-tsv` 5 ([batch-tsv.md](batch-tsv.md)); main output `--out <path>` | M, L | stable |
 | `parse` | one word: trace, gloss, realize | 0.3.x | `pangloss.trace-details` 7, `pangloss.trace` 1 (`--json`) | M | stable |
-| `serve` | resident parser, JSONL on stdin and stdout | 0.3.1 | `pangloss.serve` 3, JSONL ([serve-protocol.md](serve-protocol.md)) | M | stable |
+| `serve` | resident parser, JSONL on stdin and stdout | 0.3.1 | `pangloss.serve` 4, JSONL ([serve-protocol.md](serve-protocol.md)) | M | stable |
 | `import` | fwdata or fwbackup to snapshot | 0.3.0 | `pangloss.snapshot` 3; output `--out <path>` | M | stable |
 | `export-hc-xml` | snapshot to the HC XML the C# loader reads; refuses what XML cannot say | 0.35.7 | `pangloss.export-hc-xml` 1 ([export-hc-xml.md](export-hc-xml.md)) | D, L | experimental |
 | `facts` | snapshot to facts.sqlite | 0.7.0 | `pangloss.facts-result` 1; facts.sqlite 10, context 1, `pangloss.batch-stats-manifest` 3 | M | stable |
@@ -60,7 +60,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 | export-hc-xml | `--out`, `--json` | 0.35.7 | D, L | experimental |
 | facts | `--out`, `--context`, `--stats`, `--stats-manifest`, `--light`, `--json` | | M | stable |
 
-## serve ops (`pangloss.serve` 3; `interfaces.serveOps` in `--describe`)
+## serve ops (`pangloss.serve` 4; `interfaces.serveOps` in `--describe`)
 
 | Op | Added | CLI twin | Callers | Level |
 |---|---|---|---|---|
@@ -78,7 +78,7 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | Format | Schema id | Version | Form | Doc |
 |---|---|---|---|---|
 | batch TSV | `pangloss.batch-tsv` | 5 | tsv | [batch-tsv.md](batch-tsv.md) |
-| serve protocol | `pangloss.serve` | 3 | jsonl | [serve-protocol.md](serve-protocol.md) |
+| serve protocol | `pangloss.serve` | 4 | jsonl | [serve-protocol.md](serve-protocol.md) |
 | trace-details | `pangloss.trace-details` | 7 | json | [trace-details.md](trace-details.md) |
 | trace | `pangloss.trace` | 1 | json | [trace-format.md](trace-format.md) |
 | rejection diagnostics | `pangloss.diagnostic` | 2 | jsonl | [rejection-trace-v1.md](rejection-trace-v1.md) |
