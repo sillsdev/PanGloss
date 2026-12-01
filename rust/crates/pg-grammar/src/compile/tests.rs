@@ -6010,6 +6010,67 @@ fn phoneme_collision_warning_names_the_other_phoneme() {
 }
 
 #[test]
+fn duplicate_phoneme_and_boundary_representations_load_with_a_warning_and_the_first_wins() {
+    let (clean, _) = fixture();
+    let baseline = compile_project_with(&clean, CompileOptions::default()).unwrap();
+
+    let (mut snapshot, _) = fixture();
+    snapshot
+        .phonology
+        .phonemes
+        .push(phoneme("ph-k-duplicate", "k"));
+    snapshot
+        .phonology
+        .boundary_markers
+        .push(boundary("bd-plus-duplicate", "+"));
+    let output = compile_project_with(&snapshot, CompileOptions::default())
+        .expect("a duplicate representation must not fail the load");
+
+    for code in [
+        pg_snapshot::ImportWarningCode::PhonemeNfdCollision,
+        pg_snapshot::ImportWarningCode::BoundaryNfdCollision,
+    ] {
+        assert_eq!(
+            output
+                .warnings
+                .iter()
+                .filter(|w| w.code == code.wire())
+                .count(),
+            1,
+            "{code:?}"
+        );
+    }
+    assert!(output
+        .issues
+        .iter()
+        .any(|i| i.code == super::issue_codes::PHONEME_NFD_COLLISION));
+    assert!(output
+        .issues
+        .iter()
+        .any(|i| i.code == super::issue_codes::BOUNDARY_NFD_COLLISION));
+
+    let table = &output.grammar.char_tables[0];
+    let base_table = &baseline.grammar.char_tables[0];
+    assert_eq!(table.len(), base_table.len());
+    for rep in ["k", "+"] {
+        let id = table.lookup_nfd(rep).unwrap();
+        assert_eq!(
+            table.get(id).xml_id(),
+            base_table.get(base_table.lookup_nfd(rep).unwrap()).xml_id(),
+            "{rep}"
+        );
+    }
+    // The later definition is skipped whole: its non-colliding spellings are not merged in.
+    assert!(table.lookup_nfd("kk").is_none());
+    assert!(table.lookup_nfd("#").is_none());
+    let skipped: Vec<_> = table
+        .iter()
+        .filter(|(_, d)| d.xml_id().ends_with("-duplicate"))
+        .collect();
+    assert!(skipped.is_empty());
+}
+
+#[test]
 fn empty_stem_bucket_is_reported_with_a_linguist_warning() {
     let (mut snapshot, _) = fixture();
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "\u{0001}")];
