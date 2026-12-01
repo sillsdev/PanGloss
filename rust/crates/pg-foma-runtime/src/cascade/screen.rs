@@ -10,7 +10,7 @@
 //!
 //! `Yes` and `No` are exact for the edit-0 product. Anything the screen cannot prove is
 //! `Undecided(reason)`, never `No`: a lazy (non-eager) layer, a layer with edit arcs, layers with
-//! different alphabets, a token outside the alphabet, and any state, tuple or byte cap. The caller
+//! different alphabets, a token outside the alphabet, and any state, tuple, byte or step cap. The caller
 //! keeps the existing unknown-character handling: characters are mapped to tokens before the screen
 //! sees them, and a token outside the alphabet is `Undecided`.
 //!
@@ -45,10 +45,15 @@
 //! the tables do not know counts as live. `can_read` of layer 0 is never consulted (the pair is
 //! `(k-1, k)` with `k >= 1`).
 //!
-//! Caps. State, tuple and byte caps are charged before each allocation. A word that would pass a cap
+//! Caps. State, tuple and byte caps are charged before each allocation. A word that would pass one
 //! ends `Undecided` and the tables are flushed (everything is recomputable, so a flush is sound); the
 //! tables are also flushed at a word boundary once they pass half a cap, so a normal word starts with
-//! room. Transient per-call vectors are not charged; they are bounded by one closure.
+//! room. A step budget per word counts every arc visited while generating moves, so the transient
+//! chain vectors are bounded too; a word that spends it ends `Undecided("budget.screen-steps")`
+//! with the tables kept (no memo entry is written half done).
+//!
+//! Reasons follow ADR 0017: `budget.*` for caps and steps, `construct.*` for what the screen cannot
+//! model, and the probe's own `construct.unknown-character` for a token outside the alphabet.
 //!
 //! Tests: `tests` compares the screen with the product probe on random layer stacks with pruning on
 //! and off; two mutations (a pruning precondition dropped, a cap answering `No`) must each make that
@@ -86,19 +91,22 @@ pub enum ScreenReason {
     TupleCap,
     /// More table bytes than `max_bytes`.
     ByteCap,
+    /// One word needed more than `max_steps` arc visits to build its transitions.
+    StepCap,
 }
 
 impl ScreenReason {
     pub fn code(self) -> &'static str {
         match self {
-            ScreenReason::NoLayers => "screen.no-layers",
-            ScreenReason::AlphabetMismatch => "screen.alphabet-mismatch",
-            ScreenReason::LazyLayer => "screen.lazy-layer",
-            ScreenReason::EditLayer => "screen.edit-layer",
-            ScreenReason::TokenOutsideAlphabet => "screen.token-outside-alphabet",
-            ScreenReason::StateCap => "screen.state-cap",
-            ScreenReason::TupleCap => "screen.tuple-cap",
-            ScreenReason::ByteCap => "screen.byte-cap",
+            ScreenReason::NoLayers => "construct.no-layers",
+            ScreenReason::AlphabetMismatch => "construct.alphabet-mismatch",
+            ScreenReason::LazyLayer => "construct.lazy-layer",
+            ScreenReason::EditLayer => "construct.edit-layer",
+            ScreenReason::TokenOutsideAlphabet => "construct.unknown-character",
+            ScreenReason::StateCap => "budget.screen-states",
+            ScreenReason::TupleCap => "budget.screen-tuples",
+            ScreenReason::ByteCap => "budget.screen-bytes",
+            ScreenReason::StepCap => "budget.screen-steps",
         }
     }
 }
@@ -119,6 +127,8 @@ pub struct ScreenCaps {
     /// Accounted bytes of the memoised tables: an estimate of the real allocation, charged before
     /// it is made.
     pub max_bytes: u64,
+    /// Arc visits one word may spend building new transitions (a warm word spends none).
+    pub max_steps: u64,
 }
 
 impl Default for ScreenCaps {
@@ -127,6 +137,7 @@ impl Default for ScreenCaps {
             max_dstates: 1_000_000,
             max_tuples: 4_000_000,
             max_bytes: 256 << 20,
+            max_steps: 20_000_000,
         }
     }
 }
@@ -156,6 +167,8 @@ pub(crate) enum Mutation {
     PruneIgnoresSilent,
     /// A cap answers `No` instead of `Undecided`.
     CapAnswersNo,
+    /// Test `can_read` on the upper layer of the pair instead of the lower one.
+    PruneWrongLayer,
 }
 
 /// Interned slices: one copy in a flat pool, a hash-only index with collision chains.
@@ -167,7 +180,18 @@ struct Arena {
     next: Vec<u32>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test hooks: every hash equal, and a lookup that trusts the bucket head.
+    pub(crate) static FORCE_COLLISIONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static FIND_HEAD_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn hash_of(s: &[u32]) -> u64 {
+    #[cfg(test)]
+    if FORCE_COLLISIONS.with(|c| c.get()) {
+        return 0;
+    }
     let mut h = FxHasher::default();
     h.write_usize(s.len());
     for &x in s {
@@ -197,6 +221,10 @@ impl Arena {
     fn find(&self, s: &[u32]) -> Option<u32> {
         let mut i = *self.head.get(&hash_of(s))?;
         while i != UNSET {
+            #[cfg(test)]
+            if FIND_HEAD_ONLY.with(|c| c.get()) {
+                return Some(i);
+            }
             if self.get(i) == s {
                 return Some(i);
             }
@@ -247,6 +275,7 @@ pub struct Screen<'a> {
     rows: Vec<u32>,
     start: u32,
     bytes: u64,
+    steps: u64,
     stats: ScreenStats,
     #[cfg(test)]
     pub(crate) mutation: Option<Mutation>,
@@ -273,6 +302,7 @@ impl<'a> Screen<'a> {
             rows: Vec::new(),
             start: UNSET,
             bytes: 0,
+            steps: 0,
             stats: ScreenStats::default(),
             #[cfg(test)]
             mutation: None,
@@ -398,9 +428,14 @@ impl<'a> Screen<'a> {
         let ignore_silent = self.mutation == Some(Mutation::PruneIgnoresSilent);
         #[cfg(not(test))]
         let ignore_silent = false;
+        #[cfg(test)]
+        let wrong_layer = self.mutation == Some(Mutation::PruneWrongLayer);
+        #[cfg(not(test))]
+        let wrong_layer = false;
         (1..self.l).any(|k| {
-            let cannot_read = !self.facts.can_read[k]
-                .get(q[k] as usize)
+            let read_layer = if wrong_layer { k - 1 } else { k };
+            let cannot_read = !self.facts.can_read[read_layer]
+                .get(q[read_layer] as usize)
                 .copied()
                 .unwrap_or(true);
             let cannot_finish_silently = !self.facts.silent[k - 1]
@@ -409,6 +444,14 @@ impl<'a> Screen<'a> {
                 .unwrap_or(true);
             cannot_read && (ignore_silent || cannot_finish_silently)
         })
+    }
+
+    fn step_cost(&mut self, n: u64) -> Result<(), Overflow> {
+        self.steps = self.steps.saturating_add(n);
+        if self.steps > self.caps.max_steps {
+            return Err(Overflow(ScreenReason::StepCap));
+        }
+        Ok(())
     }
 
     fn charge(&mut self, n: u64) -> Result<(), Overflow> {
@@ -470,9 +513,10 @@ impl<'a> Screen<'a> {
         arc: Arc<'a>,
         changed: &mut Vec<(usize, u32)>,
         out: &mut Vec<Move>,
-    ) {
+    ) -> Result<(), Overflow> {
+        self.step_cost(1)?;
         if arc.edits != 0 {
-            return;
+            return Ok(());
         }
         changed.push((l, arc.to));
         match arc.output {
@@ -485,14 +529,18 @@ impl<'a> Screen<'a> {
                     next.push(a)
                 });
                 for a in next {
-                    self.follow(q, l + 1, a, changed, out);
+                    if let Err(e) = self.follow(q, l + 1, a, changed, out) {
+                        changed.pop();
+                        return Err(e);
+                    }
                 }
             }
         }
         changed.pop();
+        Ok(())
     }
 
-    fn moves(&mut self, q: &[u32]) -> Vec<Move> {
+    fn moves(&mut self, q: &[u32]) -> Result<Vec<Move>, Overflow> {
         let mut out = Vec::new();
         for l in 0..self.l {
             let layer: &'a dyn Layer = self.layers[l];
@@ -504,10 +552,10 @@ impl<'a> Screen<'a> {
             }
             for a in first {
                 let mut ch = Vec::new();
-                self.follow(q, l, a, &mut ch, &mut out);
+                self.follow(q, l, a, &mut ch, &mut out)?;
             }
         }
-        out
+        Ok(out)
     }
 
     fn ensure_moves(&mut self, t: u32) -> Result<(), Overflow> {
@@ -515,7 +563,7 @@ impl<'a> Screen<'a> {
             return Ok(());
         }
         let q: Vec<u32> = self.tuples.get(t).to_vec();
-        let mv = self.moves(&q);
+        let mv = self.moves(&q)?;
         let mut eps = Vec::new();
         let mut chr = Vec::new();
         for (changed, tok) in mv {
@@ -641,11 +689,15 @@ impl<'a> Screen<'a> {
         if self.over_half_cap() {
             self.flush();
         }
+        self.steps = 0;
         match self.walk(word) {
             Ok(true) => Screened::Yes,
             Ok(false) => Screened::No,
             Err(Overflow(reason)) => {
-                self.flush();
+                // a step overrun leaves consistent tables; a memory overrun frees them
+                if reason != ScreenReason::StepCap {
+                    self.flush();
+                }
                 #[cfg(test)]
                 if self.mutation == Some(Mutation::CapAnswersNo) {
                     return Screened::No;

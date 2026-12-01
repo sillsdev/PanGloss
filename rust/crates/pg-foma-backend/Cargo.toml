@@ -50,10 +50,6 @@ name = "cascade_w5_fuzz"
 path = "tests/cascade_w5_fuzz.rs"
 
 [[test]]
-name = "cascade_screen_agreement"
-path = "tests/cascade_screen_agreement.rs"
-
-[[test]]
 name = "backend_strategy"
 path = "tests/harnesses/backend_strategy.rs"
 
@@ -102,7 +98,3 @@ required-features = ["examples"]
 name = "regenerate_backend_cards"
 path = "examples/regenerate_backend_cards.rs"
 required-features = ["examples"]
-
-[[test]]
-name = "cascade_sena_recall"
-path = "tests/cascade_sena_recall.rs"

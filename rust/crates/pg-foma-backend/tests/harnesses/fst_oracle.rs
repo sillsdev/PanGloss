@@ -1,6 +1,10 @@
 // Included test files share support modules (`mod common;`), so each is loaded once per includer.
 #![allow(clippy::duplicate_mod)]
 
+#[path = "../cascade_screen_agreement.rs"]
+mod cascade_screen_agreement;
+#[path = "../cascade_sena_recall.rs"]
+mod cascade_sena_recall;
 #[path = "../cross_table_root_respelling_gate.rs"]
 mod cross_table_root_respelling_gate;
 #[path = "../exercises_tag_liveness.rs"]

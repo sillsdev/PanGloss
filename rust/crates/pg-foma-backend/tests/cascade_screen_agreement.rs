@@ -101,6 +101,10 @@ fn screen_equals_probe_on_the_fuzz_gate_grammars() {
     }
     println!("{t:?}");
     assert!(t.mismatches.is_empty(), "{:?}", t.mismatches);
+    assert_eq!(
+        t.undecided, 0,
+        "default caps must decide every fuzz word: {t:?}"
+    );
     assert!(
         t.grammars > 5 && t.yes > 50 && t.no > 50,
         "too little coverage: {t:?}"

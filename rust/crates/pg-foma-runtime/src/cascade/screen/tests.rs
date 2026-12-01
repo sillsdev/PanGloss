@@ -125,6 +125,7 @@ fn tiny_caps() -> ScreenCaps {
         max_dstates: 6,
         max_tuples: 12,
         max_bytes: 4096,
+        max_steps: u64::MAX,
     }
 }
 
@@ -157,7 +158,13 @@ fn unsupported_layers_are_undecided_with_a_named_reason() {
     refs[0] = &lazy;
     let mut s = Screen::new(&refs, ScreenCaps::default());
     assert_eq!(s.screen(&[0]), Screened::Undecided(ScreenReason::LazyLayer));
-    assert_eq!(ScreenReason::LazyLayer.code(), "screen.lazy-layer");
+    assert_eq!(ScreenReason::LazyLayer.code(), "construct.lazy-layer");
+    assert_eq!(
+        ScreenReason::TokenOutsideAlphabet.code(),
+        "construct.unknown-character"
+    );
+    assert_eq!(ScreenReason::StepCap.code(), "budget.screen-steps");
+    assert_eq!(ScreenReason::StateCap.code(), "budget.screen-states");
     // an edit layer
     let mut with_edit = layers.clone();
     with_edit[0].arcs[0].e = 1;
@@ -178,7 +185,7 @@ fn unsupported_layers_are_undecided_with_a_named_reason() {
     assert_eq!(s.screen(&[]), Screened::Undecided(ScreenReason::NoLayers));
 }
 
-// ---------------------------------------------------------------- review-662 edge cases (scratch)
+// ---------------------------------------------------------------- edge cases from the #662 review
 
 fn nfa(uni: u32, finals: &[bool], arcs: &[(u32, Option<u32>, Option<u32>, u32)]) -> NfaLayer {
     use crate::cascade::layer::{Input, NfaBuilder, Output};
@@ -211,21 +218,37 @@ fn agrees(layers: &[NfaLayer], word: &[Token], want: bool) {
     assert_eq!((a, b), (w, w), "screen cold/warm on {word:?}");
 }
 
-/// The upper layer of a pair cannot read again but writes its way to a final state: the tuple is
-/// live because the lower layer can still read. Kills a rule that tests `can_read` on the wrong layer.
-#[test]
-fn edge_upper_layer_writes_to_final_without_reading() {
+/// The upper layer cannot read again but writes to final; the pair stays live (wrong-layer rule).
+fn upper_writes_fixture() -> Vec<NfaLayer> {
     let top = nfa(
         2,
         &[false, false, true],
         &[(0, None, None, 1), (1, None, Some(0), 2)],
     );
     let bot = nfa(2, &[true], &[(0, Some(0), Some(0), 0)]);
-    agrees(&[top, bot], &[0], true);
+    vec![top, bot]
 }
 
-/// The bottom layer never reads but writes the surface through epsilon-input arcs; the top is final
-/// with no arcs. The rule fires (bottom cannot read) only if the top cannot finish silently.
+#[test]
+fn edge_upper_layer_writes_to_final_without_reading() {
+    agrees(&upper_writes_fixture(), &[0], true);
+}
+
+#[test]
+fn mutation_pruning_the_wrong_layer_goes_red() {
+    let layers = upper_writes_fixture();
+    let refs: Vec<&dyn Layer> = layers.iter().map(|b| b as &dyn Layer).collect();
+    assert!(probe(&refs, &[0]));
+    let mut s = Screen::new(&refs, ScreenCaps::default());
+    s.mutation = Some(Mutation::PruneWrongLayer);
+    assert_eq!(
+        s.screen(&[0]),
+        Screened::No,
+        "the unsound mutation must change the answer"
+    );
+}
+
+/// A bottom layer that never reads, under a final top, is live.
 #[test]
 fn edge_bottom_layer_never_reads_top_final_without_reading() {
     let top = nfa(2, &[true], &[]);
@@ -247,30 +270,26 @@ fn edge_silent_moves_then_read_in_a_middle_layer() {
     agrees(&[top, mid, bot], &[1], true);
 }
 
-/// The rule fires on a genuinely dead tuple: the top enters a state that must still write, while
-/// the bottom has finished and can never read. The answer stays exact (No), and the pruning counter moves.
+/// The rule fires on a dead tuple, the answer stays No, and the pruning counter moves.
 #[test]
 fn edge_rule_fires_and_answer_stays_exact() {
-    // top: 0 -eps:0-> 1 (final); 0 -eps:eps-> 2; 2 -eps:0-> 1. bottom: 0 -0:0-> 1 (final, no reading).
+    // top: 0 -eps:0-> 1 -eps:0-> 2 (final). bottom: 0 -0:0-> 1 (final, reads nothing more).
     let top = nfa(
         2,
-        &[false, true, false],
-        &[
-            (0, None, Some(0), 1),
-            (0, None, None, 2),
-            (2, None, Some(0), 1),
-        ],
+        &[false, false, true],
+        &[(0, None, Some(0), 1), (1, None, Some(0), 2)],
     );
     let bot = nfa(2, &[false, true], &[(0, Some(0), Some(0), 1)]);
     let layers = [top, bot];
-    agrees(&layers, &[0], true);
+    agrees(&layers, &[0], false);
     agrees(&layers, &[0, 0], false);
     let refs: Vec<&dyn Layer> = layers.iter().map(|b| b as &dyn Layer).collect();
     let mut s = Screen::new(&refs, ScreenCaps::default());
-    let _ = s.screen(&[0, 0]);
-    // (top 2, bottom 1) after reading nothing is impossible, but (top 0 -> 2) with bottom at 1 arises
-    // only after a read; the counter just has to be consistent with the answer, not positive.
-    let _ = s.stats().pruned_tuples;
+    assert_eq!(s.screen(&[0]), Screened::No);
+    assert!(s.stats().pruned_tuples > 0, "the rule never fired");
+    let mut off = Screen::new(&refs, ScreenCaps::default()).without_pruning();
+    assert_eq!(off.screen(&[0]), Screened::No);
+    assert_eq!(off.stats().pruned_tuples, 0);
 }
 
 /// Words outside the alphabet are undecided even after the tables are warm.
@@ -288,4 +307,88 @@ fn edge_unknown_token_after_warm_tables() {
         Screened::Undecided(ScreenReason::TokenOutsideAlphabet)
     );
     assert_eq!(s.screen(&[0, 0]), Screened::Yes);
+}
+
+fn tiny_steps() -> ScreenCaps {
+    ScreenCaps {
+        max_steps: 3,
+        ..ScreenCaps::default()
+    }
+}
+
+#[test]
+fn a_step_budget_is_undecided_and_never_no() {
+    let t = run(500, true, None, tiny_steps());
+    assert_eq!(t.mismatches, 0, "{t:?}");
+    assert!(t.undecided > 100, "the step budget never tripped: {t:?}");
+    assert!(t.yes > 0 || t.undecided > 0, "{t:?}");
+}
+
+#[test]
+fn mutation_turning_a_step_budget_into_no_goes_red() {
+    let t = run(500, true, Some(Mutation::CapAnswersNo), tiny_steps());
+    assert!(
+        t.mismatches > 0,
+        "the comparison cannot see the mutation: {t:?}"
+    );
+}
+
+#[test]
+fn a_step_overrun_keeps_the_tables_consistent_for_the_next_word() {
+    let mut rng = Rng(99);
+    let (uni, layers) = instance(&mut rng);
+    let built: Vec<NfaLayer> = layers.iter().map(|l| l.build(uni)).collect();
+    let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
+    let mut s = Screen::new(&refs, tiny_steps());
+    let w: Vec<Token> = (0..4).map(|i| i % uni).collect();
+    let _ = s.screen(&w);
+    let mut roomy = Screen::new(&refs, ScreenCaps::default());
+    assert_eq!(roomy.screen(&w) == Screened::Yes, probe(&refs, &w));
+}
+
+struct Collide;
+impl Collide {
+    fn on(head_only: bool) -> Collide {
+        FORCE_COLLISIONS.with(|c| c.set(true));
+        FIND_HEAD_ONLY.with(|c| c.set(head_only));
+        Collide
+    }
+}
+impl Drop for Collide {
+    fn drop(&mut self) {
+        FORCE_COLLISIONS.with(|c| c.set(false));
+        FIND_HEAD_ONLY.with(|c| c.set(false));
+    }
+}
+
+#[test]
+fn interning_survives_every_hash_colliding() {
+    let mut a = Arena::default();
+    let _g = Collide::on(false);
+    let ids: Vec<u32> = [[1u32, 2], [3, 4], [5, 6]]
+        .iter()
+        .map(|s| a.push(s).unwrap())
+        .collect();
+    for (id, s) in ids.iter().zip([[1u32, 2], [3, 4], [5, 6]]) {
+        assert_eq!(a.find(&s), Some(*id));
+    }
+    assert_eq!(a.find(&[7, 8]), None);
+}
+
+#[test]
+fn screen_equals_probe_when_every_hash_collides() {
+    let _g = Collide::on(false);
+    let t = run(200, true, None, ScreenCaps::default());
+    assert_eq!(t.mismatches, 0, "{t:?}");
+    assert_eq!(t.undecided, 0, "{t:?}");
+}
+
+#[test]
+fn mutation_trusting_the_bucket_head_goes_red_under_collisions() {
+    let _g = Collide::on(true);
+    let t = run(200, true, None, ScreenCaps::default());
+    assert!(
+        t.mismatches > 0,
+        "the collision test cannot see a head-only lookup: {t:?}"
+    );
 }
