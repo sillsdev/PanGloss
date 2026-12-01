@@ -45,6 +45,8 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      windows: ${{ steps.filter.outputs.windows }}
+      fst: ${{ steps.filter.outputs.fst }}
     steps:
       - id: filter
         shell: bash
@@ -95,8 +97,34 @@ jobs:
               esac
             done <<< "$files"
           fi
+          # Windows and FST are the two slowest jobs. A pull request runs each only when its diff can
+          # reach it; the merge queue (and a pull request whose file list is unavailable) runs both
+          # whenever there is code, so a break they would have caught still stops at the queue.
+          windows=$code
+          fst=$code
+          if [[ "$EVENT" == pull_request && "$code" == true && -n "$files" ]]; then
+            windows=false
+            fst=false
+            while IFS= read -r f; do
+              # cfg(windows) and std::os::unix files, every manifest and lock, and the build, tool and CI inputs.
+              case "$f" in
+                rust/Cargo.toml|rust/Cargo.lock|rust/rust-toolchain.toml|rust/.config/*|rust/crates/*/Cargo.toml|rust/tools/*|tools/*|.github/*|.cargo/*|rust-toolchain|rust-toolchain.toml|conformance-staging/*|conformance.commit|machine) windows=true ;;
+                rust/crates/pg-worker-containment/*|rust/crates/pg-cost/src/lib.rs|rust/crates/pg-ffi/tests/header_abi.rs) windows=true ;;
+                rust/crates/pg-stats/src/path.rs|rust/crates/pg-stats/src/cache/staged/stage_file.rs|rust/crates/pg-facts/src/write.rs|rust/crates/pg-foma-runtime/src/construction.rs) windows=true ;;
+                rust/crates/pg-rules/tests/shape_graph_heap.rs) windows=true ;;
+                rust/crates/pg-cli/src/main.rs|rust/crates/pg-cli/src/stats_manifest.rs|rust/crates/pg-cli/src/fst_verify/tests.rs|rust/crates/pg-cli/tests/*) windows=true ;;
+              esac
+              # The FST crates, pg-cli (it owns foma-tools), the workspace manifests and the pins.
+              case "$f" in
+                rust/crates/pg-foma*|rust/crates/pg-fst*|rust/crates/pg-cli/*|rust/Cargo.toml|rust/Cargo.lock|rust/rust-toolchain.toml|rust/.config/*|.github/*|.cargo/*|rust-toolchain|rust-toolchain.toml|conformance-staging/*|conformance.commit|machine) fst=true ;;
+              esac
+              if [[ "$windows" == true && "$fst" == true ]]; then break; fi
+            done <<< "$files"
+          fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "code changes selected: $code"
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
+          echo "fst=$fst" >> "$GITHUB_OUTPUT"
+          echo "code changes selected: $code (windows=$windows, fst=$fst)"
 
   gates:
     name: fmt, clippy, build + test
@@ -108,6 +136,7 @@ jobs:
     with:
       timeout_minutes: 360
       run_gates: ${{ needs.changes.outputs.code == 'true' }}
+      run_fst: ${{ needs.changes.outputs.fst == 'true' }}
 
   linux-containment:
     needs: changes
@@ -154,7 +183,8 @@ jobs:
 
   windows:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    # A pull request runs it only when the diff can reach cfg(windows) code (see `changes`); the merge queue always does.
+    if: needs.changes.outputs.windows == 'true'
     # The Linux gates never compile cfg(windows) code; v0.8.0's Windows release build broke unseen.
     name: Windows clippy, build, tool + hard-link tests (required)
     runs-on: windows-latest
