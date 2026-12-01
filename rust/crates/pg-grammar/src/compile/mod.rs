@@ -429,6 +429,7 @@ pub(crate) fn compile_project_recording_with(
         boundary_of,
         null_bdry,
         morph_bdry,
+        duplicate_skipped,
     } = chardef::finalize(snapshot, completed_raw, &phon_features, &mut recorder)?;
     let table_id = TableId(0);
     for definition in substrate_report
@@ -453,6 +454,7 @@ pub(crate) fn compile_project_recording_with(
         snapshot,
         &phon_features,
         &phoneme_of,
+        &duplicate_skipped,
         &mut recorder,
         &mut lineage,
     );
@@ -485,6 +487,8 @@ pub(crate) fn compile_project_recording_with(
         morph_bdry,
         phoneme_of: &phoneme_of,
         boundary_of: &boundary_of,
+        duplicate_skipped: &duplicate_skipped,
+        skip_reference_pending: std::cell::Cell::new(false),
         syn: &syn,
         pos: &pos,
         stem_name_by_guid: &stem_name_by_guid,
@@ -692,6 +696,7 @@ pub(crate) fn compile_project_recording_with(
         allomorph_sources: acc.allomorph_sources,
         prules,
         skipped_prules,
+        skipped_class_members: Vec::new(),
         mrules: acc.mrules,
         templates: acc.templates,
         entries: acc.entries,
@@ -1105,6 +1110,10 @@ pub(crate) struct Ctx<'a> {
     pub morph_bdry: CharDefId,
     pub phoneme_of: &'a HashMap<String, CharDefId>,
     pub boundary_of: &'a HashMap<String, CharDefId>,
+    /// Phonemes and boundary markers dropped for a duplicate representation; a loss that names one never refuses the load.
+    pub duplicate_skipped: &'a hashbrown::HashSet<String>,
+    /// Set when a lookup just failed on a definition skipped for a duplicate representation; the next rejection consumes it and is then not fatal.
+    skip_reference_pending: std::cell::Cell<bool>,
     pub syn: &'a SynFeatureSystem,
     pub pos: &'a features::PosTable,
     pub stem_name_by_guid: &'a HashMap<String, StemNameId>,
@@ -1304,6 +1313,14 @@ impl Ctx<'_> {
         self.record_rejection(key, code, class, source, msg.into(), false);
     }
 
+    /// The message for a reference to `guid` that did not resolve; flags the next rejection as skip-caused when `guid` was skipped for a duplicate representation.
+    pub(crate) fn unresolved_reference(&self, what: &str, guid: &str) -> String {
+        if self.duplicate_skipped.contains(guid) {
+            self.skip_reference_pending.set(true);
+        }
+        format!("unknown {what} {guid:?}")
+    }
+
     fn record_rejection(
         &self,
         key: InventoryKey,
@@ -1314,6 +1331,8 @@ impl Ctx<'_> {
         fatal: bool,
     ) {
         let source = source.or_else(|| warnings::source_for_key(self.snapshot, &key));
+        let caused_by_skip = self.skip_reference_pending.take();
+        let fatal = fatal && !caused_by_skip;
         self.recorder.borrow_mut().rejected(
             key,
             ConversionIssue {

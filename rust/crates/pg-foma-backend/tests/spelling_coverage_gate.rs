@@ -749,11 +749,18 @@ fn aliases_feature_completion_and_duplicate_definition_controls_are_observable()
     );
     let xml = base.load_grammar_xml();
     let duplicate = r#"<SegmentDefinition id="duplicate"><Representations><Representation>e</Representation></Representations><FeatureValue feature="f" symbolValues="fP"/><FeatureValue feature="g" symbolValues="gM"/></SegmentDefinition>"#;
-    assert!(pg_grammar::load(&xml.replace(
+    let grammar = pg_grammar::load(&xml.replace(
         "</SegmentDefinitions>",
-        &format!("{duplicate}</SegmentDefinitions>")
+        &format!("{duplicate}</SegmentDefinitions>"),
     ))
-    .is_err());
+    .expect("a duplicate definition is skipped with a warning, never a failed load");
+    let warnings = pg_grammar::char_def_skip_warnings(&grammar);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].code, "grammar.phoneme.nfd-collision");
+    assert!(warnings[0].message.contains("\"duplicate\""));
+    let table = &grammar.char_tables[0];
+    let e = table.lookup_nfd("e").expect("e keeps its first definition");
+    assert_ne!(table.get(e).xml_id(), "duplicate");
 }
 
 /// The multirule fixture widened to `rules` distinct compounding rules in one stratum, so the rule-count ceiling is `rules + 1` while HC still allows two stems.

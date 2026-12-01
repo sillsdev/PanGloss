@@ -2,7 +2,7 @@
 
 Boundary representation collision
 
-Level: **error**
+Level: **warning**
 
 ## Explanation
 

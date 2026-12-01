@@ -159,6 +159,17 @@ impl std::fmt::Debug for Lookup {
     }
 }
 
+/// A later definition dropped whole because one of its representations was already claimed by an earlier one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkippedDuplicate {
+    pub xml_id: String,
+    pub kind: CharDefKind,
+    /// The first NFD representation found already claimed.
+    pub representation: String,
+    /// `xml_id` of the earlier definition that keeps the representation.
+    pub claimed_by: String,
+}
+
 /// A compiled `CharacterDefinitionTable`: the segment/boundary inventory plus the NFD
 /// segmentation lookup (`nfd(representation) -> CharDefId`).
 #[derive(Debug)]
@@ -169,6 +180,7 @@ pub struct CharDefTable {
     /// ← the `PhPhonemeSet` this table was compiled from; `None` for a table loaded from HC XML.
     source_guid: Option<String>,
     defs: Vec<CharDef>,
+    skipped_duplicates: Vec<SkippedDuplicate>,
     /// NFD-normalized representation -> owning char def, the exact lookup `CharacterDefinitionTable._charDefLookup` performs.
     lookup: Lookup,
     /// Static segment unifiability closure; absent for zero-feature grammars, with boundary rows empty.
@@ -176,6 +188,11 @@ pub struct CharDefTable {
 }
 
 impl CharDefTable {
+    /// Definitions skipped for a duplicate representation, in document order.
+    pub fn skipped_duplicates(&self) -> &[SkippedDuplicate] {
+        &self.skipped_duplicates
+    }
+
     pub fn type_feature(&self) -> FlatIndex {
         self.type_feature
     }
@@ -197,23 +214,25 @@ impl CharDefTable {
         raw_defs: Vec<RawCharDef>,
         feat_sys: &PhonFeatureSystem,
     ) -> Result<Self, ModelError> {
-        let mut defs = Vec::with_capacity(raw_defs.len());
+        let mut defs: Vec<CharDef> = Vec::with_capacity(raw_defs.len());
         let mut lookup: HashMap<String, CharDefId> = HashMap::with_capacity(raw_defs.len() * 2);
         let mut max_rep_chars = 0usize;
+        let mut skipped_duplicates = Vec::new();
 
         for raw in raw_defs {
             let representations_nfd: Vec<String> =
                 raw.representations.iter().map(|r| nfd(r)).collect();
 
-            // C# CharacterDefinitionTable.Add: collision on any normalized representation is an error, checked before the char def is admitted to the table.
-            for norm in &representations_nfd {
-                if lookup.contains_key(norm) {
-                    return Err(ModelError::DuplicateRepresentation(format!(
-                        "table '{xml_id}': representation {norm:?} (from char def '{}') is already \
-                         claimed by another character definition",
-                        raw.xml_id
-                    )));
-                }
+            // A definition whose spelling is already claimed is skipped whole and recorded; the first definition wins.
+            if let Some(norm) = representations_nfd.iter().find(|n| lookup.contains_key(*n)) {
+                let claimed_by = defs[lookup[norm].0 as usize].xml_id.clone();
+                skipped_duplicates.push(SkippedDuplicate {
+                    xml_id: raw.xml_id,
+                    kind: raw.kind,
+                    representation: norm.clone(),
+                    claimed_by,
+                });
+                continue;
             }
 
             // Every char def gets a full `feat_sys.len()`-wide lane row: segments resolve their authored `<FeatureValue>`s, boundaries author none so every lane defaults to full mask; the Type lane is then unconditionally pinned below, which never overwrites real author intent since it can never come from an authored `FeatureValue`.
@@ -290,6 +309,7 @@ impl CharDefTable {
             type_feature: feat_sys.type_flat(),
             source_guid: None,
             defs,
+            skipped_duplicates,
             lookup: Lookup {
                 map: lookup,
                 max_rep_chars,

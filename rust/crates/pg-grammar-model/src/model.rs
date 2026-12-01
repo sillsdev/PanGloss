@@ -398,6 +398,13 @@ pub enum PhonRuleDef {
     Metathesis(MetathesisRuleDef),
 }
 
+/// A natural-class member left out because its definition was skipped for a duplicate representation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedClassMember {
+    pub class_xml_id: String,
+    pub definition_xml_id: String,
+}
+
 /// A source phonological rule that is not in `Grammar::prules`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkippedPhonRule {
@@ -1201,6 +1208,8 @@ pub struct Grammar {
     pub prules: Vec<PhonRuleDef>,
     /// Phonological rules of the source that never became a `prules` entry, so a reader of the grammar can see what is absent.
     pub skipped_prules: Vec<SkippedPhonRule>,
+    /// Natural-class members an HC XML load dropped because the definition they name was skipped for a duplicate representation.
+    pub skipped_class_members: Vec<SkippedClassMember>,
     pub mrules: Vec<MorphRuleDef>,
     pub templates: Vec<AffixTemplateDef>,
     pub entries: Vec<LexEntryDef>,

@@ -36,9 +36,36 @@ fn multi_representation_char_def_shares_one_id() {
 }
 
 #[test]
-fn duplicate_representation_across_defs_is_an_error() {
-    let err = table_with(vec![seg("char1", &["s"]), seg("char2", &["s"])]).unwrap_err();
-    assert!(matches!(err, ModelError::DuplicateRepresentation(_)));
+fn duplicate_representation_across_defs_skips_the_later_one_whole() {
+    let table = table_with(vec![
+        seg("char1", &["s"]),
+        seg("char2", &["s", "z"]),
+        bnd("char3", &["+"]),
+        bnd("char4", &["+", "#"]),
+    ])
+    .unwrap();
+    assert_eq!(table.len(), 2);
+    assert_eq!(table.get(table.lookup_nfd("s").unwrap()).xml_id(), "char1");
+    assert!(table.lookup_nfd("z").is_none());
+    assert!(table.lookup_nfd("#").is_none());
+    let skipped = table.skipped_duplicates();
+    assert_eq!(skipped.len(), 2);
+    assert_eq!(
+        (
+            skipped[0].xml_id.as_str(),
+            skipped[0].kind,
+            skipped[0].claimed_by.as_str()
+        ),
+        ("char2", CharDefKind::Segment, "char1")
+    );
+    assert_eq!(
+        (
+            skipped[1].xml_id.as_str(),
+            skipped[1].kind,
+            skipped[1].claimed_by.as_str()
+        ),
+        ("char4", CharDefKind::Boundary, "char3")
+    );
 }
 
 #[test]

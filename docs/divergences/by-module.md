@@ -30,6 +30,7 @@ See `README.md` for the full status table and the kind definitions.
 | `AllomorphEnvironment.IsMatch`; `Matcher.GetStartAnnotation`; `AnnotationList.Find` (swapped affix's right environment) | 133 |
 | `Word.cs` (`CheckBlocking`, `ValueEquals`); `Morpher.cs` (`SynthesizeSequential`) | 134 |
 | `HCLoader.cs` (no read of `HC/AffixRules`); `AffixProcessRule.cs` (`MaxApplicationCount`); `XmlLanguageLoader.cs` (`multipleApplication`) | 135 |
+| `CharacterDefinitionTable.cs` (`Add`) | 136 |
 
 ## By Rust module
 
@@ -56,6 +57,7 @@ See `README.md` for the full status table and the kind definitions.
 | `pg-rules/src/metathesis.rs` (`synthesize_with_permutation`); `pg-rules/src/word.rs` (`reorder_morphs`) | 133 |
 | `pg-rules/src/word.rs` (`WordKey`); `pg-parse/src/morpher.rs` (`dedup_key`) | 134 |
 | `pg-fwdata/src/parser_params.rs` (`HC/AffixRules`); `pg-grammar/src/compile/affixes.rs` (`max_apps` lookup) | 135 |
+| `pg-grammar/src/compile/chardef.rs` (`build_raw`) | 136 |
 | `pg-rules/src/stratum.rs` (`state_key`) | 024, 045 |
 | `pg_foma::recipe_accuracy`, `pg_foma::parity::IdentityDivergence` | 028 |
 
@@ -77,6 +79,7 @@ See `README.md` for the full status table and the kind definitions.
 | suite `edge-cases/metathesis-middle-context-emptied-edges`; `pg-rules/tests/metathesis_gate.rs::metathesis_middle_context_node_round_trips` | 127 |
 | `pg-parse/tests/optional_run_tilings.rs`; `pg-fst/tests/canonical_tilings.rs`; `pg-fst/tests/feasibility_prune.rs`; `pg-rules/src/morph/optional_runs.rs` (unit tests) | 130 |
 | `pg-grammar/tests/affix_max_applications.rs`; suite `affix-multiple-application` | 135 |
+| `pg-grammar/src/compile/tests.rs` (`duplicate_phoneme_and_boundary_representations_*`) | 136 |
 
 ## Provisional-definition seams
 

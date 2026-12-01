@@ -2,7 +2,7 @@
 
 Phoneme representation collision
 
-Level: **error**
+Level: **warning**
 
 ## Explanation
 

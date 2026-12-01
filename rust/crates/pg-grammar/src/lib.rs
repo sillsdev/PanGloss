@@ -30,7 +30,7 @@ pub use compile::{
     compile_project_with_options_and_import_warnings, export_hc_xml, HcXmlExportError,
     HcXmlRefusal, HC_XML_REFUSAL_CODES,
 };
-pub use load::load;
+pub use load::{char_def_skip_warnings, load};
 
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::reader::Reader;
@@ -59,10 +59,12 @@ pub enum GrammarError {
     Semantic(String),
     #[error(transparent)]
     Conversion(Box<ConversionError>),
-    #[error("duplicate character-definition representation: {0}")]
-    DuplicateRepresentation(String),
     #[error("cannot compile compounding: {0}")]
     UnsegmentableBoundary(String),
+    #[error(
+        "references character definition '{0}', which was skipped for a duplicate representation"
+    )]
+    SkippedDefinition(String),
 }
 
 impl From<pg_grammar_model::ModelError> for GrammarError {
@@ -70,9 +72,6 @@ impl From<pg_grammar_model::ModelError> for GrammarError {
         match error {
             pg_grammar_model::ModelError::Unsupported(message) => Self::Unsupported(message),
             pg_grammar_model::ModelError::Semantic(message) => Self::Semantic(message),
-            pg_grammar_model::ModelError::DuplicateRepresentation(message) => {
-                Self::DuplicateRepresentation(message)
-            }
         }
     }
 }

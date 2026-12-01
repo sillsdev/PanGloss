@@ -6010,6 +6010,223 @@ fn phoneme_collision_warning_names_the_other_phoneme() {
 }
 
 #[test]
+fn duplicate_phoneme_and_boundary_representations_load_with_a_warning_and_the_first_wins() {
+    let (clean, _) = fixture();
+    let baseline = compile_project_with(&clean, CompileOptions::default()).unwrap();
+
+    let (mut snapshot, _) = fixture();
+    snapshot
+        .phonology
+        .phonemes
+        .push(phoneme("ph-k-duplicate", "k"));
+    snapshot
+        .phonology
+        .boundary_markers
+        .push(boundary("bd-plus-duplicate", "+"));
+    let output = compile_project_with(&snapshot, CompileOptions::default())
+        .expect("a duplicate representation must not fail the load");
+
+    for code in [
+        pg_snapshot::ImportWarningCode::PhonemeNfdCollision,
+        pg_snapshot::ImportWarningCode::BoundaryNfdCollision,
+    ] {
+        assert_eq!(
+            output
+                .warnings
+                .iter()
+                .filter(|w| w.code == code.wire())
+                .count(),
+            1,
+            "{code:?}"
+        );
+    }
+    assert!(output
+        .issues
+        .iter()
+        .any(|i| i.code == super::issue_codes::PHONEME_NFD_COLLISION));
+    assert!(output
+        .issues
+        .iter()
+        .any(|i| i.code == super::issue_codes::BOUNDARY_NFD_COLLISION));
+
+    let table = &output.grammar.char_tables[0];
+    let base_table = &baseline.grammar.char_tables[0];
+    assert_eq!(table.len(), base_table.len());
+    for rep in ["k", "+"] {
+        let id = table.lookup_nfd(rep).unwrap();
+        assert_eq!(
+            table.get(id).xml_id(),
+            base_table.get(base_table.lookup_nfd(rep).unwrap()).xml_id(),
+            "{rep}"
+        );
+    }
+    // The later definition is skipped whole: its non-colliding spellings are not merged in.
+    assert!(table.lookup_nfd("kk").is_none());
+    assert!(table.lookup_nfd("#").is_none());
+    let skipped: Vec<_> = table
+        .iter()
+        .filter(|(_, d)| d.xml_id().ends_with("-duplicate"))
+        .collect();
+    assert!(skipped.is_empty());
+}
+
+#[test]
+fn a_reference_to_a_skipped_boundary_fails_visibly_instead_of_resolving_to_the_first() {
+    let (mut snapshot, _) = fixture();
+    snapshot
+        .phonology
+        .boundary_markers
+        .push(boundary("bd-plus-duplicate", "+"));
+    add_front_feature_class_and_rewrite_rule(&mut snapshot);
+    let PhonologicalRule::Rewrite(rule) = &mut snapshot.phonology.rules[0] else {
+        panic!("rewrite rule expected");
+    };
+    rule.structural_description = vec![pg_snapshot::phonology::PhonContext::Boundary {
+        marker: "bd-plus-duplicate".to_string(),
+    }];
+
+    let strict = compile_project_with(&snapshot, CompileOptions::default());
+    assert!(
+        strict.is_ok(),
+        "a duplicate-caused loss never refuses the load"
+    );
+    let output = compile_project_with(
+        &snapshot,
+        CompileOptions {
+            semantic_loss: SemanticLossPolicy::MeasureOnly,
+        },
+    )
+    .unwrap();
+    let text = format!("{:?} {:?}", output.issues, output.warnings);
+    assert!(text.contains("unknown boundary marker"), "{text}");
+    assert!(text.contains("bd-plus-duplicate"), "{text}");
+}
+
+#[test]
+fn a_rule_or_class_naming_a_skipped_phoneme_is_reported_not_resolved_to_the_first() {
+    let (mut snapshot, _) = fixture();
+    snapshot
+        .phonology
+        .phonemes
+        .push(phoneme("ph-k-duplicate", "k"));
+    add_front_feature_class_and_rewrite_rule(&mut snapshot);
+    let PhonologicalRule::Rewrite(rule) = &mut snapshot.phonology.rules[0] else {
+        panic!("rewrite rule expected");
+    };
+    rule.structural_description = vec![pg_snapshot::phonology::PhonContext::Segment {
+        phoneme: "ph-k-duplicate".to_string(),
+    }];
+    snapshot
+        .phonology
+        .natural_classes
+        .push(SnapNaturalClass::Segments {
+            guid: "nc-with-skipped".to_string(),
+            name: "with skipped".to_string(),
+            display_name: None,
+            phonemes: vec!["ph-k".to_string(), "ph-k-duplicate".to_string()],
+        });
+
+    let output = compile_project_with(
+        &snapshot,
+        CompileOptions {
+            semantic_loss: SemanticLossPolicy::MeasureOnly,
+        },
+    )
+    .unwrap();
+    let text = format!("{:?}", output.issues);
+    assert!(text.contains("unknown phoneme"), "{text}");
+    assert!(text.contains("ph-k-duplicate"), "{text}");
+    assert!(
+        output
+            .issues
+            .iter()
+            .any(|i| i.code == super::issue_codes::NATCLASS_SEGMENTS_MEMBER_UNRESOLVED),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_standard_morpheme_boundary_wins_a_shared_spelling_in_either_order() {
+    const SYSTEM: &str = "3bde17ce-e39a-4bae-8a5c-a8d96fd4cb56";
+    for custom_first in [true, false] {
+        let (mut snapshot, _) = fixture();
+        snapshot.phonology.boundary_markers.clear();
+        let mut markers = vec![boundary("bd-custom-plus", "+"), boundary(SYSTEM, "+")];
+        if !custom_first {
+            markers.reverse();
+        }
+        snapshot.phonology.boundary_markers = markers;
+        snapshot.phonology.phonemes.push(phoneme("ph-plus", "+"));
+
+        let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        let table = &output.grammar.char_tables[0];
+        let owner = table.get(table.lookup_nfd("+").unwrap());
+        assert_eq!(owner.xml_id(), SYSTEM, "custom_first={custom_first}");
+        assert_eq!(owner.kind(), crate::chardef::CharDefKind::Boundary);
+        let boundary_skips = output
+            .warnings
+            .iter()
+            .filter(|w| w.code == pg_snapshot::ImportWarningCode::BoundaryNfdCollision.wire())
+            .count();
+        let phoneme_skips = output
+            .warnings
+            .iter()
+            .filter(|w| w.code == pg_snapshot::ImportWarningCode::PhonemeNfdCollision.wire())
+            .count();
+        assert_eq!(
+            (boundary_skips, phoneme_skips),
+            (1, 1),
+            "custom_first={custom_first}"
+        );
+    }
+}
+
+#[test]
+fn the_built_in_null_and_syllable_boundaries_win_their_spellings_in_either_order() {
+    for authored_first in [true, false] {
+        let (mut snapshot, _) = fixture();
+        let mut phonemes = vec![phoneme("ph-dot", "."), phoneme("ph-null", "^0")];
+        let mut markers = vec![
+            boundary("bd-custom-null", "\u{2205}"),
+            boundary("bd-custom-dot", "."),
+        ];
+        if !authored_first {
+            phonemes.reverse();
+            markers.reverse();
+        }
+        snapshot.phonology.phonemes.extend(phonemes);
+        snapshot.phonology.boundary_markers.extend(markers);
+
+        let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        let table = &output.grammar.char_tables[0];
+        for (rep, owner) in [
+            (".", "__dot__"),
+            ("^0", "__null__"),
+            ("\u{2205}", "__null__"),
+        ] {
+            let def = table.get(table.lookup_nfd(rep).unwrap());
+            assert_eq!(def.xml_id(), owner, "{rep} authored_first={authored_first}");
+            assert_eq!(def.kind(), crate::chardef::CharDefKind::Boundary);
+        }
+        let count = |code: pg_snapshot::ImportWarningCode| {
+            output
+                .warnings
+                .iter()
+                .filter(|w| w.code == code.wire())
+                .count()
+        };
+        assert_eq!(
+            count(pg_snapshot::ImportWarningCode::PhonemeNfdCollision),
+            2
+        );
+        assert_eq!(
+            count(pg_snapshot::ImportWarningCode::BoundaryNfdCollision),
+            2
+        );
+    }
+}
+
+#[test]
 fn empty_stem_bucket_is_reported_with_a_linguist_warning() {
     let (mut snapshot, _) = fixture();
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "\u{0001}")];

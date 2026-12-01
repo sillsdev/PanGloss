@@ -4,7 +4,7 @@ Every registered `pangloss grammar-health` finding has a page generated from Pan
 
 Pin a page to a release tag: `https://github.com/sillsdev/PanGloss/blob/<tag>/docs/diagnostics/<code>.md`. Each page's first heading is its code; GitHub also renders an anchor from that heading. The file path is stable even for dotted codes.
 
-## Errors (33)
+## Errors (31)
 
 | Code | Title | Label | What to do |
 |---|---|---|---|
@@ -14,10 +14,8 @@ Pin a page to a release tag: `https://github.com/sillsdev/PanGloss/blob/<tag>/do
 | [hc-unclassified-affix](diagnostics/hc-unclassified-affix.md) | Affix is unclassified | blocks FST | In Lexicon > Lexicon Edit, classify the affix's Grammatical Info. as inflectional or derivational if that describes it, then supply the category and restrictions that analysis requires. |
 | [hc-partial-reason-unspecified](diagnostics/hc-partial-reason-unspecified.md) | Partial reason is unknown | blocks FST | Inspect the named morpheme and its grammatical analysis in Lexicon > Lexicon Edit. If the analysis is complete, report the finding with its description and PanGloss version; no specific correction has been verified. |
 | [fwdata.no-usable-allomorphs](diagnostics/fwdata.no-usable-allomorphs.md) | No usable allomorphs |  | In Lexicon > Lexicon Edit, inspect Lexeme Form and Allomorphs, including Morph Type. Correct an empty or incorrect form; if the form is accurate, review the specific finding explaining why PanGloss skipped it. |
-| [grammar.phoneme.nfd-collision](diagnostics/grammar.phoneme.nfd-collision.md) | Phoneme representation collision |  | In Grammar > Phonemes, compare the named phoneme's In Orthography as values. Correct an unintended duplicate; retain a linguistically intentional distinction and report the limitation. |
 | [grammar.phoneme.feature-unresolved](diagnostics/grammar.phoneme.feature-unresolved.md) | Unresolved phoneme feature value |  | In Grammar > Phonemes, select the named phoneme and open the chooser for Phonological Features. Reselect the intended feature values. If a feature or value is missing, check Grammar > Phonological Features; report the finding if FieldWorks already shows valid values. |
 | [grammar.phoneme.complex-feature-unsupported](diagnostics/grammar.phoneme.complex-feature-unsupported.md) | Unsupported phoneme feature value |  | In Grammar > Phonemes, keep the intended analysis and report it if the value is valid; use a supported value only when linguistically equivalent. |
-| [grammar.boundary.nfd-collision](diagnostics/grammar.boundary.nfd-collision.md) | Boundary representation collision |  | Compare any named phoneme's In Orthography as values in Grammar > Phonemes. No editable FieldWorks boundary field has been verified; report an intentional collision to PanGloss or FieldWorks support. |
 | [grammar.natclass.feature-constraint-unresolved](diagnostics/grammar.natclass.feature-constraint-unresolved.md) | Unresolved natural class feature |  | In Grammar > Natural Classes, select the named class and open the Phonological Features chooser. Reselect the intended values, checking Grammar > Phonological Features if a feature or value is missing. Report the finding if the definition is already valid. |
 | [grammar.natclass.complex-feature-unsupported](diagnostics/grammar.natclass.complex-feature-unsupported.md) | Unsupported natural class feature |  | In Grammar > Natural Classes, keep valid feature data and report the unsupported value, or use an equivalent supported constraint if one exists. |
 | [grammar.feature.negated-value-unsupported](diagnostics/grammar.feature.negated-value-unsupported.md) | Negated feature value |  | Find the feature structure named in the finding and remove the negated value, or rewrite it as a positive value: in Grammar > Category Edit > Inflection Features, in Lexicon > Lexicon Edit under Grammatical Info, or in the rule's feature fields. |
@@ -42,7 +40,7 @@ Pin a page to a release tag: `https://github.com/sillsdev/PanGloss/blob/<tag>/do
 | [substrate.classification-ambiguous](diagnostics/substrate.classification-ambiguous.md) | Allomorph contains an unclassifiable character |  | In Lexicon > Lexicon Edit, check the named allomorph's spelling and remove any unintended control character. If a letter still cannot be segmented, check its representations in Grammar > Phonemes. |
 | [migration.inferred-segment-with-feature-rule](diagnostics/migration.inferred-segment-with-feature-rule.md) | Unlisted character matches a feature class |  | If the character is a language phoneme, define its In Orthography as and Phonological Features in Grammar > Phonemes. Otherwise correct the unintended allomorph spelling in Lexicon > Lexicon Edit. |
 
-## Warnings (59)
+## Warnings (61)
 
 | Code | Title | Label | What to do |
 |---|---|---|---|
@@ -74,6 +72,8 @@ Pin a page to a release tag: `https://github.com/sillsdev/PanGloss/blob/<tag>/do
 | [snapshot.rule-feature-unresolved](diagnostics/snapshot.rule-feature-unresolved.md) | Unresolved rule or exception feature |  | In Grammar > Phonological Rules, inspect the named rule's required or excluded rule features. The unresolved target may be an inflection class or an exception feature. |
 | [snapshot.reference-out-of-scope](diagnostics/snapshot.reference-out-of-scope.md) | Snapshot reference out of scope |  | In Lexicon > Lexicon Edit, inspect the sense's Grammatical Info. and select the intended analysis belonging to that entry. If FieldWorks already displays a valid analysis, report the conversion problem. |
 | [grammar.phoneme.no-representation](diagnostics/grammar.phoneme.no-representation.md) | Phoneme has no representation |  | In Grammar > Phonemes, select the named phoneme. Under In Orthography as, use Insert Grapheme and enter the spelling used in lexical forms. If the phoneme already has that spelling, report the loading failure to PanGloss. |
+| [grammar.phoneme.nfd-collision](diagnostics/grammar.phoneme.nfd-collision.md) | Phoneme representation collision |  | In Grammar > Phonemes, compare the named phoneme's In Orthography as values. Correct an unintended duplicate; retain a linguistically intentional distinction and report the limitation. |
+| [grammar.boundary.nfd-collision](diagnostics/grammar.boundary.nfd-collision.md) | Boundary representation collision |  | Compare any named phoneme's In Orthography as values in Grammar > Phonemes. No editable FieldWorks boundary field has been verified; report an intentional collision to PanGloss or FieldWorks support. |
 | [grammar.boundary.no-representation](diagnostics/grammar.boundary.no-representation.md) | Boundary marker has no representation |  | Use the description to identify the marker. No editable FieldWorks boundary field has been verified; report the missing representation to PanGloss or FieldWorks support. |
 | [grammar.boundary.morph-marker-unresolved](diagnostics/grammar.boundary.morph-marker-unresolved.md) | Unresolved morpheme boundary |  | Report the project and boundary details to PanGloss. No configurable FieldWorks parser setting or verified editable field selects this compiler boundary. |
 | [grammar.natclass.segments-member-unresolved](diagnostics/grammar.natclass.segments-member-unresolved.md) | Unresolved natural class member |  | In Grammar > Natural Classes, select the named class and open the Phonemes chooser. Select the intended existing phonemes. Add a missing language phoneme in Grammar > Phonemes first; if all members are present, report the loading failure. |
