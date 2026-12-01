@@ -34,3 +34,28 @@ fn a_file_without_rows_or_with_a_bad_status_is_refused() {
         .unwrap_err()
         .contains("unexpected shape"));
 }
+
+#[test]
+fn readings_split_into_morph_tokens_and_a_dash_is_none() {
+    use objects::readings_of;
+    assert!(readings_of("-").is_empty());
+    assert_eq!(
+        readings_of("a+b|x;a+c|x"),
+        vec![vec!["a", "b"], vec!["a", "c"]]
+    );
+    assert_eq!(readings_of("|kat"), vec![Vec::<&str>::new()]);
+}
+
+#[test]
+fn a_difference_names_what_the_reading_adds_and_lacks_with_repeats() {
+    use objects::difference;
+    assert_eq!(
+        difference(&["r", "m0"], &["r", "m1"]),
+        (vec!["m1"], vec!["m0"])
+    );
+    assert_eq!(difference(&["r", "m0"], &["m0", "r"]), (vec![], vec![]));
+    assert_eq!(
+        difference(&["r"], &["r", "m0", "m0"]),
+        (vec!["m0", "m0"], vec![])
+    );
+}
