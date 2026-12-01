@@ -1,4 +1,4 @@
-//! `pangloss screen`: yes, no and undecided rows, the summary counts, a refused grammar, and the `--morphemes sets` refusal (docs/formats/screen.md).
+//! `pangloss screen`: yes, no and undecided rows, the summary counts, a refused grammar, shape.invalid `no` rows, and the `--morphemes sets` refusal with its error document (docs/formats/screen.md).
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -110,7 +110,8 @@ fn rows_and_summary_count_yes_no_and_the_input_line() {
             (4, "kat", "yes")
         ]
     );
-    assert!(rows.iter().all(|r| r.get("reason").is_none()));
+    let reasons: Vec<Option<&str>> = rows.iter().map(|r| r["reason"].as_str()).collect();
+    assert_eq!(reasons, vec![None, None, Some("shape.invalid"), None]);
     let s = summary(dir.path());
     assert_eq!(s["schema"], "pangloss.screen");
     assert_eq!(s["schemaVersion"], 1);
@@ -120,6 +121,11 @@ fn rows_and_summary_count_yes_no_and_the_input_line() {
     );
     assert_eq!(s["tokenCounts"]["yes"], 6);
     assert_eq!(s["tokenCounts"]["no"], 3);
+    assert_eq!(s["noByReason"], serde_json::json!({"shape.invalid": 1}));
+    assert_eq!(
+        s["noTokensByReason"],
+        serde_json::json!({"shape.invalid": 1})
+    );
     assert_eq!(s["wordforms"]["distinct"], 3);
     assert_eq!(s["wordforms"]["blankLinesSkipped"], 1);
     assert_eq!(s["build"]["status"], "built");
@@ -167,7 +173,10 @@ fn morphemes_sets_is_refused_as_not_implemented_and_writes_nothing() {
         "{err}"
     );
     assert!(!dir.path().join("rows.jsonl").exists());
-    assert!(!dir.path().join("summary.json").exists());
+    let doc = summary(dir.path());
+    assert_eq!(doc["schema"], "pangloss.error");
+    assert_eq!(doc["code"], "not_implemented");
+    assert_eq!(doc["command"], "screen");
 }
 
 #[test]
@@ -177,4 +186,22 @@ fn a_bad_count_is_a_bad_request_naming_its_line_and_writes_nothing() {
     assert_eq!(o.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&o.stderr).contains("line 2"));
     assert!(!dir.path().join("rows.jsonl").exists());
+    let doc = summary(dir.path());
+    assert_eq!(doc["code"], "bad_request");
+    assert!(doc["message"].as_str().unwrap().contains("line 2"));
+}
+
+#[test]
+fn json_prints_the_error_document_on_stdout() {
+    let dir = tempfile::tempdir().unwrap();
+    let o = run(
+        dir.path(),
+        GRAMMAR,
+        "kat\n",
+        &["--morphemes", "sets", "--json"],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    let doc: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(doc["schema"], "pangloss.error");
+    assert_eq!(doc["code"], "not_implemented");
 }

@@ -26,10 +26,10 @@ One line per non-blank input line, in input order, to `--out` (stdout when absen
 | `index` | 0-based input line, blank lines counted |
 | `wordform` | the input wordform, exactly as written |
 | `outcome` | `yes` (the FST accepts), `no` (it rejects) or `undecided` |
-| `reason` | `undecided` only: a stable code |
+| `reason` | `undecided`: a stable code; `no`: `shape.invalid` when the character table cannot segment the wordform, otherwise absent |
 
 A wordform whose characters the grammar's character table cannot segment is `no`, as the parser
-rejects it. A grammar the cascade cannot model, or cannot build within its budgets, gives one
+rejects it; the row carries `reason: "shape.invalid"` and the summary counts these in `noByReason` and `noTokensByReason`. A grammar the cascade cannot model, or cannot build within its budgets, gives one
 `undecided` row per wordform and never `no`. Reason codes follow ADR 0017: `construct.<name>` for a
 construct the cascade has no layer for (for example `construct.phonology-rules`) and `budget.<name>`
 for a spent budget (for example `budget.construction`). The screen engine's own reasons pass through
@@ -49,13 +49,14 @@ goes to stderr.
 - `loadSeconds`, `buildSeconds`, `runSeconds`.
 - `wordforms`: `rows`, `distinct`, `blankLinesSkipped`.
 - `counts` and `tokenCounts`: `yes`, `no`, `undecided` by row and weighted by `count` (`total` too).
+- `noByReason`, `noTokensByReason`: `shape.invalid` counts.
 - `undecidedByReason`, `undecidedTokensByReason`: per reason code.
 - `screen`: the lazy tables' `dstates`, `tuples`, `bytes`, `flushes`, `prunedTuples`; null when refused.
 
 ## Flags and errors
 
-`--morphemes sets` is refused with the typed error `not_implemented` (exit 1) before any file is
-touched; it is never ignored. Error codes: `usage`, `grammar_load_failed`, `bad_request`,
+`--morphemes sets` is refused with the typed error `not_implemented` (exit 1) before any row is
+written; it is never ignored. A failure is also a `pangloss.error` document (`code`, `message`, `hint?`, `detail?`) written to `--summary-out` once the output paths are known safe, and printed on stdout under `--json`; stderr carries the same line. Error codes: `usage`, `grammar_load_failed`, `bad_request`,
 `not_implemented`, `output_unwritable`, `internal`; exit codes are the shared table in
 [error.md](error.md). The rows are bounded by the input: one per line.
 

@@ -852,6 +852,11 @@ const SCREEN_FLAGS: &[FlagSpec] = &[
         takes_value: true,
         summary: "none (default); sets is refused until it is implemented",
     },
+    FlagSpec {
+        name: "--json",
+        takes_value: false,
+        summary: "on failure also print one pangloss.error document on stdout (it is always written to --summary-out once the paths are valid)",
+    },
 ];
 #[cfg(feature = "foma-tools")]
 const FST_HEALTH_FLAGS: &[FlagSpec] = &[

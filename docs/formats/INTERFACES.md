@@ -121,7 +121,7 @@ Every command exits by the table in [error.md](error.md): 0 ran (honest non-answ
 | `export-hc-xml` | 0, 1, 2 | `usage`, `bad_request`, plus its typed refusal codes (`snapshot_unreadable`, `affix_process_unsupported`, ...; see `--describe`) |
 | `cost-compare` | 0, 1, 2, 3 | `usage`, `missing_prerequisite`, `internal` |
 | `readings-histogram` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `internal` |
-| `screen` (foma-tools builds) | 0, 1, 2 | none (stderr, code-led: `not_implemented`, `bad_request`, `grammar_load_failed`, `output_unwritable`; see `--describe`) |
+| `screen` (foma-tools builds) | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `not_implemented`, `output_unwritable`, `internal`; the document is also written to `--summary-out` |
 | `coverage`, `plan-diagram`, `make-report`, `fst-health`, `fst-verify`, `recipe-optimize` (foma-tools builds) | 0, 1, 2 | `coverage`, `plan-diagram`: the shared codes; others none |
 
 A `parse` stopped at a work cap, timeout or invalid word shape exits 0; its verdict is in the data (`--trace --json` document, serve response, batch status column) or, in plain text, the `parse incomplete` note on stderr.

@@ -18,6 +18,9 @@ use crate::cli_args::usage;
 use crate::cli_error;
 use crate::formats::SCREEN;
 
+/// The `reason` of a `no` for a wordform the grammar's character table cannot segment, the parser's invalid shape.
+const SHAPE_INVALID: &str = "shape.invalid";
+
 /// Grammar warnings the summary lists before it only counts them.
 const MAX_LISTED_WARNINGS: usize = 20;
 
@@ -140,6 +143,7 @@ struct Tally {
     rows: [u64; 3],
     tokens: [u64; 3],
     reasons: BTreeMap<String, (u64, u64)>,
+    no_reasons: BTreeMap<String, (u64, u64)>,
 }
 
 impl Tally {
@@ -148,7 +152,12 @@ impl Tally {
         self.rows[slot] += 1;
         self.tokens[slot] = self.tokens[slot].saturating_add(count);
         if let Some(reason) = reason {
-            let entry = self.reasons.entry(reason.to_string()).or_default();
+            let map = if verdict == Verdict::Undecided {
+                &mut self.reasons
+            } else {
+                &mut self.no_reasons
+            };
+            let entry = map.entry(reason.to_string()).or_default();
             entry.0 += 1;
             entry.1 = entry.1.saturating_add(count);
         }
@@ -184,7 +193,7 @@ impl Answerer<'_, '_> {
                 let nfd = pg_grammar::nfd::nfd(wordform);
                 // The parser rejects a shape its character table cannot segment; the screen says so too.
                 if pg_grammar::segment::segment(table, &nfd).is_err() {
-                    return (Verdict::No, None);
+                    return (Verdict::No, Some(SHAPE_INVALID.to_string()));
                 }
                 let ids = &analyzer.layers().char_ids;
                 let tokens: Option<Vec<u32>> = nfd.chars().map(|c| ids.get(&c).copied()).collect();
@@ -250,23 +259,35 @@ fn check_paths(
 }
 
 pub(crate) fn run_screen(args: &[String]) -> Result<(), String> {
+    let mut error_path = None;
+    let result = screen_inner(args, &mut error_path);
+    if let (Err(text), Some(path)) = (&result, &error_path) {
+        let document = cli_error::CliError::from_text(text).document("screen");
+        let _ = fs::write(path, format!("{document}\n"));
+    }
+    result
+}
+
+/// `error_path` is set once the output paths are known safe to write; a failure after that point leaves a `pangloss.error` document there instead of a summary.
+fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), String> {
     let cli = crate::cli_args::parse("screen", args)?;
     let grammar_path = cli.positionals()[0].as_str();
     let wordlist_path = cli.positionals()[1].as_str();
     let out_path = cli.value("--out");
     let morphemes = cli.value("--morphemes").unwrap_or("none");
-    if morphemes == "sets" {
-        return Err(cli_error::typed(
-            "not_implemented",
-            "--morphemes sets is not implemented yet: this slice answers yes, no or undecided per wordform with no morpheme sets; pass --morphemes none (the default)",
-        ));
-    }
     let Some(summary_path) = cli.value("--summary-out") else {
         return Err(usage(
             "--summary-out <path> is required: the summary is a separate document from the rows",
         ));
     };
     check_paths(grammar_path, wordlist_path, out_path, summary_path)?;
+    *error_path = Some(summary_path.to_string());
+    if morphemes == "sets" {
+        return Err(cli_error::typed(
+            "not_implemented",
+            "--morphemes sets is not implemented yet: this slice answers yes, no or undecided per wordform with no morpheme sets; pass --morphemes none (the default)",
+        ));
+    }
 
     let bytes = fs::read(wordlist_path)
         .map_err(|e| cli_error::bad_request(format!("read {wordlist_path}: {e}")))?;
@@ -353,6 +374,16 @@ pub(crate) fn run_screen(args: &[String]) -> Result<(), String> {
         .iter()
         .map(|(code, (rows, _))| (code.clone(), json!(rows)))
         .collect();
+    let no_reasons: serde_json::Map<String, Value> = tally
+        .no_reasons
+        .iter()
+        .map(|(code, (rows, _))| (code.clone(), json!(rows)))
+        .collect();
+    let no_reason_tokens: serde_json::Map<String, Value> = tally
+        .no_reasons
+        .iter()
+        .map(|(code, (_, tokens))| (code.clone(), json!(tokens)))
+        .collect();
     let reason_tokens: serde_json::Map<String, Value> = tally
         .reasons
         .iter()
@@ -398,6 +429,8 @@ pub(crate) fn run_screen(args: &[String]) -> Result<(), String> {
                 "undecided": tally.tokens[2],
                 "total": token_total,
             },
+            "noByReason": no_reasons,
+            "noTokensByReason": no_reason_tokens,
             "undecidedByReason": reasons,
             "undecidedTokensByReason": reason_tokens,
             "screen": stats.map(|s| json!({
