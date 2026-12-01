@@ -59,6 +59,11 @@ pub(crate) fn grammar_load_failed(message: impl std::fmt::Display) -> String {
     encode(TAG, GRAMMAR_LOAD_FAILED, message, None)
 }
 
+/// The input the command was asked about is wrong (an unknown id, an unusable query). Exit 1, like serve's `bad_request`.
+pub(crate) fn bad_request(message: impl std::fmt::Display) -> String {
+    encode(TAG, BAD_REQUEST, message, None)
+}
+
 /// A failure under one of the command's own typed codes. Exit 1.
 pub(crate) fn typed(code: &str, message: impl std::fmt::Display) -> String {
     encode(TYPED_TAG, code, message, None)

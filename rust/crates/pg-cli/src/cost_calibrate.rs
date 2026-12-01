@@ -170,7 +170,7 @@ pub(crate) fn run_cost_calibrate(args: &[String]) -> Result<(), String> {
             "--prefilter" => {
                 prefilter_mode = PrefilterMode::parse(value)?;
                 if prefilter_mode == PrefilterMode::Auto {
-                    return Err("--prefilter auto lets a gate decide per batch, so one word's cost would depend on the list; use on or off".into());
+                    return Err(crate::cli_error::usage("--prefilter auto lets a gate decide per batch, so one word's cost would depend on the list; use on or off"));
                 }
             }
             "--words" => {
@@ -202,7 +202,9 @@ pub(crate) fn run_cost_calibrate(args: &[String]) -> Result<(), String> {
         );
     };
     if parse_only && (counts_out.is_some() || targets_path.is_some()) {
-        return Err("--parse-only takes no --targets or --counts-out".into());
+        return Err(crate::cli_error::usage(
+            "--parse-only takes no --targets or --counts-out",
+        ));
     }
     if counts_out.is_some() && targets_path.is_none() {
         return Err(crate::cli_error::usage(

@@ -17,11 +17,10 @@ pub fn run_plan_diagram(args: &[String]) -> Result<(), String> {
         .transpose()?;
 
     if full && threshold.is_some() {
-        return Err(
+        return Err(crate::cli_error::usage(
             "--full and --threshold are mutually exclusive (--full already means \"no \
-             collapsing at all\")"
-                .to_string(),
-        );
+             collapsing at all\")",
+        ));
     }
 
     let grammar_path = cli.positionals()[0].as_str();

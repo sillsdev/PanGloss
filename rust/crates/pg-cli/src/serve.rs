@@ -53,11 +53,9 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
             "--work-cap" => work_cap = crate::parse_work_cap(value)?,
             "--word-mem-cap-mib" => word_mem_cap = crate::parse_word_mem_cap(value)?,
             "--word-timeout-ms" => {
-                word_timeout = Some(Duration::from_millis(
-                    value
-                        .parse::<u64>()
-                        .map_err(|_| "--word-timeout-ms must be an integer")?,
-                ));
+                word_timeout = Some(Duration::from_millis(value.parse::<u64>().map_err(
+                    |_| crate::cli_error::usage("--word-timeout-ms must be an integer"),
+                )?));
             }
             other => unreachable!("serve declares no flag {other}"),
         }

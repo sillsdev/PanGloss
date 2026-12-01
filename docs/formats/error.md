@@ -6,7 +6,7 @@ Every `pangloss` command exits by one table, and a command that takes `--json` p
 
 | Code | Meaning |
 |---|---|
-| 0 | The command ran. An honest non-answer is still 0, with the verdict in its output: a parse stopped at a work cap or timeout, an `unknown` why-not verdict. |
+| 0 | The command ran. An honest non-answer is still 0, with the verdict in its output: an `unknown` why-not verdict, and for `parse` a stop at a work cap, timeout or invalid word shape. Plain-text `parse` prints the same stdout as a word with no analysis and puts the verdict only in its stderr note (`parse incomplete: ...`); a host that needs it from stdout reads `parse --trace --trace-format=json` (`stopped`, `completed`, `invalidShape`), the `serve` `parse` response, or the `batch` status column. |
 | 1 | The command ran and failed, or refused the request (an unreadable or uncompilable grammar, a refused export, an unwritable output). The message is on stderr. |
 | 2 | Usage error: an unknown or repeated flag, a missing or bad value, conflicting flags, a wrong argument count. Nothing ran. |
 | 3 | A prerequisite is missing: an earlier step's output the command needs is absent, such as a stats cache without per-object facts (`stats`, `facts`) or a `batch` table without `--cost-column` (`cost-compare`). |

@@ -123,7 +123,7 @@ fn a_missing_prerequisite_exits_3() {
 }
 
 #[test]
-fn a_refused_snapshot_export_is_one_error_document_with_the_refusals_nested() {
+fn an_unreadable_snapshot_export_keeps_its_typed_code_and_exits_1() {
     let dir = tempfile::tempdir().unwrap();
     let snapshot = dir.path().join("missing.json");
     let out_path = dir.path().join("g.xml");
@@ -138,6 +138,92 @@ fn a_refused_snapshot_export_is_one_error_document_with_the_refusals_nested() {
     let doc = error_document(&out, "export-hc-xml");
     assert_eq!(doc["code"], "snapshot_unreadable");
     assert!(stderr(&out).contains("snapshot_unreadable"));
+}
+
+#[test]
+fn a_timed_out_parse_is_an_honest_non_answer_and_exits_0() {
+    let out = run(&[
+        "parse",
+        grammar().to_str().unwrap(),
+        "kat",
+        "--word-timeout-ms",
+        "0",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(stderr(&out).contains("parse incomplete: timed_out"));
+}
+
+#[test]
+fn an_invalid_shape_word_is_an_honest_non_answer_and_exits_0() {
+    let out = run(&["parse", grammar().to_str().unwrap(), "k at"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(stderr(&out).contains("parse incomplete: invalid_shape"));
+}
+
+#[test]
+fn why_not_with_an_unknown_morpheme_is_bad_request_and_exits_1() {
+    let out = run(&[
+        "why-not",
+        grammar().to_str().unwrap(),
+        "kat",
+        "--expect",
+        "no-such-morpheme",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(error_document(&out, "why-not")["code"], "bad_request");
+}
+
+#[test]
+fn batch_flag_conflicts_and_a_start_past_the_words_exit_2() {
+    let dir = tempfile::tempdir().unwrap();
+    let words = dir.path().join("w.txt");
+    fs::write(&words, "kat\n").unwrap();
+    let out_path = dir.path().join("out.tsv");
+    let (grammar, words, out_path) = (
+        grammar().to_str().unwrap().to_string(),
+        words.to_str().unwrap().to_string(),
+        out_path.to_str().unwrap().to_string(),
+    );
+    let conflicts: &[&[&str]] = &[
+        &["--stats", "--stats-profile", "word-only", "--stats-compact"],
+        &["--stats", "--stats-profile", "word-only", "--cache-pack"],
+        &["--stats-compact"],
+        &["--cache-pack"],
+        &["--retire", "r"],
+        &["--stats", "--stats-manifest", "m.json"],
+        &["--engine", "fst", "--stats"],
+        &["--engine", "bogus"],
+        &["--start", "99"],
+        &["--threads", "2", "--prefilter", "bogus"],
+    ];
+    for flags in conflicts {
+        let mut argv = vec!["batch", &grammar, &words, &out_path];
+        argv.extend_from_slice(flags);
+        let out = run(&argv);
+        assert_eq!(out.status.code(), Some(2), "{flags:?}: {}", stderr(&out));
+        assert!(stdout(&out).is_empty(), "{flags:?}");
+    }
+}
+
+#[test]
+fn every_command_exits_2_on_an_unknown_flag_and_declares_it() {
+    let described = describe();
+    for c in described["commands"].as_array().unwrap() {
+        let name = c["name"].as_str().unwrap();
+        let out = run(&[name, "--no-such-flag-zz"]);
+        assert_eq!(out.status.code(), Some(2), "{name}: {}", stderr(&out));
+        let exits: BTreeSet<i64> = c["exitCodes"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{name} declares no exitCodes"))
+            .iter()
+            .map(|e| e["code"].as_i64().unwrap())
+            .collect();
+        assert!(
+            exits.contains(&0) && exits.contains(&2),
+            "{name}: {exits:?}"
+        );
+    }
 }
 
 #[test]

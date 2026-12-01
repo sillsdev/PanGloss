@@ -18,7 +18,7 @@ impl Engine {
                 if cfg!(feature = "foma-tools") {
                     Ok(Self::Fst)
                 } else {
-                    Err("--engine=fst requires a binary built with foma-tools (this binary was built without foma-tools)".into())
+                    Err(crate::cli_error::usage("--engine=fst requires a binary built with foma-tools (this binary was built without foma-tools)"))
                 }
             }
             _ => Err(crate::cli_error::usage(format!(

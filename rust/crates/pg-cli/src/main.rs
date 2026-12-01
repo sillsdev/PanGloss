@@ -1277,7 +1277,10 @@ fn load_realize_map(
     };
     if !path.exists() {
         if explicit {
-            return Err(format!("--realize-map file not found: {}", path.display()));
+            return Err(crate::cli_error::usage(format!(
+                "--realize-map file not found: {}",
+                path.display()
+            )));
         }
         return Ok(pg_realize::RealizeMap::empty());
     }
@@ -1705,9 +1708,9 @@ fn run_batch_impl(
     }
     let per_word_diagnostics = per_word_diagnostics_requested();
     if per_word_diagnostics && threads != 1 {
-        return Err(format!(
+        return Err(crate::cli_error::usage(format!(
             "per-word profiling diagnostics require --threads 1 (received --threads {threads})"
-        ));
+        )));
     }
     let [grammar_path, words_path, out_path] = parsed.positionals() else {
         unreachable!("the parser enforces batch's three positionals");
@@ -1772,7 +1775,9 @@ fn run_batch_impl(
     }
     let stats_profile = stats_profile.unwrap_or(StatsProfile::Full);
     if stats_profile == StatsProfile::WordOnly && (stats_compact || cache_pack) {
-        return Err("--stats-compact and --cache-pack require full stats".into());
+        return Err(crate::cli_error::usage(
+            "--stats-compact and --cache-pack require full stats",
+        ));
     }
     if cache_pack && !stats_requested {
         return Err(crate::cli_error::usage("--cache-pack requires --stats"));
@@ -1784,7 +1789,9 @@ fn run_batch_impl(
         return Err(crate::cli_error::usage("--stats-manifest requires --stats"));
     }
     if stats_manifest_path_arg.is_some() && cache_path_arg.is_none() {
-        return Err("--stats-manifest requires an explicit --cache path".into());
+        return Err(crate::cli_error::usage(
+            "--stats-manifest requires an explicit --cache path",
+        ));
     }
     if stats_manifest_path_arg.is_some() && start_idx != 0 {
         return Err(crate::cli_error::usage(
@@ -1807,7 +1814,9 @@ fn run_batch_impl(
         return Err(crate::cli_error::usage("--morph-spans requires --analyses and cannot be combined with --stats, --partials, --engine fst, a diagnostic run or --prefilter"));
     }
     if retire_arg.is_some() != retire_out_arg.is_some() {
-        return Err("--retire and --retire-out go together".into());
+        return Err(crate::cli_error::usage(
+            "--retire and --retire-out go together",
+        ));
     }
     if retire_arg.is_some()
         && (analyses_path_arg.is_some()
@@ -1944,6 +1953,12 @@ fn run_batch_impl(
         .map(|w| w.trim().to_string())
         .filter(|w| !w.is_empty())
         .collect();
+    if start_idx > words.len() {
+        return Err(crate::cli_error::usage(format!(
+            "--start {start_idx} exceeds word count {}",
+            words.len()
+        )));
+    }
     if let (Some(ids), Some(retire_out)) = (&retire_arg, &retire_out_arg) {
         let out_key = path_key(std::path::Path::new(retire_out));
         for (label, path) in [
@@ -2630,7 +2645,10 @@ fn run_generate(args: &[String]) -> Result<(), String> {
         ]
         .contains(&g.name)
     }) {
-        return Err(format!("{} applies only to generate --requests", flag.name));
+        return Err(crate::cli_error::usage(format!(
+            "{} applies only to generate --requests",
+            flag.name
+        )));
     }
 
     if let Some(request_path) = cli.value("--request") {

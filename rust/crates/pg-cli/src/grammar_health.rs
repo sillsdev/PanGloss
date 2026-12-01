@@ -77,7 +77,9 @@ pub(crate) fn run_grammar_health_with_limits(
         match flag.name {
             "--fst" => {
                 if !cfg!(feature = "foma-tools") {
-                    return Err("--fst requires a build with the foma-tools feature".to_string());
+                    return Err(crate::cli_error::usage(
+                        "--fst requires a build with the foma-tools feature",
+                    ));
                 }
                 fst = true;
             }
@@ -86,7 +88,9 @@ pub(crate) fn run_grammar_health_with_limits(
             "--log-guids" => log_guids = true,
             "--fw-project" => {
                 if value.trim().is_empty() {
-                    return Err("--fw-project requires a nonempty project name".to_string());
+                    return Err(crate::cli_error::usage(
+                        "--fw-project requires a nonempty project name",
+                    ));
                 }
                 fieldworks_project = Some(value);
             }

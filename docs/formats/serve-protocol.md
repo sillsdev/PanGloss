@@ -33,10 +33,10 @@ After loading and compiling, one line:
 If startup fails, one line and a non-zero exit:
 
 ```json
-{"type":"fatal","code":"load_failed","message":"..."}
+{"type":"fatal","code":"grammar_load_failed","message":"..."}
 ```
 
-Codes: `bad_arguments` (command line refused), `load_failed` (import or compile failed).
+Codes: `usage` (command line refused, exit 2), `grammar_load_failed` (import or compile failed, exit 1).
 
 ## Requests
 

@@ -33,13 +33,15 @@ pub(crate) fn validate(
     .filter(|name| parsed.has(name))
     .collect();
     if !forbidden.is_empty() {
-        return Err(format!(
+        return Err(crate::cli_error::usage(format!(
             "--engine=fst cannot honour {}",
             forbidden.join(", ")
-        ));
+        )));
     }
     if crate::per_word_diagnostics_requested() {
-        return Err("--engine=fst cannot honour per-word HC profiling diagnostics".into());
+        return Err(crate::cli_error::usage(
+            "--engine=fst cannot honour per-word HC profiling diagnostics",
+        ));
     }
     if work_cap != WorkCap::Unbounded || word_mem_cap.is_some() || capture_cap.is_some() {
         return Err(crate::cli_error::usage("--engine=fst cannot honour HC work/memory caps; explicitly pass --work-cap unbounded --word-mem-cap-mib 0 --capture-cap-mib unbounded; FST proposal limits still apply"));
@@ -99,11 +101,11 @@ pub(crate) fn run(args: Args<'_>) -> Result<(), String> {
         .filter(|word| !word.is_empty())
         .collect();
     if args.start_idx > words.len() {
-        return Err(format!(
+        return Err(crate::cli_error::usage(format!(
             "--start {} exceeds word count {}",
             args.start_idx,
             words.len()
-        ));
+        )));
     }
     // Admission and argument errors leave an existing output intact.
     let file = if args.start_idx == 0 {

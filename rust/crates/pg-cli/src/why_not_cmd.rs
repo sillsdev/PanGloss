@@ -315,7 +315,7 @@ pub(crate) fn run_why_not(args: &[String]) -> Result<(), String> {
                             let guid = guid.expect("checked when read");
                             choices.extend(
                                 expand_guid(&grammar, &guid, allomorph.as_deref())
-                                    .map_err(|e| e.to_string())?,
+                                    .map_err(crate::cli_error::bad_request)?,
                             );
                             continue;
                         };
@@ -333,8 +333,10 @@ pub(crate) fn run_why_not(args: &[String]) -> Result<(), String> {
                 for position in positions {
                     let mut choices = Vec::new();
                     for guid in position {
-                        choices
-                            .extend(expand_guid(&grammar, &guid, None).map_err(|e| e.to_string())?);
+                        choices.extend(
+                            expand_guid(&grammar, &guid, None)
+                                .map_err(crate::cli_error::bad_request)?,
+                        );
                     }
                     out.push(choices);
                 }
@@ -352,7 +354,7 @@ pub(crate) fn run_why_not(args: &[String]) -> Result<(), String> {
             root_index: None,
         },
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(crate::cli_error::bad_request)?;
     if parsed.json {
         println!(
             "{}",

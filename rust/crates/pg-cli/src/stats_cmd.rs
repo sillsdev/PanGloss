@@ -903,7 +903,9 @@ fn prepare_batch_stats_hc_inner(
         refuse_nonempty_frozen_cache(&cache_path)?;
     }
     if profile == StatsProfile::WordOnly && compact {
-        return Err("--stats-compact requires full stats".into());
+        return Err(crate::cli_error::usage(
+            "--stats-compact requires full stats",
+        ));
     }
     let outcome = pg_stats::StatsCache::open_batch(&cache_path, grammar_hash, profile, compact)
         .map_err(|e| e.to_string())?;
@@ -2986,7 +2988,7 @@ pub(crate) fn run_stats_cache(args: &[String]) -> Result<(), String> {
     let path = Path::new(cache);
     if let Some(out) = out {
         if action != "unpack" {
-            return Err("--out requires unpack".into());
+            return Err(crate::cli_error::usage("--out requires unpack"));
         }
         if Path::new(out).exists() {
             return Err(format!("output_exists: {out}"));

@@ -51,7 +51,7 @@ pub(crate) fn check(mode: PrefilterMode, options: &SearchDependent) -> Result<()
         return Ok(());
     }
     if !cfg!(feature = "foma-tools") {
-        return Err(format!("--prefilter {} needs a build with the `foma-tools` feature; this build has none (use --prefilter off)", mode.name()));
+        return Err(crate::cli_error::usage(format!("--prefilter {} needs a build with the `foma-tools` feature; this build has none (use --prefilter off)", mode.name())));
     }
     let refused = [
         (options.stats, "--stats", "it records the rules the full search attempts, and a restricted search attempts fewer"),
@@ -292,10 +292,10 @@ mod without_foma {
             _words: &[String],
             _start: usize,
         ) -> Result<Self, String> {
-            Err(format!(
+            Err(crate::cli_error::usage(format!(
                 "--prefilter {} needs a build with the `foma-tools` feature",
                 mode.name()
-            ))
+            )))
         }
 
         pub(crate) fn total_line(&self) -> String {
