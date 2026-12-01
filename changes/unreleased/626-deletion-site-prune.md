@@ -1,0 +1,1 @@
+- A deletion rule's analysis skips a site that holds only by stepping over an optional node the earlier analysis steps inserted, unless two copies of the deleted segment could stack there; analyses are unchanged and the North Sámi long words cost fewer work steps (#626).
