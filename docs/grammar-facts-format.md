@@ -205,7 +205,7 @@ pangloss facts <snapshot.json> --out <facts.sqlite> --context <facts-context.jso
 
 To attach one frozen HermitCrab run, pass both `--stats <cache.sqlite>` and
 `--stats-manifest <manifest.json>`. They must be supplied together. The stats cache must be the
-closed cache named by the version 2 manifest produced by `pangloss batch --stats-manifest`; the
+closed cache named by the version 3 manifest produced by `pangloss batch --stats-manifest`; the
 reader validates it against the exact Snapshot bytes, model fingerprint, compiler build, resolved
 production compile options, cache digest, run metadata, options, ordered input list, and per-word
 completion census. It refuses an unsupported, stale, changed, or mixed identity. A validated run may
@@ -221,7 +221,7 @@ pangloss facts <snapshot.json> --out <facts.sqlite> --context <facts-context.jso
 Add `--light` for a file that leaves out what Motif does not read; see [Light files](#light-files).
 
 Only `.json` Snapshot input is accepted. Use `pangloss import` first for a FieldWorks project, or
-`pangloss grammar-health <project> <report.json> --snapshot-out <snapshot.json> --facts-out
+`pangloss grammar-health <project> --out <report.json> --snapshot-out <snapshot.json> --facts-out
 <facts.sqlite> --facts-context <context.json>` to get the snapshot and this file from the one
 import that also produces the health report (the output is identical; see
 [Grammar diagnostics](grammar-diagnostics.md#writing-the-snapshot-and-facts-from-the-same-run)).
@@ -234,8 +234,8 @@ and noncanonical floating-point values in the Baseline token are rejected.
 
 ```json
 {
-  "format": "pangloss-facts-context",
-  "version": 1,
+  "schema": "pangloss.facts-context",
+  "schemaVersion": 1,
   "baselineToken": { "opaque": "caller-owned JSON value" },
   "inputKind": "baseline",
   "dryRunDigest": null,
@@ -247,8 +247,8 @@ For a Proposal Dry Run, set `inputKind` to `proposal-dry-run` and supply its dig
 
 ```json
 {
-  "format": "pangloss-facts-context",
-  "version": 1,
+  "schema": "pangloss.facts-context",
+  "schemaVersion": 1,
   "baselineToken": { "opaque": "the same frozen Baseline token" },
   "inputKind": "proposal-dry-run",
   "dryRunDigest": "sha256:<64 lowercase hex digits>"
@@ -741,8 +741,8 @@ allomorph source records. Structural and synthetic identities are never presente
 GUIDs. No counter is inferred, backfilled, or fabricated for a collector path that does not publish
 it.
 
-The version 2 manifest is closed JSON. Its optional `profile` defaults to `full` and must
-agree with the cache schema. It carries `format`, `version`, and source, compiler, cache,
+The version 3 manifest is closed JSON. Its optional `profile` defaults to `full` and must
+agree with the cache schema. It carries `schema`, `schemaVersion`, and source, compiler, cache,
 run, batch, input, and completion objects. Source identity includes source kind, exact source digest,
 grammar hash, model fingerprint, and canonical production compile options. Cache identity includes
 the closed-file digest, byte count, schema version, and counter-semantics version. Run identity

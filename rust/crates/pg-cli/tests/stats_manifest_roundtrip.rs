@@ -51,7 +51,7 @@ impl Measurement {
         std::fs::write(&words, "a\n").unwrap();
         std::fs::write(
             &context,
-            br#"{"format":"pangloss-facts-context","version":1,"baselineToken":{"id":"manifest-roundtrip"},"inputKind":"baseline","dryRunDigest":null}"#,
+            br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{"id":"manifest-roundtrip"},"inputKind":"baseline","dryRunDigest":null}"#,
         )
         .unwrap();
         succeeds(run(&[&text("import"), &project, &text("--out"), &snapshot]));

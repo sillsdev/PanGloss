@@ -190,6 +190,7 @@ fn an_output_that_was_positional_is_refused_naming_out() {
         &["import", "p.fwdata", "o.json"],
         &["grammar-health", "g.xml", "o.json"],
         &["why-not", "g.xml", "queries.jsonl", "o.jsonl"],
+        &["phonology-examples", "g.xml", "request.json", "o.json"],
         &["fst-health", "g.xml", "o.json"],
         &["coverage", "g.xml", "o.json"],
         &["plan-diagram", "g.xml", "o.json"],

@@ -36,7 +36,7 @@ fn minimal_snapshot() -> Snapshot {
 fn write_context(path: &Path) {
     std::fs::write(
         path,
-        br#"{"format":"pangloss-facts-context","version":1,"baselineToken":{"id":"cli-test"},"inputKind":"baseline","dryRunDigest":null}"#,
+        br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{"id":"cli-test"},"inputKind":"baseline","dryRunDigest":null}"#,
     )
     .unwrap();
 }

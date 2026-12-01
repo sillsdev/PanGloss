@@ -100,7 +100,7 @@ Compare complete FST analysis sets with plain HC-Rust search on every word (buil
 `foma-tools`):
 
 ```
-pangloss fst-verify <grammar> <words.txt> --out parity.tsv --json parity.json --word-timeout-ms 10000
+pangloss fst-verify <grammar> <words.txt> --out parity.tsv --report-out parity.json --word-timeout-ms 10000
 ```
 
 The report records `equal`, `missing`, `extra` or `incomparable` per occurrence, both difference

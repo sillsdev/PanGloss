@@ -73,7 +73,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 
 ## Formats and schemas alive
 
-Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaVersion`. Streams (serve, JSONL rows), the batch TSV and SQLite files declare theirs in `outputSchema` of `--describe`, with their `form`. Input documents (generate request, phonology-examples request, facts context) keep their own `version` fields.
+Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaVersion`. Streams (serve, JSONL rows), the batch TSV and SQLite files declare theirs in `outputSchema` of `--describe`, with their `form`. Input documents (generate request, phonology-examples request, facts context) carry `schemaVersion`; the facts context also carries `schema: "pangloss.facts-context"`. The facts SQLite file keeps its own identity `pangloss-grammar-facts` (stored in the file as `artifact_meta.format`, `application_id` and `user_version`), the one deliberate non-`pangloss.<name>` id.
 
 | Format | Schema id | Version | Form | Doc |
 |---|---|---|---|---|
@@ -85,6 +85,7 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | why-not | `pangloss.whynot`, rows `pangloss.whynot-rows` | 2, 1 | json, jsonl | [why-not.md](why-not.md) |
 | generate rows | `pangloss.generate-rows` | 1 | jsonl | `docs/generation.md` |
 | retire | `pangloss.retire` | 2 | jsonl | `docs/retire-format.md` |
+| parse analysis rows | `pangloss.parse-analysis` | 1 | jsonl | [parse-analysis-format.md](../parse-analysis-format.md) |
 | grammar-health | `pangloss.grammar-health` | 6 | json | `docs/grammar-diagnostics.md` |
 | compile error | `pangloss.compile-error` | 2 | json | `docs/compile-errors.md` |
 | stats rows | `pangloss.stats` | 1 | jsonl | [stats-cache.md](stats-cache.md) |

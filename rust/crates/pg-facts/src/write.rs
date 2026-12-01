@@ -685,7 +685,7 @@ mod tests {
     use crate::FactsError;
     use crate::FactsOptions;
 
-    const CONTEXT: &[u8] = br#"{"format":"pangloss-facts-context","version":1,"baselineToken":{"id":"commit-count"},"inputKind":"baseline","dryRunDigest":null}"#;
+    const CONTEXT: &[u8] = br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{"id":"commit-count"},"inputKind":"baseline","dryRunDigest":null}"#;
 
     fn fixture_source() -> Vec<u8> {
         let snapshot = Snapshot::new(

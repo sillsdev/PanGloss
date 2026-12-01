@@ -13,12 +13,12 @@ The sidecar cannot share a path with the grammar, word list, TSV, or statistics 
 Every nonblank input case receives one row, in input order, including repeated surface strings:
 
 ```json
-{"schema":"fieldworks-parse-analysis/v1","index":0,"word":"example","elapsedMs":12,"capped":false,"timedOut":false,"invalidShape":false,"analyses":[{"morphs":[{"form":"11111111-1111-1111-1111-111111111111","msa":"22222222-2222-2222-2222-222222222222","inflType":null,"guessedString":null}]}],"unavailable":[]}
+{"schema":"pangloss.parse-analysis","schemaVersion":1,"index":0,"word":"example","elapsedMs":12,"capped":false,"timedOut":false,"invalidShape":false,"analyses":[{"morphs":[{"form":"11111111-1111-1111-1111-111111111111","msa":"22222222-2222-2222-2222-222222222222","inflType":null,"guessedString":null}]}],"unavailable":[]}
 ```
 
 All fields are required. Consumers reject unknown members, duplicate JSON properties, unknown schemas, invalid GUIDs, missing cases, and mismatched indices or words.
 
-The row schema is [fieldworks-parse-analysis-v1.schema.json](fieldworks-parse-analysis-v1.schema.json). Duplicate properties and cross-row case alignment require validation beyond JSON Schema.
+The row schema is [pangloss-parse-analysis.schema.json](pangloss-parse-analysis.schema.json). Duplicate properties and cross-row case alignment require validation beyond JSON Schema.
 
 | Field | Meaning |
 | --- | --- |
@@ -75,7 +75,7 @@ The spans come from the synthesized word that verified the reading, through the 
 `pangloss batch ... --analyses analyses.jsonl --query-fields` adds members for corpus queries. Without the flag they are absent and rows keep their exact bytes; the flag is refused without `--analyses` and with `--engine fst`. A consumer that rejects unknown members must accept them before it passes the flag. They combine with `--morph-spans`.
 
 ```json
-{"schema":"fieldworks-parse-analysis/v1","index":0,"word":"kad","elapsedMs":3,"capped":false,"timedOut":false,"invalidShape":false,"analyses":[{"morphs":[{"form":"...","msa":"...","inflType":null,"guessedString":null,"entry":"<entry guid>","signature":"<entry guid>:<msa guid>"}],"signature":"<entry guid>:<msa guid>"}],"unavailable":[],"readingCount":1,"failure":null}
+{"schema":"pangloss.parse-analysis","schemaVersion":1,"index":0,"word":"kad","elapsedMs":3,"capped":false,"timedOut":false,"invalidShape":false,"analyses":[{"morphs":[{"form":"...","msa":"...","inflType":null,"guessedString":null,"entry":"<entry guid>","signature":"<entry guid>:<msa guid>"}],"signature":"<entry guid>:<msa guid>"}],"unavailable":[],"readingCount":1,"failure":null}
 ```
 
 | Field | Meaning |

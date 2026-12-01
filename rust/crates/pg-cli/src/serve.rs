@@ -448,7 +448,7 @@ pub(crate) fn describe_parse() -> Value {
     })
 }
 
-/// The same work `pangloss parse` does after loading. `traceDetails: true` is `parse <p> <w> --trace --trace-format json --trace-details`; `false` is `parse <p> <w> --trace --trace-format json`, minus the rule-trace tree unless `rule_trace`. `result` is the cold stdout: a JSON document, or the verbatim text for `false`.
+/// The same work `pangloss parse` does after loading. `traceDetails: true` is `parse <p> <w> --trace --json --trace-details`; `false` is `parse <p> <w> --trace --json`, minus the rule-trace tree unless `rule_trace`. `result` is the cold stdout: a JSON document, or the verbatim text for `false`.
 fn parse_word(
     ctx: &Context,
     word: &str,

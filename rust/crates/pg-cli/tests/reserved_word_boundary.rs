@@ -267,7 +267,7 @@ fn reserved_word_boundary_record_is_accounted_so_load_accounting_is_complete() {
     std::fs::write(&snapshot_path, snapshot.to_json()).expect("write snapshot");
     std::fs::write(
         &context_path,
-        br#"{"format":"pangloss-facts-context","version":1,"baselineToken":{"id":"reserved-boundary"},"inputKind":"baseline","dryRunDigest":null}"#,
+        br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{"id":"reserved-boundary"},"inputKind":"baseline","dryRunDigest":null}"#,
     )
     .expect("write context");
 

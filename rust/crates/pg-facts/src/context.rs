@@ -21,8 +21,8 @@ impl FactsContext {
             .as_object()
             .ok_or_else(|| FactsError::InvalidContext("context must be a JSON object".into()))?;
         let allowed = [
-            "format",
-            "version",
+            "schema",
+            "schemaVersion",
             "baselineToken",
             "inputKind",
             "dryRunDigest",
@@ -33,16 +33,16 @@ impl FactsContext {
                 "unknown context property {key:?}"
             )));
         }
-        if object.get("format").and_then(Value::as_str) != Some(crate::FACTS_CONTEXT_FORMAT) {
+        if object.get("schema").and_then(Value::as_str) != Some(crate::FACTS_CONTEXT_SCHEMA) {
             return Err(FactsError::InvalidContext(
-                "format must be \"pangloss-facts-context\"".into(),
+                "schema must be \"pangloss.facts-context\"".into(),
             ));
         }
         let version = object
-            .get("version")
+            .get("schemaVersion")
             .and_then(Value::as_u64)
-            .ok_or_else(|| FactsError::InvalidContext("version must be an integer".into()))?;
-        if version != u64::from(crate::FACTS_CONTEXT_VERSION) {
+            .ok_or_else(|| FactsError::InvalidContext("schemaVersion must be an integer".into()))?;
+        if version != u64::from(crate::FACTS_CONTEXT_SCHEMA_VERSION) {
             return Err(FactsError::UnsupportedContextVersion(version));
         }
         let baseline_token = object

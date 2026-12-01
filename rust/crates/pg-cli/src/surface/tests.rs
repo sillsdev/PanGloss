@@ -117,8 +117,8 @@ fn describe_json_publishes_the_facts_identity_contract() {
     assert_eq!(value["facts"]["schemaVersion"], 10);
     assert_eq!(value["facts"]["statsManifestVersion"], 3);
     assert_eq!(value["facts"]["applicationId"], 1_346_848_321);
-    assert_eq!(value["facts"]["contextFormat"], "pangloss-facts-context");
-    assert_eq!(value["facts"]["contextVersion"], 1);
+    assert_eq!(value["facts"]["contextSchema"], "pangloss.facts-context");
+    assert_eq!(value["facts"]["contextSchemaVersion"], 1);
     assert!(find_command("facts").is_some());
     assert_eq!(value["interfaces"]["serve"]["schema"], "pangloss.serve");
     assert_eq!(value["interfaces"]["serve"]["schemaVersion"], 3);

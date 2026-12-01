@@ -18,7 +18,7 @@ to inspect one parse offline without reopening the project:
   per-node or per-rule durations are emitted.
 - `result.analyses` retains every parser result in result order. Each has a unique document-local
   `analysisId` (`analysis-0`, `analysis-1`, ...), its signature strings, a
-  `fieldworks-parse-analysis/v1` projection status, and `morphs` only when the producer's
+  `pangloss.parse-analysis` projection status, and `morphs` only when the producer's
   `project_parse_analysis` succeeds. A projection error is represented by string `error` and
   diagnostic `errorCode`; an unavailable projection never removes the analysis.
 - A projected morph has `identity` source IDs and quality, plus `form`, `headword`, `gloss`,

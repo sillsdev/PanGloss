@@ -107,7 +107,7 @@
       "name": "grammar-health-snapshot-facts",
       "stdout": "json",
       "writeFiles": {
-        "facts-context.json": "{\"format\":\"pangloss-facts-context\",\"version\":1,\"baselineToken\":{\"id\":\"cli-test\"},\"inputKind\":\"baseline\",\"dryRunDigest\":null}"
+        "facts-context.json": "{\"schema\":\"pangloss.facts-context\",\"schemaVersion\":1,\"baselineToken\":{\"id\":\"cli-test\"},\"inputKind\":\"baseline\",\"dryRunDigest\":null}"
       }
     },
     {
@@ -736,7 +736,7 @@
       "name": "facts",
       "stdout": "json",
       "writeFiles": {
-        "facts-context.json": "{\"format\":\"pangloss-facts-context\",\"version\":1,\"baselineToken\":{\"id\":\"cli-test\"},\"inputKind\":\"baseline\",\"dryRunDigest\":null}"
+        "facts-context.json": "{\"schema\":\"pangloss.facts-context\",\"schemaVersion\":1,\"baselineToken\":{\"id\":\"cli-test\"},\"inputKind\":\"baseline\",\"dryRunDigest\":null}"
       }
     },
     {
@@ -898,7 +898,7 @@
       "name": "facts-stats",
       "stdout": "json",
       "writeFiles": {
-        "facts-context.json": "{\"format\":\"pangloss-facts-context\",\"version\":1,\"baselineToken\":{\"id\":\"cli-test\"},\"inputKind\":\"baseline\",\"dryRunDigest\":null}"
+        "facts-context.json": "{\"schema\":\"pangloss.facts-context\",\"schemaVersion\":1,\"baselineToken\":{\"id\":\"cli-test\"},\"inputKind\":\"baseline\",\"dryRunDigest\":null}"
       }
     }
   ]

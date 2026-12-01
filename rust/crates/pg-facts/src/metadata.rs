@@ -3,8 +3,8 @@ use serde::Serialize;
 pub const APPLICATION_ID: i64 = 1_346_848_321;
 pub const FACT_SCHEMA_VERSION: u32 = 10;
 pub const FACT_FORMAT: &str = "pangloss-grammar-facts";
-pub const FACTS_CONTEXT_FORMAT: &str = "pangloss-facts-context";
-pub const FACTS_CONTEXT_VERSION: u32 = 1;
+pub const FACTS_CONTEXT_SCHEMA: &str = "pangloss.facts-context";
+pub const FACTS_CONTEXT_SCHEMA_VERSION: u32 = 1;
 /// The `schema` id of the batch stats manifest `batch --stats-manifest` writes and `facts --stats-manifest` reads.
 pub const STATS_MANIFEST_SCHEMA: &str = "pangloss.batch-stats-manifest";
 pub const STATS_MANIFEST_FORMAT_VERSION: u32 = 3;

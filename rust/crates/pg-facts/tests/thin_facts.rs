@@ -490,7 +490,7 @@ fn snapshot() -> Snapshot {
 }
 
 fn context() -> &'static [u8] {
-    br#"{"format":"pangloss-facts-context","version":1,"baselineToken":{"id":"baseline-1"},"inputKind":"baseline","dryRunDigest":null}"#
+    br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{"id":"baseline-1"},"inputKind":"baseline","dryRunDigest":null}"#
 }
 
 fn producer() -> ProducerIdentity<'static> {
@@ -1792,7 +1792,7 @@ fn repeated_export_is_byte_deterministic_and_does_not_replace_an_existing_file()
 fn malformed_or_mismatched_context_publishes_nothing() {
     let temp = tempfile::tempdir().unwrap();
     let source = snapshot().to_json().into_bytes();
-    let bad_context = br#"{"format":"pangloss-facts-context","version":1,"baselineToken":{},"inputKind":"proposal-dry-run","dryRunDigest":null}"#;
+    let bad_context = br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{},"inputKind":"proposal-dry-run","dryRunDigest":null}"#;
     let output = temp.path().join("facts.sqlite");
     assert!(matches!(
         build(&output, &source, bad_context),
@@ -1800,7 +1800,7 @@ fn malformed_or_mismatched_context_publishes_nothing() {
     ));
     assert!(!output.exists());
 
-    let mismatch = br#"{"format":"pangloss-facts-context","version":1,"baselineToken":{},"inputKind":"baseline","dryRunDigest":null,"expectedModelFingerprint":"sha256:0000000000000000000000000000000000000000000000000000000000000000"}"#;
+    let mismatch = br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{},"inputKind":"baseline","dryRunDigest":null,"expectedModelFingerprint":"sha256:0000000000000000000000000000000000000000000000000000000000000000"}"#;
     assert!(matches!(
         build(&output, &source, mismatch),
         Err(FactsError::ModelMismatch { .. })
@@ -1813,12 +1813,12 @@ fn context_rejects_unknown_properties_and_invalid_dry_run_scope() {
     let temp = tempfile::tempdir().unwrap();
     let source = snapshot().to_json().into_bytes();
     let output = temp.path().join("facts.sqlite");
-    let unknown = br#"{"format":"pangloss-facts-context","version":1,"baselineToken":{},"inputKind":"baseline","dryRunDigest":null,"extra":true}"#;
+    let unknown = br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{},"inputKind":"baseline","dryRunDigest":null,"extra":true}"#;
     assert!(matches!(
         build(&output, &source, unknown),
         Err(FactsError::InvalidContext(_))
     ));
-    let dry_run_without_digest = br#"{"format":"pangloss-facts-context","version":1,"baselineToken":{},"inputKind":"proposal-dry-run","dryRunDigest":null}"#;
+    let dry_run_without_digest = br#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{},"inputKind":"proposal-dry-run","dryRunDigest":null}"#;
     assert!(matches!(
         build(&output, &source, dry_run_without_digest),
         Err(FactsError::InvalidContext(_))
@@ -1832,8 +1832,8 @@ fn proposal_dry_run_identity_is_preserved_in_the_result_and_metadata() {
     let source = snapshot().to_json().into_bytes();
     let output = temp.path().join("proposal-facts.sqlite");
     let context = br#"{
-        "format":"pangloss-facts-context",
-        "version":1,
+        "schema":"pangloss.facts-context",
+        "schemaVersion":1,
         "baselineToken":{"id":"baseline-1"},
         "inputKind":"proposal-dry-run",
         "dryRunDigest":"sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
@@ -1865,7 +1865,7 @@ fn unsupported_context_and_snapshot_versions_publish_nothing() {
     let temp = tempfile::tempdir().unwrap();
     let source = snapshot().to_json().into_bytes();
     let output = temp.path().join("facts.sqlite");
-    let context_v2 = br#"{"format":"pangloss-facts-context","version":2,"baselineToken":{},"inputKind":"baseline","dryRunDigest":null}"#;
+    let context_v2 = br#"{"schema":"pangloss.facts-context","schemaVersion":2,"baselineToken":{},"inputKind":"baseline","dryRunDigest":null}"#;
     assert!(matches!(
         build(&output, &source, context_v2),
         Err(FactsError::UnsupportedContextVersion(2))

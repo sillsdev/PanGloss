@@ -652,13 +652,17 @@
               ]
             },
             {
-              "flags": [],
+              "flags": [
+                {
+                  "name": "--out",
+                  "takes_value": true
+                }
+              ],
               "hidden": false,
               "name": "phonology-examples",
               "positionals": [
                 "grammar",
-                "request.json",
-                "out.json?"
+                "request.json"
               ]
             }
           ],

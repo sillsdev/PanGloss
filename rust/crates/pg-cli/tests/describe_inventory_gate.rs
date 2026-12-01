@@ -11,7 +11,7 @@ const LEVELS: &[&str] = &["experimental", "stable", "frozen"];
 const VALUE_FORMS: &[&str] = &["required", "optional", "none"];
 
 /// Positionals that name an output and are not yet an `--out` flag. Any other positional named `out*` fails the gate.
-const OUTPUT_POSITIONALS_UNTIL_540: &[(&str, &str)] = &[("phonology-examples", "out.json?")];
+const OUTPUT_POSITIONALS_UNTIL_540: &[(&str, &str)] = &[];
 
 /// Documented flags a default build does not compile.
 const FEATURE_GATED_FLAGS: &[&str] = &["--word-phase-marks"];
@@ -532,7 +532,7 @@ fn every_json_document_carries_schema_and_schema_version() {
     let context = dir.join("context.json");
     std::fs::write(
         &context,
-        r#"{"format":"pangloss-facts-context","version":1,"baselineToken":{"id":"envelope"},"inputKind":"baseline","dryRunDigest":null}"#,
+        r#"{"schema":"pangloss.facts-context","schemaVersion":1,"baselineToken":{"id":"envelope"},"inputKind":"baseline","dryRunDigest":null}"#,
     )
     .unwrap();
     let expect = dir.join("expect.json");
@@ -597,8 +597,62 @@ fn every_json_document_carries_schema_and_schema_version() {
             ]),
         ),
     ];
+    let mut docs = Vec::from(docs);
+    let words = dir.join("words.txt");
+    std::fs::write(&words, "kad\nkat\n").unwrap();
+    let analyses = dir.join("analyses.jsonl");
+    let out = Command::new(BIN)
+        .args([
+            os("batch"),
+            kat,
+            words.as_os_str(),
+            os("--out"),
+            dir.join("batch.tsv").as_os_str(),
+            os("--analyses"),
+            analyses.as_os_str(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let first_row = std::fs::read_to_string(&analyses).unwrap();
+    docs.push((
+        "batch --analyses row",
+        serde_json::from_str(first_row.lines().next().unwrap()).unwrap(),
+    ));
+    let request = dir.join("request.json");
+    std::fs::write(
+        &request,
+        r#"{"schemaVersion":2,"limits":{"workCap":5000000,"timeoutMs":10000},"examples":[{"id":"e1","context":{"kind":"fwdataEntry","entryGuid":"00000000-0000-0000-0000-000000000030","msaGuid":"00000000-0000-0000-0000-000000000032","msaClass":"MoStemMsa"},"underlying":"kat","expected":["kad"]}]}"#,
+    )
+    .unwrap();
+    docs.push((
+        "phonology-examples",
+        run_json(&[os("phonology-examples"), kat, request.as_os_str()]),
+    ));
+    let described = describe();
     for (what, doc) in &docs {
         assert_envelope(what, doc);
+        let command = what.split_whitespace().next().unwrap();
+        if command == "--describe" {
+            continue;
+        }
+        let row = commands(&described)
+            .iter()
+            .find(|c| c["name"] == command)
+            .unwrap_or_else(|| panic!("{what}: no command {command} in --describe"));
+        let declared =
+            row["outputSchema"].as_array().unwrap().iter().any(|f| {
+                f["schema"] == doc["schema"] && f["schemaVersion"] == doc["schemaVersion"]
+            });
+        assert!(
+            declared,
+            "{what} writes {} {} but the outputSchema of {command} is {}",
+            doc["schema"], doc["schemaVersion"], row["outputSchema"]
+        );
     }
     let error = Command::new(BIN)
         .args(["parse", "--json", "--no-such-flag"])

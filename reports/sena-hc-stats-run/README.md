@@ -6,7 +6,7 @@ summarised except where noted, so it can be quoted as evidence of what the tool 
 The command, exactly:
 
 ```
-pangloss batch samples/data/sena.fwdata words.txt batch.tsv \
+pangloss batch samples/data/sena.fwdata words.txt --out batch.tsv \
     --engine=default --threads 1 --word-timeout-ms 60000
 ```
 

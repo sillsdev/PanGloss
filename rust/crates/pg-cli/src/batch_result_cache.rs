@@ -12,7 +12,8 @@ const MAX_SEGMENTS: usize = 16;
 const ROOT_MARKER: &str = ".pangloss-result-cache";
 /// Written in every key directory this cache created; eviction removes only directories that hold it.
 const KEY_MARKER: &str = ".pangloss-result-cache-key";
-const ROW_PREFIX_HEAD: &str = "{\"schema\":\"fieldworks-parse-analysis/v1\",\"index\":";
+const ROW_PREFIX_HEAD: &str =
+    "{\"schema\":\"pangloss.parse-analysis\",\"schemaVersion\":1,\"index\":";
 
 /// Options that cannot be replayed from stored rows.
 const REFUSED: &[&str] = &[

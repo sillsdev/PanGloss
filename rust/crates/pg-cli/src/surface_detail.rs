@@ -329,7 +329,13 @@ const fn row(
 pub(crate) fn command_detail(command: &str) -> CommandDetail {
     match command {
         "batch" => row(
-            &[f::BATCH_TSV, f::DIAGNOSTIC, f::RETIRE, f::STATS_MANIFEST],
+            &[
+                f::BATCH_TSV,
+                f::PARSE_ANALYSIS,
+                f::DIAGNOSTIC,
+                f::RETIRE,
+                f::STATS_MANIFEST,
+            ],
             OK_OR_FAIL,
             &[],
             Some("pangloss batch grammar.xml words.txt --out out.tsv --threads 4"),

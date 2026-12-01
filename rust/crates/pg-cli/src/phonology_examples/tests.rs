@@ -93,7 +93,7 @@ fn example(id: &str, entry: &str, underlying: &str, expected: &[&str]) -> serde_
 
 fn request(examples: Vec<serde_json::Value>) -> serde_json::Value {
     serde_json::json!({
-        "version": 2,
+        "schemaVersion": 2,
         "limits": {"workCap": 1_000_000u64, "timeoutMs": 30_000u64},
         "examples": examples,
     })
@@ -123,6 +123,7 @@ fn execute(run: &Run) -> Result<serde_json::Value, String> {
     let args = [
         run.grammar.to_string_lossy().into_owned(),
         run.request.to_string_lossy().into_owned(),
+        "--out".to_string(),
         run.out.to_string_lossy().into_owned(),
     ];
     run_phonology_examples(&args)?;
@@ -193,8 +194,8 @@ fn malformed_and_over_bound_requests_are_refused_without_output() {
         rejects(r, field);
     }
     let mut wrong_version = request(vec![good_example()]);
-    wrong_version["version"] = serde_json::json!(1);
-    rejects(wrong_version, "version");
+    wrong_version["schemaVersion"] = serde_json::json!(1);
+    rejects(wrong_version, "schemaVersion");
     let mut old_step_cap = request(vec![good_example()]);
     old_step_cap["limits"]["stepCap"] = serde_json::json!(50_000_000u64);
     rejects(old_step_cap, "stepCap");
@@ -453,6 +454,7 @@ fn the_result_never_replaces_an_input_and_leaves_the_grammar_untouched() {
     let args = [
         run.grammar.to_string_lossy().into_owned(),
         run.request.to_string_lossy().into_owned(),
+        "--out".to_string(),
         run.request.to_string_lossy().into_owned(),
     ];
     assert!(run_phonology_examples(&args)
@@ -472,6 +474,7 @@ fn output_hard_link_aliases_are_refused_without_changing_the_input() {
         let args = [
             run.grammar.to_string_lossy().into_owned(),
             run.request.to_string_lossy().into_owned(),
+            "--out".to_string(),
             alias.to_string_lossy().into_owned(),
         ];
         let error = run_phonology_examples(&args).expect_err("hard link must be refused");
@@ -492,6 +495,7 @@ fn request_bytes_are_bounded_before_json_deserialization_and_missing_outputs_ref
     let args = [
         run.grammar.to_string_lossy().into_owned(),
         run.request.to_string_lossy().into_owned(),
+        "--out".to_string(),
         run.out.to_string_lossy().into_owned(),
     ];
     let error = run_phonology_examples(&args).unwrap_err();
@@ -532,7 +536,7 @@ fn grammar_hash_and_loaded_grammar_use_the_same_snapshot_bytes() {
 #[test]
 fn command_help_description_matches_the_registered_dispatch_surface() {
     let spec = crate::surface::find_command("phonology-examples").expect("registered");
-    assert_eq!(spec.positionals, &["grammar", "request.json", "out.json?"]);
+    assert_eq!(spec.positionals, &["grammar", "request.json"]);
     assert!(spec.summary.contains("versioned JSON request"));
     assert!(!spec.hidden);
 }
@@ -540,6 +544,6 @@ fn command_help_description_matches_the_registered_dispatch_surface() {
 #[test]
 fn describe_lists_the_command() {
     let spec = crate::surface::find_command("phonology-examples").expect("registered");
-    assert_eq!(spec.positionals, &["grammar", "request.json", "out.json?"]);
+    assert_eq!(spec.positionals, &["grammar", "request.json"]);
     assert!(!spec.hidden);
 }

@@ -96,6 +96,10 @@ pub(crate) const DIAGNOSTIC: Format =
     lines(crate::diagnostic::SCHEMA, crate::diagnostic::SCHEMA_VERSION);
 pub(crate) const RETIRE: Format =
     lines(crate::retire::RETIRE_SCHEMA, crate::retire::RETIRE_VERSION);
+pub(crate) const PARSE_ANALYSIS: Format = lines(
+    pg_parse::PARSE_ANALYSIS_PROFILE,
+    pg_parse::PARSE_ANALYSIS_SCHEMA_VERSION,
+);
 pub(crate) const STATS_ROWS: Format = lines("pangloss.stats", 1);
 pub(crate) const GENERATE_ROWS: Format = lines("pangloss.generate-rows", 1);
 pub(crate) const BATCH_TSV: Format = Format {

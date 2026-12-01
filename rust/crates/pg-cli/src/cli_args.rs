@@ -89,6 +89,7 @@ const OUTPUT_WAS_POSITIONAL: &[&str] = &[
     "make-report",
     "recipe-optimize",
     "why-not",
+    "phonology-examples",
 ];
 
 /// How the shared parser reads one declared flag.

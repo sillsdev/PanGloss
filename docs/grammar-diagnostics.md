@@ -327,11 +327,11 @@ time. These flags make the one import also write the other two files (`.fwdata` 
 input only; any other input is refused before work starts):
 
 ```text
-pangloss grammar-health <project.fwdata> <report.json> --snapshot-out <snapshot.json> \
+pangloss grammar-health <project.fwdata> --out <report.json> --snapshot-out <snapshot.json> \
   --facts-out <facts.sqlite> --facts-context <context.json> [--facts-light]
 ```
 
-- `--snapshot-out` writes the bytes `pangloss import <project> <snapshot.json>` writes.
+- `--snapshot-out` writes the bytes `pangloss import <project> --out <snapshot.json>` writes.
 - `--facts-out` with `--facts-context` (required together; `--facts-light` as `facts --light`)
   writes the file `pangloss facts <that snapshot> --out <facts.sqlite> --context <context.json>`
   writes, built from the snapshot bytes just written, so its `source_sha256` is that file's hash and

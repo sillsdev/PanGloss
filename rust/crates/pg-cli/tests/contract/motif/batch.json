@@ -29,7 +29,7 @@
       "expect": {
         "files": {
           "analyses.jsonl": {
-            "fieldworks-parse-analysis/v1": {
+            "pangloss.parse-analysis": {
               "analyses": [
                 {
                   "morphs": [
@@ -46,7 +46,8 @@
               "elapsedMs": "integer",
               "index": "integer",
               "invalidShape": "boolean",
-              "schema": "fieldworks-parse-analysis/v1",
+              "schema": "pangloss.parse-analysis",
+              "schemaVersion": 1,
               "timedOut": "boolean",
               "unavailable": [],
               "word": "string"

@@ -23,7 +23,7 @@ scratch=$(mktemp -d)
 pangloss parse "$grammar" kib --trace-rejections "$scratch/accepted.jsonl"
 pangloss parse "$grammar" zzz --trace-rejections "$scratch/no-root.jsonl"
 printf '%s\n' kib zzz kib > "$scratch/words"
-pangloss batch "$grammar" "$scratch/words" "$scratch/ordinary.tsv" \
+pangloss batch "$grammar" "$scratch/words" --out "$scratch/ordinary.tsv" \
   --threads 1 --work-columns --trace-rejections "$scratch/saturated.jsonl" \
   --trace-max-paths 1 --trace-max-events 1 --trace-max-bytes 1024
 pangloss parse "$grammar" kibes --trace-rejections "$scratch/shallow.jsonl" --trace-max-depth 1

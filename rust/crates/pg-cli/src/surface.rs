@@ -302,8 +302,8 @@ struct FactsDescribe {
     format: &'static str,
     schema_version: u32,
     application_id: i64,
-    context_format: &'static str,
-    context_version: u32,
+    context_schema: &'static str,
+    context_schema_version: u32,
     stats_manifest_version: u32,
 }
 
@@ -373,8 +373,8 @@ fn describe_doc() -> Describe {
             format: pg_facts::FACT_FORMAT,
             schema_version: pg_facts::FACT_SCHEMA_VERSION,
             application_id: pg_facts::APPLICATION_ID,
-            context_format: pg_facts::FACTS_CONTEXT_FORMAT,
-            context_version: pg_facts::FACTS_CONTEXT_VERSION,
+            context_schema: pg_facts::FACTS_CONTEXT_SCHEMA,
+            context_schema_version: pg_facts::FACTS_CONTEXT_SCHEMA_VERSION,
             stats_manifest_version: pg_facts::STATS_MANIFEST_FORMAT_VERSION,
         },
         interfaces: interfaces(),
@@ -502,12 +502,12 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--retire",
         takes_value: true,
-        summary: "comma-separated entry or allomorph guids: what-if-retire; parse with them deleted in memory and write one pangloss-retire/v1 row per word to --retire-out; needs a .fwdata, .fwbackup or snapshot .json grammar",
+        summary: "comma-separated entry or allomorph guids: what-if-retire; parse with them deleted in memory and write one pangloss.retire row per word to --retire-out; needs a .fwdata, .fwbackup or snapshot .json grammar",
     },
     FlagSpec {
         name: "--retire-out",
         takes_value: true,
-        summary: "the pangloss-retire/v1 JSONL report path for --retire; <out.tsv> is not written",
+        summary: "the pangloss.retire JSONL report path for --retire; no batch TSV is written",
     },
     FlagSpec {
         name: "--without",
@@ -620,7 +620,7 @@ const WHY_NOT_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--json",
         takes_value: false,
-        summary: "write the pangloss.whynot.v1 report (docs/formats/why-not.md)",
+        summary: "write the pangloss.whynot report (docs/formats/why-not.md)",
     },
     FlagSpec {
         name: "--work-cap",
@@ -775,7 +775,8 @@ const PARSE_FLAGS: &[FlagSpec] = &[
 
 const IMPORT_FLAGS: &[FlagSpec] = &[out("write the snapshot JSON to this path (default stdout)")];
 
-const PHONOLOGY_EXAMPLES_FLAGS: &[FlagSpec] = &[];
+const PHONOLOGY_EXAMPLES_FLAGS: &[FlagSpec] =
+    &[out("write the result JSON to this path (default stdout)")];
 
 const EXPORT_HC_XML_FLAGS: &[FlagSpec] = &[
     FlagSpec {
@@ -1526,7 +1527,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         summary:
             "Measure ordered phonology with a bounded, versioned JSON request under exact lexical context.",
         hidden: false,
-        positionals: &["grammar", "request.json", "out.json?"],
+        positionals: &["grammar", "request.json"],
         flags: PHONOLOGY_EXAMPLES_FLAGS,
         handler: dispatch_phonology_examples,
     },

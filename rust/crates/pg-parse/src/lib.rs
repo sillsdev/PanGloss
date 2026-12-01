@@ -36,6 +36,7 @@ pub use overlay::{RootAuthority, SuppliedRoot, SuppliedRootOverlay};
 pub use parse_morph::{
     project_parse_analyses, project_parse_analysis, project_parse_analysis_with_morphemes,
     ParseAnalysis, ParseMorph, ParseProjectionError, ProjectedMorphs, PARSE_ANALYSIS_PROFILE,
+    PARSE_ANALYSIS_SCHEMA_VERSION,
 };
 pub use phonology::{
     measure_phonology, PhonologyCompletion, PhonologyContext, PhonologyMeasurement,

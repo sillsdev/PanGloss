@@ -110,7 +110,10 @@ use std::sync::{
 use pg_grammar::model::{Grammar, LexEntryId, MRuleId, MorphRuleDef};
 use pg_parse::{
     hc_parse_batch,
-    parse_morph::{project_parse_analysis, ParseAnalysis, PARSE_ANALYSIS_PROFILE},
+    parse_morph::{
+        project_parse_analysis, ParseAnalysis, PARSE_ANALYSIS_PROFILE,
+        PARSE_ANALYSIS_SCHEMA_VERSION,
+    },
     GenMorpheme, Morpher, WordAnalysis,
 };
 use pg_stats::{StatsProfile, WorkCap};
@@ -209,6 +212,8 @@ fn outcome_status(outcome: &pg_parse::ParseOutcome) -> &'static str {
 #[derive(serde::Serialize)]
 struct ParseAnalysisBatchRow {
     schema: &'static str,
+    #[serde(rename = "schemaVersion")]
+    schema_version: u32,
     index: usize,
     word: String,
     #[serde(rename = "elapsedMs")]
@@ -311,6 +316,7 @@ fn write_parse_analysis_row_spans<W: Write>(
         query.map(|fields| batch_query::row_fields(fields, outcome, &analyses, &unavailable));
     let row = ParseAnalysisBatchRow {
         schema: PARSE_ANALYSIS_PROFILE,
+        schema_version: PARSE_ANALYSIS_SCHEMA_VERSION,
         index,
         word: word.to_string(),
         elapsed_ms,

@@ -286,7 +286,8 @@ fn analyses_sidecar_keeps_closed_rows_and_duplicate_word_indexes() {
             run_batch_sidecar_custom(tag, MINI_GRAMMAR_XML, "kat\nkat\n", &["--threads", threads]);
         assert_eq!(rows.len(), 2, "threads={threads}: {rows:?}");
         for (expected_index, row) in rows.iter().enumerate() {
-            assert_eq!(row["schema"], "fieldworks-parse-analysis/v1");
+            assert_eq!(row["schema"], "pangloss.parse-analysis");
+            assert_eq!(row["schemaVersion"], 1);
             assert_eq!(row["index"], expected_index);
             assert_eq!(row["word"], "kat");
             assert!(row["elapsedMs"].is_u64());
@@ -422,7 +423,7 @@ fn analyses_rows_without_the_flag_keep_their_exact_bytes() {
     let tail = tail.split_once(',').expect("elapsedMs value").1;
     assert_eq!(
         head,
-        "{\"schema\":\"fieldworks-parse-analysis/v1\",\"index\":0,\"word\":\"kad\","
+        "{\"schema\":\"pangloss.parse-analysis\",\"schemaVersion\":1,\"index\":0,\"word\":\"kad\","
     );
     assert_eq!(
         tail,
