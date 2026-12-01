@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<!-- Synthetic. A head-last noun compounding rule over a lexicon whose first-member candidates share long
+     prefixes with each other and with verbs and adjectives, and a hiatus deletion rule (i -> 0 after a high
+     vowel) whose analysis re-inserts optional i's inside the word. The analyser splits every word into a
+     first member and a head; a split whose first member can match no noun that may be a first member
+     (a root of another category, a root barred by the rule's non-head production restriction, or a prefix
+     that ends no root) has no analysis. Words are short enough to read and long enough that most splits are
+     of that kind. Head and non-head patterns are the one-or-more-segments pattern HCLoader writes for every
+     compound rule. -->
+<HermitCrabInput>
+  <Language>
+    <Name>CompoundSplitSkip</Name>
+    <PartsOfSpeech>
+      <PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech>
+      <PartOfSpeech id="posV"><Name>v</Name></PartOfSpeech>
+      <PartOfSpeech id="posA"><Name>a</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <PhonologicalFeatureSystem>
+      <SymbolicFeature id="featCons"><Name>cons</Name><Symbols><Symbol id="consPlus">+cons</Symbol><Symbol id="consMinus">-cons</Symbol></Symbols></SymbolicFeature>
+      <SymbolicFeature id="featHigh"><Name>high</Name><Symbols><Symbol id="highPlus">+high</Symbol><Symbol id="highMinus">-high</Symbol></Symbols></SymbolicFeature>
+      <SymbolicFeature id="featFront"><Name>front</Name><Symbols><Symbol id="frontPlus">+front</Symbol><Symbol id="frontMinus">-front</Symbol></Symbols></SymbolicFeature>
+      <SymbolicFeature id="featB0"><Name>b0</Name><Symbols><Symbol id="b0Plus">+b0</Symbol><Symbol id="b0Minus">-b0</Symbol></Symbols></SymbolicFeature>
+      <SymbolicFeature id="featB1"><Name>b1</Name><Symbols><Symbol id="b1Plus">+b1</Symbol><Symbol id="b1Minus">-b1</Symbol></Symbols></SymbolicFeature>
+      <SymbolicFeature id="featB2"><Name>b2</Name><Symbols><Symbol id="b2Plus">+b2</Symbol><Symbol id="b2Minus">-b2</Symbol></Symbols></SymbolicFeature>
+      <SymbolicFeature id="featB3"><Name>b3</Name><Symbols><Symbol id="b3Plus">+b3</Symbol><Symbol id="b3Minus">-b3</Symbol></Symbols></SymbolicFeature>
+    </PhonologicalFeatureSystem>
+    <MorphologicalPhonologicalRuleFeatures>
+      <MorphologicalPhonologicalRuleFeature id="mprFirst">first</MorphologicalPhonologicalRuleFeature>
+      <MorphologicalPhonologicalRuleFeatureGroup matchType="all" outputType="overwrite" features="mprFirst">
+        <Name>exceptionFeatures</Name>
+      </MorphologicalPhonologicalRuleFeatureGroup>
+    </MorphologicalPhonologicalRuleFeatures>
+    <CharacterDefinitionTable id="tbl">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations><FeatureValue feature="featCons" symbolValues="consPlus" /><FeatureValue feature="featHigh" symbolValues="highMinus" /><FeatureValue feature="featFront" symbolValues="frontPlus" /><FeatureValue feature="featB0" symbolValues="b0Minus" /><FeatureValue feature="featB1" symbolValues="b1Minus" /><FeatureValue feature="featB2" symbolValues="b2Minus" /><FeatureValue feature="featB3" symbolValues="b3Minus" /></SegmentDefinition>
+        <SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations><FeatureValue feature="featCons" symbolValues="consPlus" /><FeatureValue feature="featHigh" symbolValues="highPlus" /><FeatureValue feature="featFront" symbolValues="frontMinus" /><FeatureValue feature="featB0" symbolValues="b0Plus" /><FeatureValue feature="featB1" symbolValues="b1Minus" /><FeatureValue feature="featB2" symbolValues="b2Minus" /><FeatureValue feature="featB3" symbolValues="b3Minus" /></SegmentDefinition>
+        <SegmentDefinition id="cM"><Representations><Representation>m</Representation></Representations><FeatureValue feature="featCons" symbolValues="consPlus" /><FeatureValue feature="featHigh" symbolValues="highMinus" /><FeatureValue feature="featFront" symbolValues="frontPlus" /><FeatureValue feature="featB0" symbolValues="b0Minus" /><FeatureValue feature="featB1" symbolValues="b1Plus" /><FeatureValue feature="featB2" symbolValues="b2Minus" /><FeatureValue feature="featB3" symbolValues="b3Minus" /></SegmentDefinition>
+        <SegmentDefinition id="cS"><Representations><Representation>s</Representation></Representations><FeatureValue feature="featCons" symbolValues="consPlus" /><FeatureValue feature="featHigh" symbolValues="highMinus" /><FeatureValue feature="featFront" symbolValues="frontPlus" /><FeatureValue feature="featB0" symbolValues="b0Plus" /><FeatureValue feature="featB1" symbolValues="b1Plus" /><FeatureValue feature="featB2" symbolValues="b2Minus" /><FeatureValue feature="featB3" symbolValues="b3Minus" /></SegmentDefinition>
+        <SegmentDefinition id="cL"><Representations><Representation>l</Representation></Representations><FeatureValue feature="featCons" symbolValues="consPlus" /><FeatureValue feature="featHigh" symbolValues="highMinus" /><FeatureValue feature="featFront" symbolValues="frontPlus" /><FeatureValue feature="featB0" symbolValues="b0Minus" /><FeatureValue feature="featB1" symbolValues="b1Minus" /><FeatureValue feature="featB2" symbolValues="b2Plus" /><FeatureValue feature="featB3" symbolValues="b3Minus" /></SegmentDefinition>
+        <SegmentDefinition id="cP"><Representations><Representation>p</Representation></Representations><FeatureValue feature="featCons" symbolValues="consPlus" /><FeatureValue feature="featHigh" symbolValues="highMinus" /><FeatureValue feature="featFront" symbolValues="frontPlus" /><FeatureValue feature="featB0" symbolValues="b0Plus" /><FeatureValue feature="featB1" symbolValues="b1Minus" /><FeatureValue feature="featB2" symbolValues="b2Plus" /><FeatureValue feature="featB3" symbolValues="b3Minus" /></SegmentDefinition>
+        <SegmentDefinition id="cU"><Representations><Representation>u</Representation></Representations><FeatureValue feature="featCons" symbolValues="consMinus" /><FeatureValue feature="featHigh" symbolValues="highPlus" /><FeatureValue feature="featFront" symbolValues="frontMinus" /><FeatureValue feature="featB0" symbolValues="b0Minus" /><FeatureValue feature="featB1" symbolValues="b1Plus" /><FeatureValue feature="featB2" symbolValues="b2Plus" /><FeatureValue feature="featB3" symbolValues="b3Minus" /></SegmentDefinition>
+        <SegmentDefinition id="cI"><Representations><Representation>i</Representation></Representations><FeatureValue feature="featCons" symbolValues="consMinus" /><FeatureValue feature="featHigh" symbolValues="highPlus" /><FeatureValue feature="featFront" symbolValues="frontPlus" /><FeatureValue feature="featB0" symbolValues="b0Plus" /><FeatureValue feature="featB1" symbolValues="b1Plus" /><FeatureValue feature="featB2" symbolValues="b2Plus" /><FeatureValue feature="featB3" symbolValues="b3Minus" /></SegmentDefinition>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations><FeatureValue feature="featCons" symbolValues="consMinus" /><FeatureValue feature="featHigh" symbolValues="highMinus" /><FeatureValue feature="featFront" symbolValues="frontMinus" /><FeatureValue feature="featB0" symbolValues="b0Minus" /><FeatureValue feature="featB1" symbolValues="b1Minus" /><FeatureValue feature="featB2" symbolValues="b2Minus" /><FeatureValue feature="featB3" symbolValues="b3Plus" /></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+      <FeatureNaturalClass id="ncHighV"><Name>highV</Name><FeatureValue feature="featCons" symbolValues="consMinus" /><FeatureValue feature="featHigh" symbolValues="highPlus" /></FeatureNaturalClass>
+    </NaturalClasses>
+    <PhonologicalRuleDefinitions>
+      <PhonologicalRule id="prHiatusI">
+        <Name>hiatusI</Name>
+        <PhoneticInput><PhoneticSequence><Segment segment="cI" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules>
+          <PhonologicalSubrule>
+            <PhoneticOutput />
+            <Environment>
+              <LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncHighV" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment>
+            </Environment>
+          </PhonologicalSubrule>
+        </PhonologicalSubrules>
+      </PhonologicalRule>
+    </PhonologicalRuleDefinitions>
+    <Strata>
+      <Stratum characterDefinitionTable="tbl" morphologicalRuleOrder="unordered" morphologicalRules="crNoun crAdj" phonologicalRules="prHiatusI">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <CompoundingRule id="crNoun" headPartsOfSpeech="posN" nonHeadPartsOfSpeech="posN" outputPartOfSpeech="posN" nonHeadProdRestrictionsMprFeatures="mprFirst">
+            <Name>nounNoun</Name>
+            <CompoundingSubrules>
+              <CompoundingSubrule>
+                <HeadMorphologicalInput>
+                  <PhoneticSequence id="hdcrNoun">
+                    <OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </HeadMorphologicalInput>
+                <NonHeadMorphologicalInput>
+                  <PhoneticSequence id="nhcrNoun">
+                    <OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </NonHeadMorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="nhcrNoun" /><CopyFromInput index="hdcrNoun" /></MorphologicalOutput>
+              </CompoundingSubrule>
+            </CompoundingSubrules>
+          </CompoundingRule>
+          <CompoundingRule id="crAdj" headPartsOfSpeech="posN" nonHeadPartsOfSpeech="posA" outputPartOfSpeech="posN">
+            <Name>adjNoun</Name>
+            <CompoundingSubrules>
+              <CompoundingSubrule>
+                <HeadMorphologicalInput>
+                  <PhoneticSequence id="hdcrAdj">
+                    <OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </HeadMorphologicalInput>
+                <NonHeadMorphologicalInput>
+                  <PhoneticSequence id="nhcrAdj">
+                    <OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </NonHeadMorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="nhcrAdj" /><CopyFromInput index="hdcrAdj" /></MorphologicalOutput>
+              </CompoundingSubrule>
+            </CompoundingSubrules>
+          </CompoundingRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="etamu" partOfSpeech="posN" ruleFeatures="mprFirst"><Allomorphs><Allomorph id="atamu"><PhoneticShape>tamu</PhoneticShape></Allomorph></Allomorphs><MorphemeId>TAMU</MorphemeId><Gloss>tamu</Gloss></LexicalEntry>
+          <LexicalEntry id="etamuka" partOfSpeech="posN" ruleFeatures="mprFirst"><Allomorphs><Allomorph id="atamuka"><PhoneticShape>tamuka</PhoneticShape></Allomorph></Allomorphs><MorphemeId>TAMUKA</MorphemeId><Gloss>tamuka</Gloss></LexicalEntry>
+          <LexicalEntry id="esipa" partOfSpeech="posN" ruleFeatures="mprFirst"><Allomorphs><Allomorph id="asipa"><PhoneticShape>sipa</PhoneticShape></Allomorph></Allomorphs><MorphemeId>SIPA</MorphemeId><Gloss>sipa</Gloss></LexicalEntry>
+          <LexicalEntry id="esipalu" partOfSpeech="posN" ruleFeatures="mprFirst"><Allomorphs><Allomorph id="asipalu"><PhoneticShape>sipalu</PhoneticShape></Allomorph></Allomorphs><MorphemeId>SIPALU</MorphemeId><Gloss>sipalu</Gloss></LexicalEntry>
+          <LexicalEntry id="esipalumasi" partOfSpeech="posN" ruleFeatures="mprFirst"><Allomorphs><Allomorph id="asipalumasi"><PhoneticShape>sipalumasi</PhoneticShape></Allomorph></Allomorphs><MorphemeId>SIPALUMASI</MorphemeId><Gloss>sipalumasi</Gloss></LexicalEntry>
+          <LexicalEntry id="ekasi" partOfSpeech="posN" ruleFeatures="mprFirst"><Allomorphs><Allomorph id="akasi"><PhoneticShape>kasi</PhoneticShape></Allomorph></Allomorphs><MorphemeId>KASI</MorphemeId><Gloss>kasi</Gloss></LexicalEntry>
+          <LexicalEntry id="ekasimu" partOfSpeech="posN"><Allomorphs><Allomorph id="akasimu"><PhoneticShape>kasimu</PhoneticShape></Allomorph></Allomorphs><MorphemeId>KASIMU</MorphemeId><Gloss>kasimu</Gloss></LexicalEntry>
+          <LexicalEntry id="elumasi" partOfSpeech="posN" ruleFeatures="mprFirst"><Allomorphs><Allomorph id="alumasi"><PhoneticShape>lumasi</PhoneticShape></Allomorph></Allomorphs><MorphemeId>LUMASI</MorphemeId><Gloss>lumasi</Gloss></LexicalEntry>
+          <LexicalEntry id="emutaki" partOfSpeech="posN" ruleFeatures="mprFirst"><Allomorphs><Allomorph id="amutaki"><PhoneticShape>mutaki</PhoneticShape></Allomorph></Allomorphs><MorphemeId>MUTAKI</MorphemeId><Gloss>mutaki</Gloss></LexicalEntry>
+          <LexicalEntry id="epasi" partOfSpeech="posN" ruleFeatures="mprFirst"><Allomorphs><Allomorph id="apasi"><PhoneticShape>pasi</PhoneticShape></Allomorph></Allomorphs><MorphemeId>PASI</MorphemeId><Gloss>pasi</Gloss></LexicalEntry>
+          <LexicalEntry id="ekuimi" partOfSpeech="posN" ruleFeatures="mprFirst"><Allomorphs><Allomorph id="akuimi"><PhoneticShape>kuimi</PhoneticShape></Allomorph></Allomorphs><MorphemeId>KUIMI</MorphemeId><Gloss>kuimi</Gloss></LexicalEntry>
+          <LexicalEntry id="eluta" partOfSpeech="posN" ruleFeatures="mprFirst"><Allomorphs><Allomorph id="aluta"><PhoneticShape>luta</PhoneticShape></Allomorph></Allomorphs><MorphemeId>LUTA</MorphemeId><Gloss>luta</Gloss></LexicalEntry>
+          <LexicalEntry id="etasi" partOfSpeech="posN" ruleFeatures="mprFirst"><Allomorphs><Allomorph id="atasi"><PhoneticShape>tasi</PhoneticShape></Allomorph></Allomorphs><MorphemeId>TASI</MorphemeId><Gloss>tasi</Gloss></LexicalEntry>
+          <LexicalEntry id="emasipa" partOfSpeech="posN" ruleFeatures="mprFirst"><Allomorphs><Allomorph id="amasipa"><PhoneticShape>masipa</PhoneticShape></Allomorph></Allomorphs><MorphemeId>MASIPA</MorphemeId><Gloss>masipa</Gloss></LexicalEntry>
+          <LexicalEntry id="ekalu" partOfSpeech="posN" ruleFeatures="mprFirst"><Allomorphs><Allomorph id="akalu"><PhoneticShape>kalu</PhoneticShape></Allomorph></Allomorphs><MorphemeId>KALU</MorphemeId><Gloss>kalu</Gloss></LexicalEntry>
+          <LexicalEntry id="esulapa" partOfSpeech="posN" ruleFeatures="mprFirst"><Allomorphs><Allomorph id="asulapa"><PhoneticShape>sulapa</PhoneticShape></Allomorph></Allomorphs><MorphemeId>SULAPA</MorphemeId><Gloss>sulapa</Gloss></LexicalEntry>
+          <LexicalEntry id="epamuta" partOfSpeech="posN" ruleFeatures="mprFirst"><Allomorphs><Allomorph id="apamuta"><PhoneticShape>pamuta</PhoneticShape></Allomorph></Allomorphs><MorphemeId>PAMUTA</MorphemeId><Gloss>pamuta</Gloss></LexicalEntry>
+          <LexicalEntry id="etamukalu" partOfSpeech="posV"><Allomorphs><Allomorph id="atamukalu"><PhoneticShape>tamukalu</PhoneticShape></Allomorph></Allomorphs><MorphemeId>TAMUKALU</MorphemeId><Gloss>tamukalu</Gloss></LexicalEntry>
+          <LexicalEntry id="esipalumi" partOfSpeech="posV"><Allomorphs><Allomorph id="asipalumi"><PhoneticShape>sipalumi</PhoneticShape></Allomorph></Allomorphs><MorphemeId>SIPALUMI</MorphemeId><Gloss>sipalumi</Gloss></LexicalEntry>
+          <LexicalEntry id="ekasila" partOfSpeech="posV"><Allomorphs><Allomorph id="akasila"><PhoneticShape>kasila</PhoneticShape></Allomorph></Allomorphs><MorphemeId>KASILA</MorphemeId><Gloss>kasila</Gloss></LexicalEntry>
+          <LexicalEntry id="etamusi" partOfSpeech="posV"><Allomorphs><Allomorph id="atamusi"><PhoneticShape>tamusi</PhoneticShape></Allomorph></Allomorphs><MorphemeId>TAMUSI</MorphemeId><Gloss>tamusi</Gloss></LexicalEntry>
+          <LexicalEntry id="elumasipa" partOfSpeech="posV"><Allomorphs><Allomorph id="alumasipa"><PhoneticShape>lumasipa</PhoneticShape></Allomorph></Allomorphs><MorphemeId>LUMASIPA</MorphemeId><Gloss>lumasipa</Gloss></LexicalEntry>
+          <LexicalEntry id="etamula" partOfSpeech="posA"><Allomorphs><Allomorph id="atamula"><PhoneticShape>tamula</PhoneticShape></Allomorph></Allomorphs><MorphemeId>TAMULA</MorphemeId><Gloss>tamula</Gloss></LexicalEntry>
+          <LexicalEntry id="esipaluk" partOfSpeech="posA"><Allomorphs><Allomorph id="asipaluk"><PhoneticShape>sipaluk</PhoneticShape></Allomorph></Allomorphs><MorphemeId>SIPALUK</MorphemeId><Gloss>sipaluk</Gloss></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>

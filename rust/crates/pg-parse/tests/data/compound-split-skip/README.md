@@ -1,0 +1,1 @@
+A synthetic compounding grammar with many first-member candidates sharing long prefixes, for the per-split skip in the compounding analysis (#437). `expected.tsv` holds each word and its analyses as the pre-change engine emitted them (`;`-joined, in order); the pin-matched C# HermitCrab gave the same signatures. A word with no analysis has `-` after the tab.

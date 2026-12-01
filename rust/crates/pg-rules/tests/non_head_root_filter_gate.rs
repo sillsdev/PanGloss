@@ -21,6 +21,10 @@ use pg_shape::{NodeKind, Shape, ShapeBuilder};
 // ---- shape / grammar plumbing (mirrors morph_gate.rs / stratum_gate.rs) -------------------------
 
 fn shape_with_lanes(g: &Grammar, text: &str) -> Shape {
+    shape_with_optional_first(g, text, false)
+}
+
+fn shape_with_optional_first(g: &Grammar, text: &str, first_optional: bool) -> Shape {
     let t = &g.char_tables[0];
     let seg = pg_grammar_model::segment::segment(t, text).expect("segments");
     let w = g.phon_features.len() as u32;
@@ -31,7 +35,12 @@ fn shape_with_lanes(g: &Grammar, text: &str) -> Shape {
             lanes[i] = l;
         }
         match kind {
-            NodeKind::Segment => b.push_segment_with_lanes(cd, &lanes),
+            NodeKind::Segment => {
+                b.push_segment_with_lanes(cd, &lanes);
+                if first_optional && b.len() == 1 {
+                    b.set_last_flags(pg_shape::NodeFlags::OPTIONAL);
+                }
+            }
             NodeKind::Boundary => b.push_boundary_with_lanes(cd, &lanes),
             _ => {}
         }
@@ -406,6 +415,14 @@ impl pg_rules::stratum::NonHeadLookup for CountingLookup {
 
 /// Runs the rule over `text` with the given prefix answer; returns the analyses' shapes and how many root searches ran.
 fn run_with_prefix(text: &str, prefix: Option<Vec<bool>>) -> (Vec<Vec<u32>>, usize) {
+    run_with_prefix_shape(text, false, prefix)
+}
+
+fn run_with_prefix_shape(
+    text: &str,
+    first_optional: bool,
+    prefix: Option<Vec<bool>>,
+) -> (Vec<Vec<u32>>, usize) {
     let mut g = load_alpha_grammar();
     let entry = push_entry(&mut g, FsId(0), &MprSet::EMPTY);
     push_allomorph(&mut g, entry, "ka");
@@ -423,7 +440,7 @@ fn run_with_prefix(text: &str, prefix: Option<Vec<bool>>) -> (Vec<Vec<u32>>, usi
     let out = analyze_stratum_filtered(
         &g,
         s,
-        word(&g, text, s),
+        Word::new(shape_with_optional_first(&g, text, first_optional), s),
         &AnalyzerConfig::default(),
         Some(filter),
         Some(&cache),
@@ -460,4 +477,40 @@ fn prefix_answer_with_an_eligible_end_still_searches() {
     assert_eq!(answered, unskipped);
     assert!(!unskipped.is_empty(), "the 'ka' split must survive");
     assert!(searches > 0);
+}
+
+#[test]
+fn prefix_answer_skips_each_split_that_ends_outside_it() {
+    // "kaapa": only the length-2 prefix "ka" can be a root, so only the split with a 2-segment first member is searched.
+    let (unskipped, every_split) = run_with_prefix("kaapa", None);
+    let (answered, searches) =
+        run_with_prefix("kaapa", Some(vec![false, false, true, false, false, false]));
+    assert_eq!(answered, unskipped);
+    assert!(!unskipped.is_empty(), "the 'ka' split must survive");
+    assert!(every_split > 1, "the word has several splits");
+    assert_eq!(
+        searches, 1,
+        "only the split ending at the eligible length is searched"
+    );
+}
+
+#[test]
+fn all_true_prefix_answer_searches_every_split() {
+    let (unskipped, every_split) = run_with_prefix("kaapa", None);
+    let (answered, searches) = run_with_prefix("kaapa", Some(vec![true; 6]));
+    assert_eq!(answered, unskipped);
+    assert_eq!(searches, every_split);
+}
+
+#[test]
+fn prefix_answer_covers_a_first_member_that_starts_after_an_optional_segment() {
+    // "pkaapa" with the leading "p" optional: "ka" is segments 1..3, so the answer at length 3 decides the split.
+    let (unskipped, every_split) = run_with_prefix_shape("pkaapa", true, None);
+    let mut honest = vec![false; 7];
+    honest[3] = true;
+    let (answered, searches) = run_with_prefix_shape("pkaapa", true, Some(honest));
+    assert_eq!(answered, unskipped);
+    assert!(!unskipped.is_empty(), "the 'ka' split must survive");
+    assert!(every_split > searches);
+    assert_eq!(searches, 1, "only the split ending at length 3 is searched");
 }
