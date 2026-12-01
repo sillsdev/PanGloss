@@ -1003,7 +1003,7 @@
             "serve": {
               "form": "jsonl",
               "schema": "pangloss.serve",
-              "schemaVersion": 3
+              "schemaVersion": 4
             },
             "serveOps": {
               "effects": {

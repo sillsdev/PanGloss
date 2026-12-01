@@ -10,3 +10,4 @@ One line per regeneration: the reason, then the digest of the fixtures it produc
 - S6 shared parser: --guess/--always-enforce-final-templates take optional =bool, generate positionals, fst/cost flags (changes/unreleased/540-shared-argument-parser.md, #540) (fixtures sha256 fc1b010847404dc1b235df61a0a66a549d92a0b11f4c7482d0ef868b6527e78e)
 - S8 of #552: outputs become flags; schema + schemaVersion on every JSON document (changes/unreleased/540-outputs-become-flags.md, #540, #546) (fixtures sha256 a25ced518d6c29147ea5575d244b2b457bf657e9dbd3ab242cf9dfe9df42ce4b)
 - parse-analysis id, phonology-examples --out and schemaVersion, facts context schema (fixtures sha256 f11a3928cf3b68801a402e6aab74f46e7c6904d63e1af824ec5dbb98eecd7056)
+- serve 4: ready carries required diagnostics (changes/unreleased/642-serve-ready-diagnostics.md, #642) (fixtures sha256 10f55b822eb61508b1407643f3bb75a67faeda861e8f40d970fd02e53ec4d1bd)

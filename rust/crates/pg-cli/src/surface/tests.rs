@@ -121,7 +121,7 @@ fn describe_json_publishes_the_facts_identity_contract() {
     assert_eq!(value["facts"]["contextSchemaVersion"], 1);
     assert!(find_command("facts").is_some());
     assert_eq!(value["interfaces"]["serve"]["schema"], "pangloss.serve");
-    assert_eq!(value["interfaces"]["serve"]["schemaVersion"], 3);
+    assert_eq!(value["interfaces"]["serve"]["schemaVersion"], 4);
     assert_eq!(value["interfaces"]["serve"]["form"], "jsonl");
     assert_eq!(value["schema"], "pangloss.describe");
     assert_eq!(value["schemaVersion"], 2);

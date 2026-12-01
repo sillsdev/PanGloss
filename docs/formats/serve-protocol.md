@@ -1,4 +1,4 @@
-# `pangloss serve` protocol (`pangloss.serve`, schemaVersion 3)
+# `pangloss serve` protocol (`pangloss.serve`, schemaVersion 4)
 
 `pangloss serve` keeps one compiled project resident and answers parse requests over stdin and stdout, so a host pays the project load and grammar compile once instead of on every word. Measured on a 22,237-entry project: load and compile cost 7-9 s per process, the parse itself 70-90 ms.
 
@@ -12,12 +12,12 @@ Version 2 removes the `steps` field from every `result` response and from the tr
 
 Root guessing follows the project: a FieldWorks project guesses unless its `<HC><GuessRoots>` is false, and a HermitCrab XML grammar never guesses. `--guess` (or `--guess=true`) forces it on and `--guess=false` forces it off.
 
-A host can gate on this mode: `pangloss --describe` carries `"interfaces": {"serve": {"schema": "pangloss.serve", "schemaVersion": 3, "form": "jsonl"}}` and lists a `serve` command.
+A host can gate on this mode: `pangloss --describe` carries `"interfaces": {"serve": {"schema": "pangloss.serve", "schemaVersion": 4, "form": "jsonl"}}` and lists a `serve` command.
 
 ## Streams
 
 - stdout carries protocol lines only: one JSON object per line, flushed after every line.
-- stderr carries logs and grammar warnings, in the same text `parse` prints.
+- stderr carries logs and an echo of the grammar warnings, in the same text `parse` prints; the structured copy is `ready.diagnostics`.
 - Requests are processed one at a time, in order. Each request yields exactly one response, in request order.
 
 ## Startup
@@ -25,10 +25,12 @@ A host can gate on this mode: `pangloss --describe` carries `"interfaces": {"ser
 After loading and compiling, one line:
 
 ```json
-{"type":"ready","schema":"pangloss.serve","schemaVersion":3,"loadMs":8421}
+{"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":8421,"diagnostics":[]}
 ```
 
 `loadMs` is wall-clock load plus compile. With `--timing` the line also carries `"timing":{"importMs":N,"compileMs":N}` (`importMs` is the fwdata import, or the snapshot read for `.json`).
+
+`diagnostics` is required and is an array of the `GrammarHealthDiagnostic` records that `pangloss grammar-health` (`pangloss.grammar-health` 6) lists for import and compile warnings, in load order: `level`, `code`, `description`, `subjects` and the rest of that record. It includes a boundary marker or phoneme skipped for a duplicate representation (`grammar.boundary.nfd-collision`, `grammar.phoneme.nfd-collision`). A grammar that loads clean has `"diagnostics":[]`. The substrate findings (inferred segments and boundaries, unresolved and ambiguous uses) are not in it yet.
 
 If startup fails, one line and a non-zero exit:
 
@@ -245,4 +247,4 @@ End of input on stdin exits 0 immediately, even in the middle of a parse: the in
 
 ## Versioning
 
-`schemaVersion` in the ready line and `interfaces.serve` in `--describe` change only for an incompatible wire change. Adding optional fields or error codes does not bump it.
+`schemaVersion` in the ready line and `interfaces.serve` in `--describe` change only for an incompatible wire change. Adding optional fields or error codes does not bump it. Version 4 adds the required `ready.diagnostics` member, so a client reads `schemaVersion` instead of treating a missing `diagnostics` as a clean grammar.

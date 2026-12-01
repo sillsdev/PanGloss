@@ -63,6 +63,8 @@ mod serve_inventory;
 mod serve_match;
 #[path = "../serve_protocol.rs"]
 mod serve_protocol;
+#[path = "../serve_ready_diagnostics.rs"]
+mod serve_ready_diagnostics;
 #[cfg(target_os = "linux")]
 #[path = "../stats_memory.rs"]
 mod stats_memory;

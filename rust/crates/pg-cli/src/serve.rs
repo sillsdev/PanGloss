@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use pg_grammar::grammar_health::GrammarHealthDiagnostic;
 use pg_grammar::model::Grammar;
 use pg_parse::Morpher;
 use pg_stats::WorkCap;
@@ -15,7 +16,7 @@ use serde_json::{json, Map, Value};
 use crate::rich_trace;
 
 /// The serve protocol version; bump only for an incompatible wire change.
-pub(crate) const SERVE_PROTOCOL_VERSION: u32 = 3;
+pub(crate) const SERVE_PROTOCOL_VERSION: u32 = 4;
 
 /// Wall-clock milliseconds of the snapshot read (json) or fwdata import, recorded by the grammar loader for `--timing`.
 pub(crate) static IMPORT_MS: AtomicU64 = AtomicU64::new(0);
@@ -103,6 +104,10 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         }
     };
     crate::print_grammar_warnings(&warnings);
+    let diagnostics: Vec<GrammarHealthDiagnostic> = warnings
+        .iter()
+        .map(GrammarHealthDiagnostic::from_import_warning)
+        .collect();
     let morpher = crate::with_guess_override(
         Morpher::new(&grammar, parsed.work_cap.as_morpher_cap())
             .with_word_mem_cap(parsed.word_mem_cap)
@@ -112,7 +117,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
     let opts = morpher.project_parse_options();
     let load_ms = load_started.elapsed().as_millis() as u64;
 
-    let mut ready = json!({"type": "ready", "schema": crate::formats::SERVE.schema, "schemaVersion": SERVE_PROTOCOL_VERSION, "loadMs": load_ms});
+    let mut ready = json!({"type": "ready", "schema": crate::formats::SERVE.schema, "schemaVersion": SERVE_PROTOCOL_VERSION, "loadMs": load_ms, "diagnostics": diagnostics});
     if parsed.timing {
         ready["timing"] = json!({
             "importMs": IMPORT_MS.load(Ordering::Relaxed),

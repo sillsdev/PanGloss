@@ -150,7 +150,8 @@ fn ready_line_announces_its_schema_and_load_time() {
     let (server, ready) = Server::start(&data("trace-family.xml"), &[]);
     assert_eq!(ready["type"], "ready");
     assert_eq!(ready["schema"], "pangloss.serve");
-    assert_eq!(ready["schemaVersion"], 3);
+    assert_eq!(ready["schemaVersion"], 4);
+    assert_eq!(ready["diagnostics"], json!([]), "{ready}");
     assert!(ready["loadMs"].is_u64(), "{ready}");
     assert!(ready.get("timing").is_none());
     assert!(server.finish().success());
@@ -535,7 +536,7 @@ fn describe_publishes_the_serve_protocol_version() {
     let output = Command::new(BIN).arg("--describe").output().unwrap();
     let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(doc["interfaces"]["serve"]["schema"], "pangloss.serve");
-    assert_eq!(doc["interfaces"]["serve"]["schemaVersion"], 3);
+    assert_eq!(doc["interfaces"]["serve"]["schemaVersion"], 4);
     assert_eq!(doc["schema"], "pangloss.describe");
     assert_eq!(doc["schemaVersion"], 2);
     assert_eq!(doc["interfaces"]["batchTsv"]["schemaVersion"], 5);
