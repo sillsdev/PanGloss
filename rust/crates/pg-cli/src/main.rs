@@ -870,9 +870,10 @@ pub(crate) fn load_grammar_capturing(
                 ))
             })?;
             let metadata = hash.map(|hash| rich_trace::metadata_from_xml(&grammar, hash));
+            let warnings = pg_grammar::char_def_skip_warnings(&grammar);
             Ok(LoadedGrammar {
                 grammar,
-                warnings: Vec::new(),
+                warnings,
                 stored_analyses: Vec::new(),
                 metadata,
                 stats_identity,

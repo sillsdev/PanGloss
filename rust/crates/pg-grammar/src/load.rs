@@ -324,6 +324,32 @@ fn parse_is_clitic_rule(rule: &Node) -> Result<Option<bool>, GrammarError> {
 /// Faithful port of `XmlLanguageLoader.Load`. Constructs outside the v1 surface lint
 /// `GrammarError::Unsupported`; malformed references (unknown feature/symbol/natural-class ids)
 /// surface `GrammarError::Semantic`; XML errors surface `GrammarError::Xml`.
+/// One warning per character definition an HC XML load skipped for a duplicate representation, with the codes the FieldWorks path uses.
+pub fn char_def_skip_warnings(grammar: &Grammar) -> Vec<pg_snapshot::Warning> {
+    use crate::chardef::CharDefKind;
+    use pg_snapshot::ImportWarningCode;
+    grammar
+        .char_tables
+        .iter()
+        .flat_map(|table| table.skipped_duplicates())
+        .map(|skip| {
+            let (code, what) = match skip.kind {
+                CharDefKind::Segment => (ImportWarningCode::PhonemeNfdCollision, "phoneme"),
+                CharDefKind::Boundary => {
+                    (ImportWarningCode::BoundaryNfdCollision, "boundary marker")
+                }
+            };
+            pg_snapshot::Warning::new(
+                code,
+                format!(
+                    "{what} {:?}: representation {:?} is already claimed by {:?}; skipped",
+                    skip.xml_id, skip.representation, skip.claimed_by
+                ),
+            )
+        })
+        .collect()
+}
+
 pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
     let (root, spans) = match parse_document(xml) {
         Ok(parsed) => parsed,

@@ -30,7 +30,7 @@ pub use compile::{
     compile_project_with_options_and_import_warnings, export_hc_xml, HcXmlExportError,
     HcXmlRefusal, HC_XML_REFUSAL_CODES,
 };
-pub use load::load;
+pub use load::{char_def_skip_warnings, load};
 
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::reader::Reader;

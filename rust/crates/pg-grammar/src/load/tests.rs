@@ -1298,3 +1298,48 @@ fn hc_xml_duplicate_representation_skips_the_later_definition_whole() {
         .collect();
     assert_eq!(skipped, [("a2", "a1"), ("b2", "b1")]);
 }
+
+fn skipped_duplicate_grammar(natural_class_member: &str) -> String {
+    format!(
+        r#"<HermitCrabInput><Language>
+          <Name>SkippedDuplicate</Name>
+          <PartsOfSpeech><PartOfSpeech id="p"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+          <CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions>
+            <SegmentDefinition id="c"><Representations><Representation>c</Representation></Representations></SegmentDefinition>
+            <SegmentDefinition id="c2"><Representations><Representation>c</Representation><Representation>d</Representation></Representations></SegmentDefinition>
+          </SegmentDefinitions><BoundaryDefinitions>
+            <BoundaryDefinition id="b"><Representations><Representation>+</Representation></Representations></BoundaryDefinition>
+            <BoundaryDefinition id="b2"><Representations><Representation>+</Representation></Representations></BoundaryDefinition>
+          </BoundaryDefinitions></CharacterDefinitionTable>
+          <NaturalClasses><SegmentNaturalClass id="nc"><Name>C</Name><Segment segment="{natural_class_member}" /></SegmentNaturalClass></NaturalClasses>
+          <Strata><Stratum characterDefinitionTable="t"><Name>S</Name></Stratum></Strata>
+        </Language></HermitCrabInput>"#
+    )
+}
+
+#[test]
+fn hc_xml_skips_surface_as_the_fieldworks_warning_codes() {
+    let grammar = load(&skipped_duplicate_grammar("c")).unwrap();
+    let codes: Vec<_> = char_def_skip_warnings(&grammar)
+        .into_iter()
+        .map(|w| w.code)
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            "grammar.phoneme.nfd-collision",
+            "grammar.boundary.nfd-collision"
+        ]
+    );
+}
+
+#[test]
+fn an_hc_xml_reference_to_a_skipped_id_fails_visibly_instead_of_resolving_to_the_first() {
+    let error = load(&skipped_duplicate_grammar("c2"))
+        .err()
+        .expect("the reference must not resolve");
+    assert!(
+        error.to_string().contains("unknown segment 'c2'"),
+        "{error}"
+    );
+}

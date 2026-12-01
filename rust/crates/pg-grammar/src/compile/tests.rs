@@ -6103,6 +6103,49 @@ fn a_reference_to_a_skipped_boundary_fails_visibly_instead_of_resolving_to_the_f
 }
 
 #[test]
+fn a_rule_or_class_naming_a_skipped_phoneme_is_reported_not_resolved_to_the_first() {
+    let (mut snapshot, _) = fixture();
+    snapshot
+        .phonology
+        .phonemes
+        .push(phoneme("ph-k-duplicate", "k"));
+    add_front_feature_class_and_rewrite_rule(&mut snapshot);
+    let PhonologicalRule::Rewrite(rule) = &mut snapshot.phonology.rules[0] else {
+        panic!("rewrite rule expected");
+    };
+    rule.structural_description = vec![pg_snapshot::phonology::PhonContext::Segment {
+        phoneme: "ph-k-duplicate".to_string(),
+    }];
+    snapshot
+        .phonology
+        .natural_classes
+        .push(SnapNaturalClass::Segments {
+            guid: "nc-with-skipped".to_string(),
+            name: "with skipped".to_string(),
+            display_name: None,
+            phonemes: vec!["ph-k".to_string(), "ph-k-duplicate".to_string()],
+        });
+
+    let output = compile_project_with(
+        &snapshot,
+        CompileOptions {
+            semantic_loss: SemanticLossPolicy::MeasureOnly,
+        },
+    )
+    .unwrap();
+    let text = format!("{:?}", output.issues);
+    assert!(text.contains("unknown phoneme"), "{text}");
+    assert!(text.contains("ph-k-duplicate"), "{text}");
+    assert!(
+        output
+            .issues
+            .iter()
+            .any(|i| i.code == super::issue_codes::NATCLASS_SEGMENTS_MEMBER_UNRESOLVED),
+        "{text}"
+    );
+}
+
+#[test]
 fn the_standard_morpheme_boundary_wins_a_shared_spelling_in_either_order() {
     const SYSTEM: &str = "3bde17ce-e39a-4bae-8a5c-a8d96fd4cb56";
     for custom_first in [true, false] {

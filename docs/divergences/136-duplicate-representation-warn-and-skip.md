@@ -24,7 +24,7 @@ A rule or environment that names a skipped marker or phoneme by guid fails visib
 
 ## HC XML path
 
-`CharDefTable::from_raw` (the loader for hand-authored HermitCrab XML and for the fpc suite) behaves the same way: the later definition is skipped whole and listed in `CharDefTable::skipped_duplicates()`. It no longer returns an error, and the `DuplicateRepresentation` error variants are gone. The XML loader has no warning channel, so the record lives on the table; callers that surface diagnostics can read it.
+`CharDefTable::from_raw` (the loader for hand-authored HermitCrab XML and for the fpc suite) behaves the same way: the later definition is skipped whole and listed in `CharDefTable::skipped_duplicates()`. It no longer returns an error, and the `DuplicateRepresentation` error variants are gone. The record lives on the table; `pg_grammar::char_def_skip_warnings` turns it into the same `grammar.phoneme.nfd-collision` / `grammar.boundary.nfd-collision` warnings, which the CLI prints on an XML load. Grammar health rates both codes a warning.
 
 ## Rust site
 
@@ -40,4 +40,4 @@ machine `CharacterDefinitionTable.cs:60-66` (`Add`).
 
 `pg-grammar/src/load/tests.rs::hc_xml_duplicate_representation_skips_the_later_definition_whole` and `pg-grammar-model/src/chardef/tests.rs::duplicate_representation_across_defs_skips_the_later_one_whole` pin the XML path.
 
-The fieldworks-parser-conformance branch `dup-representation-warn` holds `edge-cases/duplicate-representation-first-wins`, written for the fixed reference; it cannot land until the reference contains the Machine change. Until then it is a known divergence from hc.dll in the suite (the reference throws).
+The fieldworks-parser-conformance branch `dup-representation-warn` holds `edge-cases/duplicate-representation-first-wins`, written for the fixed reference; it cannot land until the reference contains the Machine change. Until the reference contains the upstream fix, bumping the conformance pin past that branch needs an exception entry for the case in the same bump (the reference throws).
