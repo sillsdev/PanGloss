@@ -1,1 +1,0 @@
-- Compounding-rule analysis skips each split whose first member ends where no eligible root can end, before the root search and the shape build; analyses, their order and traces are unchanged, work and stats counters drop, and long North Sami compounds do less work (#437)
