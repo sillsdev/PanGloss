@@ -40,8 +40,8 @@ use pg_snapshot::DiagnosticLevel;
 
 use crate::stored_analysis_health::{Coverage, Limits};
 
-/// `pangloss grammar-health <grammar> [<out.json>] [--fw-project <project>] [--log-guids]
-/// [--stored-analyses bounded|all|off] [--fst] [--shadowed [--include-selectable]]`; `<out.json>` omitted prints the versioned report to stdout
+/// `pangloss grammar-health <grammar> [--out <out.json>] [--fw-project <project>] [--log-guids]
+/// [--stored-analyses bounded|all|off] [--fst] [--shadowed [--include-selectable]]`; `--out` omitted prints the versioned report to stdout
 /// instead of a file. Diagnostics are also logged one per line on stderr.
 pub fn run_grammar_health(args: &[String]) -> Result<(), String> {
     run_grammar_health_with_limits(args, Limits::DEFAULT)

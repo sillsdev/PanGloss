@@ -1,4 +1,4 @@
-//! `pangloss make-report <grammar> <out.md> [options]`: one markdown report composing an artifact's health and backend assessments, the plan diagram, and the conformance verdict.
+//! `pangloss make-report <grammar> [--out <out.md>] [options]`: one markdown report composing an artifact's health and backend assessments, the plan diagram, and the conformance verdict.
 //! This module measures nothing of its own: it never compiles a grammar, so build time, latency and coverage report as not measured. Trust provenance and capability enforcement: docs/research/pg-cli-make-report-design-notes.md.
 
 use std::fmt::Write as _;
