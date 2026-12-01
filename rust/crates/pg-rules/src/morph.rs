@@ -4759,6 +4759,10 @@ fn ana_compound_subrule(
         if !head_captured {
             continue;
         }
+        if prefix_ends.is_some_and(|ends| first_member_cannot_end_a_root(fst, &result, ends)) {
+            // The first member is a verbatim copy of the input's first `e` segments, and no root the rule would keep matches those, so the root search below would come back empty.
+            continue;
+        }
         let head_out = generate_shape(
             g,
             table,
@@ -4859,6 +4863,16 @@ fn non_head_is_left_edge_copy(
         && !lhs.modify.contains_key("n0")
         && lhs.merged.is_empty()
         && pattern_min_segments(g, table, &sr.non_head_lhs[0].nodes) >= 1
+}
+
+/// True when this split's first member is the input's first `e` segments and `prefix_ends[e]` says no eligible root ends there; an unrecognised capture is never skipped.
+fn first_member_cannot_end_a_root(fst: &Fst, result: &FstResult, prefix_ends: &[bool]) -> bool {
+    match fst.get_offsets(&group_name("n0", 0), &result.registers) {
+        Some((0, end)) => prefix_ends
+            .get(end as usize)
+            .is_some_and(|&eligible| !eligible),
+        _ => false,
+    }
 }
 
 /// Which input prefix lengths can end a first member the rule would keep; `None` leaves every subrule on the per-split search.

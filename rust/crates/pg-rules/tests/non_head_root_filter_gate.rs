@@ -461,3 +461,25 @@ fn prefix_answer_with_an_eligible_end_still_searches() {
     assert!(!unskipped.is_empty(), "the 'ka' split must survive");
     assert!(searches > 0);
 }
+
+#[test]
+fn prefix_answer_skips_each_split_that_ends_outside_it() {
+    // "kaapa": only the length-2 prefix "ka" can be a root, so only the split with a 2-segment first member is searched.
+    let (unskipped, every_split) = run_with_prefix("kaapa", None);
+    let (answered, searches) =
+        run_with_prefix("kaapa", Some(vec![false, false, true, false, false, false]));
+    assert_eq!(answered, unskipped);
+    assert!(every_split > 1, "the word has several splits");
+    assert_eq!(
+        searches, 1,
+        "only the split ending at the eligible length is searched"
+    );
+}
+
+#[test]
+fn all_true_prefix_answer_searches_every_split() {
+    let (unskipped, every_split) = run_with_prefix("kaapa", None);
+    let (answered, searches) = run_with_prefix("kaapa", Some(vec![true; 6]));
+    assert_eq!(answered, unskipped);
+    assert_eq!(searches, every_split);
+}
