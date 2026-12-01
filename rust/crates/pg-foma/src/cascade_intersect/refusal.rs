@@ -9,6 +9,7 @@ use pg_grammar::model::{
     Grammar, MorphRuleDef, OutputAction, PartRef, PatternNode, PhonRuleDef, RewriteMode,
 };
 
+use super::compound::classify_subrule;
 use super::zone::{classify, AlloShape, InteriorKind};
 
 /// Constructs the refusal function names. The first eight are the plan's refused constructs.
@@ -24,7 +25,6 @@ pub mod construct {
     pub const ROOT_CLASS_NODE: &str = "root natural-class node";
     // Outside W5's feature set, not refused for good: later work items build these.
     pub const PHONOLOGY: &str = "phonology rules";
-    pub const COMPOUNDING: &str = "compounding";
     pub const INTERIOR: &str = "interior affix allomorph";
     pub const MODIFY: &str = "Modify or InsertContext allomorph";
     pub const PATTERN_ROOT: &str = "pattern root allomorph";
@@ -104,21 +104,6 @@ fn unbounded(nodes: &[PatternNode]) -> bool {
     })
 }
 
-/// Whether every subrule copies both members whole.
-fn compounding_copies_whole(rule: &pg_grammar::model::CompoundingRuleDef) -> bool {
-    rule.subrules.iter().all(|sub| {
-        let run = |n: usize, make: fn(u16) -> PartRef| {
-            n == 0
-                || sub.rhs.windows(n).any(|w| {
-                    w.iter()
-                        .enumerate()
-                        .all(|(i, a)| *a == OutputAction::Copy(make(i as u16)))
-                })
-        };
-        run(sub.head_lhs.len(), PartRef::Head) && run(sub.non_head_lhs.len(), PartRef::NonHead)
-    })
-}
-
 /// Every construct in `g` outside this backend's feature set, each named; empty when admitted.
 pub fn check_all(g: &Grammar, supplied_roots: bool) -> Vec<Refusal> {
     let mut out = Vec::new();
@@ -143,23 +128,17 @@ pub fn check_all(g: &Grammar, supplied_roots: bool) -> Vec<Refusal> {
     }
     for (i, rule) in g.mrules.iter().enumerate() {
         if let MorphRuleDef::Compounding(c) = rule {
-            out.push(if compounding_copies_whole(c) {
-                Refusal::new(
-                    construct::COMPOUNDING,
-                    format!(
-                        "{}: block compounding is not built yet",
-                        rule_label(rule, i)
-                    ),
-                )
-            } else {
-                Refusal::new(
-                    construct::STEM_EDITING_COMPOUNDING,
-                    format!(
-                        "compounding rule {} edits stem material",
-                        rule_label(rule, i)
-                    ),
-                )
-            });
+            for (k, sub) in c.subrules.iter().enumerate() {
+                if let Err(why) = classify_subrule(sub) {
+                    out.push(Refusal::new(
+                        construct::STEM_EDITING_COMPOUNDING,
+                        format!(
+                            "compounding rule {}, subrule {k} edits stem material: {why}",
+                            rule_label(rule, i)
+                        ),
+                    ));
+                }
+            }
         }
     }
     for pr in &g.prules {

@@ -14,11 +14,12 @@ use pg_foma_runtime::cascade::{Layer, LayerScratch, NfaLayer, TagKind};
 use pg_grammar::chardef::CharDefKind;
 use pg_grammar::model::{Grammar, MRuleId, MorphRuleDef, MorphRuleOrder};
 
-use super::lex::build_lex;
+use super::compound::classify_subrule;
+use super::lex::{build_lex, non_head_lexicon};
 use super::refusal::{check, BuildError, MAX_LAYERS};
 use super::repr::build_repr;
 use super::spell::{spell_table, Spelling};
-use super::zone::{build_zone, classify, AlloShape, Alt, Position, ZoneKind};
+use super::zone::{build_zone, classify, AlloShape, Alt, NhBlock, Position, ZoneKind};
 
 /// What was mapped to a layer, for the accounting check and the report.
 #[derive(Clone, Debug, Default)]
@@ -41,11 +42,39 @@ fn rule_alts(g: &Grammar, id: MRuleId) -> Result<(Vec<Alt>, u32), BuildError> {
         MorphRuleDef::AffixProcess(r) => (&r.allomorphs, u32::from(r.max_apps)),
         // A realizational rule applies at most once per derivation, wherever it is listed.
         MorphRuleDef::Realizational(r) => (&r.allomorphs, 1),
-        MorphRuleDef::Compounding(_) => {
-            return Err(BuildError::Accounting(format!(
-                "compounding rule {} reached the zone builder",
-                id.0
-            )))
+        MorphRuleDef::Compounding(c) => {
+            let mut alts = Vec::new();
+            for (k, sub) in c.subrules.iter().enumerate() {
+                let shape = classify_subrule(sub).map_err(|why| {
+                    BuildError::Accounting(format!(
+                        "compounding rule {} subrule {k} reached the zone builder: {why}",
+                        id.0
+                    ))
+                })?;
+                let nh = |prefix: bool, before, after| NhBlock {
+                    prefix,
+                    before,
+                    after,
+                };
+                alts.push(if shape.non_head_first {
+                    Alt {
+                        rule: id,
+                        allomorph: k,
+                        pre: Vec::new(),
+                        suf: shape.trail,
+                        nonhead: Some(nh(true, shape.lead, shape.mid)),
+                    }
+                } else {
+                    Alt {
+                        rule: id,
+                        allomorph: k,
+                        pre: shape.lead,
+                        suf: Vec::new(),
+                        nonhead: Some(nh(false, shape.mid, shape.trail)),
+                    }
+                });
+            }
+            return Ok((alts, u32::from(c.max_apps)));
         }
     };
     let mut alts = Vec::new();
@@ -61,6 +90,7 @@ fn rule_alts(g: &Grammar, id: MRuleId) -> Result<(Vec<Alt>, u32), BuildError> {
             allomorph: k,
             pre,
             suf,
+            nonhead: None,
         });
     }
     Ok((alts, max_apps))
@@ -97,6 +127,15 @@ pub fn build_cascade(
     let mut layers = vec![lex.layer];
     let mut names = vec!["Lex".to_string()];
 
+    let lexicon = if g
+        .mrules
+        .iter()
+        .any(|r| matches!(r, MorphRuleDef::Compounding(_)))
+    {
+        non_head_lexicon(g)
+    } else {
+        Vec::new()
+    };
     let mut zone_placements: Vec<BTreeSet<(MRuleId, usize)>> = Vec::new();
     for (si, stratum) in g.strata.iter().enumerate() {
         let mut positions = Vec::new();
@@ -119,7 +158,15 @@ pub fn build_cascade(
             MorphRuleOrder::Unordered => ZoneKind::Pool,
         };
         let name = format!("Zone {si}");
-        let zone = build_zone(&name, universe, &boundaries, kind, &positions, meter)?;
+        let zone = build_zone(
+            &name,
+            universe,
+            &boundaries,
+            kind,
+            &positions,
+            &lexicon,
+            meter,
+        )?;
         if !zone.layer.identity_test(meter)? {
             return Err(BuildError::Accounting(format!(
                 "{name} does not contain the identity from its start state"
@@ -147,7 +194,7 @@ pub fn build_cascade(
     let (reachable, _) = reachable_parts(g);
     for (i, rule) in g.mrules.iter().enumerate() {
         let id = MRuleId(i as u32);
-        if !reachable.contains(&id) && rule.affix_allomorphs().is_some() {
+        if !reachable.contains(&id) && part_count(rule).is_some() {
             acct.unreached_rules.insert(id);
         }
     }
@@ -161,6 +208,14 @@ pub fn build_cascade(
         },
         acct,
     ))
+}
+
+/// How many allomorphs (affix, realizational) or subrules (compounding) a rule has.
+fn part_count(rule: &MorphRuleDef) -> Option<usize> {
+    match rule {
+        MorphRuleDef::Compounding(c) => Some(c.subrules.len()),
+        other => other.affix_allomorphs().map(<[_]>::len),
+    }
 }
 
 /// The rules and template slots a grammar's strata can reach, read from the grammar alone.
@@ -207,11 +262,11 @@ fn verify(g: &Grammar, acct: &Accounting) -> Result<(), BuildError> {
     }
     for (i, rule) in g.mrules.iter().enumerate() {
         let id = MRuleId(i as u32);
-        let Some(allomorphs) = rule.affix_allomorphs() else {
+        let Some(parts) = part_count(rule) else {
             continue;
         };
         if reachable.contains(&id) {
-            for k in 0..allomorphs.len() {
+            for k in 0..parts {
                 if !acct.placed_allomorphs.contains(&(id, k)) {
                     missing.push(format!("allomorph {k} of rule {i}"));
                 }

@@ -146,7 +146,9 @@ fn assert_green(report: &Report) {
 }
 
 /// The switches W5 builds; each must be exercised by grammars and by words HC applied it on.
-const W5_FEATURES: [Feature; 13] = [
+const W5_FEATURES: [Feature; 15] = [
+    Feature::BlockCompounding,
+    Feature::CompoundTwoAllomorphs,
     Feature::Prefix,
     Feature::Suffix,
     Feature::Circumfix,
@@ -325,10 +327,14 @@ fn xml(segments: &[&[&str]], boundary: Option<&str>, strata: &[StratumSpec]) -> 
 
 /// Cascade and plain HC give the same multiset on every word; returns how many words HC analysed.
 fn agree(xml: &str, words: &[&str]) -> usize {
+    agree_with_stems(xml, words, 2)
+}
+
+fn agree_with_stems(xml: &str, words: &[&str], max_stem_count: u32) -> usize {
     let grammar: &'static Grammar = Box::leak(Box::new(
         pg_grammar::load(xml).unwrap_or_else(|e| panic!("{e}\n{xml}")),
     ));
-    let morpher = Morpher::new(grammar, 2_000_000);
+    let morpher = Morpher::new(grammar, 2_000_000).with_max_stem_count(max_stem_count);
     let mut meter = BuildMeter::default_limits();
     let (layers, _) =
         build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
@@ -669,6 +675,7 @@ fn a_zone_drops_a_boundary_token_it_reads_and_spelling_gives_an_unspellable_row_
         &[5],
         pg_foma::cascade_intersect::zone::ZoneKind::Pool,
         &[],
+        &Vec::new(),
         &mut meter,
     )
     .unwrap()
@@ -690,4 +697,201 @@ fn a_zone_drops_a_boundary_token_it_reads_and_spelling_gives_an_unspellable_row_
             .unwrap();
     assert_eq!(spelling.forms[2], vec![Vec::<char>::new()]);
     assert_eq!(spelling.epsilon_only, 1);
+}
+
+/// Splices a compounding rule `cr0` into the first stratum; outputs use `H` and `N` for the copies.
+fn with_compound(x: &str, max_apps: u32, subrules: &[&str]) -> String {
+    let mut rule = format!(
+        "<CompoundingRule id=\"cr0\" blockable=\"false\" multipleApplication=\"{max_apps}\" \
+headPartsOfSpeech=\"posV\" nonHeadPartsOfSpeech=\"posV\"><Name>cr0</Name><CompoundingSubrules>"
+    );
+    for (k, output) in subrules.iter().enumerate() {
+        let out: String = output
+            .chars()
+            .map(|c| match c {
+                'H' => format!("<CopyFromInput index=\"h{k}\" />"),
+                'N' => format!("<CopyFromInput index=\"n{k}\" />"),
+                t => format!("<InsertSegments><PhoneticShape>{t}</PhoneticShape></InsertSegments>"),
+            })
+            .collect();
+        let seq = |id: String| {
+            format!(
+                "<PhoneticSequence id=\"{id}\"><OptionalSegmentSequence min=\"1\" max=\"-1\">\
+<SimpleContext naturalClass=\"ncAny\" /></OptionalSegmentSequence></PhoneticSequence>"
+            )
+        };
+        rule += &format!(
+            "<CompoundingSubrule><HeadMorphologicalInput>{}</HeadMorphologicalInput>\
+<NonHeadMorphologicalInput>{}</NonHeadMorphologicalInput><MorphologicalOutput>{out}</MorphologicalOutput>\
+</CompoundingSubrule>",
+            seq(format!("h{k}")),
+            seq(format!("n{k}"))
+        );
+    }
+    rule += "</CompoundingSubrules></CompoundingRule>";
+    x.replacen(
+        "<MorphologicalRuleDefinitions>",
+        &format!("<MorphologicalRuleDefinitions>{rule}"),
+        1,
+    )
+    .replacen("morphologicalRules=\"", "morphologicalRules=\"cr0 ", 1)
+}
+
+#[test]
+fn block_compounding_head_first_and_non_head_first_agree_with_hc() {
+    let strata = [linear(vec![rule(&[("", "s")], 1)], &["ta", "ka", "tak"])];
+    let base = xml(
+        &[&["a"], &["t"], &["k"], &["s"], &["i"]],
+        Some("+"),
+        &strata,
+    );
+    let x = with_compound(&base, 1, &["H+N", "N+H"]);
+    let analysed = agree(
+        &x,
+        &[
+            "ta", "ta+ka", "ka+ta", "tatak", "tak+ta", "tas+ka", "ta+kas", "kas+ta", "ta+ta",
+            "ta+ka+ta", "ta+", "tas", "takas",
+        ],
+    );
+    assert!(analysed >= 5, "{analysed}");
+}
+
+#[test]
+fn a_compound_with_inserts_around_both_blocks_agrees_with_hc() {
+    let strata = [linear(vec![rule(&[("t", "")], 1)], &["ka", "sa"])];
+    let base = xml(&[&["a"], &["t"], &["k"], &["s"], &["i"]], None, &strata);
+    let x = with_compound(&base, 1, &["iHiNk", "tNiHs"]);
+    let analysed = agree(
+        &x,
+        &[
+            "ka", "ikaisak", "iskaikak", "tsaikas", "tkaiksa", "tkaisas", "ikak", "tsaiksa",
+            "ttsaikas",
+        ],
+    );
+    assert!(analysed >= 2, "{analysed}");
+}
+
+#[test]
+fn recursive_compounds_up_to_the_stem_limit_agree_with_hc() {
+    for order in ["linear", "unordered"] {
+        let strata = [StratumSpec {
+            order,
+            rules: vec![rule(&[("", "s")], 1)],
+            entries: vec!["ta", "ka"],
+        }];
+        let base = xml(&[&["a"], &["t"], &["k"], &["s"]], Some("+"), &strata);
+        let x = with_compound(&base, 2, &["H+N"]);
+        let words = [
+            "ta+ka",
+            "ta+ka+ta",
+            "ta+ka+ka+ta",
+            "tas+ka+ta",
+            "ta+kas+ka",
+            "ta+ka+tas",
+        ];
+        let two = agree_with_stems(&x, &words, 2);
+        let three = agree_with_stems(&x, &words, 3);
+        let four = agree_with_stems(&x, &words, 4);
+        assert!(
+            two >= 1 && three > two && four >= three,
+            "{two} {three} {four}"
+        );
+    }
+}
+
+#[test]
+fn a_non_head_from_the_same_or_another_stratum_agrees_with_hc() {
+    let strata = [
+        linear(vec![rule(&[("", "s")], 1)], &["ta"]),
+        linear(vec![], &["ka"]),
+    ];
+    let base = xml(&[&["a"], &["t"], &["k"], &["s"]], Some("+"), &strata);
+    let x = with_compound(&base, 1, &["H+N"]);
+    let analysed = agree(
+        &x,
+        &["ta+ta", "ta+ka", "ka+ta", "tas+ta", "ta+tas", "ka+ka"],
+    );
+    assert!(analysed >= 2, "{analysed}");
+}
+
+/// Reports what the backend says about a real grammar: `PG_CASCADE_XML=<hc xml> --ignored`.
+#[test]
+#[ignore = "reads a local grammar named by PG_CASCADE_XML"]
+fn a_local_grammar_is_admitted_or_refused_by_name() {
+    let Ok(path) = std::env::var("PG_CASCADE_XML") else {
+        return;
+    };
+    let text = std::fs::read_to_string(&path).unwrap();
+    let grammar: &'static Grammar = Box::leak(Box::new(pg_grammar::load(&text).unwrap()));
+    let refusals = check_all(grammar, false);
+    println!("refusals: {}", refusals.len());
+    for r in &refusals {
+        println!("  {}", r.text());
+    }
+    if refusals.is_empty() {
+        let started = std::time::Instant::now();
+        let mut meter = BuildMeter::default_limits();
+        match build_cascade(grammar, false, &mut meter) {
+            Ok((_, acct)) => println!(
+                "admitted: {} layers, {} bytes charged, {:?}",
+                acct.layers,
+                meter.bytes(),
+                started.elapsed()
+            ),
+            Err(e) => println!("build failed: {}", e.text()),
+        }
+    }
+}
+
+#[test]
+fn a_compound_with_nothing_between_head_and_non_head_agrees_with_hc() {
+    let strata = [linear(vec![rule(&[("", "s")], 1)], &["ta", "ka"])];
+    let base = xml(&[&["a"], &["t"], &["k"], &["s"]], None, &strata);
+    let x = with_compound(&base, 1, &["HN", "NH"]);
+    let analysed = agree(
+        &x,
+        &[
+            "ta", "taka", "kata", "tata", "tasta", "takas", "kakata", "tas",
+        ],
+    );
+    assert!(analysed >= 4, "{analysed}");
+}
+
+#[test]
+fn a_non_head_first_block_nests_with_prefix_affixes_in_a_linear_stratum() {
+    // Prefix rules sit before and after the compounding rule in the declared order.
+    let strata = [linear(
+        vec![
+            rule(&[("t", "")], 1),
+            rule(&[("", "s")], 1),
+            rule(&[("k", "")], 1),
+        ],
+        &["ta", "ka"],
+    )];
+    let base = xml(
+        &[&["a"], &["t"], &["k"], &["s"], &["i"]],
+        Some("+"),
+        &strata,
+    );
+    let x = with_compound(&base, 2, &["N+H", "Hi+N", "H+Ns"]);
+    let analysed = agree(
+        &x,
+        &[
+            "ka+ta",
+            "tka+ta",
+            "kka+ta",
+            "ka+tka",
+            "tka+kta",
+            "ta+ka",
+            "taka+ta",
+            "kata+ka",
+            "tai+ka",
+            "ta+kas",
+            "tas+ka",
+            "ka+ta+ka",
+            "ka+tai+ka",
+            "tka+tas",
+        ],
+    );
+    assert!(analysed >= 6, "{analysed}");
 }
