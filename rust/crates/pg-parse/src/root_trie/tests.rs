@@ -453,12 +453,12 @@ fn a_char_def_less_query_node_with_an_identity_takes_only_member_edges() {
     let query = [(NO_CHAR_DEF, vec![], false)];
     take_identity_refusals();
     assert_eq!(
-        t.search_segs_ident(&query, None, Some(&[Some(CdBits::from_ids([1]))])),
+        t.search_segs_ident(&query, None, Some(&[Some(CdBits::from_ids([1]))]), None),
         vec![(AllomorphId(1), LexEntryId(0))]
     );
     assert_eq!(take_identity_refusals(), 1);
     assert_eq!(
-        t.search_segs_ident(&query, None, Some(&[None])).len(),
+        t.search_segs_ident(&query, None, Some(&[None]), None).len(),
         2,
         "without an identity the node is a wildcard"
     );

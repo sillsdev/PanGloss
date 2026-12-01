@@ -1761,6 +1761,10 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         // Records the incoming word as `Source` so `expand_alternatives` can later walk the per-stratum spine.
         let source = Rc::new(input.clone());
         input.stratum = self.stratum_id;
+        // `input.Clone()` drops the Kleene-star marks that the previous stratum's deletions left.
+        if let Some(shape) = input.shape.without_iterative() {
+            input.shape = shape;
+        }
         // PORT-CORRESPONDENCE: `AnalysisStratumRule.Apply` clears the template state only on a blocking stratum; it crosses any other.
         if self
             .g

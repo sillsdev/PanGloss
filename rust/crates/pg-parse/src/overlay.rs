@@ -157,30 +157,44 @@ impl OverlayTrie {
                     query.char_def(i),
                     lanes(query, i, table, self.feat_width),
                     query.flags(i).is_optional(),
+                    query.flags(i).is_iterative(),
                 )
             })
             .collect();
         let mut active = vec![0usize];
-        for (cd, query_lanes, optional) in segments {
+        let last = segments.len().saturating_sub(1);
+        for (qi, (cd, query_lanes, optional, iterative)) in segments.into_iter().enumerate() {
             if !pg_fst::work::consume() {
                 return Vec::new();
             }
             let mut next = Vec::new();
-            for node in &active {
-                for edge in &self.nodes[*node].edges {
-                    if !pg_fst::work::consume() {
-                        return Vec::new();
-                    }
-                    let identity = cd == NO_CHAR_DEF
-                        || edge.char_def == cd
-                        || closure.is_some_and(|rows| rows[edge.char_def as usize].contains(cd));
-                    if identity
-                        && flat_unifiable(&query_lanes, &edge.lanes)
-                        && !next.contains(&edge.target)
-                    {
-                        next.push(edge.target);
+            // An iterative node is consumed again from each node it reached (C# `Advance`).
+            let mut frontier = active.clone();
+            while !frontier.is_empty() {
+                let mut reached = Vec::new();
+                for node in &frontier {
+                    for edge in &self.nodes[*node].edges {
+                        if !pg_fst::work::consume() {
+                            return Vec::new();
+                        }
+                        let identity = cd == NO_CHAR_DEF
+                            || edge.char_def == cd
+                            || closure
+                                .is_some_and(|rows| rows[edge.char_def as usize].contains(cd));
+                        if identity
+                            && flat_unifiable(&query_lanes, &edge.lanes)
+                            && !next.contains(&edge.target)
+                        {
+                            next.push(edge.target);
+                            reached.push(edge.target);
+                        }
                     }
                 }
+                frontier = if optional && iterative && qi < last {
+                    reached
+                } else {
+                    Vec::new()
+                };
             }
             if optional {
                 for node in &active {

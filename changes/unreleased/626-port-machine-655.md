@@ -1,0 +1,1 @@
+- Unapplying a single-segment deletion rule re-inserts the segment as a Kleene-star node and drops a site that holds only by skipping an optional neighbour, as sillsdev/machine#655 does: analysis cost falls on long words, and a root that needs several stacked copies of the deleted segment is now found (#626).

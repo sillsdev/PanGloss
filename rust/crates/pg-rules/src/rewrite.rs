@@ -51,6 +51,8 @@ pub(crate) struct MutNode {
     pub(crate) generated_full: Vec<u32>,
     pub(crate) unresolved_variables: Vec<u32>,
     pub(crate) optional: bool,
+    /// C# `Annotation.IsIterative`: an optional node a later match may consume repeatedly.
+    pub(crate) iterative: bool,
     /// C# `Annotation.FeatureStruct[Deletion] == Deleted` (synthesis narrow marks then filters).
     pub(crate) deleted: bool,
     /// C# `Modified == Dirty` — set after a node is (un)rewritten so the iterative matcher, whose
@@ -167,6 +169,7 @@ impl MutShape {
                 generated_full: s.generated_full_features(i).collect(),
                 unresolved_variables: s.unresolved_variable_features(i).collect(),
                 optional: s.flags(i).is_optional(),
+                iterative: s.flags(i).is_iterative(),
                 deleted: false,
                 dirty: false,
                 input_key: Some(2 * i as u32),
@@ -264,22 +267,14 @@ impl MutShape {
             let mut m = ShapeBuilder::from_shape(&shape);
             for idx in optional_positions {
                 let n = interior[idx - 1];
+                let flags = NodeFlags(
+                    NodeFlags::OPTIONAL | if n.iterative { NodeFlags::ITERATIVE } else { 0 },
+                );
                 m.delete(idx);
                 if n.char_def == pg_shape::NO_CHAR_DEF {
-                    m.insert_with_set(
-                        idx,
-                        NodeFlags(NodeFlags::OPTIONAL),
-                        &n.lanes,
-                        n.cd_set.clone(),
-                    );
+                    m.insert_with_set(idx, flags, &n.lanes, n.cd_set.clone());
                 } else {
-                    m.insert(
-                        idx,
-                        NodeKind::Segment,
-                        n.char_def,
-                        NodeFlags(NodeFlags::OPTIONAL),
-                        &n.lanes,
-                    );
+                    m.insert(idx, NodeKind::Segment, n.char_def, flags, &n.lanes);
                 }
                 m.set_generated_full(idx, &n.generated_full);
                 m.set_unresolved_variables(idx, &n.unresolved_variables);
@@ -312,7 +307,7 @@ impl MutShape {
             match n.kind {
                 NodeKind::Segment => {
                     let seg = if n.optional {
-                        Segment::optional(lanes)
+                        Segment::optional(lanes).with_iterative(n.iterative)
                     } else {
                         Segment::new(lanes)
                     };
@@ -3325,6 +3320,49 @@ fn ana_feature(
 
 // Narrow: deletion (RHS empty) / narrowing / expansion.
 
+/// C# `RewriteRuleSpec.RedundantMatch` for the gap after `gap` segments: the match holds only by skipping an optional neighbour, and the gap on the other side of that neighbour builds the same candidate. Tried with the neighbour mandatory; a match that carries variable bindings is never redundant.
+fn redundant_deletion_gap(
+    g: &Grammar,
+    segs: &mut [Segment],
+    gap: usize,
+    left: &Option<EnvFst>,
+    right: &Option<EnvFst>,
+) -> bool {
+    // Whether `node` is optional and the environment on `side` fails once it is mandatory.
+    let fails_mandatory = |segs: &mut [Segment], node: usize, side_left: bool| -> bool {
+        let env = if side_left { left } else { right };
+        if env.is_none() || !segs[node].optional {
+            return false;
+        }
+        segs[node].optional = false;
+        let holds = if side_left {
+            environment_bindings(
+                g,
+                segs,
+                node + 1,
+                node + 1,
+                left,
+                &None,
+                Bindings::default(),
+            )
+        } else {
+            environment_bindings(g, segs, node, node, &None, right, Bindings::default())
+        };
+        segs[node].optional = true;
+        holds.is_none()
+    };
+    if gap > 0 && fails_mandatory(segs, gap - 1, true) {
+        return true;
+    }
+    if gap >= segs.len() {
+        return false;
+    }
+    // The right test runs after the left environment matched, so left bindings suppress it.
+    let left_binds = environment_bindings(g, segs, gap, gap, left, &None, Bindings::default())
+        .is_none_or(|b| !b.is_empty());
+    !left_binds && fails_mandatory(segs, gap, false) && !fails_mandatory(segs, gap, true)
+}
+
 /// The empty-RHS branch of C#'s narrowing analysis: match a single site node, then re-insert the LHS segments as **optional** after it; sites are collected against the un-mutated shape and applied descending.
 fn ana_narrow_deletion(
     g: &Grammar,
@@ -3339,21 +3377,28 @@ fn ana_narrow_deletion(
         sr.rhs.nodes.is_empty(),
         "ana_narrow_deletion is the IsTargetEmpty branch only"
     );
-    let lhs_nodes: Vec<MutNode> = rule
+    let mut lhs_nodes: Vec<MutNode> = rule
         .lhs
         .nodes
         .iter()
         .map(|n| with_class_identity(g, table, n, new_seg_node(g, table, n, true))) // re-inserted deleted segment is OPTIONAL
         .collect();
+    // C# `RewriteRuleSpec._removeRedundantDeletionMatches`/`_useKleeneStar`: an empty target of exactly one segment.
+    let kleene = lhs_nodes.len() == 1;
+    for node in &mut lhs_nodes {
+        node.iterative = kleene;
+    }
 
     // Sites: gaps after each segment node where the (deleted) LHS could sit and both environments hold; insertion goes after the site node.
     let lhs_vars = pattern_var_occurrences(&rule.lhs);
-    let (segs, node_of) = ms.segs(false);
+    let (mut segs, node_of) = ms.segs(false);
     let mut sites: Vec<(usize, Bindings)> = Vec::new(); // shape node index after which to insert
 
     // The word-initial gap is a real site: C#'s substitute pattern matches the left anchor (node 0, here) and inserts right after it; without this a word-initial deletion can't be re-inserted.
     if let Some(bindings) = environment_bindings(g, &segs, 0, 0, left, right, Bindings::default()) {
-        sites.push((0, bindings));
+        if !(kleene && redundant_deletion_gap(g, &mut segs, 0, left, right)) {
+            sites.push((0, bindings));
+        }
     }
     for (site, &node) in node_of.iter().enumerate() {
         if !pg_fst::work::consume() {
@@ -3361,6 +3406,21 @@ fn ana_narrow_deletion(
         }
         let left_end = site + 1; // context up to and including the site node
         let right_start = site + 1;
+        if kleene
+            && environment_bindings(
+                g,
+                &segs,
+                left_end,
+                right_start,
+                left,
+                right,
+                Bindings::default(),
+            )
+            .is_some()
+            && redundant_deletion_gap(g, &mut segs, left_end, left, right)
+        {
+            continue;
+        }
         if let Some(bindings) = environment_bindings(
             g,
             &segs,
@@ -3905,6 +3965,7 @@ fn new_seg_node_dirty(
         generated_full: generated_full_of(g, table, node),
         unresolved_variables: Vec::new(),
         optional,
+        iterative: false,
         deleted: false,
         dirty,
         input_key: None,

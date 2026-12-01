@@ -443,6 +443,18 @@ impl Shape {
         self.flags[i]
     }
 
+    /// This shape with every Kleene-star mark cleared, or `None` when it has none. C# loses the mark on `Shape.Clone`, because `ShapeNode.Clone` copies only `Optional`.
+    pub fn without_iterative(&self) -> Option<Shape> {
+        if !self.flags.iter().any(|f| f.is_iterative()) {
+            return None;
+        }
+        let mut b = ShapeBuilder::from_shape(self);
+        for f in &mut b.flags {
+            f.0 &= !NodeFlags::ITERATIVE;
+        }
+        Some(b.freeze())
+    }
+
     /// Lanes-per-node (`W`). Zero for a shape built without a feature matrix.
     #[inline]
     pub fn feat_width(&self) -> u32 {

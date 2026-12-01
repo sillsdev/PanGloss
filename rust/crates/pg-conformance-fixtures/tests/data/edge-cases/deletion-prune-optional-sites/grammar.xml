@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<!-- Synthetic. Three deletion rules over a trigger segment X that a later rule deletes, so analysis inserts
+     optional X nodes everywhere before the earlier rules are un-applied:
+       prDelB   b -> 0 / C _ C        (iterative; consonant contexts, X is -cons so it is not a context consonant)
+       prSimP   p -> 0 / V _  and  p -> 0 / C _   (simultaneous; subrule 2 reads the p subrule 1 deletes)
+       prDelI   i -> 0 / n _ V        (iterative left to right; two i's in a row both delete, so root kaniia surfaces as kana)
+       prTrig   X -> 0                (the trigger of suffix -Xi is not pronounced)
+     Pins that skipping a deletion site that holds only by stepping over a present optional node loses no analysis. -->
+<HermitCrabInput>
+  <Language>
+    <Name>DeletionPruneOptionalSites</Name>
+    <PartsOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <PhonologicalFeatureSystem>
+      <SymbolicFeature id="fCons"><Name>cons</Name><Symbols><Symbol id="consP">+</Symbol><Symbol id="consM">-</Symbol></Symbols></SymbolicFeature>
+      <SymbolicFeature id="fPlace"><Name>place</Name><Symbols><Symbol id="plB">lab</Symbol><Symbol id="plC">cor</Symbol><Symbol id="plV">vel</Symbol><Symbol id="plN">none</Symbol><Symbol id="plG">glo</Symbol></Symbols></SymbolicFeature>
+      <SymbolicFeature id="fNas"><Name>nas</Name><Symbols><Symbol id="nasP">+</Symbol><Symbol id="nasM">-</Symbol></Symbols></SymbolicFeature>
+      <SymbolicFeature id="fTrig"><Name>trig</Name><Symbols><Symbol id="trigP">+</Symbol><Symbol id="trigM">-</Symbol></Symbols></SymbolicFeature>
+    </PhonologicalFeatureSystem>
+    <CharacterDefinitionTable id="t">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations><FeatureValue feature="fCons" symbolValues="consM" /><FeatureValue feature="fTrig" symbolValues="trigM" /><FeatureValue feature="fPlace" symbolValues="plN" /><FeatureValue feature="fNas" symbolValues="nasM" /></SegmentDefinition>
+        <SegmentDefinition id="cI"><Representations><Representation>i</Representation></Representations><FeatureValue feature="fCons" symbolValues="consM" /><FeatureValue feature="fTrig" symbolValues="trigM" /><FeatureValue feature="fPlace" symbolValues="plC" /><FeatureValue feature="fNas" symbolValues="nasM" /></SegmentDefinition>
+        <SegmentDefinition id="cX"><Representations><Representation>X</Representation></Representations><FeatureValue feature="fCons" symbolValues="consM" /><FeatureValue feature="fTrig" symbolValues="trigP" /><FeatureValue feature="fPlace" symbolValues="plN" /><FeatureValue feature="fNas" symbolValues="nasM" /></SegmentDefinition>
+        <SegmentDefinition id="cB"><Representations><Representation>b</Representation></Representations><FeatureValue feature="fCons" symbolValues="consP" /><FeatureValue feature="fTrig" symbolValues="trigM" /><FeatureValue feature="fPlace" symbolValues="plB" /><FeatureValue feature="fNas" symbolValues="nasM" /></SegmentDefinition>
+        <SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations><FeatureValue feature="fCons" symbolValues="consP" /><FeatureValue feature="fTrig" symbolValues="trigM" /><FeatureValue feature="fPlace" symbolValues="plV" /><FeatureValue feature="fNas" symbolValues="nasM" /></SegmentDefinition>
+        <SegmentDefinition id="cN"><Representations><Representation>n</Representation></Representations><FeatureValue feature="fCons" symbolValues="consP" /><FeatureValue feature="fTrig" symbolValues="trigM" /><FeatureValue feature="fPlace" symbolValues="plC" /><FeatureValue feature="fNas" symbolValues="nasP" /></SegmentDefinition>
+        <SegmentDefinition id="cP"><Representations><Representation>p</Representation></Representations><FeatureValue feature="fCons" symbolValues="consP" /><FeatureValue feature="fTrig" symbolValues="trigM" /><FeatureValue feature="fPlace" symbolValues="plG" /><FeatureValue feature="fNas" symbolValues="nasM" /></SegmentDefinition>
+        <SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations><FeatureValue feature="fCons" symbolValues="consP" /><FeatureValue feature="fTrig" symbolValues="trigM" /><FeatureValue feature="fPlace" symbolValues="plC" /><FeatureValue feature="fNas" symbolValues="nasM" /></SegmentDefinition>
+      </SegmentDefinitions>
+      <BoundaryDefinitions><BoundaryDefinition id="bnd"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="any"><Name>Any</Name></FeatureNaturalClass>
+      <FeatureNaturalClass id="ncC"><Name>ncC</Name><FeatureValue feature="fCons" symbolValues="consP" /><FeatureValue feature="fTrig" symbolValues="trigM" /></FeatureNaturalClass>
+      <SegmentNaturalClass id="ncN"><Name>n</Name><Segment segment="cN" /></SegmentNaturalClass>
+      <FeatureNaturalClass id="ncV"><Name>ncV</Name><FeatureValue feature="fCons" symbolValues="consM" /><FeatureValue feature="fTrig" symbolValues="trigM" /></FeatureNaturalClass>
+    </NaturalClasses>
+    <PhonologicalRuleDefinitions>
+      <PhonologicalRule id="prDelB"><Name>prDelB</Name><PhoneticInput><PhoneticSequence><Segment segment="cB" /></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput /><Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncC" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncC" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+      <PhonologicalRule id="prSimP" multipleApplicationOrder="simultaneous"><Name>prSimP</Name><PhoneticInput><PhoneticSequence><Segment segment="cP" /></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput /><Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncV" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment></PhonologicalSubrule><PhonologicalSubrule><PhoneticOutput /><Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncC" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+      <PhonologicalRule id="prDelI"><Name>prDelI</Name><PhoneticInput><PhoneticSequence><Segment segment="cI" /></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput /><Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncN" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncV" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+      <PhonologicalRule id="prTrig"><Name>prTrig</Name><PhoneticInput><PhoneticSequence><Segment segment="cX" /></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput /></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+    </PhonologicalRuleDefinitions>
+    <Strata>
+      <Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="sufX sufB" phonologicalRules="prDelB prSimP prDelI prTrig">
+        <Name>S0</Name>
+        <MorphologicalRuleDefinitions>
+        <MorphologicalRule id="sufX" requiredPartsOfSpeech="n"><Name>sufX</Name><MorphologicalSubrules><MorphologicalSubrule id="sufXs"><MorphologicalInput><PhoneticSequence id="sufXin"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="sufXin" /><InsertSegments><PhoneticShape>Xi</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><MorphemeId>SUFX</MorphemeId></MorphologicalRule>
+        <MorphologicalRule id="sufB" requiredPartsOfSpeech="n"><Name>sufB</Name><MorphologicalSubrules><MorphologicalSubrule id="sufBs"><MorphologicalInput><PhoneticSequence id="sufBin"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="sufBin" /><InsertSegments><PhoneticShape>btik</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><MorphemeId>SUFB</MorphemeId></MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+        <LexicalEntry id="er1" partOfSpeech="n"><Allomorphs><Allomorph id="ar1"><PhoneticShape>kanta</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R1</MorphemeId></LexicalEntry>
+        <LexicalEntry id="er2" partOfSpeech="n"><Allomorphs><Allomorph id="ar2"><PhoneticShape>kanbta</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R2</MorphemeId></LexicalEntry>
+        <LexicalEntry id="er3" partOfSpeech="n"><Allomorphs><Allomorph id="ar3"><PhoneticShape>kan</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R3</MorphemeId></LexicalEntry>
+        <LexicalEntry id="er4" partOfSpeech="n"><Allomorphs><Allomorph id="ar4"><PhoneticShape>app</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R4</MorphemeId></LexicalEntry>
+        <LexicalEntry id="er6" partOfSpeech="n"><Allomorphs><Allomorph id="ar6"><PhoneticShape>kaniia</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R6</MorphemeId></LexicalEntry>
+        <LexicalEntry id="er7" partOfSpeech="n"><Allomorphs><Allomorph id="ar7"><PhoneticShape>kania</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R7</MorphemeId></LexicalEntry>
+        <LexicalEntry id="er5" partOfSpeech="n"><Allomorphs><Allomorph id="ar5"><PhoneticShape>tapa</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R5</MorphemeId></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>

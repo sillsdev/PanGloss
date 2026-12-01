@@ -243,7 +243,13 @@ impl RootAllomorphTrie {
         let segs = shape_search_segments(shape, table_ref, self.feat_width);
         // Only a featureless segment has a StrRep in C# (`CharacterDefinitionTable.cs`), so only there does a node's char-def set constrain unification.
         let idents = self.featureless.then(|| shape_query_identities(shape));
-        self.search_segs_ident(&segs, table_ref.unif_closure_rows(), idents.as_deref())
+        let iterative = shape_iterative_flags(shape);
+        self.search_segs_ident(
+            &segs,
+            table_ref.unif_closure_rows(),
+            idents.as_deref(),
+            Some(&iterative),
+        )
     }
 
     /// Test-only entry point: all segments mandatory, delegates to `Self::search_segs_opt` with `closure = None`.
@@ -301,7 +307,7 @@ impl RootAllomorphTrie {
         segs: &[(u32, Vec<u64>, bool)],
         closure: Option<&[CdBits]>,
     ) -> Vec<(AllomorphId, LexEntryId)> {
-        self.search_segs_ident(segs, closure, None)
+        self.search_segs_ident(segs, closure, None, None)
     }
 
     /// `search_segs_opt` with, per query segment, an optional char-def set that a `NO_CHAR_DEF` query node is limited to.
@@ -310,6 +316,7 @@ impl RootAllomorphTrie {
         segs: &[(u32, Vec<u64>, bool)],
         closure: Option<&[CdBits]>,
         idents: Option<&[Option<CdBits>]>,
+        iterative: Option<&[bool]>,
     ) -> Vec<(AllomorphId, LexEntryId)> {
         let mut active: Vec<usize> = vec![0];
         for (qi, (cd, lanes, optional)) in segs.iter().enumerate() {
@@ -318,23 +325,31 @@ impl RootAllomorphTrie {
                 return Vec::new();
             }
             let mut next: Vec<usize> = Vec::new();
-            // Consume branch: follow every matching edge (see `Self::edge_matches`).
-            for &node in &active {
-                for e in &self.nodes[node].edges {
-                    if !pg_fst::work::consume() {
-                        return Vec::new();
-                    }
-                    if !Self::edge_matches(e, *cd, lanes, closure) {
-                        continue;
-                    }
-                    if ident.is_some_and(|q| !Self::edge_in_identity(e, q, closure)) {
-                        IDENTITY_REFUSALS.with(|c| c.set(c.get() + 1));
-                        continue;
-                    }
-                    if !next.contains(&e.target) {
-                        next.push(e.target);
+            // Consume branch: follow every matching edge (see `Self::edge_matches`); an iterative node is consumed again from each node it reached (C# `Advance` keeps the annotation after an arc to another state).
+            let mut frontier: Vec<usize> = active.clone();
+            // C# `Advance` re-adds the annotation only when another annotation follows it.
+            let repeat = *optional && qi + 1 < segs.len() && iterative.is_some_and(|it| it[qi]);
+            while !frontier.is_empty() {
+                let mut reached: Vec<usize> = Vec::new();
+                for &node in &frontier {
+                    for e in &self.nodes[node].edges {
+                        if !pg_fst::work::consume() {
+                            return Vec::new();
+                        }
+                        if !Self::edge_matches(e, *cd, lanes, closure) {
+                            continue;
+                        }
+                        if ident.is_some_and(|q| !Self::edge_in_identity(e, q, closure)) {
+                            IDENTITY_REFUSALS.with(|c| c.set(c.get() + 1));
+                            continue;
+                        }
+                        if !next.contains(&e.target) {
+                            next.push(e.target);
+                            reached.push(e.target);
+                        }
                     }
                 }
+                frontier = if repeat { reached } else { Vec::new() };
             }
             // Skip branch (optional only): the trie position carries forward unchanged.
             if *optional {
@@ -550,6 +565,14 @@ thread_local! {
 /// Counts actual trie searches: cache hits do not traverse edges or increment this diagnostic.
 pub fn take_identity_refusals() -> u64 {
     IDENTITY_REFUSALS.with(|c| c.replace(0))
+}
+
+/// Per `Segment` node of `shape`, whether it is a Kleene-star node, aligned with `shape_search_segments`.
+fn shape_iterative_flags(shape: &Shape) -> Vec<bool> {
+    (0..shape.len())
+        .filter(|&i| shape.kind(i) == NodeKind::Segment)
+        .map(|i| shape.flags(i).is_iterative())
+        .collect()
 }
 
 /// Per query segment, the char-defs a char-def-less node is limited to, aligned with `shape_search_segments`.

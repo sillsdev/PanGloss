@@ -129,6 +129,8 @@ pub mod profile {
 pub struct Segment {
     pub lanes: Vec<u64>,
     pub optional: bool,
+    /// C# `Annotation.IsIterative`: an optional segment that a later arc may consume again (a Kleene star).
+    pub iterative: bool,
     /// Features whose full-mask lane was authored with every symbol, not left absent; `UseDefaults` must not replace them. Empty for nearly every segment.
     pub explicit_full: Vec<u32>,
 }
@@ -138,6 +140,7 @@ impl Segment {
         Segment {
             lanes,
             optional: false,
+            iterative: false,
             explicit_full: Vec::new(),
         }
     }
@@ -145,8 +148,14 @@ impl Segment {
         Segment {
             lanes,
             optional: true,
+            iterative: false,
             explicit_full: Vec::new(),
         }
+    }
+    /// Marks the segment a Kleene star: it must already be optional.
+    pub fn with_iterative(mut self, iterative: bool) -> Self {
+        self.iterative = iterative;
+        self
     }
     pub fn with_explicit_full(mut self, explicit_full: Vec<u32>) -> Self {
         self.explicit_full = explicit_full;
@@ -700,7 +709,10 @@ impl<'f> Transduce<'f> {
 
     /// Enumerate only canonical tilings of runs of interchangeable optional segments; the proof and the `run_end`/`arc_ok` contract are in `docs/divergences/130-optional-run-canonical-tilings.md`.
     pub fn interchangeable_runs(mut self, run_end: Vec<u32>, arc_ok: Vec<bool>) -> Self {
-        if self.dir == Direction::LeftToRight && run_end.len() == self.segs.len() {
+        if self.dir == Direction::LeftToRight
+            && run_end.len() == self.segs.len()
+            && !self.segs.iter().any(|s| s.iterative)
+        {
             self.interchange = Some(Interchange { run_end, arc_ok });
         }
         self
@@ -881,8 +893,9 @@ impl<'f> Transduce<'f> {
         if !crate::work::consume() {
             return;
         }
-        let next_index = inst.ann_index + 1; // GetNextNonoverlappingAnnotationIndex, linear
-        let end = self.ann_end(inst.ann_index);
+        let start_ann = inst.ann_index;
+        let next_index = start_ann + 1; // GetNextNonoverlappingAnnotationIndex, linear
+        let end = self.ann_end(start_ann);
         // Borrowed straight from the CSR pool; most arcs have an EMPTY command range, so `Rc::make_mut` deep-copies the shared register scaffold only when an arc genuinely writes.
         // See `docs/research/pg-fst-traverse-design-notes.md` for why finisher command ranges are unaffected.
         let arc_cmds = &self.fst.commands[arc.cmd_lo as usize..arc.cmd_hi as usize];
@@ -923,9 +936,20 @@ impl<'f> Transduce<'f> {
                     cur_results,
                 );
             }
+            // An optional iterative annotation stays available after an arc to another state (C# `Advance`, `startAnn`).
+            let again = {
+                let seg = self.seg(start_ann);
+                (seg.optional && seg.iterative && arc.target as usize != inst.state).then(|| {
+                    let mut again = inst.clone();
+                    again.state = arc.target as usize;
+                    again.ann_index = start_ann;
+                    again
+                })
+            };
             inst.state = arc.target as usize;
             inst.ann_index = next_index;
             out.push(inst);
+            out.extend(again);
         } else {
             let next_offset = self.end_pos();
             if !arc_cmds.is_empty() {
@@ -1203,6 +1227,9 @@ impl<'f> Transduce<'f> {
         let n = self.n();
         if n == 0 {
             return (false, 0);
+        }
+        if self.segs.iter().any(|s| s.iterative) {
+            return (true, 0);
         }
         if self.fst.states.len() > 64 || self.fst.constraints.len() > 64 {
             return (true, 0);
