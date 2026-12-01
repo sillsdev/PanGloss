@@ -915,7 +915,7 @@ mod key_index_tests {
         // grow rehashed with the real hash; look everything up with the real hash
         for x in 0..5_000u32 {
             let k = [x, x ^ 1];
-            let _ = idx.find(&arena, width, &k, hash_key(&k));
+            assert_eq!(idx.find(&arena, width, &k, hash_key(&k)), Some(x));
         }
     }
 }
