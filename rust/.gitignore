@@ -14,6 +14,7 @@ dotnet-harness/**/bin/
 *.tsv
 # ...but conformance fixtures' oracle-generated expectations are tests, not scratch — keep them tracked.
 !/conformance/**/expected.tsv
+!/crates/pg-parse/tests/data/compound-split-skip/expected.tsv
 # The standing calibration set (word-free counts) is a test input, keep it tracked.
 !/tools/calibration/*.counts.tsv
 !/tools/calibration/*.pmc.tsv

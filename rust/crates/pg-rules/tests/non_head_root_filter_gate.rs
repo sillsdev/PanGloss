@@ -486,6 +486,7 @@ fn prefix_answer_skips_each_split_that_ends_outside_it() {
     let (answered, searches) =
         run_with_prefix("kaapa", Some(vec![false, false, true, false, false, false]));
     assert_eq!(answered, unskipped);
+    assert!(!unskipped.is_empty(), "the 'ka' split must survive");
     assert!(every_split > 1, "the word has several splits");
     assert_eq!(
         searches, 1,
