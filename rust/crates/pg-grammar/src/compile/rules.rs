@@ -421,7 +421,7 @@ fn phon_context_nodes(
                 .phoneme_of
                 .get(phoneme)
                 .copied()
-                .ok_or_else(|| format!("unknown phoneme {phoneme:?}"))?;
+                .ok_or_else(|| ctx.unresolved_reference("phoneme", phoneme))?;
             Ok(vec![PatternNode::CharDef(cd)])
         }
         PhonContext::NaturalClass {
@@ -451,7 +451,7 @@ fn phon_context_nodes(
                 .boundary_of
                 .get(marker)
                 .copied()
-                .ok_or_else(|| format!("unknown boundary marker {marker:?}"))?;
+                .ok_or_else(|| ctx.unresolved_reference("boundary marker", marker))?;
             Ok(vec![PatternNode::CharDef(cd)])
         }
         PhonContext::WordBoundary => Ok(Vec::new()),

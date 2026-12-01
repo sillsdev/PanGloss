@@ -280,7 +280,7 @@ fn mk_part_ref(kind: PartKind, idx: u16) -> PartRef {
     }
 }
 
-/// A load error that should drop the current allomorph rather than abort the whole load; `Unsupported` is never a drop, since it must propagate to trigger managed fallback.
+/// An HC XML phonological rule dropped because it names a definition skipped for a duplicate representation.
 fn skipped_for_duplicate(
     pr: &Node,
     kind: &'static str,
@@ -295,6 +295,7 @@ fn skipped_for_duplicate(
     }
 }
 
+/// A load error that should drop the current allomorph rather than abort the whole load; `Unsupported` is never a drop, since it must propagate to trigger managed fallback.
 fn is_droppable(e: &GrammarError) -> bool {
     !matches!(e, GrammarError::Unsupported(_) | GrammarError::Limit { .. })
 }
@@ -335,11 +336,6 @@ fn parse_is_clitic_rule(rule: &Node) -> Result<Option<bool>, GrammarError> {
 
 // Entry point.
 
-/// Load a full HermitCrab XML grammar into the frozen `Grammar` runtime tables.
-///
-/// Faithful port of `XmlLanguageLoader.Load`. Constructs outside the v1 surface lint
-/// `GrammarError::Unsupported`; malformed references (unknown feature/symbol/natural-class ids)
-/// surface `GrammarError::Semantic`; XML errors surface `GrammarError::Xml`.
 /// One warning per character definition an HC XML load skipped for a duplicate representation, with the codes the FieldWorks path uses.
 pub fn char_def_skip_warnings(grammar: &Grammar) -> Vec<pg_snapshot::Warning> {
     use crate::chardef::CharDefKind;
@@ -391,6 +387,11 @@ pub fn char_def_skip_warnings(grammar: &Grammar) -> Vec<pg_snapshot::Warning> {
     warnings
 }
 
+/// Load a full HermitCrab XML grammar into the frozen `Grammar` runtime tables.
+///
+/// Faithful port of `XmlLanguageLoader.Load`. Constructs outside the v1 surface lint
+/// `GrammarError::Unsupported`; malformed references (unknown feature/symbol/natural-class ids)
+/// surface `GrammarError::Semantic`; XML errors surface `GrammarError::Xml`.
 pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
     let (root, spans) = match parse_document(xml) {
         Ok(parsed) => parsed,
