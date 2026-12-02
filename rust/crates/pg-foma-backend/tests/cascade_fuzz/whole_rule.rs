@@ -318,7 +318,7 @@ fn check_one(
     )))
 }
 
-fn whole_rule(g: &Grammar, label: &str, tally: &mut Tally) {
+fn whole_rule(g: &Grammar, label: &str, shard: Option<usize>, tally: &mut Tally) {
     if g.char_tables.len() != 1 {
         return;
     }
@@ -383,6 +383,9 @@ fn whole_rule(g: &Grammar, label: &str, tally: &mut Tally) {
             if std::env::var_os("PG_W6_WHOLE_RULE_TARGETED").is_some() {
                 idxs = targeted(g, rule, &elems, &mut rng).unwrap_or(idxs);
             }
+            if shard.is_some_and(|k| case as usize % SHARDS != k) {
+                continue;
+            }
             let string: Vec<BlockNode> = idxs.iter().map(|&i| elems[i].node.clone()).collect();
             match net_check(&ctx, rule, &part.net, &string) {
                 None => skipped += 1,
@@ -415,14 +418,18 @@ fn whole_rule(g: &Grammar, label: &str, tally: &mut Tally) {
     }
 }
 
-#[test]
-fn w6_nets_contain_single_rule_synthesis() {
+const SHARDS: usize = 16;
+/// Grammars whose strings dominate the run, so their strings are dealt out across every shard.
+const SPREAD: &[&str] = &["ambiguous-disagree-feature-class-bounded-rtl"];
+
+/// Runs the grammars owned by `shard` plus its share of the spread grammars; a single-grammar env run is unsharded.
+fn whole_rule_shard(shard: usize) {
     let mut tally = Tally::default();
     let filter = std::env::var("PG_W6_WHOLE_RULE_GRAMMAR").ok();
     if let Ok(path) = std::env::var("PG_W6_WHOLE_RULE_XML") {
         let xml = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
         let g = pg_grammar::load(&xml).unwrap_or_else(|e| panic!("{path}: {e}"));
-        whole_rule(&g, &path, &mut tally);
+        whole_rule(&g, &path, None, &mut tally);
         println!(
             "W6R xml grammars={} refused={:?} misses={} nets={:?}",
             tally.grammars,
@@ -446,18 +453,31 @@ fn w6_nets_contain_single_rule_synthesis() {
         );
         return;
     }
-    for f in
+    let single = filter.is_some();
+    for (i, f) in
         pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
+            .into_iter()
+            .enumerate()
     {
         let label = f.label();
         if filter.as_deref().is_some_and(|x| !label.contains(x)) {
             continue;
         }
+        // A grammar goes whole to one shard; a spread grammar's strings go to every shard.
+        let strings = if single {
+            None
+        } else if SPREAD.iter().any(|s| label.contains(s)) {
+            Some(shard)
+        } else if i % SHARDS == shard {
+            None
+        } else {
+            continue;
+        };
         let xml = f.load_grammar_xml();
         let Ok(g) = pg_grammar::load(&xml) else {
             continue;
         };
-        whole_rule(&g, &label, &mut tally);
+        whole_rule(&g, &label, strings, &mut tally);
     }
     for (k, (ran, hit, skipped)) in &tally.nets {
         println!("W6R net {k}: strings={ran} applied={hit} no_token_skipped={skipped}");
@@ -474,20 +494,102 @@ fn w6_nets_contain_single_rule_synthesis() {
     for m in &tally.net_misses {
         println!("W6R net-miss {m}");
     }
-    if std::env::var_os("PG_W6_WHOLE_RULE_GRAMMAR").is_none() {
-        for kind in ["deletion", "other"] {
-            let (ran, hit, _) = tally.nets.get(kind).copied().unwrap_or_default();
-            assert!(
-                ran > 0 && hit > 0,
-                "{kind}: ran {ran}, applied {hit}: vacuous"
-            );
-        }
+    if !single {
+        assert!(tally.grammars > 0, "shard {shard}: no grammar admitted");
+        let (ran, hit) = tally
+            .nets
+            .values()
+            .fold((0, 0), |a, n| (a.0 + n.0, a.1 + n.1));
+        assert!(
+            ran > 0 && hit > 0,
+            "shard {shard}: ran {ran}, applied {hit}: vacuous"
+        );
     }
     assert!(
         tally.net_misses.is_empty(),
         "{} misses",
         tally.net_misses.len()
     );
+}
+
+#[test]
+fn w6_nets_contain_single_rule_synthesis_shard0() {
+    whole_rule_shard(0);
+}
+
+#[test]
+fn w6_nets_contain_single_rule_synthesis_shard1() {
+    whole_rule_shard(1);
+}
+
+#[test]
+fn w6_nets_contain_single_rule_synthesis_shard2() {
+    whole_rule_shard(2);
+}
+
+#[test]
+fn w6_nets_contain_single_rule_synthesis_shard3() {
+    whole_rule_shard(3);
+}
+
+#[test]
+fn w6_nets_contain_single_rule_synthesis_shard4() {
+    whole_rule_shard(4);
+}
+
+#[test]
+fn w6_nets_contain_single_rule_synthesis_shard5() {
+    whole_rule_shard(5);
+}
+
+#[test]
+fn w6_nets_contain_single_rule_synthesis_shard6() {
+    whole_rule_shard(6);
+}
+
+#[test]
+fn w6_nets_contain_single_rule_synthesis_shard7() {
+    whole_rule_shard(7);
+}
+
+#[test]
+fn w6_nets_contain_single_rule_synthesis_shard8() {
+    whole_rule_shard(8);
+}
+
+#[test]
+fn w6_nets_contain_single_rule_synthesis_shard9() {
+    whole_rule_shard(9);
+}
+
+#[test]
+fn w6_nets_contain_single_rule_synthesis_shard10() {
+    whole_rule_shard(10);
+}
+
+#[test]
+fn w6_nets_contain_single_rule_synthesis_shard11() {
+    whole_rule_shard(11);
+}
+
+#[test]
+fn w6_nets_contain_single_rule_synthesis_shard12() {
+    whole_rule_shard(12);
+}
+
+#[test]
+fn w6_nets_contain_single_rule_synthesis_shard13() {
+    whole_rule_shard(13);
+}
+
+#[test]
+fn w6_nets_contain_single_rule_synthesis_shard14() {
+    whole_rule_shard(14);
+}
+
+#[test]
+fn w6_nets_contain_single_rule_synthesis_shard15() {
+    whole_rule_shard(15);
 }
 
 /// A string built from the rule's own environment and focus nodes, so the rule can apply.

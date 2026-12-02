@@ -72,12 +72,3 @@ success-output = "immediate"
 # caller passes `--profile census` explicitly, so every ordinary run keeps the 10-minute bound.
 [profile.census]
 slow-timeout = { period = "60s", terminate-after = 30 }
-
-# The whole-rule differential checks every conformance rule against HC by exact composition; one test, ~15 min under load.
-[[profile.default.overrides]]
-filter = "test(w6_nets_contain_single_rule_synthesis)"
-slow-timeout = { period = "60s", terminate-after = 30 }
-
-[[profile.ci.overrides]]
-filter = "test(w6_nets_contain_single_rule_synthesis)"
-slow-timeout = { period = "60s", terminate-after = 30 }
