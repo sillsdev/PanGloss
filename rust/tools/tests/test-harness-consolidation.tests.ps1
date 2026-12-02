@@ -35,6 +35,8 @@ $crateSpecs = @(
     @{
         Name = 'pg-foma'
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-foma'
+        MinTargets = 10
+        MaxTargets = 10
         ExpectedSourceNames = @(
             'all_fixtures_foma_analyzer_new_no_panic.rs'
             'candidate_filter_passes.rs'
@@ -147,6 +149,8 @@ $crateSpecs = @(
     @{
         Name = 'pg-parse'
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-parse'
+        MinTargets = 4
+        MaxTargets = 4
         ExpectedSourceNames = @(
             'adhoc_affix_copies.rs'
             'adhoc_allomorph_copies.rs'
@@ -228,6 +232,8 @@ $crateSpecs = @(
     @{
         Name = 'pg-rules'
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-rules'
+        MinTargets = 5
+        MaxTargets = 5
         ExpectedSourceNames = @(
             'alpha_gate.rs'
             'analysis_syn_fs_gate.rs'
@@ -258,6 +264,8 @@ $crateSpecs = @(
     @{
         Name = 'pg-assess'
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-assess'
+        MinTargets = 1
+        MaxTargets = 1
         ExpectedSourceNames = @(
             'certification_ledger.rs'
             'duplicate_count_determinism.rs'
@@ -268,6 +276,8 @@ $crateSpecs = @(
     @{
         Name = 'pg-cli'
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-cli'
+        MinTargets = 4
+        MaxTargets = 4
         ExpectedSourceNames = @(
             'agent_docs_resolve_gate.rs'
             'analyze_text_cli.rs'
@@ -324,6 +334,8 @@ $crateSpecs = @(
     @{
         Name = 'pg-conformance-fixtures'
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-conformance-fixtures'
+        MinTargets = 1
+        MaxTargets = 1
         ExpectedSourceNames = @(
             'build_command_contract.rs'
             'case_set_schema.rs'
@@ -333,6 +345,8 @@ $crateSpecs = @(
     @{
         Name = 'pg-ffi'
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-ffi'
+        MinTargets = 2
+        MaxTargets = 2
         ExpectedSourceNames = @(
             'abort_safety.rs'
             'ffi_transport_parity.rs'
@@ -346,6 +360,8 @@ $crateSpecs = @(
     @{
         Name = 'pg-fwdata'
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-fwdata'
+        MinTargets = 1
+        MaxTargets = 1
         ExpectedSourceNames = @(
             'compile_real_projects_gate.rs'
             'fixture_tests.rs'
@@ -359,6 +375,8 @@ $crateSpecs = @(
     @{
         Name = 'pg-grammar'
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-grammar'
+        MinTargets = 1
+        MaxTargets = 1
         ExpectedSourceNames = @(
             'affix_max_applications.rs'
             'circumfix_conditioning_parity.rs'
@@ -376,6 +394,8 @@ $crateSpecs = @(
     @{
         Name = 'pg-lexicon'
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-lexicon'
+        MinTargets = 1
+        MaxTargets = 1
         ExpectedSourceNames = @(
             'analysis_orchestration.rs'
             'class_catalog.rs'
@@ -387,6 +407,8 @@ $crateSpecs = @(
     @{
         Name = 'pg-realize'
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-realize'
+        MinTargets = 1
+        MaxTargets = 1
         ExpectedSourceNames = @(
             'n0_gloss_gate.rs'
             'n1_ir_gate.rs'
@@ -402,8 +424,9 @@ foreach ($spec in $crateSpecs) {
     $cargoToml = Get-Content -Raw -LiteralPath $manifestPath
     $targets = @(Get-TestTargets $cargoToml)
 
-    Test-Case "$($spec.Name) declares explicit integration-test targets" {
-        Assert-True ($targets.Count -ge 1) 'Cargo manifest has no explicit [[test]] targets'
+    Test-Case "$($spec.Name) declares its explicit integration-test target range" {
+        Assert-True ($targets.Count -ge $spec.MinTargets -and $targets.Count -le $spec.MaxTargets) `
+            "expected $($spec.MinTargets)–$($spec.MaxTargets) explicit [[test]] targets, got $($targets.Count)"
         Assert-True ($cargoToml -match '(?ms)^\[package\]\s*(?:(?!^\[).)*?^autotests\s*=\s*false\s*$') `
             'Cargo must disable implicit integration-test discovery'
     }
