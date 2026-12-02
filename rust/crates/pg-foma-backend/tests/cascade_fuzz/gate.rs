@@ -83,6 +83,8 @@ impl Candidate for PlainHc {
 pub struct GateConfig {
     pub start: u64,
     pub seeds: u64,
+    /// The distance between consecutive seeds: 1 for a range, 8 for the one-eighth sample of a small run.
+    pub stride: u64,
     pub random_strings: usize,
     pub word_cap: usize,
     pub t2_words_per_grammar: usize,
@@ -98,7 +100,8 @@ impl GateConfig {
         let num = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
         let mut cfg = GateConfig {
             start: num("CASCADE_FUZZ_START").unwrap_or(0),
-            seeds: num("CASCADE_FUZZ_SEEDS").unwrap_or(250),
+            seeds: num("CASCADE_FUZZ_SEEDS").unwrap_or(FULL_SEEDS),
+            stride: 1,
             random_strings: 24,
             word_cap: 160,
             t2_words_per_grammar: 6,
@@ -113,7 +116,36 @@ impl GateConfig {
         }
         cfg
     }
+
+    /// `from_env` for the fuzz sweeps that scale with `PANGLOSS_FUZZ_SCALE`: the full seed count at
+    /// `full`, every eighth seed at `small`, the offset picked by the commit named after `small@`.
+    /// An explicit `CASCADE_FUZZ_SEEDS`, `CASCADE_FUZZ_START` or `CASCADE_FUZZ_REPLAY` still wins.
+    pub fn from_env_scaled() -> GateConfig {
+        let mut cfg = GateConfig::from_env();
+        let explicit = [
+            "CASCADE_FUZZ_SEEDS",
+            "CASCADE_FUZZ_START",
+            "CASCADE_FUZZ_REPLAY",
+        ]
+        .iter()
+        .any(|n| std::env::var_os(n).is_some());
+        if !explicit {
+            let window = super::fuzz_scale().seed_window(FULL_SEEDS);
+            cfg.start = window.start;
+            cfg.seeds = window.len;
+            cfg.stride = window.stride;
+        }
+        cfg
+    }
+
+    /// Whether this run has the full seed count, the only one the coverage floors are valid for.
+    pub fn is_full(&self) -> bool {
+        self.seeds >= FULL_SEEDS
+    }
 }
+
+/// The seed count of a full sweep.
+pub const FULL_SEEDS: u64 = 250;
 
 #[derive(Default, Clone, Debug)]
 pub struct FeatureCount {
@@ -223,7 +255,7 @@ pub fn run<C: Candidate>(
     build: impl Fn(&Generated) -> Result<C, String>,
 ) -> Report {
     let mut report = Report::default();
-    for seed in cfg.start..cfg.start + cfg.seeds {
+    for seed in (0..cfg.seeds).map(|i| cfg.start + i * cfg.stride) {
         let plan = Plan::for_seed(seed);
         let generated = generate(&plan);
         let again = generate(&plan);

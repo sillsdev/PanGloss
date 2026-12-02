@@ -1,4 +1,4 @@
-//! HC single-rule synthesis against the W6 joint nets, by apply-down: set PG_W6_WHOLE_RULE_FULL=1 for the full run, PG_W6_WHOLE_RULE_XML=<grammar.xml> for one grammar.
+//! HC single-rule synthesis against the W6 joint nets, by apply-down: PANGLOSS_FUZZ_SCALE=full (the merge queue) runs every shard, otherwise two of the sixteen; set PG_W6_WHOLE_RULE_FULL=1 for the full run, PG_W6_WHOLE_RULE_XML=<grammar.xml> for one grammar.
 
 use pg_foma::cascade_intersect::phon;
 use pg_foma::cascade_parts::CascadeParts;
@@ -454,6 +454,11 @@ fn whole_rule_shard(shard: usize) {
         return;
     }
     let single = filter.is_some();
+    // PANGLOSS_FUZZ_SCALE: a small run covers two of the sixteen shards (a neighbouring pair, so the two heavy shards 4 and 12 fall in different runs), the commit rotating which.
+    if !single && !crate::cascade_fuzz::fuzz_scale().runs_item(shard / 2) {
+        println!("W6R shard {shard}: skipped at the small fuzz scale");
+        return;
+    }
     for (i, f) in
         pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
             .into_iter()

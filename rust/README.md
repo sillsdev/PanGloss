@@ -104,6 +104,7 @@ Profiles live in `rust/.config/nextest.toml`:
 |---|---|---|
 | `default` | local runs | all failures reported; a test is killed after 10 min (60s period x 10); `pg-worker-containment` tests run one at a time |
 | `ci` | GitHub Actions | `default` plus a JUnit report (`target/nextest/ci/junit.xml`), one process per CPU, no retries |
+| `ci-fst` | the FST job | `ci` without the pg-cli tests the default job already runs (762 duplicates), so each test runs in one job |
 | `census` | `--profile census` | 30 min ceiling for the deliberately long measurement tests |
 
 Rust CI and Release share an explicit `FST build + test (required)` job in
@@ -111,7 +112,11 @@ Rust CI and Release share an explicit `FST build + test (required)` job in
 and `pg-cli` with `pg-cli/foma-tools`, including doctests, against both synthetic fixture roots.
 This reaches the backend scoreboard, faithfulness ratchet, capability and seam gates even though
 the three FST crates are outside `default-members`. Failures fail the workflow; the job uploads
-its own `fst-nextest-junit` artifact. These are finite regression gates, not a claim that every
+its own `fst-nextest-junit` artifact (`target/nextest/ci-fst/junit.xml`). The heavy cascade fuzz sweeps
+(`cascade_w5/w6/w9_fuzz` and the 16 `w6_nets_contain_single_rule_synthesis_shard*` tests) follow
+`PANGLOSS_FUZZ_SCALE`: `full` in the merge queue, otherwise every eighth seed (and two of the 16 shards), the offset set by
+`small@<commit>`. Local runs are small; set `PANGLOSS_FUZZ_SCALE=full` for the whole sweep.
+These are finite regression gates, not a claim that every
 production grammar has zero missing or extra analyses.
 
 The repository currently has no server-side branch protection, required-check setting or rulesets.

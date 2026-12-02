@@ -247,3 +247,37 @@ fn a_refusal_must_name_the_construct() {
 fn t2_restricted_parse_through_the_cascade_confirm() {
     unimplemented!("wire the cascade candidate's `restricted` to confirm_pin_groups, then run `gate::run` with it");
 }
+
+#[test]
+fn the_fuzz_scale_windows_partition_the_full_seed_range() {
+    use cascade_fuzz::{FuzzScale, SeedWindow};
+    assert_eq!(FuzzScale::parse(Some("full")), FuzzScale::Full);
+    assert_eq!(FuzzScale::parse(None), FuzzScale::Small { window: 0 });
+    assert_eq!(
+        FuzzScale::parse(Some("small@0000000f1234")),
+        FuzzScale::Small { window: 7 }
+    );
+    assert_eq!(
+        FuzzScale::Full.seed_window(250),
+        SeedWindow {
+            start: 0,
+            len: 250,
+            stride: 1
+        }
+    );
+    let mut covered = BTreeSet::new();
+    for window in 0..8 {
+        let w = FuzzScale::Small { window }.seed_window(250);
+        assert!((31..=32).contains(&w.len), "{w:?}");
+        let seeds: BTreeSet<u64> = (0..w.len).map(|i| w.start + i * w.stride).collect();
+        assert!(seeds.iter().all(|s| *s < 250), "{w:?}");
+        assert!(covered.is_disjoint(&seeds), "windows overlap: {w:?}");
+        covered.extend(seeds);
+    }
+    assert_eq!(covered, (0..250).collect::<BTreeSet<u64>>());
+    let shards: Vec<_> = (0..16)
+        .filter(|&i| FuzzScale::Small { window: 3 }.runs_item(i / 2))
+        .collect();
+    assert_eq!(shards, vec![6, 7]);
+    assert!((0..16).all(|i| FuzzScale::Full.runs_item(i / 2)));
+}
