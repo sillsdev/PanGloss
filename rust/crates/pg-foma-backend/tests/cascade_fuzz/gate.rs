@@ -172,7 +172,7 @@ impl Report {
             self.kinds_drawn.len(),
             CharKind::ALL.len()
         );
-        for f in Feature::ALL {
+        for f in Feature::ALL.into_iter().chain(Feature::TEMPLATE_EXTRAS) {
             let c = self.per_feature.get(&f).cloned().unwrap_or_default();
             let _ = writeln!(
                 s,
@@ -481,7 +481,7 @@ pub fn check_minimums(cfg: &GateConfig, report: &mut Report) {
     {
         return;
     }
-    for f in Feature::ALL {
+    for f in Feature::ALL.into_iter().chain(Feature::TEMPLATE_EXTRAS) {
         let c = report.per_feature.get(&f).cloned().unwrap_or_default();
         if c.inbound_grammars < cfg.min_inbound_grammars_per_feature {
             report.failures.push(format!(

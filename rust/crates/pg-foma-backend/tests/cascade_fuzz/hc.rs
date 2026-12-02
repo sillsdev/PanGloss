@@ -63,6 +63,7 @@ pub fn morpher<'g>(grammar: &'g Grammar, cfg: &MorpherConfig) -> Morpher<'g> {
         .with_generation_cap(GENERATION_CAP)
         .with_max_stem_count(cfg.max_stem_count)
         .with_merge_equivalent_analyses(cfg.merge_equivalent_analyses)
+        .with_always_enforce_final_templates(cfg.always_enforce_final_templates)
 }
 
 pub fn load(generated: &Generated) -> Result<Grammar, String> {

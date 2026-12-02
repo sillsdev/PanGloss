@@ -146,7 +146,7 @@ fn assert_green(report: &Report) {
 }
 
 /// The switches W5 builds; each must be exercised by grammars and by words HC applied it on.
-const W5_FEATURES: [Feature; 15] = [
+const W5_FEATURES: [Feature; 18] = [
     Feature::BlockCompounding,
     Feature::CompoundTwoAllomorphs,
     Feature::Prefix,
@@ -155,6 +155,9 @@ const W5_FEATURES: [Feature; 15] = [
     Feature::NullAffix,
     Feature::TemplateOptionalSlot,
     Feature::TemplateRequiredSlot,
+    Feature::TemplateSeveralSlots,
+    Feature::TemplateNonFinal,
+    Feature::AlwaysEnforceFinalTemplates,
     Feature::RealizationalRule,
     Feature::RealizationalInRuleList,
     Feature::LinearStratum,
@@ -182,6 +185,16 @@ fn the_cascade_agrees_with_plain_hc_on_the_w5_feature_set() {
                 "{f:?}: {c:?}"
             );
         }
+        // Non-final grammars lose most words, so the generator draws them more often; measured 6 grammars and 60 words.
+        let c = report
+            .per_feature
+            .get(&Feature::TemplateNonFinal)
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            c.inbound_grammars >= 4 && c.applied_words >= 40,
+            "NonFinal: {c:?}"
+        );
         assert!(report.inbound > 0 && report.words_with_analysis > 0);
     }
 }

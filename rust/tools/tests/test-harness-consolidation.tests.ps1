@@ -48,10 +48,10 @@ $crateSpecs = @(
     @{
         Name = 'pg-foma-backend'
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-foma-backend'
-        MinTargets = 11
-        MaxTargets = 11
+        MinTargets = 13
+        MaxTargets = 13
         ExpectedSourceNames = @(
-            'cascade_fuzz_gate.rs', 'cascade_screen_agreement.rs', 'cascade_screen_conformance_gate.rs', 'cascade_sena_recall.rs', 'cascade_w5_fuzz.rs', 'cascade_w6_fuzz.rs', 'free_fluctuation_containment.rs', 'permanent_variant_refusals.rs', 'admission_single_owner_gate.rs', 'advice_catalog_contract.rs',
+            'cascade_fuzz_gate.rs', 'cascade_screen_agreement.rs', 'cascade_screen_conformance_gate.rs', 'cascade_sena_recall.rs', 'cascade_w5_fuzz.rs', 'cascade_w6_fuzz.rs', 'cascade_admission_census.rs', 'cascade_w11_templates.rs', 'free_fluctuation_containment.rs', 'permanent_variant_refusals.rs', 'admission_single_owner_gate.rs', 'advice_catalog_contract.rs',
             'apply_path_refusal_gate.rs', 'backend_accuracy_gate.rs', 'backend_capability_cards_contract.rs',
             'backend_mechanism_graph.rs',
             'backend_optimizer_calibration.rs', 'backend_promoted_fixtures.rs', 'backend_runtime_cache_gate.rs', 'backend_runtime_oracle_bound_gate.rs', 'backend_scoreboard_gate.rs',
