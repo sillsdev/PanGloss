@@ -30,7 +30,9 @@
     pwsh rust/tools/preland.ps1 -Plan    # print each check's gate decision and the pg.ps1 args, run nothing
 
   Exit codes: 0 every check that ran passed; $script:ExitCodePrelandFailed (42) otherwise,
-  including a check that could not run (missing driver, unmatched pin, unresolvable binary).
+  including a check that could not run (missing driver, unmatched pin, unresolvable binary);
+  $script:ExitCodePrelandTimeout (43) when a build-slot or admission wait timed out and nothing failed.
+  The first step is `cargo fmt --all -- --check`, the CI command (pg.ps1 -Mode check applies rustfmt instead).
 #>
 [CmdletBinding()]
 param(
@@ -246,6 +248,56 @@ function Complete-PrelandPg {
     return [PSCustomObject]@{ ExitCode = $Started.Process.ExitCode; Lines = $lines }
 }
 
+function Test-PrelandTimeoutExit {
+    <#
+      .DESCRIPTION
+      Pure: whether a child pg.ps1 exit code means it gave up waiting (build slot, exit 15; host admission, exit 30)
+      rather than a check failing.
+    #>
+    param([int]$ExitCode)
+    return ($ExitCode -eq $script:ExitCodeBuildSlotTimeout -or $ExitCode -eq $script:ExitCodeAdmitTimeout)
+}
+
+function Get-PrelandTimeoutDetail {
+    <#
+      .DESCRIPTION
+      Pure: the summary detail for a check whose pg.ps1 timed out, naming the wait and its duration from the
+      `[pg] timed out after Ns waiting for a <pool> slot` line (or the admission wait).
+    #>
+    param([string[]]$Lines, [int]$ExitCode)
+    foreach ($line in $Lines) {
+        if ($line -match 'timed out after (\d+)s waiting for a (\w+) slot') {
+            return "TIMEOUT: waited $($Matches[1])s for a $($Matches[2]) slot, then gave up (pg.ps1 exit $ExitCode); the check itself did not run to a verdict"
+        }
+    }
+    $what = if ($ExitCode -eq $script:ExitCodeAdmitTimeout) { 'host admission' } else { 'a build slot' }
+    return "TIMEOUT: timed out waiting for $what (pg.ps1 exit $ExitCode); the check itself did not run to a verdict"
+}
+
+function Get-PrelandFmtVerdict {
+    <#
+      .DESCRIPTION
+      Pure: grades `cargo fmt --all -- --check` output. A non-zero exit fails and names the files rustfmt
+      would change (its `Diff in <path>:<line>` lines).
+    #>
+    param([string[]]$Lines, [int]$ExitCode)
+    if ($ExitCode -eq 0) { return [PSCustomObject]@{ Ok = $true; Detail = 'cargo fmt --all -- --check (the CI command) found nothing to change' } }
+    $files = @($Lines | ForEach-Object { if ($_ -match '^Diff in (.+?):\d+') { $Matches[1] } } | Sort-Object -Unique)
+    $named = if ($files.Count -gt 0) { "unformatted: $($files -join ', ')" } else { "exit $ExitCode with no diff lines: $((@($Lines) | Select-Object -First 2) -join ' | ')" }
+    return [PSCustomObject]@{ Ok = $false; Detail = "cargo fmt --all -- --check would change files; run cargo fmt --all and commit ($named)" }
+}
+
+function Get-PrelandExitCode {
+    <#
+      .DESCRIPTION
+      Pure: the preland exit code. Any FAIL is 42; otherwise a TIMEOUT is 43; otherwise 0.
+    #>
+    param([object[]]$Results)
+    if (@($Results | Where-Object { $_.Status -eq 'FAIL' }).Count -gt 0) { return $script:ExitCodePrelandFailed }
+    if (@($Results | Where-Object { $_.Status -eq 'TIMEOUT' }).Count -gt 0) { return $script:ExitCodePrelandTimeout }
+    return 0
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 Assert-ScriptAndCwdAgreeOnWorktree -ScriptRoot $PSScriptRoot
@@ -256,6 +308,14 @@ $results = [System.Collections.Generic.List[object]]::new()
 function Add-Result {
     param([string]$Check, [string]$Status, [double]$Seconds, [string]$Detail, [double]$Queued = 0)
     $results.Add([PSCustomObject]@{ Check = $Check; Status = $Status; Seconds = [math]::Round($Seconds, 1); Queued = [math]::Round($Queued, 1); Detail = $Detail })
+}
+
+function Add-PgResult {
+    param([string]$Check, $Run, [double]$Seconds, [string]$Detail)
+    $queued = Get-SlotWaitSeconds $Run.Lines
+    if ($Run.ExitCode -eq 0) { Add-Result $Check 'PASS' $Seconds $Detail $queued }
+    elseif (Test-PrelandTimeoutExit $Run.ExitCode) { Add-Result $Check 'TIMEOUT' $Seconds (Get-PrelandTimeoutDetail $Run.Lines $Run.ExitCode) $queued }
+    else { Add-Result $Check 'FAIL' $Seconds $Detail $queued }
 }
 
 $changes = Get-PrelandChangedPaths -RepoRoot $repoRoot -Base $Base
@@ -322,25 +382,36 @@ if ($scoreboardGate.Run -or $conformanceGate.Run) {
     }
 }
 
+# CI runs `cargo fmt --all -- --check` in rust/; pg.ps1 -Mode check applies rustfmt instead, so only this step sees an unformatted tree.
+$sw = [Diagnostics.Stopwatch]::StartNew()
+$fmtLines = @(& cargo fmt --all --manifest-path (Join-Path $rustRoot 'Cargo.toml') -- --check 2>&1 | ForEach-Object { "$_" })
+$fmt = Get-PrelandFmtVerdict -Lines $fmtLines -ExitCode $LASTEXITCODE
+if (-not $fmt.Ok) { $fmtLines | Select-Object -First 40 | ForEach-Object { Write-Host $_ } }
+Add-Result 'fmt' $(if ($fmt.Ok) { 'PASS' } else { 'FAIL' }) $sw.Elapsed.TotalSeconds $fmt.Detail
+
 $sw = [Diagnostics.Stopwatch]::StartNew()
 $check = Invoke-PrelandPg -PgArgs @('-Mode', 'check')
-Add-Result 'clippy' $(if ($check.ExitCode -eq 0) { 'PASS' } else { 'FAIL' }) $sw.Elapsed.TotalSeconds "pg.ps1 -Mode check exit $($check.ExitCode)" (Get-SlotWaitSeconds $check.Lines)
+Add-PgResult 'clippy' $check $sw.Elapsed.TotalSeconds "pg.ps1 -Mode check exit $($check.ExitCode)"
 $compiles = ($check.ExitCode -eq 0)
+# A slot timeout stops preland like a failure but is reported as its own cause, so the rest are not blamed on clippy.
+$checkTimedOut = Test-PrelandTimeoutExit $check.ExitCode
+$notRunStatus = if ($checkTimedOut) { 'SKIPPED' } else { 'FAIL' }
+$notRunCause = if ($checkTimedOut) { 'clippy timed out waiting for a build slot (a TIMEOUT, not a check failure)' } else { 'clippy failed' }
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
 if ($compiles) {
     $guards = Invoke-PrelandPg -PgArgs @('-Mode', 'test', '-Package', 'pg-cli', '-TestTarget', 'source_guards')
-    Add-Result 'source-guards' $(if ($guards.ExitCode -eq 0) { 'PASS' } else { 'FAIL' }) $sw.Elapsed.TotalSeconds "CI source and dependency guards exit $($guards.ExitCode)" (Get-SlotWaitSeconds $guards.Lines)
+    Add-PgResult 'source-guards' $guards $sw.Elapsed.TotalSeconds "CI source and dependency guards exit $($guards.ExitCode)"
 } else {
-    Add-Result 'source-guards' 'FAIL' 0 'not attempted: clippy failed'
+    Add-Result 'source-guards' $notRunStatus 0 "not attempted: $notRunCause"
 }
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
 if ($compiles) {
     $manifest = Invoke-PrelandPg -PgArgs @('-Mode', 'test', '-Package', 'pg-cli', '-TestTarget', 'stats_manifest_roundtrip')
-    Add-Result 'stats-manifest' $(if ($manifest.ExitCode -eq 0) { 'PASS' } else { 'FAIL' }) $sw.Elapsed.TotalSeconds "writer/reader compatibility and identity controls exit $($manifest.ExitCode)" (Get-SlotWaitSeconds $manifest.Lines)
+    Add-PgResult 'stats-manifest' $manifest $sw.Elapsed.TotalSeconds "writer/reader compatibility and identity controls exit $($manifest.ExitCode)"
 } else {
-    Add-Result 'stats-manifest' 'FAIL' 0 'not attempted: clippy failed'
+    Add-Result 'stats-manifest' $notRunStatus 0 "not attempted: $notRunCause"
 }
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -348,17 +419,17 @@ if (-not $pgCliGate.Run) {
     Add-Result 'pg-cli-gates' 'SKIPPED' 0 $pgCliGate.Reason
 } elseif ($compiles) {
     $cliGates = Invoke-PrelandPg -PgArgs $script:PgCliGateArgs
-    Add-Result 'pg-cli-gates' $(if ($cliGates.ExitCode -eq 0) { 'PASS' } else { 'FAIL' }) $sw.Elapsed.TotalSeconds "$($pgCliGate.Reason); CI FST features, ci profile exit $($cliGates.ExitCode)" (Get-SlotWaitSeconds $cliGates.Lines)
+    Add-PgResult 'pg-cli-gates' $cliGates $sw.Elapsed.TotalSeconds "$($pgCliGate.Reason); CI FST features, ci profile exit $($cliGates.ExitCode)"
 } else {
-    Add-Result 'pg-cli-gates' 'FAIL' 0 'not attempted: clippy failed'
+    Add-Result 'pg-cli-gates' $notRunStatus 0 "not attempted: $notRunCause"
 }
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
 if ($compiles) {
     $parity = Invoke-PrelandPg -PgArgs @('-Mode', 'test', '-Package', 'pg-analyzer', '-TestTarget', 'wordmaker_parity')
-    Add-Result 'wordmaker-parity' $(if ($parity.ExitCode -eq 0) { 'PASS' } else { 'FAIL' }) $sw.Elapsed.TotalSeconds "pinned reference and negative controls exit $($parity.ExitCode)"
+    Add-PgResult 'wordmaker-parity' $parity $sw.Elapsed.TotalSeconds "pinned reference and negative controls exit $($parity.ExitCode)"
 } else {
-    Add-Result 'wordmaker-parity' 'FAIL' 0 'not attempted: clippy failed'
+    Add-Result 'wordmaker-parity' $notRunStatus 0 "not attempted: $notRunCause"
 }
 
 
@@ -381,10 +452,11 @@ if (-not $conformanceGate.Run) {
 } elseif ($fixtureProblem) {
     Add-Result 'conformance' 'FAIL' 0 $fixtureProblem
 } elseif (-not $compiles) {
-    Add-Result 'conformance' 'FAIL' 0 'not attempted: clippy failed, so pangloss cannot be built'
+    Add-Result 'conformance' $notRunStatus 0 "not attempted: $notRunCause, so pangloss cannot be built"
 } else {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $verdict = $null
+    $timeoutVerdict = $null
     $build = $null
     $driverJobs = if ($Jobs -gt 0) { $Jobs } else { 4 }
     $driver = Find-PinMatchedConformanceDriver -PinCommit $pinCommit -Jobs $driverJobs
@@ -399,7 +471,9 @@ if (-not $conformanceGate.Run) {
             $env:PANGLOSS_EXTRA_ARGS = $previousExtra
         }
         $pangloss = Get-PanglossFromBuildOutput -Lines $build.Lines -RustRoot $rustRoot
-        if ($build.ExitCode -ne 0) {
+        if (Test-PrelandTimeoutExit $build.ExitCode) {
+            $timeoutVerdict = Get-PrelandTimeoutDetail $build.Lines $build.ExitCode
+        } elseif ($build.ExitCode -ne 0) {
             $verdict = "pangloss build failed (pg.ps1 exit $($build.ExitCode))"
         } elseif (-not $pangloss -or -not (Test-Path -LiteralPath $pangloss)) {
             $verdict = "built, but the build output named no pangloss that exists (resolved: '$pangloss')"
@@ -415,7 +489,8 @@ if (-not $conformanceGate.Run) {
             else { $verdict = $graded.Detail }
         }
     }
-    if ($verdict) { Add-Result 'conformance' 'FAIL' $sw.Elapsed.TotalSeconds "$($conformanceGate.Reason); $verdict" $(if ($build) { Get-SlotWaitSeconds $build.Lines } else { 0 }) }
+    if ($timeoutVerdict) { Add-Result 'conformance' 'TIMEOUT' $sw.Elapsed.TotalSeconds $timeoutVerdict (Get-SlotWaitSeconds $build.Lines) }
+    elseif ($verdict) { Add-Result 'conformance' 'FAIL' $sw.Elapsed.TotalSeconds "$($conformanceGate.Reason); $verdict" $(if ($build) { Get-SlotWaitSeconds $build.Lines } else { 0 }) }
 }
 
 if (-not $scoreboardGate.Run) {
@@ -423,13 +498,14 @@ if (-not $scoreboardGate.Run) {
 } elseif ($fixtureProblem) {
     Add-Result 'scoreboard' 'FAIL' 0 $fixtureProblem
 } elseif (-not $compiles) {
-    Add-Result 'scoreboard' 'FAIL' 0 'not attempted: clippy failed'
+    Add-Result 'scoreboard' $notRunStatus 0 "not attempted: $notRunCause"
 } else {
     $run = Complete-PrelandPg -Started $scoreboardRun
     $seconds = $scoreboardSw.Elapsed.TotalSeconds
     $ran = @($run.Lines | Where-Object { $_ -match '1 test run: 1 passed' }).Count -gt 0
     $evidence = @($run.Lines | Where-Object { $_ -match 'but the ratchet says|exclusion set changed|soundness violation|expected `' } | Select-Object -First 3) -join ' | '
-    if ($run.ExitCode -eq 0 -and $ran) { Add-Result 'scoreboard' 'PASS' $seconds $scoreboardGate.Reason (Get-SlotWaitSeconds $run.Lines) }
+    if (Test-PrelandTimeoutExit $run.ExitCode) { Add-Result 'scoreboard' 'TIMEOUT' $seconds (Get-PrelandTimeoutDetail $run.Lines $run.ExitCode) (Get-SlotWaitSeconds $run.Lines) }
+    elseif ($run.ExitCode -eq 0 -and $ran) { Add-Result 'scoreboard' 'PASS' $seconds $scoreboardGate.Reason (Get-SlotWaitSeconds $run.Lines) }
     else { Add-Result 'scoreboard' 'FAIL' $seconds "$($scoreboardGate.Reason); pg.ps1 exit $($run.ExitCode); 1 passed seen: $ran; $evidence" (Get-SlotWaitSeconds $run.Lines) }
 }
 
@@ -458,6 +534,7 @@ foreach ($r in $results) {
     Write-Host ("  {0,-8} {1,-12} {2,7}s  {3}{4}" -f $r.Status, $r.Check, $r.Seconds, $r.Detail, $queued) -ForegroundColor $color
 }
 $failures = @($results | Where-Object { $_.Status -eq 'FAIL' })
-Write-Host ("preland: {0} check(s), {1} failed, {2} skipped, {3}s wall" -f $results.Count, $failures.Count, @($results | Where-Object { $_.Status -eq 'SKIPPED' }).Count, [math]::Round($overall.Elapsed.TotalSeconds, 1)) -ForegroundColor $(if ($failures.Count) { 'Red' } else { 'Green' })
-if ($failures.Count -gt 0) { exit $script:ExitCodePrelandFailed }
-exit 0
+$timeouts = @($results | Where-Object { $_.Status -eq 'TIMEOUT' })
+Write-Host ("preland: {0} check(s), {1} failed, {2} timed out, {3} skipped, {4}s wall" -f $results.Count, $failures.Count, $timeouts.Count, @($results | Where-Object { $_.Status -eq 'SKIPPED' }).Count, [math]::Round($overall.Elapsed.TotalSeconds, 1)) -ForegroundColor $(if ($failures.Count) { 'Red' } elseif ($timeouts.Count) { 'Magenta' } else { 'Green' })
+if ($timeouts.Count -gt 0) { Write-Host 'preland: stopped by a wait timeout, not a check failure; rerun when build slots free up.' -ForegroundColor Magenta }
+exit (Get-PrelandExitCode -Results $results)

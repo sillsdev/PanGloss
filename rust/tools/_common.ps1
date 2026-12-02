@@ -1301,6 +1301,8 @@ $script:ExitCodeAdmitTimeout = 30
 $script:ExitCodeLint = 40
 # -Mode preland: at least one pre-land check failed or could not run.
 $script:ExitCodePrelandFailed = 42
+# -Mode preland: a build-slot or admission wait timed out and no check failed; the wait, not the tree, is what to retry.
+$script:ExitCodePrelandTimeout = 43
 # Comment hygiene found violations or could not run; CI's release gate would refuse the same tree.
 $script:ExitCodeCommentHygiene = 41
 
