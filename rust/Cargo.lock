@@ -788,6 +788,7 @@ dependencies = [
  "pg-featstruct",
  "pg-foma",
  "pg-foma-backend",
+ "pg-foma-runtime",
  "pg-fst",
  "pg-fwdata",
  "pg-grammar",

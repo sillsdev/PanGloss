@@ -313,6 +313,7 @@ $crateSpecs = @(
             'reserved_word_boundary.rs'
             'result_cache_cli.rs'
             'rule_costs_cli.rs'
+            'screen_cli.rs'
             'serve_effects.rs'
             'serve_generate.rs'
             'serve_inventory.rs'

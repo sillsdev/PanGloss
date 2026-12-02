@@ -30,6 +30,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 | `why-not` | first failing constraint | 0.28.0 | `pangloss.whynot` 2, `pangloss.whynot-rows` 1 ([why-not.md](why-not.md)) | M | stable |
 | `analyze-text` | segment text, Language Pack evidence (`--dictionary`, `--max-suggestion-chars`) | 0.17.0 | `pangloss.text-analysis` 3 (`docs/text-analysis-format.md`) | none | experimental |
 | `cost-compare`, `readings-histogram` | compare batch TSVs | 0.13.0 | `pangloss.cost-compare` 1, `pangloss.readings-histogram` 1 | D | experimental |
+| `screen` | FST-only yes/no/undecided per wordform | 0.37.0 | `pangloss.screen` 1, `pangloss.screen-row` 1 ([screen.md](screen.md)); main output `--out <path>`; `--summary-out` | M | experimental |
 | `fst-health`, `fst-verify`, `coverage`, `plan-diagram`, `make-report`, `recipe-optimize` | foma-tools build commands | 0.5.0 to 0.24.0 | `pangloss.fst-health` 11; `pangloss.fst-verify`; main output `--out <path>`; fst-verify `--report-out`; `pangloss.coverage` 4; `pangloss.plan-diagram` 2; `pangloss.backend-report` 7; `pangloss.recipe-optimize-status` 2; fst-verify ([fst-verify.md](fst-verify.md)) | D | experimental |
 | `--describe` | machine-readable surface (the `describe` subcommand was removed) | 0.3.0 | `pangloss.describe` 2 | M (capability gate) | stable |
 | `--version`, `-V` | version | 0.1.0 | text | M | stable |
@@ -54,6 +55,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 | generate | `--request`, `--requests`, `--attested`, `--out`, `--append`, `--max-rows`, `--start-line`, `--trace-all` | 0.29.0 to 0.35.3 | M | stable; `--out`, `--append`, `--max-rows`, `--start-line`, `--trace-all` experimental |
 | analyze-text | `--profile`, `--pack`, `--dictionary`, `--max-suggestion-chars`, `--max-checked-occurrences`, `--max-alternatives`, `--all-readings` | 0.17.0 | none | experimental |
 | dev tooling flags (foma-tools builds) | for `fst-verify`: `--report-out`, `--fst-strategy`, `--fst-auto-order`, `--fst-closure-work`, `--fst-structural-work`, `--fst-structural-bytes`, `--fst-closure-depth`, `--fst-derivation-depth`, `--fst-compound-depth`, `--apply-path-cap`, `--apply-candidate-cap`; `--grammar` (`coverage`); `--threshold`, `--full` (`plan-diagram`); `--policy`, `--allow-unproven` (`make-report`); `--words`, `--targets`, `--counts-out`, `--fit-counts`, `--parse-only`, `--keep-capped` (`cost-calibrate`); `recipe-optimize` (and its hidden child): `--seed`, `--candidates`, `--evaluations`, `--elapsed-ns`, `--build-ns`, `--memory-bytes`, `--confirmation-work`, `--reserve-ns`, `--oracle-work-cap`, `--oracle-liveness-net-ms`, `--oracle-memory-ceiling-bytes`, `--search-all-families` | 0.5.0 to 0.24.0 | D | experimental |
+| screen (foma-tools builds) | `--summary-out`, `--morphemes` | 0.37.0 | M | experimental |
 | why-not | `--expect`, `--expect-guid`, `--expect-json`, `--allomorphs`, `--json` | 0.28.0 | M | stable |
 | stats | `--group`, `--kind`, `--object`, `--stratum`, `--direction`, `--word`, `--top`, `--sort`, `--exclude-censored`, `--wide`, `--by-kind`, `--json`, `--cache`, `--out` | 0.14.0 | M (`--group`, `--json`, `--cache`, `--out`) | stable |
 | readings-histogram | `--grammar`, `--limit` | unreleased | Motif caller planned (#396) | experimental |
@@ -103,6 +105,7 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | readings-histogram | `pangloss.readings-histogram` | 1 | json | |
 | error document | `pangloss.error` | 1 | json | [error.md](error.md) |
 | describe | `pangloss.describe` | 2 | json | this file |
+| screen | `pangloss.screen`, rows `pangloss.screen-row` | 1, 1 | json, jsonl | [screen.md](screen.md) |
 | fst-health, fst-verify, coverage, plan-diagram, backend-report, recipe-optimize-status | `pangloss.<name>` | see `--describe` | json | [fst-verify.md](fst-verify.md) |
 
 ## Exit codes and error codes
@@ -118,6 +121,7 @@ Every command exits by the table in [error.md](error.md): 0 ran (honest non-answ
 | `export-hc-xml` | 0, 1, 2 | `usage`, `bad_request`, plus its typed refusal codes (`snapshot_unreadable`, `affix_process_unsupported`, ...; see `--describe`) |
 | `cost-compare` | 0, 1, 2, 3 | `usage`, `missing_prerequisite`, `internal` |
 | `readings-histogram` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `internal` |
+| `screen` (foma-tools builds) | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `not_implemented`, `output_unwritable`, `internal`; the document is also written to `--summary-out` |
 | `coverage`, `plan-diagram`, `make-report`, `fst-health`, `fst-verify`, `recipe-optimize` (foma-tools builds) | 0, 1, 2 | `coverage`, `plan-diagram`: the shared codes; others none |
 
 A `parse` stopped at a work cap, timeout or invalid word shape exits 0; its verdict is in the data (`--trace --json` document, serve response, batch status column) or, in plain text, the `parse incomplete` note on stderr.

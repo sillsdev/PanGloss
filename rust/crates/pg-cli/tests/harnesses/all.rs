@@ -53,6 +53,9 @@ mod recipe_optimize_continuation;
 mod result_cache_cli;
 #[path = "../rule_costs_cli.rs"]
 mod rule_costs_cli;
+#[cfg(feature = "foma-tools")]
+#[path = "../screen_cli.rs"]
+mod screen_cli;
 #[path = "../serve_effects.rs"]
 mod serve_effects;
 #[path = "../serve_generate.rs"]

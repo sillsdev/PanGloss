@@ -109,6 +109,10 @@ fn dispatch_fst_health(args: &[String]) -> ExitCode {
     dispatch("fst-health", args, crate::fst_health::run_fst_health)
 }
 #[cfg(feature = "foma-tools")]
+fn dispatch_screen(args: &[String]) -> ExitCode {
+    dispatch("screen", args, crate::screen_cmd::run_screen)
+}
+#[cfg(feature = "foma-tools")]
 fn dispatch_fst_verify(args: &[String]) -> ExitCode {
     dispatch("fst-verify", args, crate::fst_verify::run_fst_verify)
 }
@@ -836,6 +840,25 @@ const FACTS_FLAGS: &[FlagSpec] = &[
     },
 ];
 #[cfg(feature = "foma-tools")]
+const SCREEN_FLAGS: &[FlagSpec] = &[
+    out("write the pangloss.screen-row JSONL rows to this path (default stdout)"),
+    FlagSpec {
+        name: "--summary-out",
+        takes_value: true,
+        summary: "write the pangloss.screen summary JSON to this path (required)",
+    },
+    FlagSpec {
+        name: "--morphemes",
+        takes_value: true,
+        summary: "none (default); sets is refused until it is implemented",
+    },
+    FlagSpec {
+        name: "--json",
+        takes_value: false,
+        summary: "on failure also print one pangloss.error document on stdout (it is always written to --summary-out once the paths are valid)",
+    },
+];
+#[cfg(feature = "foma-tools")]
 const FST_HEALTH_FLAGS: &[FlagSpec] = &[
     out("write the health JSON to this path (default stdout)"),
     FlagSpec {
@@ -1479,6 +1502,15 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         positionals: &["grammar"],
         flags: FST_HEALTH_FLAGS,
         handler: dispatch_fst_health,
+    },
+    #[cfg(feature = "foma-tools")]
+    CommandSpec {
+        name: "screen",
+        summary: "Answer yes, no or undecided per wordform of a `wordform<TAB>count` list from the FST alone, never no for a wordform HermitCrab parses (docs/formats/screen.md).",
+        hidden: false,
+        positionals: &["grammar", "wordforms.tsv"],
+        flags: SCREEN_FLAGS,
+        handler: dispatch_screen,
     },
     #[cfg(feature = "foma-tools")]
     CommandSpec {

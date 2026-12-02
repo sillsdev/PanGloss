@@ -129,11 +129,11 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
     use Level::{Experimental, Frozen};
     let d = match flag {
         // Paths
-        "--out" | "--analyses" | "--retire-out" | "--cache" | "--stats-manifest" | "--context"
-        | "--stats" | "--snapshot-out" | "--facts-out" | "--facts-context" | "--profile"
-        | "--grammar" | "--pack" | "--policy" | "--request" | "--requests" | "--attested"
-        | "--realize-map" | "--targets" | "--counts-out" | "--trace-rejections" | "--project"
-        | "--report-out" => PATH,
+        "--out" | "--summary-out" | "--analyses" | "--retire-out" | "--cache"
+        | "--stats-manifest" | "--context" | "--stats" | "--snapshot-out" | "--facts-out"
+        | "--facts-context" | "--profile" | "--grammar" | "--pack" | "--policy" | "--request"
+        | "--requests" | "--attested" | "--realize-map" | "--targets" | "--counts-out"
+        | "--trace-rejections" | "--project" | "--report-out" => PATH,
         "--diagnostics-out" => at(PATH, Experimental),
         "--expect-json" => repeated(PATH),
         "--result-cache" => TEXT,
@@ -184,6 +184,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         "--dictionary" => repeated(TEXT),
         "--fst-auto-order" => TEXT,
         // Enums
+        "--morphemes" => with_default(choice(&["none", "sets"]), "none"),
         "--engine" => with_default(choice(&["hc", "fst"]), "hc"),
         "--prefilter" => with_default(choice(&["auto", "on", "off"]), "off"),
         "--stats-profile" => choice(&["full", "word-only"]),
@@ -263,6 +264,7 @@ pub(crate) fn command_level(command: &str) -> Option<Level> {
         | "cost-compare"
         | "readings-histogram"
         | "fst-health"
+        | "screen"
         | "fst-verify"
         | "coverage"
         | "plan-diagram"
@@ -440,6 +442,13 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
         "fst-verify" => row(&[f::FST_VERIFY, f::DIAGNOSTICS], OK_OR_FAIL, &[], None),
         #[cfg(feature = "foma-tools")]
         "make-report" => row(&[f::DIAGNOSTICS], OK_OR_FAIL, &[], None),
+        #[cfg(feature = "foma-tools")]
+        "screen" => row(
+            &[f::SCREEN_ROWS, f::SCREEN],
+            OK_OR_FAIL,
+            &["usage", "grammar_load_failed", "bad_request", "not_implemented", "output_unwritable", "internal"],
+            Some("pangloss screen grammar.xml wordforms.tsv --out rows.jsonl --summary-out summary.json"),
+        ),
         _ => row(&[], OK_OR_FAIL, &[], None),
     }
 }
