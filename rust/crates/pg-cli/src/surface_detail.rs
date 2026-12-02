@@ -341,7 +341,7 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
                 f::DIAGNOSTICS,
             ],
             OK_OR_FAIL,
-            &[],
+            JSON_ERRORS_GRAMMAR,
             Some("pangloss batch grammar.xml words.txt --out out.tsv --threads 4"),
         ),
         "parse" => row(
@@ -365,13 +365,13 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
         "grammar-health" => row(
             &[f::GRAMMAR_HEALTH, f::COMPILE_ERROR],
             OK_OR_FAIL,
-            &[],
+            JSON_ERRORS_GRAMMAR,
             Some("pangloss grammar-health project.fwdata --out health.json"),
         ),
         "import" => row(
             &[f::SNAPSHOT, f::DIAGNOSTICS],
             OK_OR_FAIL,
-            &[],
+            JSON_ERRORS_GRAMMAR,
             Some("pangloss import project.fwdata --out snapshot.json"),
         ),
         "export-hc-xml" => CommandDetail {
@@ -432,16 +432,16 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
         #[cfg(feature = "foma-tools")]
         "plan-diagram" => row(&[f::PLAN_DIAGRAM, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         #[cfg(feature = "foma-tools")]
-        "fst-health" => row(&[f::FST_HEALTH, f::DIAGNOSTICS], OK_OR_FAIL, &[], None),
-        "analyze-text" => row(&[f::TEXT_ANALYSIS, f::DIAGNOSTICS], OK_OR_FAIL, &[], None),
-        "phonology-examples" => row(&[f::PHONOLOGY_EXAMPLES, f::DIAGNOSTICS], OK_OR_FAIL, &[], None),
+        "fst-health" => row(&[f::FST_HEALTH, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
+        "analyze-text" => row(&[f::TEXT_ANALYSIS, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
+        "phonology-examples" => row(&[f::PHONOLOGY_EXAMPLES, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         #[cfg(feature = "foma-tools")]
-        "recipe-optimize" => row(&[f::BACKEND_REPORT, f::RECIPE_STATUS, f::DIAGNOSTICS], OK_OR_FAIL, &[], None),
-        "generate" => row(&[f::GENERATE_ROWS, f::DIAGNOSTICS], OK_OR_FAIL, &[], None),
+        "recipe-optimize" => row(&[f::BACKEND_REPORT, f::RECIPE_STATUS, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
+        "generate" => row(&[f::GENERATE_ROWS, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         #[cfg(feature = "foma-tools")]
         "fst-verify" => row(&[f::FST_VERIFY, f::DIAGNOSTICS], OK_OR_FAIL, &[], None),
         #[cfg(feature = "foma-tools")]
-        "make-report" => row(&[f::DIAGNOSTICS], OK_OR_FAIL, &[], None),
+        "make-report" => row(&[f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         #[cfg(feature = "foma-tools")]
         "screen" => row(
             &[f::SCREEN_ROWS, f::SCREEN],
@@ -449,6 +449,7 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             &["usage", "grammar_load_failed", "bad_request", "not_implemented", "output_unwritable", "internal"],
             Some("pangloss screen grammar.xml wordforms.tsv --out rows.jsonl --summary-out summary.json"),
         ),
+        "stats-cache" => row(&[], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         _ => row(&[], OK_OR_FAIL, &[], None),
     }
 }

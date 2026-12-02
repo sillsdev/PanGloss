@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use serde_json::{json, Value};
 
-use crate::surface::find_command;
+use crate::surface::{find_command, FlagSpec};
 
 /// `pangloss.error` schema version.
 pub(crate) const SCHEMA_VERSION: u32 = 1;
@@ -197,6 +197,45 @@ impl CliError {
         }
         doc
     }
+}
+
+/// The flag row for commands whose output is not an answer document: `--json` there only asks for the failure as a `pangloss.error` document on stdout, and [`without_failure_json`] removes it before the handler parses its arguments.
+pub(crate) const FAILURE_JSON_FLAG: FlagSpec = FlagSpec {
+    name: "--json",
+    takes_value: false,
+    summary: "on failure print one pangloss.error document on stdout (usage errors included, found before any output path is known); stderr carries the same line",
+};
+
+/// `args` without the bare `--json` the command declares only through [`FAILURE_JSON_FLAG`]; a command with its own `--json` keeps it.
+pub(crate) fn without_failure_json(command: &str, args: &[String]) -> Vec<String> {
+    let Some(spec) = find_command(command) else {
+        return args.to_vec();
+    };
+    if spec
+        .flag("--json")
+        .is_none_or(|flag| flag.summary != FAILURE_JSON_FLAG.summary)
+    {
+        return args.to_vec();
+    }
+    let mut kept = Vec::with_capacity(args.len());
+    let mut flags_ended = false;
+    let mut takes_next = false;
+    for arg in args {
+        let strip = !flags_ended && !takes_next && arg == "--json";
+        if !strip {
+            kept.push(arg.clone());
+        }
+        if takes_next {
+            takes_next = false;
+        } else if arg == "--" {
+            flags_ended = true;
+        } else if !flags_ended {
+            takes_next = arg.starts_with("--")
+                && !arg.contains('=')
+                && spec.flag(arg).is_some_and(|flag| flag.takes_value);
+        }
+    }
+    kept
 }
 
 /// Whether this run asked for `--json` and the command's `--json` is a bare flag (`fst-verify`'s takes a path, so it is not).
