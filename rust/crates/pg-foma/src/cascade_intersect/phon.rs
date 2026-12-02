@@ -8,9 +8,10 @@
 //! foma. Every layer contains the identity from its start state: a net that does not pass the
 //! linear test is widened with an identity loop at a new start state (a superset).
 //!
-//! A deletion subrule is built with both environments dropped: HC rescans the edited string after
-//! each deletion, so an environment that holds only after an earlier deletion is outside the
-//! one-pass net (plan section 19.x, option b). That costs precision, never recall.
+//! An iterative deletion subrule is built with both environments dropped: HC rescans the edited
+//! string after each deletion, so an environment that holds only after an earlier deletion is outside
+//! the one-pass net (plan section 19.x, option b). That costs precision, never recall. A simultaneous
+//! deletion reads its environments on the unchanged input and keeps them.
 
 use std::collections::BTreeSet;
 
@@ -78,11 +79,11 @@ pub fn rewrite_refusal(g: &Grammar, r: &RewriteRuleDef) -> Option<Refusal> {
     None
 }
 
-/// The rule with both environments of every deletion subrule dropped (plan 19.x option b).
+/// The rule with iterative deletion environments dropped; a simultaneous rule reads them on its unchanged input and keeps them.
 fn widened(r: &RewriteRuleDef) -> RewriteRuleDef {
     let mut w = synthesis_view(r);
     for s in &mut w.subrules {
-        if s.rhs.nodes.is_empty() && !r.lhs.nodes.is_empty() {
+        if r.mode == RewriteMode::Iterative && s.rhs.nodes.is_empty() && !r.lhs.nodes.is_empty() {
             s.left_env = None;
             s.right_env = None;
         }

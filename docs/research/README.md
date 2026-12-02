@@ -71,6 +71,7 @@ completion, both identity-difference directions, and typed refusal evidence; it 
 | [`../fst-plan/p6-prototype-report.md`](../fst-plan/p6-prototype-report.md) | "Is compiling HC rewrite rules into foma's replace calculus even feasible?" GO for one grammar at 100% recall; GO-with-caveats generally. | MEASURED |
 | [`../fst-plan/cascade-vs-enumeration-experiment.md`](../fst-plan/cascade-vs-enumeration-experiment.md) | "Would the cascade beat the shipped enumeration emitter today?" No — 6 of 25 words (24%) recall lost on process morphs. Effectively a NO-GO. | MEASURED |
 | [`../fst-plan/conformance-fst-measurement.md`](../fst-plan/conformance-fst-measurement.md) | "How is each conformance construct family actually constructed, and what does it cost?" The single most load-bearing older document; it is where the two-pipeline problem was first stated. | MIXED |
+| [`cascade-simultaneous-deletion-environments.md`](cascade-simultaneous-deletion-environments.md) | "Why did a cascade screen over simultaneous deletion rules run out of budget, and what fixes it?" Keep the deletion environments for simultaneous rules (sound: HC reads them on the unchanged input): 51 of 60 words undecided at 3.1 s/word becomes 0 at 0.32 s/word on one grammar, 0 losses. | MEASURED |
 | [`pg-cli-main-design-notes.md`](pg-cli-main-design-notes.md) | "When does the capability gate block a run, and which engine is enforced?" `--engine=foma` enforces by default. | VERIFIED |
 
 ---
