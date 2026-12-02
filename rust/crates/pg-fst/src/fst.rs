@@ -78,6 +78,8 @@ pub struct Fst {
     pub(crate) min_hops_to_accept: Vec<u32>,
     /// Per-state upper bound on the arcs of any path to an accepting state, ignoring constraints; `u32::MAX` means unbounded (a cycle can be walked before accepting) or no accepting state is reachable.
     pub(crate) max_hops_to_accept: Vec<u32>,
+    /// The group `final_group_close_arcs` was first asked about and its answer; one automaton serves one group.
+    pub(crate) group_close: std::sync::OnceLock<(String, Option<GroupClose>)>,
 }
 
 impl Fst {
@@ -175,7 +177,18 @@ impl Fst {
     }
 
     /// Per arc: whether it leaves the states from which an arc can still write the start or end of group `name`, so the registers it carries are the ones a finisher reports. `None` when the automaton uses register copies, finisher chains, initializers on the end register, or accepting states that route the group's registers differently; and when no arc qualifies.
-    pub fn final_group_close_arcs(&self, name: &str) -> Option<GroupClose> {
+    pub fn final_group_close_arcs(&self, name: &str) -> Option<&GroupClose> {
+        let (cached, close) = self
+            .group_close
+            .get_or_init(|| (name.to_string(), self.compute_group_close(name)));
+        assert_eq!(
+            cached, name,
+            "an automaton caches the close arcs of one group"
+        );
+        close.as_ref()
+    }
+
+    fn compute_group_close(&self, name: &str) -> Option<GroupClose> {
         let tag = self.group_tag(name)?;
         // Register each accepting state reports the group's start and end from, which every accepting state must agree on.
         let mut reported: Option<(i32, i32)> = None;

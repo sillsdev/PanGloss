@@ -670,7 +670,7 @@ pub struct Transduce<'f> {
 /// Drops an instance on the arc that closes `group` when its end is not in `end_ok`; see `Transduce::group_end_mask`.
 struct GroupEndMask<'f> {
     /// Per arc index: whether the arc writes the group's end, and nothing later in the automaton writes it or its start again.
-    closing: Vec<bool>,
+    closing: &'f [bool],
     /// The registers a finisher reports the group's start and end from.
     start_reg: usize,
     end_reg: usize,
@@ -735,7 +735,7 @@ impl<'f> Transduce<'f> {
         if let Some(close) = self.fst.final_group_close_arcs(group) {
             let optional_lead = self.segs.iter().take_while(|s| s.optional).count();
             self.group_mask = Some(GroupEndMask {
-                closing: close.arcs,
+                closing: &close.arcs,
                 start_reg: close.start_reg as usize,
                 end_reg: close.end_reg as usize,
                 end_ok,

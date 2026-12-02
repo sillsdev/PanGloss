@@ -161,6 +161,13 @@ fn masked_enumeration_equals_the_filtered_one_on_a_left_edge_group() {
             let fst = CompileInput::new(nodes.clone())
                 .deterministic(deterministic)
                 .compile();
+            // Production compound automata are nondeterministic; the mask must fire there on every shape.
+            if !deterministic {
+                assert!(
+                    fst.final_group_close_arcs("n0").is_some(),
+                    "the mask declined a nondeterministic shape"
+                );
+            }
             for _ in 0..300 {
                 let segs = random_word(&mut rng);
                 let ends: Vec<bool> = (0..segs.len() + 1 + rng.next(2) as usize)
@@ -178,9 +185,9 @@ fn masked_enumeration_equals_the_filtered_one_on_a_left_edge_group() {
     );
 }
 
-/// A group a quantifier rewrites on every iteration is final only when the arc leaves the loop; the mask still equals the filter.
+/// A group an outer quantifier re-enters is declined, and the result still equals the filter.
 #[test]
-fn a_quantified_group_is_masked_when_the_loop_exits() {
+fn a_group_inside_a_loop_gets_no_mask_and_stays_exact() {
     let fst = CompileInput::new(vec![
         CompileNode::Quantifier {
             min: 1,
@@ -191,6 +198,8 @@ fn a_quantified_group_is_masked_when_the_loop_exits() {
     ])
     .deterministic(false)
     .compile();
+    // A group re-entered by an outer loop copies registers per iteration; the mask declines and the filter stays exact.
+    assert!(fst.final_group_close_arcs("n0").is_none());
     let mut rng = Rng(12345);
     for _ in 0..200 {
         let segs = random_word(&mut rng);
