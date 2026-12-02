@@ -480,4 +480,49 @@ Test-Case 'driver publish limits jobs, suppresses build-time suite fetch, and re
     }
 }
 
+
+Test-Case 'a build-slot or admission timeout is a TIMEOUT that names the wait, and real failures are not' {
+    Assert-True (Test-PrelandTimeoutExit 15) 'exit 15 is the build-slot timeout'
+    Assert-True (Test-PrelandTimeoutExit 30) 'exit 30 is the admission timeout'
+    foreach ($code in 0, 1, 40, 42) { Assert-False (Test-PrelandTimeoutExit $code) "exit $code is not a timeout" }
+    $detail = Get-PrelandTimeoutDetail -Lines @('[pg] timed out after 1800s waiting for a build slot (max 2 concurrent across all worktrees) -- x') -ExitCode 15
+    Assert-True ($detail -match '^TIMEOUT: waited 1800s for a build slot') "detail must name the duration and the slot: $detail"
+    Assert-False ($detail -match 'clippy') 'a timeout must not blame the check'
+    Assert-True ((Get-PrelandTimeoutDetail -Lines @() -ExitCode 30) -match 'host admission') 'admission timeout names the admission wait'
+}
+
+Test-Case 'preland exits 42 for any failure, 43 for a timeout alone, 0 otherwise' {
+    $pass = [PSCustomObject]@{ Status = 'PASS' }
+    $fail = [PSCustomObject]@{ Status = 'FAIL' }
+    $timeout = [PSCustomObject]@{ Status = 'TIMEOUT' }
+    $skipped = [PSCustomObject]@{ Status = 'SKIPPED' }
+    Assert-Equal 0 (Get-PrelandExitCode @($pass, $skipped))
+    Assert-Equal 43 (Get-PrelandExitCode @($pass, $timeout, $skipped))
+    Assert-Equal 42 (Get-PrelandExitCode @($pass, $fail))
+    Assert-Equal 42 (Get-PrelandExitCode @($timeout, $fail)) 'a real failure keeps the failure exit code'
+    Assert-Equal 42 $script:ExitCodePrelandFailed
+    Assert-Equal 43 $script:ExitCodePrelandTimeout
+}
+
+Test-Case 'the fmt step passes on a clean check and names every file rustfmt would change' {
+    Assert-True (Get-PrelandFmtVerdict -Lines @() -ExitCode 0).Ok
+    $lines = @('Diff in /r/crates/a/src/lib.rs:3:', '-x', '+y', 'Diff in /r/crates/a/src/lib.rs:9:', 'Diff in /r/crates/b/src/main.rs:1:')
+    $v = Get-PrelandFmtVerdict -Lines $lines -ExitCode 1
+    Assert-False $v.Ok
+    Assert-True ($v.Detail -match 'crates/a/src/lib.rs' -and $v.Detail -match 'crates/b/src/main.rs') "must name both files: $($v.Detail)"
+    Assert-False (Get-PrelandFmtVerdict -Lines @('error: couldn''t read') -ExitCode 1).Ok 'a rustfmt error with no diff still fails'
+}
+
+Test-Case 'a conformance pangloss build that times out for a slot is a TIMEOUT, not a build failure' {
+    $lines = @('[pg] timed out after 1800s waiting for a build slot (max 2 concurrent across all worktrees) -- x')
+    $o = Get-PrelandBuildOutcome -ExitCode 15 -Lines $lines
+    Assert-Equal 'TIMEOUT' $o.Status
+    Assert-True ($o.Detail -match 'waited 1800s for a build slot') "detail names the wait: $($o.Detail)"
+    Assert-False ($o.Detail -match 'build failed') 'must not read as a build failure'
+    $f = Get-PrelandBuildOutcome -ExitCode 101 -Lines @()
+    Assert-Equal 'FAIL' $f.Status
+    Assert-True ($f.Detail -match 'pangloss build failed \(pg.ps1 exit 101\)') $f.Detail
+    Assert-Equal 'PASS' (Get-PrelandBuildOutcome -ExitCode 0 -Lines @()).Status
+}
+
 Write-TestSummary
