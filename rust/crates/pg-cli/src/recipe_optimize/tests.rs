@@ -31,11 +31,11 @@ mod flag_spec_drives_the_parser {
         }
     }
 
-    /// Drives `parse_args` with each declared flag in turn, so a value-taking flag gets a value.
+    /// Drives `parse_args` with each declared flag in turn, so a value-taking flag gets a value; the dispatcher removes `--json` before `parse_args` runs.
     #[test]
     fn every_declared_flag_is_accepted_by_parse_args() {
         let spec = find_command("recipe-optimize").expect("recipe-optimize must be in COMMANDS");
-        for flag in spec.flags.iter().filter(|flag| flag.name != "--out") {
+        for flag in spec.flags.iter().filter(|flag| flag.name != "--out" && flag.name != "--json") {
             let mut args = base_args();
             args.push(flag.name.to_string());
             if flag.takes_value {

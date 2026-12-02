@@ -436,7 +436,7 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
         "analyze-text" => row(&[f::TEXT_ANALYSIS, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         "phonology-examples" => row(&[f::PHONOLOGY_EXAMPLES, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         #[cfg(feature = "foma-tools")]
-        "recipe-optimize" => row(&[f::BACKEND_REPORT, f::RECIPE_STATUS, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
+        "recipe-optimize" | "__recipe-optimize-child" => row(&[f::BACKEND_REPORT, f::RECIPE_STATUS, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         "generate" => row(&[f::GENERATE_ROWS, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         #[cfg(feature = "foma-tools")]
         "fst-verify" => row(&[f::FST_VERIFY, f::DIAGNOSTICS], OK_OR_FAIL, &[], None),
