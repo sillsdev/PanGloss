@@ -48,7 +48,12 @@ impl Plan {
         let redup_round = (normal_index / Feature::ALL.len()) % 4 != 3;
         let alone = matches!(
             primary,
-            Feature::Circumfix | Feature::MaxAppsTwo | Feature::TwoNullAffixesOneZone
+            Feature::Circumfix
+                | Feature::MaxAppsTwo
+                | Feature::TwoNullAffixesOneZone
+                | Feature::Infix
+                | Feature::BoundedTruncation
+                | Feature::Reordering
         ) || (redup_round
             && matches!(
                 primary,
@@ -80,7 +85,18 @@ impl Plan {
                 }
             }
         }
-        let alphabet = if normal_index % 11 == 10 {
+        let interior_only = matches!(
+            primary,
+            Feature::Infix | Feature::BoundedTruncation | Feature::Reordering
+        );
+        // An interior rule may read a closure row an earlier stratum's phonology made.
+        if interior_only && extras.chance(50) {
+            features.insert(Feature::MultipleStrata);
+            features.insert(Feature::PhonologyInSeveralStrata);
+        }
+        let alphabet = if interior_only {
+            AlphabetKind::Small
+        } else if normal_index % 11 == 10 {
             AlphabetKind::SpellerKinds
         } else if rng.chance(20) {
             AlphabetKind::Large

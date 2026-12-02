@@ -10,8 +10,10 @@ pub mod build;
 pub mod compound;
 pub mod lex;
 pub mod phon;
+pub mod recipe;
 pub mod refusal;
 pub mod repr;
+pub mod schedule;
 pub mod spell;
 pub mod zone;
 
