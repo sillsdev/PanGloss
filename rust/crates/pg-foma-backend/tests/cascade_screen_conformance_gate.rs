@@ -20,9 +20,9 @@ const SET_CHECK: &str = "not run: --morphemes sets does not exist yet (ADR 0017)
 /// A word the analyzer alphabet cannot tokenize. Screen-level, not a construct: it must not hit an expected word.
 const UNKNOWN_CHARACTER: &str = "unknown-character";
 
-/// Ratchet floors, measured 84 grammars and 1092 yes: raise them as admission grows.
-const MIN_ADMITTED_GRAMMARS: u64 = 80;
-const MIN_EXPECTED_YES: u64 = 1000;
+/// Ratchet floors, measured 134 grammars and 1263 yes after W6: raise them as admission grows.
+const MIN_ADMITTED_GRAMMARS: u64 = 125;
+const MIN_EXPECTED_YES: u64 = 1200;
 
 fn construct_reason(construct: &str) -> String {
     format!("construct.{}", construct.replace(' ', "-").to_lowercase())
