@@ -54,8 +54,8 @@ $crateSpecs = @(
     @{
         Name = 'pg-foma-backend'
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-foma-backend'
-        MinTargets = 13
-        MaxTargets = 13
+        MinTargets = 14
+        MaxTargets = 14
         ExpectedSourceNames = @(
             'admission_single_owner_gate.rs'
             'advice_catalog_contract.rs'
@@ -84,6 +84,7 @@ $crateSpecs = @(
             'cascade_w11_templates.rs'
             'cascade_w5_fuzz.rs'
             'cascade_w6_fuzz.rs'
+            'cascade_w9_fuzz.rs'
             'circumfix_candidate_selection.rs'
             'circumfix_cross_product_and_infix_drop_candidate_selection.rs'
             'closure_unbounded_realizational.rs'

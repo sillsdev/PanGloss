@@ -5,7 +5,7 @@
 //! this module cannot classify is refused as `unclassified`.
 
 use pg_foma_runtime::cascade::BuildRefused;
-use pg_grammar::model::{Grammar, MorphRuleDef, OutputAction, PartRef, PatternNode, PhonRuleDef};
+use pg_grammar::model::{Grammar, MorphRuleDef, PatternNode, PhonRuleDef};
 
 use super::compound::classify_subrule;
 use super::zone::{classify, AlloShape, InteriorKind};
@@ -20,6 +20,7 @@ pub mod construct {
     pub const OVERLAPPING_FOCUS: &str = "overlapping simultaneous multi-token focus";
     pub const CLASS_MODIFY: &str = "class Modify without feature lanes";
     pub const UNBOUNDED_TRUNCATION: &str = "unbounded truncation";
+    pub const REORDERED_UNBOUNDED: &str = "reordered unbounded parts";
     pub const ROOT_CLASS_NODE: &str = "root natural-class node";
     // Outside W5's feature set, not refused for good: later work items build these.
     pub const PHONOLOGY: &str = "phonology rules";
@@ -99,7 +100,7 @@ fn rule_label(rule: &MorphRuleDef, index: usize) -> String {
         .map_or_else(|| format!("mrule {index}"), str::to_string)
 }
 
-fn unbounded(nodes: &[PatternNode]) -> bool {
+pub(super) fn unbounded(nodes: &[PatternNode]) -> bool {
     nodes.iter().any(|n| match n {
         PatternNode::Quantifier { max, children, .. } => max.is_none() || unbounded(children),
         _ => false,
@@ -180,31 +181,18 @@ pub fn check_all(g: &Grammar, supplied_roots: bool) -> Vec<Refusal> {
                 continue;
             };
             let at = format!("{}, allomorph {k}", rule_label(rule, i));
-            out.push(match kind {
+            let refusal = match kind {
                 InteriorKind::Modify | InteriorKind::InsertContext if featureless => {
                     Refusal::new(construct::CLASS_MODIFY, at)
                 }
                 InteriorKind::Modify | InteriorKind::InsertContext => {
                     Refusal::new(construct::MODIFY, at)
                 }
-                InteriorKind::Truncation => {
-                    let copied: Vec<u16> = a
-                        .rhs
-                        .iter()
-                        .filter_map(|x| match x {
-                            OutputAction::Copy(PartRef::Input(k)) => Some(*k),
-                            _ => None,
-                        })
-                        .collect();
-                    let drops_unbounded = a
-                        .lhs
-                        .iter()
-                        .enumerate()
-                        .any(|(p, pat)| !copied.contains(&(p as u16)) && unbounded(&pat.nodes));
-                    if drops_unbounded {
-                        Refusal::new(construct::UNBOUNDED_TRUNCATION, at)
-                    } else {
-                        Refusal::new(construct::INTERIOR, format!("{at}: bounded truncation"))
+                InteriorKind::Truncation | InteriorKind::Other => {
+                    match super::recipe::recipe_refusal(a) {
+                        Some(r) => Refusal::new(r.construct, format!("{at}: {}", r.detail)),
+                        // Recipe T models it (W9): no refusal.
+                        None => continue,
                     }
                 }
                 InteriorKind::Reduplication => Refusal::new(construct::REDUP_INTERIOR, at),
@@ -212,10 +200,8 @@ pub fn check_all(g: &Grammar, supplied_roots: bool) -> Vec<Refusal> {
                     Refusal::new(construct::REDUP_REORDERED, at)
                 }
                 InteriorKind::ReduplicationDropped => Refusal::new(construct::REDUP_DROPPED, at),
-                InteriorKind::Other => {
-                    Refusal::new(construct::INTERIOR, format!("{at}: infix or reordering"))
-                }
-            });
+            };
+            out.push(refusal);
         }
     }
     for entry in &g.entries {

@@ -48,7 +48,12 @@ impl Plan {
         let redup_round = (normal_index / Feature::ALL.len()) % 4 != 3;
         let alone = matches!(
             primary,
-            Feature::Circumfix | Feature::MaxAppsTwo | Feature::TwoNullAffixesOneZone
+            Feature::Circumfix
+                | Feature::MaxAppsTwo
+                | Feature::TwoNullAffixesOneZone
+                | Feature::Infix
+                | Feature::BoundedTruncation
+                | Feature::Reordering
         ) || (redup_round
             && matches!(
                 primary,
@@ -80,7 +85,18 @@ impl Plan {
                 }
             }
         }
-        let alphabet = if normal_index % 11 == 10 {
+        let interior_only = matches!(
+            primary,
+            Feature::Infix | Feature::BoundedTruncation | Feature::Reordering
+        );
+        // An interior rule may read a closure row an earlier stratum's phonology made.
+        if interior_only {
+            features.insert(Feature::MultipleStrata);
+            features.insert(Feature::PhonologyInSeveralStrata);
+        }
+        let alphabet = if interior_only {
+            AlphabetKind::Small
+        } else if normal_index % 11 == 10 {
             AlphabetKind::SpellerKinds
         } else if rng.chance(20) {
             AlphabetKind::Large
@@ -820,6 +836,8 @@ struct PhonSpec {
     free: bool,
     /// A simultaneous substitution whose left environment is its own focus class, so its rhs is not unifiable with the environment and the loader marks it self-opaquing.
     opaque: bool,
+    /// Fricative to stop, which respells a stop-made-fricative row back to an attested segment.
+    respell: bool,
 }
 
 fn template(nodes: &str, initial: bool, final_: bool) -> String {
@@ -908,8 +926,13 @@ impl Builder<'_> {
             }
             Kind::Substitute => {
                 let (in_nc, out_nc) = {
-                    let a = self.class(Role::Stop, &mut feats);
-                    let b = self.class(Role::Fric, &mut feats);
+                    let (ra, rb) = if spec.respell {
+                        (Role::Fric, Role::Stop)
+                    } else {
+                        (Role::Stop, Role::Fric)
+                    };
+                    let a = self.class(ra, &mut feats);
+                    let b = self.class(rb, &mut feats);
                     (a, b)
                 };
                 let mut left: Vec<String> = Vec::new();
@@ -1062,6 +1085,19 @@ impl Builder<'_> {
         self.stats.max_rule_automaton_states = self.stats.max_rule_automaton_states.max(5);
     }
 
+    /// An interior rule that sits after an earlier stratum's phonology, so it reads rows no segment has.
+    fn private_row_shape(&self) -> bool {
+        self.strata.len() > 1
+            && self.wants(Feature::PhonologyInSeveralStrata)
+            && [
+                Feature::Infix,
+                Feature::BoundedTruncation,
+                Feature::Reordering,
+            ]
+            .iter()
+            .any(|f| self.wants(*f))
+    }
+
     fn phonology(&mut self) {
         let w = |b: &Self, f: Feature| b.wants(f);
         let mut specs: Vec<PhonSpec> = Vec::new();
@@ -1074,6 +1110,7 @@ impl Builder<'_> {
             boundary_ctx: false,
             free: false,
             opaque: false,
+            respell: false,
         };
         for (f, kind) in [
             (Feature::RewriteSubstitute, Kind::Substitute),
@@ -1216,6 +1253,12 @@ impl Builder<'_> {
             for spec in specs.iter_mut().skip(1) {
                 spec.free = true;
             }
+            if self.private_row_shape() {
+                // An early stop-to-fricative rewrite makes a row no segment has; the last stratum's rewrite respells it.
+                specs[0].free = true;
+                let last = self.strata.len() - 1;
+                specs[last].respell = true;
+            }
         }
         let total = specs.len() + meta.len();
         for i in 0..total {
@@ -1242,7 +1285,10 @@ impl Builder<'_> {
     }
 
     fn entries(&mut self) {
-        let n_roots = if self.alpha.kind_roots.is_empty() {
+        let private_row = self.private_row_shape() && self.alpha.kind_roots.is_empty();
+        let n_roots = if private_row {
+            0
+        } else if self.alpha.kind_roots.is_empty() {
             self.rng.range(3, 5)
         } else {
             0
@@ -1263,6 +1309,18 @@ impl Builder<'_> {
             shapes.push(units);
         }
         shapes.extend(self.alpha.kind_roots.clone());
+        if private_row {
+            // Only roots whose stop becomes a row no segment has, so every word reaches the interior rule through it.
+            let voiced = self.alpha.segs[members(&self.alpha, Role::Voiced)[0]]
+                .spelled()
+                .to_string();
+            let vowel = self.alpha.segs[self.alpha.vowels()[0]]
+                .spelled()
+                .to_string();
+            shapes.push(vec![voiced.clone(), vowel.clone(), voiced.clone()]);
+            shapes.push(vec![voiced.clone(), vowel.clone()]);
+            shapes.push(vec![vowel, voiced]);
+        }
         if self.wants(Feature::RewriteDelete) && self.alpha.kind_roots.is_empty() {
             // Target runs `x y^n` in both orientations: a deletion must see the edited string.
             let c = self.alpha.consonants();
@@ -1402,7 +1460,15 @@ impl Builder<'_> {
         ];
         for (f, shape) in simple {
             if self.wants(f) {
-                let s = pick(self);
+                let interior = matches!(
+                    f,
+                    Feature::Infix | Feature::BoundedTruncation | Feature::Reordering
+                );
+                let s = if interior && self.private_row_shape() {
+                    1
+                } else {
+                    pick(self)
+                };
                 self.affix(shape, s, true);
             }
         }
@@ -1785,6 +1851,7 @@ pub fn generate(plan: &Plan) -> Generated {
                 boundary_ctx: false,
                 free: false,
                 opaque: false,
+                respell: false,
             };
             b.phon_rule(&spec, 0);
         }

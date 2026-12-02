@@ -217,6 +217,11 @@ impl CascadeParts {
         self.bundles.private_rows(g)
     }
 
+    /// The closure rows a `CharDef` or `Context` node matches; `None` for any other node.
+    pub(crate) fn node_members(&self, g: &Grammar, node: &PatternNode) -> Option<Vec<CharDefId>> {
+        self.bundles.node_members(g, node)
+    }
+
     /// The tokens a `CharDef` or `Context` node matches; `None` for any other node.
     pub fn node_tokens(&self, g: &Grammar, node: &PatternNode) -> Option<Vec<char>> {
         let members = self.bundles.node_members(g, node)?;

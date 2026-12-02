@@ -151,6 +151,7 @@ impl Feature {
                 | IterativeEpenthesis
                 | MultiTokenDelete
                 | SelfOpaquingSimultaneous
+                | PhonologyInSeveralStrata
         )
     }
 

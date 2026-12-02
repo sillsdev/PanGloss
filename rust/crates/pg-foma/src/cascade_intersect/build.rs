@@ -18,8 +18,10 @@ use pg_grammar::model::{Grammar, MRuleId, MorphRuleDef, MorphRuleOrder};
 use super::compound::classify_subrule;
 use super::lex::{build_lex, non_head_lexicon};
 use super::phon;
-use super::refusal::{check, BuildError, MAX_LAYERS};
+use super::recipe::{recipe_t, RecipeCtx};
+use super::refusal::{check, construct, BuildError, Refusal, MAX_LAYERS};
 use super::repr::build_repr;
+use super::schedule::{build_h, HRule};
 use super::spell::{spell_table, Spelling};
 use super::zone::{build_zone, classify, AlloShape, Alt, NhBlock, Position, ZoneKind};
 
@@ -38,65 +40,103 @@ pub struct Accounting {
     pub placed_subrules: usize,
     /// Phonology layers that needed the identity widening.
     pub wrapped_phonology: usize,
+    /// Allomorphs placed in a zone layer.
+    pub zone_allomorphs: BTreeSet<(MRuleId, usize)>,
+    /// Allomorphs placed in an interior (`H`) layer.
+    pub h_allomorphs: BTreeSet<(MRuleId, usize)>,
+    /// Interior rules of Linear strata: every allomorph of these is in the rule's own layers.
+    pub linear_interior_rules: BTreeSet<MRuleId>,
+    /// Per Unordered stratum with interior rules: `A_s` read from the grammar and from the layers.
+    pub a_s: Vec<(usize, u32, u32)>,
+    /// Number of interior (`H`) layers, repeats included.
+    pub h_layers: usize,
     pub layers: usize,
     /// Tokens whose only spelling is epsilon.
     pub epsilon_only_tokens: usize,
+    /// Interior-rule member sets that hold a closure row beyond the table (an id >= table.len()).
+    pub private_member_sets: usize,
 }
 
-fn rule_alts(g: &Grammar, id: MRuleId, units: &Arc<[u32]>) -> Result<(Vec<Alt>, u32), BuildError> {
-    let rule = &g.mrules[id.0 as usize];
-    let (allomorphs, max_apps) = match rule {
-        MorphRuleDef::AffixProcess(r) => (&r.allomorphs, u32::from(r.max_apps)),
+fn rule_parts(
+    g: &Grammar,
+    id: MRuleId,
+) -> Result<(&[pg_grammar::model::AffixAllomorphDef], u32), BuildError> {
+    match &g.mrules[id.0 as usize] {
+        MorphRuleDef::AffixProcess(r) => Ok((&r.allomorphs, u32::from(r.max_apps))),
         // A realizational rule applies at most once per derivation, wherever it is listed.
-        MorphRuleDef::Realizational(r) => (&r.allomorphs, 1),
-        MorphRuleDef::Compounding(c) => {
-            let mut alts = Vec::new();
-            for (k, sub) in c.subrules.iter().enumerate() {
-                let shape = classify_subrule(sub).map_err(|why| {
-                    BuildError::Accounting(format!(
-                        "compounding rule {} subrule {k} reached the zone builder: {why}",
-                        id.0
-                    ))
-                })?;
-                let nh = |prefix: bool, before, after| NhBlock {
-                    prefix,
-                    before,
-                    after,
-                };
-                alts.push(if shape.non_head_first {
-                    Alt {
-                        redup: None,
-                        rule: id,
-                        allomorph: k,
-                        pre: Vec::new(),
-                        suf: shape.trail,
-                        nonhead: Some(nh(true, shape.lead, shape.mid)),
-                    }
-                } else {
-                    Alt {
-                        redup: None,
-                        rule: id,
-                        allomorph: k,
-                        pre: shape.lead,
-                        suf: Vec::new(),
-                        nonhead: Some(nh(false, shape.mid, shape.trail)),
-                    }
-                });
-            }
-            return Ok((alts, u32::from(c.max_apps)));
+        MorphRuleDef::Realizational(r) => Ok((&r.allomorphs, 1)),
+        MorphRuleDef::Compounding(_) => Err(BuildError::Accounting(format!(
+            "compounding rule {} has no affix allomorphs",
+            id.0
+        ))),
+    }
+}
+
+/// The bound of a rule: `max_apps`, and 1 for a realizational rule.
+fn rule_bound(g: &Grammar, id: MRuleId) -> Result<u32, BuildError> {
+    match &g.mrules[id.0 as usize] {
+        MorphRuleDef::Compounding(c) => Ok(u32::from(c.max_apps).max(1)),
+        _ => Ok(rule_parts(g, id)?.1.max(1)),
+    }
+}
+
+/// A rule is interior iff at least one allomorph is (plan 2.4.2); a compounding rule never is.
+fn rule_interior(g: &Grammar, id: MRuleId) -> Result<bool, BuildError> {
+    if matches!(g.mrules[id.0 as usize], MorphRuleDef::Compounding(_)) {
+        return Ok(false);
+    }
+    Ok(rule_parts(g, id)?
+        .0
+        .iter()
+        .any(|a| matches!(classify(a), AlloShape::Interior(_))))
+}
+
+/// The zone alternatives of a rule: its edge-only allomorphs, or its compounding subrules.
+fn rule_alts(g: &Grammar, id: MRuleId, units: &Arc<[u32]>) -> Result<(Vec<Alt>, u32), BuildError> {
+    if let MorphRuleDef::Compounding(c) = &g.mrules[id.0 as usize] {
+        let mut alts = Vec::new();
+        for (k, sub) in c.subrules.iter().enumerate() {
+            let shape = classify_subrule(sub).map_err(|why| {
+                BuildError::Accounting(format!(
+                    "compounding rule {} subrule {k} reached the zone builder: {why}",
+                    id.0
+                ))
+            })?;
+            let nh = |prefix: bool, before, after| NhBlock {
+                prefix,
+                before,
+                after,
+            };
+            alts.push(if shape.non_head_first {
+                Alt {
+                    redup: None,
+                    rule: id,
+                    allomorph: k,
+                    pre: Vec::new(),
+                    suf: shape.trail,
+                    nonhead: Some(nh(true, shape.lead, shape.mid)),
+                }
+            } else {
+                Alt {
+                    redup: None,
+                    rule: id,
+                    allomorph: k,
+                    pre: shape.lead,
+                    suf: Vec::new(),
+                    nonhead: Some(nh(false, shape.mid, shape.trail)),
+                }
+            });
         }
-    };
+        return Ok((alts, u32::from(c.max_apps)));
+    }
+    let (allomorphs, max_apps) = rule_parts(g, id)?;
     let mut alts = Vec::new();
     for (k, a) in allomorphs.iter().enumerate() {
         let (pre, suf, redup) = match classify(a) {
             AlloShape::Edge { pre, suf } => (pre, suf, None),
             AlloShape::Redup(r) => (Vec::new(), Vec::new(), Some((r, units.clone()))),
-            AlloShape::Interior(_) => {
-                return Err(BuildError::Accounting(format!(
-                    "interior allomorph {k} of rule {} reached the zone builder",
-                    id.0
-                )))
-            }
+            // Interior allomorphs belong to the rule's H layers.
+            AlloShape::Interior(_) => continue,
         };
         alts.push(Alt {
             redup,
@@ -108,6 +148,67 @@ fn rule_alts(g: &Grammar, id: MRuleId, units: &Arc<[u32]>) -> Result<(Vec<Alt>, 
         });
     }
     Ok((alts, max_apps))
+}
+
+/// The reduplication alternatives of a rule and its bound.
+fn redup_alts(g: &Grammar, id: MRuleId, units: &Arc<[u32]>) -> Result<(Vec<Alt>, u32), BuildError> {
+    let (alts, bound) = rule_alts(g, id, units)?;
+    Ok((
+        alts.into_iter().filter(|a| a.redup.is_some()).collect(),
+        bound,
+    ))
+}
+
+/// Recipe T machines of a rule: every allomorph but reduplication, or only the interior ones.
+fn rule_h(
+    ctx: &RecipeCtx,
+    g: &Grammar,
+    id: MRuleId,
+    interior_only: bool,
+) -> Result<HRule, BuildError> {
+    let mut machines = Vec::new();
+    for (k, a) in rule_parts(g, id)?.0.iter().enumerate() {
+        // Edge and reduplication allomorphs of an interior rule belong to the zones; a Linear rule's own layers keep its edge ones.
+        let shape = classify(a);
+        let skip = if interior_only {
+            !matches!(shape, AlloShape::Interior(_))
+        } else {
+            matches!(shape, AlloShape::Redup(_))
+        };
+        if skip {
+            continue;
+        }
+        machines.push((k, recipe_t(ctx, a)?));
+    }
+    Ok(HRule { rule: id, machines })
+}
+
+/// Whether `before_repr` layers plus the closing `Repr` layer exceed the one layer limit.
+fn over_layer_limit(before_repr: usize) -> bool {
+    before_repr + 1 > MAX_LAYERS
+}
+
+fn too_many_layers(n: usize) -> BuildError {
+    BuildError::Refused(Refusal::new(
+        construct::LAYERS,
+        format!("grammar needs {n} layers"),
+    ))
+}
+
+struct Stratum<'a> {
+    names: &'a mut Vec<String>,
+    layers: &'a mut Vec<NfaLayer>,
+}
+
+impl Stratum<'_> {
+    fn push(&mut self, name: String, layer: NfaLayer) -> Result<(), BuildError> {
+        if over_layer_limit(self.layers.len() + 1) {
+            return Err(too_many_layers(self.layers.len() + 2));
+        }
+        self.names.push(name);
+        self.layers.push(layer);
+        Ok(())
+    }
 }
 
 /// Compiles `g`. `supplied_roots` is the reference morpher's `has_supplied_roots()`.
@@ -190,7 +291,7 @@ pub fn build_cascade_within(
         Vec::new()
     };
     let mut phon_layers: Option<Vec<phon::PhonLayer>> = None;
-    let mut zone_placements: Vec<BTreeSet<(MRuleId, usize)>> = Vec::new();
+    let ctx = RecipeCtx::new(g, nets.as_ref().map(|n| n.parts())).map_err(BuildError::Refused)?;
     for (si, stratum) in g.strata.iter().enumerate() {
         let units = if earlier_phonology {
             &all_units
@@ -203,45 +304,193 @@ pub fn build_cascade_within(
                 pg_grammar::model::PhonRuleDef::Rewrite(_)
             )
         });
-        let mut positions = Vec::new();
-        for &id in &stratum.mrules {
-            let (alts, max_apps) = rule_alts(g, id, units)?;
-            positions.push(Position::new(max_apps, alts));
-        }
+        let mut slot_rules: Vec<Vec<MRuleId>> = Vec::new();
         for &tid in &stratum.templates {
             for (k, slot) in g.templates[tid.0 as usize].slots.iter().enumerate() {
-                let mut alts = Vec::new();
-                for &id in &slot.rules {
-                    alts.extend(rule_alts(g, id, units)?.0);
-                }
                 acct.slots.insert((tid.0 as usize, k));
-                positions.push(Position::new(1, alts));
+                slot_rules.push(slot.rules.clone());
             }
         }
-        let kind = match stratum.mrule_order {
-            MorphRuleOrder::Linear => ZoneKind::Ordered,
-            MorphRuleOrder::Unordered => ZoneKind::Pool,
+        let mut st = Stratum {
+            names: &mut names,
+            layers: &mut layers,
         };
-        let name = format!("Zone {si}");
-        let zone = build_zone(
-            &name,
-            universe,
-            &boundaries,
-            kind,
-            &positions,
-            &lexicon,
-            meter,
-        )?;
-        if !zone.layer.identity_test(meter)? {
-            return Err(BuildError::Accounting(format!(
-                "{name} does not contain the identity from its start state"
-            )));
+        let mut zone_no = 0usize;
+        let mut zone = |st: &mut Stratum,
+                        acct: &mut Accounting,
+                        kind: ZoneKind,
+                        positions: &[Position],
+                        meter: &mut BuildMeter|
+         -> Result<(), BuildError> {
+            let name = format!("Zone {si}.{zone_no}");
+            zone_no += 1;
+            let z = build_zone(
+                &name,
+                universe,
+                &boundaries,
+                kind,
+                positions,
+                &lexicon,
+                meter,
+            )?;
+            if !z.layer.identity_test(meter)? {
+                return Err(BuildError::Accounting(format!(
+                    "{name} does not contain the identity from its start state"
+                )));
+            }
+            acct.emitted_rules.extend(rule_tags(&z.layer));
+            acct.zone_allomorphs.extend(z.placed.iter().copied());
+            st.push(name, z.layer)
+        };
+        match stratum.mrule_order {
+            MorphRuleOrder::Linear => {
+                let mut run: Vec<Position> = Vec::new();
+                let mut hno = 0usize;
+                for &id in &stratum.mrules {
+                    if rule_interior(g, id)? {
+                        if !run.is_empty() {
+                            zone(&mut st, &mut acct, ZoneKind::Ordered, &run, meter)?;
+                            run.clear();
+                        }
+                        acct.linear_interior_rules.insert(id);
+                        let bound = rule_bound(g, id)? as usize;
+                        let (alts, _) = redup_alts(g, id, units)?;
+                        let per_copy = if alts.is_empty() { 1 } else { 2 };
+                        if over_layer_limit(st.layers.len() + bound * per_copy) {
+                            return Err(too_many_layers(st.layers.len() + bound * per_copy + 2));
+                        }
+                        let h = build_h(
+                            &format!("H {si}.{hno}"),
+                            universe,
+                            &boundaries,
+                            &[rule_h(&ctx, g, id, false)?],
+                            meter,
+                        )?;
+                        hno += 1;
+                        acct.emitted_rules.extend(rule_tags(&h.layer));
+                        acct.h_allomorphs.extend(h.placed.iter().copied());
+                        for c in 0..bound {
+                            acct.h_layers += 1;
+                            st.push(
+                                format!("H {si}.{hno} rule {} copy {c}", id.0),
+                                h.layer.clone(),
+                            )?;
+                            if !alts.is_empty() {
+                                // HC may apply a reduplication allomorph between any two interior applications.
+                                zone(
+                                    &mut st,
+                                    &mut acct,
+                                    ZoneKind::Ordered,
+                                    &[Position::new(1, alts.clone())],
+                                    meter,
+                                )?;
+                            }
+                        }
+                    } else {
+                        let (alts, max_apps) = rule_alts(g, id, units)?;
+                        run.push(Position::new(max_apps, alts));
+                    }
+                }
+                for rules in &slot_rules {
+                    if rules
+                        .iter()
+                        .map(|&id| rule_interior(g, id))
+                        .collect::<Result<Vec<_>, _>>()?
+                        .contains(&true)
+                    {
+                        if !run.is_empty() {
+                            zone(&mut st, &mut acct, ZoneKind::Ordered, &run, meter)?;
+                            run.clear();
+                        }
+                        let mut hrules = Vec::new();
+                        for &id in rules {
+                            if rule_interior(g, id)? {
+                                acct.linear_interior_rules.insert(id);
+                            }
+                            hrules.push(rule_h(&ctx, g, id, false)?);
+                        }
+                        let h = build_h(
+                            &format!("H {si}.{hno}"),
+                            universe,
+                            &boundaries,
+                            &hrules,
+                            meter,
+                        )?;
+                        hno += 1;
+                        acct.emitted_rules.extend(rule_tags(&h.layer));
+                        acct.h_allomorphs.extend(h.placed.iter().copied());
+                        acct.h_layers += 1;
+                        st.push(format!("H {si}.{hno} slot"), h.layer)?;
+                        let mut redups = Vec::new();
+                        for &id in rules {
+                            redups.extend(redup_alts(g, id, units)?.0);
+                        }
+                        if !redups.is_empty() {
+                            run.push(Position::new(1, redups));
+                        }
+                    } else {
+                        let mut alts = Vec::new();
+                        for &id in rules {
+                            alts.extend(rule_alts(g, id, units)?.0);
+                        }
+                        run.push(Position::new(1, alts));
+                    }
+                }
+                zone(&mut st, &mut acct, ZoneKind::Ordered, &run, meter)?;
+            }
+            MorphRuleOrder::Unordered => {
+                let mut positions = Vec::new();
+                let mut interior: Vec<MRuleId> = Vec::new();
+                let mut roles: Vec<MRuleId> = stratum.mrules.clone();
+                roles.extend(slot_rules.iter().flatten().copied());
+                for &id in &roles {
+                    let (alts, max_apps) = rule_alts(g, id, units)?;
+                    positions.push(Position::new(max_apps, alts));
+                    if rule_interior(g, id)? && !interior.contains(&id) {
+                        interior.push(id);
+                    }
+                }
+                let mut a_s = 0u32;
+                for &id in &interior {
+                    a_s += rule_bound(g, id)?;
+                }
+                zone(&mut st, &mut acct, ZoneKind::Pool, &positions, meter)?;
+                if a_s > 0 {
+                    if over_layer_limit(st.layers.len() + 2 * a_s as usize) {
+                        return Err(too_many_layers(st.layers.len() + 2 * a_s as usize + 1));
+                    }
+                    let mut hrules = Vec::new();
+                    for &id in &interior {
+                        hrules.push(rule_h(&ctx, g, id, true)?);
+                    }
+                    let h = build_h(&format!("H {si}"), universe, &boundaries, &hrules, meter)?;
+                    // The build assertion: A_s recomputed from the layer must equal the repeat count.
+                    let mut from_layer = 0u32;
+                    for &id in &h.members {
+                        from_layer += rule_bound(g, id)?;
+                    }
+                    acct.a_s.push((si, a_s, from_layer));
+                    if from_layer != a_s {
+                        return Err(BuildError::Accounting(format!(
+                            "stratum {si}: A_s is {a_s} from the grammar but {from_layer} from the interior layer"
+                        )));
+                    }
+                    acct.emitted_rules.extend(rule_tags(&h.layer));
+                    acct.h_allomorphs.extend(h.placed.iter().copied());
+                    // Z_s is built once per copy; the layers are immutable and cloned.
+                    let z = st.layers.pop().expect("the pool zone was just pushed");
+                    let zname = st.names.pop().expect("the pool zone was just pushed");
+                    st.layers.push(z.clone());
+                    st.names.push(zname);
+                    for c in 0..a_s {
+                        acct.h_layers += 1;
+                        st.push(format!("H {si} copy {c}"), h.layer.clone())?;
+                        st.push(format!("Zone {si}.{}", c + 1), z.clone())?;
+                    }
+                }
+            }
         }
-        acct.emitted_rules.extend(rule_tags(&zone.layer));
-        zone_placements.push(zone.placed);
         acct.zones.insert(si);
-        layers.push(zone.layer);
-        names.push(name);
         if let Some(nets) = &nets {
             if phon_layers.is_none() {
                 phon_layers = Some(phon::layers(g, nets, token_count, universe, meter)?);
@@ -255,18 +504,17 @@ pub fn build_cascade_within(
             }
         }
     }
-    for placed in &zone_placements {
-        acct.placed_allomorphs.extend(placed.iter().copied());
+    acct.placed_allomorphs
+        .extend(acct.zone_allomorphs.iter().copied());
+    acct.placed_allomorphs
+        .extend(acct.h_allomorphs.iter().copied());
+    if over_layer_limit(layers.len()) {
+        return Err(too_many_layers(layers.len() + 1));
     }
     layers.push(build_repr(&spelling, &char_ids, universe, meter)?);
     names.push("Repr".to_string());
-    if layers.len() > MAX_LAYERS {
-        return Err(BuildError::Accounting(format!(
-            "{} layers above the limit {MAX_LAYERS}",
-            layers.len()
-        )));
-    }
     acct.layers = layers.len();
+    acct.private_member_sets = ctx.private_member_sets.get();
 
     let (reachable, _) = reachable_parts(g);
     for (i, rule) in g.mrules.iter().enumerate() {
@@ -356,6 +604,19 @@ fn verify(g: &Grammar, acct: &Accounting) -> Result<(), BuildError> {
             }
         } else if !acct.unreached_rules.contains(&id) {
             missing.push(format!("rule {i} (neither reachable nor named unreached)"));
+        }
+    }
+    for (id, k) in &acct.zone_allomorphs {
+        // A Linear interior rule's reduplication allomorphs live in the zones, which have the copy machinery.
+        let redup = rule_parts(g, *id)
+            .ok()
+            .and_then(|(alls, _)| alls.get(*k))
+            .is_some_and(|a| matches!(classify(a), AlloShape::Redup(_)));
+        if acct.linear_interior_rules.contains(id) && !redup {
+            missing.push(format!(
+                "allomorph {k} of interior Linear rule {} is placed in a zone",
+                id.0
+            ));
         }
     }
     for slot in &expected_slots {
