@@ -318,7 +318,11 @@ fn command_includes_import_warnings_and_infers_fwdata_project() {
         .filter(|finding| finding["level"] == "error")
         .map(|finding| finding["code"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(errors, ["grammar.msa.no-allomorphs"], "the load itself succeeded");
+    assert_eq!(
+        errors,
+        ["grammar.msa.no-allomorphs"],
+        "the load itself succeeded"
+    );
     assert!(drops[0]["subjects"]
         .as_array()
         .unwrap()
