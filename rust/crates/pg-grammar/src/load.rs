@@ -247,6 +247,10 @@ struct Ro<'a> {
     stem_names: &'a HashMap<String, StemNameId>,
     /// `<Family>` XML id → dense id, fixed the same way; see `Acc::families` for where the mutable `entries` list this indexes into lives.
     families: &'a HashMap<String, FamilyId>,
+    /// True while a phonological rule is being loaded: there a skipped reference drops just its node (HCLoader `LoadPatternNode`).
+    in_phonological_rule: std::cell::Cell<bool>,
+    /// The nodes dropped that way.
+    dropped_nodes: std::cell::RefCell<Vec<crate::model::SkippedPatternNode>>,
 }
 
 /// Everything the loader appends to as it walks the strata.
@@ -364,8 +368,17 @@ pub fn char_def_skip_warnings(grammar: &Grammar) -> Vec<pg_snapshot::Warning> {
         pg_snapshot::Warning::new(
             ImportWarningCode::NatclassSegmentsMemberUnresolved,
             format!(
-                "natural class {:?}: member {:?} was skipped for a duplicate representation; the class keeps its other members",
+                "natural class {:?}: member {:?} was skipped for a duplicate representation; the whole class is dropped",
                 m.class_xml_id, m.definition_xml_id
+            ),
+        )
+    }));
+    warnings.extend(grammar.skipped_pattern_nodes.iter().map(|n| {
+        pg_snapshot::Warning::new(
+            ImportWarningCode::RuleBuildFailed,
+            format!(
+                "phonological rule pattern node naming {:?} was dropped: it was skipped for a duplicate representation; the rule keeps its other nodes",
+                n.referenced_xml_id
             ),
         )
     }));
@@ -499,7 +512,7 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
     }
 
     // --- natural classes ----------------------------------------------------------------------
-    let skipped_definitions: hashbrown::HashSet<String> = phon
+    let mut skipped_definitions: hashbrown::HashSet<String> = phon
         .tables()
         .iter()
         .flat_map(|t| t.skipped_duplicates())
@@ -514,14 +527,12 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
             "FeatureNaturalClass" => NaturalClassKind::Feature(load_phon_constraints(nc, &phon)?),
             "SegmentNaturalClass" => {
                 let mut segs = Vec::new();
+                let mut dropped_for = None;
                 for se in nc.elems("Segment") {
                     let seg_id = se.attr("segment").unwrap_or("");
                     if skipped_definitions.contains(seg_id) {
-                        skipped_class_members.push(crate::model::SkippedClassMember {
-                            class_xml_id: nc.attr("id").unwrap_or("").to_string(),
-                            definition_xml_id: seg_id.to_string(),
-                        });
-                        continue;
+                        dropped_for = Some(seg_id.to_string());
+                        break;
                     }
                     let (_, cd) = chardef_index.get(seg_id).ok_or_else(|| {
                         GrammarError::Semantic(format!(
@@ -529,6 +540,16 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
                         ))
                     })?;
                     segs.push(*cd);
+                }
+                // HCLoader.cs `TryLoadNaturalClass` (2851-2862): a member with no definition drops the whole class.
+                if let Some(definition_xml_id) = dropped_for {
+                    let class_xml_id = nc.attr("id").unwrap_or("").to_string();
+                    skipped_definitions.insert(class_xml_id.clone());
+                    skipped_class_members.push(crate::model::SkippedClassMember {
+                        class_xml_id,
+                        definition_xml_id,
+                    });
+                    continue;
                 }
                 NaturalClassKind::Segments(segs)
             }
@@ -576,11 +597,14 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
         mpr: &mpr_index,
         stem_names: &stem_name_index,
         families: &family_index,
+        in_phonological_rule: std::cell::Cell::new(false),
+        dropped_nodes: std::cell::RefCell::new(Vec::new()),
     };
 
     // --- phonological rules -------------------------------------------------------------------
     let mut prules: Vec<PhonRuleDef> = Vec::new();
     let mut prule_index: HashMap<String, PRuleId> = HashMap::new();
+    ro.in_phonological_rule.set(true);
     for pr in lang
         .under("PhonologicalRuleDefinitions")
         .filter(|e| e.is_active())
@@ -613,6 +637,9 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
             _ => {}
         }
     }
+
+    ro.in_phonological_rule.set(false);
+    let ro_dropped_nodes = ro.dropped_nodes.take();
 
     // --- strata (morphological rules, templates, lexicon) -------------------------------------
     let mut acc = Acc {
@@ -755,6 +782,7 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
         prules,
         skipped_prules,
         skipped_class_members,
+        skipped_pattern_nodes: ro_dropped_nodes,
         mrules: acc.mrules,
         templates: acc.templates,
         entries: acc.entries,
@@ -1072,6 +1100,9 @@ fn load_simple_context(
     ro: &Ro,
 ) -> Result<SimpleContext, GrammarError> {
     let nc_xml = rec.attr("naturalClass").unwrap_or("");
+    if ro.skipped.contains(nc_xml) {
+        return Err(GrammarError::SkippedDefinition(nc_xml.to_string()));
+    }
     let nat_class = ro
         .natclass
         .get(nc_xml)
@@ -1105,11 +1136,18 @@ fn load_one_pattern_node(
     ro: &Ro,
 ) -> Result<Option<PatternNode>, GrammarError> {
     let node = match &*rec.tag {
-        "SimpleContext" => PatternNode::Context(load_simple_context(rec, vars, ro)?),
-        "Segment" => PatternNode::CharDef(resolve_chardef(ro, rec.attr("segment").unwrap_or(""))?),
-        "BoundaryMarker" => {
-            PatternNode::CharDef(resolve_chardef(ro, rec.attr("boundary").unwrap_or(""))?)
-        }
+        "SimpleContext" => match load_simple_context(rec, vars, ro) {
+            Ok(context) => PatternNode::Context(context),
+            Err(e) => return drop_skipped_node(ro, e),
+        },
+        "Segment" => match resolve_chardef(ro, rec.attr("segment").unwrap_or("")) {
+            Ok(cd) => PatternNode::CharDef(cd),
+            Err(e) => return drop_skipped_node(ro, e),
+        },
+        "BoundaryMarker" => match resolve_chardef(ro, rec.attr("boundary").unwrap_or("")) {
+            Ok(cd) => PatternNode::CharDef(cd),
+            Err(e) => return drop_skipped_node(ro, e),
+        },
         "OptionalSegmentSequence" => {
             let min: u32 = match rec.attr_ne("min") {
                 Some(s) => s
@@ -1148,6 +1186,21 @@ fn load_one_pattern_node(
         _ => return Ok(None),
     };
     Ok(Some(node))
+}
+
+/// In a phonological rule a node naming a skipped definition or dropped class is omitted and recorded (HCLoader.cs `LoadPatternNode` 2367-2437 returns false; `LoadRewriteRule` 2074-2145 and `LoadMetathesisRule` 2178-2198 skip the node). Elsewhere, and for any other error, the error propagates. Set `ro.in_phonological_rule` false to restore dropping the whole rule.
+fn drop_skipped_node(ro: &Ro, error: GrammarError) -> Result<Option<PatternNode>, GrammarError> {
+    match error {
+        GrammarError::SkippedDefinition(id) if ro.in_phonological_rule.get() => {
+            ro.dropped_nodes
+                .borrow_mut()
+                .push(crate::model::SkippedPatternNode {
+                    referenced_xml_id: id,
+                });
+            Ok(None)
+        }
+        other => Err(other),
+    }
 }
 
 fn load_pattern_nodes(

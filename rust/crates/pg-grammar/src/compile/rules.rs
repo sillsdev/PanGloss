@@ -41,7 +41,9 @@ pub(crate) fn build(snapshot: &Snapshot, ctx: &Ctx) -> Result<RuleBuild, Grammar
                 let key = InventoryKey::object(InventoryKind::PhonologicalRule, r.guid.clone());
                 ctx.considered(key.clone());
                 ctx.selected(key.clone());
-                match build_rewrite_rule(r, snapshot, ctx) {
+                let built = build_rewrite_rule(r, snapshot, ctx);
+                report_dropped_nodes(ctx, pg_snapshot::FwClass::PhRegularRule, &r.guid);
+                match built {
                     Ok(def) => {
                         let id = PRuleId(prules.len() as u32);
                         prules.push(PhonRuleDef::Rewrite(def));
@@ -92,7 +94,9 @@ pub(crate) fn build(snapshot: &Snapshot, ctx: &Ctx) -> Result<RuleBuild, Grammar
                 }
                 ctx.considered(key.clone());
                 ctx.selected(key.clone());
-                match build_metathesis_rule(r, ctx) {
+                let built = build_metathesis_rule(r, ctx);
+                report_dropped_nodes(ctx, pg_snapshot::FwClass::PhMetathesisRule, &r.guid);
+                match built {
                     Ok(def) => {
                         let id = PRuleId(prules.len() as u32);
                         prules.push(PhonRuleDef::Metathesis(def));
@@ -237,6 +241,10 @@ fn build_metathesis_rule(
         let mut built = phon_context_nodes(c, ctx, &vars)?;
         if built.len() > 1 {
             return Err("a structural-description context built more than one pattern node".into());
+        }
+        // A switch whose node was dropped for a skip loses the whole rule (machine #665); an emptied non-boundary context is always such a drop.
+        if built.is_empty() && !matches!(c, PhonContext::WordBoundary) {
+            ctx.mark_skip_caused();
         }
         at.push(built.pop().map(|node| {
             nodes.push(node);
@@ -394,6 +402,35 @@ fn right_is_word_boundary(pc: &PhonContext) -> bool {
     }
 }
 
+/// What a phonological rule does with a pattern node naming a skipped definition or a dropped class: `true` omits just that node and keeps the rule, as HCLoader.cs `LoadPatternNode` (2367-2437) and its callers `LoadRewriteRule` (2074-2145) and `LoadMetathesisRule` (2178-2198) do; `false` drops the whole rule. The one switch between the two readings.
+const DROP_ONLY_THE_NODE: bool = true;
+
+/// Reports every node dropped while building the rule `guid`: one warning per node, against the rule.
+fn report_dropped_nodes(ctx: &Ctx, kind: pg_snapshot::FwClass, guid: &str) {
+    for msg in ctx.dropped_nodes.take() {
+        ctx.note(
+            issue_codes::RULE_BUILD_FAILED,
+            IssueClass::AmbiguousSource,
+            pg_snapshot::SourceRef {
+                kind,
+                id: guid.to_string(),
+            },
+            format!("phonological rule {guid:?}: {msg}"),
+        );
+    }
+}
+
+/// A reference that did not resolve: when `DROP_ONLY_THE_NODE` a skip-caused one drops its node with one warning, anything else (and every reference when it is false) is an error naming it.
+fn unresolved_node(ctx: &Ctx, what: &str, guid: &str) -> Result<Vec<PatternNode>, String> {
+    if DROP_ONLY_THE_NODE && ctx.is_skipped_reference(guid) {
+        ctx.dropped_nodes.borrow_mut().push(format!(
+            "pattern node naming {what} {guid:?} was dropped: the {what} was skipped; the rule keeps its other nodes"
+        ));
+        return Ok(Vec::new());
+    }
+    Err(ctx.unresolved_reference(what, guid))
+}
+
 /// `LoadPatternNode`'s recursive dispatch, alpha-variable-aware version used by rewrite rules -- unlike `super::affixes::phon_context_nodes`, since `MoAffixProcess` input carries no variable scope in LCM.
 fn phon_context_nodes(
     pc: &PhonContext,
@@ -410,30 +447,28 @@ fn phon_context_nodes(
         }
         PhonContext::Iteration { min, max, member } => {
             let children = phon_context_nodes(member, ctx, vars)?;
+            if children.is_empty() {
+                // HCLoader.cs 2380-2386: an iteration over an unloadable member is itself unloadable.
+                return Ok(Vec::new());
+            }
             Ok(vec![PatternNode::Quantifier {
                 min: (*min).max(0) as u32,
                 max: if *max < 0 { None } else { Some(*max as u32) },
                 children,
             }])
         }
-        PhonContext::Segment { phoneme } => {
-            let cd = ctx
-                .phoneme_of
-                .get(phoneme)
-                .copied()
-                .ok_or_else(|| ctx.unresolved_reference("phoneme", phoneme))?;
-            Ok(vec![PatternNode::CharDef(cd)])
-        }
+        PhonContext::Segment { phoneme } => match ctx.phoneme_of.get(phoneme).copied() {
+            Some(cd) => Ok(vec![PatternNode::CharDef(cd)]),
+            None => unresolved_node(ctx, "phoneme", phoneme),
+        },
         PhonContext::NaturalClass {
             natural_class,
             plus_variables,
             minus_variables,
         } => {
-            let nc = ctx
-                .natclass_by_guid
-                .get(natural_class)
-                .copied()
-                .ok_or_else(|| format!("unknown natural class {natural_class:?}"))?;
+            let Some(nc) = ctx.natclass_by_guid.get(natural_class).copied() else {
+                return unresolved_node(ctx, "natural class", natural_class);
+            };
             let mut alpha = Vec::new();
             for g in plus_variables {
                 alpha.push(resolve_alpha(g, true, vars)?);
@@ -446,14 +481,10 @@ fn phon_context_nodes(
                 vars: alpha,
             })])
         }
-        PhonContext::Boundary { marker } => {
-            let cd = ctx
-                .boundary_of
-                .get(marker)
-                .copied()
-                .ok_or_else(|| ctx.unresolved_reference("boundary marker", marker))?;
-            Ok(vec![PatternNode::CharDef(cd)])
-        }
+        PhonContext::Boundary { marker } => match ctx.boundary_of.get(marker).copied() {
+            Some(cd) => Ok(vec![PatternNode::CharDef(cd)]),
+            None => unresolved_node(ctx, "boundary marker", marker),
+        },
         PhonContext::WordBoundary => Ok(Vec::new()),
         PhonContext::Variable => Err(
             "PhVariable is only valid inside a MoAffixProcess input, not a rewrite-rule pattern"

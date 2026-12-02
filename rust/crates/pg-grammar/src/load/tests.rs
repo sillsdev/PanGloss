@@ -1346,24 +1346,34 @@ fn hc_xml_skips_surface_as_the_fieldworks_warning_codes() {
 }
 
 #[test]
-fn an_hc_xml_class_keeps_its_other_members_and_a_rule_naming_the_skipped_copy_is_dropped() {
+fn an_hc_xml_class_with_a_skipped_member_is_dropped_whole_and_a_rule_loses_only_the_node_naming_it()
+{
     let grammar = load(&skipped_duplicate_grammar(
         r#"<Segment segment="c2" />"#,
         r#"<Segment segment="c2" />"#,
     ))
     .expect("a duplicate-caused loss never refuses the load");
-    let class = &grammar.natural_classes[0];
-    let NaturalClassKind::Segments(members) = &class.kind else {
-        panic!("segments class expected");
-    };
-    assert_eq!(members.len(), 1);
-    assert!(grammar.prules.is_empty());
-    assert_eq!(grammar.skipped_prules[0].guid, "pr1");
+    assert!(
+        grammar.natural_classes.is_empty(),
+        "the class loses its other member too"
+    );
+    assert_eq!(grammar.skipped_class_members.len(), 1);
+    assert_eq!(grammar.prules.len(), 1, "the rule keeps its other nodes");
+    assert!(grammar.skipped_prules.is_empty());
+    // The rule names the skipped segment in its input and the dropped class in its output.
+    assert_eq!(grammar.skipped_pattern_nodes.len(), 2);
     let warnings = char_def_skip_warnings(&grammar);
     let codes: Vec<_> = warnings.iter().map(|w| w.code.as_str()).collect();
     assert!(
         codes.contains(&"grammar.natclass.segments-member-unresolved"),
         "{codes:?}"
     );
-    assert!(codes.contains(&"grammar.rule.build-failed"), "{codes:?}");
+    assert_eq!(
+        codes
+            .iter()
+            .filter(|c| **c == "grammar.rule.build-failed")
+            .count(),
+        2,
+        "{codes:?}"
+    );
 }

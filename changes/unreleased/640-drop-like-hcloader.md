@@ -1,0 +1,1 @@
+- A segment natural class that contains a skipped phoneme is dropped whole, as FieldWorks' HCLoader drops it, and a rule pattern node naming the dropped class (or a skipped copy) is omitted while the rule keeps its other nodes, each drop with one warning; none refuses the load (other lost rules still do). (#640)

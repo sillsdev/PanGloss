@@ -62,7 +62,7 @@ pub enum GrammarError {
     #[error("cannot compile compounding: {0}")]
     UnsegmentableBoundary(String),
     #[error(
-        "references character definition '{0}', which was skipped for a duplicate representation"
+        "references '{0}', a definition skipped for a duplicate representation (or a natural class dropped because of one)"
     )]
     SkippedDefinition(String),
 }

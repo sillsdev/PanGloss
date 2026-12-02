@@ -1610,7 +1610,7 @@ fn build_process_allomorph(
                     .natclass_by_guid
                     .get(natural_class)
                     .copied()
-                    .ok_or_else(|| format!("unknown natural class {natural_class:?}"))?;
+                    .ok_or_else(|| ctx.unresolved_reference("natural class", natural_class))?;
                 OutputAction::InsertContext(SimpleContext {
                     nat_class: nc,
                     vars: Vec::new(),
@@ -1639,7 +1639,7 @@ fn build_process_allomorph(
                     .natclass_by_guid
                     .get(natural_class)
                     .copied()
-                    .ok_or_else(|| format!("unknown natural class {natural_class:?}"))?;
+                    .ok_or_else(|| ctx.unresolved_reference("natural class", natural_class))?;
                 OutputAction::Modify(
                     PartRef::Input((*part - 1) as u16),
                     SimpleContext {
@@ -1724,7 +1724,7 @@ pub(crate) fn phon_context_nodes(
                 .natclass_by_guid
                 .get(natural_class)
                 .copied()
-                .ok_or_else(|| format!("unknown natural class {natural_class:?}"))?;
+                .ok_or_else(|| ctx.unresolved_reference("natural class", natural_class))?;
             Ok(vec![PatternNode::Context(SimpleContext {
                 nat_class: nc,
                 vars: Vec::new(),

@@ -113,7 +113,7 @@ fn reduplication_patterns(context: &str, ctx: &Ctx) -> Result<(Vec<Pattern>, Vec
             .natclass_by_name
             .get(class.trim())
             .copied()
-            .ok_or_else(|| format!("unknown natural class {:?}", class.trim()))?;
+            .ok_or_else(|| ctx.unresolved_reference("natural class", class.trim()))?;
         patterns.push(Pattern {
             nodes: vec![PatternNode::Context(SimpleContext {
                 nat_class,

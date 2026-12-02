@@ -30,6 +30,8 @@ pub(crate) struct NatClassBuild {
     pub any: NatClassId,
     /// The last-declared natural class (in snapshot order) whose name/abbreviation is empty, if any (see module doc for why it survives regardless of reference).
     pub last_unnamed: Option<NatClassId>,
+    /// Guids and names of segment classes dropped whole because a member phoneme has no character definition; a reference to one is a skip-caused loss, never a refusal.
+    pub dropped: hashbrown::HashSet<String>,
 }
 
 pub(crate) fn build(
@@ -44,6 +46,7 @@ pub(crate) fn build(
     let mut by_guid = HashMap::new();
     let mut by_name = HashMap::new();
     let mut last_unnamed = None;
+    let mut dropped = hashbrown::HashSet::new();
 
     for nc in &snapshot.phonology.natural_classes {
         match nc {
@@ -60,23 +63,13 @@ pub(crate) fn build(
                 for p in phonemes {
                     match phoneme_of.get(p) {
                         Some(&cd) => resolved.push(cd),
-                        None if duplicate_skipped.contains(p) => {
-                            inventory::note(
-                                recorder,
-                                issue_codes::NATCLASS_SEGMENTS_MEMBER_UNRESOLVED,
-                                IssueClass::InvalidSource,
-                                SourceRef {
-                                    kind: pg_snapshot::FwClass::PhNaturalClass,
-                                    id: guid.clone(),
-                                },
-                                format!(
-                                    "natural class {guid:?} ({name:?}): member phoneme {p:?} was \
-                                     skipped for a duplicate representation; the class keeps its \
-                                     other members"
-                                ),
-                            );
-                        }
                         None => {
+                            // HCLoader.cs TryLoadNaturalClass (2851-2862): a member with no character definition drops the whole class, whatever the reason.
+                            let why = if duplicate_skipped.contains(p) {
+                                "was skipped for a duplicate representation"
+                            } else {
+                                "does not resolve"
+                            };
                             recorder.selected(key.clone());
                             inventory::reject(
                                 recorder,
@@ -85,8 +78,7 @@ pub(crate) fn build(
                                 issue_codes::NATCLASS_SEGMENTS_MEMBER_UNRESOLVED,
                                 IssueClass::InvalidSource,
                                 format!(
-                                    "natural class {guid:?} ({name:?}): member phoneme {p:?} does \
-                                     not resolve; class skipped"
+                                    "natural class {guid:?} ({name:?}): member phoneme {p:?} {why}; the whole class is dropped"
                                 ),
                             );
                             ok = false;
@@ -95,6 +87,8 @@ pub(crate) fn build(
                     }
                 }
                 if !ok {
+                    dropped.insert(guid.clone());
+                    dropped.insert(name.clone());
                     continue;
                 }
                 recorder.selected(key.clone());
@@ -166,6 +160,7 @@ pub(crate) fn build(
         by_name,
         any: any_id,
         last_unnamed,
+        dropped,
     }
 }
 
