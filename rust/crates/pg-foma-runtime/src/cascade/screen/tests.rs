@@ -836,3 +836,19 @@ fn an_unmapped_image_keeps_the_layer_raw() {
     let reduced = ScreenLayers::build(&layers, ReduceCaps::default());
     assert_eq!(reduced.layers()[0].reduction(), Reduction::Raw);
 }
+
+#[test]
+fn a_minimal_layer_a_few_states_larger_than_the_raw_one_stays_minimal() {
+    let layers = vec![blow_up_layer(2)]; // "the third symbol from the end is a": 4 raw states, 8 minimal
+    assert_eq!(layers[0].state_count(), 4);
+    let reduced = ScreenLayers::build(&layers, ReduceCaps::default());
+    assert_eq!(reduced.layers()[0].reduction(), Reduction::Minimal);
+    assert_eq!(reduced.layers()[0].state_count(), 8);
+}
+
+#[test]
+fn a_minimal_layer_far_larger_than_the_raw_one_falls_back() {
+    let layers = vec![blow_up_layer(9)]; // 11 raw states, 1,024 minimal
+    let reduced = ScreenLayers::build(&layers, ReduceCaps::default());
+    assert_ne!(reduced.layers()[0].reduction(), Reduction::Minimal);
+}
