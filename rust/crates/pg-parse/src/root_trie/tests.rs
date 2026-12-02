@@ -520,7 +520,7 @@ fn eligible_below_marks_every_ancestor_of_an_eligible_accept() {
     );
 }
 
-/// From every start, each prefix's root list equals searching that verbatim slice, in the same order and for the same work, and restricted to eligible entries, equals that search kept the same way; random small tries, eligibility sets and queries with optional and wildcard segments.
+/// From every start, each prefix's root list and charged work equal searching that verbatim slice, in the same order; random small tries and queries with optional and wildcard segments.
 #[test]
 fn prefix_roots_equal_searching_each_slice() {
     let alphabet: [(u32, u64); 3] = [(10, 0b01), (11, 0b10), (12, 0b01)];
@@ -550,8 +550,6 @@ fn prefix_roots_equal_searching_each_slice() {
                 .collect();
             trie.add_path(&concrete(&path), AllomorphId(100 + le), LexEntryId(le));
         }
-        let set: Vec<u32> = (0..entries).filter(|_| next(2) == 0).collect();
-        let eligible = trie.eligible_nodes(&mut |le| set.contains(&le.0));
         let query: Vec<(u32, Vec<u64>, bool)> = (0..next(8) as usize)
             .map(|_| {
                 let optional = next(2) == 0;
@@ -563,41 +561,18 @@ fn prefix_roots_equal_searching_each_slice() {
                 }
             })
             .collect();
-        let keep = |hits: &[(AllomorphId, LexEntryId)]| -> Vec<(AllomorphId, LexEntryId)> {
-            hits.iter()
-                .copied()
-                .filter(|(_, le)| set.contains(&le.0))
-                .collect()
-        };
         for start in 0..=query.len() + 1 {
-            let mut walk =
-                trie.prefix_root_walk_segs(query.clone(), None, None, Some(&eligible), start);
-            let mut whole = trie.prefix_root_walk_segs(query.clone(), None, None, None, start);
+            let mut walk = trie.prefix_root_walk_segs(query.clone(), None, None, start);
             // Ask for the ends out of order, each twice, as splits do.
             let mut ends: Vec<usize> = (0..=query.len() + 1).collect();
             ends.sort_by_key(|&k| (k * 7 + round) % (query.len() + 2));
             for &k in ends.iter().chain(ends.iter()) {
-                let found = walk
-                    .roots_at(k)
-                    .expect("no work cap in a unit test")
-                    .to_vec();
-                let expected = if k < start || k > query.len() {
-                    Vec::new()
-                } else {
-                    keep(&trie.search_segs_opt(&query[start..k], None))
-                };
-                assert_eq!(
-                    keep(&found),
-                    expected,
-                    "round {round} set {set:?} query {query:?} start {start} end {k}"
-                );
-                // Unrestricted, the walk is the search itself: the same roots in the same order, and the same work charged.
                 if (start..=query.len()).contains(&k) {
                     let budget = pg_fst::work::WorkBudget::new(usize::MAX);
                     let _scope = budget.enter();
                     let searched = trie.search_segs_opt(&query[start..k], None);
                     let searched_work = budget.used();
-                    let (roots, work) = whole
+                    let (roots, work) = walk
                         .roots_and_work_at(k)
                         .expect("no work cap in a unit test");
                     assert_eq!(

@@ -179,7 +179,7 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_, '_> {
             walk: self
                 .morpher
                 .root_index
-                .prefix_root_walk(self.morpher.g, st, shape, None, start),
+                .prefix_root_walk(self.morpher.g, st, shape, start),
             stratum: st,
             search_cache: self.search_cache,
         }))
