@@ -1291,3 +1291,187 @@ fn w6b_self_opaquing_peers_are_refused_by_overlap_only() {
         assert!(!text.contains("self_opaquing with no peer"), "{text}");
     }
 }
+
+// ---- W6b review witnesses ----
+
+fn w6b_classes() -> Vec<String> {
+    let mut v: Vec<String> = tak_classes().to_vec();
+    v.push(seg_class("ncTK", &[1, 2]));
+    v.push(seg_class("ncAT", &[0, 1]));
+    v.push(
+        "<FeatureNaturalClass id=\"ncC\"><Name>ncC</Name><FeatureValue feature=\"f0\" symbolValues=\"f0M\" /></FeatureNaturalClass>"
+            .to_owned(),
+    );
+    v
+}
+
+fn w6b_agree(
+    rules: &[String],
+    ids: &[&str],
+    roots: &[&'static str],
+    boundary: Option<&str>,
+    len: usize,
+) -> usize {
+    let strata = [linear(vec![], roots)];
+    let base = xml(&[&["a"], &["t"], &["k"]], boundary, &strata);
+    let x = with_rules(&base, &w6b_classes(), rules, ids);
+    let grammar = pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}"));
+    let refusals = check_all(&grammar, false);
+    assert!(
+        refusals.is_empty(),
+        "refused: {:?}",
+        refusals.iter().map(|r| r.text()).collect::<Vec<_>>()
+    );
+    agree_everywhere(&x, len)
+}
+
+const W6B_ENVS: [(Option<&str>, Option<&str>); 3] =
+    [(None, None), (Some("ncA"), None), (None, Some("ncT"))];
+
+/// a multi-member focus class in either slot of an iterative two-token rule.
+#[test]
+fn w6b_multi_member_focus_class_matches_hc() {
+    let roots = ["kat", "tka", "kakat", "taka", "akta", "atka", "kta"];
+    for order in ITERATIVE {
+        for env in W6B_ENVS {
+            for (focus, out) in [
+                (&["ncTK", "ncA"][..], &[][..]),
+                (&["ncA", "ncTK"][..], &[][..]),
+                (&["ncC", "ncA"][..], &[][..]),
+                (&["ncTK", "ncA"][..], &["ncK", "ncA"][..]),
+                (&["ncTK", "ncA"][..], &["ncT"][..]),
+            ] {
+                let rule = rewrite_n("prW", order, focus, out, env);
+                let analysed = w6b_agree(&[rule], &["prW"], &roots, None, 5);
+                assert!(
+                    analysed >= 2,
+                    "{order} {env:?} {focus:?}->{out:?}: {analysed}"
+                );
+            }
+        }
+    }
+}
+
+/// an iterative epenthesis whose replacement has more than one row.
+#[test]
+fn w6b_multi_row_iterative_insertion_matches_hc() {
+    let roots = ["at", "ata", "ta", "atat"];
+    let mut total = 0;
+    for order in ITERATIVE {
+        for env in [
+            (Some("ncA"), None),
+            (None, Some("ncT")),
+            (Some("ncA"), Some("ncT")),
+        ] {
+            let rule = rewrite_n("prW", order, &[], &["ncT", "ncK"], env);
+            let analysed = w6b_agree(&[rule], &["prW"], &roots, None, 6);
+            println!("W6B m5 {order} {env:?}: {analysed}");
+            total += analysed;
+        }
+    }
+    assert!(total >= 2, "{total}");
+}
+
+/// two subrules inserting different segments.
+#[test]
+fn w6b_two_insertion_subrules_match_hc() {
+    let node = |c: &str| format!("<SimpleContext naturalClass=\"{c}\" />");
+    let sub = |out: &str, left: &str| {
+        format!(
+            "<PhonologicalSubrule><PhoneticOutput><PhoneticSequence>{}</PhoneticSequence></PhoneticOutput>\
+<Environment><LeftEnvironment>{}</LeftEnvironment></Environment></PhonologicalSubrule>",
+            node(out),
+            template(&node(left))
+        )
+    };
+    let roots = ["a", "at", "ta", "aa"];
+    let mut total = 0;
+    for order in ITERATIVE {
+        let rule = format!(
+            "<PhonologicalRule id=\"prW\" multipleApplicationOrder=\"{order}\"><Name>prW</Name><PhoneticInput />\
+<PhonologicalSubrules>{}{}</PhonologicalSubrules></PhonologicalRule>",
+            sub("ncT", "ncK"),
+            sub("ncK", "ncA")
+        );
+        let analysed = w6b_agree(&[rule], &["prW"], &roots, None, 5);
+        println!("W6B m5b {order}: {analysed}");
+        total += analysed;
+    }
+    assert!(total >= 1, "{total}");
+}
+
+/// multi-token deletion feeding/fed by epenthesis, both orders of the two rules.
+#[test]
+fn w6b_deletion_and_epenthesis_interact_matches_hc() {
+    let roots = ["tat", "kat", "taka", "atk", "tkat"];
+    for order in ITERATIVE {
+        let del = rewrite_n("prD", order, &["ncTK", "ncA"], &[], (None, None));
+        let ins = rewrite_n("prE", order, &[], &["ncA"], (Some("ncT"), Some("ncK")));
+        let a = w6b_agree(
+            &[del.clone(), ins.clone()],
+            &["prD", "prE"],
+            &roots,
+            None,
+            5,
+        );
+        let b = w6b_agree(&[ins, del], &["prE", "prD"], &roots, None, 5);
+        assert!(a + b >= 2, "{order}: {a} {b}");
+    }
+}
+
+/// a boundary between focus tokens, and an expansion of a two-token focus.
+#[test]
+fn w6b_boundaries_and_expansion_match_hc() {
+    let roots = ["t+at", "ka+t", "ta+k", "tak", "t+ak"];
+    for order in ITERATIVE {
+        for (focus, out) in [
+            (&["ncTK", "ncA"][..], &[][..]),
+            (&["ncT", "ncA"][..], &["ncK", "ncK", "ncA"][..]),
+        ] {
+            let rule = rewrite_n("prW", order, focus, out, (None, None));
+            let n = w6b_agree(&[rule], &["prW"], &roots, Some("+"), 5);
+            assert!(n >= 1, "{order} {focus:?}: {n}");
+        }
+        let ins = rewrite_n("prE", order, &[], &["ncK"], (Some("ncT"), None));
+        let n = w6b_agree(&[ins], &["prE"], &roots, Some("+"), 5);
+        println!("W6B bnd ins {order}: {n}");
+    }
+}
+
+/// a self-opaquing simultaneous epenthesis and a self-opaquing feature subrule after an iterative rule.
+#[test]
+fn w6b_self_opaquing_epenthesis_and_chain_match_hc() {
+    let roots = ["at", "tat", "atta", "tta", "kt"];
+    for env in [
+        (Some("ncT"), None),
+        (None, Some("ncT")),
+        (Some("ncA"), Some("ncT")),
+    ] {
+        let ins = rewrite_n("prS", "simultaneous", &[], &["ncT"], env);
+        let n = w6b_agree(&[ins], &["prS"], &roots, None, 5);
+        assert!(n >= 1, "{env:?}: {n}");
+    }
+    // An iterative rule feeds the self-opaquing simultaneous one.
+    let del = rewrite_n(
+        "prD",
+        "leftToRightIterative",
+        &["ncK", "ncA"],
+        &[],
+        (None, None),
+    );
+    let opq = rewrite_n(
+        "prS",
+        "simultaneous",
+        &["ncT"],
+        &["ncK"],
+        (Some("ncT"), None),
+    );
+    let n = w6b_agree(
+        &[del, opq],
+        &["prD", "prS"],
+        &["tkat", "ttt", "tkatt"],
+        None,
+        5,
+    );
+    assert!(n >= 1, "chain: {n}");
+}

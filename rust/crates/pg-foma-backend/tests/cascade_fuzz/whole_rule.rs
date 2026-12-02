@@ -435,6 +435,9 @@ fn whole_rule(g: &Grammar, label: &str, tally: &mut Tally) {
                     idxs.push((rng.next() % e) as usize);
                 }
             }
+            if std::env::var_os("PG_W6_WHOLE_RULE_TARGETED").is_some() {
+                idxs = targeted(g, rule, &elems, &mut rng).unwrap_or(idxs);
+            }
             let string: Vec<BlockNode> = idxs.iter().map(|&i| elems[i].node.clone()).collect();
             match net_check(&ctx, rule, &part.net, &mut handle, &string) {
                 None => skipped += 1,
@@ -475,10 +478,24 @@ fn w6_nets_contain_single_rule_synthesis() {
         let xml = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
         let g = pg_grammar::load(&xml).unwrap_or_else(|e| panic!("{path}: {e}"));
         whole_rule(&g, &path, &mut tally);
-        println!("W6R xml misses={}", tally.net_misses.len());
+        println!(
+            "W6R xml grammars={} refused={:?} misses={} panics={} down_rescues={} nets={:?}",
+            tally.grammars,
+            tally.refused,
+            tally.net_misses.len(),
+            APPLY_PANICS.load(std::sync::atomic::Ordering::Relaxed),
+            DOWN_RESCUES.load(std::sync::atomic::Ordering::Relaxed),
+            tally.nets
+        );
         for m in &tally.net_misses {
             println!("W6R net-miss {m}");
         }
+        assert_eq!(tally.grammars, 1, "{path}: refused={:?}", tally.refused);
+        let applied: u64 = tally.nets.values().map(|n| n.1).sum();
+        assert!(
+            applied > 0,
+            "{path}: no rule applied; use PG_W6_WHOLE_RULE_TARGETED"
+        );
         assert!(
             tally.net_misses.is_empty(),
             "{} misses",
@@ -532,4 +549,70 @@ fn w6_nets_contain_single_rule_synthesis() {
         "{} misses",
         tally.net_misses.len()
     );
+}
+
+/// A string built from the rule's own environment and focus nodes, so the rule can apply.
+fn targeted(
+    g: &Grammar,
+    rule: &RewriteRuleDef,
+    elems: &[Element],
+    rng: &mut Rng,
+) -> Option<Vec<usize>> {
+    use pg_grammar::model::PatternNode;
+    let table = &g.char_tables[0];
+    let sub = &rule.subrules[(rng.next() as usize) % rule.subrules.len()];
+    let mut nodes: Vec<&PatternNode> = Vec::new();
+    if let Some(l) = &sub.left_env {
+        nodes.extend(l.nodes.iter());
+    }
+    let reps = 1 + (rng.next() % 2) as usize;
+    for _ in 0..reps {
+        nodes.extend(rule.lhs.nodes.iter());
+    }
+    if let Some(r) = &sub.right_env {
+        nodes.extend(r.nodes.iter());
+    }
+    let mut out = Vec::new();
+    if rng.next().is_multiple_of(2) {
+        out.push((rng.next() as usize) % elems.len());
+    }
+    for node in nodes {
+        let cands: Vec<usize> = match node {
+            PatternNode::CharDef(id) if table.get(*id).kind() == CharDefKind::Boundary => elems
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| matches!(e.node, BlockNode::Boundary(b) if b == *id))
+                .map(|(i, _)| i)
+                .collect(),
+            PatternNode::CharDef(_) | PatternNode::Context(_) => {
+                let lanes = pg_rules::rewrite::node_full_lanes(g, table, node);
+                elems
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| match &e.node {
+                        BlockNode::Segment { lanes: l, cd } => {
+                            if let PatternNode::CharDef(id) = node {
+                                if (*cd as usize) < table.len() {
+                                    return *cd == id.0;
+                                }
+                            }
+                            l.iter().zip(&lanes).all(|(a, b)| *a == 0 || a & b != 0)
+                        }
+                        _ => false,
+                    })
+                    .map(|(i, _)| i)
+                    .collect()
+            }
+            PatternNode::Anchor(_) => continue,
+            _ => return None,
+        };
+        if cands.is_empty() {
+            return None;
+        }
+        out.push(cands[(rng.next() as usize) % cands.len()]);
+    }
+    if rng.next().is_multiple_of(2) {
+        out.push((rng.next() as usize) % elems.len());
+    }
+    Some(out)
 }
