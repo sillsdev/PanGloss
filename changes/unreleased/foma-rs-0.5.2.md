@@ -1,0 +1,1 @@
+- The FST path now builds against foma-rs 0.5.2 (was 0.4.2). The upstream fix for lexc multichar symbols containing an escaped `%0` is included; behaviour on the Sena cascade and batch rows is unchanged.

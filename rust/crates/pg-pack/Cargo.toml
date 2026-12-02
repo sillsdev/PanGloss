@@ -33,8 +33,8 @@ pg-health.workspace = true
 # -- built directly via `foma::lexcread::fsm_lexc_parse_string` + `foma::io::fsm_write_binary`, the
 # SAME functions `pg_foma::analyzer::FomaProposer::foma_binary_payload` calls in production. Pinned
 # to the identical exact version `pg-foma` compiles against. Optional normal dependency enabled by `foma-tools`; this stays out of `pg-wasm`'s default build graph.
-# Bumped to 0.4.2 alongside pg-foma's own Cargo.toml (2026-07-25) — see that file's comment.
-foma = { version = "=0.4.2", optional = true }
+# Pinned to =0.5.2, the same exact version pg-foma compiles against (see pg-foma's Cargo.toml comment).
+foma = { version = "=0.5.2", optional = true }
 
 # Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).
 [lints]

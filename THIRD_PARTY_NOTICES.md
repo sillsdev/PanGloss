@@ -67,12 +67,13 @@ and `pg-ffi --features foma-tools` on `x86_64-pc-windows-msvc` and `x86_64-unkno
 | flate2 | 1.1.9 | MIT OR Apache-2.0 |
 | fnv | 1.0.7 | Apache-2.0 / MIT |
 | foldhash | 0.1.5 | Zlib |
-| foma | 0.4.2 | Apache-2.0 |
+| foma | 0.5.2 | Apache-2.0 |
 | futures-core | 0.3.33 | MIT OR Apache-2.0 |
 | futures-task | 0.3.33 | MIT OR Apache-2.0 |
 | futures-util | 0.3.33 | MIT OR Apache-2.0 |
 | generic-array | 0.14.7 | MIT |
 | getrandom | 0.3.4 | MIT OR Apache-2.0 |
+| getrandom | 0.4.3 | MIT OR Apache-2.0 |
 | hashbrown | 0.14.5 | MIT OR Apache-2.0 |
 | hashbrown | 0.15.5 | MIT OR Apache-2.0 |
 | hashbrown | 0.17.1 | MIT OR Apache-2.0 |
@@ -91,9 +92,9 @@ and `pg-ffi --features foma-tools` on `x86_64-pc-windows-msvc` and `x86_64-unkno
 | logos-derive | 0.15.1 | MIT OR Apache-2.0 |
 | memchr | 2.8.3 | Unlicense OR MIT |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 |
-| nfst-lexc | 0.1.0 | MIT OR Apache-2.0 |
-| nfst-syntax | 0.1.0 | MIT OR Apache-2.0 |
-| nfst-xre | 0.1.0 | MIT OR Apache-2.0 |
+| nfst-lexc | 0.4.1 | MIT OR Apache-2.0 |
+| nfst-syntax | 0.3.0 | MIT OR Apache-2.0 |
+| nfst-xre | 0.4.1 | MIT OR Apache-2.0 |
 | nu-ansi-term | 0.50.3 | MIT |
 | num-traits | 0.2.19 | MIT OR Apache-2.0 |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 |
@@ -163,7 +164,7 @@ and `pg-ffi --features foma-tools` on `x86_64-pc-windows-msvc` and `x86_64-unkno
 
 These crates ship no licence file in their published source; their licence is the SPDX expression in the table above:
 
-- foma 0.4.2 (Apache-2.0)
+- foma 0.5.2 (Apache-2.0)
 
 ## Licence texts
 
@@ -1957,7 +1958,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ~~~~
 
-### crc32fast 1.5.0, fallible-iterator 0.3.0, fallible-streaming-iterator 0.1.9, nfst-lexc 0.1.0, nfst-syntax 0.1.0, nfst-xre 0.1.0
+### crc32fast 1.5.0, fallible-iterator 0.3.0, fallible-streaming-iterator 0.1.9, nfst-lexc 0.4.1, nfst-syntax 0.3.0, nfst-xre 0.4.1
 
 ~~~~text
                                  Apache License
@@ -3076,7 +3077,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-### getrandom 0.3.4
+### getrandom 0.3.4, getrandom 0.4.3
 
 ~~~~text
                               Apache License
@@ -3286,6 +3287,37 @@ limitations under the License.
 
 ~~~~text
 Copyright (c) 2018-2025 The rust-random Project Developers
+Copyright (c) 2014 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+~~~~
+
+### getrandom 0.4.3
+
+~~~~text
+Copyright (c) 2018-2026 The rust-random Project Developers
 Copyright (c) 2014 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
@@ -4707,7 +4739,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-### nfst-lexc 0.1.0, nfst-syntax 0.1.0, nfst-xre 0.1.0
+### nfst-lexc 0.4.1, nfst-syntax 0.3.0, nfst-xre 0.4.1
 
 ~~~~text
 Copyright (c) 2026 Necessary Innovations AB
