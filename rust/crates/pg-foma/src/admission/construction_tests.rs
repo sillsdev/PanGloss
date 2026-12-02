@@ -184,6 +184,17 @@ fn counted_walks_return_the_plain_answers_and_count_the_transitions() {
     assert_eq!(skipped, 0);
 }
 
+/// Table evidence minus the wall-clock `ms`, which differs between identical builds.
+fn without_wall_clock(tables: &TableEvidence) -> String {
+    format!(
+        "{:?}",
+        TableEvidence {
+            ms: 0,
+            ..tables.clone()
+        }
+    )
+}
+
 #[test]
 fn nothing_survives_a_refused_build_into_the_next_unlimited_one() {
     let g = affixes();
@@ -205,8 +216,8 @@ fn nothing_survives_a_refused_build_into_the_next_unlimited_one() {
         );
         assert_eq!(again.free(), fresh.free());
         assert_eq!(
-            format!("{:?}", again.evidence().tables),
-            format!("{:?}", fresh.evidence().tables)
+            without_wall_clock(&again.evidence().tables),
+            without_wall_clock(&fresh.evidence().tables)
         );
         for word in WORDS.iter().chain(&texts) {
             assert_eq!(
