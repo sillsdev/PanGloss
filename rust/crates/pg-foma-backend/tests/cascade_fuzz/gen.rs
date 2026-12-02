@@ -1106,7 +1106,7 @@ impl Builder<'_> {
             });
             specs[i].focus = Focus::Multi;
         }
-        if w(self, Feature::FocusMultiToken) && self.plan.seed % 4 != 0 {
+        if w(self, Feature::FocusMultiToken) && !self.plan.seed.is_multiple_of(4) {
             // A deletion of a consonant and the vowel after it, beside the substitution above.
             let mut spec = new_spec(Kind::Delete);
             spec.focus = Focus::Multi;
