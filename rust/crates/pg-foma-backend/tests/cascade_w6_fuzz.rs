@@ -50,8 +50,9 @@ impl CascadeCandidate {
             if generated.refusal.is_some() {
                 (Admission::Refused(text), None, None)
             } else {
-                let shape = text.contains("phonology rule shape");
-                if !shape && generated.features.iter().all(|f| W6_FEATURES.contains(f)) {
+                // An all-W6 grammar may be refused only for the shapes W6 leaves out; any other text is a regression.
+                let expected = EXPECTED_SHAPE_REFUSALS.iter().any(|r| text.contains(r));
+                if !expected && generated.features.iter().all(|f| W6_FEATURES.contains(f)) {
                     return Err(format!(
                         "not modelled ({text}) but every feature is in the W6 set: {:?}",
                         generated.features
@@ -147,6 +148,12 @@ fn rewrite_count(g: &Grammar) -> usize {
     ids.len()
 }
 
+/// The `phonology rule shape` refusals W6 gives on purpose, by the text `rewrite_refusal` writes.
+const EXPECTED_SHAPE_REFUSALS: [&str; 2] = [
+    "iterative epenthesis",
+    "simultaneous rule the compiler does not admit",
+];
+
 /// The switches W5 and W6 build; each must be exercised by grammars and by words HC applied it on.
 const W6_FEATURES: [Feature; 28] = [
     Feature::Prefix,
@@ -219,6 +226,14 @@ fn the_cascade_agrees_with_plain_hc_on_the_w6_feature_set() {
                 "{f:?}: {c:?}"
             );
         }
+        let rewriting: usize = [Feature::RewriteSubstitute, Feature::RewriteDelete]
+            .iter()
+            .map(|f| report.per_feature.get(f).map_or(0, |c| c.inbound_grammars))
+            .sum();
+        assert!(
+            rewriting >= 20,
+            "{rewriting} in-bound grammars with rewrite rules"
+        );
         assert!(report.inbound > 0 && report.words_with_analysis > 0);
     }
 }
