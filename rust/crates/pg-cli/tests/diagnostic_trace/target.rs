@@ -563,7 +563,7 @@ fn merged_stem_msas_keep_both_authored_sense_associations() {
 fn interrupted_surface_matching_does_not_publish_a_terminal_rejection() {
     let source = snapshot(false).to_string();
     let selector = json!({"rootIndex": 0, "morphs": [authored(0x30)]});
-    for cap in ["176", "177", "178", "179"] {
+    for cap in ["157", "158", "159", "160"] {
         let data =
             selected_with_search(&source, "json", ROOT, &selector, &["--work-cap", cap], &[]);
         let end = completion(&data);
