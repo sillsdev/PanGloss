@@ -154,7 +154,8 @@ fn engine(
 }
 
 /// Words the reduced screen decides while the raw screen runs out of product budget, exactly counted per grammar.
-const ALLOWED_RAW_BUDGET_ONLY: [(&str, u64); 1] = [("machine:edge-cases/truncate-morphotactic-copy-u", 13)];
+const ALLOWED_RAW_BUDGET_ONLY: [(&str, u64); 1] =
+    [("machine:edge-cases/truncate-morphotactic-copy-u", 13)];
 
 #[test]
 fn the_screen_loses_no_conformance_reading() {
