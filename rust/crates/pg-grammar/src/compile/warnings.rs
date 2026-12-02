@@ -131,6 +131,17 @@ pub(super) fn from_issue(snapshot: &Snapshot, issue: &ConversionIssue) -> Warnin
     }
 
     let mut warning = Warning::from_conversion_issue(issue);
+    if issue.code == ImportWarningCode::RuleNodeDropped {
+        // The rule's own dropped nodes are distinct facts: the ordinal in the message keeps the deduplicator from merging them.
+        let ordinal = issue
+            .message
+            .split_once("dropped node ")
+            .and_then(|(_, rest)| rest.split_once(':'))
+            .map(|(n, _)| n.to_string());
+        if let (Some(subject), Some(n)) = (warning.subjects.first_mut(), ordinal) {
+            *subject = subject.clone().field(format!("dropped node {n}"));
+        }
+    }
     if matches!(
         issue.code,
         ImportWarningCode::FeatureConstraintUnresolved

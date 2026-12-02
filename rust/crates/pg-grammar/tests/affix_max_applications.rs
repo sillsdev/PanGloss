@@ -387,7 +387,7 @@ mod duplicate_skip_never_refuses {
             assert!(
                 warnings
                     .iter()
-                    .any(|w| w.code == "grammar.rule.build-failed" && w.message.contains(rule)),
+                    .any(|w| w.code == "grammar.rule.node-dropped" && w.message.contains(rule)),
                 "{rule} is reported: {warnings:?}"
             );
         }

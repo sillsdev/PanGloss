@@ -402,29 +402,29 @@ fn right_is_word_boundary(pc: &PhonContext) -> bool {
     }
 }
 
-/// What a phonological rule does with a pattern node naming a skipped definition or a dropped class: `true` omits just that node and keeps the rule, as HCLoader.cs `LoadPatternNode` (2367-2437) and its callers `LoadRewriteRule` (2074-2145) and `LoadMetathesisRule` (2178-2198) do; `false` drops the whole rule. The one switch between the two readings.
-const DROP_ONLY_THE_NODE: bool = true;
-
 /// Reports every node dropped while building the rule `guid`: one warning per node, against the rule.
 fn report_dropped_nodes(ctx: &Ctx, kind: pg_snapshot::FwClass, guid: &str) {
-    for msg in ctx.dropped_nodes.take() {
+    for (index, msg) in ctx.dropped_nodes.take().into_iter().enumerate() {
         ctx.note(
-            issue_codes::RULE_BUILD_FAILED,
+            issue_codes::RULE_NODE_DROPPED,
             IssueClass::AmbiguousSource,
             pg_snapshot::SourceRef {
                 kind,
                 id: guid.to_string(),
             },
-            format!("phonological rule {guid:?}: {msg}"),
+            format!(
+                "phonological rule {guid:?}, dropped node {}: {msg}",
+                index + 1
+            ),
         );
     }
 }
 
-/// A reference that did not resolve: when `DROP_ONLY_THE_NODE` a skip-caused one drops its node with one warning, anything else (and every reference when it is false) is an error naming it.
+/// A reference that did not resolve: one that names a skipped or unloadable definition drops just its node (HCLoader.cs `LoadPatternNode` 2367-2437 returns false; `LoadRewriteRule` 2074-2145 and `LoadMetathesisRule` 2178-2198 omit it); any other is an error naming it.
 fn unresolved_node(ctx: &Ctx, what: &str, guid: &str) -> Result<Vec<PatternNode>, String> {
-    if DROP_ONLY_THE_NODE && ctx.is_skipped_reference(guid) {
+    if ctx.is_skipped_reference(guid) {
         ctx.dropped_nodes.borrow_mut().push(format!(
-            "pattern node naming {what} {guid:?} was dropped: the {what} was skipped; the rule keeps its other nodes"
+            "the pattern node naming {what} {guid:?} is left out because the {what} was not loaded"
         ));
         return Ok(Vec::new());
     }

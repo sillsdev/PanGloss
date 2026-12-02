@@ -90,6 +90,7 @@ pub(crate) const NULL_AFFIX_SEGMENT_FAILED: ImportWarningCode =
     ImportWarningCode::NullAffixSegmentFailed;
 
 pub(crate) const RULE_BUILD_FAILED: ImportWarningCode = ImportWarningCode::RuleBuildFailed;
+pub(crate) const RULE_NODE_DROPPED: ImportWarningCode = ImportWarningCode::RuleNodeDropped;
 pub(crate) const FEATURE_CONSTRAINT_UNRESOLVED: ImportWarningCode =
     ImportWarningCode::FeatureConstraintUnresolved;
 pub(crate) const FEATURE_CONSTRAINT_PHON_FEATURE_UNRESOLVED: ImportWarningCode =

@@ -1371,7 +1371,7 @@ fn an_hc_xml_class_with_a_skipped_member_is_dropped_whole_and_a_rule_loses_only_
     assert_eq!(
         codes
             .iter()
-            .filter(|c| **c == "grammar.rule.build-failed")
+            .filter(|c| **c == "grammar.rule.node-dropped")
             .count(),
         2,
         "{codes:?}"

@@ -584,6 +584,13 @@ pub fn import_diagnostic_advice(code: &ImportWarningCode) -> Option<DiagnosticAd
             &[("PhonologicalRuleEdit", "")],
             Some(PARSER_HELP),
         ),
+        RuleNodeDropped => advice(
+            "Phonological rule part left out",
+            "A part of the phonological rule names a phoneme, boundary marker or natural class that the parser could not load, so that part is left out and the rest of the rule still applies.",
+            "In Grammar > Phonological Rules, select the named rule and inspect Rule Formula for the part that names the missing item. Give the phoneme a grapheme in Grammar > Phonemes, resolve a duplicate grapheme, or choose an existing item.",
+            &[("PhonologicalRuleEdit", "")],
+            Some(PARSER_HELP),
+        ),
         FeatureConstraintUnresolved => advice(
             "Unresolved rule feature constraint",
             "The rule refers to a feature-constraint object that cannot be resolved.",
@@ -856,6 +863,7 @@ fn import_warning_level(code: &ImportWarningCode) -> DiagnosticLevel {
         ImportWarningCode::NullAffixSynFsFailed => DiagnosticLevel::Warning,
         ImportWarningCode::NullAffixSegmentFailed => DiagnosticLevel::Warning,
         ImportWarningCode::RuleBuildFailed => DiagnosticLevel::Warning,
+        ImportWarningCode::RuleNodeDropped => DiagnosticLevel::Warning,
         ImportWarningCode::FeatureConstraintUnresolved => DiagnosticLevel::Error,
         ImportWarningCode::FeatureConstraintPhonFeatureUnresolved => DiagnosticLevel::Error,
         ImportWarningCode::RuleFeatureUnresolved => DiagnosticLevel::Error,

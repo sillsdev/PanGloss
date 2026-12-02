@@ -474,9 +474,26 @@ pub(crate) fn compile_project_recording_with(
         env_by_guid.insert(e.guid.as_str(), e);
     }
 
-    // Every reference to a skipped definition or a dropped class is a skip-caused loss.
+    // Every reference to a skipped or unloadable definition, or to a dropped class, is a skip-caused loss.
     let mut skipped_references = duplicate_skipped.clone();
     skipped_references.extend(dropped_classes);
+    // HCLoader.cs 2744-2756: a phoneme without a representation, or a boundary marker left out, has no `m_charDefs` entry either.
+    skipped_references.extend(
+        snapshot
+            .phonology
+            .phonemes
+            .iter()
+            .filter(|p| !phoneme_of.contains_key(&p.guid))
+            .map(|p| p.guid.clone()),
+    );
+    skipped_references.extend(
+        snapshot
+            .phonology
+            .boundary_markers
+            .iter()
+            .filter(|b| !boundary_of.contains_key(&b.guid))
+            .map(|b| b.guid.clone()),
+    );
     let msa_merge = msa_merge::MsaMerge::new(snapshot)?;
     let ctx = Ctx {
         snapshot,

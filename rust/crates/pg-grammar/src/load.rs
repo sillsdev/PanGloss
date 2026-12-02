@@ -373,11 +373,12 @@ pub fn char_def_skip_warnings(grammar: &Grammar) -> Vec<pg_snapshot::Warning> {
             ),
         )
     }));
-    warnings.extend(grammar.skipped_pattern_nodes.iter().map(|n| {
+    warnings.extend(grammar.skipped_pattern_nodes.iter().enumerate().map(|(i, n)| {
         pg_snapshot::Warning::new(
-            ImportWarningCode::RuleBuildFailed,
+            ImportWarningCode::RuleNodeDropped,
             format!(
-                "phonological rule pattern node naming {:?} was dropped: it was skipped for a duplicate representation; the rule keeps its other nodes",
+                "phonological rule pattern node {}: the node naming {:?} is left out because it was not loaded",
+                i + 1,
                 n.referenced_xml_id
             ),
         )
@@ -623,13 +624,7 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
                 prules.push(PhonRuleDef::Metathesis(def));
             }
             "PhonologicalRule" => {
-                let def = match load_rewrite_rule(pr, &ro) {
-                    Err(e @ GrammarError::SkippedDefinition(_)) => {
-                        skipped_prules.push(skipped_for_duplicate(pr, "rewrite", &e));
-                        continue;
-                    }
-                    other => other?,
-                };
+                let def = load_rewrite_rule(pr, &ro)?;
                 let id = pr.attr("id").unwrap_or("").to_string();
                 prule_index.insert(id, PRuleId(prules.len() as u32));
                 prules.push(PhonRuleDef::Rewrite(def));
@@ -1586,7 +1581,17 @@ fn load_metathesis_rule(pr: &Node, ro: &Ro) -> Result<MetathesisRuleDef, Grammar
     let mut right_switch = None;
     if let Some(ps) = ptemp.child("PhoneticSequence") {
         for rec in &ps.children {
+            let dropped_before = ro.dropped_nodes.borrow().len();
             let Some(node) = load_one_pattern_node(rec, &empty_vars, default_table, ro)? else {
+                // A metathesis rule that loses a switch node is dropped whole (machine #665).
+                let lost = ro.dropped_nodes.borrow().len() > dropped_before;
+                if lost
+                    && matches!(rec.attr("id"), Some(id) if id == left_switch_xml || id == right_switch_xml)
+                {
+                    return Err(GrammarError::SkippedDefinition(
+                        rec.attr("id").unwrap_or("").to_string(),
+                    ));
+                }
                 continue;
             };
             let idx = nodes.len() as u32;

@@ -8251,19 +8251,14 @@ fn every_drop_gets_exactly_one_structured_warning() {
         "{:?}",
         output.warnings
     );
-    // The class is named by the rule's input node and by its output node: one issue per dropped node, and the compile boundary publishes them as one warning for the rule.
-    let node_issues = output
-        .issues
-        .iter()
-        .filter(|i| {
-            i.code == super::issue_codes::RULE_BUILD_FAILED
-                && i.source
-                    .as_ref()
-                    .is_some_and(|s| s.id == "prule-over-dropped")
-        })
-        .count();
-    assert_eq!(node_issues, 2, "{:?}", output.issues);
-    assert_eq!(count(C::RuleBuildFailed, "prule-over-dropped"), 1);
+    // The class is named by the rule's input node and by its output node: two nodes, two published warnings.
+    assert_eq!(
+        count(C::RuleNodeDropped, "prule-over-dropped"),
+        2,
+        "{:?}",
+        output.warnings
+    );
+    assert_eq!(count(C::RuleBuildFailed, "prule-over-dropped"), 0);
 }
 
 fn class_ctx(guid: &str) -> PhonContext {
@@ -8320,14 +8315,16 @@ fn rewrite_node_drops_follow_sequence_iteration_and_boundary_rules() {
         .nodes
         .is_empty());
     let dropped = output
-        .issues
+        .warnings
         .iter()
-        .filter(|i| {
-            i.code == super::issue_codes::RULE_BUILD_FAILED
-                && i.source.as_ref().is_some_and(|s| s.id == "prule-shape")
+        .filter(|w| {
+            w.code == pg_snapshot::ImportWarningCode::RuleNodeDropped.wire()
+                && w.subjects
+                    .iter()
+                    .any(|s| s.guid.as_deref() == Some("prule-shape"))
         })
         .count();
-    assert_eq!(dropped, 3, "{:?}", output.issues);
+    assert_eq!(dropped, 3, "{:?}", output.warnings);
 }
 
 /// (c) A metathesis rule that loses a switch node is dropped whole with a warning (machine #665).
@@ -8428,4 +8425,54 @@ fn an_affix_process_output_naming_a_dropped_class_drops_the_allomorph() {
         .issues
         .iter()
         .any(|i| i.source.as_ref().is_some_and(|s| s.id == "allo-suffix") && !i.fatal));
+}
+
+/// HCLoader.cs 2744-2756, 2415-2421: a phoneme with no representation has no `m_charDefs` entry, so a rule naming it loses only that node, whatever the cause; the load never refuses.
+#[test]
+fn a_rule_naming_a_phoneme_with_no_representation_loses_only_that_node() {
+    let (mut snapshot, _) = fixture();
+    snapshot.phonology.phonemes.push(Phoneme {
+        guid: "ph-blank".to_string(),
+        name: "blank".to_string(),
+        representations: Vec::new(),
+        features: None,
+        basic_ipa_symbol: None,
+    });
+    snapshot
+        .phonology
+        .natural_classes
+        .push(SnapNaturalClass::Segments {
+            guid: "nc-blank".to_string(),
+            name: "Blank".to_string(),
+            display_name: None,
+            phonemes: vec!["ph-k".to_string(), "ph-blank".to_string()],
+        });
+    snapshot
+        .phonology
+        .rules
+        .push(rewrite_rule_over_class("prule-blank-class", "nc-blank"));
+    snapshot
+        .phonology
+        .rules
+        .push(rewrite_rule_over_class("prule-blank-phoneme", "nc-blank"));
+    let PhonologicalRule::Rewrite(rule) = snapshot.phonology.rules.last_mut().unwrap() else {
+        panic!("rewrite rule expected");
+    };
+    rule.structural_description = vec![PhonContext::Sequence {
+        members: vec![
+            PhonContext::Segment {
+                phoneme: "ph-blank".to_string(),
+            },
+            PhonContext::Segment {
+                phoneme: "ph-k".to_string(),
+            },
+        ],
+    }];
+    let output = compile_project_with(&snapshot, CompileOptions::default())
+        .expect("a phoneme with no representation never refuses the load");
+    assert_eq!(output.grammar.prules.len(), 2);
+    let crate::model::PhonRuleDef::Rewrite(rule) = &output.grammar.prules[1] else {
+        panic!("rewrite rule expected");
+    };
+    assert_eq!(rule.lhs.nodes.len(), 1, "the other member survives");
 }
