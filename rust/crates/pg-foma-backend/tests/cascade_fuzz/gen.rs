@@ -1182,7 +1182,7 @@ impl Builder<'_> {
                 spec.order = Order::RightToLeft;
             }
         }
-        if self.plan.seed % 2 == 1 {
+        if !self.plan.seed.is_multiple_of(4) {
             for spec in &mut specs {
                 spec.opaque = spec.kind == Kind::Substitute
                     && spec.order == Order::Simultaneous
