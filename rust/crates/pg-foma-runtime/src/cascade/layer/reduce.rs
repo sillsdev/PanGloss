@@ -240,6 +240,11 @@ impl<'l> ScreenLayers<'l> {
     }
 }
 
+/// Largest minimal layer that still replaces a raw one: a few extra states, never a blow-up.
+fn minimal_state_allowance(raw: usize) -> usize {
+    raw.saturating_mul(2).saturating_add(16)
+}
+
 impl NfaLayer {
     /// The cheapest equivalent form of this layer for the screen (see the module docs).
     pub fn reduced(&self, caps: ReduceCaps) -> ReducedLayer<'_> {
@@ -251,8 +256,7 @@ impl NfaLayer {
             return ReducedLayer::Raw(self);
         }
         if let Some(t) = self.minimal(caps, mutation) {
-            // determinising can grow a layer; keep it only when it is no larger than the source
-            if t.state_count() <= self.state_count() {
+            if t.state_count() <= minimal_state_allowance(self.state_count()) {
                 return ReducedLayer::Minimal(t);
             }
         }
