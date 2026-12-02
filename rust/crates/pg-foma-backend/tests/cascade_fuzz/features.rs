@@ -36,6 +36,12 @@ pub enum Feature {
     NullAffix,
     TemplateOptionalSlot,
     TemplateRequiredSlot,
+    /// Two templates, one of three slots (a slot of two rules), in prefix and suffix zones.
+    TemplateSeveralSlots,
+    /// The several-slot templates are not final.
+    TemplateNonFinal,
+    /// HC runs with `--always-enforce-final-templates`.
+    AlwaysEnforceFinalTemplates,
     RealizationalRule,
     RealizationalInRuleList,
     BlockCompounding,
@@ -57,6 +63,13 @@ pub enum Feature {
 }
 
 impl Feature {
+    /// Template switches drawn on top of a plan, outside `ALL` so they do not move the primary rotation.
+    pub const TEMPLATE_EXTRAS: [Feature; 3] = [
+        Feature::TemplateSeveralSlots,
+        Feature::TemplateNonFinal,
+        Feature::AlwaysEnforceFinalTemplates,
+    ];
+
     pub const ALL: [Feature; 49] = [
         Feature::RewriteSubstitute,
         Feature::RewriteDelete,

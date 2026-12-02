@@ -146,7 +146,7 @@ fn assert_green(report: &Report) {
 }
 
 /// The switches W5 builds; each must be exercised by grammars and by words HC applied it on.
-const W5_FEATURES: [Feature; 15] = [
+const W5_FEATURES: [Feature; 18] = [
     Feature::BlockCompounding,
     Feature::CompoundTwoAllomorphs,
     Feature::Prefix,
@@ -155,6 +155,9 @@ const W5_FEATURES: [Feature; 15] = [
     Feature::NullAffix,
     Feature::TemplateOptionalSlot,
     Feature::TemplateRequiredSlot,
+    Feature::TemplateSeveralSlots,
+    Feature::TemplateNonFinal,
+    Feature::AlwaysEnforceFinalTemplates,
     Feature::RealizationalRule,
     Feature::RealizationalInRuleList,
     Feature::LinearStratum,

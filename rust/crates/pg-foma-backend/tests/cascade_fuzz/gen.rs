@@ -52,6 +52,23 @@ impl Plan {
         for _ in 0..if alone { 0 } else { rng.below(3) } {
             features.insert(*rng.pick(&Feature::ALL));
         }
+        let mut extras = Rng::new(seed ^ 0x7e57_7e57);
+        if !alone && extras.chance(20) {
+            features.insert(Feature::TemplateSeveralSlots);
+            for f in [
+                Feature::TemplateNonFinal,
+                Feature::AlwaysEnforceFinalTemplates,
+            ] {
+                if extras.chance(40) {
+                    features.insert(f);
+                    if f == Feature::TemplateNonFinal {
+                        // Only an unordered stratum lets a rule follow the pass.
+                        features.remove(&Feature::LinearStratum);
+                        features.insert(Feature::UnorderedStratum);
+                    }
+                }
+            }
+        }
         let alphabet = if normal_index % 11 == 10 {
             AlphabetKind::SpellerKinds
         } else if rng.chance(20) {
@@ -87,6 +104,7 @@ pub struct RuleInfo {
 pub struct MorpherConfig {
     pub max_stem_count: u32,
     pub merge_equivalent_analyses: bool,
+    pub always_enforce_final_templates: bool,
 }
 
 /// Counts the width class is decided from.
@@ -1335,9 +1353,66 @@ impl Builder<'_> {
                 self.n
             ));
         }
+        if self.wants(Feature::TemplateSeveralSlots)
+            || self.wants(Feature::TemplateNonFinal)
+            || self.wants(Feature::AlwaysEnforceFinalTemplates)
+        {
+            let s = pick(self);
+            self.several_slot_templates(s);
+        }
         if self.wants(Feature::BlockCompounding) || self.wants(Feature::CompoundTwoAllomorphs) {
             self.compounding(false);
         }
+    }
+
+    // Two templates of one stratum: three slots (the middle one holds two rules), and one slot reusing two of those rules.
+    fn several_slot_templates(&mut self, s: usize) {
+        let all: Vec<Feature> = [
+            Feature::TemplateSeveralSlots,
+            Feature::TemplateNonFinal,
+            Feature::AlwaysEnforceFinalTemplates,
+        ]
+        .into_iter()
+        .filter(|f| self.wants(*f))
+        .collect();
+        let rule = |me: &mut Self, shape, in_list| {
+            let (id, _) = me.affix(shape, s, in_list);
+            let last = me.rules.last().map(|r| r.id.clone()).unwrap();
+            for &f in &all {
+                me.tag(&last, &[f]);
+                me.tag(&format!("M{last}"), &[f]);
+                me.rules.last_mut().unwrap().features.push(f);
+            }
+            id
+        };
+        let a = rule(self, Shape::Suffix, false);
+        let b = rule(self, Shape::Prefix, false);
+        let c = rule(self, Shape::Suffix, false);
+        let d = rule(self, Shape::Suffix, false);
+        if self.wants(Feature::TemplateNonFinal) {
+            // A rule listed in the stratum may follow a non-final template.
+            rule(self, Shape::Suffix, true);
+        }
+        let fin = if self.wants(Feature::TemplateNonFinal) {
+            " final=\"false\""
+        } else {
+            ""
+        };
+        let opt2 = if self.rng.chance(50) {
+            " optional=\"true\""
+        } else {
+            ""
+        };
+        self.strata[s].templates.push_str(&format!(
+            "<AffixTemplate{fin}><Name>ts{n}</Name>\
+             <Slot optional=\"true\" morphologicalRules=\"{a}\"><Name>s1</Name></Slot>\
+             <Slot{opt2} morphologicalRules=\"{b} {c}\"><Name>s2</Name></Slot>\
+             <Slot optional=\"true\" morphologicalRules=\"{d}\"><Name>s3</Name></Slot>\
+             </AffixTemplate>\
+             <AffixTemplate{fin}><Name>tu{n}</Name>\
+             <Slot morphologicalRules=\"{c} {d}\"><Name>u1</Name></Slot></AffixTemplate>",
+            n = self.n
+        ));
     }
 
     fn tag_last_rule(&mut self, f: Feature) {
@@ -1712,6 +1787,7 @@ pub fn generate(plan: &Plan) -> Generated {
             2
         },
         merge_equivalent_analyses: !cfg_rng.chance(25),
+        always_enforce_final_templates: b.features.contains(&Feature::AlwaysEnforceFinalTemplates),
     };
     let kinds = b.alpha.kinds.clone();
     let features = if plan.refusal.is_some() {
