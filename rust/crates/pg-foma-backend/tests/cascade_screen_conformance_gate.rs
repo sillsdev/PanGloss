@@ -153,6 +153,9 @@ fn engine(
     }
 }
 
+/// Words the reduced screen decides while the raw screen runs out of product budget, exactly counted per grammar.
+const ALLOWED_RAW_BUDGET_ONLY: [(&str, u64); 1] = [("machine:edge-cases/truncate-morphotactic-copy-u", 13)];
+
 #[test]
 fn the_screen_loses_no_conformance_reading() {
     let fixtures = pg_conformance_fixtures::discover();
@@ -164,6 +167,8 @@ fn the_screen_loses_no_conformance_reading() {
     let (mut grammars, mut admitted_grammars) = (0u64, 0u64);
     let mut kinds = [0u64; 3];
     let (mut compared, mut differences) = (0u64, 0u64);
+    // Words where only the raw screen is undecided (its product budget), by grammar; any other difference is a failure.
+    let mut raw_budget_only: BTreeMap<String, u64> = BTreeMap::new();
 
     for fixture in &fixtures {
         let listed = fixture.load_words_yaml();
@@ -205,7 +210,16 @@ fn the_screen_loses_no_conformance_reading() {
                         Some(tokens) => {
                             let answer = screen.screen(&tokens);
                             compared += 1;
-                            differences += u64::from(answer != raw.screen(&tokens));
+                            let raw_answer = raw.screen(&tokens);
+                            if answer != raw_answer {
+                                if matches!(raw_answer, Screened::Undecided(_))
+                                    && !matches!(answer, Screened::Undecided(_))
+                                {
+                                    *raw_budget_only.entry(fixture.label()).or_default() += 1;
+                                } else {
+                                    differences += 1;
+                                }
+                            }
                             Ok(answer)
                         }
                         None => Err(UNKNOWN_CHARACTER.to_string()),
@@ -269,7 +283,7 @@ fn the_screen_loses_no_conformance_reading() {
             "quotient": kinds[Reduction::Quotient as usize],
             "raw": kinds[Reduction::Raw as usize],
         },
-        "rawDifferential": { "compared": compared, "differences": differences },
+        "rawDifferential": { "compared": compared, "differences": differences, "rawBudgetOnly": raw_budget_only },
         "totals": total.json(),
         "overReportRate": rate(total.over_report, total.rejected_words),
         "undecidedRate": rate(total.undecided, total.words()),
@@ -298,6 +312,14 @@ fn the_screen_loses_no_conformance_reading() {
         total.screen_level_on_expected.is_empty(),
         "expected words went undecided for a screen-level reason: {:?}",
         total.screen_level_on_expected
+    );
+    assert_eq!(
+        raw_budget_only,
+        ALLOWED_RAW_BUDGET_ONLY
+            .iter()
+            .map(|(label, n)| (label.to_string(), *n))
+            .collect::<BTreeMap<_, _>>(),
+        "the words only the raw screen leaves undecided must be exactly the allowed ones"
     );
     assert_eq!(
         differences, 0,
