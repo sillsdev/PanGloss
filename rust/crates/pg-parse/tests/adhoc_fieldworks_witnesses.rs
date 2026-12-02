@@ -69,19 +69,19 @@ fn assert_counts_agree(case: &str, counts: Vec<(String, usize, usize)>) {
 }
 
 #[test]
-#[ignore = "the suite lists this witness stale in fieldworks-stale-witnesses.tsv until it is regenerated (fpc issue #2)"]
+#[ignore = "the suite lists this witness stale in fieldworks-stale-witnesses.tsv until it is regenerated (fpc issue #2); broken, tracked by sillsdev/PanGloss#720"]
 fn fieldworks_witness_of_variant_msa_copies_matches_the_oracle() {
     assert_witness_agrees("adhoc-prohibition-variant-msa-copies");
 }
 
 #[test]
-#[ignore = "the suite lists this witness stale in fieldworks-stale-witnesses.tsv until it is regenerated (fpc issue #2)"]
+#[ignore = "the suite lists this witness stale in fieldworks-stale-witnesses.tsv until it is regenerated (fpc issue #2); broken, tracked by sillsdev/PanGloss#720"]
 fn fieldworks_witness_of_affix_environment_copies_matches_the_oracle() {
     assert_witness_agrees("adhoc-prohibition-affix-environment-copies");
 }
 
 #[test]
-#[ignore = "the suite lists this witness stale in fieldworks-stale-witnesses.tsv until it is regenerated (fpc issue #2)"]
+#[ignore = "the suite lists this witness stale in fieldworks-stale-witnesses.tsv until it is regenerated (fpc issue #2); broken, tracked by sillsdev/PanGloss#720"]
 fn fieldworks_witness_of_variant_enclitic_first_matches_the_oracle() {
     assert_witness_agrees("adhoc-prohibition-variant-enclitic-first");
 }

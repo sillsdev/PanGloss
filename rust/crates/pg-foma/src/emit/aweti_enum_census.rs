@@ -36,7 +36,7 @@ fn load_aweti() -> Option<Grammar> {
 
 /// Runs both composite builders to completion unbounded (builders only -- no lexc/foma/apply_up hazards) and attributes the entry count.
 #[test]
-#[ignore = "measurement-only: needs private corpus data (PANGLOSS_CORPUS_ROOT); run via -Mode corpus-test"]
+#[ignore = "measurement-only: needs private corpus data (PANGLOSS_CORPUS_ROOT); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma -Filter aweti_enum_census_uncapped_totals"]
 fn aweti_enum_census_uncapped_totals() {
     on_big_stack(|| {
         let Some(g) = load_aweti() else { return };
@@ -120,7 +120,7 @@ fn aweti_enum_census_uncapped_totals() {
 
 /// The structural half of the uncapped census, its own test so each half clears the workspace nextest hang ceiling with margin.
 #[test]
-#[ignore = "measurement-only: needs private corpus data (PANGLOSS_CORPUS_ROOT); run via -Mode corpus-test"]
+#[ignore = "measurement-only: needs private corpus data (PANGLOSS_CORPUS_ROOT); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma -Filter aweti_enum_census_uncapped_structural"]
 fn aweti_enum_census_uncapped_structural() {
     on_big_stack(|| {
         let Some(g) = load_aweti() else { return };

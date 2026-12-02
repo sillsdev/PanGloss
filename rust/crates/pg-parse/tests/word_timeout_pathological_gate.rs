@@ -81,7 +81,7 @@ fn fifty_ms_word_timeout_fires_promptly_on_a_genuinely_slow_parse() {
 
 /// Slow (about 4 s): the work an unbounded run of the fixture word takes, which UNBOUNDED_WORK_STEPS must equal. Run it by hand after changing the grammar or the charging.
 #[test]
-#[ignore = "slow: runs the pathological word to completion"]
+#[ignore = "slow: runs the pathological word to completion; runner: cargo nextest run -p pg-parse --run-ignored ignored-only -E 'test(the_unbounded_work_constant_is_what_an_unbounded_run_takes)'"]
 fn the_unbounded_work_constant_is_what_an_unbounded_run_takes() {
     let g = homophonous_suffix_grammar(7);
     let word = format!("sag{}", "n".repeat(7));

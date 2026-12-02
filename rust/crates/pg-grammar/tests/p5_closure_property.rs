@@ -23,7 +23,7 @@ fn xorshift(state: &mut u64) -> u64 {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-grammar"]
 fn amharic_closure_matches_gate_free_lane_scan() {
     let Some(path) = sample_path("amharic-hc.xml") else {
         eprintln!("amharic-hc.xml not present locally; skipping (untracked sample corpus)");

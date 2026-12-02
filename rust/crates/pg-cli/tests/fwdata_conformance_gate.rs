@@ -558,10 +558,7 @@ fn load_legacy(xml_path: &Path) -> Grammar {
 }
 
 #[test]
-#[ignore = "expensive: full 7,121-word Sena corpus through two uncapped Grammars; also needs a \
-            real FieldWorks project checkout + local gitignored corpus data \
-            (samples/data/sena-hc.xml, sena-words.txt); run with \
-            `cargo test -p pg-cli --release --include-ignored sena3_new_pipeline_matches_legacy_oracle`"]
+#[ignore = "expensive: full 7,121-word Sena corpus through two uncapped Grammars; also needs a real FieldWorks project checkout + local gitignored corpus data (samples/data/sena-hc.xml, sena-words.txt); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-cli -Filter sena3_new_pipeline_matches_legacy_oracle"]
 fn sena3_new_pipeline_matches_legacy_oracle() {
     let Some(fwdata_path) = project_fwdata("Sena 3") else {
         eprintln!("skipping: Sena 3 FieldWorks project not present on disk");
@@ -613,10 +610,7 @@ fn sena3_new_pipeline_matches_legacy_oracle() {
 }
 
 #[test]
-#[ignore = "expensive: full 673-word Amharic corpus through two uncapped Grammars; also needs a \
-            real FieldWorks project checkout + local gitignored corpus data \
-            (samples/data/amharic-hc.xml, amharic-words.txt); run with \
-            `cargo test -p pg-cli --release --include-ignored amharic_new_pipeline_matches_legacy_oracle`"]
+#[ignore = "expensive: full 673-word Amharic corpus through two uncapped Grammars; also needs a real FieldWorks project checkout + local gitignored corpus data (samples/data/amharic-hc.xml, amharic-words.txt); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-cli -Filter amharic_new_pipeline_matches_legacy_oracle"]
 fn amharic_new_pipeline_matches_legacy_oracle() {
     let Some(fwdata_path) = project_fwdata("Amharic") else {
         eprintln!("skipping: Amharic FieldWorks project not present on disk");
@@ -675,7 +669,7 @@ fn amharic_new_pipeline_matches_legacy_oracle() {
 
 /// A fast smoke test over a small prefix of each corpus; still `#[ignore]`d since it loads a real FieldWorks checkout and gitignored corpus data, self-skipping below when either is absent.
 #[test]
-#[ignore = "needs a real FieldWorks project checkout + local gitignored corpus data (samples/data/{sena,amharic}-{hc.xml,words.txt}); run with --include-ignored"]
+#[ignore = "needs a real FieldWorks project checkout + local gitignored corpus data (samples/data/{sena,amharic}-{hc.xml,words.txt}); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-cli"]
 fn conformance_smoke_first_50_words_each_language() {
     // Collected before asserting, so the first mismatching language doesn't panic before a second, independent one runs.
     let mut failures: Vec<(String, usize, usize)> = Vec::new();

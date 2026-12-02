@@ -185,7 +185,7 @@ const SENA_SCAN_WORDS: usize = 30;
 
 /// Fast focused regression for the specific word ("miseru") whose recall the FIRST version of the `AllFlags` set-side broke: compiles the two Sena nets once and confirms a HANDFUL of words at both presets, orders of magnitude faster than the full-corpus test, so a fix can be iterated cheaply.
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn sena_miseru_focused_recall_invariance() {
     let Some(g) = load_grammar("sena-hc.xml") else {
         eprintln!("skipping: sena-hc.xml not present on disk");
@@ -201,7 +201,7 @@ fn sena_miseru_focused_recall_invariance() {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn sena_precision_recall_invariance() {
     let Some(g) = load_grammar("sena-hc.xml") else {
         eprintln!("skipping: sena-hc.xml not present on disk");
@@ -243,7 +243,7 @@ fn sena_precision_recall_invariance() {
 // Indonesian: zero environment constraints declared -- AllFlags is CORRECTLY byte-identical to Strip here, so this leg only asserts identity/subset holds trivially, not non-vacuity.
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn indonesian_precision_recall_invariance() {
     let Some(g) = load_grammar("indonesian-hc.xml") else {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
@@ -271,7 +271,7 @@ fn indonesian_precision_recall_invariance() {
 // The Strip default's byte-identity property, in one direct assertion.
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/{sena,indonesian}-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/{sena,indonesian}-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn emit_and_emit_with_precision_strip_are_the_same_call() {
     // `emit::emit` is defined as `emit_with_precision(g, PrecisionConfig::Strip)`: a structural assertion that the wrapper hasn't drifted from that contract.
     for name in ["sena-hc.xml", "indonesian-hc.xml"] {

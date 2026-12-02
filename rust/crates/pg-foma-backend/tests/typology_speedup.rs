@@ -945,8 +945,7 @@ mod tests {
     }
     /// Non-vacuity + end-to-end gate: runs the full harness over every discovered fixture, asserts fixtures/words were measured, and writes both artifacts; `#[ignore]`d since it is categorically slower than a unit test.
     #[test]
-    #[ignore = "runs the full conformance corpus through both engines -- see this test's own doc \
-                for how to invoke it; use rust/tools/typology-speedup.sh"]
+    #[ignore = "runs the full conformance corpus through both engines; runner: rust/tools/typology-speedup.sh"]
     fn full_corpus_report() {
         let fixtures = discover();
         assert!(

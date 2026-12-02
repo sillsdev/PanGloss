@@ -549,8 +549,7 @@ fn plan_diagram_raw_golden_boundary_would_reject_crlf_materialized_fixture() {
 
 /// Regeneration helper: run with `--ignored` after a reviewed rendering change, never hand-edit `plan_diagram_golden.mmd`.
 #[test]
-#[ignore = "regeneration helper, not a gate: run with --ignored to rewrite the golden from this \
-            test's own computation after a reviewed rendering change"]
+#[ignore = "regeneration helper, not a gate: rewrites the golden after a reviewed change; runner: cargo test -p pg-foma-backend --lib -- --ignored regenerate_plan_diagram_golden_mermaid"]
 fn regenerate_plan_diagram_golden_mermaid() {
     let g = golden_fixture_grammar();
     let doc = build_plan_document(&g);

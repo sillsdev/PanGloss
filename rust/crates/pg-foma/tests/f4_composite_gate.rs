@@ -70,7 +70,7 @@ fn analyses_multiset(v: &[(String, String)]) -> Vec<(String, String)> {
 // (a) over-generation pruned: analyze_word must return exactly the engine's analyses, not the candidate count.
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn a_overgeneration_pruned_mbali() {
     if !have("sena-hc.xml") {
         eprintln!("skipping: sena-hc.xml not present on disk");
@@ -115,7 +115,7 @@ fn a_overgeneration_pruned_mbali() {
 // (b) multiplicity: mbali's full multiset (duplicates included) must round-trip exactly.
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn b_mbali_multiplicity_matches_full_engine() {
     if !have("sena-hc.xml") {
         eprintln!("skipping: sena-hc.xml not present on disk");
@@ -154,7 +154,7 @@ fn b_mbali_multiplicity_matches_full_engine() {
 // (c) reduplication: the 7 Indonesian corpus reduplication words round-trip against the engine.
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn c_indonesian_redup_words_round_trip() {
     if !have("indonesian-hc.xml") {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
@@ -202,7 +202,7 @@ fn c_indonesian_redup_words_round_trip() {
 const D_SCAN_WORDS: usize = 400;
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn d_no_analysis_word_returns_empty_consistent_with_engine() {
     if !have("sena-hc.xml") {
         eprintln!("skipping: sena-hc.xml not present on disk");
@@ -245,7 +245,7 @@ fn d_no_analysis_word_returns_empty_consistent_with_engine() {
 // (e) mini-parity smoke: first 40 Sena corpus words + every non-redup Indonesian corpus word, 100% multiset parity required.
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/{sena,indonesian}-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/{sena,indonesian}-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn e_mini_parity_sena_40_and_indonesian_non_redup() {
     if !have("sena-hc.xml") || !have("indonesian-hc.xml") {
         eprintln!("skipping: sena-hc.xml/indonesian-hc.xml not present on disk");

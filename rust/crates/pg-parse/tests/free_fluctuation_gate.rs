@@ -12,7 +12,7 @@ fn sample_path(name: &str) -> Option<PathBuf> {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-parse"]
 fn ana_recovers_free_fluctuating_analyses() {
     let Some(grammar_path) = sample_path("sena-hc.xml") else {
         eprintln!("skipping: sena-hc.xml not present on disk");

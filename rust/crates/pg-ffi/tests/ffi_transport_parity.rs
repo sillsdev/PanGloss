@@ -28,7 +28,7 @@ fn decode_one(bytes: &[u8]) -> DecodedWord {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-ffi"]
 fn ffi_batch_matches_in_process_for_full_corpus() {
     let Some(xml) = support::load_xml("indonesian-hc.xml") else {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
@@ -98,7 +98,7 @@ fn ffi_batch_matches_in_process_for_full_corpus() {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-ffi"]
 fn ffi_single_word_matches_in_process_for_full_corpus() {
     let Some(xml) = support::load_xml("indonesian-hc.xml") else {
         eprintln!("skipping: indonesian-hc.xml not present on disk");

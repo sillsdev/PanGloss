@@ -16,7 +16,7 @@ fn load_conformance(path: &str) -> Grammar {
 
 /// Sena has 144 `<RequiredEnvironments>` elements; a handful are literal-left, no-right instances the catalog must cover.
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn sena_catalog_finds_the_expected_left_literal_instances() {
     let Some(g) = load_sample("sena-hc.xml") else {
         eprintln!("skipping: sena-hc.xml not present on disk");
@@ -70,7 +70,7 @@ fn sena_catalog_finds_the_expected_left_literal_instances() {
 
 /// Indonesian declares zero environments; the catalog is empty and `AllFlags` decides trivially all `Strip`.
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn indonesian_catalog_is_empty() {
     let Some(g) = load_sample("indonesian-hc.xml") else {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
@@ -214,7 +214,7 @@ fn flag_id_has_no_zero_digit_and_never_contains_a_dot() {
 
 /// A grammar with zero phonological rules (e.g. Sena) has no risk at all: the loop is a no-op.
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn prule_tail_rewrite_risk_is_false_with_no_phonological_rules() {
     let Some(g) = load_sample("sena-hc.xml") else {
         eprintln!("skipping: sena-hc.xml not present on disk");

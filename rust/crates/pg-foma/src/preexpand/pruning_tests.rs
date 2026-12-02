@@ -195,8 +195,7 @@ fn load_amharic() -> Option<Grammar> {
 
 /// The Amharic A/B subset gate: pruned exploration is a strict subset of flat exploration, recall-preserving by construction since pruning only removes adjacencies the morphotactics could never produce.
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with \
-            --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn amharic_pruned_composites_are_a_subset_of_flat() {
     let Some(g) = load_amharic() else {
         eprintln!("skipping: amharic-hc.xml not present on disk");
@@ -318,7 +317,7 @@ fn configured_environment_overrides_reach_the_emitter() {
 }
 
 #[test]
-#[ignore = "child process for configured_environment_overrides_reach_the_emitter"]
+#[ignore = "child process spawned by configured_environment_overrides_reach_the_emitter; runner: that parent test"]
 fn configured_environment_child() {
     use crate::construction::FstCompileConfig;
     let case = std::env::var("PANGLOSS_CONSTRUCTION_ENV_CASE").unwrap();

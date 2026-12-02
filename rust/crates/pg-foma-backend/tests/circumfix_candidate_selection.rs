@@ -268,7 +268,7 @@ fn circumfix_reduplication_recall_parity_ascii_twin() {
 }
 
 #[test]
-#[ignore = "sillsdev/PanGloss#608: the proposer misses this cell's non-ASCII spelling"]
+#[ignore = "sillsdev/PanGloss#608: the proposer misses this cell's non-ASCII spelling; broken until that issue is fixed"]
 fn circumfix_reduplication_recall_parity() {
     let g = load_c2();
     assert_full_containment(&g, "vr\u{e0}qw\u{e0}qwqx");

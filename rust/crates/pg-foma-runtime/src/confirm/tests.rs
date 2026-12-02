@@ -15,7 +15,7 @@ fn load_indonesian() -> Option<Grammar> {
 
 /// A bare-root word confirms to a non-empty set of matches, all sharing the expected root entry.
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-runtime"]
 fn confirm_bare_root_word_verifies() {
     let Some(g) = load_indonesian() else {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
@@ -54,7 +54,7 @@ fn confirm_bare_root_word_verifies() {
 
 /// A candidate whose root position is out of range (or empty) must confirm to nothing, never panic.
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-runtime"]
 fn confirm_rejects_out_of_range_root_index() {
     let Some(g) = load_indonesian() else {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
@@ -71,7 +71,7 @@ fn confirm_rejects_out_of_range_root_index() {
 
 /// A non-root morpheme id owned by neither a `LexEntry` nor an `MRule` must confirm to nothing.
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-runtime"]
 fn confirm_rejects_unowned_non_root_morpheme() {
     let Some(g) = load_indonesian() else {
         eprintln!("skipping: indonesian-hc.xml not present on disk");

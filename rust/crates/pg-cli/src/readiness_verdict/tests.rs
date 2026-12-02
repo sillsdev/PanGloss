@@ -472,9 +472,7 @@ fn readiness_verdict_golden_boundary_rejects_ordering_and_trailing_newline_drift
 }
 
 #[test]
-#[ignore = "regeneration helper, not a gate: run with --ignored to rewrite the golden from \
-                this test's own computation after a reviewed, deliberate change to this module's \
-                schema or the golden fixture's inputs"]
+#[ignore = "regeneration helper, not a gate: rewrites the golden after a reviewed change; runner: cargo test -p pg-cli --lib -- --ignored regenerate_readiness_verdict_golden_json"]
 fn regenerate_readiness_verdict_golden_json() {
     let json = golden_report().to_canonical_json();
     std::fs::write(
@@ -595,8 +593,7 @@ mod readiness_gate {
     }
 
     #[test]
-    #[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with \
-                    --include-ignored"]
+    #[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-cli"]
     fn indonesian_reference_grammar_is_not_supported_citing_overwrite_output() {
         if !have("indonesian-hc.xml") {
             eprintln!("skip: samples/data/indonesian-hc.xml not present locally");
@@ -606,8 +603,7 @@ mod readiness_gate {
     }
 
     #[test]
-    #[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with \
-                    --include-ignored"]
+    #[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-cli"]
     fn amharic_reference_grammar_is_not_supported_citing_overwrite_output() {
         if !have("amharic-hc.xml") {
             eprintln!("skip: samples/data/amharic-hc.xml not present locally");
@@ -617,8 +613,7 @@ mod readiness_gate {
     }
 
     #[test]
-    #[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with \
-                    --include-ignored"]
+    #[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-cli"]
     fn sena_reference_grammar_is_not_supported_citing_overwrite_output() {
         if !have("sena-hc.xml") {
             eprintln!("skip: samples/data/sena-hc.xml not present locally");

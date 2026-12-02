@@ -248,7 +248,7 @@ fn captured_project_response_parses_with_source_and_generated_digests() {
 // The ratchets are tunable bounds that are 0 today; `<=` stays so raising one needs no code change.
 #[allow(clippy::absurd_extreme_comparisons)]
 // Ignored because the witness is a FieldWorks project plus a built projector, neither of which CI has.
-#[ignore = "needs the FieldWorks/XAMPLE witness: set HC_CONFORMANCE_SUITE at a suite checkout that has it"]
+#[ignore = "needs the FieldWorks/XAMPLE witness (a Windows host with FieldWorks and HC_CONFORMANCE_SUITE at a suite checkout that has it); runner: rust/tools/pg.ps1 -Mode test -Package pg-parse -Filter xample_migration_differential_gate -- --ignored"]
 #[test]
 fn xample_migration_differential_gate() {
     let suite_dir = fieldworks::suite_dir();

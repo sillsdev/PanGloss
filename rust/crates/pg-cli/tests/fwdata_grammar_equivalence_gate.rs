@@ -1165,7 +1165,7 @@ fn compare_grammars(
 // Tests.
 
 #[test]
-#[ignore = "needs a real FieldWorks project checkout + local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs a real FieldWorks project checkout + local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-cli"]
 fn sena3_new_pipeline_grammar_matches_legacy_oracle() {
     let Some(fwdata_path) = project_fwdata("Sena 3") else {
         eprintln!("skipping: Sena 3 FieldWorks project not present on disk");
@@ -1188,7 +1188,7 @@ fn sena3_new_pipeline_grammar_matches_legacy_oracle() {
 }
 
 #[test]
-#[ignore = "needs a real FieldWorks project checkout + local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs a real FieldWorks project checkout + local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-cli"]
 fn amharic_new_pipeline_grammar_matches_legacy_oracle() {
     let Some(fwdata_path) = project_fwdata("Amharic") else {
         eprintln!("skipping: Amharic FieldWorks project not present on disk");

@@ -52,7 +52,7 @@ fn realize_all(g: &Grammar, map: &RealizeMap, r: &TableRealizer, word: &str) -> 
 // --- (a) End-to-end amharic demo: possessed/pluralized nouns, not case-marked, since no corpus word combines a Case gloss with poss/pl on one analysis ---
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn amharic_possessed_noun_renders_your_house() {
     let Some(g) = load_grammar("amharic-hc.xml") else {
         eprintln!("skipping: amharic-hc.xml not present on disk");
@@ -69,7 +69,7 @@ fn amharic_possessed_noun_renders_your_house() {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn amharic_plural_only_noun_renders_children() {
     let Some(g) = load_grammar("amharic-hc.xml") else {
         eprintln!("skipping: amharic-hc.xml not present on disk");
@@ -85,7 +85,7 @@ fn amharic_plural_only_noun_renders_children() {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn amharic_ambiguous_pluralized_possessed_noun_one_complete_one_partial() {
     let Some(g) = load_grammar("amharic-hc.xml") else {
         eprintln!("skipping: amharic-hc.xml not present on disk");
@@ -110,7 +110,7 @@ fn amharic_ambiguous_pluralized_possessed_noun_one_complete_one_partial() {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn amharic_unpossessed_bare_root_renders_with_indefinite_article() {
     let Some(g) = load_grammar("amharic-hc.xml") else {
         eprintln!("skipping: amharic-hc.xml not present on disk");
@@ -126,7 +126,7 @@ fn amharic_unpossessed_bare_root_renders_with_indefinite_article() {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn amharic_unmapped_verb_word_falls_back_to_partial_citation_form() {
     let Some(g) = load_grammar("amharic-hc.xml") else {
         eprintln!("skipping: amharic-hc.xml not present on disk");
@@ -148,7 +148,7 @@ fn amharic_unmapped_verb_word_falls_back_to_partial_citation_form() {
 // --- (b) All-corpora robustness gate ---
 // See `docs/research/n2-realize-gate-conventions.md` for why the sweep is work-capped, wall-clock-bounded, and subsampled per corpus.
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/*-hc.xml, *-words.txt); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/*-hc.xml, *-words.txt); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn realize_never_panics_on_a_subsampled_full_corpus_sweep() {
     struct Corpus {
         xml: &'static str,
