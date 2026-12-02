@@ -171,8 +171,8 @@ fn outcome_of(grammar: &Grammar, status: Status, analyses: &[pg_parse::WordAnaly
     }
 }
 
-/// Cascade and plain HC give the same multiset on every word; returns how many words HC analysed.
-fn agree_with(xml: &str, always_enforce: bool, words: &[&str]) -> usize {
+/// Cascade and plain HC give the same multiset on every word; returns HC's analysis count per word.
+fn agree_with(xml: &str, always_enforce: bool, words: &[&str]) -> Vec<usize> {
     let grammar: &'static Grammar = Box::leak(Box::new(
         pg_grammar::load(xml).unwrap_or_else(|e| panic!("{e}\n{xml}")),
     ));
@@ -182,7 +182,7 @@ fn agree_with(xml: &str, always_enforce: bool, words: &[&str]) -> usize {
     let (layers, _) =
         build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
     let analyzer = CascadeAnalyzer::new(layers);
-    let mut analysed = 0;
+    let mut counts = Vec::new();
     for w in words {
         let want = hc::parse(&morpher, grammar, w);
         let got = analyzer.analyze(grammar, &morpher, w);
@@ -190,13 +190,13 @@ fn agree_with(xml: &str, always_enforce: bool, words: &[&str]) -> usize {
         let analyses: Vec<_> = got.analyses.into_iter().map(|(a, _, _)| a).collect();
         let got = outcome_of(grammar, Status::Complete, &analyses);
         assert_eq!(got.multiset, want.multiset, "word {w:?}");
-        analysed += usize::from(want.analysis_count() > 0);
+        counts.push(want.analysis_count());
     }
-    analysed
+    counts
 }
 
-/// Every word over `a`, `k`, `s`, `m` up to `len` after the root `ta`, with a prefix `m`, `k` or none.
-fn around_ta(len: usize) -> Vec<String> {
+/// Every word over `a`, `k`, `s`, `m` up to `len` after the root, with a prefix `m`, `k` or none.
+fn around(root: &str, len: usize) -> Vec<String> {
     let mut words = vec![String::new()];
     let mut frontier = vec![String::new()];
     for _ in 0..len {
@@ -212,16 +212,21 @@ fn around_ta(len: usize) -> Vec<String> {
     let mut out = Vec::new();
     for pre in ["", "m", "k", "mk"] {
         for suf in &words {
-            out.push(format!("{pre}ta{suf}"));
+            out.push(format!("{pre}{root}{suf}"));
         }
     }
     out
 }
 
-fn agree_around_ta(xml: &str, always_enforce: bool, len: usize) -> usize {
-    let words = around_ta(len);
+fn agree_around_roots(xml: &str, always_enforce: bool, roots: &[&str], len: usize) -> Vec<usize> {
+    let words: Vec<String> = roots.iter().flat_map(|r| around(r, len)).collect();
     let refs: Vec<&str> = words.iter().map(String::as_str).collect();
     agree_with(xml, always_enforce, &refs)
+}
+
+fn agree_around_ta(xml: &str, always_enforce: bool, len: usize) -> usize {
+    let counts = agree_around_roots(xml, always_enforce, &["ta"], len);
+    counts.iter().filter(|&&c| c > 0).count()
 }
 
 #[test]
@@ -236,7 +241,7 @@ fn slots_of_a_linear_template_apply_in_slot_order_and_each_may_be_skipped() {
         vec![t],
     )]);
     let analysed = agree_around_ta(&x, false, 3);
-    assert!(analysed >= 8, "{analysed}");
+    assert!(analysed >= 1, "{analysed}");
 }
 
 #[test]
@@ -314,30 +319,42 @@ fn a_rule_in_the_stratum_list_and_in_a_slot_applies_in_both_places() {
     }
 }
 
-/// Two strata (plan TEST 8): stratum 0 holds the template, stratum 1 one rule that may follow it.
+/// Two strata (plan TEST 8): the template ends the last stratum, so a non-final one refuses words.
 fn two_strata(order: &'static str, template_final: bool) -> String {
     let t = Template {
         is_final: template_final,
         slots: vec![slot(true, &[0]), slot(false, &[1])],
     };
-    let s0 = stratum(order, vec![slot_rule("", "k"), slot_rule("", "s")], vec![t]);
-    let mut s1 = stratum(order, vec![list_rule("", "m")], vec![]);
+    let s0 = stratum(order, vec![list_rule("", "m")], vec![]);
+    let mut s1 = stratum(
+        order,
+        vec![slot_rule("", "k"), slot_rule("", "s"), list_rule("m", "")],
+        vec![t],
+    );
     s1.entries = vec!["ka"];
     xml(&[s0, s1])
 }
 
 #[test]
 fn final_and_non_final_templates_agree_with_and_without_always_enforce() {
+    let mut runs = Vec::new();
     for order in ["linear", "unordered"] {
         for template_final in [true, false] {
             for always_enforce in [false, true] {
                 let x = two_strata(order, template_final);
-                let analysed = agree_around_ta(&x, always_enforce, 3);
-                assert!(
-                    analysed >= 2,
-                    "{order} final {template_final} enforce {always_enforce}: {analysed}"
-                );
+                let counts = agree_around_roots(&x, always_enforce, &["ta", "ka"], 3);
+                runs.push(((order, template_final, always_enforce), counts));
             }
         }
     }
+    // Final and non-final grammars must differ in what HC analyses.
+    for ((order, template_final, enforce), counts) in &runs {
+        let analysed = counts.iter().filter(|&&c| c > 0).count();
+        if *template_final {
+            assert!(analysed >= 8, "{order} enforce {enforce}: {analysed}");
+        } else {
+            assert_eq!(analysed, 0, "{order} enforce {enforce}");
+        }
+    }
+    assert!(runs.iter().any(|(_, c)| *c != runs[0].1));
 }

@@ -185,6 +185,16 @@ fn the_cascade_agrees_with_plain_hc_on_the_w5_feature_set() {
                 "{f:?}: {c:?}"
             );
         }
+        // Non-final grammars lose most words, so the generator draws them more often; measured 6 grammars and 60 words.
+        let c = report
+            .per_feature
+            .get(&Feature::TemplateNonFinal)
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            c.inbound_grammars >= 4 && c.applied_words >= 40,
+            "NonFinal: {c:?}"
+        );
         assert!(report.inbound > 0 && report.words_with_analysis > 0);
     }
 }

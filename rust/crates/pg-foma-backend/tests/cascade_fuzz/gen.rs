@@ -59,7 +59,13 @@ impl Plan {
                 Feature::TemplateNonFinal,
                 Feature::AlwaysEnforceFinalTemplates,
             ] {
-                if extras.chance(40) {
+                // Non-final grammars lose most words to the refusal, so they are drawn more often.
+                let odds = if f == Feature::TemplateNonFinal {
+                    75
+                } else {
+                    40
+                };
+                if extras.chance(odds) {
                     features.insert(f);
                     if f == Feature::TemplateNonFinal {
                         // Only an unordered stratum lets a rule follow the pass.
