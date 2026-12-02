@@ -24,9 +24,22 @@ const SHAPE_INVALID: &str = "shape.invalid";
 /// The `reason` of every `undecided` when the host guesses roots: HermitCrab then parses words whose root is not in the lexicon, which the cascade cannot model. The same code as the conformance gate.
 const GUESS_ROOTS_REASON: &str = "construct.guess-roots";
 
-/// The code every wordform carries when the grammar's `GuessRoots` setting is on; the screen never answers `no` then.
-fn guess_roots_refusal(grammar: &Grammar) -> Option<String> {
-    grammar.guess_roots.then(|| GUESS_ROOTS_REASON.to_string())
+/// The refusal (code, detail) reported when the grammar's `GuessRoots` setting is on: the build is reported refused and every wordform is `undecided`, never `no`.
+fn guess_roots_refusal(grammar: &Grammar) -> Option<(String, String)> {
+    grammar.guess_roots.then(|| {
+        (
+            GUESS_ROOTS_REASON.to_string(),
+            "the grammar guesses roots, so HermitCrab parses words whose root is not in the lexicon; the cascade has no lexicon for them".to_string(),
+        )
+    })
+}
+
+/// The summary's `build` object.
+fn build_json(refusal: &Option<(String, String)>) -> Value {
+    match refusal {
+        None => json!({"status": "built"}),
+        Some((code, text)) => json!({"status": "refused", "reason": code, "detail": text}),
+    }
 }
 
 /// Grammar warnings the summary lists before it only counts them.
@@ -327,11 +340,10 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
         Ok((layers, _)) => (Some(CascadeAnalyzer::new(layers)), None),
         Err(error) => (None, Some(refusal_of(&error))),
     };
+    let refusal = guess_roots_refusal(&grammar).or(refusal);
     let refs = analyzer.as_ref().map(|a| a.layers().layer_refs());
     let mut answerer = match (&analyzer, &refs, &refusal) {
-        _ if guess_roots_refusal(&grammar).is_some() => {
-            Answerer::Refused(GUESS_ROOTS_REASON.to_string())
-        }
+        (_, _, Some((code, _))) => Answerer::Refused(code.clone()),
         (Some(analyzer), Some(refs), _) => {
             let screen = Screen::new(refs, caps);
             match screen.refusal() {
@@ -343,7 +355,6 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
                 },
             }
         }
-        (_, _, Some((code, _))) => Answerer::Refused(code.clone()),
         _ => unreachable!("a build either yields layers or a refusal"),
     };
     let build_seconds = build_started.elapsed().as_secs_f64();
@@ -416,10 +427,7 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
                     "maxBytes": caps.max_bytes,
                 },
             },
-            "build": match &refusal {
-                None => json!({"status": "built"}),
-                Some((code, text)) => json!({"status": "refused", "reason": code, "detail": text}),
-            },
+            "build": build_json(&refusal),
             "grammarWarnings": {
                 "count": warnings.len(),
                 "listed": warnings.iter().take(MAX_LISTED_WARNINGS).collect::<Vec<_>>(),
@@ -498,11 +506,6 @@ mod tests {
             "construct.class-modify-without-feature-lanes"
         );
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
 
     fn grammar() -> Grammar {
         let dir = std::env::temp_dir().join(format!("pg-screen-guess-{}", std::process::id()));
@@ -526,10 +529,17 @@ mod tests {
     #[test]
     fn a_grammar_that_guesses_roots_is_undecided_for_every_wordform_never_no() {
         let mut g = grammar();
-        assert_eq!(guess_roots_refusal(&g), None, "HC XML cannot guess roots");
+        assert!(
+            guess_roots_refusal(&g).is_none(),
+            "HC XML cannot guess roots"
+        );
         g.guess_roots = true;
-        let code = guess_roots_refusal(&g).expect("guess roots refuses");
+        let refusal = guess_roots_refusal(&g);
+        let (code, _) = refusal.clone().expect("guess roots refuses");
         assert_eq!(code, "construct.guess-roots");
+        let build = build_json(&refusal);
+        assert_eq!(build["status"], "refused");
+        assert_eq!(build["reason"], "construct.guess-roots");
         let mut answerer = Answerer::Refused(code.clone());
         for word in ["kat", "zzz", "tak"] {
             assert_eq!(
