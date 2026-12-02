@@ -249,9 +249,6 @@ fn the_cascade_agrees_with_plain_hc_on_the_w6_feature_set() {
                 Feature::PhonologyInSeveralStrata | Feature::SelfOpaquingSimultaneous
             ) {
                 0
-            } else if f == Feature::MultiTokenDelete {
-                // Random words rarely hold a two-token focus; the w6b_ deletion tests drive it on chosen words.
-                2
             } else {
                 min_applied
             };

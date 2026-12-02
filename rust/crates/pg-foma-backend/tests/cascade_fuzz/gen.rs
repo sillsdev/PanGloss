@@ -1278,6 +1278,17 @@ impl Builder<'_> {
                 });
             }
         }
+        if self.wants(Feature::FocusMultiToken)
+            && !self.plan.seed.is_multiple_of(4)
+            && self.alpha.kind_roots.is_empty()
+        {
+            // A vowel, a consonant and two vowels: the multi-token deletion's consonant-vowel focus meets either anchor.
+            let c = *self.rng.pick(&self.alpha.consonants());
+            let v = self.alpha.vowels();
+            let (v1, v2) = (*self.rng.pick(&v), *self.rng.pick(&v));
+            let sp = |i: usize| self.alpha.segs[i].spelled().to_string();
+            shapes.push(vec![sp(v1), sp(c), sp(v2), sp(v1)]);
+        }
         if self.plan.refusal == Some(Refusal::OverlappingSimultaneousFocus) {
             let stop = self.alpha.segs[members(&self.alpha, Role::Stop)[0]]
                 .spelled()
