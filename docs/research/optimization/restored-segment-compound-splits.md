@@ -133,13 +133,19 @@ Tags: MEASURED for #673 and both forms of D1, which were run; PROPOSED for D2, w
   - Sharing un-application across compound members: nothing to share. The non-head is a lexicon root, and phonology is about 10% of the target.
 - **Issues:** sillsdev/PanGloss#626; #673 (the lever); #437 and #631 (the first-member search); #632 (the pinned adversarial shapes).
 - **Next step:**
-  1. Land #673.
-  2. Then D1c from `inv-626-r6a-design` as its own PR, through `land-an-optimization`. Drop the restricted mode, which only the test now uses, unless the owner approves keeping restricted answers:
-     - a Machine issue;
-     - a pinned C# fixture with two first-member starts after optional segments, and a root whose productivity restriction rejects it under tracing;
-     - every grammar plus conformance;
-     - `instruction-compare` on Windows.
-  3. Before building D2, take a census of compound-traversal pops whose (state, position) another split already recorded cleanly, as a share of compound work on the variant and on a heavy compounding grammar.
+  1. Land #673, then the D1c PR stacked on it (landing record below).
+  2. Before building D2, take a census of compound-traversal pops whose (state, position) another split already recorded cleanly, as a share of compound work on the variant and on a heavy compounding grammar.
+
+## Landing record (D1c, draft PR stacked on #673)
+
+- **Exactness.** Work steps, Linux, `pangloss batch --threads=1 --work-columns`, before = #673's tip, after = D1c; compared with `parse_compare.py --multiset`. Every grammar is PARSE-EXACT and no word does more work:
+  - Less work: the variant's 491-word sample -13.26% (199.28M to 172.85M; 398 words less), the same sample on the base grammar -1.55%, the variant's 12 longest words -6.37% (base -2.09%), an older 9-word long set -1.88%, the 1,953-word trial sets -1.27% and -1.29%, Sena -0.02% (171 of 6,146 words).
+  - Identical work: Amharic, Aweti, Indonesian, Mbugwe (1,645 words; see next line), Swahili (the 6,346-word list, not the 280k corpus), Cebuano, Tamil (three 3,000-word sets and the 6,959-word list) and all 16 calibration sets.
+  - Mbugwe: the only per-word work differences were seven words that hit the 20 s timeout under machine load, so work totals are not compared; rerun with a 300 s timeout six are identical and the seventh (`maanja`) hits the 600M work cap at 637.5M on both sides.
+  - Lowered caps: Aweti at `--work-cap 1000000` (8 capped words) and `cal-work-cap` at 60,000 (1) cap the same words with the same work on both sides.
+  - 1,000 generated grammars (96,518 words): 0 differ, 0 do more work, 23,199 do less.
+- **Instructions** (callgrind inside `parse_word_core_spans`, Linux, provisional; the controls are deterministic): the variant's 71-word sample -5.98% (GO), the base grammar's 164-word sample -0.53% (GO), Indonesian +0.25% and Sena +0.22% (both under the 0.5% minimum effect: NO-GO, no change). The first build of D1c, which encoded the whole shape for every start, was +0.75% on the base sample; sharing one encoding across starts and building the walks only on the first root-cache miss removed that.
+- **Windows instruction-compare:** `stile admit --placement windows --jobs 1` refused (memory 2.0 GB free under the 6 GB reserve), so no Windows PMC run.
 
 ## Paths not taken
 
