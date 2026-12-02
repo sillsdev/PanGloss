@@ -34,6 +34,20 @@ fn guess_roots_refusal(grammar: &Grammar) -> Option<(String, String)> {
     })
 }
 
+/// The cascade analyzer for `grammar`, or the refusal that stands in for it. A guess-roots grammar is refused before the cascade is built, since the build would be discarded.
+fn analyzer_or_refusal(
+    grammar: &Grammar,
+    meter: &mut BuildMeter,
+) -> (Option<CascadeAnalyzer>, Option<(String, String)>) {
+    if let Some(refusal) = guess_roots_refusal(grammar) {
+        return (None, Some(refusal));
+    }
+    match build_cascade(grammar, false, meter) {
+        Ok((layers, _)) => (Some(CascadeAnalyzer::new(layers)), None),
+        Err(error) => (None, Some(refusal_of(&error))),
+    }
+}
+
 /// The summary's `build` object.
 fn build_json(refusal: &Option<(String, String)>) -> Value {
     match refusal {
@@ -335,12 +349,7 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
     let mut meter = BuildMeter::default_limits();
     let (build_bytes, build_steps) = meter.limits();
     let caps = ScreenCaps::default();
-    let built = build_cascade(&grammar, false, &mut meter);
-    let (analyzer, refusal) = match built {
-        Ok((layers, _)) => (Some(CascadeAnalyzer::new(layers)), None),
-        Err(error) => (None, Some(refusal_of(&error))),
-    };
-    let refusal = guess_roots_refusal(&grammar).or(refusal);
+    let (analyzer, refusal) = analyzer_or_refusal(&grammar, &mut meter);
     let refs = analyzer.as_ref().map(|a| a.layers().layer_refs());
     let mut answerer = match (&analyzer, &refs, &refusal) {
         (_, _, Some((code, _))) => Answerer::Refused(code.clone()),
@@ -508,9 +517,8 @@ mod tests {
     }
 
     fn grammar() -> Grammar {
-        let dir = std::env::temp_dir().join(format!("pg-screen-guess-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("grammar.xml");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grammar.xml");
         std::fs::write(
             &path,
             include_str!("../tests/screen_guess_roots_grammar.xml"),
@@ -534,7 +542,12 @@ mod tests {
             "HC XML cannot guess roots"
         );
         g.guess_roots = true;
-        let refusal = guess_roots_refusal(&g);
+        let mut meter = BuildMeter::default_limits();
+        let (analyzer, refusal) = analyzer_or_refusal(&g, &mut meter);
+        assert!(
+            analyzer.is_none(),
+            "no cascade is built for a guess-roots grammar"
+        );
         let (code, _) = refusal.clone().expect("guess roots refuses");
         assert_eq!(code, "construct.guess-roots");
         let build = build_json(&refusal);
