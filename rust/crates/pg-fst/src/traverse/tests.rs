@@ -19,7 +19,17 @@ fn advance_reuses_storage_and_preserves_optional_fanout() {
         let mut storage = None;
         for _ in 0..2 {
             let mut results = Vec::new();
-            transduce.advance(inst(), arc, 0, false, &mut results, &mut successors);
+            transduce.advance(
+                inst(),
+                arc,
+                ArcCtx {
+                    guard: 0,
+                    closes_masked_group: false,
+                },
+                false,
+                &mut results,
+                &mut successors,
+            );
             assert_eq!(
                 successors.iter().map(|s| s.ann_index).collect::<Vec<_>>(),
                 (1..=optional_count + 1).rev().collect::<Vec<_>>()

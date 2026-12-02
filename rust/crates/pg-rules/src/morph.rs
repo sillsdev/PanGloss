@@ -4745,7 +4745,11 @@ fn ana_compound_subrule(
         .map(|(n, p)| (n.clone(), *p))
         .collect();
     let mut sr_out: Vec<Word> = Vec::new();
-    for result in Transduce::new(fst, segs).anchored(true, true).all_matches() {
+    let mut transduce = Transduce::new(fst, segs).anchored(true, true);
+    if let Some(ends) = prefix_ends {
+        transduce = transduce.group_end_mask(&group_name("n0", 0), ends);
+    }
+    for result in transduce.all_matches() {
         if !pg_fst::work::consume() {
             return Vec::new();
         }
