@@ -33,6 +33,18 @@ impl CascadeCandidate {
         let grammar: &'static Grammar = Box::leak(Box::new(hc::load(generated)?));
         let morpher = hc::morpher(grammar, &generated.morpher);
         let refusals = check_all(grammar, generated.supplied_roots);
+        if generated
+            .features
+            .contains(&Feature::SelfOpaquingSimultaneous)
+        {
+            let opaque = grammar.prules.iter().any(|p| match p {
+                PhonRuleDef::Rewrite(r) => r.subrules.iter().any(|s| s.self_opaquing),
+                _ => false,
+            });
+            if !opaque {
+                return Err("tagged self-opaquing, but the loader did not mark it".into());
+            }
+        }
         let (admission, analyzer, accounting) = if refusals.is_empty() {
             let mut meter = BuildMeter::default_limits();
             match build_cascade(grammar, generated.supplied_roots, &mut meter) {
@@ -52,6 +64,15 @@ impl CascadeCandidate {
             if generated.refusal.is_some() {
                 (Admission::Refused(text), None, None)
             } else {
+                // The W6b shapes are modelled; a refusal that names one is a regression.
+                const LIFTED: [&str; 3] = [
+                    "iterative multi-token focus",
+                    "iterative epenthesis",
+                    "self_opaquing",
+                ];
+                if LIFTED.iter().any(|shape| text.contains(shape)) {
+                    return Err(format!("a modelled W6b shape is refused: {text}"));
+                }
                 // An all-W6 grammar may be refused only for the shapes W6 leaves out; any other text is a regression.
                 let expected = EXPECTED_SHAPE_REFUSALS.iter().any(|r| text.contains(r));
                 if !expected && generated.features.iter().all(|f| W6_FEATURES.contains(f)) {
@@ -151,13 +172,10 @@ fn rewrite_count(g: &Grammar) -> usize {
 }
 
 /// The `phonology rule shape` refusals W6 gives on purpose, by the text `rewrite_refusal` writes.
-const EXPECTED_SHAPE_REFUSALS: [&str; 2] = [
-    "iterative epenthesis",
-    "simultaneous rule the compiler does not admit",
-];
+const EXPECTED_SHAPE_REFUSALS: [&str; 1] = ["simultaneous rule the compiler does not admit"];
 
 /// The switches W5 and W6 build; each must be exercised by grammars and by words HC applied it on.
-const W6_FEATURES: [Feature; 28] = [
+const W6_FEATURES: [Feature; 31] = [
     Feature::Prefix,
     Feature::Suffix,
     Feature::Circumfix,
@@ -186,10 +204,13 @@ const W6_FEATURES: [Feature; 28] = [
     Feature::BoundaryInRuleContext,
     Feature::PhonologyInSeveralStrata,
     Feature::DropEnvironments,
+    Feature::IterativeEpenthesis,
+    Feature::MultiTokenDelete,
+    Feature::SelfOpaquingSimultaneous,
 ];
 
 /// Features of the rewrite rules W6 builds; each needs grammars and applied words.
-const PHON_FEATURES: [Feature; 13] = [
+const PHON_FEATURES: [Feature; 17] = [
     Feature::RewriteSubstitute,
     Feature::RewriteDelete,
     Feature::ModeSimultaneous,
@@ -203,6 +224,10 @@ const PHON_FEATURES: [Feature; 13] = [
     Feature::ClassBySegments,
     Feature::BoundaryInRuleContext,
     Feature::PhonologyInSeveralStrata,
+    Feature::RewriteInsert,
+    Feature::IterativeEpenthesis,
+    Feature::MultiTokenDelete,
+    Feature::SelfOpaquingSimultaneous,
 ];
 
 #[test]
@@ -1044,4 +1069,221 @@ fn a_free_copy_in_a_later_stratum_copies_a_private_row_like_hc() {
     }
     assert!(tested >= 1, "every order was refused");
     assert!(analysed >= 1, "HC parsed no word: the witness is vacuous");
+}
+
+// W6b: iterative multi-token focus, iterative epenthesis and self-opaquing simultaneous rules.
+
+/// A rewrite rule over class sequences: `focus` and `out` are class ids in order, empty for none.
+fn rewrite_n(
+    id: &str,
+    order: &str,
+    focus: &[&str],
+    out: &[&str],
+    env: (Option<&str>, Option<&str>),
+) -> String {
+    let nodes = |cs: &[&str]| -> String {
+        cs.iter()
+            .map(|c| format!("<SimpleContext naturalClass=\"{c}\" />"))
+            .collect()
+    };
+    let env_xml = match env {
+        (None, None) => String::new(),
+        (l, r) => format!(
+            "<Environment>{}{}</Environment>",
+            l.map(|c| format!(
+                "<LeftEnvironment>{}</LeftEnvironment>",
+                template(&nodes(&[c]))
+            ))
+            .unwrap_or_default(),
+            r.map(|c| format!(
+                "<RightEnvironment>{}</RightEnvironment>",
+                template(&nodes(&[c]))
+            ))
+            .unwrap_or_default(),
+        ),
+    };
+    let input = if focus.is_empty() {
+        "<PhoneticInput />".to_owned()
+    } else {
+        format!(
+            "<PhoneticInput><PhoneticSequence>{}</PhoneticSequence></PhoneticInput>",
+            nodes(focus)
+        )
+    };
+    format!(
+        "<PhonologicalRule id=\"{id}\" multipleApplicationOrder=\"{order}\"><Name>{id}</Name>{input}\
+<PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence>{}</PhoneticSequence></PhoneticOutput>{env_xml}\
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>",
+        nodes(out)
+    )
+}
+
+fn tak_classes() -> [String; 3] {
+    [
+        seg_class("ncT", &[1]),
+        seg_class("ncK", &[2]),
+        seg_class("ncA", &[0]),
+    ]
+}
+
+/// The one-rule grammar over `a`, `t`, `k`, admitted by the cascade, compared with HC on every word up to `len`.
+fn agree_rule(rule: String, roots: &[&'static str], len: usize) -> usize {
+    let strata = [linear(vec![], roots)];
+    let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
+    let x = with_rules(&base, &tak_classes(), &[rule], &["prW"]);
+    let grammar = pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}"));
+    let refusals = check_all(&grammar, false);
+    assert!(
+        refusals.is_empty(),
+        "refused: {:?}",
+        refusals.iter().map(|r| r.text()).collect::<Vec<_>>()
+    );
+    agree_everywhere(&x, len)
+}
+
+const ENVS: [(Option<&str>, Option<&str>); 4] = [
+    (None, None),
+    (Some("ncA"), None),
+    (None, Some("ncK")),
+    (Some("ncT"), Some("ncA")),
+];
+const ITERATIVE: [&str; 2] = ["leftToRightIterative", "rightToLeftIterative"];
+
+#[test]
+fn w6b_an_iterative_two_token_deletion_in_both_directions_matches_hc() {
+    // Runs of the focus pair: each deletion can expose or hide the next.
+    let roots = [
+        "tatak", "tatata", "ttaa", "taat", "tataata", "attaat", "kta", "tak",
+    ];
+    for order in ITERATIVE {
+        for env in ENVS {
+            let rule = rewrite_n("prW", order, &["ncT", "ncA"], &[], env);
+            let analysed = agree_rule(rule, &roots, 5);
+            assert!(analysed >= 2, "{order} {env:?}: {analysed}");
+        }
+    }
+}
+
+#[test]
+fn w6b_an_iterative_two_token_substitution_matches_hc() {
+    let roots = ["taat", "tata", "ttaa", "tatata", "kta", "atak"];
+    for order in ITERATIVE {
+        for env in ENVS {
+            let rule = rewrite_n("prW", order, &["ncT", "ncA"], &["ncK", "ncA"], env);
+            let analysed = agree_rule(rule, &roots, 5);
+            assert!(analysed >= 2, "{order} {env:?}: {analysed}");
+        }
+    }
+}
+
+#[test]
+fn w6b_an_iterative_two_token_focus_narrowed_to_one_token_matches_hc() {
+    let roots = ["taat", "tata", "ttaa", "tatata", "tak", "attaa"];
+    for order in ITERATIVE {
+        for env in ENVS {
+            let rule = rewrite_n("prW", order, &["ncT", "ncA"], &["ncK"], env);
+            let analysed = agree_rule(rule, &roots, 5);
+            assert!(analysed >= 2, "{order} {env:?}: {analysed}");
+        }
+    }
+}
+
+#[test]
+fn w6b_an_iterative_three_token_deletion_matches_hc() {
+    let roots = ["tkatak", "tkatkat", "ttkaa", "tkatk"];
+    for order in ITERATIVE {
+        let rule = rewrite_n(
+            "prW",
+            order,
+            &["ncT", "ncK", "ncA"],
+            &[],
+            (None, Some("ncT")),
+        );
+        let analysed = agree_rule(rule, &roots, 5);
+        assert!(analysed >= 1, "{order}: {analysed}");
+    }
+}
+
+#[test]
+fn w6b_an_iterative_epenthesis_matches_hc_in_both_directions() {
+    let roots = ["at", "att", "atat", "tt", "ak", "atk", "ta"];
+    for order in ITERATIVE {
+        for env in ENVS.into_iter().skip(1) {
+            let rule = rewrite_n("prW", order, &[], &["ncK"], env);
+            let analysed = agree_rule(rule, &roots, 5);
+            assert!(analysed >= 2, "{order} {env:?}: {analysed}");
+        }
+    }
+}
+
+#[test]
+fn w6b_an_iterative_epenthesis_whose_insertion_feeds_the_next_site_matches_hc() {
+    // The inserted vowel is itself a left environment for the next insertion.
+    let roots = ["at", "tat", "a", "ta"];
+    for order in ITERATIVE {
+        let rule = rewrite_n("prW", order, &[], &["ncA"], (Some("ncT"), Some("ncK")));
+        agree_rule(rule, &roots, 4);
+        let rule = rewrite_n("prW", order, &[], &["ncT"], (Some("ncA"), None));
+        agree_rule(rule, &roots, 4);
+    }
+}
+
+#[test]
+fn w6b_a_simultaneous_rule_with_a_self_opaquing_subrule_matches_hc() {
+    // The rhs [-f1] is not unifiable with the environment class [+f1]: the loader marks the subrule self-opaquing.
+    let roots = ["att", "attta", "tt", "atta", "ttt", "tata"];
+    for env in [
+        (Some("ncT"), None),
+        (None, Some("ncT")),
+        (Some("ncT"), Some("ncT")),
+    ] {
+        let rule = rewrite_n("prW", "simultaneous", &["ncT"], &["ncK"], env);
+        let strata = [linear(vec![], &roots)];
+        let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
+        let x = with_rules(&base, &tak_classes(), std::slice::from_ref(&rule), &["prW"]);
+        let grammar = pg_grammar::load(&x).unwrap();
+        let self_opaquing = grammar.prules.iter().any(|p| match p {
+            PhonRuleDef::Rewrite(r) => r.subrules.iter().any(|s| s.self_opaquing),
+            _ => false,
+        });
+        assert!(
+            self_opaquing,
+            "{env:?}: the loader did not mark the subrule self-opaquing"
+        );
+        let analysed = agree_rule(rule, &roots, 5);
+        assert!(analysed >= 2, "{env:?}: {analysed}");
+    }
+}
+
+#[test]
+fn w6b_self_opaquing_peers_are_refused_by_overlap_only() {
+    // Two subrules: the pairwise overlap check decides, never the self-opaquing flag.
+    let node = |c: &str| format!("<SimpleContext naturalClass=\"{c}\" />");
+    let sub = |out: &str, left: &str| {
+        format!(
+            "<PhonologicalSubrule><PhoneticOutput><PhoneticSequence>{}</PhoneticSequence></PhoneticOutput>\
+<Environment><LeftEnvironment>{}</LeftEnvironment></Environment></PhonologicalSubrule>",
+            node(out),
+            template(&node(left))
+        )
+    };
+    let rule = format!(
+        "<PhonologicalRule id=\"prW\" multipleApplicationOrder=\"simultaneous\"><Name>prW</Name>\
+<PhoneticInput><PhoneticSequence>{}</PhoneticSequence></PhoneticInput><PhonologicalSubrules>{}{}</PhonologicalSubrules></PhonologicalRule>",
+        node("ncT"),
+        sub("ncK", "ncT"),
+        sub("ncA", "ncK")
+    );
+    let strata = [linear(vec![], &["att", "atk", "ttk", "tt", "tkt"])];
+    let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
+    let x = with_rules(&base, &tak_classes(), &[rule], &["prW"]);
+    let grammar = pg_grammar::load(&x).unwrap();
+    let refusals = check_all(&grammar, false);
+    if refusals.is_empty() {
+        agree_everywhere(&x, 4);
+    } else {
+        let text = refusals[0].text();
+        assert!(text.contains("subrules 0 and 1"), "{text}");
+        assert!(!text.contains("self_opaquing with no peer"), "{text}");
+    }
 }

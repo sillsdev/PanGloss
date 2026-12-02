@@ -818,6 +818,8 @@ struct PhonSpec {
     boundary_ctx: bool,
     /// No default left context, so the rule fires on any matching focus.
     free: bool,
+    /// A simultaneous substitution whose left environment is its own focus class, so its rhs is not unifiable with the environment and the loader marks it self-opaquing.
+    opaque: bool,
 }
 
 fn template(nodes: &str, initial: bool, final_: bool) -> String {
@@ -849,6 +851,9 @@ impl Builder<'_> {
             Kind::Insert => Feature::RewriteInsert,
         }];
         let mut nodes = 1usize;
+        if spec.kind == Kind::Insert && spec.order != Order::Simultaneous {
+            feats.push(Feature::IterativeEpenthesis);
+        }
         let order_attr = match spec.order {
             Order::Simultaneous => {
                 feats.push(Feature::ModeSimultaneous);
@@ -882,9 +887,15 @@ impl Builder<'_> {
             }
             Kind::Delete => {
                 let c = self.class(Role::Cons, &mut feats);
+                let mut focus = sc(&c);
+                if spec.focus == Focus::Multi {
+                    feats.extend([Feature::FocusMultiToken, Feature::MultiTokenDelete]);
+                    let v = self.class(Role::Vowel, &mut feats);
+                    focus.push_str(&sc(&v));
+                    nodes += 1;
+                }
                 focus_in = format!(
-                    "<PhoneticInput><PhoneticSequence>{}</PhoneticSequence></PhoneticInput>",
-                    sc(&c)
+                    "<PhoneticInput><PhoneticSequence>{focus}</PhoneticSequence></PhoneticInput>"
                 );
                 focus_out = "<PhoneticOutput><PhoneticSequence /></PhoneticOutput>".to_string();
                 let v = self.class(Role::Vowel, &mut feats);
@@ -960,6 +971,11 @@ impl Builder<'_> {
                 {
                     let v = self.class(Role::Vowel, &mut feats);
                     left.push(sc(&v));
+                    nodes += 1;
+                }
+                if spec.opaque && left.is_empty() {
+                    feats.push(Feature::SelfOpaquingSimultaneous);
+                    left.push(sc(&in_nc));
                     nodes += 1;
                 }
                 if spec.anchor == Some(true) {
@@ -1057,6 +1073,7 @@ impl Builder<'_> {
             alpha: AlphaUse::None,
             boundary_ctx: false,
             free: false,
+            opaque: false,
         };
         for (f, kind) in [
             (Feature::RewriteSubstitute, Kind::Substitute),
@@ -1066,7 +1083,12 @@ impl Builder<'_> {
             if w(self, f) {
                 let mut spec = new_spec(kind);
                 if kind == Kind::Insert {
-                    spec.order = Order::Simultaneous;
+                    // Odd seeds insert iteratively, even seeds simultaneously.
+                    spec.order = match self.plan.seed % 4 {
+                        1 => Order::LeftToRight,
+                        3 => Order::RightToLeft,
+                        _ => Order::Simultaneous,
+                    };
                 }
                 specs.push(spec);
             }
@@ -1083,6 +1105,12 @@ impl Builder<'_> {
                 s.kind == Kind::Substitute && s.focus == Focus::Single && s.alpha == AlphaUse::None
             });
             specs[i].focus = Focus::Multi;
+        }
+        if w(self, Feature::FocusMultiToken) && self.plan.seed % 2 == 1 {
+            // A deletion of a consonant and the vowel after it, beside the substitution above.
+            let mut spec = new_spec(Kind::Delete);
+            spec.focus = Focus::Multi;
+            specs.push(spec);
         }
         if w(self, Feature::FocusQuantified) {
             let i = sub_spec(&mut specs, &|s| {
@@ -1144,6 +1172,23 @@ impl Builder<'_> {
                 specs.push(new_spec(Kind::Substitute));
             }
             specs[i].order = *order;
+        }
+        for spec in &mut specs {
+            // The multi-token deletion is the iterative shape; a simultaneous one is the refused overlapping focus the substitution already covers.
+            if spec.kind == Kind::Delete
+                && spec.focus == Focus::Multi
+                && spec.order == Order::Simultaneous
+            {
+                spec.order = Order::RightToLeft;
+            }
+        }
+        if self.plan.seed % 2 == 1 {
+            for spec in &mut specs {
+                spec.opaque = spec.kind == Kind::Substitute
+                    && spec.order == Order::Simultaneous
+                    && spec.focus == Focus::Single
+                    && spec.alpha == AlphaUse::None;
+            }
         }
         let mut meta = Vec::new();
         if w(self, Feature::AdjacentMetathesis) {
@@ -1724,6 +1769,7 @@ pub fn generate(plan: &Plan) -> Generated {
                 alpha: AlphaUse::None,
                 boundary_ctx: false,
                 free: false,
+                opaque: false,
             };
             b.phon_rule(&spec, 0);
         }
