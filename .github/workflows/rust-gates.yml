@@ -343,6 +343,36 @@ jobs:
           path: rust/target/nextest/ci-fst/junit.xml
           if-no-files-found: error
 
+  # ci-fst leaves out pg-cli tests by name. This job (off the critical path: it only lists tests) fails when a
+  # foma-tools-only test matches no pattern and so runs in neither the default job nor the FST job.
+  fst-coverage-guard:
+    name: FST job coverage guard
+    needs: [preflight, lint]
+    if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_fst }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      PANGLOSS_CONFORMANCE_SCOPE: all
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          submodules: true
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: fst-guard
+      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
+        with:
+          tool: nextest@0.9.100
+      - name: no test runs in neither job
+        working-directory: rust
+        run: bash tools/fst-job-coverage-guard.sh
+
   release-extras:
     name: release gates (WordMaker parity, conformance)
     needs: preflight
