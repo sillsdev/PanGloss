@@ -221,12 +221,16 @@ pub(crate) fn report(command: &str, json: bool, error: &CliError) -> ExitCode {
 
 /// Turns a handler's result into the process exit.
 pub(crate) fn finish(command: &str, args: &[String], result: Result<(), String>) -> ExitCode {
+    let result = result.and_then(|()| crate::diagnostics_out::finish());
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(text) => report(
-            command,
-            json_requested(command, args),
-            &CliError::from_text(&text),
-        ),
+        Err(text) => {
+            crate::diagnostics_out::fail();
+            report(
+                command,
+                json_requested(command, args),
+                &CliError::from_text(&text),
+            )
+        }
     }
 }

@@ -358,7 +358,7 @@ pub fn run_coverage(args: &[String]) -> Result<(), String> {
     let loaded_grammar = match &grammar_path {
         Some(path) => {
             let (grammar, warnings) = crate::load_grammar(path)?;
-            crate::print_grammar_warnings(&warnings);
+            crate::grammar_health::echo_load_warnings(&warnings);
             Some((path.clone(), grammar))
         }
         None => None,

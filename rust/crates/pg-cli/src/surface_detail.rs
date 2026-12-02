@@ -134,6 +134,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--grammar" | "--pack" | "--policy" | "--request" | "--requests" | "--attested"
         | "--realize-map" | "--targets" | "--counts-out" | "--trace-rejections" | "--project"
         | "--report-out" => PATH,
+        "--diagnostics-out" => at(PATH, Experimental),
         "--expect-json" => repeated(PATH),
         "--result-cache" => TEXT,
         // Integers
@@ -335,13 +336,14 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
                 f::DIAGNOSTIC,
                 f::RETIRE,
                 f::STATS_MANIFEST,
+                f::DIAGNOSTICS,
             ],
             OK_OR_FAIL,
             &[],
             Some("pangloss batch grammar.xml words.txt --out out.tsv --threads 4"),
         ),
         "parse" => row(
-&[f::TRACE, f::TRACE_DETAILS, f::DIAGNOSTIC],
+&[f::TRACE, f::TRACE_DETAILS, f::DIAGNOSTIC, f::DIAGNOSTICS],
             OK_OR_FAIL,
             JSON_ERRORS_GRAMMAR,
             Some("pangloss parse grammar.xml walked"),
@@ -353,7 +355,7 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             Some("pangloss serve --project project.fwdata"),
         ),
         "why-not" => row(
-            &[f::WHY_NOT, f::WHY_NOT_ROWS],
+            &[f::WHY_NOT, f::WHY_NOT_ROWS, f::DIAGNOSTICS],
             OK_OR_FAIL,
             JSON_ERRORS_GRAMMAR,
             Some("pangloss why-not grammar.xml walked --expect w1,s1 --json"),
@@ -365,7 +367,7 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             Some("pangloss grammar-health project.fwdata --out health.json"),
         ),
         "import" => row(
-            &[f::SNAPSHOT],
+            &[f::SNAPSHOT, f::DIAGNOSTICS],
             OK_OR_FAIL,
             &[],
             Some("pangloss import project.fwdata --out snapshot.json"),
@@ -422,20 +424,22 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             None,
         ),
         "cost-compare" => row(&[f::COST_COMPARE], OK_FAIL_PREREQUISITE, &["usage", "missing_prerequisite", "internal"], None),
-        "readings-histogram" => row(&[f::READINGS_HISTOGRAM], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
+        "readings-histogram" => row(&[f::READINGS_HISTOGRAM, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         #[cfg(feature = "foma-tools")]
-        "coverage" => row(&[f::COVERAGE], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
+        "coverage" => row(&[f::COVERAGE, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         #[cfg(feature = "foma-tools")]
-        "plan-diagram" => row(&[f::PLAN_DIAGRAM], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
+        "plan-diagram" => row(&[f::PLAN_DIAGRAM, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         #[cfg(feature = "foma-tools")]
-        "fst-health" => row(&[f::FST_HEALTH], OK_OR_FAIL, &[], None),
-        "analyze-text" => row(&[f::TEXT_ANALYSIS], OK_OR_FAIL, &[], None),
-        "phonology-examples" => row(&[f::PHONOLOGY_EXAMPLES], OK_OR_FAIL, &[], None),
+        "fst-health" => row(&[f::FST_HEALTH, f::DIAGNOSTICS], OK_OR_FAIL, &[], None),
+        "analyze-text" => row(&[f::TEXT_ANALYSIS, f::DIAGNOSTICS], OK_OR_FAIL, &[], None),
+        "phonology-examples" => row(&[f::PHONOLOGY_EXAMPLES, f::DIAGNOSTICS], OK_OR_FAIL, &[], None),
         #[cfg(feature = "foma-tools")]
-        "recipe-optimize" => row(&[f::BACKEND_REPORT, f::RECIPE_STATUS], OK_OR_FAIL, &[], None),
-        "generate" => row(&[f::GENERATE_ROWS], OK_OR_FAIL, &[], None),
+        "recipe-optimize" => row(&[f::BACKEND_REPORT, f::RECIPE_STATUS, f::DIAGNOSTICS], OK_OR_FAIL, &[], None),
+        "generate" => row(&[f::GENERATE_ROWS, f::DIAGNOSTICS], OK_OR_FAIL, &[], None),
         #[cfg(feature = "foma-tools")]
-        "fst-verify" => row(&[f::FST_VERIFY], OK_OR_FAIL, &[], None),
+        "fst-verify" => row(&[f::FST_VERIFY, f::DIAGNOSTICS], OK_OR_FAIL, &[], None),
+        #[cfg(feature = "foma-tools")]
+        "make-report" => row(&[f::DIAGNOSTICS], OK_OR_FAIL, &[], None),
         _ => row(&[], OK_OR_FAIL, &[], None),
     }
 }

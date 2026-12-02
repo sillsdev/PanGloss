@@ -130,7 +130,7 @@ pub(crate) fn run_grammar_health_with_limits(
     let diagnostics = match loaded {
         Ok(loaded) => {
             artifact_error = artifacts.write(&capture, Some(&loaded.grammar));
-            crate::print_substrate_report(&loaded.substrate);
+            crate::grammar_health::echo_substrate_report(&loaded.substrate);
             #[cfg(feature = "foma-tools")]
             if fst {
                 fst_report = Some(crate::fst_health::compile_report(
@@ -273,6 +273,50 @@ pub(crate) fn run_checks(
         shadowed_report,
         stored_words: compared.words,
     })
+}
+
+/// One `warning: ...` line per load warning, the echo of what `load_diagnostics` returns.
+pub(crate) fn echo_load_warnings(warnings: &[pg_snapshot::Warning]) {
+    for w in warnings {
+        eprintln!("warning: {w}");
+    }
+}
+
+/// The inferred segments and boundaries and the unresolved and ambiguous uses of a compile's substrate completion.
+pub(crate) fn echo_substrate_report(report: &pg_grammar::compile::issues::SubstrateReport) {
+    for inferred in &report.inferred_segments {
+        eprintln!(
+            "substrate: inferred segment {:?} ({:?})",
+            inferred.representation, inferred.evidence
+        );
+    }
+    for inferred in &report.inferred_boundaries {
+        eprintln!(
+            "substrate: inferred boundary {:?} ({:?})",
+            inferred.representation, inferred.evidence
+        );
+    }
+    for source in &report.unresolved_uses {
+        eprintln!("substrate: unresolved use {source:?}");
+    }
+    for source in &report.ambiguous_uses {
+        eprintln!("substrate: ambiguous use {source:?}");
+    }
+}
+
+/// `import`'s two warning blocks: what the importer tolerated, then what the snapshot's own validation found.
+pub(crate) fn echo_import_report(
+    import: &[pg_snapshot::Warning],
+    validate: &[pg_snapshot::Warning],
+) {
+    eprintln!("import warnings ({}):", import.len());
+    for w in import {
+        eprintln!("  {w}");
+    }
+    eprintln!("validate warnings ({}):", validate.len());
+    for w in validate {
+        eprintln!("  {w}");
+    }
 }
 
 /// The one map from a grammar's load warnings to wire diagnostics, shared by `grammar-health`, the compile-failure report and serve's `ready`.
@@ -516,7 +560,7 @@ fn count_level(diagnostics: &[GrammarHealthDiagnostic], level: DiagnosticLevel) 
 }
 
 /// Publishes `bytes` at `path` through a temporary file in the same directory, replacing any existing file, so a crash leaves the old file or the whole new one and never a truncated one.
-fn write_file_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_file_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let parent = path
         .parent()

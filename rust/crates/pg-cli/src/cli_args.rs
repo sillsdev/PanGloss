@@ -189,6 +189,9 @@ pub(crate) fn parse(command: &str, args: &[String]) -> Result<Parsed, String> {
         if !repeatable && flags.iter().any(|g| g.name == flag.name) {
             return Err(usage(format!("{name} given more than once")));
         }
+        if flag.name == crate::diagnostics_out::FLAG.name {
+            crate::diagnostics_out::begin(command, value.as_deref().unwrap_or_default())?;
+        }
         flags.push(Given {
             name: flag.name,
             value,

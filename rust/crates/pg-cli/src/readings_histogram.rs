@@ -74,7 +74,7 @@ pub(crate) fn run_readings_histogram(args: &[String]) -> Result<(), String> {
     let objects = match &grammar_path {
         Some(grammar_path) => {
             let (grammar, warnings) = crate::load_grammar(grammar_path)?;
-            crate::print_grammar_warnings(&warnings);
+            crate::grammar_health::echo_load_warnings(&warnings);
             let resolver = objects::Resolver::new(&grammar);
             Some(objects::facts(
                 &text,

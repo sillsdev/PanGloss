@@ -180,7 +180,8 @@ pub fn parse_args(args: &[String]) -> Result<RecipeOptimizeArgs, RecipeOptimizeE
         search_all_families: false,
     };
     for flag in cli.flags() {
-        if flag.name == "--out" {
+        // `--diagnostics-out` is consumed by the shared parser; the child process writes the file.
+        if flag.name == "--out" || flag.name == crate::diagnostics_out::FLAG.name {
             continue;
         }
         if flag.name == "--search-all-families" {
@@ -355,7 +356,7 @@ pub fn run_recipe_optimize(args: &[String]) -> Result<(), RecipeOptimizeError> {
     let run_started = Instant::now();
     let (grammar, warnings) =
         crate::load_grammar(&a.grammar).map_err(RecipeOptimizeError::Runtime)?;
-    crate::print_grammar_warnings(&warnings);
+    crate::grammar_health::echo_load_warnings(&warnings);
     let words = fs::read_to_string(&a.words)
         .map_err(|e| RecipeOptimizeError::Io(format!("read {}: {e}", a.words)))?
         .lines()
@@ -887,6 +888,7 @@ fn merge_supervisor_memory_peak(
 }
 fn run_recipe_optimize_supervised(args: &[String]) -> Result<(), RecipeOptimizeError> {
     let parsed = parse_args(args)?;
+    crate::diagnostics_out::hand_over_to_child();
     let timeout = Duration::from_nanos(parsed.budget.elapsed);
     let mut command =
         Command::new(std::env::current_exe().map_err(|e| {

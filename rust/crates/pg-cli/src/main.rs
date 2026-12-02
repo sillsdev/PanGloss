@@ -90,6 +90,7 @@ mod batch_prefilter;
 mod batch_query;
 mod batch_result_cache;
 mod batch_spans;
+mod diagnostics_out;
 mod formats;
 mod retire;
 #[cfg(test)]
@@ -578,16 +579,10 @@ fn run_import(args: &[String]) -> Result<(), String> {
             .map_err(|error| format!("serialize import refusal: {error}"))?);
     }
 
-    eprintln!("import warnings ({}):", report.warnings.len());
-    for w in &report.warnings {
-        eprintln!("  {w}");
-    }
-
     let validate_warnings = snapshot.validate();
-    eprintln!("validate warnings ({}):", validate_warnings.len());
-    for w in &validate_warnings {
-        eprintln!("  {w}");
-    }
+    grammar_health::echo_import_report(&report.warnings, &validate_warnings);
+    diagnostics_out::record_load(&report.warnings);
+    diagnostics_out::record_load(&validate_warnings);
 
     match out_path {
         Some(out_path) => {
@@ -652,6 +647,25 @@ fn load_grammar_impl(
 }
 
 pub(crate) fn load_grammar_capturing(
+    path: &str,
+    capture_metadata: bool,
+    stats_request: StatsIdentityRequest,
+    capture: Option<&mut ImportCapture>,
+) -> Result<LoadedGrammar, compile_failure::GrammarLoadError> {
+    match load_grammar_unrecorded(path, capture_metadata, stats_request, capture) {
+        Ok(loaded) => {
+            diagnostics_out::record_load(&loaded.warnings);
+            Ok(loaded)
+        }
+        Err(compile_failure::GrammarLoadError::Compile(failure)) => {
+            diagnostics_out::record_items(&failure.diagnostics);
+            Err(compile_failure::GrammarLoadError::Compile(failure))
+        }
+        Err(other) => Err(other),
+    }
+}
+
+fn load_grammar_unrecorded(
     path: &str,
     capture_metadata: bool,
     stats_request: StatsIdentityRequest,
@@ -888,7 +902,7 @@ pub(crate) fn load_grammar_capturing(
 pub(crate) fn load_grammar(path: &str) -> Result<(Grammar, Vec<pg_snapshot::Warning>), String> {
     let loaded = load_grammar_impl(path, false, StatsIdentityRequest::None)
         .map_err(|error| error.into_command_error())?;
-    print_substrate_report(&loaded.substrate);
+    grammar_health::echo_substrate_report(&loaded.substrate);
     Ok((loaded.grammar, loaded.warnings))
 }
 
@@ -922,7 +936,7 @@ pub(crate) fn load_grammar_for_serve(
     let metadata = loaded
         .metadata
         .ok_or_else(|| "rich trace metadata was not captured".to_string())?;
-    print_substrate_report(&loaded.substrate);
+    grammar_health::echo_substrate_report(&loaded.substrate);
     Ok((loaded.grammar, loaded.warnings, metadata))
 }
 fn load_diagnostic_grammar(
@@ -934,38 +948,8 @@ fn load_diagnostic_grammar(
     };
     let loaded = load_grammar_capturing(path, true, StatsIdentityRequest::None, Some(&mut capture))
         .map_err(|error| diagnostic::error("compile", error))?;
-    print_substrate_report(&loaded.substrate);
+    grammar_health::echo_substrate_report(&loaded.substrate);
     Ok((loaded, capture.diagnostic_slots))
-}
-
-#[allow(clippy::print_stderr, clippy::disallowed_methods)]
-fn print_substrate_report(report: &pg_grammar::compile::issues::SubstrateReport) {
-    for inferred in &report.inferred_segments {
-        eprintln!(
-            "substrate: inferred segment {:?} ({:?})",
-            inferred.representation, inferred.evidence
-        );
-    }
-    for inferred in &report.inferred_boundaries {
-        eprintln!(
-            "substrate: inferred boundary {:?} ({:?})",
-            inferred.representation, inferred.evidence
-        );
-    }
-    for source in &report.unresolved_uses {
-        eprintln!("substrate: unresolved use {source:?}");
-    }
-    for source in &report.ambiguous_uses {
-        eprintln!("substrate: ambiguous use {source:?}");
-    }
-}
-
-/// Print grammar warnings to stderr so parser stdout remains machine-readable.
-#[allow(clippy::print_stderr, clippy::disallowed_methods)]
-pub(crate) fn print_grammar_warnings(warnings: &[pg_snapshot::Warning]) {
-    for w in warnings {
-        eprintln!("warning: {w}");
-    }
 }
 
 /// `parse <grammar> <word> [flags...]`: traces, glosses, and/or realizes exactly one word's analyses. Flag semantics are detailed in the top-level usage banner; `--gloss`/`--natural-gloss` never touch the `word\tsignature` parity line, and a missing default-resolved realize-map sidecar degrades to empty while an explicitly named one failing is a hard error.
@@ -1089,7 +1073,7 @@ fn run_parse_impl(
         let (grammar, warnings) = load_grammar(grammar_path)?;
         (grammar, warnings, rich_trace::TraceMetadata::default())
     };
-    print_grammar_warnings(&warnings);
+    grammar_health::echo_load_warnings(&warnings);
     // --natural-gloss=eng setup built once up front, since neither the embedded table nor the sidecar map depends on the word being parsed.
     let natural: Option<(pg_realize::TableRealizer, pg_realize::RealizeMap)> = match &natural_gloss
     {
@@ -1921,7 +1905,7 @@ fn run_batch_impl(
         };
         let loaded = load_grammar_impl(grammar_path, false, stats_request)
             .map_err(|error| error.into_command_error())?;
-        print_substrate_report(&loaded.substrate);
+        grammar_health::echo_substrate_report(&loaded.substrate);
         loaded
     };
     let LoadedGrammar {
@@ -1934,7 +1918,7 @@ fn run_batch_impl(
     let diagnostic_metadata = metadata;
     let stats_collector =
         stats_requested.then(|| stats_cmd::BatchStatsCollector::new(stats_profile, &grammar));
-    print_grammar_warnings(&warnings);
+    grammar_health::echo_load_warnings(&warnings);
     let always_enforce_final_templates =
         always_enforce_final_templates_arg.unwrap_or(grammar.always_enforce_final_templates);
     let guess = guess_arg.unwrap_or(grammar.guess_roots);
@@ -2720,7 +2704,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
         let request =
             generate_request::read_request_file(request_path).map_err(|error| error.to_string())?;
         let (grammar, warnings) = load_grammar(grammar_path)?;
-        print_grammar_warnings(&warnings);
+        grammar_health::echo_load_warnings(&warnings);
         let words = generate_request::generate_request_words(&grammar, &request)
             .map_err(|error| error.to_string())?;
         for word in words {
@@ -2736,7 +2720,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     };
 
     let (grammar, warnings) = load_grammar(grammar_path)?;
-    print_grammar_warnings(&warnings);
+    grammar_health::echo_load_warnings(&warnings);
     // The shared Morpher generation allowance covers seed selection and synthesis.
     let morpher = Morpher::new(&grammar, DEFAULT_GENERATION_WORK_CAP)
         .with_generation_cap(DEFAULT_GENERATION_WORK_CAP);
@@ -2798,7 +2782,7 @@ fn run_generate_requests(grammar_path: &str, cli: &cli_args::Parsed) -> Result<(
         ))
     };
     let (grammar, warnings) = load_grammar(grammar_path)?;
-    print_grammar_warnings(&warnings);
+    grammar_health::echo_load_warnings(&warnings);
     // The defaults `pangloss serve` starts with, so a row equals the serve op's answer.
     let morpher = with_guess_override(
         Morpher::new(&grammar, DEFAULT_WORK_CAP.as_morpher_cap())

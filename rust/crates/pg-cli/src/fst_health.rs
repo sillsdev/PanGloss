@@ -36,7 +36,7 @@ pub fn run_fst_health(args: &[String]) -> Result<(), String> {
     let out_path = cli.value("--out");
 
     let (grammar, warnings) = crate::load_grammar(grammar_path)?;
-    crate::print_grammar_warnings(&warnings);
+    crate::grammar_health::echo_load_warnings(&warnings);
 
     let report = build_health_report(&grammar);
     let mut value = serde_json::to_value(&report).map_err(|error| error.to_string())?;
