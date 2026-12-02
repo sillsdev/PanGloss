@@ -53,6 +53,8 @@ pub struct Accounting {
     pub layers: usize,
     /// Tokens whose only spelling is epsilon.
     pub epsilon_only_tokens: usize,
+    /// Interior-rule member sets that hold a closure row beyond the table (an id >= table.len()).
+    pub private_member_sets: usize,
 }
 
 fn rule_parts(
@@ -444,7 +446,7 @@ pub fn build_cascade_within(
                 zone(&mut st, &mut acct, ZoneKind::Pool, &positions, meter)?;
                 if a_s > 0 {
                     if over_layer_limit(st.layers.len() + 2 * a_s as usize) {
-                        return Err(too_many_layers(st.layers.len() + 2 * a_s as usize + 2));
+                        return Err(too_many_layers(st.layers.len() + 2 * a_s as usize + 1));
                     }
                     let mut hrules = Vec::new();
                     for &id in &interior {
@@ -501,6 +503,7 @@ pub fn build_cascade_within(
     layers.push(build_repr(&spelling, &char_ids, universe, meter)?);
     names.push("Repr".to_string());
     acct.layers = layers.len();
+    acct.private_member_sets = ctx.private_member_sets.get();
 
     let (reachable, _) = reachable_parts(g);
     for (i, rule) in g.mrules.iter().enumerate() {

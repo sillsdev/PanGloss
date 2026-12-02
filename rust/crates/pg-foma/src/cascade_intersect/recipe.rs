@@ -83,6 +83,8 @@ pub struct RecipeCtx<'g> {
     pub boundaries: Vec<u32>,
     /// The joint closure of the phonology, whose rows include the ones beyond the table.
     pub closure: Option<&'g CascadeParts>,
+    /// Member sets read from the closure that hold a row beyond the table.
+    pub private_member_sets: std::cell::Cell<usize>,
 }
 
 /// Whether two feature rows can describe one segment; a zero lane stands for any value.
@@ -105,6 +107,7 @@ impl<'g> RecipeCtx<'g> {
             g,
             boundaries,
             closure,
+            private_member_sets: std::cell::Cell::new(0),
         })
     }
 
@@ -131,6 +134,10 @@ impl<'g> RecipeCtx<'g> {
                     .collect();
                 v.sort_unstable();
                 v.dedup();
+                if v.iter().any(|id| *id as usize >= table.len()) {
+                    self.private_member_sets
+                        .set(self.private_member_sets.get() + 1);
+                }
                 return Some(v);
             }
         }

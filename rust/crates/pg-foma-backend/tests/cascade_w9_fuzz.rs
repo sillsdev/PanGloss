@@ -3,6 +3,7 @@
 mod cascade_fuzz;
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cascade_fuzz::features::Feature;
 use cascade_fuzz::gate::{run, Admission, Candidate, GateConfig, Report};
@@ -16,7 +17,7 @@ use pg_foma_runtime::confirm::{confirm_pin_groups, PinGroup};
 use pg_grammar::model::{Grammar, LexEntryId, MRuleId};
 use pg_parse::Morpher;
 
-const NAMED: [&str; 9] = [
+const NAMED: [&str; 10] = [
     "families with a blockable rule",
     "supplied roots",
     "several character tables",
@@ -26,7 +27,11 @@ const NAMED: [&str; 9] = [
     "class Modify without feature lanes",
     "unbounded truncation",
     "root natural-class node",
+    "reordered unbounded parts",
 ];
+
+/// Grammars built whose interior rules read a closure row beyond the table.
+static PRIVATE_ROW_GRAMMARS: AtomicUsize = AtomicUsize::new(0);
 
 struct CascadeCandidate {
     grammar: &'static Grammar,
@@ -44,11 +49,16 @@ impl CascadeCandidate {
         let (admission, analyzer, accounting) = if refusals.is_empty() {
             let mut meter = BuildMeter::default_limits();
             match build_cascade(grammar, generated.supplied_roots, &mut meter) {
-                Ok((layers, accounting)) => (
-                    Admission::Admitted,
-                    Some(CascadeAnalyzer::new(layers)),
-                    Some(accounting),
-                ),
+                Ok((layers, accounting)) => {
+                    if accounting.private_member_sets > 0 {
+                        PRIVATE_ROW_GRAMMARS.fetch_add(1, Ordering::Relaxed);
+                    }
+                    (
+                        Admission::Admitted,
+                        Some(CascadeAnalyzer::new(layers)),
+                        Some(accounting),
+                    )
+                }
                 Err(e) => return Err(e.text()),
             }
         } else {
@@ -191,6 +201,12 @@ fn the_cascade_agrees_with_plain_hc_on_the_w9_feature_set() {
             );
         }
         assert!(report.inbound > 0 && report.words_with_analysis > 0);
+        let private = PRIVATE_ROW_GRAMMARS.load(Ordering::Relaxed);
+        assert!(
+            private > 0,
+            "no admitted grammar had an interior rule read a closure row beyond the table"
+        );
+        println!("grammars whose interior rules read a private closure row: {private}");
     }
 }
 
@@ -944,5 +960,182 @@ fn dropping_an_optional_part_records_the_identity_application_when_it_drops_noth
             let analysed = agree(&x, &["ta", "kit", "taik", "itak", "ki", "tai", "tak"]);
             assert!(analysed >= 4, "{order} max_apps={max_apps}: {analysed}");
         }
+    }
+}
+
+// Round-2 review shapes: a private closure row met by an interior rule in a later stratum.
+
+fn private_row_two_strata(order: &'static str, rules: Vec<RuleSpec>) -> String {
+    phon_xml(
+        &[
+            StratumSpec {
+                order: "linear",
+                rules: vec![],
+                entries: vec!["at", "ta", "tat", "tak", "ata"],
+                prules: vec!["prA"],
+            },
+            StratumSpec {
+                order,
+                rules,
+                entries: vec![],
+                prules: vec!["prB"],
+            },
+        ],
+        &[
+            rewrite_rule("prA", "ncF0", "ncF1P"),
+            rewrite_rule("prB", "ncX", "ncK"),
+        ],
+    )
+}
+
+const PRIVATE_ROW_WORDS: [&str; 22] = [
+    "tk", "kt", "ktt", "ktk", "kst", "kstk", "t", "k", "tkt", "tkk", "ks", "kts", "tks", "ksk",
+    "ktks", "kk", "kkt", "tkkt", "ktkk", "tskt", "tsk", "s",
+];
+
+#[test]
+fn a_reordering_that_emits_a_private_row_agrees_with_hc() {
+    for order in ["linear", "unordered"] {
+        let reorder = one_rule(
+            vec![one_sub(
+                vec![
+                    part(1, 1, "ncAny"),
+                    part(1, 1, "ncAny"),
+                    part(0, -1, "ncAny"),
+                ],
+                vec!["C1", "C0", "C2"],
+            )],
+            1,
+        );
+        let n = agree(
+            &private_row_two_strata(order, vec![reorder]),
+            &PRIVATE_ROW_WORDS,
+        );
+        assert!(n >= 3, "{order}: {n}");
+    }
+}
+
+#[test]
+fn a_feature_class_part_only_a_private_row_matches_agrees_with_hc_for_infix_truncation_and_optional_drop(
+) {
+    for order in ["linear", "unordered"] {
+        let infix = one_rule(
+            vec![one_sub(
+                vec![part(1, 1, "ncX"), part(1, -1, "ncAny")],
+                vec!["C0", "I:s", "C1"],
+            )],
+            1,
+        );
+        let n = agree(
+            &private_row_two_strata(order, vec![infix]),
+            &PRIVATE_ROW_WORDS,
+        );
+        let trunc = one_rule(
+            vec![one_sub(
+                vec![part(1, -1, "ncAny"), part(1, 1, "ncX")],
+                vec!["C0"],
+            )],
+            1,
+        );
+        let m = agree(
+            &private_row_two_strata(order, vec![trunc]),
+            &PRIVATE_ROW_WORDS,
+        );
+        let opt = one_rule(
+            vec![one_sub(
+                vec![part(0, -1, "ncAny"), part(0, 1, "ncX")],
+                vec!["C0"],
+            )],
+            2,
+        );
+        let o = agree(
+            &private_row_two_strata(order, vec![opt]),
+            &PRIVATE_ROW_WORDS,
+        );
+        assert!(n >= 1 && m >= 1 && o >= 1, "{order}: {n} {m} {o}");
+    }
+}
+
+#[test]
+fn edge_and_interior_rules_mixed_over_a_private_row_agree_with_hc() {
+    for order in ["linear", "unordered"] {
+        let suffix = one_rule(
+            vec![one_sub(vec![part(1, -1, "ncAny")], vec!["C0", "I:s"])],
+            1,
+        );
+        let trunc = one_rule(
+            vec![one_sub(
+                vec![part(1, -1, "ncAny"), part(1, 1, "ncAny")],
+                vec!["C0"],
+            )],
+            2,
+        );
+        let infix = one_rule(
+            vec![one_sub(
+                vec![part(1, 1, "ncAny"), part(1, -1, "ncAny")],
+                vec!["C0", "I:s", "C1"],
+            )],
+            1,
+        );
+        let n = agree(
+            &private_row_two_strata(order, vec![suffix, trunc, infix]),
+            &PRIVATE_ROW_WORDS,
+        );
+        assert!(n >= 3, "{order}: {n}");
+    }
+}
+
+#[test]
+fn three_strata_with_phonology_after_a_middle_infix_and_a_later_truncation_agree_with_hc() {
+    for order in ["linear", "unordered"] {
+        let infix = one_rule(
+            vec![one_sub(
+                vec![part(1, 1, "ncAny"), part(1, -1, "ncAny")],
+                vec!["C0", "I:s", "C1"],
+            )],
+            1,
+        );
+        let trunc = one_rule(
+            vec![one_sub(
+                vec![part(1, -1, "ncAny"), part(1, 1, "ncX")],
+                vec!["C0"],
+            )],
+            1,
+        );
+        // S1: infix then prA (phonology after morphology in the same stratum); S2: truncation of a private row, then prB.
+        let x = phon_xml(
+            &[
+                StratumSpec {
+                    order: "linear",
+                    rules: vec![],
+                    entries: vec!["at", "ta", "tat", "tak", "ata"],
+                    prules: vec![],
+                },
+                StratumSpec {
+                    order,
+                    rules: vec![infix],
+                    entries: vec![],
+                    prules: vec!["prA"],
+                },
+                StratumSpec {
+                    order,
+                    rules: vec![trunc],
+                    entries: vec![],
+                    prules: vec!["prB"],
+                },
+            ],
+            &[
+                rewrite_rule("prA", "ncF0", "ncF1P"),
+                rewrite_rule("prB", "ncX", "ncK"),
+            ],
+        );
+        let n = agree(
+            &x,
+            &[
+                "t", "ts", "kst", "tst", "tsk", "tskt", "ks", "kskt", "kstk", "k", "tk", "kt",
+                "ksk", "ksks", "tskk", "ss", "tss",
+            ],
+        );
+        assert!(n >= 2, "{order}: {n}");
     }
 }
