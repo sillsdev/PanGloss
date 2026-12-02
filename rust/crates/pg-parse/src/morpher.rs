@@ -639,6 +639,17 @@ pub struct ParseOptions {
     pub partials: u8,
     /// Track morph spans through synthesis so `Morpher::parse_word_morph_spans` can place each morph on the surface.
     pub morph_spans: bool,
+    /// Record each rule synthesis applies so `Morpher::parse_word_reports` can name them per reading, in firing order.
+    pub rules_fired: bool,
+}
+
+/// The opt-in per-reading reports of `Morpher::parse_word_reports`; a report not asked for is an empty vector, and one asked for is parallel to `ParseOutcome::structured`.
+#[derive(Clone, Debug, Default)]
+pub struct ReadingReports {
+    /// Each reading's morph spans (`None` where no sound span answer exists), under `ParseOptions::morph_spans`.
+    pub spans: Vec<Option<ParseSpans>>,
+    /// The rules that fired in each reading's derivation, in firing order, under `ParseOptions::rules_fired`.
+    pub rules_fired: Vec<Vec<FiredRule>>,
 }
 
 impl ParseOptions {
@@ -658,6 +669,11 @@ impl ParseOptions {
 
     pub fn with_morph_spans(mut self, morph_spans: bool) -> Self {
         self.morph_spans = morph_spans;
+        self
+    }
+
+    pub fn with_rules_fired(mut self, rules_fired: bool) -> Self {
+        self.rules_fired = rules_fired;
         self
     }
 
@@ -1147,12 +1163,12 @@ impl<'g> Morpher<'g> {
         )
     }
 
-    /// `Self::parse_word_opts` plus, when `opts.morph_spans`, each analysis's morph spans (parallel to `structured`; `None` where no sound span answer exists).
-    pub fn parse_word_morph_spans(
+    /// `Self::parse_word_opts` plus the opt-in per-reading reports `opts` asks for (`ReadingReports`), each parallel to `structured`.
+    pub fn parse_word_reports(
         &self,
         word: &str,
         opts: &ParseOptions,
-    ) -> (ParseOutcome, Vec<Option<ParseSpans>>) {
+    ) -> (ParseOutcome, ReadingReports) {
         self.parse_word_core_spans(word, opts, &NoopSink, (None, None), None, None)
     }
 
@@ -1177,13 +1193,13 @@ impl<'g> Morpher<'g> {
         selection: ParseSelection<'_>,
         stats: Option<&pg_rules::stats::StatsCollector>,
         budget: Option<&pg_rules::stratum::WordBudget>,
-    ) -> (ParseOutcome, Vec<Option<ParseSpans>>) {
+    ) -> (ParseOutcome, ReadingReports) {
         let meter = pg_cost::Meter::start();
         let fresh_budget = budget.is_none().then(|| self.word_budget());
         let budget = budget.or(fresh_budget.as_ref()).expect("word budget");
         let work_before = budget.work_steps();
         let partials = (opts.partials != 0).then(|| pg_rules::partials::enter(opts.partials));
-        let (mut outcome, spans) =
+        let (mut outcome, reports) =
             self.parse_word_unmetered(word, opts, trace, selection, stats, budget);
         outcome.cost =
             meter.map(|meter| meter.finish(outcome.work_steps.saturating_sub(work_before)));
@@ -1196,7 +1212,7 @@ impl<'g> Morpher<'g> {
                     .collect();
             }
         }
-        (outcome, spans)
+        (outcome, reports)
     }
 
     /// The shared implementation, run without the cost meter; `Self::parse_word_core_selected` wraps it with one.
@@ -1208,12 +1224,12 @@ impl<'g> Morpher<'g> {
         selection: ParseSelection<'_>,
         stats: Option<&pg_rules::stats::StatsCollector>,
         budget: &pg_rules::stratum::WordBudget,
-    ) -> (ParseOutcome, Vec<Option<ParseSpans>>) {
+    ) -> (ParseOutcome, ReadingReports) {
         let (lex_entry_filter, rule_filter) = selection;
         let g = self.g;
         let n = g.strata.len();
         if n == 0 {
-            return (empty_outcome(false), Vec::new());
+            return (empty_outcome(false), ReadingReports::default());
         }
         let surface_stratum = StratumId((n - 1) as u8);
         let surface_table = &g.char_tables[g.strata[surface_stratum.0 as usize].table.0 as usize];
@@ -1228,7 +1244,7 @@ impl<'g> Morpher<'g> {
                 outcome.word_mem_capped = budget.word_capped();
                 outcome.timed_out = budget.timed_out();
                 outcome.work_steps = budget.work_steps();
-                return (outcome, Vec::new());
+                return (outcome, ReadingReports::default());
             }
         }
 
@@ -1251,12 +1267,13 @@ impl<'g> Morpher<'g> {
                 outcome.word_mem_capped = budget.word_capped();
                 outcome.timed_out = budget.timed_out();
                 outcome.work_steps = budget.work_steps();
-                return (outcome, Vec::new());
+                return (outcome, ReadingReports::default());
             }
         };
         let mut input = Word::new(shape, surface_stratum);
         input.set_collect_partials(opts.partials != 0);
         input.set_track_spans(opts.morph_spans);
+        input.set_track_rules(opts.rules_fired);
         let search_cache = Mutex::new(crate::root_search_cache::RootSearchCache::new(n));
 
         // `input.trace` carries the handle through every clone, so gates below find their ancestor via `w.trace`.
@@ -1672,6 +1689,15 @@ impl<'g> Morpher<'g> {
         } else {
             Vec::new()
         };
+        let rules_fired: Vec<Vec<FiredRule>> = if opts.rules_fired {
+            ordered_matches
+                .iter()
+                .map(|w| w.fired_rules().to_vec())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let reports = ReadingReports { spans, rules_fired };
 
         search_cache.lock().expect("root cache poisoned").finish();
         let outcome = ParseOutcome {
@@ -1688,7 +1714,7 @@ impl<'g> Morpher<'g> {
             candidates_generated,
             cost: None,
         };
-        (outcome, spans)
+        (outcome, reports)
     }
 
     /// C# `Morpher.LexicalLookup` (machine#627): one clone per root allomorph the search matched, never its siblings; `lex_entry_filter` and the entry's syntactic-feature unification run per matched allomorph, in search order.
@@ -3264,6 +3290,7 @@ mod generate_spans;
 mod generate_trace;
 pub use generate_spans::ParseSpans;
 pub use generate_trace::*;
+pub use pg_rules::extras::FiredRule;
 
 #[cfg(test)]
 mod trace_tests;

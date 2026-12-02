@@ -65,6 +65,11 @@
               { "$ref": "#/$defs/morphSpans" }
             ]
           },
+          "rulesFired": {
+            "description": "Present only with batch --rules-fired: the rules the reading's derivation applied, in firing order; see docs/parse-analysis-format.md.",
+            "type": "array",
+            "items": { "$ref": "#/$defs/ruleFired" }
+          },
           "signature": {
             "description": "Present only with batch --query-fields: the morph signatures joined by +.",
             "type": "string",
@@ -156,6 +161,19 @@
           }
         }
       ]
+    },
+    "ruleFired": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "key", "quality", "template", "slot", "slotIndex"],
+      "properties": {
+        "kind": { "enum": ["affixProcess", "realizational", "compound", "phonological"] },
+        "key": { "type": "string", "minLength": 1 },
+        "quality": { "enum": ["authored", "structural", "synthetic"] },
+        "template": { "type": ["string", "null"] },
+        "slot": { "type": ["string", "null"] },
+        "slotIndex": { "type": ["integer", "null"], "minimum": 0 }
+      }
     },
     "morphSpans": {
       "type": "object",

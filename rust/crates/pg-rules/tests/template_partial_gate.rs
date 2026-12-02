@@ -159,6 +159,7 @@ fn push_template(g: &mut Grammar, is_final: bool, slot_rule: MRuleId) -> Templat
         is_final,
         required_syn_fs: pg_featstruct::FsId(0),
         slots: vec![SlotDef {
+            source_guid: None,
             name: None,
             optional: false,
             zone: TemplateSlotZone::LegacyUnspecified,

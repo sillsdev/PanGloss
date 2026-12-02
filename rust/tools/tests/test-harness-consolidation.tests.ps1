@@ -212,6 +212,7 @@ $crateSpecs = @(
             'required_slot_shadow_gate.rs'
             'restricted_parse_gate.rs'
             'root_trie_gate.rs'
+            'rules_fired.rs'
             'shadowed_allomorphs_gate.rs'
             'stats_collector_gate.rs'
             'supplied_overlay.rs'

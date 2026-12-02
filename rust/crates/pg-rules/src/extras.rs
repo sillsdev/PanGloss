@@ -2,7 +2,7 @@
 //!
 //! An absent box and a box of empty parts mean the same thing: every read goes through the accessors, so no comparison, key, print or byte estimate can tell them apart.
 
-use pg_grammar_model::model::{AllomorphId, MorphemeId, PRuleId, StratumId};
+use pg_grammar_model::model::{AllomorphId, MRuleId, MorphemeId, PRuleId, StratumId, TemplateId};
 
 use crate::word::Word;
 
@@ -20,6 +20,19 @@ struct Parts {
     deleted_gaps: Vec<u32>,
     bare_nodes: Vec<u32>,
     span_marks: SpanMarks,
+    fired: Vec<FiredRule>,
+}
+
+/// One rule application of a synthesis derivation, recorded only on a word that asked for it (`Word::set_track_rules`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FiredRule {
+    /// A morphological rule (affix process, realizational or compounding); `slot` is the template and slot index it filled, `None` for a rule applied outside a template.
+    Morphological {
+        rule: MRuleId,
+        slot: Option<(TemplateId, u16)>,
+    },
+    /// A phonological rule (rewrite or metathesis) that changed the shape.
+    Phonological { rule: PRuleId },
 }
 
 /// What phonological rules did to morph identity in a word that asked for span tracking; empty on every other word.
@@ -169,6 +182,15 @@ impl Extras {
         }
     }
 
+    /// The rules this word's synthesis applied so far, in firing order; empty unless `Word::track_rules`.
+    pub fn fired_rules(&self) -> &[FiredRule] {
+        self.0.as_ref().map_or(&[][..], |p| &p.fired)
+    }
+
+    pub(crate) fn fired_rules_mut(&mut self) -> &mut Vec<FiredRule> {
+        &mut self.parts_mut().fired
+    }
+
     pub fn set_root_runtime_id(&mut self, id: Option<String>) {
         if id.is_none() && self.0.is_none() {
             return;
@@ -195,6 +217,7 @@ impl std::fmt::Debug for Extras {
             .field("deleted_gaps", &self.deleted_gaps())
             .field("bare_nodes", &self.bare_nodes())
             .field("span_marks", &self.span_marks().filter(|m| !m.is_empty()))
+            .field("fired", &self.fired_rules())
             .finish()
     }
 }

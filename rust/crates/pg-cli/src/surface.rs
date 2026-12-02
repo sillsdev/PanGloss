@@ -509,6 +509,11 @@ const BATCH_FLAGS: &[FlagSpec] = &[
         summary: "add per-morph surface spans (morphSpans) to each --analyses reading; requires --analyses, off the prefilter, stats and fst paths",
     },
     FlagSpec {
+        name: "--rules-fired",
+        takes_value: false,
+        summary: "add the rules each --analyses reading's derivation applied (rulesFired), in firing order with the template slot each affix filled; requires --analyses, off the prefilter, stats and fst paths",
+    },
+    FlagSpec {
         name: "--retire",
         takes_value: true,
         summary: "comma-separated entry or allomorph guids: what-if-retire; parse with them deleted in memory and write one pangloss.retire row per word to --retire-out; needs a .fwdata, .fwbackup or snapshot .json grammar",

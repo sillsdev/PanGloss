@@ -65,6 +65,16 @@ pub fn trace_morph_rule_identity(grammar: &Grammar, id: MRuleId) -> ObjectIdenti
     let key_count = (0..grammar.mrules.len())
         .filter(|index| morph_rule_key_and_quality(grammar, MRuleId(*index as u32)).0 == key)
         .count();
+    finish_morph_rule_identity(grammar, id, key, quality, key_count)
+}
+
+fn finish_morph_rule_identity(
+    grammar: &Grammar,
+    id: MRuleId,
+    key: String,
+    quality: IdentityQuality,
+    key_count: usize,
+) -> ObjectIdentity {
     let (key, quality) = disambiguate_morph_rule_key(&key, id.0, key_count, quality);
     let def = &grammar.mrules[id.0 as usize];
     let label = morph_rule_name(def)
@@ -75,6 +85,49 @@ pub fn trace_morph_rule_identity(grammar: &Grammar, id: MRuleId) -> ObjectIdenti
         kind: ObjectKind::MorphRule,
         label,
         quality,
+    }
+}
+
+/// Every rule's trace identity, computed once: `trace_morph_rule_identity` rescans all rules per call, which a per-reading report cannot afford.
+pub struct TraceRuleIdentities {
+    morph: Vec<ObjectIdentity>,
+    phon: Vec<ObjectIdentity>,
+}
+
+impl TraceRuleIdentities {
+    pub fn build(grammar: &Grammar) -> Self {
+        let base: Vec<(String, IdentityQuality)> = (0..grammar.mrules.len())
+            .map(|index| morph_rule_key_and_quality(grammar, MRuleId(index as u32)))
+            .collect();
+        let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for (key, _) in &base {
+            *counts.entry(key.as_str()).or_default() += 1;
+        }
+        let morph = base
+            .iter()
+            .enumerate()
+            .map(|(index, (key, quality))| {
+                finish_morph_rule_identity(
+                    grammar,
+                    MRuleId(index as u32),
+                    key.clone(),
+                    *quality,
+                    counts[key.as_str()],
+                )
+            })
+            .collect();
+        let phon = (0..grammar.prules.len())
+            .map(|index| trace_phon_rule_identity(grammar, PRuleId(index as u32)))
+            .collect();
+        Self { morph, phon }
+    }
+
+    pub fn morph_rule(&self, id: MRuleId) -> &ObjectIdentity {
+        &self.morph[id.0 as usize]
+    }
+
+    pub fn phon_rule(&self, id: PRuleId) -> &ObjectIdentity {
+        &self.phon[id.0 as usize]
     }
 }
 
@@ -207,6 +260,24 @@ mod tests {
         let fixture =
             pg_conformance_fixtures::require_fixture("languages", "metathesis-phase-isolation");
         crate::load(&fixture.load_grammar_xml()).unwrap()
+    }
+
+    #[test]
+    fn precomputed_rule_identities_equal_the_per_call_ones() {
+        let grammar = grammar();
+        let all = TraceRuleIdentities::build(&grammar);
+        for index in 0..grammar.mrules.len() {
+            let id = MRuleId(index as u32);
+            let (built, direct) = (all.morph_rule(id), trace_morph_rule_identity(&grammar, id));
+            assert_eq!((&built.key, built.quality), (&direct.key, direct.quality));
+        }
+        for index in 0..grammar.prules.len() {
+            let id = PRuleId(index as u32);
+            assert_eq!(
+                all.phon_rule(id).key,
+                trace_phon_rule_identity(&grammar, id).key
+            );
+        }
     }
 
     #[test]

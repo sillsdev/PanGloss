@@ -275,6 +275,7 @@ fn build_template(
             surface_ordinal,
         ));
         slot_defs.push(SlotDef {
+            source_guid: Some(slot_guid.to_string()),
             name: Some(affix_slot.name.clone()),
             optional: affix_slot.optional,
             zone: if is_prefix {

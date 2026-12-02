@@ -89,6 +89,7 @@ mod analyze_text_cmd;
 mod batch_prefilter;
 mod batch_query;
 mod batch_result_cache;
+mod batch_rules;
 mod batch_spans;
 mod diagnostics_out;
 mod formats;
@@ -241,6 +242,8 @@ struct ReadingRow {
     analysis: ParseAnalysis,
     #[serde(rename = "morphSpans", skip_serializing_if = "Option::is_none")]
     morph_spans: Option<serde_json::Value>,
+    #[serde(rename = "rulesFired", skip_serializing_if = "Option::is_none")]
+    rules_fired: Option<serde_json::Value>,
 }
 
 /// A reading as written: the plain v1 shape, or the `--query-fields` shape with entry and signature members.
@@ -251,10 +254,18 @@ enum ReadingOut {
     Query(batch_query::QueryReading),
 }
 
+/// What a row writer needs of the per-reading reports a batch run asked for: which of them to write, and the rule identities `--rules-fired` names rules by.
+#[derive(Clone, Copy)]
+struct RowReports<'a> {
+    reports: &'a pg_parse::morpher::ReadingReports,
+    morph_spans: bool,
+    rules: Option<&'a batch_rules::RuleReport<'a>>,
+}
+
 fn projected_analyses(
     outcome: &pg_parse::ParseOutcome,
     grammar: &Grammar,
-    morph_spans: Option<&[Option<pg_parse::morpher::ParseSpans>]>,
+    reports: Option<&RowReports<'_>>,
     query: bool,
 ) -> (Vec<ReadingOut>, Vec<String>) {
     if outcome.invalid_shape {
@@ -263,12 +274,23 @@ fn projected_analyses(
     let mut analyses = Vec::with_capacity(outcome.structured.len());
     let mut unavailable = Vec::new();
     for (index, analysis) in outcome.structured.iter().enumerate() {
-        let spans =
-            morph_spans.map(|spans| batch_spans::render(spans.get(index).and_then(Option::as_ref)));
+        let spans = reports
+            .filter(|r| r.morph_spans)
+            .map(|r| batch_spans::render(r.reports.spans.get(index).and_then(Option::as_ref)));
+        let rules = reports.and_then(|r| {
+            r.rules.map(|rules| {
+                rules.render(
+                    r.reports
+                        .rules_fired
+                        .get(index)
+                        .map_or(&[][..], Vec::as_slice),
+                )
+            })
+        });
         if query {
             match pg_parse::parse_morph::project_parse_analysis_with_morphemes(analysis, grammar) {
                 Ok(projected) => analyses.push(ReadingOut::Query(batch_query::reading(
-                    analysis, projected, grammar, spans,
+                    analysis, projected, grammar, spans, rules,
                 ))),
                 Err(error) => unavailable.push(error.to_string()),
             }
@@ -278,6 +300,7 @@ fn projected_analyses(
             Ok(projected) => analyses.push(ReadingOut::Plain(ReadingRow {
                 analysis: projected,
                 morph_spans: spans,
+                rules_fired: rules,
             })),
             Err(error) => unavailable.push(error.to_string()),
         }
@@ -310,11 +333,10 @@ fn write_parse_analysis_row_spans<W: Write>(
     outcome: &pg_parse::ParseOutcome,
     grammar: &Grammar,
     engine: Option<engine::Engine>,
-    morph_spans: Option<&[Option<pg_parse::morpher::ParseSpans>]>,
+    reports: Option<&RowReports<'_>>,
     query: Option<batch_query::QueryFields>,
 ) -> std::io::Result<()> {
-    let (analyses, unavailable) =
-        projected_analyses(outcome, grammar, morph_spans, query.is_some());
+    let (analyses, unavailable) = projected_analyses(outcome, grammar, reports, query.is_some());
     let query =
         query.map(|fields| batch_query::row_fields(fields, outcome, &analyses, &unavailable));
     let row = ParseAnalysisBatchRow {
@@ -1632,6 +1654,7 @@ fn run_batch_impl(
     let mut work_columns = false;
     let mut partials: u8 = 0;
     let mut morph_spans = false;
+    let mut rules_fired = false;
     let mut retire_arg: Option<Vec<String>> = None;
     let mut retire_out_arg: Option<String> = None;
     let mut without_arg: Option<Vec<String>> = None;
@@ -1676,6 +1699,7 @@ fn run_batch_impl(
             "--analyses" => analyses_path_arg = Some(value().to_string()),
             "--guess" => guess_arg = parsed.boolean("--guess"),
             "--morph-spans" => morph_spans = true,
+            "--rules-fired" => rules_fired = true,
             "--retire" => {
                 retire::merge_ids(&mut retire_arg, retire::parse_ids(value(), "--retire")?);
             }
@@ -1833,6 +1857,16 @@ fn run_batch_impl(
             || prefilter_mode != batch_prefilter::PrefilterMode::Off)
     {
         return Err(crate::cli_error::usage("--morph-spans requires --analyses and cannot be combined with --stats, --partials, --engine fst, a diagnostic run or --prefilter"));
+    }
+    if rules_fired
+        && (analyses_path_arg.is_none()
+            || stats_requested
+            || partials != 0
+            || engine == Some(engine::Engine::Fst)
+            || diagnostic.is_some()
+            || prefilter_mode != batch_prefilter::PrefilterMode::Off)
+    {
+        return Err(crate::cli_error::usage("--rules-fired requires --analyses and cannot be combined with --stats, --partials, --engine fst, a diagnostic run or --prefilter"));
     }
     if retire_arg.is_some() != retire_out_arg.is_some() {
         return Err(crate::cli_error::usage(
@@ -2138,7 +2172,10 @@ fn run_batch_impl(
     let opts = morpher
         .project_parse_options()
         .with_partials(partials)
-        .with_morph_spans(morph_spans);
+        .with_morph_spans(morph_spans)
+        .with_rules_fired(rules_fired);
+    let reports_requested = morph_spans || rules_fired;
+    let rule_report = rules_fired.then(|| batch_rules::RuleReport::new(&grammar));
     let row_flags = BatchRowFlags {
         engine,
         partials: partials != 0,
@@ -2210,7 +2247,7 @@ fn run_batch_impl(
             if per_word_diagnostics {
                 reset_per_word_diagnostics();
             }
-            let mut row_spans: Vec<Option<pg_parse::morpher::ParseSpans>> = Vec::new();
+            let mut row_reports = pg_parse::morpher::ReadingReports::default();
             let (result, stats) = if let Some(collector) = &stats_collector {
                 let (result, stats) = collector.parse(&morpher, word, &opts, parse_counter)?;
                 (result, Some(stats))
@@ -2222,9 +2259,9 @@ fn run_batch_impl(
                 }
                 let outcome = match prefilter.as_mut() {
                     Some(prefilter) => prefilter.parse(i, &morpher, word, &opts),
-                    None if morph_spans => {
-                        let (outcome, spans) = morpher.parse_word_morph_spans(word, &opts);
-                        row_spans = spans;
+                    None if reports_requested => {
+                        let (outcome, reports) = morpher.parse_word_reports(word, &opts);
+                        row_reports = reports;
                         outcome
                     }
                     None => {
@@ -2444,7 +2481,13 @@ fn run_batch_impl(
                     &outcome,
                     &grammar,
                     engine,
-                    morph_spans.then_some(row_spans.as_slice()),
+                    reports_requested
+                        .then_some(RowReports {
+                            reports: &row_reports,
+                            morph_spans,
+                            rules: rule_report.as_ref(),
+                        })
+                        .as_ref(),
                     query_fields,
                 )
                 .map_err(|e| e.to_string())?;
@@ -2481,7 +2524,7 @@ fn run_batch_impl(
         };
         let remaining = &words[start..];
         let mut diagnostic_rows = None;
-        let mut batch_spans_rows = None;
+        let mut batch_reports_rows = None;
         let (results, result_start) = if let Some(collector) = &stats_collector {
             let cache = stats_cache
                 .as_mut()
@@ -2521,12 +2564,12 @@ fn run_batch_impl(
                     .unzip();
                 diagnostic_rows = Some(rows.into_iter());
                 results
-            } else if morph_spans {
+            } else if reports_requested {
                 let (results, spans): (Vec<_>, Vec<_>) =
                     parse_batch_in_order(remaining, threads, |_, word| {
                         let started = Instant::now();
                         parse_counter.record();
-                        let (outcome, spans) = morpher.parse_word_morph_spans(word, &opts);
+                        let (outcome, spans) = morpher.parse_word_reports(word, &opts);
                         (
                             pg_parse::BatchWordOutcome {
                                 outcome,
@@ -2537,7 +2580,7 @@ fn run_batch_impl(
                     })
                     .into_iter()
                     .unzip();
-                batch_spans_rows = Some(spans.into_iter());
+                batch_reports_rows = Some(spans.into_iter());
                 results
             } else if opts.partials != 0
                 || (opts.guess_root && !morpher.lexical_patterns().is_empty())
@@ -2594,7 +2637,7 @@ fn run_batch_impl(
             )
             .map_err(|e| e.to_string())?;
             if let Some(analyses_w) = analyses_w.as_mut() {
-                let spans = batch_spans_rows.as_mut().and_then(|rows| rows.next());
+                let word_reports = batch_reports_rows.as_mut().and_then(|rows| rows.next());
                 write_parse_analysis_row_spans(
                     analyses_w,
                     i,
@@ -2603,7 +2646,14 @@ fn run_batch_impl(
                     &r.outcome,
                     &grammar,
                     engine,
-                    spans.as_deref(),
+                    word_reports
+                        .as_ref()
+                        .map(|reports| RowReports {
+                            reports,
+                            morph_spans,
+                            rules: rule_report.as_ref(),
+                        })
+                        .as_ref(),
                     query_fields,
                 )
                 .map_err(|e| e.to_string())?;

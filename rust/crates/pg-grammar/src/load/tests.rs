@@ -366,6 +366,7 @@ fn loads_hand_built_minimal_grammar() {
         is_final: true,
         required_syn_fs: pg_featstruct::FsId(0),
         slots: vec![SlotDef {
+            source_guid: None,
             name: Some("slot".into()),
             optional: false,
             zone: TemplateSlotZone::LegacyUnspecified,

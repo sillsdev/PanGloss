@@ -434,6 +434,7 @@ fn compounding_in_a_template_slot_bypasses_the_ordinary_synthesis_gate() {
         is_final: true,
         required_syn_fs: pg_featstruct::FsId(0),
         slots: vec![SlotDef {
+            source_guid: None,
             name: None,
             optional: false,
             zone: TemplateSlotZone::LegacyUnspecified,

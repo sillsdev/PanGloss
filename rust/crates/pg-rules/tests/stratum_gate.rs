@@ -572,12 +572,14 @@ fn template_stratum_with_optionality(
         required_syn_fs: pg_featstruct::FsId(0),
         slots: vec![
             SlotDef {
+                source_guid: None,
                 name: None,
                 optional: slot0_optional,
                 zone: TemplateSlotZone::LegacyUnspecified,
                 rules: vec![a],
             },
             SlotDef {
+                source_guid: None,
                 name: None,
                 optional: slot1_optional,
                 zone: TemplateSlotZone::LegacyUnspecified,
@@ -732,6 +734,7 @@ fn final_template_after_ordinary_rule_is_pruned_only_when_policy_enforced() {
         is_final: true,
         required_syn_fs: pg_featstruct::FsId(0),
         slots: vec![SlotDef {
+            source_guid: None,
             name: None,
             // This optional slot exercises the all-skipped final-template path.
             optional: true,
@@ -962,6 +965,7 @@ fn final_template_state_resets_only_on_entry_to_a_blocking_stratum() {
         is_final: true,
         required_syn_fs: pg_featstruct::FsId(0),
         slots: vec![SlotDef {
+            source_guid: None,
             name: None,
             optional: false,
             zone: TemplateSlotZone::LegacyUnspecified,
@@ -1087,6 +1091,7 @@ fn compounding_analysis_marks_non_template_before_final_template_selection() {
         is_final: true,
         required_syn_fs: pg_featstruct::FsId(0),
         slots: vec![SlotDef {
+            source_guid: None,
             name: None,
             optional: false,
             zone: TemplateSlotZone::LegacyUnspecified,
@@ -1180,12 +1185,14 @@ fn synthesis_template_optional_slot_yields_filled_and_skipped() {
         required_syn_fs: pg_featstruct::FsId(0),
         slots: vec![
             SlotDef {
+                source_guid: None,
                 name: None,
                 optional: true,
                 zone: TemplateSlotZone::LegacyUnspecified,
                 rules: vec![a],
             },
             SlotDef {
+                source_guid: None,
                 name: None,
                 optional: false,
                 zone: TemplateSlotZone::LegacyUnspecified,
