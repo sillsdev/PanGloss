@@ -16,6 +16,7 @@ use pg_grammar::model::{Grammar, MRuleId, MorphRuleDef, MorphRuleOrder};
 
 use super::compound::classify_subrule;
 use super::lex::{build_lex, non_head_lexicon};
+use super::phon;
 use super::refusal::{check, BuildError, MAX_LAYERS};
 use super::repr::build_repr;
 use super::spell::{spell_table, Spelling};
@@ -31,6 +32,11 @@ pub struct Accounting {
     /// Rules whose tag appears on some arc of a built zone layer.
     pub emitted_rules: BTreeSet<MRuleId>,
     pub zones: BTreeSet<usize>,
+    /// Grammar indices of the rewrite rules that have a layer.
+    pub placed_prules: BTreeSet<usize>,
+    pub placed_subrules: usize,
+    /// Phonology layers that needed the identity widening.
+    pub wrapped_phonology: usize,
     pub layers: usize,
     /// Tokens whose only spelling is epsilon.
     pub epsilon_only_tokens: usize,
@@ -102,16 +108,50 @@ pub fn build_cascade(
     supplied_roots: bool,
     meter: &mut BuildMeter,
 ) -> Result<(CascadeLayers, Accounting), BuildError> {
+    build_cascade_within(g, supplied_roots, meter, u64::MAX)
+}
+
+/// [`build_cascade`] with the foma work of the phonology nets limited to `foma_units`.
+pub fn build_cascade_within(
+    g: &Grammar,
+    supplied_roots: bool,
+    meter: &mut BuildMeter,
+    foma_units: u64,
+) -> Result<(CascadeLayers, Accounting), BuildError> {
     check(g, supplied_roots)?;
     let table = &g.char_tables[0];
-    let spelling = spell_table(table, meter)?;
+    let nets = phon::compile_nets(g, foma_units)?;
+    let mut spelling = spell_table(table, meter)?;
+    let private = nets.as_ref().map_or(&[][..], |n| &n.private[..]);
+    for (k, row) in private.iter().enumerate() {
+        if row.id.0 as usize != table.len() + k {
+            return Err(BuildError::Accounting(
+                "closure rows are not numbered after the table".into(),
+            ));
+        }
+        let mut forms: BTreeSet<Vec<char>> = BTreeSet::new();
+        for cd in &row.spellings {
+            forms.extend(
+                table
+                    .get(*cd)
+                    .representations_nfd()
+                    .iter()
+                    .map(|r| r.chars().collect()),
+            );
+        }
+        if forms.is_empty() || row.any_value {
+            forms.insert(Vec::new());
+        }
+        spelling.forms.push(forms.into_iter().collect());
+    }
+    let token_count = (table.len() + private.len()) as u32;
     let char_ids: BTreeMap<char, u32> = Spelling::alphabet(table)
         .into_iter()
         .enumerate()
         .map(|(i, c)| (c, i as u32))
         .collect();
     // One alphabet for every layer: the tokens and the NFD characters share the id space.
-    let universe = table.len().max(char_ids.len()) as u32;
+    let universe = (token_count as usize).max(char_ids.len()) as u32;
     let boundaries: Vec<u32> = table
         .iter()
         .filter(|(_, cd)| cd.kind() == CharDefKind::Boundary)
@@ -136,6 +176,7 @@ pub fn build_cascade(
     } else {
         Vec::new()
     };
+    let mut phon_layers: Option<Vec<phon::PhonLayer>> = None;
     let mut zone_placements: Vec<BTreeSet<(MRuleId, usize)>> = Vec::new();
     for (si, stratum) in g.strata.iter().enumerate() {
         let mut positions = Vec::new();
@@ -177,6 +218,18 @@ pub fn build_cascade(
         acct.zones.insert(si);
         layers.push(zone.layer);
         names.push(name);
+        if let Some(nets) = &nets {
+            if phon_layers.is_none() {
+                phon_layers = Some(phon::layers(g, nets, token_count, universe, meter)?);
+            }
+            for p in phon_layers.iter().flatten().filter(|p| p.stratum == si) {
+                acct.placed_prules.insert(p.prule);
+                acct.placed_subrules += p.subrules;
+                acct.wrapped_phonology += usize::from(p.identity_wrapped);
+                layers.push(p.layer.clone());
+                names.push(format!("Phon {} (stratum {si})", p.rule));
+            }
+        }
     }
     for placed in &zone_placements {
         acct.placed_allomorphs.extend(placed.iter().copied());
@@ -285,6 +338,27 @@ fn verify(g: &Grammar, acct: &Accounting) -> Result<(), BuildError> {
         if !acct.slots.contains(slot) {
             missing.push(format!("slot {} of template {}", slot.1, slot.0));
         }
+    }
+    let mut expected_prules = BTreeSet::new();
+    let mut expected_subrules = 0;
+    for stratum in &g.strata {
+        for id in &stratum.prules {
+            if let pg_grammar::model::PhonRuleDef::Rewrite(r) = &g.prules[id.0 as usize] {
+                expected_prules.insert(id.0 as usize);
+                expected_subrules += r.subrules.len();
+            }
+        }
+    }
+    for p in &expected_prules {
+        if !acct.placed_prules.contains(p) {
+            missing.push(format!("phonological rule {p} has no layer"));
+        }
+    }
+    if acct.placed_subrules != expected_subrules {
+        missing.push(format!(
+            "{} subrules in layers, {expected_subrules} in the grammar",
+            acct.placed_subrules
+        ));
     }
     for si in 0..g.strata.len() {
         if !acct.zones.contains(&si) {

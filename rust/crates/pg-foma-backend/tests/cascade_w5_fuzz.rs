@@ -57,7 +57,7 @@ impl CascadeCandidate {
                 .map(|r| r.text())
                 .collect::<Vec<_>>()
                 .join(" | ");
-            if NAMED.iter().any(|n| text.contains(n)) {
+            if generated.refusal.is_some() && NAMED.iter().any(|n| text.contains(n)) {
                 (Admission::Refused(text), None, None)
             } else {
                 if generated.features.iter().all(|f| W5_FEATURES.contains(f)) {
