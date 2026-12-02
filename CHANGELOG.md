@@ -5,6 +5,21 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.37.0
+
+Released 2026-12-02.
+
+- Parsing: a compound rule's FST traversal now drops an instance on the arc that closes the first member when no eligible root can end there, instead of walking it over the whole suffix and discarding the finished match (#437). Analyses and their order are unchanged; work counters fall 53% to 70% on the North Sámi samples, 3.7% on Indonesian and 0.5% on Sena, and every other grammar measured keeps identical work.
+- An allomorph environment passes a segment with several values for a pinned feature only when the pin contains all of them, as hc.dll's `SymbolicFeatureValue.IsSupersetOf` requires; a segment with `place: lab cor` no longer passes a `[place:lab]` environment. Rewrite and morphological rules keep their matching (#634).
+- `pangloss screen` answers yes, no or undecided per wordform of a `wordform<TAB>count` list from the FST alone, with a streamed `pangloss.screen-row` file and a `pangloss.screen` summary; `--morphemes sets` is refused until it is implemented (#635).
+- A phoneme or boundary marker whose spelling is already taken no longer fails a load: the first definition keeps it, the later one is skipped whole and reported as a warning (also for hand-authored HC XML, which used to refuse). The standard morpheme boundary and the built-in null and syllable boundaries keep their spellings in either order. Grammar health now rates the collision a warning, not an error. A natural class that names a skipped copy loses only that member, and a rule that names one is dropped, each with a warning; neither refuses the load (other lost rules still do). (#640)
+- `--diagnostics-out <path>` on every command that loads a grammar (`batch`, `parse`, `generate`, `why-not`, `import`, `analyze-text`, `phonology-examples`, `readings-histogram`, the foma-tools commands) writes the load diagnostics as one `pangloss.diagnostics` 1 document: the same `GrammarHealthDiagnostic` records as `grammar-health` 6 and serve's `ready.diagnostics`, with `count`, `byLevel` and every item, unbounded. The file also carries `outcome` (`ok` or `failed`) and is written when the command fails, with the compile failure's diagnostics when the grammar did not compile; an earlier file at the path is removed first. The stderr echo is unchanged, so every line Motif parses keeps its text (#642).
+  - Motif consumer note: nothing to change, no Motif pin moves and no default bytes change. Motif can read grammar warnings for a batch run from this file instead of matching `warning:` and `capability:` lines on stderr; do that only after a structured replacement for the unsupported-grammar decision exists, because those stderr lines stay in place until then.
+- `pangloss serve` 4: the `ready` line carries a required `diagnostics` array of the `GrammarHealthDiagnostic` records that `grammar-health` 6 lists for load warnings, including a boundary marker or phoneme skipped for a duplicate representation (`grammar.boundary.nfd-collision`); a clean grammar has `[]`. `pangloss.serve` goes from 3 to 4, so a client that needs the diagnostics can tell an old server from a clean grammar. The stderr echo of the warnings stays (#642, #640).
+  - Motif consumer changes: FakePanGloss's `ready` line carries `"schemaVersion":4` and `"diagnostics":[]`; the serve client (WarmPanGlossPool) requires version 4 and reads `ready.diagnostics` (each record is a `grammar-health` 6 diagnostic: `level`, `code`, `description`, `subjects`); re-pin `contract/motif/serve.json` and `describe.json`.
+- The cascade yes/no screen determinises, trims and minimises each layer once per grammar before building its subset construction, which cuts the cold screen time per word by about three orders of magnitude on a large Bantu grammar without changing any yes/no answer (#669).
+- The FST path now builds against foma-rs 0.5.2 (was 0.4.2). The upstream fix for lexc multichar symbols containing an escaped `%0` is included; behaviour on the Sena cascade and batch rows is unchanged.
+
 ## 0.36.1
 
 Released 2026-12-01.

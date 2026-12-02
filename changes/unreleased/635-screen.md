@@ -1,1 +1,0 @@
-- `pangloss screen` answers yes, no or undecided per wordform of a `wordform<TAB>count` list from the FST alone, with a streamed `pangloss.screen-row` file and a `pangloss.screen` summary; `--morphemes sets` is refused until it is implemented (#635).

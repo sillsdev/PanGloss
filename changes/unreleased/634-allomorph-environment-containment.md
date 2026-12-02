@@ -1,1 +1,0 @@
-- An allomorph environment passes a segment with several values for a pinned feature only when the pin contains all of them, as hc.dll's `SymbolicFeatureValue.IsSupersetOf` requires; a segment with `place: lab cor` no longer passes a `[place:lab]` environment. Rewrite and morphological rules keep their matching (#634).
