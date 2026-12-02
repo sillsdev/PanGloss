@@ -2521,8 +2521,6 @@ pub(crate) fn plan_topology_decisions(g: &Grammar, phon: Option<&PhonologyProbe>
     (wants_composite_emission, wants_structural_composite)
 }
 
-/// Uses extra stack headroom for recursive feature and rewrite probes.
-#[cfg(not(target_arch = "wasm32"))]
 /// `shape`'s real surface via the build-time probe, run on a large stack since a stack overflow in the uncontrolled pg_rules recursion would abort the process; None when the probe declines or renders empty.
 fn probe_surface_on_current_stack(
     g: &Grammar,
