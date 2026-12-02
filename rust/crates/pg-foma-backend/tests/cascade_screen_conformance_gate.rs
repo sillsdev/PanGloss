@@ -11,11 +11,18 @@ use pg_foma_runtime::cascade::BuildMeter;
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
 
-/// The reason a run that asks HermitCrab to guess roots answers: the cascade has no lexicon for them.
+/// Forced undecided without asking the Screen: change this gate if the Screen ever models guessed roots.
 const GUESS_ROOTS_REASON: &str = "construct.guess-roots";
 
 /// The `--morphemes sets` completeness check. It does not exist yet, so the summary says it did not run.
 const SET_CHECK: &str = "not run: --morphemes sets does not exist yet (ADR 0017); until it does a row is judged on its outcome alone";
+
+/// A word the analyzer alphabet cannot tokenize. Screen-level, not a construct: it must not hit an expected word.
+const UNKNOWN_CHARACTER: &str = "unknown-character";
+
+/// Ratchet floors, measured 84 grammars and 1092 yes: raise them as admission grows.
+const MIN_ADMITTED_GRAMMARS: u64 = 80;
+const MIN_EXPECTED_YES: u64 = 1000;
 
 fn construct_reason(construct: &str) -> String {
     format!("construct.{}", construct.replace(' ', "-").to_lowercase())
@@ -31,12 +38,20 @@ struct Counts {
     rejected_undecided: u64,
     over_report: u64,
     reasons: BTreeMap<String, u64>,
+    /// Undecided expected words whose reason is not a `construct.*` refusal (budget, unknown character, ...).
+    screen_level_on_expected: BTreeMap<String, u64>,
 }
 
 impl Counts {
     fn undecided(&mut self, expected: bool, reason: String) {
         self.undecided += 1;
         self.rejected_undecided += u64::from(!expected);
+        if expected && !reason.starts_with("construct.") {
+            *self
+                .screen_level_on_expected
+                .entry(reason.clone())
+                .or_default() += 1;
+        }
         *self.reasons.entry(reason).or_default() += 1;
     }
 
@@ -55,6 +70,12 @@ impl Counts {
         for (reason, n) in &other.reasons {
             *self.reasons.entry(reason.clone()).or_default() += n;
         }
+        for (reason, n) in &other.screen_level_on_expected {
+            *self
+                .screen_level_on_expected
+                .entry(reason.clone())
+                .or_default() += n;
+        }
     }
 
     fn json(&self) -> Value {
@@ -65,6 +86,7 @@ impl Counts {
             "undecided": self.undecided,
             "undecidedOnExpectedWords": self.undecided - self.rejected_undecided,
             "undecidedReasons": self.reasons,
+            "screenLevelUndecidedOnExpected": self.screen_level_on_expected,
             "wordsHcRejects": self.rejected_words + self.rejected_undecided,
             "rejectedDecided": self.rejected_words,
             "overReport": self.over_report,
@@ -157,7 +179,7 @@ fn the_screen_loses_no_conformance_reading() {
                     _ if guessing => Err(GUESS_ROOTS_REASON.to_string()),
                     Engine::Screen(analyzer, screen) => match tokens_of(analyzer, &entry.word) {
                         Some(tokens) => Ok(screen.screen(&tokens)),
-                        None => Err("construct.unknown-character".to_string()),
+                        None => Err(UNKNOWN_CHARACTER.to_string()),
                     },
                 };
                 let (is_yes, is_no) = match outcome {
@@ -230,6 +252,17 @@ fn the_screen_loses_no_conformance_reading() {
         !fixtures.is_empty() && total.words() > 300,
         "the gate saw too little: {}",
         summary["totals"]
+    );
+    assert!(
+        admitted_grammars >= MIN_ADMITTED_GRAMMARS && total.yes >= MIN_EXPECTED_YES,
+        "admission regressed: {admitted_grammars} admitted grammars (floor {MIN_ADMITTED_GRAMMARS}), {} yes (floor {MIN_EXPECTED_YES}): {}",
+        total.yes,
+        summary["totals"]
+    );
+    assert!(
+        total.screen_level_on_expected.is_empty(),
+        "expected words went undecided for a screen-level reason: {:?}",
+        total.screen_level_on_expected
     );
     assert!(
         losses.is_empty(),
