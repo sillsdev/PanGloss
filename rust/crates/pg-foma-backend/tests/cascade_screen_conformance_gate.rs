@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use pg_foma::cascade_intersect::{build_cascade, check_all, BuildError};
 use pg_foma_runtime::cascade::analyzer::CascadeAnalyzer;
-use pg_foma_runtime::cascade::layer::Layer;
+use pg_foma_runtime::cascade::layer::{Layer, ReduceCaps, Reduction};
 use pg_foma_runtime::cascade::screen::{Screen, ScreenCaps, Screened};
 use pg_foma_runtime::cascade::BuildMeter;
 use pg_grammar::model::Grammar;
@@ -105,10 +105,19 @@ fn tokens_of(analyzer: &CascadeAnalyzer, word: &str) -> Option<Vec<u32>> {
 /// How one run's grammar answers: a build refusal for every word, or a screen.
 enum Engine {
     Refused(String),
-    Screen(&'static CascadeAnalyzer, Box<Screen<'static>>),
+    /// Analyzer, screen over reduced layers (the answer), screen over raw layers (the differential).
+    Screen(
+        &'static CascadeAnalyzer,
+        Box<Screen<'static>>,
+        Box<Screen<'static>>,
+    ),
 }
 
-fn engine(grammar: &'static Grammar, refused: &mut BTreeMap<String, u64>) -> Engine {
+fn engine(
+    grammar: &'static Grammar,
+    refused: &mut BTreeMap<String, u64>,
+    kinds: &mut [u64; 3],
+) -> Engine {
     let refusals = check_all(grammar, false);
     for r in &refusals {
         *refused.entry(r.construct.to_string()).or_default() += 1;
@@ -124,7 +133,19 @@ fn engine(grammar: &'static Grammar, refused: &mut BTreeMap<String, u64>) -> Eng
                 Box::leak(Box::new(CascadeAnalyzer::new(layers)));
             let refs: &'static [&'static dyn Layer] =
                 Box::leak(analyzer.layers().layer_refs().into_boxed_slice());
-            Engine::Screen(analyzer, Box::new(Screen::new(refs, ScreenCaps::default())))
+            let reduced: &'static _ = Box::leak(Box::new(
+                analyzer.layers().screen_layers(ReduceCaps::default()),
+            ));
+            for layer in reduced.layers() {
+                kinds[layer.reduction() as usize] += 1;
+            }
+            let reduced_refs: &'static [&'static dyn Layer] =
+                Box::leak(reduced.refs().into_boxed_slice());
+            Engine::Screen(
+                analyzer,
+                Box::new(Screen::new(reduced_refs, ScreenCaps::default())),
+                Box::new(Screen::new(refs, ScreenCaps::default())),
+            )
         }
         Err(BuildError::Refused(r)) => Engine::Refused(construct_reason(r.construct)),
         Err(BuildError::Budget(_)) => Engine::Refused("budget.construction".into()),
@@ -141,6 +162,8 @@ fn the_screen_loses_no_conformance_reading() {
     let mut losses: Vec<Value> = Vec::new();
     let (mut runs, mut admitted_runs, mut refused_runs) = (0u64, 0u64, 0u64);
     let (mut grammars, mut admitted_grammars) = (0u64, 0u64);
+    let mut kinds = [0u64; 3];
+    let (mut compared, mut differences) = (0u64, 0u64);
 
     for fixture in &fixtures {
         let listed = fixture.load_words_yaml();
@@ -159,7 +182,7 @@ fn the_screen_loses_no_conformance_reading() {
             let grammar: &'static Grammar = Box::leak(Box::new(loaded));
             let explicit_guess = settings.guess_roots.is_some();
             let guessing = settings.guess_roots == Some(true);
-            let mut engine = engine(grammar, &mut refused_by_construct);
+            let mut engine = engine(grammar, &mut refused_by_construct, &mut kinds);
             runs += 1;
             any_run = true;
             match &engine {
@@ -177,8 +200,14 @@ fn the_screen_loses_no_conformance_reading() {
                 let outcome: Result<Screened, String> = match &mut engine {
                     Engine::Refused(reason) => Err(reason.clone()),
                     _ if guessing => Err(GUESS_ROOTS_REASON.to_string()),
-                    Engine::Screen(analyzer, screen) => match tokens_of(analyzer, &entry.word) {
-                        Some(tokens) => Ok(screen.screen(&tokens)),
+                    Engine::Screen(analyzer, screen, raw) => match tokens_of(analyzer, &entry.word)
+                    {
+                        Some(tokens) => {
+                            let answer = screen.screen(&tokens);
+                            compared += 1;
+                            differences += u64::from(answer != raw.screen(&tokens));
+                            Ok(answer)
+                        }
                         None => Err(UNKNOWN_CHARACTER.to_string()),
                     },
                 };
@@ -235,6 +264,12 @@ fn the_screen_loses_no_conformance_reading() {
         "admittedRuns": admitted_runs,
         "refusedRuns": refused_runs,
         "refusalsByConstruct": refused_by_construct,
+        "reducedLayers": {
+            "minimal": kinds[Reduction::Minimal as usize],
+            "quotient": kinds[Reduction::Quotient as usize],
+            "raw": kinds[Reduction::Raw as usize],
+        },
+        "rawDifferential": { "compared": compared, "differences": differences },
         "totals": total.json(),
         "overReportRate": rate(total.over_report, total.rejected_words),
         "undecidedRate": rate(total.undecided, total.words()),
@@ -263,6 +298,10 @@ fn the_screen_loses_no_conformance_reading() {
         total.screen_level_on_expected.is_empty(),
         "expected words went undecided for a screen-level reason: {:?}",
         total.screen_level_on_expected
+    );
+    assert_eq!(
+        differences, 0,
+        "the screen over reduced layers differs from the screen over raw layers on {differences} of {compared} words"
     );
     assert!(
         losses.is_empty(),

@@ -12,6 +12,7 @@ use pg_foma_runtime::cascade::analyzer::CascadeAnalyzer;
 use pg_foma_runtime::cascade::product::Outcome;
 use pg_foma_runtime::cascade::screen::{Screen, ScreenCaps, Screened};
 use pg_foma_runtime::cascade::BuildMeter;
+use pg_foma_runtime::cascade::ReduceCaps;
 
 fn forms(generated: &Generated) -> Vec<String> {
     let alpha = match generated.plan.alphabet {
@@ -29,6 +30,8 @@ struct Tally {
     yes: u64,
     no: u64,
     undecided: u64,
+    /// Words where the screen over reduced layers and over raw layers gave different answers.
+    reduced_vs_raw: Vec<String>,
     mismatches: Vec<String>,
 }
 
@@ -54,7 +57,10 @@ fn screen_equals_probe_on_the_fuzz_gate_grammars() {
         };
         let analyzer = CascadeAnalyzer::new(layers);
         let refs = analyzer.layers().layer_refs();
-        let mut screen = Screen::new(&refs, ScreenCaps::default());
+        let reduced = analyzer.layers().screen_layers(ReduceCaps::default());
+        let reduced_refs = reduced.refs();
+        let mut screen = Screen::new(&reduced_refs, ScreenCaps::default());
+        let mut raw_screen = Screen::new(&refs, ScreenCaps::default());
         let morpher = hc::morpher(grammar, &generated.morpher);
         let generated_set = hc::generated_words(&morpher, grammar, &generated, 120);
         let randoms = hc::random_strings(&generated, &forms(&generated), &generated_set, 60);
@@ -79,7 +85,13 @@ fn screen_equals_probe_on_the_fuzz_gate_grammars() {
             // twice: cold and warm must agree
             for _ in 0..2 {
                 t.words += 1;
-                match screen.screen(&tokens) {
+                let answer = screen.screen(&tokens);
+                if answer != raw_screen.screen(&tokens) {
+                    t.reduced_vs_raw.push(format!(
+                        "seed {seed} {word:?}: reduced and raw screens differ"
+                    ));
+                }
+                match answer {
                     Screened::Yes => {
                         t.yes += 1;
                         if !probe {
@@ -101,6 +113,7 @@ fn screen_equals_probe_on_the_fuzz_gate_grammars() {
     }
     println!("{t:?}");
     assert!(t.mismatches.is_empty(), "{:?}", t.mismatches);
+    assert!(t.reduced_vs_raw.is_empty(), "{:?}", t.reduced_vs_raw);
     assert_eq!(
         t.undecided, 0,
         "default caps must decide every fuzz word: {t:?}"

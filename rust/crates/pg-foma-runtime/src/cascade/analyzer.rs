@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use pg_grammar::model::{Grammar, LexEntryId, MRuleId};
 use pg_parse::{Morpher, WordAnalysis};
 
-use super::layer::{Layer, NfaLayer, Token};
+use super::layer::{Layer, NfaLayer, ReduceCaps, ScreenLayers, Token};
 use super::product::{Outcome, Product, ProductScratch, Request};
 use super::readout::{self, ReadoutBudget, ReadoutMode};
 use crate::confirm::{confirm_pin_groups, PinGroup};
@@ -40,6 +40,12 @@ pub struct CascadeLayers {
 impl CascadeLayers {
     pub fn layer_refs(&self) -> Vec<&dyn Layer> {
         self.layers.iter().map(|l| l as &dyn Layer).collect()
+    }
+
+    /// The layers reduced for the yes/no screen, once per grammar (#662): the screen borrows
+    /// [`ScreenLayers::refs`].
+    pub fn screen_layers(&self, caps: ReduceCaps) -> ScreenLayers<'_> {
+        ScreenLayers::build(&self.layers, caps)
     }
 }
 

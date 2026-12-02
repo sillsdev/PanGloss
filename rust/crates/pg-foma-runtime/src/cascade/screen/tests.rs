@@ -392,3 +392,447 @@ fn mutation_trusting_the_bucket_head_goes_red_under_collisions() {
         "the collision test cannot see a head-only lookup: {t:?}"
     );
 }
+
+// ---------------------------------------------------------------- reduced layers (#662)
+
+use crate::cascade::layer::{ReduceCaps, ReduceMutation, Reduction, ScreenLayers};
+
+#[derive(Default, Debug)]
+struct ReducedTally {
+    compared: u64,
+    yes: u64,
+    /// The screen over reduced layers and the screen over raw layers disagreed on yes/no.
+    mismatches: u64,
+    /// The reduced layer accepted other pair strings than the raw one (layer-level oracle).
+    layer_mismatches: u64,
+    undecided: u64,
+    minimal: u64,
+    quotient: u64,
+    raw: u64,
+    states_saved: u64,
+}
+
+fn reduced_run(instances: u32, mutation: Option<ReduceMutation>, caps: ReduceCaps) -> ReducedTally {
+    let mut rng = Rng(0x7ed0_c3d1_55a9_0b13);
+    let mut t = ReducedTally::default();
+    for _ in 0..instances {
+        let (uni, layers) = instance(&mut rng);
+        let built: Vec<NfaLayer> = layers.iter().map(|l| l.build(uni)).collect();
+        let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
+        let reduced = ScreenLayers::build_mutated(&built, caps, mutation);
+        for (raw, red) in built.iter().zip(reduced.layers()) {
+            match red.reduction() {
+                Reduction::Minimal => t.minimal += 1,
+                Reduction::Quotient => t.quotient += 1,
+                Reduction::Raw => t.raw += 1,
+            }
+            t.states_saved += (raw.state_count() - red.state_count().min(raw.state_count())) as u64;
+            let want = raw.reduced(raw_caps());
+            let bad = want.pair_strings(5) != red.pair_strings(5);
+            t.layer_mismatches += u64::from(bad);
+        }
+        let rrefs = reduced.refs();
+        let mut raw_screen = Screen::new(&refs, ScreenCaps::default());
+        let mut red_screen = Screen::new(&rrefs, ScreenCaps::default());
+        for w in words(&mut rng, uni) {
+            for _ in 0..2 {
+                t.compared += 1;
+                let (a, b) = (raw_screen.screen(&w), red_screen.screen(&w));
+                match (a, b) {
+                    (Screened::Yes, Screened::Yes) => t.yes += 1,
+                    (Screened::No, Screened::No) => {}
+                    (Screened::Undecided(_), _) | (_, Screened::Undecided(_)) => t.undecided += 1,
+                    _ => t.mismatches += 1,
+                }
+            }
+        }
+    }
+    t
+}
+
+/// Subset construction over a one-state budget: every layer that needs a second state falls back.
+fn quotient_caps() -> ReduceCaps {
+    ReduceCaps {
+        max_states: 1,
+        ..ReduceCaps::default()
+    }
+}
+
+/// Nothing fits: every layer is handed over raw.
+fn raw_caps() -> ReduceCaps {
+    ReduceCaps {
+        max_states: 1,
+        max_arcs: 0,
+        max_work: 0,
+        max_subset_work: 0,
+    }
+}
+
+#[test]
+fn screen_over_minimal_layers_equals_screen_over_raw_layers() {
+    let t = reduced_run(500, None, ReduceCaps::default());
+    assert_eq!(t.mismatches, 0, "{t:?}");
+    assert_eq!(t.layer_mismatches, 0, "{t:?}");
+    assert_eq!(t.undecided, 0, "{t:?}");
+    assert!(t.yes > 2000, "too few accepted words: {t:?}");
+    assert!(
+        t.minimal > 1000 && t.states_saved > 100,
+        "the reduction never fired: {t:?}"
+    );
+}
+
+#[test]
+fn fallback_to_the_quotient_past_the_subset_cap_keeps_the_answers() {
+    let t = reduced_run(500, None, quotient_caps());
+    assert_eq!(t.mismatches, 0, "{t:?}");
+    assert_eq!(t.layer_mismatches, 0, "{t:?}");
+    assert_eq!(t.undecided, 0, "{t:?}");
+    assert!(t.quotient > 5, "the quotient fallback never ran: {t:?}");
+    assert!(t.yes > 2000, "{t:?}");
+}
+
+#[test]
+fn fallback_to_the_raw_layer_past_every_cap_keeps_the_answers() {
+    let t = reduced_run(300, None, raw_caps());
+    assert_eq!(t.mismatches, 0, "{t:?}");
+    assert_eq!(t.layer_mismatches, 0, "{t:?}");
+    assert_eq!(
+        t.minimal + t.quotient,
+        0,
+        "a reduction slipped past a zero cap: {t:?}"
+    );
+    assert!(t.raw > 500 && t.yes > 1000, "{t:?}");
+}
+
+#[test]
+fn a_layer_with_edit_arcs_stays_raw_so_the_screen_still_refuses() {
+    let mut rng = Rng(7);
+    let (uni, mut layers) = instance(&mut rng);
+    layers[0].arcs[0].e = 1;
+    let built: Vec<NfaLayer> = layers.iter().map(|l| l.build(uni)).collect();
+    let reduced = ScreenLayers::build(&built, ReduceCaps::default());
+    assert_eq!(reduced.layers()[0].reduction(), Reduction::Raw);
+    let refs = reduced.refs();
+    let mut s = Screen::new(&refs, ScreenCaps::default());
+    assert_eq!(s.screen(&[0]), Screened::Undecided(ScreenReason::EditLayer));
+}
+
+#[test]
+fn an_empty_relation_and_epsilon_pairs_reduce_exactly() {
+    // layer 0 reaches no final state: the empty relation; layer 1 only has an epsilon-pair loop
+    let empty = nfa(2, &[false, false], &[(0, Some(0), Some(0), 1)]);
+    let eps = nfa(2, &[true], &[(0, None, None, 0), (0, Some(0), Some(0), 0)]);
+    let layers = vec![empty, eps];
+    let reduced = ScreenLayers::build(&layers, ReduceCaps::default());
+    assert_eq!(reduced.layers()[0].state_count(), 1);
+    let refs = reduced.refs();
+    let mut s = Screen::new(&refs, ScreenCaps::default());
+    assert_eq!(s.screen(&[0]), Screened::No);
+    assert_eq!(s.screen(&[]), Screened::No);
+    // epsilon pairs survive: the one-state loop with an epsilon arc and a token arc stays equal
+    let just_eps = vec![layers[1].clone()];
+    let red = ScreenLayers::build(&just_eps, ReduceCaps::default());
+    assert_eq!(
+        red.layers()[0].pair_strings(4),
+        just_eps[0].reduced(raw_caps()).pair_strings(4)
+    );
+}
+
+#[test]
+fn mutation_final_from_first_member_goes_red() {
+    let t = reduced_run(
+        500,
+        Some(ReduceMutation::FinalFromFirstMember),
+        ReduceCaps::default(),
+    );
+    assert!(
+        t.mismatches > 0 && t.layer_mismatches > 0,
+        "not seen: {t:?}"
+    );
+}
+
+#[test]
+fn mutation_stopping_refinement_early_goes_red() {
+    let t = reduced_run(
+        500,
+        Some(ReduceMutation::StopRefinementEarly),
+        ReduceCaps::default(),
+    );
+    assert!(
+        t.mismatches > 0 && t.layer_mismatches > 0,
+        "not seen: {t:?}"
+    );
+}
+
+#[test]
+fn mutation_dropping_epsilon_input_pairs_goes_red() {
+    let t = reduced_run(
+        500,
+        Some(ReduceMutation::DropEpsilonInput),
+        ReduceCaps::default(),
+    );
+    assert!(
+        t.mismatches > 0 && t.layer_mismatches > 0,
+        "not seen: {t:?}"
+    );
+}
+
+#[test]
+fn mutation_quotient_ignoring_outputs_goes_red() {
+    let t = reduced_run(
+        500,
+        Some(ReduceMutation::QuotientIgnoresOutput),
+        quotient_caps(),
+    );
+    assert!(
+        t.mismatches > 0 && t.layer_mismatches > 0,
+        "not seen: {t:?}"
+    );
+}
+
+#[test]
+fn a_split_of_a_single_initial_block_is_refined_to_the_fixpoint() {
+    // every state final, so the first partition is one block; the chain's states differ in depth
+    let chain = nfa(
+        1,
+        &[true, true, true],
+        &[(0, Some(0), Some(0), 1), (1, Some(0), Some(0), 2)],
+    );
+    for caps in [ReduceCaps::default(), quotient_caps()] {
+        let red = chain.reduced(caps);
+        assert_eq!(
+            red.pair_strings(6),
+            chain.reduced(raw_caps()).pair_strings(6)
+        );
+    }
+    let reduced = ScreenLayers::build(std::slice::from_ref(&chain), ReduceCaps::default());
+    let refs = reduced.refs();
+    let mut s = Screen::new(&refs, ScreenCaps::default());
+    assert_eq!(s.screen(&[0, 0]), Screened::Yes);
+    assert_eq!(s.screen(&[0, 0, 0]), Screened::No);
+}
+
+// ---------------------------------------------------------------- caps, quotient layer, bigger layers
+
+/// Accepted pair strings up to `max_len`, read only through the `Layer` trait as the screen sees it.
+fn layer_pair_strings(
+    l: &dyn Layer,
+    uni: u32,
+    max_len: usize,
+) -> std::collections::BTreeSet<Vec<(Option<Token>, Option<Token>)>> {
+    let mut sc = LayerScratch::default();
+    let mut out = std::collections::BTreeSet::new();
+    let mut frontier = vec![(l.start(&mut sc), Vec::new())];
+    for _ in 0..=max_len {
+        let mut next = Vec::new();
+        for (s, path) in frontier {
+            if l.is_final(&sc, s) {
+                out.insert(path.clone());
+            }
+            let mut step = |i: Option<Token>, a: Arc<'_>| {
+                let mut p = path.clone();
+                p.push((i, a.output));
+                next.push((a.to, p));
+            };
+            l.arcs_from(&mut sc, s, None, &mut |a| step(None, a));
+            for t in 0..uni {
+                l.arcs_from(&mut sc, s, Some(t), &mut |a| step(Some(t), a));
+            }
+        }
+        frontier = next;
+    }
+    out
+}
+
+fn big_layer(rng: &mut Rng, uni: u32, n: u32) -> NfaLayer {
+    use crate::cascade::layer::{Input, NfaBuilder, Output};
+    use crate::cascade::TokenSet;
+    let mut meter = crate::cascade::BuildMeter::default_limits();
+    let mut b = NfaBuilder::new("big", uni, &mut meter);
+    for _ in 0..n {
+        let f = rng.chance(40);
+        b.add_state(f).unwrap();
+    }
+    let arcs = u64::from(n) + rng.below(3 * u64::from(n));
+    for _ in 0..arcs {
+        let from = rng.below(u64::from(n)) as u32;
+        let to = rng.below(u64::from(n)) as u32;
+        let t1 = rng.below(u64::from(uni)) as u32;
+        let t2 = rng.below(u64::from(uni)) as u32;
+        let (i, o) = match rng.below(8) {
+            0 => (Input::Eps, Output::Eps),
+            1 => (Input::Eps, Output::Tok(t1)),
+            2 => (Input::Tok(t1), Output::Same),
+            3 => (Input::Tok(t1), Output::Eps),
+            4 | 5 => {
+                let m: Vec<u32> = (0..uni).filter(|_| rng.chance(60)).collect();
+                let s = b.add_set(TokenSet::from_tokens(uni, &m)).unwrap();
+                let o = match rng.below(3) {
+                    0 => Output::Same,
+                    1 => Output::Eps,
+                    _ => Output::Tok(t2),
+                };
+                (Input::Class(s), o)
+            }
+            _ => (Input::Tok(t1), Output::Tok(t2)),
+        };
+        b.add_arc(from, i, o, to, &[], 0, 0).unwrap();
+    }
+    b.finish()
+}
+
+fn all_words(uni: u32, max: usize) -> Vec<Vec<Token>> {
+    let mut out: Vec<Vec<Token>> = vec![Vec::new()];
+    let mut frontier = out.clone();
+    for _ in 0..max {
+        let mut next = Vec::new();
+        for w in &frontier {
+            for t in 0..uni {
+                let mut x = w.clone();
+                x.push(t);
+                next.push(x);
+            }
+        }
+        out.extend(next.iter().cloned());
+        frontier = next;
+    }
+    out
+}
+
+#[derive(Default, Debug)]
+struct BigTally {
+    compared: u64,
+    mismatches: u64,
+    layer_mismatches: u64,
+    undecided: u64,
+    kinds: [u64; 3],
+}
+
+fn big_run(mutation: Option<ReduceMutation>) -> BigTally {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut t = BigTally::default();
+    for inst in 0..400u32 {
+        let uni = 2 + rng.below(3) as u32;
+        let nl = 1 + rng.below(3) as usize;
+        let built: Vec<NfaLayer> = (0..nl)
+            .map(|_| {
+                let n = 3 + rng.below(9) as u32;
+                big_layer(&mut rng, uni, n)
+            })
+            .collect();
+        let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
+        let caps = if inst % 2 == 0 {
+            ReduceCaps::default()
+        } else {
+            quotient_caps()
+        };
+        let reduced = ScreenLayers::build_mutated(&built, caps, mutation);
+        for (raw, red) in built.iter().zip(reduced.layers()) {
+            t.kinds[red.reduction() as usize] += 1;
+            let bad = layer_pair_strings(red, uni, 4) != layer_pair_strings(raw, uni, 4);
+            t.layer_mismatches += u64::from(bad);
+        }
+        let rrefs = reduced.refs();
+        let mut a = Screen::new(&refs, ScreenCaps::default());
+        let mut b = Screen::new(&rrefs, ScreenCaps::default());
+        for w in all_words(uni, 5) {
+            t.compared += 1;
+            match (a.screen(&w), b.screen(&w)) {
+                (Screened::Yes, Screened::Yes) | (Screened::No, Screened::No) => {}
+                (Screened::Undecided(_), _) | (_, Screened::Undecided(_)) => t.undecided += 1,
+                _ => t.mismatches += 1,
+            }
+        }
+    }
+    t
+}
+
+#[test]
+fn bigger_layers_reduce_exactly_through_the_layer_trait() {
+    let t = big_run(None);
+    assert_eq!(t.mismatches + t.layer_mismatches + t.undecided, 0, "{t:?}");
+    assert!(
+        t.kinds[0] > 100 && t.kinds[1] > 10,
+        "a rung never ran: {t:?}"
+    );
+}
+
+#[test]
+fn mutation_quotient_final_from_block_id_goes_red() {
+    let t = big_run(Some(ReduceMutation::QuotientFinalFromBlockId));
+    assert!(
+        t.mismatches > 0 && t.layer_mismatches > 0,
+        "not seen: {t:?}"
+    );
+}
+
+/// `(a|b)* a (a|b)^k`: the subset construction needs 2^(k+1) states.
+fn blow_up_layer(k: u32) -> NfaLayer {
+    use crate::cascade::layer::{Input, NfaBuilder, Output};
+    use crate::cascade::TokenSet;
+    let mut meter = crate::cascade::BuildMeter::default_limits();
+    let mut b = NfaBuilder::new("blowup", 2, &mut meter);
+    for i in 0..=k + 1 {
+        b.add_state(i == k + 1).unwrap();
+    }
+    let any = b.add_set(TokenSet::from_tokens(2, &[0, 1])).unwrap();
+    b.add_arc(0, Input::Class(any), Output::Same, 0, &[], 0, 0)
+        .unwrap();
+    b.add_arc(0, Input::Tok(0), Output::Same, 1, &[], 0, 0)
+        .unwrap();
+    for i in 1..=k {
+        b.add_arc(i, Input::Class(any), Output::Same, i + 1, &[], 0, 0)
+            .unwrap();
+    }
+    b.finish()
+}
+
+#[test]
+fn a_blow_up_layer_stops_at_the_subset_work_cap_and_the_answers_stay_sound() {
+    let k = 40; // 2^41 subsets: only the work cap can stop it
+    let layers = vec![blow_up_layer(k)];
+    let caps = ReduceCaps {
+        max_states: usize::MAX,
+        max_arcs: usize::MAX,
+        max_subset_work: 200_000,
+        ..ReduceCaps::default()
+    };
+    let started = std::time::Instant::now();
+    let reduced = ScreenLayers::build(&layers, caps);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "the cap did not bound the work"
+    );
+    assert_ne!(reduced.layers()[0].reduction(), Reduction::Minimal);
+    let refs = reduced.refs();
+    let raw: Vec<&dyn Layer> = layers.iter().map(|l| l as &dyn Layer).collect();
+    let mut a = Screen::new(&raw, ScreenCaps::default());
+    let mut b = Screen::new(&refs, ScreenCaps::default());
+    let mut rng = Rng(11);
+    for len in [0usize, 3, 41, 42, 43, 60] {
+        for _ in 0..20 {
+            let w: Vec<Token> = (0..len).map(|_| rng.below(2) as Token).collect();
+            let want = len > k as usize && w[len - 1 - k as usize] == 0;
+            let (x, y) = (a.screen(&w), b.screen(&w));
+            assert_eq!(x, y);
+            assert_eq!(x == Screened::Yes, want, "{w:?}");
+        }
+    }
+}
+
+#[test]
+fn an_unmapped_image_keeps_the_layer_raw() {
+    use crate::cascade::layer::{Input, NfaBuilder, Output};
+    use crate::cascade::TokenSet;
+    let mut meter = crate::cascade::BuildMeter::default_limits();
+    let mut b = NfaBuilder::new("img", 2, &mut meter);
+    b.add_state(false).unwrap();
+    b.add_state(true).unwrap();
+    let set = b.add_set(TokenSet::from_tokens(2, &[0, 1])).unwrap();
+    let image = b.add_image(vec![1, NfaBuilder::no_image()]).unwrap();
+    b.add_arc(0, Input::Class(set), Output::Image(image), 1, &[], 0, 0)
+        .unwrap();
+    let layers = vec![b.finish()];
+    let reduced = ScreenLayers::build(&layers, ReduceCaps::default());
+    assert_eq!(reduced.layers()[0].reduction(), Reduction::Raw);
+}
