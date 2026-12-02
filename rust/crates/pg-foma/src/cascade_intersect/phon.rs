@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 
 use foma::options::FomaOptions;
 use foma::types::{Fsm, EPSILON, IDENTITY, UNKNOWN};
+use pg_foma_runtime::cascade::layer::{Layer, LayerScratch};
 use pg_foma_runtime::cascade::{
     BuildMeter, BuildRefused, BuildStop, Input, NfaBuilder, NfaLayer, Output, TokenSet,
 };
@@ -104,7 +105,8 @@ pub struct PhonNets {
 }
 
 impl PhonNets {
-    /// The joint nets, read-only, for the whole-rule differential in `pg-foma-backend`'s W6 fuzz target.
+    #[doc(hidden)]
+    /// The joint nets, read-only, for the whole-rule test.
     pub fn parts(&self) -> &CascadeParts {
         &self.parts
     }
@@ -335,9 +337,10 @@ pub fn layers(
         let mut layer = build(false, meter)?;
         let mut wrapped = false;
         if !layer.identity_test(meter)? {
-            // The wrapped start is final with a full identity loop, so it holds the identity by construction; the linear test cannot see that past the copied arcs.
+            // The wrapped start is final with a full identity loop, so it holds the identity by construction.
             layer = build(true, meter)?;
             wrapped = true;
+            debug_assert!(start_is_identity_loop(&layer, universe));
         }
         out.push(PhonLayer {
             stratum,
@@ -349,6 +352,20 @@ pub fn layers(
         });
     }
     Ok(out)
+}
+
+/// The start state is final and every token has an identity arc from it back to it.
+fn start_is_identity_loop(layer: &NfaLayer, universe: u32) -> bool {
+    let mut scratch = LayerScratch::default();
+    let start = layer.start(&mut scratch);
+    layer.is_final(&scratch, start)
+        && (0..universe).all(|t| {
+            let mut looped = false;
+            layer.arcs_from(&mut scratch, start, Some(t), &mut |a| {
+                looped |= a.to == start && a.output == Some(t);
+            });
+            looped
+        })
 }
 
 /// The strata that own at least one rewrite rule.

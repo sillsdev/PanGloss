@@ -162,7 +162,7 @@ impl NetCtx<'_> {
         self.g.phon_features.len()
     }
 
-    /// The tokens the net's own closure has for a node: its char-def when it keeps one, else every row whose lanes cover it (a zero lane covers any value).
+    /// The closure tokens for a node: its char-def if it has one, else every row covering its lanes.
     fn tokens(&self, node: &BlockNode) -> Vec<char> {
         let table = &self.g.char_tables[0];
         match node {
@@ -215,7 +215,7 @@ fn record_panic(
     APPLY_PANICS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     println!("W6R foma-panic: {label} rule {} apply-up of {up_input:?} (case input {down_input:?}) UNCHECKED", rule.xml_id);
 }
-/// Runs HC's single-rule synthesis and the rule's net on `string`; `Ok(applied)` when the net relates the input to HC's output, `Err` describing the miss otherwise. `None` when an input node has no token in the net's closure. The relation is tested by applying the net upward from HC's output (an epenthesis net has unboundedly many outputs for one input, but finitely many inputs for one output).
+/// HC's synthesis and the net on `string`: `Ok(applied)` when related, `Err` on a miss, `None` with no token.
 fn net_check(
     ctx: &NetCtx,
     rule: &RewriteRuleDef,
@@ -228,7 +228,7 @@ fn net_check(
         return None;
     }
     let texts: Vec<String> = {
-        // Every input token choice (cap 8): the net may know the node under any covering row.
+        // Every input token choice, capped at 8.
         let mut acc: Vec<String> = vec![String::new()];
         for t in &input {
             let mut next = Vec::new();
@@ -311,7 +311,7 @@ fn check_one(
             outs.truncate(64);
         }
     }
-    // A featureless HC output node covers every row, so an output is HC's when each position is in its token set.
+    // A featureless node covers every row; the conformance end-to-end test backstops a wrong-target miss there.
     let is_hc = |o: &str| {
         let mut n = 0;
         for (c, set) in o.chars().zip(hc) {
@@ -501,6 +501,17 @@ fn w6_nets_contain_single_rule_synthesis() {
     for m in &tally.net_misses {
         println!("W6R net-miss {m}");
     }
+    if std::env::var_os("PG_W6_WHOLE_RULE_GRAMMAR").is_none() {
+        for kind in ["deletion", "other"] {
+            let (ran, hit, _) = tally.nets.get(kind).copied().unwrap_or_default();
+            assert!(
+                ran > 0 && hit > 0,
+                "{kind}: ran {ran}, applied {hit}: vacuous"
+            );
+        }
+    }
+    // Apply-up can overflow inside foma; none is expected, so any panic leaves a case unchecked.
+    assert_eq!(APPLY_PANICS.load(std::sync::atomic::Ordering::Relaxed), 0);
     assert!(
         tally.net_misses.is_empty(),
         "{} misses",
