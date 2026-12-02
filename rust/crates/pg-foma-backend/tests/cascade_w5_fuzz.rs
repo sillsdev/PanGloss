@@ -992,11 +992,11 @@ fn agree_redup(strata: &[StratumSpec], words: &[&str]) -> usize {
 fn full_reduplication_after_the_stem_agrees_with_hc() {
     let rules = || vec![redup(&[(&[P::Any], &[O::Copy(0), O::Copy(0)])])];
     let words = [
-        "ta", "tata", "kaka", "takak", "tak", "takatak", "tataa", "kakaka",
+        "ta", "tata", "kaka", "takak", "tak", "takatak", "tataa", "kakaka", "sasa", "sa", "tasas",
     ];
     for strata in [
-        [linear(rules(), &["ta", "ka", "tak"])],
-        [pool(rules(), &["ta", "ka", "tak"])],
+        [linear(rules(), &["ta", "ka", "tak", "sa"])],
+        [pool(rules(), &["ta", "ka", "tak", "sa"])],
     ] {
         let analysed = agree_redup(&strata, &words);
         assert!(analysed >= 4, "{analysed}");
