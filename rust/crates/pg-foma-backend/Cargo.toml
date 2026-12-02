@@ -17,7 +17,7 @@ test-support = ["pg-foma/test-support", "pg-foma-runtime/test-support"]
 pg-conformance-fixtures.workspace = true
 pg-foma.workspace = true
 pg-foma-runtime.workspace = true
-foma = "=0.4.2"
+foma = "=0.5.2"
 getrandom = { version = "0.3", features = ["wasm_js"] }
 pg-featstruct.workspace = true
 pg-grammar.workspace = true

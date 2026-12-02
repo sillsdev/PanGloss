@@ -31,7 +31,15 @@ pg-foma-runtime.workspace = true
 # filed as divvun/foma-rs (see `emit.rs`'s `verify_tags_reachable` doc) — confirmed unchanged on
 # 0.4.2 by the same minimal repro; that fix is a workaround in this crate (`verify_tags_reachable`
 # itself), not something this version bump resolves.
-foma = "=0.4.2"
+# Bumped to 0.5.2 (2026-12-01, "use the most modern foma-rs"): the public API only gained items
+# (interrupt::scope/interrupted, ComposeResourceConfig and flag-overlay compose/intersect,
+# fsm_substitute_pair, VERSION_LINE); nothing was removed or re-typed, so no code here changed.
+# Transitively nfst-lexc/xre/syntax move to 0.4.1/0.4.1/0.3.0. Re-gated: pg-foma, pg-foma-runtime,
+# pg-foma-backend, pg-pack and pg-cli tests, conformance (-Scope all), the wasm32 check, and a
+# 0.4.2-vs-0.5.2 behaviour comparison on Sena and Swahili (tests/f5_diacritics_gate.rs no longer
+# exists). The `%0`-escape multichar-symbol sigma artifact (foma-rs #2, see runtime `tags.rs`) is FIXED
+# upstream since 0.4.5; this crate's zero-free tag spelling stays as a safe, unchanged workaround.
+foma = "=0.5.2"
 getrandom = { version = "0.3", features = ["wasm_js"] }
 pg-grammar.workspace = true
 pg-featstruct.workspace = true
