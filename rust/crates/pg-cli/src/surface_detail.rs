@@ -129,11 +129,11 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
     use Level::{Experimental, Frozen};
     let d = match flag {
         // Paths
-        "--out" | "--summary-out" | "--analyses" | "--retire-out" | "--cache" | "--stats-manifest" | "--context"
-        | "--stats" | "--snapshot-out" | "--facts-out" | "--facts-context" | "--profile"
-        | "--grammar" | "--pack" | "--policy" | "--request" | "--requests" | "--attested"
-        | "--realize-map" | "--targets" | "--counts-out" | "--trace-rejections" | "--project"
-        | "--report-out" => PATH,
+        "--out" | "--summary-out" | "--analyses" | "--retire-out" | "--cache"
+        | "--stats-manifest" | "--context" | "--stats" | "--snapshot-out" | "--facts-out"
+        | "--facts-context" | "--profile" | "--grammar" | "--pack" | "--policy" | "--request"
+        | "--requests" | "--attested" | "--realize-map" | "--targets" | "--counts-out"
+        | "--trace-rejections" | "--project" | "--report-out" => PATH,
         "--diagnostics-out" => at(PATH, Experimental),
         "--expect-json" => repeated(PATH),
         "--result-cache" => TEXT,
