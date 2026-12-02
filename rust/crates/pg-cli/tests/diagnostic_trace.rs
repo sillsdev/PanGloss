@@ -444,6 +444,19 @@ fn a_saturated_row_still_keeps_a_synthesis_stop() {
 }
 
 #[test]
+fn a_synthesis_reason_is_kept_once_while_the_row_is_saturated() {
+    // Once a reason holds its reserved slot, later events of that reason compete as ordinary witnesses and cannot take a second one.
+    let data = parse(
+        SYNTHESIS_STOPS,
+        "pitdeta",
+        &["--trace-max-paths", "8", "--trace-max-events", "8"],
+    );
+    let count = |reason: &str| data.iter().filter(|r| r["reason"] == reason).count();
+    assert_eq!(count("allomorph_blocked"), 1);
+    assert_eq!(count("remaining_rules_in_stratum"), 1);
+}
+
+#[test]
 fn the_disjunctive_break_changes_no_parse() {
     let temp = tempfile::tempdir().unwrap();
     let grammar = temp.path().join("grammar.xml");

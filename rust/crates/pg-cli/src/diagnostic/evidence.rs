@@ -1598,9 +1598,9 @@ impl Capture {
         self.keep(staged, plan, event, reason, exact_terminal);
         if let Some(priority) = priority {
             self.priority_kept[priority as usize] = true;
-            if let (Priority::SynthesisStop, Some(reason)) = (priority, synthesis_reason) {
-                self.synthesis_stops_kept.insert(reason);
-            }
+        }
+        if let Some(reason) = synthesis_reason {
+            self.synthesis_stops_kept.insert(reason);
         }
     }
 
