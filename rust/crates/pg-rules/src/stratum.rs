@@ -53,6 +53,24 @@ pub trait NonHeadLookup: Sync {
     ) -> Option<Vec<bool>> {
         None
     }
+
+    /// For the same requirement, a lazy walk of `shape` from segment `start`: its `roots_at(k)` lists, in `search` order, every root that `search` on a verbatim copy of segments `start..k` returns and the requirement accepts, among others it does not.
+    /// `None` means no answer, and the caller must search as it always did.
+    fn eligible_prefix_roots(
+        &self,
+        _stratum: StratumId,
+        _non_head_required: pg_featstruct::FsId,
+        _shape: &Shape,
+        _start: usize,
+    ) -> Option<Box<dyn PrefixRootsWalk + '_>> {
+        None
+    }
+}
+
+/// A first-member walk from one start that `NonHeadLookup::eligible_prefix_roots` hands out.
+pub trait PrefixRootsWalk {
+    /// The roots ending at segment `end`; `None` when the work budget ran out, and the caller must search instead.
+    fn roots_at(&mut self, end: usize) -> Option<Vec<crate::word::ResolvedRoot>>;
 }
 
 impl<F> NonHeadLookup for F

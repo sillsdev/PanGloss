@@ -519,3 +519,77 @@ fn eligible_below_marks_every_ancestor_of_an_eligible_accept() {
         1
     );
 }
+
+/// From every start, each prefix's root list, kept to eligible entries, equals searching that verbatim slice kept the same way, in the same order; random small tries, eligibility sets and queries with optional and wildcard segments.
+#[test]
+fn prefix_roots_equal_searching_each_slice_kept_to_eligible() {
+    let alphabet: [(u32, u64); 3] = [(10, 0b01), (11, 0b10), (12, 0b01)];
+    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = move |m: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % m
+    };
+    for round in 0..300 {
+        let mut trie = RootAllomorphTrie {
+            nodes: vec![TrieNode::default()],
+            table: TableId(0),
+            feat_width: 1,
+            featureless: false,
+            allomorph_count: 0,
+        };
+        let entries = 1 + next(10) as u32;
+        for le in 0..entries {
+            let len = 1 + next(4) as usize;
+            let path: Vec<(u32, Vec<u64>)> = (0..len)
+                .map(|_| {
+                    let (cd, lane) = alphabet[next(3) as usize];
+                    (cd, vec![lane])
+                })
+                .collect();
+            trie.add_path(&concrete(&path), AllomorphId(100 + le), LexEntryId(le));
+        }
+        let set: Vec<u32> = (0..entries).filter(|_| next(2) == 0).collect();
+        let eligible = trie.eligible_nodes(&mut |le| set.contains(&le.0));
+        let query: Vec<(u32, Vec<u64>, bool)> = (0..next(8) as usize)
+            .map(|_| {
+                let optional = next(2) == 0;
+                if next(4) == 0 {
+                    (NO_CHAR_DEF, vec![0b11], optional)
+                } else {
+                    let (cd, lane) = alphabet[next(3) as usize];
+                    (cd, vec![lane], optional)
+                }
+            })
+            .collect();
+        let keep = |hits: &[(AllomorphId, LexEntryId)]| -> Vec<(AllomorphId, LexEntryId)> {
+            hits.iter()
+                .copied()
+                .filter(|(_, le)| set.contains(&le.0))
+                .collect()
+        };
+        for start in 0..=query.len() + 1 {
+            let mut walk = trie.prefix_root_walk_segs(query.clone(), None, None, &eligible, start);
+            // Ask for the ends out of order, each twice, as splits do.
+            let mut ends: Vec<usize> = (0..=query.len() + 1).collect();
+            ends.sort_by_key(|&k| (k * 7 + round) % (query.len() + 2));
+            for &k in ends.iter().chain(ends.iter()) {
+                let found = walk
+                    .roots_at(k)
+                    .expect("no work cap in a unit test")
+                    .to_vec();
+                let expected = if k < start || k > query.len() {
+                    Vec::new()
+                } else {
+                    keep(&trie.search_segs_opt(&query[start..k], None))
+                };
+                assert_eq!(
+                    keep(&found),
+                    expected,
+                    "round {round} set {set:?} query {query:?} start {start} end {k}"
+                );
+            }
+        }
+    }
+}

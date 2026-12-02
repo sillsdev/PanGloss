@@ -164,6 +164,41 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_, '_> {
             .root_index
             .eligible_prefix_ends(self.morpher.g, st, shape, eligible)
     }
+
+    fn eligible_prefix_roots(
+        &self,
+        st: StratumId,
+        non_head_required: FsId,
+        shape: &pg_shape::Shape,
+        start: usize,
+    ) -> Option<Box<dyn pg_rules::stratum::PrefixRootsWalk + '_>> {
+        // As `eligible_prefix_ends`: supplied roots and the census need the search itself.
+        if self.morpher.overlay.is_some() || pg_rules::branch_census::enabled() {
+            return None;
+        }
+        let eligible = self
+            .morpher
+            .non_head_eligible
+            .get(&(st, non_head_required))?;
+        Some(Box::new(self.morpher.root_index.prefix_root_walk(
+            self.morpher.g,
+            st,
+            shape,
+            eligible,
+            start,
+        )))
+    }
+}
+
+impl pg_rules::stratum::PrefixRootsWalk for crate::root_trie::PrefixRootWalk<'_> {
+    fn roots_at(&mut self, end: usize) -> Option<Vec<ResolvedRoot>> {
+        Some(
+            crate::root_trie::PrefixRootWalk::roots_at(self, end)?
+                .iter()
+                .map(|&(allo, entry)| ResolvedRoot::Grammar(allo, entry))
+                .collect(),
+        )
+    }
 }
 
 type ParseSelection<'a> = (

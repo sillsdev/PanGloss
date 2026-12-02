@@ -42,7 +42,7 @@ pub use phonology::{
     measure_phonology, PhonologyCompletion, PhonologyContext, PhonologyMeasurement,
     PhonologyRequest, PhonologyResult, PhonologyStopReason, PhonologyUnavailableReason,
 };
-pub use root_trie::{RootAllomorphIndex, RootAllomorphTrie};
+pub use root_trie::{PrefixRootWalk, RootAllomorphIndex, RootAllomorphTrie};
 
 /// One analysis of a word: ordered morpheme ids, the root's index within that sequence, and an
 /// optional part-of-speech id — the Rust mirror of C# `WordAnalysis` (Morpher.cs:637).
