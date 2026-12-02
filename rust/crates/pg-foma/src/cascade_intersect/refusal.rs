@@ -25,10 +25,6 @@ pub mod construct {
     // Outside W5's feature set, not refused for good: later work items build these.
     pub const PHONOLOGY: &str = "phonology rules";
     pub const INTERIOR: &str = "interior affix allomorph";
-    pub const REDUP_INTERIOR: &str = "reduplication with copies between the faithful parts";
-    pub const REDUP_REORDERED: &str = "reduplication that reorders the parts";
-    pub const REDUP_DROPPED: &str = "reduplication that drops a part";
-    pub const MODIFY: &str = "Modify or InsertContext allomorph";
     pub const PATTERN_ROOT: &str = "pattern root allomorph";
     pub const LAYERS: &str = "layer count";
     pub const PHONOLOGY_SHAPE: &str = "phonology rule shape";
@@ -181,27 +177,14 @@ pub fn check_all(g: &Grammar, supplied_roots: bool) -> Vec<Refusal> {
                 continue;
             };
             let at = format!("{}, allomorph {k}", rule_label(rule, i));
-            let refusal = match kind {
-                InteriorKind::Modify | InteriorKind::InsertContext if featureless => {
-                    Refusal::new(construct::CLASS_MODIFY, at)
-                }
-                InteriorKind::Modify | InteriorKind::InsertContext => {
-                    Refusal::new(construct::MODIFY, at)
-                }
-                InteriorKind::Truncation | InteriorKind::Other => {
-                    match super::recipe::recipe_refusal(a) {
-                        Some(r) => Refusal::new(r.construct, format!("{at}: {}", r.detail)),
-                        // Recipe T models it (W9): no refusal.
-                        None => continue,
-                    }
-                }
-                InteriorKind::Reduplication => Refusal::new(construct::REDUP_INTERIOR, at),
-                InteriorKind::ReduplicationReordered => {
-                    Refusal::new(construct::REDUP_REORDERED, at)
-                }
-                InteriorKind::ReduplicationDropped => Refusal::new(construct::REDUP_DROPPED, at),
-            };
-            out.push(refusal);
+            if matches!(kind, InteriorKind::Modify | InteriorKind::InsertContext) && featureless {
+                out.push(Refusal::new(construct::CLASS_MODIFY, at));
+                continue;
+            }
+            // Recipe T models every other interior shape unless an unbounded part cannot be copied in order.
+            if let Some(r) = super::recipe::recipe_refusal(a) {
+                out.push(Refusal::new(r.construct, format!("{at}: {}", r.detail)));
+            }
         }
     }
     for entry in &g.entries {

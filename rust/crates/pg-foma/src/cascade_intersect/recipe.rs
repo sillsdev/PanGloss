@@ -1,21 +1,22 @@
-//! Recipe T: one application of one affix allomorph as a one-way transducer (plan 2.4.1).
+//! Recipe T, generalized: one application of one affix allomorph as a one-way transducer (plan 2.4.1).
 //!
 //! The left-hand side `P_0 .. P_{n-1}` is read left to right with boundaries skippable
-//! everywhere. A subsequence of the right-hand side's `Copy` actions with strictly increasing part
-//! indices is *faithful*: its part is copied token by token. Every other part is read and
-//! discarded (refused when unbounded: its discard is unconstrained by the surface), and every
-//! other `Copy` emits any string of the part's token language. `InsertSegments` emits its tokens.
+//! everywhere. One occurrence of each part in the right-hand side's `Copy` and `Modify` actions is
+//! *faithful*, chosen increasing in part and in position with every unbounded part among them: its
+//! part is copied token by token (a `Modify` writes the token's image). Every other part is read
+//! and discarded (bounded by the choice), and every other occurrence is a free copy: any string of
+//! the part's token language, or exactly the tokens already read when the part is bounded and the
+//! stored strings stay under [`EXACT_CAP`]. `InsertSegments` and `InsertContext` emit their tokens.
 //! Every boundary token read is copied or dropped, independently. Conditions on the allomorph
 //! (environments, alpha variables, anchors) are dropped (M2): the machine only ever accepts more.
-//!
-//! `Modify` and `InsertContext` need rows no closure interns here and stay refused by name
-//! (see [`super::refusal`]); so does a part copied twice (reduplication, later work).
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use pg_grammar::chardef::{CharDefId, CharDefKind};
 use pg_grammar::model::{
     AffixAllomorphDef, Grammar, NaturalClassKind, OutputAction, PartRef, PatternNode,
+    SimpleContext, TableId,
 };
 
 use super::refusal::{construct, unbounded, Refusal};
@@ -23,6 +24,12 @@ use crate::cascade_parts::CascadeParts;
 
 /// Unrolled repeat bound; a larger authored maximum becomes a loop (a superset).
 const MAX_UNROLL: u32 = 8;
+
+/// The most buffer contents (product of the stored parts' string counts) an exact copy multiplies a span by; larger copies are free.
+pub const EXACT_CAP: usize = 256;
+
+/// An image table entry for a token the table does not map.
+pub const NO_IMAGE: u32 = u32::MAX;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum In {
@@ -36,6 +43,8 @@ pub enum Out {
     Eps,
     Same,
     Tok(u32),
+    /// Write the image of the token read, from [`Machine::images`].
+    Image(u32),
 }
 
 #[derive(Clone, Debug)]
@@ -53,6 +62,8 @@ pub struct Machine {
     pub start: usize,
     pub finals: Vec<bool>,
     pub arcs: Vec<RArc>,
+    /// `images[k][t]` is the image of token `t` ([`NO_IMAGE`] when `t` has none).
+    pub images: Vec<Vec<u32>>,
 }
 
 impl Machine {
@@ -85,6 +96,8 @@ pub struct RecipeCtx<'g> {
     pub closure: Option<&'g CascadeParts>,
     /// Member sets read from the closure that hold a row beyond the table.
     pub private_member_sets: std::cell::Cell<usize>,
+    /// Closure rows an image or `InsertContext` writes that HC may spell as nothing although the row has a spelling.
+    pub epsilon_rows: RefCell<BTreeSet<u32>>,
 }
 
 /// Whether two feature rows can describe one segment; a zero lane stands for any value.
@@ -108,7 +121,74 @@ impl<'g> RecipeCtx<'g> {
             boundaries,
             closure,
             private_member_sets: std::cell::Cell::new(0),
+            epsilon_rows: RefCell::new(BTreeSet::new()),
         })
+    }
+
+    /// Whether HC spells a node with the lanes of closure row `row` made by `context`: some segment of the class's char-def set unifies with it.
+    fn hc_spells(&self, context: &SimpleContext, lanes: &[u64]) -> bool {
+        let table = &self.g.char_tables[0];
+        let members = pg_rules::morph::ctx_cd_members(self.g, TableId(0), context);
+        table.iter().any(|(id, cd)| {
+            cd.kind() == CharDefKind::Segment
+                && members.as_ref().is_none_or(|m| m.contains(&id))
+                && compatible(lanes, cd.feature_lanes())
+        })
+    }
+
+    fn require_closure(&self, what: &str) -> Result<&'g CascadeParts, Refusal> {
+        self.closure.ok_or_else(|| {
+            Refusal::new(
+                construct::CLASS_MODIFY,
+                format!("{what} has no joint closure to read its rows from"),
+            )
+        })
+    }
+
+    /// `table[t]`: the closure row `Modify(_, context)` writes for row `t`, [`NO_IMAGE`] for a boundary or a token beyond the closure.
+    fn modify_table(&self, context: &SimpleContext) -> Result<Vec<u32>, Refusal> {
+        let closure = self.require_closure("a Modify action")?;
+        let images = closure.modify_images(self.g, context).map_err(|row| {
+            Refusal::new(
+                construct::CLASS_MODIFY,
+                format!("closure row {} has no Modify image", row.0),
+            )
+        })?;
+        let lanes: std::collections::HashMap<u32, &Vec<u64>> =
+            closure.rows().iter().map(|(id, l)| (id.0, l)).collect();
+        let len = closure
+            .rows()
+            .iter()
+            .map(|(id, _)| id.0 + 1)
+            .max()
+            .unwrap_or(0);
+        let mut table = vec![NO_IMAGE; len as usize];
+        for (row, image) in images {
+            table[row.0 as usize] = image.0;
+            if let Some(l) = lanes.get(&image.0) {
+                if !self.hc_spells(context, l) {
+                    self.epsilon_rows.borrow_mut().insert(image.0);
+                }
+            }
+        }
+        Ok(table)
+    }
+
+    /// The closure row an `InsertContext` of `context` writes.
+    fn insert_row(&self, context: &SimpleContext) -> Result<u32, Refusal> {
+        let closure = self.require_closure("an InsertContext action")?;
+        let row = closure.insert_row(self.g, context).ok_or_else(|| {
+            Refusal::new(
+                construct::CLASS_MODIFY,
+                "the closure has no row for an InsertContext",
+            )
+        })?;
+        if let Some((_, lanes)) = closure.rows().iter().find(|(id, _)| *id == row) {
+            if !self.hc_spells(context, lanes) {
+                self.epsilon_rows.borrow_mut().insert(row.0);
+            }
+        }
+        Ok(row.0)
     }
 
     fn is_boundary(&self, id: CharDefId) -> bool {
@@ -170,11 +250,15 @@ impl<'g> RecipeCtx<'g> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
+#[derive(Clone, Copy)]
+enum Mode<'a> {
     Faithful,
     Discard,
     Emit,
+    /// Read a class arc and write the machine's image table of this index.
+    Image(u32),
+    /// Write the image of each token of the set.
+    EmitImage(&'a [u32]),
 }
 
 #[derive(Default)]
@@ -182,6 +266,7 @@ struct Sk {
     finals: Vec<bool>,
     arcs: Vec<RArc>,
     eps: Vec<(usize, usize)>,
+    images: Vec<Vec<u32>>,
 }
 
 impl Sk {
@@ -199,6 +284,14 @@ impl Sk {
         });
     }
 
+    fn image(&mut self, table: &[u32]) -> u32 {
+        if let Some(k) = self.images.iter().position(|t| t == table) {
+            return k as u32;
+        }
+        self.images.push(table.to_vec());
+        (self.images.len() - 1) as u32
+    }
+
     /// One arc over `set` in `mode`.
     fn set_arc(&mut self, from: usize, to: usize, set: &[u32], mode: Mode) {
         if set.is_empty() {
@@ -207,9 +300,17 @@ impl Sk {
         match mode {
             Mode::Faithful => self.arc(from, In::Set(set.to_vec()), Out::Same, to),
             Mode::Discard => self.arc(from, In::Set(set.to_vec()), Out::Eps, to),
+            Mode::Image(k) => self.arc(from, In::Set(set.to_vec()), Out::Image(k), to),
             Mode::Emit => {
                 for &t in set {
                     self.arc(from, In::Eps, Out::Tok(t), to);
+                }
+            }
+            Mode::EmitImage(table) => {
+                for &t in set {
+                    let image = table.get(t as usize).copied().unwrap_or(NO_IMAGE);
+                    assert!(image != NO_IMAGE, "token {t} has no Modify image");
+                    self.arc(from, In::Eps, Out::Tok(image), to);
                 }
             }
         }
@@ -310,12 +411,12 @@ impl Sk {
                 continue;
             }
             match mode {
-                Mode::Faithful => {
+                Mode::Faithful | Mode::Image(_) => {
                     self.arc(s, In::Set(ctx.boundaries.clone()), Out::Same, s);
                     self.arc(s, In::Set(ctx.boundaries.clone()), Out::Eps, s);
                 }
                 Mode::Discard => self.arc(s, In::Set(ctx.boundaries.clone()), Out::Eps, s),
-                Mode::Emit => {
+                Mode::Emit | Mode::EmitImage(_) => {
                     for &b in &ctx.boundaries {
                         self.arc(s, In::Eps, Out::Tok(b), s);
                     }
@@ -330,6 +431,41 @@ impl Sk {
         touched.push(end);
         self.boundary_loops(ctx, &touched, mode);
         end
+    }
+
+    /// Reads exactly the non-boundary tokens `w` in `mode`, boundaries skippable throughout.
+    fn read_string(&mut self, ctx: &RecipeCtx, w: &[u32], from: usize, mode: Mode) -> usize {
+        let mut touched = vec![from];
+        let mut cur = from;
+        for &t in w {
+            let to = self.state();
+            self.set_arc(cur, to, &[t], mode);
+            cur = to;
+            touched.push(cur);
+        }
+        self.boundary_loops(ctx, &touched, mode);
+        cur
+    }
+
+    /// Writes exactly `w` (through `image` when given), boundaries free throughout.
+    fn write_string(
+        &mut self,
+        ctx: &RecipeCtx,
+        w: &[u32],
+        from: usize,
+        image: Option<&[u32]>,
+    ) -> usize {
+        let mode = image.map_or(Mode::Emit, Mode::EmitImage);
+        let mut touched = vec![from];
+        let mut cur = from;
+        for &t in w {
+            let to = self.state();
+            self.set_arc(cur, to, &[t], mode);
+            cur = to;
+            touched.push(cur);
+        }
+        self.boundary_loops(ctx, &touched, mode);
+        cur
     }
 
     fn insert(&mut self, from: usize, tokens: &[u32]) -> usize {
@@ -404,6 +540,7 @@ impl Sk {
             start: 0,
             finals,
             arcs,
+            images: self.images,
         }
     }
 }
@@ -412,57 +549,61 @@ fn insert_tokens(a: &pg_grammar::model::SegmentedText) -> Vec<u32> {
     a.shape.interior().map(|(_, _, cd, _)| cd).collect()
 }
 
-/// Per `Copy` in right-hand-side order, whether its part is copied; `Err` when an unbounded part cannot be.
-fn faithful_choice(a: &AffixAllomorphDef) -> Result<Vec<bool>, Refusal> {
+/// The `(position, part)` of every `Copy` and `Modify` in right-hand-side order.
+fn part_references(a: &AffixAllomorphDef) -> Result<Vec<(usize, usize)>, Refusal> {
     let n = a.lhs.len();
-    // (action position, part)
-    let mut copies: Vec<(usize, usize)> = Vec::new();
+    let mut refs = Vec::new();
     for (p, act) in a.rhs.iter().enumerate() {
         match act {
-            OutputAction::Copy(PartRef::Input(k)) if (*k as usize) < n => {
-                copies.push((p, *k as usize))
+            OutputAction::Copy(PartRef::Input(k)) | OutputAction::Modify(PartRef::Input(k), _)
+                if (*k as usize) < n =>
+            {
+                refs.push((p, *k as usize))
             }
-            OutputAction::Copy(_) => {
+            OutputAction::Copy(_) | OutputAction::Modify(..) => {
                 return Err(Refusal::new(
                     construct::INTERIOR,
                     "a copy of a part the left-hand side does not have",
                 ))
             }
-            OutputAction::Modify(..) => {
-                return Err(Refusal::new(construct::MODIFY, "Modify action"))
-            }
-            OutputAction::InsertContext(_) => {
-                return Err(Refusal::new(construct::MODIFY, "InsertContext action"))
-            }
-            OutputAction::InsertSegments { .. } => {}
+            OutputAction::InsertContext(_) | OutputAction::InsertSegments { .. } => {}
         }
     }
-    let mut parts: Vec<usize> = copies.iter().map(|c| c.1).collect();
-    parts.sort_unstable();
-    if parts.windows(2).any(|w| w[0] == w[1]) {
-        return Err(Refusal::new(
-            construct::REDUP_INTERIOR,
-            "a part is copied more than once",
-        ));
-    }
+    Ok(refs)
+}
+
+/// Per part reference in right-hand-side order, whether it is the part's faithful occurrence: increasing in part and position, every unbounded part among them; `Err` when an unbounded part cannot be.
+fn faithful_choice(a: &AffixAllomorphDef) -> Result<Vec<bool>, Refusal> {
+    let n = a.lhs.len();
+    let copies = part_references(a)?;
     let ub: Vec<bool> = a.lhs.iter().map(|p| unbounded(&p.nodes)).collect();
-    let required: Vec<bool> = copies.iter().map(|&(_, part)| ub[part]).collect();
-    // Every unbounded part must be copied, in increasing order.
     for (part, &u) in ub.iter().enumerate() {
-        if u && !parts.contains(&part) {
+        if u && !copies.iter().any(|c| c.1 == part) {
             return Err(Refusal::new(
                 construct::UNBOUNDED_TRUNCATION,
                 format!("part {part} is unbounded and not copied"),
             ));
         }
     }
-    let req_parts: Vec<usize> = copies
-        .iter()
-        .zip(&required)
-        .filter(|(_, r)| **r)
-        .map(|(c, _)| c.1)
-        .collect();
-    if req_parts.windows(2).any(|w| w[0] >= w[1]) {
+    // Feasible: the unchosen unbounded parts above `last` still embed in order from `from` on.
+    let feasible = |from: usize, last: Option<usize>, done: &[bool]| -> bool {
+        let mut pos = from;
+        for (r, &u) in ub.iter().enumerate() {
+            if !u || done[r] {
+                continue;
+            }
+            if last.is_some_and(|l| r <= l) {
+                return false;
+            }
+            match (pos..copies.len()).find(|&j| copies[j].1 == r) {
+                Some(j) => pos = j + 1,
+                None => return false,
+            }
+        }
+        true
+    };
+    let mut done = vec![false; n];
+    if !feasible(0, None, &done) {
         return Err(Refusal::new(
             construct::REORDERED_UNBOUNDED,
             "unbounded parts are reordered",
@@ -472,15 +613,15 @@ fn faithful_choice(a: &AffixAllomorphDef) -> Result<Vec<bool>, Refusal> {
     let mut last: Option<usize> = None;
     for i in 0..copies.len() {
         let part = copies[i].1;
-        let next_required = (i + 1..copies.len())
-            .filter(|&j| required[j])
-            .map(|j| copies[j].1)
-            .min()
-            .unwrap_or(n);
-        let fits = last.is_none_or(|l| part > l) && part < next_required;
-        if required[i] || fits {
+        if done[part] || last.is_some_and(|l| part <= l) {
+            continue;
+        }
+        done[part] = true;
+        if feasible(i + 1, Some(part), &done) {
             chosen[i] = true;
             last = Some(part);
+        } else {
+            done[part] = false;
         }
     }
     Ok(chosen)
@@ -492,53 +633,289 @@ pub fn recipe_refusal(a: &AffixAllomorphDef) -> Option<Refusal> {
     faithful_choice(a).err()
 }
 
+/// What an allomorph's right-hand side writes, with the tables a `Modify` needs.
+enum Act {
+    Ins(Vec<u32>),
+    Copy {
+        part: usize,
+        image: Option<Vec<u32>>,
+    },
+}
+
+fn actions(ctx: &RecipeCtx, a: &AffixAllomorphDef) -> Result<Vec<Act>, Refusal> {
+    a.rhs
+        .iter()
+        .map(|act| {
+            Ok(match act {
+                OutputAction::InsertSegments { shape, .. } => Act::Ins(insert_tokens(shape)),
+                OutputAction::InsertContext(c) => Act::Ins(vec![ctx.insert_row(c)?]),
+                OutputAction::Copy(PartRef::Input(k)) => Act::Copy {
+                    part: *k as usize,
+                    image: None,
+                },
+                OutputAction::Modify(PartRef::Input(k), c) => Act::Copy {
+                    part: *k as usize,
+                    image: Some(ctx.modify_table(c)?),
+                },
+                _ => unreachable!("part_references refused it"),
+            })
+        })
+        .collect()
+}
+
+/// Every non-boundary token string a pattern matches; `None` when unbounded or above [`EXACT_CAP`].
+fn pattern_strings(ctx: &RecipeCtx, nodes: &[PatternNode]) -> Option<BTreeSet<Vec<u32>>> {
+    let mut acc: BTreeSet<Vec<u32>> = BTreeSet::from([Vec::new()]);
+    for node in nodes {
+        acc = concat(&acc, &node_strings(ctx, node)?)?;
+    }
+    Some(acc)
+}
+
+fn concat(left: &BTreeSet<Vec<u32>>, right: &BTreeSet<Vec<u32>>) -> Option<BTreeSet<Vec<u32>>> {
+    if left.len().saturating_mul(right.len()) > EXACT_CAP * EXACT_CAP {
+        return None;
+    }
+    let out: BTreeSet<Vec<u32>> = left
+        .iter()
+        .flat_map(|l| {
+            right.iter().map(move |r| {
+                let mut s = l.clone();
+                s.extend(r);
+                s
+            })
+        })
+        .collect();
+    (out.len() <= EXACT_CAP).then_some(out)
+}
+
+fn node_strings(ctx: &RecipeCtx, node: &PatternNode) -> Option<BTreeSet<Vec<u32>>> {
+    match node {
+        PatternNode::Context(_) | PatternNode::CharDef(_) => Some(match ctx.members(node) {
+            Some(set) => set.into_iter().map(|t| vec![t]).collect(),
+            None => BTreeSet::from([Vec::new()]),
+        }),
+        PatternNode::Anchor(_) => Some(BTreeSet::from([Vec::new()])),
+        PatternNode::Segments { shape, .. } => {
+            let nodes: Vec<PatternNode> = shape
+                .shape
+                .interior()
+                .map(|(_, _, cd, _)| PatternNode::CharDef(CharDefId(cd)))
+                .collect();
+            pattern_strings(ctx, &nodes)
+        }
+        PatternNode::Quantifier { min, max, children } => {
+            let max = (*max)?;
+            if max > MAX_UNROLL {
+                return None;
+            }
+            let one = pattern_strings(ctx, children)?;
+            let mut power: BTreeSet<Vec<u32>> = BTreeSet::from([Vec::new()]);
+            let mut out = BTreeSet::new();
+            for k in 0..=max {
+                if k >= *min {
+                    out.extend(power.iter().cloned());
+                }
+                power = concat(&power, &one)?;
+            }
+            Some(out)
+        }
+    }
+}
+
+/// One step of an allomorph's machine: read a part, or write an action.
+#[derive(Clone, Copy)]
+enum Step {
+    /// Read part `i`; the faithful occurrence's action position when it is copied.
+    Read(usize, Option<usize>),
+    Emit(usize),
+}
+
+/// The buffered strings of the stored parts of one exact span, by part.
+type Buffer<'b> = std::collections::BTreeMap<usize, &'b Vec<u32>>;
+
+/// One allomorph's grammar context and right-hand side while its machine is built.
+struct Env<'a, 'g> {
+    ctx: &'a RecipeCtx<'g>,
+    a: &'a AffixAllomorphDef,
+    acts: &'a [Act],
+}
+
+impl Env<'_, '_> {
+    fn run_step(&self, sk: &mut Sk, step: Step, at: usize, buffer: &Buffer, exact: bool) -> usize {
+        let (ctx, a, acts) = (self.ctx, self.a, self.acts);
+        match step {
+            Step::Read(i, faithful) => {
+                let mode = match faithful.map(|q| &acts[q]) {
+                    Some(Act::Copy {
+                        image: Some(table), ..
+                    }) => Mode::Image(sk.image(table)),
+                    Some(_) => Mode::Faithful,
+                    None => Mode::Discard,
+                };
+                match buffer.get(&i) {
+                    Some(w) => sk.read_string(ctx, w, at, mode),
+                    None => sk.part(ctx, &a.lhs[i].nodes, at, mode),
+                }
+            }
+            Step::Emit(p) => match &acts[p] {
+                Act::Ins(tokens) => sk.insert(at, tokens),
+                Act::Copy { part, image } => match buffer.get(part).filter(|_| exact) {
+                    Some(w) => sk.write_string(ctx, w, at, image.as_deref()),
+                    None => {
+                        let mode = image.as_deref().map_or(Mode::Emit, Mode::EmitImage);
+                        sk.part(ctx, &a.lhs[*part].nodes, at, mode)
+                    }
+                },
+            },
+        }
+    }
+}
+
 /// Builds the machine of one allomorph.
 pub fn recipe_t(ctx: &RecipeCtx, a: &AffixAllomorphDef) -> Result<Machine, Refusal> {
     let chosen = faithful_choice(a)?;
     let n = a.lhs.len();
-    // Action position of the faithful copy of each part.
+    let acts = actions(ctx, a)?;
+    // Action position of the faithful occurrence of each part.
     let mut faithful_at: Vec<Option<usize>> = vec![None; n];
     let mut ci = 0;
-    for (p, act) in a.rhs.iter().enumerate() {
-        if let OutputAction::Copy(PartRef::Input(k)) = act {
+    for (p, act) in acts.iter().enumerate() {
+        if let Act::Copy { part, .. } = act {
             if chosen[ci] {
-                faithful_at[*k as usize] = Some(p);
+                faithful_at[*part] = Some(p);
             }
             ci += 1;
         }
     }
+    let mut steps: Vec<Step> = Vec::new();
+    let mut next = 0;
+    for (i, fa) in faithful_at.iter().enumerate() {
+        match *fa {
+            Some(q) => {
+                steps.extend((next..q).map(Step::Emit));
+                next = q + 1;
+                steps.push(Step::Read(i, Some(q)));
+            }
+            None => steps.push(Step::Read(i, None)),
+        }
+    }
+    steps.extend((next..acts.len()).map(Step::Emit));
+
+    // Exact copies: a bounded part already read is written again from the stored tokens while the product of the stored parts' string counts stays under the cap.
+    let mut occurrences = vec![0usize; n];
+    for act in &acts {
+        if let Act::Copy { part, .. } = act {
+            occurrences[*part] += 1;
+        }
+    }
+    let mut strings: Vec<Option<Vec<Vec<u32>>>> = vec![None; n];
+    for (i, count) in occurrences.iter().enumerate() {
+        if *count > 1 {
+            strings[i] = pattern_strings(ctx, &a.lhs[i].nodes).map(|s| s.into_iter().collect());
+        }
+    }
+    let mut stored: BTreeSet<usize> = BTreeSet::new();
+    let mut product = 1usize;
+    let mut exact = vec![false; steps.len()];
+    let mut read = vec![false; n];
+    for (si, step) in steps.iter().enumerate() {
+        match *step {
+            Step::Read(i, _) => read[i] = true,
+            Step::Emit(p) => {
+                let Act::Copy { part, .. } = &acts[p] else {
+                    continue;
+                };
+                let Some(strs) = strings[*part].as_ref().filter(|_| read[*part]) else {
+                    continue;
+                };
+                let widened = if stored.contains(part) {
+                    product
+                } else {
+                    product.saturating_mul(strs.len())
+                };
+                if widened <= EXACT_CAP {
+                    stored.insert(*part);
+                    product = widened;
+                    exact[si] = true;
+                }
+            }
+        }
+    }
+    let span = if stored.is_empty() {
+        None
+    } else {
+        let first = steps
+            .iter()
+            .position(|s| matches!(s, Step::Read(i, _) if stored.contains(i)))
+            .expect("a stored part is read");
+        let last = (0..steps.len())
+            .rev()
+            .find(|&i| exact[i])
+            .expect("an exact copy");
+        Some((first, last))
+    };
+
+    let env = Env {
+        ctx,
+        a,
+        acts: &acts,
+    };
     let mut sk = Sk::default();
     let start = sk.state();
     let mut cur = start;
-    let mut next_action = 0;
-    let emit = |sk: &mut Sk, from: usize, upto: usize, next_action: &mut usize| -> usize {
-        let mut at = from;
-        for p in *next_action..upto {
-            match &a.rhs[p] {
-                OutputAction::InsertSegments { shape, .. } => {
-                    at = sk.insert(at, &insert_tokens(shape));
+    let none = Buffer::new();
+    let mut si = 0;
+    while si < steps.len() {
+        match span {
+            Some((first, last)) if si == first => {
+                let exit = sk.state();
+                let order: Vec<usize> = stored.iter().copied().collect();
+                let mut pick = vec![0usize; order.len()];
+                let empty = order
+                    .iter()
+                    .any(|&p| strings[p].as_ref().is_some_and(Vec::is_empty));
+                if !empty {
+                    'tuples: loop {
+                        let buffer: Buffer = order
+                            .iter()
+                            .zip(&pick)
+                            .map(|(&part, &k)| {
+                                (
+                                    part,
+                                    &strings[part].as_ref().expect("stored parts have strings")[k],
+                                )
+                            })
+                            .collect();
+                        let mut at = cur;
+                        for sj in first..=last {
+                            at = env.run_step(&mut sk, steps[sj], at, &buffer, exact[sj]);
+                        }
+                        sk.eps.push((at, exit));
+                        let mut d = order.len();
+                        loop {
+                            if d == 0 {
+                                break 'tuples;
+                            }
+                            d -= 1;
+                            pick[d] += 1;
+                            let len = strings[order[d]].as_ref().map_or(0, Vec::len);
+                            if pick[d] < len {
+                                break;
+                            }
+                            pick[d] = 0;
+                        }
+                    }
                 }
-                OutputAction::Copy(PartRef::Input(k)) => {
-                    // A non-faithful copy: any string of the part's token language.
-                    at = sk.part(ctx, &a.lhs[*k as usize].nodes, at, Mode::Emit);
-                }
-                _ => {}
+                cur = exit;
+                si = last + 1;
             }
-        }
-        *next_action = (*next_action).max(upto);
-        at
-    };
-    for (i, pattern) in a.lhs.iter().enumerate() {
-        match faithful_at[i] {
-            Some(q) => {
-                cur = emit(&mut sk, cur, q, &mut next_action);
-                next_action = q + 1;
-                cur = sk.part(ctx, &pattern.nodes, cur, Mode::Faithful);
+            _ => {
+                cur = env.run_step(&mut sk, steps[si], cur, &none, false);
+                si += 1;
             }
-            None => cur = sk.part(ctx, &pattern.nodes, cur, Mode::Discard),
         }
     }
-    cur = emit(&mut sk, cur, a.rhs.len(), &mut next_action);
     sk.finals[cur] = true;
     Ok(sk.finish(start))
 }

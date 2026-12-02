@@ -217,6 +217,24 @@ impl CascadeParts {
         self.bundles.private_rows(g)
     }
 
+    /// `(row, image)` of every closure row under `context`'s `Modify`; `Err(row)` names a row with no image.
+    pub(crate) fn modify_images(
+        &self,
+        g: &Grammar,
+        context: &pg_grammar::model::SimpleContext,
+    ) -> Result<Vec<(CharDefId, CharDefId)>, CharDefId> {
+        self.bundles.modify_images(g, context)
+    }
+
+    /// The closure row an `InsertContext` of `context` writes.
+    pub(crate) fn insert_row(
+        &self,
+        g: &Grammar,
+        context: &pg_grammar::model::SimpleContext,
+    ) -> Option<CharDefId> {
+        self.bundles.insert_row(g, context)
+    }
+
     /// The closure rows a `CharDef` or `Context` node matches; `None` for any other node.
     pub(crate) fn node_members(&self, g: &Grammar, node: &PatternNode) -> Option<Vec<CharDefId>> {
         self.bundles.node_members(g, node)

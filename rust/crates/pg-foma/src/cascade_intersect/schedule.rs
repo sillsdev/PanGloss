@@ -91,6 +91,15 @@ pub fn build_h(
                 .map(|&f| b.add_state(f))
                 .collect::<Result<_, _>>()?;
             let waiting = b.add_state(false)?;
+            let images: Vec<u32> = m
+                .images
+                .iter()
+                .map(|table| {
+                    let mut full = table.clone();
+                    full.resize(universe as usize, NfaBuilder::no_image());
+                    b.add_image(full)
+                })
+                .collect::<Result<_, _>>()?;
             let mut class_of = |b: &mut NfaBuilder, v: &Vec<u32>| -> Result<Input, BuildRefused> {
                 if let Some(&c) = sets.get(v) {
                     return Ok(Input::Class(c));
@@ -108,6 +117,7 @@ pub fn build_h(
                     Out::Eps => Output::Eps,
                     Out::Same => Output::Same,
                     Out::Tok(t) => Output::Tok(t),
+                    Out::Image(k) => Output::Image(images[k as usize]),
                 };
                 // The machine's own arcs, untagged: the state is already inside an application.
                 b.add_arc(states[a.from], input, output, states[a.to], &[], 0, 0)?;

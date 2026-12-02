@@ -32,6 +32,16 @@ pub enum Feature {
     InsertContext,
     PartialReduplication,
     FullReduplication,
+    /// A copy of a part between the faithful parts.
+    RedupBetween,
+    /// A copy of a part written before the part it copies.
+    RedupBeforeSource,
+    /// An interior rule that also holds a reduplicating allomorph.
+    RedupInInteriorRule,
+    /// A copy under a Modify of its source.
+    RedupModify,
+    /// Modify of the last segment of the stem.
+    ModifyLast,
     Reordering,
     NullAffix,
     TemplateOptionalSlot,
@@ -76,7 +86,7 @@ impl Feature {
         Feature::AlwaysEnforceFinalTemplates,
     ];
 
-    pub const ALL: [Feature; 49] = [
+    pub const ALL: [Feature; 54] = [
         Feature::RewriteSubstitute,
         Feature::RewriteDelete,
         Feature::RewriteInsert,
@@ -104,6 +114,11 @@ impl Feature {
         Feature::InsertContext,
         Feature::PartialReduplication,
         Feature::FullReduplication,
+        Feature::RedupBetween,
+        Feature::RedupBeforeSource,
+        Feature::RedupInInteriorRule,
+        Feature::RedupModify,
+        Feature::ModifyLast,
         Feature::Reordering,
         Feature::NullAffix,
         Feature::TemplateOptionalSlot,

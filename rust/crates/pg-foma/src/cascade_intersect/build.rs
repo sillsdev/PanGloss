@@ -55,6 +55,8 @@ pub struct Accounting {
     pub epsilon_only_tokens: usize,
     /// Interior-rule member sets that hold a closure row beyond the table (an id >= table.len()).
     pub private_member_sets: usize,
+    /// Image and `InsertContext` rows that gained an epsilon spelling because HC may drop the node.
+    pub epsilon_widened_rows: usize,
 }
 
 fn rule_parts(
@@ -272,10 +274,10 @@ pub fn build_cascade_within(
         epsilon_only_tokens: spelling.epsilon_only,
         ..Accounting::default()
     };
-    // The unit tokens a free copy may write: table rows, plus private rows once an earlier stratum's phonology can write them.
+    // The unit tokens a free copy may write: table rows, plus private rows once a rule can write them (phonology of an earlier stratum, or a Modify or InsertContext).
     let table_units: Arc<[u32]> = (0..table.len() as u32).collect();
     let all_units: Arc<[u32]> = (0..token_count).collect();
-    let mut earlier_phonology = false;
+    let mut earlier_phonology = phon::has_morphology_rows(g);
     let lex = build_lex(g, universe, meter)?;
     acct.root_allomorphs = lex.allomorphs;
     let mut layers = vec![lex.layer];
@@ -516,6 +518,14 @@ pub fn build_cascade_within(
     if over_layer_limit(layers.len()) {
         return Err(too_many_layers(layers.len() + 1));
     }
+    let widened = ctx.epsilon_rows.borrow().clone();
+    for t in &widened {
+        let forms = &mut spelling.forms[*t as usize];
+        if !forms.iter().any(Vec::is_empty) {
+            forms.insert(0, Vec::new());
+        }
+    }
+    acct.epsilon_widened_rows = widened.len();
     layers.push(build_repr(&spelling, &char_ids, universe, meter)?);
     names.push("Repr".to_string());
     acct.layers = layers.len();

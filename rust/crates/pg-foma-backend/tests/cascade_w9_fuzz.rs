@@ -1238,3 +1238,806 @@ fn a_rule_with_a_prefix_copy_and_an_infix_agrees_with_hc_at_every_max_apps() {
         }
     }
 }
+
+// Copies between the faithful parts (generalized Recipe T): plain HC on every word.
+
+/// HC's output for `root` split by `sizes` (`0` = the rest), written by `out` actions.
+fn apply_shape(root: &str, sizes: &[usize], out: &[&str]) -> Option<String> {
+    let chars: Vec<char> = root.chars().collect();
+    let fixed: usize = sizes.iter().sum();
+    let mut parts: Vec<String> = Vec::new();
+    let mut at = 0;
+    for &s in sizes {
+        let len = if s == 0 {
+            chars.len().checked_sub(fixed)?
+        } else {
+            s
+        };
+        if at + len > chars.len() {
+            return None;
+        }
+        parts.push(chars[at..at + len].iter().collect());
+        at += len;
+    }
+    if at != chars.len() {
+        return None;
+    }
+    Some(
+        out.iter()
+            .map(|a| match a.split_once(':') {
+                Some(("I", t)) => t.to_string(),
+                _ => parts[a[1..].parse::<usize>().unwrap()].clone(),
+            })
+            .collect(),
+    )
+}
+
+/// The words themselves and every one-edit variant over `segs`.
+fn neighbours_over(words: &[String], segs: &[char]) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    for w in words {
+        let c: Vec<char> = w.chars().collect();
+        out.insert(w.clone());
+        for i in 0..=c.len() {
+            for &s in segs {
+                let mut v = c.clone();
+                v.insert(i, s);
+                out.insert(v.into_iter().collect());
+            }
+            if i < c.len() {
+                let mut v = c.clone();
+                v.remove(i);
+                out.insert(v.into_iter().collect());
+                for &s in segs {
+                    let mut v = c.clone();
+                    v[i] = s;
+                    out.insert(v.into_iter().collect());
+                }
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+fn with_neighbours(words: &[String]) -> Vec<String> {
+    neighbours_over(words, &['a', 't', 'k', 's', 'i'])
+}
+
+/// One rule of `parts` and `out`, alone or beside a suffix and an infix rule; the roots' outputs, their suffixed forms and neighbours.
+fn grt_case(order: &str, parts: &[(i32, i32)], out: &[&str], roots: &[&str], extra: bool) -> usize {
+    let sizes: Vec<usize> = parts
+        .iter()
+        .map(|&(min, max)| if max == -1 { 0 } else { min as usize })
+        .collect();
+    let mut rules = vec![r(vec![sub(parts, out)], 1)];
+    if extra {
+        rules.push(r(vec![suffix("s")], 1));
+        rules.push(r(vec![infix()], 1));
+    }
+    let x = w9_xml(order, &rules, roots, &[]);
+    let mut seeds: Vec<String> = roots
+        .iter()
+        .filter_map(|root| apply_shape(root, &sizes, out))
+        .collect();
+    if extra {
+        let base = seeds.clone();
+        seeds.extend(base.iter().map(|w| format!("{w}s")));
+    }
+    let words = with_neighbours(&seeds);
+    let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+    agree(&x, &refs)
+}
+
+type GrtCase<'a> = (&'a str, Vec<(i32, i32)>, Vec<&'a str>, Vec<&'a str>);
+
+fn run_grt(cases: &[GrtCase], min_analysed: usize) {
+    for order in ["linear", "unordered"] {
+        for extra in [false, true] {
+            for (name, parts, out, roots) in cases {
+                let analysed = grt_case(order, parts, out, roots, extra);
+                assert!(
+                    analysed >= min_analysed,
+                    "{order} {name} extra={extra}: {analysed}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_copy_between_the_faithful_parts_agrees_with_hc() {
+    run_grt(
+        &[(
+            "0 1 i 1 2",
+            vec![ONE, ONE, ANY],
+            vec!["C0", "C1", "I:k", "C1", "C2"],
+            vec!["tak", "kit", "ta", "sakit"],
+        )],
+        2,
+    );
+}
+
+#[test]
+fn a_span_copied_between_agrees_with_hc() {
+    run_grt(
+        &[(
+            "0 1 2 i 1 2 3",
+            vec![ONE, ONE, ONE, ANY],
+            vec!["C0", "C1", "C2", "I:k", "C1", "C2", "C3"],
+            vec!["taki", "kits", "tak"],
+        )],
+        2,
+    );
+}
+
+#[test]
+fn inserts_around_a_between_copy_agree_with_hc() {
+    run_grt(
+        &[
+            (
+                "i 0 1 i 1 2",
+                vec![ONE, ONE, ANY],
+                vec!["I:ti", "C0", "C1", "I:k", "C1", "C2"],
+                vec!["tak", "kit", "ta"],
+            ),
+            (
+                "0 1 i 1 2 i",
+                vec![ONE, ONE, ANY],
+                vec!["C0", "C1", "I:k", "C1", "C2", "I:a"],
+                vec!["tak", "kit", "ta"],
+            ),
+        ],
+        2,
+    );
+}
+
+#[test]
+fn a_fully_bounded_word_copied_between_agrees_with_hc() {
+    run_grt(
+        &[(
+            "bounded 0 1 2 i 1 2 3",
+            vec![ONE, ONE, ONE, ONE],
+            vec!["C0", "C1", "C2", "I:k", "C1", "C2", "C3"],
+            vec!["taki", "kits", "tak", "takk"],
+        )],
+        2,
+    );
+}
+
+#[test]
+fn an_unbounded_copy_before_its_source_agrees_with_hc() {
+    run_grt(
+        &[
+            (
+                "1 i 0 i 1",
+                vec![(2, 2), ANY],
+                vec!["C1", "I:k", "C0", "I:a", "C1"],
+                vec!["tak", "kit", "taki"],
+            ),
+            (
+                "0 i 0",
+                vec![SOME],
+                vec!["C0", "I:a", "C0"],
+                vec!["tak", "kit"],
+            ),
+        ],
+        2,
+    );
+}
+
+fn boundary_xml(order: &str, rules: &[R], roots: &[&str]) -> String {
+    w9_xml(order, rules, roots, &[]).replace(
+        "</SegmentDefinitions></CharacterDefinitionTable>",
+        "</SegmentDefinitions><BoundaryDefinitions><BoundaryDefinition id=\"bnd\"><Representations>\
+<Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions></CharacterDefinitionTable>",
+    )
+}
+
+#[test]
+fn a_typed_boundary_inside_a_between_copy_is_written_like_hc() {
+    // The boundary left of the second part is copied with it: `t+a` then `+a`.
+    for order in ["linear", "unordered"] {
+        let rule = r(
+            vec![sub(&[ONE, ONE, ANY], &["C0", "C1", "I:s", "C1", "C2"])],
+            1,
+        );
+        let x = boundary_xml(order, &[rule], &["t+ak", "tak", "ta+k"]);
+        let seeds: Vec<String> = ["tasak", "t+asak", "tas+ak", "t+as+ak", "tasa+k", "ta+sa+k"]
+            .map(String::from)
+            .to_vec();
+        let words = neighbours_over(&seeds, &['a', 't', 'k', 's', '+']);
+        let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+        let analysed = agree(&x, &refs);
+        assert!(analysed >= 3, "{order}: {analysed}");
+    }
+}
+
+/// The rule with an interior infix allomorph and an edge reduplication allomorph, and the ids of `(rule, allomorph)` placed where.
+fn infix_and_redup(order: &str, max_apps: u32) -> (String, Accounting) {
+    let rule = r(vec![infix(), sub(&[SOME], &["C0", "C0"])], max_apps);
+    let xml = w9_xml(order, &[rule], &["ta", "tak", "ka", "sa"], &[]);
+    let grammar = load_checked(&xml);
+    let mut meter = BuildMeter::default_limits();
+    let (_, acct) =
+        build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
+    (xml, acct)
+}
+
+#[test]
+fn an_edge_redup_allomorph_of_an_interior_rule_stays_in_the_zone() {
+    let (xml, acct) = infix_and_redup("unordered", 1);
+    assert!(acct.zone_allomorphs.contains(&(MRuleId(0), 1)), "{acct:?}");
+    assert!(!acct.h_allomorphs.contains(&(MRuleId(0), 1)), "{acct:?}");
+    assert!(acct.h_allomorphs.contains(&(MRuleId(0), 0)), "{acct:?}");
+    let n = agree(
+        &xml,
+        &[
+            "ta", "tsa", "tata", "tsatsa", "tatsa", "tak", "tsak", "takak", "sasa", "ksa",
+        ],
+    );
+    assert!(n >= 4, "{n}");
+}
+
+#[test]
+fn an_edge_redup_allomorph_of_an_interior_linear_rule_agrees_with_hc() {
+    let (xml, acct) = infix_and_redup("linear", 2);
+    assert!(acct.zone_allomorphs.is_empty(), "{acct:?}");
+    assert!(acct.h_allomorphs.contains(&(MRuleId(0), 1)), "{acct:?}");
+    // The infix then the copy, the copy then the infix, and the copy twice.
+    let n = agree(
+        &xml,
+        &[
+            "ta", "tsa", "tata", "tsatsa", "tatsa", "tsata", "tatata", "tak", "tsak", "taktak",
+            "tsaktsak", "tsaktak", "taktsak", "sasa", "sasasa", "ksa",
+        ],
+    );
+    assert!(n >= 4, "{n}");
+}
+
+/// `C0 C1 I:s C1 C2` over a middle part of exactly `len` units: the copy of part 1 lies between the faithful parts.
+fn exact_xml(len: i32) -> String {
+    w9_xml(
+        "linear",
+        &[r(
+            vec![sub(
+                &[ONE, (len, len), ANY],
+                &["C0", "C1", "I:s", "C1", "C2"],
+            )],
+            1,
+        )],
+        &["takiis"],
+        &[],
+    )
+}
+
+fn proposal_of(xml: &str, word: &str) -> (bool, usize) {
+    let grammar = load_checked(xml);
+    let morpher = Morpher::new(grammar, 2_000_000);
+    let mut meter = BuildMeter::default_limits();
+    let (layers, _) = build_cascade(grammar, false, &mut meter).unwrap();
+    let got = CascadeAnalyzer::new(layers).analyze(grammar, &morpher, word);
+    (got.proposal.empty, got.analyses.len())
+}
+
+#[test]
+fn the_exact_copy_rejects_a_copy_that_differs_from_its_source() {
+    // Root `takiis`: parts `t`, `ak`, `iis`; the copy of `ak` is one of 25 strings.
+    let x = exact_xml(2);
+    assert_eq!(proposal_of(&x, "taksakiis"), (false, 1));
+    assert_eq!(proposal_of(&x, "taksikiis"), (true, 0));
+    assert_eq!(proposal_of(&x, "taksaaiis"), (true, 0));
+}
+
+#[test]
+fn a_copy_above_the_buffer_cap_falls_back_to_free() {
+    // Four units over five segments is 625 strings, above the cap: the copy is any four units.
+    let x = exact_xml(4);
+    assert_eq!(proposal_of(&x, "takiisakiis"), (false, 1));
+    assert_eq!(
+        proposal_of(&x, "takiisakiks"),
+        (false, 0),
+        "free copy proposes, HC rejects"
+    );
+}
+
+#[test]
+fn a_between_copy_in_a_later_stratum_reads_a_private_row() {
+    for order in ["linear", "unordered"] {
+        let rule = one_rule(
+            vec![one_sub(
+                vec![part(1, 1, "ncAny"), part(1, 1, "ncX"), part(0, -1, "ncAny")],
+                vec!["C0", "C1", "I:s", "C1", "C2"],
+            )],
+            1,
+        );
+        let x = private_row_two_strata(order, vec![rule]);
+        let seeds: Vec<String> = ["tksk", "tkskt", "tkskk"].map(String::from).to_vec();
+        let words = with_neighbours(&seeds);
+        let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+        assert!(agree(&x, &refs) >= 2, "{order}");
+        // The tag is in the pins: the analysis is not kept by a fall-back.
+        let grammar = load_checked(&x);
+        let morpher = Morpher::new(grammar, 2_000_000);
+        let mut meter = BuildMeter::default_limits();
+        let (layers, _) = build_cascade(grammar, false, &mut meter).unwrap();
+        let got = CascadeAnalyzer::new(layers).analyze(grammar, &morpher, "tksk");
+        assert!(got.proposal.rules.contains(&MRuleId(0)), "{order}");
+    }
+}
+
+// Modify image arcs: a table with a length feature, where some images have no written form.
+
+/// Segments: `t`/`T`, `k`/`K` (short and long), `s` (no long counterpart), `a`.
+const LNG_SEGMENTS: [(&str, &str, &str, &str, &str); 6] = [
+    ("t", "P", "M", "C", "M"),
+    ("T", "P", "P", "C", "M"),
+    ("k", "P", "M", "D", "M"),
+    ("K", "P", "P", "D", "M"),
+    ("s", "P", "M", "C", "P"),
+    ("a", "M", "M", "V", "M"),
+];
+
+struct LngSub {
+    parts: Vec<(i32, i32, &'static str)>,
+    /// `C0`, `I:s`, `M1:class` (Modify part 1 by `class`), `A1:class` (the same with an alpha variable on the length feature), `X:class` (InsertContext).
+    out: Vec<&'static str>,
+}
+
+struct LngRule {
+    subs: Vec<LngSub>,
+    max_apps: u32,
+}
+
+struct LngStratum {
+    order: &'static str,
+    rules: Vec<LngRule>,
+    /// Rules (indices into `rules`) reached only through a template slot.
+    slots: Vec<usize>,
+    entries: Vec<&'static str>,
+    prules: Vec<&'static str>,
+}
+
+fn lng_sub(parts: Vec<(i32, i32, &'static str)>, out: Vec<&'static str>) -> LngSub {
+    LngSub { parts, out }
+}
+
+fn lng_rule(subs: Vec<LngSub>, max_apps: u32) -> LngRule {
+    LngRule { subs, max_apps }
+}
+
+fn lng_stratum(order: &'static str, rules: Vec<LngRule>, entries: &[&'static str]) -> LngStratum {
+    LngStratum {
+        order,
+        rules,
+        slots: Vec::new(),
+        entries: entries.to_vec(),
+        prules: Vec::new(),
+    }
+}
+
+fn lng_xml(strata: &[LngStratum], prules: &[String]) -> String {
+    let mut x = String::from(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?><HermitCrabInput><Language><Name>named</Name>\
+<PartsOfSpeech><PartOfSpeech id=\"posV\"><Name>v</Name></PartOfSpeech></PartsOfSpeech><PhonologicalFeatureSystem>",
+    );
+    for (f, symbols) in [
+        ("fc", [("P", "+"), ("M", "-")].as_slice()),
+        ("fl", [("P", "+"), ("M", "-")].as_slice()),
+        ("fp", [("C", "c"), ("D", "d"), ("V", "v")].as_slice()),
+        ("ff", [("P", "+"), ("M", "-")].as_slice()),
+    ] {
+        let syms: String = symbols
+            .iter()
+            .map(|(id, text)| format!("<Symbol id=\"{f}{id}\">{text}</Symbol>"))
+            .collect();
+        x += &format!(
+            "<SymbolicFeature id=\"{f}\"><Name>{f}</Name><Symbols>{syms}</Symbols></SymbolicFeature>"
+        );
+    }
+    x += "</PhonologicalFeatureSystem><CharacterDefinitionTable id=\"t1\"><Name>t1</Name><SegmentDefinitions>";
+    for (i, (rep, c, l, p, fr)) in LNG_SEGMENTS.iter().enumerate() {
+        x += &format!(
+            "<SegmentDefinition id=\"c{i}\"><Representations><Representation>{rep}</Representation></Representations>\
+<FeatureValue feature=\"fc\" symbolValues=\"fc{c}\" /><FeatureValue feature=\"fl\" symbolValues=\"fl{l}\" />\
+<FeatureValue feature=\"fp\" symbolValues=\"fp{p}\" /><FeatureValue feature=\"ff\" symbolValues=\"ff{fr}\" /></SegmentDefinition>"
+        );
+    }
+    x += "</SegmentDefinitions></CharacterDefinitionTable><NaturalClasses><FeatureNaturalClass id=\"ncAny\"><Name>Any</Name></FeatureNaturalClass>\
+<FeatureNaturalClass id=\"ncLong\"><Name>Long</Name><FeatureValue feature=\"fl\" symbolValues=\"flP\" /></FeatureNaturalClass>\
+<FeatureNaturalClass id=\"ncShort\"><Name>Short</Name><FeatureValue feature=\"fl\" symbolValues=\"flM\" /></FeatureNaturalClass>\
+<FeatureNaturalClass id=\"ncCons\"><Name>Cons</Name><FeatureValue feature=\"fc\" symbolValues=\"fcP\" /></FeatureNaturalClass>\
+<SegmentNaturalClass id=\"ncTS\"><Name>TS</Name><Segment segment=\"c1\" /><Segment segment=\"c4\" /></SegmentNaturalClass>\
+</NaturalClasses><PhonologicalRuleDefinitions>";
+    x += &prules.concat();
+    x += "</PhonologicalRuleDefinitions><Strata>";
+    let (mut next_rule, mut next_entry) = (0, 0);
+    for s in strata {
+        let ids: Vec<String> = (0..s.rules.len())
+            .map(|k| format!("mr{}", next_rule + k))
+            .collect();
+        let listed: Vec<String> = (0..s.rules.len())
+            .filter(|k| !s.slots.contains(k))
+            .map(|k| ids[k].clone())
+            .collect();
+        x += &format!(
+            "<Stratum characterDefinitionTable=\"t1\" morphologicalRuleOrder=\"{}\" morphologicalRules=\"{}\" phonologicalRules=\"{}\"><Name>S</Name><MorphologicalRuleDefinitions>",
+            s.order,
+            listed.join(" "),
+            s.prules.join(" ")
+        );
+        for (k, rule) in s.rules.iter().enumerate() {
+            let id = &ids[k];
+            x += &format!(
+                "<MorphologicalRule id=\"{id}\" requiredPartsOfSpeech=\"posV\" outputPartOfSpeech=\"posV\" multipleApplication=\"{}\"><Name>{id}</Name><MorphologicalSubrules>",
+                rule.max_apps
+            );
+            for (j, sb) in rule.subs.iter().enumerate() {
+                let parts: String = sb
+                    .parts
+                    .iter()
+                    .enumerate()
+                    .map(|(pi, (min, max, class))| {
+                        format!(
+                            "<PhoneticSequence id=\"{id}s{j}p{pi}\"><OptionalSegmentSequence min=\"{min}\" max=\"{max}\"><SimpleContext naturalClass=\"{class}\" /></OptionalSegmentSequence></PhoneticSequence>"
+                        )
+                    })
+                    .collect();
+                let mut alpha = false;
+                let out: String = sb
+                    .out
+                    .iter()
+                    .map(|a| match a.split_once(':') {
+                        Some(("I", t)) => format!(
+                            "<InsertSegments><PhoneticShape>{t}</PhoneticShape></InsertSegments>"
+                        ),
+                        Some(("X", class)) => format!(
+                            "<InsertSimpleContext><SimpleContext naturalClass=\"{class}\" /></InsertSimpleContext>"
+                        ),
+                        Some((m, class)) if m.starts_with('M') => format!(
+                            "<ModifyFromInput index=\"{id}s{j}p{}\"><SimpleContext naturalClass=\"{class}\" /></ModifyFromInput>",
+                            &m[1..]
+                        ),
+                        Some((m, class)) => {
+                            alpha = true;
+                            format!(
+                                "<ModifyFromInput index=\"{id}s{j}p{}\"><SimpleContext naturalClass=\"{class}\"><AlphaVariables><AlphaVariable variableFeature=\"varA\" /></AlphaVariables></SimpleContext></ModifyFromInput>",
+                                &m[1..]
+                            )
+                        }
+                        None => format!("<CopyFromInput index=\"{id}s{j}p{}\" />", &a[1..]),
+                    })
+                    .collect();
+                let variables = if alpha {
+                    "<VariableFeatures><VariableFeature id=\"varA\" name=\"a\" phonologicalFeature=\"fl\" /></VariableFeatures>"
+                } else {
+                    ""
+                };
+                x += &format!(
+                    "<MorphologicalSubrule id=\"{id}s{j}\"><MorphologicalInput>{parts}</MorphologicalInput><MorphologicalOutput>{out}</MorphologicalOutput>{variables}</MorphologicalSubrule>"
+                );
+            }
+            x += &format!(
+                "</MorphologicalSubrules><MorphemeId>M{id}</MorphemeId></MorphologicalRule>"
+            );
+        }
+        x += "</MorphologicalRuleDefinitions>";
+        if !s.slots.is_empty() {
+            x += "<AffixTemplates><AffixTemplate><Name>t</Name>";
+            for k in &s.slots {
+                x += &format!(
+                    "<Slot optional=\"true\" morphologicalRules=\"{}\"><Name>s{k}</Name></Slot>",
+                    ids[*k]
+                );
+            }
+            x += "</AffixTemplate></AffixTemplates>";
+        }
+        x += "<LexicalEntries>";
+        for text in &s.entries {
+            x += &format!(
+                "<LexicalEntry id=\"e{next_entry}\" partOfSpeech=\"posV\"><Allomorphs><Allomorph id=\"e{next_entry}a\"><PhoneticShape>{text}</PhoneticShape></Allomorph></Allomorphs><MorphemeId>Re{next_entry}</MorphemeId></LexicalEntry>"
+            );
+            next_entry += 1;
+        }
+        x += "</LexicalEntries></Stratum>";
+        next_rule += s.rules.len();
+    }
+    x += "</Strata></Language></HermitCrabInput>";
+    x
+}
+
+/// The last consonant of each root made long, `s` having no long form.
+fn long_last(roots: &[&str]) -> Vec<String> {
+    roots
+        .iter()
+        .map(|root| {
+            let mut c: Vec<char> = root.chars().collect();
+            match c.pop() {
+                Some('t') => c.push('T'),
+                Some('k') => c.push('K'),
+                Some('s') => {}
+                Some(x) => c.push(x),
+                None => {}
+            }
+            c.into_iter().collect()
+        })
+        .collect()
+}
+
+const LNG: [char; 6] = ['t', 'T', 'k', 'K', 's', 'a'];
+
+fn lng_agree(xml: &str, seeds: &[String]) -> usize {
+    let words = neighbours_over(seeds, &LNG);
+    let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+    agree(xml, &refs)
+}
+
+fn modify_last() -> LngRule {
+    lng_rule(
+        vec![lng_sub(
+            vec![(0, -1, "ncAny"), (1, 1, "ncCons")],
+            vec!["C0", "M1:ncLong"],
+        )],
+        1,
+    )
+}
+
+/// The pins the cascade proposes for `word`.
+fn pinned_rules(xml: &str, word: &str) -> Vec<MRuleId> {
+    let grammar = load_checked(xml);
+    let morpher = Morpher::new(grammar, 2_000_000);
+    let mut meter = BuildMeter::default_limits();
+    let (layers, _) =
+        build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
+    CascadeAnalyzer::new(layers)
+        .analyze(grammar, &morpher, word)
+        .proposal
+        .rules
+}
+
+const LNG_ROOTS: [&str; 6] = ["tat", "tas", "tak", "kat", "ta", "taK"];
+
+#[test]
+fn the_last_segment_modified_agrees_with_hc() {
+    for order in ["linear", "unordered"] {
+        let x = lng_xml(&[lng_stratum(order, vec![modify_last()], &LNG_ROOTS)], &[]);
+        let mut seeds = long_last(&LNG_ROOTS);
+        seeds.extend(LNG_ROOTS.map(String::from));
+        let n = lng_agree(&x, &seeds);
+        // `tas` becomes a node HC spells as nothing: the written form is `ta`.
+        assert!(n >= 6, "{order}: {n}");
+        assert!(pinned_rules(&x, "taT").contains(&MRuleId(0)), "{order}");
+        assert!(pinned_rules(&x, "ta").contains(&MRuleId(0)), "{order}");
+    }
+}
+
+#[test]
+fn a_modify_then_an_infix_reads_the_image_row() {
+    // `tas` -> `ta` + a long `s` no segment spells; the truncation of a long consonant reads that row.
+    for order in ["linear", "unordered"] {
+        let trunc_long = lng_rule(
+            vec![lng_sub(
+                vec![(0, -1, "ncAny"), (1, 1, "ncLong")],
+                vec!["C0"],
+            )],
+            1,
+        );
+        let infix = lng_rule(
+            vec![lng_sub(
+                vec![(1, 1, "ncAny"), (1, -1, "ncAny")],
+                vec!["C0", "I:k", "C1"],
+            )],
+            1,
+        );
+        let x = lng_xml(
+            &[lng_stratum(
+                order,
+                vec![modify_last(), trunc_long, infix],
+                &["tas", "tak", "taT", "kas"],
+            )],
+            &[],
+        );
+        let seeds: Vec<String> = [
+            "ta", "tak", "tK", "tkak", "tkaK", "tka", "tT", "taK", "kka", "kaK",
+        ]
+        .map(String::from)
+        .to_vec();
+        let n = lng_agree(&x, &seeds);
+        assert!(n >= 6, "{order}: {n}");
+        let pins = pinned_rules(&x, "ta");
+        assert!(
+            pins.contains(&MRuleId(0)) && pins.contains(&MRuleId(1)),
+            "{order}: {pins:?}"
+        );
+        if order == "unordered" {
+            let grammar = load_checked(&x);
+            let mut meter = BuildMeter::default_limits();
+            let (_, acct) = build_cascade(grammar, false, &mut meter).unwrap();
+            assert_eq!(acct.a_s, vec![(0, 3, 3)]);
+        }
+    }
+}
+
+#[test]
+fn a_modify_in_a_template_slot_agrees_with_hc() {
+    for order in ["linear", "unordered"] {
+        let mut s = lng_stratum(order, vec![modify_last()], &LNG_ROOTS);
+        s.slots = vec![0];
+        let x = lng_xml(&[s], &[]);
+        let mut seeds = long_last(&LNG_ROOTS);
+        seeds.extend(LNG_ROOTS.map(String::from));
+        let n = lng_agree(&x, &seeds);
+        assert!(n >= 6, "{order}: {n}");
+    }
+}
+
+#[test]
+fn a_modify_that_changes_nothing_is_still_tagged() {
+    for order in ["linear", "unordered"] {
+        let x = lng_xml(
+            &[lng_stratum(order, vec![modify_last()], &["taT", "taK"])],
+            &[],
+        );
+        let n = lng_agree(&x, &["taT".to_string(), "taK".to_string()]);
+        assert!(n >= 2, "{order}: {n}");
+        assert!(pinned_rules(&x, "taT").contains(&MRuleId(0)), "{order}");
+    }
+}
+
+#[test]
+fn a_segment_class_modify_whose_image_no_member_spells_is_dropped_like_hc() {
+    // Image of `a` under {T, s}: the row of `t`, which neither member spells.
+    for order in ["linear", "unordered"] {
+        let modify = lng_rule(
+            vec![lng_sub(
+                vec![(0, -1, "ncAny"), (1, 1, "ncAny")],
+                vec!["C0", "M1:ncTS"],
+            )],
+            1,
+        );
+        let x = lng_xml(
+            &[lng_stratum(
+                order,
+                vec![modify],
+                &["ta", "tat", "tas", "kaK"],
+            )],
+            &[],
+        );
+        let seeds: Vec<String> = ["t", "taT", "kaK", "ta", "tat", "k"]
+            .map(String::from)
+            .to_vec();
+        let n = lng_agree(&x, &seeds);
+        assert!(n >= 3, "{order}: {n}");
+        let grammar = load_checked(&x);
+        let mut meter = BuildMeter::default_limits();
+        let (_, acct) = build_cascade(grammar, false, &mut meter).unwrap();
+        assert!(acct.epsilon_widened_rows > 0, "{order} {acct:?}");
+    }
+}
+
+#[test]
+fn a_modify_with_an_alpha_variable_agrees_with_hc() {
+    for order in ["linear", "unordered"] {
+        let modify = lng_rule(
+            vec![lng_sub(
+                vec![(0, -1, "ncAny"), (1, 1, "ncCons")],
+                vec!["C0", "A1:ncLong"],
+            )],
+            1,
+        );
+        let x = lng_xml(&[lng_stratum(order, vec![modify], &LNG_ROOTS)], &[]);
+        let mut seeds: Vec<String> = LNG_ROOTS.map(String::from).to_vec();
+        seeds.extend(long_last(&LNG_ROOTS));
+        let n = lng_agree(&x, &seeds);
+        assert!(n >= 4, "{order}: {n}");
+    }
+}
+
+#[test]
+fn a_modify_in_a_grammar_without_phonology_spells_its_image() {
+    let x = lng_xml(&[lng_stratum("linear", vec![modify_last()], &["tat"])], &[]);
+    let grammar = load_checked(&x);
+    assert!(grammar.prules.is_empty());
+    assert!(check_all(grammar, false).is_empty());
+    let n = lng_agree(&x, &["taT".to_string(), "tat".to_string()]);
+    assert!(n >= 2, "{n}");
+}
+
+#[test]
+fn a_modify_image_feeds_a_later_stratum_rewrite() {
+    for order in ["linear", "unordered"] {
+        let x = lng_xml(
+            &[
+                lng_stratum(order, vec![modify_last()], &["tat", "tas", "tak"]),
+                LngStratum {
+                    order: "linear",
+                    rules: vec![],
+                    slots: vec![],
+                    entries: vec![],
+                    prules: vec!["prL"],
+                },
+            ],
+            &[rewrite_rule("prL", "ncLong", "ncShort")],
+        );
+        let seeds: Vec<String> = ["tat", "tas", "tak", "ta", "taT", "taK"]
+            .map(String::from)
+            .to_vec();
+        let n = lng_agree(&x, &seeds);
+        assert!(n >= 3, "{order}: {n}");
+    }
+}
+
+#[test]
+fn modify_on_a_featureless_table_and_unbounded_reordering_stay_refused_by_name() {
+    let strip = |xml: &str| {
+        let mut out = String::new();
+        let mut rest = xml;
+        while let Some(i) = rest.find("<FeatureValue ") {
+            out.push_str(&rest[..i]);
+            let j = rest[i..].find("/>").expect("closed") + 2;
+            rest = &rest[i + j..];
+        }
+        out.push_str(rest);
+        out
+    };
+    let x = strip(&lng_xml(
+        &[lng_stratum("linear", vec![modify_last()], &["tat"])],
+        &[],
+    ));
+    let g = load_checked(&x);
+    let text: Vec<String> = check_all(g, false).iter().map(|r| r.text()).collect();
+    assert!(
+        text.iter()
+            .any(|t| t.contains("class Modify without feature lanes")),
+        "{text:?}"
+    );
+    let reorder_unb = w9_xml(
+        "linear",
+        &[r(vec![sub(&[SOME, SOME], &["C1", "C0"])], 1)],
+        &["ta"],
+        &[],
+    );
+    let g = load_checked(&reorder_unb);
+    let text: Vec<String> = check_all(g, false).iter().map(|r| r.text()).collect();
+    assert!(
+        text.iter().any(|t| t.contains("reordered unbounded parts")),
+        "{text:?}"
+    );
+}
+
+#[test]
+fn a_copy_under_modify_writes_the_image_of_its_source() {
+    // `C0 C1 M1 C2`: part 1 is read once and written twice, the second time through the image.
+    let long = |c: char| match c {
+        't' => Some('T'),
+        'k' => Some('K'),
+        'T' | 'K' => Some(c),
+        _ => None,
+    };
+    for order in ["linear", "unordered"] {
+        let rule = lng_rule(
+            vec![lng_sub(
+                vec![(1, 1, "ncCons"), (1, 1, "ncAny"), (0, -1, "ncAny")],
+                vec!["C0", "C1", "M1:ncLong", "C2"],
+            )],
+            1,
+        );
+        let roots = ["tka", "tta", "kts", "tkak", "tat"];
+        let x = lng_xml(&[lng_stratum(order, vec![rule], &roots)], &[]);
+        let seeds: Vec<String> = roots
+            .iter()
+            .map(|root| {
+                let c: Vec<char> = root.chars().collect();
+                let image: String = long(c[1]).into_iter().collect();
+                format!(
+                    "{}{}{}{}",
+                    c[0],
+                    c[1],
+                    image,
+                    c[2..].iter().collect::<String>()
+                )
+            })
+            .collect();
+        let n = lng_agree(&x, &seeds);
+        assert!(n >= 3, "{order}: {n}");
+    }
+}

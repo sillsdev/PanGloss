@@ -58,6 +58,19 @@ impl RhsUpdate {
     }
 }
 
+/// `base` with a `Modify`'s pins written over it and its alpha lanes left unconstrained: the row the closure interns.
+fn modified_row(base: &[u64], pins: &[(usize, u64)], alpha: &[usize], type_lane: usize) -> Vec<u64> {
+    let mut row = base.to_vec();
+    for &(lane, bits) in pins {
+        row[lane] = bits;
+    }
+    for &lane in alpha {
+        row[lane] = 0;
+    }
+    row[type_lane] = TYPE_SEGMENT_BITS;
+    row
+}
+
 impl IntermediateBundles {
     fn empty(table: TableId, next_id: u32) -> Self {
         Self {
@@ -176,15 +189,7 @@ impl IntermediateBundles {
                 result.intern(update.apply(&base, type_lane), rule)?;
             }
             for (pins, alpha) in &modifies {
-                let mut row = base.clone();
-                for &(lane, bits) in pins {
-                    row[lane] = bits;
-                }
-                for &lane in alpha {
-                    row[lane] = 0;
-                }
-                row[type_lane] = TYPE_SEGMENT_BITS;
-                result.intern(row, first_rule)?;
+                result.intern(modified_row(&base, pins, alpha, type_lane), first_rule)?;
             }
         }
         result.evidence.widened_alpha_outputs +=
@@ -294,19 +299,53 @@ impl IntermediateBundles {
             let base = self.rows[next].1.clone();
             next += 1;
             for (pins, alpha) in &modifies {
-                let mut row = base.clone();
-                for &(lane, bits) in pins {
-                    row[lane] = bits;
-                }
-                for &lane in alpha {
-                    row[lane] = 0;
-                }
-                row[type_lane] = TYPE_SEGMENT_BITS;
-                self.intern(row, rule)?;
+                self.intern(modified_row(&base, pins, alpha, type_lane), rule)?;
             }
         }
         self.evidence.morphology_rows = self.rows.len() - self.evidence.attested_rows;
         Ok(())
+    }
+
+    /// `(row, image)` for every closure row under `context`'s `Modify`; `Err(row)` names a row whose image the closure lacks.
+    pub(crate) fn modify_images(
+        &self,
+        g: &Grammar,
+        context: &pg_grammar::model::SimpleContext,
+    ) -> Result<Vec<(CharDefId, CharDefId)>, CharDefId> {
+        let width = g.phon_features.len();
+        let type_lane = g.phon_features.type_flat().0 as usize;
+        let pins: Vec<_> = pg_rules::morph::ctx_pins(g, self.table, context)
+            .into_iter()
+            .filter(|(lane, _)| *lane < width)
+            .collect();
+        let alpha: Vec<usize> = context.vars.iter().map(|var| var.feature.0 as usize).collect();
+        self.rows
+            .iter()
+            .map(|(id, base)| {
+                self.interned
+                    .get(&modified_row(base, &pins, &alpha, type_lane))
+                    .map(|image| (*id, *image))
+                    .ok_or(*id)
+            })
+            .collect()
+    }
+
+    /// The closure row an `InsertContext` writes.
+    pub(crate) fn insert_row(
+        &self,
+        g: &Grammar,
+        context: &pg_grammar::model::SimpleContext,
+    ) -> Option<CharDefId> {
+        let width = g.phon_features.len();
+        let type_lane = g.phon_features.type_flat().0 as usize;
+        let mut row = vec![0; width];
+        for (lane, bits) in pg_rules::morph::ctx_pins(g, self.table, context) {
+            if lane < width {
+                row[lane] = bits;
+            }
+        }
+        row[type_lane] = TYPE_SEGMENT_BITS;
+        self.interned.get(&row).copied()
     }
 
     /// The row's token id, retaining it as a new private row when no row has its lanes.

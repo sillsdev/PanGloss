@@ -54,6 +54,11 @@ impl Plan {
                 | Feature::Infix
                 | Feature::BoundedTruncation
                 | Feature::Reordering
+                | Feature::RedupBetween
+                | Feature::RedupBeforeSource
+                | Feature::RedupInInteriorRule
+                | Feature::RedupModify
+                | Feature::ModifyLast
         ) || (redup_round
             && matches!(
                 primary,
@@ -87,7 +92,14 @@ impl Plan {
         }
         let interior_only = matches!(
             primary,
-            Feature::Infix | Feature::BoundedTruncation | Feature::Reordering
+            Feature::Infix
+                | Feature::BoundedTruncation
+                | Feature::Reordering
+                | Feature::RedupBetween
+                | Feature::RedupBeforeSource
+                | Feature::RedupInInteriorRule
+                | Feature::RedupModify
+                | Feature::ModifyLast
         );
         // An interior rule may read a closure row an earlier stratum's phonology made.
         if interior_only {
@@ -635,6 +647,121 @@ impl<'a> Builder<'a> {
                     "",
                 )
             }
+            Shape::RedupBetween => {
+                interior = true;
+                feats.push(Feature::RedupBetween);
+                let (pc, pv, rest) = (self.next("pc"), self.next("pv"), self.next("rest"));
+                let cc = self.class(Role::Cons, &mut feats);
+                let vc = self.class(Role::Vowel, &mut feats);
+                let t = self.text(1);
+                self.sub(
+                    &format!(
+                        "{}{}{}",
+                        seq_one(&pc, &cc),
+                        seq_one(&pv, &vc),
+                        seq_star(&rest, "ncAny")
+                    ),
+                    &ia,
+                    &format!(
+                        "{}{}{}{}{}",
+                        copy(&pc),
+                        copy(&pv),
+                        ins(&t),
+                        copy(&pv),
+                        copy(&rest)
+                    ),
+                    "",
+                )
+            }
+            Shape::RedupBeforeSource => {
+                interior = true;
+                feats.push(Feature::RedupBeforeSource);
+                let (pc, pv, rest) = (self.next("pc"), self.next("pv"), self.next("rest"));
+                let cc = self.class(Role::Cons, &mut feats);
+                let vc = self.class(Role::Vowel, &mut feats);
+                let t = self.text(1);
+                self.sub(
+                    &format!(
+                        "{}{}{}",
+                        seq_one(&pc, &cc),
+                        seq_one(&pv, &vc),
+                        seq_star(&rest, "ncAny")
+                    ),
+                    &ia,
+                    &format!(
+                        "{}{}{}{}{}",
+                        copy(&pv),
+                        ins(&t),
+                        copy(&pc),
+                        copy(&pv),
+                        copy(&rest)
+                    ),
+                    "",
+                )
+            }
+            Shape::RedupInInteriorRule => {
+                interior = true;
+                feats.extend([Feature::RedupInInteriorRule, Feature::Infix]);
+                let rest = self.next("rest");
+                let c = self.class(Role::Cons, &mut feats);
+                let t = self.text(2);
+                let s2 = self.next("stem");
+                let infix = self.sub(
+                    &format!("{}{}", seq_one(&stem, &c), seq_any(&rest, 1)),
+                    &ia,
+                    &format!("{}{}{}", copy(&stem), ins(&t), copy(&rest)),
+                    "",
+                );
+                let redup = self.sub(
+                    &seq_any(&s2, 1),
+                    &ia,
+                    &format!("{}{}", copy(&s2), copy(&s2)),
+                    "",
+                );
+                format!("{infix}{redup}")
+            }
+            Shape::RedupModify => {
+                interior = true;
+                feats.extend([Feature::RedupModify, Feature::Modify]);
+                let (pc, pv, rest) = (self.next("pc"), self.next("pv"), self.next("rest"));
+                let cc = self.class(Role::Cons, &mut feats);
+                let vc = self.class(Role::Vowel, &mut feats);
+                let image = self.class(Role::BackVowel, &mut feats);
+                self.sub(
+                    &format!(
+                        "{}{}{}",
+                        seq_one(&pc, &cc),
+                        seq_one(&pv, &vc),
+                        seq_star(&rest, "ncAny")
+                    ),
+                    &ia,
+                    &format!(
+                        "{}{}<ModifyFromInput index=\"{pv}\">{}</ModifyFromInput>{}",
+                        copy(&pc),
+                        copy(&pv),
+                        sc(&image),
+                        copy(&rest)
+                    ),
+                    "",
+                )
+            }
+            Shape::ModifyLast => {
+                interior = true;
+                feats.extend([Feature::ModifyLast, Feature::Modify]);
+                let (rest, last) = (self.next("rest"), self.next("last"));
+                let cc = self.class(Role::Cons, &mut feats);
+                let image = self.class(Role::Fric, &mut feats);
+                self.sub(
+                    &format!("{}{}", seq_star(&rest, "ncAny"), seq_one(&last, &cc)),
+                    &ia,
+                    &format!(
+                        "{}<ModifyFromInput index=\"{last}\">{}</ModifyFromInput>",
+                        copy(&rest),
+                        sc(&image)
+                    ),
+                    "",
+                )
+            }
             Shape::Reorder => {
                 interior = true;
                 feats.push(Feature::Reordering);
@@ -784,6 +911,16 @@ enum Shape {
     FullRedupInsert,
     /// `ins stem stem`: an affix and a copy before the stem.
     FullRedupAffix,
+    /// `0 1 i 1 2`: a copy between the faithful parts.
+    RedupBetween,
+    /// `1 i 0 1 2`: a copy of a part before its source.
+    RedupBeforeSource,
+    /// An interior infix allomorph beside a reduplicating one.
+    RedupInInteriorRule,
+    /// `0 1 i m(1) 2`: the copy is modified.
+    RedupModify,
+    /// The last segment of the stem is modified.
+    ModifyLast,
     Reorder,
     Null,
     DoubleDerivation,
@@ -1441,7 +1578,7 @@ impl Builder<'_> {
                 b.pick_stratum()
             }
         };
-        let simple: [(Feature, Shape); 15] = [
+        let simple: [(Feature, Shape); 20] = [
             (Feature::Suffix, Shape::Suffix),
             (Feature::Prefix, Shape::Prefix),
             (Feature::Circumfix, Shape::Circumfix),
@@ -1451,6 +1588,11 @@ impl Builder<'_> {
             (Feature::InsertContext, Shape::InsertContext),
             (Feature::PartialReduplication, Shape::PartialRedup),
             (Feature::FullReduplication, Shape::FullRedup),
+            (Feature::RedupBetween, Shape::RedupBetween),
+            (Feature::RedupBeforeSource, Shape::RedupBeforeSource),
+            (Feature::RedupInInteriorRule, Shape::RedupInInteriorRule),
+            (Feature::RedupModify, Shape::RedupModify),
+            (Feature::ModifyLast, Shape::ModifyLast),
             (Feature::Reordering, Shape::Reorder),
             (Feature::BoundaryAtJunction, Shape::BoundarySuffix),
             (Feature::BoundaryInRuleContext, Shape::BoundarySuffix),
@@ -1462,7 +1604,14 @@ impl Builder<'_> {
             if self.wants(f) {
                 let interior = matches!(
                     f,
-                    Feature::Infix | Feature::BoundedTruncation | Feature::Reordering
+                    Feature::Infix
+                    | Feature::BoundedTruncation
+                    | Feature::Reordering
+                    | Feature::RedupBetween
+                    | Feature::RedupBeforeSource
+                    | Feature::RedupInInteriorRule
+                    | Feature::RedupModify
+                    | Feature::ModifyLast
                 );
                 let s = if interior && self.private_row_shape() {
                     1
