@@ -50,6 +50,12 @@ use super::{Arc, Input, Layer, LayerScratch, NfaLayer, StateId, Tag, Token};
 /// "No token": an epsilon input or an epsilon output in a pair arc.
 const NOSYM: u32 = u32::MAX;
 
+#[cfg(test)]
+thread_local! {
+    /// Determinisations started on this thread: a test seam for "no layer is determinised twice".
+    pub(crate) static MINIMAL_RUNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 static NO_TAGS: [Tag; 0] = [];
 
 type Pair = (u32, u32, u32);
@@ -279,10 +285,10 @@ impl<'l> ScreenLayers<'l> {
         mutation: Mutation,
         compose: bool,
     ) -> Self {
-        let reduced: Vec<ReducedLayer<'l>> = layers
+        let (reduced, mut rejected): (Vec<ReducedLayer<'l>>, Vec<Option<TableLayer>>) = layers
             .iter()
-            .map(|l| l.reduced_with(caps, mutation))
-            .collect();
+            .map(|l| l.reduced_keeping_rejected(caps, mutation))
+            .unzip();
         if !compose {
             return ScreenLayers {
                 layers: reduced,
@@ -290,14 +296,16 @@ impl<'l> ScreenLayers<'l> {
             };
         }
         let admit_tagged = mutated(mutation, ReduceMutation::ComposeAdmitsTaggedLayer);
-        // A layer kept raw by the size guard is still determinisable, so it may join a run.
+        // A layer the size allowance refused may join a run; one that hit a cap has no table.
         let extra: Vec<Option<TableLayer>> = layers
             .iter()
-            .zip(&reduced)
-            .map(|(n, r)| match r {
-                ReducedLayer::Minimal(_) => None,
-                _ if n.has_edits || (!admit_tagged && n.writes_tags()) => None,
-                _ => n.minimal(caps, mutation),
+            .zip(rejected.iter_mut())
+            .map(|(n, t)| {
+                if n.has_edits || (!admit_tagged && n.writes_tags()) {
+                    None
+                } else {
+                    t.take()
+                }
             })
             .collect();
         let table = |i: usize, slots: &[Option<ReducedLayer<'l>>]| -> bool {
@@ -377,20 +385,31 @@ impl NfaLayer {
     }
 
     fn reduced_with(&self, caps: ReduceCaps, mutation: Mutation) -> ReducedLayer<'_> {
+        self.reduced_keeping_rejected(caps, mutation).0
+    }
+
+    /// [`Self::reduced_with`], plus the minimal table when the size allowance (not a cap) refused it.
+    fn reduced_keeping_rejected(
+        &self,
+        caps: ReduceCaps,
+        mutation: Mutation,
+    ) -> (ReducedLayer<'_>, Option<TableLayer>) {
         if self.has_edits {
-            return ReducedLayer::Raw(self);
+            return (ReducedLayer::Raw(self), None);
         }
+        let mut rejected = None;
         if let Some(t) = self.minimal(caps, mutation) {
             if t.state_count() <= minimal_state_allowance(self.state_count()) {
-                return ReducedLayer::Minimal(t);
+                return (ReducedLayer::Minimal(t), None);
             }
+            rejected = Some(t);
         }
         if let Some(q) = self.quotient(caps, mutation) {
             if q.state_count() < self.state_count() {
-                return ReducedLayer::Quotient(q);
+                return (ReducedLayer::Quotient(q), rejected);
             }
         }
-        ReducedLayer::Raw(self)
+        (ReducedLayer::Raw(self), rejected)
     }
 
     /// True when some arc writes a tag.
@@ -429,6 +448,8 @@ impl NfaLayer {
 
     /// Determinise over the pair alphabet, trim, minimise. `None` past a cap.
     fn minimal(&self, caps: ReduceCaps, mutation: Mutation) -> Option<TableLayer> {
+        #[cfg(test)]
+        MINIMAL_RUNS.with(|c| c.set(c.get() + 1));
         let mut src: Vec<Vec<Pair>> = Vec::with_capacity(self.states.len());
         for i in 0..self.states.len() {
             let mut v = self.pair_arcs(i)?;
