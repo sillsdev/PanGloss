@@ -112,6 +112,7 @@ pub fn build_cascade(
 }
 
 /// [`build_cascade`] with the foma work of the phonology nets limited to `foma_units`.
+#[doc(hidden)]
 pub fn build_cascade_within(
     g: &Grammar,
     supplied_roots: bool,
