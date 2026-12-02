@@ -562,7 +562,7 @@ fn prefix_roots_equal_searching_each_slice() {
             })
             .collect();
         for start in 0..=query.len() + 1 {
-            let mut walk = trie.prefix_root_walk_segs(query.clone(), None, None, start);
+            let mut walk = trie.prefix_root_walk_segs(query.clone().into(), None, None, start);
             // Ask for the ends out of order, each twice, as splits do.
             let mut ends: Vec<usize> = (0..=query.len() + 1).collect();
             ends.sort_by_key(|&k| (k * 7 + round) % (query.len() + 2));

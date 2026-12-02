@@ -70,6 +70,7 @@ use pg_grammar_model::chardef::{CharDefId, CharDefTable};
 use pg_grammar_model::model::{AllomorphId, Grammar, LexEntryId, StratumId, TableId};
 use pg_shape::{CdBits, CdSet, EffectiveCdSet, NodeKind, Shape, NO_CHAR_DEF};
 use std::borrow::Cow;
+use std::rc::Rc;
 
 // Includes row headers and lane payload; oversized tables use on-demand lanes instead.
 const LANE_CACHE_BUDGET: usize = 2 * 1024 * 1024;
@@ -496,8 +497,8 @@ impl RootAllomorphTrie {
 pub struct PrefixRootWalk<'t> {
     trie: &'t RootAllomorphTrie,
     closure: Option<&'t [CdBits]>,
-    segs: Vec<(u32, Vec<u64>, bool)>,
-    idents: Option<Vec<Option<CdBits>>>,
+    segs: QuerySegs,
+    idents: Option<QueryIdents>,
     start: usize,
     /// Element `i`: the active nodes after segments `start..start + i`.
     actives: Vec<Vec<usize>>,
@@ -509,8 +510,45 @@ pub struct PrefixRootWalk<'t> {
     roots: Vec<Option<(RootList, usize)>>,
 }
 
+/// A shape's encoded query segments, shared by every walk over it.
+type QuerySegs = Rc<[(u32, Vec<u64>, bool)]>;
+
+/// The per-segment identities of a featureless trie's query, shared like `QuerySegs`.
+type QueryIdents = Rc<[Option<CdBits>]>;
+
 /// Root allomorphs with their entries, in search order.
 type RootList = Box<[(AllomorphId, LexEntryId)]>;
+
+/// The walks of one shape, a lazy `PrefixRootWalk` per first-member start, made on first use and sharing the shape's one encoding.
+pub struct PrefixRootWalks<'t> {
+    trie: &'t RootAllomorphTrie,
+    closure: Option<&'t [CdBits]>,
+    segs: QuerySegs,
+    idents: Option<QueryIdents>,
+    walks: Vec<Option<PrefixRootWalk<'t>>>,
+}
+
+impl PrefixRootWalks<'_> {
+    /// `PrefixRootWalk::roots_and_work_at` for the walk from `start`.
+    pub fn roots_and_work_at(
+        &mut self,
+        start: usize,
+        end: usize,
+    ) -> Option<(&[(AllomorphId, LexEntryId)], usize)> {
+        if self.walks.len() <= start {
+            self.walks.resize_with(start + 1, || None);
+        }
+        let walk = self.walks[start].get_or_insert_with(|| {
+            self.trie.prefix_root_walk_segs(
+                Rc::clone(&self.segs),
+                self.closure,
+                self.idents.clone(),
+                start,
+            )
+        });
+        walk.roots_and_work_at(end)
+    }
+}
 
 impl PrefixRootWalk<'_> {
     /// The roots, without repeats and in `search` order, of the active nodes after segments `start..end`: exactly what `search` on that verbatim slice returns; empty before `start`, past the shape, or past where no node is active. With the work `search` charges, which is the work the root search cache weighs an entry by.
@@ -588,25 +626,30 @@ impl PrefixRootWalk<'_> {
 }
 
 impl RootAllomorphTrie {
-    /// A lazy walk of `shape` from segment `start`; see `PrefixRootWalk`.
-    pub fn prefix_root_walk<'t>(
+    /// The lazy walks of `shape`, one per start, over a single encoding of it; see `PrefixRootWalk`.
+    pub fn prefix_root_walks<'t>(
         &'t self,
         grammar: &'t Grammar,
         shape: &Shape,
-        start: usize,
-    ) -> PrefixRootWalk<'t> {
+    ) -> PrefixRootWalks<'t> {
         let table_ref = &grammar.char_tables[self.table.0 as usize];
-        let segs = shape_search_segments(shape, table_ref, self.feat_width);
-        let idents = self.featureless.then(|| shape_query_identities(shape));
-        self.prefix_root_walk_segs(segs, table_ref.unif_closure_rows(), idents, start)
+        PrefixRootWalks {
+            trie: self,
+            closure: table_ref.unif_closure_rows(),
+            segs: shape_search_segments(shape, table_ref, self.feat_width).into(),
+            idents: self
+                .featureless
+                .then(|| shape_query_identities(shape).into()),
+            walks: Vec::new(),
+        }
     }
 
     /// `prefix_root_walk` over already-encoded query segments, as `search_segs_ident` takes them.
     fn prefix_root_walk_segs<'t>(
         &'t self,
-        segs: Vec<(u32, Vec<u64>, bool)>,
+        segs: QuerySegs,
         closure: Option<&'t [CdBits]>,
-        idents: Option<Vec<Option<CdBits>>>,
+        idents: Option<QueryIdents>,
         start: usize,
     ) -> PrefixRootWalk<'t> {
         let dead = start > segs.len();
@@ -762,15 +805,14 @@ impl RootAllomorphIndex {
         self.tries[stratum.0 as usize].eligible_prefix_ends(grammar, shape, eligible)
     }
 
-    /// A lazy first-member walk of `shape` from segment `start` in `stratum`'s trie; see `PrefixRootWalk`.
-    pub fn prefix_root_walk<'t>(
+    /// The lazy first-member walks of `shape` in `stratum`'s trie; see `PrefixRootWalks`.
+    pub fn prefix_root_walks<'t>(
         &'t self,
         grammar: &'t Grammar,
         stratum: StratumId,
         shape: &Shape,
-        start: usize,
-    ) -> PrefixRootWalk<'t> {
-        self.tries[stratum.0 as usize].prefix_root_walk(grammar, shape, start)
+    ) -> PrefixRootWalks<'t> {
+        self.tries[stratum.0 as usize].prefix_root_walks(grammar, shape)
     }
 
     /// The per-stratum trie (introspection for reports/tests).

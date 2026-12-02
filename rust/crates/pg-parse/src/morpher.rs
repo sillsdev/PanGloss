@@ -168,33 +168,38 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_, '_> {
     fn prefix_roots(
         &self,
         st: StratumId,
-        shape: &pg_shape::Shape,
-        start: usize,
-    ) -> Option<Box<dyn pg_rules::stratum::PrefixRootsWalk + '_>> {
+        shape: pg_shape::Shape,
+    ) -> Option<Box<dyn pg_rules::stratum::PrefixRoots + '_>> {
         // As `eligible_prefix_ends`: supplied roots and the census need the search itself.
         if self.morpher.overlay.is_some() || pg_rules::branch_census::enabled() {
             return None;
         }
-        Some(Box::new(CachedPrefixWalk {
-            walk: self
-                .morpher
-                .root_index
-                .prefix_root_walk(self.morpher.g, st, shape, start),
+        Some(Box::new(CachedPrefixRoots {
+            morpher: self.morpher,
+            shape,
+            walks: None,
             stratum: st,
             search_cache: self.search_cache,
         }))
     }
 }
 
-/// One first-member start's unrestricted walk behind the word's root search cache: each end is looked up and filled exactly as `search_roots` would, and only a miss steps the walk.
-struct CachedPrefixWalk<'m> {
-    walk: crate::root_trie::PrefixRootWalk<'m>,
+/// One rule application's first-member walks behind the word's root search cache: each split is looked up and filled exactly as `search_roots` would, and only a miss steps a walk, which is made, with its one encoding of the shape, on the first miss.
+struct CachedPrefixRoots<'m, 'g> {
+    morpher: &'m Morpher<'g>,
+    shape: pg_shape::Shape,
+    walks: Option<crate::root_trie::PrefixRootWalks<'m>>,
     stratum: StratumId,
     search_cache: &'m Mutex<crate::root_search_cache::RootSearchCache>,
 }
 
-impl pg_rules::stratum::PrefixRootsWalk for CachedPrefixWalk<'_> {
-    fn roots_at(&mut self, end: usize, key: &pg_shape::Shape) -> Option<Vec<ResolvedRoot>> {
+impl pg_rules::stratum::PrefixRoots for CachedPrefixRoots<'_, '_> {
+    fn roots_at(
+        &mut self,
+        start: usize,
+        end: usize,
+        key: &pg_shape::Shape,
+    ) -> Option<Vec<ResolvedRoot>> {
         let cached = self
             .search_cache
             .lock()
@@ -204,7 +209,14 @@ impl pg_rules::stratum::PrefixRootsWalk for CachedPrefixWalk<'_> {
             Some(raw) => raw,
             None => {
                 // The walk's roots and work at `end` are the search's on `key`, so the cache weighs and keeps the entry as it would have.
-                let (roots, work) = self.walk.roots_and_work_at(end)?;
+                let walks = self.walks.get_or_insert_with(|| {
+                    self.morpher.root_index.prefix_root_walks(
+                        self.morpher.g,
+                        self.stratum,
+                        &self.shape,
+                    )
+                });
+                let (roots, work) = walks.roots_and_work_at(start, end)?;
                 let raw = roots.to_vec();
                 self.search_cache
                     .lock()

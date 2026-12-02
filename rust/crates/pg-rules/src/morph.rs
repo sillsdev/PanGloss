@@ -4794,8 +4794,7 @@ fn ana_compound_subrule(
             Some(filter) => {
                 let mut rejected_nh = Vec::new();
                 // The first member's roots, read off the walk from where it starts when that answers them; otherwise the search.
-                let walked = prefix
-                    .and_then(|p| p.roots_of_split(fst, &result, segs, word.stratum, &nh_shape));
+                let walked = prefix.and_then(|p| p.roots_of_split(fst, &result, segs, &nh_shape));
                 let resolved = match walked {
                     Some(found) => resolve_found_non_head_roots(
                         g,
@@ -4907,15 +4906,9 @@ fn first_member_cannot_end_a_root(
 struct NonHeadPrefix<'f> {
     /// Element `k`: some root the rule would keep can match a verbatim copy of the first `k` segments (after optional ones skipped).
     ends: Vec<bool>,
-    /// The input's segments as the non-head search sees any copy of them.
-    probe: Shape,
-    filter: NonHeadRootFilter<'f>,
-    /// Per start a first member takes: its lazy walk, made on first use; `None` inside when the lookup gave no answer.
-    walks: std::cell::RefCell<Vec<Option<FirstMemberWalk<'f>>>>,
+    /// The lazy walks of the input's segments, one per start a first member takes, as the non-head search sees any copy of them; `None` when the lookup gave no answer.
+    roots: std::cell::RefCell<Option<Box<dyn crate::stratum::PrefixRoots + 'f>>>,
 }
-
-/// One start's walk, or `None` when the lookup has none.
-type FirstMemberWalk<'f> = Option<Box<dyn crate::stratum::PrefixRootsWalk + 'f>>;
 
 impl NonHeadPrefix<'_> {
     /// The roots the search would return on this split's first member `nh_shape`, when it is a verbatim copy of input segments after only optional ones; `None` sends the split to the search.
@@ -4924,7 +4917,6 @@ impl NonHeadPrefix<'_> {
         fst: &Fst,
         result: &FstResult,
         segs: &[Segment],
-        stratum: StratumId,
         nh_shape: &Shape,
     ) -> Option<Vec<crate::word::ResolvedRoot>> {
         let (start, end) = fst.get_offsets(&group_name("n0", 0), &result.registers)?;
@@ -4932,13 +4924,10 @@ impl NonHeadPrefix<'_> {
         if start > end || end >= self.ends.len() || !segs.get(..start)?.iter().all(|s| s.optional) {
             return None;
         }
-        let mut walks = self.walks.borrow_mut();
-        if walks.len() <= start {
-            walks.resize_with(start + 1, || None);
-        }
-        let walk = walks[start]
-            .get_or_insert_with(|| self.filter.prefix_roots(stratum, &self.probe, start));
-        crate::stratum::PrefixRootsWalk::roots_at(walk.as_deref_mut()?, end, nh_shape)
+        self.roots
+            .borrow_mut()
+            .as_mut()?
+            .roots_at(start, end, nh_shape)
     }
 }
 
@@ -4978,9 +4967,7 @@ fn non_head_prefix_walk<'f>(
     let ends = filter.eligible_prefix_ends(word.stratum, rule.non_head_required_syn_fs, &probe)?;
     Some(NonHeadPrefix {
         ends,
-        probe,
-        filter,
-        walks: std::cell::RefCell::new(Vec::new()),
+        roots: std::cell::RefCell::new(filter.prefix_roots(word.stratum, probe)),
     })
 }
 
