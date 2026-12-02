@@ -87,6 +87,9 @@ load 55-90 on 20 cores, so wall times carry waiting; CPU seconds are user time):
 | Two worktrees building at once, shared target | | wall 373 s | second build blocks on the build-dir lock |
 | Two worktrees building at once, own targets + sccache | | wall 194-309 s | no target lock |
 
+CPU seconds under this load vary by up to about 2x between identical runs (the cold sccache build used
+less CPU than the uncached one); read the rows for direction, not for small differences.
+
 What the numbers say:
 
 - sccache saves compile time on third-party crates (223 Rust hits in the warm run). Workspace crates are
