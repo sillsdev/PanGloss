@@ -21,7 +21,11 @@ fn keyed(g: &pg_grammar_model::model::Grammar, fired: &[FiredRule]) -> Vec<(Stri
 }
 
 fn fired_for(word: &str) -> Vec<Vec<(String, Option<u16>)>> {
-    let g = require_fixture("languages", "suffixing-vowel-harmony").load_grammar();
+    fired_in("languages", "suffixing-vowel-harmony", word)
+}
+
+fn fired_in(kind: &str, fixture: &str, word: &str) -> Vec<Vec<(String, Option<u16>)>> {
+    let g = require_fixture(kind, fixture).load_grammar();
     let morpher = Morpher::new(&g, usize::MAX);
     let opts = ParseOptions::default().with_rules_fired(true);
     let (outcome, reports) = morpher.parse_word_reports(word, &opts);
@@ -87,4 +91,70 @@ fn asking_for_the_rules_changes_no_reading_and_no_work_counter() {
         let (_, unasked) = morpher.parse_word_reports(word, &ParseOptions::default());
         assert!(unasked.rules_fired.is_empty(), "{word}");
     }
+}
+
+#[test]
+fn each_reading_of_an_ambiguous_word_lists_only_its_own_rules() {
+    // `kanmo` reads as the -mo suffix alone, or as the -bo suffix with the post-nasal rule: the lists differ in length and content, so a log shared between the readings fails here.
+    let mut readings = fired_in("edge-cases", "boundary-first-in-narrowing-lhs", "kanmo");
+    readings.sort();
+    assert_eq!(
+        readings,
+        vec![
+            vec![pair("mrSfxBo", None), pair("prPostNasal", None)],
+            vec![pair("mrSfxMo", None)],
+        ]
+    );
+}
+
+#[test]
+fn ambiguous_readings_keep_their_own_rule_order_and_slot() {
+    // The two readings apply the same three rules in different orders; each keeps its own order and the past suffix's slot.
+    let mut readings = fired_in("edge-cases", "clitic-enclitic-and-proclitic", "zsagds");
+    readings.sort();
+    assert_eq!(
+        readings,
+        vec![
+            vec![
+                pair("mrPast", Some(0)),
+                pair("mrEnc", None),
+                pair("mrProc", None)
+            ],
+            vec![
+                pair("mrPast", Some(0)),
+                pair("mrProc", None),
+                pair("mrEnc", None)
+            ],
+        ]
+    );
+}
+
+#[test]
+fn an_affix_applied_twice_is_listed_twice() {
+    assert_eq!(
+        fired_in("edge-cases", "affix-multiple-application", "katishish"),
+        vec![vec![pair("mrCaus", None), pair("mrCaus", None)]]
+    );
+}
+
+#[test]
+fn a_compound_rule_is_listed_with_its_own_key_in_each_reading() {
+    // Two readings of `db`: the prefix rule alone, or the compound rule alone.
+    let mut readings = fired_in("edge-cases", "compound-allomorph-identity", "db");
+    readings.sort();
+    assert_eq!(
+        readings,
+        vec![
+            vec![pair("PRE_separated_plain", None)],
+            vec![pair("cr1_separated_plain", None)],
+        ]
+    );
+}
+
+#[test]
+fn a_compound_applied_twice_is_listed_twice() {
+    assert_eq!(
+        fired_in("edge-cases", "compound-max-applications", "katumi"),
+        vec![vec![pair("crJoin", None), pair("crJoin", None)]]
+    );
 }
