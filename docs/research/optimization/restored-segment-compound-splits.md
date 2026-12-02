@@ -9,7 +9,7 @@ Tags: MEASURED for #673 and both forms of D1, which were run; PROPOSED for D2, w
 - **Status:** measured.
   - #673 alone brings the variant far under the cap.
   - D1 was prototyped in two forms, both exact by argument, unit test and fuzz:
-    - D1c, behind the per-word root cache: no word does more work; the variant's 491-word sample drops a further 13.3%. This is the form in the PR for #626 stacked on #673.
+    - D1c, behind the per-word root cache: no word does more work; the variant's 491-word sample drops a further 13.3%. This is the form in PR #691 for #626, stacked on #673.
     - D1r, eligibility-restricted: drops it 20.4%, but up to 13% more work on some short words, because it bypasses the cache. A path not taken; its code is not in the tree (see "Paths not taken").
   - D2 is proposed and needs a census first.
   - 2026-12-01 measured.
@@ -136,7 +136,7 @@ Tags: MEASURED for #673 and both forms of D1, which were run; PROPOSED for D2, w
   1. Land #673, then the D1c PR stacked on it (landing record below).
   2. Before building D2, take a census of compound-traversal pops whose (state, position) another split already recorded cleanly, as a share of compound work on the variant and on a heavy compounding grammar.
 
-## Landing record (D1c, draft PR stacked on #673)
+## Landing record (D1c, draft PR #691 stacked on #673)
 
 - **Exactness.** Work steps, Linux, `pangloss batch --threads=1 --work-columns`, before = #673's tip, after = D1c; compared with `parse_compare.py --multiset`. Every grammar is PARSE-EXACT and no word does more work:
   - Less work: the variant's 491-word sample -13.26% (199.28M to 172.85M; 398 words less), the same sample on the base grammar -1.55%, the variant's 12 longest words -6.37% (base -2.09%), an older 9-word long set -1.88%, the 1,953-word trial sets -1.27% and -1.29%, Sena -0.02% (171 of 6,146 words).
