@@ -171,8 +171,8 @@ pub fn build_cascade_within(
         epsilon_only_tokens: spelling.epsilon_only,
         ..Accounting::default()
     };
-    // The unit tokens: what a free copy of a reduplicating allomorph may write.
-    let units: Arc<[u32]> = (0..table.len() as u32).collect();
+    // The unit tokens: what a free copy of a reduplicating allomorph may write, private rows included.
+    let units: Arc<[u32]> = (0..token_count).collect();
     let lex = build_lex(g, universe, meter)?;
     acct.root_allomorphs = lex.allomorphs;
     let mut layers = vec![lex.layer];

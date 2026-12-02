@@ -1380,3 +1380,17 @@ fn a_free_copy_of_a_non_empty_part_is_not_pinned_on_a_bare_root() {
     assert!(fst >= hc, "the cascade must not lose a word: {fst} < {hc}");
     assert_eq!(pinned, 0, "rule 0 pinned on a bare root");
 }
+
+/// Prints precision for the bound-2 and full reduplication rules too (informational).
+#[test]
+fn free_copy_precision_is_measured_for_every_bound() {
+    let (fst, hc, _) = redup_precision(vec![redup(&[(
+        &[P::Two, P::Star],
+        &[O::Copy(0), O::Copy(0), O::Copy(1)],
+    )])]);
+    assert!(fst >= hc);
+    let (fst, hc, pinned) = redup_precision(vec![redup(&[(&[P::Any], &[O::Copy(0), O::Copy(0)])])]);
+    assert!(fst >= hc);
+    // A free copy need not equal its source, so `ta` + `k` still pins the rule on `tak`.
+    assert!(pinned <= 1, "{pinned}");
+}
