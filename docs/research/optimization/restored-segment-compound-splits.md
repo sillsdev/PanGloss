@@ -8,9 +8,9 @@ Tags: MEASURED for #673 and both forms of D1, which were run; PROPOSED for D2, w
 
 - **Status:** measured.
   - #673 alone brings the variant far under the cap.
-  - D1 was prototyped on branch `inv-626-r6a-design` (no PR) in two forms, both exact by argument, unit test and fuzz:
-    - D1c, behind the per-word root cache (committed): no word does more work; the variant's 491-word sample drops a further 13.3%.
-    - D1r, eligibility-restricted: drops it 20.4%, but up to 13% more work on some short words, because it bypasses the cache.
+  - D1 was prototyped in two forms, both exact by argument, unit test and fuzz:
+    - D1c, behind the per-word root cache: no word does more work; the variant's 491-word sample drops a further 13.3%. This is the form in the PR for #626 stacked on #673.
+    - D1r, eligibility-restricted: drops it 20.4%, but up to 13% more work on some short words, because it bypasses the cache. A path not taken; its code is not in the tree (see "Paths not taken").
   - D2 is proposed and needs a census first.
   - 2026-12-01 measured.
 - **Blowup it targets:** the variant adds deletion and lengthening rules: the second member of a final geminate drops, and a consonant lengthens. Analysis un-applies them by inserting optional segments (Maxwell 1994).
@@ -33,10 +33,10 @@ Tags: MEASURED for #673 and both forms of D1, which were run; PROPOSED for D2, w
     - Per rule application, and per first-member start s (only starts after optional segments), one lazy trie walk from s.
     - The walk is stepped only as far as the farthest end a split asks for, and reads accepts only at the ends asked for.
     - A split whose first member is segments s..k takes its roots from the walk at k instead of a new search. The walk is discarded with the rule application.
-    - **D1c (committed form).** The walk is the root search itself, unrestricted, stepped once for all ends. Each split still goes through the per-word root cache exactly as `search_roots` does:
+    - **D1c (the landed form).** The walk is the root search itself, unrestricted, stepped once for all ends. Each split still goes through the per-word root cache exactly as `search_roots` does:
       - it looks up its first-member shape;
       - on a miss it takes the walk's roots and search-equivalent work at k, and inserts them with that work.
-    - **D1r (measured, superseded).** The walk keeps only nodes with an eligible accept at or below them, and does not touch the cache.
+    - **D1r (measured, not taken).** The walk keeps only nodes with an eligible accept at or below them, and does not touch the cache.
   - **D2, tabled head continuations** (proposed):
     - After the first member closes, no arc reads or rewrites its registers or the head's start register (a static check). Arc tests and the hop prunes depend only on (state, position).
     - So each split's head walk is the same automaton run over the same segments with relabelled registers. Splits do not meet in the visited set, because their first-member registers differ.
@@ -97,7 +97,8 @@ Tags: MEASURED for #673 and both forms of D1, which were run; PROPOSED for D2, w
     - So at every step the kept list is an order-preserving subsequence of the search's active list. Its accepts, kept to eligible entries, are the search's accepts kept the same way, in order. Ends past where the walk died hold only ineligible roots.
     - `resolve_non_head_roots` drops ineligible roots first, with the same predicate (`is_unifiable(required, entry syntactic features)`), before the productivity gate and the traced rejection sink. So the resolved non-heads, their order and the duplicate removal are unchanged.
   - **Checks.**
-      - Unit test `prefix_roots_equal_searching_each_slice`: 300 random tries with optional and wildcard segments, every start, ends asked out of order and twice. Unrestricted walks must equal the search's roots and charged work; restricted ones, the search kept to eligible entries.
+      - Unit test `prefix_roots_equal_searching_each_slice`: 300 random tries with optional and wildcard segments, every start, ends asked out of order and twice. The walk must equal the search's roots, their order and charged work.
+      - Conformance fixture `compound-first-member-after-optional-starts`: first members that start at the word edge or after an optional segment, two subrules over the same first members, a root the non-head productivity restriction rejects, and a prefix-of-a-root ambiguity; expected rows from a C# replay.
       - A temporary shadow of D1r (since removed) compared each answer with the real search, kept to eligible entries: 0 differences in 7,130 splits on the 12 longest words and 250,030 on the 491-word sample.
       - Fuzz, 1,000 generated grammars with compounding and deletion rules:
         - D1r gave the same parse output on and off and against the #673 build, and its shadow compared 153,046 splits with 0 differences.
@@ -139,3 +140,9 @@ Tags: MEASURED for #673 and both forms of D1, which were run; PROPOSED for D2, w
      - every grammar plus conformance;
      - `instruction-compare` on Windows.
   3. Before building D2, take a census of compound-traversal pops whose (state, position) another split already recorded cleanly, as a share of compound work on the variant and on a heavy compounding grammar.
+
+## Paths not taken
+
+- **D1r, the eligibility-restricted walk.** It kept only trie nodes with an eligible accept at or below them and answered splits without touching the per-word root cache. It was exact (the same argument and fuzz as D1c, plus a shadow comparison of 250,030 splits with 0 differences) and gained more (-20.4% on the variant sample, against -13.3%). It was not taken because it lost the cache hits: 111 of 491 base words and 108 of 491 variant words did more work, up to +13.3%, since each of its walks costs more than a root-cache hit. The landing checklist treats a filter that adds time where it cannot help as a blocker.
+  - Restoring its gain without the regression needs its restricted answers kept across rule applications, for example as root-cache entries keyed by stratum, shape and requirement. That is a memo beyond the root-trie exception and needs owner approval. Not proposed.
+  - Its code (an eligibility parameter on the walk, a pruned step, and a restricted accept read) was removed before landing; the commit `b5c4c6794` on the investigator's branch has the last form that had it, with `81dc8db86` before the cache was routed.

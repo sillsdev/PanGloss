@@ -996,6 +996,15 @@ fn deletion_analysis_keeps_the_site_a_later_insertion_tells_apart() {
     assert_eq!(replay_local_fixture("deletion-later-insert-between"), 3);
 }
 
+/// Guards the first-member root walk (#626 D1c): compound first members that start at the edge or after an optional segment, and a root the non-head productivity restriction rejects, keep C#'s readings.
+#[test]
+fn compound_first_members_after_optional_starts_keep_the_search_readings() {
+    assert_eq!(
+        replay_local_fixture("compound-first-member-after-optional-starts"),
+        7
+    );
+}
+
 /// Guards trigger lookahead: copies that stack beside a trigger no morpheme supplies still yield C#'s roots `kbb` and `kbbb`.
 #[test]
 fn deletion_analysis_keeps_copies_that_stack_beside_a_dead_trigger() {
