@@ -165,3 +165,6 @@ pub fn with_query_screen_fault<R>(
     let mut qs = QueryScreen { screens, refused };
     f(&mut qs)
 }
+
+#[cfg(test)]
+mod tests;
