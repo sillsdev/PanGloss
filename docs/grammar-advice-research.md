@@ -808,16 +808,6 @@ Verified inspection destinations: Lexicon > Lexicon Edit > Allomorphs > Form.
 
 Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:629`; LEX.
 
-### `substrate.classification-ambiguous`
-
-Cause: PanGloss lacks evidence to classify an allomorph character and skips the form instead of guessing.
-
-Location and action: In Lexicon > Lexicon Edit, inspect the form. Correct an unintended character; if it is a genuine phoneme, define it in Grammar > Phonemes > In Orthography as. If spelling and inventory are correct, inspect the vernacular writing system and report missing classification evidence.
-
-Verified inspection destinations: Lexicon > Lexicon Edit > Allomorphs > Form; Grammar > Phonemes > In Orthography as.
-
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:636`; LEX, PHON.
-
 ### `migration.inferred-segment-with-feature-rule`
 
 Cause: A character inferred from an allomorph has no authored phonological features yet matches a feature-defined natural class.

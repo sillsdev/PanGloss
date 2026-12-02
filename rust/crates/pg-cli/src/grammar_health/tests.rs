@@ -294,23 +294,23 @@ fn command_includes_import_warnings_and_infers_fwdata_project() {
     let control_path = scratch.join("control.json");
     let control_output = scratch.join("control-report.json");
     fs::write(&control_path, snapshot.to_json()).unwrap();
-    let error = run_grammar_health(&[
+    run_grammar_health(&[
         control_path.to_string_lossy().into_owned(),
         "--out".to_string(),
         control_output.to_string_lossy().into_owned(),
     ])
-    .expect_err("an unclassifiable control still refuses the grammar");
-    assert!(error.contains("error(s)"), "{error}");
+    .expect("an unsegmentable control character drops the allomorph, it never refuses the grammar");
     let control_report: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(control_output).unwrap()).unwrap();
-    let refusal = control_report["diagnostics"]
+    let drops: Vec<_> = control_report["diagnostics"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|finding| finding["code"] == "substrate.classification-ambiguous")
-        .expect("the named refusal remains in the report");
-    assert_eq!(refusal["level"], "error");
-    assert!(refusal["subjects"]
+        .filter(|finding| finding["code"] == "grammar.allomorph.unsegmentable")
+        .collect();
+    assert_eq!(drops.len(), 1, "one warning per drop: {drops:?}");
+    assert_eq!(drops[0]["level"], "warning");
+    assert!(drops[0]["subjects"]
         .as_array()
         .unwrap()
         .iter()

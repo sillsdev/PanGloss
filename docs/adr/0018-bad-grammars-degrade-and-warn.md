@@ -37,6 +37,7 @@ Anything that refers to a skipped item is dropped exactly as HCLoader drops it. 
 | c | metathesis rule loses a switch node | the whole rule (machine #665; FieldWorks LT-22930 to follow) | |
 | d1 | allomorph environment names a missing item (1234-1320) | that environment | the allomorph, with a blank environment when any required one is invalid |
 | d2/d3 | affix-process input or output names a missing item (1397-1465, 1153) | the allomorph | the entry |
+| e | allomorph or environment form cannot be segmented against the phoneme inventory (`InvalidShapeException`, caught at 773, 849, 1122, 1149, 1181, 1204; PanGloss #709) | the allomorph (an environment: that environment, as row d1), `grammar.allomorph.unsegmentable` | the entry, and the load |
 
 PanGloss #644 earlier set the same rule for a duplicate phoneme or boundary representation: warn, first wins.
 

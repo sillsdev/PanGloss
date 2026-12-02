@@ -654,13 +654,6 @@ pub fn import_diagnostic_advice(code: &ImportWarningCode) -> Option<DiagnosticAd
             &[("lexiconEdit", "Allomorphs > Form")],
             Some(ALLOMORPHS_HELP),
         ),
-        SubstrateClassificationAmbiguous => advice(
-            "Allomorph contains an unclassifiable character",
-            "PanGloss cannot give the named character a provisional definition and refuses this grammar with a named error.",
-            "In Lexicon > Lexicon Edit, check the named allomorph's spelling and remove any unintended control character. If a letter still cannot be segmented, check its representations in Grammar > Phonemes.",
-            &[("lexiconEdit", "Allomorphs > Form"), ("phonemeEdit", "In Orthography as")],
-            Some(MODELLING_HELP),
-        ),
         ProvisionalLetter | ProvisionalBoundary => advice(
             "Provisional letter or boundary definition",
             "A used letter or boundary has no authored definition. PanGloss supplies a provisional definition and reports its assumption.",
@@ -866,7 +859,6 @@ fn import_warning_level(code: &ImportWarningCode) -> DiagnosticLevel {
         ImportWarningCode::NaturalClassUnreferencedCompacted => DiagnosticLevel::Info,
         ImportWarningCode::SourceProvenanceUnknown => DiagnosticLevel::Warning,
         ImportWarningCode::SubstrateUnsegmentableForm => DiagnosticLevel::Warning,
-        ImportWarningCode::SubstrateClassificationAmbiguous => DiagnosticLevel::Error,
         ImportWarningCode::ProvisionalLetter | ImportWarningCode::ProvisionalBoundary => {
             DiagnosticLevel::Info
         }

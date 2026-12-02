@@ -434,3 +434,34 @@ fn rule_node_drops_reach_the_ready_diagnostics_and_the_diagnostics_file() {
     let document = document.expect("wrote a file");
     assert_eq!(document["items"], ready["diagnostics"], "{document}");
 }
+
+/// `snapshot` whose only stem is spelled with a control character no letter can stand for (#709).
+fn snapshot_with_an_unsegmentable_stem() -> Snapshot {
+    let mut snapshot = snapshot(vec![marker("bd-plus")]);
+    snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("k\u{0001}a")];
+    snapshot
+}
+
+#[test]
+fn an_unsegmentable_allomorph_is_dropped_with_a_warning_not_a_fatal_load() {
+    let snapshot = snapshot_with_an_unsegmentable_stem();
+    let (ready, _) = ready_of(&snapshot);
+    assert_eq!(ready["type"], "ready", "{ready}");
+    let served = ready["diagnostics"].as_array().expect("diagnostics array");
+    let dropped: Vec<&Value> = served
+        .iter()
+        .filter(|d| d["code"] == "grammar.allomorph.unsegmentable")
+        .collect();
+    assert_eq!(dropped.len(), 1, "one warning per drop: {ready}");
+    assert_eq!(dropped[0]["level"], "warning", "{ready}");
+    assert!(
+        dropped[0]["subjects"].as_array().is_some_and(|s| s
+            .iter()
+            .any(|s| s["guid"] == "allo-ka" || s["fieldworks"]["guid"] == "allo-ka")),
+        "{ready}"
+    );
+    let (output, document) = run_with_diagnostics_out(&snapshot, &["parse", "ka"], None);
+    assert!(output.status.success(), "{output:?}");
+    let document = document.expect("wrote a file");
+    assert_eq!(document["items"], ready["diagnostics"], "{document}");
+}
