@@ -54,6 +54,67 @@ Test-Case 'a change to any crate pg-cli depends on runs the pg-cli gates; an unr
     Assert-False $docs.Run 'a docs-only diff must stay cheap'
 }
 
+function Get-TestSelection {
+    param([string[]]$Paths, [switch]$Full, [string]$Force = '')
+    $rust = (Resolve-Path "$PSScriptRoot\..\..").Path
+    $repo = (Resolve-Path "$rust\..").Path
+    $closure = @($script:PgCliGatePackages | ForEach-Object { Get-WorkspaceCrateClosure -RustRoot $rust -RepoRoot $repo -Package $_ } | Sort-Object -Unique)
+    $sb = @(Get-WorkspaceCrateClosure -RustRoot $rust -RepoRoot $repo -Package 'pg-foma-backend')
+    $shared = @('machine', 'conformance', 'rust/Cargo.toml', 'rust/Cargo.lock')
+    Get-PrelandSelection -ChangedPaths $Paths -Full:$Full -ForceReason $Force -PgCliRoots ($closure + $script:PgCliGateInputs + $shared) `
+        -ScoreboardRoots ($sb + @('conformance-staging/') + $shared) -ConformanceFullRoots (@('rust/crates/pg-cli/', 'docs/formats/') + $shared)
+}
+
+Test-Case 'the changed crates are read from the diff and the FST crates are left to the queue' {
+    Assert-Equal 'pg-cli,pg-rules' ((Get-PrelandChangedCrates -ChangedPaths @('rust/crates/pg-rules/src/a.rs', 'rust/crates/pg-cli/tests/b.rs', 'docs/x.md', 'rust/tools/preland.ps1')) -join ',')
+    $sel = Get-TestSelection -Paths @('rust/crates/pg-shape/src/lib.rs', 'rust/crates/pg-foma/src/lib.rs')
+    Assert-Equal 'pg-shape' ($sel.Focused -join ',') 'FST crates are not in the focused set'
+    Assert-Equal 'pg-foma' ($sel.QueueOwned -join ',') 'the FST crate is reported as queue-owned'
+    Assert-Equal '-Mode test --package=pg-shape --package=pg-cli' ((Get-PrelandFocusedArgs -Packages @('pg-shape', 'pg-cli')) -join ' ')
+    Assert-Equal 0 @((Get-TestSelection -Paths @('docs/a.md', 'rust/tools/pg.ps1')).Focused).Count 'a docs and tools diff has no focused crates'
+}
+
+Test-Case 'the default skips the queue-owned gates and runs conformance only for analysis changes' {
+    $small = Get-TestSelection -Paths @('rust/crates/pg-cli/src/main.rs')
+    Assert-False $small.PgCli.Run 'pg-cli-gates is the queue FST job'
+    Assert-False $small.Scoreboard.Run 'the scoreboard is in the queue FST job'
+    Assert-False $small.StatsManifest 'stats-manifest is in CI nextest'
+    Assert-False $small.WordmakerParity 'wordmaker-parity is in CI nextest and only analysis diffs need it here'
+    Assert-False $small.Conformance.Run 'a pg-cli-only change leaves conformance to the queue'
+    Assert-True ($small.PgCli.Reason -match 'merge queue' -and $small.PgCli.Reason -match '-Full') 'the skip reason names the queue and -Full'
+    foreach ($crate in 'pg-parse', 'pg-rules', 'pg-grammar', 'pg-grammar-model', 'pg-featstruct', 'pg-shape', 'pg-fst', 'pg-analyzer', 'pg-cost') {
+        $analysis = Get-TestSelection -Paths @("rust/crates/$crate/src/lib.rs")
+        Assert-True $analysis.Conformance.Run "a $crate change must include conformance by default"
+        Assert-True $analysis.WordmakerParity "a $crate change must include wordmaker-parity by default"
+        Assert-False $analysis.PgCli.Run "a $crate change still leaves pg-cli-gates to the queue"
+    }
+    Assert-True (Get-TestSelection -Paths @('machine')).Conformance.Run 'a Machine pin change includes conformance'
+    Assert-False (Get-TestSelection -Paths @('docs/a.md')).Conformance.Run 'a docs change stays light'
+}
+
+Test-Case '-Full and a forced run keep the path-gated behaviour from before the light default' {
+    $full = Get-TestSelection -Paths @('rust/crates/pg-foma/src/lib.rs') -Full
+    Assert-True $full.PgCli.Run 'full runs the pg-cli gates for a closure change'
+    Assert-True $full.Scoreboard.Run 'full runs the scoreboard for pg-foma'
+    Assert-True $full.StatsManifest 'full runs stats-manifest'
+    Assert-False $full.Conformance.Run 'pg-foma is not a conformance trigger'
+    Assert-True (Get-TestSelection -Paths @('rust/crates/pg-cli/src/main.rs') -Full).Conformance.Run 'full keeps pg-cli as a conformance trigger'
+    Assert-False (Get-TestSelection -Paths @('docs/a.md') -Full).PgCli.Run 'full is still path-gated for a docs change'
+    $all = Get-TestSelection -Paths @() -Full -Force 'forced by -All'
+    Assert-True ($all.PgCli.Run -and $all.Scoreboard.Run -and $all.Conformance.Run -and $all.StatsManifest) '-All runs every heavy gate'
+    $unknown = Get-TestSelection -Paths @() -Force 'forced: cannot resolve merge-base'
+    Assert-True ($unknown.PgCli.Run -and $unknown.Conformance.Run) 'an unresolvable base runs every gate even without -Full'
+}
+
+Test-Case 'the light default maps to CI jobs that rerun the skipped gates' {
+    $workflow = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\..\.github\workflows\rust-gates.yml')
+    Assert-True ($workflow -match 'name: FST build \+ test \(required\)') 'the queue FST job the default relies on was renamed'
+    Assert-True ($workflow -match 'name: conformance suite \(default engine\)') 'the queue conformance step the default relies on was renamed'
+    $ci = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\..\.github\workflows\rust-ci.yml')
+    Assert-True ($ci -match "run_fst: \$\{\{ github.event_name == 'merge_group'") 'the merge queue must always run the FST job'
+    Assert-True (Test-Path (Join-Path $PSScriptRoot '..\..\crates\pg-analyzer\tests\wordmaker_parity.rs')) 'wordmaker_parity is an ordinary pg-analyzer test, which CI nextest runs'
+}
+
 Test-Case 'the pg-cli gate runs with the features and nextest profile of CI FST job' {
     $workflow = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\..\.github\workflows\rust-gates.yml')
     $fst = [regex]::Match($workflow, '(?s)FST nextest \(ci profile\).*?run: >-\s*(.*?)\s*-\s+name:').Groups[1].Value

@@ -101,7 +101,7 @@ The tool never edits a weight. After the owner agrees:
    numbers in the formula and evidence block of `docs/design/parse-cost.md` (pair count, grammars, rows,
    direction, r, median and worst error, from this run).
 2. Add a fragment under `changes/unreleased/` (not `CHANGELOG.md`) naming the old and new weights; the `batch --cost-column` line quotes them.
-3. Run `pwsh -NoProfile -File rust/tools/pg.ps1 -Mode check -Jobs 4`, then `-Mode preland -Jobs 4`.
+3. Run `pwsh -NoProfile -File rust/tools/pg.ps1 -Mode check -Jobs 4`, then `-Mode preland -Full -Jobs 4` (a retune moves work counters).
 4. Land by squash PR, from a branch rebased on main. Do not push or merge unasked.
 
 Costs from different PanGloss versions are never compared, so a weight change needs no migration.

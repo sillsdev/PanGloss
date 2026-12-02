@@ -97,9 +97,10 @@
                   light runs use the run pool. `-Heavy` takes a BUILD slot for a probe that really is
                   build-sized (predict_census and friends). A light run that keeps consuming resources
                   is telling you something about the grammar -- see the dead-end-census skill.
-    preland       required before landing on main: clippy, the rust/tools tool tests, and the
-                  path-gated CI checks a local run otherwise misses (the C# conformance driver
-                  over a fresh `pangloss`, the backend scoreboard ratchet). See preland.ps1.
+    preland       required before landing on main. Light by default: fmt, clippy, source guards, the
+                  changed crates' tests, the rust/tools tool tests, and conformance when an analysis
+                  crate changed. `-Full` adds the heavy gates the merge queue reruns (FST test set,
+                  scoreboard, stats manifest, wider conformance triggers). See preland.ps1.
                   `-Base <rev>` sets the diff base (default origin/main); `-All` runs every check.
 
   Examples:
@@ -219,7 +220,9 @@ param(
     [ValidateSet('strict', 'development', 'off')][string]$BaseMode = 'development',
     [switch]$Apply,
     [switch]$WhatIf,
-    # preland only: run every check regardless of path gating.
+    # preland only: also run the heavy gates the merge queue reruns (path-gated, as before #715).
+    [switch]$Full,
+    # preland only: run every check regardless of path gating (implies -Full).
     [switch]$All,
     # gc only: also reclaim fully-committed worktrees idle this many days; 0 (default) leaves them alone.
     [int]$StaleWorktreeDays = 0,
@@ -244,8 +247,8 @@ if ($Affected -and ($Mode -ne 'test' -or $Package -or $TestTarget -or $Filter)) 
     Write-Host '[pg] -Affected applies to plain -Mode test only (not with -Package, -TestTarget or -Filter).' -ForegroundColor Red
     exit 2
 }
-if ($All -and $Mode -ne 'preland') {
-    Write-Host '[pg] -All applies to -Mode preland only.' -ForegroundColor Red
+if (($All -or $Full) -and $Mode -ne 'preland') {
+    Write-Host '[pg] -Full and -All apply to -Mode preland only.' -ForegroundColor Red
     exit 2
 }
 
@@ -283,7 +286,7 @@ if ($Scope -and $Mode -ne 'conformance-test') {
 # Dispatched before any slot is taken: preland runs child pg.ps1 calls that each take their own.
 if ($Mode -eq 'preland') {
     if ($ExtraArgs.Count -gt 0) {
-        Write-Host "[pg] -Mode preland takes only -Base, -All and -Jobs; it would ignore: $($ExtraArgs -join ' ')" -ForegroundColor Red
+        Write-Host "[pg] -Mode preland takes only -Base, -Full, -All and -Jobs; it would ignore: $($ExtraArgs -join ' ')" -ForegroundColor Red
         exit 2
     }
     $admitCode = Wait-StileAdmission -Jobs ([Math]::Max(1, $Jobs)) -Mode $Mode -MaxWaitSeconds $AdmitTimeoutSeconds -ReleaseBlocker $ReleaseBlocker
@@ -291,6 +294,7 @@ if ($Mode -eq 'preland') {
     $prelandArgs = @()
     if ($Jobs -gt 0) { $prelandArgs += @('-Jobs', "$Jobs") }
     if ($Base) { $prelandArgs += @('-Base', $Base) }
+    if ($Full) { $prelandArgs += '-Full' }
     if ($All) { $prelandArgs += '-All' }
     try { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'preland.ps1') @prelandArgs; $prelandCode = $LASTEXITCODE }
     finally { Clear-StileAdmissionMarker }

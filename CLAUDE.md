@@ -151,17 +151,42 @@ a rustfmt failure in the fix, which was verified with bare `cargo clippy` instea
 Also: `corpus-test` (refuses before Cargo if a declared corpus is missing), `release`, `doc` (the
 only thing enforcing `broken_intra_doc_links`), `doctor`, `gc`, `run`, `new-worktree`.
 
-**`-Mode preland` is required before landing on main.** It runs `check`, every
-`rust/tools/tests/*.tests.ps1` in parallel, and, gated on the diff from `origin/main`, the C#
-conformance driver over a fresh `pangloss` (`pg-cli`, `docs/formats/`, the `machine` pin) and the
-backend scoreboard ratchet (pg-foma-backend's crate closure, `conformance-staging/`, the suite pin). Each
-gated check prints SKIPPED with its reason; `-All` runs everything. Measured warm runs took 28.7s
-for a common change and 64.4s for `-All`; a prior load-affected `-All` run took 163s. These are
-observations, not a universal bound; wall time varies with slot queue and system load. Run it in the
-worktree being landed: it fails when `conformance` is not at
-the staged pin. Details: `rust/tools/preland.ps1`. *Scar: in one day CI caught three breaks every
-local managed run missed: a scoreboard ratchet moved by a fixture change, a test source missing
-from the reviewed inventory, and `pangloss batch` output the conformance driver could not read.*
+**`-Mode preland` is required before landing on main.** The default is light, because the merge queue
+(`merge_group` Rust CI) reruns the heavy gates on every PR anyway and six parallel full prelands once took
+30-80 minutes waiting for build slots (#715). It runs `fmt` (`cargo fmt --check`), `check` (CI's clippy,
+comment hygiene), the pg-cli source guards, the tests of the crates your diff touches (not the FST crates), every
+`rust/tools/tests/*.tests.ps1` in parallel, and `wordmaker-parity` plus the C# conformance driver over a
+fresh `pangloss` whenever the diff touches an analysis crate (`pg-parse`, `pg-rules`, `pg-grammar`,
+`pg-grammar-model`, `pg-featstruct`, `pg-shape`, `pg-fst`, `pg-analyzer`, `pg-cost`), the `machine` pin or the
+conformance inputs. `-Full` adds the queue-owned gates, path-gated on the diff from `origin/main`: the FST
+test set (`pg-cli-gates`), the backend scoreboard ratchet, `stats-manifest`, and conformance for `pg-cli`,
+`docs/formats/` and the shared build inputs; `-All` runs everything regardless. Each skipped check prints
+SKIPPED with its reason.
+
+| Preland step | CI job that runs the same thing | Default |
+|---|---|---|
+| `fmt` | `lint`: `cargo fmt --all -- --check` (PR and merge_group) | runs |
+| `clippy` | `lint` (and `FST build + test`, Windows): same features | runs |
+| `source-guards` | `build + test` nextest | runs |
+| focused tests | `build + test` nextest, workspace-wide | changed crates only |
+| `wordmaker-parity` | `build + test` nextest (a pg-analyzer test) | analysis-crate or pin diff |
+| `tool-tests` | `Windows ...` job, `tools/tests/run-all.ps1` | runs |
+| `conformance` | `build + test`: `run-conformance.sh` | analysis-crate or pin diff |
+| `pg-cli-gates`, `scoreboard` | `FST build + test (required)`, always in merge_group | `-Full` |
+| `stats-manifest` | `build + test` and FST nextest | `-Full` |
+| comment hygiene | `lint` (`ci-doc-gate.sh`, which also runs rustdoc `-D warnings`, not part of preland) | inside `check` |
+
+**When `-Full` is required.** Run `-Mode preland -Full` (or at least the conformance gate, which the
+default includes for the crates above) before landing a change that moves analyses or work counters:
+anything in the parser, rules or grammar crates, `pg-cost`, the cascade or a grammar the scoreboard grades.
+Also use `-Full` when you touch `pg-foma*` or the FST test inputs and want the verdict before the queue, and
+before a release. Every preland step has a CI twin, so skipping one only moves its verdict to the queue; the one local-only check is that `conformance` sits at the staged pin. The queue still gates every
+merge, so a light preland that passes can still fail in the queue; that is the trade. Measured on a tools-only diff under load 60: the light default took 579 s wall (fmt 11 s, clippy 169 s,
+source guards 224 s, tool tests 577 s in parallel), `-Full` took 2585 s (FST gates alone 1388 s). These are observations, not a bound; wall time varies with slot queue and load. Run
+it in the worktree being landed: it fails when `conformance` is not at the staged pin. Details:
+`rust/tools/preland.ps1`. *Scar: in one day CI caught three breaks every local managed run missed: a
+scoreboard ratchet moved by a fixture change, a test source missing from the reviewed inventory, and
+`pangloss batch` output the conformance driver could not read.*
 
 Preland discovers the C# driver in a pin-keyed cache outside worktree `bin/obj`:
 `$XDG_CACHE_HOME/pangloss/hc-conformance/<pin>` (default `~/.cache/pangloss/hc-conformance/<pin>`)
