@@ -310,7 +310,6 @@ fn with_merge_msas_off_each_equal_msa_applies_its_own_count() {
 mod duplicate_skip_never_refuses {
     use super::*;
     use pg_grammar::chardef::CharDefKind;
-    use pg_grammar::model::NaturalClassKind;
     use pg_snapshot::phonology::{
         NaturalClass, PhonContext, PhonologicalRule, RewriteRhs, RewriteRule, RuleDirection,
     };
@@ -362,7 +361,7 @@ mod duplicate_skip_never_refuses {
     }
 
     #[test]
-    fn a_class_and_rules_naming_skipped_copies_load_warn_and_parse() {
+    fn a_class_is_dropped_whole_and_rules_naming_skipped_copies_lose_only_the_node() {
         let snapshot = with_duplicates();
         let (grammar, warnings) = pg_grammar::compile_project(&snapshot)
             .expect("a duplicate-caused loss must not refuse the load");
@@ -374,25 +373,21 @@ mod duplicate_skip_never_refuses {
         ] {
             assert!(codes.contains(&code), "{code} missing from {codes:?}");
         }
-        let class = grammar
-            .natural_classes
-            .iter()
-            .find(|c| c.xml_id == "nc-kt")
-            .expect("the class survives with its other members");
-        let NaturalClassKind::Segments(members) = &class.kind else {
-            panic!("segments class expected");
-        };
+        assert!(
+            grammar.natural_classes.iter().all(|c| c.xml_id != "nc-kt"),
+            "a class with a skipped member is dropped whole"
+        );
+        assert_eq!(
+            grammar.prules.len(),
+            2,
+            "a rule keeps living when only a node is dropped"
+        );
         let table = &grammar.char_tables[0];
-        let spelled: Vec<_> = members
-            .iter()
-            .map(|id| table.get(*id).representations()[0].clone())
-            .collect();
-        assert_eq!(spelled, ["k"]);
         for rule in ["rule-skipped-phoneme", "rule-skipped-boundary"] {
             assert!(
                 warnings
                     .iter()
-                    .any(|w| w.code == "grammar.rule.build-failed" && w.message.contains(rule)),
+                    .any(|w| w.code == "grammar.rule.node-dropped" && w.message.contains(rule)),
                 "{rule} is reported: {warnings:?}"
             );
         }

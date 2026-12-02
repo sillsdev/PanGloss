@@ -1346,24 +1346,149 @@ fn hc_xml_skips_surface_as_the_fieldworks_warning_codes() {
 }
 
 #[test]
-fn an_hc_xml_class_keeps_its_other_members_and_a_rule_naming_the_skipped_copy_is_dropped() {
+fn an_hc_xml_class_with_a_skipped_member_is_dropped_whole_and_a_rule_loses_only_the_node_naming_it()
+{
     let grammar = load(&skipped_duplicate_grammar(
         r#"<Segment segment="c2" />"#,
         r#"<Segment segment="c2" />"#,
     ))
     .expect("a duplicate-caused loss never refuses the load");
-    let class = &grammar.natural_classes[0];
-    let NaturalClassKind::Segments(members) = &class.kind else {
-        panic!("segments class expected");
-    };
-    assert_eq!(members.len(), 1);
-    assert!(grammar.prules.is_empty());
-    assert_eq!(grammar.skipped_prules[0].guid, "pr1");
+    assert!(
+        grammar.natural_classes.is_empty(),
+        "the class loses its other member too"
+    );
+    assert_eq!(grammar.skipped_class_members.len(), 1);
+    assert_eq!(grammar.prules.len(), 1, "the rule keeps its other nodes");
+    assert!(grammar.skipped_prules.is_empty());
+    // The rule names the skipped segment in its input and the dropped class in its output.
+    assert_eq!(grammar.skipped_pattern_nodes.len(), 2);
     let warnings = char_def_skip_warnings(&grammar);
     let codes: Vec<_> = warnings.iter().map(|w| w.code.as_str()).collect();
     assert!(
         codes.contains(&"grammar.natclass.segments-member-unresolved"),
         "{codes:?}"
     );
-    assert!(codes.contains(&"grammar.rule.build-failed"), "{codes:?}");
+    assert_eq!(
+        codes
+            .iter()
+            .filter(|c| **c == "grammar.rule.node-dropped")
+            .count(),
+        2,
+        "{codes:?}"
+    );
+}
+
+/// A grammar whose class `nc` is dropped whole (its member `c2` lost its spelling to `c`), with every kind of reference to `nc`.
+fn grammar_naming_a_dropped_class() -> String {
+    r#"<HermitCrabInput><Language>
+      <Name>DroppedClass</Name>
+      <PartsOfSpeech><PartOfSpeech id="p"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+      <CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions>
+        <SegmentDefinition id="c"><Representations><Representation>c</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c2"><Representations><Representation>c</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions><BoundaryDefinitions>
+        <BoundaryDefinition id="b"><Representations><Representation>+</Representation></Representations></BoundaryDefinition>
+      </BoundaryDefinitions></CharacterDefinitionTable>
+      <NaturalClasses><SegmentNaturalClass id="nc"><Name>C</Name><Segment segment="c" /><Segment segment="c2" /></SegmentNaturalClass></NaturalClasses>
+      <PhonologicalRuleDefinitions>
+        <PhonologicalRule id="pr1"><Name>PR</Name>
+          <PhoneticInput><PhoneticSequence>
+            <OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc" /></OptionalSegmentSequence>
+            <Segment segment="c" />
+          </PhoneticSequence></PhoneticInput>
+          <PhonologicalSubrules><PhonologicalSubrule>
+            <PhoneticOutput><PhoneticSequence><Segment segment="c" /></PhoneticSequence></PhoneticOutput>
+          </PhonologicalSubrule></PhonologicalSubrules>
+        </PhonologicalRule>
+        <MetathesisRule id="mt1" leftSwitch="l" rightSwitch="r"><Name>MT</Name>
+          <StructuralDescription><PhoneticTemplate><PhoneticSequence>
+            <SimpleContext id="l" naturalClass="nc" /><Segment id="r" segment="c" />
+          </PhoneticSequence></PhoneticTemplate></StructuralDescription>
+        </MetathesisRule>
+      </PhonologicalRuleDefinitions>
+      <Strata><Stratum characterDefinitionTable="t" phonologicalRules="pr1 mt1" morphologicalRules="mr1"><Name>S</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mr1" requiredPartsOfSpeech="p" outputPartOfSpeech="p"><Name>affix</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="in-class"><MorphologicalInput><PhoneticSequence id="stem"><SimpleContext naturalClass="nc" /></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="stem" /></MorphologicalOutput></MorphologicalSubrule>
+              <MorphologicalSubrule id="out-class"><MorphologicalInput><PhoneticSequence id="stem"><Segment segment="c" /></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="stem" /><InsertSimpleContext><SimpleContext naturalClass="nc" /></InsertSimpleContext></MorphologicalOutput></MorphologicalSubrule>
+              <MorphologicalSubrule id="fine"><MorphologicalInput><PhoneticSequence id="stem"><Segment segment="c" /></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="stem" /></MorphologicalOutput></MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries><LexicalEntry id="e1" partOfSpeech="p">
+          <Allomorphs><Allomorph id="a1"><PhoneticShape>c</PhoneticShape>
+            <RequiredEnvironments><Environment id="env1"><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="nc" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment></RequiredEnvironments>
+          </Allomorph></Allomorphs><Gloss>g</Gloss>
+        </LexicalEntry></LexicalEntries>
+      </Stratum></Strata>
+    </Language></HermitCrabInput>"#
+        .to_string()
+}
+
+#[test]
+fn an_hc_xml_load_naming_a_dropped_class_everywhere_never_fails() {
+    let grammar = load(&grammar_naming_a_dropped_class())
+        .expect("a reference to a dropped class never refuses the load");
+    assert_eq!(grammar.skipped_class_members.len(), 1);
+    // The rewrite rule is kept; the metathesis rule lost a switch node and is dropped whole.
+    assert_eq!(grammar.prules.len(), 1);
+    assert_eq!(grammar.skipped_prules.len(), 1);
+    // The affix rule keeps only the allomorph that names no dropped class (d2/d3).
+    let affix_allomorphs: usize = grammar
+        .mrules
+        .iter()
+        .map(|rule| match rule {
+            crate::model::MorphRuleDef::AffixProcess(a) => a.allomorphs.len(),
+            _ => 0,
+        })
+        .sum();
+    assert_eq!(
+        affix_allomorphs, 1,
+        "the input and output allomorphs are dropped"
+    );
+    let parts: Vec<_> = grammar
+        .skipped_allomorph_parts
+        .iter()
+        .map(|p| (p.kind, p.xml_id.as_str()))
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            ("allomorph", "in-class"),
+            ("allomorph", "out-class"),
+            ("environment", "env1")
+        ]
+    );
+    // d1: the root allomorph keeps a blank environment in place of the dropped one.
+    let blank = grammar.entries.iter().any(|e| {
+        e.allomorphs.iter().any(|a| {
+            a.environments.len() == 1
+                && a.environments[0].left.is_none()
+                && a.environments[0].right.is_none()
+        })
+    });
+    assert!(blank, "a blank environment stands in for the dropped one");
+}
+
+#[test]
+fn hc_xml_drops_publish_one_warning_each_against_their_object() {
+    let grammar = load(&grammar_naming_a_dropped_class()).unwrap();
+    let warnings = char_def_skip_warnings(&grammar);
+    let count = |code: &str| warnings.iter().filter(|w| w.code == code).count();
+    // The iteration over the dropped class is dropped whole: one node warning for the rewrite rule, none for the metathesis rule.
+    assert_eq!(count("grammar.rule.node-dropped"), 1, "{warnings:#?}");
+    assert_eq!(count("grammar.rule.build-failed"), 1, "{warnings:#?}");
+    assert_eq!(count("grammar.environment.invalid"), 1);
+    assert_eq!(count("grammar.allomorph.process-build-failed"), 2);
+    let node = warnings
+        .iter()
+        .find(|w| w.code == "grammar.rule.node-dropped")
+        .unwrap();
+    assert_eq!(node.subjects.len(), 1);
+    assert_eq!(node.subjects[0].name.as_deref(), Some("pr1"));
+    assert_eq!(node.subjects[0].field.as_deref(), Some("dropped node 1"));
 }

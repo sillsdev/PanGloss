@@ -450,6 +450,7 @@ pub(crate) fn compile_project_recording_with(
         by_name: natclass_by_name,
         any: any_nc,
         last_unnamed: natclass_last_unnamed,
+        dropped: dropped_classes,
     } = natclass::build(
         snapshot,
         &phon_features,
@@ -473,6 +474,26 @@ pub(crate) fn compile_project_recording_with(
         env_by_guid.insert(e.guid.as_str(), e);
     }
 
+    // Every reference to a skipped or unloadable definition, or to a dropped class, is a skip-caused loss.
+    let mut skipped_references = duplicate_skipped.clone();
+    skipped_references.extend(dropped_classes);
+    // HCLoader.cs 2744-2756: a phoneme without a representation, or a boundary marker left out, has no `m_charDefs` entry either.
+    skipped_references.extend(
+        snapshot
+            .phonology
+            .phonemes
+            .iter()
+            .filter(|p| !phoneme_of.contains_key(&p.guid))
+            .map(|p| p.guid.clone()),
+    );
+    skipped_references.extend(
+        snapshot
+            .phonology
+            .boundary_markers
+            .iter()
+            .filter(|b| !boundary_of.contains_key(&b.guid))
+            .map(|b| b.guid.clone()),
+    );
     let msa_merge = msa_merge::MsaMerge::new(snapshot)?;
     let ctx = Ctx {
         snapshot,
@@ -487,8 +508,9 @@ pub(crate) fn compile_project_recording_with(
         morph_bdry,
         phoneme_of: &phoneme_of,
         boundary_of: &boundary_of,
-        duplicate_skipped: &duplicate_skipped,
+        duplicate_skipped: &skipped_references,
         skip_reference_pending: std::cell::Cell::new(false),
+        dropped_nodes: RefCell::new(Vec::new()),
         syn: &syn,
         pos: &pos,
         stem_name_by_guid: &stem_name_by_guid,
@@ -697,6 +719,8 @@ pub(crate) fn compile_project_recording_with(
         prules,
         skipped_prules,
         skipped_class_members: Vec::new(),
+        skipped_pattern_nodes: Vec::new(),
+        skipped_allomorph_parts: Vec::new(),
         mrules: acc.mrules,
         templates: acc.templates,
         entries: acc.entries,
@@ -1114,6 +1138,8 @@ pub(crate) struct Ctx<'a> {
     pub duplicate_skipped: &'a hashbrown::HashSet<String>,
     /// Set when a lookup just failed on a definition skipped for a duplicate representation; the next rejection consumes it and is then not fatal.
     skip_reference_pending: std::cell::Cell<bool>,
+    /// Pattern nodes dropped for a skipped reference while the current rule is built; `rules::build` reports them against that rule.
+    pub(crate) dropped_nodes: RefCell<Vec<String>>,
     pub syn: &'a SynFeatureSystem,
     pub pos: &'a features::PosTable,
     pub stem_name_by_guid: &'a HashMap<String, StemNameId>,
@@ -1319,6 +1345,16 @@ impl Ctx<'_> {
             self.skip_reference_pending.set(true);
         }
         format!("unknown {what} {guid:?}")
+    }
+
+    /// Marks the next rejection as skip-caused, for a loss the caller derived from nodes already dropped for a skip.
+    pub(crate) fn mark_skip_caused(&self) {
+        self.skip_reference_pending.set(true);
+    }
+
+    /// Whether `guid` names a definition skipped for a duplicate representation, or a natural class dropped because of one.
+    pub(crate) fn is_skipped_reference(&self, guid: &str) -> bool {
+        self.duplicate_skipped.contains(guid)
     }
 
     fn record_rejection(

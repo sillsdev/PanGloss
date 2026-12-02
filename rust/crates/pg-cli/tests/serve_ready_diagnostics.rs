@@ -368,3 +368,69 @@ fn every_command_that_declares_the_flag_is_covered_here() {
         assert!(declared.contains(&name), "{name} lost the flag");
     }
 }
+
+/// `snapshot` plus a second `k` (so its definition is skipped), a class over it, and a rewrite rule naming that class in its input and output.
+fn snapshot_with_rule_over_a_dropped_class() -> Snapshot {
+    use pg_snapshot::phonology::{
+        NaturalClass, PhonContext, PhonologicalRule, RewriteRhs, RewriteRule, RuleDirection,
+    };
+    let mut snapshot = snapshot(vec![marker("bd-plus")]);
+    snapshot.phonology.phonemes.push(Phoneme {
+        guid: "ph-k-again".to_string(),
+        name: "k".to_string(),
+        representations: vec![ws("k")],
+        features: None,
+        basic_ipa_symbol: None,
+    });
+    snapshot
+        .phonology
+        .natural_classes
+        .push(NaturalClass::Segments {
+            guid: "nc-dropped".to_string(),
+            name: "Dropped".to_string(),
+            display_name: None,
+            phonemes: vec!["ph-k".to_string(), "ph-k-again".to_string()],
+        });
+    let context = || PhonContext::NaturalClass {
+        natural_class: "nc-dropped".to_string(),
+        plus_variables: Vec::new(),
+        minus_variables: Vec::new(),
+    };
+    snapshot
+        .phonology
+        .rules
+        .push(PhonologicalRule::Rewrite(RewriteRule {
+            guid: "prule-over-dropped".to_string(),
+            name: "over dropped".to_string(),
+            direction: RuleDirection::LeftToRight,
+            structural_description: vec![context()],
+            feature_constraint_variables: Vec::new(),
+            right_hand_sides: vec![RewriteRhs {
+                structural_change: vec![context()],
+                ..RewriteRhs::default()
+            }],
+        }));
+    snapshot
+}
+
+#[test]
+fn rule_node_drops_reach_the_ready_diagnostics_and_the_diagnostics_file() {
+    let snapshot = snapshot_with_rule_over_a_dropped_class();
+    let (ready, _) = ready_of(&snapshot);
+    let served = ready["diagnostics"].as_array().expect("diagnostics array");
+    let dropped: Vec<&Value> = served
+        .iter()
+        .filter(|d| d["code"] == "grammar.rule.node-dropped")
+        .collect();
+    assert_eq!(dropped.len(), 2, "one per dropped node: {ready}");
+    assert!(
+        dropped.iter().all(|d| d["subjects"]
+            .as_array()
+            .is_some_and(|s| s.iter().any(|s| s["guid"] == "prule-over-dropped"))),
+        "{ready}"
+    );
+    let (output, document) = run_with_diagnostics_out(&snapshot, &["parse", "ka"], None);
+    assert!(output.status.success(), "{output:?}");
+    let document = document.expect("wrote a file");
+    assert_eq!(document["items"], ready["diagnostics"], "{document}");
+}

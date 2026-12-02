@@ -398,11 +398,31 @@ pub enum PhonRuleDef {
     Metathesis(MetathesisRuleDef),
 }
 
-/// A natural-class member left out because its definition was skipped for a duplicate representation.
+/// A natural class dropped whole because the definition of one of its members was skipped for a duplicate representation (HCLoader `TryLoadNaturalClass`); `definition_xml_id` is the first such member.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkippedClassMember {
     pub class_xml_id: String,
     pub definition_xml_id: String,
+}
+
+/// A phonological-rule pattern node left out because it names a skipped definition or a dropped natural class; the rule keeps its other nodes (HCLoader `LoadPatternNode` returns false and its callers omit the node).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedPatternNode {
+    pub referenced_xml_id: String,
+    /// XML id of the rule the node was dropped from.
+    pub rule_xml_id: String,
+    /// `rewrite` or `metathesis`.
+    pub rule_kind: &'static str,
+}
+
+/// An allomorph environment or an allomorph left out of an HC XML load because it names a skipped definition or a dropped natural class (HCLoader `IsValidEnvironment` 1255-1320 drops the environment; `InvalidAffixProcessException` 1397-1465, caught at 1153, drops the allomorph).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedAllomorphPart {
+    /// `environment` or `allomorph`.
+    pub kind: &'static str,
+    /// XML id of the environment or allomorph that was dropped, when it has one.
+    pub xml_id: String,
+    pub referenced_xml_id: String,
 }
 
 /// A source phonological rule that is not in `Grammar::prules`.
@@ -1210,6 +1230,10 @@ pub struct Grammar {
     pub skipped_prules: Vec<SkippedPhonRule>,
     /// Natural-class members an HC XML load dropped because the definition they name was skipped for a duplicate representation.
     pub skipped_class_members: Vec<SkippedClassMember>,
+    /// Phonological-rule pattern nodes an HC XML load dropped because they name a skipped definition or a dropped class.
+    pub skipped_pattern_nodes: Vec<SkippedPatternNode>,
+    /// Allomorph environments and allomorphs an HC XML load dropped for the same reason.
+    pub skipped_allomorph_parts: Vec<SkippedAllomorphPart>,
     pub mrules: Vec<MorphRuleDef>,
     pub templates: Vec<AffixTemplateDef>,
     pub entries: Vec<LexEntryDef>,

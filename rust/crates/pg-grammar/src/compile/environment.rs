@@ -463,7 +463,7 @@ fn nodes_from_spanned(
                     natural_class_guid,
                     natural_class_index: nc.map(|id| id.0),
                 });
-                let nc = nc.ok_or_else(|| format!("unknown natural class {name:?}"))?;
+                let nc = nc.ok_or_else(|| ctx.unresolved_reference("natural class", name))?;
                 out.push(PatternNode::Context(SimpleContext {
                     nat_class: nc,
                     vars: Vec::new(),

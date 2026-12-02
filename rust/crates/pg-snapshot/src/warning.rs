@@ -210,6 +210,7 @@ import_warning_codes! {
     NullAffixSynFsFailed => "grammar.null-affix.syn-fs-failed",
     NullAffixSegmentFailed => "grammar.null-affix.segment-failed",
     RuleBuildFailed => "grammar.rule.build-failed",
+    RuleNodeDropped => "grammar.rule.node-dropped",
     FeatureConstraintUnresolved => "grammar.rule.feature-constraint-unresolved",
     FeatureConstraintPhonFeatureUnresolved => "grammar.rule.feature-constraint-phon-feature-unresolved",
     RuleFeatureUnresolved => "grammar.rule.rule-feature-unresolved",
