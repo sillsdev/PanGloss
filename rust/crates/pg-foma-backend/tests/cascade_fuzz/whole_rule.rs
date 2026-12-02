@@ -512,6 +512,39 @@ fn whole_rule_shard(shard: usize) {
     );
 }
 
+/// Every shard checks aggregate non-vacuity; this checks each rule kind applies, stopping at the first fixtures that prove both.
+#[test]
+fn w6_whole_rule_each_kind_applies() {
+    let mut tally = Tally::default();
+    let applies = |t: &Tally, k: &str| t.nets.get(k).is_some_and(|n| n.0 > 0 && n.1 > 0);
+    for f in
+        pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
+    {
+        let label = f.label();
+        if SPREAD.iter().any(|s| label.contains(s)) {
+            continue;
+        }
+        if let Ok(g) = pg_grammar::load(&f.load_grammar_xml()) {
+            whole_rule(&g, &label, None, &mut tally);
+        }
+        if applies(&tally, "deletion") && applies(&tally, "other") {
+            break;
+        }
+    }
+    for kind in ["deletion", "other"] {
+        let (ran, hit, _) = tally.nets.get(kind).copied().unwrap_or_default();
+        assert!(
+            ran > 0 && hit > 0,
+            "{kind}: ran {ran}, applied {hit}: vacuous"
+        );
+    }
+    assert!(
+        tally.net_misses.is_empty(),
+        "{} misses",
+        tally.net_misses.len()
+    );
+}
+
 #[test]
 fn w6_nets_contain_single_rule_synthesis_shard0() {
     whole_rule_shard(0);
