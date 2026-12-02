@@ -35,7 +35,11 @@ mod flag_spec_drives_the_parser {
     #[test]
     fn every_declared_flag_is_accepted_by_parse_args() {
         let spec = find_command("recipe-optimize").expect("recipe-optimize must be in COMMANDS");
-        for flag in spec.flags.iter().filter(|flag| flag.name != "--out" && flag.name != "--json") {
+        for flag in spec
+            .flags
+            .iter()
+            .filter(|flag| flag.name != "--out" && flag.name != "--json")
+        {
             let mut args = base_args();
             args.push(flag.name.to_string());
             if flag.takes_value {
