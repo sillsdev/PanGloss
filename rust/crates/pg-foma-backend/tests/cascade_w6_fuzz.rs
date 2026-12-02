@@ -941,3 +941,107 @@ fn an_alpha_written_value_no_attested_row_has_feeds_a_later_rule() {
     assert!(tested >= 1, "every order was refused");
     assert!(analysed >= 1, "HC parsed no word: the witness is vacuous");
 }
+
+/// A free copy in a later stratum copies a token only a phonology layer writes (a private row).
+#[test]
+fn a_free_copy_in_a_later_stratum_copies_a_private_row_like_hc() {
+    let fv = |f: usize, plus: bool| {
+        format!(
+            "<FeatureValue feature=\"f{f}\" symbolValues=\"f{f}{}\" />",
+            if plus { "P" } else { "M" }
+        )
+    };
+    let fclass = |id: &str, vals: &[(usize, bool)]| {
+        format!(
+            "<FeatureNaturalClass id=\"{id}\"><Name>{id}</Name>{}</FeatureNaturalClass>",
+            vals.iter().map(|&(f, p)| fv(f, p)).collect::<String>()
+        )
+    };
+    let classes = [
+        fclass("ncF0", &[(0, true)]),
+        fclass("ncX", &[(0, true), (1, true)]),
+        fclass("ncKk", &[(0, false), (1, false), (2, true)]),
+        fclass("ncF2", &[(2, true)]),
+        fclass("ncTt", &[(0, false), (1, true), (2, false)]),
+    ];
+    let alpha = |c: &str| {
+        format!(
+            "<SimpleContext naturalClass=\"{c}\"><AlphaVariables><AlphaVariable variableFeature=\"varA\" /></AlphaVariables></SimpleContext>"
+        )
+    };
+    let (mut tested, mut analysed) = (0, 0);
+    for order in [
+        "leftToRightIterative",
+        "rightToLeftIterative",
+        "simultaneous",
+    ] {
+        let rule_a = format!(
+            "<PhonologicalRule id=\"prA\" multipleApplicationOrder=\"{order}\"><Name>prA</Name>\
+<VariableFeatures><VariableFeature id=\"varA\" name=\"a\" phonologicalFeature=\"f1\" /></VariableFeatures>\
+<PhoneticInput><PhoneticSequence><SimpleContext naturalClass=\"ncF0\" /></PhoneticSequence></PhoneticInput>\
+<PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence>{}</PhoneticSequence></PhoneticOutput>\
+<Environment><RightEnvironment>{}</RightEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>",
+            alpha("ncF0"),
+            template(&alpha("ncAny"))
+        );
+        // k -> t, then the private [+f0 +f1] -> k: the copy's k exists only via the private token.
+        let rule_r1 = rewrite(
+            "prR1",
+            "leftToRightIterative",
+            "ncF2",
+            Some("ncTt"),
+            (None, None),
+        );
+        let rule_r2 = rewrite(
+            "prR2",
+            "leftToRightIterative",
+            "ncX",
+            Some("ncKk"),
+            (None, None),
+        );
+        let strata = [
+            linear(vec![], &["kat"]),
+            linear(
+                vec![RuleSpec {
+                    allomorphs: vec![("", "")],
+                    max_apps: 1,
+                }],
+                &[],
+            ),
+        ];
+        let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
+        // Full reduplication: the one input part copied twice.
+        let base = base.replace(
+            "<CopyFromInput index=\"mr0in0\" />",
+            "<CopyFromInput index=\"mr0in0\" /><CopyFromInput index=\"mr0in0\" />",
+        );
+        let mut x = base
+            .replace(
+                "<PhonologicalRuleDefinitions></PhonologicalRuleDefinitions>",
+                &format!("<PhonologicalRuleDefinitions>{rule_a}{rule_r1}{rule_r2}</PhonologicalRuleDefinitions>"),
+            )
+            .replace("</NaturalClasses>", &format!("{}</NaturalClasses>", classes.concat()));
+        x = x.replacen(
+            "<Stratum characterDefinitionTable=\"t1\"",
+            "<Stratum characterDefinitionTable=\"t1\" phonologicalRules=\"prA\"",
+            1,
+        );
+        let second = x.rfind("<Stratum characterDefinitionTable=\"t1\"").unwrap();
+        x.replace_range(
+            second..second + "<Stratum characterDefinitionTable=\"t1\"".len(),
+            "<Stratum characterDefinitionTable=\"t1\" phonologicalRules=\"prR1 prR2\"",
+        );
+        let grammar = pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}"));
+        let refusals = check_all(&grammar, false);
+        if !refusals.is_empty() {
+            continue;
+        }
+        tested += 1;
+        let morpher = Morpher::new(&grammar, 2_000_000);
+        let want = hc::parse(&morpher, &grammar, "tkttkt");
+        assert!(want.analysis_count() >= 1, "{order}: HC parses tkttkt");
+        analysed += agree(&x, &["tkt", "tkttkt"]);
+    }
+    assert!(tested >= 1, "every order was refused");
+    assert!(analysed >= 1, "HC parsed no word: the witness is vacuous");
+}

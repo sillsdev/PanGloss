@@ -24,6 +24,9 @@ pub mod construct {
     // Outside W5's feature set, not refused for good: later work items build these.
     pub const PHONOLOGY: &str = "phonology rules";
     pub const INTERIOR: &str = "interior affix allomorph";
+    pub const REDUP_INTERIOR: &str = "reduplication with copies between the faithful parts";
+    pub const REDUP_REORDERED: &str = "reduplication that reorders the parts";
+    pub const REDUP_DROPPED: &str = "reduplication that drops a part";
     pub const MODIFY: &str = "Modify or InsertContext allomorph";
     pub const PATTERN_ROOT: &str = "pattern root allomorph";
     pub const LAYERS: &str = "layer count";
@@ -204,10 +207,14 @@ pub fn check_all(g: &Grammar, supplied_roots: bool) -> Vec<Refusal> {
                         Refusal::new(construct::INTERIOR, format!("{at}: bounded truncation"))
                     }
                 }
-                InteriorKind::Other => Refusal::new(
-                    construct::INTERIOR,
-                    format!("{at}: infix, reduplication or reordering"),
-                ),
+                InteriorKind::Reduplication => Refusal::new(construct::REDUP_INTERIOR, at),
+                InteriorKind::ReduplicationReordered => {
+                    Refusal::new(construct::REDUP_REORDERED, at)
+                }
+                InteriorKind::ReduplicationDropped => Refusal::new(construct::REDUP_DROPPED, at),
+                InteriorKind::Other => {
+                    Refusal::new(construct::INTERIOR, format!("{at}: infix or reordering"))
+                }
             });
         }
     }
