@@ -152,7 +152,6 @@ struct Tally {
     net_misses: Vec<String>,
 }
 struct NetCtx<'a> {
-    label: &'a str,
     g: &'a Grammar,
     parts: &'a CascadeParts,
 }
@@ -204,23 +203,11 @@ impl NetCtx<'_> {
     }
 }
 
-static APPLY_PANICS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-fn record_panic(
-    label: &str,
-    rule: &RewriteRuleDef,
-    _net: &foma::types::Fsm,
-    up_input: &str,
-    down_input: &str,
-) {
-    APPLY_PANICS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    println!("W6R foma-panic: {label} rule {} apply-up of {up_input:?} (case input {down_input:?}) UNCHECKED", rule.xml_id);
-}
 /// HC's synthesis and the net on `string`: `Ok(applied)` when related, `Err` on a miss, `None` with no token.
 fn net_check(
     ctx: &NetCtx,
     rule: &RewriteRuleDef,
     net: &foma::types::Fsm,
-    handle: &mut foma::types::ApplyHandle,
     string: &[BlockNode],
 ) -> Option<Result<bool, String>> {
     let input: Vec<Vec<char>> = string.iter().map(|n| ctx.tokens(n)).collect();
@@ -272,19 +259,16 @@ fn net_check(
             .collect()
     };
     for hc in &hcs {
-        if let Err(e) = check_one(ctx, rule, net, handle, &texts, hc, applied)? {
+        if let Err(e) = check_one(net, &texts, hc, applied)? {
             return Some(Err(e));
         }
     }
     Some(Ok(applied))
 }
 
-/// One HC output against the net: apply-down from every input spelling first, then apply-up from the output.
+/// One HC output against the net, decided exactly: some input spelling composed with the net and the HC output language is non-empty.
 fn check_one(
-    ctx: &NetCtx,
-    rule: &RewriteRuleDef,
     net: &foma::types::Fsm,
-    handle: &mut foma::types::ApplyHandle,
     texts: &[String],
     hc: &[Vec<char>],
     applied: bool,
@@ -295,82 +279,44 @@ fn check_one(
             texts[0]
         )));
     }
-    // Every output spelling HC may be read as (cap 64).
-    let mut outs: Vec<String> = vec![String::new()];
-    for set in hc {
-        let mut next = Vec::new();
-        for o in &outs {
-            for c in set.iter().take(4) {
-                let mut x = o.clone();
-                x.push(*c);
-                next.push(x);
-            }
-        }
-        outs = next;
-        if outs.len() > 64 {
-            outs.truncate(64);
-        }
-    }
     // A featureless node covers every row; the conformance end-to-end test backstops a wrong-target miss there.
-    let is_hc = |o: &str| {
-        let mut n = 0;
-        for (c, set) in o.chars().zip(hc) {
-            if !set.contains(&c) {
-                return false;
-            }
-            n += 1;
-        }
-        n == hc.len() && o.chars().count() == hc.len()
+    let opts = foma::options::FomaOptions::default();
+    let quote = |c: char| format!("\"{c}\"");
+    let image = if hc.is_empty() {
+        "0".to_owned()
+    } else {
+        let sets: Vec<String> = hc
+            .iter()
+            .map(|set| {
+                let alts: Vec<String> = set.iter().map(|c| quote(*c)).collect();
+                format!("[{}]", alts.join(" | "))
+            })
+            .collect();
+        format!("[{}]", sets.join(" "))
     };
+    let mut netc = net.clone();
     for t in texts {
-        let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut n = 0;
-            for o in handle.down(t) {
-                n += 1;
-                if is_hc(&o) {
-                    return true;
-                }
-                if n > 200000 {
-                    break;
-                }
-            }
-            false
-        }));
-        if let Ok(true) = found {
-            DOWN_RESCUES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let input = if t.is_empty() {
+            "0".to_owned()
+        } else {
+            let body: Vec<String> = t.chars().map(quote).collect();
+            format!("[{}]", body.join(" "))
+        };
+        let a = foma::regex::fsm_parse_regex(&opts, &input, None, None).unwrap();
+        let b = foma::regex::fsm_parse_regex(&opts, &image, None, None).unwrap();
+        let n = foma::structures::fsm_copy(&mut netc);
+        let c = foma::constructions::fsm_compose(&opts, a, n);
+        let mut d = foma::constructions::fsm_compose(&opts, c, b);
+        if !foma::structures::fsm_isempty(&opts, &mut d) {
             return Some(Ok(applied));
         }
     }
-    for out in &outs {
-        let mut n = 0;
-        // foma 0.4.2's apply-up can overflow `ipos` on some nets; that is counted, not hidden.
-        let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            for inp in handle.up(out) {
-                n += 1;
-                if texts.contains(&inp) {
-                    return true;
-                }
-                if n > 20000 {
-                    break;
-                }
-            }
-            false
-        }));
-        match found {
-            Ok(true) => return Some(Ok(applied)),
-            Ok(false) => {}
-            Err(_) => {
-                record_panic(ctx.label, rule, net, out, &texts[0]);
-                return None;
-            }
-        }
-    }
+    let out: String = hc.iter().map(|set| set[0]).collect();
     Some(Err(format!(
-        "HC output {:?} for input {:?} (applied={applied}) is not related by the net",
-        outs[0], texts[0]
+        "HC output {out:?} for input {:?} (applied={applied}) is not related by the net",
+        texts[0]
     )))
 }
-static DOWN_RESCUES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn whole_rule(g: &Grammar, label: &str, tally: &mut Tally) {
     if g.char_tables.len() != 1 {
@@ -387,7 +333,7 @@ fn whole_rule(g: &Grammar, label: &str, tally: &mut Tally) {
     tally.grammars += 1;
     let parts: &CascadeParts = nets.parts();
     let elems = elements(g, parts.rows());
-    let ctx = NetCtx { label, g, parts };
+    let ctx = NetCtx { g, parts };
     let only = std::env::var("PG_W6_WHOLE_RULE_RULE").ok();
     for part in &parts.rules {
         let Some(rule) = g.prules.iter().find_map(|r| match r {
@@ -406,7 +352,6 @@ fn whole_rule(g: &Grammar, label: &str, tally: &mut Tally) {
             Ok("other") if is_deletion => continue,
             _ => {}
         }
-        let mut handle = foma::apply::apply_init(&part.net);
         let e = elems.len() as u64;
         let total: u64 = (1..=max_len())
             .map(|l| e.saturating_pow(l))
@@ -439,7 +384,7 @@ fn whole_rule(g: &Grammar, label: &str, tally: &mut Tally) {
                 idxs = targeted(g, rule, &elems, &mut rng).unwrap_or(idxs);
             }
             let string: Vec<BlockNode> = idxs.iter().map(|&i| elems[i].node.clone()).collect();
-            match net_check(&ctx, rule, &part.net, &mut handle, &string) {
+            match net_check(&ctx, rule, &part.net, &string) {
                 None => skipped += 1,
                 Some(Ok(a)) => {
                     ran += 1;
@@ -479,12 +424,10 @@ fn w6_nets_contain_single_rule_synthesis() {
         let g = pg_grammar::load(&xml).unwrap_or_else(|e| panic!("{path}: {e}"));
         whole_rule(&g, &path, &mut tally);
         println!(
-            "W6R xml grammars={} refused={:?} misses={} panics={} down_rescues={} nets={:?}",
+            "W6R xml grammars={} refused={:?} misses={} nets={:?}",
             tally.grammars,
             tally.refused,
             tally.net_misses.len(),
-            APPLY_PANICS.load(std::sync::atomic::Ordering::Relaxed),
-            DOWN_RESCUES.load(std::sync::atomic::Ordering::Relaxed),
             tally.nets
         );
         for m in &tally.net_misses {
@@ -520,12 +463,10 @@ fn w6_nets_contain_single_rule_synthesis() {
         println!("W6R net {k}: strings={ran} applied={hit} no_token_skipped={skipped}");
     }
     println!(
-        "W6R grammars={} refused={} misses={} panics={} down_rescues={}",
+        "W6R grammars={} refused={} misses={}",
         tally.grammars,
         tally.refused.len(),
         tally.net_misses.len(),
-        APPLY_PANICS.load(std::sync::atomic::Ordering::Relaxed),
-        DOWN_RESCUES.load(std::sync::atomic::Ordering::Relaxed)
     );
     for r in &tally.refused {
         println!("W6R refused {r}");
@@ -542,8 +483,6 @@ fn w6_nets_contain_single_rule_synthesis() {
             );
         }
     }
-    // Apply-up can overflow inside foma; none is expected, so any panic leaves a case unchecked.
-    assert_eq!(APPLY_PANICS.load(std::sync::atomic::Ordering::Relaxed), 0);
     assert!(
         tally.net_misses.is_empty(),
         "{} misses",
