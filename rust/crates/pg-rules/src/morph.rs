@@ -985,7 +985,7 @@ fn ana_compound_cached_traced<const COLLECT_STATS: bool>(
                 &node_of,
                 &new_syn,
                 root_filter,
-                walk.as_deref(),
+                walk.as_ref(),
                 mstats,
                 Some(&mut prod_rejected),
             )
@@ -4638,7 +4638,7 @@ fn ana_compound<const COLLECT_STATS: bool>(
             &node_of,
             &new_syn,
             root_filter,
-            walk.as_deref(),
+            walk.as_ref(),
             mstats,
             None,
         ));
@@ -4695,7 +4695,7 @@ fn ana_compound_cached<const COLLECT_STATS: bool>(
             &node_of,
             &new_syn,
             root_filter,
-            walk.as_deref(),
+            walk.as_ref(),
             mstats,
             None,
         ));
@@ -4721,12 +4721,13 @@ fn ana_compound_subrule(
     node_of: &[usize],
     new_syn: &FeatureStruct,
     root_filter: Option<NonHeadRootFilter>,
-    prefix_ends: Option<&[bool]>,
+    prefix: Option<&NonHeadPrefix>,
     mstats: Option<MRuleStatsCtx>,
     prod_rejected_sink: Option<&mut Vec<Word>>,
 ) -> Vec<Word> {
     // The prefix answer applies only to a subrule whose non-head is a verbatim copy of a left-edge prefix of the input.
-    let prefix_ends = prefix_ends.filter(|_| non_head_is_left_edge_copy(sr, lhs, g, table));
+    let prefix = prefix.filter(|_| non_head_is_left_edge_copy(sr, lhs, g, table));
+    let prefix_ends = prefix.map(|p| p.ends.as_slice());
     let whole_skippable = prefix_ends.is_some_and(|ends| !ends.iter().any(|&eligible| eligible));
     if whole_skippable {
         // No prefix of the input can be a first member the rule would keep, so every split would come back empty from the root search.
@@ -4763,7 +4764,11 @@ fn ana_compound_subrule(
         if !head_captured {
             continue;
         }
-        if prefix_ends.is_some_and(|ends| first_member_cannot_end_a_root(fst, &result, segs, ends))
+        let first_member =
+            prefix_ends.and_then(|ends| first_member_span(fst, &result, segs, ends.len()));
+        if prefix_ends
+            .zip(first_member)
+            .is_some_and(|(ends, (_, end))| !ends[end])
         {
             // The first member is a verbatim copy of input segments ending at `e` (after optional ones it skipped), and no root the rule would keep matches those, so the root search below would come back empty.
             continue;
@@ -4792,15 +4797,29 @@ fn ana_compound_subrule(
             }
             Some(filter) => {
                 let mut rejected_nh = Vec::new();
-                let resolved = resolve_non_head_roots(
-                    g,
-                    rule,
-                    filter,
-                    &nh_shape,
-                    word.stratum,
-                    mstats,
-                    prod_rejected.is_some().then_some(&mut rejected_nh),
-                );
+                // The first member's roots, read off the walk from where it starts when that answers them; otherwise the search.
+                let walked = prefix.zip(first_member).and_then(|(p, (start, end))| {
+                    p.roots_of_split(start, end, word.stratum, &nh_shape)
+                });
+                let resolved = match walked {
+                    Some(found) => resolve_found_non_head_roots(
+                        g,
+                        rule,
+                        found,
+                        word.stratum,
+                        mstats,
+                        prod_rejected.is_some().then_some(&mut rejected_nh),
+                    ),
+                    None => resolve_non_head_roots(
+                        g,
+                        rule,
+                        filter,
+                        &nh_shape,
+                        word.stratum,
+                        mstats,
+                        prod_rejected.is_some().then_some(&mut rejected_nh),
+                    ),
+                };
                 if let Some(sink) = prod_rejected.as_deref_mut() {
                     // The same candidate C# hands the trace: this split's head shape with the rejected root as the current non-head.
                     for nh in rejected_nh {
@@ -4870,33 +4889,66 @@ fn non_head_is_left_edge_copy(
         && pattern_min_segments(g, table, &sr.non_head_lhs[0].nodes) >= 1
 }
 
-/// True when no eligible root can end where this split's first member ends, given only optional segments precede it; the prefix walk skips optional segments as the root search does.
-fn first_member_cannot_end_a_root(
+/// The input span `[start, end)` of this split's first member when it is a verbatim copy of input segments after only optional ones, within `len` prefix ends; computed once per split for the skip check and the walk.
+fn first_member_span(
     fst: &Fst,
     result: &FstResult,
     segs: &[Segment],
-    prefix_ends: &[bool],
-) -> bool {
-    let Some((start, end)) = fst.get_offsets(&group_name("n0", 0), &result.registers) else {
-        return false;
-    };
+    len: usize,
+) -> Option<(usize, usize)> {
+    let (start, end) = fst.get_offsets(&group_name("n0", 0), &result.registers)?;
     let (start, end) = (start as usize, end as usize);
-    start <= end
-        && end < prefix_ends.len()
-        && segs
-            .get(..start)
-            .is_some_and(|skipped| skipped.iter().all(|s| s.optional))
-        && !prefix_ends[end]
+    (start <= end && end < len && segs.get(..start)?.iter().all(|s| s.optional))
+        .then_some((start, end))
+}
+
+/// What the left-anchored walk of one compounding rule application's input knows about its first members; discarded with the application.
+struct NonHeadPrefix<'f> {
+    /// Element `k`: some root the rule would keep can match a verbatim copy of the first `k` segments (after optional ones skipped).
+    ends: Vec<bool>,
+    filter: NonHeadRootFilter<'f>,
+    first_members: std::cell::RefCell<FirstMembers<'f>>,
+}
+
+/// The first-member walks of one application: the input's segments as the non-head search sees any copy of them, until a split first asks, then the lookup's answer (`None` when it gave none).
+enum FirstMembers<'f> {
+    Probe(Shape),
+    Walks(Option<Box<dyn crate::stratum::PrefixRoots + 'f>>),
+}
+
+impl NonHeadPrefix<'_> {
+    /// The roots the search would return on this split's first member `nh_shape`, whose span `first_member_span` gave; `None` sends the split to the search.
+    fn roots_of_split(
+        &self,
+        start: usize,
+        end: usize,
+        stratum: StratumId,
+        nh_shape: &Shape,
+    ) -> Option<Vec<crate::word::ResolvedRoot>> {
+        let mut first_members = self.first_members.borrow_mut();
+        if let FirstMembers::Probe(_) = &*first_members {
+            let FirstMembers::Probe(probe) =
+                std::mem::replace(&mut *first_members, FirstMembers::Walks(None))
+            else {
+                unreachable!("matched above")
+            };
+            *first_members = FirstMembers::Walks(self.filter.prefix_roots(stratum, probe));
+        }
+        let FirstMembers::Walks(walks) = &mut *first_members else {
+            unreachable!("made above")
+        };
+        walks.as_mut()?.roots_at(start, end, nh_shape)
+    }
 }
 
 /// Which input prefix lengths can end a first member the rule would keep; `None` leaves every subrule on the per-split search.
-fn non_head_prefix_walk(
+fn non_head_prefix_walk<'f>(
     g: &Grammar,
     word: &Word,
     rule: &CompoundingRuleDef,
     node_of: &[usize],
-    root_filter: Option<NonHeadRootFilter>,
-) -> Option<Vec<bool>> {
+    root_filter: Option<NonHeadRootFilter<'f>>,
+) -> Option<NonHeadPrefix<'f>> {
     let filter = root_filter?;
     if !rule.subrules.iter().any(|sr| {
         sr.non_head_lhs.len() == 1
@@ -4922,7 +4974,12 @@ fn non_head_prefix_walk(
         })
         .collect();
     let probe = freeze_out(g, &nodes);
-    filter.eligible_prefix_ends(word.stratum, rule.non_head_required_syn_fs, &probe)
+    let ends = filter.eligible_prefix_ends(word.stratum, rule.non_head_required_syn_fs, &probe)?;
+    Some(NonHeadPrefix {
+        ends,
+        filter,
+        first_members: std::cell::RefCell::new(FirstMembers::Probe(probe)),
+    })
 }
 
 /// C#'s root-allomorph search, gates, and pin: builds a resolved non-head `Word` per surviving root allomorph so `attribute_morphs` and `synth_compound`'s non-head gate see real data; an empty result meaningfully discards the whole split.
@@ -4933,10 +4990,23 @@ fn resolve_non_head_roots(
     nh_shape: &Shape,
     stratum: StratumId,
     mstats: Option<MRuleStatsCtx>,
+    prod_rejected: Option<&mut Vec<Word>>,
+) -> Vec<Word> {
+    let found = filter.search(stratum, nh_shape, mstats.map(|m| m.stats));
+    resolve_found_non_head_roots(g, rule, found, stratum, mstats, prod_rejected)
+}
+
+/// `resolve_non_head_roots` past the search: the gates, pin and resolved `Word` for each root found, in order.
+fn resolve_found_non_head_roots(
+    g: &Grammar,
+    rule: &CompoundingRuleDef,
+    found: Vec<crate::word::ResolvedRoot>,
+    stratum: StratumId,
+    mstats: Option<MRuleStatsCtx>,
     mut prod_rejected: Option<&mut Vec<Word>>,
 ) -> Vec<Word> {
     let mut out = Vec::new();
-    for resolved in filter.search(stratum, nh_shape, mstats.map(|m| m.stats)) {
+    for resolved in found {
         if !pg_fst::work::consume() {
             return Vec::new();
         }

@@ -53,6 +53,27 @@ pub trait NonHeadLookup: Sync {
     ) -> Option<Vec<bool>> {
         None
     }
+
+    /// The lazy first-member walks of `shape`, taken over by the answer: its `roots_at(start, k, key)` is exactly what `search(stratum, key)` returns when `key` is a verbatim copy of segments `start..k`, and costs no more.
+    /// `None` means no answer, and the caller must search as it always did.
+    fn prefix_roots(
+        &self,
+        _stratum: StratumId,
+        _shape: Shape,
+    ) -> Option<Box<dyn PrefixRoots + '_>> {
+        None
+    }
+}
+
+/// The first-member walks of one shape that `NonHeadLookup::prefix_roots` hands out, one per start.
+pub trait PrefixRoots {
+    /// What `search` returns on `key`, a verbatim copy of the walked shape's segments from `start` to `end`; `None` when the work budget ran out, and the caller must search instead.
+    fn roots_at(
+        &mut self,
+        start: usize,
+        end: usize,
+        key: &Shape,
+    ) -> Option<Vec<crate::word::ResolvedRoot>>;
 }
 
 impl<F> NonHeadLookup for F

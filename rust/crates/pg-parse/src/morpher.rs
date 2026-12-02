@@ -164,6 +164,73 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_, '_> {
             .root_index
             .eligible_prefix_ends(self.morpher.g, st, shape, eligible)
     }
+
+    fn prefix_roots(
+        &self,
+        st: StratumId,
+        shape: pg_shape::Shape,
+    ) -> Option<Box<dyn pg_rules::stratum::PrefixRoots + '_>> {
+        // As `eligible_prefix_ends`: supplied roots and the census need the search itself.
+        if self.morpher.overlay.is_some() || pg_rules::branch_census::enabled() {
+            return None;
+        }
+        Some(Box::new(CachedPrefixRoots {
+            morpher: self.morpher,
+            shape,
+            walks: None,
+            stratum: st,
+            search_cache: self.search_cache,
+        }))
+    }
+}
+
+/// One rule application's first-member walks behind the word's root search cache: each split is looked up and filled exactly as `search_roots` would, and only a miss steps a walk, which is made, with its one encoding of the shape, on the first miss.
+struct CachedPrefixRoots<'m, 'g> {
+    morpher: &'m Morpher<'g>,
+    shape: pg_shape::Shape,
+    walks: Option<crate::root_trie::PrefixRootWalks<'m>>,
+    stratum: StratumId,
+    search_cache: &'m Mutex<crate::root_search_cache::RootSearchCache>,
+}
+
+impl pg_rules::stratum::PrefixRoots for CachedPrefixRoots<'_, '_> {
+    fn roots_at(
+        &mut self,
+        start: usize,
+        end: usize,
+        key: &pg_shape::Shape,
+    ) -> Option<Vec<ResolvedRoot>> {
+        let cached = self
+            .search_cache
+            .lock()
+            .expect("root cache poisoned")
+            .get(self.stratum, key);
+        let raw = match cached {
+            Some(raw) => raw,
+            None => {
+                // The walk's roots and work at `end` are the search's on `key`, so the cache weighs and keeps the entry as it would have.
+                let walks = self.walks.get_or_insert_with(|| {
+                    self.morpher.root_index.prefix_root_walks(
+                        self.morpher.g,
+                        self.stratum,
+                        &self.shape,
+                    )
+                });
+                let (roots, work) = walks.roots_and_work_at(start, end)?;
+                let raw = roots.to_vec();
+                self.search_cache
+                    .lock()
+                    .expect("root cache poisoned")
+                    .insert(self.stratum, key, &raw, work);
+                raw
+            }
+        };
+        Some(
+            raw.into_iter()
+                .map(|(allo, entry)| ResolvedRoot::Grammar(allo, entry))
+                .collect(),
+        )
+    }
 }
 
 type ParseSelection<'a> = (

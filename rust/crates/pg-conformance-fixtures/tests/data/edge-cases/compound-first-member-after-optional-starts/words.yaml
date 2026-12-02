@@ -1,0 +1,53 @@
+# oracle-provenance: founding-oracle
+# Signatures and traced rules OBSERVED from the C# founding oracle: hc-conformance self-check (in-process hc.dll, Machine ba6dfa106; the HermitCrab source (src/SIL.Machine.Morphology.HermitCrab) is identical at the pinned d492d1005),
+# 2026-12-01, PASS. PanGloss gave the same signatures before and after sillsdev/PanGloss#626 follow-up D1c.
+# Pins D1c: a compounding rule's first members start at the word edge or after an optional X (prTrig, X -> 0, which no morpheme
+# supplies, makes analysis insert an optional X at every position), so they end at many positions and share starts; the first
+# member's roots come from one walk per start, behind the per-word root cache, and must equal the per-split root search.
+# Two compounding subrules read the same first members (the second inserts a linker i and has no reading in either engine).
+# Lexicon: kan, ta, tak (no mprOk, so the rule's nonHeadProdRestrictionsMprFeatures rejects it as a first member), takan (tak
+# plus an, and a prefix-root overlap with tak), kanta (the same string as kan+ta), an, kanak.
+language: CompoundFirstMemberAfterOptionalStarts
+inspired_by: ["synthetic probe (not modeling any real language)"]
+sources:
+  - "sillsdev/machine#657: answer every compounding split's non-head lookup with one root-trie walk per Apply"
+  - "src/SIL.Machine.Morphology.HermitCrab/AnalysisCompoundingRule.cs"
+requires: [phonology]
+words:
+  - word: "kan"
+    note: "a bare root: the first-member search from the word edge and from the optional X there finds kan and no head follows"
+    parses:
+      - signature: "R1|kan"
+        rules: []
+  - word: "kanta"
+    note: "kan+ta as a compound, and kanta as one root: the first member ends at 3, after the optional X at 3, or not at all"
+    parses:
+      - signature: "R1+R2|kanta"
+        rules: [cr]
+      - signature: "R5|kanta"
+        rules: []
+  - word: "takan"
+    note: "ta+kan compounds; tak+an does not, because tak lacks mprOk (the non-head productivity restriction); takan is also one root"
+    parses:
+      - signature: "R2+R1|takan"
+        rules: [cr]
+      - signature: "R4|takan"
+        rules: []
+  - word: "taian"
+    note: "the linker subrule has no reading in either engine; first members ta and tak are tried from both starts and fail"
+    expect_fail: true
+  - word: "kanian"
+    note: "no reading in either engine (kan, kani... no root fits)"
+    expect_fail: true
+  - word: "kanakan"
+    note: "kanak+an compounds; kan+akan and kana+kan have no roots"
+    parses:
+      - signature: "R7+R6|kanakan"
+        rules: [cr]
+  - word: "takanta"
+    note: "ta+kanta and takan+ta compound; tak+anta is rejected by the productivity restriction"
+    parses:
+      - signature: "R2+R5|takanta"
+        rules: [cr]
+      - signature: "R4+R2|takanta"
+        rules: [cr]

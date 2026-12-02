@@ -519,3 +519,92 @@ fn eligible_below_marks_every_ancestor_of_an_eligible_accept() {
         1
     );
 }
+
+/// From every start, each prefix's root list and charged work equal searching that verbatim slice, in the same order; random small tries and queries with optional and wildcard segments.
+#[test]
+fn prefix_roots_equal_searching_each_slice() {
+    let alphabet: [(u32, u64); 3] = [(10, 0b01), (11, 0b10), (12, 0b01)];
+    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = move |m: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % m
+    };
+    for round in 0..300 {
+        let mut trie = RootAllomorphTrie {
+            nodes: vec![TrieNode::default()],
+            table: TableId(0),
+            feat_width: 1,
+            featureless: false,
+            allomorph_count: 0,
+        };
+        let entries = 1 + next(10) as u32;
+        for le in 0..entries {
+            let len = 1 + next(4) as usize;
+            let path: Vec<(u32, Vec<u64>)> = (0..len)
+                .map(|_| {
+                    let (cd, lane) = alphabet[next(3) as usize];
+                    (cd, vec![lane])
+                })
+                .collect();
+            trie.add_path(&concrete(&path), AllomorphId(100 + le), LexEntryId(le));
+        }
+        let query: Vec<(u32, Vec<u64>, bool)> = (0..next(8) as usize)
+            .map(|_| {
+                let optional = next(2) == 0;
+                if next(4) == 0 {
+                    (NO_CHAR_DEF, vec![0b11], optional)
+                } else {
+                    let (cd, lane) = alphabet[next(3) as usize];
+                    (cd, vec![lane], optional)
+                }
+            })
+            .collect();
+        // Half the rounds carry a char-def closure, and half carry per-segment identities as a featureless trie's query does.
+        let closure: Option<Vec<CdBits>> = (next(2) == 0).then(|| {
+            (0..13)
+                .map(|_| CdBits::from_ids((10..13).filter(|_| next(2) == 0)))
+                .collect()
+        });
+        let idents: Option<Vec<Option<CdBits>>> = (next(2) == 0).then(|| {
+            query
+                .iter()
+                .map(|_| {
+                    (next(3) != 0).then(|| CdBits::from_ids((10..13).filter(|_| next(2) == 0)))
+                })
+                .collect()
+        });
+        for start in 0..=query.len() + 1 {
+            let mut walk = trie.prefix_root_walk_segs(
+                query.clone().into(),
+                closure.as_deref(),
+                idents.clone().map(Into::into),
+                start,
+            );
+            // Ask for the ends out of order, each twice, as splits do.
+            let mut ends: Vec<usize> = (0..=query.len() + 1).collect();
+            ends.sort_by_key(|&k| (k * 7 + round) % (query.len() + 2));
+            for &k in ends.iter().chain(ends.iter()) {
+                if (start..=query.len()).contains(&k) {
+                    let budget = pg_fst::work::WorkBudget::new(usize::MAX);
+                    let _scope = budget.enter();
+                    let searched = trie.search_segs_ident(
+                        &query[start..k],
+                        closure.as_deref(),
+                        idents.as_ref().map(|ids| &ids[start..k]),
+                    );
+                    let searched_work = budget.used();
+                    let (roots, work) = walk
+                        .roots_and_work_at(k)
+                        .expect("no work cap in a unit test");
+                    assert_eq!(
+                        (roots.to_vec(), work),
+                        (searched, searched_work),
+                        "round {round} query {query:?} start {start} end {k}"
+                    );
+                }
+            }
+        }
+    }
+}

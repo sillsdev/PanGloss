@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<!-- Synthetic. A trigger rule prTrig (X -> 0) that no morpheme supplies makes analysis insert an optional X node at every
+     position, so the first member of a compound starts at the word edge or after the optional X there, and ends at any
+     later position or after an optional X. Two compounding subrules read the same first members, and the lexicon holds
+     a root that the rule's non-head productivity restriction rejects (tak has no mprOk), a root that is also a prefix of
+     a longer root (ta, tak, takan), and a monomorphemic reading of the same string (kanta).
+     Pins sillsdev/PanGloss#626 follow-up D1c: the first member's roots come from one lazy walk per start, behind the
+     per-word root cache, and must equal the per-split search, split by split. -->
+<HermitCrabInput>
+  <Language>
+    <Name>CompoundFirstMemberAfterOptionalStarts</Name>
+    <PartsOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <PhonologicalFeatureSystem>
+      <SymbolicFeature id="fCons"><Name>cons</Name><Symbols><Symbol id="consP">+</Symbol><Symbol id="consM">-</Symbol></Symbols></SymbolicFeature>
+      <SymbolicFeature id="fPlace"><Name>place</Name><Symbols><Symbol id="plB">lab</Symbol><Symbol id="plC">cor</Symbol><Symbol id="plV">vel</Symbol><Symbol id="plN">none</Symbol><Symbol id="plG">glo</Symbol></Symbols></SymbolicFeature>
+      <SymbolicFeature id="fNas"><Name>nas</Name><Symbols><Symbol id="nasP">+</Symbol><Symbol id="nasM">-</Symbol></Symbols></SymbolicFeature>
+      <SymbolicFeature id="fTrig"><Name>trig</Name><Symbols><Symbol id="trigP">+</Symbol><Symbol id="trigM">-</Symbol></Symbols></SymbolicFeature>
+    </PhonologicalFeatureSystem>
+    <MorphologicalPhonologicalRuleFeatures><MorphologicalPhonologicalRuleFeature id="mprOk">ok</MorphologicalPhonologicalRuleFeature></MorphologicalPhonologicalRuleFeatures>
+    <CharacterDefinitionTable id="t">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations><FeatureValue feature="fCons" symbolValues="consM" /><FeatureValue feature="fTrig" symbolValues="trigM" /><FeatureValue feature="fPlace" symbolValues="plN" /><FeatureValue feature="fNas" symbolValues="nasM" /></SegmentDefinition>
+        <SegmentDefinition id="cI"><Representations><Representation>i</Representation></Representations><FeatureValue feature="fCons" symbolValues="consM" /><FeatureValue feature="fTrig" symbolValues="trigM" /><FeatureValue feature="fPlace" symbolValues="plC" /><FeatureValue feature="fNas" symbolValues="nasM" /></SegmentDefinition>
+        <SegmentDefinition id="cX"><Representations><Representation>X</Representation></Representations><FeatureValue feature="fCons" symbolValues="consM" /><FeatureValue feature="fTrig" symbolValues="trigP" /><FeatureValue feature="fPlace" symbolValues="plN" /><FeatureValue feature="fNas" symbolValues="nasM" /></SegmentDefinition>
+        <SegmentDefinition id="cB"><Representations><Representation>b</Representation></Representations><FeatureValue feature="fCons" symbolValues="consP" /><FeatureValue feature="fTrig" symbolValues="trigM" /><FeatureValue feature="fPlace" symbolValues="plB" /><FeatureValue feature="fNas" symbolValues="nasM" /></SegmentDefinition>
+        <SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations><FeatureValue feature="fCons" symbolValues="consP" /><FeatureValue feature="fTrig" symbolValues="trigM" /><FeatureValue feature="fPlace" symbolValues="plV" /><FeatureValue feature="fNas" symbolValues="nasM" /></SegmentDefinition>
+        <SegmentDefinition id="cN"><Representations><Representation>n</Representation></Representations><FeatureValue feature="fCons" symbolValues="consP" /><FeatureValue feature="fTrig" symbolValues="trigM" /><FeatureValue feature="fPlace" symbolValues="plC" /><FeatureValue feature="fNas" symbolValues="nasP" /></SegmentDefinition>
+        <SegmentDefinition id="cP"><Representations><Representation>p</Representation></Representations><FeatureValue feature="fCons" symbolValues="consP" /><FeatureValue feature="fTrig" symbolValues="trigM" /><FeatureValue feature="fPlace" symbolValues="plG" /><FeatureValue feature="fNas" symbolValues="nasM" /></SegmentDefinition>
+        <SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations><FeatureValue feature="fCons" symbolValues="consP" /><FeatureValue feature="fTrig" symbolValues="trigM" /><FeatureValue feature="fPlace" symbolValues="plC" /><FeatureValue feature="fNas" symbolValues="nasM" /></SegmentDefinition>
+      </SegmentDefinitions>
+      <BoundaryDefinitions><BoundaryDefinition id="bnd"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="any"><Name>Any</Name></FeatureNaturalClass>
+    </NaturalClasses>
+    <PhonologicalRuleDefinitions>
+      <PhonologicalRule id="prTrig"><Name>prTrig</Name><PhoneticInput><PhoneticSequence><Segment segment="cX" /></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput /></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+    </PhonologicalRuleDefinitions>
+    <Strata>
+      <Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="cr" phonologicalRules="prTrig">
+        <Name>S0</Name>
+        <MorphologicalRuleDefinitions>
+          <CompoundingRule id="cr" nonHeadPartsOfSpeech="n" nonHeadProdRestrictionsMprFeatures="mprOk">
+            <Name>cr</Name>
+            <CompoundingSubrules>
+              <CompoundingSubrule>
+                <HeadMorphologicalInput><PhoneticSequence id="h0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+                <NonHeadMorphologicalInput><PhoneticSequence id="n0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="n0" /><CopyFromInput index="h0" /></MorphologicalOutput>
+              </CompoundingSubrule>
+              <CompoundingSubrule>
+                <HeadMorphologicalInput><PhoneticSequence id="h1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+                <NonHeadMorphologicalInput><PhoneticSequence id="n1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="n1" /><InsertSegments><PhoneticShape>i</PhoneticShape></InsertSegments><CopyFromInput index="h1" /></MorphologicalOutput>
+              </CompoundingSubrule>
+            </CompoundingSubrules>
+          </CompoundingRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+        <LexicalEntry id="e1" partOfSpeech="n" ruleFeatures="mprOk"><Allomorphs><Allomorph id="a1"><PhoneticShape>kan</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R1</MorphemeId></LexicalEntry>
+        <LexicalEntry id="e2" partOfSpeech="n" ruleFeatures="mprOk"><Allomorphs><Allomorph id="a2"><PhoneticShape>ta</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R2</MorphemeId></LexicalEntry>
+        <LexicalEntry id="e3" partOfSpeech="n"><Allomorphs><Allomorph id="a3"><PhoneticShape>tak</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R3</MorphemeId></LexicalEntry>
+        <LexicalEntry id="e4" partOfSpeech="n" ruleFeatures="mprOk"><Allomorphs><Allomorph id="a4"><PhoneticShape>takan</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R4</MorphemeId></LexicalEntry>
+        <LexicalEntry id="e5" partOfSpeech="n" ruleFeatures="mprOk"><Allomorphs><Allomorph id="a5"><PhoneticShape>kanta</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R5</MorphemeId></LexicalEntry>
+        <LexicalEntry id="e6" partOfSpeech="n" ruleFeatures="mprOk"><Allomorphs><Allomorph id="a6"><PhoneticShape>an</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R6</MorphemeId></LexicalEntry>
+        <LexicalEntry id="e7" partOfSpeech="n" ruleFeatures="mprOk"><Allomorphs><Allomorph id="a7"><PhoneticShape>kanak</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R7</MorphemeId></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>
