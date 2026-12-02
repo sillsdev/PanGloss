@@ -31,8 +31,7 @@ pub enum FuzzScale {
 pub const SMALL_FRACTION: u64 = 8;
 
 impl FuzzScale {
-    /// `full`, `small`, or `small@<hex commit>`: the commit picks the window, so successive pull
-    /// requests cover different seeds and every window lies inside the full range.
+    /// Parses `full`, `small` or `small@<hex commit>`; the commit picks the window.
     pub fn parse(value: Option<&str>) -> FuzzScale {
         let value = value.unwrap_or("small").trim();
         if value == "full" {
@@ -66,8 +65,7 @@ impl FuzzScale {
         }
     }
 
-    /// Whether item `index` of a sweep of eight or more independent items runs: all of them at full
-    /// scale, those congruent to the window modulo eight at small.
+    /// Whether item `index` runs: all at full scale, those congruent to the window modulo eight at small.
     pub fn runs_item(self, index: usize) -> bool {
         match self {
             FuzzScale::Full => true,

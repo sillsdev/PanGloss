@@ -117,9 +117,7 @@ impl GateConfig {
         cfg
     }
 
-    /// `from_env` for the fuzz sweeps that scale with `PANGLOSS_FUZZ_SCALE`: the full seed count at
-    /// `full`, every eighth seed at `small`, the offset picked by the commit named after `small@`.
-    /// An explicit `CASCADE_FUZZ_SEEDS`, `CASCADE_FUZZ_START` or `CASCADE_FUZZ_REPLAY` still wins.
+    /// `from_env` scaled by `PANGLOSS_FUZZ_SCALE`; an explicit `CASCADE_FUZZ_*` variable wins.
     pub fn from_env_scaled() -> GateConfig {
         let mut cfg = GateConfig::from_env();
         let explicit = [

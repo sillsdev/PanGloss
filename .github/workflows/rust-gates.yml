@@ -325,7 +325,7 @@ jobs:
         run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --all-targets --features pg-cli/foma-tools,pg-cli/developer-tools,pg-foma/examples,pg-foma-backend/examples --locked -- -D warnings
       # Explicit packages: the three FST crates are outside default-members. pg-cli owns foma-tools.
       # The ci-fst profile (rust/.config/nextest.toml) leaves out the pg-cli tests the build + test job already runs.
-      - name: FST nextest (ci-fst profile)
+      - name: FST nextest (ci profile)
         working-directory: rust
         run: >-
           cargo nextest run --profile ci-fst --cargo-profile pg-test-opt --no-fail-fast --locked
