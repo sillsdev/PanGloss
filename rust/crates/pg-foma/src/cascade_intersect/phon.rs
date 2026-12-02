@@ -30,8 +30,19 @@ use crate::replace::PhonologyLoweringError;
 
 const PUA_BASE: u32 = 0xE000;
 
+/// The rule as synthesis sees it: `self_opaquing` gates only the analysis-side repeat-until-fixpoint loop (`pg_rules::rewrite::analyze*`). Synthesis, which the cascade relates, collects every site on the unchanged string and applies each once whatever the flag says. So the flag is cleared before any shape check or lowering; a pair of subrules is still refused for overlap, never for the flag.
+fn synthesis_view(r: &RewriteRuleDef) -> RewriteRuleDef {
+    let mut view = r.clone();
+    for s in &mut view.subrules {
+        s.self_opaquing = false;
+    }
+    view
+}
+
 /// Why a rewrite rule is outside this backend's phonology, from the grammar alone.
 pub fn rewrite_refusal(g: &Grammar, r: &RewriteRuleDef) -> Option<Refusal> {
+    let view = synthesis_view(r);
+    let r = &view;
     let simple = |nodes: &[PatternNode]| {
         nodes
             .iter()
@@ -52,21 +63,16 @@ pub fn rewrite_refusal(g: &Grammar, r: &RewriteRuleDef) -> Option<Refusal> {
             ),
         ));
     }
-    if r.mode == RewriteMode::Iterative && r.lhs.nodes.len() >= 2 {
-        return shape("iterative multi-token focus");
-    }
     if !simple(&r.lhs.nodes) || r.subrules.iter().any(|s| !simple(&s.rhs.nodes)) {
         return shape("quantified or grouped focus or replacement");
-    }
-    if r.mode == RewriteMode::Iterative && r.lhs.nodes.is_empty() {
-        return shape("iterative epenthesis");
     }
     if let Err(why) = crate::capability::simultaneous_rule_admitted_for_compile(g, r) {
         return shape(&format!(
             "simultaneous rule the compiler does not admit: {why}"
         ));
     }
-    if is_block_rule(g, r) {
+    // Iterative multi-token and empty focus have their own relations; a one-token simultaneous block focus stays refused.
+    if is_block_rule(g, r) && r.mode == RewriteMode::Simultaneous {
         return shape("block-shaped focus");
     }
     None
@@ -74,7 +80,7 @@ pub fn rewrite_refusal(g: &Grammar, r: &RewriteRuleDef) -> Option<Refusal> {
 
 /// The rule with both environments of every deletion subrule dropped (plan 19.x option b).
 fn widened(r: &RewriteRuleDef) -> RewriteRuleDef {
-    let mut w = r.clone();
+    let mut w = synthesis_view(r);
     for s in &mut w.subrules {
         if s.rhs.nodes.is_empty() && !r.lhs.nodes.is_empty() {
             s.left_env = None;

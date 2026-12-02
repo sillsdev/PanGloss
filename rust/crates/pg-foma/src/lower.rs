@@ -19,7 +19,9 @@ use crate::replace::SegAlphabet;
 mod block;
 mod insertion;
 mod intermediate;
-pub(crate) use block::{compile_block, is_block_rule, pair_filter};
+pub(crate) use block::{
+    compile_block, compile_free_insertion, is_block_rule, is_free_insertion_rule, pair_filter,
+};
 pub(crate) use insertion::{compile_fed_insertion, render_branch, replacement_rows};
 pub(crate) use intermediate::IntermediateBundles;
 #[cfg(feature = "test-support")]
