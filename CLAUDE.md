@@ -30,6 +30,7 @@ after validation, with the `conformance` lead; (2) write the breakage analysis a
 (4) run instruction-compare (on Windows via `herdr-x run win` when you are in WSL), then `retune-parser-work`. A memo or cache beyond the root-trie exception needs owner approval first.
 
 Scope: the hierarchy governs only constructs a real FieldWorks project can create (`HCLoader.cs` emits them from FLEx data, or `HCParser.cs` reads them from FieldWorks' parser settings); hand-written-XML-only constructs are out of scope (`docs/adr/0014-fieldworks-producible-scope.md`).
+A semantically bad grammar degrades like FieldWorks HCLoader (drop the smallest unit, keep loading, one structured warning per drop); a load never fails on bad data (`docs/adr/0018-bad-grammars-degrade-and-warn.md`).
 
 The one escape hatch: an independently justified divergence documented in the ledger, pinned by a
 fixture, and reported upstream. An issue is not a fix PR and neither alone proves correctness.
