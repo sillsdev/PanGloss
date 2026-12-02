@@ -287,6 +287,17 @@ function Get-PrelandFmtVerdict {
     return [PSCustomObject]@{ Ok = $false; Detail = "cargo fmt --all -- --check would change files; run cargo fmt --all and commit ($named)" }
 }
 
+function Get-PrelandBuildOutcome {
+    <#
+      .DESCRIPTION
+      Pure: classifies the child pg.ps1 build the conformance check runs (PASS, TIMEOUT naming the wait, or FAIL).
+    #>
+    param([int]$ExitCode, [string[]]$Lines)
+    if ($ExitCode -eq 0) { return [PSCustomObject]@{ Status = 'PASS'; Detail = '' } }
+    if (Test-PrelandTimeoutExit $ExitCode) { return [PSCustomObject]@{ Status = 'TIMEOUT'; Detail = Get-PrelandTimeoutDetail $Lines $ExitCode } }
+    return [PSCustomObject]@{ Status = 'FAIL'; Detail = "pangloss build failed (pg.ps1 exit $ExitCode)" }
+}
+
 function Get-PrelandExitCode {
     <#
       .DESCRIPTION
@@ -471,10 +482,11 @@ if (-not $conformanceGate.Run) {
             $env:PANGLOSS_EXTRA_ARGS = $previousExtra
         }
         $pangloss = Get-PanglossFromBuildOutput -Lines $build.Lines -RustRoot $rustRoot
-        if (Test-PrelandTimeoutExit $build.ExitCode) {
-            $timeoutVerdict = Get-PrelandTimeoutDetail $build.Lines $build.ExitCode
-        } elseif ($build.ExitCode -ne 0) {
-            $verdict = "pangloss build failed (pg.ps1 exit $($build.ExitCode))"
+        $buildOutcome = Get-PrelandBuildOutcome -ExitCode $build.ExitCode -Lines $build.Lines
+        if ($buildOutcome.Status -eq 'TIMEOUT') {
+            $timeoutVerdict = $buildOutcome.Detail
+        } elseif ($buildOutcome.Status -eq 'FAIL') {
+            $verdict = $buildOutcome.Detail
         } elseif (-not $pangloss -or -not (Test-Path -LiteralPath $pangloss)) {
             $verdict = "built, but the build output named no pangloss that exists (resolved: '$pangloss')"
         } else {
