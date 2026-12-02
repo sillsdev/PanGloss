@@ -434,8 +434,10 @@ Committed_AS:   2048 kB
         $oldCacheSize = $env:SCCACHE_CACHE_SIZE
         try {
             $env:CARGO_TARGET_DIR = $linuxTarget
-            $resolved = Resolve-TargetDir -RustRoot '/srv/pangloss/rust'
+            $explicitCreated = [System.Collections.Generic.List[string]]::new()
+            $resolved = Resolve-TargetDir -RustRoot '/srv/pangloss/rust' -DirectoryCreator { param([string]$Path) [void]$explicitCreated.Add($Path) }
             Assert-Equal $linuxTarget $resolved 'explicit Linux target root must be preserved'
+            Assert-Equal $linuxTarget ($explicitCreated -join ',') 'an explicit CARGO_TARGET_DIR must be created before the ownership marker is written into it'
             Assert-False ($resolved -match '^[A-Za-z]:[\\/]') 'Linux target must not acquire a Windows drive literal'
             $env:SCCACHE_DIR = '/var/tmp/pangloss-fixture-cache'
             $space = Get-FreeSpaceGB -Path $fixtureRoot
@@ -464,6 +466,16 @@ Committed_AS:   2048 kB
             [void](Use-Sccache -CommandResolver { 'fake-sccache' } -DirectoryCreator { param([string]$Path) [void]$created.Add($Path) })
             Assert-True ($created.Count -eq 1 -and $created[0].StartsWith('/') -and $created[0] -notmatch '^[A-Za-z]:[\\/]') 'explicit Linux cache root must produce a non-Windows sccache directory'
             Assert-True ($created.Count -eq 0 -or ($created[0].StartsWith('/') -and $created[0] -notmatch '^[A-Za-z]:[\\/]')) 'Linux default sccache root must not be a Windows drive path'
+            $env:PANGLOSS_CARGO_CACHE_ROOT = $null
+            $env:SCCACHE_DIR = $null
+            $oldHome = $env:HOME; $oldXdg = $env:XDG_CACHE_HOME
+            try {
+                $env:XDG_CACHE_HOME = $null; $env:HOME = '/home/fixture'
+                [void](Use-Sccache -CommandResolver { 'fake-sccache' } -DirectoryCreator { param([string]$Path) })
+                Assert-Equal '/home/fixture/.cache/sccache' $env:SCCACHE_DIR 'with no cache root configured sccache must use one per-user cache shared by every worktree'
+                Assert-True ($env:SCCACHE_CACHE_SIZE -match '^\d+G$') 'the default per-user cache must carry the free-space-proportional size cap'
+            } finally { $env:HOME = $oldHome; $env:XDG_CACHE_HOME = $oldXdg }
+            $env:SCCACHE_CACHE_SIZE = $null
             $env:RUSTC_WRAPPER = 'fixture-wrapper'
             $env:SCCACHE_DIR = '/var/tmp/original-sccache'
             $env:SCCACHE_CACHE_SIZE = '17G'
