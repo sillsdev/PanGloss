@@ -151,17 +151,9 @@ a rustfmt failure in the fix, which was verified with bare `cargo clippy` instea
 Also: `corpus-test` (refuses before Cargo if a declared corpus is missing), `release`, `doc` (the
 only thing enforcing `broken_intra_doc_links`), `doctor`, `gc`, `run`, `new-worktree`.
 
-**`-Mode preland` is required before landing on main.** It runs `check`, every
-`rust/tools/tests/*.tests.ps1` in parallel, and, gated on the diff from `origin/main`, the C#
-conformance driver over a fresh `pangloss` (`pg-cli`, `docs/formats/`, the `machine` pin) and the
-backend scoreboard ratchet (pg-foma-backend's crate closure, `conformance-staging/`, the suite pin). Each
-gated check prints SKIPPED with its reason; `-All` runs everything. Measured warm runs took 28.7s
-for a common change and 64.4s for `-All`; a prior load-affected `-All` run took 163s. These are
-observations, not a universal bound; wall time varies with slot queue and system load. Run it in the
-worktree being landed: it fails when `conformance` is not at
-the staged pin. Details: `rust/tools/preland.ps1`. *Scar: in one day CI caught three breaks every
-local managed run missed: a scoreboard ratchet moved by a fixture change, a test source missing
-from the reviewed inventory, and `pangloss batch` output the conformance driver could not read.*
+**`-Mode preland` is required before landing on main.** The default is light: the merge queue reruns the
+heavy gates. Add `-Full` for changes to analyses or work counters (parser, rules, grammar crates, `pg-cost`)
+or the FST crates; steps, CI map and timings are in `docs/preland.md`.
 
 Preland discovers the C# driver in a pin-keyed cache outside worktree `bin/obj`:
 `$XDG_CACHE_HOME/pangloss/hc-conformance/<pin>` (default `~/.cache/pangloss/hc-conformance/<pin>`)
