@@ -111,5 +111,8 @@ Setting up sccache on Linux: install a release binary onto PATH (`sccache` 0.20.
 for every worktree of the user, capped at a tenth of the free space (20-150 GB). Keep the target
 directory on a local filesystem: on a 9p mount (`/mnt/g`) sccache fails with
 `failed to set permissions for file ... No such file or directory` while restoring a hit.
-pg.ps1 therefore builds without sccache, with one warning, when the target is under `/mnt/<drive>/` or
-the sccache probe fails; it no longer exits 13 for that.
+pg.ps1 therefore fails with exit 13 and one error line when sccache is installed and the target is under
+`/mnt/<drive>/` or the sccache probe fails. It never falls back to an uncached build silently; the line says
+what is wrong and the fix (move `CARGO_TARGET_DIR` to the Linux filesystem, repair or reinstall sccache, or
+pass `-NoSccache` to build uncached on purpose). A machine without sccache is unchanged: it builds uncached
+and the preflight line says so.

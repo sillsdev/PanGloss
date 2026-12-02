@@ -1739,19 +1739,21 @@ function Write-TargetOwnership {
 
 # --- sccache health ---
 
-function Get-SccacheSkipReason {
+function Get-SccacheBlocker {
     <#
       .DESCRIPTION
-      Why this build should run without sccache even though it is on by default, or $null to use it.
-      sccache is an optimisation shared across worktrees, so a target it cannot serve (a Windows drive
-      mounted into WSL over 9p, where restoring a hit fails) or a probe that fails must cost one warning,
-      not the build. An explicit -NoSccache is handled by the caller.
+      Why an installed sccache cannot serve this build, or $null. The build must FAIL on it (exit 13):
+      silently building without the cache would hide the problem, so it is never a fallback. Two causes:
+      a target dir on a Windows drive mounted into WSL over 9p (sccache cannot restore hits there), and a
+      failing health probe. A machine without sccache is a separate case and never reaches this.
     #>
     param([string]$TargetDir, $Health = $null, [string]$Platform = $global:PanGlossPlatformAdapter.Platform)
     if ($Platform -eq 'Linux' -and $TargetDir -match '^/mnt/[A-Za-z](/|$)') {
-        return "target dir '$TargetDir' is on a 9p Windows mount where sccache cannot restore hits"
+        return "sccache is on but target dir '$TargetDir' is on a 9p Windows mount where it cannot restore hits. Fix: point CARGO_TARGET_DIR at a path on the Linux filesystem (for example under ~/.cache), or pass -NoSccache to build uncached on purpose."
     }
-    if ($Health -and -not $Health.Ok) { return "sccache is installed but unhealthy: $($Health.Detail)" }
+    if ($Health -and -not $Health.Ok) {
+        return "sccache is installed but unhealthy: $($Health.Detail). Fix: check SCCACHE_DIR permissions and free disk space, or reinstall sccache (docs/development/agent-build-loop.md), or pass -NoSccache to build uncached on purpose."
+    }
     return $null
 }
 

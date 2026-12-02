@@ -497,28 +497,22 @@ if ($targetDir) {
     }
 }
 
-$sccacheSkip = if ($NoSccache) { $null } else { Get-SccacheSkipReason -TargetDir $targetDir }
-$usedSccache = if (-not $NoSccache -and -not $sccacheSkip) { Use-Sccache } else { $false }
-$sccacheHealth = if ($usedSccache) {
-    Test-SccacheHealth
-} elseif ($sccacheSkip) {
-    [PSCustomObject]@{ State = 'skipped'; Ok = $true; Detail = $sccacheSkip }
-} elseif ($NoSccache) {
-    [PSCustomObject]@{ State = 'disabled'; Ok = $true; Detail = 'disabled via -NoSccache' }
-} else {
-    [PSCustomObject]@{ State = 'not-installed'; Ok = $true; Detail = 'sccache not found on PATH -- this worktree compiles every dependency itself; install sccache once per machine (docs/development/agent-build-loop.md, Sharing build output across worktrees)' }
-}
-if ($usedSccache) {
-    $skip = Get-SccacheSkipReason -TargetDir $targetDir -Health $sccacheHealth
-    if ($skip) {
-        # Fall back to a plain build: one warning, and no wrapper left for cargo to invoke.
-        Write-Host "[pg] warning: building without sccache -- $skip (fix SCCACHE_DIR permissions / disk space to get shared dependency caching back)" -ForegroundColor Yellow
-        Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
-        $usedSccache = $false
-        $sccacheHealth = [PSCustomObject]@{ State = 'skipped'; Ok = $true; Detail = $skip }
+$sccacheOnPath = [bool](Get-Command sccache -ErrorAction SilentlyContinue)
+$sccacheBlocker = if ($NoSccache -or -not $sccacheOnPath) { $null } else { Get-SccacheBlocker -TargetDir $targetDir }
+if (-not $sccacheBlocker) {
+    $usedSccache = if (-not $NoSccache) { Use-Sccache } else { $false }
+    $sccacheHealth = if ($usedSccache) {
+        Test-SccacheHealth
+    } elseif ($NoSccache) {
+        [PSCustomObject]@{ State = 'disabled'; Ok = $true; Detail = 'disabled via -NoSccache' }
+    } else {
+        [PSCustomObject]@{ State = 'not-installed'; Ok = $true; Detail = 'sccache not found on PATH -- this worktree compiles every dependency itself; install sccache once per machine (docs/development/agent-build-loop.md, Sharing build output across worktrees)' }
     }
-} elseif ($sccacheSkip) {
-    Write-Host "[pg] warning: building without sccache -- $sccacheSkip" -ForegroundColor Yellow
+    if ($usedSccache) { $sccacheBlocker = Get-SccacheBlocker -TargetDir $targetDir -Health $sccacheHealth }
+}
+if ($sccacheBlocker) {
+    Write-Host "[pg] $sccacheBlocker" -ForegroundColor Red
+    exit $script:ExitCodeCacheUnavailable
 }
 
 # Must come after the health check (starts the daemon) and before cargo runs (priority is inherited at spawn).

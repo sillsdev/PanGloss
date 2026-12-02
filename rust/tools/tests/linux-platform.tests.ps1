@@ -494,18 +494,20 @@ Committed_AS:   2048 kB
         }
     }
 
-    Test-Case 'sccache is skipped with a reason, never a failure, for a 9p target or an unhealthy probe' {
+    Test-Case 'an installed sccache that cannot serve the build is a blocker with a fix, never a silent fallback' {
         Assert-LinuxAdapterReady
-        Assert-True ($null -ne (Get-Command Get-SccacheSkipReason -CommandType Function -ErrorAction SilentlyContinue)) '_common.ps1 must expose Get-SccacheSkipReason'
-        Assert-True ($null -ne (Get-SccacheSkipReason -TargetDir '/mnt/g/pg714/A' -Platform Linux)) 'a /mnt/<drive> target must skip sccache'
-        Assert-True ($null -eq (Get-SccacheSkipReason -TargetDir '/home/u/target' -Platform Linux)) 'an ext4 target keeps sccache'
-        Assert-True ($null -eq (Get-SccacheSkipReason -TargetDir '/mntx/target' -Platform Linux)) 'only /mnt/<drive>/ paths count as 9p'
+        Assert-True ($null -ne (Get-Command Get-SccacheBlocker -CommandType Function -ErrorAction SilentlyContinue)) '_common.ps1 must expose Get-SccacheBlocker'
+        Assert-True ((Get-SccacheBlocker -TargetDir '/mnt/g/pg714/A' -Platform Linux) -match 'CARGO_TARGET_DIR') 'a /mnt/<drive> target must block the build'
+        Assert-True ($null -eq (Get-SccacheBlocker -TargetDir '/home/u/target' -Platform Linux)) 'an ext4 target raises no blocker'
+        Assert-True ($null -eq (Get-SccacheBlocker -TargetDir '/mntx/target' -Platform Linux)) 'only /mnt/<drive>/ paths count as 9p'
         $bad = [PSCustomObject]@{ State = 'broken'; Ok = $false; Detail = 'show-stats exited 1' }
-        Assert-True ((Get-SccacheSkipReason -TargetDir '/home/u/target' -Health $bad -Platform Linux) -match 'unhealthy') 'an unhealthy probe must skip sccache'
+        Assert-True ((Get-SccacheBlocker -TargetDir '/home/u/target' -Health $bad -Platform Linux) -match 'unhealthy.*Fix:') 'an unhealthy probe must block the build'
         $good = [PSCustomObject]@{ State = 'ok'; Ok = $true; Detail = '' }
-        Assert-True ($null -eq (Get-SccacheSkipReason -TargetDir '/home/u/target' -Health $good -Platform Linux)) 'a healthy probe keeps sccache'
+        Assert-True ($null -eq (Get-SccacheBlocker -TargetDir '/home/u/target' -Health $good -Platform Linux)) 'a healthy probe raises no blocker'
         $pgText = Get-Content -LiteralPath (Join-Path $toolRoot 'pg.ps1') -Raw
-        Assert-False ($pgText -match 'ExitCodeCacheUnavailable') 'pg.ps1 must not fail the build on an unhealthy sccache'
+        Assert-True ($pgText -match 'Get-SccacheBlocker[\s\S]*exit \$script:ExitCodeCacheUnavailable') 'pg.ps1 must exit with the cache-unavailable code on a blocker'
+        Assert-False ($pgText -match 'Remove-Item Env:RUSTC_WRAPPER') 'pg.ps1 must not fall back to a plain build'
+        Assert-True ($pgText -match 'sccacheOnPath') 'a machine without sccache must stay outside the blocker check'
     }
 
     Test-Case 'Linux sccache default dir honours XDG_CACHE_HOME, ignores a relative one, and tolerates HOME unset' {
