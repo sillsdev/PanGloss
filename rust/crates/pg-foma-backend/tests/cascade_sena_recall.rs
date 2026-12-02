@@ -8,7 +8,7 @@ use pg_foma_runtime::cascade::analyzer::CascadeAnalyzer;
 use pg_foma_runtime::cascade::product::{Outcome, Product, ProductScratch, Request};
 use pg_foma_runtime::cascade::readout::{self, ReadoutBudget, ReadoutMode};
 use pg_foma_runtime::cascade::screen::{Screen, ScreenCaps, Screened};
-use pg_foma_runtime::cascade::BuildMeter;
+use pg_foma_runtime::cascade::{BuildMeter, ReduceCaps, Reduction};
 use pg_foma_runtime::confirm::{confirm_pin_groups, PinGroup};
 use pg_grammar::model::Grammar;
 use pg_parse::{AnalysisIdentity, Morpher, ParseOptions, WordAnalysis};
@@ -127,7 +127,24 @@ fn sena_recall_against_hc() {
         build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
     let build_ms = built.elapsed().as_millis() as u64;
     let analyzer = CascadeAnalyzer::new(layers);
-    let refs = analyzer.layers().layer_refs();
+    // the screen runs over the reduced layers (#669); PG_SCREEN_RAW=1 runs it over the raw ones
+    let reduce_t = Instant::now();
+    let reduced = analyzer.layers().screen_layers(ReduceCaps::default());
+    let reduce_ms = reduce_t.elapsed().as_millis() as u64;
+    let kinds: Vec<&str> = reduced
+        .layers()
+        .iter()
+        .map(|l| match l.reduction() {
+            Reduction::Minimal => "minimal",
+            Reduction::Quotient => "quotient",
+            Reduction::Raw => "raw",
+        })
+        .collect();
+    let refs = if std::env::var("PG_SCREEN_RAW").is_ok() {
+        analyzer.layers().layer_refs()
+    } else {
+        reduced.refs()
+    };
     let mut screen = Screen::new(&refs, ScreenCaps::default());
     // the screen alone: first pass cold, second pass warm, no HC in between
     let load_before = load_average();
@@ -252,6 +269,8 @@ fn sena_recall_against_hc() {
                    "bytes": screen_stats.bytes, "flushes": screen_stats.flushes,
                    "pruned_tuples": screen_stats.pruned_tuples},
         "build_ms": build_ms,
+        "screen_layer_reduction": {"ms": reduce_ms, "kinds": kinds,
+            "raw_screen": std::env::var("PG_SCREEN_RAW").is_ok()},
         "run_us_per_wordform": {"cascade_probe": cascade_us / n, "hc": hc_us / n,
                                 "confirm_of_yes_with_hc_parse": confirm_us / set_checks.max(1) as u128},
     });

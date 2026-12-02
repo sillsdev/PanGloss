@@ -14,7 +14,8 @@ pub mod trim;
 pub use budget::{BuildMeter, BuildRefused, BuildStop, CascadeStop, PrepassBudget, WordBudget};
 pub use layer::{
     identity_layer, prepare_layer, Arc, BadTag, Input, Layer, LayerScratch, NfaBuilder, NfaLayer,
-    Output, StateId, Tag, TagKind, Token, TokenSet,
+    Output, QuotientLayer, ReduceCaps, ReducedLayer, Reduction, ScreenLayers, StateId, TableLayer,
+    Tag, TagKind, Token, TokenSet,
 };
 pub use product::{
     Outcome, PrepassNote, PrepassPlan, PrepassUsed, Product, ProductError, ProductScratch, Report,

@@ -392,3 +392,224 @@ fn mutation_trusting_the_bucket_head_goes_red_under_collisions() {
         "the collision test cannot see a head-only lookup: {t:?}"
     );
 }
+
+// ---------------------------------------------------------------- reduced layers (#662)
+
+use crate::cascade::layer::{ReduceCaps, ReduceMutation, Reduction, ScreenLayers};
+
+#[derive(Default, Debug)]
+struct ReducedTally {
+    compared: u64,
+    yes: u64,
+    /// The screen over reduced layers and the screen over raw layers disagreed on yes/no.
+    mismatches: u64,
+    /// The reduced layer accepted other pair strings than the raw one (layer-level oracle).
+    layer_mismatches: u64,
+    undecided: u64,
+    minimal: u64,
+    quotient: u64,
+    raw: u64,
+    states_saved: u64,
+}
+
+fn reduced_run(instances: u32, mutation: Option<ReduceMutation>, caps: ReduceCaps) -> ReducedTally {
+    let mut rng = Rng(0x7ed0_c3d1_55a9_0b13);
+    let mut t = ReducedTally::default();
+    for _ in 0..instances {
+        let (uni, layers) = instance(&mut rng);
+        let built: Vec<NfaLayer> = layers.iter().map(|l| l.build(uni)).collect();
+        let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
+        let reduced = ScreenLayers::build_mutated(&built, caps, mutation);
+        for (raw, red) in built.iter().zip(reduced.layers()) {
+            match red.reduction() {
+                Reduction::Minimal => t.minimal += 1,
+                Reduction::Quotient => t.quotient += 1,
+                Reduction::Raw => t.raw += 1,
+            }
+            t.states_saved += (raw.state_count() - red.state_count().min(raw.state_count())) as u64;
+            let want = raw.reduced(ReduceCaps {
+                max_states: 0,
+                max_arcs: 0,
+                max_work: 0,
+            });
+            let bad = want.pair_strings(5) != red.pair_strings(5);
+            t.layer_mismatches += u64::from(bad);
+        }
+        let rrefs = reduced.refs();
+        let mut raw_screen = Screen::new(&refs, ScreenCaps::default());
+        let mut red_screen = Screen::new(&rrefs, ScreenCaps::default());
+        for w in words(&mut rng, uni) {
+            for _ in 0..2 {
+                t.compared += 1;
+                let (a, b) = (raw_screen.screen(&w), red_screen.screen(&w));
+                match (a, b) {
+                    (Screened::Yes, Screened::Yes) => t.yes += 1,
+                    (Screened::No, Screened::No) => {}
+                    (Screened::Undecided(_), _) | (_, Screened::Undecided(_)) => t.undecided += 1,
+                    _ => t.mismatches += 1,
+                }
+            }
+        }
+    }
+    t
+}
+
+/// Subset construction over a one-state budget: every layer that needs a second state falls back.
+fn quotient_caps() -> ReduceCaps {
+    ReduceCaps {
+        max_states: 1,
+        ..ReduceCaps::default()
+    }
+}
+
+/// Nothing fits: every layer is handed over raw.
+fn raw_caps() -> ReduceCaps {
+    ReduceCaps {
+        max_states: 1,
+        max_arcs: 0,
+        max_work: 0,
+    }
+}
+
+#[test]
+fn screen_over_minimal_layers_equals_screen_over_raw_layers() {
+    let t = reduced_run(500, None, ReduceCaps::default());
+    assert_eq!(t.mismatches, 0, "{t:?}");
+    assert_eq!(t.layer_mismatches, 0, "{t:?}");
+    assert_eq!(t.undecided, 0, "{t:?}");
+    assert!(t.yes > 2000, "too few accepted words: {t:?}");
+    assert!(
+        t.minimal > 1000 && t.states_saved > 100,
+        "the reduction never fired: {t:?}"
+    );
+}
+
+#[test]
+fn fallback_to_the_quotient_past_the_subset_cap_keeps_the_answers() {
+    let t = reduced_run(500, None, quotient_caps());
+    assert_eq!(t.mismatches, 0, "{t:?}");
+    assert_eq!(t.layer_mismatches, 0, "{t:?}");
+    assert_eq!(t.undecided, 0, "{t:?}");
+    assert!(t.quotient > 5, "the quotient fallback never ran: {t:?}");
+    assert!(t.yes > 2000, "{t:?}");
+}
+
+#[test]
+fn fallback_to_the_raw_layer_past_every_cap_keeps_the_answers() {
+    let t = reduced_run(300, None, raw_caps());
+    assert_eq!(t.mismatches, 0, "{t:?}");
+    assert_eq!(t.layer_mismatches, 0, "{t:?}");
+    assert_eq!(
+        t.minimal + t.quotient,
+        0,
+        "a reduction slipped past a zero cap: {t:?}"
+    );
+    assert!(t.raw > 500 && t.yes > 1000, "{t:?}");
+}
+
+#[test]
+fn a_layer_with_edit_arcs_stays_raw_so_the_screen_still_refuses() {
+    let mut rng = Rng(7);
+    let (uni, mut layers) = instance(&mut rng);
+    layers[0].arcs[0].e = 1;
+    let built: Vec<NfaLayer> = layers.iter().map(|l| l.build(uni)).collect();
+    let reduced = ScreenLayers::build(&built, ReduceCaps::default());
+    assert_eq!(reduced.layers()[0].reduction(), Reduction::Raw);
+    let refs = reduced.refs();
+    let mut s = Screen::new(&refs, ScreenCaps::default());
+    assert_eq!(s.screen(&[0]), Screened::Undecided(ScreenReason::EditLayer));
+}
+
+#[test]
+fn an_empty_relation_and_epsilon_pairs_reduce_exactly() {
+    // layer 0 reaches no final state: the empty relation; layer 1 only has an epsilon-pair loop
+    let empty = nfa(2, &[false, false], &[(0, Some(0), Some(0), 1)]);
+    let eps = nfa(2, &[true], &[(0, None, None, 0), (0, Some(0), Some(0), 0)]);
+    let layers = vec![empty, eps];
+    let reduced = ScreenLayers::build(&layers, ReduceCaps::default());
+    assert_eq!(reduced.layers()[0].state_count(), 1);
+    let refs = reduced.refs();
+    let mut s = Screen::new(&refs, ScreenCaps::default());
+    assert_eq!(s.screen(&[0]), Screened::No);
+    // epsilon pairs survive: the one-state loop with an epsilon arc and a token arc stays equal
+    let just_eps = vec![layers[1].clone()];
+    let red = ScreenLayers::build(&just_eps, ReduceCaps::default());
+    assert_eq!(
+        red.layers()[0].pair_strings(4),
+        just_eps[0].reduced(raw_caps()).pair_strings(4)
+    );
+}
+
+#[test]
+fn mutation_final_from_first_member_goes_red() {
+    let t = reduced_run(
+        500,
+        Some(ReduceMutation::FinalFromFirstMember),
+        ReduceCaps::default(),
+    );
+    assert!(
+        t.mismatches > 0 && t.layer_mismatches > 0,
+        "not seen: {t:?}"
+    );
+}
+
+#[test]
+fn mutation_stopping_refinement_early_goes_red() {
+    let t = reduced_run(
+        500,
+        Some(ReduceMutation::StopRefinementEarly),
+        ReduceCaps::default(),
+    );
+    assert!(
+        t.mismatches > 0 && t.layer_mismatches > 0,
+        "not seen: {t:?}"
+    );
+}
+
+#[test]
+fn mutation_dropping_epsilon_input_pairs_goes_red() {
+    let t = reduced_run(
+        500,
+        Some(ReduceMutation::DropEpsilonInput),
+        ReduceCaps::default(),
+    );
+    assert!(
+        t.mismatches > 0 && t.layer_mismatches > 0,
+        "not seen: {t:?}"
+    );
+}
+
+#[test]
+fn mutation_quotient_ignoring_outputs_goes_red() {
+    let t = reduced_run(
+        500,
+        Some(ReduceMutation::QuotientIgnoresOutput),
+        quotient_caps(),
+    );
+    assert!(
+        t.mismatches > 0 && t.layer_mismatches > 0,
+        "not seen: {t:?}"
+    );
+}
+
+#[test]
+fn a_split_of_a_single_initial_block_is_refined_to_the_fixpoint() {
+    // every state final, so the first partition is one block; the chain's states differ in depth
+    let chain = nfa(
+        1,
+        &[true, true, true],
+        &[(0, Some(0), Some(0), 1), (1, Some(0), Some(0), 2)],
+    );
+    for caps in [ReduceCaps::default(), quotient_caps()] {
+        let red = chain.reduced(caps);
+        assert_eq!(
+            red.pair_strings(6),
+            chain.reduced(raw_caps()).pair_strings(6)
+        );
+    }
+    let reduced = ScreenLayers::build(std::slice::from_ref(&chain), ReduceCaps::default());
+    let refs = reduced.refs();
+    let mut s = Screen::new(&refs, ScreenCaps::default());
+    assert_eq!(s.screen(&[0, 0]), Screened::Yes);
+    assert_eq!(s.screen(&[0, 0, 0]), Screened::No);
+}
