@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use pg_foma::cascade_intersect::{build_cascade, BuildError};
 use pg_foma_runtime::cascade::analyzer::CascadeAnalyzer;
+use pg_foma_runtime::cascade::layer::ReduceCaps;
 use pg_foma_runtime::cascade::screen::{Screen, ScreenCaps, ScreenReason, Screened};
 use pg_foma_runtime::cascade::BuildMeter;
 use pg_grammar::model::Grammar;
@@ -350,7 +351,11 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
     let (build_bytes, build_steps) = meter.limits();
     let caps = ScreenCaps::default();
     let (analyzer, refusal) = analyzer_or_refusal(&grammar, &mut meter);
-    let refs = analyzer.as_ref().map(|a| a.layers().layer_refs());
+    // the screen reads each layer determinised, trimmed and minimised once, not the raw NFAs (#669)
+    let reduced = analyzer
+        .as_ref()
+        .map(|a| a.layers().screen_layers(ReduceCaps::default()));
+    let refs = reduced.as_ref().map(|r| r.refs());
     let mut answerer = match (&analyzer, &refs, &refusal) {
         (_, _, Some((code, _))) => Answerer::Refused(code.clone()),
         (Some(analyzer), Some(refs), _) => {
