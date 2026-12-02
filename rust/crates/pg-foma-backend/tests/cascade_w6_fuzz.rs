@@ -883,14 +883,19 @@ const ALLOWED_INCOMPLETE: [IncompleteAllowance; 1] = [IncompleteAllowance {
 }];
 
 /// The tally without the allowlisted grammars' incomplete words, each of which must be exactly as many as allowed.
-fn without_allowed_incomplete(t: &ConformanceTally, word_cap: Option<usize>) -> Vec<String> {
+fn without_allowed_incomplete(
+    t: &ConformanceTally,
+    word_cap: Option<usize>,
+    whole_suite: bool,
+) -> Vec<String> {
     let mut rest = t.incomplete.clone();
     for allowed in &ALLOWED_INCOMPLETE {
         let (mine, other): (Vec<String>, Vec<String>) = rest
             .into_iter()
             .partition(|line| line.starts_with(&format!("{} ", allowed.label)));
         rest = other;
-        if !mine.is_empty() {
+        // A whole-suite run sees every grammar, so a stale allowance (zero words) fails too.
+        if whole_suite || !mine.is_empty() {
             assert_eq!(
                 mine.len(),
                 word_cap.map_or(allowed.count, |c| c.min(allowed.count)),
@@ -907,11 +912,11 @@ fn without_allowed_incomplete(t: &ConformanceTally, word_cap: Option<usize>) -> 
     rest
 }
 
-fn assert_conformance_clean(t: &ConformanceTally, word_cap: Option<usize>) {
+fn assert_conformance_clean(t: &ConformanceTally, word_cap: Option<usize>, whole_suite: bool) {
     assert!(t.build_errors.is_empty(), "{:#?}", t.build_errors);
     assert!(t.lost.is_empty(), "{:#?}", t.lost);
     assert!(t.extra.is_empty(), "{:#?}", t.extra);
-    let rest = without_allowed_incomplete(t, word_cap);
+    let rest = without_allowed_incomplete(t, word_cap, whole_suite);
     assert!(rest.is_empty(), "{rest:#?}");
 }
 
@@ -919,7 +924,7 @@ fn assert_conformance_clean(t: &ConformanceTally, word_cap: Option<usize>) {
 fn a_featureless_literal_target_rule_builds_and_matches_hc() {
     let t = conformance_against_hc(Some("edge-cases/featureless-target"), None);
     assert_eq!(t.admitted + t.refused + t.named_refusals.len(), 1, "{t:?}");
-    assert_conformance_clean(&t, None);
+    assert_conformance_clean(&t, None, false);
 }
 
 /// `check_all` admits it, since the bundle closure is only counted during the build, which then refuses by name.
@@ -946,7 +951,7 @@ fn the_cascade_agrees_with_plain_hc_on_the_conformance_grammars() {
         t.admitted, t.with_rules, t.refused, t.named_refusals, t.words
     );
     assert!(t.admitted >= 50 && t.with_rules >= 20, "{t:?}");
-    assert_conformance_clean(&t, word_cap);
+    assert_conformance_clean(&t, word_cap, true);
 }
 
 /// An alpha value written onto a bundle no attested row has still feeds a later rule (a pinned alpha lane is an equivalent mutant).
