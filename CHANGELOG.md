@@ -5,6 +5,13 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.37.2
+
+Released 2026-12-02.
+
+- Parsing: the first-member root search of a compound rule is now one lazy root-trie walk per start within a rule application, instead of a search from the root for every split. Each split still asks the per-word root cache first and, on a miss, takes the walk's roots and work and stores them as the search would (#626). Analyses and their order are unchanged and no word does more work; work counters fall 13.3% on a six-rule North Sámi variant's 491-word sample and 1.6% on the base grammar, and no grammar measured does more work.
+- `pangloss screen` decides more words and is far faster on North Sámi: a simultaneous deletion rule keeps its environment in the cascade (#693), and a determinised layer with at most `2 * raw_states + 16` states is kept instead of the raw nondeterministic one (#697). On a 60-word North Sámi sample undecided words fall from 51 to 0, and a 4,200-word list that took about 35 minutes, mostly undecided, screens in about 2.25 s with 0 undecided; yes/no answers and other grammars' rows are unchanged. The cascade backend also admits more grammars by building interior rules (infix, bounded truncation, reordering) in its layers (W9, #433): refusals drop for amharic, aweti, mbugwe and ceb, and sena and swh are admitted.
+
 ## 0.37.1
 
 Released 2026-12-02.
