@@ -1,4 +1,4 @@
-//! Iterative metathesis matches where C# HermitCrab (Machine 1ddef2bd) matches: each search resumes past the previous match, and at one start the furthest match wins. Expected analyses are C# replays of each grammar, except the skipped-optional cases, which are C#'s own forward generation (divergence 132).
+//! Iterative metathesis matches where C# HermitCrab (Machine 1ddef2bd) matches: each search resumes past the previous match, and at one start the furthest match wins. Expected analyses are C# replays of each grammar, except the skipped-optional cases, which are forward generation: hc.dll keeps one pairing of a skipped node and PanGloss keeps the analyses of both, never a mix of the two (divergence 132).
 
 use pg_parse::Morpher;
 use std::collections::BTreeSet;
@@ -56,9 +56,9 @@ fn metathesis_resumes_past_the_previous_match() {
     }
 }
 
-/// Divergence 132: a segment a deletion's analysis restored between or beside the switches is not paired with a switch, so each word C# generates from `PRE+R*` parses back to it; C# (machine 1ddef2bd) pairs the skipped optional node with a switch and finds no parse for `ats`, `at+s` (q3f, q3g) or `pts` (d3).
+/// Divergence 132: the clean pairing is kept next to hc.dll's, so each word C# generates from `PRE+R*` parses back to it; C# (machine 1ddef2bd) pairs the skipped optional node with a switch and finds no parse for `ats`, `at+s` (q3f, q3g) or `pts` (d3).
 #[test]
-fn a_skipped_optional_node_is_not_paired_with_a_switch() {
+fn the_clean_pairing_is_kept_when_a_skipped_node_is_paired() {
     for (xml, word, expected) in [
         (
             include_str!("data/metathesis-match-order/skipped-optional-q3f.xml"),
@@ -126,5 +126,23 @@ fn the_furthest_match_wins_and_a_restored_segment_follows_the_boundary() {
         ),
     ] {
         assert_eq!(analyses(xml, word), set(expected), "{word}");
+    }
+}
+
+/// Divergence 132 / #392: a skipped `p` is the node `PRE` needs (`PRE+R0`) and the clean pairing finds the noun `R1`; the word needs both pairings.
+#[test]
+fn a_skipped_optional_node_gives_both_pairings() {
+    let xml = pg_conformance_fixtures::require_fixture(
+        "edge-cases",
+        "metathesis-skipped-optional-both-pairings",
+    )
+    .load_grammar_xml();
+    for (word, expected) in [
+        ("asa", &["R0", "PRE+R0", "R1"][..]),
+        ("astt", &["R2", "PRE+R2", "R3"][..]),
+        ("+asa", &["PRE+R0"][..]),
+        ("as+a", &[][..]),
+    ] {
+        assert_eq!(analyses(&xml, word), set(expected), "{word}");
     }
 }

@@ -1,0 +1,39 @@
+# metathesis-deletion-restores-segment-between-switches with pr1 set to rightToLeftIterative, so analysis
+# matches left to right. hc.dll at d492d100 still gives PRE+R0 and PRE+R2 for ats and atsa, in the spelling
+# a+?ts (the skipped p ends up before t, not between), and no parse for at+s and at+sa. PanGloss agrees on
+# every row: no pairing worlds are needed when the matcher runs left to right. Rows are hc.dll's.
+language: MetathesisRestoredSegmentLeftToRightIterative
+inspired_by: ["synthetic probe (not modeling any real language)"]
+sources:
+  - "sillsdev/machine#649"
+  - "sillsdev/PanGloss#392"
+requires: [phonology]
+words:
+  - word: ats
+    note: PRE+R0 with the optional p restored before t.
+    parses:
+      - signature: "PRE+R0|a+?ts"
+        rules: [PRE, pr1, pd]
+  - word: atsa
+    note: PRE+R2 likewise.
+    parses:
+      - signature: "PRE+R2|a+?tsa"
+        rules: [PRE, pr1, pd]
+  - word: "at+s"
+    note: Not a parse in either engine under the left-to-right matcher.
+    expect_fail: true
+  - word: "at+sa"
+    note: Not a parse in either engine under the left-to-right matcher.
+    expect_fail: true
+  - word: "as+t"
+    note: Control, PRE+R1 (p sits between s and t, so pr1 does not match).
+    parses:
+      - signature: "PRE+R1|as+?t"
+        rules: [PRE, pd]
+  - word: t
+    note: Control, roots t and pt alone.
+    parses:
+      - signature: "R0|t"
+        rules: [pd]
+      - signature: "R1|t"
+        rules: []

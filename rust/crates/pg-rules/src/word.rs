@@ -715,6 +715,26 @@ impl Word {
         self.flags.partial = (self.flags.partial & !4) | (u8::from(enabled) << 2);
     }
 
+    /// The metathesis pairing this word's analyses keep (bits 3-4 of the partial-flag byte, so Word does not grow).
+    #[inline]
+    pub fn pairing_world(&self) -> crate::metathesis::PairingWorld {
+        match (self.flags.partial >> 3) & 3 {
+            1 => crate::metathesis::PairingWorld::Clean,
+            2 => crate::metathesis::PairingWorld::HcDll,
+            _ => crate::metathesis::PairingWorld::Undivided,
+        }
+    }
+
+    #[inline]
+    pub fn set_pairing_world(&mut self, world: crate::metathesis::PairingWorld) {
+        let code: u8 = match world {
+            crate::metathesis::PairingWorld::Undivided => 0,
+            crate::metathesis::PairingWorld::Clean => 1,
+            crate::metathesis::PairingWorld::HcDll => 2,
+        };
+        self.flags.partial = (self.flags.partial & !(3 << 3)) | (code << 3);
+    }
+
     /// The run key of the morph owning old interior node `old`, unless a rule inserted that node.
     fn node_run(
         &self,

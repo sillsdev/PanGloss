@@ -1,0 +1,32 @@
+# The both-pairings grammar with pr1 set to rightToLeftIterative, so the analysis matcher runs left to right.
+# Then the capture the matcher fills first holds the optional p it skipped as its last node and the zip leaves
+# that p unpaired: hc.dll's pairing is the clean one, and so is PanGloss's (no pairing worlds). hc.dll at
+# d492d100 and PanGloss agree on every row, so there is no divergence here. Rows are hc.dll's (PanGloss
+# #392, divergence 132): asa has no PRE+R0 and +asa no parse, unlike the default-direction fixture.
+language: MetathesisSkippedOptionalLeftToRightIterative
+inspired_by: ["synthetic metathesis probe (not modeling any real language)"]
+sources:
+  - "sillsdev/machine#649"
+  - "sillsdev/PanGloss#392"
+requires: [phonology]
+words:
+  - word: asa
+    note: R1 (saa) swaps to asa; R0 (aspa) loses its p. With the left-to-right matcher there is no pairing that hands the skipped p to a switch, so no PRE+R0.
+    parses:
+      - signature: "R0|asa"
+        rules: [pd]
+      - signature: "R1|asa"
+        rules: [pr1]
+  - word: astt
+    note: Same with the roots astt (R2) and satt (R3).
+    parses:
+      - signature: "R2|astt"
+        rules: []
+      - signature: "R3|astt"
+        rules: [pr1]
+  - word: "+asa"
+    note: Only PRE+R0 could surface with a boundary, and it needs the other pairing.
+    expect_fail: true
+  - word: asps
+    note: Control, PanGloss's pre-#392 union pairing gave R1 here, which neither engine's pairing finds.
+    expect_fail: true

@@ -35,6 +35,12 @@
       "note": "Divergence 132 (the mechanism of divergence 050 / Machine #520): hc.dll at 1ddef2bd pairs a switch with the optional p that pd's analysis restored, so it cannot parse words its own GenerateWords produces. Reason text measured 2026-11-20 with the 1ddef2bd hc-conformance self-check. sillsdev/machine#649; the suite copy (sillsdev/fieldworks-parser-conformance#50) records these four words as expect_fail, which pangloss_expectations below excuses once pinned. Remove when machine#649 lands and the oracle pin moves."
     },
     {
+      "fixture": "edge-cases/metathesis-skipped-optional-both-pairings",
+      "kind": "forward-synthesis",
+      "reason": "2/5 word(s) mismatched: asa: expected [PRE+R0|+?asa | R0|asa | R1|asa] got [PRE+R0|+?asa | R0|asa]; astt: expected [PRE+R2|+?astt | R2|astt | R3|astt] got [PRE+R2|+?astt | R2|astt]",
+      "note": "Divergence 132 / sillsdev/machine#649 / PanGloss #392: hc.dll at 1ddef2bd keeps only the pairing that hands the skipped optional p to a switch, so it lacks R1|asa and R3|astt, which pangloss generate produces. Reason text measured with the 1ddef2bd hc-conformance self-check. Remove when machine#649 lands (keeping both pairings) and the oracle pin moves."
+    },
+    {
       "fixture": "edge-cases/featureless-modify-from-input",
       "kind": "forward-synthesis",
       "reason": "3/8 word(s) mismatched: kitas: expected [KATA+MODS|kitas | KITA+MODS|kitas] got [KITA+MODS|kitas]; tisis: expected [TASI+MODS|tisis] got []; pisas: expected [PASA+MODS|pisas] got []",

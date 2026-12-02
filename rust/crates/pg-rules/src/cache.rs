@@ -211,7 +211,7 @@ impl RuleCache {
                         PruleCacheEntry::Rewrite(rewrite::build_prule_cache(g, table, r))
                     }
                     PhonRuleDef::Metathesis(r) => PruleCacheEntry::Metathesis(Box::new(
-                        metathesis::build_meta_cache(g, table, r),
+                        metathesis::build_meta_cache(g, table, r, Some(pid)),
                     )),
                 }
             })

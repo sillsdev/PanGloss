@@ -1793,10 +1793,53 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         input.alternatives.clear();
 
         // A linear cascade over the prules reversed, applied in place with no per-prule cursor advance (a deliberately coarser trace depth).
+        let mut world = input.pairing_world();
+        // Stable-segment counts read the surface word, which only the surface stratum receives as is.
+        let surface = (self.stratum_id.0 as usize + 1 == self.g.strata.len()
+            && source.source.is_none())
+        .then_some(&source.shape);
+        // hc.dll-world shapes split off by a metathesis analysis that still run the cascade, and residual pieces that are final.
+        let mut hc_shapes: Vec<Shape> = Vec::new();
+        let mut residual: Vec<Shape> = Vec::new();
         for &pid in self.stratum.prules.iter().rev() {
             if !self.budget.analysis_unit() {
                 break;
             }
+            for shape in hc_shapes.iter_mut() {
+                if !self.budget.analysis_unit() {
+                    break;
+                }
+                let out = match (&self.g.prules[pid.0 as usize], self.cache) {
+                    (pg_grammar_model::model::PhonRuleDef::Rewrite(r), Some(cache)) => {
+                        rewrite::analyze_cached_traced(
+                            self.g,
+                            pid,
+                            r,
+                            shape,
+                            cache,
+                            None,
+                            self.trace,
+                            self.parent,
+                        )
+                    }
+                    (pg_grammar_model::model::PhonRuleDef::Metathesis(_), Some(cache)) => {
+                        metathesis::analyze_cached_worlds(
+                            shape,
+                            cache.prule_metathesis(pid),
+                            metathesis::PairingWorld::HcDll,
+                            None,
+                        )
+                        .main
+                        .into_iter()
+                        .collect()
+                    }
+                    _ => Vec::new(),
+                };
+                if let Some(s) = out.into_iter().next() {
+                    *shape = s;
+                }
+            }
+            let mut split_off: Option<metathesis::WorldSplit> = None;
             let prule_stats = self.stats.map(|stats| PRuleStatsCtx {
                 stats,
                 stratum: self.stratum_id,
@@ -1846,14 +1889,19 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                         ctx.record_attempt(input.shape.len() as u64);
                     }
                     let out = match self.cache {
-                        Some(cache) => metathesis::analyze_cached_traced(
-                            pid,
-                            r,
-                            &input.shape,
-                            cache.prule_metathesis(pid),
-                            self.trace,
-                            self.parent,
-                        ),
+                        Some(cache) => {
+                            let analysis = metathesis::analyze_cached_traced(
+                                pid,
+                                &input.shape,
+                                cache.prule_metathesis(pid),
+                                world,
+                                surface,
+                                self.trace,
+                                self.parent,
+                            );
+                            split_off = Some(analysis.split);
+                            analysis.main.into_iter().collect()
+                        }
                         None => metathesis::analyze_traced(
                             self.g,
                             pid,
@@ -1882,7 +1930,15 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                     input.trace = recorder.advance(input.trace);
                 }
             }
+            match split_off {
+                Some(metathesis::WorldSplit::World(s)) => hc_shapes.push(s),
+                Some(metathesis::WorldSplit::Residual(pieces)) => residual.extend(pieces),
+                Some(metathesis::WorldSplit::None) | None => continue,
+            }
+            world = metathesis::PairingWorld::Clean;
+            input.set_pairing_world(world);
         }
+        let hc_extras: Vec<Shape> = hc_shapes.into_iter().chain(residual).collect();
         self.values.share(&mut input);
 
         // The first end-event, for `input` itself, placed before any nested template/mrule event since C#'s lazy evaluation reaches it first there and this port is eager.
@@ -2049,6 +2105,16 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         };
         self.apply_templates(&input, &mut sink);
         self.apply_mrules(&input, &mut sink);
+        // The hc.dll world's shapes take the same morphological analysis, as words of their own.
+        for shape in hc_extras {
+            let mut w = input.clone();
+            w.shape = shape;
+            w.set_pairing_world(metathesis::PairingWorld::HcDll);
+            self.values.share(&mut w);
+            sink.push(w.clone());
+            self.apply_templates(&w, &mut sink);
+            self.apply_mrules(&w, &mut sink);
+        }
 
         // `HC_WORD_STATS=1`: attribute this stratum pass's `words` to their own fields (docs/research/word-memory-trace.md).
         if crate::word_stats::enabled() {
