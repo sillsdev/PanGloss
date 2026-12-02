@@ -561,8 +561,27 @@ fn prefix_roots_equal_searching_each_slice() {
                 }
             })
             .collect();
+        // Half the rounds carry a char-def closure, and half carry per-segment identities as a featureless trie's query does.
+        let closure: Option<Vec<CdBits>> = (next(2) == 0).then(|| {
+            (0..13)
+                .map(|_| CdBits::from_ids((10..13).filter(|_| next(2) == 0)))
+                .collect()
+        });
+        let idents: Option<Vec<Option<CdBits>>> = (next(2) == 0).then(|| {
+            query
+                .iter()
+                .map(|_| {
+                    (next(3) != 0).then(|| CdBits::from_ids((10..13).filter(|_| next(2) == 0)))
+                })
+                .collect()
+        });
         for start in 0..=query.len() + 1 {
-            let mut walk = trie.prefix_root_walk_segs(query.clone().into(), None, None, start);
+            let mut walk = trie.prefix_root_walk_segs(
+                query.clone().into(),
+                closure.as_deref(),
+                idents.clone().map(Into::into),
+                start,
+            );
             // Ask for the ends out of order, each twice, as splits do.
             let mut ends: Vec<usize> = (0..=query.len() + 1).collect();
             ends.sort_by_key(|&k| (k * 7 + round) % (query.len() + 2));
@@ -570,7 +589,11 @@ fn prefix_roots_equal_searching_each_slice() {
                 if (start..=query.len()).contains(&k) {
                     let budget = pg_fst::work::WorkBudget::new(usize::MAX);
                     let _scope = budget.enter();
-                    let searched = trie.search_segs_opt(&query[start..k], None);
+                    let searched = trie.search_segs_ident(
+                        &query[start..k],
+                        closure.as_deref(),
+                        idents.as_ref().map(|ids| &ids[start..k]),
+                    );
                     let searched_work = budget.used();
                     let (roots, work) = walk
                         .roots_and_work_at(k)

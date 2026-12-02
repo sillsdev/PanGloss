@@ -4764,7 +4764,11 @@ fn ana_compound_subrule(
         if !head_captured {
             continue;
         }
-        if prefix_ends.is_some_and(|ends| first_member_cannot_end_a_root(fst, &result, segs, ends))
+        let first_member =
+            prefix_ends.and_then(|ends| first_member_span(fst, &result, segs, ends.len()));
+        if prefix_ends
+            .zip(first_member)
+            .is_some_and(|(ends, (_, end))| !ends[end])
         {
             // The first member is a verbatim copy of input segments ending at `e` (after optional ones it skipped), and no root the rule would keep matches those, so the root search below would come back empty.
             continue;
@@ -4794,8 +4798,9 @@ fn ana_compound_subrule(
             Some(filter) => {
                 let mut rejected_nh = Vec::new();
                 // The first member's roots, read off the walk from where it starts when that answers them; otherwise the search.
-                let walked = prefix
-                    .and_then(|p| p.roots_of_split(fst, &result, segs, word.stratum, &nh_shape));
+                let walked = prefix.zip(first_member).and_then(|(p, (start, end))| {
+                    p.roots_of_split(start, end, word.stratum, &nh_shape)
+                });
                 let resolved = match walked {
                     Some(found) => resolve_found_non_head_roots(
                         g,
@@ -4884,23 +4889,17 @@ fn non_head_is_left_edge_copy(
         && pattern_min_segments(g, table, &sr.non_head_lhs[0].nodes) >= 1
 }
 
-/// True when no eligible root can end where this split's first member ends, given only optional segments precede it; the prefix walk skips optional segments as the root search does.
-fn first_member_cannot_end_a_root(
+/// The input span `[start, end)` of this split's first member when it is a verbatim copy of input segments after only optional ones, within `len` prefix ends; computed once per split for the skip check and the walk.
+fn first_member_span(
     fst: &Fst,
     result: &FstResult,
     segs: &[Segment],
-    prefix_ends: &[bool],
-) -> bool {
-    let Some((start, end)) = fst.get_offsets(&group_name("n0", 0), &result.registers) else {
-        return false;
-    };
+    len: usize,
+) -> Option<(usize, usize)> {
+    let (start, end) = fst.get_offsets(&group_name("n0", 0), &result.registers)?;
     let (start, end) = (start as usize, end as usize);
-    start <= end
-        && end < prefix_ends.len()
-        && segs
-            .get(..start)
-            .is_some_and(|skipped| skipped.iter().all(|s| s.optional))
-        && !prefix_ends[end]
+    (start <= end && end < len && segs.get(..start)?.iter().all(|s| s.optional))
+        .then_some((start, end))
 }
 
 /// What the left-anchored walk of one compounding rule application's input knows about its first members; discarded with the application.
@@ -4918,20 +4917,14 @@ enum FirstMembers<'f> {
 }
 
 impl NonHeadPrefix<'_> {
-    /// The roots the search would return on this split's first member `nh_shape`, when it is a verbatim copy of input segments after only optional ones; `None` sends the split to the search.
+    /// The roots the search would return on this split's first member `nh_shape`, whose span `first_member_span` gave; `None` sends the split to the search.
     fn roots_of_split(
         &self,
-        fst: &Fst,
-        result: &FstResult,
-        segs: &[Segment],
+        start: usize,
+        end: usize,
         stratum: StratumId,
         nh_shape: &Shape,
     ) -> Option<Vec<crate::word::ResolvedRoot>> {
-        let (start, end) = fst.get_offsets(&group_name("n0", 0), &result.registers)?;
-        let (start, end) = (start as usize, end as usize);
-        if start > end || end >= self.ends.len() || !segs.get(..start)?.iter().all(|s| s.optional) {
-            return None;
-        }
         let mut first_members = self.first_members.borrow_mut();
         if let FirstMembers::Probe(_) = &*first_members {
             let FirstMembers::Probe(probe) =

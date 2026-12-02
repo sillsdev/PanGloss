@@ -9,7 +9,7 @@ Tags: MEASURED for #673 and both forms of D1, which were run; PROPOSED for D2, w
 - **Status:** measured.
   - #673 alone brings the variant far under the cap.
   - D1 was prototyped in two forms, both exact by argument, unit test and fuzz:
-    - D1c, behind the per-word root cache: no word does more work; the variant's 491-word sample drops a further 13.3%. This is the form in PR #691 for #626, stacked on #673.
+    - D1c, behind the per-word root cache: no word does more work; the variant's 491-word sample drops a further 13.3%. This is the form in PR #691 for #626.
     - D1r, eligibility-restricted: drops it 20.4%, but up to 13% more work on some short words, because it bypasses the cache. A path not taken; its code is not in the tree (see "Paths not taken").
   - D2 is proposed and needs a census first.
   - 2026-12-01 measured.
@@ -44,8 +44,8 @@ Tags: MEASURED for #673 and both forms of D1, which were run; PROPOSED for D2, w
 - **Where in PanGloss:**
   - D1:
     - `rust/crates/pg-parse/src/root_trie.rs` (`PrefixRootWalk`);
-    - `rust/crates/pg-rules/src/stratum.rs` (`NonHeadLookup::prefix_roots`, default `None`; `PrefixRootsWalk`);
-    - `rust/crates/pg-parse/src/morpher.rs` (`MorpherLookup::prefix_roots`, `CachedPrefixWalk`);
+    - `rust/crates/pg-rules/src/stratum.rs` (`NonHeadLookup::prefix_roots`, default `None`; `PrefixRoots`);
+    - `rust/crates/pg-parse/src/morpher.rs` (`MorpherLookup::prefix_roots`, `CachedPrefixRoots`);
     - `rust/crates/pg-rules/src/morph.rs` (`NonHeadPrefix::roots_of_split`, `resolve_found_non_head_roots`).
   - D2: `rust/crates/pg-fst/src/traverse.rs` (`traverse_from` and the results list), plus a register-liveness check beside `build_analysis_lhs`.
   - In C#: `AnalysisCompoundingRule.cs`, `RootAllomorphTrie.cs`, `Fst.cs`.
@@ -76,7 +76,7 @@ Tags: MEASURED for #673 and both forms of D1, which were run; PROPOSED for D2, w
     | 491-word sample | base | 79,977,169 | 78,733,605 (−1.6%) | 73,439,575 (−8.2%) |
     | Sena, 6,146 words | | 87,915,658 | 87,901,514 (−0.02%) | 87,966,996 (+0.06%) |
 
-    - Unchanged (same work, same analyses) under both: Indonesian, Aweti, Amharic, and the compounding-large and work-cap calibration sets. Mbugwe was unchanged under D1r and not rerun under D1c.
+    - Unchanged (same work, same analyses) under both: Indonesian, Aweti, Amharic, and the compounding-large and work-cap calibration sets. Mbugwe was unchanged under D1r and is unchanged under D1c (see the landing record).
     - Worst word, D1c: no word does more work in any row (0 of the 8,103 swept words, nor any of the 24 in the 12-word runs).
     - Worst word, D1r: +13.3% (65.1k to 73.8k work, base grammar); 111 of 491 base words and 108 of 491 variant words do more work, 28 and 18 of them by over 5%.
       - Cause, from a probe on that word: eleven runs of the compounding subrule look alike (the same traversal work, two splits each).
@@ -133,15 +133,15 @@ Tags: MEASURED for #673 and both forms of D1, which were run; PROPOSED for D2, w
   - Sharing un-application across compound members: nothing to share. The non-head is a lexicon root, and phonology is about 10% of the target.
 - **Issues:** sillsdev/PanGloss#626; #673 (the lever); #437 and #631 (the first-member search); #632 (the pinned adversarial shapes).
 - **Next step:**
-  1. Land #673, then the D1c PR stacked on it (landing record below).
+  1. Land the D1c PR (#691; landing record below).
   2. Before building D2, take a census of compound-traversal pops whose (state, position) another split already recorded cleanly, as a share of compound work on the variant and on a heavy compounding grammar.
 
-## Landing record (D1c, draft PR #691 stacked on #673)
+## Landing record (D1c, draft PR #691)
 
 - **Exactness.** Work steps, Linux, `pangloss batch --threads=1 --work-columns`, before = #673's tip, after = D1c; compared with `parse_compare.py --multiset`. Every grammar is PARSE-EXACT and no word does more work:
   - Less work: the variant's 491-word sample -13.26% (199.28M to 172.85M; 398 words less), the same sample on the base grammar -1.55%, the variant's 12 longest words -6.37% (base -2.09%), an older 9-word long set -1.88%, the 1,953-word trial sets -1.27% and -1.29%, Sena -0.02% (171 of 6,146 words).
-  - Identical work: Amharic, Aweti, Indonesian, Mbugwe (1,645 words; see next line), Swahili (the 6,346-word list, not the 280k corpus), Cebuano, Tamil (three 3,000-word sets and the 6,959-word list) and all 16 calibration sets.
-  - Mbugwe: the only per-word work differences were seven words that hit the 20 s timeout under machine load, so work totals are not compared; rerun with a 300 s timeout six are identical and the seventh (`maanja`) hits the 600M work cap at 637.5M on both sides.
+  - Identical work: Amharic, Aweti, Indonesian, Swahili (the 6,346-word list, not the 280k corpus), Cebuano, Tamil (three 3,000-word sets and the 6,959-word list) and all 16 calibration sets.
+  - Mbugwe (1,645 words): the only per-word work differences were seven words that hit the 20 s timeout under machine load, so work totals are not compared; rerun with a 300 s timeout six are identical and the seventh (`maanja`) hits the 600M work cap at 637.5M on both sides.
   - Lowered caps: Aweti at `--work-cap 1000000` (8 capped words) and `cal-work-cap` at 60,000 (1) cap the same words with the same work on both sides.
   - 1,000 generated grammars (96,518 words): 0 differ, 0 do more work, 23,199 do less.
 - **Instructions** (callgrind inside `parse_word_core_spans`, Linux, provisional; the controls are deterministic): the variant's 71-word sample -5.98% (GO), the base grammar's 164-word sample -0.53% (GO), Indonesian +0.25% and Sena +0.22% (both under the 0.5% minimum effect: NO-GO, no change). The first build of D1c, which encoded the whole shape for every start, was +0.75% on the base sample; sharing one encoding across starts and building the walks only on the first root-cache miss removed that.

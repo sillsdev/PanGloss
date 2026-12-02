@@ -494,6 +494,7 @@ impl RootAllomorphTrie {
 /// A lazy left-anchored walk of one shape from segment `start` through the trie, stepped only as far as a caller asks.
 /// It is `search` itself, stepped once for every end: after segments `start..k` its active list, accepts and charged work are those of `search` on a verbatim copy of that slice.
 /// So asking for the roots of several ends costs at most one search to the farthest of them plus the accepts read.
+/// Unlike `search_segs_ident`, it does not bump `IDENTITY_REFUSALS`: that counter is a diagnostic and never affects results or charged work, so the walk (which only runs on cache misses, like the search) leaves it lower.
 pub struct PrefixRootWalk<'t> {
     trie: &'t RootAllomorphTrie,
     closure: Option<&'t [CdBits]>,
