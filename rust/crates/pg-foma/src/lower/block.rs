@@ -425,3 +425,44 @@ fn widened_alternatives(
     }
     alternatives
 }
+
+/// Whether `rule` inserts into every gap with no target: an iterative rule with an empty focus.
+pub(crate) fn is_free_insertion_rule(rule: &RewriteRuleDef) -> bool {
+    let simple = |nodes: &[PatternNode]| {
+        nodes
+            .iter()
+            .all(|node| matches!(node, PatternNode::CharDef(_) | PatternNode::Context(_)))
+    };
+    rule.mode == RewriteMode::Iterative
+        && rule.lhs.nodes.is_empty()
+        && !rule.subrules.is_empty()
+        && rule.subrules.iter().all(|subrule| simple(&subrule.rhs.nodes))
+}
+
+/// The relation `[ ? | 0:T ]*`: any string of replacement rows may be inserted at every gap, with no environment, since synthesis only inserts and an inserted node can itself be the next gap.
+pub(crate) fn compile_free_insertion(
+    meter: &Meter,
+    opts: &FomaOptions,
+    g: &Grammar,
+    bundles: &IntermediateBundles,
+    rule: &RewriteRuleDef,
+) -> Result<Fsm, PhonologyLoweringError> {
+    let unsupported = || PhonologyLoweringError::UnsupportedRewrite(rule.xml_id.clone());
+    let table = &g.char_tables[bundles.table.0 as usize];
+    let alphabet = SegAlphabet::new(table);
+    let mut rows: Vec<CharDefId> = Vec::new();
+    for subrule in &rule.subrules {
+        for node in &subrule.rhs.nodes {
+            rows.extend(bundles.node_members(g, node).ok_or_else(unsupported)?);
+        }
+    }
+    rows.sort_by_key(|id| id.0);
+    rows.dedup();
+    let source = if rows.is_empty() {
+        "[?]*".to_owned()
+    } else {
+        let tokens: Vec<String> = rows.iter().map(|id| alphabet.token(*id).to_string()).collect();
+        format!("[? | [0 .x. [{}]]]*", tokens.join(" | "))
+    };
+    meter.regex(opts, &source).ok_or_else(unsupported)
+}

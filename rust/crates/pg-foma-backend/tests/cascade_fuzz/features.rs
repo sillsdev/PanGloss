@@ -60,6 +60,12 @@ pub enum Feature {
     DropSyntacticFeatures,
     CliticsLayout,
     RootsInUpperStrata,
+    /// Emitted with its rule, never drawn: an iterative rewrite rule with an empty focus.
+    IterativeEpenthesis,
+    /// Emitted with its rule, never drawn: an iterative deletion with a two-token focus.
+    MultiTokenDelete,
+    /// Emitted with its rule, never drawn: a simultaneous rule whose subrule the loader marks self-opaquing.
+    SelfOpaquingSimultaneous,
 }
 
 impl Feature {
@@ -142,6 +148,9 @@ impl Feature {
                 | ClassBySegments
                 | BoundaryInRuleContext
                 | AdjacentMetathesis
+                | IterativeEpenthesis
+                | MultiTokenDelete
+                | SelfOpaquingSimultaneous
         )
     }
 

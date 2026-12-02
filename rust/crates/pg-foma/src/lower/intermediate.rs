@@ -153,6 +153,12 @@ impl IntermediateBundles {
                 updates.push((rule.xml_id.as_str(), update));
             }
         }
+        // A block rule's relation is the any-value widening: its rows come from the updates above, not from running synthesis on each focus tuple.
+        for rule in rules {
+            if block::is_block_rule(g, rule) {
+                result.blocks.insert(rule.xml_id.clone(), BlockPlan::Widened);
+            }
+        }
         let (modifies, inserts) = Self::morphology_actions(g, table_id, width, type_lane);
         for (rule, update) in &updates {
             result.evidence.transfer_visits += 1;

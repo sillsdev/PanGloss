@@ -8,7 +8,7 @@ use pg_grammar::chardef::CharDefId;
 use pg_grammar::model::{Grammar, PatternNode, PhonRuleDef, TableId};
 
 use crate::admission::meter::Meter;
-use crate::lower::{is_block_rule, IntermediateBundles};
+use crate::lower::{is_block_rule, is_free_insertion_rule, IntermediateBundles};
 use crate::replace::{
     chardef_token, compile_rewrite_rule_subset_inner, owning_table_id, CascadeEvidence,
     CascadeRuleEvidence, PhonologyLoweringError, RuleConstruction, TupleReport,
@@ -156,7 +156,11 @@ impl CascadeParts {
             if meter.refused() {
                 break;
             }
-            let (net, part) = if is_block_rule(g, rule) {
+            let (net, part) = if joint && is_free_insertion_rule(rule) {
+                let net = crate::lower::compile_free_insertion(meter, opts, g, &bundles, rule)?;
+                reports.push((rule.xml_id.clone(), Vec::new()));
+                (net, (RuleConstruction::Block, 0, 0, false))
+            } else if is_block_rule(g, rule) {
                 let (net, blocks) = crate::lower::compile_block(meter, opts, g, &bundles, rule)?;
                 let (block_tuples, block_widened) = bundles.block_effort(&rule.xml_id);
                 reports.push((rule.xml_id.clone(), Vec::new()));
