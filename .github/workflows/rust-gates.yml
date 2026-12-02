@@ -318,7 +318,7 @@ jobs:
       # The FST crates sit outside default-members and pg-cli's tool modules behind features; the stderr lints must see them too.
       - name: clippy (FST crates and feature-gated tools)
         working-directory: rust
-        run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --all-targets --features pg-cli/foma-tools,pg-cli/developer-tools,pg-foma/examples,pg-foma-backend/examples --locked -- -D warnings
+        run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --all-targets --features pg-cli/foma-tools,pg-cli/cost-calibration,pg-cli/developer-tools,pg-foma/examples,pg-foma-backend/examples --locked -- -D warnings
       # Explicit packages: the three FST crates are outside default-members. pg-cli owns foma-tools.
       - name: FST nextest (ci profile)
         working-directory: rust
