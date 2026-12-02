@@ -13,19 +13,22 @@
 //! Determinising that automaton, dropping states that reach no final state and merging states
 //! with the same future (Moore refinement) preserves the set of accepted pair strings exactly,
 //! epsilon pairs included, so the position of every epsilon move relative to every token move is
-//! unchanged. The screen's product only consults which pair strings a layer accepts, so its answers are
-//! identical, not merely a superset. Tags, weights are dropped; the screen never reads them.
+//! unchanged. The screen's product only consults the layer's pair-string language (finer than its
+//! relation), so its answers are identical, not merely a superset. Tags and weights are dropped;
+//! the screen never reads them.
 //! A layer with an edit arc is left raw, so the screen's `EditLayer` refusal still fires.
 //!
 //! # Caps and fallback
 //!
 //! The subset construction can blow up on a nondeterministic layer, so it stops at
-//! [`ReduceCaps::max_states`] states or [`ReduceCaps::max_arcs`] arcs. Past a cap the layer falls
+//! [`ReduceCaps::max_states`] states, [`ReduceCaps::max_arcs`] arcs or [`ReduceCaps::max_subset_work`]
+//! stored members plus scanned member arcs (each subset is stored once). Past a cap the layer falls
 //! back to its quotient by strong bisimulation (no determinising, so no blow-up), bounded by
 //! [`ReduceCaps::max_work`]; past that, or when the quotient removes no state, to the raw layer.
 //! Every rung accepts the same pair strings.
 
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 
 use super::{Arc, Input, Layer, LayerScratch, NfaLayer, StateId, Tag, Token};
 
@@ -45,6 +48,8 @@ pub struct ReduceCaps {
     pub max_arcs: usize,
     /// Signature entries the bisimulation quotient may build, summed over its rounds.
     pub max_work: u64,
+    /// Subset construction work: members stored in subsets plus member arcs scanned, summed.
+    pub max_subset_work: u64,
 }
 
 impl Default for ReduceCaps {
@@ -53,6 +58,7 @@ impl Default for ReduceCaps {
             max_states: 1_000_000,
             max_arcs: 20_000_000,
             max_work: 400_000_000,
+            max_subset_work: 100_000_000,
         }
     }
 }
@@ -80,6 +86,8 @@ pub(crate) enum ReduceMutation {
     QuotientIgnoresOutput,
     /// Epsilon-input pairs are lost when the layer is expanded to pair arcs.
     DropEpsilonInput,
+    /// The quotient layer reads a block id as a raw state id when it asks whether a state is final.
+    QuotientFinalFromBlockId,
 }
 
 type Mutation = Option<ReduceMutation>;
@@ -96,9 +104,30 @@ pub struct TableLayer {
     finals: Vec<bool>,
     /// Per state, arcs sorted by `(input, output, to)`; `NOSYM` is an epsilon input or output.
     arcs: Vec<Vec<Pair>>,
+    /// Per state, the distinct `(output, to)` of its arcs: what `arcs_free` emits, once each.
+    free: Vec<Vec<(u32, u32)>>,
 }
 
 impl TableLayer {
+    fn new(universe: u32, start: u32, finals: Vec<bool>, arcs: Vec<Vec<Pair>>) -> Self {
+        let free = arcs
+            .iter()
+            .map(|v| {
+                let mut f: Vec<(u32, u32)> = v.iter().map(|&(_, b, t)| (b, t)).collect();
+                f.sort_unstable();
+                f.dedup();
+                f
+            })
+            .collect();
+        TableLayer {
+            universe,
+            start,
+            finals,
+            arcs,
+            free,
+        }
+    }
+
     pub fn state_count(&self) -> usize {
         self.finals.len()
     }
@@ -128,6 +157,7 @@ pub struct QuotientLayer<'l> {
     inner: &'l NfaLayer,
     block: Vec<u32>,
     rep: Vec<u32>,
+    mutation: Mutation,
 }
 
 impl QuotientLayer<'_> {
@@ -221,7 +251,10 @@ impl NfaLayer {
             return ReducedLayer::Raw(self);
         }
         if let Some(t) = self.minimal(caps, mutation) {
-            return ReducedLayer::Minimal(t);
+            // determinising can grow a layer; keep it only when it is no larger than the source
+            if t.state_count() <= self.state_count() {
+                return ReducedLayer::Minimal(t);
+            }
         }
         if let Some(q) = self.quotient(caps, mutation) {
             if q.state_count() < self.state_count() {
@@ -231,29 +264,34 @@ impl NfaLayer {
         ReducedLayer::Raw(self)
     }
 
-    /// The pair arcs leaving state `i`, sorted and deduplicated.
-    fn pair_arcs(&self, i: usize) -> Vec<Pair> {
+    /// The pair arcs leaving state `i`, sorted and deduplicated. `None` when an output is the
+    /// `NOSYM` value itself (an unmapped image), which would read as an epsilon output.
+    fn pair_arcs(&self, i: usize) -> Option<Vec<Pair>> {
         let st = &self.states[i];
         let mut v = Vec::new();
+        let out = |a: &super::TableArc, t: u32| match self.output_for(a, t) {
+            Some(NOSYM) => None,
+            o => Some(o.unwrap_or(NOSYM)),
+        };
         for &ai in &st.eps {
             let a = &self.arcs[ai as usize];
-            v.push((NOSYM, self.output_for(a, 0).unwrap_or(NOSYM), a.to));
+            v.push((NOSYM, out(a, 0)?, a.to));
         }
         for &(t, ai) in &st.toks {
             let a = &self.arcs[ai as usize];
-            v.push((t, self.output_for(a, t).unwrap_or(NOSYM), a.to));
+            v.push((t, out(a, t)?, a.to));
         }
         for &ai in &st.classes {
             let a = &self.arcs[ai as usize];
             if let Input::Class(c) = a.input {
                 for t in self.sets[c as usize].iter() {
-                    v.push((t, self.output_for(a, t).unwrap_or(NOSYM), a.to));
+                    v.push((t, out(a, t)?, a.to));
                 }
             }
         }
         v.sort_unstable();
         v.dedup();
-        v
+        Some(v)
     }
 
     /// Determinise over the pair alphabet, trim, minimise. `None` past a cap.
@@ -261,22 +299,27 @@ impl NfaLayer {
         let mut budget = caps.max_arcs;
         let mut src: Vec<Vec<Pair>> = Vec::with_capacity(self.states.len());
         for i in 0..self.states.len() {
-            let mut v = self.pair_arcs(i);
+            let mut v = self.pair_arcs(i)?;
             if mutated(mutation, ReduceMutation::DropEpsilonInput) {
                 v.retain(|p| p.0 != NOSYM);
             }
             budget = budget.checked_sub(v.len())?;
             src.push(v);
         }
-        let mut ids: HashMap<Vec<u32>, u32> = HashMap::new();
-        let mut sets: Vec<Vec<u32>> = vec![vec![self.start]];
-        ids.insert(vec![self.start], 0);
+        let mut work = caps.max_subset_work;
+        let start: Rc<[u32]> = Rc::from(vec![self.start]);
+        let mut ids: HashMap<Rc<[u32]>, u32> = HashMap::new();
+        let mut sets: Vec<Rc<[u32]>> = vec![Rc::clone(&start)];
+        ids.insert(start, 0);
+        work = work.checked_sub(1)?;
         let mut arcs: Vec<Vec<Pair>> = Vec::new();
         let mut i = 0;
         while i < sets.len() {
             let mut by: BTreeMap<(u32, u32), Vec<u32>> = BTreeMap::new();
-            for &q in &sets[i] {
-                for &(a, b, t) in &src[q as usize] {
+            for &q in sets[i].iter() {
+                let row = &src[q as usize];
+                work = work.checked_sub(row.len() as u64 + 1)?;
+                for &(a, b, t) in row {
                     by.entry((a, b)).or_default().push(t);
                 }
             }
@@ -284,15 +327,17 @@ impl NfaLayer {
             for ((a, b), mut ts) in by {
                 ts.sort_unstable();
                 ts.dedup();
-                let n = match ids.get(&ts) {
+                let n = match ids.get(ts.as_slice()) {
                     Some(&n) => n,
                     None => {
                         if sets.len() >= caps.max_states {
                             return None;
                         }
+                        work = work.checked_sub(ts.len() as u64 + 1)?;
                         let n = sets.len() as u32;
-                        sets.push(ts.clone());
-                        ids.insert(ts, n);
+                        let set: Rc<[u32]> = Rc::from(ts);
+                        sets.push(Rc::clone(&set));
+                        ids.insert(set, n);
                         n
                     }
                 };
@@ -315,12 +360,12 @@ impl NfaLayer {
         let live = live_states(&arcs, &finals);
         if !live[0] {
             // the empty relation: one non-final state with no arc
-            return Some(TableLayer {
-                universe: self.universe,
-                start: 0,
-                finals: vec![false],
-                arcs: vec![Vec::new()],
-            });
+            return Some(TableLayer::new(
+                self.universe,
+                0,
+                vec![false],
+                vec![Vec::new()],
+            ));
         }
         let (block, nblocks) = refine(
             &arcs,
@@ -350,12 +395,7 @@ impl NfaLayer {
             v.dedup();
             m_arcs[block[q] as usize] = v;
         }
-        Some(TableLayer {
-            universe: self.universe,
-            start: block[0],
-            finals: m_fin,
-            arcs: m_arcs,
-        })
+        Some(TableLayer::new(self.universe, block[0], m_fin, m_arcs))
     }
 
     /// The coarsest strong bisimulation, tags and weights ignored. `None` past `caps.max_work`.
@@ -365,7 +405,7 @@ impl NfaLayer {
         let mut room = caps.max_arcs;
         let mut src: Vec<Vec<Pair>> = Vec::with_capacity(n);
         for i in 0..n {
-            let v = self.pair_arcs(i);
+            let v = self.pair_arcs(i)?;
             room = room.checked_sub(v.len())?;
             src.push(v);
         }
@@ -417,6 +457,7 @@ impl NfaLayer {
             inner: self,
             block,
             rep,
+            mutation,
         })
     }
 
@@ -446,6 +487,7 @@ impl NfaLayer {
             |s| self.states[rep[s as usize] as usize].is_final,
             |s| {
                 self.pair_arcs(rep[s as usize] as usize)
+                    .expect("test layers map every image")
                     .into_iter()
                     .map(|(a, b, t)| (a, b, map(t)))
                     .collect()
@@ -610,8 +652,8 @@ impl Layer for TableLayer {
         s: StateId,
         f: &mut dyn FnMut(Arc<'a>),
     ) -> u64 {
-        let v = &self.arcs[s as usize];
-        for &(_, b, t) in v {
+        let v = &self.free[s as usize];
+        for &(b, t) in v {
             emit(f, t, b);
         }
         v.len() as u64
@@ -636,6 +678,9 @@ impl Layer for QuotientLayer<'_> {
     }
 
     fn is_final(&self, _: &LayerScratch, s: StateId) -> bool {
+        if mutated(self.mutation, ReduceMutation::QuotientFinalFromBlockId) {
+            return self.inner.states[s as usize].is_final;
+        }
         self.inner.states[self.rep[s as usize] as usize].is_final
     }
 
