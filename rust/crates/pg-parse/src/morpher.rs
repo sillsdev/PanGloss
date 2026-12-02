@@ -1127,10 +1127,33 @@ impl<'g> Morpher<'g> {
         Vec<pg_rules::stats::PruneRow>,
         Vec<pg_rules::stats::GateRow>,
     ) {
+        let (outcome, _, rows, prunes, gates) = self.parse_word_with_gate_stats_reports(word, opts);
+        (outcome, rows, prunes, gates)
+    }
+
+    /// `Self::parse_word_with_gate_stats` plus the per-reading reports the options ask for.
+    #[allow(clippy::type_complexity)]
+    pub fn parse_word_with_gate_stats_reports(
+        &self,
+        word: &str,
+        opts: &ParseOptions,
+    ) -> (
+        ParseOutcome,
+        ReadingReports,
+        Vec<pg_rules::stats::StatsRow>,
+        Vec<pg_rules::stats::PruneRow>,
+        Vec<pg_rules::stats::GateRow>,
+    ) {
         let stats = pg_rules::stats::StatsCollector::new(self.g);
-        let sink = NoopSink;
-        let outcome = self.parse_word_core_selected(word, opts, &sink, None, None, Some(&stats));
-        (outcome, stats.rows(), stats.prune_rows(), stats.gate_rows())
+        let (outcome, reports) =
+            self.parse_word_core_spans(word, opts, &NoopSink, (None, None), Some(&stats), None);
+        (
+            outcome,
+            reports,
+            stats.rows(),
+            stats.prune_rows(),
+            stats.gate_rows(),
+        )
     }
 
     /// Shared body behind `Self::parse_word_opts`/`Self::parse_word_traced`; every trace call here must be guarded by `trace.is_tracing()`, since `NoopSink` panics otherwise.

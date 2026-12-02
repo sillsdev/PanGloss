@@ -506,12 +506,12 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--morph-spans",
         takes_value: false,
-        summary: "add per-morph surface spans (morphSpans) to each --analyses reading; requires --analyses, off the prefilter, stats and fst paths",
+        summary: "add per-morph surface spans (morphSpans) to each --analyses reading; requires --analyses, off the prefilter and fst paths; combines with --stats",
     },
     FlagSpec {
         name: "--rules-fired",
         takes_value: false,
-        summary: "add the rules each --analyses reading's derivation applied (rulesFired), in firing order with the template slot each affix filled; requires --analyses, off the prefilter, stats and fst paths",
+        summary: "add the rules each --analyses reading's derivation applied (rulesFired), in firing order with the template slot each affix filled; requires --analyses, off the prefilter and fst paths; combines with --stats",
     },
     FlagSpec {
         name: "--retire",

@@ -1482,6 +1482,12 @@ fn parse_batch_in_order<T: Send>(
     })
 }
 
+/// One `--stats` word's outcome and the per-reading reports asked for; `None` for a word the stats cache already holds.
+type StatsBatchResult = Option<(
+    pg_parse::BatchWordOutcome,
+    pg_parse::morpher::ReadingReports,
+)>;
+
 #[allow(clippy::too_many_arguments)]
 fn parse_batch_with_stats(
     morpher: &Morpher,
@@ -1492,7 +1498,7 @@ fn parse_batch_with_stats(
     start_idx: usize,
     stats_cache: &mut stats_cmd::BatchStatsCache,
     parse_counter: &BatchParseCounter,
-) -> Result<Vec<Option<pg_parse::BatchWordOutcome>>, String> {
+) -> Result<Vec<StatsBatchResult>, String> {
     use rayon::prelude::*;
     if words.is_empty() {
         return Ok(Vec::new());
@@ -1519,16 +1525,16 @@ fn parse_batch_with_stats(
                         return Ok(None);
                     }
                     collector
-                        .parse(morpher, word, opts, parse_counter)
+                        .parse_reports(morpher, word, opts, parse_counter)
                         .map(Some)
                 })
                 .collect()
         });
         for result in chunk_results? {
             results.push(match result {
-                Some((outcome, stats)) => {
+                Some((outcome, stats, reports)) => {
                     stats_cache.record(stats)?;
-                    Some(outcome)
+                    Some((outcome, reports))
                 }
                 None => None,
             });
@@ -1860,13 +1866,12 @@ fn run_batch_impl(
     }
     if rules_fired
         && (analyses_path_arg.is_none()
-            || stats_requested
             || partials != 0
             || engine == Some(engine::Engine::Fst)
             || diagnostic.is_some()
             || prefilter_mode != batch_prefilter::PrefilterMode::Off)
     {
-        return Err(crate::cli_error::usage("--rules-fired requires --analyses and cannot be combined with --stats, --partials, --engine fst, a diagnostic run or --prefilter"));
+        return Err(crate::cli_error::usage("--rules-fired requires --analyses and cannot be combined with --partials, --engine fst, a diagnostic run or --prefilter"));
     }
     if retire_arg.is_some() != retire_out_arg.is_some() {
         return Err(crate::cli_error::usage(
@@ -2249,7 +2254,9 @@ fn run_batch_impl(
             }
             let mut row_reports = pg_parse::morpher::ReadingReports::default();
             let (result, stats) = if let Some(collector) = &stats_collector {
-                let (result, stats) = collector.parse(&morpher, word, &opts, parse_counter)?;
+                let (result, stats, reports) =
+                    collector.parse_reports(&morpher, word, &opts, parse_counter)?;
+                row_reports = reports;
                 (result, Some(stats))
             } else {
                 let start = Instant::now();
@@ -2529,19 +2536,31 @@ fn run_batch_impl(
             let cache = stats_cache
                 .as_mut()
                 .expect("--stats initializes the batch stats cache before parsing");
-            (
-                parse_batch_with_stats(
-                    &morpher,
-                    collector,
-                    &words,
-                    threads,
-                    &opts,
-                    start_idx,
-                    &mut cache.0,
-                    parse_counter,
-                )?,
-                0,
-            )
+            let mut stats_reports = Vec::new();
+            let stats_results = parse_batch_with_stats(
+                &morpher,
+                collector,
+                &words,
+                threads,
+                &opts,
+                start_idx,
+                &mut cache.0,
+                parse_counter,
+            )?
+            .into_iter()
+            .map(|slot| {
+                slot.map(|(outcome, reports)| {
+                    if reports_requested {
+                        stats_reports.push(reports);
+                    }
+                    outcome
+                })
+            })
+            .collect::<Vec<_>>();
+            if reports_requested {
+                batch_reports_rows = Some(stats_reports.into_iter());
+            }
+            (stats_results, 0)
         } else {
             // Without a lexical pattern the guess branch never runs, so `hc_parse_batch` returns the same rows.
             let results = if let Some(prefilter) = prefilter.as_mut() {
