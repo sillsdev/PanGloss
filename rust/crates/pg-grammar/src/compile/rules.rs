@@ -252,7 +252,7 @@ fn build_metathesis_rule(
         if built.len() > 1 {
             return Err("a structural-description context built more than one pattern node".into());
         }
-        // A switch whose node was dropped for a skip loses the whole rule (machine #665); an emptied non-boundary context is always such a drop.
+        // A switch whose node was dropped loses the whole rule (machine #665); an emptied non-boundary context is always such a drop.
         if built.is_empty() && !matches!(c, PhonContext::WordBoundary) {
             ctx.mark_skip_caused();
         }
@@ -434,15 +434,17 @@ fn report_dropped_nodes(ctx: &Ctx, kind: pg_snapshot::FwClass, guid: &str, kept:
     }
 }
 
-/// A reference that did not resolve: one that names a skipped or unloadable definition drops just its node (HCLoader.cs `LoadPatternNode` 2367-2437 returns false; `LoadRewriteRule` 2074-2145 and `LoadMetathesisRule` 2178-2198 omit it); any other is an error naming it.
+/// A reference that did not resolve drops just its node, whatever the cause: a skipped or unloadable definition, or one that was never defined (HCLoader.cs `LoadPatternNode` 2367-2437 returns false; `LoadRewriteRule` 2074-2145 and `LoadMetathesisRule` 2178-2198 omit it). ADR 0018.
 fn unresolved_node(ctx: &Ctx, what: &str, guid: &str) -> Result<Vec<PatternNode>, String> {
-    if ctx.is_skipped_reference(guid) {
-        ctx.dropped_nodes.borrow_mut().push(format!(
-            "the pattern node naming {what} {guid:?} is left out because the {what} was not loaded"
-        ));
-        return Ok(Vec::new());
-    }
-    Err(ctx.unresolved_reference(what, guid))
+    let why = if ctx.is_skipped_reference(guid) {
+        "was not loaded"
+    } else {
+        "does not resolve"
+    };
+    ctx.dropped_nodes.borrow_mut().push(format!(
+        "the pattern node naming {what} {guid:?} is left out because the {what} {why}"
+    ));
+    Ok(Vec::new())
 }
 
 /// `LoadPatternNode`'s recursive dispatch, alpha-variable-aware version used by rewrite rules -- unlike `super::affixes::phon_context_nodes`, since `MoAffixProcess` input carries no variable scope in LCM.

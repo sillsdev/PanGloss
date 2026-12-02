@@ -288,7 +288,7 @@ fn mk_part_ref(kind: PartKind, idx: u16) -> PartRef {
     }
 }
 
-/// An HC XML phonological rule dropped because it names a definition skipped for a duplicate representation.
+/// An HC XML phonological rule dropped because it names a definition that was not loaded.
 fn skipped_for_duplicate(
     pr: &Node,
     kind: &'static str,
@@ -411,7 +411,7 @@ pub fn char_def_skip_warnings(grammar: &Grammar) -> Vec<pg_snapshot::Warning> {
         pg_snapshot::Warning::new(
             ImportWarningCode::RuleNodeDropped,
             format!(
-                "phonological rule {:?}, dropped node {}: the pattern node naming {:?} is left out because it was not loaded",
+                "phonological rule {:?}, dropped node {}: the pattern node naming {:?} is left out because it names no loaded definition (never defined, skipped for a duplicate representation, or a dropped class)",
                 n.rule_xml_id, ordinal, n.referenced_xml_id
             ),
         )
@@ -428,7 +428,7 @@ pub fn char_def_skip_warnings(grammar: &Grammar) -> Vec<pg_snapshot::Warning> {
         pg_snapshot::Warning::new(
             code,
             format!(
-                "{what} {:?} is dropped: it names {:?}, which was not loaded",
+                "{what} {:?} is dropped: it names {:?}, which names no loaded definition (never defined, skipped for a duplicate representation, or a dropped class)",
                 part.xml_id, part.referenced_xml_id
             ),
         )
@@ -1171,7 +1171,8 @@ fn load_simple_context(
         .natclass
         .get(nc_xml)
         .copied()
-        .ok_or_else(|| GrammarError::Semantic(format!("unknown natural class '{nc_xml}'")))?;
+        // A class that was never defined is dropped like a skipped one (HCLoader.cs `TryLoadSimpleContext` 2795-2813; ADR 0018).
+        .ok_or_else(|| GrammarError::SkippedDefinition(nc_xml.to_string()))?;
     let mut alpha = Vec::new();
     for va in rec.elems2("AlphaVariables", "AlphaVariable") {
         let var_xml = va.attr("variableFeature").unwrap_or("");
@@ -1297,7 +1298,8 @@ fn resolve_chardef(ro: &Ro, xml_id: &str) -> Result<CharDefId, GrammarError> {
     ro.chardef
         .get(xml_id)
         .map(|(_, cd)| *cd)
-        .ok_or_else(|| GrammarError::Semantic(format!("unknown character definition '{xml_id}'")))
+        // An unknown id is dropped like a skipped one: HCLoader.cs `LoadPatternNode` 2367-2437 omits a node whose `m_charDefs` lookup misses (ADR 0018).
+        .ok_or_else(|| GrammarError::SkippedDefinition(xml_id.to_string()))
 }
 
 /// `LoadPhoneticSequence`: empty pattern if the element is absent.

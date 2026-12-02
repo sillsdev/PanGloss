@@ -4,7 +4,7 @@ Every registered `pangloss grammar-health` finding has a page generated from Pan
 
 Pin a page to a release tag: `https://github.com/sillsdev/PanGloss/blob/<tag>/docs/diagnostics/<code>.md`. Each page's first heading is its code; GitHub also renders an anchor from that heading. The file path is stable even for dotted codes.
 
-## Errors (31)
+## Errors (30)
 
 | Code | Title | Label | What to do |
 |---|---|---|---|
@@ -29,7 +29,6 @@ Pin a page to a release tag: `https://github.com/sillsdev/PanGloss/blob/<tag>/do
 | [grammar.msa.lex-entry-infl-type-unresolved](diagnostics/grammar.msa.lex-entry-infl-type-unresolved.md) | Unresolved entry inflection type |  | In Lexicon > Lexicon Edit, check Variant Type on the variant entry. In Lists > Variant Types, check that the intended irregularly inflected type exists, then reselect it if the reference is stale. If FieldWorks shows the correct type, report the loading failure. |
 | [grammar.allomorph.inflection-class-unresolved](diagnostics/grammar.allomorph.inflection-class-unresolved.md) | Unresolved allomorph inflection class |  | In Lexicon > Lexicon Edit, open the named form's Inflection Classes chooser and select the intended existing class. In Grammar > Category Edit > Inflection Class Info, check that class's definition if it is missing. If the assignment is valid, report the loading failure. |
 | [grammar.circumfix.missing-half](diagnostics/grammar.circumfix.missing-half.md) | Circumfix is missing a half |  | In Lexicon > Lexicon Edit, check that Lexeme Form has Morph Type circumfix and that Allomorphs contains both a prefix and a suffix, each with its own Form and Morph Type. Add the missing half if the entry is intended to be a circumfix; report the finding if both halves are already present. |
-| [grammar.environment.unresolved](diagnostics/grammar.environment.unresolved.md) | Unresolved phonological environment |  | In Lexicon > Lexicon Edit, inspect Allomorphs > Environments; in Grammar > Environments, inspect String Representation. Restore the intended environment or reselect it only if the reference is stale. |
 | [grammar.compile.failed](diagnostics/grammar.compile.failed.md) | Grammar compilation failed |  | Use the error description to locate and correct malformed grammar input. If FieldWorks accepts the input, report the unsupported construct with this diagnostic. |
 | [grammar.limit.parts-of-speech](diagnostics/grammar.limit.parts-of-speech.md) | Too many parts of speech |  | In Grammar > Category Edit, merge or delete unused categories and subcategories until the total is 63 or fewer. |
 | [grammar.limit.feature-values](diagnostics/grammar.limit.feature-values.md) | Too many values in one feature |  | Open the named feature and merge or delete its unused values until it has 63 or fewer: Grammar > Phonological Features for a phonological feature, Grammar > Category Edit > Inflection Features for a morphosyntactic one. |

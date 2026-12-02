@@ -4,7 +4,7 @@ use super::*;
 fn compiler_errors_are_json_and_keep_codes_subjects_fields_and_advice() {
     let guid = "00000000-0000-0000-0000-000000000042";
     let issue = pg_snapshot::ConversionIssue {
-        code: ImportWarningCode::EnvironmentUnresolved,
+        code: ImportWarningCode::EnvironmentInvalid,
         class: pg_snapshot::IssueClass::InvalidSource,
         source: Some(pg_snapshot::SourceRef {
             kind: FwClass::MoForm,
@@ -47,7 +47,7 @@ fn compiler_errors_are_json_and_keep_codes_subjects_fields_and_advice() {
     );
     assert_eq!(wire["status"], "compile_error");
     let issue = &wire["issues"][0];
-    assert_eq!(issue["code"], "grammar.environment.unresolved");
+    assert_eq!(issue["code"], "grammar.environment.invalid");
     assert_eq!(issue["kind"], "invalidSource");
     assert_eq!(issue["object_guid"], guid);
     assert_eq!(issue["object_kind"], "MoForm");

@@ -1492,3 +1492,56 @@ fn hc_xml_drops_publish_one_warning_each_against_their_object() {
     assert_eq!(node.subjects[0].name.as_deref(), Some("pr1"));
     assert_eq!(node.subjects[0].field.as_deref(), Some("dropped node 1"));
 }
+
+/// ADR 0018: an HC XML node naming a character definition or class that was never defined is left out like one naming a skipped definition (HCLoader.cs `LoadPatternNode` 2367-2437), never a `Semantic` refusal.
+#[test]
+fn an_hc_xml_rule_naming_an_undefined_item_loses_only_that_node() {
+    let grammar = load(&skipped_duplicate_grammar(
+        "",
+        r#"<Segment segment="ghost" /><Segment segment="c" /><BoundaryMarker boundary="ghost-b" /><SimpleContext naturalClass="ghost-nc" />"#,
+    ))
+    .expect("an undefined reference never refuses the load");
+    assert_eq!(grammar.prules.len(), 1, "the rule is kept");
+    assert_eq!(grammar.skipped_pattern_nodes.len(), 3);
+    let ids: Vec<_> = grammar
+        .skipped_pattern_nodes
+        .iter()
+        .map(|n| n.referenced_xml_id.as_str())
+        .collect();
+    assert_eq!(ids, ["ghost", "ghost-b", "ghost-nc"]);
+    let warnings = char_def_skip_warnings(&grammar);
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.code == "grammar.rule.node-dropped")
+            .count(),
+        3,
+        "{warnings:#?}"
+    );
+}
+
+/// Row c in HC XML: a metathesis rule whose switch node names an undefined class is dropped whole and warned once, with no per-node warning.
+#[test]
+fn an_hc_xml_metathesis_rule_with_an_undefined_switch_node_is_dropped_whole_and_warns_once() {
+    let xml = skipped_duplicate_grammar("", r#"<Segment segment="c" />"#)
+        .replace(
+            "</PhonologicalRuleDefinitions>",
+            r#"<MetathesisRule id="mt1" leftSwitch="l" rightSwitch="r"><Name>MT</Name>
+              <StructuralDescription><PhoneticTemplate><PhoneticSequence>
+                <SimpleContext id="l" naturalClass="ghost-nc" /><Segment id="r" segment="c" />
+              </PhoneticSequence></PhoneticTemplate></StructuralDescription>
+            </MetathesisRule></PhonologicalRuleDefinitions>"#,
+        )
+        .replace(
+            r#"phonologicalRules="pr1""#,
+            r#"phonologicalRules="pr1 mt1""#,
+        );
+    let grammar = load(&xml).expect("an undefined switch node never refuses the load");
+    assert_eq!(grammar.prules.len(), 1, "only the rewrite rule remains");
+    assert_eq!(grammar.skipped_prules.len(), 1);
+    assert_eq!(grammar.skipped_prules[0].kind, "metathesis");
+    let warnings = char_def_skip_warnings(&grammar);
+    let count = |code: &str| warnings.iter().filter(|w| w.code == code).count();
+    assert_eq!(count("grammar.rule.build-failed"), 1, "{warnings:#?}");
+    assert_eq!(count("grammar.rule.node-dropped"), 0, "{warnings:#?}");
+}

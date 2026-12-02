@@ -479,13 +479,6 @@ pub fn import_diagnostic_advice(code: &ImportWarningCode) -> Option<DiagnosticAd
             &[("lexiconEdit", "Allomorphs > Environments"), ("EnvironmentEdit", "String Representation")],
             Some(ALLOMORPHS_HELP),
         ),
-        EnvironmentUnresolved => advice(
-            "Unresolved phonological environment",
-            "A referenced named environment is missing, so this finding is an import error.",
-            "In Lexicon > Lexicon Edit, inspect Allomorphs > Environments; in Grammar > Environments, inspect String Representation. Restore the intended environment or reselect it only if the reference is stale.",
-            &[("lexiconEdit", "Allomorphs > Environments"), ("EnvironmentEdit", "String Representation")],
-            Some(ALLOMORPHS_HELP),
-        ),
         CompileFailed => advice(
             "Grammar compilation failed",
             "The grammar input could not be compiled, so parsing is unavailable.",
@@ -848,7 +841,6 @@ fn import_warning_level(code: &ImportWarningCode) -> DiagnosticLevel {
         ImportWarningCode::AllomorphEnvironmentBuildFailed => DiagnosticLevel::Warning,
         ImportWarningCode::CircumfixMissingHalf => DiagnosticLevel::Error,
         ImportWarningCode::CircumfixEnvironmentCombinationSkipped => DiagnosticLevel::Warning,
-        ImportWarningCode::EnvironmentUnresolved => DiagnosticLevel::Error,
         ImportWarningCode::EnvironmentInvalid => DiagnosticLevel::Warning,
         ImportWarningCode::EnvironmentMissingNaturalClass => DiagnosticLevel::Info,
         ImportWarningCode::CompileFailed => DiagnosticLevel::Error,

@@ -137,7 +137,7 @@ pub(crate) fn record_unattempted(snapshot: &pg_snapshot::Snapshot, ctx: &Ctx) {
     }
 }
 
-/// Resolves environment guids into `EnvironmentDef`s, recording a fatal issue for unresolved restrictions and a warning for invalid expressions; shared by `build_root_allomorph` and `build_circumfix_allomorphs`.
+/// Resolves environment guids into `EnvironmentDef`s, recording a warning for an unresolved or invalid environment; shared by `build_root_allomorph` and `build_circumfix_allomorphs`.
 pub(crate) fn resolve_environment_defs<'a>(
     guids: impl IntoIterator<Item = &'a str>,
     ctx: &Ctx,
@@ -154,11 +154,11 @@ pub(crate) fn resolve_environment_defs<'a>(
         ctx.authored(attachment.clone());
         ctx.considered(attachment.clone());
         let Some(env) = ctx.env_by_guid.get(env_guid) else {
-            // HCLoader skips it silently; the report names the allomorph that holds the dangling reference.
+            // HCLoader skips an environment it cannot use, with a warning (864-877, 1227-1245; drop-table row d1); the report names the allomorph that holds the dangling reference.
             ctx.selected(attachment.clone());
-            ctx.refuse_with_source(
+            ctx.reject_with_source(
                 attachment,
-                issue_codes::ENVIRONMENT_UNRESOLVED,
+                issue_codes::ENVIRONMENT_INVALID,
                 IssueClass::InvalidSource,
                 Some(SourceRef {
                     kind: pg_snapshot::FwClass::MoForm,

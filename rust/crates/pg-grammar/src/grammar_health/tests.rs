@@ -692,7 +692,7 @@ fn import_warning_guidance_uses_the_tool_that_edits_each_object() {
     }
 
     let environment_reference =
-        pg_snapshot::import_warning_metadata(ImportWarningCode::EnvironmentUnresolved)
+        pg_snapshot::import_warning_metadata(ImportWarningCode::EnvironmentInvalid)
             .guidance
             .expect("unresolved environment guidance");
     assert!(environment_reference.contains("Grammar > Environments"));

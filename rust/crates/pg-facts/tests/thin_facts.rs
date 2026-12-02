@@ -2379,7 +2379,8 @@ fn preserves_invalid_dangling_and_owner_unreached_environment_facts() {
     let temp = tempfile::tempdir().unwrap();
     let output = temp.path().join("refused-environment-facts.sqlite");
     let result = build(&output, authored.to_json().as_bytes(), context()).unwrap();
-    assert_eq!(result.compile_status, "refused");
+    // ADR 0018: the dangling environment is dropped with a warning, so the compile completes.
+    assert_eq!(result.compile_status, "completed");
     let db = Connection::open(output).unwrap();
     assert_eq!(
         db.query_row(
@@ -2472,7 +2473,8 @@ fn preserves_invalid_dangling_and_owner_unreached_environment_facts() {
             |row| row.get::<_, String>(0),
         )
         .unwrap(),
-        "partial"
+        "complete",
+        "the dangling environment is dropped with a warning, so the compile and its pattern section complete"
     );
 }
 

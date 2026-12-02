@@ -415,9 +415,7 @@ pub(super) fn from_issue(snapshot: &Snapshot, issue: &ConversionIssue) -> Warnin
                         );
                     }
                 }
-                issue_codes::ENVIRONMENT_UNRESOLVED
-                    if source.kind == pg_snapshot::FwClass::MoForm =>
-                {
+                issue_codes::ENVIRONMENT_INVALID if source.kind == pg_snapshot::FwClass::MoForm => {
                     warning.message = format!(
                         "Allomorph '{name}' refers to a phonological environment that is not defined."
                     );
