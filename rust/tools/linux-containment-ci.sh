@@ -99,6 +99,9 @@ run_wasm_gate_child() {
     command -v wasm-bindgen >/dev/null || fail 'wasm-bindgen is unavailable'
     command -v node >/dev/null || fail 'node is unavailable'
 
+    # pg-wasm does not depend on pg-foma, so build it for wasm32 here or it regresses unseen.
+    cargo check -p pg-foma --target wasm32-unknown-unknown --locked ||
+        fail 'pg-foma wasm32 check failed'
     export PANGLOSS_EXTRA_ARGS='--target wasm32-unknown-unknown'
     pwsh -NoProfile -File ./tools/pg.ps1 -Mode build -Package pg-wasm -DebugProfile ||
         fail 'managed pg-wasm build failed'
