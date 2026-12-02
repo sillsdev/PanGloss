@@ -490,58 +490,68 @@ impl RootAllomorphTrie {
     }
 }
 
-/// A lazy left-anchored walk of one shape from segment `start` through the trie for one compounding requirement, stepped only as far as a caller asks.
-/// It keeps exactly the nodes with an eligible accept at or below them. Each node has one parent and a parent of such a node is one too, so after any number of segments the kept nodes are an order-preserving subsequence of `search`'s active list, and their accepts, kept to eligible entries, are `search`'s accepts on that verbatim slice kept the same way, in the same order.
-/// Each step costs what the same step of `search` costs on fewer nodes, so asking for the roots of several ends costs at most one search to the farthest of them plus the accepts read.
+/// A lazy left-anchored walk of one shape from segment `start` through the trie, stepped only as far as a caller asks.
+/// Unrestricted, it is `search` itself, stepped once for every end: after segments `start..k` its active list, accepts and charged work are those of `search` on a verbatim copy of that slice.
+/// Restricted to eligibility bits, it keeps exactly the nodes with an eligible accept at or below them. Each node has one parent and a parent of such a node is one too, so the kept nodes are an order-preserving subsequence of `search`'s active list, and their accepts, kept to eligible entries, are `search`'s accepts on that slice kept the same way, in the same order.
+/// Each step costs what the same step of `search` costs on no more nodes, so asking for the roots of several ends costs at most one search to the farthest of them plus the accepts read.
 pub struct PrefixRootWalk<'t> {
     trie: &'t RootAllomorphTrie,
-    eligible: &'t EligibleNodes,
+    eligible: Option<&'t EligibleNodes>,
     closure: Option<&'t [CdBits]>,
     segs: Vec<(u32, Vec<u64>, bool)>,
     idents: Option<Vec<Option<CdBits>>>,
     start: usize,
     /// Element `i`: the kept nodes after segments `start..start + i`.
     actives: Vec<Vec<usize>>,
-    /// A step kept no node, so no later end has a root.
-    ended: bool,
-    /// Element `i`: the accepts read at `actives[i]`, once asked for.
-    roots: Vec<Option<RootList>>,
+    /// Element `i`: the work charged to step from `start` to `actives[i]`.
+    stepped: Vec<usize>,
+    /// The work charged through the step that kept no node, after which no later end has a root.
+    ended: Option<usize>,
+    /// Element `i`: the accepts read at `actives[i]` and the work reading them charged, once asked for.
+    roots: Vec<Option<(RootList, usize)>>,
 }
 
 /// Root allomorphs with their entries, in search order.
 type RootList = Box<[(AllomorphId, LexEntryId)]>;
 
 impl PrefixRootWalk<'_> {
-    /// The roots, without repeats and in `search` order, of the kept nodes after segments `start..end`; among them every root `search` on that verbatim slice returns whose entry is eligible. Empty before `start`, past the shape, or past where no eligible root can end.
+    /// The roots, without repeats and in `search` order, of the kept nodes after segments `start..end`; unrestricted, exactly what `search` on that verbatim slice returns, and restricted, among them every root it returns whose entry is eligible. Empty before `start`, past the shape, or past where no kept root can end.
     /// `None` when the work budget ran out part-way.
     pub fn roots_at(&mut self, end: usize) -> Option<&[(AllomorphId, LexEntryId)]> {
+        Some(self.roots_and_work_at(end)?.0)
+    }
+
+    /// `roots_at`, with the work `search` on that verbatim slice charges; for an unrestricted walk, the work the root search cache weighs an entry by.
+    pub fn roots_and_work_at(
+        &mut self,
+        end: usize,
+    ) -> Option<(&[(AllomorphId, LexEntryId)], usize)> {
         if end < self.start || end > self.segs.len() {
-            return Some(&[]);
+            return Some((&[], 0));
         }
         let i = end - self.start;
-        while self.actives.len() <= i && !self.ended {
+        while self.actives.len() <= i && self.ended.is_none() {
             self.step()?;
         }
         if i >= self.actives.len() {
-            return Some(&[]);
+            return Some((&[], self.ended.unwrap_or(0)));
         }
         if self.roots.len() <= i {
             self.roots.resize(i + 1, None);
         }
         if self.roots[i].is_none() {
-            self.roots[i] = Some(
-                self.trie
-                    .eligible_accepts(&self.actives[i], self.eligible)?,
-            );
+            self.roots[i] = Some(self.trie.kept_accepts(&self.actives[i], self.eligible)?);
         }
-        self.roots[i].as_deref()
+        let (roots, read) = self.roots[i].as_ref().expect("read above");
+        Some((roots, self.stepped[i] + read))
     }
 
-    /// One more segment: `search`'s step restricted to nodes with an eligible accept at or below them; `None` when the work budget ran out.
+    /// One more segment: `search`'s step, restricted when the walk is to nodes with an eligible accept at or below them; `None` when the work budget ran out.
     fn step(&mut self) -> Option<()> {
         let qi = self.start + self.actives.len() - 1;
         let (cd, lanes, optional) = &self.segs[qi];
         let ident = self.idents.as_ref().and_then(|ids| ids[qi].as_ref());
+        let mut work = *self.stepped.last().expect("a walk starts with the root") + 1;
         if !pg_fst::work::consume() {
             return None;
         }
@@ -549,6 +559,7 @@ impl PrefixRootWalk<'_> {
         let mut next: Vec<usize> = Vec::new();
         for &node in active {
             for e in &self.trie.nodes[node].edges {
+                work += 1;
                 if !pg_fst::work::consume() {
                     return None;
                 }
@@ -558,13 +569,17 @@ impl PrefixRootWalk<'_> {
                 if ident.is_some_and(|q| !RootAllomorphTrie::edge_in_identity(e, q, self.closure)) {
                     continue;
                 }
-                if self.eligible.bits[e.target] & ELIGIBLE_BELOW != 0 && !next.contains(&e.target) {
+                let kept = self
+                    .eligible
+                    .is_none_or(|eligible| eligible.bits[e.target] & ELIGIBLE_BELOW != 0);
+                if kept && !next.contains(&e.target) {
                     next.push(e.target);
                 }
             }
         }
         if *optional {
             for &node in active {
+                work += 1;
                 if !pg_fst::work::consume() {
                     return None;
                 }
@@ -574,21 +589,22 @@ impl PrefixRootWalk<'_> {
             }
         }
         if next.is_empty() {
-            self.ended = true;
+            self.ended = Some(work);
         } else {
             self.actives.push(next);
+            self.stepped.push(work);
         }
         Some(())
     }
 }
 
 impl RootAllomorphTrie {
-    /// A lazy walk of `shape` from segment `start` for the eligibility bits `eligible`; see `PrefixRootWalk`.
+    /// A lazy walk of `shape` from segment `start`, restricted to the eligibility bits `eligible` when given; see `PrefixRootWalk`.
     pub fn prefix_root_walk<'t>(
         &'t self,
         grammar: &'t Grammar,
         shape: &Shape,
-        eligible: &'t EligibleNodes,
+        eligible: Option<&'t EligibleNodes>,
         start: usize,
     ) -> PrefixRootWalk<'t> {
         let table_ref = &grammar.char_tables[self.table.0 as usize];
@@ -603,10 +619,11 @@ impl RootAllomorphTrie {
         segs: Vec<(u32, Vec<u64>, bool)>,
         closure: Option<&'t [CdBits]>,
         idents: Option<Vec<Option<CdBits>>>,
-        eligible: &'t EligibleNodes,
+        eligible: Option<&'t EligibleNodes>,
         start: usize,
     ) -> PrefixRootWalk<'t> {
-        let ended = start > segs.len() || eligible.bits[0] & ELIGIBLE_BELOW == 0;
+        let dead = start > segs.len()
+            || eligible.is_some_and(|eligible| eligible.bits[0] & ELIGIBLE_BELOW == 0);
         PrefixRootWalk {
             trie: self,
             eligible,
@@ -614,20 +631,27 @@ impl RootAllomorphTrie {
             segs,
             idents,
             start,
-            actives: if ended { Vec::new() } else { vec![vec![0]] },
-            ended,
+            actives: if dead { Vec::new() } else { vec![vec![0]] },
+            stepped: vec![0],
+            ended: dead.then_some(0),
             roots: Vec::new(),
         }
     }
 
-    /// The accepts, without repeats, of the active nodes that hold an eligible accept, in active order; `None` when the work budget ran out.
-    fn eligible_accepts(&self, active: &[usize], eligible: &EligibleNodes) -> Option<RootList> {
+    /// The accepts, without repeats and in active order, of the active nodes, or of those that hold an eligible accept when `eligible` is given, with the work reading them charged; `None` when the work budget ran out.
+    fn kept_accepts(
+        &self,
+        active: &[usize],
+        eligible: Option<&EligibleNodes>,
+    ) -> Option<(RootList, usize)> {
         let mut roots: Vec<(AllomorphId, LexEntryId)> = Vec::new();
+        let mut work = 0;
         for &node in active {
-            if eligible.bits[node] & ELIGIBLE_HERE == 0 {
+            if eligible.is_some_and(|eligible| eligible.bits[node] & ELIGIBLE_HERE == 0) {
                 continue;
             }
             for &pair in &self.nodes[node].accepts {
+                work += 1;
                 if !pg_fst::work::consume() {
                     return None;
                 }
@@ -636,7 +660,7 @@ impl RootAllomorphTrie {
                 }
             }
         }
-        Some(roots.into_boxed_slice())
+        Some((roots.into_boxed_slice(), work))
     }
 }
 
@@ -766,7 +790,7 @@ impl RootAllomorphIndex {
         grammar: &'t Grammar,
         stratum: StratumId,
         shape: &Shape,
-        eligible: &'t EligibleNodes,
+        eligible: Option<&'t EligibleNodes>,
         start: usize,
     ) -> PrefixRootWalk<'t> {
         self.tries[stratum.0 as usize].prefix_root_walk(grammar, shape, eligible, start)

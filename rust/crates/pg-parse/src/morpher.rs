@@ -165,10 +165,9 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_, '_> {
             .eligible_prefix_ends(self.morpher.g, st, shape, eligible)
     }
 
-    fn eligible_prefix_roots(
+    fn prefix_roots(
         &self,
         st: StratumId,
-        non_head_required: FsId,
         shape: &pg_shape::Shape,
         start: usize,
     ) -> Option<Box<dyn pg_rules::stratum::PrefixRootsWalk + '_>> {
@@ -176,26 +175,47 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_, '_> {
         if self.morpher.overlay.is_some() || pg_rules::branch_census::enabled() {
             return None;
         }
-        let eligible = self
-            .morpher
-            .non_head_eligible
-            .get(&(st, non_head_required))?;
-        Some(Box::new(self.morpher.root_index.prefix_root_walk(
-            self.morpher.g,
-            st,
-            shape,
-            eligible,
-            start,
-        )))
+        Some(Box::new(CachedPrefixWalk {
+            walk: self
+                .morpher
+                .root_index
+                .prefix_root_walk(self.morpher.g, st, shape, None, start),
+            stratum: st,
+            search_cache: self.search_cache,
+        }))
     }
 }
 
-impl pg_rules::stratum::PrefixRootsWalk for crate::root_trie::PrefixRootWalk<'_> {
-    fn roots_at(&mut self, end: usize) -> Option<Vec<ResolvedRoot>> {
+/// One first-member start's unrestricted walk behind the word's root search cache: each end is looked up and filled exactly as `search_roots` would, and only a miss steps the walk.
+struct CachedPrefixWalk<'m> {
+    walk: crate::root_trie::PrefixRootWalk<'m>,
+    stratum: StratumId,
+    search_cache: &'m Mutex<crate::root_search_cache::RootSearchCache>,
+}
+
+impl pg_rules::stratum::PrefixRootsWalk for CachedPrefixWalk<'_> {
+    fn roots_at(&mut self, end: usize, key: &pg_shape::Shape) -> Option<Vec<ResolvedRoot>> {
+        let cached = self
+            .search_cache
+            .lock()
+            .expect("root cache poisoned")
+            .get(self.stratum, key);
+        let raw = match cached {
+            Some(raw) => raw,
+            None => {
+                // The walk's roots and work at `end` are the search's on `key`, so the cache weighs and keeps the entry as it would have.
+                let (roots, work) = self.walk.roots_and_work_at(end)?;
+                let raw = roots.to_vec();
+                self.search_cache
+                    .lock()
+                    .expect("root cache poisoned")
+                    .insert(self.stratum, key, &raw, work);
+                raw
+            }
+        };
         Some(
-            crate::root_trie::PrefixRootWalk::roots_at(self, end)?
-                .iter()
-                .map(|&(allo, entry)| ResolvedRoot::Grammar(allo, entry))
+            raw.into_iter()
+                .map(|(allo, entry)| ResolvedRoot::Grammar(allo, entry))
                 .collect(),
         )
     }

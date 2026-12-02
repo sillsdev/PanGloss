@@ -4794,8 +4794,8 @@ fn ana_compound_subrule(
             Some(filter) => {
                 let mut rejected_nh = Vec::new();
                 // The first member's roots, read off the walk from where it starts when that answers them; otherwise the search.
-                let walked =
-                    prefix.and_then(|p| p.roots_of_split(rule, fst, &result, segs, word.stratum));
+                let walked = prefix
+                    .and_then(|p| p.roots_of_split(fst, &result, segs, word.stratum, &nh_shape));
                 let resolved = match walked {
                     Some(found) => resolve_found_non_head_roots(
                         g,
@@ -4918,14 +4918,14 @@ struct NonHeadPrefix<'f> {
 type FirstMemberWalk<'f> = Option<Box<dyn crate::stratum::PrefixRootsWalk + 'f>>;
 
 impl NonHeadPrefix<'_> {
-    /// The roots, in search order among others the rule drops, that the search would return on this split's first member, when it is a verbatim copy of input segments after only optional ones; `None` sends the split to the search.
+    /// The roots the search would return on this split's first member `nh_shape`, when it is a verbatim copy of input segments after only optional ones; `None` sends the split to the search.
     fn roots_of_split(
         &self,
-        rule: &CompoundingRuleDef,
         fst: &Fst,
         result: &FstResult,
         segs: &[Segment],
         stratum: StratumId,
+        nh_shape: &Shape,
     ) -> Option<Vec<crate::word::ResolvedRoot>> {
         let (start, end) = fst.get_offsets(&group_name("n0", 0), &result.registers)?;
         let (start, end) = (start as usize, end as usize);
@@ -4936,15 +4936,9 @@ impl NonHeadPrefix<'_> {
         if walks.len() <= start {
             walks.resize_with(start + 1, || None);
         }
-        let walk = walks[start].get_or_insert_with(|| {
-            self.filter.eligible_prefix_roots(
-                stratum,
-                rule.non_head_required_syn_fs,
-                &self.probe,
-                start,
-            )
-        });
-        crate::stratum::PrefixRootsWalk::roots_at(walk.as_deref_mut()?, end)
+        let walk = walks[start]
+            .get_or_insert_with(|| self.filter.prefix_roots(stratum, &self.probe, start));
+        crate::stratum::PrefixRootsWalk::roots_at(walk.as_deref_mut()?, end, nh_shape)
     }
 }
 
