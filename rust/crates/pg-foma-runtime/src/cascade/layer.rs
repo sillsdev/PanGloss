@@ -13,6 +13,8 @@ use super::budget::{BuildMeter, BuildRefused};
 pub mod reduce;
 #[cfg(test)]
 pub(crate) use reduce::ReduceMutation;
+#[cfg(test)]
+pub(crate) use reduce::MINIMAL_RUNS;
 pub use reduce::{QuotientLayer, ReduceCaps, ReducedLayer, Reduction, ScreenLayers, TableLayer};
 
 pub type Token = u32;

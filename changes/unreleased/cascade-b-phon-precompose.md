@@ -1,0 +1,1 @@
+- The cascade yes/no screen composes each run of adjacent layers that write no tags into one reduced layer, so a grammar's many small phonology layers stop multiplying into the screen's tuple width; every answer is unchanged and a state, arc or work cap ends a run.

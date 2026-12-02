@@ -465,6 +465,9 @@ fn raw_caps() -> ReduceCaps {
         max_arcs: 0,
         max_work: 0,
         max_subset_work: 0,
+        max_compose_states: 0,
+        max_compose_arcs: 0,
+        max_compose_work: 0,
     }
 }
 
@@ -510,7 +513,7 @@ fn a_layer_with_edit_arcs_stays_raw_so_the_screen_still_refuses() {
     let (uni, mut layers) = instance(&mut rng);
     layers[0].arcs[0].e = 1;
     let built: Vec<NfaLayer> = layers.iter().map(|l| l.build(uni)).collect();
-    let reduced = ScreenLayers::build(&built, ReduceCaps::default());
+    let reduced = ScreenLayers::build_per_layer(&built, ReduceCaps::default());
     assert_eq!(reduced.layers()[0].reduction(), Reduction::Raw);
     let refs = reduced.refs();
     let mut s = Screen::new(&refs, ScreenCaps::default());
@@ -523,7 +526,7 @@ fn an_empty_relation_and_epsilon_pairs_reduce_exactly() {
     let empty = nfa(2, &[false, false], &[(0, Some(0), Some(0), 1)]);
     let eps = nfa(2, &[true], &[(0, None, None, 0), (0, Some(0), Some(0), 0)]);
     let layers = vec![empty, eps];
-    let reduced = ScreenLayers::build(&layers, ReduceCaps::default());
+    let reduced = ScreenLayers::build_per_layer(&layers, ReduceCaps::default());
     assert_eq!(reduced.layers()[0].state_count(), 1);
     let refs = reduced.refs();
     let mut s = Screen::new(&refs, ScreenCaps::default());
@@ -531,7 +534,7 @@ fn an_empty_relation_and_epsilon_pairs_reduce_exactly() {
     assert_eq!(s.screen(&[]), Screened::No);
     // epsilon pairs survive: the one-state loop with an epsilon arc and a token arc stays equal
     let just_eps = vec![layers[1].clone()];
-    let red = ScreenLayers::build(&just_eps, ReduceCaps::default());
+    let red = ScreenLayers::build_per_layer(&just_eps, ReduceCaps::default());
     assert_eq!(
         red.layers()[0].pair_strings(4),
         just_eps[0].reduced(raw_caps()).pair_strings(4)
@@ -798,7 +801,7 @@ fn a_blow_up_layer_stops_at_the_subset_work_cap_and_the_answers_stay_sound() {
         ..ReduceCaps::default()
     };
     let started = std::time::Instant::now();
-    let reduced = ScreenLayers::build(&layers, caps);
+    let reduced = ScreenLayers::build_per_layer(&layers, caps);
     assert!(
         started.elapsed() < std::time::Duration::from_secs(20),
         "the cap did not bound the work"
@@ -833,7 +836,7 @@ fn an_unmapped_image_keeps_the_layer_raw() {
     b.add_arc(0, Input::Class(set), Output::Image(image), 1, &[], 0, 0)
         .unwrap();
     let layers = vec![b.finish()];
-    let reduced = ScreenLayers::build(&layers, ReduceCaps::default());
+    let reduced = ScreenLayers::build_per_layer(&layers, ReduceCaps::default());
     assert_eq!(reduced.layers()[0].reduction(), Reduction::Raw);
 }
 
@@ -851,4 +854,703 @@ fn a_minimal_layer_far_larger_than_the_raw_one_falls_back() {
     let layers = vec![blow_up_layer(9)]; // 11 raw states, 1,024 minimal
     let reduced = ScreenLayers::build(&layers, ReduceCaps::default());
     assert_ne!(reduced.layers()[0].reduction(), Reduction::Minimal);
+}
+
+// ---------------------------------------------------------------- composed runs of untagged layers
+
+/// Every output of `l` on `word`, outputs of at most `cap` tokens, read through the `Layer` trait.
+fn apply_layer(
+    l: &dyn Layer,
+    word: &[Token],
+    cap: usize,
+) -> std::collections::BTreeSet<Vec<Token>> {
+    let mut sc = LayerScratch::default();
+    let mut out = std::collections::BTreeSet::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut stack = vec![(l.start(&mut sc), 0usize, Vec::<Token>::new())];
+    while let Some((s, pos, o)) = stack.pop() {
+        if !seen.insert((s, pos, o.clone())) {
+            continue;
+        }
+        if pos == word.len() && l.is_final(&sc, s) {
+            out.insert(o.clone());
+        }
+        let mut step = |adv: usize, a: Arc<'_>| {
+            let mut p = o.clone();
+            p.extend(a.output);
+            if p.len() <= cap {
+                stack.push((a.to, pos + adv, p));
+            }
+        };
+        l.arcs_from(&mut sc, s, None, &mut |a| step(0, a));
+        if pos < word.len() {
+            l.arcs_from(&mut sc, s, Some(word[pos]), &mut |a| step(1, a));
+        }
+    }
+    out
+}
+
+/// The relation of a stack read one layer after another.
+fn apply_stack(
+    layers: &[&dyn Layer],
+    word: &[Token],
+    cap: usize,
+) -> std::collections::BTreeSet<Vec<Token>> {
+    let mut cur: std::collections::BTreeSet<Vec<Token>> = [word.to_vec()].into();
+    for l in layers {
+        let mut next = std::collections::BTreeSet::new();
+        for w in &cur {
+            next.extend(apply_layer(*l, w, cap));
+        }
+        cur = next;
+    }
+    cur
+}
+
+#[derive(Default, Debug)]
+struct ComposeTally {
+    compared: u64,
+    screen_mismatches: u64,
+    relation_mismatches: u64,
+    undecided: u64,
+    runs: u64,
+    layers_in: u64,
+    layers_out: u64,
+    first_mismatch: Option<String>,
+}
+
+const STACKS: u32 = 60;
+
+fn compose_run_tally(
+    mutation: Option<ReduceMutation>,
+    caps: ReduceCaps,
+    stacks: u32,
+) -> ComposeTally {
+    let mut rng = Rng(0x6c0d_a5e1_93bb_4417);
+    let mut t = ComposeTally::default();
+    for _ in 0..stacks {
+        let uni = 2 + rng.below(2) as u32;
+        let nl = 2 + rng.below(5) as usize;
+        let built: Vec<NfaLayer> = (0..nl)
+            .map(|_| {
+                let n = 2 + rng.below(6) as u32;
+                big_layer(&mut rng, uni, n)
+            })
+            .collect();
+        let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
+        let composed = ScreenLayers::build_composed_mutated(&built, caps, mutation);
+        t.runs += composed.composed_runs().len() as u64;
+        t.layers_in += nl as u64;
+        t.layers_out += composed.layers().len() as u64;
+        let crefs = composed.refs();
+        let mut a = Screen::new(&refs, ScreenCaps::default());
+        let mut b = Screen::new(&crefs, ScreenCaps::default());
+        for w in all_words(uni, 4) {
+            t.compared += 1;
+            match (a.screen(&w), b.screen(&w)) {
+                (Screened::Yes, Screened::Yes) | (Screened::No, Screened::No) => {}
+                (Screened::Undecided(_), _) | (_, Screened::Undecided(_)) => t.undecided += 1,
+                _ => t.screen_mismatches += 1,
+            }
+            if w.len() <= 2 {
+                let cap = w.len() + 5;
+                let keep = |s: std::collections::BTreeSet<Vec<Token>>| {
+                    s.into_iter()
+                        .filter(|o| o.len() <= w.len() + 2)
+                        .collect::<std::collections::BTreeSet<_>>()
+                };
+                let differs = |cap: usize| {
+                    keep(apply_stack(&refs, &w, cap)) != keep(apply_stack(&crefs, &w, cap))
+                };
+                // a difference at the shallow cap may be a long intermediate cut off; a deeper cap decides
+                let bad = differs(cap) && differs(cap + 6);
+                t.relation_mismatches += u64::from(bad);
+                if bad && t.first_mismatch.is_none() {
+                    t.first_mismatch = Some(format!("{built:?} word {w:?}"));
+                }
+            }
+        }
+    }
+    t
+}
+
+#[test]
+fn composed_runs_equal_the_sequential_layers_on_random_stacks() {
+    let t = compose_run_tally(None, ReduceCaps::default(), STACKS);
+    assert_eq!(
+        t.screen_mismatches + t.relation_mismatches + t.undecided,
+        0,
+        "{t:?}"
+    );
+    assert!(
+        t.runs > 30 && t.layers_out < t.layers_in,
+        "composition never fired: {t:?}"
+    );
+}
+
+#[test]
+fn a_composition_cap_ends_the_run_and_keeps_the_answers() {
+    let caps = ReduceCaps {
+        max_compose_states: 5,
+        ..ReduceCaps::default()
+    };
+    let t = compose_run_tally(None, caps, 20);
+    assert_eq!(
+        t.screen_mismatches + t.relation_mismatches + t.undecided,
+        0,
+        "{t:?}"
+    );
+    let full = compose_run_tally(None, ReduceCaps::default(), 20);
+    assert!(
+        t.layers_out > full.layers_out && t.layers_out < t.layers_in,
+        "the cap cut nothing or everything: {t:?} against {full:?}"
+    );
+}
+
+#[test]
+fn zero_compose_caps_compose_nothing_and_keep_the_answers() {
+    let t = compose_run_tally(None, raw_caps(), 20);
+    assert_eq!(
+        t.screen_mismatches + t.relation_mismatches + t.undecided,
+        0,
+        "{t:?}"
+    );
+    assert_eq!(t.runs, 0, "{t:?}");
+}
+
+#[test]
+fn a_work_cap_ends_the_run_and_keeps_the_answers() {
+    let caps = ReduceCaps {
+        max_compose_work: 40,
+        ..ReduceCaps::default()
+    };
+    let t = compose_run_tally(None, caps, 20);
+    assert_eq!(
+        t.screen_mismatches + t.relation_mismatches + t.undecided,
+        0,
+        "{t:?}"
+    );
+    let full = compose_run_tally(None, ReduceCaps::default(), 20);
+    assert!(
+        t.layers_out > full.layers_out && t.layers_out <= t.layers_in,
+        "{t:?}"
+    );
+}
+
+#[test]
+fn mutation_composed_finals_from_the_first_layer_go_red() {
+    let t = compose_run_tally(
+        Some(ReduceMutation::ComposeFinalsFromFirstOnly),
+        ReduceCaps::default(),
+        30,
+    );
+    assert!(
+        t.screen_mismatches + t.relation_mismatches > 0,
+        "not seen: {t:?}"
+    );
+}
+
+#[test]
+fn mutation_composition_skipping_epsilon_output_moves_goes_red() {
+    let t = compose_run_tally(
+        Some(ReduceMutation::ComposeSkipsEpsilonOutput),
+        ReduceCaps::default(),
+        30,
+    );
+    assert!(
+        t.screen_mismatches + t.relation_mismatches > 0,
+        "not seen: {t:?}"
+    );
+}
+
+/// Deletion of `a` (0) before `c` (1), then insertion of `b` (2) before `c`: `ac -> bc`.
+fn deletion_then_insertion() -> Vec<NfaLayer> {
+    let del = nfa(
+        3,
+        &[false, false, true],
+        &[(0, Some(0), None, 1), (1, Some(1), Some(1), 2)],
+    );
+    let ins = nfa(
+        3,
+        &[false, false, true],
+        &[(0, None, Some(2), 1), (1, Some(1), Some(1), 2)],
+    );
+    vec![del, ins]
+}
+
+#[test]
+fn mutation_blocking_epsilon_input_after_epsilon_output_goes_red() {
+    let layers = deletion_then_insertion();
+    let composed = ScreenLayers::build_composed_mutated(
+        &layers,
+        ReduceCaps::default(),
+        Some(ReduceMutation::ComposeBlocksEpsilonInputAfterEpsilonOutput),
+    );
+    let refs = composed.refs();
+    let want: std::collections::BTreeSet<Vec<Token>> = [vec![2, 1]].into();
+    assert_ne!(apply_layer(refs[0], &[0, 1], 8), want, "not seen");
+}
+
+#[test]
+fn deletion_then_insertion_survives_composition() {
+    let layers = deletion_then_insertion();
+    let composed = ScreenLayers::build(&layers, ReduceCaps::default());
+    assert_eq!(composed.composed_runs(), &[(0, 1)]);
+    let refs = composed.refs();
+    let want: std::collections::BTreeSet<Vec<Token>> = [vec![2, 1]].into();
+    assert_eq!(apply_layer(refs[0], &[0, 1], 8), want);
+    let plain: Vec<&dyn Layer> = layers.iter().map(|l| l as &dyn Layer).collect();
+    let (mut s, mut p) = (
+        Screen::new(&refs, ScreenCaps::default()),
+        Screen::new(&plain, ScreenCaps::default()),
+    );
+    for w in all_words(3, 3) {
+        assert_eq!(s.screen(&w), p.screen(&w), "{w:?}");
+    }
+    assert_eq!(s.screen(&[2, 1]), Screened::Yes);
+}
+
+#[test]
+fn insertion_then_deletion_and_both_orders_of_epsilon_moves_compose() {
+    // A inserts `b` (epsilon input) then B deletes it, and B inserts `a` after A deletes `c`
+    let ins = nfa(3, &[false, true], &[(0, None, Some(2), 1)]);
+    let del = nfa(3, &[false, true], &[(0, Some(2), None, 1)]);
+    let both = vec![ins, del];
+    let composed = ScreenLayers::build(&both, ReduceCaps::default());
+    let refs = composed.refs();
+    let want: std::collections::BTreeSet<Vec<Token>> = [Vec::new()].into();
+    assert_eq!(apply_layer(refs[0], &[], 4), want);
+    let layers = deletion_then_insertion();
+    let swapped = vec![layers[1].clone(), layers[0].clone()];
+    let composed = ScreenLayers::build(&swapped, ReduceCaps::default());
+    let sw: Vec<&dyn Layer> = swapped.iter().map(|l| l as &dyn Layer).collect();
+    let crefs = composed.refs();
+    for w in all_words(3, 3) {
+        assert_eq!(apply_stack(&sw, &w, 8), apply_stack(&crefs, &w, 8), "{w:?}");
+    }
+}
+
+#[test]
+fn an_empty_relation_in_a_run_composes_to_the_empty_relation() {
+    let empty = nfa(2, &[false, false], &[(0, Some(0), Some(0), 1)]);
+    let ident = nfa(
+        2,
+        &[true],
+        &[(0, Some(0), Some(0), 0), (0, Some(1), Some(1), 0)],
+    );
+    let layers = vec![ident.clone(), empty, ident];
+    let composed = ScreenLayers::build(&layers, ReduceCaps::default());
+    assert_eq!(composed.layers().len(), 1);
+    let refs = composed.refs();
+    let mut s = Screen::new(&refs, ScreenCaps::default());
+    assert_eq!(s.screen(&[0]), Screened::No);
+    assert_eq!(s.screen(&[]), Screened::No);
+}
+
+#[test]
+fn a_layer_past_the_size_allowance_still_joins_a_run() {
+    let grow = blow_up_layer(9); // 11 raw states, 1,024 minimal: past the allowance
+    let layers = vec![plain_identity(), grow, plain_identity()];
+    let alone = ScreenLayers::build_per_layer(&layers, ReduceCaps::default());
+    assert_ne!(alone.layers()[1].reduction(), Reduction::Minimal);
+    let composed = ScreenLayers::build(&layers, ReduceCaps::default());
+    assert_eq!(composed.composed_runs(), &[(0, 2)]);
+    let plain: Vec<&dyn Layer> = layers.iter().map(|l| l as &dyn Layer).collect();
+    let crefs = composed.refs();
+    for w in all_words(2, 5) {
+        assert_eq!(
+            apply_stack(&plain, &w, 8),
+            apply_stack(&crefs, &w, 8),
+            "{w:?}"
+        );
+    }
+}
+
+fn tagged_identity() -> NfaLayer {
+    use crate::cascade::layer::{Input, NfaBuilder, Output, Tag};
+    let mut meter = crate::cascade::BuildMeter::default_limits();
+    let mut b = NfaBuilder::new("tagged", 2, &mut meter);
+    b.add_state(true).unwrap();
+    for t in 0..2 {
+        b.add_arc(0, Input::Tok(t), Output::Tok(t), 0, &[Tag::rule(1)], 0, 0)
+            .unwrap();
+    }
+    b.finish()
+}
+
+fn plain_identity() -> NfaLayer {
+    nfa(
+        2,
+        &[true],
+        &[(0, Some(0), Some(0), 0), (0, Some(1), Some(1), 0)],
+    )
+}
+
+#[test]
+fn a_tagged_layer_or_an_edit_layer_never_joins_a_run() {
+    let (p, t) = (plain_identity(), tagged_identity());
+    let edit = {
+        use crate::cascade::layer::{Input, NfaBuilder, Output};
+        let mut meter = crate::cascade::BuildMeter::default_limits();
+        let mut b = NfaBuilder::new("edit", 2, &mut meter);
+        b.add_state(true).unwrap();
+        b.add_arc(0, Input::Tok(0), Output::Tok(0), 0, &[], 0, 1)
+            .unwrap();
+        b.finish()
+    };
+    let layers = vec![
+        p.clone(),
+        p.clone(),
+        t.clone(),
+        p.clone(),
+        p.clone(),
+        edit,
+        p.clone(),
+        p,
+    ];
+    let composed = ScreenLayers::build(&layers, ReduceCaps::default());
+    assert_eq!(composed.composed_runs(), &[(0, 1), (3, 4), (6, 7)]);
+    assert_eq!(composed.layers().len(), 5);
+}
+
+#[test]
+fn mutation_admitting_a_tagged_layer_into_a_run_goes_red() {
+    let (p, t) = (plain_identity(), tagged_identity());
+    let layers = vec![p.clone(), t, p];
+    let composed = ScreenLayers::build_composed_mutated(
+        &layers,
+        ReduceCaps::default(),
+        Some(ReduceMutation::ComposeAdmitsTaggedLayer),
+    );
+    assert_eq!(composed.layers().len(), 1, "the mutation admitted nothing");
+    let honest = ScreenLayers::build(&layers, ReduceCaps::default());
+    assert_eq!(honest.layers().len(), 3);
+}
+
+// ---- slower fuzz: wider layers than big_layer, run with --ignored
+
+fn fuzz_layer(rng: &mut Rng, uni: u32, n: u32, tagged: bool) -> NfaLayer {
+    use crate::cascade::layer::{Input, NfaBuilder, Output, Tag};
+    use crate::cascade::TokenSet;
+    let mut meter = crate::cascade::BuildMeter::default_limits();
+    let mut b = NfaBuilder::new("fuzz", uni, &mut meter);
+    for _ in 0..n {
+        let f = rng.chance(40);
+        b.add_state(f).unwrap();
+    }
+    if rng.chance(30) {
+        b.set_start(rng.below(u64::from(n)) as u32);
+    }
+    let arcs = u64::from(n) + rng.below(3 * u64::from(n));
+    for _ in 0..arcs {
+        let from = rng.below(u64::from(n)) as u32;
+        let to = rng.below(u64::from(n)) as u32;
+        let t1 = rng.below(u64::from(uni)) as u32;
+        let t2 = rng.below(u64::from(uni)) as u32;
+        let (i, o) = match rng.below(10) {
+            0 => (Input::Eps, Output::Eps),
+            1 => (Input::Eps, Output::Tok(t1)),
+            2 => (Input::Tok(t1), Output::Same),
+            3 => (Input::Tok(t1), Output::Eps),
+            4 | 5 => {
+                let m: Vec<u32> = (0..uni).filter(|_| rng.chance(60)).collect();
+                let s = b.add_set(TokenSet::from_tokens(uni, &m)).unwrap();
+                let o = match rng.below(4) {
+                    0 => Output::Same,
+                    1 => Output::Eps,
+                    2 => {
+                        let img: Vec<u32> =
+                            (0..uni).map(|_| rng.below(u64::from(uni)) as u32).collect();
+                        Output::Image(b.add_image(img).unwrap())
+                    }
+                    _ => Output::Tok(t2),
+                };
+                (Input::Class(s), o)
+            }
+            6 => {
+                let m: Vec<u32> = (0..uni).filter(|_| rng.chance(50)).collect();
+                let s = b.add_set(TokenSet::from_tokens(uni, &m)).unwrap();
+                let img: Vec<u32> = (0..uni).map(|_| rng.below(u64::from(uni)) as u32).collect();
+                (Input::Class(s), Output::Image(b.add_image(img).unwrap()))
+            }
+            _ => (Input::Tok(t1), Output::Tok(t2)),
+        };
+        let tags: Vec<Tag> = if tagged && rng.chance(30) {
+            vec![Tag::rule(1)]
+        } else {
+            vec![]
+        };
+        let w = if rng.chance(20) {
+            1 + rng.below(3) as u32
+        } else {
+            0
+        };
+        b.add_arc(from, i, o, to, &tags, w, 0).unwrap();
+    }
+    b.finish()
+}
+
+#[derive(Default, Debug)]
+struct FuzzTally {
+    stacks: u64,
+    compared: u64,
+    screen_mismatch: u64,
+    composed_no_raw_yes: u64,
+    composed_yes_raw_no: u64,
+    undecided_raw: u64,
+    undecided_composed: u64,
+    rel_checked: u64,
+    rel_mismatch: u64,
+    runs: u64,
+    layers_in: u64,
+    layers_out: u64,
+    capped_stacks: u64,
+    first: Vec<String>,
+}
+
+fn fuzz_caps(rng: &mut Rng) -> (ReduceCaps, &'static str) {
+    let d = ReduceCaps::default();
+    match rng.below(7) {
+        0 | 1 => (d, "default"),
+        2 => (
+            ReduceCaps {
+                max_compose_states: 1 + rng.below(40) as usize,
+                ..d
+            },
+            "states",
+        ),
+        3 => (
+            ReduceCaps {
+                max_compose_arcs: 1 + rng.below(80) as usize,
+                ..d
+            },
+            "arcs",
+        ),
+        4 => (
+            ReduceCaps {
+                max_compose_work: 1 + rng.below(300),
+                ..d
+            },
+            "work",
+        ),
+        5 => (
+            ReduceCaps {
+                max_states: 1 + rng.below(12) as usize,
+                ..d
+            },
+            "minstates",
+        ),
+        _ => (
+            ReduceCaps {
+                max_subset_work: 1 + rng.below(200),
+                max_arcs: 1 + rng.below(100) as usize,
+                ..d
+            },
+            "subset",
+        ),
+    }
+}
+
+fn fuzz_stacks(seed: u64, stacks: u32) -> FuzzTally {
+    let mut rng = Rng(seed);
+    let mut t = FuzzTally::default();
+    for _ in 0..stacks {
+        let uni = 2 + rng.below(2) as u32;
+        let nl = 2 + rng.below(6) as usize;
+        let built: Vec<NfaLayer> = (0..nl)
+            .map(|_| {
+                let n = 1 + rng.below(6) as u32;
+                let tagged = rng.chance(15);
+                fuzz_layer(&mut rng, uni, n, tagged)
+            })
+            .collect();
+        let (caps, kind) = fuzz_caps(&mut rng);
+        let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
+        let composed = ScreenLayers::build(&built, caps);
+        let full = ScreenLayers::build(&built, ReduceCaps::default());
+        t.stacks += 1;
+        t.runs += composed.composed_runs().len() as u64;
+        t.layers_in += nl as u64;
+        t.layers_out += composed.layers().len() as u64;
+        if composed.layers().len() != full.layers().len() {
+            t.capped_stacks += 1;
+        }
+        // the composed runs must tile a sub-sequence of layers with no overlap
+        let mut prev_end: Option<usize> = None;
+        for &(a, b) in composed.composed_runs() {
+            assert!(a < b && b < nl, "{:?}", composed.composed_runs());
+            if let Some(p) = prev_end {
+                assert!(a > p);
+            }
+            prev_end = Some(b);
+        }
+        let covered: usize = composed.composed_runs().iter().map(|&(a, b)| b - a).sum();
+        assert_eq!(
+            composed.layers().len() + covered,
+            nl,
+            "layer count mismatch"
+        );
+        let crefs = composed.refs();
+        let sc = ScreenCaps {
+            max_dstates: 20_000,
+            max_tuples: 100_000,
+            max_bytes: 32 << 20,
+            max_steps: 200_000,
+        };
+        let mut a = Screen::new(&refs, sc);
+        let mut b = Screen::new(&crefs, sc);
+        for w in all_words(uni, 5) {
+            t.compared += 1;
+            match (a.screen(&w), b.screen(&w)) {
+                (Screened::Yes, Screened::Yes) | (Screened::No, Screened::No) => {}
+                (Screened::Undecided(_), _) => t.undecided_raw += 1,
+                (_, Screened::Undecided(_)) => t.undecided_composed += 1,
+                (Screened::Yes, Screened::No) => {
+                    t.composed_no_raw_yes += 1;
+                    t.screen_mismatch += 1;
+                    if t.first.len() < 3 {
+                        t.first.push(format!(
+                            "caps {kind} {caps:?} runs {:?} word {w:?} layers {built:?}",
+                            composed.composed_runs()
+                        ));
+                    }
+                }
+                _ => {
+                    t.composed_yes_raw_no += 1;
+                    t.screen_mismatch += 1;
+                }
+            }
+            if w.len() <= 2 && nl <= 5 {
+                t.rel_checked += 1;
+                let keep = |s: std::collections::BTreeSet<Vec<Token>>| {
+                    s.into_iter()
+                        .filter(|o| o.len() <= w.len() + 2)
+                        .collect::<std::collections::BTreeSet<_>>()
+                };
+                let differs = |cap: usize| {
+                    keep(apply_stack(&refs, &w, cap)) != keep(apply_stack(&crefs, &w, cap))
+                };
+                let bad = differs(w.len() + 4) && differs(w.len() + 8);
+                if bad {
+                    t.rel_mismatch += 1;
+                    if t.first.len() < 3 {
+                        t.first.push(format!(
+                            "REL caps {kind} runs {:?} word {w:?}",
+                            composed.composed_runs()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    t
+}
+
+#[test]
+#[ignore]
+fn composed_screen_equals_raw_screen_on_wide_random_stacks_with_random_caps() {
+    let stacks: u32 = 400;
+    let mut total_bad = 0;
+    for seed in [
+        0x1234_5678_9abc_def1u64,
+        0x0bad_cafe_dead_beef,
+        0x7777_1111_3333_5555,
+        0x9e37_79b9_7f4a_7c15,
+    ] {
+        let t = fuzz_stacks(seed, stacks);
+        eprintln!("seed {seed:x}: {t:?}");
+        assert!(t.first.is_empty(), "{:?}", t.first);
+        total_bad += t.screen_mismatch + t.rel_mismatch;
+    }
+    assert_eq!(total_bad, 0);
+}
+
+/// Composed screen against the product probe on the raw stack (ground truth, not the raw screen).
+#[test]
+#[ignore]
+fn composed_screen_equals_the_product_probe_on_raw_stacks_with_random_caps() {
+    let mut rng = Rng(0x5eed_0703_0703_5eed);
+    let (mut cmp, mut bad, mut und) = (0u64, 0u64, 0u64);
+    for _ in 0..300 {
+        let uni = 2 + rng.below(2) as u32;
+        let nl = 2 + rng.below(5) as usize;
+        let built: Vec<NfaLayer> = (0..nl)
+            .map(|_| {
+                let n = 1 + rng.below(5) as u32;
+                fuzz_layer(&mut rng, uni, n, false)
+            })
+            .collect();
+        let (caps, _) = fuzz_caps(&mut rng);
+        let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
+        let composed = ScreenLayers::build(&built, caps);
+        let crefs = composed.refs();
+        let mut b = Screen::new(&crefs, ScreenCaps::default());
+        for w in all_words(uni, 4) {
+            let product = Product::new(&refs).unwrap();
+            let mut scratch = ProductScratch::new(refs.len());
+            let expect = match product.run(&mut scratch, &Request::new(&w, 0)) {
+                Outcome::Complete { graph, .. } => graph.start.is_some(),
+                Outcome::Incomplete { .. } => continue,
+            };
+            cmp += 1;
+            match b.screen(&w) {
+                Screened::Yes if expect => {}
+                Screened::No if !expect => {}
+                Screened::Undecided(_) => und += 1,
+                other => {
+                    bad += 1;
+                    if bad < 3 {
+                        eprintln!(
+                            "MISMATCH probe {expect} screen {other:?} word {w:?} runs {:?}",
+                            composed.composed_runs()
+                        );
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("probe compared {cmp} bad {bad} undecided {und}");
+    assert_eq!(bad, 0);
+}
+
+fn minimal_runs() -> u64 {
+    crate::cascade::layer::MINIMAL_RUNS.with(std::cell::Cell::get)
+}
+
+#[test]
+fn a_layer_that_hit_a_cap_is_determinised_once() {
+    let layers = vec![plain_identity(), plain_identity(), plain_identity()];
+    // the subset cap stops every determinisation: nothing may retry it to find a run member
+    let capped = ReduceCaps {
+        max_subset_work: 0,
+        ..ReduceCaps::default()
+    };
+    let before = minimal_runs();
+    let built = ScreenLayers::build(&layers, capped);
+    assert_eq!(
+        minimal_runs() - before,
+        3,
+        "a capped layer was determinised again"
+    );
+    assert!(built.composed_runs().is_empty());
+}
+
+#[test]
+fn every_layer_is_determinised_once_whatever_the_caps() {
+    let mut rng = Rng(0x0dd5_eed5_1234_9876);
+    for _ in 0..40 {
+        let uni = 2 + rng.below(2) as u32;
+        let nl = 2 + rng.below(6) as usize;
+        let built: Vec<NfaLayer> = (0..nl)
+            .map(|_| {
+                let n = 1 + rng.below(6) as u32;
+                let tagged = rng.chance(15);
+                fuzz_layer(&mut rng, uni, n, tagged)
+            })
+            .collect();
+        let (caps, _) = fuzz_caps(&mut rng);
+        let before = minimal_runs();
+        let _ = ScreenLayers::build(&built, caps);
+        assert_eq!(minimal_runs() - before, nl as u64);
+    }
 }
