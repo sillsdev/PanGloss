@@ -111,8 +111,10 @@ Setting up sccache on Linux: install a release binary onto PATH (`sccache` 0.20.
 for every worktree of the user, capped at a tenth of the free space (20-150 GB). Keep the target
 directory on a local filesystem: on a 9p mount (`/mnt/g`) sccache fails with
 `failed to set permissions for file ... No such file or directory` while restoring a hit.
-pg.ps1 therefore fails with exit 13 and one error line when sccache is installed and the target is under
-`/mnt/<drive>/` or the sccache probe fails. It never falls back to an uncached build silently; the line says
-what is wrong and the fix (move `CARGO_TARGET_DIR` to the Linux filesystem, repair or reinstall sccache, or
-pass `-NoSccache` to build uncached on purpose). A machine without sccache is unchanged: it builds uncached
-and the preflight line says so.
+On Linux sccache is required. pg.ps1 fails with one error line, and never falls back to an uncached build
+silently: exit 31 when sccache is not installed (install it with the stile machine profile, my-skills#8, or
+a release binary on PATH), exit 32 when the target is under `/mnt/<drive>/` (move `CARGO_TARGET_DIR` to the
+Linux filesystem), exit 13 when the sccache probe fails (check `SCCACHE_DIR` permissions and disk, or
+reinstall). The only ways around it are explicit: `-NoSccache`, or `PANGLOSS_SCCACHE=off` for a caller that
+cannot pass a switch; the latter prints a warning line on every run. CI does not call pg.ps1 and keeps its
+own cache.

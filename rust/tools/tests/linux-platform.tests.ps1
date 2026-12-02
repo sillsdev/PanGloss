@@ -494,20 +494,26 @@ Committed_AS:   2048 kB
         }
     }
 
-    Test-Case 'an installed sccache that cannot serve the build is a blocker with a fix, never a silent fallback' {
+    Test-Case 'a missing, 9p-targeted or unhealthy sccache is a blocker with a fix, never a silent fallback' {
         Assert-LinuxAdapterReady
         Assert-True ($null -ne (Get-Command Get-SccacheBlocker -CommandType Function -ErrorAction SilentlyContinue)) '_common.ps1 must expose Get-SccacheBlocker'
-        Assert-True ((Get-SccacheBlocker -TargetDir '/mnt/g/pg714/A' -Platform Linux) -match 'CARGO_TARGET_DIR') 'a /mnt/<drive> target must block the build'
+        $nineP = Get-SccacheBlocker -TargetDir '/mnt/g/pg714/A' -Platform Linux
+        Assert-True ($nineP.Message -match 'CARGO_TARGET_DIR' -and $nineP.Code -eq 32) 'a 9p target must exit 32 with the move-it fix'
+        $missing = Get-SccacheBlocker -TargetDir '/home/u/target' -Installed $false -Platform Linux
+        Assert-True ($missing.Code -eq 31 -and $missing.Message -match 'my-skills#8' -and $missing.Message -match 'PANGLOSS_SCCACHE=off') 'a missing sccache must exit 31 with the install hint and the explicit opt-out'
+        Assert-True ($null -eq (Get-SccacheBlocker -TargetDir '/home/u/target' -Installed $false -Platform Windows)) 'the require rule is Linux only' 'a /mnt/<drive> target must block the build'
         Assert-True ($null -eq (Get-SccacheBlocker -TargetDir '/home/u/target' -Platform Linux)) 'an ext4 target raises no blocker'
         Assert-True ($null -eq (Get-SccacheBlocker -TargetDir '/mntx/target' -Platform Linux)) 'only /mnt/<drive>/ paths count as 9p'
         $bad = [PSCustomObject]@{ State = 'broken'; Ok = $false; Detail = 'show-stats exited 1' }
-        Assert-True ((Get-SccacheBlocker -TargetDir '/home/u/target' -Health $bad -Platform Linux) -match 'unhealthy.*Fix:') 'an unhealthy probe must block the build'
+        $unhealthy = Get-SccacheBlocker -TargetDir '/home/u/target' -Health $bad -Platform Linux
+        Assert-True ($unhealthy.Code -eq 13 -and $unhealthy.Message -match 'unhealthy.*Fix:') 'an unhealthy probe must exit 13 with a fix' 'an unhealthy probe must block the build'
         $good = [PSCustomObject]@{ State = 'ok'; Ok = $true; Detail = '' }
         Assert-True ($null -eq (Get-SccacheBlocker -TargetDir '/home/u/target' -Health $good -Platform Linux)) 'a healthy probe raises no blocker'
         $pgText = Get-Content -LiteralPath (Join-Path $toolRoot 'pg.ps1') -Raw
-        Assert-True ($pgText -match 'Get-SccacheBlocker[\s\S]*exit \$script:ExitCodeCacheUnavailable') 'pg.ps1 must exit with the cache-unavailable code on a blocker'
+        Assert-True ($pgText -match 'Get-SccacheBlocker[\s\S]*exit \$sccacheBlocker\.Code') 'pg.ps1 must exit with the blocker code'
+        Assert-True ($pgText -match "PANGLOSS_SCCACHE -eq 'off'") 'PANGLOSS_SCCACHE=off must be the explicit, echoed opt-out'
         Assert-False ($pgText -match 'Remove-Item Env:RUSTC_WRAPPER') 'pg.ps1 must not fall back to a plain build'
-        Assert-True ($pgText -match 'sccacheOnPath') 'a machine without sccache must stay outside the blocker check'
+        Assert-True ($pgText -match 'Get-SccacheBlocker -TargetDir \$targetDir -Installed \$sccacheOnPath') 'a missing sccache must reach the blocker check'
     }
 
     Test-Case 'Linux sccache default dir honours XDG_CACHE_HOME, ignores a relative one, and tolerates HOME unset' {
@@ -666,7 +672,7 @@ $code = Invoke-ManagedProcess -Exe 'pwsh' -CmdArgs @('-NoProfile', '-Command', "
         $wrapperError = Join-Path $fixtureRoot 'pg-run-proof-wrapper.err'
         $process = Start-Process -FilePath 'pwsh' -PassThru -NoNewWindow -Wait `
             -RedirectStandardOutput $wrapperOutput -RedirectStandardError $wrapperError `
-            -ArgumentList @('-NoProfile', '-File', $pgPath, '-Mode', 'run', '-Exe', '/bin/echo',
+            -ArgumentList @('-NoProfile', '-File', $pgPath, '-Mode', 'run', '-NoSccache', '-Exe', '/bin/echo',
                 '-RunCaptureStdout', $capture, 'linux-wrapper-proof-marker')
         $output = (Get-Content -LiteralPath $wrapperOutput -Raw) + (Get-Content -LiteralPath $wrapperError -Raw)
         Assert-Equal 0 $process.ExitCode "the actual pg.ps1 run wrapper must complete without a parameter-binding failure: $output"
