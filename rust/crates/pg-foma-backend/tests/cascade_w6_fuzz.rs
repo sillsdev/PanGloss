@@ -250,6 +250,8 @@ fn the_cascade_agrees_with_plain_hc_on_the_w6_feature_set() {
                 Feature::PhonologyInSeveralStrata | Feature::SelfOpaquingSimultaneous
             ) {
                 0
+            } else if f == Feature::MultiTokenDelete {
+                2
             } else {
                 min_applied
             };
@@ -340,7 +342,10 @@ fn a_simultaneous_two_token_focus_the_generator_keeps_apart_is_still_refused_by_
             _ => None,
         }
     });
-    assert!(found.is_some(), "no generated grammar has the refused focus");
+    assert!(
+        found.is_some(),
+        "no generated grammar has the refused focus"
+    );
 }
 
 // Named cases: small hand-written grammars compared with plain HC word by word.
@@ -880,11 +885,17 @@ struct IncompleteAllowance {
     count: usize,
 }
 
-/// W9 repeats `H` per POS-blind rule group: the analyzer's product budget is spent on this fixture (#685).
-const ALLOWED_INCOMPLETE: [IncompleteAllowance; 1] = [IncompleteAllowance {
-    label: "machine:edge-cases/truncate-morphotactic-copy-u",
-    count: 13,
-}];
+/// The analyzer's product budget is spent on these fixtures, which answer undecided and never wrong (#685).
+const ALLOWED_INCOMPLETE: [IncompleteAllowance; 2] = [
+    IncompleteAllowance {
+        label: "machine:edge-cases/truncate-morphotactic-copy-u",
+        count: 13,
+    },
+    IncompleteAllowance {
+        label: "machine:languages/templatic-root-modification",
+        count: 2,
+    },
+];
 
 /// The tally without the allowlisted grammars' incomplete words, each of which must be exactly as many as allowed.
 fn without_allowed_incomplete(

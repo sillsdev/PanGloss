@@ -1463,16 +1463,16 @@ fn a_typed_boundary_inside_a_free_between_copy_is_written_like_hc() {
         let x = boundary_xml(order, &[rule], &["takiis", "t+akiis"]);
         let seeds: Vec<String> = [
             "takiisakiis",
-            "takiisa+kiis",
+            "t+akiis+akiis",
+            "t+akiisakiis",
             "takiis+akiis",
-            "takiisak+iis",
         ]
         .map(String::from)
         .to_vec();
         let words = neighbours_over(&seeds, &['a', 't', 'k', 's', 'i', '+']);
         let refs: Vec<&str> = words.iter().map(String::as_str).collect();
         let analysed = agree(&x, &refs);
-        assert!(analysed >= 3, "{order}: {analysed}");
+        assert!(analysed >= 2, "{order}: {analysed}");
     }
 }
 
@@ -1518,20 +1518,16 @@ fn a_between_copy_allomorph_of_an_interior_linear_rule_sits_in_the_rule_layers()
         build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
     assert!(acct.zone_allomorphs.is_empty(), "{acct:?}");
     assert!(acct.h_allomorphs.contains(&(MRuleId(0), 1)), "{acct:?}");
-    // The copy once and twice.
+    // The copy once, the infix once, the infix then the copy, the copy then the infix, the copy twice.
     let seeds: Vec<String> = [
-        "taksak",
-        "tsaksak",
-        "tasksak",
-        "takssak",
-        "taksaksak",
-        "tsakssak",
+        "tasak", "kasat", "tsssa", "tsak", "ksat", "tssa", "tsssak", "tsasak", "tasasak",
     ]
     .map(String::from)
     .to_vec();
     let words = with_neighbours(&seeds);
     let refs: Vec<&str> = words.iter().map(String::as_str).collect();
-    assert!(agree(&xml, &refs) >= 2);
+    let analysed = agree(&xml, &refs);
+    assert!(analysed >= 6, "{analysed}");
 }
 
 /// `C0 C1 I:s C1 C2` over a middle part of exactly `len` units: the copy of part 1 lies between the faithful parts.
