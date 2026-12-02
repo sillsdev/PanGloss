@@ -103,6 +103,13 @@ pub struct PhonNets {
     pub(crate) private: Vec<PrivateRow>,
 }
 
+impl PhonNets {
+    /// The joint nets, read-only, for the whole-rule differential in `pg-foma-backend`'s W6 fuzz target.
+    pub fn parts(&self) -> &CascadeParts {
+        &self.parts
+    }
+}
+
 /// One phonology layer.
 pub struct PhonLayer {
     pub stratum: usize,

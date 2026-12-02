@@ -219,6 +219,11 @@ impl CascadeParts {
         Some(members.into_iter().map(chardef_token).collect())
     }
 
+    /// Every closure row with its char-def, read-only, for the whole-rule differential.
+    pub fn rows(&self) -> &[(CharDefId, Vec<u64>)] {
+        self.bundles.row_table()
+    }
+
     /// The token standing for `cd`.
     pub fn token(&self, cd: CharDefId) -> char {
         chardef_token(cd)

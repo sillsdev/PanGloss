@@ -1,6 +1,8 @@
 //! The cascade with phonology layers against plain HC over generated grammars, plus named rule cases.
 
 mod cascade_fuzz;
+#[path = "cascade_fuzz/whole_rule.rs"]
+mod whole_rule;
 
 use std::collections::BTreeSet;
 
@@ -877,4 +879,65 @@ fn the_cascade_agrees_with_plain_hc_on_the_conformance_grammars() {
     );
     assert!(t.admitted >= 50 && t.with_rules >= 20, "{t:?}");
     assert_conformance_clean(&t);
+}
+
+/// An alpha value written onto a bundle no attested row has still feeds a later rule (a pinned alpha lane is an equivalent mutant).
+#[test]
+fn an_alpha_written_value_no_attested_row_has_feeds_a_later_rule() {
+    let fv = |f: usize, plus: bool| {
+        format!(
+            "<FeatureValue feature=\"f{f}\" symbolValues=\"f{f}{}\" />",
+            if plus { "P" } else { "M" }
+        )
+    };
+    let fclass = |id: &str, vals: &[(usize, bool)]| {
+        format!(
+            "<FeatureNaturalClass id=\"{id}\"><Name>{id}</Name>{}</FeatureNaturalClass>",
+            vals.iter().map(|&(f, p)| fv(f, p)).collect::<String>()
+        )
+    };
+    let classes = [
+        fclass("ncF0", &[(0, true)]),
+        fclass("ncX", &[(0, true), (1, true)]),
+        fclass("ncKk", &[(0, false), (1, false), (2, true)]),
+    ];
+    let alpha = |c: &str| {
+        format!(
+            "<SimpleContext naturalClass=\"{c}\"><AlphaVariables><AlphaVariable variableFeature=\"varA\" /></AlphaVariables></SimpleContext>"
+        )
+    };
+    let (mut tested, mut analysed) = (0, 0);
+    for order in [
+        "leftToRightIterative",
+        "rightToLeftIterative",
+        "simultaneous",
+    ] {
+        let rule_a = format!(
+            "<PhonologicalRule id=\"prA\" multipleApplicationOrder=\"{order}\"><Name>prA</Name>\
+<VariableFeatures><VariableFeature id=\"varA\" name=\"a\" phonologicalFeature=\"f1\" /></VariableFeatures>\
+<PhoneticInput><PhoneticSequence><SimpleContext naturalClass=\"ncF0\" /></PhoneticSequence></PhoneticInput>\
+<PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence>{}</PhoneticSequence></PhoneticOutput>\
+<Environment><RightEnvironment>{}</RightEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>",
+            alpha("ncF0"),
+            template(&alpha("ncAny"))
+        );
+        let rule_b = rewrite(
+            "prB",
+            "leftToRightIterative",
+            "ncX",
+            Some("ncKk"),
+            (None, None),
+        );
+        let strata = [linear(vec![], &["at", "ak", "ta"])];
+        let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
+        let x = with_rules(&base, &classes, &[rule_a, rule_b], &["prA", "prB"]);
+        let grammar = pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}"));
+        if !check_all(&grammar, false).is_empty() {
+            continue;
+        }
+        tested += 1;
+        analysed += agree_everywhere(&x, 3);
+    }
+    assert!(tested >= 1, "every order was refused");
+    assert!(analysed >= 1, "HC parsed no word: the witness is vacuous");
 }

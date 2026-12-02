@@ -569,6 +569,11 @@ impl IntermediateBundles {
             .collect()
     }
 
+    /// Every row.
+    pub(crate) fn row_table(&self) -> &[(CharDefId, Vec<u64>)] {
+        &self.rows
+    }
+
     /// The rows after the attested ones, each with its spellings.
     pub(crate) fn private_rows(&self, g: &Grammar) -> Vec<crate::cascade_parts::PrivateRow> {
         self.rows[self.evidence.attested_rows..]
