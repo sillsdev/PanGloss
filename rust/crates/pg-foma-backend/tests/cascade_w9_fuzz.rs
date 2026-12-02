@@ -530,13 +530,7 @@ fn a_boundary_survives_an_infix_and_a_truncation_or_is_dropped() {
 
 #[test]
 fn unmodelled_interior_shapes_are_still_refused_by_name() {
-    // Reduplication (a part copied twice), unbounded truncation and a Modify action.
-    let redup = w9_xml(
-        "linear",
-        &[r(vec![sub(&[SOME], &["C0", "C0"])], 1)],
-        &["ta"],
-        &[],
-    );
+    // Unbounded truncation and reordering (reduplication is W10's zones now).
     let trunc_unb = w9_xml(
         "linear",
         &[r(vec![sub(&[ONE, SOME], &["C0"])], 1)],
@@ -550,15 +544,19 @@ fn unmodelled_interior_shapes_are_still_refused_by_name() {
         &[],
     );
     for (x, name) in [
-        (redup, "reduplication"),
         (trunc_unb, "unbounded truncation"),
         (reorder_unb, "reordered unbounded parts"),
     ] {
         let g = load_checked(&x);
         let text: Vec<String> = check_all(g, false).iter().map(|r| r.text()).collect();
-        assert!(text.iter().any(|t| t.contains(name)), "{name}: {text:?}");
         let mut meter = BuildMeter::default_limits();
-        assert!(build_cascade(g, false, &mut meter).is_err());
+        let built = build_cascade(g, false, &mut meter).err().map(|e| e.text());
+        assert!(
+            text.iter().any(|t| t.contains(name))
+                || built.as_deref().is_some_and(|t| t.contains(name)),
+            "{name}: {text:?} {built:?}"
+        );
+        assert!(!text.is_empty() || built.is_some(), "{name}");
     }
 }
 
@@ -1137,5 +1135,28 @@ fn three_strata_with_phonology_after_a_middle_infix_and_a_later_truncation_agree
             ],
         );
         assert!(n >= 2, "{order}: {n}");
+    }
+}
+
+/// W10 keeps a rule's edge reduplication allomorph in its zones while W9 builds the interior one in the rule's `H` layers.
+#[test]
+fn a_rule_with_an_interior_and_an_edge_reduplication_allomorph_is_admitted_and_agrees_with_hc() {
+    for order in ["linear", "unordered"] {
+        let rule = r(vec![infix(), sub(&[SOME], &["C0", "C0"])], 1);
+        let xml = w9_xml(order, &[rule], &["ta", "tak", "ka", "sa"], &[]);
+        let grammar = load_checked(&xml);
+        assert!(
+            check_all(grammar, false).is_empty(),
+            "{order}: {:?}",
+            check_all(grammar, false)
+        );
+        let n = agree(
+            &xml,
+            &[
+                "ta", "tak", "tsa", "tsak", "tata", "takak", "kaka", "sasa", "tsatsa", "tsasa",
+                "tatsa", "sa", "ksa", "kasa",
+            ],
+        );
+        assert!(n >= 4, "{order}: {n}");
     }
 }

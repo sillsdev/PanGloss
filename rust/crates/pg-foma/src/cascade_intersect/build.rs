@@ -153,7 +153,10 @@ fn rule_alts(g: &Grammar, id: MRuleId, units: &Arc<[u32]>) -> Result<(Vec<Alt>, 
 /// The reduplication alternatives of a rule and its bound.
 fn redup_alts(g: &Grammar, id: MRuleId, units: &Arc<[u32]>) -> Result<(Vec<Alt>, u32), BuildError> {
     let (alts, bound) = rule_alts(g, id, units)?;
-    Ok((alts.into_iter().filter(|a| a.redup.is_some()).collect(), bound))
+    Ok((
+        alts.into_iter().filter(|a| a.redup.is_some()).collect(),
+        bound,
+    ))
 }
 
 /// Recipe T machines of a rule: every allomorph but reduplication, or only the interior ones.
@@ -596,7 +599,12 @@ fn verify(g: &Grammar, acct: &Accounting) -> Result<(), BuildError> {
         }
     }
     for (id, k) in &acct.zone_allomorphs {
-        if acct.linear_interior_rules.contains(id) {
+        // A Linear interior rule's reduplication allomorphs live in the zones, which have the copy machinery.
+        let redup = rule_parts(g, *id)
+            .ok()
+            .and_then(|(alls, _)| alls.get(*k))
+            .is_some_and(|a| matches!(classify(a), AlloShape::Redup(_)));
+        if acct.linear_interior_rules.contains(id) && !redup {
             missing.push(format!(
                 "allomorph {k} of interior Linear rule {} is placed in a zone",
                 id.0

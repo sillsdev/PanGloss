@@ -441,7 +441,7 @@ fn faithful_choice(a: &AffixAllomorphDef) -> Result<Vec<bool>, Refusal> {
     parts.sort_unstable();
     if parts.windows(2).any(|w| w[0] == w[1]) {
         return Err(Refusal::new(
-            construct::REDUPLICATION,
+            construct::REDUP_INTERIOR,
             "a part is copied more than once",
         ));
     }
