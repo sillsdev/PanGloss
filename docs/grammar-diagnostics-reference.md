@@ -4,7 +4,7 @@ Every registered `pangloss grammar-health` finding has a page generated from Pan
 
 Pin a page to a release tag: `https://github.com/sillsdev/PanGloss/blob/<tag>/docs/diagnostics/<code>.md`. Each page's first heading is its code; GitHub also renders an anchor from that heading. The file path is stable even for dotted codes.
 
-## Errors (30)
+## Errors (29)
 
 | Code | Title | Label | What to do |
 |---|---|---|---|
