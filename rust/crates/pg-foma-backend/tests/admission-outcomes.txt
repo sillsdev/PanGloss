@@ -46,6 +46,7 @@ machine:edge-cases/convergent-zero-derivation-identity	TunedSurfaceProbed	oracle
 machine:edge-cases/copy-agreement-featureless-redup	TunedSurfaceProbed	refused
 machine:edge-cases/cross-stem-material-determination	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/deep-optional-affix-nesting	TunedSurfaceProbed	oracle_exact
+machine:edge-cases/deletion-elsewhere-pair-root-recovery	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/deletion-reapplications	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/deletion-reduplication-exception-composite	TunedSurfaceProbed	refused
 machine:edge-cases/deletion-reinserted-feature-unapply	TunedSurfaceProbed	refused
@@ -96,6 +97,7 @@ machine:edge-cases/metathesis-swap-then-gap	TunedSurfaceProbed	refused
 machine:edge-cases/morphotactic-attribute-breadth	TunedSurfaceProbed	refused
 machine:edge-cases/mpr-gated-exception	TunedSurfaceProbed	refused
 machine:edge-cases/mpr-wide-inflection-classes	TunedSurfaceProbed	oracle_exact
+machine:edge-cases/multisymbol-environment-containment	TunedSurfaceProbed	refused
 machine:edge-cases/narrowing-boundary-first-alpha-lhs	TunedSurfaceProbed	refused
 machine:edge-cases/narrowing-boundary-order-alpha-lhs	TunedSurfaceProbed	refused
 machine:edge-cases/nfa-literal-allomorph-environment	TunedSurfaceProbed	oracle_exact

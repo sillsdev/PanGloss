@@ -105,6 +105,80 @@ impl AgreementNode {
     }
 }
 
+/// The bit every contained-value lane keeps set so an unpinned arc (all ones) still matches.
+pub(crate) const CONTAIN_RESERVED: u64 = 1 << 63;
+
+/// One feature's distinct pinned value sets in an allomorph environment: arc `j` is the single bit `1 << j` and a segment's lane becomes the bits of the sets it lies inside, so lane overlap is subset containment.
+pub(crate) type ContainmentTable = (usize, Vec<u64>);
+
+/// Whether a feature whose full value mask is `full` and which an environment pins with `pin_count` distinct sets can use the one-bit-per-pin encoding: arcs take bits `0..pin_count` and bit 63 is `CONTAIN_RESERVED`, so it needs fewer than 63 pins and a mask that leaves bit 63 free.
+///
+/// A feature that fails this keeps plain overlap matching, the pre-#634 behaviour, and pg-rules has no diagnostic channel to say so (load diagnostics are built in pg-cli), so the limit is stated here and pinned by `containment_encoding_limits_are_stated_by_a_test`. It needs 63 distinct pinned value sets of one feature in one allomorph environment, or a 64-value feature, and no FieldWorks project comes near either.
+pub(crate) fn containment_encodable(full: u64, pin_count: usize) -> bool {
+    pin_count < 63 && full & CONTAIN_RESERVED == 0
+}
+
+fn collect_pins(nodes: &[AgreementNode], pins: &mut [Vec<u64>]) {
+    for node in nodes {
+        match node {
+            AgreementNode::Constraint { lanes, .. } => {
+                for (f, &lane) in lanes.iter().enumerate().take(pins.len()) {
+                    if lane != UNCONSTRAINED && !pins[f].contains(&lane) {
+                        pins[f].push(lane);
+                    }
+                }
+            }
+            AgreementNode::Group(children) | AgreementNode::Repeat { children, .. } => {
+                collect_pins(children, pins)
+            }
+            AgreementNode::Alternation(branches) => collect_pins(branches, pins),
+        }
+    }
+}
+
+fn rewrite_pins(nodes: &mut [AgreementNode], tables: &[ContainmentTable]) {
+    for node in nodes {
+        match node {
+            AgreementNode::Constraint { lanes, .. } => {
+                for (f, sets) in tables {
+                    if let Some(lane) = lanes.get_mut(*f).filter(|l| **l != UNCONSTRAINED) {
+                        let j = sets.iter().position(|s| s == lane).expect("collected pin");
+                        *lane = 1 << j;
+                    }
+                }
+            }
+            AgreementNode::Group(children) | AgreementNode::Repeat { children, .. } => {
+                rewrite_pins(children, tables)
+            }
+            AgreementNode::Alternation(branches) => rewrite_pins(branches, tables),
+        }
+    }
+}
+
+impl CompiledPattern {
+    /// Rewrite this allomorph environment's arcs so a segment passes a pinned feature only when its whole value set lies inside the pin, as hc.dll's `IsSupersetOf` requires; returns the per-feature set tables `EnvFst` applies to each segment. A feature with more than 62 distinct pins keeps overlap matching.
+    pub(crate) fn encode_containment(&mut self, grammar: &Grammar) -> Vec<ContainmentTable> {
+        let phon = &grammar.phon_features;
+        let mut pins = vec![Vec::new(); phon.len()];
+        collect_pins(&self.agreement_nodes, &mut pins);
+        let tables: Vec<ContainmentTable> = pins
+            .into_iter()
+            .enumerate()
+            .filter(|(f, sets)| {
+                !sets.is_empty()
+                    && containment_encodable(phon.mask(FlatIndex(*f as u32)), sets.len())
+            })
+            .collect();
+        if tables.is_empty() {
+            return tables;
+        }
+        let mut nodes = self.agreement_nodes.clone();
+        rewrite_pins(&mut nodes, &tables);
+        self.input.nodes = nodes.iter().map(AgreementNode::compile_node).collect();
+        tables
+    }
+}
+
 /// A construct in an authored pattern that the frozen pg-fst FSA path cannot express (flag, don't
 /// hack — the frozen contract stays intact and the caller falls back to the managed engine).
 #[derive(Debug, Clone, PartialEq, Eq)]

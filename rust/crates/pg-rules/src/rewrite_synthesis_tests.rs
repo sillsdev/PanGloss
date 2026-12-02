@@ -428,6 +428,7 @@ fn env_with_defaults(defaults: Vec<(usize, u64, u64)>) -> EnvFst {
         binding_nodes: None,
         defaults,
         absent_sentinels: Vec::new(),
+        containment: Vec::new(),
         synthesis: false,
     }
 }
@@ -487,4 +488,82 @@ fn env_input_marks_absent_features_for_allomorph_environments() {
         &input[0].lanes,
         &[u64::MAX, u64::MAX]
     ));
+}
+
+/// With one pin on feature 0 (value set `0b01`), `env_input` recodes a segment's lane to the pin it lies inside: a segment with values `0b11` is not inside `0b01`, so an arc pinned to `0b01` (bit 0 after encoding) no longer matches it, while a single-valued segment inside the pin does, a feature-less all-ones lane is left alone, and an unpinned arc matches every segment (#634).
+#[test]
+fn env_input_recodes_a_multi_valued_segment_so_a_pin_must_contain_it() {
+    let mut env = env_with_defaults(Vec::new());
+    env.containment = vec![(0, vec![0b01])];
+    let segs = vec![
+        Segment::new(vec![0b11, 0b1]),
+        Segment::new(vec![0b01, 0b1]),
+        Segment::new(vec![0b10, 0b1]),
+        Segment::new(vec![u64::MAX, 0b1]),
+    ];
+    let input = env_input(&env, &segs);
+    let pin = [0b01, u64::MAX];
+    let unpinned = [u64::MAX, u64::MAX];
+    assert!(!pg_featstruct::flat_unifiable(&input[0].lanes, &pin));
+    assert!(pg_featstruct::flat_unifiable(&input[1].lanes, &pin));
+    assert!(!pg_featstruct::flat_unifiable(&input[2].lanes, &pin));
+    assert!(
+        pg_featstruct::flat_unifiable(&input[3].lanes, &pin),
+        "a feature-less shape's all-ones lane keeps matching"
+    );
+    for segment in input.iter() {
+        assert!(pg_featstruct::flat_unifiable(&segment.lanes, &unpinned));
+    }
+}
+
+/// Two different pins on one feature (`[place:lab]` is `0b01`, `[place:lab cor]` is `0b11`) get arcs `1 << 0` and `1 << 1`: a segment inside both sets passes both arcs, a segment with both values passes only the wider pin, and one with a value outside both passes neither (#634).
+#[test]
+fn env_input_distinguishes_two_pins_on_one_feature() {
+    let mut env = env_with_defaults(Vec::new());
+    env.containment = vec![(0, vec![0b001, 0b011])];
+    let segs = vec![
+        Segment::new(vec![0b001, 0b1]),
+        Segment::new(vec![0b011, 0b1]),
+        Segment::new(vec![0b110, 0b1]),
+    ];
+    let input = env_input(&env, &segs);
+    let narrow = [1 << 0, u64::MAX];
+    let wide = [1 << 1, u64::MAX];
+    let passes = |i: usize, arc: &[u64; 2]| pg_featstruct::flat_unifiable(&input[i].lanes, arc);
+    assert!(passes(0, &narrow) && passes(0, &wide), "inside both pins");
+    assert!(
+        !passes(1, &narrow) && passes(1, &wide),
+        "both values pass only the wider pin"
+    );
+    assert!(
+        !passes(2, &narrow) && !passes(2, &wide),
+        "a value in neither pin fails both"
+    );
+}
+
+/// A segment lacking feature 0 (its lane is the full mask) and holding two values of feature 1 gets the absent sentinel on feature 0 first, so no pin contains it, and feature 1 is recoded by containment: the pinned arc on feature 0 fails, the pinned arc on feature 1 fails because `0b11` is not inside `0b01`, and an unpinned arc passes (#629 then #634).
+#[test]
+fn env_input_applies_the_absent_sentinel_before_containment_on_the_same_segment() {
+    let mut env = env_with_defaults(Vec::new());
+    env.absent_sentinels = vec![(0, 0b11, 0b100)];
+    env.containment = vec![(0, vec![0b01]), (1, vec![0b01, 0b11])];
+    let segs = vec![Segment::new(vec![0b11, 0b11])];
+    let input = env_input(&env, &segs);
+    let lanes = &input[0].lanes;
+    assert!(!pg_featstruct::flat_unifiable(lanes, &[1 << 0, u64::MAX]));
+    assert!(!pg_featstruct::flat_unifiable(lanes, &[u64::MAX, 1 << 0]));
+    assert!(pg_featstruct::flat_unifiable(lanes, &[u64::MAX, 1 << 1]));
+    assert!(pg_featstruct::flat_unifiable(lanes, &[u64::MAX, u64::MAX]));
+}
+
+/// One feature can pin at most 62 distinct value sets and must leave bit 63 free; past that `encode_containment` keeps overlap matching for the feature (documented on `containment_encodable`, which has no diagnostic channel to report through in this crate).
+#[test]
+fn containment_encoding_limits_are_stated_by_a_test() {
+    use crate::bridge::containment_encodable;
+    assert!(containment_encodable(0b111, 62));
+    assert!(!containment_encodable(0b111, 63), "63 pins need bit 63");
+    assert!(
+        !containment_encodable(1 << 63 | 0b1, 1),
+        "a mask using bit 63 collides with the reserved bit"
+    );
 }

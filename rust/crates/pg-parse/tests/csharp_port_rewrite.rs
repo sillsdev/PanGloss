@@ -1015,3 +1015,40 @@ fn allomorph_environment_literal_and_class_match_a_featureless_segment() {
         "the pinned feature class still fails"
     );
 }
+
+/// The archiphoneme fixture with a prefix segment `X` carrying `[nasal+]` and place `place` (symbol ids, space separated) and the prefix output `X`, parsed for `Xka`: the root `ka`'s left environment pins `[place:lab]`.
+fn multi_valued_prefix_count(place: &str) -> usize {
+    let fixture = pg_conformance_fixtures::require_fixture(
+        "edge-cases",
+        "archiphoneme-environment-surface-input",
+    );
+    let xml = std::fs::read_to_string(fixture.dir.join("grammar.xml")).expect("grammar reads");
+    let segment = format!(
+        r#"<SegmentDefinition id="cX"><Representations><Representation>X</Representation></Representations><FeatureValue feature="fNas" symbolValues="fNasPlus" /><FeatureValue feature="fPlace" symbolValues="{place}" /></SegmentDefinition>
+      </SegmentDefinitions>"#
+    );
+    let xml = xml.replace("</SegmentDefinitions>", &segment).replace(
+        "<PhoneticShape>N</PhoneticShape></InsertSegments>",
+        "<PhoneticShape>X</PhoneticShape></InsertSegments>",
+    );
+    let grammar = pg_grammar::load(&xml).expect("grammar loads");
+    Morpher::new(&grammar, usize::MAX)
+        .parse_word("Xka")
+        .analyses
+        .len()
+}
+
+/// An allomorph environment matches by containment as hc.dll's `IsSupersetOf` does: a prefix segment `X` with `place: lab cor` fails the root's `[place:lab]` left environment, while `X` with `place: lab` passes it. Mirrors `edge-cases/multisymbol-environment-containment` (#634).
+#[test]
+fn allomorph_environment_rejects_a_multi_valued_segment_the_pin_does_not_contain() {
+    assert_eq!(
+        multi_valued_prefix_count("plLab plCor"),
+        0,
+        "lab and cor is not inside [place:lab]"
+    );
+    assert_eq!(
+        multi_valued_prefix_count("plLab"),
+        1,
+        "lab is inside [place:lab]"
+    );
+}
