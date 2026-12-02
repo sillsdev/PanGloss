@@ -1,1 +1,0 @@
-- The cascade yes/no screen determinises, trims and minimises each layer once per grammar before building its subset construction, which cuts the cold screen time per word by about three orders of magnitude on a large Bantu grammar without changing any yes/no answer (#669).
