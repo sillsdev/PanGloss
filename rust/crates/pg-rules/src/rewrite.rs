@@ -856,7 +856,7 @@ fn env_input<'a>(env: &EnvFst, segs: &'a [Segment]) -> std::borrow::Cow<'a, [Seg
             }
         }
         for (feature, sets) in &env.containment {
-            // An all-ones lane is a producer's padding for "no information", which keeps matching any pin.
+            // An all-ones lane is a feature-less shape's padding (the guessed-root and validity gates build root allomorph shapes with no feature lanes on purpose), which means features are ignored, so it keeps matching any pin as it did before #634. No debug assert can hold here: those gates reach this loop with such shapes, and every shape built from character definitions carries the feature's full mask or a narrower set instead.
             if let Some(lane) = segment.lanes.get_mut(*feature).filter(|l| **l != u64::MAX) {
                 let value = *lane;
                 *lane = sets

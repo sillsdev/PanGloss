@@ -111,6 +111,13 @@ pub(crate) const CONTAIN_RESERVED: u64 = 1 << 63;
 /// One feature's distinct pinned value sets in an allomorph environment: arc `j` is the single bit `1 << j` and a segment's lane becomes the bits of the sets it lies inside, so lane overlap is subset containment.
 pub(crate) type ContainmentTable = (usize, Vec<u64>);
 
+/// Whether a feature whose full value mask is `full` and which an environment pins with `pin_count` distinct sets can use the one-bit-per-pin encoding: arcs take bits `0..pin_count` and bit 63 is `CONTAIN_RESERVED`, so it needs fewer than 63 pins and a mask that leaves bit 63 free.
+///
+/// A feature that fails this keeps plain overlap matching, the pre-#634 behaviour, and pg-rules has no diagnostic channel to say so (load diagnostics are built in pg-cli), so the limit is stated here and pinned by `containment_encoding_limits_are_stated_by_a_test`. It needs 63 distinct pinned value sets of one feature in one allomorph environment, or a 64-value feature, and no FieldWorks project comes near either.
+pub(crate) fn containment_encodable(full: u64, pin_count: usize) -> bool {
+    pin_count < 63 && full & CONTAIN_RESERVED == 0
+}
+
 fn collect_pins(nodes: &[AgreementNode], pins: &mut [Vec<u64>]) {
     for node in nodes {
         match node {
@@ -158,8 +165,8 @@ impl CompiledPattern {
             .into_iter()
             .enumerate()
             .filter(|(f, sets)| {
-                let full = phon.mask(FlatIndex(*f as u32));
-                !sets.is_empty() && sets.len() < 63 && full & CONTAIN_RESERVED == 0
+                !sets.is_empty()
+                    && containment_encodable(phon.mask(FlatIndex(*f as u32)), sets.len())
             })
             .collect();
         if tables.is_empty() {
