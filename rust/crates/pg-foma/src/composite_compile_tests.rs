@@ -15,7 +15,7 @@ fn load_sena() -> Option<Grammar> {
 
 /// A word with no proposed candidates at all returns an empty, non-panicking outcome.
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn unknown_word_returns_empty_outcome() {
     let Some(g) = load_sena() else {
         eprintln!("skipping: sena-hc.xml not present on disk");
@@ -31,7 +31,7 @@ fn unknown_word_returns_empty_outcome() {
 
 /// Sanity: `mbali` confirms to a non-empty outcome no larger than `candidates_generated` (confirm only prunes, never invents).
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn mbali_confirms_within_candidate_bound() {
     let Some(g) = load_sena() else {
         eprintln!("skipping: sena-hc.xml not present on disk");
@@ -48,7 +48,7 @@ fn mbali_confirms_within_candidate_bound() {
 
 /// Regression guard: the parallel-confirm batch path must produce, per word, the exact same confirmed-analysis multiset as calling `analyze_word` alone, including a word with zero candidates.
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn analyze_words_matches_analyze_word_per_word() {
     let Some(g) = load_sena() else {
         eprintln!("skipping: sena-hc.xml not present on disk");
@@ -308,7 +308,7 @@ fn a_candidate_cap_trip_reports_the_candidate_dimension() {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn sena_diagnostics_preserve_results_and_report_real_confirmation_topology() {
     let Some(g) = load_sena() else {
         eprintln!("skipping: sena-hc.xml not present on disk");

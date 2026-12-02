@@ -389,7 +389,7 @@ fn g4_lexical_lookup_fires_on_the_guess_path_too() {
 
 /// Real-corpus fixture, self-skips if the untracked sample corpus isn't present on disk: a real grammar naturally exercising the third wired reason (`SurfaceFormMismatch`), not just a hand-built one.
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-parse"]
 fn real_indonesian_word_exercises_surface_form_mismatch() {
     let Some(grammar_path) = sample_path("indonesian-hc.xml") else {
         eprintln!("skipping: indonesian-hc.xml not present on disk");

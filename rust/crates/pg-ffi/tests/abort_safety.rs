@@ -10,7 +10,7 @@ use pangloss_ffi::{
 };
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-ffi"]
 fn batch_panic_is_caught_and_handle_stays_usable() {
     let Some(xml) = support::load_xml("indonesian-hc.xml") else {
         eprintln!("skipping: indonesian-hc.xml not present on disk");

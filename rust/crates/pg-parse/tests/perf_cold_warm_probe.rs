@@ -12,7 +12,7 @@ fn sample_path(name: &str) -> Option<PathBuf> {
 }
 
 #[test]
-#[ignore = "diagnostic instrumentation, not a correctness gate; also needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "diagnostic instrumentation, not a correctness gate; also needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-parse"]
 fn sena_cold_vs_warm() {
     let Some(gpath) = sample_path("sena-hc.xml") else {
         eprintln!("skipping: sena-hc.xml not present on disk");

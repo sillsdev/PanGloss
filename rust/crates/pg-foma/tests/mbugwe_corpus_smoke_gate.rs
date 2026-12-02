@@ -28,7 +28,7 @@ fn read_words(count: usize) -> Vec<String> {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/mbugwe.fwdata); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/mbugwe.fwdata); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn mbugwe_grammar_compiles_and_oracle_parses_a_sample() {
     if corpus::path("mbugwe.fwdata").is_none() {
         eprintln!("skipping: mbugwe.fwdata not present");

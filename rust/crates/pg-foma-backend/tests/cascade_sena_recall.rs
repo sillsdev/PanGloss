@@ -101,7 +101,7 @@ fn load_average() -> String {
 }
 
 #[test]
-#[ignore = "reads a local grammar and word list"]
+#[ignore = "reads a local grammar and word list (samples/data); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-backend -Filter sena_recall_against_hc"]
 fn sena_recall_against_hc() {
     let (Ok(xml), Ok(words), Ok(out)) = (
         std::env::var("PG_CASCADE_XML"),

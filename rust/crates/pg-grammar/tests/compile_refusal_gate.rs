@@ -140,7 +140,7 @@ const REAL_CORPUS_BASELINE: &[(&str, bool)] = &[("Sena 3", true), ("Amharic", tr
 
 /// Turns a real-corpus compile regression into a hard failure instead of a `--nocapture`-only line someone has to happen to read; a control that cannot act (no real corpus present) must say so, not pass quietly.
 // Ignored because the corpora it names are gitignored local files, as every other corpus gate here is.
-#[ignore = "needs a real corpus: run through `pg.ps1 -Mode corpus-test`, which declares one"]
+#[ignore = "needs a real corpus; runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-grammar -Filter real_corpus_refusal_baseline_gate"]
 #[test]
 fn real_corpus_refusal_baseline_gate() {
     let mut found_any = false;

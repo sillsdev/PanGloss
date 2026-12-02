@@ -112,21 +112,21 @@ fn assert_only_tuned_surface_accepts(name: &str, selection: &BackendSelection) {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data; run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data; runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-backend"]
 fn sena_backend_reports_are_complete() {
     let selection = characterize("sena", &load("sena"));
     assert_only_tuned_surface_accepts("sena", &selection);
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data; run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data; runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-backend"]
 fn indonesian_backend_reports_are_complete() {
     let selection = characterize("indonesian", &load("indonesian"));
     assert_only_tuned_surface_accepts("indonesian", &selection);
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data; run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data; runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-backend"]
 fn amharic_backend_reports_are_complete() {
     let selection = characterize("amharic", &load("amharic"));
     assert_only_tuned_surface_accepts("amharic", &selection);
@@ -134,14 +134,14 @@ fn amharic_backend_reports_are_complete() {
 
 /// Both were refused on `"repeated-application"` until the variant CAP became an advisory threshold; they now enumerate completely and match Indonesian/Amharic.
 #[test]
-#[ignore = "needs local gitignored corpus data; run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data; runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-backend"]
 fn aweti_backend_reports_are_complete() {
     let selection = characterize("aweti", &load("aweti"));
     assert_only_tuned_surface_accepts("aweti", &selection);
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data; run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data; runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-backend"]
 fn mbugwe_backend_reports_are_complete() {
     let selection = characterize("mbugwe", &load("mbugwe"));
     assert_only_tuned_surface_accepts("mbugwe", &selection);
@@ -184,38 +184,38 @@ fn assert_production_status_follows_grammar_health_labels(name: &str) {
 // One test per grammar: all five in one test exceeds nextest's 10-minute per-test ceiling.
 
 #[test]
-#[ignore = "needs local gitignored corpus data; run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data; runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-backend"]
 fn sena_production_status_follows_its_partial_inventory() {
     assert_production_status_follows_grammar_health_labels("sena");
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data; run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data; runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-backend"]
 fn indonesian_production_status_follows_its_partial_inventory() {
     assert_production_status_follows_grammar_health_labels("indonesian");
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data; run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data; runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-backend"]
 fn amharic_production_status_follows_its_partial_inventory() {
     assert_production_status_follows_grammar_health_labels("amharic");
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data; run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data; runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-backend"]
 fn aweti_production_status_follows_its_partial_inventory() {
     assert_production_status_follows_grammar_health_labels("aweti");
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data; run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data; runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-backend"]
 fn mbugwe_production_status_follows_its_partial_inventory() {
     assert_production_status_follows_grammar_health_labels("mbugwe");
 }
 
 /// All five reference grammars keep an accepted backend; which one, and why, is pinned above.
 #[test]
-#[ignore = "needs local gitignored corpus data; run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data; runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-backend"]
 fn every_reference_grammar_has_an_accepted_backend() {
     for name in ["sena", "indonesian", "amharic", "aweti", "mbugwe"] {
         let selection = characterize(name, &load(name));

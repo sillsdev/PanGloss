@@ -239,7 +239,7 @@ fn check_grammar(
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-grammar"]
 fn loads_and_segments_indonesian() {
     // Counts independently confirmed via grep -c: 14 SymbolicFeature; 29 SegmentDefinition + 3 BoundaryDefinition = 32 char defs.
     check_grammar(
@@ -252,7 +252,7 @@ fn loads_and_segments_indonesian() {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-grammar"]
 fn loads_and_segments_amharic() {
     // amharic-words.txt's first few lines are English glosses, not target-language forms; the actual surface words are in Ge'ez/Ethiopic script. Counts confirmed via grep -c: 22 SymbolicFeature; 417 SegmentDefinition + 3 BoundaryDefinition = 420.
     check_grammar(
@@ -265,7 +265,7 @@ fn loads_and_segments_amharic() {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-grammar"]
 fn loads_and_segments_sena() {
     // Sena's real XML has no <PhonologicalFeatureSystem> element at all, so expected_feature_count: 0 documents a verified data reality, not a bug (the loader still reports len() == 1 for the always-appended synthetic Type feature). Char-def count confirmed via grep -c: 40 SegmentDefinition + 3 BoundaryDefinition = 43.
     check_grammar(
@@ -275,40 +275,4 @@ fn loads_and_segments_sena() {
         0,
         43,
     );
-}
-
-/// Diagnostic, not a required gate: segments every word in each corpus and reports the failure rate; `#[ignore]`d so `cargo test` stays fast.
-#[test]
-#[ignore = "diagnostic full-corpus survey, not part of the M1 acceptance gate"]
-fn full_corpus_segmentation_survey() {
-    for (xml_name, words_name) in [
-        ("indonesian-hc.xml", "indonesian-words.txt"),
-        ("amharic-hc.xml", "amharic-words.txt"),
-        ("sena-hc.xml", "sena-words.txt"),
-    ] {
-        let Some(xml_path) = sample_path(xml_name) else {
-            eprintln!("skipping {xml_name}: not present on disk");
-            continue;
-        };
-        let xml = std::fs::read_to_string(&xml_path).unwrap();
-        let grammar = load_char_def_table_from_xml(&xml).unwrap();
-        let table = grammar.main_table().unwrap();
-        let words = load_words(words_name).unwrap();
-        let mut ok = 0usize;
-        let mut failures: Vec<(String, usize)> = Vec::new();
-        for w in &words {
-            match segment::segment(table, w) {
-                Ok(_) => ok += 1,
-                Err(e) => failures.push((w.clone(), e.position)),
-            }
-        }
-        eprintln!(
-            "{xml_name}: {ok}/{} segmented without error ({} failures)",
-            words.len(),
-            failures.len()
-        );
-        for (w, pos) in failures.iter().take(10) {
-            eprintln!("  fail: {w:?} at position {pos}");
-        }
-    }
 }

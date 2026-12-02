@@ -84,7 +84,7 @@ fn ordinary_bytes_and_diagnostic_file_opens() {
 }
 
 #[test]
-#[ignore = "needs a pre-change optimized CLI and Valgrind Callgrind"]
+#[ignore = "needs a pre-change optimized CLI and Valgrind Callgrind; runner: PANGLOSS_TRACE_OFF_BASELINE=<pre-change pangloss> cargo nextest run -p pg-cli --run-ignored ignored-only -E 'test(evaluator_instruction_count_matches_the_trace_off_baseline)'"]
 fn evaluator_instruction_count_matches_the_trace_off_baseline() {
     let baseline = std::env::var_os("PANGLOSS_TRACE_OFF_BASELINE")
         .expect("set PANGLOSS_TRACE_OFF_BASELINE to a managed optimized pre-change CLI");

@@ -12,7 +12,7 @@ fn sample_path(name: &str) -> Option<PathBuf> {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml, indonesian-words.txt); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml, indonesian-words.txt); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-parse"]
 fn indonesian_batch_is_thread_count_invariant() {
     let Some(grammar_path) = sample_path("indonesian-hc.xml") else {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
@@ -72,7 +72,7 @@ fn indonesian_batch_is_thread_count_invariant() {
 
 /// Output order must match input order, independent of the longest-first dispatch order used internally for scheduling.
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml, indonesian-words.txt); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml, indonesian-words.txt); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-parse"]
 fn indonesian_batch_output_order_matches_input_order() {
     let Some(grammar_path) = sample_path("indonesian-hc.xml") else {
         eprintln!("skipping: indonesian-hc.xml not present on disk");

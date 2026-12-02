@@ -775,7 +775,7 @@ fn boundary_insertion_enumerates_interior_gaps() {
 
 /// The eligible_roots broadening for compound grammars must make every compound-head-re-categorized analysis proposable and confirmable, full parity end-to-end.
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn sena_musandilesera_full_parity() {
     let Some(g) = load_sample("sena-hc.xml") else {
         eprintln!("skipping: sena-hc.xml not present on disk");

@@ -37,7 +37,7 @@ fn single_analysis_leipzig(g: &Grammar, word: &str) -> String {
 // --- Indonesian ------------------------------------------------------------------------------
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn indonesian_pinned_leipzig_strings() {
     let Some(g) = load_grammar("indonesian-hc.xml") else {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
@@ -58,7 +58,7 @@ fn indonesian_pinned_leipzig_strings() {
 // --- Amharic ---------------------------------------------------------------------------------
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn amharic_pinned_leipzig_strings() {
     let Some(g) = load_grammar("amharic-hc.xml") else {
         eprintln!("skipping: amharic-hc.xml not present on disk");
@@ -74,7 +74,7 @@ fn amharic_pinned_leipzig_strings() {
 // --- Sena ------------------------------------------------------------------------------------
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn sena_pinned_leipzig_strings() {
     let Some(g) = load_grammar("sena-hc.xml") else {
         eprintln!("skipping: sena-hc.xml not present on disk");
@@ -88,7 +88,7 @@ fn sena_pinned_leipzig_strings() {
 
 /// Sena's `mbali` is the free-fluctuation multi-analysis case; confirms `gloss_bundle`/`leipzig` produce one string per `outcome.structured[i]`, same order as `outcome.analyses`, undeduped.
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn sena_multi_analysis_gloss_lines_match_analyses_count_and_order() {
     let Some(g) = load_grammar("sena-hc.xml") else {
         eprintln!("skipping: sena-hc.xml not present on disk");
@@ -117,7 +117,7 @@ fn sena_multi_analysis_gloss_lines_match_analyses_count_and_order() {
 
 /// The gloss path only reads `&ParseOutcome`/`&Grammar`, never mutates either, so it must never change `result_signature`'s output; checked before and after across all three sample grammars.
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/{indonesian,amharic,sena}-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/{indonesian,amharic,sena}-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn gloss_path_never_perturbs_parity_signature() {
     for (xml_name, words) in [
         (

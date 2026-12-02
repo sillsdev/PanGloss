@@ -70,7 +70,7 @@ fn candidates_cover(candidates: &[pg_foma::tags::Candidate], seq: &[u32], root_i
 // (a) emit + compile: must succeed, counts plausible, compile wall time < 30s.
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn a_emits_and_compiles() {
     if !have("indonesian-hc.xml") {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
@@ -128,7 +128,7 @@ fn a_emits_and_compiles() {
 // (b) recall gate: every engine (morpheme_ids, root_morpheme_index) pair must appear among the proposer's candidates, 100% required on the non-redup denominator.
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn b_recall_full_corpus_minus_redup() {
     if !have("indonesian-hc.xml") {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
@@ -230,7 +230,7 @@ fn b_recall_full_corpus_minus_redup() {
 // (c) junction spot-checks: N-assimilation with and without root-initial deletion, a suffixed form, and a plain unprefixed root.
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn c_junction_spot_checks() {
     if !have("indonesian-hc.xml") {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
@@ -293,7 +293,7 @@ fn c_junction_spot_checks() {
 // (d) overgeneration sanity: a nonsense word must not panic and must propose nothing (or very little).
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn d_nonsense_word_proposes_nothing() {
     if !have("indonesian-hc.xml") {
         eprintln!("skipping: indonesian-hc.xml not present on disk");

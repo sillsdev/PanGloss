@@ -46,7 +46,7 @@ fn single_analysis_ir(g: &Grammar, map: &RealizeMap, word: &str) -> GlossIr {
 // --- Sidecar loading: both real files parse cleanly through the real restricted-TOML reader ---
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/{amharic,indonesian}-realize.toml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/{amharic,indonesian}-realize.toml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn both_real_sidecar_files_parse_without_error() {
     // load_map already panics on any parse error, so reaching the asserts below is most of the test; the lookups confirm the real content, not just that some map was produced.
     let Some(_) = sample_path("amharic-realize.toml") else {
@@ -75,7 +75,7 @@ fn both_real_sidecar_files_parse_without_error() {
 // --- Amharic: the real sidecar, exercising every feature slot -------------------------------
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn amharic_bare_root_has_no_features_and_no_extras() {
     let Some(g) = load_grammar("amharic-hc.xml") else {
         eprintln!("skipping: amharic-hc.xml not present on disk");
@@ -92,7 +92,7 @@ fn amharic_bare_root_has_no_features_and_no_extras() {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn amharic_possessed_noun_maps_poss_via_sidecar() {
     let Some(g) = load_grammar("amharic-hc.xml") else {
         eprintln!("skipping: amharic-hc.xml not present on disk");
@@ -109,7 +109,7 @@ fn amharic_possessed_noun_maps_poss_via_sidecar() {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn amharic_plural_only_noun_maps_num() {
     let Some(g) = load_grammar("amharic-hc.xml") else {
         eprintln!("skipping: amharic-hc.xml not present on disk");
@@ -126,7 +126,7 @@ fn amharic_plural_only_noun_maps_num() {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn amharic_pluralized_possessed_noun_maps_both_num_and_poss() {
     let Some(g) = load_grammar("amharic-hc.xml") else {
         eprintln!("skipping: amharic-hc.xml not present on disk");
@@ -162,7 +162,7 @@ fn amharic_pluralized_possessed_noun_maps_both_num_and_poss() {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn amharic_unmapped_verb_agreement_glosses_land_in_extras() {
     let Some(g) = load_grammar("amharic-hc.xml") else {
         eprintln!("skipping: amharic-hc.xml not present on disk");
@@ -180,7 +180,7 @@ fn amharic_unmapped_verb_agreement_glosses_land_in_extras() {
 
 /// The sidecar's `Case` mappings, confirmed directly via `RealizeMap` rather than through a real corpus word, since no real word in this corpus exercises Case through `to_ir` end-to-end.
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn amharic_sidecar_case_entries_map_as_intended() {
     let Some(_g) = load_grammar("amharic-hc.xml") else {
         eprintln!("skipping: amharic-hc.xml not present on disk");
@@ -208,7 +208,7 @@ fn amharic_sidecar_case_entries_map_as_intended() {
 // --- Indonesian: minimal sidecar, roots pass through, derivational affixes stay extras -------
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn indonesian_root_only_word_has_no_extras_through_minimal_sidecar() {
     let Some(g) = load_grammar("indonesian-hc.xml") else {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
@@ -224,7 +224,7 @@ fn indonesian_root_only_word_has_no_extras_through_minimal_sidecar() {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn indonesian_voice_prefix_stays_in_extras_via_minimal_sidecar() {
     let Some(g) = load_grammar("indonesian-hc.xml") else {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
@@ -240,7 +240,7 @@ fn indonesian_voice_prefix_stays_in_extras_via_minimal_sidecar() {
 // --- Sena: no sidecar at all -- RealizeMap::empty() must still degrade gracefully ------------
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn sena_root_only_word_through_empty_map() {
     let Some(g) = load_grammar("sena-hc.xml") else {
         eprintln!("skipping: sena-hc.xml not present on disk");
@@ -256,7 +256,7 @@ fn sena_root_only_word_through_empty_map() {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn sena_two_morpheme_word_everything_unmapped_goes_to_extras() {
     let Some(g) = load_grammar("sena-hc.xml") else {
         eprintln!("skipping: sena-hc.xml not present on disk");
@@ -329,7 +329,7 @@ fn guessed_root_becomes_guessed_concept_and_never_panics() {
 // Robustness (bounded smoke check): an uncapped `Morpher::new(g, usize::MAX)` sweep over the full corpora ran 8+ minutes without finishing against the 7121-word Sena corpus, so this instead takes a small bounded slice with a capped `Morpher` (`cap = 20`, `with_word_timeout`) purely to confirm `to_ir` never panics on ordinary corpus words.
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/*-hc.xml, *-words.txt); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/*-hc.xml, *-words.txt); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-realize"]
 fn to_ir_never_panics_on_a_bounded_corpus_sample() {
     let cases: &[(&str, Option<&str>, &str)] = &[
         (

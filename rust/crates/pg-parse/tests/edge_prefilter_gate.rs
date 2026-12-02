@@ -135,7 +135,7 @@ fn the_index_uses_the_shape_restored_by_a_deletion_rule() {
 
 /// Parses the first `PANGLOSS_EDGE_SAMPLE` (default 120) words of each reference corpus with the prefilter off and on, and prints `work_steps` per corpus. Words that hit the work cap in either arm are left out of both.
 #[test]
-#[ignore = "needs the private reference corpora (PANGLOSS_CORPUS_ROOT)"]
+#[ignore = "needs the private reference corpora (PANGLOSS_CORPUS_ROOT); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-parse -Filter the_prefilter_keeps_reference_corpus_analyses_and_reports_work_steps"]
 fn the_prefilter_keeps_reference_corpus_analyses_and_reports_work_steps() {
     use pg_conformance_fixtures::corpus;
     let sample: usize = std::env::var("PANGLOSS_EDGE_SAMPLE")
@@ -184,7 +184,7 @@ fn the_prefilter_keeps_reference_corpus_analyses_and_reports_work_steps() {
 
 /// Same sample as above, measuring the lookup-time stem-name and MPR replay: `work_steps` with it off and on, plus the replay's own feature-set operations.
 #[test]
-#[ignore = "needs the private reference corpora (PANGLOSS_CORPUS_ROOT)"]
+#[ignore = "needs the private reference corpora (PANGLOSS_CORPUS_ROOT); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-parse -Filter the_lookup_replay_keeps_reference_corpus_analyses_and_reports_work_steps"]
 fn the_lookup_replay_keeps_reference_corpus_analyses_and_reports_work_steps() {
     use pg_conformance_fixtures::corpus;
     let sample: usize = std::env::var("PANGLOSS_EDGE_SAMPLE")

@@ -111,7 +111,7 @@ fn candidates_cover(candidates: &[pg_foma::tags::Candidate], seq: &[u32], root_i
 // (a) emit + compile: counts, uncovered (the infix items must be GONE), tier, wall time.
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn a_emits_and_compiles() {
     if !have("amharic-hc.xml") {
         eprintln!("skipping: amharic-hc.xml not present on disk");
@@ -208,7 +208,7 @@ fn a_emits_and_compiles_impl() {
 // (b) recall — asserted 100%: a miss is a compiler bug, not a fallback-tier trigger.
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn b_recall_first_100_words_is_100_percent() {
     if !have("amharic-hc.xml") {
         eprintln!("skipping: amharic-hc.xml not present on disk");
@@ -320,7 +320,7 @@ fn b_recall_first_100_words_is_100_percent_impl() {
 // (c) end-to-end: FomaAnalyzer::analyze_word multiset == engine parse_word_opts multiset, stronger than proposer recall since it exercises confirm's positional matching and multiplicity recovery.
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn c_end_to_end_multiset_parity() {
     if !have("amharic-hc.xml") {
         eprintln!("skipping: amharic-hc.xml not present on disk");
@@ -406,7 +406,7 @@ fn c_end_to_end_multiset_parity_impl() {
 // (d) overgeneration sanity + no panic on nonsense words, through both the raw proposer and the full analyzer.
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma"]
 fn d_nonsense_word_proposes_boundedly_and_never_panics() {
     if !have("amharic-hc.xml") {
         eprintln!("skipping: amharic-hc.xml not present on disk");

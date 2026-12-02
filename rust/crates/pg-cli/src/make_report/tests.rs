@@ -159,9 +159,7 @@ fn make_report_golden_rejects_whitespace_and_unicode_drift() {
 }
 
 #[test]
-#[ignore = "regeneration helper, not a gate: run with --ignored to rewrite the golden from \
-                this test's own computation after a reviewed, deliberate change to this module's \
-                report shape or the golden fixture's inputs"]
+#[ignore = "regeneration helper, not a gate: rewrites the golden after a reviewed change; runner: cargo test -p pg-cli --lib -- --ignored regenerate_make_report_golden_md"]
 fn regenerate_make_report_golden_md() {
     let md = golden_report_markdown();
     fs::write(

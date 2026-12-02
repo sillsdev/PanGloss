@@ -51,7 +51,7 @@ fn generate(handle: *mut c_void, morpheme_ids: &[u32], root_morpheme_index: i32)
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-ffi"]
 fn regenerating_a_parsed_words_own_analysis_reproduces_it() {
     let Some(xml) = support::load_xml("indonesian-hc.xml") else {
         eprintln!("skipping: indonesian-hc.xml not present on disk");

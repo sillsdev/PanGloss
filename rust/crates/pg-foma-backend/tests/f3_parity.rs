@@ -214,7 +214,7 @@ fn compare_word(
 // Indonesian: all 121 corpus words, no exclusions, 100% multiset parity required.
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-backend"]
 fn indonesian_121_corpus_words_multiset_parity() {
     if !have("indonesian-hc.xml") {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
@@ -257,7 +257,7 @@ fn indonesian_121_corpus_words_multiset_parity() {
 // Sena: sample-300 (first 300 corpus words), 100% multiset parity required.
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-backend"]
 fn sena_sample_300_multiset_parity() {
     if !have("sena-hc.xml") {
         eprintln!("skipping: sena-hc.xml not present on disk");
@@ -355,7 +355,7 @@ fn amharic_corpus_words_multiset_parity_impl() {
 const AMHARIC_PARITY_STACK_BYTES: usize = 1 << 30; // 1 GiB
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-backend"]
 fn amharic_corpus_words_multiset_parity() {
     if !have("amharic-hc.xml") {
         eprintln!("skipping: amharic-hc.xml not present on disk");

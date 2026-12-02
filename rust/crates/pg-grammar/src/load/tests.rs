@@ -176,28 +176,28 @@ fn check(
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-grammar"]
 fn loads_indonesian() {
     // Counts independently confirmed via grep -c on indonesian-hc.xml: 2 syn features, 6 POS symbols, 14 natural classes, 5 prules, 15 mrules, 0 templates, 66 entries, 3 strata.
     check("indonesian-hc.xml", 2, 6, 14, 5, 15, 0, 66, 3);
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/amharic-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-grammar"]
 fn loads_amharic() {
     // Counts independently confirmed via grep -c on amharic-hc.xml: 18 syn features, 16 POS symbols, 17 natural classes, 7 prules, 88 mrules, 15 templates, 76 entries, 3 strata.
     check("amharic-hc.xml", 18, 16, 17, 7, 88, 15, 76, 3);
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-grammar"]
 fn loads_sena() {
     // Counts independently confirmed via grep -c on sena-hc.xml: 5 syn features, 37 POS symbols, 13 natural classes, 0 prules, 140 mrules, 24 templates, 1371 entries, 3 strata.
     check("sena-hc.xml", 5, 37, 13, 0, 140, 24, 1371, 3);
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/{indonesian,amharic,sena}-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/{indonesian,amharic,sena}-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-grammar"]
 fn dump_grammar_is_deterministic() {
     for name in ["indonesian-hc.xml", "amharic-hc.xml", "sena-hc.xml"] {
         let Some(path) = sample_path(name) else {
@@ -212,7 +212,7 @@ fn dump_grammar_is_deterministic() {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-grammar"]
 fn dump_grammar_reports_headline_counts() {
     let Some(path) = sample_path("indonesian-hc.xml") else {
         eprintln!("skipping: indonesian not present");

@@ -33,8 +33,6 @@ mod fwdata_grammar_equivalence_gate;
 mod generate_batch_target;
 #[path = "../generate_underspecified_member.rs"]
 mod generate_underspecified_member;
-#[path = "../grammar_dump_diag.rs"]
-mod grammar_dump_diag;
 #[path = "../grammar_health_artifacts.rs"]
 mod grammar_health_artifacts;
 #[path = "../grammar_health_shadowed.rs"]

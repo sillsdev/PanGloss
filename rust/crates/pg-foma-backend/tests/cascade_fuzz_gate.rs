@@ -243,7 +243,7 @@ fn a_refusal_must_name_the_construct() {
 }
 
 #[test]
-#[ignore = "waits for confirm_pin_groups (not yet in pg-foma-runtime): the cascade restricted parse is the candidate this runs against"]
+#[ignore = "waits for confirm_pin_groups (not yet in pg-foma-runtime); runner: cargo test -p pg-foma-backend --test cascade_fuzz_gate -- --ignored t2_restricted_parse_through_the_cascade_confirm once it lands (fst-2 lead)"]
 fn t2_restricted_parse_through_the_cascade_confirm() {
     unimplemented!("wire the cascade candidate's `restricted` to confirm_pin_groups, then run `gate::run` with it");
 }

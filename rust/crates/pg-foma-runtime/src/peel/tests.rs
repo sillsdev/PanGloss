@@ -21,7 +21,7 @@ fn load_sena() -> Option<Grammar> {
 
 /// Sena has no reduplication rules at all -- the peeler must be a true no-op, never calling `propose`.
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-runtime"]
 fn sena_has_no_redup_rules() {
     let Some(g) = load_sena() else {
         eprintln!("skipping: sena-hc.xml not present on disk");
@@ -47,7 +47,7 @@ fn sena_has_no_redup_rules() {
 
 /// Indonesian's redup rules recover "membagi-bagi" when residual "membagi" is handed a stub proposer returning one fixed base candidate.
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/indonesian-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-foma-runtime"]
 fn reduplication_recovers_known_corpus_word() {
     let Some(g) = load_indonesian() else {
         eprintln!("skipping: indonesian-hc.xml not present on disk");

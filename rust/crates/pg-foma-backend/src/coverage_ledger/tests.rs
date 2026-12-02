@@ -347,8 +347,7 @@ fn coverage_ledger_schema_version_is_stamped() {
 }
 
 #[test]
-#[ignore = "regeneration helper, not a gate: run with --ignored to rewrite the golden from this \
-            test's own computation after a reviewed citation/predicate change"]
+#[ignore = "regeneration helper, not a gate: rewrites the golden after a reviewed change; runner: cargo test -p pg-foma-backend --lib -- --ignored regenerate_coverage_ledger_golden_json"]
 fn regenerate_coverage_ledger_golden_json() {
     let json = golden_ledger()
         .to_json()

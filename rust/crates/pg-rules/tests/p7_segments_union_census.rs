@@ -116,7 +116,7 @@ fn census(g: &Grammar, xml: &str, tag: &str) {
 }
 
 #[test]
-#[ignore = "needs local gitignored corpus data (samples/data/{indonesian,amharic}-hc.xml); run with --include-ignored"]
+#[ignore = "needs local gitignored corpus data (samples/data/{indonesian,amharic}-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-rules"]
 fn p7_segments_union_census() {
     let mut ran = 0;
     for name in ["indonesian-hc.xml", "amharic-hc.xml"] {
