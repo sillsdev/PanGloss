@@ -1475,3 +1475,167 @@ fn w6b_self_opaquing_epenthesis_and_chain_match_hc() {
     );
     assert!(n >= 1, "chain: {n}");
 }
+
+// Simultaneous deletion keeps its environments; an iterative deletion's are widened away.
+
+/// One rule over the focus class `focus`; each subrule is `(output class or none, left, right)`.
+fn rewrite_subs(
+    id: &str,
+    order: &str,
+    focus: &str,
+    subs: &[(Option<&str>, Option<&str>, Option<&str>)],
+) -> String {
+    let node = |c: &str| format!("<SimpleContext naturalClass=\"{c}\" />");
+    let side = |tag: &str, c: Option<&str>| {
+        c.map(|c| format!("<{tag}>{}</{tag}>", template(&node(c))))
+            .unwrap_or_default()
+    };
+    let subrules: String = subs
+        .iter()
+        .map(|(out, l, r)| {
+            let env = match (l, r) {
+                (None, None) => String::new(),
+                _ => format!(
+                    "<Environment>{}{}</Environment>",
+                    side("LeftEnvironment", *l),
+                    side("RightEnvironment", *r)
+                ),
+            };
+            format!(
+                "<PhonologicalSubrule><PhoneticOutput><PhoneticSequence>{}</PhoneticSequence></PhoneticOutput>{env}</PhonologicalSubrule>",
+                out.map(node).unwrap_or_default()
+            )
+        })
+        .collect();
+    format!(
+        "<PhonologicalRule id=\"{id}\" multipleApplicationOrder=\"{order}\"><Name>{id}</Name>\
+<PhoneticInput><PhoneticSequence>{}</PhoneticSequence></PhoneticInput><PhonologicalSubrules>{subrules}</PhonologicalSubrules></PhonologicalRule>",
+        node(focus)
+    )
+}
+
+/// Total states over the layers the grammar's cascade builds.
+fn cascade_states(rules: &[String], ids: &[&str], boundary: Option<&str>) -> usize {
+    let strata = [linear(vec![], &["atta", "tka"])];
+    let base = xml(&[&["a"], &["t"], &["k"]], boundary, &strata);
+    let x = with_rules(&base, &w6b_classes(), rules, ids);
+    let grammar = pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}"));
+    let mut meter = BuildMeter::default_limits();
+    let (layers, _) =
+        build_cascade(&grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
+    layers.layers.iter().map(|l| l.state_count()).sum()
+}
+
+/// A simultaneous rule with two deletion subrules on disjoint environments, each holding on the unchanged input.
+#[test]
+fn simul_del_a_simultaneous_rule_with_two_deletion_subrules_matches_hc() {
+    let roots = [
+        "tt", "att", "tta", "atta", "ttt", "tkt", "tat", "kttk", "akt",
+    ];
+    for subs in [
+        [(None, Some("ncA"), None), (None, Some("ncK"), None)],
+        [(None, None, Some("ncA")), (None, None, Some("ncK"))],
+    ] {
+        let n = w6b_agree(
+            &[rewrite_subs("prW", "simultaneous", "ncT", &subs)],
+            &["prW"],
+            &roots,
+            None,
+            5,
+        );
+        assert!(n >= 4, "{subs:?}: {n}");
+    }
+}
+
+/// Every environment shape of one simultaneous deletion, and a deletion beside a substitution subrule.
+#[test]
+fn simul_del_a_simultaneous_deletion_with_each_environment_shape_matches_hc() {
+    let roots = ["atta", "tat", "tkta", "ttk", "akat", "tt"];
+    for env in [
+        (Some("ncA"), None),
+        (None, Some("ncA")),
+        (Some("ncA"), Some("ncA")),
+        (Some("ncK"), Some("ncT")),
+    ] {
+        let rule = rewrite_subs("prW", "simultaneous", "ncT", &[(None, env.0, env.1)]);
+        let n = w6b_agree(&[rule], &["prW"], &roots, None, 5);
+        assert!(n >= 1, "{env:?}: {n}");
+    }
+    let mixed = rewrite_subs(
+        "prW",
+        "simultaneous",
+        "ncT",
+        &[(None, Some("ncA"), None), (Some("ncK"), Some("ncK"), None)],
+    );
+    assert!(w6b_agree(&[mixed], &["prW"], &roots, None, 5) >= 1);
+}
+
+/// A boundary between the focus and its environment, and an edge-anchored environment.
+#[test]
+fn simul_del_a_simultaneous_deletion_across_a_boundary_matches_hc() {
+    let roots = ["t+at", "ka+t", "ta+t", "tat", "t+ta", "at+t"];
+    for env in [
+        (Some("ncA"), None),
+        (None, Some("ncA")),
+        (Some("ncT"), Some("ncA")),
+    ] {
+        let rule = rewrite_subs("prW", "simultaneous", "ncT", &[(None, env.0, env.1)]);
+        let n = w6b_agree(&[rule], &["prW"], &roots, Some("+"), 5);
+        assert!(n >= 1, "{env:?}: {n}");
+    }
+}
+
+/// An earlier rule's deletion or insertion builds or removes the environment of a later simultaneous deletion.
+#[test]
+fn simul_del_a_deletion_feeding_or_bleeding_a_simultaneous_deletions_environment_matches_hc() {
+    let roots = ["tkat", "takt", "atkta", "ttkk", "kat", "tak"];
+    for first in ["leftToRightIterative", "simultaneous"] {
+        // `k` goes, so `t` meets `a`; the second rule deletes `t` after `a`.
+        let feed = rewrite_n("prF", first, &["ncK"], &[], (None, None));
+        let del = rewrite_subs("prW", "simultaneous", "ncT", &[(None, Some("ncA"), None)]);
+        let a = w6b_agree(
+            &[feed.clone(), del.clone()],
+            &["prF", "prW"],
+            &roots,
+            None,
+            5,
+        );
+        let b = w6b_agree(&[del, feed], &["prW", "prF"], &roots, None, 5);
+        assert!(a + b >= 2, "{first}: {a} {b}");
+        // `a` is inserted after `t`, bleeding the deletion `t -> 0 / _ k`.
+        let ins = rewrite_n("prF", first, &[], &["ncA"], (Some("ncT"), Some("ncK")));
+        let del = rewrite_subs("prW", "simultaneous", "ncT", &[(None, None, Some("ncK"))]);
+        let c = w6b_agree(&[ins, del], &["prF", "prW"], &roots, None, 5);
+        assert!(c >= 1, "{first} bleed: {c}");
+    }
+}
+
+/// Iterative deletions stay environment-free; every shape of one is still contained.
+#[test]
+fn simul_del_an_iterative_deletion_is_unchanged_and_matches_hc() {
+    let roots = ["atta", "attta", "tt", "ttt", "tata", "kttk"];
+    for order in ITERATIVE {
+        for env in [
+            (Some("ncA"), None),
+            (None, Some("ncT")),
+            (Some("ncT"), Some("ncA")),
+        ] {
+            let rule = rewrite_subs("prW", order, "ncT", &[(None, env.0, env.1)]);
+            let n = w6b_agree(&[rule], &["prW"], &roots, None, 5);
+            assert!(n >= 1, "{order} {env:?}: {n}");
+        }
+    }
+}
+
+/// The environment is kept as a net constraint for simultaneous deletion only.
+#[test]
+fn simul_del_only_a_simultaneous_deletion_net_carries_its_environment() {
+    let at = |order: &str, env: Option<&str>| {
+        let rule = rewrite_subs("prW", order, "ncT", &[(None, env, None)]);
+        cascade_states(&[rule], &["prW"], None)
+    };
+    assert!(at("simultaneous", Some("ncA")) > at("simultaneous", None));
+    for order in ITERATIVE {
+        assert_eq!(at(order, Some("ncA")), at(order, None), "{order}");
+    }
+}

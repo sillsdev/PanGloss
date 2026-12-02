@@ -78,11 +78,11 @@ pub fn rewrite_refusal(g: &Grammar, r: &RewriteRuleDef) -> Option<Refusal> {
     None
 }
 
-/// The rule with both environments of every deletion subrule dropped (plan 19.x option b).
+/// The rule with iterative deletion environments dropped; a simultaneous rule reads them on its unchanged input and keeps them.
 fn widened(r: &RewriteRuleDef) -> RewriteRuleDef {
     let mut w = synthesis_view(r);
     for s in &mut w.subrules {
-        if s.rhs.nodes.is_empty() && !r.lhs.nodes.is_empty() {
+        if r.mode == RewriteMode::Iterative && s.rhs.nodes.is_empty() && !r.lhs.nodes.is_empty() {
             s.left_env = None;
             s.right_env = None;
         }

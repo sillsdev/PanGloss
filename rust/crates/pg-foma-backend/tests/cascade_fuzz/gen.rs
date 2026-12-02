@@ -1090,6 +1090,10 @@ impl Builder<'_> {
                         _ => Order::Simultaneous,
                     };
                 }
+                if kind == Kind::Delete && self.plan.seed % 2 == 1 {
+                    // Odd seeds delete simultaneously, keeping the environment in the net.
+                    spec.order = Order::Simultaneous;
+                }
                 specs.push(spec);
             }
         }
