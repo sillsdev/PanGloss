@@ -54,6 +54,14 @@ name = "cascade_w6_fuzz"
 path = "tests/cascade_w6_fuzz.rs"
 
 [[test]]
+name = "cascade_admission_census"
+path = "tests/cascade_admission_census.rs"
+
+[[test]]
+name = "cascade_w11_templates"
+path = "tests/cascade_w11_templates.rs"
+
+[[test]]
 name = "backend_strategy"
 path = "tests/harnesses/backend_strategy.rs"
 
