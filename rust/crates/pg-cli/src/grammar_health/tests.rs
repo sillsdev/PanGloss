@@ -294,12 +294,13 @@ fn command_includes_import_warnings_and_infers_fwdata_project() {
     let control_path = scratch.join("control.json");
     let control_output = scratch.join("control-report.json");
     fs::write(&control_path, snapshot.to_json()).unwrap();
-    run_grammar_health(&[
+    let error = run_grammar_health(&[
         control_path.to_string_lossy().into_owned(),
         "--out".to_string(),
         control_output.to_string_lossy().into_owned(),
     ])
-    .expect("an unsegmentable control character drops the allomorph, it never refuses the grammar");
+    .expect_err("the stem loses its only allomorph, which grammar-health reports as an error");
+    assert!(error.contains("1 error(s)"), "{error}");
     let control_report: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(control_output).unwrap()).unwrap();
     let drops: Vec<_> = control_report["diagnostics"]
@@ -310,6 +311,14 @@ fn command_includes_import_warnings_and_infers_fwdata_project() {
         .collect();
     assert_eq!(drops.len(), 1, "one warning per drop: {drops:?}");
     assert_eq!(drops[0]["level"], "warning");
+    let errors: Vec<_> = control_report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["level"] == "error")
+        .map(|finding| finding["code"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(errors, ["grammar.msa.no-allomorphs"], "the load itself succeeded");
     assert!(drops[0]["subjects"]
         .as_array()
         .unwrap()
