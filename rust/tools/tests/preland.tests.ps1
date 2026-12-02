@@ -61,21 +61,46 @@ function Get-TestSelection {
     $closure = @($script:PgCliGatePackages | ForEach-Object { Get-WorkspaceCrateClosure -RustRoot $rust -RepoRoot $repo -Package $_ } | Sort-Object -Unique)
     $sb = @(Get-WorkspaceCrateClosure -RustRoot $rust -RepoRoot $repo -Package 'pg-foma-backend')
     $shared = @('machine', 'conformance', 'rust/Cargo.toml', 'rust/Cargo.lock')
-    Get-PrelandSelection -ChangedPaths $Paths -Full:$Full -ForceReason $Force -PgCliRoots ($closure + $script:PgCliGateInputs + $shared) `
+    Get-PrelandSelection -ChangedPaths $Paths -Packages @(Get-WorkspacePackages -RustRoot $rust -RepoRoot $repo) -Full:$Full -ForceReason $Force -PgCliRoots ($closure + $script:PgCliGateInputs + $shared) `
         -ScoreboardRoots ($sb + @('conformance-staging/') + $shared) -ConformanceFullRoots (@('rust/crates/pg-cli/', 'docs/formats/') + $shared)
 }
 
-Test-Case 'the changed crates are read from the diff and the FST crates are left to the queue' {
-    Assert-Equal 'pg-cli,pg-rules' ((Get-PrelandChangedCrates -ChangedPaths @('rust/crates/pg-rules/src/a.rs', 'rust/crates/pg-cli/tests/b.rs', 'docs/x.md', 'rust/tools/preland.ps1')) -join ',')
+Test-Case 'the focused set is the changed crates plus reverse dependencies, with the FST crates left to the queue' {
     $sel = Get-TestSelection -Paths @('rust/crates/pg-shape/src/lib.rs', 'rust/crates/pg-foma/src/lib.rs')
-    Assert-Equal 'pg-shape' ($sel.Focused -join ',') 'FST crates are not in the focused set'
-    Assert-Equal 'pg-foma' ($sel.QueueOwned -join ',') 'the FST crate is reported as queue-owned'
+    Assert-Contains $sel.Focused 'pg-shape' 'the changed crate'
+    Assert-Contains $sel.Focused 'pg-cli' 'pg-cli depends on pg-shape through the grammar crates, so its tests are affected'
+    Assert-False ($sel.Focused -contains 'pg-foma') 'FST crates are not in the focused set'
+    Assert-Contains $sel.QueueOwned 'pg-foma' 'the FST crate is reported as queue-owned'
+    Assert-False $sel.FocusedAll 'a crate change is not global'
+    $leaf = Get-TestSelection -Paths @('rust/crates/pg-wasm/src/lib.rs')
+    Assert-Equal 'pg-wasm' ($leaf.Focused -join ',') 'a crate nothing depends on tests only itself'
+    $rdep = Get-TestSelection -Paths @('rust/crates/pg-grammar/src/lib.rs')
+    foreach ($c in 'pg-grammar', 'pg-analyzer', 'pg-cli') { Assert-Contains $rdep.Focused $c "a pg-grammar change must test $c" }
     Assert-Equal '-Mode test --package=pg-shape --package=pg-cli' ((Get-PrelandFocusedArgs -Packages @('pg-shape', 'pg-cli')) -join ' ')
-    Assert-Equal 0 @((Get-TestSelection -Paths @('docs/a.md', 'rust/tools/pg.ps1')).Focused).Count 'a docs and tools diff has no focused crates'
+    Assert-Equal '-Mode test' ((Get-PrelandFocusedArgs -Packages @() -All) -join ' ') 'a global change runs every default member'
+    $none = Get-TestSelection -Paths @('docs/a.md', 'rust/tools/pg.ps1')
+    Assert-Equal 0 @($none.Focused).Count 'a docs and tools diff has no focused crates'
+    Assert-False $none.FocusedAll
+}
+
+Test-Case 'a workspace manifest, lock or nextest change affects every crate' {
+    foreach ($path in 'rust/Cargo.lock', 'rust/Cargo.toml', 'rust/rust-toolchain.toml', 'rust/.config/nextest.toml') {
+        Assert-True (Get-TestSelection -Paths @($path)).FocusedAll "$path must select all crates"
+    }
+}
+
+Test-Case 'a fixture or data change adds conformance and the crates that read it' {
+    foreach ($path in 'samples/data/x.txt', 'conformance-staging/a/words.yaml', 'docs/divergences/a.md', 'docs/formats/a.md', 'rust/tools/fixtures/a.json') {
+        $sel = Get-TestSelection -Paths @($path)
+        Assert-Contains $sel.Focused 'pg-cli' "$path is read by pg-cli tests"
+        Assert-True $sel.Conformance.Run "$path must include conformance by default"
+    }
+    Assert-Contains (Get-TestSelection -Paths @('conformance-staging/a/words.yaml')).Focused 'pg-conformance-fixtures'
 }
 
 Test-Case 'the default skips the queue-owned gates and runs conformance only for analysis changes' {
     $small = Get-TestSelection -Paths @('rust/crates/pg-cli/src/main.rs')
+    Assert-Equal 'pg-cli' ($small.Focused -join ',')
     Assert-False $small.PgCli.Run 'pg-cli-gates is the queue FST job'
     Assert-False $small.Scoreboard.Run 'the scoreboard is in the queue FST job'
     Assert-False $small.StatsManifest 'stats-manifest is in CI nextest'

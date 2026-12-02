@@ -152,32 +152,59 @@ $script:PrelandAnalysisCrates = @('pg-parse', 'pg-rules', 'pg-grammar', 'pg-gram
 # Non-crate inputs of the conformance gate that are cheap to trigger on in the default run.
 $script:PrelandConformanceInputs = @('machine', 'conformance', 'rust/tools/run-conformance.sh', 'rust/tools/known-conformance-divergences.txt')
 
-function Get-PrelandChangedCrates {
+# Paths whose change can alter any crate's tests; the same list rust-ci.yml's windows/fst filters treat as global.
+$script:PrelandGlobalInputs = @('rust/Cargo.toml', 'rust/Cargo.lock', 'rust/rust-toolchain.toml', 'rust/.config/', '.cargo/', 'rust/.cargo/')
+# Fixture and data inputs the tests read, with the crates that read them (they also trigger conformance).
+$script:PrelandFixtureReaders = [ordered]@{
+    'samples/data/'             = @('pg-cli')
+    'conformance-staging/'      = @('pg-conformance-fixtures', 'pg-cli')
+    'docs/divergences/'         = @('pg-cli')
+    'docs/formats/'             = @('pg-cli')
+    'rust/tools/fixtures/'      = @('pg-cli')
+}
+
+function Get-PrelandFocusedScope {
     <#
       .DESCRIPTION
-      Pure: the workspace crate names a diff touches (paths under `rust/crates/<name>/`), sorted.
+      Pure given $Packages (Get-WorkspacePackages): the crates whose tests the diff can change, reusing
+      pg.ps1 -Affected's Get-AffectedScope (changed crates plus every reverse dependency). Fixture inputs add
+      the crates that read them; a global input (workspace manifest, lock, toolchain, nextest config) sets
+      All. Returns Packages (sorted, FST crates removed), QueueOwned (FST crates in the closure) and All.
     #>
-    param([string[]]$ChangedPaths)
-    @($ChangedPaths | ForEach-Object { if ($_ -match '^rust/crates/([^/]+)/') { $Matches[1] } } | Sort-Object -Unique)
+    param([string[]]$ChangedPaths, [Parameter(Mandatory)]$Packages)
+    $all = @($ChangedPaths | Where-Object { $p = $_; $script:PrelandGlobalInputs | Where-Object { $p -eq $_.TrimEnd('/') -or $p.StartsWith($_) } }).Count -gt 0
+    $readers = @($ChangedPaths | ForEach-Object { $p = $_; foreach ($k in $script:PrelandFixtureReaders.Keys) { if ($p.StartsWith($k)) { $script:PrelandFixtureReaders[$k] } } })
+    $crateRoots = @($ChangedPaths | Where-Object { $_ -match '^rust/crates/' })
+    $scope = Get-AffectedScope -ChangedPaths $crateRoots -Packages $Packages
+    $closure = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($n in $scope.Closure) { $null = $closure.Add($n) }
+    foreach ($r in $readers) {
+        $readerScope = Get-AffectedScope -ChangedPaths @("rust/crates/$r/x") -Packages $Packages
+        foreach ($n in $readerScope.Closure) { $null = $closure.Add($n) }
+    }
+    $names = @($closure | Sort-Object)
+    [PSCustomObject]@{
+        All        = ($all -or $scope.Global)
+        Packages   = @($names | Where-Object { $script:PrelandQueueOwnedCrates -notcontains $_ })
+        QueueOwned = @($names | Where-Object { $script:PrelandQueueOwnedCrates -contains $_ })
+    }
 }
 
 function Get-PrelandSelection {
     <#
       .DESCRIPTION
-      Pure: which steps the run takes. Focused is the changed crates minus the queue-owned FST crates. The
+      Pure: which steps the run takes. Focused is the changed crates and their reverse dependencies minus the queue-owned FST crates (all default members when a global input changed). The
       three heavy gates take their decision from $Full: off by default with the reason naming the CI job that
       reruns them (conformance still runs when an analysis crate changed), path-gated as before under -Full,
       and forced by $ForceReason (-All, an unresolvable base).
     #>
     param(
-        [string[]]$ChangedPaths, [switch]$Full, [string]$ForceReason = '',
+        [string[]]$ChangedPaths, [Parameter(Mandatory)]$Packages, [switch]$Full, [string]$ForceReason = '',
         [string[]]$PgCliRoots, [string[]]$ScoreboardRoots, [string[]]$ConformanceFullRoots,
         [string]$PgCliLabel = '', [string]$ScoreboardLabel = ''
     )
-    $changed = @(Get-PrelandChangedCrates -ChangedPaths $ChangedPaths)
-    $queueOwned = @($changed | Where-Object { $script:PrelandQueueOwnedCrates -contains $_ })
-    $focused = @($changed | Where-Object { $script:PrelandQueueOwnedCrates -notcontains $_ })
-    $analysisRoots = @($script:PrelandAnalysisCrates | ForEach-Object { "rust/crates/$_/" }) + $script:PrelandConformanceInputs
+    $scope = Get-PrelandFocusedScope -ChangedPaths $ChangedPaths -Packages $Packages
+    $analysisRoots = @($script:PrelandAnalysisCrates | ForEach-Object { "rust/crates/$_/" }) + $script:PrelandConformanceInputs + @($script:PrelandFixtureReaders.Keys)
     $queueReason = { param($job) "left to the merge queue ($job reruns it); -Full runs it locally" }
     if ($Full -or $ForceReason) {
         $pgCli = Get-PrelandGateDecision -ChangedPaths $ChangedPaths -Roots $PgCliRoots -ForceReason $ForceReason -RootsLabel $PgCliLabel
@@ -189,8 +216,9 @@ function Get-PrelandSelection {
         $conformance = Get-PrelandGateDecision -ChangedPaths $ChangedPaths -Roots $analysisRoots -RootsLabel "the analysis crates ($($script:PrelandAnalysisCrates -join ', ')) and the conformance inputs; the queue's build + test job reruns it for any other change, -Full widens the triggers"
     }
     [PSCustomObject]@{
-        Focused     = $focused
-        QueueOwned  = $queueOwned
+        Focused     = $scope.Packages
+        FocusedAll  = $scope.All
+        QueueOwned  = $scope.QueueOwned
         StatsManifest = [bool]($Full -or $ForceReason)
         WordmakerParity = [bool]($Full -or $ForceReason -or (Test-PrelandPathTrigger -ChangedPaths $ChangedPaths -Roots $analysisRoots))
         PgCli       = $pgCli
@@ -201,7 +229,8 @@ function Get-PrelandSelection {
 
 function Get-PrelandFocusedArgs {
     <# .DESCRIPTION Pure: the pg.ps1 arguments of the focused-tests step for these packages. #>
-    param([string[]]$Packages)
+    param([string[]]$Packages, [switch]$All)
+    if ($All) { return @('-Mode', 'test') }
     @('-Mode', 'test') + @($Packages | ForEach-Object { "--package=$_" })
 }
 
@@ -436,19 +465,20 @@ try {
 $conformanceFullRoots = @('rust/crates/pg-cli/', 'docs/formats/', 'rust/tools/run-conformance.sh',
     'rust/tools/known-conformance-divergences.txt', '.github/workflows/rust-gates.yml') + $shared
 $fullRun = [bool]($Full -or $All)
-$selection = Get-PrelandSelection -ChangedPaths $changes.Paths -Full:$fullRun -ForceReason $force -PgCliRoots $pgCliRoots -ScoreboardRoots $scoreboardRoots `
+$wsPackages = @(Get-WorkspacePackages -RustRoot $rustRoot -RepoRoot $repoRoot)
+$selection = Get-PrelandSelection -ChangedPaths $changes.Paths -Packages $wsPackages -Full:$fullRun -ForceReason $force -PgCliRoots $pgCliRoots -ScoreboardRoots $scoreboardRoots `
     -ConformanceFullRoots $conformanceFullRoots -PgCliLabel $pgCliLabel -ScoreboardLabel $scoreboardLabel
 if ($fullRun -and $pgCliForce -and -not $force) { $selection.PgCli = Get-PrelandGateDecision -ChangedPaths $changes.Paths -Roots $pgCliRoots -ForceReason $pgCliForce }
 $scoreboardGate = $selection.Scoreboard
 $conformanceGate = $selection.Conformance
 $pgCliGate = $selection.PgCli
-$focusedArgs = Get-PrelandFocusedArgs -Packages $selection.Focused
+$focusedArgs = Get-PrelandFocusedArgs -Packages $selection.Focused -All:$selection.FocusedAll
 Write-Host "[preland] $(if ($fullRun) { 'full' } else { 'light default (-Full adds the heavy gates the merge queue reruns)' })" -ForegroundColor Cyan
 
 if ($Plan) {
     Write-Host '[preland] plan (nothing is run):' -ForegroundColor Cyan
     Get-PrelandPlan -Gates @(
-        [PSCustomObject]@{ Check = 'focused-tests'; Run = ($selection.Focused.Count -gt 0); Reason = $(if ($selection.Focused.Count -gt 0) { "changed crates: $($selection.Focused -join ', ')" } else { 'no non-FST crate changed' }) + $(if ($selection.QueueOwned.Count -gt 0) { "; queue-owned, not run: $($selection.QueueOwned -join ', ')" } else { '' }); PgArgs = $focusedArgs },
+        [PSCustomObject]@{ Check = 'focused-tests'; Run = (($selection.Focused.Count -gt 0 -or $selection.FocusedAll)); Reason = $(if (($selection.Focused.Count -gt 0 -or $selection.FocusedAll)) { "$(if ($selection.FocusedAll) { 'a global input changed: all default members' } else { 'changed crates and reverse dependencies: ' + ($selection.Focused -join ', ') })" } else { 'no non-FST crate changed' }) + $(if ($selection.QueueOwned.Count -gt 0) { "; queue-owned, not run: $($selection.QueueOwned -join ', ')" } else { '' }); PgArgs = $focusedArgs },
         [PSCustomObject]@{ Check = 'stats-manifest'; Run = $selection.StatsManifest; Reason = $(if ($selection.StatsManifest) { 'full run' } else { 'left to the merge queue (nextest reruns it); -Full runs it locally' }); PgArgs = @('-Mode', 'test', '-Package', 'pg-cli', '-TestTarget', 'stats_manifest_roundtrip') },
         [PSCustomObject]@{ Check = 'pg-cli-gates'; Run = $pgCliGate.Run; Reason = $pgCliGate.Reason; PgArgs = $script:PgCliGateArgs },
         [PSCustomObject]@{ Check = 'scoreboard'; Run = $scoreboardGate.Run; Reason = $scoreboardGate.Reason; PgArgs = @('-Mode', 'test', '-Package', 'pg-foma-backend', '-TestTarget', 'backend_scoreboard_gate') },
@@ -504,12 +534,12 @@ if ($compiles) {
 }
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
-if ($selection.Focused.Count -eq 0) {
+if (-not ($selection.Focused.Count -gt 0 -or $selection.FocusedAll)) {
     Add-Result 'focused-tests' 'SKIPPED' 0 $(if ($selection.QueueOwned.Count -gt 0) { "only queue-owned FST crates changed ($($selection.QueueOwned -join ', ')); the merge queue's FST job tests them, -Full runs them here" } else { 'no workspace crate changed' })
 } elseif ($compiles) {
     $focused = Invoke-PrelandPg -PgArgs $focusedArgs
     $queueNote = if ($selection.QueueOwned.Count -gt 0) { "; queue-owned, not run: $($selection.QueueOwned -join ', ')" } else { '' }
-    Add-PgResult 'focused-tests' $focused $sw.Elapsed.TotalSeconds "changed crates: $($selection.Focused -join ', ')$queueNote; exit $($focused.ExitCode)"
+    Add-PgResult 'focused-tests' $focused $sw.Elapsed.TotalSeconds "$(if ($selection.FocusedAll) { 'a global input changed: all default members' } else { 'changed crates and reverse dependencies: ' + ($selection.Focused -join ', ') })$queueNote; exit $($focused.ExitCode)"
 } else {
     Add-Result 'focused-tests' $notRunStatus 0 "not attempted: $notRunCause"
 }
