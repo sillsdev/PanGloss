@@ -4640,52 +4640,85 @@ fn compound_rule_side_pos_unresolved_is_non_fatal() {
     );
 }
 
-/// A malformed active rewrite refuses production and remains visible in measurement.
+/// HCLoader.cs 2367-2437, 2744-2756: a node naming a phoneme, class or boundary marker that does not exist is left out, never refused (ADR 0018). Only the nodes that name it are dropped, one warning each.
 #[test]
-fn active_phonological_rule_build_failure_refuses_and_remains_measurable() {
+fn a_rule_naming_an_undefined_item_loses_only_that_node_and_warns_per_drop() {
     let (mut snapshot, _f) = fixture();
     snapshot.phonology.rules.push(PhonologicalRule::Rewrite(
         pg_snapshot::phonology::RewriteRule {
             guid: "prule-bad".to_string(),
             name: "bad".to_string(),
             direction: RuleDirection::LeftToRight,
-            structural_description: vec![PhonContext::Segment {
-                phoneme: "ph-does-not-exist".to_string(),
-            }],
+            structural_description: vec![
+                PhonContext::Segment {
+                    phoneme: "ph-does-not-exist".to_string(),
+                },
+                PhonContext::Segment {
+                    phoneme: "ph-k".to_string(),
+                },
+                PhonContext::NaturalClass {
+                    natural_class: "nc-does-not-exist".to_string(),
+                    plus_variables: Vec::new(),
+                    minus_variables: Vec::new(),
+                },
+                PhonContext::Boundary {
+                    marker: "bm-does-not-exist".to_string(),
+                },
+            ],
             feature_constraint_variables: Vec::new(),
             right_hand_sides: Vec::new(),
         },
     ));
 
-    let production = compile_project_with(&snapshot, CompileOptions::default());
-    let Err(GrammarError::Conversion(refused)) = production else {
-        panic!("active restriction or rule must refuse if it cannot be preserved")
-    };
-    assert!(refused
-        .issues
-        .iter()
-        .any(|issue| issue.code == super::issue_codes::RULE_BUILD_FAILED
-            && issue.fatal
-            && issue.source.is_some()));
-
-    let out = compile_project_with(
-        &snapshot,
-        CompileOptions {
-            semantic_loss: SemanticLossPolicy::MeasureOnly,
-        },
-    )
-    .expect("must still compile");
+    let out = compile_project_with(&snapshot, CompileOptions::default())
+        .expect("an undefined reference never refuses the load");
     assert!(
         out.issues
             .iter()
-            .any(|i| i.code == super::issue_codes::RULE_BUILD_FAILED && i.fatal),
-        "expected a fatal RULE_BUILD_FAILED issue; got {:?}",
+            .all(|i| i.code != super::issue_codes::RULE_BUILD_FAILED && !i.fatal),
+        "{:?}",
         out.issues
     );
-    assert!(
-        out.grammar.prules.is_empty(),
-        "the malformed rule itself must not appear in the grammar"
+    let dropped = out
+        .warnings
+        .iter()
+        .filter(|w| w.code == super::issue_codes::RULE_NODE_DROPPED.wire())
+        .count();
+    assert_eq!(
+        dropped, 3,
+        "one warning per dropped node: {:?}",
+        out.warnings
     );
+    let crate::model::PhonRuleDef::Rewrite(rule) = out.grammar.prules.last().unwrap() else {
+        panic!("rewrite rule expected");
+    };
+    assert_eq!(rule.lhs.nodes.len(), 1, "only the resolvable node survives");
+}
+
+/// HCLoader.cs 1437-1452, 1153: an insert-phones step whose terminal unit has no representation drops the allomorph, never the load; PanGloss's extractor leaves an empty text for it.
+#[test]
+fn an_insert_phones_step_with_no_representation_drops_the_allomorph() {
+    let (mut snapshot, _) = fixture();
+    snapshot.lexicon.entries[1].allomorphs[0].process = Some(AffixProcess {
+        input: vec![PhonContext::Variable],
+        output: vec![
+            RuleMapping::CopyFromInput { part: 1 },
+            RuleMapping::InsertSegments {
+                text: String::new(),
+            },
+        ],
+    });
+    let out = compile_project_with(&snapshot, CompileOptions::default())
+        .expect("an empty insert-phones representation never refuses the load");
+    assert!(out.issues.iter().any(|i| {
+        i.code == super::issue_codes::ALLOMORPH_PROCESS_BUILD_FAILED
+            && i.source.as_ref().is_some_and(|s| s.id == "allo-suffix")
+            && !i.fatal
+    }));
+    assert!(out
+        .warnings
+        .iter()
+        .any(|w| w.code == super::issue_codes::ALLOMORPH_PROCESS_BUILD_FAILED.wire()));
 }
 
 /// A co-occurrence prohibition whose PRIMARY is affix-owned and whose owning mrule reachability compaction later prunes as dead code (never referenced by any template slot) must not refuse the project: it would have been dropped regardless, so refusing it here is a false positive over code that was never going to survive anyway.

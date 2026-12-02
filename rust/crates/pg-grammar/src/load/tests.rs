@@ -1492,3 +1492,30 @@ fn hc_xml_drops_publish_one_warning_each_against_their_object() {
     assert_eq!(node.subjects[0].name.as_deref(), Some("pr1"));
     assert_eq!(node.subjects[0].field.as_deref(), Some("dropped node 1"));
 }
+
+/// ADR 0018: an HC XML node naming a character definition or class that was never defined is left out like one naming a skipped definition (HCLoader.cs `LoadPatternNode` 2367-2437), never a `Semantic` refusal.
+#[test]
+fn an_hc_xml_rule_naming_an_undefined_item_loses_only_that_node() {
+    let grammar = load(&skipped_duplicate_grammar(
+        "",
+        r#"<Segment segment="ghost" /><Segment segment="c" /><BoundaryMarker boundary="ghost-b" /><SimpleContext naturalClass="ghost-nc" />"#,
+    ))
+    .expect("an undefined reference never refuses the load");
+    assert_eq!(grammar.prules.len(), 1, "the rule is kept");
+    assert_eq!(grammar.skipped_pattern_nodes.len(), 3);
+    let ids: Vec<_> = grammar
+        .skipped_pattern_nodes
+        .iter()
+        .map(|n| n.referenced_xml_id.as_str())
+        .collect();
+    assert_eq!(ids, ["ghost", "ghost-b", "ghost-nc"]);
+    let warnings = char_def_skip_warnings(&grammar);
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.code == "grammar.rule.node-dropped")
+            .count(),
+        3,
+        "{warnings:#?}"
+    );
+}

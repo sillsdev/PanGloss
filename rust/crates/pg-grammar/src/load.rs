@@ -1171,7 +1171,8 @@ fn load_simple_context(
         .natclass
         .get(nc_xml)
         .copied()
-        .ok_or_else(|| GrammarError::Semantic(format!("unknown natural class '{nc_xml}'")))?;
+        // A class that was never defined is dropped like a skipped one (HCLoader.cs `TryLoadSimpleContext` 2795-2813; ADR 0018).
+        .ok_or_else(|| GrammarError::SkippedDefinition(nc_xml.to_string()))?;
     let mut alpha = Vec::new();
     for va in rec.elems2("AlphaVariables", "AlphaVariable") {
         let var_xml = va.attr("variableFeature").unwrap_or("");
@@ -1297,7 +1298,8 @@ fn resolve_chardef(ro: &Ro, xml_id: &str) -> Result<CharDefId, GrammarError> {
     ro.chardef
         .get(xml_id)
         .map(|(_, cd)| *cd)
-        .ok_or_else(|| GrammarError::Semantic(format!("unknown character definition '{xml_id}'")))
+        // An unknown id is dropped like a skipped one: HCLoader.cs `LoadPatternNode` 2367-2437 omits a node whose `m_charDefs` lookup misses (ADR 0018).
+        .ok_or_else(|| GrammarError::SkippedDefinition(xml_id.to_string()))
 }
 
 /// `LoadPhoneticSequence`: empty pattern if the element is absent.

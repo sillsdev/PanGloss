@@ -54,11 +54,27 @@ A drop changes analyses only for a grammar that has a bad reference, so no suite
 
 ## Remaining refusal paths
 
-These still fail the load and are follow-up work under this ADR, listed in one issue: non-skip unresolved references in rule build (`RULE_BUILD_FAILED`), alpha-variable and feature-constraint errors, `ENVIRONMENT_UNRESOLVED`, XML `Semantic` errors (unknown chardef, bad min/max), and an empty InsertPhones representation (HCLoader 1445-1450 drops the allomorph; PanGloss unverified). Most cannot occur on an LCM-consistent project, so none blocks this ADR. Each converts to a drop and a warning, or is documented as a deliberate refusal under ADR 0001.
+PanGloss #695 walked each refusal path left after #684 against FieldWorks origin/main `HCLoader.cs`.
+
+Converted to a drop and a warning:
+
+| Path | Now | HCLoader |
+|---|---|---|
+| rule-build reference that resolves to nothing (`RULE_BUILD_FAILED`) | the node is dropped, `grammar.rule.node-dropped` | `LoadPatternNode` 2367-2437 returns false whatever the cause |
+| XML unknown chardef or natural class | dropped as a skipped definition is (a node, an environment, an allomorph) | `m_charDefs` miss returns false, 2367-2437; `TryLoadSimpleContext` 2795-2813 |
+| empty InsertPhones representation | already the allomorph drop: `grammar.allomorph.process-build-failed` | 1437-1452 throws `InvalidAffixProcessException`, caught at 1153; an empty `ContentRS` adds no step (the extractor does the same) |
+
+Deliberate refusals, kept under ADR 0001. Each is a load error, not silent recall loss:
+
+- **`ENVIRONMENT_UNRESOLVED`: an allomorph naming an environment object that does not exist.** HCLoader iterates `PhoneEnvRC` and `PositionRS`, which hold live objects (864, 1227-1245), so it never meets a dangling environment, and LCM cannot produce one. Only a corrupt project holds it, which is the malformed-input case in Scope; the fwdata importer already records it fatal.
+- **An unresolved feature constraint on a rule (`FEATURE_CONSTRAINT_UNRESOLVED`, `..._PHON_FEATURE_UNRESOLVED`).** Same reason: a constraint is a live object of its rule naming a real feature. HCLoader names every constraint (2055-2060) and would throw when a context used a broken one (2817-2821).
+- **A node that uses a feature constraint the rule cannot resolve** (alpha-variable scope errors, or a constraint whose feature is missing). `GetVariables` (2815-2822) does an unguarded `variables[constraint]` and `GetFeature<SymbolicFeature>`, which throw `KeyNotFoundException` out of `LoadRewriteRule`, which has no catch (323). FieldWorks itself fails here, and LCM cannot produce it: a constraint belongs to its rule and names a real feature. The rule fails with `RULE_BUILD_FAILED`.
+- **Metathesis switch index that names no element, or two switches naming one**, and any other `RULE_BUILD_FAILED` structural error. `GetStrucChangeIndices` derives the indices from the rule's own contexts, so they cannot disagree; a missing switch node is the dropped-rule case (row c).
+- **XML `min` or `max` that is not an integer.** LCM stores them as integers; this is a malformed attribute value, in the same class as unparseable XML (see Scope), not a reference with something to degrade to.
 
 ## Consequences
 
-- A load never fails on a semantically bad grammar, except through the listed paths until they are converted.
+- A load never fails on a semantically bad grammar, except through the deliberate refusals listed above.
 - Users see what was dropped, per item, instead of a missing parser. Recall loss from a drop is visible, not silent, which is ADR 0001's requirement.
 - A new load-time check chooses a drop and a warning by default. A refusal needs its own ADR section.
 

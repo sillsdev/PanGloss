@@ -405,7 +405,7 @@ mod duplicate_skip_never_refuses {
     }
 
     #[test]
-    fn a_loss_with_another_cause_still_refuses() {
+    fn an_undefined_reference_drops_only_its_node_and_never_refuses() {
         let mut s = with_duplicates();
         s.phonology.rules.push(rewrite(
             "rule-unknown",
@@ -413,6 +413,6 @@ mod duplicate_skip_never_refuses {
                 phoneme: "ph-never-existed".to_string(),
             },
         ));
-        assert!(pg_grammar::compile_project(&s).is_err());
+        pg_grammar::compile_project(&s).expect("ADR 0018: an undefined reference drops its node");
     }
 }
