@@ -243,7 +243,11 @@ fn the_cascade_agrees_with_plain_hc_on_the_w6_feature_set() {
     if full {
         for f in PHON_FEATURES {
             let c = report.per_feature.get(&f).cloned().unwrap_or_default();
-            let applied = if f == Feature::PhonologyInSeveralStrata {
+            // The applied-word floor is waived where a named test drives the rule on chosen words.
+            let applied = if matches!(
+                f,
+                Feature::PhonologyInSeveralStrata | Feature::SelfOpaquingSimultaneous
+            ) {
                 0
             } else {
                 min_applied
