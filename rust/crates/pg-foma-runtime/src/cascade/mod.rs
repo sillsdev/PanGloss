@@ -7,6 +7,7 @@ pub mod analyzer;
 pub mod budget;
 pub mod layer;
 pub mod product;
+pub mod query;
 pub mod readout;
 pub mod screen;
 pub mod trim;
@@ -21,6 +22,7 @@ pub use product::{
     Outcome, PrepassNote, PrepassPlan, PrepassUsed, Product, ProductError, ProductScratch, Report,
     Request,
 };
+pub use query::{with_query_screen, MarkSpec, QueryAnswer, QueryCaps, QueryReason, QueryScreen};
 pub use trim::{GraphArc, TrimmedGraph};
 
 #[cfg(test)]

@@ -1,10 +1,10 @@
 # `pangloss screen`, version 1
 
-`pangloss screen <grammar> <wordforms.tsv> --summary-out <path> [--out <path>] [--morphemes none]`
+`pangloss screen <grammar> <wordforms.tsv> --summary-out <path> [--out <path>] [--morphemes none] [--query <queries.json>]`
 answers, for each wordform, whether the grammar's FST (the cascade, edit distance 0, no HermitCrab
 confirm) accepts it. It requires a build with `foma-tools`, which every released binary is.
 The contract is ADR 0017: a `no` is never a wordform HermitCrab parses, and anything the FST cannot
-prove is `undecided`, counted apart from `no`. Slice 1 reports no morpheme sets and keeps no cache.
+prove is `undecided`, counted apart from `no`. Without `--query` it reports no morpheme sets and keeps no cache.
 
 ## Input
 
@@ -62,3 +62,37 @@ written; it is never ignored. A failure is also a `pangloss.error` document (`co
 
 Run one thread, one screen: the DFA tables are memoised for the life of the run, so the cost per
 wordform falls as the list grows.
+
+## Queries: `--query queries.json`
+
+`--query` asks, for every wordform and every named query, whether some HermitCrab analysis of the
+wordform may use a member of the query. The answer is one-sided like the screen's own `no`:
+
+- `no`: HermitCrab has no analysis of the wordform that uses any member of the query.
+- `maybe`: nothing beyond "not excluded"; HermitCrab confirms.
+- `undecided`: the engine could not prove either; never counted as `no`.
+
+A wordform the screen answers `no` is `no` for every query. Absent `--query`, rows and summary are
+byte-identical to a run without the flag.
+
+The file is a JSON document `{"schema": "pangloss.screen-queries", "schemaVersion": 1, "queries": [...]}`.
+Each query is `{"name": "q1", "roots": [...], "rules": [...], "phonRules": [...], "compound": true}`; the
+members are ORed and at least one must be present. Ids are the grammar's authored ids: `roots` are
+lexical entry ids (a root counts when used as a head or as a compound member), `rules` are a
+morphological rule's own id attribute (a compounding rule's id too) for any rule kind, and `phonRules` are
+phonological rule ids, where "used" means the rule changed the word (a non-identity pair in that
+rule's layer). `compound` counts any non-head root and every compounding rule. Names are non-empty and
+unique. An unknown field, an unknown id, a query with no member, a duplicate name, a wrong schema and
+more than 64 queries are each a `bad_request` raised before anything is written; there is no silent `no`.
+
+Rows gain `queries`, an object from query name to `maybe`, `no` or `undecided`, in file order. A row with
+an undecided query also carries `queryReasons`, from query name to the reason code (the screen's own
+codes, `budget.query-build` when the marked layer passed the build budget, and
+`construct.phonology-rule-not-modelled` for a phonological rule with no layer, `construct.phonology-deletion-with-partial-rules` for a deleting rule in a grammar with partial rules, whose deleted material HermitCrab re-spells). A grammar the screen
+refuses answers every query `undecided` with the screen's reason, after the ids are checked.
+
+The summary gains `queries`: `max` (64) and `answered`, one object per query with `counts` and
+`tokenCounts` (`maybe`, `no`, `undecided`), `undecidedByReason`, `carrierLayers` (layers holding the
+query's arcs; zero means no derivation can use it), `buildSeconds`, `runSeconds` and the marked
+screen's `screen` table counters. The queries are answered one after another, so memory is that of one
+query's screens, not of the file.

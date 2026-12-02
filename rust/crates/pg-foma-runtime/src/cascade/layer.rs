@@ -10,7 +10,9 @@ use std::collections::HashMap;
 
 use super::budget::{BuildMeter, BuildRefused};
 
+pub mod mark;
 pub mod reduce;
+pub use mark::{LayerMark, MarkFault};
 #[cfg(test)]
 pub(crate) use reduce::ReduceMutation;
 #[cfg(test)]

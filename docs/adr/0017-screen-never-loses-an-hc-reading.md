@@ -91,6 +91,16 @@ gets a C# verdict and a conformance case").
 - The row format, cache and `--morphemes` options in #635 are separate slices; this ADR fixes only the
   soundness contract they serve.
 
+### Morpheme queries keep the same one-sidedness
+
+`screen --query` answers `no`, `maybe` or `undecided` per wordform and named query, where `no` means
+HermitCrab has no analysis that uses any member of the query (`docs/formats/screen.md`). It rests on the
+same premise as the screen: every root and rule of every HermitCrab derivation is tagged on some
+accepting path, so a word with no accepting path through a marked arc has no such derivation. The
+engine is the screen over a layer copied twice, with the arcs that carry a queried tag, or in a
+phonological layer a non-identity pair, moving from copy 0 to copy 1 and only copy 1 final. Anything it
+cannot prove is `undecided`, and a refused grammar is `undecided` for every query.
+
 ## Considered and rejected
 
 - **Gate on precision too** (no `yes` on a wordform HC rejects). It would force the cascade to model every

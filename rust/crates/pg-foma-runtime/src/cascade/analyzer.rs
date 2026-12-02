@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 
-use pg_grammar::model::{Grammar, LexEntryId, MRuleId};
+use pg_grammar::model::{Grammar, LexEntryId, MRuleId, PRuleId};
 use pg_parse::{Morpher, WordAnalysis};
 
 use super::layer::{Layer, NfaLayer, ReduceCaps, ScreenLayers, Token};
@@ -26,11 +26,20 @@ use super::product::{Outcome, Product, ProductScratch, Request};
 use super::readout::{self, ReadoutBudget, ReadoutMode};
 use crate::confirm::{confirm_pin_groups, PinGroup};
 
+/// A layer that is one phonological rule's rewrite.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PhonologyLayer {
+    pub layer: usize,
+    pub rule: PRuleId,
+}
+
 /// The compiled layers of one grammar, top (lexicon) to bottom (`Repr`), and the character table
 /// of the word tape.
 pub struct CascadeLayers {
     pub layers: Vec<NfaLayer>,
     pub names: Vec<String>,
+    /// The layer of every rewrite rule the build placed, by the rule it came from.
+    pub phonology: Vec<PhonologyLayer>,
     /// NFD character to its token on the word tape (what `Repr` writes).
     pub char_ids: BTreeMap<char, Token>,
     /// Whether the cascade was built for a reference morpher that carries supplied roots.

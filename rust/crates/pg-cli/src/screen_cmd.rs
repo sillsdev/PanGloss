@@ -6,11 +6,13 @@ use std::io::{self, BufWriter, Write};
 use std::path::Path;
 use std::time::Instant;
 
+use pg_foma::cascade_intersect::query::{resolve, QuerySpec, ResolvedQuery};
 use pg_foma::cascade_intersect::{build_cascade, BuildError};
 use pg_foma_runtime::cascade::analyzer::CascadeAnalyzer;
-use pg_foma_runtime::cascade::layer::ReduceCaps;
+use pg_foma_runtime::cascade::layer::{ReduceCaps, ScreenLayers};
 use pg_foma_runtime::cascade::screen::{Screen, ScreenCaps, ScreenReason, Screened};
 use pg_foma_runtime::cascade::BuildMeter;
+use pg_foma_runtime::cascade::{with_query_screen, QueryCaps};
 use pg_grammar::model::Grammar;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -18,6 +20,7 @@ use serde_json::{json, Value};
 use crate::cli_args::usage;
 use crate::cli_error;
 use crate::formats::SCREEN;
+use crate::screen_query::{self, Cell, QueryRun, Reasons, RowQueries, RowReasons};
 
 /// The `reason` of a `no` for a wordform the grammar's character table cannot segment, the parser's invalid shape.
 const SHAPE_INVALID: &str = "shape.invalid";
@@ -153,6 +156,10 @@ struct Row<'a> {
     outcome: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    queries: Option<RowQueries<'a>>,
+    #[serde(rename = "queryReasons", skip_serializing_if = "Option::is_none")]
+    query_reasons: Option<RowReasons<'a>>,
 }
 
 /// A stable code from a construct's name: `phonology rules` is `construct.phonology-rules`.
@@ -210,35 +217,53 @@ enum Answerer<'a, 'l> {
     Refused(String),
 }
 
+/// A wordform on the cascade's character tape, or the answer it gets without a screen.
+enum Tokenized {
+    Tokens(Vec<u32>),
+    /// The character table cannot segment it: the parser rejects it too.
+    InvalidShape,
+    /// A character is outside the cascade alphabet.
+    UnknownCharacter,
+    /// The grammar has no surface stratum.
+    NoLayers,
+}
+
 impl Answerer<'_, '_> {
+    fn tokenize(&self, wordform: &str) -> Option<Tokenized> {
+        let Answerer::Screen {
+            grammar, analyzer, ..
+        } = self
+        else {
+            return None;
+        };
+        let Some(surface) = grammar.strata.last() else {
+            return Some(Tokenized::NoLayers);
+        };
+        let table = &grammar.char_tables[surface.table.0 as usize];
+        let nfd = pg_grammar::nfd::nfd(wordform);
+        // The parser rejects a shape its character table cannot segment; the screen says so too.
+        if pg_grammar::segment::segment(table, &nfd).is_err() {
+            return Some(Tokenized::InvalidShape);
+        }
+        let ids = &analyzer.layers().char_ids;
+        let tokens: Option<Vec<u32>> = nfd.chars().map(|c| ids.get(&c).copied()).collect();
+        Some(tokens.map_or(Tokenized::UnknownCharacter, Tokenized::Tokens))
+    }
+
     fn answer(&mut self, wordform: &str) -> (Verdict, Option<String>) {
-        match self {
-            Answerer::Refused(code) => (Verdict::Undecided, Some(code.clone())),
-            Answerer::Screen {
-                grammar,
-                analyzer,
-                screen,
-            } => {
-                let Some(surface) = grammar.strata.last() else {
-                    return (
-                        Verdict::Undecided,
-                        Some(ScreenReason::NoLayers.code().to_string()),
-                    );
-                };
-                let table = &grammar.char_tables[surface.table.0 as usize];
-                let nfd = pg_grammar::nfd::nfd(wordform);
-                // The parser rejects a shape its character table cannot segment; the screen says so too.
-                if pg_grammar::segment::segment(table, &nfd).is_err() {
-                    return (Verdict::No, Some(SHAPE_INVALID.to_string()));
-                }
-                let ids = &analyzer.layers().char_ids;
-                let tokens: Option<Vec<u32>> = nfd.chars().map(|c| ids.get(&c).copied()).collect();
-                let Some(tokens) = tokens else {
-                    return (
-                        Verdict::Undecided,
-                        Some(ScreenReason::TokenOutsideAlphabet.code().to_string()),
-                    );
-                };
+        let tokenized = self.tokenize(wordform);
+        match (self, tokenized) {
+            (Answerer::Refused(code), _) => (Verdict::Undecided, Some(code.clone())),
+            (_, Some(Tokenized::NoLayers)) => (
+                Verdict::Undecided,
+                Some(ScreenReason::NoLayers.code().to_string()),
+            ),
+            (_, Some(Tokenized::InvalidShape)) => (Verdict::No, Some(SHAPE_INVALID.to_string())),
+            (_, Some(Tokenized::UnknownCharacter)) => (
+                Verdict::Undecided,
+                Some(ScreenReason::TokenOutsideAlphabet.code().to_string()),
+            ),
+            (Answerer::Screen { screen, .. }, Some(Tokenized::Tokens(tokens))) => {
                 match screen.screen(&tokens) {
                     Screened::Yes => (Verdict::Yes, None),
                     Screened::No => (Verdict::No, None),
@@ -247,8 +272,89 @@ impl Answerer<'_, '_> {
                     }
                 }
             }
+            (Answerer::Screen { .. }, None) => unreachable!("a screen always tokenizes"),
         }
     }
+}
+
+/// Answers every query for every input row, one query's screens alive at a time.
+fn run_queries(
+    specs: &[QuerySpec],
+    resolved: &[ResolvedQuery],
+    answerer: &mut Answerer<'_, '_>,
+    built: Option<(&CascadeAnalyzer, &ScreenLayers<'_>)>,
+    entries: &[Entry],
+    reasons: &mut Reasons,
+) -> Vec<QueryRun> {
+    if specs.is_empty() {
+        return Vec::new();
+    }
+    let tokenized: Vec<Option<Tokenized>> = entries
+        .iter()
+        .map(|e| answerer.tokenize(&e.wordform))
+        .collect();
+    let refused = match answerer {
+        Answerer::Refused(code) => Some(code.clone()),
+        Answerer::Screen { .. } => None,
+    };
+    let undecided_run = |name: &str, code: &str, reasons: &mut Reasons| QueryRun {
+        name: name.to_string(),
+        cells: vec![(Cell::Undecided, Some(reasons.id(code))); entries.len()],
+        build_seconds: 0.0,
+        run_seconds: 0.0,
+        carriers: 0,
+        stats: None,
+    };
+    specs
+        .iter()
+        .zip(resolved)
+        .map(|(spec, query)| {
+            if let Some(code) = &refused {
+                return undecided_run(&spec.name, code, reasons);
+            }
+            if let Some(code) = query.undecided {
+                return undecided_run(&spec.name, code, reasons);
+            }
+            let (analyzer, plain) = built.expect("a screen answerer has its layers");
+            let started = Instant::now();
+            with_query_screen(
+                &analyzer.layers().layers,
+                plain,
+                &query.mark,
+                QueryCaps::default(),
+                |screen| {
+                    let build_seconds = started.elapsed().as_secs_f64();
+                    let run_started = Instant::now();
+                    let cells = tokenized
+                        .iter()
+                        .map(|t| match t {
+                            Some(Tokenized::Tokens(tokens)) => {
+                                screen_query::cell_of(screen.answer(tokens), reasons)
+                            }
+                            Some(Tokenized::InvalidShape) => (Cell::No, None),
+                            Some(Tokenized::NoLayers) => (
+                                Cell::Undecided,
+                                Some(reasons.id(ScreenReason::NoLayers.code())),
+                            ),
+                            Some(Tokenized::UnknownCharacter) | None => (
+                                Cell::Undecided,
+                                Some(reasons.id(ScreenReason::TokenOutsideAlphabet.code())),
+                            ),
+                        })
+                        .collect();
+                    let stats = screen.stats();
+                    QueryRun {
+                        name: spec.name.clone(),
+                        cells,
+                        build_seconds,
+                        run_seconds: run_started.elapsed().as_secs_f64(),
+                        carriers: screen.carriers(),
+                        stats: Some((stats.dstates, stats.tuples, stats.bytes)),
+                    }
+                },
+            )
+        })
+        .collect()
 }
 
 fn create(path: &str, what: &str) -> Result<File, String> {
@@ -325,6 +431,15 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
         ));
     }
 
+    let specs = match cli.value("--query") {
+        Some(path) => {
+            let text = fs::read_to_string(path)
+                .map_err(|e| cli_error::bad_request(format!("read {path}: {e}")))?;
+            screen_query::parse_queries(&text, path)?
+        }
+        None => Vec::new(),
+    };
+
     let bytes = fs::read(wordlist_path)
         .map_err(|e| cli_error::bad_request(format!("read {wordlist_path}: {e}")))?;
     let text = String::from_utf8(bytes)
@@ -371,9 +486,27 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
         }
         _ => unreachable!("a build either yields layers or a refusal"),
     };
+    let phonology = analyzer
+        .as_ref()
+        .map_or(&[][..], |a| a.layers().phonology.as_slice());
+    let resolved: Vec<ResolvedQuery> = specs
+        .iter()
+        .map(|spec| {
+            resolve(&grammar, phonology, spec).map_err(|e| cli_error::bad_request(e.text()))
+        })
+        .collect::<Result<_, _>>()?;
     let build_seconds = build_started.elapsed().as_secs_f64();
 
     let run_started = Instant::now();
+    let mut interned = Reasons::default();
+    let query_runs = run_queries(
+        &specs,
+        &resolved,
+        &mut answerer,
+        analyzer.as_ref().zip(reduced.as_ref()),
+        &input.entries,
+        &mut interned,
+    );
     let sink: Box<dyn Write> = match out_path {
         Some(path) => Box::new(create(path, "write")?),
         None => Box::new(io::stdout().lock()),
@@ -381,16 +514,39 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
     let mut rows = BufWriter::with_capacity(1 << 16, sink);
     let mut tally = Tally::default();
     let mut distinct = HashSet::new();
-    for entry in &input.entries {
+    for (row_index, entry) in input.entries.iter().enumerate() {
         let (verdict, reason) = answerer.answer(&entry.wordform);
         tally.add(verdict, reason.as_deref(), entry.count);
         distinct.insert(pg_grammar::nfd::nfd(&entry.wordform));
+        let queries = (!query_runs.is_empty()).then(|| {
+            RowQueries(
+                query_runs
+                    .iter()
+                    .map(|run| (run.name.as_str(), run.cells[row_index].0.label()))
+                    .collect(),
+            )
+        });
+        let query_reasons = (!query_runs.is_empty())
+            .then(|| {
+                query_runs
+                    .iter()
+                    .filter_map(|run| {
+                        run.cells[row_index]
+                            .1
+                            .map(|r| (run.name.as_str(), interned.code(r)))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|v| !v.is_empty())
+            .map(RowReasons);
         let row = Row {
             kind: "screen-row",
             index: entry.index,
             wordform: &entry.wordform,
             outcome: verdict.label(),
             reason: reason.as_deref(),
+            queries,
+            query_reasons,
         };
         serde_json::to_writer(&mut rows, &row).map_err(|e| e.to_string())?;
         rows.write_all(b"\n")
@@ -427,56 +583,59 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
         .collect();
     let counts = |slots: &[u64; 3]| json!({"yes": slots[0], "no": slots[1], "undecided": slots[2]});
     let token_total = tally.tokens.iter().fold(0u64, |a, t| a.saturating_add(*t));
-    let summary = crate::formats::stamp(
-        json!({
-            "pangloss": env!("CARGO_PKG_VERSION"),
-            "fstBuildId": crate::build_info::embedded_build_info(),
-            "grammar": {"fingerprint": fingerprint},
-            "morphemes": morphemes,
-            "budgets": {
-                "build": {"bytes": build_bytes, "steps": build_steps},
-                "screen": {
-                    "maxDstates": caps.max_dstates,
-                    "maxTuples": caps.max_tuples,
-                    "maxBytes": caps.max_bytes,
-                },
+    let counts_by_row: Vec<u64> = input.entries.iter().map(|e| e.count).collect();
+    let queries_summary = (!query_runs.is_empty())
+        .then(|| screen_query::summary_json(&query_runs, &interned, &counts_by_row));
+    let mut body = json!({
+        "pangloss": env!("CARGO_PKG_VERSION"),
+        "fstBuildId": crate::build_info::embedded_build_info(),
+        "grammar": {"fingerprint": fingerprint},
+        "morphemes": morphemes,
+        "budgets": {
+            "build": {"bytes": build_bytes, "steps": build_steps},
+            "screen": {
+                "maxDstates": caps.max_dstates,
+                "maxTuples": caps.max_tuples,
+                "maxBytes": caps.max_bytes,
             },
-            "build": build_json(&refusal),
-            "grammarWarnings": {
-                "count": warnings.len(),
-                "listed": warnings.iter().take(MAX_LISTED_WARNINGS).collect::<Vec<_>>(),
-                "truncated": warnings.len() > MAX_LISTED_WARNINGS,
-            },
-            "loadSeconds": load_seconds,
-            "buildSeconds": build_seconds,
-            "runSeconds": run_seconds,
-            "wordforms": {
-                "rows": input.entries.len(),
-                "distinct": distinct.len(),
-                "blankLinesSkipped": input.blank_lines,
-            },
-            "counts": counts(&tally.rows),
-            "tokenCounts": {
-                "yes": tally.tokens[0],
-                "no": tally.tokens[1],
-                "undecided": tally.tokens[2],
-                "total": token_total,
-            },
-            "noByReason": no_reasons,
-            "noTokensByReason": no_reason_tokens,
-            "undecidedByReason": reasons,
-            "undecidedTokensByReason": reason_tokens,
-            "screen": stats.map(|s| json!({
-                "dstates": s.dstates,
-                "tuples": s.tuples,
-                "bytes": s.bytes,
-                "flushes": s.flushes,
-                "prunedTuples": s.pruned_tuples,
-            })),
-        }),
-        SCREEN,
-        &[],
-    );
+        },
+        "build": build_json(&refusal),
+        "grammarWarnings": {
+            "count": warnings.len(),
+            "listed": warnings.iter().take(MAX_LISTED_WARNINGS).collect::<Vec<_>>(),
+            "truncated": warnings.len() > MAX_LISTED_WARNINGS,
+        },
+        "loadSeconds": load_seconds,
+        "buildSeconds": build_seconds,
+        "runSeconds": run_seconds,
+        "wordforms": {
+            "rows": input.entries.len(),
+            "distinct": distinct.len(),
+            "blankLinesSkipped": input.blank_lines,
+        },
+        "counts": counts(&tally.rows),
+        "tokenCounts": {
+            "yes": tally.tokens[0],
+            "no": tally.tokens[1],
+            "undecided": tally.tokens[2],
+            "total": token_total,
+        },
+        "noByReason": no_reasons,
+        "noTokensByReason": no_reason_tokens,
+        "undecidedByReason": reasons,
+        "undecidedTokensByReason": reason_tokens,
+        "screen": stats.map(|s| json!({
+            "dstates": s.dstates,
+            "tuples": s.tuples,
+            "bytes": s.bytes,
+            "flushes": s.flushes,
+            "prunedTuples": s.pruned_tuples,
+        })),
+    });
+    if let (Some(queries), Some(object)) = (queries_summary, body.as_object_mut()) {
+        object.insert("queries".to_string(), queries);
+    }
+    let summary = crate::formats::stamp(body, SCREEN, &[]);
     let mut file = create(summary_path, "write summary")?;
     serde_json::to_writer_pretty(&mut file, &summary).map_err(|e| e.to_string())?;
     file.write_all(b"\n")
