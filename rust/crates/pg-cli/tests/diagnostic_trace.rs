@@ -23,6 +23,7 @@ mod trace_off;
 const BIN: &str = env!("CARGO_BIN_EXE_pangloss");
 const GRAMMAR: &str = include_str!("data/trace-family.xml");
 const ALLOMORPH_BLOCKED: &str = include_str!("data/trace-allomorph-blocked.xml");
+const SYNTHESIS_STOPS: &str = include_str!("data/trace-synthesis-stops.xml");
 fn disjunctive_synthesis() -> String {
     // The suite fixture sillsdev/fieldworks-parser-conformance edge-cases/disjunctive-folded-env-blocks.
     std::fs::read_to_string(
@@ -422,6 +423,37 @@ fn a_disjunctive_break_before_the_analysed_allomorph_is_a_typed_stop() {
             "{word}"
         );
     }
+}
+
+#[test]
+fn a_saturated_row_still_keeps_a_synthesis_stop() {
+    // `pitdeta` is lost to an earlier allomorph blocking the used one. The filler suffixes make the analysis-side misses alone fill the default row before synthesis runs.
+    for extra in [
+        &[][..],
+        &["--trace-max-paths", "8", "--trace-max-events", "8"],
+    ] {
+        let data = parse(SYNTHESIS_STOPS, "pitdeta", extra);
+        let (blocked, blocker) = blocked_pair(&data);
+        assert_ne!(blocked, blocker);
+        let end = data.iter().find(|r| r["type"] == "word_end").unwrap();
+        assert!(
+            !end["capture"]["truncatedBy"].as_array().unwrap().is_empty(),
+            "the row must still be saturated: {end}"
+        );
+    }
+}
+
+#[test]
+fn a_synthesis_reason_is_kept_once_while_the_row_is_saturated() {
+    // Once a reason holds its reserved slot, later events of that reason compete as ordinary witnesses and cannot take a second one.
+    let data = parse(
+        SYNTHESIS_STOPS,
+        "pitdeta",
+        &["--trace-max-paths", "8", "--trace-max-events", "8"],
+    );
+    let count = |reason: &str| data.iter().filter(|r| r["reason"] == reason).count();
+    assert_eq!(count("allomorph_blocked"), 1);
+    assert_eq!(count("remaining_rules_in_stratum"), 1);
 }
 
 #[test]

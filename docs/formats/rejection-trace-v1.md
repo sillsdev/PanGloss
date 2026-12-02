@@ -92,6 +92,12 @@ An in-memory lineage arena grows as the evaluator visits states, up to one node
 per 64 bytes of the row's evidence allocation. Target-aligned witnesses have
 capture priority. Lower-priority witnesses can fill unused priority slots at
 row completion.
+A quarter of each row's path and event limits (none below a limit of four) is reserved for the
+first synthesis-side rejection of each reason (`allomorph_blocked`, `environment`, `surface_mismatch`,
+a completion stop, and so on), whatever the request. The analysis-side observations that precede
+synthesis in the search, and a flood of one repeated synthesis reason, cannot fill a row before each
+reason has been kept once; reserved slots no synthesis stop claims go back to the other witnesses
+when the row completes.
 The maximum published size is the evidence budget plus 4096 bytes for run controls and
 3072 bytes per requested row for completion controls.
 
