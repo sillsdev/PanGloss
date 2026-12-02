@@ -171,8 +171,10 @@ pub fn build_cascade_within(
         epsilon_only_tokens: spelling.epsilon_only,
         ..Accounting::default()
     };
-    // The unit tokens: what a free copy of a reduplicating allomorph may write, private rows included.
-    let units: Arc<[u32]> = (0..token_count).collect();
+    // The unit tokens a free copy may write: table rows, plus private rows once an earlier stratum's phonology can write them.
+    let table_units: Arc<[u32]> = (0..table.len() as u32).collect();
+    let all_units: Arc<[u32]> = (0..token_count).collect();
+    let mut earlier_phonology = false;
     let lex = build_lex(g, universe, meter)?;
     acct.root_allomorphs = lex.allomorphs;
     let mut layers = vec![lex.layer];
@@ -190,16 +192,27 @@ pub fn build_cascade_within(
     let mut phon_layers: Option<Vec<phon::PhonLayer>> = None;
     let mut zone_placements: Vec<BTreeSet<(MRuleId, usize)>> = Vec::new();
     for (si, stratum) in g.strata.iter().enumerate() {
+        let units = if earlier_phonology {
+            &all_units
+        } else {
+            &table_units
+        };
+        earlier_phonology |= stratum.prules.iter().any(|id| {
+            matches!(
+                g.prules[id.0 as usize],
+                pg_grammar::model::PhonRuleDef::Rewrite(_)
+            )
+        });
         let mut positions = Vec::new();
         for &id in &stratum.mrules {
-            let (alts, max_apps) = rule_alts(g, id, &units)?;
+            let (alts, max_apps) = rule_alts(g, id, units)?;
             positions.push(Position::new(max_apps, alts));
         }
         for &tid in &stratum.templates {
             for (k, slot) in g.templates[tid.0 as usize].slots.iter().enumerate() {
                 let mut alts = Vec::new();
                 for &id in &slot.rules {
-                    alts.extend(rule_alts(g, id, &units)?.0);
+                    alts.extend(rule_alts(g, id, units)?.0);
                 }
                 acct.slots.insert((tid.0 as usize, k));
                 positions.push(Position::new(1, alts));

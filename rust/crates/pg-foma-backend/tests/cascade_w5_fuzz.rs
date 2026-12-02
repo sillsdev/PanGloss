@@ -1381,6 +1381,70 @@ fn a_free_copy_of_a_non_empty_part_is_not_pinned_on_a_bare_root() {
     assert_eq!(pinned, 0, "rule 0 pinned on a bare root");
 }
 
+/// Phonology in the only stratum writes a private row, but that row cannot be in the input of the zone, so the free copy never writes it and the rule is not pinned on a bare root.
+#[test]
+fn a_free_copy_before_any_phonology_is_not_pinned_by_a_private_row() {
+    let mut words = Vec::new();
+    let mut layer = vec![String::new()];
+    for _ in 0..5 {
+        layer = layer
+            .iter()
+            .flat_map(|w| ["a", "t", "k", "s"].iter().map(move |c| format!("{w}{c}")))
+            .collect();
+        words.extend(layer.clone());
+    }
+    let word_refs: Vec<&str> = words.iter().map(String::as_str).collect();
+    let rule = "<PhonologicalRule id=\"prP\" multipleApplicationOrder=\"leftToRightIterative\"><Name>prP</Name>\
+<PhoneticInput><PhoneticSequence><SimpleContext naturalClass=\"ncF0\" /></PhoneticSequence></PhoneticInput><PhonologicalSubrules>\
+<PhonologicalSubrule><PhoneticOutput><PhoneticSequence><SimpleContext naturalClass=\"ncF1\" /></PhoneticSequence></PhoneticOutput>\
+<Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass=\"ncF3\" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment>\
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>";
+    let classes = "<FeatureNaturalClass id=\"ncF0\"><Name>F0</Name><FeatureValue feature=\"f0\" symbolValues=\"f0P\" /></FeatureNaturalClass>\
+<FeatureNaturalClass id=\"ncF1\"><Name>F1</Name><FeatureValue feature=\"f1\" symbolValues=\"f1P\" /></FeatureNaturalClass>\
+<FeatureNaturalClass id=\"ncF3\"><Name>F3</Name><FeatureValue feature=\"f3\" symbolValues=\"f3P\" /></FeatureNaturalClass>";
+    let strata = [linear(
+        vec![redup(&[(
+            &[P::One, P::Star],
+            &[O::Copy(0), O::Copy(0), O::Copy(1)],
+        )])],
+        &["tak", "ta", "tas"],
+    )];
+    let x = xml(&SEGS, None, &strata)
+        .replace(
+            "<PhonologicalRuleDefinitions></PhonologicalRuleDefinitions>",
+            &format!("<PhonologicalRuleDefinitions>{rule}</PhonologicalRuleDefinitions>"),
+        )
+        .replace("</NaturalClasses>", &format!("{classes}</NaturalClasses>"))
+        .replacen(
+            "<Stratum characterDefinitionTable=\"t1\"",
+            "<Stratum characterDefinitionTable=\"t1\" phonologicalRules=\"prP\"",
+            1,
+        );
+    assert!(
+        x.contains("phonologicalRules=\"prP\""),
+        "phonology not attached"
+    );
+    let grammar: &'static Grammar = Box::leak(Box::new(pg_grammar::load(&x).unwrap()));
+    let morpher = Morpher::new(grammar, 2_000_000);
+    let mut meter = BuildMeter::default_limits();
+    let (layers, _) =
+        build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
+    let analyzer = CascadeAnalyzer::new(layers);
+    let mut pinned = 0;
+    for w in ["tak", "ta"] {
+        if analyzer
+            .analyze(grammar, &morpher, w)
+            .proposal
+            .rules
+            .contains(&MRuleId(0))
+        {
+            pinned += 1;
+        }
+    }
+    assert_eq!(pinned, 0, "rule 0 pinned on a bare root");
+    assert!(agree(&x, &word_refs) >= 2);
+}
+
 /// Prints precision for the bound-2 and full reduplication rules too (informational).
 #[test]
 fn free_copy_precision_is_measured_for_every_bound() {
