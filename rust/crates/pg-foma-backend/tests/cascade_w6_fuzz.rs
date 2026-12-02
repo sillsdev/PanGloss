@@ -731,3 +731,135 @@ fn an_alpha_bound_in_the_environment_is_not_pinned_to_the_input_segment() {
     }
     assert!(tested >= 3, "{tested} tested; skipped {skipped:#?}");
 }
+
+// Conformance grammars: the cascade against plain HC, end to end.
+
+#[derive(Default, Debug)]
+struct ConformanceTally {
+    admitted: usize,
+    with_rules: usize,
+    refused: usize,
+    /// Grammars `check_all` admitted and the build then refused by a named construct.
+    named_refusals: Vec<String>,
+    /// Build failures with no named construct: the bug class.
+    build_errors: Vec<String>,
+    words: usize,
+    lost: Vec<String>,
+    extra: Vec<String>,
+    incomplete: Vec<String>,
+}
+
+/// Grammars whose label contains `filter` against HC on the words HC finishes, `word_cap` words each.
+fn conformance_against_hc(filter: Option<&str>, word_cap: Option<usize>) -> ConformanceTally {
+    let mut t = ConformanceTally::default();
+    for f in
+        pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
+    {
+        let label = f.label();
+        if filter.is_some_and(|x| !label.contains(x)) {
+            continue;
+        }
+        let wy = f.load_words_yaml();
+        if wy.expect_crash || wy.budget_ms.is_some() {
+            continue;
+        }
+        let Ok(g) = pg_grammar::load(&f.load_grammar_xml()) else {
+            continue;
+        };
+        let grammar: &'static Grammar = Box::leak(Box::new(g));
+        if !check_all(grammar, false).is_empty() {
+            t.refused += 1;
+            continue;
+        }
+        let mut meter = BuildMeter::default_limits();
+        let (layers, acct) = match build_cascade(grammar, false, &mut meter) {
+            Ok(x) => x,
+            Err(e @ BuildError::Refused(_)) => {
+                t.named_refusals.push(format!("{label}: {}", e.text()));
+                continue;
+            }
+            Err(e) => {
+                t.build_errors.push(format!("{label}: {}", e.text()));
+                continue;
+            }
+        };
+        t.admitted += 1;
+        t.with_rules += usize::from(!acct.placed_prules.is_empty());
+        let analyzer = CascadeAnalyzer::new(layers);
+        let morpher = Morpher::new(grammar, 2_000_000);
+        for w in wy.words.iter().take(word_cap.unwrap_or(usize::MAX)) {
+            let want = hc::parse(&morpher, grammar, &w.word);
+            if want.status != Status::Complete {
+                continue;
+            }
+            t.words += 1;
+            let got = analyzer.analyze(grammar, &morpher, &w.word);
+            if got.status != CascadeStatus::Complete {
+                t.incomplete
+                    .push(format!("{label} {:?}: {:?}", w.word, got.status));
+                continue;
+            }
+            let analyses: Vec<_> = got.analyses.into_iter().map(|(a, _, _)| a).collect();
+            let got = outcome_of(grammar, Status::Complete, &analyses);
+            if got.multiset != want.multiset {
+                let missing = want
+                    .multiset
+                    .iter()
+                    .filter(|m| !got.multiset.contains(m))
+                    .count();
+                let line = format!(
+                    "{label} {:?}: hc={} cascade={}",
+                    w.word,
+                    want.multiset.len(),
+                    got.multiset.len()
+                );
+                if missing > 0 {
+                    t.lost.push(line);
+                } else {
+                    t.extra.push(line);
+                }
+            }
+        }
+    }
+    t
+}
+
+fn assert_conformance_clean(t: &ConformanceTally) {
+    assert!(t.build_errors.is_empty(), "{:#?}", t.build_errors);
+    assert!(t.lost.is_empty(), "{:#?}", t.lost);
+    assert!(t.extra.is_empty(), "{:#?}", t.extra);
+    assert!(t.incomplete.is_empty(), "{:#?}", t.incomplete);
+}
+
+#[test]
+fn a_featureless_literal_target_rule_builds_and_matches_hc() {
+    let t = conformance_against_hc(Some("edge-cases/featureless-target"), None);
+    assert_eq!(t.admitted + t.refused + t.named_refusals.len(), 1, "{t:?}");
+    assert_conformance_clean(&t);
+}
+
+/// `check_all` admits it, since the bundle closure is only counted during the build, which then refuses by name.
+#[test]
+fn a_quantified_alpha_rule_whose_closure_is_over_the_bound_is_refused_by_name() {
+    let t = conformance_against_hc(Some("edge-cases/quantified-alpha-bounded-ltr-left"), None);
+    assert_eq!(t.admitted, 0, "{t:?}");
+    assert!(t.build_errors.is_empty(), "{:#?}", t.build_errors);
+    match (t.refused, t.named_refusals.as_slice()) {
+        (1, []) => {}
+        (0, [one]) => assert!(one.contains("phonology rule shape"), "{one}"),
+        _ => panic!("{t:?}"),
+    }
+}
+
+/// Six words per admitted grammar; set `PG_W6_CONFORMANCE_FULL=1` for every word.
+#[test]
+fn the_cascade_agrees_with_plain_hc_on_the_conformance_grammars() {
+    let full = std::env::var_os("PG_W6_CONFORMANCE_FULL").is_some();
+    let t = conformance_against_hc(None, if full { None } else { Some(6) });
+    println!(
+        "admitted={} with_rules={} refused={} named_refusals={:?} words={}",
+        t.admitted, t.with_rules, t.refused, t.named_refusals, t.words
+    );
+    assert!(t.admitted >= 50 && t.with_rules >= 20, "{t:?}");
+    assert_conformance_clean(&t);
+}
