@@ -658,7 +658,7 @@ function Get-ExampleFeaturePackages {
         }
     }
 }
-$script:ClippyGatedFeatures = @('pg-cli/cost-calibration')
+$script:ClippyGatedFeatures = @('pg-cli/cost-calibration', 'pg-cli/foma-tools')
 function Get-ClippyInvocation {
     <#
       .DESCRIPTION
