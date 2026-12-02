@@ -33,6 +33,7 @@ machine:edge-cases/compound-after-an-insertion-keeps-the-bare-node	TunedSurfaceP
 machine:edge-cases/compound-allomorph-identity	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/compound-max-applications	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/compound-nonhead-stem-name	TunedSurfaceProbed	oracle_exact
+machine:edge-cases/compound-output-inflection-class	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/compounding-breadth	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/compounding-non-recursive	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/convergent-affix-multiple-application	TunedSurfaceProbed	oracle_exact
@@ -127,6 +128,8 @@ machine:edge-cases/right-to-left-bounded-quantifier-rewrite	TunedSurfaceProbed	o
 machine:edge-cases/right-to-left-metathesis-reversal	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/right-to-left-segments-environment	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/root-required-environment-after-epenthesis-before-suffix	TunedSurfaceProbed	oracle_exact
+machine:edge-cases/same-form-allomorphs-by-class	TunedSurfaceProbed	oracle_exact
+machine:edge-cases/same-form-allomorphs-by-environment	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/shared-template-unconstrained-suffix	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/simultaneous-expansion-terminates	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/simultaneous-feeding	TunedSurfaceProbed	refused
@@ -153,6 +156,7 @@ machine:edge-cases/spelling-coverage-copy-slots-completed	TunedSurfaceProbed	ora
 machine:edge-cases/spelling-coverage-copy-slots-one	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/spelling-coverage-copy-slots-reversed	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/standalone-combining-mark	TunedSurfaceProbed	oracle_exact
+machine:edge-cases/stem-name-multi-feature-region	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/stem-name-restricted-root-allomorph	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/strrep-identity	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/strrep-rewrite-unapplication	TunedSurfaceProbed	oracle_exact
