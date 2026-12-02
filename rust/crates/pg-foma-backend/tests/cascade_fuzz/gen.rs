@@ -44,11 +44,16 @@ impl Plan {
         let mut features = FeatureSet::new();
         let primary = Feature::ALL[normal_index % Feature::ALL.len()];
         features.insert(primary);
-        // These switches fall out of the in-bound set when mixed, so they are drawn alone.
+        // These switches fall out of the in-bound set when mixed, so they are drawn alone (reduplication on three rounds in four).
+        let redup_round = (normal_index / Feature::ALL.len()) % 4 != 3;
         let alone = matches!(
             primary,
             Feature::Circumfix | Feature::MaxAppsTwo | Feature::TwoNullAffixesOneZone
-        );
+        ) || (redup_round
+            && matches!(
+                primary,
+                Feature::PartialReduplication | Feature::FullReduplication
+            ));
         for _ in 0..if alone { 0 } else { rng.below(3) } {
             features.insert(*rng.pick(&Feature::ALL));
         }
