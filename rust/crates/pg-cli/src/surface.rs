@@ -52,7 +52,8 @@ fn dispatch(
     args: &[String],
     f: fn(&[String]) -> Result<(), String>,
 ) -> ExitCode {
-    crate::cli_error::finish(name, args, f(args))
+    let handler_args = crate::cli_error::without_failure_json(name, args);
+    crate::cli_error::finish(name, args, f(&handler_args))
 }
 
 fn dispatch_analyze_text(args: &[String]) -> ExitCode {
@@ -406,6 +407,7 @@ pub(crate) fn run_describe(args: &[String]) -> ExitCode {
 }
 
 const ANALYZE_TEXT_FLAGS: &[FlagSpec] = &[
+    crate::cli_error::FAILURE_JSON_FLAG,
     FlagSpec { name: "--word-mem-cap-mib", takes_value: true, summary: "counted MiB of retained per-word parser state (default 100; 0 unbounded)" },
     FlagSpec {
         name: "--profile",
@@ -456,6 +458,7 @@ const ANALYZE_TEXT_FLAGS: &[FlagSpec] = &[
 ];
 
 const BATCH_FLAGS: &[FlagSpec] = &[
+    crate::cli_error::FAILURE_JSON_FLAG,
     out("the batch TSV path (default stdout); --start resumes by appending to it, so it needs --out"),
     crate::diagnostic::FLAGS[0],
     crate::diagnostic::FLAGS[1],
@@ -643,6 +646,7 @@ const WHY_NOT_FLAGS: &[FlagSpec] = &[
 ];
 
 const GENERATE_FLAGS: &[FlagSpec] = &[
+    crate::cli_error::FAILURE_JSON_FLAG,
     FlagSpec {
         name: "--request",
         takes_value: true,
@@ -784,11 +788,13 @@ const PARSE_FLAGS: &[FlagSpec] = &[
 ];
 
 const IMPORT_FLAGS: &[FlagSpec] = &[
+    crate::cli_error::FAILURE_JSON_FLAG,
     out("write the snapshot JSON to this path (default stdout)"),
     crate::diagnostics_out::FLAG,
 ];
 
 const PHONOLOGY_EXAMPLES_FLAGS: &[FlagSpec] = &[
+    crate::cli_error::FAILURE_JSON_FLAG,
     out("write the result JSON to this path (default stdout)"),
     crate::diagnostics_out::FLAG,
 ];
@@ -860,6 +866,7 @@ const SCREEN_FLAGS: &[FlagSpec] = &[
 ];
 #[cfg(feature = "foma-tools")]
 const FST_HEALTH_FLAGS: &[FlagSpec] = &[
+    crate::cli_error::FAILURE_JSON_FLAG,
     out("write the health JSON to this path (default stdout)"),
     FlagSpec {
         name: "--fst-strategy",
@@ -995,6 +1002,7 @@ const FST_VERIFY_FLAGS: &[FlagSpec] = &[
 ];
 
 const GRAMMAR_HEALTH_FLAGS: &[FlagSpec] = &[
+    crate::cli_error::FAILURE_JSON_FLAG,
     out("write the health JSON to this path (default stdout)"),
     #[cfg(feature = "foma-tools")]
     FlagSpec {
@@ -1136,6 +1144,7 @@ const PLAN_DIAGRAM_FLAGS: &[FlagSpec] = &[
 
 #[cfg(all(feature = "foma-tools", feature = "developer-tools"))]
 const MAKE_REPORT_FLAGS: &[FlagSpec] = &[
+    crate::cli_error::FAILURE_JSON_FLAG,
     out("write the markdown report to this path (default stdout)"),
     FlagSpec {
         name: "--pack",
@@ -1156,6 +1165,7 @@ const MAKE_REPORT_FLAGS: &[FlagSpec] = &[
 ];
 #[cfg(all(feature = "foma-tools", not(feature = "developer-tools")))]
 const MAKE_REPORT_FLAGS: &[FlagSpec] = &[
+    crate::cli_error::FAILURE_JSON_FLAG,
     out("write the markdown report to this path (default stdout)"),
     FlagSpec {
         name: "--pack",
@@ -1171,6 +1181,7 @@ const MAKE_REPORT_FLAGS: &[FlagSpec] = &[
 ];
 
 const STATS_CACHE_FLAGS: &[FlagSpec] = &[
+    crate::cli_error::FAILURE_JSON_FLAG,
     FlagSpec {
         name: "--cache",
         takes_value: true,
@@ -1263,6 +1274,7 @@ const STATS_FLAGS: &[FlagSpec] = &[
 
 #[cfg(feature = "foma-tools")]
 const RECIPE_OPTIMIZE_FLAGS: &[FlagSpec] = &[
+    crate::cli_error::FAILURE_JSON_FLAG,
     out("the directory the search writes its report and artifacts to (required)"),
     FlagSpec {
         name: "--seed",
@@ -1354,6 +1366,7 @@ const COST_COMPARE_FLAGS: &[FlagSpec] = &[FlagSpec {
 
 #[cfg(feature = "cost-calibration")]
 const COST_CALIBRATE_FLAGS: &[FlagSpec] = &[
+    crate::cli_error::FAILURE_JSON_FLAG,
     FlagSpec {
         name: "--words",
         takes_value: true,

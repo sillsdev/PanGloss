@@ -56,7 +56,7 @@ goes to stderr.
 ## Flags and errors
 
 `--morphemes sets` is refused with the typed error `not_implemented` (exit 1) before any row is
-written; it is never ignored. A failure is also a `pangloss.error` document (`code`, `message`, `hint?`, `detail?`) written to `--summary-out` once the output paths are known safe, and printed on stdout under `--json`; stderr carries the same line. Error codes: `usage`, `grammar_load_failed`, `bad_request`,
+written; it is never ignored. A failure is also a `pangloss.error` document (`code`, `message`, `hint?`, `detail?`) written to `--summary-out` once the output paths are known safe, and printed on stdout under `--json` (a usage error found before the paths are known is on stdout only: no path is yet safe to write); stderr carries the same line. Error codes: `usage`, `grammar_load_failed`, `bad_request`,
 `not_implemented`, `output_unwritable`, `internal`; exit codes are the shared table in
 [error.md](error.md). The rows are bounded by the input: one per line.
 

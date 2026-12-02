@@ -435,3 +435,54 @@ fn readings_histogram_usage_errors_are_error_documents() {
     assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
     assert_eq!(error_document(&out, "readings-histogram")["code"], "usage");
 }
+
+/// The commands whose failures have another structured channel: `serve` reports a `fatal` line, and `fst-verify` spells `--json` as `--report-out`.
+const OWN_FAILURE_CHANNEL: &[&str] = &["serve", "fst-verify"];
+
+#[test]
+fn every_command_declares_a_bare_json_flag_for_its_failures() {
+    let described = describe();
+    for c in described["commands"].as_array().unwrap() {
+        let name = c["name"].as_str().unwrap();
+        if c["hidden"] == true || OWN_FAILURE_CHANNEL.contains(&name) {
+            continue;
+        }
+        let bare_json = c["flags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["name"] == "--json" && f["takes_value"] == false);
+        assert!(bare_json, "{name} declares no bare --json");
+    }
+}
+
+/// #678: a usage error found before any output path is known is a `pangloss.error` document on stdout under `--json`, for every command, and the command never sees the flag.
+#[test]
+fn a_usage_error_before_any_output_path_is_a_document_for_every_command() {
+    let described = describe();
+    for c in described["commands"].as_array().unwrap() {
+        let name = c["name"].as_str().unwrap();
+        if c["hidden"] == true || OWN_FAILURE_CHANNEL.contains(&name) {
+            continue;
+        }
+        let out = run(&[name, "--no-such-flag-zz", "--json"]);
+        assert_eq!(out.status.code(), Some(2), "{name}: {}", stderr(&out));
+        let doc = error_document(&out, name);
+        assert_eq!(doc["code"], "usage", "{name}");
+        assert_eq!(doc["message"], "unknown flag --no-such-flag-zz", "{name}");
+    }
+}
+
+#[test]
+fn batch_prints_its_failure_document_under_json_and_stays_silent_without_it() {
+    let missing = ["batch", "no-such-grammar.xml", "no-such-words.txt"];
+    let with = run(&[&missing[..], &["--json"]].concat());
+    assert_eq!(with.status.code(), Some(1), "{}", stderr(&with));
+    assert_eq!(
+        error_document(&with, "batch")["code"],
+        "grammar_load_failed"
+    );
+    let without = run(&missing);
+    assert_eq!(without.status.code(), Some(1));
+    assert!(stdout(&without).is_empty());
+}

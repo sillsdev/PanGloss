@@ -71,6 +71,8 @@ mod serve_ready_diagnostics;
 #[cfg(target_os = "linux")]
 #[path = "../stats_memory.rs"]
 mod stats_memory;
+#[path = "../stderr_lines_have_codes.rs"]
+mod stderr_lines_have_codes;
 
 #[path = "../underdefined_measurement_integrity_gate.rs"]
 mod underdefined_measurement_integrity_gate;

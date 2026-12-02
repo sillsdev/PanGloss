@@ -15,7 +15,9 @@ Every `pangloss` command exits by one table, and a command that takes `--json` p
 
 ## The error document (`pangloss.error`, version 1)
 
-With `--json` on a command that has a bare `--json` flag, a failure prints exactly one JSON document on stdout, then exits per the table. The same text still goes to stderr. Without `--json`, stdout is empty and stderr is the only output.
+With `--json`, a failure prints exactly one JSON document on stdout, then exits per the table. The same text still goes to stderr. Without `--json`, stdout is empty and stderr is the only output. Every command declares the bare flag except `serve`, which reports a `fatal` line, and `fst-verify`, whose report goes to `--report-out`. On a command whose output is not an answer document (`batch`, `generate`, `import` and the rest) `--json` means only this and the handler never sees it; a failure after rows were already written to stdout puts the document last.
+
+A usage error is found before any output path is known, so no file can safely hold its document: stdout under `--json` is the one place a script or MCP caller gets it. `screen` also writes the document to `--summary-out` once the paths are valid. A failure before a command name is known (`pangloss bogus`, no command) has no command to put in the document and is stderr only.
 
 ```json
 {"type":"error","schema":"pangloss.error","schemaVersion":1,"command":"why-not","code":"usage","message":"unknown flag --bogus","hint":"run `pangloss why-not --help` for usage"}

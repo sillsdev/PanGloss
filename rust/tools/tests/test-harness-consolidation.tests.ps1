@@ -324,6 +324,7 @@ $crateSpecs = @(
             'skills_never_instruct_bare_cargo.rs'
             'slotted_suffix_left_environment.rs'
             'stats_manifest_roundtrip.rs'
+            'stderr_lines_have_codes.rs'
             'stats_memory.rs'
             'underdefined_measurement_integrity_gate.rs'
             'underdefined_stored_keys_gate.rs'

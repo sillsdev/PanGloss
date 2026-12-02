@@ -205,3 +205,23 @@ fn json_prints_the_error_document_on_stdout() {
     assert_eq!(doc["schema"], "pangloss.error");
     assert_eq!(doc["code"], "not_implemented");
 }
+
+#[test]
+fn a_usage_error_before_the_output_paths_are_known_is_a_document_on_stdout_under_json() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("grammar.xml"), GRAMMAR).unwrap();
+    std::fs::write(dir.path().join("words.tsv"), "kat\n").unwrap();
+    let o = Command::new(BIN)
+        .arg("screen")
+        .arg(dir.path().join("grammar.xml"))
+        .arg(dir.path().join("words.tsv"))
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2));
+    let doc: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(doc["schema"], "pangloss.error");
+    assert_eq!(doc["code"], "usage");
+    assert!(doc["message"].as_str().unwrap().contains("--summary-out"));
+    assert!(!dir.path().join("rows.jsonl").exists());
+}
