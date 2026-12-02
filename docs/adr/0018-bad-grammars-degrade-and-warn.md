@@ -50,7 +50,7 @@ machine #665 (drop and warn instead of throwing) and FieldWorks LT-22930 (add th
 
 ### Conformance
 
-A drop changes analyses only for a grammar that has a bad reference, so no suite grammar covers it today. Fixtures follow under #686, once fpc `dup-representation-warn` is re-derived. Per CLAUDE.md, an analysis change needs a fixture; the unit tests in #684 do not replace it.
+A drop changes analyses only for a grammar that has a bad reference, so no suite grammar covers it today. Fixtures follow under #686, once fpc `dup-representation-warn` is re-derived. Per CLAUDE.md, an analysis change needs a fixture; the unit tests in #684 do not replace it. The owner approved landing #684 ahead of its fixture on 2026-12-02, because only grammars with bad data change.
 
 ## Remaining refusal paths
 
