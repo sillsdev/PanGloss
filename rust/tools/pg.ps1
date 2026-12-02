@@ -497,18 +497,28 @@ if ($targetDir) {
     }
 }
 
-$usedSccache = if (-not $NoSccache) { Use-Sccache } else { $false }
+$sccacheSkip = if ($NoSccache) { $null } else { Get-SccacheSkipReason -TargetDir $targetDir }
+$usedSccache = if (-not $NoSccache -and -not $sccacheSkip) { Use-Sccache } else { $false }
 $sccacheHealth = if ($usedSccache) {
     Test-SccacheHealth
+} elseif ($sccacheSkip) {
+    [PSCustomObject]@{ State = 'skipped'; Ok = $true; Detail = $sccacheSkip }
 } elseif ($NoSccache) {
     [PSCustomObject]@{ State = 'disabled'; Ok = $true; Detail = 'disabled via -NoSccache' }
 } else {
     [PSCustomObject]@{ State = 'not-installed'; Ok = $true; Detail = 'sccache not found on PATH -- this worktree compiles every dependency itself; install sccache once per machine (docs/development/agent-build-loop.md, Sharing build output across worktrees)' }
 }
-if ($usedSccache -and -not $sccacheHealth.Ok) {
-    Write-Host "[pg] sccache is installed but unhealthy: $($sccacheHealth.Detail)" -ForegroundColor Red
-    Write-Host '[pg] recovery: fix sccache (check SCCACHE_DIR permissions / disk space), or pass -NoSccache for the documented no-cache emergency mode.' -ForegroundColor Yellow
-    exit $script:ExitCodeCacheUnavailable
+if ($usedSccache) {
+    $skip = Get-SccacheSkipReason -TargetDir $targetDir -Health $sccacheHealth
+    if ($skip) {
+        # Fall back to a plain build: one warning, and no wrapper left for cargo to invoke.
+        Write-Host "[pg] warning: building without sccache -- $skip (fix SCCACHE_DIR permissions / disk space to get shared dependency caching back)" -ForegroundColor Yellow
+        Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
+        $usedSccache = $false
+        $sccacheHealth = [PSCustomObject]@{ State = 'skipped'; Ok = $true; Detail = $skip }
+    }
+} elseif ($sccacheSkip) {
+    Write-Host "[pg] warning: building without sccache -- $sccacheSkip" -ForegroundColor Yellow
 }
 
 # Must come after the health check (starts the daemon) and before cargo runs (priority is inherited at spawn).

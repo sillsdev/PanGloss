@@ -111,3 +111,5 @@ Setting up sccache on Linux: install a release binary onto PATH (`sccache` 0.20.
 for every worktree of the user, capped at a tenth of the free space (20-150 GB). Keep the target
 directory on a local filesystem: on a 9p mount (`/mnt/g`) sccache fails with
 `failed to set permissions for file ... No such file or directory` while restoring a hit.
+pg.ps1 therefore builds without sccache, with one warning, when the target is under `/mnt/<drive>/` or
+the sccache probe fails; it no longer exits 13 for that.

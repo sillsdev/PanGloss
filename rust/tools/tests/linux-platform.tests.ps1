@@ -494,6 +494,39 @@ Committed_AS:   2048 kB
         }
     }
 
+    Test-Case 'sccache is skipped with a reason, never a failure, for a 9p target or an unhealthy probe' {
+        Assert-LinuxAdapterReady
+        Assert-True ($null -ne (Get-Command Get-SccacheSkipReason -CommandType Function -ErrorAction SilentlyContinue)) '_common.ps1 must expose Get-SccacheSkipReason'
+        Assert-True ($null -ne (Get-SccacheSkipReason -TargetDir '/mnt/g/pg714/A' -Platform Linux)) 'a /mnt/<drive> target must skip sccache'
+        Assert-True ($null -eq (Get-SccacheSkipReason -TargetDir '/home/u/target' -Platform Linux)) 'an ext4 target keeps sccache'
+        Assert-True ($null -eq (Get-SccacheSkipReason -TargetDir '/mntx/target' -Platform Linux)) 'only /mnt/<drive>/ paths count as 9p'
+        $bad = [PSCustomObject]@{ State = 'broken'; Ok = $false; Detail = 'show-stats exited 1' }
+        Assert-True ((Get-SccacheSkipReason -TargetDir '/home/u/target' -Health $bad -Platform Linux) -match 'unhealthy') 'an unhealthy probe must skip sccache'
+        $good = [PSCustomObject]@{ State = 'ok'; Ok = $true; Detail = '' }
+        Assert-True ($null -eq (Get-SccacheSkipReason -TargetDir '/home/u/target' -Health $good -Platform Linux)) 'a healthy probe keeps sccache'
+        $pgText = Get-Content -LiteralPath (Join-Path $toolRoot 'pg.ps1') -Raw
+        Assert-False ($pgText -match 'ExitCodeCacheUnavailable') 'pg.ps1 must not fail the build on an unhealthy sccache'
+    }
+
+    Test-Case 'Linux sccache default dir honours XDG_CACHE_HOME, ignores a relative one, and tolerates HOME unset' {
+        Assert-LinuxAdapterReady
+        $o = @{ h = $env:HOME; x = $env:XDG_CACHE_HOME; d = $env:SCCACHE_DIR; r = $env:PANGLOSS_CARGO_CACHE_ROOT; s = $env:SCCACHE_CACHE_SIZE; w = $env:RUSTC_WRAPPER }
+        try {
+            $env:SCCACHE_DIR = $null; $env:PANGLOSS_CARGO_CACHE_ROOT = $null; $env:SCCACHE_CACHE_SIZE = '5G'
+            $env:HOME = '/home/fixture'; $env:XDG_CACHE_HOME = '/xdg/cache'
+            [void](Use-Sccache -CommandResolver { 'fake' } -DirectoryCreator { param([string]$Path) })
+            Assert-Equal '/xdg/cache/sccache' $env:SCCACHE_DIR 'an absolute XDG_CACHE_HOME wins'
+            $env:SCCACHE_DIR = $null; $env:XDG_CACHE_HOME = 'relative/cache'
+            [void](Use-Sccache -CommandResolver { 'fake' } -DirectoryCreator { param([string]$Path) })
+            Assert-Equal '/home/fixture/.cache/sccache' $env:SCCACHE_DIR 'a relative XDG_CACHE_HOME falls back to HOME'
+            $env:SCCACHE_DIR = $null; $env:XDG_CACHE_HOME = $null; $env:HOME = $null
+            [void](Use-Sccache -CommandResolver { 'fake' } -DirectoryCreator { param([string]$Path) })
+            Assert-True ([string]::IsNullOrEmpty($env:SCCACHE_DIR)) 'with HOME unset sccache keeps its own default'
+        } finally {
+            $env:HOME = $o.h; $env:XDG_CACHE_HOME = $o.x; $env:SCCACHE_DIR = $o.d; $env:PANGLOSS_CARGO_CACHE_ROOT = $o.r; $env:SCCACHE_CACHE_SIZE = $o.s; $env:RUSTC_WRAPPER = $o.w
+        }
+    }
+
     Test-Case 'Finite host cgroup proof report names host-owned scheduling without Windows priority claims' {
         Assert-LinuxAdapterReady
         $proof = [PSCustomObject]@{ Ok = $true; MemoryBounded = $true; EffectiveMemoryCapBytes = 4194304; Detail = 'fixture host cgroup' }

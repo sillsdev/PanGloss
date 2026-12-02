@@ -1739,6 +1739,22 @@ function Write-TargetOwnership {
 
 # --- sccache health ---
 
+function Get-SccacheSkipReason {
+    <#
+      .DESCRIPTION
+      Why this build should run without sccache even though it is on by default, or $null to use it.
+      sccache is an optimisation shared across worktrees, so a target it cannot serve (a Windows drive
+      mounted into WSL over 9p, where restoring a hit fails) or a probe that fails must cost one warning,
+      not the build. An explicit -NoSccache is handled by the caller.
+    #>
+    param([string]$TargetDir, $Health = $null, [string]$Platform = $global:PanGlossPlatformAdapter.Platform)
+    if ($Platform -eq 'Linux' -and $TargetDir -match '^/mnt/[A-Za-z](/|$)') {
+        return "target dir '$TargetDir' is on a 9p Windows mount where sccache cannot restore hits"
+    }
+    if ($Health -and -not $Health.Ok) { return "sccache is installed but unhealthy: $($Health.Detail)" }
+    return $null
+}
+
 function Test-SccacheHealth {
     <#
       .DESCRIPTION
