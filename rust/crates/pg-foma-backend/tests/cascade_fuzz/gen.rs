@@ -749,8 +749,8 @@ impl<'a> Builder<'a> {
                 interior = true;
                 feats.extend([Feature::ModifyLast, Feature::Modify]);
                 let (rest, last) = (self.next("rest"), self.next("last"));
-                let cc = self.class(Role::Cons, &mut feats);
-                let image = self.class(Role::Fric, &mut feats);
+                let cc = self.class(Role::Vowel, &mut feats);
+                let image = self.class(Role::BackVowel, &mut feats);
                 self.sub(
                     &format!("{}{}", seq_star(&rest, "ncAny"), seq_one(&last, &cc)),
                     &ia,
@@ -1605,13 +1605,13 @@ impl Builder<'_> {
                 let interior = matches!(
                     f,
                     Feature::Infix
-                    | Feature::BoundedTruncation
-                    | Feature::Reordering
-                    | Feature::RedupBetween
-                    | Feature::RedupBeforeSource
-                    | Feature::RedupInInteriorRule
-                    | Feature::RedupModify
-                    | Feature::ModifyLast
+                        | Feature::BoundedTruncation
+                        | Feature::Reordering
+                        | Feature::RedupBetween
+                        | Feature::RedupBeforeSource
+                        | Feature::RedupInInteriorRule
+                        | Feature::RedupModify
+                        | Feature::ModifyLast
                 );
                 let s = if interior && self.private_row_shape() {
                     1

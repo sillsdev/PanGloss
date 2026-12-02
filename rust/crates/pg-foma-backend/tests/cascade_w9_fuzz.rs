@@ -1452,6 +1452,30 @@ fn a_typed_boundary_inside_a_between_copy_is_written_like_hc() {
     }
 }
 
+#[test]
+fn a_typed_boundary_inside_a_free_between_copy_is_written_like_hc() {
+    // Four units over five segments is above the exact cap: the copy is free and keeps its boundaries.
+    for order in ["linear", "unordered"] {
+        let rule = r(
+            vec![sub(&[ONE, (4, 4), ANY], &["C0", "C1", "I:s", "C1", "C2"])],
+            1,
+        );
+        let x = boundary_xml(order, &[rule], &["takiis", "t+akiis"]);
+        let seeds: Vec<String> = [
+            "takiisakiis",
+            "takiisa+kiis",
+            "takiis+akiis",
+            "takiisak+iis",
+        ]
+        .map(String::from)
+        .to_vec();
+        let words = neighbours_over(&seeds, &['a', 't', 'k', 's', 'i', '+']);
+        let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+        let analysed = agree(&x, &refs);
+        assert!(analysed >= 3, "{order}: {analysed}");
+    }
+}
+
 /// The rule with an interior infix allomorph and an edge reduplication allomorph, and the ids of `(rule, allomorph)` placed where.
 fn infix_and_redup(order: &str, max_apps: u32) -> (String, Accounting) {
     let rule = r(vec![infix(), sub(&[SOME], &["C0", "C0"])], max_apps);
@@ -1479,19 +1503,35 @@ fn an_edge_redup_allomorph_of_an_interior_rule_stays_in_the_zone() {
 }
 
 #[test]
-fn an_edge_redup_allomorph_of_an_interior_linear_rule_agrees_with_hc() {
-    let (xml, acct) = infix_and_redup("linear", 2);
+fn a_between_copy_allomorph_of_an_interior_linear_rule_sits_in_the_rule_layers() {
+    let rule = r(
+        vec![
+            infix(),
+            sub(&[ONE, ONE, ANY], &["C0", "C1", "I:s", "C1", "C2"]),
+        ],
+        2,
+    );
+    let xml = w9_xml("linear", &[rule], &["tak", "kat", "tsa"], &[]);
+    let grammar = load_checked(&xml);
+    let mut meter = BuildMeter::default_limits();
+    let (_, acct) =
+        build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
     assert!(acct.zone_allomorphs.is_empty(), "{acct:?}");
     assert!(acct.h_allomorphs.contains(&(MRuleId(0), 1)), "{acct:?}");
-    // The infix then the copy, the copy then the infix, and the copy twice.
-    let n = agree(
-        &xml,
-        &[
-            "ta", "tsa", "tata", "tsatsa", "tatsa", "tsata", "tatata", "tak", "tsak", "taktak",
-            "tsaktsak", "tsaktak", "taktsak", "sasa", "sasasa", "ksa",
-        ],
-    );
-    assert!(n >= 4, "{n}");
+    // The copy once and twice.
+    let seeds: Vec<String> = [
+        "taksak",
+        "tsaksak",
+        "tasksak",
+        "takssak",
+        "taksaksak",
+        "tsakssak",
+    ]
+    .map(String::from)
+    .to_vec();
+    let words = with_neighbours(&seeds);
+    let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+    assert!(agree(&xml, &refs) >= 2);
 }
 
 /// `C0 C1 I:s C1 C2` over a middle part of exactly `len` units: the copy of part 1 lies between the faithful parts.

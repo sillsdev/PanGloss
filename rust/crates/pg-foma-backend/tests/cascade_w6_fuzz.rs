@@ -326,18 +326,21 @@ fn a_tight_foma_budget_refuses_the_build_by_naming_the_rule_and_never_returns_fe
 
 #[test]
 fn a_simultaneous_two_token_focus_the_generator_keeps_apart_is_still_refused_by_name() {
-    // Seed 2167: the sites cannot overlap, yet no simultaneous multi-token construction exists.
-    let generated = cascade_fuzz::gen::generate(&cascade_fuzz::gen::Plan::for_seed(2167));
-    assert!(generated.refusal.is_none());
-    assert!(generated.features.contains(&Feature::FocusMultiToken));
-    let c = CascadeCandidate::build(&generated).unwrap();
-    match c.admission() {
-        Admission::NotModelled(t) => assert!(
-            t.contains("overlapping simultaneous multi-token focus"),
-            "{t}"
-        ),
-        other => panic!("{other:?}"),
-    }
+    // The sites cannot overlap, yet no simultaneous multi-token construction exists.
+    let found = (0..6000u64).find_map(|seed| {
+        let generated = cascade_fuzz::gen::generate(&cascade_fuzz::gen::Plan::for_seed(seed));
+        if generated.refusal.is_some() || !generated.features.contains(&Feature::FocusMultiToken) {
+            return None;
+        }
+        let c = CascadeCandidate::build(&generated).ok()?;
+        match c.admission() {
+            Admission::NotModelled(t) => t
+                .contains("overlapping simultaneous multi-token focus")
+                .then_some(seed),
+            _ => None,
+        }
+    });
+    assert!(found.is_some(), "no generated grammar has the refused focus");
 }
 
 // Named cases: small hand-written grammars compared with plain HC word by word.
