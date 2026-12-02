@@ -216,8 +216,14 @@ fn read_net(
     };
     let mut symbol: std::collections::HashMap<i32, u32> = Default::default();
     let mut named = BTreeSet::new();
+    let mut scratch = BTreeSet::new();
     for s in &net.sigma {
         if s.number <= IDENTITY {
+            continue;
+        }
+        // The replace compiler's unchanged-insertion marker stays in sigma after its arcs are erased.
+        if s.symbol == "@PG_OPTIONAL_INSERTION@" {
+            scratch.insert(s.number);
             continue;
         }
         let mut chars = s.symbol.chars();
@@ -249,6 +255,15 @@ fn read_net(
                 continue;
             }
             let (i, o, to) = (i32::from(a.r#in), i32::from(a.out), a.target as usize);
+            if scratch.contains(&i) {
+                // The marker is not a token, so an arc that reads it never fires on a real string.
+                continue;
+            }
+            if scratch.contains(&o) {
+                return Err(bad(
+                    "an insertion marker survives on an arc output".to_owned()
+                ));
+            }
             let mut class = |sk: &mut Skeleton, out: Output| -> Result<(), BuildError> {
                 let id = match other_id {
                     Some(id) => id,

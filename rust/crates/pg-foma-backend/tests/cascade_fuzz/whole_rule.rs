@@ -1,4 +1,4 @@
-//! HC single-rule synthesis against the W6 joint nets, by apply-down: set PG_W6_WHOLE_RULE_FULL=1 for the full run.
+//! HC single-rule synthesis against the W6 joint nets, by apply-down: set PG_W6_WHOLE_RULE_FULL=1 for the full run, PG_W6_WHOLE_RULE_XML=<grammar.xml> for one grammar.
 
 use pg_foma::cascade_intersect::phon;
 use pg_foma::cascade_parts::CascadeParts;
@@ -471,6 +471,21 @@ fn whole_rule(g: &Grammar, label: &str, tally: &mut Tally) {
 fn w6_nets_contain_single_rule_synthesis() {
     let mut tally = Tally::default();
     let filter = std::env::var("PG_W6_WHOLE_RULE_GRAMMAR").ok();
+    if let Ok(path) = std::env::var("PG_W6_WHOLE_RULE_XML") {
+        let xml = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let g = pg_grammar::load(&xml).unwrap_or_else(|e| panic!("{path}: {e}"));
+        whole_rule(&g, &path, &mut tally);
+        println!("W6R xml misses={}", tally.net_misses.len());
+        for m in &tally.net_misses {
+            println!("W6R net-miss {m}");
+        }
+        assert!(
+            tally.net_misses.is_empty(),
+            "{} misses",
+            tally.net_misses.len()
+        );
+        return;
+    }
     for f in
         pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
     {
