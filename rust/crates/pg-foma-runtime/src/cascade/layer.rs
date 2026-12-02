@@ -211,9 +211,10 @@ impl LayerScratch {
 pub trait Layer: Sync {
     /// The alphabet size `0..universe`; every layer of one product must agree.
     fn universe(&self) -> u32;
-    /// Eager layers may sit in the pre-pass suffix; a lazy one may not (3.3).
+    /// Eager layers may sit in the pre-pass suffix and are shared across words; a lazy one may not
+    /// be. A layer that does not say it is eager is treated as lazy (fail closed).
     fn is_eager(&self) -> bool {
-        true
+        false
     }
     /// True when some arc carries `edits > 0` (the pre-pass suffix must contain every such layer).
     fn has_edits(&self) -> bool {
@@ -407,6 +408,10 @@ impl NfaLayer {
 impl Layer for NfaLayer {
     fn universe(&self) -> u32 {
         self.universe
+    }
+
+    fn is_eager(&self) -> bool {
+        true
     }
 
     fn has_edits(&self) -> bool {

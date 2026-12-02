@@ -6,18 +6,18 @@ use super::*;
 
 // ---------------------------------------------------------------- random source
 
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 impl Rng {
-    fn next(&mut self) -> u64 {
+    pub(super) fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
-    fn below(&mut self, n: u64) -> u64 {
+    pub(super) fn below(&mut self, n: u64) -> u64 {
         self.next() % n
     }
-    fn chance(&mut self, pct: u64) -> bool {
+    pub(super) fn chance(&mut self, pct: u64) -> bool {
         self.below(100) < pct
     }
 }
@@ -25,13 +25,13 @@ impl Rng {
 // ---------------------------------------------------------------- raw layers
 
 #[derive(Clone, Debug)]
-enum RIn {
+pub(super) enum RIn {
     Eps,
     Tok(u32),
     Class(Vec<u32>),
 }
 #[derive(Clone, Debug)]
-enum ROut {
+pub(super) enum ROut {
     Eps,
     Tok(u32),
     Same,
@@ -39,20 +39,20 @@ enum ROut {
     Image(Vec<u32>),
 }
 #[derive(Clone, Debug)]
-struct RArc {
+pub(super) struct RArc {
     from: u32,
     input: RIn,
     output: ROut,
     to: u32,
     tags: Vec<u32>,
     w: u32,
-    e: u8,
+    pub(super) e: u8,
 }
 #[derive(Clone, Debug)]
-struct RLayer {
+pub(super) struct RLayer {
     n: u32,
     finals: Vec<bool>,
-    arcs: Vec<RArc>,
+    pub(super) arcs: Vec<RArc>,
 }
 
 fn mask(tags: &[u32]) -> u32 {
@@ -60,7 +60,7 @@ fn mask(tags: &[u32]) -> u32 {
 }
 
 impl RLayer {
-    fn build(&self, universe: u32) -> NfaLayer {
+    pub(super) fn build(&self, universe: u32) -> NfaLayer {
         let mut meter = BuildMeter::default_limits();
         let mut b = NfaBuilder::new("test", universe, &mut meter);
         for s in 0..self.n {
@@ -449,7 +449,7 @@ fn gen_layer(rng: &mut Rng, commit: bool, uni: u32) -> RLayer {
     RLayer { n, finals, arcs }
 }
 
-fn gen_instance(rng: &mut Rng, uni: u32) -> Vec<RLayer> {
+pub(super) fn gen_instance(rng: &mut Rng, uni: u32) -> Vec<RLayer> {
     let l = 2 + rng.below(4) as usize;
     let commit = rng.chance(25);
     (0..l)
@@ -1177,7 +1177,7 @@ fn identity_gate_and_wrap_c60_c70_c76() {
 }
 
 /// The lazy-layer scratch: a layer that interns its states per word, behind the same interface.
-struct Lazy<'a>(&'a NfaLayer);
+pub(super) struct Lazy<'a>(pub(super) &'a NfaLayer);
 impl Layer for Lazy<'_> {
     fn universe(&self) -> u32 {
         self.0.universe()

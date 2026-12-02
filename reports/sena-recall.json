@@ -1,0 +1,28 @@
+{
+  "build_ms": 68,
+  "cascade": {
+    "no": 776,
+    "undecided_by_reason": {},
+    "undecided_total": 0,
+    "yes": 3424
+  },
+  "distinct_wordforms": 4200,
+  "grammar": "/home/johnm/work/fst-production-20261103/inputs/main5/sena.xml",
+  "hc_incomplete_excluded": 0,
+  "hc_parsed": 2504,
+  "hc_rejected": 1696,
+  "judged": 4200,
+  "loss_count": 0,
+  "losses": [],
+  "over_report": {
+    "yes_where_hc_rejects": 920,
+    "yes_with_sets_beyond_hc": 0
+  },
+  "run_us_per_wordform": {
+    "cascade_probe": 77747,
+    "confirm_of_yes_with_hc_parse": 3016,
+    "hc": 2874
+  },
+  "set_checks_on_yes_with_hc_parse": 2504,
+  "wordlist": "local word list (not committed)"
+}
