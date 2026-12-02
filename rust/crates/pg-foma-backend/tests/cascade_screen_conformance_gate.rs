@@ -105,8 +105,7 @@ fn tokens_of(analyzer: &CascadeAnalyzer, word: &str) -> Option<Vec<u32>> {
 /// How one run's grammar answers: a build refusal for every word, or a screen.
 enum Engine {
     Refused(String),
-    /// The analyzer, the screen over the reduced layers (the answer) and the screen over the raw
-    /// layers (the differential: both must say the same).
+    /// Analyzer, screen over reduced layers (the answer), screen over raw layers (the differential).
     Screen(
         &'static CascadeAnalyzer,
         Box<Screen<'static>>,

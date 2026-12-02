@@ -264,8 +264,7 @@ impl NfaLayer {
         ReducedLayer::Raw(self)
     }
 
-    /// The pair arcs leaving state `i`, sorted and deduplicated. `None` when an output is the
-    /// `NOSYM` value itself (an unmapped image), which would read as an epsilon output.
+    /// Sorted, deduplicated pair arcs of state `i`; `None` on an unmapped image (it would read as epsilon).
     fn pair_arcs(&self, i: usize) -> Option<Vec<Pair>> {
         let st = &self.states[i];
         let mut v = Vec::new();
