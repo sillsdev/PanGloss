@@ -1147,25 +1147,28 @@ fn refusal_texts(rules: Vec<RuleSpec>) -> Vec<String> {
 
 #[test]
 fn reduplication_that_reorders_or_drops_a_part_is_refused_by_name() {
-    // A reordering, a copy between the faithful parts, a dropped part.
-    for rhs in [
-        vec![O::Copy(1), O::Copy(0), O::Copy(0), O::Copy(2)],
-        vec![O::Copy(0), O::Ins("s"), O::Copy(1), O::Copy(2), O::Copy(0)],
-        vec![O::Copy(0), O::Copy(0), O::Copy(2)],
+    for (rhs, name) in [
+        (
+            vec![O::Copy(1), O::Copy(0), O::Copy(0), O::Copy(2)],
+            "reduplication that reorders the parts",
+        ),
+        (
+            vec![O::Copy(0), O::Ins("s"), O::Copy(1), O::Copy(2), O::Copy(0)],
+            "reduplication with copies between the faithful parts",
+        ),
+        (
+            vec![O::Copy(0), O::Copy(0), O::Copy(2)],
+            "reduplication that drops a part",
+        ),
     ] {
         let texts = refusal_texts(vec![redup(&[(&[P::One, P::One, P::Star], &rhs)])]);
-        assert!(
-            texts
-                .iter()
-                .any(|t| t.contains("reduplication with copies between the faithful parts")),
-            "{texts:?}"
-        );
+        assert!(texts.iter().any(|t| t.contains(name)), "{name}: {texts:?}");
     }
 }
 
 #[test]
 fn the_free_copy_bound_comes_from_the_pattern() {
-    use pg_foma::cascade_intersect::zone::{classify, AlloShape, Piece};
+    use pg_foma::cascade_intersect::zone::{classify, AlloShape, FreeBound, Piece};
     let bound = |lhs: &[P], rhs: &[O]| {
         let strata = [linear(vec![redup(&[(lhs, rhs)])], &["ta"])];
         let g = pg_grammar::load(&xml(&SEGS, None, &strata)).unwrap();
@@ -1176,16 +1179,43 @@ fn the_free_copy_bound_comes_from_the_pattern() {
         }
     };
     let (pre, suf) = bound(&[P::Two, P::Star], &[O::Copy(0), O::Copy(0), O::Copy(1)]);
-    assert_eq!((pre, suf), (vec![Piece::Free(Some(2))], vec![]));
+    assert_eq!(
+        (pre, suf),
+        (
+            vec![Piece::Free(FreeBound {
+                min: 2,
+                max: Some(2)
+            })],
+            vec![]
+        )
+    );
     let (pre, suf) = bound(&[P::Any], &[O::Copy(0), O::Ins("s"), O::Copy(0)]);
     assert_eq!(
         (pre, suf),
-        (vec![], vec![Piece::Tok(vec![3]), Piece::Free(None)])
+        (
+            vec![],
+            vec![
+                Piece::Tok(vec![3]),
+                Piece::Free(FreeBound { min: 1, max: None })
+            ]
+        )
     );
     let (pre, suf) = bound(&[P::One], &[O::Copy(0), O::Copy(0), O::Copy(0)]);
     assert_eq!(
         (pre, suf),
-        (vec![], vec![Piece::Free(Some(1)), Piece::Free(Some(1))])
+        (
+            vec![],
+            vec![
+                Piece::Free(FreeBound {
+                    min: 1,
+                    max: Some(1)
+                }),
+                Piece::Free(FreeBound {
+                    min: 1,
+                    max: Some(1)
+                })
+            ]
+        )
     );
 }
 
@@ -1280,4 +1310,73 @@ fn admission_census_of_named_grammars() {
             Err(e) => println!("{path}: stripped not built: {}", e.text()),
         }
     }
+}
+
+/// Root `t+ak` with a two-unit copy parses `t+at+ak` in HC; a bounded copy needs boundary loops.
+#[test]
+fn a_bounded_copy_writes_a_typed_boundary_like_hc() {
+    let red = || redup(&[(&[P::Two, P::Star], &[O::Copy(0), O::Copy(0), O::Copy(1)])]);
+    let words = [
+        "t+at+ak", "tat+ak", "t+atak", "tatak", "t+ak", "ka+tka+t", "kaka+t",
+    ];
+    for strata in [
+        [linear(vec![red()], &["t+ak", "ka+t"])],
+        [pool(vec![red()], &["t+ak", "ka+t"])],
+    ] {
+        let x = xml(&SEGS, Some("+"), &strata);
+        let grammar = pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}"));
+        let morpher = Morpher::new(&grammar, 2_000_000);
+        let hc_one = hc::parse(&morpher, &grammar, "t+at+ak");
+        assert_eq!(hc_one.analysis_count(), 1, "HC must parse t+at+ak once");
+        let analysed = agree(&x, &words);
+        assert!(analysed >= 2, "{analysed}");
+    }
+}
+
+/// Counts `(fst_yes, hc_yes, rule_0_pinned_on_bare_roots)` over all words of at most six letters.
+fn redup_precision(rules: Vec<RuleSpec>) -> (usize, usize, usize) {
+    let mut words = Vec::new();
+    let mut layer = vec![String::new()];
+    for _ in 0..6 {
+        layer = layer
+            .iter()
+            .flat_map(|w| ["a", "t", "k", "s"].iter().map(move |c| format!("{w}{c}")))
+            .collect();
+        words.extend(layer.clone());
+    }
+    let strata = [linear(rules, &["tak", "ta"])];
+    let x = xml(&SEGS, None, &strata);
+    let grammar: &'static Grammar = Box::leak(Box::new(pg_grammar::load(&x).unwrap()));
+    let morpher = Morpher::new(grammar, 2_000_000);
+    let mut meter = BuildMeter::default_limits();
+    let (layers, _) =
+        build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
+    let analyzer = CascadeAnalyzer::new(layers);
+    let (mut fst_yes, mut hc_yes, mut pinned) = (0, 0, 0);
+    for w in &words {
+        let got = analyzer.analyze(grammar, &morpher, w);
+        assert_eq!(got.status, CascadeStatus::Complete, "{w:?}");
+        if !got.proposal.empty {
+            fst_yes += 1;
+        }
+        if !got.analyses.is_empty() {
+            hc_yes += 1;
+        }
+        if (w == "tak" || w == "ta") && got.proposal.rules.contains(&MRuleId(0)) {
+            pinned += 1;
+        }
+    }
+    println!("redup precision: words {} FST yes {fst_yes}, HC yes {hc_yes}, rule 0 pinned on bare roots {pinned}/2", words.len());
+    (fst_yes, hc_yes, pinned)
+}
+
+/// A copy of a non-empty part is never written empty, so the rule is not pinned on a bare root.
+#[test]
+fn a_free_copy_of_a_non_empty_part_is_not_pinned_on_a_bare_root() {
+    let (fst, hc, pinned) = redup_precision(vec![redup(&[(
+        &[P::One, P::Star],
+        &[O::Copy(0), O::Copy(0), O::Copy(1)],
+    )])]);
+    assert!(fst >= hc, "the cascade must not lose a word: {fst} < {hc}");
+    assert_eq!(pinned, 0, "rule 0 pinned on a bare root");
 }

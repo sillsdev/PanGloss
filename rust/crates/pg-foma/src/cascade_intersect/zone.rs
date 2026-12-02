@@ -35,8 +35,13 @@ pub enum InteriorKind {
     InsertContext,
     /// Some part of the left-hand side is not copied (and the copies are otherwise in order).
     Truncation,
-    /// A part copied more than once, but not around one faithful run of the parts (see [`RedupEdges`]).
+    /// A part copied more than once, the parts first copied in order and all of them copied, but
+    /// not around one faithful run of the parts (see [`RedupEdges`]): a copy between them.
     Reduplication,
+    /// A part copied more than once and the parts first copied out of order.
+    ReduplicationReordered,
+    /// A part copied more than once and some part never copied.
+    ReduplicationDropped,
     /// Infix, reordering or no copy at all.
     Other,
 }
@@ -60,7 +65,15 @@ pub enum Piece {
     /// A copy of a part of the input that is not the faithful one: any string of at most this
     /// many non-boundary units, boundaries anywhere; any string when `None` or above
     /// [`MAX_FREE_BOUND`]. The bound is the longest the part's pattern can match.
-    Free(Option<u32>),
+    Free(FreeBound),
+}
+
+/// How many non-boundary units a free copy writes: at least `min`, at most `max` (any number when
+/// `None` or above [`MAX_FREE_BOUND`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FreeBound {
+    pub min: u32,
+    pub max: Option<u32>,
 }
 
 /// A reduplicating allomorph read as an edge shape (plan 2.4.4, W10).
@@ -96,6 +109,22 @@ fn pattern_max_len(nodes: &[PatternNode]) -> Option<u32> {
     Some(total)
 }
 
+/// The fewest non-boundary tokens a pattern always matches (literals count 0: they may be boundaries).
+fn pattern_min_len(nodes: &[PatternNode]) -> u32 {
+    let mut total = 0u32;
+    for n in nodes {
+        let one = match n {
+            PatternNode::Context(_) => 1,
+            PatternNode::CharDef(_) | PatternNode::Segments { .. } | PatternNode::Anchor(_) => 0,
+            PatternNode::Quantifier { min, children, .. } => {
+                min.saturating_mul(pattern_min_len(children))
+            }
+        };
+        total = total.saturating_add(one);
+    }
+    total
+}
+
 /// `Some` when parts `0 .. n-1` appear as one adjacent run on the right and some further copy exists.
 fn redup_shape(a: &AffixAllomorphDef) -> Option<RedupEdges> {
     let n = a.lhs.len();
@@ -113,7 +142,11 @@ fn redup_shape(a: &AffixAllomorphDef) -> Option<RedupEdges> {
             }
             OutputAction::Copy(PartRef::Input(k)) if usize::from(*k) < n => {
                 items.push(Some(*k));
-                pieces.push(Piece::Free(pattern_max_len(&a.lhs[usize::from(*k)].nodes)));
+                let nodes = &a.lhs[usize::from(*k)].nodes;
+                pieces.push(Piece::Free(FreeBound {
+                    min: pattern_min_len(nodes),
+                    max: pattern_max_len(nodes),
+                }));
             }
             _ => return None,
         }
@@ -146,10 +179,23 @@ fn redup_or(a: &AffixAllomorphDef) -> AlloShape {
         OutputAction::Copy(PartRef::Input(k)) => !seen.insert(*k),
         _ => false,
     });
-    AlloShape::Interior(if repeated {
-        InteriorKind::Reduplication
+    if !repeated {
+        return AlloShape::Interior(InteriorKind::Other);
+    }
+    let mut firsts: Vec<u16> = Vec::new();
+    for x in &a.rhs {
+        if let OutputAction::Copy(PartRef::Input(k)) = x {
+            if !firsts.contains(k) {
+                firsts.push(*k);
+            }
+        }
+    }
+    AlloShape::Interior(if !firsts.windows(2).all(|w| w[0] < w[1]) {
+        InteriorKind::ReduplicationReordered
+    } else if (0..a.lhs.len() as u16).any(|k| !firsts.contains(&k)) {
+        InteriorKind::ReduplicationDropped
     } else {
-        InteriorKind::Other
+        InteriorKind::Reduplication
     })
 }
 
@@ -275,7 +321,7 @@ struct SArc {
 #[derive(Default)]
 struct Skel {
     /// Free copies already built, by `(exit, bound)`: any source may enter the one chain.
-    copies: std::collections::HashMap<(usize, Option<u32>), usize>,
+    copies: std::collections::HashMap<(usize, FreeBound), usize>,
     finals: Vec<bool>,
     arcs: Vec<SArc>,
     eps: Vec<(usize, usize)>,
@@ -335,44 +381,45 @@ impl Skel {
         }
     }
 
-    /// A free copy from `from` to `to` (see [`Piece::Free`]).
+    /// A free copy from `from` to `to` (see [`Piece::Free`]): `min` to `max` units, boundaries anywhere.
     fn free_copy(
         &mut self,
         from: usize,
         to: usize,
-        bound: Option<u32>,
+        bound: FreeBound,
         units: &[u32],
         boundaries: &[u32],
     ) {
-        let bound = bound.filter(|&b| b <= MAX_FREE_BOUND);
-        if let Some(&g0) = self.copies.get(&(to, bound)) {
+        // A bound beyond the cap widens to unbounded; a minimum beyond it is lowered (a superset).
+        let max = bound.max.filter(|&b| b <= MAX_FREE_BOUND);
+        let min = bound.min.min(max.unwrap_or(MAX_FREE_BOUND));
+        let key = (to, FreeBound { min, max });
+        if let Some(&g0) = self.copies.get(&key) {
             self.eps.push((from, g0));
             return;
         }
         let g0 = self.state(false);
-        self.copies.insert((to, bound), g0);
+        self.copies.insert(key, g0);
         self.eps.push((from, g0));
-        match bound {
-            None => {
-                for &t in units {
-                    self.arc(g0, Input::Eps, Output::Tok(t), g0, &[]);
-                }
-                self.eps.push((g0, to));
+        let steps = max.unwrap_or(min);
+        let mut cur = g0;
+        for step in 0..=steps {
+            for &t in boundaries {
+                self.arc(cur, Input::Eps, Output::Tok(t), cur, &[]);
             }
-            Some(b) => {
-                let mut cur = g0;
-                for step in 0..=b {
-                    for &t in boundaries {
-                        self.arc(cur, Input::Eps, Output::Tok(t), cur, &[]);
-                    }
-                    self.eps.push((cur, to));
-                    if step < b {
-                        let next = self.state(false);
-                        for &t in units.iter().filter(|t| !boundaries.contains(t)) {
-                            self.arc(cur, Input::Eps, Output::Tok(t), next, &[]);
-                        }
-                        cur = next;
-                    }
+            if step >= min {
+                self.eps.push((cur, to));
+            }
+            if step < steps {
+                let next = self.state(false);
+                for &t in units.iter().filter(|t| !boundaries.contains(t)) {
+                    self.arc(cur, Input::Eps, Output::Tok(t), next, &[]);
+                }
+                cur = next;
+            } else if max.is_none() {
+                // The last step of an unbounded copy loops on any unit.
+                for &t in units.iter().filter(|t| !boundaries.contains(t)) {
+                    self.arc(cur, Input::Eps, Output::Tok(t), cur, &[]);
                 }
             }
         }
