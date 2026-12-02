@@ -24,19 +24,19 @@ word). The screen is not the parser, so no work-step count exists: wall time and
   same rule; a simultaneous rule never rescans.
 - **Where in PanGloss:** `rust/crates/pg-foma/src/cascade_intersect/phon.rs`, `widened`. No C# counterpart: not a parser change.
 - **Measured (MEASURED):** grammar S, layers of the phonology run grow from 26 to 55 states in total (environments kept). On the
-  determinised screen layers of PR #676 (merged into the W6b base for this measurement):
+  determinised screen layers of `pangloss screen` (release-profile `pangloss` with `foma-tools`, this branch rebased onto #683 with main
+  including #676 merged in, 2026-12-02; box load average 40-60, so absolute times are inflated):
 
   | list | environments | undecided (budget) | cold us/word | yes | no | HC parses | losses |
   |---|---|---|---|---|---|---|---|
-  | S, 60 words | dropped | 51 | 3,075,901 | 7 | 2 | 17 | 0 |
-  | S, 60 words | kept | 0 | 320,149 | 25 | 35 | 17 | 0 |
-  | S, 4,200 words | kept | 1 | 301,141 | 1,721 | 2,478 | 1,015 | 0 |
-  | T, 60 words | dropped | 47 | 2,064,322 | 0 | 13 | 12 | 0 |
-  | T, 60 words | kept (no change: no simultaneous deletion) | 47 | 2,141,435 | 0 | 13 | 12 | 0 |
+  | S, 60 words | dropped | 51 | 3,920,481 | 7 | 2 | 17 | 0 |
+  | S, 60 words | kept | 0 | 379,138 | 25 | 35 | 17 | 0 |
+  | S, 4,200 words | kept | 1 | 389,265 | 1,721 | 2,478 | 1,015 | 0 |
 
-  The 4,200-word run without the change was not run: at 3 s/word it takes hours. On the W6b base alone (raw layers, no #676) the change
-  does not help: 58 of 60 undecided either way (3.4 s/word without, 3.7 s/word with), so the change needs the determinised screen layers.
-  Grammar T has iterative rules only, so its layers are identical with and without the change.
+  The one undecided word with S is `Duođaštusdoaimmaheapmi` (`budget.screen-steps`). The 4,200-word run without the change was not run: at
+  3.9 s/word it takes hours. The list without that word gives 0 undecided and 467,018 us/word (1,961 s, 1,721 yes, 2,478 no), so the time is not one budget word; the design's 366 us/word on
+  the same list came from its own harness, not from this CLI path. An earlier harness run on the W6b base without #676 showed no gain
+  (58 of 60 undecided either way). Grammar T has iterative rules only, so its layers are identical with and without the change.
 - **Parity risk:** none for HC parses; the screen must never say `no` where HC parses. Guarded by the whole-rule differential over
   every deletion rule of the conformance suite (109 grammars, 55,432 strings, 9,606 on which the rule applied, 0 misses), named
   tests `simul_del_*` in `cascade_w6_fuzz`, and the fuzz generator, which makes deletions simultaneous on odd seeds.
