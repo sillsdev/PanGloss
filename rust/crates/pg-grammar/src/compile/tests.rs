@@ -8351,6 +8351,27 @@ fn a_metathesis_rule_losing_a_switch_node_is_dropped_whole() {
                 .iter()
                 .any(|s| s.guid.as_deref() == Some("prule-meta"))
     }));
+    let about_rule = |code: pg_snapshot::ImportWarningCode| {
+        output
+            .warnings
+            .iter()
+            .filter(|w| {
+                w.code == code.wire()
+                    && w.subjects
+                        .iter()
+                        .any(|s| s.guid.as_deref() == Some("prule-meta"))
+            })
+            .count()
+    };
+    assert_eq!(
+        about_rule(pg_snapshot::ImportWarningCode::RuleBuildFailed),
+        1
+    );
+    assert_eq!(
+        about_rule(pg_snapshot::ImportWarningCode::RuleNodeDropped),
+        0,
+        "a dropped rule is warned about once, not once more per lost node"
+    );
 }
 
 /// (d1) HCLoader.cs 1234-1320: an environment naming a dropped class is dropped whole; the allomorph gets a blank environment.

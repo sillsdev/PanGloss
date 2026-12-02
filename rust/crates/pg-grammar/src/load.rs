@@ -251,6 +251,10 @@ struct Ro<'a> {
     in_phonological_rule: std::cell::Cell<bool>,
     /// The nodes dropped that way.
     dropped_nodes: std::cell::RefCell<Vec<crate::model::SkippedPatternNode>>,
+    /// The phonological rule being loaded (XML id, kind), recorded on each dropped node.
+    current_rule: std::cell::RefCell<(String, &'static str)>,
+    /// Environments and allomorphs dropped for naming a skipped definition or dropped class.
+    dropped_parts: std::cell::RefCell<Vec<crate::model::SkippedAllomorphPart>>,
 }
 
 /// Everything the loader appends to as it walks the strata.
@@ -304,6 +308,19 @@ fn is_droppable(e: &GrammarError) -> bool {
     !matches!(e, GrammarError::Unsupported(_) | GrammarError::Limit { .. })
 }
 
+/// Records an allomorph dropped because it names a skipped definition or dropped class (HCLoader `InvalidAffixProcessException` 1397-1465, caught at 1153); any other drop stays silent as before.
+fn note_dropped_allomorph(ro: &Ro, allomorph: &Node, error: &GrammarError) {
+    if let GrammarError::SkippedDefinition(referenced) = error {
+        ro.dropped_parts
+            .borrow_mut()
+            .push(crate::model::SkippedAllomorphPart {
+                kind: "allomorph",
+                xml_id: allomorph.attr("id").unwrap_or("").to_string(),
+                referenced_xml_id: referenced.clone(),
+            });
+    }
+}
+
 /// C# `XmlLanguageLoader.GetMorphCoOccurrenceAdjacency`: unknown/absent values default to `Anywhere` (also the DTD's own default).
 fn load_co_occurrence_adjacency(v: Option<&str>) -> CoOccurrenceAdjacency {
     match v {
@@ -340,6 +357,15 @@ fn parse_is_clitic_rule(rule: &Node) -> Result<Option<bool>, GrammarError> {
 
 // Entry point.
 
+/// The subject for an HC XML object: its id is a GUID only when it parses as one, else it is the name.
+fn xml_subject(class: pg_snapshot::FwClass, xml_id: &str) -> pg_snapshot::FwObjectRef {
+    let subject = pg_snapshot::FwObjectRef::new(class);
+    match pg_snapshot::canonical_guid(xml_id) {
+        Some(guid) => subject.guid(guid),
+        None => subject.name(xml_id),
+    }
+}
+
 /// One warning per character definition an HC XML load skipped for a duplicate representation, with the codes the FieldWorks path uses.
 pub fn char_def_skip_warnings(grammar: &Grammar) -> Vec<pg_snapshot::Warning> {
     use crate::chardef::CharDefKind;
@@ -373,15 +399,47 @@ pub fn char_def_skip_warnings(grammar: &Grammar) -> Vec<pg_snapshot::Warning> {
             ),
         )
     }));
-    warnings.extend(grammar.skipped_pattern_nodes.iter().enumerate().map(|(i, n)| {
+    let mut per_rule: HashMap<&str, usize> = HashMap::new();
+    warnings.extend(grammar.skipped_pattern_nodes.iter().map(|n| {
+        let ordinal = per_rule.entry(n.rule_xml_id.as_str()).or_insert(0);
+        *ordinal += 1;
+        let class = if n.rule_kind == "metathesis" {
+            pg_snapshot::FwClass::PhMetathesisRule
+        } else {
+            pg_snapshot::FwClass::PhRegularRule
+        };
         pg_snapshot::Warning::new(
             ImportWarningCode::RuleNodeDropped,
             format!(
-                "phonological rule pattern node {}: the node naming {:?} is left out because it was not loaded",
-                i + 1,
-                n.referenced_xml_id
+                "phonological rule {:?}, dropped node {}: the pattern node naming {:?} is left out because it was not loaded",
+                n.rule_xml_id, ordinal, n.referenced_xml_id
             ),
         )
+        .with_subject(
+            xml_subject(class, &n.rule_xml_id).field(format!("dropped node {ordinal}")),
+        )
+    }));
+    warnings.extend(grammar.skipped_allomorph_parts.iter().map(|part| {
+        let (code, what) = if part.kind == "environment" {
+            (ImportWarningCode::EnvironmentInvalid, "environment")
+        } else {
+            (ImportWarningCode::AllomorphProcessBuildFailed, "allomorph")
+        };
+        pg_snapshot::Warning::new(
+            code,
+            format!(
+                "{what} {:?} is dropped: it names {:?}, which was not loaded",
+                part.xml_id, part.referenced_xml_id
+            ),
+        )
+        .with_subject(xml_subject(
+            if part.kind == "environment" {
+                pg_snapshot::FwClass::PhEnvironment
+            } else {
+                pg_snapshot::FwClass::MoForm
+            },
+            &part.xml_id,
+        ))
     }));
     warnings.extend(
         grammar
@@ -600,6 +658,8 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
         families: &family_index,
         in_phonological_rule: std::cell::Cell::new(false),
         dropped_nodes: std::cell::RefCell::new(Vec::new()),
+        current_rule: std::cell::RefCell::new((String::new(), "rewrite")),
+        dropped_parts: std::cell::RefCell::new(Vec::new()),
     };
 
     // --- phonological rules -------------------------------------------------------------------
@@ -612,8 +672,13 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
     {
         match &*pr.tag {
             "MetathesisRule" => {
+                *ro.current_rule.borrow_mut() =
+                    (pr.attr("id").unwrap_or("").to_string(), "metathesis");
+                let nodes_before = ro.dropped_nodes.borrow().len();
                 let def = match load_metathesis_rule(pr, &ro) {
                     Err(e @ GrammarError::SkippedDefinition(_)) => {
+                        // The rule is dropped whole and warned once; its nodes are not warned about separately.
+                        ro.dropped_nodes.borrow_mut().truncate(nodes_before);
                         skipped_prules.push(skipped_for_duplicate(pr, "metathesis", &e));
                         continue;
                     }
@@ -624,6 +689,8 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
                 prules.push(PhonRuleDef::Metathesis(def));
             }
             "PhonologicalRule" => {
+                *ro.current_rule.borrow_mut() =
+                    (pr.attr("id").unwrap_or("").to_string(), "rewrite");
                 let def = load_rewrite_rule(pr, &ro)?;
                 let id = pr.attr("id").unwrap_or("").to_string();
                 prule_index.insert(id, PRuleId(prules.len() as u32));
@@ -757,6 +824,7 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
     }
 
     // All borrows of `phon` (via `ro`) have ended; the grammar takes ownership of its phonology so ids stay resolvable downstream.
+    let ro_dropped_parts = ro.dropped_parts.take();
     let (phon_features, char_tables) = phon.into_parts();
 
     let mut grammar = Grammar {
@@ -778,6 +846,7 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
         skipped_prules,
         skipped_class_members,
         skipped_pattern_nodes: ro_dropped_nodes,
+        skipped_allomorph_parts: ro_dropped_parts,
         mrules: acc.mrules,
         templates: acc.templates,
         entries: acc.entries,
@@ -1161,7 +1230,12 @@ fn load_one_pattern_node(
             } else {
                 Some(max_raw as u32)
             };
+            let dropped_before = ro.dropped_nodes.borrow().len();
             let children = load_pattern_nodes(rec, vars, default_table, ro)?;
+            if children.is_empty() && ro.dropped_nodes.borrow().len() > dropped_before {
+                // HCLoader.cs 2380-2396: an iteration whose member is unloadable is itself dropped.
+                return Ok(None);
+            }
             PatternNode::Quantifier { min, max, children }
         }
         "Segments" => {
@@ -1183,14 +1257,17 @@ fn load_one_pattern_node(
     Ok(Some(node))
 }
 
-/// In a phonological rule a node naming a skipped definition or dropped class is omitted and recorded (HCLoader.cs `LoadPatternNode` 2367-2437 returns false; `LoadRewriteRule` 2074-2145 and `LoadMetathesisRule` 2178-2198 skip the node). Elsewhere, and for any other error, the error propagates. Set `ro.in_phonological_rule` false to restore dropping the whole rule.
+/// In a phonological rule a node naming a skipped definition or dropped class is omitted and recorded (HCLoader.cs `LoadPatternNode` 2367-2437 returns false; `LoadRewriteRule` 2074-2145 and `LoadMetathesisRule` 2178-2198 skip the node). Elsewhere, and for any other error, the error propagates.
 fn drop_skipped_node(ro: &Ro, error: GrammarError) -> Result<Option<PatternNode>, GrammarError> {
     match error {
         GrammarError::SkippedDefinition(id) if ro.in_phonological_rule.get() => {
+            let (rule_xml_id, rule_kind) = ro.current_rule.borrow().clone();
             ro.dropped_nodes
                 .borrow_mut()
                 .push(crate::model::SkippedPatternNode {
                     referenced_xml_id: id,
+                    rule_xml_id,
+                    rule_kind,
                 });
             Ok(None)
         }
@@ -1305,6 +1382,7 @@ fn load_allomorph_environments(
     let mut out = Vec::new();
     let empty_vars = VarTable::default();
     if let Some(block) = envs {
+        let mut dropped_any = false;
         for env in block.elems("Environment") {
             let left_pt = env
                 .child("LeftEnvironment")
@@ -1312,10 +1390,31 @@ fn load_allomorph_environments(
             let right_pt = env
                 .child("RightEnvironment")
                 .and_then(|n| n.child("PhoneticTemplate"));
+            let sides =
+                load_phonetic_template(left_pt, &empty_vars, default_table, ro).and_then(|left| {
+                    load_phonetic_template(right_pt, &empty_vars, default_table, ro)
+                        .map(|right| (left, right))
+                });
+            let (left, right) = match sides {
+                Ok(sides) => sides,
+                Err(GrammarError::SkippedDefinition(referenced)) => {
+                    // HCLoader `IsValidEnvironment` 1255-1320: the whole environment is dropped.
+                    ro.dropped_parts
+                        .borrow_mut()
+                        .push(crate::model::SkippedAllomorphPart {
+                            kind: "environment",
+                            xml_id: env.attr("id").unwrap_or("").to_string(),
+                            referenced_xml_id: referenced,
+                        });
+                    dropped_any = true;
+                    continue;
+                }
+                Err(other) => return Err(other),
+            };
             out.push(EnvironmentDef {
                 require,
-                left: load_phonetic_template(left_pt, &empty_vars, default_table, ro)?,
-                right: load_phonetic_template(right_pt, &empty_vars, default_table, ro)?,
+                left,
+                right,
                 source: Some(EnvironmentSource {
                     id: env
                         .attr("id")
@@ -1324,6 +1423,15 @@ fn load_allomorph_environments(
                     guid: None,
                     text: (!env.text.trim().is_empty()).then(|| env.text.clone()),
                 }),
+            });
+        }
+        if dropped_any && require {
+            // HCLoader `GetValidEnvironments` 1234-1246: a blank environment stands in for the invalid ones.
+            out.push(EnvironmentDef {
+                require,
+                left: None,
+                right: None,
+                source: None,
             });
         }
     }
@@ -1784,7 +1892,7 @@ fn try_load_affix_process_rule(
                 }
                 allomorphs.push(def);
             }
-            Err(e) if is_droppable(&e) => {}
+            Err(e) if is_droppable(&e) => note_dropped_allomorph(ro, sub, &e),
             Err(e) => return Err(e),
         }
     }
@@ -1900,7 +2008,7 @@ fn try_load_realizational_rule(
                 }
                 allomorphs.push(def);
             }
-            Err(e) if is_droppable(&e) => {}
+            Err(e) if is_droppable(&e) => note_dropped_allomorph(ro, sub, &e),
             Err(e) => return Err(e),
         }
     }
@@ -2164,7 +2272,7 @@ fn try_load_compounding_rule(
     {
         match load_compounding_subrule(sub, default_table, ro) {
             Ok(def) => subrules.push(def),
-            Err(e) if is_droppable(&e) => {}
+            Err(e) if is_droppable(&e) => note_dropped_allomorph(ro, sub, &e),
             Err(e) => return Err(e),
         }
     }
@@ -2334,7 +2442,7 @@ fn try_load_lex_entry(
                 }
                 allomorphs.push(def);
             }
-            Err(e) if is_droppable(&e) => {}
+            Err(e) if is_droppable(&e) => note_dropped_allomorph(ro, allo, &e),
             Err(e) => return Err(e),
         }
     }

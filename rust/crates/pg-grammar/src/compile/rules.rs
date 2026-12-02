@@ -42,7 +42,12 @@ pub(crate) fn build(snapshot: &Snapshot, ctx: &Ctx) -> Result<RuleBuild, Grammar
                 ctx.considered(key.clone());
                 ctx.selected(key.clone());
                 let built = build_rewrite_rule(r, snapshot, ctx);
-                report_dropped_nodes(ctx, pg_snapshot::FwClass::PhRegularRule, &r.guid);
+                report_dropped_nodes(
+                    ctx,
+                    pg_snapshot::FwClass::PhRegularRule,
+                    &r.guid,
+                    built.is_ok(),
+                );
                 match built {
                     Ok(def) => {
                         let id = PRuleId(prules.len() as u32);
@@ -95,7 +100,12 @@ pub(crate) fn build(snapshot: &Snapshot, ctx: &Ctx) -> Result<RuleBuild, Grammar
                 ctx.considered(key.clone());
                 ctx.selected(key.clone());
                 let built = build_metathesis_rule(r, ctx);
-                report_dropped_nodes(ctx, pg_snapshot::FwClass::PhMetathesisRule, &r.guid);
+                report_dropped_nodes(
+                    ctx,
+                    pg_snapshot::FwClass::PhMetathesisRule,
+                    &r.guid,
+                    built.is_ok(),
+                );
                 match built {
                     Ok(def) => {
                         let id = PRuleId(prules.len() as u32);
@@ -402,9 +412,13 @@ fn right_is_word_boundary(pc: &PhonContext) -> bool {
     }
 }
 
-/// Reports every node dropped while building the rule `guid`: one warning per node, against the rule.
-fn report_dropped_nodes(ctx: &Ctx, kind: pg_snapshot::FwClass, guid: &str) {
-    for (index, msg) in ctx.dropped_nodes.take().into_iter().enumerate() {
+/// Reports every node dropped while building the rule `guid`: one warning per node, against the rule. A rule that was itself dropped (`kept` false) reports only that drop, so its nodes are not warned about separately.
+fn report_dropped_nodes(ctx: &Ctx, kind: pg_snapshot::FwClass, guid: &str, kept: bool) {
+    let dropped = ctx.dropped_nodes.take();
+    if !kept {
+        return;
+    }
+    for (index, msg) in dropped.into_iter().enumerate() {
         ctx.note(
             issue_codes::RULE_NODE_DROPPED,
             IssueClass::AmbiguousSource,

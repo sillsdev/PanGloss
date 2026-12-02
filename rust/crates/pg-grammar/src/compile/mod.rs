@@ -720,6 +720,7 @@ pub(crate) fn compile_project_recording_with(
         skipped_prules,
         skipped_class_members: Vec::new(),
         skipped_pattern_nodes: Vec::new(),
+        skipped_allomorph_parts: Vec::new(),
         mrules: acc.mrules,
         templates: acc.templates,
         entries: acc.entries,
