@@ -3,6 +3,8 @@
 
 #[path = "../cascade_screen_agreement.rs"]
 mod cascade_screen_agreement;
+#[path = "../cascade_screen_conformance_gate.rs"]
+mod cascade_screen_conformance_gate;
 #[path = "../cascade_sena_recall.rs"]
 mod cascade_sena_recall;
 #[path = "../cross_table_root_respelling_gate.rs"]
