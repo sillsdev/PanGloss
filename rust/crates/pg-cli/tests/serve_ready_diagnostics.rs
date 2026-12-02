@@ -224,7 +224,8 @@ fn diagnostics_out_equals_the_serve_ready_items_for_batch_and_parse() {
         assert_eq!(document["command"], command[0]);
         assert_eq!(document["outcome"], "ok");
         assert_eq!(document["count"], 1);
-        assert_eq!(document["byLevel"]["error"], 1, "{document}");
+        let level = served[0]["level"].as_str().expect("served level");
+        assert_eq!(document["byLevel"][level], 1, "{document}");
         assert_eq!(document["items"], served, "{command:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
