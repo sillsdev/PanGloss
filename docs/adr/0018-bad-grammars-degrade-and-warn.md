@@ -62,14 +62,14 @@ Converted to a drop and a warning:
 |---|---|---|
 | rule-build reference that resolves to nothing (`RULE_BUILD_FAILED`) | the node is dropped, `grammar.rule.node-dropped` | `LoadPatternNode` 2367-2437 returns false whatever the cause |
 | XML unknown chardef or natural class | dropped as a skipped definition is (a node, an environment, an allomorph) | `m_charDefs` miss returns false, 2367-2437; `TryLoadSimpleContext` 2795-2813 |
+| `ENVIRONMENT_UNRESOLVED` (code removed) | the environment is left out and the allomorph keeps a blank environment; one `grammar.environment.invalid` warning (row d1) | a missing environment is skipped like an invalid one, 864-877 and 1227-1245 |
 | empty InsertPhones representation | already the allomorph drop: `grammar.allomorph.process-build-failed` | 1437-1452 throws `InvalidAffixProcessException`, caught at 1153; an empty `ContentRS` adds no step (the extractor does the same) |
 
-Deliberate refusals, kept under ADR 0001. Each is a load error, not silent recall loss:
+Deliberate refusals, kept under ADR 0001. Each is a load error, not silent recall loss. The fwdata importer also refuses a dangling object reference of any kind as a fatal issue (a corrupt project, the malformed-input case in Scope); that importer check is outside #695.
 
-- **`ENVIRONMENT_UNRESOLVED`: an allomorph naming an environment object that does not exist.** HCLoader iterates `PhoneEnvRC` and `PositionRS`, which hold live objects (864, 1227-1245), so it never meets a dangling environment, and LCM cannot produce one. Only a corrupt project holds it, which is the malformed-input case in Scope; the fwdata importer already records it fatal.
 - **An unresolved feature constraint on a rule (`FEATURE_CONSTRAINT_UNRESOLVED`, `..._PHON_FEATURE_UNRESOLVED`).** Same reason: a constraint is a live object of its rule naming a real feature. HCLoader names every constraint (2055-2060) and would throw when a context used a broken one (2817-2821).
 - **A node that uses a feature constraint the rule cannot resolve** (alpha-variable scope errors, or a constraint whose feature is missing). `GetVariables` (2815-2822) does an unguarded `variables[constraint]` and `GetFeature<SymbolicFeature>`, which throw `KeyNotFoundException` out of `LoadRewriteRule`, which has no catch (323). FieldWorks itself fails here, and LCM cannot produce it: a constraint belongs to its rule and names a real feature. The rule fails with `RULE_BUILD_FAILED`.
-- **Metathesis switch index that names no element, or two switches naming one**, and any other `RULE_BUILD_FAILED` structural error. `GetStrucChangeIndices` derives the indices from the rule's own contexts, so they cannot disagree; a missing switch node is the dropped-rule case (row c).
+- **Metathesis switch index that names no element, or two switches naming one**, and any other `RULE_BUILD_FAILED` structural error. `GetStrucChangeIndices` derives the indices from the rule's own contexts, so they cannot disagree; a missing switch node is the dropped-rule case (row c of the drop table above).
 - **XML `min` or `max` that is not an integer.** LCM stores them as integers; this is a malformed attribute value, in the same class as unparseable XML (see Scope), not a reference with something to degrade to.
 
 ## Consequences

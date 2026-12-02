@@ -288,7 +288,7 @@ fn mk_part_ref(kind: PartKind, idx: u16) -> PartRef {
     }
 }
 
-/// An HC XML phonological rule dropped because it names a definition skipped for a duplicate representation.
+/// An HC XML phonological rule dropped because it names a definition that was not loaded.
 fn skipped_for_duplicate(
     pr: &Node,
     kind: &'static str,
@@ -411,7 +411,7 @@ pub fn char_def_skip_warnings(grammar: &Grammar) -> Vec<pg_snapshot::Warning> {
         pg_snapshot::Warning::new(
             ImportWarningCode::RuleNodeDropped,
             format!(
-                "phonological rule {:?}, dropped node {}: the pattern node naming {:?} is left out because it was not loaded",
+                "phonological rule {:?}, dropped node {}: the pattern node naming {:?} is left out because it names no loaded definition (never defined, skipped for a duplicate representation, or a dropped class)",
                 n.rule_xml_id, ordinal, n.referenced_xml_id
             ),
         )
@@ -428,7 +428,7 @@ pub fn char_def_skip_warnings(grammar: &Grammar) -> Vec<pg_snapshot::Warning> {
         pg_snapshot::Warning::new(
             code,
             format!(
-                "{what} {:?} is dropped: it names {:?}, which was not loaded",
+                "{what} {:?} is dropped: it names {:?}, which names no loaded definition (never defined, skipped for a duplicate representation, or a dropped class)",
                 part.xml_id, part.referenced_xml_id
             ),
         )

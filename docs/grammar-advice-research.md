@@ -618,16 +618,6 @@ Verified inspection destinations: Lexicon > Lexicon Edit > Allomorphs > Environm
 
 Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:482`; LEX, ENV, CIRCUMFIX.
 
-### `grammar.environment.unresolved`
-
-Cause: A referenced named environment is missing, so this finding is an import error.
-
-Location and action: In Lexicon > Lexicon Edit, inspect Allomorphs > Environments; in Grammar > Environments, inspect String Representation. Restore the intended environment or reselect it only if the reference is stale.
-
-Verified inspection destinations: Lexicon > Lexicon Edit > Allomorphs > Environments; Grammar > Environments > String Representation.
-
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:489`; LEX, ENV.
-
 ### `grammar.environment.invalid`
 
 Cause: The environment expression could not be parsed and is ignored as a restriction.

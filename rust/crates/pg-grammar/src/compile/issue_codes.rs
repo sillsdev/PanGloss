@@ -73,8 +73,6 @@ pub(crate) const CIRCUMFIX_ENVIRONMENT_COMBINATION_SKIPPED: ImportWarningCode =
 pub(crate) const CIRCUMFIX_MISSING_HALF: ImportWarningCode =
     ImportWarningCode::CircumfixMissingHalf;
 
-pub(crate) const ENVIRONMENT_UNRESOLVED: ImportWarningCode =
-    ImportWarningCode::EnvironmentUnresolved;
 pub(crate) const ENVIRONMENT_INVALID: ImportWarningCode = ImportWarningCode::EnvironmentInvalid;
 
 pub(crate) const TEMPLATE_SLOT_UNRESOLVED: ImportWarningCode =

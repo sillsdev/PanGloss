@@ -195,7 +195,6 @@ import_warning_codes! {
     AllomorphEnvironmentBuildFailed => "grammar.allomorph.environment-build-failed",
     CircumfixMissingHalf => "grammar.circumfix.missing-half",
     CircumfixEnvironmentCombinationSkipped => "grammar.circumfix.environment-combination-skipped",
-    EnvironmentUnresolved => "grammar.environment.unresolved",
     EnvironmentInvalid => "grammar.environment.invalid",
     EnvironmentMissingNaturalClass => "grammar.environment.missing-natural-class",
     CompileFailed => "grammar.compile.failed",

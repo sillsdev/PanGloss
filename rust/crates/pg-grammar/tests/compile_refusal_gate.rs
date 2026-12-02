@@ -182,7 +182,7 @@ fn real_corpus_refusal_baseline_gate() {
 }
 
 #[test]
-fn import_and_compile_layers_agree_that_the_dangling_environment_reference_is_fatal() {
+fn a_dangling_environment_reference_is_fatal_at_import_and_a_drop_at_compile() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../pg-fwdata/tests/data/fixture.fwdata");
     let (snapshot, _report) =
         pg_fwdata::import_file(&path).expect("checked-in fixture must import");
@@ -216,12 +216,12 @@ fn import_and_compile_layers_agree_that_the_dangling_environment_reference_is_fa
         .iter()
         .find(|issue| {
             issue.message.contains(dangling_guid)
-                && issue.code == pg_snapshot::ImportWarningCode::EnvironmentUnresolved
+                && issue.code == pg_snapshot::ImportWarningCode::EnvironmentInvalid
         })
-        .expect("compile layer must surface its own refusal about the identical guid");
+        .expect("compile layer must surface its own drop about the identical guid");
     assert!(
-        compile_verdict.fatal,
-        "both layers must refuse a corrupt environment reference: {compile_verdict:?}"
+        !compile_verdict.fatal,
+        "the compile layer drops the environment with a warning (ADR 0018 row d1): {compile_verdict:?}"
     );
     assert_eq!(compile_verdict.class, IssueClass::InvalidSource);
     let source = compile_verdict
@@ -234,6 +234,6 @@ fn import_and_compile_layers_agree_that_the_dangling_environment_reference_is_fa
     let refuse = compile_project(&snapshot);
     assert!(
         refuse.is_err(),
-        "the import layer's fatal verdict must still govern compile_project's default outcome"
+        "the import layer's fatal verdict (a corrupt fwdata, ADR 0018 Scope) still governs compile_project's default outcome"
     );
 }

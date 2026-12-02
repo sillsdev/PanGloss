@@ -1430,6 +1430,7 @@ fn invalid_infix_positions_skip_the_allomorph_without_refusing_the_grammar() {
     }
 }
 
+/// ADR 0018 row d1, HCLoader.cs 864-877, 1227-1245: an environment that does not resolve is left out with one `grammar.environment.invalid` warning, and the allomorph keeps loading with a blank environment.
 #[test]
 fn unresolved_affix_environment_keeps_identifier_out_of_linguist_warning() {
     let (mut snapshot, _) = fixture();
@@ -1438,40 +1439,43 @@ fn unresolved_affix_environment_keeps_identifier_out_of_linguist_warning() {
         .environments
         .push(dangling_guid.to_string());
 
-    let production = compile_project_with(&snapshot, CompileOptions::default());
-    let Err(GrammarError::Conversion(refused)) = production else {
-        panic!("active restriction or rule must refuse if it cannot be preserved")
-    };
-    assert!(refused.issues.iter().any(|issue| issue.code
-        == super::issue_codes::ENVIRONMENT_UNRESOLVED
-        && issue.fatal
-        && issue.source.is_some()));
-
-    let output = compile_project_with(
-        &snapshot,
-        CompileOptions {
-            semantic_loss: SemanticLossPolicy::MeasureOnly,
-        },
-    )
-    .expect("an unresolved affix environment remains inspectable in measurement");
+    let output = compile_project_with(&snapshot, CompileOptions::default())
+        .expect("an unresolved environment never refuses the load");
     let issue = output
         .issues
         .iter()
         .find(|issue| {
-            issue.code == super::issue_codes::ENVIRONMENT_UNRESOLVED
+            issue.code == super::issue_codes::ENVIRONMENT_INVALID
                 && issue.message.contains(dangling_guid)
         })
         .expect("the structured issue must retain the unresolved environment id");
-    assert!(issue.fatal);
+    assert!(!issue.fatal);
+    assert!(issue.source.is_some());
 
-    let warning = output
+    let warnings: Vec<_> = output
         .warnings
         .iter()
-        .find(|warning| warning.code == super::issue_codes::ENVIRONMENT_UNRESOLVED.wire())
-        .expect("the linguist warning must be emitted");
+        .filter(|warning| warning.code == super::issue_codes::ENVIRONMENT_INVALID.wire())
+        .collect();
+    assert!(!warnings.is_empty(), "the linguist warning must be emitted");
     assert!(
-        !warning.message.contains(dangling_guid),
-        "the linguist-facing description must not expose the environment id: {warning:?}"
+        warnings
+            .iter()
+            .all(|warning| !warning.message.contains(dangling_guid)),
+        "the linguist-facing description must not expose the environment id: {warnings:?}"
+    );
+    let affix = output
+        .grammar
+        .mrules
+        .iter()
+        .find_map(|rule| match rule {
+            MorphRuleDef::AffixProcess(definition) => Some(definition),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        !affix.allomorphs.is_empty(),
+        "the allomorph keeps loading without the dangling environment"
     );
 }
 
@@ -3998,7 +4002,12 @@ fn an_unresolved_environment_guid_on_a_root_allomorph_names_its_allomorph() {
     let (_grammar, warnings, inventory, issues) = compile_recording_ok(&snapshot);
     let environment_warnings: Vec<_> = warnings
         .iter()
-        .filter(|w| w.code == super::issue_codes::ENVIRONMENT_UNRESOLVED.wire())
+        .filter(|w| {
+            w.code == super::issue_codes::ENVIRONMENT_INVALID.wire()
+                && w.subjects
+                    .iter()
+                    .any(|s| s.class == pg_snapshot::FwClass::MoForm)
+        })
         .collect();
     assert_eq!(environment_warnings.len(), 1, "{warnings:?}");
     assert_eq!(
@@ -4023,8 +4032,8 @@ fn an_unresolved_environment_guid_on_a_root_allomorph_names_its_allomorph() {
     assert!(
         issues
             .iter()
-            .any(|i| i.code == super::issue_codes::ENVIRONMENT_UNRESOLVED && i.fatal),
-        "expected a fatal ENVIRONMENT_UNRESOLVED issue; got {issues:?}"
+            .any(|i| i.code == super::issue_codes::ENVIRONMENT_INVALID && !i.fatal),
+        "expected a non-fatal ENVIRONMENT_INVALID issue; got {issues:?}"
     );
 }
 
@@ -4693,6 +4702,30 @@ fn a_rule_naming_an_undefined_item_loses_only_that_node_and_warns_per_drop() {
         panic!("rewrite rule expected");
     };
     assert_eq!(rule.lhs.nodes.len(), 1, "only the resolvable node survives");
+}
+
+/// Row c (machine #665): a metathesis rule whose switch node names an undefined item is dropped whole, with one rule-level warning and no node warning.
+#[test]
+fn a_metathesis_rule_with_an_undefined_switch_node_is_dropped_whole_and_warns_once() {
+    let (mut snapshot, _f) = fixture();
+    snapshot.phonology.rules.push(metathesis_rule(
+        vec![seg("ph-undefined"), seg("ph-t")],
+        0,
+        1,
+    ));
+    let out = compile_project_with(&snapshot, CompileOptions::default())
+        .expect("a dropped metathesis rule never refuses the load");
+    assert!(out.issues.iter().all(|i| !i.fatal), "{:?}", out.issues);
+    assert!(out.grammar.prules.is_empty());
+    assert_eq!(out.grammar.skipped_prules.len(), 1);
+    let count = |code: pg_snapshot::ImportWarningCode| {
+        out.warnings
+            .iter()
+            .filter(|w| w.code == code.wire())
+            .count()
+    };
+    assert_eq!(count(super::issue_codes::RULE_BUILD_FAILED), 1);
+    assert_eq!(count(super::issue_codes::RULE_NODE_DROPPED), 0);
 }
 
 /// HCLoader.cs 1437-1452, 1153: an insert-phones step whose terminal unit has no representation drops the allomorph, never the load; PanGloss's extractor leaves an empty text for it.

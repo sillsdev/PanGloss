@@ -1520,7 +1520,7 @@ fn resolve_environments(
                 ctx,
                 mrule_id,
                 attachment,
-                issue_codes::ENVIRONMENT_UNRESOLVED,
+                issue_codes::ENVIRONMENT_INVALID,
                 IssueClass::InvalidSource,
                 Some(SourceRef {
                     kind: pg_snapshot::FwClass::MoForm,
