@@ -5,6 +5,12 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.37.1
+
+Released 2026-12-02.
+
+- A segment natural class that contains a skipped phoneme is dropped whole, as FieldWorks' HCLoader drops it, and a rule pattern node naming the dropped class (or a skipped copy) is omitted while the rule keeps its other nodes, each drop with its own `grammar.rule.node-dropped` warning; a metathesis rule that loses a switch node is dropped whole; none refuses the load (other lost rules still do). (#640)
+
 ## 0.37.0
 
 Released 2026-12-02.
