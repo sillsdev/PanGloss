@@ -1514,6 +1514,13 @@ fn rewrite_subs(
     )
 }
 
+/// How many of `probe` HC parses (and the cascade agrees on), so a test cannot pass vacuously.
+fn probe_parses(rules: &[String], ids: &[&str], roots: &[&'static str], probe: &[&str]) -> usize {
+    let strata = [linear(vec![], roots)];
+    let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
+    agree(&with_rules(&base, &w6b_classes(), rules, ids), probe)
+}
+
 /// Total states over the layers the grammar's cascade builds.
 fn cascade_states(rules: &[String], ids: &[&str], boundary: Option<&str>) -> usize {
     let strata = [linear(vec![], &["atta", "tka"])];
@@ -1545,6 +1552,13 @@ fn simul_del_a_simultaneous_rule_with_two_deletion_subrules_matches_hc() {
         );
         assert!(n >= 4, "{subs:?}: {n}");
     }
+    let rule = rewrite_subs(
+        "prW",
+        "simultaneous",
+        "ncT",
+        &[(None, Some("ncA"), None), (None, Some("ncK"), None)],
+    );
+    assert_eq!(probe_parses(&[rule], &["prW"], &["att"], &["at"]), 1);
 }
 
 /// Every environment shape of one simultaneous deletion, and a deletion beside a substitution subrule.
@@ -1567,7 +1581,10 @@ fn simul_del_a_simultaneous_deletion_with_each_environment_shape_matches_hc() {
         "ncT",
         &[(None, Some("ncA"), None), (Some("ncK"), Some("ncK"), None)],
     );
-    assert!(w6b_agree(&[mixed], &["prW"], &roots, None, 5) >= 1);
+    assert!(w6b_agree(std::slice::from_ref(&mixed), &["prW"], &roots, None, 5) >= 1);
+    assert_eq!(probe_parses(&[mixed], &["prW"], &["atta"], &["ak"]), 0);
+    let del = rewrite_subs("prW", "simultaneous", "ncT", &[(None, Some("ncA"), None)]);
+    assert_eq!(probe_parses(&[del], &["prW"], &["atta"], &["ata"]), 1);
 }
 
 /// A boundary between the focus and its environment, and an edge-anchored environment.
@@ -1638,4 +1655,19 @@ fn simul_del_only_a_simultaneous_deletion_net_carries_its_environment() {
     for order in ITERATIVE {
         assert_eq!(at(order, Some("ncA")), at(order, None), "{order}");
     }
+}
+
+/// A deletion's environment node is one another subrule rewrites; HC reads it on the unchanged input.
+#[test]
+fn simul_del_deletion_env_read_on_a_node_another_subrule_changes() {
+    let rule = rewrite_subs(
+        "prW",
+        "simultaneous",
+        "ncT",
+        &[(Some("ncK"), Some("ncA"), None), (None, Some("ncT"), None)],
+    );
+    let x = [rule];
+    let n = w6b_agree(&x, &["prW"], &["att", "atta", "tt"], None, 5);
+    assert!(n >= 1, "{n}");
+    assert_eq!(probe_parses(&x, &["prW"], &["att"], &["ak"]), 1);
 }

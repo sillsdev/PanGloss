@@ -8,9 +8,10 @@
 //! foma. Every layer contains the identity from its start state: a net that does not pass the
 //! linear test is widened with an identity loop at a new start state (a superset).
 //!
-//! A deletion subrule is built with both environments dropped: HC rescans the edited string after
-//! each deletion, so an environment that holds only after an earlier deletion is outside the
-//! one-pass net (plan section 19.x, option b). That costs precision, never recall.
+//! An iterative deletion subrule is built with both environments dropped: HC rescans the edited
+//! string after each deletion, so an environment that holds only after an earlier deletion is outside
+//! the one-pass net (plan section 19.x, option b). That costs precision, never recall. A simultaneous
+//! deletion reads its environments on the unchanged input and keeps them.
 
 use std::collections::BTreeSet;
 

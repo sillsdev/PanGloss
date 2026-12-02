@@ -1090,10 +1090,6 @@ impl Builder<'_> {
                         _ => Order::Simultaneous,
                     };
                 }
-                if kind == Kind::Delete && self.plan.seed % 2 == 1 {
-                    // Odd seeds delete simultaneously, keeping the environment in the net.
-                    spec.order = Order::Simultaneous;
-                }
                 specs.push(spec);
             }
         }
@@ -1184,6 +1180,10 @@ impl Builder<'_> {
                 && spec.order == Order::Simultaneous
             {
                 spec.order = Order::RightToLeft;
+            }
+            if spec.kind == Kind::Delete && spec.focus != Focus::Multi && self.plan.seed % 2 == 1 {
+                // Odd seeds delete simultaneously, keeping the environment in the net.
+                spec.order = Order::Simultaneous;
             }
         }
         if !self.plan.seed.is_multiple_of(4) {
