@@ -54,7 +54,7 @@ fn compile_and_report(project_dir_name: &str, max_ambiguous: usize, max_unresolv
         );
     }
     for source in &out.substrate.ambiguous_uses {
-        eprintln!("  ambiguous: {} {}", source.kind.as_str(), source.id);
+        eprintln!("  ambiguous: {:?} {}", source.kind, source.id);
     }
 
     let expected_environments: &[(&str, &str)] = if project_dir_name == "Sena 3" {
