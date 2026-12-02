@@ -213,7 +213,7 @@ fn the_screen_loses_no_conformance_reading() {
                             compared += 1;
                             let raw_answer = raw.screen(&tokens);
                             if answer != raw_answer {
-                                if matches!(raw_answer, Screened::Undecided(_))
+                                if matches!(&raw_answer, Screened::Undecided(r) if r.code().starts_with("budget."))
                                     && !matches!(answer, Screened::Undecided(_))
                                 {
                                     *raw_budget_only.entry(fixture.label()).or_default() += 1;

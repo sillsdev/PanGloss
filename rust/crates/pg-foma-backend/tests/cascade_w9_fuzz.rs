@@ -1143,7 +1143,8 @@ fn three_strata_with_phonology_after_a_middle_infix_and_a_later_truncation_agree
 fn a_rule_with_an_interior_and_an_edge_reduplication_allomorph_is_admitted_and_agrees_with_hc() {
     for order in ["linear", "unordered"] {
         let rule = r(vec![infix(), sub(&[SOME], &["C0", "C0"])], 1);
-        let xml = w9_xml(order, &[rule], &["ta", "tak", "ka", "sa"], &[]);
+        // `a` has one segment, so the infix cannot take it and HC applies the reduplication allomorph.
+        let xml = w9_xml(order, &[rule], &["ta", "tak", "ka", "sa", "a"], &[]);
         let grammar = load_checked(&xml);
         assert!(
             check_all(grammar, false).is_empty(),
@@ -1154,9 +1155,85 @@ fn a_rule_with_an_interior_and_an_edge_reduplication_allomorph_is_admitted_and_a
             &xml,
             &[
                 "ta", "tak", "tsa", "tsak", "tata", "takak", "kaka", "sasa", "tsatsa", "tsasa",
-                "tatsa", "sa", "ksa", "kasa",
+                "tatsa", "sa", "ksa", "kasa", "a", "aa", "asa", "aaa",
             ],
         );
         assert!(n >= 4, "{order}: {n}");
+        let morpher = Morpher::new(grammar, 2_000_000);
+        assert!(
+            hc::parse(&morpher, grammar, "aa").analysis_count() > 0,
+            "{order}: HC never applies the reduplication allomorph"
+        );
+    }
+}
+
+/// An infix that needs three segments, so a one-or-two-segment root can only be reduplicated first.
+fn infix3() -> Sub {
+    sub(&[ONE, ONE, ONE, ANY], &["C0", "I:s", "C1", "C2", "C3"])
+}
+
+const REDUP_THEN_INFIX_WORDS: [&str; 26] = [
+    "ta", "tata", "tsata", "tatsa", "tasta", "tsatsa", "tak", "tsak", "tssak", "taktak", "ka",
+    "kaka", "ksaka", "ktsata", "tsatai", "ktsatai", "ktata", "tatai", "kta", "tai", "ktsaki",
+    "tsaki", "kka", "kkaka", "kksaka", "tsatak",
+];
+
+/// HC may reduplicate and then infix (`ta` to `tata` to `tsata`); the cascade must match for every `max_apps` and schedule.
+fn redup_then_infix_agrees(rules: impl Fn(u32) -> Vec<R>) {
+    for order in ["linear", "unordered"] {
+        for apps in [1u32, 2, 3] {
+            let xml = w9_xml(order, &rules(apps), &["ta", "ka", "tak"], &[]);
+            let n = agree(&xml, &REDUP_THEN_INFIX_WORDS);
+            assert!(n >= 4, "{order} max_apps {apps}: {n}");
+        }
+    }
+}
+
+#[test]
+fn a_rule_applying_a_reduplication_then_an_infix_agrees_with_hc() {
+    redup_then_infix_agrees(|apps| vec![r(vec![infix3(), sub(&[SOME], &["C0", "C0"])], apps)]);
+}
+
+#[test]
+fn a_reduplication_then_infix_rule_between_a_prefix_and_a_suffix_rule_agrees_with_hc() {
+    redup_then_infix_agrees(|apps| {
+        vec![
+            r(vec![sub(&[SOME], &["I:k", "C0"])], 1),
+            r(vec![infix3(), sub(&[SOME], &["C0", "C0"])], apps),
+            r(vec![suffix("i")], 1),
+        ]
+    });
+}
+
+#[test]
+fn a_rule_listing_its_bounded_reduplication_before_its_infix_agrees_with_hc() {
+    redup_then_infix_agrees(|apps| {
+        vec![r(
+            vec![sub(&[ONE, ONE], &["C0", "C1", "C0", "C1"]), infix3()],
+            apps,
+        )]
+    });
+}
+
+#[test]
+fn a_rule_with_a_prefix_copy_and_an_infix_agrees_with_hc_at_every_max_apps() {
+    for order in ["linear", "unordered"] {
+        for apps in [1u32, 2, 3] {
+            let xml = w9_xml(
+                order,
+                &[r(
+                    vec![infix3(), sub(&[ONE, SOME], &["C0", "C0", "C1"])],
+                    apps,
+                )],
+                &["ta", "ka", "tak"],
+                &[],
+            );
+            agree(
+                &xml,
+                &[
+                    "tta", "ttsa", "ttta", "tsta", "ttsta", "tssta", "kka", "kksa", "tsak", "ta",
+                ],
+            );
+        }
     }
 }

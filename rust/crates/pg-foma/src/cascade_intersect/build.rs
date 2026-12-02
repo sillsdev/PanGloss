@@ -354,8 +354,10 @@ pub fn build_cascade_within(
                         }
                         acct.linear_interior_rules.insert(id);
                         let bound = rule_bound(g, id)? as usize;
-                        if over_layer_limit(st.layers.len() + bound) {
-                            return Err(too_many_layers(st.layers.len() + bound + 2));
+                        let (alts, _) = redup_alts(g, id, units)?;
+                        let per_copy = if alts.is_empty() { 1 } else { 2 };
+                        if over_layer_limit(st.layers.len() + bound * per_copy) {
+                            return Err(too_many_layers(st.layers.len() + bound * per_copy + 2));
                         }
                         let h = build_h(
                             &format!("H {si}.{hno}"),
@@ -373,10 +375,16 @@ pub fn build_cascade_within(
                                 format!("H {si}.{hno} rule {} copy {c}", id.0),
                                 h.layer.clone(),
                             )?;
-                        }
-                        let (alts, _) = redup_alts(g, id, units)?;
-                        if !alts.is_empty() {
-                            run.push(Position::new(bound as u32, alts));
+                            if !alts.is_empty() {
+                                // HC may apply a reduplication allomorph between any two interior applications.
+                                zone(
+                                    &mut st,
+                                    &mut acct,
+                                    ZoneKind::Ordered,
+                                    &[Position::new(1, alts.clone())],
+                                    meter,
+                                )?;
+                            }
                         }
                     } else {
                         let (alts, max_apps) = rule_alts(g, id, units)?;
