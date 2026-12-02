@@ -1,0 +1,417 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Synthetic grammar: the allomorph-blocked fixture plus twelve filler suffixes whose analysis-side misses fill a small capture budget before synthesis reaches the blocked allomorph. -->
+<HermitCrabInput>
+  <Language>
+    <Name>DisjunctiveRecheckProbe</Name>
+    <PartsOfSpeech>
+      <PartOfSpeech id="posRoot">
+        <Name>root</Name>
+      </PartOfSpeech>
+    </PartsOfSpeech>
+    <PhonologicalFeatureSystem>
+      <SymbolicFeature id="featPh">
+        <Name>ph</Name>
+        <Symbols>
+          <Symbol id="symW">w</Symbol>
+          <Symbol id="symA">a</Symbol>
+          <Symbol id="symO">o</Symbol>
+          <Symbol id="symK">k</Symbol>
+          <Symbol id="symT">t</Symbol>
+          <Symbol id="symP">p</Symbol>
+          <Symbol id="symI">i</Symbol>
+          <Symbol id="symZ">z</Symbol>
+          <Symbol id="symD">d</Symbol>
+          <Symbol id="symG">g</Symbol>
+          <Symbol id="symR">r</Symbol>
+          <Symbol id="symE">e</Symbol>
+          <Symbol id="symY">y</Symbol>
+        </Symbols>
+      </SymbolicFeature>
+    </PhonologicalFeatureSystem>
+    <CharacterDefinitionTable id="table1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="charW"><Representations><Representation>w</Representation></Representations><FeatureValue feature="featPh" symbolValues="symW" /></SegmentDefinition>
+        <SegmentDefinition id="charA"><Representations><Representation>a</Representation></Representations><FeatureValue feature="featPh" symbolValues="symA" /></SegmentDefinition>
+        <SegmentDefinition id="charO"><Representations><Representation>o</Representation></Representations><FeatureValue feature="featPh" symbolValues="symO" /></SegmentDefinition>
+        <SegmentDefinition id="charK"><Representations><Representation>k</Representation></Representations><FeatureValue feature="featPh" symbolValues="symK" /></SegmentDefinition>
+        <SegmentDefinition id="charT"><Representations><Representation>t</Representation></Representations><FeatureValue feature="featPh" symbolValues="symT" /></SegmentDefinition>
+        <SegmentDefinition id="charP"><Representations><Representation>p</Representation></Representations><FeatureValue feature="featPh" symbolValues="symP" /></SegmentDefinition>
+        <SegmentDefinition id="charI"><Representations><Representation>i</Representation></Representations><FeatureValue feature="featPh" symbolValues="symI" /></SegmentDefinition>
+        <SegmentDefinition id="charZ"><Representations><Representation>z</Representation></Representations><FeatureValue feature="featPh" symbolValues="symZ" /></SegmentDefinition>
+        <SegmentDefinition id="charD"><Representations><Representation>d</Representation></Representations><FeatureValue feature="featPh" symbolValues="symD" /></SegmentDefinition>
+        <SegmentDefinition id="charG"><Representations><Representation>g</Representation></Representations><FeatureValue feature="featPh" symbolValues="symG" /></SegmentDefinition>
+        <SegmentDefinition id="charR"><Representations><Representation>r</Representation></Representations><FeatureValue feature="featPh" symbolValues="symR" /></SegmentDefinition>
+        <SegmentDefinition id="charE"><Representations><Representation>e</Representation></Representations><FeatureValue feature="featPh" symbolValues="symE" /></SegmentDefinition>
+        <SegmentDefinition id="charY"><Representations><Representation>y</Representation></Representations><FeatureValue feature="featPh" symbolValues="symY" /></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny">
+        <Name>Any</Name>
+      </FeatureNaturalClass>
+      <SegmentNaturalClass id="ncT">
+        <Name>Tclass</Name>
+        <Segment segment="charT" />
+      </SegmentNaturalClass>
+      <SegmentNaturalClass id="ncK">
+        <Name>Kclass</Name>
+        <Segment segment="charK" />
+      </SegmentNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="table1" morphologicalRuleOrder="unordered" morphologicalRules="ruleT ruleE ruleF0 ruleF1 ruleF2 ruleF3 ruleF4 ruleF5 ruleF6 ruleF7 ruleF8 ruleF9 ruleF10 ruleF11">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="ruleT" requiredPartsOfSpeech="posRoot" outputPartOfSpeech="posRoot">
+            <Name>ta-suffix</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="msubT">
+                <MorphologicalInput>
+                  <PhoneticSequence id="msubT_stem">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny" />
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="msubT_stem" />
+                  <InsertSegments>
+                    <PhoneticShape>ta</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <Gloss>TA</Gloss>
+          </MorphologicalRule>
+          <MorphologicalRule id="ruleE" requiredPartsOfSpeech="posRoot" outputPartOfSpeech="posRoot">
+            <Name>e-suffix</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="msubE0">
+                <MorphologicalInput>
+                  <PhoneticSequence id="msubE0_stem">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny" />
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="msubE0_stem" />
+                  <InsertSegments>
+                    <PhoneticShape>ze</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+                <RequiredEnvironments>
+                  <Environment>
+                    <RightEnvironment>
+                      <PhoneticTemplate>
+                        <PhoneticSequence>
+                          <SimpleContext naturalClass="ncT" />
+                        </PhoneticSequence>
+                      </PhoneticTemplate>
+                    </RightEnvironment>
+                  </Environment>
+                </RequiredEnvironments>
+              </MorphologicalSubrule>
+              <MorphologicalSubrule id="msubE1">
+                <MorphologicalInput>
+                  <PhoneticSequence id="msubE1_stem">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny" />
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="msubE1_stem" />
+                  <InsertSegments>
+                    <PhoneticShape>de</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <Gloss>E</Gloss>
+          </MorphologicalRule>
+          <MorphologicalRule id="ruleF0" requiredPartsOfSpeech="posRoot" outputPartOfSpeech="posRoot">
+            <Name>filler-0</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="msubF0">
+                <MorphologicalInput>
+                  <PhoneticSequence id="msubF0_stem">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny" />
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="msubF0_stem" />
+                  <InsertSegments>
+                    <PhoneticShape>ta</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <Gloss>F0</Gloss>
+          </MorphologicalRule>
+          <MorphologicalRule id="ruleF1" requiredPartsOfSpeech="posRoot" outputPartOfSpeech="posRoot">
+            <Name>filler-1</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="msubF1">
+                <MorphologicalInput>
+                  <PhoneticSequence id="msubF1_stem">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny" />
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="msubF1_stem" />
+                  <InsertSegments>
+                    <PhoneticShape>ta</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <Gloss>F1</Gloss>
+          </MorphologicalRule>
+          <MorphologicalRule id="ruleF2" requiredPartsOfSpeech="posRoot" outputPartOfSpeech="posRoot">
+            <Name>filler-2</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="msubF2">
+                <MorphologicalInput>
+                  <PhoneticSequence id="msubF2_stem">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny" />
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="msubF2_stem" />
+                  <InsertSegments>
+                    <PhoneticShape>ta</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <Gloss>F2</Gloss>
+          </MorphologicalRule>
+          <MorphologicalRule id="ruleF3" requiredPartsOfSpeech="posRoot" outputPartOfSpeech="posRoot">
+            <Name>filler-3</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="msubF3">
+                <MorphologicalInput>
+                  <PhoneticSequence id="msubF3_stem">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny" />
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="msubF3_stem" />
+                  <InsertSegments>
+                    <PhoneticShape>ta</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <Gloss>F3</Gloss>
+          </MorphologicalRule>
+          <MorphologicalRule id="ruleF4" requiredPartsOfSpeech="posRoot" outputPartOfSpeech="posRoot">
+            <Name>filler-4</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="msubF4">
+                <MorphologicalInput>
+                  <PhoneticSequence id="msubF4_stem">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny" />
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="msubF4_stem" />
+                  <InsertSegments>
+                    <PhoneticShape>ta</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <Gloss>F4</Gloss>
+          </MorphologicalRule>
+          <MorphologicalRule id="ruleF5" requiredPartsOfSpeech="posRoot" outputPartOfSpeech="posRoot">
+            <Name>filler-5</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="msubF5">
+                <MorphologicalInput>
+                  <PhoneticSequence id="msubF5_stem">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny" />
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="msubF5_stem" />
+                  <InsertSegments>
+                    <PhoneticShape>ta</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <Gloss>F5</Gloss>
+          </MorphologicalRule>
+          <MorphologicalRule id="ruleF6" requiredPartsOfSpeech="posRoot" outputPartOfSpeech="posRoot">
+            <Name>filler-6</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="msubF6">
+                <MorphologicalInput>
+                  <PhoneticSequence id="msubF6_stem">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny" />
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="msubF6_stem" />
+                  <InsertSegments>
+                    <PhoneticShape>ta</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <Gloss>F6</Gloss>
+          </MorphologicalRule>
+          <MorphologicalRule id="ruleF7" requiredPartsOfSpeech="posRoot" outputPartOfSpeech="posRoot">
+            <Name>filler-7</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="msubF7">
+                <MorphologicalInput>
+                  <PhoneticSequence id="msubF7_stem">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny" />
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="msubF7_stem" />
+                  <InsertSegments>
+                    <PhoneticShape>ta</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <Gloss>F7</Gloss>
+          </MorphologicalRule>
+          <MorphologicalRule id="ruleF8" requiredPartsOfSpeech="posRoot" outputPartOfSpeech="posRoot">
+            <Name>filler-8</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="msubF8">
+                <MorphologicalInput>
+                  <PhoneticSequence id="msubF8_stem">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny" />
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="msubF8_stem" />
+                  <InsertSegments>
+                    <PhoneticShape>ta</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <Gloss>F8</Gloss>
+          </MorphologicalRule>
+          <MorphologicalRule id="ruleF9" requiredPartsOfSpeech="posRoot" outputPartOfSpeech="posRoot">
+            <Name>filler-9</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="msubF9">
+                <MorphologicalInput>
+                  <PhoneticSequence id="msubF9_stem">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny" />
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="msubF9_stem" />
+                  <InsertSegments>
+                    <PhoneticShape>ta</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <Gloss>F9</Gloss>
+          </MorphologicalRule>
+          <MorphologicalRule id="ruleF10" requiredPartsOfSpeech="posRoot" outputPartOfSpeech="posRoot">
+            <Name>filler-10</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="msubF10">
+                <MorphologicalInput>
+                  <PhoneticSequence id="msubF10_stem">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny" />
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="msubF10_stem" />
+                  <InsertSegments>
+                    <PhoneticShape>ta</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <Gloss>F10</Gloss>
+          </MorphologicalRule>
+          <MorphologicalRule id="ruleF11" requiredPartsOfSpeech="posRoot" outputPartOfSpeech="posRoot">
+            <Name>filler-11</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="msubF11">
+                <MorphologicalInput>
+                  <PhoneticSequence id="msubF11_stem">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny" />
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="msubF11_stem" />
+                  <InsertSegments>
+                    <PhoneticShape>ta</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <Gloss>F11</Gloss>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="eWalk" partOfSpeech="posRoot">
+            <Allomorphs>
+              <Allomorph id="aWok"><PhoneticShape>wok</PhoneticShape>
+                <RequiredEnvironments>
+                  <Environment>
+                    <RightEnvironment>
+                      <PhoneticTemplate>
+                        <PhoneticSequence>
+                          <SimpleContext naturalClass="ncT" />
+                        </PhoneticSequence>
+                      </PhoneticTemplate>
+                    </RightEnvironment>
+                  </Environment>
+                </RequiredEnvironments>
+              </Allomorph>
+              <Allomorph id="aWak"><PhoneticShape>wak</PhoneticShape></Allomorph>
+            </Allomorphs>
+            <Gloss>walk</Gloss>
+          </LexicalEntry>
+          <LexicalEntry id="ePit" partOfSpeech="posRoot">
+            <Allomorphs>
+              <Allomorph id="aPit"><PhoneticShape>pit</PhoneticShape></Allomorph>
+            </Allomorphs>
+            <Gloss>pit</Gloss>
+          </LexicalEntry>
+          </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>

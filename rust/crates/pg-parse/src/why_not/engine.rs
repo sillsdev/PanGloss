@@ -310,9 +310,13 @@ impl<'a> Searcher<'a> {
         }
         let parses_otherwise = same_order_other_allomorphs || same_morphemes_other_order;
         if let Some(what) = other_stop(&sink).filter(|_| !parses_otherwise) {
+            let culprit = self
+                .synthesis_pattern_misses(&sink, &seq.pins)
+                .map(|named| format!("; synthesis_pattern_no_match: {named}"))
+                .unwrap_or_default();
             return stop(
                 StopReason::UnclassifiedFailure,
-                &format!("the trace shows {what}, which this engine does not name"),
+                &format!("the trace shows {what}, which this engine does not name{culprit}"),
             );
         }
         let plain = if same_order_other_allomorphs {
@@ -364,6 +368,54 @@ impl<'a> Searcher<'a> {
         }
         let best = self.best_failure(pinned, pins, root_index)?;
         Some(self.classify(word, best, pins, pinned.len() - 1))
+    }
+
+    /// The pinned allomorphs whose input pattern, environments included, did not match during synthesis: the cause a later `PartialParse` leaves unnamed. Each is named by its grammar key.
+    fn synthesis_pattern_misses(&self, sink: &TreeTraceSink, pins: &[Pin]) -> Option<String> {
+        fn walk(sink: &TreeTraceSink, at: TraceHandle, out: &mut Vec<(MRuleId, usize)>) {
+            let node = sink.node(at);
+            if node.type_ == TraceType::MorphologicalRuleSynthesis
+                && node.failure_reason == Some(FailureReason::Pattern)
+            {
+                if let (TraceSource::MorphRule(rule), Some(sub)) = (node.source, node.subrule_index)
+                {
+                    if let Ok(sub) = usize::try_from(sub) {
+                        if !out.contains(&(rule, sub)) {
+                            out.push((rule, sub));
+                        }
+                    }
+                }
+            }
+            for &child in &node.children {
+                walk(sink, child, out);
+            }
+        }
+        let mut misses = Vec::new();
+        if let Some(root) = sink.root() {
+            walk(sink, root, &mut misses);
+        }
+        let named: Vec<String> = misses
+            .into_iter()
+            .filter_map(|(rule, sub)| {
+                let morpheme = self.morpheme_of_rule(rule)?;
+                if !pins.iter().any(|p| p.morpheme == morpheme) {
+                    return None;
+                }
+                let MorphRuleDef::AffixProcess(def) = self.g.mrules.get(rule.0 as usize)? else {
+                    return None;
+                };
+                let allomorph = def.allomorphs.get(sub)?.id;
+                Some(self.label_with(morpheme, Some(allomorph)))
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        (!named.is_empty()).then(|| {
+            format!(
+                "the input pattern of {} did not match the stem",
+                named.join(", ")
+            )
+        })
     }
 
     /// A blocked-allomorph stop from the synthesis loop, whose word lacks the pinned suffix and so is not among the pinned failures.

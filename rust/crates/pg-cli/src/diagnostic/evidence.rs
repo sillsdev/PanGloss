@@ -866,7 +866,8 @@ struct Capture {
     match_count: usize,
     uncertain_output: bool,
     ambiguous_output: bool,
-    priority_kept: [bool; 3],
+    priority_kept: [bool; 4],
+    synthesis_stops_kept: BTreeSet<&'static str>,
     deferred: Vec<DeferredWitness>,
     deferred_bytes: usize,
     deferred_events: usize,
@@ -918,7 +919,8 @@ impl<'a> Recorder<'a> {
                 match_count: 0,
                 uncertain_output: false,
                 ambiguous_output: false,
-                priority_kept: [false; 3],
+                priority_kept: [false; 4],
+                synthesis_stops_kept: BTreeSet::new(),
                 deferred: Vec::new(),
                 deferred_bytes: 0,
                 deferred_events: 0,
@@ -1219,6 +1221,8 @@ enum Priority {
     Exact,
     Lookup,
     TemplateStop,
+    /// The first synthesis-side rejection of each reason, which a quarter of the budget is held back for so the analysis-side observations that precede synthesis cannot crowd every stop out of a saturated row.
+    SynthesisStop,
 }
 
 enum Witness<'a> {
@@ -1395,7 +1399,20 @@ impl Capture {
         } else {
             None
         };
-        let reserve = |limit| {
+        let synthesis_reason = match &witness {
+            Witness::Decision { decision, .. } => {
+                let tuple = decision_tuple(decision);
+                (tuple[0] == "synthesis" && tuple[1] == "reject").then_some(tuple[3])
+            }
+            _ => None,
+        };
+        let priority = priority.or_else(|| {
+            synthesis_reason
+                .filter(|reason| !self.synthesis_stops_kept.contains(reason))
+                .map(|_| Priority::SynthesisStop)
+        });
+        let synthesis_stops_kept = self.synthesis_stops_kept.len();
+        let reserve = |limit: usize| {
             [Priority::Exact, Priority::Lookup, Priority::TemplateStop]
                 .into_iter()
                 .filter(|kind| {
@@ -1405,6 +1422,11 @@ impl Capture {
                 .take(if limit >= 4 { 3 } else { 1 })
                 .filter(|kind| priority != Some(*kind) && !self.priority_kept[*kind as usize])
                 .count()
+                + if priority == Some(Priority::SynthesisStop) {
+                    0
+                } else {
+                    (limit / 4).saturating_sub(synthesis_stops_kept)
+                }
         };
         let reserved = self.kept >= limits.paths - reserve(limits.paths)
             || (event && self.kept_events >= limits.events - reserve(limits.events));
@@ -1576,6 +1598,9 @@ impl Capture {
         self.keep(staged, plan, event, reason, exact_terminal);
         if let Some(priority) = priority {
             self.priority_kept[priority as usize] = true;
+            if let (Priority::SynthesisStop, Some(reason)) = (priority, synthesis_reason) {
+                self.synthesis_stops_kept.insert(reason);
+            }
         }
     }
 
