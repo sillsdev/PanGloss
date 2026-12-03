@@ -195,6 +195,7 @@ $crateSpecs = @(
             'generate_morph_spans.rs'
             'guess_only_orchestration_gate.rs'
             'guesser_gate.rs'
+            'infix_split_application_gate.rs'
             'lexical_lookup_matched_allomorph.rs'
             'lexical_pattern_trie_exclusion_gate.rs'
             'loader_n3_pattern_shapes_gate.rs'

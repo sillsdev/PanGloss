@@ -229,3 +229,25 @@ fn morph_key_keeps_written_fields_in_its_second_word() {
         assert!((8..16).contains(&field));
     }
 }
+
+#[test]
+fn application_ids_run_out_into_a_record_no_other_record_shares() {
+    let record = |application: u8| {
+        let mut record = MorphRecord::new(AllomorphId(1), MorphemeId(0), 0);
+        record.application = application;
+        record
+    };
+    assert_eq!(MorphRecord::next_application(&[]), 1);
+    assert_eq!(MorphRecord::next_application(&[record(0), record(3)]), 4);
+    assert_eq!(
+        MorphRecord::next_application(&[record(254)]),
+        NO_APPLICATION
+    );
+    assert_eq!(
+        MorphRecord::next_application(&[record(NO_APPLICATION), record(3)]),
+        4
+    );
+    assert!(record(2).shares_application(&record(2)));
+    assert!(!record(2).shares_application(&record(3)));
+    assert!(!record(NO_APPLICATION).shares_application(&record(NO_APPLICATION)));
+}
