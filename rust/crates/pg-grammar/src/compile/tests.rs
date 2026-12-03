@@ -4135,9 +4135,15 @@ fn an_unsegmentable_affix_form_with_two_environments_notes_each_and_warns_once()
             .filter(|w| w.code == code.wire())
             .count()
     };
+    let notes = out
+        .issues
+        .iter()
+        .filter(|i| i.code == super::issue_codes::ALLOMORPH_ENVIRONMENT_BUILD_FAILED)
+        .count();
     assert_eq!(
-        count(super::issue_codes::ALLOMORPH_ENVIRONMENT_BUILD_FAILED),
-        2
+        notes, 2,
+        "one note per failing environment: {:?}",
+        out.issues
     );
     assert_eq!(count(super::issue_codes::ALLOMORPH_UNSEGMENTABLE), 1);
 }
