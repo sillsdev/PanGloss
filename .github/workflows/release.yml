@@ -327,6 +327,9 @@ jobs:
   publish:
     name: verify and publish release
     needs: [resolve, gates, build]
+    # build is downstream of the possibly skipped windows job; without a status function GitHub
+    # propagates that skip to publish and the run reports success with nothing published.
+    if: ${{ !failure() && !cancelled() && needs.resolve.result == 'success' && needs.gates.result == 'success' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -520,3 +523,20 @@ jobs:
           gh api "$tag_endpoint" > release.json
           export EXPECTED_DRAFT=false
           python "$RUNNER_TEMP/verify_release.py"
+
+  published:
+    name: release was published
+    needs: [resolve, publish]
+    # A tag push must end with a published release; a skipped publish may never read as success.
+    if: ${{ always() && !cancelled() && github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail unless publish succeeded
+        env:
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+        run: |
+          if [[ "$PUBLISH_RESULT" != success ]]; then
+            echo "::error::publish result was '$PUBLISH_RESULT'; the release was not published"
+            exit 1
+          fi
