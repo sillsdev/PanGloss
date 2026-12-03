@@ -36,6 +36,21 @@ on:
         required: false
         default: true
         type: boolean
+      run_lint:
+        description: Run the lint job. Rust CI passes false when the preflight maps the diff to jobs that do not include it; run_gates false still skips it.
+        required: false
+        default: true
+        type: boolean
+      run_test:
+        description: Run the build + test job (and its conformance step). Rust CI passes false when the preflight maps the diff to jobs that do not include it.
+        required: false
+        default: true
+        type: boolean
+      skip_reason:
+        description: The preflight rule behind a skip, logged by the required FST aggregate so a skipped required job is never silent.
+        required: false
+        default: ''
+        type: string
       run_fst:
         description: Run the FST job. Rust CI passes false for a pull request whose diff cannot reach the FST crates; the merge queue always passes true.
         required: false
@@ -191,10 +206,10 @@ jobs:
   # One job for the three cheap lint gates: they shared a checkout, toolchain and rust-cache restore
   # three times over. Each step still runs when an earlier one failed, so a single run reports every
   # lint failure, as the three jobs did.
-  lint:
-    name: lint
+  lint-run:
+    name: lint (run)
     needs: preflight
-    if: ${{ !failure() && !cancelled() && inputs.run_gates }}
+    if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_lint }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -246,13 +261,36 @@ jobs:
           cargo fetch --locked --manifest-path rust/Cargo.toml
           pwsh -NoProfile -File rust/tools/third-party-notices.ps1 -Mode Check
 
+  # The required check "lint". The steps run in lint-run; this aggregate always reports, so a lint skipped by the
+  # preflight (docs-only, a mapped diff) passes with a log line naming the rule, never as a bare skipped job.
+  lint:
+    name: lint
+    needs: lint-run
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: lint passed, or was skipped by a named rule
+        env:
+          SELECTED: ${{ inputs.run_gates && inputs.run_lint }}
+          REASON: ${{ inputs.skip_reason }}
+          RESULT: ${{ needs.lint-run.result }}
+        run: |
+          if [ "$SELECTED" != true ]; then
+            echo "skipped: lint (${REASON:-not selected for this run}); lint (run): $RESULT"
+            [ "$RESULT" = skipped ]
+            exit
+          fi
+          echo "lint (run): $RESULT"
+          [ "$RESULT" = success ]
+
   # build + test and FST do not wait for lint: lint is about 2 minutes of the critical path, and the
   # repository is public, so the runner minutes a failed lint wastes cost nothing. A needs list cannot
   # depend on the event, so this holds for pull requests too.
   test-run:
     name: build + test (nextest)
     needs: preflight
-    if: ${{ !failure() && !cancelled() && inputs.run_gates }}
+    if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_test }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout_minutes }}
     # Fixture discovery refuses an unclaimed run; claim both roots, as `pg.ps1 -Mode test` does.
@@ -310,7 +348,7 @@ jobs:
   conformance:
     name: conformance suite (default engine)
     needs: preflight
-    if: ${{ !failure() && !cancelled() && inputs.run_gates && !inputs.include_release_gates && inputs.run_conformance }}
+    if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_test && !inputs.include_release_gates && inputs.run_conformance }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout_minutes }}
     permissions:
@@ -369,16 +407,25 @@ jobs:
   test:
     name: build + test
     needs: [test-run, conformance]
-    if: ${{ !cancelled() && inputs.run_gates }}
+    # Runs even when the tests were not selected, so the required check reports success through this aggregate with a
+    # log line naming the rule, rather than as a bare skipped job. Selected, it still fails unless nextest passed.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: nextest and conformance both passed
+      - name: nextest and conformance both passed, or the tests were skipped by a named rule
         env:
+          SELECTED: ${{ inputs.run_gates && inputs.run_test }}
+          REASON: ${{ inputs.skip_reason }}
           NEXTEST: ${{ needs.test-run.result }}
           CONFORMANCE: ${{ needs.conformance.result }}
-          EXPECT_CONFORMANCE: ${{ !inputs.include_release_gates && inputs.run_conformance }}
+          EXPECT_CONFORMANCE: ${{ inputs.run_gates && inputs.run_test && !inputs.include_release_gates && inputs.run_conformance }}
         run: |
+          if [ "$SELECTED" != true ]; then
+            echo "skipped: build + test (${REASON:-not selected for this run}); nextest: $NEXTEST; conformance: $CONFORMANCE"
+            [ "$NEXTEST" = skipped ] && [ "$CONFORMANCE" = skipped ]
+            exit
+          fi
           echo "nextest: $NEXTEST; conformance: $CONFORMANCE (expected to run: $EXPECT_CONFORMANCE)"
           [ "$NEXTEST" = success ] || exit 1
           if [ "$EXPECT_CONFORMANCE" = true ]; then [ "$CONFORMANCE" = success ]; fi
@@ -514,15 +561,24 @@ jobs:
   fst-test:
     name: FST build + test (required)
     needs: [fst-build, fst-shard]
-    if: ${{ !cancelled() && inputs.run_gates && inputs.run_fst && needs.fst-build.result != 'skipped' }}
+    # Runs even when FST was not selected, so the required check reports success through this aggregate with a log
+    # line naming the rule, rather than as a bare skipped job. Selected, it still fails unless build and shards pass.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: build and all six shards succeeded
+      - name: build and all six shards succeeded, or FST was skipped by a named rule
         env:
+          SELECTED: ${{ inputs.run_gates && inputs.run_fst }}
+          REASON: ${{ inputs.skip_reason }}
           BUILD: ${{ needs.fst-build.result }}
           SHARDS: ${{ needs.fst-shard.result }}
         run: |
+          if [ "$SELECTED" != true ]; then
+            echo "skipped: FST build + test (${REASON:-FST not selected for this diff or run}); fst-build: $BUILD"
+            [ "$BUILD" = skipped ]
+            exit
+          fi
           echo "fst-build: $BUILD; fst-shard (6 of 6 expected): $SHARDS"
           [ "$BUILD" = success ] && [ "$SHARDS" = success ]
 
@@ -531,7 +587,7 @@ jobs:
   fst-coverage-guard:
     name: FST job coverage guard
     needs: [test-run, fst-test]
-    if: ${{ !cancelled() && needs.test-run.result == 'success' && needs.fst-test.result == 'success' }}
+    if: ${{ !cancelled() && inputs.run_gates && inputs.run_fst && needs.test-run.result == 'success' && needs.fst-test.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
