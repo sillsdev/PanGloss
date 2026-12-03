@@ -425,49 +425,85 @@ fn move_nodes_after(
 
 // Analysis: feature union.
 
+/// One node's widened value: its lane bits and, on a featureless grammar, the spellings it stands for (`None` is unrestricted).
+struct Widened {
+    lanes: Vec<u64>,
+    spellings: Option<Vec<u32>>,
+}
+
 /// C# `AnalysisMetathesisRuleSpec.ApplyRhs`: for each Segment-typed `(leftNode, rightNode)` pair, union each node's `FeatureStruct` into the other's (a plain bitwise OR over dense lanes, exact given this port's UNCONSTRAINED=u64::MAX representation) and mark both dirty; also resets both nodes' `char_def`, this port's own addition since C#'s `Union` has no analogous per-node identity to reset.
 /// See docs/research/pg-rules-metathesis-design-notes.md for the full union-semantics and char_def-reset argument.
-fn ana_union(ms: &mut MutShape, left: &[usize], right: &[usize], cd_count: Option<usize>) {
-    for (&a, &b) in left.iter().zip(right) {
-        if ms.nodes[a].kind != NodeKind::Segment || ms.nodes[b].kind != NodeKind::Segment {
-            continue;
-        }
-        // A featureless grammar keeps each segment's spelling (`StrRep`); `FeatureStruct.Union` merges the two spelling sets, or drops the key when either side has none.
-        let spellings = cd_count.and_then(|n| {
-            let (sa, sb) = (
-                spelling_set(&ms.nodes[a], n)?,
-                spelling_set(&ms.nodes[b], n)?,
-            );
-            let mut all = sa;
-            all.extend(sb);
-            all.sort_unstable();
-            all.dedup();
-            Some(all)
-        });
-        let w = ms.nodes[a].lanes.len();
-        for f in 0..w {
-            let combined = ms.nodes[a].lanes[f] | ms.nodes[b].lanes[f];
-            ms.nodes[a].lanes[f] = combined;
-            ms.nodes[b].lanes[f] = combined;
-        }
-        for i in [a, b] {
-            ms.nodes[i].dirty = true;
-            match &spellings {
-                Some(all) if all.len() == 1 => {
-                    ms.nodes[i].char_def = all[0];
-                    ms.nodes[i].cd_set = CdSet::Unrestricted;
-                }
-                Some(all) => {
-                    ms.nodes[i].char_def = pg_shape::NO_CHAR_DEF;
-                    ms.nodes[i].cd_set = CdSet::Members(CdBits::from_ids(all.iter().copied()));
-                }
-                None => {
-                    ms.nodes[i].char_def = pg_shape::NO_CHAR_DEF;
-                    ms.nodes[i].cd_set = CdSet::Unrestricted;
+fn ana_union(ms: &mut MutShape, pairings: &[(Vec<usize>, Vec<usize>)], cd_count: Option<usize>) {
+    // Every pairing reads the unwidened nodes, and a node several pairings reach gets the OR of their results.
+    let mut widened: Vec<(usize, Widened)> = Vec::new();
+    for (left, right) in pairings {
+        for (&a, &b) in left.iter().zip(right) {
+            if ms.nodes[a].kind != NodeKind::Segment || ms.nodes[b].kind != NodeKind::Segment {
+                continue;
+            }
+            // A featureless grammar keeps each segment's spelling (`StrRep`); `FeatureStruct.Union` merges the two spelling sets, or drops the key when either side has none.
+            let spellings = cd_count.and_then(|n| {
+                let (sa, sb) = (
+                    spelling_set(&ms.nodes[a], n)?,
+                    spelling_set(&ms.nodes[b], n)?,
+                );
+                let mut all = sa;
+                all.extend(sb);
+                all.sort_unstable();
+                all.dedup();
+                Some(all)
+            });
+            let lanes: Vec<u64> = ms.nodes[a]
+                .lanes
+                .iter()
+                .zip(&ms.nodes[b].lanes)
+                .map(|(x, y)| x | y)
+                .collect();
+            for i in [a, b] {
+                let value = Widened {
+                    lanes: lanes.clone(),
+                    spellings: spellings.clone(),
+                };
+                match widened.iter_mut().find(|(n, _)| *n == i) {
+                    Some((_, prior)) => merge_widened(prior, value),
+                    None => widened.push((i, value)),
                 }
             }
         }
     }
+    for (i, w) in widened {
+        ms.nodes[i].lanes = w.lanes;
+        ms.nodes[i].dirty = true;
+        match &w.spellings {
+            Some(all) if all.len() == 1 => {
+                ms.nodes[i].char_def = all[0];
+                ms.nodes[i].cd_set = CdSet::Unrestricted;
+            }
+            Some(all) => {
+                ms.nodes[i].char_def = pg_shape::NO_CHAR_DEF;
+                ms.nodes[i].cd_set = CdSet::Members(CdBits::from_ids(all.iter().copied()));
+            }
+            None => {
+                ms.nodes[i].char_def = pg_shape::NO_CHAR_DEF;
+                ms.nodes[i].cd_set = CdSet::Unrestricted;
+            }
+        }
+    }
+}
+
+fn merge_widened(into: &mut Widened, other: Widened) {
+    for (x, y) in into.lanes.iter_mut().zip(&other.lanes) {
+        *x |= y;
+    }
+    into.spellings = match (into.spellings.take(), other.spellings) {
+        (Some(mut a), Some(b)) => {
+            a.extend(b);
+            a.sort_unstable();
+            a.dedup();
+            Some(a)
+        }
+        _ => None,
+    };
 }
 
 /// The spellings a featureless node stands for, or `None` when it is unrestricted.
@@ -770,6 +806,57 @@ pub(crate) fn analyze_cached(
     )
 }
 
+/// The clean pairing first, then one per split of the skipped nodes between the switches (divergence 132: hc.dll keeps only a split).
+fn skipped_node_pairings(
+    ms: &MutShape,
+    segs: &[Segment],
+    node_of: &[usize],
+    cand: &Candidate,
+    left_nodes: &[usize],
+    right_nodes: &[usize],
+) -> Vec<(Vec<usize>, Vec<usize>)> {
+    let consumed = |nodes: &[usize]| -> Vec<usize> {
+        nodes
+            .iter()
+            .copied()
+            .filter(|&n| !ms.nodes[n].optional)
+            .collect()
+    };
+    let mut pairings = vec![(consumed(left_nodes), consumed(right_nodes))];
+    let (first_range, second_range) = if cand.left.0 <= cand.right.0 {
+        (cand.left, cand.right)
+    } else {
+        (cand.right, cand.left)
+    };
+    let (first, second) = if cand.left.0 <= cand.right.0 {
+        (consumed(left_nodes), consumed(right_nodes))
+    } else {
+        (consumed(right_nodes), consumed(left_nodes))
+    };
+    // The optional nodes between the first group's last consumed segment and the second group's first.
+    let last_of_first = (first_range.0..first_range.1)
+        .rev()
+        .find(|&i| !segs[i].optional);
+    let first_of_second = (second_range.0..second_range.1).find(|&i| !segs[i].optional);
+    if let (Some(from), Some(to)) = (last_of_first, first_of_second) {
+        // A node between the switches that is not optional is a middle-context node; the optional nodes it skipped stay with it, as C# leaves them in the middle group, so only adjacent switches split.
+        let adjacent = (from + 1..to).all(|i| segs[i].optional);
+        let gap: Vec<usize> = if adjacent {
+            (from + 1..to).map(|i| node_of[i]).collect()
+        } else {
+            Vec::new()
+        };
+        for i in 0..gap.len() {
+            let mut front = first.clone();
+            front.extend(&gap[..i]);
+            let mut back = gap[i..].to_vec();
+            back.extend(&second);
+            pairings.push((front, back));
+        }
+    }
+    pairings
+}
+
 fn analyze_with_pattern(
     pattern: &CompiledSwitchPattern,
     pattern_len: usize,
@@ -807,21 +894,27 @@ fn analyze_with_pattern(
             if !past_resume(pattern, &node_of, cand, resume) {
                 continue;
             }
-            let mut left_nodes = seg_range_to_nodes(&node_of, cand.left);
-            let mut right_nodes = seg_range_to_nodes(&node_of, cand.right);
-            // Divergence 132: C# pairs a skipped optional node with a switch (machine#649), so it cannot parse words it generates; PanGloss pairs only the nodes the switches consumed.
-            if skip_optional {
-                left_nodes.retain(|&n| !ms.nodes[n].optional);
-                right_nodes.retain(|&n| !ms.nodes[n].optional);
-            }
-            if left_nodes
+            let left_nodes = seg_range_to_nodes(&node_of, cand.left);
+            let right_nodes = seg_range_to_nodes(&node_of, cand.right);
+            let pairings = if skip_optional {
+                skipped_node_pairings(&ms, &segs, &node_of, cand, &left_nodes, &right_nodes)
+            } else {
+                vec![(left_nodes, right_nodes)]
+            };
+            // The first pairing is the clean one, so a dirty node there rejects the candidate as it always did; a later pairing that touches a dirty node (a skipped node an earlier match widened) is dropped alone.
+            if pairings[0]
+                .0
                 .iter()
-                .chain(&right_nodes)
+                .chain(&pairings[0].1)
                 .any(|&n| ms.nodes[n].dirty)
             {
                 continue;
             }
-            ana_union(&mut ms, &left_nodes, &right_nodes, strrep.map(|_| cd_count));
+            let pairings: Vec<_> = pairings
+                .into_iter()
+                .filter(|(l, r)| !l.iter().chain(r).any(|&n| ms.nodes[n].dirty))
+                .collect();
+            ana_union(&mut ms, &pairings, strrep.map(|_| cd_count));
             applied = true;
             acted = true;
             resume = Some(end_node(pattern, &node_of, cand));

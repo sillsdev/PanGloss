@@ -35,6 +35,18 @@
       "note": "Divergence 132 (the mechanism of divergence 050 / Machine #520): hc.dll at 1ddef2bd pairs a switch with the optional p that pd's analysis restored, so it cannot parse words its own GenerateWords produces. Reason text measured 2026-11-20 with the 1ddef2bd hc-conformance self-check. sillsdev/machine#649; the suite copy (sillsdev/fieldworks-parser-conformance#50) records these four words as expect_fail, which pangloss_expectations below excuses once pinned. Remove when machine#649 lands and the oracle pin moves."
     },
     {
+      "fixture": "edge-cases/metathesis-skipped-optional-both-pairings",
+      "kind": "forward-synthesis",
+      "reason": "2/5 word(s) mismatched: asa: expected [PRE+R0|+?asa | R0|asa | R1|asa] got [PRE+R0|+?asa | R0|asa]; astt: expected [PRE+R2|+?astt | R2|astt | R3|astt] got [PRE+R2|+?astt | R2|astt]",
+      "note": "Divergence 132 / sillsdev/machine#649 / PanGloss #392: hc.dll at 1ddef2bd keeps only the pairing that hands the skipped optional p to a switch, so it lacks R1|asa and R3|astt, which pangloss generate produces. Reason text measured with the 1ddef2bd hc-conformance self-check. Remove when machine#649 lands (keeping both pairings) and the oracle pin moves."
+    },
+    {
+      "fixture": "edge-cases/metathesis-skipped-optional-both-pairings-rtl",
+      "kind": "forward-synthesis",
+      "reason": "3/5 word(s) mismatched: asa: expected [PRE+R0|+?asa | R0|asa | R1|asa] got [R0|asa | R1|asa]; astt: expected [PRE+R2|+?astt | R2|astt | R3|astt] got [R2|astt | R3|astt]; +asa: expected [PRE+R0|+?asa] got []",
+      "note": "Divergence 132 / sillsdev/machine#649 / PanGloss #392: with a rightToLeftIterative rule hc.dll keeps only the clean pairing (the switch with the other switch), so it lacks PRE+R0|+?asa and PRE+R2|+?astt, which pangloss generate and hc.dll's own GenerateWords produce. Reason text measured with the d492d100 hc-conformance self-check. Remove when machine#649 lands (keeping both pairings) and the oracle pin moves."
+    },
+    {
       "fixture": "edge-cases/featureless-modify-from-input",
       "kind": "forward-synthesis",
       "reason": "3/8 word(s) mismatched: kitas: expected [KATA+MODS|kitas | KITA+MODS|kitas] got [KITA+MODS|kitas]; tisis: expected [TASI+MODS|tisis] got []; pisas: expected [PASA+MODS|pisas] got []",
@@ -56,6 +68,46 @@
   "evidence_measured_date": "2026-09-30",
   "_pangloss_expectations_comment": "Words on which PanGloss deliberately disagrees with a pinned suite row that records a C# defect (a docs/divergences/ entry). conformance_fixtures_gate excuses a mismatch only on the pinned copy and only when both renderings match exactly, and fails on an entry the pinned fixture no longer needs.",
   "pangloss_expectations": [
+    {
+      "fixture": "edge-cases/metathesis-skipped-optional-both-pairings",
+      "word": "asa",
+      "upstream": "[\"PRE+R0|+?asa\", \"R0|asa\"]",
+      "pangloss": "[\"PRE+R0|+?asa\", \"R0|asa\", \"R1|asa\"]",
+      "divergence": "132",
+      "note": "The suite row is the reference's (sillsdev/machine#649 keeps one pairing of a skipped optional node); hc.dll's own GenerateWords produces the extra analysis (docs/divergences/evidence/132). Delete when machine#649 lands and the suite row is flipped."
+    },
+    {
+      "fixture": "edge-cases/metathesis-skipped-optional-both-pairings",
+      "word": "astt",
+      "upstream": "[\"PRE+R2|+?astt\", \"R2|astt\"]",
+      "pangloss": "[\"PRE+R2|+?astt\", \"R2|astt\", \"R3|astt\"]",
+      "divergence": "132",
+      "note": "The suite row is the reference's (sillsdev/machine#649 keeps one pairing of a skipped optional node); hc.dll's own GenerateWords produces the extra analysis (docs/divergences/evidence/132). Delete when machine#649 lands and the suite row is flipped."
+    },
+    {
+      "fixture": "edge-cases/metathesis-skipped-optional-both-pairings-rtl",
+      "word": "asa",
+      "upstream": "[\"R0|asa\", \"R1|asa\"]",
+      "pangloss": "[\"PRE+R0|+?asa\", \"R0|asa\", \"R1|asa\"]",
+      "divergence": "132",
+      "note": "The suite row is the reference's (sillsdev/machine#649 keeps one pairing of a skipped optional node); hc.dll's own GenerateWords produces the extra analysis (docs/divergences/evidence/132). Delete when machine#649 lands and the suite row is flipped."
+    },
+    {
+      "fixture": "edge-cases/metathesis-skipped-optional-both-pairings-rtl",
+      "word": "astt",
+      "upstream": "[\"R2|astt\", \"R3|astt\"]",
+      "pangloss": "[\"PRE+R2|+?astt\", \"R2|astt\", \"R3|astt\"]",
+      "divergence": "132",
+      "note": "The suite row is the reference's (sillsdev/machine#649 keeps one pairing of a skipped optional node); hc.dll's own GenerateWords produces the extra analysis (docs/divergences/evidence/132). Delete when machine#649 lands and the suite row is flipped."
+    },
+    {
+      "fixture": "edge-cases/metathesis-skipped-optional-both-pairings-rtl",
+      "word": "+asa",
+      "upstream": "[]",
+      "pangloss": "[\"PRE+R0|+?asa\"]",
+      "divergence": "132",
+      "note": "The suite row is the reference's (sillsdev/machine#649 keeps one pairing of a skipped optional node); hc.dll's own GenerateWords produces the extra analysis (docs/divergences/evidence/132). Delete when machine#649 lands and the suite row is flipped."
+    },
     {
       "fixture": "edge-cases/metathesis-deletion-restores-segment-between-switches",
       "word": "ats",

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>MetathesisTwoSkippedOptionalNodesFeatureless</Name>
+    <PartsOfSpeech>
+      <PartOfSpeech id="v"><Name>V</Name></PartOfSpeech><PartOfSpeech id="n"><Name>N</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <PhonologicalFeatureSystem></PhonologicalFeatureSystem>
+    <CharacterDefinitionTable id="t">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cA">
+          <Representations>
+            <Representation>a</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="cP">
+          <Representations>
+            <Representation>p</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="cT">
+          <Representations>
+            <Representation>t</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="cS">
+          <Representations>
+            <Representation>s</Representation>
+          </Representations>
+        </SegmentDefinition>
+      </SegmentDefinitions>
+      <BoundaryDefinitions>
+        <BoundaryDefinition id="b">
+          <Representations>
+            <Representation>+</Representation>
+          </Representations>
+        </BoundaryDefinition>
+      </BoundaryDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses><SegmentNaturalClass id="any"><Name>Any</Name><Segment segment="cA" /><Segment segment="cP" /><Segment segment="cT" /><Segment segment="cS" /></SegmentNaturalClass></NaturalClasses>
+    <PhonologicalRuleDefinitions><MetathesisRule id="pr1" leftSwitch="pr1n1" rightSwitch="pr1n0"><Name>pr1</Name><StructuralDescription><PhoneticTemplate><PhoneticSequence><Segment id="pr1n0" segment="cS" /><Segment id="pr1n1" segment="cA" /></PhoneticSequence></PhoneticTemplate></StructuralDescription></MetathesisRule><PhonologicalRule id="pd"><Name>pd</Name><PhoneticInput><PhoneticSequence><Segment id="pdn0" segment="cP" /></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence /></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule><PhonologicalRule id="td"><Name>td</Name><PhoneticInput><PhoneticSequence><Segment id="tdn0" segment="cT" /></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence /></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule></PhonologicalRuleDefinitions><Strata><Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="PRE" phonologicalRules="pr1 pd td"><Name>S0</Name><MorphologicalRuleDefinitions><MorphologicalRule id="PRE" requiredPartsOfSpeech="v"><Name>PRE</Name><MorphologicalSubrules><MorphologicalSubrule id="PRE0"><MorphologicalInput><PhoneticSequence id="PRES"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><InsertSegments><PhoneticShape>pp+</PhoneticShape></InsertSegments><CopyFromInput index="PRES" /></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><MorphemeId>PRE</MorphemeId></MorphologicalRule></MorphologicalRuleDefinitions><LexicalEntries><LexicalEntry id="r0" partOfSpeech="v"><Allomorphs><Allomorph id="r0a"><PhoneticShape>attpsa</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R0</MorphemeId></LexicalEntry><LexicalEntry id="r1" partOfSpeech="v"><Allomorphs><Allomorph id="r1a"><PhoneticShape>tttsaa</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R1</MorphemeId></LexicalEntry><LexicalEntry id="r2" partOfSpeech="v"><Allomorphs><Allomorph id="r2a"><PhoneticShape>satppa</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R2</MorphemeId></LexicalEntry><LexicalEntry id="r3" partOfSpeech="n"><Allomorphs><Allomorph id="r3a"><PhoneticShape>saa</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R3</MorphemeId></LexicalEntry></LexicalEntries></Stratum></Strata>
+  </Language>
+</HermitCrabInput>
