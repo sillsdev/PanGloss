@@ -1949,6 +1949,31 @@ fn a_modify_that_changes_nothing_is_still_tagged() {
         let n = lng_agree(&x, &["taT".to_string(), "taK".to_string()]);
         assert!(n >= 2, "{order}: {n}");
         assert!(pinned_rules(&x, "taT").contains(&MRuleId(0)), "{order}");
+        // An unbounded part is an image self-loop; it must carry the tag even when every image equals its source.
+        for parts in [vec![(0, -1, "ncAny")], vec![(1, -1, "ncAny")]] {
+            let all = lng_rule(vec![lng_sub(parts, vec!["M0:ncLong"])], 1);
+            let x = lng_xml(&[lng_stratum(order, vec![all], &["TK", "KT"])], &[]);
+            let n = lng_agree(&x, &["TK".to_string(), "KT".to_string()]);
+            assert!(n >= 2, "{order} unbounded: {n}");
+            assert!(
+                pinned_rules(&x, "TK").contains(&MRuleId(0)),
+                "{order} unbounded"
+            );
+        }
+        let lead = lng_rule(
+            vec![lng_sub(
+                vec![(0, -1, "ncAny"), (1, 1, "ncCons")],
+                vec!["M0:ncLong", "C1"],
+            )],
+            1,
+        );
+        let x = lng_xml(&[lng_stratum(order, vec![lead], &["TKT", "KTK"])], &[]);
+        let n = lng_agree(&x, &["TKT".to_string(), "KTK".to_string()]);
+        assert!(n >= 2, "{order} leading: {n}");
+        assert!(
+            pinned_rules(&x, "TKT").contains(&MRuleId(0)),
+            "{order} leading"
+        );
     }
 }
 

@@ -145,7 +145,44 @@ Not measured: exact copies, `Modify` image arcs, interaction with phonology.
 
 ## 5. The build (MEASURED)
 
-SECTION5
+Built on `cascade-grt-modify` (PanGloss #740), rebased on main 464957b72. All numbers below are
+MEASURED unless marked.
+
+**Census** (`cascade_admission_census`, static `check_all` only; it does not build the cascade):
+Amharic 1 to 0, Indonesian 1 to 0, CEB 33 to 9 (3 overlapping simultaneous multi-token focus, 6
+phonology rule shape), Mbugwe, Aweti, Sena, Tamil, North Sami and Swahili 0 refusals. Amharic is
+not shown screenable: no build, layer count or screen-versus-HC run exists yet (#741).
+
+**Gates** (small scale unless noted): w9 53 passed, w6 53 passed, w5 40 passed, fuzz gate 12 passed;
+w9 at full scale 52 passed before the last three tests were added. w6 at full scale timed out twice
+at 600 s on a machine at load 50 to 90 and was not shown green; the queue runs it.
+
+**Mutations** (each compiled, run against w9 at small scale, and reverted):
+
+| Id | Mutation | Red on |
+|---|---|---|
+| G1 | free copies write nothing | 8 tests, among them `an_unbounded_copy_before_its_source_agrees_with_hc` |
+| G2 | free copy max minus one | `a_free_copy_may_write_as_many_units_as_its_part_can_hold` |
+| G3 | faithful choice always takes the first occurrence | `an_unbounded_part_copied_after_a_bounded_one_is_faithful_at_its_later_occurrence` (the proposal for `tksssat` is not empty) and the `choose_faithful` unit test |
+| G4 | node sets from attested segments only | 8 tests, among them `a_between_copy_in_a_later_stratum_reads_a_private_row`, `a_modify_then_an_infix_reads_the_image_row` |
+| G5 | no boundary loops on emitted copies | `a_typed_boundary_inside_a_between_copy_is_written_like_hc` |
+| G6 | exact copy stores boundaries and compares them | excluded by representation: the buffer holds no boundaries and `write_string` writes them freely; G5 and a variant that drops the read-side boundary loops both go red on the same test |
+| G7 | `interior_only` skips `Edge` only | `an_edge_redup_allomorph_of_an_interior_rule_stays_in_the_zone` |
+| G8 | between-copy allomorphs of a Linear rule left out of its layers | 13 tests, among them `a_between_copy_allomorph_of_an_interior_linear_rule_sits_in_the_rule_layers` |
+| C12 | `Modify` image is the identity | 7 tests, among them `the_last_segment_modified_agrees_with_hc` |
+| C68 | a copy under `Modify` writes the stored token | `a_copy_under_modify_writes_the_image_of_its_source` |
+| M1 | image arc counted as a faithful self-loop | not red, and equivalent on this construction: the tag is added when the machine leaves `waiting`, and `faithful_only` covers a machine whose start is final |
+| M2 | image table from attested rows only | 4 tests, among them `a_modify_with_an_alpha_variable_agrees_with_hc` |
+| M3 | no epsilon widening | `a_segment_class_modify_whose_image_no_member_spells_is_dropped_like_hc` |
+| M4 | closure not built without rewrite rules | 10 tests, among them `a_modify_in_a_grammar_without_phonology_spells_its_image` |
+| M5 | the `Modify` rule left out of `A_s` | 11 tests, among them `a_modify_that_changes_nothing_is_still_tagged` |
+
+Test 8 of the design is `a_between_copy_allomorph_of_an_interior_linear_rule_sits_in_the_rule_layers`:
+since #433's interleave an edge-redup allomorph of a Linear interior rule stays in the zone, so the
+case "GRT builds it" does not exist; the redup-then-infix tests cover it.
+
+Not measured: Amharic cascade build and screen (#741); attested-row epsilon widenings are not counted
+in `Accounting`.
 
 ## 6. Open questions
 
