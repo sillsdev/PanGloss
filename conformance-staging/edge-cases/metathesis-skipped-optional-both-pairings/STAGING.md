@@ -14,6 +14,8 @@ are nouns so the prefix cannot apply to them.
   switch. The matching entry is in `rust/tools/oracle-conformance-known-divergences.json`.
 - Suggested sillsdev/machine#649 acceptance criterion: analysis keeps both pairings; a fix that keeps
   only the clean pairing loses `PRE+R0|asa`.
-- Graduation: `conformance/edge-cases/metathesis-skipped-optional-both-pairings/`, with `R1|asa` and `R3|astt` as `status.yaml` reference-defect rows citing machine#649. The suite PR is being opened by the conformance lead; its URL replaces the missing `upstream:` line.
+- Graduation: `conformance/edge-cases/metathesis-skipped-optional-both-pairings/`. The suite's rows are the reference's (no `R1|asa`, `R3|astt`): `status.yaml` word rows need an expect_fail word, so the suite case names the two missing analyses in its comment.
+
+upstream: https://github.com/sillsdev/fieldworks-parser-conformance/pull/110
 
 Oracle: forward-synthesis; hc.dll (sillsdev/machine 1ddef2bd2f1503717de95556116df8e4a63846d6, hc-conformance self-check) lacks `R1|asa` and `R3|astt`.
