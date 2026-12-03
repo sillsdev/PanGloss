@@ -9,7 +9,9 @@ use cascade_fuzz::alphabet::Alphabet;
 use cascade_fuzz::features::Feature;
 use cascade_fuzz::gen::{generate, AlphabetKind, Generated, Plan};
 use cascade_fuzz::hc;
-use pg_foma::cascade_intersect::query::{deletes_with_partial_rules, resolve, QuerySpec};
+use pg_foma::cascade_intersect::query::{
+    deletes_with_partial_rules, resolve, QueryObject, QuerySpec, ResolveOptions, ResolvedQuery,
+};
 use pg_foma::cascade_intersect::{build_cascade, check_all};
 use pg_foma_runtime::cascade::analyzer::CascadeLayers;
 use pg_foma_runtime::cascade::layer::MarkFault;
@@ -22,6 +24,76 @@ use pg_foma_runtime::cascade::{
 use pg_grammar::model::{Grammar, MorphRuleDef, PhonRuleDef};
 use pg_parse::ParseOptions;
 use pg_rules::trace::{TraceHandle, TraceSource, TraceType, TreeTraceSink};
+
+/// What a gate query asks, by authored id: the members are ORed. `compound` asks for every compounding rule.
+#[derive(Clone, Debug, Default)]
+struct GateSpec {
+    name: String,
+    roots: Vec<String>,
+    rules: Vec<String>,
+    phon_rules: Vec<String>,
+    compound: bool,
+}
+
+fn object(kind: &str, id: &str) -> QueryObject {
+    QueryObject {
+        kind: kind.to_string(),
+        id: Some(id.to_string()),
+        may_be_absent: false,
+    }
+}
+
+/// Resolves a gate query through the production resolver, phonological rules followed (the gate is what proves them).
+fn resolve_gate(
+    g: &Grammar,
+    phonology: &[pg_foma_runtime::cascade::analyzer::PhonologyLayer],
+    spec: &GateSpec,
+) -> ResolvedQuery {
+    let mut objects: Vec<QueryObject> = Vec::new();
+    objects.extend(spec.roots.iter().map(|id| object("root", id)));
+    for id in &spec.rules {
+        let compounding = g
+            .mrules
+            .iter()
+            .any(|r| matches!(r, MorphRuleDef::Compounding(c) if c.xml_id == *id));
+        objects.push(object(
+            if compounding {
+                "compound-rule"
+            } else {
+                "affix"
+            },
+            id,
+        ));
+    }
+    objects.extend(spec.phon_rules.iter().map(|id| object("phon-rule", id)));
+    if spec.compound {
+        for r in &g.mrules {
+            if let MorphRuleDef::Compounding(c) = r {
+                objects.push(object("compound-rule", &c.xml_id));
+            }
+        }
+    }
+    let query = QuerySpec {
+        name: spec.name.clone(),
+        objects,
+    };
+    let resolved = resolve(
+        g,
+        phonology,
+        &query,
+        ResolveOptions {
+            follow_phon_rules: true,
+        },
+    );
+    assert!(
+        resolved.code.is_none(),
+        "{}: refused {:?}: {:?}",
+        spec.name,
+        resolved.code,
+        resolved.members
+    );
+    resolved
+}
 
 /// A tag nothing builds: the reference marks a changed pair with it.
 const CHANGED: Tag = Tag(3 << 30 | 1);
@@ -50,7 +122,7 @@ struct Corpus {
     layers: CascadeLayers,
     /// Complete words HC parsed (or rejected) with their tokens.
     words: Vec<(String, Vec<Token>, Truth)>,
-    queries: Vec<QuerySpec>,
+    queries: Vec<GateSpec>,
 }
 
 fn rule_key(g: &Grammar, rule: &MorphRuleDef) -> Option<String> {
@@ -121,7 +193,7 @@ fn queries_for(
     g: &Grammar,
     layers: &CascadeLayers,
     words: &[(String, Vec<Token>, Truth)],
-) -> Vec<QuerySpec> {
+) -> Vec<GateSpec> {
     let mut used_roots: BTreeMap<u32, usize> = BTreeMap::new();
     let mut used_rules: BTreeMap<u32, usize> = BTreeMap::new();
     for (_, _, t) in words {
@@ -156,46 +228,46 @@ fn queries_for(
     let key = |r: u32| rule_key(g, &g.mrules[r as usize]).unwrap();
     let mut out = Vec::new();
     for &e in &roots {
-        out.push(QuerySpec {
+        out.push(GateSpec {
             name: format!("root {e}"),
             roots: vec![entry_id(e)],
-            ..QuerySpec::default()
+            ..GateSpec::default()
         });
     }
     for &r in &rules {
-        out.push(QuerySpec {
+        out.push(GateSpec {
             name: format!("rule {r}"),
             rules: vec![key(r)],
-            ..QuerySpec::default()
+            ..GateSpec::default()
         });
     }
     if roots.len() >= 2 && !rules.is_empty() {
-        out.push(QuerySpec {
+        out.push(GateSpec {
             name: "or set".into(),
             roots: roots.iter().take(2).map(|&e| entry_id(e)).collect(),
             rules: vec![key(rules[0])],
-            ..QuerySpec::default()
+            ..GateSpec::default()
         });
     }
-    out.push(QuerySpec {
+    out.push(GateSpec {
         name: "compound".into(),
         compound: true,
-        ..QuerySpec::default()
+        ..GateSpec::default()
     });
     for p in &layers.phonology {
         let PhonRuleDef::Rewrite(r) = &g.prules[p.rule.0 as usize] else {
             continue;
         };
-        out.push(QuerySpec {
+        out.push(GateSpec {
             name: format!("phon {}", r.xml_id),
             phon_rules: vec![r.xml_id.clone()],
-            ..QuerySpec::default()
+            ..GateSpec::default()
         });
     }
     out
 }
 
-fn truth_of(g: &Grammar, spec: &QuerySpec, t: &Truth) -> bool {
+fn truth_of(g: &Grammar, spec: &GateSpec, t: &Truth) -> bool {
     let root_hit = spec.roots.iter().any(|id| {
         g.entries
             .iter()
@@ -399,7 +471,7 @@ struct Tally {
     disagreements: Vec<String>,
 }
 
-type Mutate = dyn Fn(&QuerySpec, &mut MarkSpec);
+type Mutate = dyn Fn(&GateSpec, &mut MarkSpec);
 
 /// Runs the projection on its own thread: the unreduced product of a few grammars does not finish, so a word that takes too long switches the reference off for that query.
 struct Referee {
@@ -448,9 +520,7 @@ fn gate(fault: MarkFault, mutate: &Mutate) -> Tally {
     for c in corpora() {
         let mut gave_up = false;
         for spec in &c.queries {
-            let mut mark = resolve(c.grammar, &c.layers.phonology, spec)
-                .unwrap_or_else(|e| panic!("{}", e.text()))
-                .mark;
+            let mut mark = resolve_gate(c.grammar, &c.layers.phonology, spec).mark;
             mutate(spec, &mut mark);
             let mut referee = Referee::start(Projection::new(c, &mark));
             if gave_up {
@@ -505,7 +575,7 @@ fn gate(fault: MarkFault, mutate: &Mutate) -> Tally {
     t
 }
 
-fn keep(_: &QuerySpec, _: &mut MarkSpec) {}
+fn keep(_: &GateSpec, _: &mut MarkSpec) {}
 
 #[test]
 fn the_marked_screen_misses_nothing_plain_hc_uses_and_equals_the_projection() {
@@ -619,12 +689,12 @@ fn phonological_rule_queries_miss_no_conformance_derivation() {
             let PhonRuleDef::Rewrite(r) = &grammar.prules[p.rule.0 as usize] else {
                 continue;
             };
-            let spec = QuerySpec {
+            let spec = GateSpec {
                 name: r.xml_id.clone(),
                 phon_rules: vec![r.xml_id.clone()],
-                ..QuerySpec::default()
+                ..GateSpec::default()
             };
-            let resolved = resolve(grammar, &layers.phonology, &spec).unwrap();
+            let resolved = resolve_gate(grammar, &layers.phonology, &spec);
             if resolved.undecided.is_some() {
                 undecided_queries += 1;
                 continue;
@@ -678,12 +748,12 @@ fn every_phonological_query_is_undecided_where_a_deleting_rule_meets_partial_rul
                 PhonRuleDef::Rewrite(r) => r.xml_id.clone(),
                 PhonRuleDef::Metathesis(m) => m.xml_id.clone(),
             };
-            let spec = QuerySpec {
+            let spec = GateSpec {
                 name: id.clone(),
                 phon_rules: vec![id],
-                ..QuerySpec::default()
+                ..GateSpec::default()
             };
-            let resolved = resolve(&loaded, &layers.phonology, &spec).unwrap();
+            let resolved = resolve_gate(&loaded, &layers.phonology, &spec);
             assert!(
                 resolved.undecided.is_some(),
                 "{} {}",
@@ -765,9 +835,9 @@ fn lane_measurement() {
                 .parse()
                 .ok()
         };
-        let mut spec = QuerySpec {
+        let mut spec = GateSpec {
             name: name.to_string(),
-            ..QuerySpec::default()
+            ..GateSpec::default()
         };
         if let Some(e) = num("root e") {
             spec.roots
@@ -792,7 +862,7 @@ fn lane_measurement() {
         } else {
             continue;
         }
-        let resolved = resolve(grammar, &layers.phonology, &spec).unwrap();
+        let resolved = resolve_gate(grammar, &layers.phonology, &spec);
         let before = std::time::Instant::now();
         let (mut maybe, mut positives, mut misses, mut undecided) = (0u64, 0u64, 0u64, 0u64);
         let (mut build, mut cold, mut carriers) =
