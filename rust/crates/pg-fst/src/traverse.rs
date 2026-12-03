@@ -1268,7 +1268,7 @@ impl<'f> Transduce<'f> {
                             }
                         };
                         if tail_reach[slot].reaches(self, inst.ann_index) {
-                            // Free, result included: the arc that made this instance paid, and the walk this replaces merges walks that end alike and pays for one result where the cut makes each, so only a free cut never costs more. Every walk to the end writes the loop destinations from the last segment it passes: the end of the input, as `advance` does when no segment follows.
+                            // The cut charges its command writes but not the result: the arc that made this instance paid, and the walk this replaces merges walks that end alike and pays for one result where the cut makes each, so charging the result could cost more. Every walk to the end writes the loop destinations from the last segment it passes: the end of the input, as `advance` does when no segment follows.
                             let regs = writable(&mut inst.registers);
                             Self::execute_commands(
                                 regs,
