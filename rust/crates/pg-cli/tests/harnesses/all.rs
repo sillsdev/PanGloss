@@ -54,6 +54,9 @@ mod rule_costs_cli;
 #[cfg(feature = "foma-tools")]
 #[path = "../screen_cli.rs"]
 mod screen_cli;
+#[cfg(feature = "foma-tools")]
+#[path = "../screen_query_cli.rs"]
+mod screen_query_cli;
 #[path = "../serve_effects.rs"]
 mod serve_effects;
 #[path = "../serve_generate.rs"]

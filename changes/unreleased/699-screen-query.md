@@ -1,0 +1,1 @@
+- `pangloss screen --query queries.json` answers `maybe`, `no` or `undecided` per wordform and named query of roots, morphological rules, phonological rules and compounding, without parsing the words (#699).

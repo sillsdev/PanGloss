@@ -1,6 +1,8 @@
 // Included test files share support modules (`mod common;`), so each is loaded once per includer.
 #![allow(clippy::duplicate_mod)]
 
+#[path = "../cascade_query_gate.rs"]
+mod cascade_query_gate;
 #[path = "../cascade_screen_agreement.rs"]
 mod cascade_screen_agreement;
 #[path = "../cascade_screen_conformance_gate.rs"]

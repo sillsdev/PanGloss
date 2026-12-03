@@ -9,11 +9,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use pg_foma_runtime::cascade::analyzer::CascadeLayers;
+use pg_foma_runtime::cascade::analyzer::{CascadeLayers, PhonologyLayer};
 use pg_foma_runtime::cascade::BuildMeter;
 use pg_foma_runtime::cascade::{Layer, LayerScratch, NfaLayer, TagKind};
 use pg_grammar::chardef::CharDefKind;
-use pg_grammar::model::{Grammar, MRuleId, MorphRuleDef, MorphRuleOrder};
+use pg_grammar::model::{Grammar, MRuleId, MorphRuleDef, MorphRuleOrder, PRuleId};
 
 use super::compound::classify_subrule;
 use super::lex::{build_lex, non_head_lexicon};
@@ -280,6 +280,7 @@ pub fn build_cascade_within(
     acct.root_allomorphs = lex.allomorphs;
     let mut layers = vec![lex.layer];
     let mut names = vec!["Lex".to_string()];
+    let mut phonology: Vec<PhonologyLayer> = Vec::new();
 
     let lexicon = if g
         .mrules
@@ -499,6 +500,10 @@ pub fn build_cascade_within(
                 acct.placed_prules.insert(p.prule);
                 acct.placed_subrules += p.subrules;
                 acct.wrapped_phonology += usize::from(p.identity_wrapped);
+                phonology.push(PhonologyLayer {
+                    layer: layers.len(),
+                    rule: PRuleId(p.prule as u32),
+                });
                 layers.push(p.layer.clone());
                 names.push(format!("Phon {} (stratum {si})", p.rule));
             }
@@ -528,6 +533,7 @@ pub fn build_cascade_within(
         CascadeLayers {
             layers,
             names,
+            phonology,
             char_ids,
             supplied_roots,
         },

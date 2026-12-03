@@ -1,0 +1,842 @@
+//! The marked screen against plain HermitCrab and against the tag projection of the same layers: 0 misses, equal answers, and every planted defect goes red.
+
+mod cascade_fuzz;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
+
+use cascade_fuzz::alphabet::Alphabet;
+use cascade_fuzz::features::Feature;
+use cascade_fuzz::gen::{generate, AlphabetKind, Generated, Plan};
+use cascade_fuzz::hc;
+use pg_foma::cascade_intersect::query::{deletes_with_partial_rules, resolve, QuerySpec};
+use pg_foma::cascade_intersect::{build_cascade, check_all};
+use pg_foma_runtime::cascade::analyzer::CascadeLayers;
+use pg_foma_runtime::cascade::layer::MarkFault;
+use pg_foma_runtime::cascade::product::{Outcome, Product, ProductScratch, Request};
+use pg_foma_runtime::cascade::query::with_query_screen_fault;
+use pg_foma_runtime::cascade::{
+    BuildMeter, Input, Layer, LayerScratch, MarkSpec, NfaBuilder, NfaLayer, Output, QueryAnswer,
+    QueryCaps, Tag, TagKind, Token, WordBudget,
+};
+use pg_grammar::model::{Grammar, MorphRuleDef, PhonRuleDef};
+use pg_parse::ParseOptions;
+use pg_rules::trace::{TraceHandle, TraceSource, TraceType, TreeTraceSink};
+
+/// A tag nothing builds: the reference marks a changed pair with it.
+const CHANGED: Tag = Tag(3 << 30 | 1);
+
+fn forms(generated: &Generated) -> Vec<String> {
+    let alpha = match generated.plan.alphabet {
+        AlphabetKind::Small => Alphabet::small(),
+        AlphabetKind::Large => Alphabet::large(),
+        AlphabetKind::SpellerKinds => Alphabet::speller_kinds(),
+    };
+    alpha.segs.iter().flat_map(|s| s.reps.clone()).collect()
+}
+
+/// What plain HermitCrab used in some analysis of one word.
+#[derive(Default)]
+struct Truth {
+    roots: BTreeSet<u32>,
+    rules: BTreeSet<u32>,
+    compound: bool,
+    changed: BTreeSet<u32>,
+}
+
+struct Corpus {
+    seed: u64,
+    grammar: &'static Grammar,
+    layers: CascadeLayers,
+    /// Complete words HC parsed (or rejected) with their tokens.
+    words: Vec<(String, Vec<Token>, Truth)>,
+    queries: Vec<QuerySpec>,
+}
+
+fn rule_key(g: &Grammar, rule: &MorphRuleDef) -> Option<String> {
+    match rule {
+        MorphRuleDef::Compounding(c) => Some(c.xml_id.clone()),
+        other => other
+            .morpheme()
+            .map(|m| g.morphemes[m.0 as usize].xml_key.clone()),
+    }
+}
+
+/// What the word reads as on the surface: a segment HermitCrab marks deleted but keeps is not a change the cascade sees.
+fn spelled(g: &Grammar, shape: &pg_shape::Shape) -> String {
+    let table = &g.char_tables[g.strata.last().unwrap().table.0 as usize];
+    pg_rules::surface_probe::render_shape(table, shape).unwrap_or_else(|| format!("{shape:?}"))
+}
+
+fn hc_truth(g: &Grammar, morpher: &pg_parse::Morpher, word: &str, trace: bool) -> Option<Truth> {
+    let out = morpher.parse_word_opts(word, &ParseOptions::default());
+    if out.invalid_shape || out.timed_out || out.capped || out.word_mem_capped || out.capture_capped
+    {
+        return None;
+    }
+    let mut t = Truth::default();
+    for wa in &out.structured {
+        let used: BTreeSet<u32> = wa.morpheme_ids.iter().copied().collect();
+        let mut stems = 0;
+        for (i, e) in g.entries.iter().enumerate() {
+            if used.contains(&e.morpheme.0) {
+                t.roots.insert(i as u32);
+                stems += 1;
+            }
+        }
+        t.compound |= stems >= 2;
+        for (i, r) in g.mrules.iter().enumerate() {
+            if r.morpheme().is_some_and(|m| used.contains(&m.0)) {
+                t.rules.insert(i as u32);
+            }
+        }
+        if trace {
+            let sink = TreeTraceSink::new();
+            if morpher
+                .generate_words_from_analysis_traced(wa, &sink)
+                .is_ok()
+            {
+                for i in 0..sink.len() {
+                    sink.with_node(TraceHandle::from_index(i as u32), |n| {
+                        if n.type_ == TraceType::PhonologicalRuleSynthesis
+                            && n.failure_reason.is_none()
+                        {
+                            if let (TraceSource::PhonRule(p), Some(a), Some(b)) =
+                                (n.source, &n.input, &n.output)
+                            {
+                                if spelled(g, &a.shape) != spelled(g, &b.shape) {
+                                    t.changed.insert(p.0);
+                                }
+                            }
+                        }
+                    });
+                }
+            }
+        }
+    }
+    Some(t)
+}
+
+fn queries_for(
+    g: &Grammar,
+    layers: &CascadeLayers,
+    words: &[(String, Vec<Token>, Truth)],
+) -> Vec<QuerySpec> {
+    let mut used_roots: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut used_rules: BTreeMap<u32, usize> = BTreeMap::new();
+    for (_, _, t) in words {
+        for &r in &t.roots {
+            *used_roots.entry(r).or_default() += 1;
+        }
+        for &r in &t.rules {
+            *used_rules.entry(r).or_default() += 1;
+        }
+    }
+    let ranked = |m: &BTreeMap<u32, usize>| {
+        let mut v: Vec<u32> = m.keys().copied().collect();
+        v.sort_by_key(|k| std::cmp::Reverse(m[k]));
+        v
+    };
+    let mut roots: Vec<u32> = ranked(&used_roots).into_iter().take(3).collect();
+    if let Some(unused) = (0..g.entries.len() as u32).find(|e| !used_roots.contains_key(e)) {
+        roots.push(unused);
+    }
+    let mut rules: Vec<u32> = ranked(&used_rules)
+        .into_iter()
+        .filter(|r| rule_key(g, &g.mrules[*r as usize]).is_some_and(|k| !k.is_empty()))
+        .take(3)
+        .collect();
+    if let Some(unused) = (0..g.mrules.len() as u32).find(|r| {
+        !used_rules.contains_key(r)
+            && rule_key(g, &g.mrules[*r as usize]).is_some_and(|k| !k.is_empty())
+    }) {
+        rules.push(unused);
+    }
+    let entry_id = |e: u32| g.entries[e as usize].authored_id.clone();
+    let key = |r: u32| rule_key(g, &g.mrules[r as usize]).unwrap();
+    let mut out = Vec::new();
+    for &e in &roots {
+        out.push(QuerySpec {
+            name: format!("root {e}"),
+            roots: vec![entry_id(e)],
+            ..QuerySpec::default()
+        });
+    }
+    for &r in &rules {
+        out.push(QuerySpec {
+            name: format!("rule {r}"),
+            rules: vec![key(r)],
+            ..QuerySpec::default()
+        });
+    }
+    if roots.len() >= 2 && !rules.is_empty() {
+        out.push(QuerySpec {
+            name: "or set".into(),
+            roots: roots.iter().take(2).map(|&e| entry_id(e)).collect(),
+            rules: vec![key(rules[0])],
+            ..QuerySpec::default()
+        });
+    }
+    out.push(QuerySpec {
+        name: "compound".into(),
+        compound: true,
+        ..QuerySpec::default()
+    });
+    for p in &layers.phonology {
+        let PhonRuleDef::Rewrite(r) = &g.prules[p.rule.0 as usize] else {
+            continue;
+        };
+        out.push(QuerySpec {
+            name: format!("phon {}", r.xml_id),
+            phon_rules: vec![r.xml_id.clone()],
+            ..QuerySpec::default()
+        });
+    }
+    out
+}
+
+fn truth_of(g: &Grammar, spec: &QuerySpec, t: &Truth) -> bool {
+    let root_hit = spec.roots.iter().any(|id| {
+        g.entries
+            .iter()
+            .enumerate()
+            .any(|(i, e)| e.authored_id == *id && t.roots.contains(&(i as u32)))
+    });
+    let rule_hit = spec.rules.iter().any(|id| {
+        g.mrules
+            .iter()
+            .enumerate()
+            .any(|(i, r)| rule_key(g, r).as_deref() == Some(id) && t.rules.contains(&(i as u32)))
+    });
+    let phon_hit = spec.phon_rules.iter().any(|id| {
+        g.prules.iter().enumerate().any(|(i, r)| {
+            let xml = match r {
+                PhonRuleDef::Rewrite(r) => &r.xml_id,
+                PhonRuleDef::Metathesis(m) => &m.xml_id,
+            };
+            xml == id && t.changed.contains(&(i as u32))
+        })
+    });
+    root_hit || rule_hit || phon_hit || (spec.compound && t.compound)
+}
+
+fn corpora() -> &'static Vec<Corpus> {
+    static CORPORA: OnceLock<Vec<Corpus>> = OnceLock::new();
+    CORPORA.get_or_init(|| {
+        let seeds: u64 = std::env::var("CASCADE_QUERY_SEEDS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(24);
+        let started = std::time::Instant::now();
+        let mut out = Vec::new();
+        let compounding = (seeds..600)
+            .filter(|&n| {
+                let f = Plan::for_seed(n).features;
+                f.contains(&Feature::BlockCompounding)
+                    || f.contains(&Feature::CompoundTwoAllomorphs)
+            })
+            .take(12);
+        for seed in (0..seeds).chain(compounding) {
+            let generated = generate(&Plan::for_seed(seed));
+            let Ok(grammar) = hc::load(&generated) else {
+                continue;
+            };
+            let grammar: &'static Grammar = Box::leak(Box::new(grammar));
+            if !check_all(grammar, generated.supplied_roots).is_empty() {
+                continue;
+            }
+            let mut meter = BuildMeter::default_limits();
+            let Ok((layers, _)) = build_cascade(grammar, generated.supplied_roots, &mut meter)
+            else {
+                continue;
+            };
+            let morpher = hc::morpher(grammar, &generated.morpher);
+            let generated_set = hc::generated_words(&morpher, grammar, &generated, 40);
+            let randoms = hc::random_strings(&generated, &forms(&generated), &generated_set, 20);
+            let trace = !layers.phonology.is_empty();
+            let mut words = Vec::new();
+            for word in generated_set.iter().chain(randoms.iter()) {
+                let surface = grammar.strata.last().unwrap();
+                let table = &grammar.char_tables[surface.table.0 as usize];
+                if pg_grammar::segment::segment(table, word).is_err() {
+                    continue;
+                }
+                let tokens: Option<Vec<Token>> = pg_grammar::nfd::nfd(word)
+                    .chars()
+                    .map(|c| layers.char_ids.get(&c).copied())
+                    .collect();
+                let (Some(tokens), Some(truth)) =
+                    (tokens, hc_truth(grammar, &morpher, word, trace))
+                else {
+                    continue;
+                };
+                words.push((word.clone(), tokens, truth));
+            }
+            let queries = queries_for(grammar, &layers, &words);
+            println!(
+                "corpus seed {seed}: {} words {} queries {:?} states {}",
+                words.len(),
+                queries.len(),
+                started.elapsed(),
+                layers.layers.iter().map(|l| l.state_count()).sum::<usize>()
+            );
+            out.push(Corpus {
+                seed,
+                grammar,
+                layers,
+                words,
+                queries,
+            });
+        }
+        out
+    })
+}
+
+/// A copy of `layer` whose non-identity pairs carry [`CHANGED`], read through the public layer interface.
+fn tagged_changes(layer: &NfaLayer) -> NfaLayer {
+    let mut meter = BuildMeter::default_limits();
+    let mut b = NfaBuilder::new("reference", layer.universe(), &mut meter);
+    let mut sc = LayerScratch::default();
+    let n = layer.state_count() as u32;
+    for s in 0..n {
+        b.add_state(layer.is_final(&sc, s)).unwrap();
+    }
+    b.set_start(layer.start(&mut sc));
+    for s in 0..n {
+        for inp in std::iter::once(None).chain((0..layer.universe()).map(Some)) {
+            let mut arcs = Vec::new();
+            layer.arcs_from(&mut sc, s, inp, &mut |a| {
+                arcs.push((a.output, a.to, a.tags.to_vec(), a.weight, a.edits))
+            });
+            for (out, to, mut tags, weight, edits) in arcs {
+                if out != inp {
+                    tags.push(CHANGED);
+                }
+                b.add_arc(
+                    s,
+                    inp.map_or(Input::Eps, Input::Tok),
+                    out.map_or(Output::Eps, Output::Tok),
+                    to,
+                    &tags,
+                    weight,
+                    edits,
+                )
+                .unwrap();
+            }
+        }
+    }
+    b.finish()
+}
+
+/// The reference answer: some accepting path of the raw product carries a counted tag.
+struct Projection {
+    layers: Vec<NfaLayer>,
+    spec: MarkSpec,
+}
+
+impl Projection {
+    fn new(c: &Corpus, spec: &MarkSpec) -> Self {
+        let layers = c
+            .layers
+            .layers
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                if spec.changed_layers.contains(&i) {
+                    tagged_changes(l)
+                } else {
+                    l.clone()
+                }
+            })
+            .collect();
+        Projection {
+            layers,
+            spec: spec.clone(),
+        }
+    }
+
+    fn counts(&self, tag: Tag) -> bool {
+        tag == CHANGED
+            || self.spec.tags.contains(&tag)
+            || (self.spec.any_nonhead && matches!(tag.kind(), Ok(TagKind::NonHead(_))))
+    }
+
+    fn answer(
+        &self,
+        product: &Product,
+        scratch: &mut ProductScratch,
+        word: &[Token],
+    ) -> Option<bool> {
+        let mut request = Request::new(word, 0);
+        request.budget = WordBudget {
+            states: 50_000,
+            arcs: 400_000,
+            steps: 2_000_000,
+            bytes: 64 << 20,
+        };
+        match product.run(scratch, &request) {
+            Outcome::Incomplete { .. } => None,
+            Outcome::Complete { graph, .. } => Some(
+                graph
+                    .arcs
+                    .iter()
+                    .any(|a| graph.arc_tags(a).iter().any(|&t| self.counts(t))),
+            ),
+        }
+    }
+}
+
+#[derive(Default, Debug)]
+struct Tally {
+    queries: u64,
+    checks: u64,
+    positives: u64,
+    nonhead_positives: u64,
+    phon_positives: u64,
+    undecided: u64,
+    projection_skipped: u64,
+    misses: Vec<String>,
+    disagreements: Vec<String>,
+}
+
+type Mutate = dyn Fn(&QuerySpec, &mut MarkSpec);
+
+/// Runs the projection on its own thread: the unreduced product of a few grammars does not finish, so a word that takes too long switches the reference off for that query.
+struct Referee {
+    ask: Option<std::sync::mpsc::Sender<Vec<Token>>>,
+    reply: std::sync::mpsc::Receiver<Option<bool>>,
+}
+
+impl Referee {
+    fn start(projection: Projection) -> Self {
+        let (ask, asked) = std::sync::mpsc::channel::<Vec<Token>>();
+        let (answer, reply) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let refs: Vec<&dyn Layer> = projection.layers.iter().map(|l| l as &dyn Layer).collect();
+            let product = Product::new(&refs).unwrap();
+            let mut scratch = ProductScratch::new(refs.len());
+            while let Ok(word) = asked.recv() {
+                if answer
+                    .send(projection.answer(&product, &mut scratch, &word))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        Referee {
+            ask: Some(ask),
+            reply,
+        }
+    }
+
+    fn ask(&mut self, word: &[Token]) -> Option<bool> {
+        let sender = self.ask.as_ref()?;
+        sender.send(word.to_vec()).ok()?;
+        match self.reply.recv_timeout(std::time::Duration::from_secs(2)) {
+            Ok(answer) => answer,
+            Err(_) => {
+                self.ask = None;
+                None
+            }
+        }
+    }
+}
+
+fn gate(fault: MarkFault, mutate: &Mutate) -> Tally {
+    let mut t = Tally::default();
+    for c in corpora() {
+        let mut gave_up = false;
+        for spec in &c.queries {
+            let mut mark = resolve(c.grammar, &c.layers.phonology, spec)
+                .unwrap_or_else(|e| panic!("{}", e.text()))
+                .mark;
+            mutate(spec, &mut mark);
+            let mut referee = Referee::start(Projection::new(c, &mark));
+            if gave_up {
+                referee.ask = None;
+            }
+            t.queries += 1;
+            with_query_screen_fault(
+                &c.layers.layers,
+                &mark,
+                QueryCaps::default(),
+                fault,
+                |screen| {
+                    for (word, tokens, truth) in &c.words {
+                        let answer = screen.answer(tokens);
+                        let said = match answer {
+                            QueryAnswer::Maybe => true,
+                            QueryAnswer::No => false,
+                            QueryAnswer::Undecided(_) => {
+                                t.undecided += 1;
+                                continue;
+                            }
+                        };
+                        t.checks += 1;
+                        let hc = truth_of(c.grammar, spec, truth);
+                        if hc {
+                            t.positives += 1;
+                            t.nonhead_positives += u64::from(truth.compound);
+                            t.phon_positives += u64::from(!spec.phon_rules.is_empty());
+                            if !said {
+                                t.misses.push(format!(
+                                    "seed {} query {:?} word {word:?}",
+                                    c.seed, spec.name
+                                ));
+                            }
+                        }
+                        let projected = referee.ask(tokens);
+                        t.projection_skipped += u64::from(projected.is_none());
+                        if let Some(projected) = projected {
+                            if projected != said {
+                                t.disagreements.push(format!(
+                                    "seed {} query {:?} word {word:?}: marked {said}, projection {projected}",
+                                    c.seed, spec.name
+                                ));
+                            }
+                        }
+                    }
+                },
+            );
+            gave_up |= referee.ask.is_none();
+        }
+    }
+    t
+}
+
+fn keep(_: &QuerySpec, _: &mut MarkSpec) {}
+
+#[test]
+fn the_marked_screen_misses_nothing_plain_hc_uses_and_equals_the_projection() {
+    let t = gate(MarkFault::None, &keep);
+    println!("{t:?}");
+    assert!(
+        t.misses.is_empty(),
+        "{:?}",
+        &t.misses[..t.misses.len().min(10)]
+    );
+    assert!(
+        t.disagreements.is_empty(),
+        "{:?}",
+        &t.disagreements[..t.disagreements.len().min(10)]
+    );
+    assert_eq!(t.undecided, 0, "default caps decide every fuzz word");
+    assert!(t.checks > 2000, "{t:?}");
+    assert!(t.positives > 200, "too few HC positives: {t:?}");
+    assert!(t.nonhead_positives > 0, "no compound positives: {t:?}");
+    assert!(t.phon_positives > 0, "no phonological positives: {t:?}");
+}
+
+fn red(t: &Tally) -> bool {
+    !t.misses.is_empty() || !t.disagreements.is_empty()
+}
+
+#[test]
+fn copy_zero_final_goes_red() {
+    assert!(red(&gate(MarkFault::FinalCopy0, &keep)));
+}
+
+#[test]
+fn a_dropped_marked_arc_goes_red() {
+    assert!(red(&gate(MarkFault::DroppedMarkedArc, &keep)));
+}
+
+#[test]
+fn a_mark_on_the_wrong_copy_goes_red() {
+    assert!(red(&gate(MarkFault::MarkedOnWrongCopy, &keep)));
+}
+
+#[test]
+fn a_root_query_without_its_non_head_tags_goes_red() {
+    let t = gate(MarkFault::None, &|spec, mark| {
+        if !spec.roots.is_empty() && !spec.compound {
+            mark.tags
+                .retain(|t| !matches!(t.kind(), Ok(TagKind::NonHead(_))));
+        }
+    });
+    assert!(!t.misses.is_empty(), "{:?}", t.checks);
+}
+
+#[test]
+fn a_phonological_query_that_counts_identity_goes_red() {
+    let t = gate(MarkFault::IdentityIsChange, &keep);
+    assert!(!t.disagreements.is_empty(), "{:?}", t.checks);
+}
+
+/// Every phonological-rule query over the conformance grammars: a word whose HermitCrab derivation changed under the rule is `maybe`.
+#[test]
+fn phonological_rule_queries_miss_no_conformance_derivation() {
+    let mut undecided_queries = 0u64;
+    let (mut grammars, mut layered, mut checks, mut changed_words, mut skipped) =
+        (0u64, 0u64, 0u64, 0u64, 0u64);
+    let mut misses: Vec<String> = Vec::new();
+    for fixture in pg_conformance_fixtures::discover() {
+        if std::env::var("CASCADE_QUERY_FIXTURE").is_ok_and(|f| !fixture.label().contains(&f)) {
+            continue;
+        }
+        let listed = fixture.load_words_yaml();
+        if listed.expect_crash {
+            continue;
+        }
+        let Ok(mut loaded) = pg_grammar::load(&fixture.load_grammar_xml()) else {
+            continue;
+        };
+        listed.morpher.apply_to(&mut loaded);
+        if listed.morpher.guess_roots == Some(true) {
+            continue;
+        }
+        let grammar: &'static Grammar = Box::leak(Box::new(loaded));
+        if !check_all(grammar, false).is_empty() {
+            continue;
+        }
+        let mut meter = BuildMeter::default_limits();
+        let Ok((layers, _)) = build_cascade(grammar, false, &mut meter) else {
+            continue;
+        };
+        grammars += 1;
+        if layers.phonology.is_empty() {
+            continue;
+        }
+        layered += 1;
+        let morpher = pg_parse::Morpher::new(grammar, 2_000_000)
+            .with_word_timeout(Some(std::time::Duration::from_secs(2)));
+        let words: Vec<(String, Vec<Token>, Truth)> = listed
+            .words
+            .iter()
+            .filter(|e| !e.expect_skip)
+            .filter_map(|e| {
+                let tokens: Option<Vec<Token>> = pg_grammar::nfd::nfd(&e.word)
+                    .chars()
+                    .map(|c| layers.char_ids.get(&c).copied())
+                    .collect();
+                let truth = hc_truth(grammar, &morpher, &e.word, true);
+                skipped += u64::from(truth.is_none());
+                Some((e.word.clone(), tokens?, truth?))
+            })
+            .collect();
+        for p in &layers.phonology {
+            let PhonRuleDef::Rewrite(r) = &grammar.prules[p.rule.0 as usize] else {
+                continue;
+            };
+            let spec = QuerySpec {
+                name: r.xml_id.clone(),
+                phon_rules: vec![r.xml_id.clone()],
+                ..QuerySpec::default()
+            };
+            let resolved = resolve(grammar, &layers.phonology, &spec).unwrap();
+            if resolved.undecided.is_some() {
+                undecided_queries += 1;
+                continue;
+            }
+            let mark = resolved.mark;
+            with_query_screen_fault(
+                &layers.layers,
+                &mark,
+                QueryCaps::default(),
+                MarkFault::None,
+                |screen| {
+                    for (word, tokens, truth) in &words {
+                        if truth.changed.contains(&p.rule.0) {
+                            changed_words += 1;
+                            checks += 1;
+                            if screen.answer(tokens) == QueryAnswer::No {
+                                misses.push(format!("{} {} {word:?}", fixture.label(), r.xml_id));
+                            }
+                        }
+                    }
+                },
+            );
+        }
+    }
+    println!("grammars {grammars} with phonology {layered} changed-word checks {checks} hc-skipped {skipped} undecided queries {undecided_queries}");
+    assert!(misses.is_empty(), "{misses:?}");
+    assert!(
+        changed_words > 20,
+        "the gate saw too few changed words: {changed_words}"
+    );
+}
+
+/// A deleting rule beside partial rules breaks the per-layer tape premise for every later layer too (#728), so every phonological query of such a grammar is undecided.
+#[test]
+fn every_phonological_query_is_undecided_where_a_deleting_rule_meets_partial_rules() {
+    let (mut guarded, mut queries) = (0u64, 0u64);
+    for fixture in pg_conformance_fixtures::discover() {
+        let Ok(loaded) = pg_grammar::load(&fixture.load_grammar_xml()) else {
+            continue;
+        };
+        if !deletes_with_partial_rules(&loaded) {
+            continue;
+        }
+        let mut meter = BuildMeter::default_limits();
+        let Ok((layers, _)) = build_cascade(&loaded, false, &mut meter) else {
+            continue;
+        };
+        guarded += 1;
+        for r in &loaded.prules {
+            let id = match r {
+                PhonRuleDef::Rewrite(r) => r.xml_id.clone(),
+                PhonRuleDef::Metathesis(m) => m.xml_id.clone(),
+            };
+            let spec = QuerySpec {
+                name: id.clone(),
+                phon_rules: vec![id],
+                ..QuerySpec::default()
+            };
+            let resolved = resolve(&loaded, &layers.phonology, &spec).unwrap();
+            assert!(
+                resolved.undecided.is_some(),
+                "{} {}",
+                fixture.label(),
+                spec.name
+            );
+            queries += 1;
+        }
+    }
+    println!(
+        "grammars with a deleting rule and partial rules {guarded}, phonological queries {queries}"
+    );
+    assert!(
+        guarded > 0,
+        "no conformance grammar pairs a deleting rule with partial rules"
+    );
+}
+
+/// Lane measurement, run by hand: `CASCADE_QUERY_GRAMMAR`, `CASCADE_QUERY_WORDS` and `CASCADE_QUERY_SPIKE` (a list of `{kind, query}` objects naming grammar indices) select one grammar, its word list and the queries.
+#[test]
+#[ignore = "lane measurement; needs a grammar, a word list and a query list; runner: CASCADE_QUERY_GRAMMAR=<hc.xml> CASCADE_QUERY_WORDS=<words.txt> CASCADE_QUERY_SPIKE=<queries.json> cargo test -p pg-foma-backend --test cascade_query_gate -- --ignored lane_measurement"]
+fn lane_measurement() {
+    let (Ok(grammar_path), Ok(words_path), Ok(spike_path)) = (
+        std::env::var("CASCADE_QUERY_GRAMMAR"),
+        std::env::var("CASCADE_QUERY_WORDS"),
+        std::env::var("CASCADE_QUERY_SPIKE"),
+    ) else {
+        return;
+    };
+    let xml = std::fs::read_to_string(grammar_path).unwrap();
+    let grammar: &'static Grammar = Box::leak(Box::new(pg_grammar::load(&xml).unwrap()));
+    let mut meter = BuildMeter::default_limits();
+    let (layers, _) = build_cascade(grammar, false, &mut meter).unwrap();
+    let words: Vec<String> = std::fs::read_to_string(words_path)
+        .unwrap()
+        .lines()
+        .filter_map(|l| l.split('\t').next())
+        .map(str::trim)
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let morpher = pg_parse::Morpher::new(grammar, 20_000_000)
+        .with_word_timeout(Some(std::time::Duration::from_secs(120)));
+    let started = std::time::Instant::now();
+    let mut corpus: Vec<(String, Vec<Token>, Option<Truth>)> = Vec::new();
+    for w in &words {
+        let tokens: Option<Vec<Token>> = pg_grammar::nfd::nfd(w)
+            .chars()
+            .map(|c| layers.char_ids.get(&c).copied())
+            .collect();
+        if let Some(tokens) = tokens {
+            corpus.push((w.clone(), tokens, hc_truth(grammar, &morpher, w, true)));
+        }
+    }
+    println!(
+        "words {} hc parsed {} incomplete {} in {:?}",
+        corpus.len(),
+        corpus
+            .iter()
+            .filter(|c| c
+                .2
+                .as_ref()
+                .is_some_and(|t| !t.roots.is_empty() || !t.rules.is_empty()))
+            .count(),
+        corpus.iter().filter(|c| c.2.is_none()).count(),
+        started.elapsed()
+    );
+    let listed: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(spike_path).unwrap()).unwrap();
+    let (mut total_queries, mut total_misses, mut total_checks) = (0, 0, 0);
+    for q in listed["queries"].as_array().unwrap() {
+        let name = q["query"].as_str().unwrap();
+        let num = |prefix: &str| -> Option<u32> {
+            name.strip_prefix(prefix)?
+                .split(|c: char| !c.is_ascii_digit())
+                .next()?
+                .parse()
+                .ok()
+        };
+        let mut spec = QuerySpec {
+            name: name.to_string(),
+            ..QuerySpec::default()
+        };
+        if let Some(e) = num("root e") {
+            spec.roots
+                .push(grammar.entries[e as usize].authored_id.clone());
+        } else if let Some(r) = num("rule r") {
+            spec.rules
+                .push(rule_key(grammar, &grammar.mrules[r as usize]).unwrap());
+        } else if let Some(p) = num("phon rule p") {
+            spec.phon_rules.push(match &grammar.prules[p as usize] {
+                PhonRuleDef::Rewrite(r) => r.xml_id.clone(),
+                PhonRuleDef::Metathesis(m) => m.xml_id.clone(),
+            });
+        } else if name == "compound" {
+            spec.compound = true;
+        } else if let Some(fs) = num("root class fs") {
+            spec.roots = grammar
+                .entries
+                .iter()
+                .filter(|e| e.syn_fs.0 == fs)
+                .map(|e| e.authored_id.clone())
+                .collect();
+        } else {
+            continue;
+        }
+        let resolved = resolve(grammar, &layers.phonology, &spec).unwrap();
+        let before = std::time::Instant::now();
+        let (mut maybe, mut positives, mut misses, mut undecided) = (0u64, 0u64, 0u64, 0u64);
+        let (mut build, mut cold, mut carriers) =
+            (std::time::Duration::ZERO, std::time::Duration::ZERO, 0);
+        with_query_screen_fault(
+            &layers.layers,
+            &resolved.mark,
+            QueryCaps::default(),
+            MarkFault::None,
+            |screen| {
+                build = before.elapsed();
+                carriers = screen.carriers();
+                let run = std::time::Instant::now();
+                let answers: Vec<QueryAnswer> =
+                    corpus.iter().map(|c| screen.answer(&c.1)).collect();
+                cold = run.elapsed();
+                for (c, a) in corpus.iter().zip(&answers) {
+                    let said = match a {
+                        QueryAnswer::Maybe => true,
+                        QueryAnswer::No => false,
+                        QueryAnswer::Undecided(_) => {
+                            undecided += 1;
+                            continue;
+                        }
+                    };
+                    maybe += u64::from(said);
+                    if let Some(t) = &c.2 {
+                        if truth_of(grammar, &spec, t) {
+                            positives += 1;
+                            misses += u64::from(!said);
+                        }
+                    }
+                }
+            },
+        );
+        total_queries += 1;
+        total_misses += misses;
+        total_checks += positives;
+        println!(
+            "query {name:?}: maybe {maybe} hc {positives} misses {misses} undecided {undecided} carriers {carriers} build {:.1} ms cold {:.2} us/word",
+            build.as_secs_f64() * 1e3,
+            cold.as_secs_f64() * 1e6 / corpus.len() as f64
+        );
+    }
+    println!("queries {total_queries} hc-positive words {total_checks} misses {total_misses}");
+    assert_eq!(total_misses, 0);
+}

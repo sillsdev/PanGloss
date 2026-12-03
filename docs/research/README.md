@@ -108,6 +108,7 @@ grammar. Then:
 | [`../fst-plan/grammar-optimization-techniques.md`](../fst-plan/grammar-optimization-techniques.md) | "What is the menu of optimizations, and which are dead ends here?" Per-entry In use / Candidate / Dead end / Tried and reverted. Research only — nothing here is wired into a compile path. | MIXED |
 | [`pg-grammar-natclass-compaction-design-notes.md`](pg-grammar-natclass-compaction-design-notes.md) | "Why are natural classes dropped, and when is that unsafe?" One known gap: bracket-notation class references. | VERIFIED |
 | [`optimization/screen-layer-minimisation.md`](optimization/screen-layer-minimisation.md) | "Why is the cascade screen slow, and what shrinks it?" MEASURED: determinising and minimising each layer over its (input, output) pairs, once per grammar, takes Zone 0 from 2,318 to about 37 states and the cold screen from about 100 ms to about 100 us per word; relation-exact. |
+| [`screen-morpheme-query.md`](screen-morpheme-query.md) | "Which words may contain this root, rule, phonological rule or compound, and why is the answer one-sided?" The marked screen, its soundness argument and the deleted-material limit. | MIXED |
 | [`pg-grammar-reachability-compaction-design-notes.md`](pg-grammar-reachability-compaction-design-notes.md) | "Why does dropping an unreachable morph rule cascade where dropping a natural class did not?" `MRuleId` has an owner registry. | VERIFIED |
 
 ---

@@ -864,6 +864,11 @@ const SCREEN_FLAGS: &[FlagSpec] = &[
         summary: "none (default); sets is refused until it is implemented",
     },
     FlagSpec {
+        name: "--query",
+        takes_value: true,
+        summary: "a pangloss.screen-queries JSON file: each named query of roots, rules, phonRules and compound adds maybe, no or undecided to every row (at most 64 queries)",
+    },
+    FlagSpec {
         name: "--json",
         takes_value: false,
         summary: "on failure also print one pangloss.error document on stdout (it is always written to --summary-out once the paths are valid)",

@@ -10,6 +10,7 @@ pub mod build;
 pub mod compound;
 pub mod lex;
 pub mod phon;
+pub mod query;
 pub mod recipe;
 pub mod refusal;
 pub mod repr;
