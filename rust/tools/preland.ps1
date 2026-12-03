@@ -42,7 +42,7 @@
     conformance-fixtures-gate  pg-parse's conformance_fixtures_gate (graduation duplicates, reference-defect
                   rows, the known-divergence list). Runs, with the scoreboard, even in the light default, when
                   the diff touches conformance.commit, conformance-staging/, docs/divergences/,
-                  rust/tools/known-conformance-divergences.txt or admission-outcomes.txt (#796).
+                  rust/tools/known-conformance-divergences.txt, oracle-conformance-known-divergences.json or admission-outcomes.txt (#796).
 
   Gating diffs the working tree (plus untracked files) against merge-base(HEAD, -Base). If the base
   cannot be resolved every check runs and the summary says why. -All runs every check regardless (it
@@ -160,7 +160,7 @@ $script:PrelandAnalysisCrates = @('pg-parse', 'pg-rules', 'pg-grammar', 'pg-gram
 # Non-crate inputs of the conformance gate that are cheap to trigger on in the default run.
 $script:PrelandConformanceInputs = @('machine', 'conformance', 'rust/tools/run-conformance.sh', 'rust/tools/known-conformance-divergences.txt')
 # Inputs of the cargo-side conformance checks (graduation duplicates, reference-defect rows, the known-divergence list, admission outcomes). A pin bump can fail these while the C# driver passes (#796), so a diff touching one runs pg-parse's conformance_fixtures_gate and pg-foma-backend's backend_scoreboard_gate.
-$script:PrelandConformanceCargoGateInputs = @('conformance.commit', 'conformance-staging/', 'docs/divergences/', 'rust/tools/known-conformance-divergences.txt', 'rust/crates/pg-foma-backend/tests/admission-outcomes.txt')
+$script:PrelandConformanceCargoGateInputs = @('conformance.commit', 'conformance-staging/', 'docs/divergences/', 'rust/tools/known-conformance-divergences.txt', 'rust/crates/pg-foma-backend/tests/admission-outcomes.txt', 'rust/tools/oracle-conformance-known-divergences.json')
 
 # Paths whose change can alter any crate's tests; the same list rust-ci.yml's windows/fst filters treat as global.
 $script:PrelandGlobalInputs = @('rust/Cargo.toml', 'rust/Cargo.lock', 'rust/rust-toolchain.toml', 'rust/.config/', '.cargo/', 'rust/.cargo/')
@@ -305,7 +305,7 @@ function Get-PrelandChangedPaths {
     if ($LASTEXITCODE -ne 0 -or -not $mergeBase) {
         return [PSCustomObject]@{ Ok = $false; MergeBase = $null; Paths = @(); Detail = "cannot resolve merge-base(HEAD, $Base)" }
     }
-    $diff = @(& git --no-optional-locks -C $RepoRoot diff --name-only $mergeBase 2>$null)
+    $diff = @(& git --no-optional-locks -C $RepoRoot diff --name-only --no-renames $mergeBase 2>$null)
     if ($LASTEXITCODE -ne 0) {
         return [PSCustomObject]@{ Ok = $false; MergeBase = $mergeBase; Paths = @(); Detail = "git diff against $mergeBase failed" }
     }

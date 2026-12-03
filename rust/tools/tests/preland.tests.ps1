@@ -269,6 +269,25 @@ Test-Case 'a conformance pin or fixture diff runs conformance_fixtures_gate and 
     Assert-True (Get-TestSelection -Paths @('docs/notes.md') -Force 'forced by -All').ConformanceFixtures.Run '-All runs it'
 }
 
+Test-Case 'a rename out of a trigger directory still lists the old path (#796)' {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) "preland-rename-$([guid]::NewGuid().ToString('N'))"
+    try {
+        $null = New-Item -ItemType Directory -Path "$tmp/docs/divergences" -Force
+        $body = (1..40 | ForEach-Object { "line $_ of a divergence record" }) -join "`n"
+        Set-Content -LiteralPath "$tmp/docs/divergences/a.md" -Value $body
+        & git -C $tmp init -q 2>&1 | Out-Null
+        & git -C $tmp -c user.name=t -c user.email=t@t add -A
+        & git -C $tmp -c user.name=t -c user.email=t@t commit -qm base
+        & git -C $tmp branch -M main
+        $null = New-Item -ItemType Directory -Path "$tmp/docs/elsewhere" -Force
+        & git -C $tmp mv docs/divergences/a.md docs/elsewhere/a.md
+        & git -C $tmp -c user.name=t -c user.email=t@t commit -qm move
+        $changes = Get-PrelandChangedPaths -RepoRoot $tmp -Base 'HEAD~1'
+        Assert-Contains $changes.Paths 'docs/divergences/a.md' 'the rename source must be a changed path'
+        Assert-True (Get-PrelandGateDecision -ChangedPaths $changes.Paths -Roots $script:PrelandConformanceCargoGateInputs).Run 'moving a file out of docs/divergences/ must trigger the cargo-side gates'
+    } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
 Test-Case 'the default skips the queue-owned gates and runs conformance only for analysis changes' {
     $small = Get-TestSelection -Paths @('rust/crates/pg-cli/src/main.rs')
     Assert-Equal 'pg-cli' ($small.Focused -join ',')
