@@ -25,6 +25,7 @@ rust/crates/pg-snapshot/help/*.md text eol=lf
 # Tests mutate these XML fixtures by text, including multiline LF needles.
 conformance-staging/**/grammar.xml text eol=lf
 rust/crates/pg-cli/tests/data/*.xml text eol=lf
+rust/crates/pg-parse/tests/data/*.xml text eol=lf
 rust/crates/pg-fwdata/tests/data/fixture.fwdata text eol=lf
 
 # Native measurements bind these exact bytes through their recorded SHA-256 hashes.

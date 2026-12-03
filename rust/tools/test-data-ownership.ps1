@@ -7,7 +7,7 @@
   owner changes. Move the file to the reader, or to a crate both depend on.
 
   Paths outside every crate (rust/tools/fixtures, samples, docs, conformance-staging) are not crate reads;
-  preland maps them in PrelandFixtureReaders (this script checks rust/tools/fixtures).
+  pg.ps1 -Affected and preland map them in FixtureReaders (_common.ps1; this script checks rust/tools/fixtures).
   Static scan of string literals (include_str!, joins, format! templates) for `<crate>/` as a path segment; a
   path assembled at run time from a bare variable is invisible to it. Runs in the lint job of rust-gates.yml.
 #>
@@ -16,28 +16,51 @@ param([switch]$DefineOnly)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\_common.ps1"
 
+function Test-CommentLine {
+    param([string]$Line)
+    $t = $Line.TrimStart()
+    $t.StartsWith('//') -or $t.StartsWith('/*') -or $t.StartsWith('*')
+}
+
 function Get-CrateDataReads {
-    <# .DESCRIPTION Pure given $Packages and a file reader: every string literal in a crate's .rs files that names a path segment `<other crate>/`. #>
+    <#
+      .DESCRIPTION
+      Pure given $Packages and a file reader: every string literal in a crate's .rs files that names another crate as a
+      path segment (`pg-x/`, `../pg-x`, `..\pg-x\`, `crates/pg-x`), or that is exactly `pg-x` inside a `.join("pg-x")`
+      chain in a file that anchors paths on the crate or repo root (CARGO_MANIFEST_DIR, "crates", join(".."), repo_root). Backslashes are read as separators; a bare `"pg-x"` elsewhere (a crate-name list) is not a read.
+    #>
     param([Parameter(Mandatory)]$Packages, [Parameter(Mandatory)][scriptblock]$ListFiles, [Parameter(Mandatory)][scriptblock]$ReadLines)
     foreach ($pkg in $Packages) {
         $others = @($Packages | Where-Object { $_.Name -ne $pkg.Name })
         foreach ($file in @(& $ListFiles $pkg)) {
             $n = 0
-            foreach ($line in @(& $ReadLines $file)) {
+            $fileLines = @(& $ReadLines $file)
+            $anchored = ($fileLines -join "`n") -match 'CARGO_MANIFEST_DIR|"crates"|\.join\(\s*"\.\."\s*\)|repo_root|workspace_root'
+            foreach ($line in $fileLines) {
                 $n++
-                if ($line.TrimStart().StartsWith('//')) { continue }
+                if (Test-CommentLine $line) { continue }
                 foreach ($lit in [regex]::Matches($line, '"((?:[^"\\]|\\.)*)"')) {
-                    $text = $lit.Groups[1].Value
-                    if ($text -notmatch '/') { continue }
+                    $raw = $lit.Groups[1].Value
+                    $text = $raw.Replace('\\', '/').Replace('\', '/')
                     foreach ($o in $others) {
-                        if ($text -match ('(^|/)' + [regex]::Escape($o.Name) + '/')) {
-                            [PSCustomObject]@{ Reader = $pkg.Name; Owner = $o.Name; File = $file; Line = $n; Literal = $text }
+                        $name = [regex]::Escape($o.Name)
+                        $segment = $text.Contains('/') -and ($text -match "(^|/)$name(/|`$)")
+                        $joined = $line -match "\.join\(\s*`"$name`"\s*\)"
+                        if ($segment -or ($anchored -and $joined -and $text -eq $o.Name)) {
+                            [PSCustomObject]@{ Reader = $pkg.Name; Owner = $o.Name; File = $file; Line = $n; Literal = $raw }
                         }
                     }
                 }
             }
         }
     }
+}
+
+function Test-FixturesDirRead {
+    <# .DESCRIPTION True when source text names rust/tools/fixtures as one literal (either separator, with or without a trailing slash) or as .join("tools").join("fixtures"). #>
+    param([string]$Text)
+    $flat = $Text.Replace('\\', '/').Replace('\', '/')
+    ($flat -match 'tools/fixtures') -or ($flat -match 'join\(\s*"tools"\s*\)\s*\.join\(\s*"fixtures"')
 }
 
 function Get-AgainstGraphReads {
@@ -71,15 +94,15 @@ if ($bad.Count -gt 0) {
     exit 1
 }
 
-$entry = [regex]::Match((Get-Content -Raw (Join-Path $PSScriptRoot 'preland.ps1')), "'rust/tools/fixtures/'\s*=\s*@\(([^)]*)\)").Groups[1].Value
+$entry = [regex]::Match((Get-Content -Raw (Join-Path $PSScriptRoot '_common.ps1')), "'rust/tools/fixtures/'\s*=\s*@\(([^)]*)\)").Groups[1].Value
 $mapped = @([regex]::Matches($entry, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
 $fixtureReaders = @(Get-ChildItem -Path (Join-Path $rust 'crates') -Recurse -Filter '*.rs' -File |
-    Where-Object { $_.FullName -notmatch '[\\/]target[\\/]' -and (Select-String -LiteralPath $_.FullName -Pattern 'tools/fixtures/' -Quiet) } |
+    Where-Object { $_.FullName -notmatch '[\\/]target[\\/]' -and (Test-FixturesDirRead -Text ([IO.File]::ReadAllText($_.FullName))) } |
     ForEach-Object { ($_.FullName.Substring((Join-Path $rust 'crates').Length).TrimStart('\', '/') -split '[\\/]')[0] } | Sort-Object -Unique)
 $unmapped = @($fixtureReaders | Where-Object { $mapped -notcontains $_ })
 if ($fixtureReaders.Count -eq 0) { Write-Error 'test-data-ownership: found no reader of rust/tools/fixtures; the scan is broken'; exit 2 }
 if ($unmapped.Count -gt 0) {
-    Write-Host "test-data-ownership: $($unmapped -join ', ') read rust/tools/fixtures but PrelandFixtureReaders in rust/tools/preland.ps1 omits them, so preland skips them when a fixture changes"
+    Write-Host "test-data-ownership: $($unmapped -join ', ') read rust/tools/fixtures but FixtureReaders in rust/tools/_common.ps1 omits them, so preland and pg.ps1 -Affected skip them when a fixture changes"
     exit 1
 }
 Write-Host "test-data-ownership: $($reads.Count) cross-crate reads, all of dependencies; $($fixtureReaders.Count) rust/tools/fixtures readers, all mapped"

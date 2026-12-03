@@ -456,6 +456,15 @@ function Get-WorkspacePackages {
     }
 }
 
+# Non-crate inputs that crates' tests read, with the crates that read them. preland and Get-AffectedScope both select from this one map, and test-data-ownership.ps1 checks it against the sources.
+$script:FixtureReaders = [ordered]@{
+    'samples/data/'             = @('pg-cli')
+    'conformance-staging/'      = @('pg-conformance-fixtures', 'pg-cli')
+    'docs/divergences/'         = @('pg-cli')
+    'docs/formats/'             = @('pg-cli')
+    'rust/tools/fixtures/'      = @('pg-cli', 'pg-ffi', 'pg-lexicon', 'pg-rules')
+}
+
 function Get-AffectedScope {
     <#
       .DESCRIPTION
@@ -480,6 +489,8 @@ function Get-AffectedScope {
         }
         $owner = $Packages | Where-Object { $path.StartsWith($_.Dir + '/') } | Sort-Object { $_.Dir.Length } -Descending | Select-Object -First 1
         if ($owner) { $changed[$owner.Name] = $true; continue }
+        $fixtureOwners = @(foreach ($k in $script:FixtureReaders.Keys) { if ($path.StartsWith($k)) { $script:FixtureReaders[$k] } })
+        if ($fixtureOwners.Count -gt 0) { foreach ($n in $fixtureOwners) { $changed[$n] = $true }; continue }
         if ($inert | Where-Object { $path.StartsWith($_) }) { continue }
         if ($path.StartsWith('rust/')) {
             return [PSCustomObject]@{ Global = $true; Reason = "$path is under rust/ but belongs to no crate"; Changed = @(); Closure = @() }
