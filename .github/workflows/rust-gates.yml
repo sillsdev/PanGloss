@@ -407,6 +407,9 @@ jobs:
         with:
           name: fst-archive
           path: ${{ runner.temp }}/fst
+      # Tests write scratch files under rust/target/tmp (cascade_screen_conformance_gate), which a build creates and an archive does not carry.
+      - name: Scratch directory the archive does not carry
+        run: mkdir -p rust/target/tmp
       # Extract into rust/target, the path the archive was built at: pg-cli tests bake `env!("CARGO_BIN_EXE_pangloss")`
       # in at compile time, so the binary must sit at the build-time path (a default temp extraction fails them with ENOENT).
       # The ci-fst profile (rust/.config/nextest.toml) leaves out the pg-cli tests the build + test job already runs.
