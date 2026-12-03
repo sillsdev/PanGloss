@@ -20,16 +20,6 @@ const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[
         "[]",
         "PanGloss#782 (machine#630)",
     ),
-    (
-        "edge-cases/metathesis-middle-context-restored-optional asa",
-        "[]",
-        "PanGloss#763",
-    ),
-    (
-        "edge-cases/metathesis-middle-context-restored-optional +asa",
-        "[]",
-        "PanGloss#763",
-    ),
 ];
 
 /// Whether the pending list tolerates `got` as the wrong answer of the row `key`.

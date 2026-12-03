@@ -68,6 +68,7 @@ edge-cases/metathesis-middle-context-emptied-edges
 # edge-cases/metathesis-middle-context-restored-optional -- the words `asa` and `+asa` (PanGloss #763): hc.dll's analysis of `s t a -> a t s` joins the optional `p` that `pd` restores next to the right switch to that switch and pairs it with the left one, so it cannot undo the swap and has no parse
 # (sillsdev/machine#649; the suite rows are empty and status.yaml records `R0|asa`, `PRE+R0|+?asa` as the intended answers). PanGloss lets the middle node match the restored optional `t` and gives them. Planned difference:
 # docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md.
+# The cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
 edge-cases/metathesis-middle-context-restored-optional
 
 # edge-cases/metathesis-skipped-optional-both-pairings and its -rtl sibling -- (from fpc #110, pinned by this bump). Owner-approved deliberate divergence: #614 landed 2026-12-02 23:13 by owner decision (grammars-rig/OWNER-DECISIONS.md:167, PanGloss #392 decided as A). The suite rows are the reference's
