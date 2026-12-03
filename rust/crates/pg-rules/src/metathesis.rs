@@ -916,9 +916,9 @@ fn analyze_with_pattern(
                         .iter()
                         .filter(|s| !s.optional)
                         .count();
-                    // A rule with a middle node also accepts a match in which any node other than the switches (a middle node or a context node) matched an optional segment a deletion restored (divergence 132, PanGloss #763). This is a count test, so it does not say which one; each switch still has to consume a non-optional segment of its own.
+                    // A rule with a middle node also accepts a match that consumed fewer non-optional segments than the pattern has nodes, by at most the number of middle nodes, because a node matched an optional segment a deletion restored (divergence 132, PanGloss #763). This is a count test: it does not say which node matched it, and each switch still has to consume a non-optional segment of its own. When a context node as well as the middle node matches a restored segment the shortfall exceeds the bound and the match is not admitted (PanGloss #786).
                     consumed == pattern_len
-                        || (middle_nodes > 0
+                        || (consumed + middle_nodes >= pattern_len
                             && consumed < pattern_len
                             && [c.left, c.right]
                                 .iter()

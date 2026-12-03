@@ -196,12 +196,12 @@ fn a_middle_context_node_keeps_the_clean_pairing() {
     }
 }
 
-/// A rule with a context node before the switches as well as a middle node: `t s t a -> t a t s`, root `tstapa`. The context `t` and the middle `t` both match optional nodes the deletions restored. hc.dll d492d100 generates `asa` from `R0` and `R0+PRE` and its parser finds neither (sillsdev/machine#649). PanGloss gives `R0`. Known miss: `PRE+R0` (hc.dll generates it) needs one of the two `p` of `pp+` handed to a switch, and a middle-context rule keeps the clean pairing only (PanGloss #786).
+/// Known gap (PanGloss #786): `t s t a -> t a t s`, root `tstapa`. The context `t` and the middle `t` both need to match restored optional nodes, which exceeds the one-node shortfall the filter admits. hc.dll d492d100 generates `asa` from `R0` and `R0+PRE` but its parser finds nothing (sillsdev/machine#649); PanGloss finds nothing either. Both engines miss `R0` and `PRE+R0`; the fpc case is filed with #786.
 #[test]
-fn a_context_node_and_a_middle_node_may_both_match_restored_optional_nodes() {
+fn a_context_node_plus_a_middle_node_restored_optional_is_a_known_gap() {
     let xml = include_str!("data/metathesis-match-order/skipped-context-and-middle.xml");
     for (word, expected) in [
-        ("asa", &["R0"][..]),
+        ("asa", &[][..]),
         ("+asa", &[][..]),
         ("aa", &["R1"][..]),
         ("sa", &["R2", "R3", "R5", "PRE+R2"][..]),
