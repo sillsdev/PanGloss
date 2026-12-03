@@ -6,7 +6,11 @@
 #   default-ids <out-dir>   in the build + test job: writes default.ids
 #   fst-ids <out-dir>       in the FST build job: writes full.ids (all FST-feature tests) and fst.ids (the ci-fst set);
 #                           with FST_ARCHIVE=<nextest archive> it lists from the archive instead of the build tree
-#   compare <dir>           in a small job given both artifacts in <dir>: fails on any test in neither
+#   compare <dir> [junit-dir]
+#                           in a small job given both artifacts in <dir>: fails on any test in neither.
+#                           With FST_SHARDS=<n> and the shards' JUnit reports under <junit-dir>, it also fails unless
+#                           exactly n reports exist and the tests they record as run are exactly the ci-fst list,
+#                           each once: a shard that ran nothing, a duplicate, or a test no shard ran is a failure
 #   all                     all three in order (a local run builds both feature sets)
 # Run from rust/.
 set -euo pipefail
@@ -50,12 +54,37 @@ compare() {
     exit 1
   fi
   echo "ok: every FST-feature test runs in the default job or the FST job"
+  if [ -n "${FST_SHARDS:-}" ]; then shards_ran "$1" "${2:?junit dir (FST_SHARDS is set)}"; fi
+}
+# The ci-fst list against what the shards recorded as run. Reads the JUnit reports the shards wrote, not a second
+# listing, so a partition that dropped or doubled a test shows up here whatever the partition scheme is.
+shards_ran() { # <dir with fst.ids> <dir with one junit.xml per shard>
+  local reports ran dup missing extra
+  mapfile -t reports < <(find "$2" -name junit.xml | sort)
+  [ "${#reports[@]}" -eq "$FST_SHARDS" ] || { echo "::error::coverage guard: expected $FST_SHARDS shard JUnit reports under $2, found ${#reports[@]}"; exit 1; }
+  ran="$(python3 -I -c '
+import sys
+import xml.etree.ElementTree as ET
+for f in sys.argv[1:]:
+    for c in ET.parse(f).getroot().iter("testcase"):
+        print(c.get("classname") + " " + c.get("name"))' "${reports[@]}" | sort)"
+  dup="$(uniq -d <<<"$ran")"
+  missing="$(comm -23 <(sort "$1/fst.ids") <(sort -u <<<"$ran"))"
+  extra="$(comm -13 <(sort "$1/fst.ids") <(sort -u <<<"$ran"))"
+  echo "ci-fst list $(wc -l <"$1/fst.ids"), run by the $FST_SHARDS shards $(wc -l <<<"$ran")"
+  if [ -n "$dup" ] || [ -n "$missing" ] || [ -n "$extra" ]; then
+    [ -z "$dup" ] || { echo "::error::tests that ran in more than one shard:"; sed 's/^/  /' <<<"$dup"; }
+    [ -z "$missing" ] || { echo "::error::tests in the ci-fst list that no shard ran:"; sed 's/^/  /' <<<"$missing"; }
+    [ -z "$extra" ] || { echo "::error::tests a shard ran that are not in the ci-fst list:"; sed 's/^/  /' <<<"$extra"; }
+    exit 1
+  fi
+  echo "ok: every ci-fst test ran in exactly one of the $FST_SHARDS shards"
 }
 
 case "${1:-all}" in
   default-ids) default_ids "${2:?out dir}" ;;
   fst-ids) fst_ids "${2:?out dir}" ;;
-  compare) compare "${2:?dir}" ;;
+  compare) compare "${2:?dir}" "${3:-}" ;;
   all) d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT; default_ids "$d"; fst_ids "$d"; compare "$d" ;;
-  *) echo "usage: $0 default-ids|fst-ids <dir> | compare <dir> | all" >&2; exit 2 ;;
+  *) echo "usage: $0 default-ids|fst-ids <dir> | compare <dir> [junit-dir] | all" >&2; exit 2 ;;
 esac
