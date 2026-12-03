@@ -1,0 +1,184 @@
+name: Nightly deep gates
+
+# The depth the merge queue does not pay for on every PR, run once a day on main: the 3000-seed cascade fuzz at a
+# start seed that rotates by date, conformance with --include-pathological and over the stress tree, the
+# conformance suite and WordMaker parity on a release build (rust-gates.yml `nightly`), and the full Windows job.
+# It is also the net for what the cheaper PR and queue runs skip: the merge queue runs Windows only when the group
+# diff reaches the `windows` path filter, and conformance in `build + test` grades the pg-test-opt build.
+# Not a required check. A failure opens or updates one issue labelled `nightly-failure`, so a red night is never silent.
+#
+# The fpc calibration/ tree is not run: the suite's rule is that no test, adapter or CI job enumerates it.
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      seeds:
+        description: Fuzz seeds per sweep.
+        required: false
+        default: '3000'
+      start:
+        description: First fuzz seed; blank derives it from today's date.
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: plan (fuzz window)
+    # A scheduled workflow also runs in forks.
+    if: ${{ github.repository == 'sillsdev/PanGloss' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      seeds: ${{ steps.window.outputs.seeds }}
+      start: ${{ steps.window.outputs.start }}
+    steps:
+      - id: window
+        env:
+          INPUT_SEEDS: ${{ inputs.seeds }}
+          INPUT_START: ${{ inputs.start }}
+        run: |
+          set -euo pipefail
+          seeds="${INPUT_SEEDS:-3000}"
+          # Each day starts `seeds` further on, wrapping at one million, so consecutive nights cover fresh seeds.
+          day=$(( $(date -u +%s) / 86400 ))
+          start="${INPUT_START:-$(( (day * seeds) % 1000000 ))}"
+          echo "seeds=$seeds" >> "$GITHUB_OUTPUT"
+          echo "start=$start" >> "$GITHUB_OUTPUT"
+          echo "fuzz window: CASCADE_FUZZ_START=$start CASCADE_FUZZ_SEEDS=$seeds (commit $GITHUB_SHA)"
+
+  fuzz:
+    name: cascade fuzz (${{ needs.plan.outputs.seeds }} seeds from ${{ needs.plan.outputs.start }})
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      PANGLOSS_CONFORMANCE_SCOPE: all
+      # Every whole-rule shard, as the merge queue runs them; the explicit seed range below wins over the scale.
+      PANGLOSS_FUZZ_SCALE: full
+      CASCADE_FUZZ_START: ${{ needs.plan.outputs.start }}
+      CASCADE_FUZZ_SEEDS: ${{ needs.plan.outputs.seeds }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 0
+      - name: Fetch the conformance suite
+        uses: ./.github/actions/conformance-suite
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: fst
+      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
+        with:
+          tool: nextest@0.9.100
+      - name: Say how to reproduce a failure
+        run: |
+          echo "commit:  $GITHUB_SHA"
+          echo "window:  CASCADE_FUZZ_START=$CASCADE_FUZZ_START CASCADE_FUZZ_SEEDS=$CASCADE_FUZZ_SEEDS PANGLOSS_FUZZ_SCALE=$PANGLOSS_FUZZ_SCALE"
+          echo "A failing seed prints its own replay line: CASCADE_FUZZ_REPLAY=<seed> cargo test -p pg-foma-backend --test cascade_fuzz_gate -- --nocapture"
+          {
+            echo '### Fuzz window'
+            echo "Commit \`$GITHUB_SHA\`, seeds \`$CASCADE_FUZZ_START\` to \`$((CASCADE_FUZZ_START + CASCADE_FUZZ_SEEDS - 1))\`."
+            echo "Reproduce a sweep: \`CASCADE_FUZZ_START=$CASCADE_FUZZ_START CASCADE_FUZZ_SEEDS=$CASCADE_FUZZ_SEEDS PANGLOSS_FUZZ_SCALE=full\` with the same nextest filter."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Fuzz sweeps (nextest nightly profile)
+        working-directory: rust
+        run: >-
+          cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
+          -p pg-foma-backend
+          -E 'binary(cascade_fuzz_gate) | binary(cascade_w5_fuzz) | binary(cascade_w6_fuzz) | binary(cascade_w9_fuzz)'
+      - name: Upload JUnit report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nightly-fuzz-junit
+          path: rust/target/nextest/nightly/junit.xml
+          if-no-files-found: ignore
+
+  conformance:
+    name: conformance (release build), WordMaker parity
+    # rust-gates.yml's release-extras job: the release build, the default run, WordMaker parity, then the
+    # pathological and stress runs. The other gate jobs skip on run_gates=false.
+    uses: ./.github/workflows/rust-gates.yml
+    permissions:
+      contents: read
+    with:
+      nightly: true
+      run_gates: false
+      timeout_minutes: 120
+
+  windows:
+    # Steps live in windows-gates.yml; rust-ci.yml's `windows` job has the same steps inline.
+    name: Windows
+    if: ${{ github.repository == 'sillsdev/PanGloss' }}
+    uses: ./.github/workflows/windows-gates.yml
+    permissions:
+      contents: read
+
+  report:
+    name: report (open or update the nightly-failure issue)
+    needs: [plan, fuzz, conformance, windows]
+    # !cancelled() keeps a run someone cancelled from reporting as a failure; a job that timed out is a failure and does report.
+    # Only a run on main touches the shared issue; a dispatch from a branch does not.
+    if: ${{ always() && !cancelled() && github.repository == 'sillsdev/PanGloss' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          failed=$(jq -r 'to_entries[] | select(.value.result != "success") | "- `\(.key)`: \(.value.result)"' <<< "$RESULTS")
+          start=$(jq -r '.plan.outputs.start // "unknown"' <<< "$RESULTS")
+          seeds=$(jq -r '.plan.outputs.seeds // "unknown"' <<< "$RESULTS")
+          replays=$(
+            fuzz_job=$(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/jobs" --paginate --jq '.jobs[]|select(.name|startswith("cascade fuzz"))|.id' | head -1) || true  # replay lines are a convenience; an API failure must not stop the report
+            if [[ -n "$fuzz_job" ]]; then
+              gh api "repos/$REPO/actions/jobs/$fuzz_job/logs" 2>/dev/null | sed -E 's/\x1b\[[0-9;]*m//g; s/^[0-9TZ:.-]+ +//' | grep -E 'replay: CASCADE_FUZZ_REPLAY=' | sort -u | head -20 || true
+            fi
+          )
+          gh label create nightly-failure --repo "$REPO" --color B60205 --description "A nightly deep gate failed on main" 2>/dev/null || true
+          open=$(gh issue list --repo "$REPO" --label nightly-failure --state open --json number --jq '.[0].number // empty')
+          if [[ -z "$failed" ]]; then
+            echo "nightly green"
+            if [[ -n "$open" ]]; then
+              gh issue comment "$open" --repo "$REPO" --body "Nightly green again on \`$SHA\`: $RUN_URL. Closing."
+              gh issue close "$open" --repo "$REPO"
+            fi
+            exit 0
+          fi
+          body=$(printf 'Nightly run %s on `%s` (%s) failed.\n\n%s\n\nFuzz window: `CASCADE_FUZZ_START=%s CASCADE_FUZZ_SEEDS=%s PANGLOSS_FUZZ_SCALE=full` (a failing seed prints its own replay line).\n' "$RUN_URL" "$SHA" "$EVENT" "$failed" "$start" "$seeds")
+          if [[ -n "$replays" ]]; then
+            body+=$(printf '\nReplay lines from the fuzz job log:\n\n```\n%s\n```\n' "$replays")
+          fi
+          if [[ -n "$open" ]]; then
+            gh issue comment "$open" --repo "$REPO" --body "$body"
+            echo "updated #$open"
+          else
+            gh issue create --repo "$REPO" --label nightly-failure --title "Nightly deep gates failed on main" --body "$body"
+          fi
+          echo "::error::nightly failed; see the nightly-failure issue"
+          exit 1

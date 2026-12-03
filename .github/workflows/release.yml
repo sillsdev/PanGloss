@@ -157,9 +157,56 @@ jobs:
       require_annotated_tag: ${{ needs.resolve.outputs.require_annotated_tag == 'true' }}
       timeout_minutes: 120
 
+  # The merge queue may skip its Windows job for a diff that cannot reach Windows-only code (rust-ci.yml), so a
+  # green queue run no longer proves Windows clippy, the tool tests and the file-semantics tests on this commit.
+  # A release never ships on a skipped Windows run: when the queue run did not conclude Windows with success,
+  # the full Windows gates run here, before anything is built or published.
+  windows-check:
+    name: Windows gate on the queue run
+    needs: [resolve, gates]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      needed: ${{ steps.check.outputs.needed }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          needed=true
+          run_id=$(gh run list -R "${{ github.repository }}" --workflow rust-ci.yml --commit "$SOURCE_SHA" --limit 20 \
+            --json databaseId,event,conclusion --jq '[.[] | select((.event == "merge_group" or .event == "push") and .conclusion == "success")] | .[0].databaseId // empty')
+          if [[ -n "$run_id" ]]; then
+            conclusion=$(gh run view -R "${{ github.repository }}" "$run_id" --json jobs --jq '[.jobs[] | select(.name | startswith("Windows clippy, build"))] | .[0].conclusion // "absent"')
+            echo "queue run $run_id: Windows job concluded $conclusion"
+            if [[ "$conclusion" == success ]]; then needed=false; fi
+          else
+            echo "no green queue run found for $SOURCE_SHA"
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+          echo "full Windows gates needed: $needed"
+
+  windows:
+    name: Windows gates
+    needs: [resolve, windows-check]
+    if: ${{ needs.windows-check.outputs.needed == 'true' }}
+    uses: ./.github/workflows/windows-gates.yml
+    permissions:
+      contents: read
+    with:
+      source_sha: ${{ needs.resolve.outputs.source_sha }}
+
   build:
     name: ${{ matrix.asset }} (${{ matrix.target }})
-    needs: [resolve, gates]
+    needs: [resolve, gates, windows-check, windows]
+    # A skipped windows job (the queue already proved Windows) must not skip the build; a failed one does.
+    # Explicit, so fail-closed does not rest on failure() reading ancestor jobs: Windows must be proven or provably skipped.
+    if: ${{ !failure() && !cancelled() && needs.windows-check.result == 'success' && (needs.windows.result == 'success' || needs.windows.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:

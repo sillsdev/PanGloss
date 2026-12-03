@@ -50,7 +50,13 @@ jobs:
       code: ${{ steps.filter.outputs.code }}
       windows: ${{ steps.filter.outputs.windows }}
       fst: ${{ steps.filter.outputs.fst }}
+      conformance: ${{ steps.filter.outputs.conformance }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            rust/
+          sparse-checkout-cone-mode: false
       - id: filter
         shell: bash
         env:
@@ -100,14 +106,18 @@ jobs:
               esac
             done <<< "$files"
           fi
-          # Windows and FST are the two slowest jobs. A pull request runs each only when its diff can
-          # reach it; the merge queue (and a pull request whose file list is unavailable) runs both
-          # whenever there is code, so a break they would have caught still stops at the queue.
+          # Windows, FST and the conformance step are the slow or separable gates. A pull request runs each
+          # only when its diff can reach it. The merge queue (and any run whose file list is unavailable)
+          # runs FST and conformance whenever there is code, so a break they would have caught still stops
+          # at the queue; Windows in the queue follows the same path filter on the group diff, with the
+          # nightly full Windows run (nightly.yml) as the net for a path the list misses.
           windows=$code
           fst=$code
-          if [[ "$EVENT" == pull_request && "$code" == true && -n "$files" ]]; then
+          conformance=$code
+          if [[ "$code" == true && -n "$files" && ( "$EVENT" == pull_request || "$EVENT" == merge_group ) ]]; then
             windows=false
             fst=false
+            [[ "$EVENT" == merge_group ]] && fst=true
             while IFS= read -r f; do
               # cfg(windows) and std::os::unix files, every manifest and lock, and the build, tool and CI inputs.
               case "$f" in
@@ -124,10 +134,35 @@ jobs:
               if [[ "$windows" == true && "$fst" == true ]]; then break; fi
             done <<< "$files"
           fi
+          # The path list above is hand-maintained, and in the queue Windows no longer runs on every group. So a
+          # group whose changed files (or their removed or added lines) mention a Windows- or Unix-only construct
+          # runs Windows too, whatever the paths say. Any error here runs Windows.
+          if [[ "$EVENT" == merge_group && "$windows" != true && "$code" == true && -n "$files" ]]; then
+            os_pattern='cfg(_attr|!)?[[:space:]]*\([^;{]*(windows|unix|target_os|target_family)|std::os::|windows_sys|winapi'
+            patches=$(gh api "repos/$REPO/compare/$MG_BASE...$MG_HEAD" --paginate --jq '.files[] | .patch // ""') || { echo "::warning::could not read the group patches; running Windows"; windows=true; patches=""; }
+            if [[ "$windows" != true ]] && grep -Eq -- "$os_pattern" <<< "$patches"; then
+              echo "windows: the group diff touches an OS-specific construct"; windows=true
+            fi
+            if [[ "$windows" != true ]]; then
+              while IFS= read -r f; do
+                if [[ "$f" == *.rs && -f "$f" ]] && grep -Eq -- "$os_pattern" "$f"; then
+                  echo "windows: $f mentions an OS-specific construct"; windows=true; break
+                fi
+              done <<< "$files"
+            fi
+          fi
+          # Conformance grades the `pangloss` binary: a pull request runs it when the diff reaches that binary's
+          # crates (computed from Cargo.lock, not listed here) or the suite's inputs; the merge queue always does.
+          # A guard failure fails the job and so runs everything.
+          python3 -I rust/tools/ci-conformance-needed.py --self-test
+          if [[ "$EVENT" == pull_request && "$code" == true && -n "$files" ]]; then
+            conformance=$(python3 -I rust/tools/ci-conformance-needed.py <<< "$files")
+          fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
           echo "fst=$fst" >> "$GITHUB_OUTPUT"
-          echo "code changes selected: $code (windows=$windows, fst=$fst)"
+          echo "conformance=$conformance" >> "$GITHUB_OUTPUT"
+          echo "code changes selected: $code (windows=$windows, fst=$fst, conformance=$conformance)"
 
   gates:
     name: fmt, clippy, build + test
@@ -140,6 +175,7 @@ jobs:
       timeout_minutes: 360
       run_gates: ${{ github.event_name == 'merge_group' || needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.code == 'true' }}
       run_fst: ${{ github.event_name == 'merge_group' || needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.fst == 'true' }}
+      run_conformance: ${{ github.event_name == 'merge_group' || needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.conformance == 'true' }}
 
   linux-containment:
     needs: changes
@@ -192,9 +228,12 @@ jobs:
 
   windows:
     needs: changes
-    # A pull request runs it only when the diff can reach cfg(windows) code (see `changes`); the merge queue always does.
-    if: ${{ !cancelled() && (github.event_name == 'merge_group' || needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.windows == 'true') }}
+    # A pull request and a merge group run it only when the diff can reach cfg(windows) code (see `changes`); the
+    # nightly workflow runs it in full on main. A failed changes job, or a group diff the compare API could not
+    # list in full, runs it.
+    if: ${{ !cancelled() && (needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.windows == 'true') }}
     # The Linux gates never compile cfg(windows) code; v0.8.0's Windows release build broke unseen.
+    # The same steps are in windows-gates.yml (nightly and release); keep them in step, including the pass counts.
     name: Windows clippy, build, tool + hard-link tests (required)
     runs-on: windows-latest
     timeout-minutes: 60
