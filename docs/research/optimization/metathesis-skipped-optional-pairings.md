@@ -2,13 +2,13 @@
 
 Ledger entry (format: `.claude/skills/optimization-research/references/ledger-format.md`). Back to the [ledger](README.md).
 
-- **Status:** landed as PR #614 (owner decision 2026-12-02: the most correct engine against generation truth, accepted at +114% work on the synthetic stress grammar and +0.18% on the real metathesis fixtures, because the fix is exact to truth apart from the shared `pp+` gap). The pairing-worlds prototype below was measured and not landed: it is exact to clean ∪ hc.dll, which is not truth.
+- **Status:** landed as PR #614. Owner decision 2026-12-02 23:13 UTC (AskUserQuestion, "Land #614 now, design better"), taken with the cost stated in the question: +114% work on the synthetic stress grammar and +0.18% on the real metathesis fixtures, because the fix is exact to truth apart from the shared `pp+` gap. Re-measured at the final head: 54,334 to 116,169 (+114%), worst word 1,417 to 9,479, unchanged by the review fixes. The pairing-worlds prototype below was measured and not landed: it is exact to clean ∪ hc.dll, which is not truth.
   - **Truth, not hc.dll, is the target** (owner, 2026-12-02): hc.dll's gaps are reference defects (sillsdev/machine#649). Truth for a word is every derivation whose forward synthesis yields it (`rust/tools/generation_truth.py`, built on `pangloss generate`).
   - **Truth table** (339-entry stress grammar, 87 of its 106 words have no boundary and are graded, 179 truth analyses; analyses missing against truth, 0 extra for every engine): main 86, #614 77, pairing worlds 81, hc.dll 99. 77 truth analyses are found by no engine (two adjacent deleted segments, `pp+`). #614 finds every truth analysis any engine finds; the worlds design misses 6 that #614 finds (`PRE+X127` on `asa` and `+asa`, `PRE+X273`, `PRE+X101`, `PRE+X199`, `PRE+X21`), which need one gap paired the clean way and another hc.dll's way. Those six were once recorded as #614's errors (analyses outside clean ∪ hc.dll); generation reproduces them, so they are truth.
   - **Measured work** (debug, `--work-columns --threads 1`, 106 words): main 54,334, #614 116,169 (+114%), worlds 66,488 (+22.4%). Worst word `asaas`: 1,344, 9,479, 4,244.
   - The best exact variant costs +22.4% work on the 335-root synthetic grammar (+20.0% with no features), against +114% for PR #614.
   - It gives exactly clean ∪ hc.dll on the 106 synthetic words and on 24,528 generated words over 12 small grammars.
-  - PR #614 (branch `fix-392-metathesis`, parked by the owner on 2026-11-30) fixes PanGloss #392 at 2x to 3x work, and it is not exact either: it adds analyses hc.dll does not find. Prototype: branch `investigate-392-cheap`, `rust/crates/pg-rules/src/metathesis.rs` ("pairing worlds"). Tags:
+  - PR #614 (branch `fix-392-metathesis`, parked by the owner on 2026-11-30, landed on 2026-12-02) fixes PanGloss #392 at 2x to 3x work; against clean ∪ hc.dll it adds analyses, which generation shows are truth (hc.dll's own `GenerateWords`, `docs/divergences/evidence/132`). Prototype: branch `investigate-392-cheap`, `rust/crates/pg-rules/src/metathesis.rs` ("pairing worlds"). Tags:
   - VERIFIED: read in the code, or reproduced.
   - MEASURED: work steps from `pangloss batch --work-columns --threads 1` on debug builds (deterministic).
   - PROPOSED: a design that was not built.
@@ -19,7 +19,7 @@ Ledger entry (format: `.claude/skills/optimization-research/references/ledger-fo
     - Under a left-to-right analysis (a rule with `multipleApplicationOrder="rightToLeftIterative"`), hc.dll's pairing equals the clean one.
     - `reach-a51-155` shows it: hc.dll finds nothing for `asps` and `asps+`, while the alt port and #614 find `R1` and `R1+NU0` (MEASURED, 2,044 generated words).
     - The mechanism is inferred from these runs, not read in C#: the capture the matcher fills first also takes the optional nodes it skipped, and the zip then leaves them unpaired.
-    - #614's unit pin for `asps` was therefore outside T, and the test expects `[]` again.
+    - #614's unit pin for `asps` was therefore outside T (an analysis hc.dll's parser lacks); hc.dll's own `GenerateWords` generates `asps` from `R1` and `R1+NU0`, so the pin expects both (`docs/divergences/evidence/132/generate-a51-155.tsv`).
   - #614 is a superset of T. On the featured grammar it adds 6 analyses outside T, on 5 words (`PRE+X127` for `asa` and `+asa`, `PRE+X273`, `PRE+X101`, `PRE+X199`, `PRE+X21`).
   - T adds 8 analyses on 6 of the 106 words: `PRE+R0` and `PRE+X323` on `asa` and `+asa`, `PRE+X179`, `X12`, `PRE+X245` and `PRE+R2`.
 - **Root cause of #614's cost (VERIFIED + MEASURED; unchanged from the first measurement):**
@@ -38,7 +38,7 @@ Ledger entry (format: `.claude/skills/optimization-research/references/ledger-fo
   | worlds, residual pieces (no counts) | 95,037 (1.75x) | 73,926 (1.36x) | 2,841 | exact |
   | **worlds, residual + stable counts (default)** | **66,488 (1.224x)** | **65,221 (1.200x)** | **2,665** | **exact** |
 
-  The budget at +10% is 59,767. Exact means 0 extra and 0 missing analyses against T on every word (MEASURED, `tset.py`). On the featured grammar, the default also equals clean ∪ hc.dll's own output on all 106 words.
+  The pairing-worlds budget was +10%, 59,767 steps. Exact means 0 extra and 0 missing analyses against T on every word (MEASURED, `tset.py`). On the featured grammar, the default also equals clean ∪ hc.dll's own output on all 106 words.
 - **Mechanism (prototype, VERIFIED in code, MEASURED above):**
   - **Pairing worlds.** A word stays undivided until a metathesis analysis site where hc.dll's pairing differs from the clean one. There it splits:
     - The word goes on in the clean world (`PairingWorld`, bits 3-4 of `WordFlags.partial`).
@@ -86,7 +86,7 @@ Ledger entry (format: `.claude/skills/optimization-research/references/ledger-fo
   - 58 conformance and staging grammars with a metathesis rule, 3,794 words: main 1,453,843, prototype 1,458,133 (+0.30%), #614 1,456,503 (+0.18%).
   - Signatures change only on the probe fixture: `asa`, `astt` and `+asa` gain `PRE+R0` and `PRE+R2`, as in #614. That fixture costs 1,467 on main, 2,978 here and 3,164 on #614.
   - Three more grammars cost more without a signature change: `pos-scoped-deletion-blocks-metathesis` (1,257 to 1,419), and the hc.dll-parity fixtures `metathesis-deletion-restores-segment-between-switches` (3,376 to 3,676) and `metathesis-swap-then-gap` (10,362 to 12,679). Their hc.dll world adds nothing, but it still has to be refuted.
-  - `pg.ps1 -Mode conformance-test -Scope all`: 3,504 tests passed, 72 skipped (VERIFIED). This includes the probe fixture's `pangloss_expectations` and the `metathesis_match_order` pins (`asps` gives `[]`).
+  - `pg.ps1 -Mode conformance-test -Scope all`: 3,504 tests passed, 72 skipped (VERIFIED, worlds prototype). It included the probe fixture's `pangloss_expectations` and the worlds-era `metathesis_match_order` pins (`asps` gave `[]`); #614's pins give `asps` `R1` and `R1+NU0`.
 - **Exhaustive sweep against hc.dll (MEASURED):**
   - Grammars: the 11 `pg-parse/tests/data/metathesis-match-order` grammars plus the probe fixture.
   - Words: every string of 1 to 5 letters over `a p s t`, plus `+` before or after each string of up to 4 letters: 2,044 per grammar, 24,528 in all.
@@ -115,7 +115,7 @@ Ledger entry (format: `.claude/skills/optimization-research/references/ledger-fo
   - Its soundness rests on the residual condition (path-based downstream) and on the count premises.
   - A grammar outside the premises falls back to residual pieces without counts, or to the whole split. Both are exact, at higher cost.
   - hc.dll's capture order is inferred from runs (13 grammars, both matcher directions), not read in C#.
-  - Untested: k > 1 skipped nodes, and switches of unequal length.
+  - Tested at #614's head: k = 2 skipped nodes (`skipped-two-optional.xml`, with and without features, against hc.dll `GenerateWords`), a middle-context rule (`skipped-middle-context.xml`: clean pairing only), and the right-to-left probe. Untested: switches of unequal length. A mutation that drops the "later pairing touching a dirty node" filter changes no output on 3,402 words of a random k = 2 grammar, so that filter is defensive and unreachable by any test found.
 - **Memo/cache?** No.
 - **Prior art:** assumption-based truth maintenance (labels per world) and provenance semirings motivated the world split. Neither is used directly.
 - **Where in PanGloss:**
@@ -129,4 +129,5 @@ Ledger entry (format: `.claude/skills/optimization-research/references/ledger-fo
   - 2026-12-02: decomposed and measured #614.
   - 2026-12-02: built and measured the exact pairing-worlds prototype: +22.4% and +20.0%, misses +10%. Found that hc.dll's pairing depends on the matcher's direction.
   - 2026-12-02: owner approved landing the exact design despite +22.4% on the synthetic stress grammar (real grammars +0.3%); switch removed, one code path.
-  - 2026-12-02: owner chose to land #614: exact to truth on the stress grammar, +114% there and +0.18% on 58 real metathesis fixtures. Run restoration may replace it.
+  - 2026-12-02: owner chose to land #614 ("Land #614 now, design better", 23:13 UTC): exact to truth on the stress grammar, +114% there and +0.18% on 58 real metathesis fixtures. Run restoration may replace it.
+  - 2026-12-03: review round. Splits now apply only when the switches are adjacent (a middle-context rule keeps the clean pairing), hc.dll `GenerateWords` evidence added for the default and right-to-left directions, the right-to-left sibling fixture staged and sent to fpc#110, tests for k = 2 and the featureless spelling merge added. PR #722 (the worlds prototype) is superseded.
