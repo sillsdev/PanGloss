@@ -1165,14 +1165,18 @@ try {
         if ($code -eq 0 -and $useNextest -and $Mode -eq 'test' -and -not $TestTarget) {
             $skipDoc = $false
             if ($doctestScoped -and $doctestPackages.Count -eq 0) { $skipDoc = $true }
-            if ($Package -and -not $doctestScoped) {
-                # A bin-only package has no doctests, and `cargo test --doc -p` on it is an error.
-                $libs = @(Get-WorkspacePackages -RustRoot $rustRoot -RepoRoot $repoRoot | Where-Object { $_.Name -eq $Package -and $_.HasLib })
-                if ($libs.Count -eq 0) { $skipDoc = $true; Write-Host "[pg] $Package has no library target; no doctests to run." -ForegroundColor DarkGray }
+            $docArgs = $null
+            if (-not $skipDoc) {
+                $docWs = @(Get-WorkspacePackages -RustRoot $rustRoot -RepoRoot $repoRoot)
+                $docArgs = Get-DoctestInvocation -DebugProfile:$DebugProfile -TestThreads $TestThreads `
+                    -Package $Package -Packages $doctestPackages -Filter $Filter -FailFast:$FailFast -ExtraArgs $ExtraArgs -WorkspacePackages $docWs
+                if ($null -eq $docArgs) {
+                    $skipDoc = $true
+                    $scoped = (Get-ExplicitPackageNames -Package $Package -ExtraArgs $ExtraArgs) -join ', '
+                    Write-Host "[pg] doctests skipped: $scoped has no library target, so there are no doctests to run." -ForegroundColor DarkGray
+                }
             }
             if (-not $skipDoc) {
-                $docArgs = Get-DoctestInvocation -DebugProfile:$DebugProfile -TestThreads $TestThreads `
-                    -Package $Package -Packages $doctestPackages -Filter $Filter -FailFast:$FailFast -ExtraArgs $ExtraArgs
                 Write-Host "[pg] cargo $($docArgs -join ' ')  (doctests; nextest does not run them)" -ForegroundColor Cyan
                 $docInvoke = $invokeArgs.Clone()
                 $docInvoke['CmdArgs'] = $docArgs

@@ -212,4 +212,51 @@ Test-Case 'pg.ps1 releases the build slot between compiling and running tests' {
     Assert-True ($pg -match '(?s)Get-CompileOnlyArgs.*?Exit-ResourceSlot -Slot \$sem.*?Enter-ResourceSlot -Pool ''run''.*?Invoke-ManagedProcess @invokeArgs') 'compile, release the build slot, take a run slot, then run'
 }
 
+$docWs = @(
+    [PSCustomObject]@{ Name = 'pg-cli'; HasLib = $false },
+    [PSCustomObject]@{ Name = 'pg-core'; HasLib = $true },
+    [PSCustomObject]@{ Name = 'pg-ffi'; HasLib = $true }
+)
+
+Test-Case 'doctests are skipped when --package=<bin-only> is in ExtraArgs' {
+    $doc = Get-DoctestInvocation -DebugProfile:$false -TestThreads 2 -ExtraArgs @('--package=pg-cli') -WorkspacePackages $docWs
+    Assert-True ($null -eq $doc) 'no library package remains'
+}
+
+Test-Case 'doctests are skipped for -p <bin-only> in ExtraArgs' {
+    $doc = Get-DoctestInvocation -DebugProfile:$false -TestThreads 2 -ExtraArgs @('-p', 'pg-cli') -WorkspacePackages $docWs
+    Assert-True ($null -eq $doc) 'no library package remains'
+}
+
+Test-Case 'a mixed lib and bin package set keeps only the libraries' {
+    $doc = Get-DoctestInvocation -DebugProfile:$true -TestThreads 2 -Package pg-core `
+        -ExtraArgs @('-p', 'pg-cli', '--package=pg-ffi') -WorkspacePackages $docWs
+    Assert-Equal 'test|--doc|--locked|-p|pg-core|-p|pg-ffi|--no-fail-fast|--|--test-threads|2' ($doc -join '|') 'libs only, no duplicates'
+}
+
+Test-Case 'an unscoped call with workspace packages runs every doctest' {
+    $doc = Get-DoctestInvocation -DebugProfile:$true -TestThreads 2 -WorkspacePackages $docWs
+    Assert-Equal 'test|--doc|--locked|--no-fail-fast|--|--test-threads|2' ($doc -join '|') 'no -p'
+}
+
+Test-Case '--package <bin-only> as separate tokens is skipped' {
+    $doc = Get-DoctestInvocation -DebugProfile:$true -TestThreads 2 -ExtraArgs @('--package', 'pg-cli') -WorkspacePackages $docWs
+    Assert-True ($null -eq $doc) 'skipped'
+}
+
+Test-Case '-p after -- is not a package scope' {
+    $doc = Get-DoctestInvocation -DebugProfile:$true -TestThreads 2 -ExtraArgs @('--', '-p', 'pg-cli') -WorkspacePackages $docWs
+    Assert-Equal 'test|--doc|--locked|--no-fail-fast|--|--test-threads|2' ($doc -join '|') 'unscoped'
+}
+
+Test-Case 'a glob or name@version spec passes through unfiltered' {
+    $doc = Get-DoctestInvocation -DebugProfile:$true -TestThreads 2 -ExtraArgs @('-p', 'pg-*', '--package=pg-core@0.1.0', '-p', 'pg-cli') -WorkspacePackages $docWs
+    Assert-Equal 'test|--doc|--locked|-p|pg-*|-p|pg-core@0.1.0|--no-fail-fast|--|--test-threads|2' ($doc -join '|') 'specs kept, bin-only dropped'
+}
+
+Test-Case '--workspace with a bin-only -p still runs the library doctests' {
+    $doc = Get-DoctestInvocation -DebugProfile:$true -TestThreads 2 -ExtraArgs @('--workspace', '-p', 'pg-cli') -WorkspacePackages $docWs
+    Assert-Equal 'test|--doc|--locked|--workspace|--no-fail-fast|--|--test-threads|2' ($doc -join '|') 'workspace kept, bin-only dropped'
+}
+
 Write-TestSummary
