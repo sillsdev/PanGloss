@@ -86,7 +86,7 @@ are bounded (1 GiB, twelve bytes per row and query: about 89 followed queries pe
 
 | `kind` | `id` | Marks (every match, never a subset) |
 | --- | --- | --- |
-| `root` | LexEntry GUID | each stem entry with that GUID, every variant copy built from its stem MSAs, and the affix-process rules built from those stem MSAs (a clitic entry or clitic variant is also loaded as a rule) |
+| `root` | LexEntry GUID | each stem entry with that GUID, every variant copy built from its stem MSAs, and every affix-process rule the entry owns (any MSA class) or that is built from its stem MSAs (a clitic entry or clitic variant is also loaded as a rule; an entry with a stem and an affix MSA marks both; a pure affix entry's `root` follows its rule) |
 | `affix` | affix MSA GUID, or LexEntryInflType GUID | every morpheme built from that MSA or an MSA merged with it (variant copies included); an inflection-type GUID marks the null affix and the variant copies of that type |
 | `compound-rule` | MoEndoCompound or MoExoCompound GUID | the rule, or both exocentric halves |
 | `compound-default` | none; an `id` is `mark.unexpected-id` | both synthesised default compounding rules |

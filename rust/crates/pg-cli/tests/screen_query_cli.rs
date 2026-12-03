@@ -390,3 +390,35 @@ fn a_fwdata_root_query_on_a_clitic_entry_answers_maybe_for_the_word_its_rule_bui
     assert_eq!(q["status"], "followed");
     assert!(q["expands"]["rules"].as_u64().unwrap() > 0, "{q}");
 }
+
+#[test]
+fn a_fwdata_root_query_on_an_entry_with_a_stem_and_an_affix_msa_marks_both_its_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("words.tsv"), "take\n").unwrap();
+    std::fs::write(
+        dir.path().join("queries.json"),
+        queries(json!([{"name": "mixed", "objects": [obj("root", CLITIC_ENTRY)]}])),
+    )
+    .unwrap();
+    let grammar =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/screen-clitic-root/mixed.fwdata");
+    let o = Command::new(BIN)
+        .arg("screen")
+        .arg(grammar)
+        .arg(dir.path().join("words.tsv"))
+        .args(["--guess=false", "--out"])
+        .arg(dir.path().join("rows.jsonl"))
+        .arg("--summary-out")
+        .arg(dir.path().join("summary.json"))
+        .arg("--query")
+        .arg(dir.path().join("queries.json"))
+        .output()
+        .expect("run pangloss screen");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let q = query_summary(&summary(dir.path()), "mixed").clone();
+    assert_eq!(q["status"], "followed");
+    assert_eq!(
+        q["expands"]["rules"], 2,
+        "the clitic rule and the affix-MSA rule: {q}"
+    );
+}

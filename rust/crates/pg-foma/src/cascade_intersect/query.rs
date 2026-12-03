@@ -200,7 +200,7 @@ fn phon_key(rule: &PhonRuleDef) -> &str {
     }
 }
 
-/// The stem entries and clitic rules a root id names, with variant copies sharing its stem MSAs.
+/// The stem entries and every rule the entry owns (clitic and affix MSAs) a root id names, with variant copies sharing its stem MSAs.
 fn root_marks(g: &Grammar, id: &str) -> (Vec<u32>, Vec<u32>) {
     let mut msas: Vec<&str> = Vec::new();
     let mut direct: Vec<u32> = Vec::new();
@@ -250,14 +250,12 @@ fn root_marks(g: &Grammar, id: &str) -> (Vec<u32>, Vec<u32>) {
     for (i, r) in g.mrules.iter().enumerate() {
         let Some(m) = r.morpheme() else { continue };
         let info = &g.morphemes[m.0 as usize];
-        if !is_stem(g, m.0) {
-            continue;
-        }
         let owned = info.owner.as_ref().is_some_and(|o| o.entry_guid == id);
-        let shared = info
-            .source_msa_guid
-            .as_deref()
-            .is_some_and(|msa| msas.contains(&msa));
+        let shared = is_stem(g, m.0)
+            && info
+                .source_msa_guid
+                .as_deref()
+                .is_some_and(|msa| msas.contains(&msa));
         if owned || shared {
             rules.push(i as u32);
         }

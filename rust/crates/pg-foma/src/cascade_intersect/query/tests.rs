@@ -357,7 +357,6 @@ fn compound_default_marks_both_defaults_and_is_absent_when_the_project_turned_th
 fn a_guid_of_another_kind_is_a_kind_mismatch_even_when_flagged() {
     let g = grammar(false);
     for (kind, id) in [
-        ("root", SUFFIX_ENTRY),
         ("root", SUFFIX_MSA),
         ("root", ENDO),
         ("affix", STEM_ENTRY),
@@ -615,7 +614,7 @@ fn a_flagged_root_with_no_built_entry_resolves_through_the_senses_to_its_variant
 }
 
 #[test]
-fn a_variant_of_an_affix_entry_has_no_kind_of_its_own_and_is_refused() {
+fn a_variant_of_an_affix_entry_follows_through_root_and_is_refused_as_affix() {
     let g = build_with(false, true, |entries| {
         let mut v = clitic_entry("entry-suffix-variant", "unused", MorphType::Suffix, "tu");
         v.msas.clear();
@@ -628,9 +627,23 @@ fn a_variant_of_an_affix_entry_has_no_kind_of_its_own_and_is_refused() {
         }];
         entries.push(v);
     });
-    for kind in ["root", "affix"] {
-        let q = one(&g, kind, Some("entry-suffix-variant"), false);
-        assert_eq!(q.status, MemberStatus::Refused, "{kind}");
-        assert!(q.code.is_some(), "{kind}");
-    }
+    let root = one(&g, "root", Some("entry-suffix-variant"), false);
+    assert_eq!(
+        root.status,
+        MemberStatus::Followed,
+        "the variant owns its affix rule"
+    );
+    let affix = one(&g, "affix", Some("entry-suffix-variant"), false);
+    assert_eq!(affix.status, MemberStatus::Refused);
+    assert_eq!(affix.code, Some(KIND_MISMATCH));
+}
+
+#[test]
+fn a_root_guid_marks_every_rule_the_entry_owns_whatever_its_msa_class() {
+    let g = grammar(false);
+    // a pure affix entry owns its affix rule, so `root` follows it
+    let pure = one(&g, "root", Some(SUFFIX_ENTRY), false);
+    assert_eq!(pure.status, MemberStatus::Followed);
+    assert_eq!(rule_keys(&g, &pure), vec![SUFFIX_MSA.to_string()]);
+    // the mixed stem+affix entry is covered end to end by the `.fwdata` CLI test
 }
