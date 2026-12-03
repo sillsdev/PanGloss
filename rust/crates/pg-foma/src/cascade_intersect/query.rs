@@ -400,6 +400,8 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
     let mut roots_marked: Vec<u32> = Vec::new();
     let mut rules_marked: Vec<u32> = Vec::new();
     let mut phon_marked: Vec<u32> = Vec::new();
+    // set when an absent compound rule displaces or is displaced by the synthesised defaults
+    let mut defaults_marked = false;
     for object in &spec.objects {
         let kind = object.kind.as_str();
         let id = object.id.as_deref();
@@ -488,7 +490,22 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
                 Some(id) if any_other_family(g, id, kind) => {
                     (MemberStatus::Refused, Some(KIND_MISMATCH))
                 }
-                Some(_) if object.may_be_absent => (MemberStatus::Absent, None),
+                Some(_) if object.may_be_absent => {
+                    // defaults exist only while no compounding rule does (compile/compounding.rs)
+                    if kind == KIND_COMPOUND_RULE {
+                        for (i, r) in g.mrules.iter().enumerate() {
+                            if matches!(r, MorphRuleDef::Compounding(c) if is_default_compounding(c))
+                            {
+                                mark.tags.insert(Tag::rule(i as u32));
+                                if !rules_marked.contains(&(i as u32)) {
+                                    rules_marked.push(i as u32);
+                                }
+                                defaults_marked = true;
+                            }
+                        }
+                    }
+                    (MemberStatus::Absent, None)
+                }
                 Some(_) => (MemberStatus::Refused, Some(UNKNOWN_ID)),
             };
             members.push(report(object, status, code, 0));
@@ -533,7 +550,7 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
     let refused = members.iter().find(|m| m.status == MemberStatus::Refused);
     let (status, code) = if let Some(m) = refused {
         (MemberStatus::Refused, m.code)
-    } else if members.iter().all(|m| m.status == MemberStatus::Absent) {
+    } else if !defaults_marked && members.iter().all(|m| m.status == MemberStatus::Absent) {
         (MemberStatus::Absent, None)
     } else {
         (MemberStatus::Followed, None)

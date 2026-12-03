@@ -510,3 +510,67 @@ fn an_epenthesis_rule_marks_only_the_words_with_a_site() {
         );
     }
 }
+
+const ENDO_RULE: u32 = 0x700;
+
+/// Stems `ba` and `da` and one endocentric compounding rule (right-hand head), so `bada` is its compound; `defaults` leaves the synthesised default compounding rules on.
+fn compound_setup(s: &mut Value, defaults: bool) {
+    push_entry(s, entry(0x500, "ba", "stem", &[], false, stem(0x500)));
+    s["morphology"]["parserParameters"]["noDefaultCompounding"] = json!(!defaults);
+    s["morphology"]["compoundRules"] = json!([{
+        "kind": "endocentric", "guid": g(ENDO_RULE), "name": "Endo", "disabled": false,
+        "head_last": true, "left": {}, "right": {}, "overriding": {},
+    }]);
+}
+
+fn compound_case(
+    name: &'static str,
+    setup: fn(&mut Value),
+    edit: fn(&mut Value),
+    id: String,
+) -> Case {
+    Case {
+        name,
+        kind: "compound-rule",
+        id,
+        setup,
+        edit,
+        words: &["bada", "daba", "ba", "da"],
+    }
+}
+
+/// The synthesised default compounding rules exist only while the project has no compounding rule, so deleting the last rule switches them on and `daba` gains a parse no compounding rule of the Baseline licensed: the query for the deleted rule must still mark it.
+#[test]
+fn deleting_the_last_compounding_rule_marks_the_words_the_defaults_then_license() {
+    check(
+        &compound_case(
+            "delete-last-rule-defaults-appear",
+            |s| compound_setup(s, true),
+            |s| s["morphology"]["compoundRules"] = json!([]),
+            g(ENDO_RULE),
+        ),
+        true,
+    );
+}
+
+/// The converse: adding the first rule switches the defaults off, so `daba` loses the parse the defaults gave it; the added rule is absent from the Baseline, which must mark the defaults it displaces.
+#[test]
+fn adding_the_first_compounding_rule_marks_the_words_the_defaults_lose() {
+    check(
+        &compound_case(
+            "add-first-rule-defaults-vanish",
+            |s| {
+                push_entry(s, entry(0x500, "ba", "stem", &[], false, stem(0x500)));
+                s["morphology"]["parserParameters"]["noDefaultCompounding"] = json!(false);
+            },
+            |s| {
+                s["morphology"]["compoundRules"] = json!([{
+                    "kind": "endocentric", "guid": g(ENDO_RULE), "name": "Endo", "disabled": false,
+                    "head_last": true, "left": {}, "right": {}, "overriding": {},
+                }]);
+            },
+            g(ENDO_RULE),
+        ),
+        true,
+    );
+}
