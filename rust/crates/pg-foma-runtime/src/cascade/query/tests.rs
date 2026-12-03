@@ -1,5 +1,4 @@
-//! Witnesses for #711 x #703: a query stack must be built from the source layers, because
-//! `ScreenLayers::build` composes untagged runs and the reduced stack is shorter than the source.
+//! Witnesses: a query stack built from source layers survives composition of untagged runs.
 use super::super::{
     BuildMeter, Input, NfaBuilder, NfaLayer, Output, QueryAnswer, QueryCaps, ReduceCaps,
     ScreenLayers, Tag, TokenSet,
@@ -50,17 +49,11 @@ fn layers() -> Vec<NfaLayer> {
 #[test]
 fn phonological_query_on_the_changing_layer_is_maybe() {
     let ls = layers();
-    let plain = ScreenLayers::build(&ls, ReduceCaps::default());
-    eprintln!(
-        "source layers {} reduced layers {}",
-        ls.len(),
-        plain.refs().len()
-    );
     let spec = MarkSpec {
         changed_layers: vec![2],
         ..MarkSpec::default()
     };
-    let got = with_query_screen(&ls, &plain, &spec, QueryCaps::default(), |q| q.answer(&[1]));
+    let got = with_query_screen(&ls, &spec, QueryCaps::default(), |q| q.answer(&[1]));
     assert_eq!(
         got,
         QueryAnswer::Maybe,
@@ -71,9 +64,8 @@ fn phonological_query_on_the_changing_layer_is_maybe() {
 #[test]
 fn rule_query_on_the_last_layer_is_maybe() {
     let ls = layers();
-    let plain = ScreenLayers::build(&ls, ReduceCaps::default());
     let mut spec = MarkSpec::default();
     spec.tags.insert(Tag::rule(0));
-    let got = with_query_screen(&ls, &plain, &spec, QueryCaps::default(), |q| q.answer(&[1]));
+    let got = with_query_screen(&ls, &spec, QueryCaps::default(), |q| q.answer(&[1]));
     assert_eq!(got, QueryAnswer::Maybe);
 }

@@ -101,6 +101,10 @@ engine is the screen over a layer copied twice, with the arcs that carry a queri
 phonological layer a non-identity pair, moving from copy 0 to copy 1 and only copy 1 final. Anything it
 cannot prove is `undecided`, and a refused grammar is `undecided` for every query.
 
+A phonological `no` rests on a stronger premise than the screen's: each rule layer's tape must equal HermitCrab's
+intermediate form at that rule (per-layer faithfulness). No gate proves it; the deletion-with-partial-rules guard
+covers the one known break. Tracked in #728.
+
 ## Considered and rejected
 
 - **Gate on precision too** (no `yes` on a wordform HC rejects). It would force the cascade to model every

@@ -12,7 +12,7 @@ use cascade_fuzz::hc;
 use pg_foma::cascade_intersect::query::{resolve, QuerySpec};
 use pg_foma::cascade_intersect::{build_cascade, check_all};
 use pg_foma_runtime::cascade::analyzer::CascadeLayers;
-use pg_foma_runtime::cascade::layer::{MarkFault, ReduceCaps};
+use pg_foma_runtime::cascade::layer::MarkFault;
 use pg_foma_runtime::cascade::product::{Outcome, Product, ProductScratch, Request};
 use pg_foma_runtime::cascade::query::with_query_screen_fault;
 use pg_foma_runtime::cascade::{
@@ -447,7 +447,6 @@ fn gate(fault: MarkFault, mutate: &Mutate) -> Tally {
     let mut t = Tally::default();
     for c in corpora() {
         let mut gave_up = false;
-        let plain = c.layers.screen_layers(ReduceCaps::default());
         for spec in &c.queries {
             let mut mark = resolve(c.grammar, &c.layers.phonology, spec)
                 .unwrap_or_else(|e| panic!("{}", e.text()))
@@ -460,7 +459,6 @@ fn gate(fault: MarkFault, mutate: &Mutate) -> Tally {
             t.queries += 1;
             with_query_screen_fault(
                 &c.layers.layers,
-                &plain,
                 &mark,
                 QueryCaps::default(),
                 fault,
@@ -603,7 +601,6 @@ fn phonological_rule_queries_miss_no_conformance_derivation() {
         layered += 1;
         let morpher = pg_parse::Morpher::new(grammar, 2_000_000)
             .with_word_timeout(Some(std::time::Duration::from_secs(2)));
-        let plain = layers.screen_layers(ReduceCaps::default());
         let words: Vec<(String, Vec<Token>, Truth)> = listed
             .words
             .iter()
@@ -635,7 +632,6 @@ fn phonological_rule_queries_miss_no_conformance_derivation() {
             let mark = resolved.mark;
             with_query_screen_fault(
                 &layers.layers,
-                &plain,
                 &mark,
                 QueryCaps::default(),
                 MarkFault::None,
@@ -676,7 +672,6 @@ fn lane_measurement() {
     let grammar: &'static Grammar = Box::leak(Box::new(pg_grammar::load(&xml).unwrap()));
     let mut meter = BuildMeter::default_limits();
     let (layers, _) = build_cascade(grammar, false, &mut meter).unwrap();
-    let plain = layers.screen_layers(ReduceCaps::default());
     let words: Vec<String> = std::fs::read_to_string(words_path)
         .unwrap()
         .lines()
@@ -759,7 +754,6 @@ fn lane_measurement() {
             (std::time::Duration::ZERO, std::time::Duration::ZERO, 0);
         with_query_screen_fault(
             &layers.layers,
-            &plain,
             &resolved.mark,
             QueryCaps::default(),
             MarkFault::None,

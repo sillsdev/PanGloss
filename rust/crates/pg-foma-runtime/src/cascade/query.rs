@@ -6,6 +6,9 @@
 //! accepting path crosses a marked arc; `No` means none does, so no derivation of the word uses
 //! any member of the query. One screen per carrier layer, so memory grows with the number of
 //! queries held at once: hold one at a time.
+//!
+//! A phonological `no` assumes each rule layer's tape equals HC's intermediate form at that rule; no
+//! gate proves it per layer (#728).
 
 use rustc_hash::FxHashSet;
 
@@ -112,22 +115,20 @@ impl QueryScreen<'_> {
     }
 }
 
-/// Builds the marked screens of `spec` over `layers` (`plain` is their reduction) and runs `f` on them.
+/// Builds the marked screens of `spec` over the source `layers` and runs `f` on them.
 pub fn with_query_screen<R>(
     layers: &[NfaLayer],
-    plain: &ScreenLayers<'_>,
     spec: &MarkSpec,
     caps: QueryCaps,
     f: impl FnOnce(&mut QueryScreen<'_>) -> R,
 ) -> R {
-    with_query_screen_fault(layers, plain, spec, caps, MarkFault::None, f)
+    with_query_screen_fault(layers, spec, caps, MarkFault::None, f)
 }
 
 /// [`with_query_screen`] with a planted defect.
 #[doc(hidden)]
 pub fn with_query_screen_fault<R>(
     layers: &[NfaLayer],
-    plain: &ScreenLayers<'_>,
     spec: &MarkSpec,
     caps: QueryCaps,
     fault: MarkFault,
@@ -148,19 +149,20 @@ pub fn with_query_screen_fault<R>(
             Err(_) => refused = Some(QueryReason::Build),
         }
     }
-    let reduced: Vec<ScreenLayers<'_>> = marked
-        .iter()
-        .map(|(_, m)| ScreenLayers::build(std::slice::from_ref(m), caps.reduce))
-        .collect();
-    let stacks: Vec<Vec<&dyn Layer>> = marked
-        .iter()
-        .zip(&reduced)
-        .map(|((li, _), r)| {
-            let mut refs = plain.refs();
-            refs[*li] = r.refs()[0];
-            refs
+    // Reduce each whole source stack: composition shortens it, so source indices do not apply.
+    let sources: Vec<Vec<NfaLayer>> = marked
+        .into_iter()
+        .map(|(li, m)| {
+            let mut stack = layers.to_vec();
+            stack[li] = m;
+            stack
         })
         .collect();
+    let reduced: Vec<ScreenLayers<'_>> = sources
+        .iter()
+        .map(|stack| ScreenLayers::build(stack, caps.reduce))
+        .collect();
+    let stacks: Vec<Vec<&dyn Layer>> = reduced.iter().map(ScreenLayers::refs).collect();
     let screens: Vec<Screen<'_>> = stacks.iter().map(|s| Screen::new(s, caps.screen)).collect();
     let mut qs = QueryScreen { screens, refused };
     f(&mut qs)

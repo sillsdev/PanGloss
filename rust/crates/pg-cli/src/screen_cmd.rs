@@ -315,11 +315,10 @@ fn run_queries(
             if let Some(code) = query.undecided {
                 return undecided_run(&spec.name, code, reasons);
             }
-            let (analyzer, plain) = built.expect("a screen answerer has its layers");
+            let (analyzer, _) = built.expect("a screen answerer has its layers");
             let started = Instant::now();
             with_query_screen(
                 &analyzer.layers().layers,
-                plain,
                 &query.mark,
                 QueryCaps::default(),
                 |screen| {

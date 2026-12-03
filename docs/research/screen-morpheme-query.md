@@ -14,6 +14,7 @@
 
 - **Deleted material.** A deleting phonological rule in a grammar with partial rules (`partial-rule-deleted-material`): HermitCrab keeps the deleted material for a partial rule to re-spell, so the surface pairs of the rule's layer are all identity on a word whose derivation did apply it. The marked screen answered `no` where the synthesis trace shows the rule changed the shape. This construct is `undecided` (`construct.phonology-deletion-with-partial-rules`) and the conformance test skips those queries.
 - **The unreduced product can run unbounded.** On one fuzz grammar `Product::run` over the raw layers with a 2 M step budget did not return for one word. The test reference runs on a thread with a 2 s allowance and reports nothing for that query. Not the screen's path (reduced layers).
+- A phonological `no` assumes each rule layer's tape equals HC's intermediate form at that rule; unproven per layer (#728).
 
 ## MEASURED
 
