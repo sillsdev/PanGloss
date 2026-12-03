@@ -161,6 +161,10 @@ jobs:
   # green queue run no longer proves Windows clippy, the tool tests and the file-semantics tests on this commit.
   # A release never ships on a skipped Windows run: when the queue run did not conclude Windows with success,
   # the full Windows gates run here, before anything is built or published.
+  # The queue's Windows build is pg-test-opt, not the fat-LTO release profile, so a green queue run proves the
+  # Windows code compiles and passes its tests, never that a release binary exists. The shipped Windows binary is
+  # built, smoke-tested and uploaded only by the `build` job below (cargo build --release, fat LTO), which every
+  # publish step downstream needs; nothing from the queue or the nightly run is ever published.
   windows-check:
     name: Windows gate on the queue run
     needs: [resolve, gates]
