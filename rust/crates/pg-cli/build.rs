@@ -26,12 +26,7 @@ fn emit_git_watch(root: &Path, path: &str, is_ref: bool) {
         } else {
             root.join(path)
         };
-        // Cargo reruns a build script on every build while a watched path is missing. A checkout made by
-        // `git fetch` (CI) has no packed-refs, and a packed branch has no loose ref file, so watching an absent
-        // path rebuilt pg-cli (about 90 s) on every cargo invocation. An absent path is therefore not watched,
-        // except a ref: committing creates its loose file, which changes the mtime of the nearest existing
-        // directory under refs/, so that directory stands in. (packed-refs needs no stand-in: when it appears the
-        // loose ref it packed is deleted, which is itself a change.)
+        // A missing watched path reruns the script on every build, so only existing paths are watched.
         let watch = if path.exists() {
             Some(path)
         } else if is_ref {
