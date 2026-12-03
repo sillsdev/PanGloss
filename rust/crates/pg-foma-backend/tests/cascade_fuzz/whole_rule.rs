@@ -150,6 +150,10 @@ struct Tally {
     refused: Vec<String>,
     nets: std::collections::BTreeMap<String, (u64, u64, u64)>,
     net_misses: Vec<String>,
+    /// HC-changed strings the site net of a rule with a sites layer was asked about.
+    site_checked: u64,
+    /// The planted defect: every site net is the empty language.
+    empty_sites: bool,
 }
 struct NetCtx<'a> {
     g: &'a Grammar,
@@ -203,11 +207,13 @@ impl NetCtx<'_> {
     }
 }
 
-/// HC's synthesis and the net on `string`: `Ok(applied)` when related, `Err` on a miss, `None` with no token.
+/// HC's synthesis and the net on `string`: `Ok(applied)` when related, `Err` on a miss, `None` with no token. A string HC changes must also be an input where the site net changes something.
 fn net_check(
     ctx: &NetCtx,
     rule: &RewriteRuleDef,
     net: &foma::types::Fsm,
+    site: Option<&foma::types::Fsm>,
+    site_checked: &mut u64,
     string: &[BlockNode],
 ) -> Option<Result<bool, String>> {
     let input: Vec<Vec<char>> = string.iter().map(|n| ctx.tokens(n)).collect();
@@ -263,7 +269,42 @@ fn net_check(
             return Some(Err(e));
         }
     }
+    if let Some(site) = site {
+        if hcs.iter().any(|h| *h != input) {
+            *site_checked += 1;
+            if !site_accepts(site, &texts) {
+                return Some(Err(format!(
+                    "HC changes {:?} but the site net has no changing path on it",
+                    texts[0]
+                )));
+            }
+        }
+    }
     Some(Ok(applied))
+}
+
+/// Some input spelling has an output the site net relates to a different string.
+fn site_accepts(site: &foma::types::Fsm, texts: &[String]) -> bool {
+    let opts = foma::options::FomaOptions::default();
+    let quote = |c: char| format!("\"{c}\"");
+    for t in texts {
+        let body = if t.is_empty() {
+            "0".to_owned()
+        } else {
+            let body: Vec<String> = t.chars().map(quote).collect();
+            format!("[{}]", body.join(" "))
+        };
+        let a = foma::regex::fsm_parse_regex(&opts, &body, None, None).unwrap();
+        let other = foma::regex::fsm_parse_regex(&opts, &format!("~[{body}]"), None, None).unwrap();
+        let mut netc = site.clone();
+        let n = foma::structures::fsm_copy(&mut netc);
+        let c = foma::constructions::fsm_compose(&opts, a, n);
+        let mut d = foma::constructions::fsm_compose(&opts, c, other);
+        if !foma::structures::fsm_isempty(&opts, &mut d) {
+            return true;
+        }
+    }
+    false
 }
 
 /// One HC output against the net, decided exactly: some input spelling composed with the net and the HC output language is non-empty.
@@ -335,7 +376,14 @@ fn whole_rule(g: &Grammar, label: &str, shard: Option<usize>, tally: &mut Tally)
     let elems = elements(g, parts.rows());
     let ctx = NetCtx { g, parts };
     let only = std::env::var("PG_W6_WHOLE_RULE_RULE").ok();
-    for part in &parts.rules {
+    for (k, part) in parts.rules.iter().enumerate() {
+        let site = nets.site_net(k).map(|n| {
+            if tally.empty_sites {
+                foma::structures::fsm_empty_set()
+            } else {
+                n.clone()
+            }
+        });
         let Some(rule) = g.prules.iter().find_map(|r| match r {
             PhonRuleDef::Rewrite(r) if r.xml_id == part.rule => Some(r),
             _ => None,
@@ -387,7 +435,14 @@ fn whole_rule(g: &Grammar, label: &str, shard: Option<usize>, tally: &mut Tally)
                 continue;
             }
             let string: Vec<BlockNode> = idxs.iter().map(|&i| elems[i].node.clone()).collect();
-            match net_check(&ctx, rule, &part.net, &string) {
+            match net_check(
+                &ctx,
+                rule,
+                &part.net,
+                site.as_ref(),
+                &mut tally.site_checked,
+                &string,
+            ) {
                 None => skipped += 1,
                 Some(Ok(a)) => {
                     ran += 1;
@@ -487,6 +542,7 @@ fn whole_rule_shard(shard: usize) {
     for (k, (ran, hit, skipped)) in &tally.nets {
         println!("W6R net {k}: strings={ran} applied={hit} no_token_skipped={skipped}");
     }
+    println!("W6R site-checked={}", tally.site_checked);
     println!(
         "W6R grammars={} refused={} misses={}",
         tally.grammars,
@@ -547,6 +603,62 @@ fn w6_whole_rule_each_kind_applies() {
         tally.net_misses.is_empty(),
         "{} misses",
         tally.net_misses.len()
+    );
+}
+
+/// HC-changed strings the site net must accept, before the run may stop.
+const SITE_FLOOR: u64 = 100;
+
+fn run_site_fixtures(empty_sites: bool, stop: impl Fn(&Tally) -> bool) -> Tally {
+    let mut tally = Tally {
+        empty_sites,
+        ..Tally::default()
+    };
+    for f in
+        pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
+    {
+        let label = f.label();
+        if SPREAD.iter().any(|s| label.contains(s)) {
+            continue;
+        }
+        if let Ok(g) = pg_grammar::load(&f.load_grammar_xml()) {
+            whole_rule(&g, &label, None, &mut tally);
+        }
+        if stop(&tally) {
+            break;
+        }
+    }
+    tally
+}
+
+/// Wherever HC single-rule synthesis changes a short string, the site net of a rule with a sites layer accepts it (#781).
+#[test]
+fn w6_site_nets_accept_every_string_hc_changes() {
+    let tally = run_site_fixtures(false, |t| t.site_checked >= SITE_FLOOR);
+    println!("W6R site-checked={}", tally.site_checked);
+    assert!(
+        tally.site_checked >= SITE_FLOOR,
+        "site containment saw {} HC-changed strings, under the floor {SITE_FLOOR}",
+        tally.site_checked
+    );
+    assert!(
+        tally.net_misses.is_empty(),
+        "{:?}",
+        &tally.net_misses[..tally.net_misses.len().min(5)]
+    );
+}
+
+/// A site net that is the empty language must turn the pass red.
+#[test]
+fn w6_site_containment_goes_red_when_the_site_nets_are_empty() {
+    let tally = run_site_fixtures(true, |t| !t.net_misses.is_empty());
+    assert!(
+        tally
+            .net_misses
+            .iter()
+            .any(|m| m.contains("site net has no changing path")),
+        "{} checks, no site miss",
+        tally.site_checked
     );
 }
 

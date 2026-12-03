@@ -122,6 +122,12 @@ pub struct PhonNets {
 
 impl PhonNets {
     #[doc(hidden)]
+    /// The one-pass site net of the rule at `k`, when its layer carries a sites layer.
+    pub fn site_net(&self, k: usize) -> Option<&Fsm> {
+        self.sites.get(k).and_then(Option::as_ref)
+    }
+
+    #[doc(hidden)]
     /// The joint nets, read-only, for the whole-rule test.
     pub fn parts(&self) -> &CascadeParts {
         &self.parts
