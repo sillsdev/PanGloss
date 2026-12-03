@@ -210,6 +210,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          shared-key: gate-lint
+          # Only main's warm run (cache-warm.yml) saves: pull-request and queue refs write entries no other ref can read.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: fmt --check
         working-directory: rust
         run: cargo fmt --all -- --check
@@ -233,11 +236,12 @@ jobs:
           cargo fetch --locked --manifest-path rust/Cargo.toml
           pwsh -NoProfile -File rust/tools/third-party-notices.ps1 -Mode Check
 
-  # build + test and FST wait for lint (about 2 minutes), so a fmt or clippy failure does not spend the
-  # 10-minute jobs. A needs list cannot depend on the event, so the merge queue waits too.
+  # build + test and FST do not wait for lint: lint is about 2 minutes of the critical path, and the
+  # repository is public, so the runner minutes a failed lint wastes cost nothing. A needs list cannot
+  # depend on the event, so this holds for pull requests too.
   test:
     name: build + test
-    needs: [preflight, lint]
+    needs: preflight
     if: ${{ !failure() && !cancelled() && inputs.run_gates }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout_minutes }}
@@ -256,10 +260,25 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          shared-key: gate-test
+          # Only main's warm run (cache-warm.yml) saves: pull-request and queue refs write entries no other ref can read.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Pinned; the same version `rust/README.md` tells contributors to install.
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
           tool: nextest@0.9.100
+      # Lists the tests this job runs, for the coverage guard job. This step owns the test build and the run
+      # below reuses it: listed after the run, cargo rebuilt pg-cli (about 2 minutes) because the tests had
+      # touched the tree.
+      - name: list default-job tests (coverage guard input)
+        working-directory: rust
+        run: bash tools/fst-job-coverage-guard.sh default-ids target/guard
+      - name: Upload coverage guard input
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: guard-default
+          path: rust/target/guard/default.ids
+          if-no-files-found: error
       - name: nextest (ci profile)
         working-directory: rust
         run: cargo nextest run --profile ci --cargo-profile pg-test-opt --no-fail-fast --locked
@@ -299,16 +318,6 @@ jobs:
             echo "::error::run-conformance.sh exited 2 -- a harness-level error (missing conformance suite or machine submodule, missing pangloss binary, or malformed fixture metadata), NOT a conformance regression. Fix the CI environment; do not re-run to get a different answer."
           fi
           exit "$exit_code"
-      # Lists the tests this job runs, for the coverage guard job; the test binaries are already built.
-      - name: list default-job tests (coverage guard input)
-        working-directory: rust
-        run: bash tools/fst-job-coverage-guard.sh default-ids target/guard
-      - name: Upload coverage guard input
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: guard-default
-          path: rust/target/guard/default.ids
-          if-no-files-found: error
       - name: Upload JUnit report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -322,7 +331,7 @@ jobs:
   # fst-test is the required check. A test binary is never compiled twice.
   fst-build:
     name: FST build (archive)
-    needs: [preflight, lint]
+    needs: preflight
     if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_fst }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -342,7 +351,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-          key: fst
+          shared-key: gate-fst
+          # Only main's warm run (cache-warm.yml) saves: pull-request and queue refs write entries no other ref can read.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Newer than the 0.9.100 the other jobs pin: 0.9.100 cannot archive with Rust 1.100's build-script output layout
       # ("No such file ... build/pg-cli/<hash>/output", seen on #743). Build and shards must agree on the version.
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
@@ -505,6 +516,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          save-if: false
       - name: Setup .NET
         uses: actions/setup-dotnet@v5
         with:

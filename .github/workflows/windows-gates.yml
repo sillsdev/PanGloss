@@ -41,22 +41,22 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          shared-key: gate-windows
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Clippy, as the Linux gate runs it
         run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/cost-calibration --locked -- -D warnings
       - name: Build the release binary
         run: cargo build --release -p pg-cli --features foma-tools --locked
       - name: PowerShell tool tests
         shell: pwsh
-        run: pwsh -NoProfile -File tools/tests/run-all.ps1
-      - name: Run the Windows file-identity tests
+        # Each file is its own process with its own temp directories; four at a time.
+        run: pwsh -NoProfile -File tools/tests/run-all.ps1 -ThrottleLimit 4
+      # One invocation for both groups: they share one compiled test binary. The dev profile is enough: both groups
+      # drive the pangloss binary over file semantics (hard links, directory deletion, markers), nothing profile-dependent.
+      # A filter that matches nothing still passes, so require the six tests by count.
+      - name: Run the Windows file-identity and result-cache tests
         shell: bash
         run: |
           set -o pipefail
-          cargo test --profile pg-test-opt -p pg-cli --test all --locked -- frozen_batch_hard_links | tee hard-links.log
-          grep -q 'test result: ok\. 2 passed' hard-links.log
-      - name: Run the result-cache deletion and marker tests
-        shell: bash
-        run: |
-          set -o pipefail
-          cargo test --profile pg-test-opt -p pg-cli --test all --locked -- result_cache_cli | tee result-cache.log
-          grep -q 'test result: ok\. 4 passed' result-cache.log
+          cargo test -p pg-cli --test all --locked -- frozen_batch_hard_links result_cache_cli | tee windows-fs.log
+          grep -q 'test result: ok\. 6 passed' windows-fs.log

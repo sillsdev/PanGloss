@@ -117,6 +117,15 @@ jobs:
           if [[ "$code" == true && -n "$files" && ( "$EVENT" == pull_request || "$EVENT" == merge_group ) ]]; then
             windows=false
             fst=false
+            # The FST job tests pg-foma, pg-foma-runtime, pg-foma-backend and pg-cli, so a change to any crate
+            # they depend on can break it. The closure is read from the manifests, never listed by hand; if it
+            # cannot be read, the pull request runs FST.
+            if ! fst_crates=$(python3 -I rust/tools/ci-fst-paths.py) || [[ -z "$fst_crates" ]]; then
+              echo "::warning::could not compute the FST crate closure; running FST"
+              fst=true
+              fst_crates=""
+            fi
+            echo "FST crate closure:"; echo "$fst_crates"
             [[ "$EVENT" == merge_group ]] && fst=true
             while IFS= read -r f; do
               # cfg(windows) and std::os::unix files, every manifest and lock, and the build, tool and CI inputs.
@@ -127,10 +136,15 @@ jobs:
                 rust/crates/pg-rules/tests/shape_graph_heap.rs) windows=true ;;
                 rust/crates/pg-cli/src/main.rs|rust/crates/pg-cli/src/stats_manifest.rs|rust/crates/pg-cli/src/fst_verify/tests.rs|rust/crates/pg-cli/tests/*) windows=true ;;
               esac
-              # The FST crates, pg-cli (it owns foma-tools), the workspace manifests and the pins.
+              # The workspace manifests, the pins, the build inputs and the closure script itself; the crates come from the closure above.
               case "$f" in
-                rust/crates/pg-foma*|rust/crates/pg-fst*|rust/crates/pg-cli/*|rust/Cargo.toml|rust/Cargo.lock|rust/rust-toolchain.toml|rust/.config/*|.github/*|.cargo/*|rust-toolchain|rust-toolchain.toml|conformance-staging/*|conformance.commit|machine) fst=true ;;
+                rust/tools/ci-fst-paths.py|rust/tools/fst-job-coverage-guard.sh|rust/crates/pg-foma*|rust/crates/pg-fst*|rust/crates/pg-cli/*|rust/Cargo.toml|rust/Cargo.lock|rust/rust-toolchain.toml|rust/.config/*|.github/*|.cargo/*|rust-toolchain|rust-toolchain.toml|conformance-staging/*|conformance.commit|machine) fst=true ;;
               esac
+              if [[ "$fst" != true && -n "$fst_crates" ]]; then
+                while IFS= read -r dir; do
+                  if [[ "$f" == "$dir"* ]]; then fst=true; break; fi
+                done <<< "$fst_crates"
+              fi
               if [[ "$windows" == true && "$fst" == true ]]; then break; fi
             done <<< "$files"
           fi
@@ -253,24 +267,23 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          shared-key: gate-windows
+          # Only main's warm run (cache-warm.yml) saves: pull-request and queue refs write entries no other ref can read.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Clippy, as the Linux gate runs it
         run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/cost-calibration --locked -- -D warnings
       - name: Build the release binary
         run: cargo build --release -p pg-cli --features foma-tools --locked
       - name: PowerShell tool tests
         shell: pwsh
-        run: pwsh -NoProfile -File tools/tests/run-all.ps1
-      - name: Run the Windows file-identity tests
+        # Each file is its own process with its own temp directories; four at a time.
+        run: pwsh -NoProfile -File tools/tests/run-all.ps1 -ThrottleLimit 4
+      # One invocation for both groups: they share one compiled test binary. The dev profile is enough: both groups
+      # drive the pangloss binary over file semantics (hard links, directory deletion, markers), nothing profile-dependent.
+      # A filter that matches nothing still passes, so require the six tests by count.
+      - name: Run the Windows file-identity and result-cache tests
         shell: bash
-        # A filter that matches nothing still passes, so require the two tests by count.
         run: |
           set -o pipefail
-          cargo test --profile pg-test-opt -p pg-cli --test all --locked -- frozen_batch_hard_links | tee hard-links.log
-          grep -q 'test result: ok\. 2 passed' hard-links.log
-      - name: Run the result-cache deletion and marker tests
-        shell: bash
-        # Eviction deletes directories, so its marker rules must hold on Windows file semantics too; require the four tests by count.
-        run: |
-          set -o pipefail
-          cargo test --profile pg-test-opt -p pg-cli --test all --locked -- result_cache_cli | tee result-cache.log
-          grep -q 'test result: ok\. 4 passed' result-cache.log
+          cargo test -p pg-cli --test all --locked -- frozen_batch_hard_links result_cache_cli | tee windows-fs.log
+          grep -q 'test result: ok\. 6 passed' windows-fs.log
