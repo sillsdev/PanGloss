@@ -117,7 +117,8 @@ function Get-ToolTestRepoReads {
             $hits = @()
             foreach ($b in $bases) {
                 $full = [IO.Path]::GetFullPath((Join-Path $b $r.Rel))
-                if ($full.StartsWith($RepoRoot) -and (Test-Path -LiteralPath $full)) { $hits += $full.Substring($RepoRoot.Length).TrimStart('/').Replace('\', '/') }
+                $fullN = $full.Replace('\', '/'); $rootN = $RepoRoot.Replace('\', '/').TrimEnd('/')
+                if ($fullN.StartsWith($rootN + '/') -and (Test-Path -LiteralPath $full)) { $hits += $fullN.Substring($rootN.Length + 1) }
             }
             $reads.Add([PSCustomObject]@{ Script = $f.Name; Unresolved = ''; Paths = @($hits | Sort-Object -Unique) })
         }

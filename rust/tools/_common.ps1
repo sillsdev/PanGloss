@@ -2301,13 +2301,13 @@ function Get-WorktreeProcessClaims {
     #>
     param([Parameter(Mandatory)][string]$Path, [string]$ProcRoot = '/proc')
     if (-not (Test-Path -LiteralPath $ProcRoot -PathType Container)) { throw "process census unavailable: $ProcRoot does not exist" }
-    $prefix = $Path.TrimEnd('/') + '/'
+    $prefix = $Path.Replace('\', '/').TrimEnd('/') + '/'
     $claims = @()
     foreach ($dir in Get-ChildItem -LiteralPath $ProcRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^\d+$' }) {
         $targets = @()
         try { $targets += (Get-Item -LiteralPath (Join-Path $dir.FullName 'cwd') -Force -ErrorAction Stop).LinkTarget } catch { }
         try { $targets += @(Get-ChildItem -LiteralPath (Join-Path $dir.FullName 'fd') -Force -ErrorAction Stop | ForEach-Object { $_.LinkTarget }) } catch { }
-        $hit = @($targets | Where-Object { $_ -and (($_.TrimEnd('/') + '/').StartsWith($prefix, [StringComparison]::Ordinal)) }) | Select-Object -First 1
+        $hit = @($targets | Where-Object { $_ -and (($_.Replace('\', '/').TrimEnd('/') + '/').StartsWith($prefix, [StringComparison]::Ordinal)) }) | Select-Object -First 1
         if ($hit) { $claims += [PSCustomObject]@{ ProcessId = [int]$dir.Name; Target = $hit } }
     }
     return @($claims)
