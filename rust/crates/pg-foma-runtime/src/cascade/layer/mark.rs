@@ -8,6 +8,11 @@
 //! An arc is marked by a queried tag, or, in a phonological layer, by a non-identity pair: the
 //! rule changed the word. A class arc is split into the members that change and the members that
 //! do not, so a symbolic arc stays symbolic.
+//!
+//! A phonological layer also gets a skip track: the same paths read as the identity. A word is then
+//! marked when its rule layer could have fired on it, whether it fired or not. Editing or deleting a
+//! rule changes the derivations that fired it (firing pairs) and the ones whose old or new rule would
+//! fire (skip images), so the Baseline and after runs together cover every changed word (#728).
 
 use super::{Input, NfaBuilder, NfaLayer, Output, StateId, TableArc, Tag, Token, TokenSet};
 use crate::cascade::budget::{BuildMeter, BuildRefused};
@@ -32,8 +37,8 @@ pub enum MarkFault {
     DroppedMarkedArc,
     /// A marked arc leaves copy 1, which nothing enters.
     MarkedOnWrongCopy,
-    /// An identity pair counts as a change.
-    IdentityIsChange,
+    /// A phonological layer keeps only its firing pairs, not the skip track.
+    NoSkipTrack,
 }
 
 /// One arc cut into the part that is marked and the part that is not.
@@ -65,41 +70,78 @@ impl NfaLayer {
         let any = self
             .arcs
             .iter()
-            .any(|a| self.cut_arc(a, mark, fault).iter().any(|c| c.marked));
+            .any(|a| self.cut_arc(a, mark).iter().any(|c| c.marked));
         if !any {
             return Ok(None);
         }
         let n = self.states.len() as StateId;
+        // Track 0 fires, track 1 (phonological layers) skips; copy `c` of track `t` starts at `(2 * t + c) * n`.
+        let skip = mark.changes && fault != MarkFault::NoSkipTrack;
+        let tracks: u32 = if skip { 2 } else { 1 };
         let mut b = NfaBuilder::new("marked", self.universe, meter);
-        for copy in 0..2 {
-            for st in &self.states {
-                b.add_state(st.is_final && (copy == 1 || fault == MarkFault::FinalCopy0))?;
+        for _ in 0..tracks {
+            for copy in 0..2 {
+                for st in &self.states {
+                    b.add_state(st.is_final && (copy == 1 || fault == MarkFault::FinalCopy0))?;
+                }
             }
         }
-        b.set_start(self.start);
+        if skip {
+            let start = b.add_state(false)?;
+            b.set_start(start);
+            for t in 0..tracks {
+                b.add_arc(
+                    start,
+                    Input::Eps,
+                    Output::Eps,
+                    2 * t * n + self.start,
+                    &[],
+                    0,
+                    0,
+                )?;
+            }
+        } else {
+            b.set_start(self.start);
+        }
         for set in &self.sets {
             b.add_set(set.clone())?;
         }
         for image in &self.images {
             b.add_image(image.clone())?;
         }
-        for s in 0..n {
-            for ai in self.arc_indices(s) {
-                let a = &self.arcs[ai as usize];
-                for cut in self.cut_arc(a, mark, fault) {
-                    let input = match cut.members {
-                        Some(set) => Input::Class(b.add_set(set)?),
-                        None => cut.input,
-                    };
-                    let dropped = cut.marked && fault == MarkFault::DroppedMarkedArc;
-                    let (from, to) = match (cut.marked, fault) {
-                        (true, MarkFault::MarkedOnWrongCopy) => (n + s, n + a.to),
-                        (true, _) => (s, n + a.to),
-                        (false, _) => (s, a.to),
-                    };
-                    if !dropped {
-                        b.add_arc(from, input, a.output, to, &[], a.weight, a.edits)?;
-                        b.add_arc(n + s, input, a.output, n + a.to, &[], a.weight, a.edits)?;
+        for t in 0..tracks {
+            let base = 2 * t * n;
+            for s in 0..n {
+                for ai in self.arc_indices(s) {
+                    let a = &self.arcs[ai as usize];
+                    for cut in self.cut_arc(a, mark) {
+                        let input = match cut.members {
+                            Some(set) => Input::Class(b.add_set(set)?),
+                            None => cut.input,
+                        };
+                        let output = match (t, input) {
+                            (0, _) => a.output,
+                            (_, Input::Eps) => Output::Eps,
+                            _ => Output::Same,
+                        };
+                        let dropped = cut.marked && fault == MarkFault::DroppedMarkedArc;
+                        let (from, to) = match (cut.marked, fault) {
+                            (true, MarkFault::MarkedOnWrongCopy) => (base + n + s, base + n + a.to),
+                            (true, _) => (base + s, base + n + a.to),
+                            (false, _) => (base + s, base + a.to),
+                        };
+                        if !dropped {
+                            b.add_arc(from, input, output, to, &[], a.weight, a.edits)?;
+                            b.add_arc(
+                                base + n + s,
+                                input,
+                                output,
+                                base + n + a.to,
+                                &[],
+                                a.weight,
+                                a.edits,
+                            )?;
+                        }
                     }
                 }
             }
@@ -115,11 +157,11 @@ impl NfaLayer {
         v
     }
 
-    fn changes_at(&self, a: &TableArc, t: Token, fault: MarkFault) -> bool {
-        fault == MarkFault::IdentityIsChange || self.output_for(a, t) != Some(t)
+    fn changes_at(&self, a: &TableArc, t: Token) -> bool {
+        self.output_for(a, t) != Some(t)
     }
 
-    fn cut_arc(&self, a: &TableArc, mark: &LayerMark<'_>, fault: MarkFault) -> Vec<Cut> {
+    fn cut_arc(&self, a: &TableArc, mark: &LayerMark<'_>) -> Vec<Cut> {
         let whole = |marked| {
             vec![Cut {
                 input: a.input,
@@ -134,14 +176,14 @@ impl NfaLayer {
             return whole(false);
         }
         match a.input {
-            Input::Eps => whole(a.output != Output::Eps || fault == MarkFault::IdentityIsChange),
-            Input::Tok(t) => whole(self.changes_at(a, t, fault)),
+            Input::Eps => whole(a.output != Output::Eps),
+            Input::Tok(t) => whole(self.changes_at(a, t)),
             Input::Class(c) => {
                 let set = &self.sets[c as usize];
                 let mut changed = TokenSet::new(self.universe);
                 let mut same = TokenSet::new(self.universe);
                 for t in set.iter() {
-                    if self.changes_at(a, t, fault) {
+                    if self.changes_at(a, t) {
                         changed.insert(t);
                     } else {
                         same.insert(t);

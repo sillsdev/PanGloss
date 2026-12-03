@@ -108,9 +108,13 @@ obligatory flag, a template's optionality) would otherwise answer `no` for words
 refuses its whole query, since a followed subset would lose derivations. An object absent from the grammar marks
 nothing only when the caller says it may be absent. A refused query is `undecided` for every word, not a failed run.
 
-A phonological `no` rests on a stronger premise than the screen's: each rule layer's tape must equal HermitCrab's
-intermediate form at that rule (per-layer faithfulness). No gate proves it; the deletion-with-partial-rules guard
-covers the one known break. Tracked in #728.
+A phonological query marks a word when its rule's layer could have fired on some accepting path, fired or not
+(the layer's pairs with a change, plus the identity read of every input that has one). A rule edit or deletion changes
+the derivations that fired the old rule and those the new rule fires on, so the Baseline and the after run together
+cover every changed word; marking only the derivations that fired the rule would miss a word that gains a parse when an
+obligatory rule is deleted. The premise is narrower than the screen's: where HermitCrab fires the rule at a spelled
+form, the layer can fire at that form on some accepting path. The deletion-with-partial-rules guard covers the one known
+break, and the conformance and fuzz gates plus a Baseline/after mutation case carry the rest (#728).
 
 ## Considered and rejected
 

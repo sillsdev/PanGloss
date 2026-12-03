@@ -2,7 +2,7 @@
 use super::super::{
     BuildMeter, Input, NfaBuilder, NfaLayer, Output, QueryAnswer, QueryCaps, Tag, TokenSet,
 };
-use super::{with_query_screen, MarkSpec};
+use super::{with_query_screen, with_query_screen_fault, MarkFault, MarkSpec};
 fn layers() -> Vec<NfaLayer> {
     let mut m = BuildMeter::default_limits();
     // L0 lexicon: emits `a` tagged root 0.
@@ -58,6 +58,35 @@ fn phonological_query_on_the_changing_layer_is_maybe() {
         QueryAnswer::Maybe,
         "P2 changed a to b in the only derivation of `b`"
     );
+}
+
+/// P2 turns every `a` into `b`; delete P2 and `a` is a word, so the query is `maybe` for `a` (#728).
+#[test]
+fn a_phonological_query_marks_the_word_the_rule_could_have_fired_on() {
+    let ls = layers();
+    let spec = MarkSpec {
+        changed_layers: vec![2],
+        ..MarkSpec::default()
+    };
+    let got = with_query_screen(&ls, &spec, QueryCaps::default(), |q| q.answer(&[0]));
+    assert_eq!(got, QueryAnswer::Maybe);
+}
+
+#[test]
+fn a_phonological_query_without_its_skip_track_misses_the_word_the_rule_could_have_fired_on() {
+    let ls = layers();
+    let spec = MarkSpec {
+        changed_layers: vec![2],
+        ..MarkSpec::default()
+    };
+    let got = with_query_screen_fault(
+        &ls,
+        &spec,
+        QueryCaps::default(),
+        MarkFault::NoSkipTrack,
+        |q| q.answer(&[0]),
+    );
+    assert_eq!(got, QueryAnswer::No, "the planted defect is the old answer");
 }
 
 #[test]

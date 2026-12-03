@@ -7,8 +7,10 @@
 //! any member of the query. One screen per carrier layer, so memory grows with the number of
 //! queries held at once: hold one at a time.
 //!
-//! A phonological `no` assumes each rule layer's tape equals HC's intermediate form at that rule; no
-//! gate proves it per layer (#728).
+//! A phonological query marks a word when some accepting path has a site where the rule's layer can
+//! fire, whether the path fired it or skipped it (the layer's skip track, see [`super::layer::mark`]):
+//! an edit or deletion changes the derivations that fired the old rule and the ones the new rule fires
+//! on. Its `no` assumes that where HC fires the rule at a spelled form, the layer can fire there too (#728).
 
 use rustc_hash::FxHashSet;
 
@@ -25,7 +27,7 @@ pub struct MarkSpec {
     pub tags: FxHashSet<Tag>,
     /// An arc carrying any non-head tag counts.
     pub any_nonhead: bool,
-    /// In these layers an arc whose output differs from its input counts.
+    /// In these layers an arc whose output differs from its input counts, and so does the identity read of any path that has one.
     pub changed_layers: Vec<usize>,
 }
 
