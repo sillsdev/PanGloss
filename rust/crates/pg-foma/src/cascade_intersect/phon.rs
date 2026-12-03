@@ -28,6 +28,7 @@ use pg_grammar::model::{
 use super::refusal::{construct, BuildError, Refusal};
 use crate::admission::meter::Meter;
 use crate::cascade_parts::{CascadeParts, PrivateRow};
+use crate::lower::is_free_insertion_rule;
 use crate::replace::PhonologyLoweringError;
 
 const PUA_BASE: u32 = 0xE000;
@@ -91,7 +92,7 @@ fn dropped_environments(r: &RewriteRuleDef) -> bool {
         .iter()
         .any(|s| s.left_env.is_some() || s.right_env.is_some());
     let iterative = r.mode == RewriteMode::Iterative;
-    let epenthesis = iterative && r.lhs.nodes.is_empty();
+    let epenthesis = is_free_insertion_rule(r);
     let deletion =
         iterative && !r.lhs.nodes.is_empty() && r.subrules.iter().any(|s| s.rhs.nodes.is_empty());
     has_env && (epenthesis || deletion)
@@ -435,11 +436,12 @@ pub fn layers(
             debug_assert!(start_is_identity_loop(&layer, universe));
         }
         if let Some(net) = &nets.sites[k] {
-            match site_layer(net, &r.xml_id, tokens, universe, &name, meter) {
-                Ok(Some(sites)) => layer = layer.with_sites(sites),
-                Ok(None) => {}
-                Err(BuildError::Budget(b)) => return Err(BuildError::Budget(b)),
-                Err(_) => {}
+            // Site layers have their own build meter and never refuse the cascade: a rule whose site layer does not fit keeps its wide layer.
+            let mut site_meter = BuildMeter::default_limits();
+            if let Ok(Some(sites)) =
+                site_layer(net, &r.xml_id, tokens, universe, &name, &mut site_meter)
+            {
+                layer = layer.with_sites(sites);
             }
         }
         out.push(PhonLayer {
