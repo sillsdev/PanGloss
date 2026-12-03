@@ -70,6 +70,24 @@ The spans come from the synthesized word that verified the reading, through the 
 - A word with a truncation, an ambiguous reduplication copy or a compound has every morph null with the reason above.
 - Readings under `unavailable` have no spans.
 
+## Rules fired (opt-in)
+
+`pangloss batch ... --analyses analyses.jsonl --rules-fired` adds `rulesFired` to every reading in `analyses`, beside `morphs`: the rules the reading's derivation applied, in the order HermitCrab's synthesis applied them, and the template slot each affix filled. Without the flag the field is absent and rows keep their exact bytes; the flag is refused without `--analyses` and with `--partials`, `--engine fst`, `--prefilter` or a diagnostic run, and it combines with `--stats` (the stats cache content is unchanged, as Motif runs both in one pass). `schemaVersion` stays 1 (the member is additive and opt-in); a consumer that rejects unknown members must accept `rulesFired` before it passes the flag. It combines with `--morph-spans` and `--query-fields`. Asking for it changes no reading, no reading order and no work counter.
+
+```json
+{"morphs":[...],"rulesFired":[{"kind":"affixProcess","key":"<msa guid>","quality":"authored","template":"<template guid>","slot":"<slot guid>","slotIndex":0},{"kind":"phonological","key":"<rule guid>","quality":"authored","template":null,"slot":null,"slotIndex":null}]}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | `affixProcess`, `realizational`, `compound` or `phonological` (a rewrite or a metathesis rule). |
+| `key` | The rule's identity, the same key `--trace-details` and `stats` give that rule: the rule's morpheme key (the MSA guid for an affix) or compound rule id, and the phonological rule's id. |
+| `quality` | `authored` when `key` is a source id, `structural` when the compiled grammar had none and the key is built from the rule's position (valid only within that compiled grammar), or when two rules shared a key and were told apart by position. |
+| `template`, `slot` | The affix template and slot the rule filled: the source `MoInflAffixTemplate` and `MoInflAffixSlot` guids. `null` for a rule applied outside a template, and for a template or slot the grammar has no source id for (an XML grammar). |
+| `slotIndex` | Zero-based position of that slot in the template's compiled slot list (suffix slots innermost first, then prefix slots outermost last), `null` outside a template. |
+
+Order is firing order, not morph order: within a stratum the morphological rules, then the phonological rules that changed the shape, then the next stratum. A phonological rule appears when it changed the word, once per application; a rule that was tried and left the word alone does not appear. A rule appears once per time it applied, so an affix applied twice is listed twice. The array is empty for a reading with no rule application. Rules inside a compound's non-head are not re-derived by HermitCrab's synthesis and are not listed; the compound rule itself is. A reading in `unavailable` has no entry.
+
 ## Query fields (opt-in)
 
 `pangloss batch ... --analyses analyses.jsonl --query-fields` adds members for corpus queries. Without the flag they are absent and rows keep their exact bytes; the flag is refused without `--analyses` and with `--engine fst`. A consumer that rejects unknown members must accept them before it passes the flag. They combine with `--morph-spans`.

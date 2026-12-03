@@ -461,11 +461,34 @@ impl<'g> BatchStatsCollector<'g> {
         opts: &pg_parse::ParseOptions,
         parse_counter: &crate::BatchParseCounter,
     ) -> Result<(pg_parse::BatchWordOutcome, BatchStatsWord), String> {
+        self.parse_reports(morpher, word, opts, parse_counter)
+            .map(|(result, stats, _)| (result, stats))
+    }
+
+    /// `Self::parse` plus the per-reading reports `opts` asks for (`--rules-fired`); empty when it asks for none.
+    pub(crate) fn parse_reports(
+        &self,
+        morpher: &pg_parse::Morpher,
+        word: &str,
+        opts: &pg_parse::ParseOptions,
+        parse_counter: &crate::BatchParseCounter,
+    ) -> Result<
+        (
+            pg_parse::BatchWordOutcome,
+            BatchStatsWord,
+            pg_parse::morpher::ReadingReports,
+        ),
+        String,
+    > {
         let start = std::time::Instant::now();
         parse_counter.record();
         match self {
             Self::WordOnly => {
-                let outcome = morpher.parse_word_opts(word, opts);
+                let (outcome, reports) = if opts.rules_fired {
+                    morpher.parse_word_reports(word, opts)
+                } else {
+                    (morpher.parse_word_opts(word, opts), Default::default())
+                };
                 let result = pg_parse::BatchWordOutcome {
                     outcome,
                     elapsed: start.elapsed(),
@@ -475,13 +498,14 @@ impl<'g> BatchStatsCollector<'g> {
                     prunes: None,
                     warnings: 0,
                 };
-                Ok((result, stats))
+                Ok((result, stats, reports))
             }
             Self::Full {
                 grammar,
                 identities,
             } => {
-                let (outcome, rows, prunes, gates) = morpher.parse_word_with_gate_stats(word, opts);
+                let (outcome, reports, rows, prunes, gates) =
+                    morpher.parse_word_with_gate_stats_reports(word, opts);
                 let result = pg_parse::BatchWordOutcome {
                     outcome,
                     elapsed: start.elapsed(),
@@ -498,7 +522,7 @@ impl<'g> BatchStatsCollector<'g> {
                         warnings: 1,
                     }
                 });
-                Ok((result, stats))
+                Ok((result, stats, reports))
             }
         }
     }

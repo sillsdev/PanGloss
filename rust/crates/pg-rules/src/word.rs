@@ -715,6 +715,22 @@ impl Word {
         self.flags.partial = (self.flags.partial & !4) | (u8::from(enabled) << 2);
     }
 
+    /// Whether synthesis records each rule it applies on this word, for `Extras::fired_rules`.
+    #[inline]
+    pub fn track_rules(&self) -> bool {
+        self.flags.partial & 8 != 0
+    }
+
+    #[inline]
+    pub fn set_track_rules(&mut self, enabled: bool) {
+        self.flags.partial = (self.flags.partial & !8) | (u8::from(enabled) << 3);
+    }
+
+    /// The rules synthesis applied, in firing order; empty unless `Self::track_rules` was set before synthesis.
+    pub fn fired_rules(&self) -> &[crate::extras::FiredRule] {
+        self.extras.fired_rules()
+    }
+
     /// The run key of the morph owning old interior node `old`, unless a rule inserted that node.
     fn node_run(
         &self,

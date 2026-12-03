@@ -41,7 +41,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 | Group | Flags | Added | Callers | Level |
 |---|---|---|---|---|
 | batch caps | `--work-cap`, `--word-timeout-ms`, `--threads`, `--work-columns`, `--word-mem-cap-mib`, `--capture-cap-mib` | 0.9.0 to 0.2x | M | stable |
-| batch analyses | `--analyses`, `--morph-spans` (0.34.0), `--query-fields` (0.35.0) | 0.10.0 | M for `--analyses`; `--query-fields`: frozen | stable (`--query-fields` frozen) |
+| batch analyses | `--analyses`, `--morph-spans` (0.34.0), `--query-fields` (0.35.0), `--rules-fired` (0.38.0) | 0.10.0 | M for `--analyses` and `--rules-fired` (motif#830); `--query-fields`: frozen | stable (`--query-fields` frozen) |
 | batch stats | `--stats`, `--cache`, `--stats-manifest`, `--stats-profile`, `--stats-compact`, `--cache-pack` | 0.14.0+ | M (first three) | stable |
 | batch retire | `--retire`, `--retire-out` (`pangloss.retire` 2), `--without` | 0.35.0, 0.35.3 | none; supported (stable, future capability) | stable |
 | batch result cache | `--result-cache` (a folder marked `.pangloss-result-cache`; refused when not empty and unmarked, or when an `HC_*` diagnostic or `HC_RSL` is set), `--result-cache-max-mib` | 0.35.0 | none | stable |

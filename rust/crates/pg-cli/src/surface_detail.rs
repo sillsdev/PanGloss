@@ -208,6 +208,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         // Booleans written bare
         "--all-readings"
         | "--morph-spans"
+        | "--rules-fired"
         | "--query-fields"
         | "--work-columns"
         | "--cost-column"

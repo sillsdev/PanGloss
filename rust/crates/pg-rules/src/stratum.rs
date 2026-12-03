@@ -2335,7 +2335,14 @@ fn synth_slots_generic<F>(
             if budget.synthesis_over_budget() {
                 return;
             }
-            for w in apply(g, rid, input) {
+            for mut w in apply(g, rid, input) {
+                if w.track_rules() {
+                    if let Some(crate::extras::FiredRule::Morphological { slot, .. }) =
+                        w.extras.fired_rules_mut().last_mut()
+                    {
+                        *slot = Some((tid, i as u16));
+                    }
+                }
                 let key = w.dedup_key();
                 if let Some((recorder, seen)) = &mut observed {
                     use std::collections::hash_map::Entry;
@@ -2526,6 +2533,14 @@ fn guided_synth(
         if let Some(recorder) = trace.mode().recorder() {
             o.trace = recorder.advance(w.trace);
         }
+        if o.track_rules() {
+            o.extras
+                .fired_rules_mut()
+                .push(crate::extras::FiredRule::Morphological {
+                    rule: id,
+                    slot: None,
+                });
+        }
     }
     outs
 }
@@ -2709,6 +2724,12 @@ pub fn synthesize_phonological_stratum_traced(
         }
         if let Some(shape) = result.into_iter().next() {
             applied_prule_ids.push(pid);
+            if input.track_rules() {
+                input
+                    .extras
+                    .fired_rules_mut()
+                    .push(crate::extras::FiredRule::Phonological { rule: pid });
+            }
             if let Some(keys) = anchor_keys {
                 input.note_rewrite_spans(&shape, &keys, pid);
                 input.remap_morph_orders(input.shape.len(), &keys);
@@ -3037,6 +3058,7 @@ fn choose_inflectional_stem(g: &Grammar, input: &Word, recorder: Option<&dyn Rec
             let parent = best.trace;
             best = crate::morph::seed_from_entry(g, rel, input.real_fs.clone());
             best.set_collect_partials(input.collect_partials());
+            best.set_track_rules(input.track_rules());
             if let Some(recorder) = recorder {
                 best.trace = recorder.advance(parent);
             }

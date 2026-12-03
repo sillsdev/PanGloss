@@ -167,7 +167,8 @@ impl Reading {
 fn readings(g: &Grammar, word: &str) -> Vec<Reading> {
     let morpher = Morpher::new(g, usize::MAX);
     let opts = ParseOptions::default().with_morph_spans(true);
-    let (outcome, spans) = morpher.parse_word_morph_spans(word, &opts);
+    let (outcome, reports) = morpher.parse_word_reports(word, &opts);
+    let spans = reports.spans;
     assert_eq!(
         spans.len(),
         outcome.structured.len(),
@@ -338,7 +339,8 @@ fn a_fieldworks_circumfix_gives_each_half_its_own_run() {
     let opts = ParseOptions::default().with_morph_spans(true);
     let mut halves = 0;
     for word in ["tagaka", "tagaki", "togaka", "togaki"] {
-        let (outcome, spans) = morpher.parse_word_morph_spans(word, &opts);
+        let (outcome, reports) = morpher.parse_word_reports(word, &opts);
+        let spans = reports.spans;
         assert!(!outcome.structured.is_empty(), "{word} parses");
         for (analysis, spans) in outcome.structured.iter().zip(spans) {
             let projected = project_parse_analysis_with_morphemes(analysis, &g).unwrap();
@@ -374,7 +376,8 @@ fn a_guessed_root_gets_the_surface_it_guessed() {
     let opts = ParseOptions::default()
         .with_guess_root(true)
         .with_morph_spans(true);
-    let (outcome, spans) = morpher.parse_word_morph_spans("gag", &opts);
+    let (outcome, reports) = morpher.parse_word_reports("gag", &opts);
+    let spans = reports.spans;
     assert!(outcome.guessed && !outcome.structured.is_empty());
     assert_eq!(spans.len(), outcome.structured.len());
     for spans in spans {
@@ -390,7 +393,8 @@ fn a_guessed_root_gets_the_surface_it_guessed() {
 fn spans_are_not_tracked_unless_asked() {
     let g = load(("edge-cases", "mpr-gated-exception"));
     let morpher = Morpher::new(&g, usize::MAX);
-    let (outcome, spans) = morpher.parse_word_morph_spans("mentanukam", &ParseOptions::default());
+    let (outcome, reports) = morpher.parse_word_reports("mentanukam", &ParseOptions::default());
+    let spans = reports.spans;
     assert!(!outcome.structured.is_empty());
     assert!(spans.is_empty());
 }

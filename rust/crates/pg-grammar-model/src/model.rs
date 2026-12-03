@@ -866,6 +866,8 @@ pub enum TemplateSlotZone {
 
 #[derive(Debug)]
 pub struct SlotDef {
+    /// Original FieldWorks `MoInflAffixSlot.Guid` for snapshot compilation; `None` for HC XML, whose slots have no id.
+    pub source_guid: Option<String>,
     pub name: Option<String>,
     pub optional: bool,
     pub zone: TemplateSlotZone,

@@ -364,6 +364,90 @@ fn morph_spans_are_opt_in_and_place_each_morph_on_the_surface() {
     }
 }
 
+/// Every row of every table in a stats cache, less the columns that record when and how long a run took.
+fn stats_cache_content(path: &std::path::Path) -> Vec<String> {
+    let conn = rusqlite::Connection::open(path).expect("open stats cache");
+    let tables: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(|name| name.unwrap())
+        .collect();
+    let mut content = Vec::new();
+    for table in tables {
+        let mut stmt = conn.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
+        let names: Vec<String> = stmt.column_names().iter().map(|n| n.to_string()).collect();
+        let keep: Vec<usize> = (0..names.len())
+            .filter(|&i| {
+                let n = names[i].to_ascii_lowercase();
+                ![
+                    "elapsed", "time", "created", "started", "run_id", "ms", "_ns",
+                ]
+                .iter()
+                .any(|t| n.contains(t))
+            })
+            .collect();
+        let rows = stmt
+            .query_map([], |row| {
+                keep.iter()
+                    .map(|&i| {
+                        row.get::<_, rusqlite::types::Value>(i)
+                            .map(|v| format!("{v:?}"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .unwrap();
+        for row in rows {
+            content.push(format!("{table}: {}", row.unwrap().join("|")));
+        }
+    }
+    content.sort();
+    content
+}
+
+#[test]
+fn rules_fired_runs_with_stats_and_leaves_the_stats_cache_unchanged() {
+    let fixture = fwdata_fixture_with_k();
+    for (tag, threads) in [("rules-stats-seq", "1"), ("rules-stats-par", "2")] {
+        let mut runs = Vec::new();
+        for (suffix, extra) in [
+            ("plain", &[][..]),
+            ("plain2", &[][..]),
+            ("rules", &["--rules-fired"][..]),
+        ] {
+            let cache = scratch_dir(&format!("{tag}-{suffix}")).join("cache.sqlite");
+            let mut args = vec![
+                "--threads",
+                threads,
+                "--stats",
+                "--cache",
+                cache.to_str().unwrap(),
+            ];
+            args.extend(extra.iter().copied());
+            let rows =
+                run_batch_sidecar_path(&format!("{tag}-{suffix}"), &fixture, "kad\nkat\n", &args);
+            runs.push((rows, stats_cache_content(&cache)));
+        }
+        assert!(!runs[0].1.is_empty(), "the cache holds rows");
+        assert_eq!(
+            runs[0].1, runs[1].1,
+            "two plain runs agree, so the comparison is stable"
+        );
+        assert_eq!(
+            runs[0].1, runs[2].1,
+            "--rules-fired leaves the stats cache content unchanged"
+        );
+        assert!(runs[0].0[0]["analyses"][0].get("rulesFired").is_none());
+        let fired = &runs[2].0[0]["analyses"][0]["rulesFired"];
+        assert!(fired.is_array(), "{fired}");
+        assert_eq!(
+            runs[2].0[0]["analyses"][0]["morphs"],
+            runs[0].0[0]["analyses"][0]["morphs"]
+        );
+    }
+}
+
 #[test]
 fn morph_spans_are_refused_where_they_cannot_run() {
     let fixture = fwdata_fixture_with_k();

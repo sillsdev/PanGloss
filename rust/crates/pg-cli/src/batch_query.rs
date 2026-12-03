@@ -39,6 +39,8 @@ pub(crate) struct QueryReading {
     morphs: Vec<QueryMorph>,
     #[serde(rename = "morphSpans", skip_serializing_if = "Option::is_none")]
     morph_spans: Option<Value>,
+    #[serde(rename = "rulesFired", skip_serializing_if = "Option::is_none")]
+    rules_fired: Option<Value>,
     signature: String,
 }
 
@@ -107,6 +109,7 @@ pub(crate) fn reading(
     projected: ProjectedMorphs,
     grammar: &Grammar,
     morph_spans: Option<Value>,
+    rules_fired: Option<Value>,
 ) -> QueryReading {
     let guessed = analysis.guessed_pattern.map(|pattern| pattern.morpheme_id);
     let mut morphs = Vec::with_capacity(projected.analysis.morphs.len());
@@ -141,6 +144,7 @@ pub(crate) fn reading(
     QueryReading {
         morphs,
         morph_spans,
+        rules_fired,
         signature,
     }
 }
