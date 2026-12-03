@@ -332,11 +332,14 @@ jobs:
         run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --all-targets --features pg-cli/foma-tools,pg-cli/developer-tools,pg-foma/examples,pg-foma-backend/examples --locked -- -D warnings
       # Explicit packages: the three FST crates are outside default-members. pg-cli owns foma-tools.
       # The archive holds every FST-feature test binary; the ci-fst profile (rust/.config/nextest.toml) picks what runs.
+      # A restored cache can leave pg-cli's build script marked fresh with its `output` file gone, which makes
+      # `nextest archive` fail while packing build script outputs (seen on #743). Rebuild that one crate.
       - name: FST test archive
         working-directory: rust
-        run: >-
-          cargo nextest archive --archive-file "$RUNNER_TEMP/fst.tar.zst" --cargo-profile pg-test-opt --locked
-          -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --features pg-cli/foma-tools
+        run: |
+          cargo clean -p pg-cli --profile pg-test-opt
+          cargo nextest archive --archive-file "$RUNNER_TEMP/fst.tar.zst" --cargo-profile pg-test-opt --locked \
+            -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --features pg-cli/foma-tools
       - name: Archive size
         run: ls -l "$RUNNER_TEMP/fst.tar.zst"
       # nextest does not run doctests; they stay here (about a second) because they cannot be partitioned.
