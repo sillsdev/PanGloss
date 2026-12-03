@@ -1,6 +1,7 @@
 name: Windows gates
 
-# The Windows clippy, release build, PowerShell tool tests and file-semantics tests, as a reusable workflow. Used by
+# The Windows clippy, release build, PowerShell tool tests and file-semantics tests, as a reusable workflow of two parallel jobs
+# (the fat-LTO release build is the longest step and nothing else uses its binary). Used by
 # rust-ci.yml (pull requests and the merge queue, path-filtered), nightly.yml (full run on main) and release.yml
 # (when the merge queue skipped Windows for the release commit).
 
@@ -18,7 +19,7 @@ env:
 
 jobs:
   windows:
-    name: Windows clippy, build, tool + hard-link tests
+    name: Windows clippy, tool + hard-link tests
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -45,8 +46,6 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Clippy, as the Linux gate runs it
         run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/cost-calibration --locked -- -D warnings
-      - name: Build the release binary
-        run: cargo build --release -p pg-cli --features foma-tools --locked
       - name: PowerShell tool tests
         shell: pwsh
         # Each file is its own process with its own temp directories; four at a time.
@@ -60,3 +59,30 @@ jobs:
           set -o pipefail
           cargo test -p pg-cli --test all --locked -- frozen_batch_hard_links result_cache_cli | tee windows-fs.log
           grep -q 'test result: ok\. 6 passed' windows-fs.log
+
+  windows-release-build:
+    name: Windows release build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: rust
+    env:
+      PANGLOSS_CONFORMANCE_SCOPE: all
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          submodules: true
+      - name: Fetch the conformance suite
+        uses: ./.github/actions/conformance-suite
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          shared-key: gate-windows-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the release binary
+        run: cargo build --release -p pg-cli --features foma-tools --locked
