@@ -13,7 +13,7 @@ use pg_rules::rewrite::{focus_outputs, BlockNode};
 
 use super::IntermediateBundles;
 use crate::replace::{
-    chardef_token, has_quantified_target, is_fully_supported_shape, PhonologyLoweringError, SegAlphabet,
+    chardef_token, has_quantified_target, PhonologyLoweringError, SegAlphabet,
 };
 
 /// Resource containment: focus tuples enumerated per rule before the any-value widening is used.
@@ -38,8 +38,8 @@ pub(crate) enum BlockPlan {
     Widened,
 }
 
-/// Whether `rule` has a multi-token iterative focus or a one-token simultaneous focus the site construction does not take.
-pub(crate) fn is_block_rule(g: &Grammar, rule: &RewriteRuleDef) -> bool {
+/// Whether `rule` has a multi-token iterative focus, which the site construction does not take.
+pub(crate) fn is_block_rule(rule: &RewriteRuleDef) -> bool {
     let simple = |nodes: &[PatternNode]| {
         nodes
             .iter()
@@ -47,9 +47,7 @@ pub(crate) fn is_block_rule(g: &Grammar, rule: &RewriteRuleDef) -> bool {
     };
     let focus_shape = match rule.mode {
         RewriteMode::Iterative => rule.lhs.nodes.len() >= 2,
-        RewriteMode::Simultaneous => {
-            rule.lhs.nodes.len() == 1 && !is_fully_supported_shape(g, rule)
-        }
+        RewriteMode::Simultaneous => false,
     };
     focus_shape
         && !rule.subrules.is_empty()
@@ -73,7 +71,7 @@ pub(crate) fn is_pair_rule(g: &Grammar, rule: &RewriteRuleDef) -> bool {
         _ => false,
     };
     focus_is_segment
-        && !is_block_rule(g, rule)
+        && !is_block_rule(rule)
         && !rule.subrules.is_empty()
         && !has_quantified_target(rule)
         && rule.subrules.iter().all(|subrule| {

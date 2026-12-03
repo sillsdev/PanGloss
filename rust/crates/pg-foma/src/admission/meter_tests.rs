@@ -128,3 +128,16 @@ fn a_rule_is_charged_before_foma_parses_it_and_not_run_when_it_does_not_fit() {
     assert!(fits.units() >= meter::regex_units(rule));
     assert!(fits.check(0).is_ok());
 }
+
+#[test]
+fn a_self_opaquing_one_token_simultaneous_rule_builds_for_the_prefilter() {
+    let g = pg_grammar::load(include_str!("self_opaquing_simultaneous.xml")).expect("loads");
+    let flagged = g.prules.iter().any(|p| match p {
+        pg_grammar::model::PhonRuleDef::Rewrite(r) => r.subrules.iter().any(|s| s.self_opaquing),
+        _ => false,
+    });
+    assert!(flagged, "the loader did not mark the subrule self-opaquing");
+    let prules = build::ordered_prules(&g);
+    let built = CascadeParts::build_within(&FomaOptions::default(), &g, &prules, &Meter::default());
+    assert!(built.is_ok(), "{:?}", built.err());
+}

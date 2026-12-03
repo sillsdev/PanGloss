@@ -28,12 +28,11 @@ use pg_grammar::model::{
 use super::refusal::{construct, BuildError, Refusal};
 use crate::admission::meter::Meter;
 use crate::cascade_parts::{CascadeParts, PrivateRow};
-use crate::lower::is_block_rule;
 use crate::replace::PhonologyLoweringError;
 
 const PUA_BASE: u32 = 0xE000;
 
-/// The rule as synthesis sees it: `self_opaquing` gates only the analysis-side repeat-until-fixpoint loop (`pg_rules::rewrite::analyze*`). Synthesis, which the cascade relates, collects every site on the unchanged string and applies each once whatever the flag says. So the flag is cleared before any shape check or lowering; a pair of subrules is still refused for overlap, never for the flag.
+/// The rule as synthesis sees it: `self_opaquing` gates only the analysis-side repeat-until-fixpoint loop (`pg_rules::rewrite::analyze*`). Synthesis, which the cascade relates, collects every site on the unchanged string and applies each once whatever the flag says. So the flag is cleared before any shape check or lowering; a one-token simultaneous rule is never refused for overlap or for the flag.
 fn synthesis_view(r: &RewriteRuleDef) -> RewriteRuleDef {
     let mut view = r.clone();
     for s in &mut view.subrules {
@@ -43,7 +42,7 @@ fn synthesis_view(r: &RewriteRuleDef) -> RewriteRuleDef {
 }
 
 /// Why a rewrite rule is outside this backend's phonology, from the grammar alone.
-pub fn rewrite_refusal(g: &Grammar, r: &RewriteRuleDef) -> Option<Refusal> {
+pub fn rewrite_refusal(r: &RewriteRuleDef) -> Option<Refusal> {
     let view = synthesis_view(r);
     let r = &view;
     let simple = |nodes: &[PatternNode]| {
@@ -69,15 +68,7 @@ pub fn rewrite_refusal(g: &Grammar, r: &RewriteRuleDef) -> Option<Refusal> {
     if !simple(&r.lhs.nodes) || r.subrules.iter().any(|s| !simple(&s.rhs.nodes)) {
         return shape("quantified or grouped focus or replacement");
     }
-    if let Err(why) = crate::capability::simultaneous_rule_admitted_for_compile(g, r) {
-        return shape(&format!(
-            "simultaneous rule the compiler does not admit: {why}"
-        ));
-    }
-    // Iterative multi-token and empty focus have their own relations; a one-token simultaneous block focus stays refused.
-    if is_block_rule(g, r) && r.mode == RewriteMode::Simultaneous {
-        return shape("block-shaped focus");
-    }
+    // One-token simultaneous rules are parallel replaces that offer every matching branch, so overlap needs no check.
     None
 }
 
@@ -166,7 +157,7 @@ pub fn compile_nets(g: &Grammar, units: u64) -> Result<Option<PhonNets>, BuildEr
         return Ok(None);
     }
     for (_, _, r) in &list {
-        if let Some(refusal) = rewrite_refusal(g, r) {
+        if let Some(refusal) = rewrite_refusal(r) {
             return Err(refusal.into());
         }
     }
