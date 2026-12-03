@@ -4083,6 +4083,65 @@ fn an_unsegmentable_environment_form_drops_the_environment_and_keeps_the_allomor
         .all(|w| w.code != super::issue_codes::ALLOMORPH_UNSEGMENTABLE.wire()));
 }
 
+/// An affix-process allomorph whose insert text cannot be segmented is dropped by the process build, so it carries `grammar.allomorph.process-build-failed` (one warning), not the unsegmentable code; the load proceeds (ADR 0018 row e).
+#[test]
+fn an_unsegmentable_insert_text_drops_the_process_allomorph_with_one_process_build_warning() {
+    let (mut snapshot, _) = fixture();
+    snapshot.lexicon.entries[1].allomorphs[0].process = Some(AffixProcess {
+        input: vec![PhonContext::Variable],
+        output: vec![
+            RuleMapping::CopyFromInput { part: 1 },
+            RuleMapping::InsertSegments {
+                text: "k\u{1}a".to_string(),
+            },
+        ],
+    });
+    let out = compile_project_with(&snapshot, CompileOptions::default())
+        .expect("an unsegmentable insert text never refuses the load");
+    assert!(out.issues.iter().all(|i| !i.fatal), "{:?}", out.issues);
+    let count = |code: pg_snapshot::ImportWarningCode| {
+        out.warnings
+            .iter()
+            .filter(|w| w.code == code.wire())
+            .count()
+    };
+    assert_eq!(count(super::issue_codes::ALLOMORPH_PROCESS_BUILD_FAILED), 1);
+    assert_eq!(count(super::issue_codes::ALLOMORPH_UNSEGMENTABLE), 0);
+}
+
+/// A form-based affix allomorph is built once per environment. When its own form cannot be segmented every pass fails: one `environment-build-failed` note per environment, then one `unsegmentable` warning for the allomorph (ADR 0018 row e).
+#[test]
+fn an_unsegmentable_affix_form_with_two_environments_notes_each_and_warns_once() {
+    let (mut snapshot, _) = fixture();
+    snapshot
+        .phonology
+        .environments
+        .push(pg_snapshot::phonology::Environment {
+            guid: "env-second".into(),
+            name: "second".into(),
+            representation: "/ k _".into(),
+        });
+    let first = snapshot.phonology.environments[0].guid.clone();
+    let allo = &mut snapshot.lexicon.entries[1].allomorphs[0];
+    allo.process = None;
+    allo.forms = vec![ws("sen", "k\u{1}a")];
+    allo.environments = vec![first, "env-second".to_string()];
+    let out = compile_project_with(&snapshot, CompileOptions::default())
+        .expect("an unsegmentable affix form never refuses the load");
+    assert!(out.issues.iter().all(|i| !i.fatal), "{:?}", out.issues);
+    let count = |code: pg_snapshot::ImportWarningCode| {
+        out.warnings
+            .iter()
+            .filter(|w| w.code == code.wire())
+            .count()
+    };
+    assert_eq!(
+        count(super::issue_codes::ALLOMORPH_ENVIRONMENT_BUILD_FAILED),
+        2
+    );
+    assert_eq!(count(super::issue_codes::ALLOMORPH_UNSEGMENTABLE), 1);
+}
+
 #[test]
 fn circumfix_cross_product_expansion_is_synthesized_and_represented() {
     let (snapshot, _f) = circumfix_snapshot(&[], &[]);
