@@ -311,7 +311,6 @@ jobs:
           shared-key: gate-test
           # Only main's warm run (cache-warm.yml) saves: pull-request and queue refs write entries no other ref can read.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Pinned; the same version `rust/README.md` tells contributors to install.
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
           tool: nextest@0.9.100
@@ -371,6 +370,10 @@ jobs:
           shared-key: gate-test
           # Only main's warm run (cache-warm.yml) saves: pull-request and queue refs write entries no other ref can read.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: sccache (workspace crates, restored from main)
+        uses: ./.github/actions/sccache
+        with:
+          key: linux
       # The engine-agnostic conformance suite, diffed through the suite's own C# driver and the `pangloss batch`
       # binary (`rust/tools/run-conformance.sh`). nextest reads the same fixtures through the Rust loader but
       # never runs the driver, so the nextest job does not cover this. A release-only difference is graded by the
@@ -400,6 +403,10 @@ jobs:
             echo "::error::run-conformance.sh exited 2 -- a harness-level error (missing conformance suite or machine submodule, missing pangloss binary, or malformed fixture metadata), NOT a conformance regression. Fix the CI environment; do not re-run to get a different answer."
           fi
           exit "$exit_code"
+      - name: sccache stats
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: sccache --show-stats || true
 
   # The required check. Its name is what branch protection reads, so it stays "build + test". It fails unless the
   # nextest job succeeded and conformance either succeeded or was legitimately skipped (a pull request that cannot
@@ -456,8 +463,6 @@ jobs:
           shared-key: gate-fst
           # Only main's warm run (cache-warm.yml) saves: pull-request and queue refs write entries no other ref can read.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Newer than the 0.9.100 the other jobs pin: 0.9.100 cannot archive with Rust 1.100's build-script output layout
-      # ("No such file ... build/pg-cli/<hash>/output", seen on #743). Build and shards must agree on the version.
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
           tool: nextest@0.9.152
@@ -470,7 +475,6 @@ jobs:
           -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --features pg-cli/foma-tools
       - name: Archive size
         run: ls -l "$RUNNER_TEMP/fst.tar.zst"
-      # nextest does not run doctests; they stay here (about a second) because they cannot be partitioned.
       - name: FST doctests
         working-directory: rust
         run: >-

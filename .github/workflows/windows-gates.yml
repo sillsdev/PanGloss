@@ -66,7 +66,6 @@ jobs:
           set -o pipefail
           cargo test -p pg-cli --test all --locked -- frozen_batch_hard_links result_cache_cli | tee windows-fs.log
           grep -q 'test result: ok\. 6 passed' windows-fs.log
-
   windows-release-build:
     name: Windows release build
     runs-on: windows-latest
@@ -91,9 +90,20 @@ jobs:
           workspaces: rust
           shared-key: gate-windows-${{ inputs.fat_lto && 'release' || 'test-opt' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: sccache (workspace crates, restored from main)
+        # The nightly fat-LTO build is not cached: it is not on the queue's path.
+        if: ${{ !inputs.fat_lto }}
+        uses: ./.github/actions/sccache
+        with:
+          key: windows
       - name: Build the pg-test-opt binary
         if: ${{ !inputs.fat_lto }}
         run: cargo build --profile pg-test-opt -p pg-cli --features foma-tools --locked
       - name: Build the fat-LTO release binary
         if: ${{ inputs.fat_lto }}
         run: cargo build --release -p pg-cli --features foma-tools --locked
+      - name: sccache stats
+        if: ${{ !cancelled() && !inputs.fat_lto }}
+        shell: bash
+        continue-on-error: true
+        run: sccache --show-stats || true
