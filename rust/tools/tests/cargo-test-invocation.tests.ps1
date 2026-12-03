@@ -210,6 +210,26 @@ Test-Case 'the compile-only form inserts --no-run after the runner subcommand an
 Test-Case 'pg.ps1 releases the build slot between compiling and running tests' {
     $pg = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\pg.ps1')
     Assert-True ($pg -match '(?s)Get-CompileOnlyArgs.*?Exit-ResourceSlot -Slot \$sem.*?Enter-ResourceSlot -Pool ''run''.*?Invoke-ManagedProcess @invokeArgs') 'compile, release the build slot, take a run slot, then run'
+
+$docWs = @(
+    [PSCustomObject]@{ Name = 'pg-cli'; HasLib = $false },
+    [PSCustomObject]@{ Name = 'pg-core'; HasLib = $true },
+    [PSCustomObject]@{ Name = 'pg-ffi'; HasLib = $true }
+)
+
+Test-Case 'doctests are skipped when --package=<bin-only> is in ExtraArgs' {
+    $doc = Get-DoctestInvocation -DebugProfile:$false -TestThreads 2 -ExtraArgs @('--package=pg-cli') -WorkspacePackages $docWs
+    Assert-True ($null -eq $doc) 'no library package remains'
+}
+
+Test-Case 'doctests are skipped for -p <bin-only> in ExtraArgs' {
+    $doc = Get-DoctestInvocation -DebugProfile:$false -TestThreads 2 -ExtraArgs @('-p', 'pg-cli') -WorkspacePackages $docWs
+    Assert-True ($null -eq $doc) 'no library package remains'
+}
+
+Test-Case 'a mixed lib and bin package set keeps only the libraries' {
+    $doc = Get-DoctestInvocation -DebugProfile:$true -TestThreads 2 -Package pg-core `        -ExtraArgs @('-p', 'pg-cli', '--package=pg-ffi') -WorkspacePackages $docWs
+    Assert-Equal 'test|--doc|--locked|-p|pg-core|-p|pg-ffi|--no-fail-fast|--|--test-threads|2' ($doc -join '|') 'libs only, no duplicates'
 }
 
 Write-TestSummary

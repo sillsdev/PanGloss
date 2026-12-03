@@ -504,8 +504,27 @@ function Get-ChangedPaths {
     @(& git -C $RepoRoot diff --name-only $mb) + @(& git -C $RepoRoot ls-files --others --exclude-standard) | Where-Object { $_ } | Sort-Object -Unique
 }
 
+function Get-ExplicitPackageNames {
+    <# .DESCRIPTION Package names a test run is scoped to by -Package and by -p/--package/--package= in ExtraArgs (stops at `--`). #>
+    param([string]$Package = '', [string[]]$ExtraArgs = @())
+    $names = @()
+    if ($Package) { $names += $Package }
+    for ($i = 0; $i -lt $ExtraArgs.Count; $i++) {
+        $arg = $ExtraArgs[$i]
+        if ($arg -eq '--') { break }
+        if ($arg -in @('-p', '--package') -and $i + 1 -lt $ExtraArgs.Count) { $names += $ExtraArgs[++$i] }
+        elseif ($arg -match '^--package=(.+)$') { $names += $Matches[1] }
+    }
+    return @($names | Select-Object -Unique)
+}
+
 function Get-DoctestInvocation {
-    <# .DESCRIPTION The `cargo test --doc` run that accompanies a nextest run, scoped like it. #>
+    <#
+      .DESCRIPTION
+      The `cargo test --doc` run that accompanies a nextest run, scoped like it. With -WorkspacePackages,
+      explicitly scoped packages without a library target (bin-only; `cargo test --doc` errors on them) are
+      dropped, and $null is returned when the run was scoped to packages and none has a library.
+    #>
     param(
         [Parameter(Mandatory)][bool]$DebugProfile,
         [Parameter(Mandatory)][int]$TestThreads,
@@ -513,20 +532,31 @@ function Get-DoctestInvocation {
         [string[]]$Packages = @(),
         [string]$Filter = '',
         [bool]$FailFast = $false,
-        [string[]]$ExtraArgs = @()
+        [string[]]$ExtraArgs = @(),
+        $WorkspacePackages = $null
     )
     $testProfile = if ($script:TestOptProfile) { $script:TestOptProfile } else { 'pg-test-opt' }
     $cargoArgs = @('test', '--doc', '--locked')
     if (-not $DebugProfile) { $cargoArgs += @('--profile', $testProfile) }
-    if ($Package) { $cargoArgs += @('-p', $Package) }
-    foreach ($name in $Packages) { $cargoArgs += @('-p', $name) }
+    $named = @(Get-ExplicitPackageNames -Package $Package -ExtraArgs $ExtraArgs) + @($Packages)
+    $named = @($named | Select-Object -Unique)
+    if ($null -ne $WorkspacePackages) {
+        $libNames = @($WorkspacePackages | Where-Object { $_.HasLib } | ForEach-Object { $_.Name })
+        $kept = @($named | Where-Object { $libNames -contains $_ })
+        if ($named.Count -gt 0 -and $kept.Count -eq 0) { return $null }
+        $named = $kept
+    }
+    foreach ($name in $named) { $cargoArgs += @('-p', $name) }
     # Only the cargo-level scope flags carry over; nextest-only flags (--run-ignored, -E, ...) would be errors here.
+    # Package scope was resolved above, so -p/--package are not copied again.
     for ($i = 0; $i -lt $ExtraArgs.Count; $i++) {
         $arg = $ExtraArgs[$i]
         if ($arg -eq '--') { break }
         if ($arg -in @('--workspace', '--all-features', '--no-default-features')) { $cargoArgs += $arg }
-        elseif ($arg -in @('--features', '-F', '-p', '--package', '--exclude') -and $i + 1 -lt $ExtraArgs.Count) { $cargoArgs += @($arg, $ExtraArgs[++$i]) }
-        elseif ($arg -match '^(--features|-F|--package|--exclude)=') { $cargoArgs += $arg }
+        elseif ($arg -in @('-p', '--package') -and $i + 1 -lt $ExtraArgs.Count) { $i++ }
+        elseif ($arg -match '^--package=') { }
+        elseif ($arg -in @('--features', '-F', '--exclude') -and $i + 1 -lt $ExtraArgs.Count) { $cargoArgs += @($arg, $ExtraArgs[++$i]) }
+        elseif ($arg -match '^(--features|-F|--exclude)=') { $cargoArgs += $arg }
     }
     if (-not $FailFast) { $cargoArgs += '--no-fail-fast' }
     $trailing = @('--test-threads', "$TestThreads")
