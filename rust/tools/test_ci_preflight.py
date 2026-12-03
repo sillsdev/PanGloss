@@ -137,6 +137,12 @@ class GuardCli(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("always runs everything", out)
 
+    def test_deleting_a_mapped_file_fails_the_guard_so_everything_runs(self):
+        # `changes` fails when the guard fails, and a failed `changes` runs every job (fail closed).
+        rc, out = self.guard(self.OK, [])
+        self.assertEqual(rc, 1)
+        self.assertIn("matches no file", out)
+
     def test_the_repository_map_passes(self):
         root = os.path.abspath(os.path.join(HERE, "..", ".."))
         if not os.path.exists(os.path.join(root, ".github", "ci-path-map.yml")):

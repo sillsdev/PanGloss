@@ -8,7 +8,8 @@
 # scripts always run everything (the ALWAYS list in ci-preflight.py); the guard fails a rule that matches one.
 # Nightly (nightly.yml) runs the whole suite on main, so a wrong entry here is caught within a day.
 #
-# Add a path only after grepping rust/crates and the workflows for who reads it. Every glob must match a file
+# The workflow files below are validated by the actionlint step of the lint job (rust-gates.yml), which is why
+# lint is their job. Add a path only after grepping rust/crates and the workflows for who reads it. Every glob must match a file
 # (rust/tools/ci-path-map-guard.py runs in preflight). Format: only this subset is parsed; jobs are
 # lint, test, fst, conformance, containment, wasm, windows (conformance needs test).
 rules:
@@ -37,7 +38,7 @@ rules:
       - .github/workflows/ledger-line.yml
     jobs: [lint, windows]
   - id: peripheral-workflows
-    why: workflows with their own triggers that rust-ci never calls; no crate test reads .github (grep rust/crates); nightly.yml is proven by the nightly run itself
+    why: workflows with their own triggers that rust-ci never calls; no crate test reads .github (grep rust/crates); the lint job's actionlint step validates them, and nightly.yml is exercised by the nightly run (dispatch it from the branch when its logic changes)
     paths:
       - .github/workflows/gf-ci.yml
       - .github/workflows/macos-smoke.yml
