@@ -78,91 +78,246 @@ fn answers(rows: &[Value], query: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+fn obj(kind: &str, id: &str) -> Value {
+    json!({"kind": kind, "id": id})
+}
+
+fn absent_ok(kind: &str, id: &str) -> Value {
+    json!({"kind": kind, "id": id, "mayBeAbsent": true})
+}
+
+fn maybes(rows: &[Value], query: &str) -> Vec<String> {
+    answers(rows, query)
+        .into_iter()
+        .filter(|(_, a)| a == "maybe")
+        .map(|(w, _)| w)
+        .collect()
+}
+
+fn query_summary<'a>(summary: &'a Value, name: &str) -> &'a Value {
+    summary["queries"]["answered"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["name"] == name)
+        .unwrap_or_else(|| panic!("no query {name} in {summary}"))
+}
+
 #[test]
-fn roots_rules_phonological_rules_and_compound_answer_per_word() {
+fn roots_and_rules_answer_per_word_and_rows_carry_uses_and_affected() {
     let dir = tempfile::tempdir().unwrap();
     let text = queries(json!([
-        {"name": "r0", "roots": ["entry0"]},
-        {"name": "r1", "roots": ["entry1"]},
-        {"name": "affix", "rules": ["affix"]},
-        {"name": "phon", "phonRules": ["pr1"]},
-        {"name": "either", "roots": ["entry0"], "rules": ["affix"]},
-        {"name": "compound", "compound": true},
+        {"name": "r0", "objects": [obj("root", "entry0")]},
+        {"name": "r1", "objects": [obj("root", "entry1")]},
+        {"name": "affix", "objects": [obj("affix", "affix")]},
+        {"name": "either", "objects": [obj("root", "entry0"), obj("affix", "affix")]},
+        {"name": "default", "objects": [json!({"kind": "compound-default"})]},
     ]));
     let o = run(dir.path(), Some(&text));
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let rows = rows(dir.path());
-    let maybe = |query: &str| -> Vec<String> {
-        answers(&rows, query)
-            .into_iter()
-            .filter(|(_, a)| a == "maybe")
-            .map(|(w, _)| w)
-            .collect()
-    };
     let screen_yes: Vec<&str> = rows
         .iter()
         .filter(|r| r["outcome"] == "yes")
         .map(|r| r["wordform"].as_str().unwrap())
         .collect();
     assert!(screen_yes.contains(&"muma") && screen_yes.contains(&"mu"));
-    assert!(maybe("r0").contains(&"muma".to_string()));
-    assert!(!maybe("r0").contains(&"mu".to_string()));
-    assert!(maybe("r1").contains(&"mu".to_string()));
-    assert!(!maybe("r1").contains(&"muma".to_string()));
-    assert!(maybe("affix").contains(&"mux".to_string()));
-    assert!(!maybe("affix").contains(&"mu".to_string()));
-    assert!(maybe("phon").contains(&"mumam".to_string()));
-    assert!(!maybe("phon").contains(&"muma".to_string()));
-    assert!(maybe("either").contains(&"muma".to_string()));
-    assert!(maybe("compound").is_empty());
+    assert!(maybes(&rows, "r0").contains(&"muma".to_string()));
+    assert!(!maybes(&rows, "r0").contains(&"mu".to_string()));
+    assert!(maybes(&rows, "r1").contains(&"mu".to_string()));
+    assert!(maybes(&rows, "affix").contains(&"mux".to_string()));
+    assert!(!maybes(&rows, "affix").contains(&"mu".to_string()));
+    assert!(maybes(&rows, "either").contains(&"muma".to_string()));
     for r in &rows {
+        let word = r["wordform"].as_str().unwrap();
+        let uses: Vec<&str> = r["uses"]
+            .as_array()
+            .map(|a| a.iter().map(|v| v.as_str().unwrap()).collect())
+            .unwrap_or_default();
+        let expected: Vec<&str> = ["r0", "r1", "affix", "either", "default"]
+            .into_iter()
+            .filter(|q| r["queries"][*q] == "maybe")
+            .collect();
+        assert_eq!(
+            uses, expected,
+            "{word}: uses lists the maybe queries in file order"
+        );
+        let affected = r["affected"].as_str().unwrap();
+        assert_eq!(affected == "maybe", !expected.is_empty(), "{word}");
         if r["outcome"] == "no" {
-            for q in ["r0", "r1", "affix", "phon", "either", "compound"] {
-                assert_eq!(r["queries"][q], "no", "a screen no is no for every query");
+            assert_eq!(affected, "no", "a screen no is not affected");
+            for q in ["r0", "r1", "affix", "either", "default"] {
+                assert_eq!(r["queries"][q], "no");
             }
         }
         assert!(r.get("queryReasons").is_none());
     }
     let s = summary(dir.path());
-    assert_eq!(s["queries"]["max"], 64);
-    assert_eq!(s["queries"]["answered"].as_array().unwrap().len(), 6);
-    assert_eq!(s["queries"]["answered"][0]["name"], "r0");
+    assert_eq!(s["queriesRefused"], 0);
+    assert_eq!(s["wholeCorpus"], false);
+    assert!(s["queries"].get("max").is_none());
+    assert_eq!(s["queries"]["answered"].as_array().unwrap().len(), 5);
+    let q = query_summary(&s, "either");
+    assert_eq!(q["status"], "followed");
+    assert_eq!(q["expands"]["roots"], 1);
+    assert_eq!(q["expands"]["rules"], 1);
+    let members = q["members"].as_array().unwrap();
+    assert_eq!(members[0]["kind"], "root");
+    assert_eq!(members[0]["id"], "entry0");
+    assert_eq!(members[0]["status"], "followed");
+    assert_eq!(members[0]["matched"], 1);
+    assert_eq!(members[1]["matched"], 1);
+    let d = query_summary(&s, "default");
+    assert_eq!(d["status"], "absent");
+    assert!(maybes(&rows, "default").is_empty());
 }
 
 #[test]
-fn an_unknown_id_is_a_bad_request_and_writes_no_rows() {
-    for (field, id) in [("roots", "nope"), ("rules", "nope"), ("phonRules", "nope")] {
-        let dir = tempfile::tempdir().unwrap();
-        let text = queries(json!([{"name": "q", field: [id]}]));
-        let o = run(dir.path(), Some(&text));
-        assert_eq!(o.status.code(), Some(1), "{field}");
-        assert!(!dir.path().join("rows.jsonl").exists());
-        let doc = summary(dir.path());
-        assert_eq!(doc["code"], "bad_request");
-        assert!(doc["message"].as_str().unwrap().contains("`nope`"), "{doc}");
+fn an_absent_id_is_refused_unless_flagged_and_never_run_fatal() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = queries(json!([
+        {"name": "gone", "objects": [obj("root", "nope")]},
+        {"name": "added", "objects": [absent_ok("root", "nope")]},
+        {"name": "mixed", "objects": [absent_ok("root", "nope"), obj("root", "entry1")]},
+        {"name": "ok", "objects": [obj("root", "entry0")]},
+    ]));
+    let o = run(dir.path(), Some(&text));
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let rows = rows(dir.path());
+    let s = summary(dir.path());
+    let gone = query_summary(&s, "gone");
+    assert_eq!(gone["status"], "refused");
+    assert_eq!(gone["code"], "mark.unknown-id");
+    assert_eq!(gone["members"][0]["status"], "refused");
+    assert_eq!(gone["members"][0]["code"], "mark.unknown-id");
+    for r in &rows {
+        assert_eq!(r["queries"]["gone"], "undecided");
+        assert_eq!(r["queryReasons"]["gone"], "mark.unknown-id");
+        assert_eq!(
+            r["queries"]["added"], "no",
+            "an absent object is used by no derivation"
+        );
+        assert!(r["queryReasons"].get("added").is_none());
     }
+    let added = query_summary(&s, "added");
+    assert_eq!(added["status"], "absent");
+    assert_eq!(added["members"][0]["status"], "absent");
+    let mixed = query_summary(&s, "mixed");
+    assert_eq!(
+        mixed["status"], "followed",
+        "absent members drop out, the rest is followed"
+    );
+    assert!(maybes(&rows, "mixed").contains(&"mu".to_string()));
+    assert!(maybes(&rows, "ok").contains(&"muma".to_string()));
+    assert_eq!(s["queriesRefused"], 1);
+    assert_eq!(s["wholeCorpus"], true);
+    // an undecided query makes an unscreened row undecided, a maybe wins
+    let by = |w: &str| rows.iter().find(|r| r["wordform"] == w).unwrap();
+    assert_eq!(by("muma")["affected"], "maybe");
+    assert_eq!(by("mumx")["outcome"], "no");
+    assert_eq!(by("mumx")["affected"], "no");
+}
+
+#[test]
+fn a_refused_member_refuses_the_whole_query() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = queries(json!([
+        {"name": "phon", "objects": [obj("phon-rule", "pr1")]},
+        {"name": "mix", "objects": [obj("root", "entry0"), obj("phon-rule", "pr1")]},
+        {"name": "kind", "objects": [obj("root", "entry0"), obj("flux-capacitor", "x")]},
+        {"name": "tmpl", "objects": [obj("template", "t")]},
+        {"name": "kindid", "objects": [obj("root", "affix")]},
+        {"name": "wrongid", "objects": [{"kind": "compound-default", "id": "g"}]},
+    ]));
+    let o = run(dir.path(), Some(&text));
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let s = summary(dir.path());
+    let cases = [
+        ("phon", "mark.unfollowable.phon-rule"),
+        ("mix", "mark.unfollowable.phon-rule"),
+        ("kind", "mark.unknown-kind"),
+        ("tmpl", "mark.unfollowable.template-structure"),
+        ("kindid", "mark.kind-mismatch"),
+        ("wrongid", "mark.unexpected-id"),
+    ];
+    for (name, code) in cases {
+        let q = query_summary(&s, name);
+        assert_eq!(q["status"], "refused", "{name}");
+        assert_eq!(q["code"], code, "{name}");
+        for r in rows(dir.path()) {
+            assert_eq!(r["queries"][name], "undecided", "{name}");
+            assert_eq!(r["queryReasons"][name], code, "{name}");
+        }
+    }
+    let mix = query_summary(&s, "mix");
+    assert_eq!(mix["members"][0]["status"], "followed");
+    assert_eq!(mix["members"][1]["status"], "refused");
+    assert_eq!(s["queriesRefused"], 6);
+}
+
+#[test]
+fn more_than_sixty_four_queries_are_answered() {
+    let dir = tempfile::tempdir().unwrap();
+    let many: Vec<Value> = (0..200)
+        .map(|i| json!({"name": format!("q{i}"), "objects": [obj("root", if i % 2 == 0 { "entry0" } else { "entry1" })]}))
+        .collect();
+    let o = run(dir.path(), Some(&queries(json!(many))));
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let rows = rows(dir.path());
+    assert_eq!(rows[0]["queries"].as_object().unwrap().len(), 200);
+    assert_eq!(
+        summary(dir.path())["queries"]["answered"]
+            .as_array()
+            .unwrap()
+            .len(),
+        200
+    );
+    assert_eq!(rows[0]["queries"]["q198"], "maybe");
+    assert_eq!(rows[0]["queries"]["q199"], "no");
 }
 
 #[test]
 fn malformed_query_files_are_refused_by_name() {
-    let many: Vec<Value> = (0..65)
-        .map(|i| json!({"name": format!("q{i}"), "compound": true}))
-        .collect();
     let cases = [
         (queries(json!([])), "no queries"),
-        (queries(json!([{"name": "q"}])), "names no root"),
+        (queries(json!([{"name": "q"}])), "non-empty `objects`"),
         (
-            queries(json!([{"name": "q", "compound": true, "extra": 1}])),
+            queries(json!([{"name": "q", "objects": []}])),
+            "non-empty `objects`",
+        ),
+        (
+            queries(json!([{"name": "q", "objects": [obj("root", "entry0")], "extra": 1}])),
             "unknown field `extra`",
         ),
         (
-            queries(json!([{"name": "q", "compound": true}, {"name": "q", "compound": true}])),
+            queries(
+                json!([{"name": "q", "roots": ["entry0"], "objects": [obj("root", "entry0")]}]),
+            ),
+            "unknown field `roots`",
+        ),
+        (
+            queries(
+                json!([{"name": "q", "objects": [obj("root", "entry0")]}, {"name": "q", "objects": [obj("root", "entry0")]}]),
+            ),
             "two queries are named",
         ),
-        (queries(json!(many)), "at most 64"),
         (
-            queries(json!([{"name": "q", "roots": [""]}])),
-            "non-empty id",
+            queries(json!([{"name": "q", "objects": [{"kind": "root", "id": ""}]}])),
+            "non-empty string",
+        ),
+        (
+            queries(json!([{"name": "q", "objects": [{"kind": "root"}]}])),
+            "needs an `id`",
+        ),
+        (
+            queries(json!([{"name": "q", "objects": [{"kind": "root", "id": "a", "x": 1}]}])),
+            "unknown field `x`",
+        ),
+        (
+            queries(
+                json!([{"name": "q", "objects": [{"kind": "root", "id": "a", "mayBeAbsent": "yes"}]}]),
+            ),
+            "mayBeAbsent",
         ),
         ("{\"queries\": []}".to_string(), "schema"),
         ("not json".to_string(), "not JSON"),
@@ -185,17 +340,22 @@ fn without_query_the_rows_and_summary_keys_are_unchanged() {
     assert!(o.status.success());
     for r in rows(dir.path()) {
         let keys: Vec<&str> = r.as_object().unwrap().keys().map(String::as_str).collect();
-        assert!(
-            !keys.contains(&"queries") && !keys.contains(&"queryReasons"),
-            "{keys:?}"
-        );
+        for key in ["queries", "queryReasons", "uses", "affected"] {
+            assert!(!keys.contains(&key), "{keys:?}");
+        }
     }
-    assert!(summary(dir.path()).get("queries").is_none());
+    let plain_summary = summary(dir.path());
+    for key in ["queries", "queriesRefused", "wholeCorpus"] {
+        assert!(plain_summary.get(key).is_none(), "{key}");
+    }
     let with = tempfile::tempdir().unwrap();
-    let text = queries(json!([{"name": "q", "compound": true}]));
+    let text = queries(json!([{"name": "q", "objects": [obj("root", "entry0")]}]));
     run(with.path(), Some(&text));
     let strip = |mut r: Value| {
-        r.as_object_mut().unwrap().remove("queries");
+        let o = r.as_object_mut().unwrap();
+        for key in ["queries", "uses", "affected", "queryReasons"] {
+            o.remove(key);
+        }
         r
     };
     let plain: Vec<Value> = rows(dir.path());

@@ -1,18 +1,20 @@
-//! A named query over authored ids, resolved to what the marked screen counts.
+//! A named query over marked objects, resolved to what the marked screen counts.
 //!
-//! The ids are the ones the grammar was authored with: a lexical entry's id, a morphological
-//! rule's morpheme key (a compounding rule's own id), a phonological rule's id. One function
-//! decides what an id means, so the command and the tests cannot drift.
+//! A query is a list of objects, each a `kind` and an `id` (docs/formats/screen.md, "Queries").
+//! For a FieldWorks grammar the id is a FieldWorks GUID resolved through the source GUIDs the
+//! compiler keeps (`LexEntryDef.source_guid`, `MorphemeInfo.source_msa_guid` and
+//! `source_infl_type_guid`, `CompoundingRuleDef.source_guid`), never through the engine's own keys;
+//! an object with no source GUID (HC XML) is addressed by its authored id. One GUID marks every
+//! object it names. One function decides what an id means, so the command and the tests cannot drift.
 
 use pg_foma_runtime::cascade::analyzer::PhonologyLayer;
 use pg_foma_runtime::cascade::{MarkSpec, Tag};
 use pg_grammar::model::{Grammar, MorphRuleDef, PhonRuleDef};
+use pg_snapshot::FwClass;
 
 /// Why a rule that exists has no marked layer; the code every word of the query then carries.
 pub const PHONOLOGY_NOT_MODELLED: &str = "construct.phonology-rule-not-modelled";
 
-/// A compounding rule named by id: no gate checks it against HermitCrab (use `compound`).
-pub const COMPOUNDING_RULE_BY_ID: &str = "construct.compounding-rule-by-id";
 /// A deleting rule beside partial rules: HermitCrab keeps the deleted material for the partial rule to re-spell, so "the rule changed the word" is not a fact about the surface pairs.
 pub const PHONOLOGY_DELETED_MATERIAL: &str = "construct.phonology-deletion-with-partial-rules";
 
@@ -38,59 +40,156 @@ fn has_partial_rules(g: &Grammar) -> bool {
         || g.entries.iter().any(|e| e.is_partial())
 }
 
-/// One query as authored: the members are ORed.
+/// The kinds a query object may name; every other kind is `mark.unknown-kind`.
+pub const KIND_ROOT: &str = "root";
+pub const KIND_AFFIX: &str = "affix";
+pub const KIND_COMPOUND_RULE: &str = "compound-rule";
+pub const KIND_COMPOUND_DEFAULT: &str = "compound-default";
+pub const KIND_PHON_RULE: &str = "phon-rule";
+
+/// Names of the two synthesised default compounding rules (`compile/compounding.rs`).
+const DEFAULT_COMPOUNDING: [&str; 2] = [
+    "Default Left Head Compounding",
+    "Default Right Head Compounding",
+];
+
+pub const UNKNOWN_ID: &str = "mark.unknown-id";
+pub const UNKNOWN_KIND: &str = "mark.unknown-kind";
+pub const KIND_MISMATCH: &str = "mark.kind-mismatch";
+pub const UNEXPECTED_ID: &str = "mark.unexpected-id";
+pub const UNFOLLOWABLE_PHON_RULE: &str = "mark.unfollowable.phon-rule";
+
+fn unfollowable_code(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "natural-class" => "mark.unfollowable.natural-class",
+        "environment" => "mark.unfollowable.environment",
+        "feature" => "mark.unfollowable.feature",
+        "template" | "slot" => "mark.unfollowable.template-structure",
+        "stratum" => "mark.unfollowable.stratum",
+        "character-table" | "phoneme" => "mark.unfollowable.alphabet",
+        "category" | "part-of-speech" => "mark.unfollowable.category",
+        _ => return None,
+    })
+}
+
+/// Whether `kind` is a kind the file may name without being `mark.unknown-kind`.
+pub fn kind_is_known(kind: &str) -> bool {
+    matches!(
+        kind,
+        KIND_ROOT | KIND_AFFIX | KIND_COMPOUND_RULE | KIND_COMPOUND_DEFAULT | KIND_PHON_RULE
+    ) || unfollowable_code(kind).is_some()
+}
+
+/// Whether a known kind needs an `id`.
+pub fn kind_needs_id(kind: &str) -> bool {
+    matches!(
+        kind,
+        KIND_ROOT | KIND_AFFIX | KIND_COMPOUND_RULE | KIND_PHON_RULE
+    )
+}
+
+/// One object a query marks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QueryObject {
+    pub kind: String,
+    pub id: Option<String>,
+    /// Set for an object the caller added or deleted: an id the grammar lacks then marks nothing.
+    pub may_be_absent: bool,
+}
+
+/// One query as authored: the objects are ORed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QuerySpec {
     pub name: String,
-    pub roots: Vec<String>,
-    pub rules: Vec<String>,
-    pub phon_rules: Vec<String>,
-    pub compound: bool,
+    pub objects: Vec<QueryObject>,
 }
 
-/// An id the grammar does not have, or a query that names nothing.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum QueryError {
-    Empty { query: String },
-    UnknownRoot { query: String, id: String },
-    UnknownRule { query: String, id: String },
-    UnknownPhonRule { query: String, id: String },
+/// What one object came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemberStatus {
+    Followed,
+    Absent,
+    Refused,
 }
 
-impl QueryError {
-    pub fn text(&self) -> String {
+impl MemberStatus {
+    pub fn label(self) -> &'static str {
         match self {
-            QueryError::Empty { query } => {
-                format!("query `{query}` names no root, rule, phonRule or compound member")
-            }
-            QueryError::UnknownRoot { query, id } => {
-                format!("query `{query}`: the grammar has no lexical entry with id `{id}`")
-            }
-            QueryError::UnknownRule { query, id } => {
-                format!("query `{query}`: the grammar has no morphological rule with id `{id}`")
-            }
-            QueryError::UnknownPhonRule { query, id } => {
-                format!("query `{query}`: the grammar has no phonological rule with id `{id}`")
-            }
+            MemberStatus::Followed => "followed",
+            MemberStatus::Absent => "absent",
+            MemberStatus::Refused => "refused",
         }
     }
 }
 
-/// A query ready for the marked screen.
+/// One object's outcome: `matched` counts the entries and rules its id resolved to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberReport {
+    pub kind: String,
+    pub id: Option<String>,
+    pub status: MemberStatus,
+    pub code: Option<&'static str>,
+    pub matched: usize,
+}
+
+/// What a followed query marks, for the summary.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Expands {
+    pub roots: usize,
+    pub rules: usize,
+    pub phon_rules: usize,
+}
+
+/// Options of [`resolve`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ResolveOptions {
+    /// Follow `phon-rule` objects. Off until #728 proves per-layer faithfulness; the gate sets it.
+    pub follow_phon_rules: bool,
+}
+
+/// A query ready for the marked screen. A query is `Refused` when any member is, `Absent` when
+/// every member is, and `Followed` otherwise (then `mark` is the union of the followed members).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedQuery {
     pub mark: MarkSpec,
-    /// Set when a member cannot be marked: every word is then undecided with this code.
+    pub status: MemberStatus,
+    /// The first refused member's code.
+    pub code: Option<&'static str>,
+    pub members: Vec<MemberReport>,
+    pub expands: Expands,
+    /// Set when a member cannot be marked at run time: every word is then undecided with this code.
     pub undecided: Option<&'static str>,
 }
 
-fn rule_key(g: &Grammar, rule: &MorphRuleDef) -> Option<String> {
-    match rule {
-        MorphRuleDef::Compounding(c) => Some(c.xml_id.clone()),
-        other => other
-            .morpheme()
-            .and_then(|m| g.morphemes.get(m.0 as usize))
-            .map(|m| m.xml_key.clone()),
+fn entry_key(e: &pg_grammar::model::LexEntryDef) -> &str {
+    e.source_guid.as_deref().unwrap_or(&e.authored_id)
+}
+
+fn is_stem(g: &Grammar, m: u32) -> bool {
+    g.morphemes[m as usize].source_msa_class == Some(FwClass::MoStemMsa)
+}
+
+/// A variant's own copy shares its main entry's MSA; marking the variant must not mark the main entry.
+fn is_variant_copy(g: &Grammar, m: u32) -> bool {
+    g.morphemes[m as usize]
+        .owner
+        .as_ref()
+        .is_some_and(|o| o.keys_by_infl_type)
+}
+
+fn has_source_guid(g: &Grammar, m: u32) -> bool {
+    let info = &g.morphemes[m as usize];
+    info.source_msa_guid.is_some() || info.source_infl_type_guid.is_some() || info.owner.is_some()
+}
+
+fn is_default_compounding(c: &pg_grammar::model::CompoundingRuleDef) -> bool {
+    c.source_guid.is_none() && DEFAULT_COMPOUNDING.contains(&c.xml_id.as_str())
+}
+
+fn compound_key_matches(c: &pg_grammar::model::CompoundingRuleDef, id: &str) -> bool {
+    match &c.source_guid {
+        Some(guid) => guid == id,
+        None => !is_default_compounding(c) && c.xml_id == id,
     }
 }
 
@@ -101,66 +200,222 @@ fn phon_key(rule: &PhonRuleDef) -> &str {
     }
 }
 
-/// Resolves `spec` against the grammar and the phonology layers its cascade placed (none when it built no cascade).
+/// The stem entries a root id names, plus variant copies sharing their stem MSA.
+fn root_entries(g: &Grammar, id: &str) -> Vec<u32> {
+    let mut msas: Vec<&str> = Vec::new();
+    let mut direct: Vec<u32> = Vec::new();
+    for (i, e) in g.entries.iter().enumerate() {
+        if entry_key(e) == id {
+            direct.push(i as u32);
+        }
+    }
+    for &i in &direct {
+        let m = g.entries[i as usize].morpheme.0;
+        if let Some(msa) = g.morphemes[m as usize].source_msa_guid.as_deref() {
+            if is_stem(g, m) && !is_variant_copy(g, m) {
+                msas.push(msa);
+            }
+        }
+    }
+    for (m, info) in g.morphemes.iter().enumerate() {
+        if info.owner.as_ref().is_some_and(|o| o.entry_guid == id)
+            && is_stem(g, m as u32)
+            && !is_variant_copy(g, m as u32)
+        {
+            if let Some(msa) = info.source_msa_guid.as_deref() {
+                msas.push(msa);
+            }
+        }
+    }
+    let mut out = direct;
+    for (i, e) in g.entries.iter().enumerate() {
+        let m = e.morpheme.0;
+        let copy = is_stem(g, m)
+            && g.morphemes[m as usize]
+                .source_msa_guid
+                .as_deref()
+                .is_some_and(|msa| msas.contains(&msa));
+        if copy && !out.contains(&(i as u32)) {
+            out.push(i as u32);
+        }
+    }
+    out
+}
+
+/// Morphemes an affix id names: by MSA GUID, by inflection-type GUID, or by authored key.
+fn affix_morphemes(g: &Grammar, id: &str) -> Vec<u32> {
+    let rep = g.representative_msa(id);
+    let mut out = Vec::new();
+    for (m, info) in g.morphemes.iter().enumerate() {
+        let m = m as u32;
+        let by_msa = info.source_msa_guid.as_deref() == Some(rep) && !is_stem(g, m);
+        let by_type = info.source_infl_type_guid.as_deref() == Some(id);
+        let by_key = !has_source_guid(g, m)
+            && info.xml_key == id
+            && g.mrules
+                .iter()
+                .any(|r| r.morpheme().is_some_and(|x| x.0 == m));
+        if by_msa || by_type || by_key {
+            out.push(m);
+        }
+    }
+    out
+}
+
+fn any_other_family(g: &Grammar, id: &str, skip: &str) -> bool {
+    let rep = g.representative_msa(id);
+    // For a `root` object that matched nothing, an entry GUID that owns morphemes owns affixes: another family.
+    let roots = (skip != KIND_ROOT && g.entries.iter().any(|e| entry_key(e) == id))
+        || g.morphemes
+            .iter()
+            .any(|m| m.owner.as_ref().is_some_and(|o| o.entry_guid == id));
+    // For an `affix` object that matched nothing, a morpheme with this MSA GUID is a stem MSA: another family.
+    let affix = !affix_morphemes(g, id).is_empty()
+        || g.morphemes
+            .iter()
+            .any(|m| m.source_msa_guid.as_deref() == Some(rep));
+    let compound = skip != KIND_COMPOUND_RULE
+        && g.mrules
+            .iter()
+            .any(|r| matches!(r, MorphRuleDef::Compounding(c) if compound_key_matches(c, id)));
+    let phon = skip != KIND_PHON_RULE && g.prules.iter().any(|r| phon_key(r) == id);
+    roots || affix || compound || phon
+}
+
+fn report(
+    object: &QueryObject,
+    status: MemberStatus,
+    code: Option<&'static str>,
+    matched: usize,
+) -> MemberReport {
+    MemberReport {
+        kind: object.kind.clone(),
+        id: object.id.clone(),
+        status,
+        code,
+        matched,
+    }
+}
+
+/// Resolves `spec` against the grammar and the phonology layers its cascade placed.
 pub fn resolve(
     g: &Grammar,
     phonology: &[PhonologyLayer],
     spec: &QuerySpec,
-) -> Result<ResolvedQuery, QueryError> {
-    let q = &spec.name;
+    options: ResolveOptions,
+) -> ResolvedQuery {
     let mut mark = MarkSpec::default();
     let mut undecided = None;
-    if spec.roots.is_empty()
-        && spec.rules.is_empty()
-        && spec.phon_rules.is_empty()
-        && !spec.compound
-    {
-        return Err(QueryError::Empty { query: q.clone() });
-    }
-    for id in &spec.roots {
-        let mut found = false;
-        for (i, e) in g.entries.iter().enumerate() {
-            if e.authored_id == *id {
-                found = true;
-                mark.tags.insert(Tag::root(i as u32));
-                mark.tags.insert(Tag::nonhead(i as u32));
-            }
+    let mut members = Vec::new();
+    let mut expands = Expands::default();
+    let mut roots_marked: Vec<u32> = Vec::new();
+    let mut rules_marked: Vec<u32> = Vec::new();
+    let mut phon_marked: Vec<u32> = Vec::new();
+    for object in &spec.objects {
+        let kind = object.kind.as_str();
+        let id = object.id.as_deref();
+        if !kind_is_known(kind) {
+            members.push(report(object, MemberStatus::Refused, Some(UNKNOWN_KIND), 0));
+            continue;
         }
-        if !found {
-            return Err(QueryError::UnknownRoot {
-                query: q.clone(),
-                id: id.clone(),
-            });
+        if let Some(code) = unfollowable_code(kind) {
+            members.push(report(object, MemberStatus::Refused, Some(code), 0));
+            continue;
         }
-    }
-    for id in &spec.rules {
-        let mut found = false;
-        for (i, r) in g.mrules.iter().enumerate() {
-            if rule_key(g, r).as_deref() == Some(id.as_str()) {
-                found = true;
-                mark.tags.insert(Tag::rule(i as u32));
-                if matches!(r, MorphRuleDef::Compounding(_)) {
-                    undecided = Some(COMPOUNDING_RULE_BY_ID);
+        if kind == KIND_PHON_RULE && !options.follow_phon_rules {
+            members.push(report(
+                object,
+                MemberStatus::Refused,
+                Some(UNFOLLOWABLE_PHON_RULE),
+                0,
+            ));
+            continue;
+        }
+        if kind == KIND_COMPOUND_DEFAULT && id.is_some() {
+            members.push(report(
+                object,
+                MemberStatus::Refused,
+                Some(UNEXPECTED_ID),
+                0,
+            ));
+            continue;
+        }
+        // (entries, rules, phon rules) this object marks
+        let mut entries: Vec<u32> = Vec::new();
+        let mut rules: Vec<u32> = Vec::new();
+        let mut phons: Vec<u32> = Vec::new();
+        match (kind, id) {
+            (KIND_ROOT, Some(id)) => entries = root_entries(g, id),
+            (KIND_AFFIX, Some(id)) => {
+                let ms = affix_morphemes(g, id);
+                for (i, r) in g.mrules.iter().enumerate() {
+                    if r.morpheme().is_some_and(|m| ms.contains(&m.0)) {
+                        rules.push(i as u32);
+                    }
+                }
+                for (i, e) in g.entries.iter().enumerate() {
+                    if ms.contains(&e.morpheme.0) {
+                        entries.push(i as u32);
+                    }
                 }
             }
-        }
-        if !found {
-            return Err(QueryError::UnknownRule {
-                query: q.clone(),
-                id: id.clone(),
-            });
-        }
-    }
-    for id in &spec.phon_rules {
-        let mut found = false;
-        for (i, r) in g.prules.iter().enumerate() {
-            if phon_key(r) != id {
+            (KIND_COMPOUND_RULE, Some(id)) => {
+                for (i, r) in g.mrules.iter().enumerate() {
+                    if matches!(r, MorphRuleDef::Compounding(c) if compound_key_matches(c, id)) {
+                        rules.push(i as u32);
+                    }
+                }
+            }
+            (KIND_COMPOUND_DEFAULT, None) => {
+                for (i, r) in g.mrules.iter().enumerate() {
+                    if matches!(r, MorphRuleDef::Compounding(c) if is_default_compounding(c)) {
+                        rules.push(i as u32);
+                    }
+                }
+            }
+            (KIND_PHON_RULE, Some(id)) => {
+                for (i, r) in g.prules.iter().enumerate() {
+                    if phon_key(r) == id {
+                        phons.push(i as u32);
+                    }
+                }
+            }
+            _ => {
+                members.push(report(object, MemberStatus::Refused, Some(UNKNOWN_ID), 0));
                 continue;
             }
-            found = true;
+        }
+        let matched = entries.len() + rules.len() + phons.len();
+        if matched == 0 {
+            let (status, code) = match id {
+                // `compound-default` with no defaults in the grammar is absent with no flag
+                None => (MemberStatus::Absent, None),
+                Some(id) if any_other_family(g, id, kind) => {
+                    (MemberStatus::Refused, Some(KIND_MISMATCH))
+                }
+                Some(_) if object.may_be_absent => (MemberStatus::Absent, None),
+                Some(_) => (MemberStatus::Refused, Some(UNKNOWN_ID)),
+            };
+            members.push(report(object, status, code, 0));
+            continue;
+        }
+        for &i in &entries {
+            mark.tags.insert(Tag::root(i));
+            mark.tags.insert(Tag::nonhead(i));
+            if !roots_marked.contains(&i) {
+                roots_marked.push(i);
+            }
+        }
+        for &i in &rules {
+            mark.tags.insert(Tag::rule(i));
+            if !rules_marked.contains(&i) {
+                rules_marked.push(i);
+            }
+        }
+        for &i in &phons {
             let layers_of: Vec<usize> = phonology
                 .iter()
-                .filter(|p| p.rule.0 as usize == i)
+                .filter(|p| p.rule.0 == i)
                 .map(|p| p.layer)
                 .collect();
             if layers_of.is_empty() {
@@ -169,23 +424,39 @@ pub fn resolve(
                 undecided = Some(PHONOLOGY_DELETED_MATERIAL);
             }
             mark.changed_layers.extend(layers_of);
-        }
-        if !found {
-            return Err(QueryError::UnknownPhonRule {
-                query: q.clone(),
-                id: id.clone(),
-            });
-        }
-    }
-    if spec.compound {
-        mark.any_nonhead = true;
-        for (i, r) in g.mrules.iter().enumerate() {
-            if matches!(r, MorphRuleDef::Compounding(_)) {
-                mark.tags.insert(Tag::rule(i as u32));
+            if !phon_marked.contains(&i) {
+                phon_marked.push(i);
             }
         }
+        members.push(report(object, MemberStatus::Followed, None, matched));
     }
     mark.changed_layers.sort_unstable();
     mark.changed_layers.dedup();
-    Ok(ResolvedQuery { mark, undecided })
+    expands.roots = roots_marked.len();
+    expands.rules = rules_marked.len();
+    expands.phon_rules = phon_marked.len();
+    let refused = members.iter().find(|m| m.status == MemberStatus::Refused);
+    let (status, code) = if let Some(m) = refused {
+        (MemberStatus::Refused, m.code)
+    } else if members.iter().all(|m| m.status == MemberStatus::Absent) {
+        (MemberStatus::Absent, None)
+    } else {
+        (MemberStatus::Followed, None)
+    };
+    if status != MemberStatus::Followed {
+        mark = MarkSpec::default();
+        undecided = None;
+        expands = Expands::default();
+    }
+    ResolvedQuery {
+        mark,
+        status,
+        code,
+        members,
+        expands,
+        undecided,
+    }
 }
+
+#[cfg(test)]
+mod tests;

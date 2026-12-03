@@ -871,7 +871,7 @@ const SCREEN_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--query",
         takes_value: true,
-        summary: "a pangloss.screen-queries JSON file: each named query of roots, rules, phonRules and compound adds maybe, no or undecided to every row (at most 64 queries)",
+        summary: "a pangloss.screen-queries JSON file: each named query of objects (kind, id, mayBeAbsent) adds maybe, no or undecided, uses and affected to every row",
     },
     FlagSpec {
         name: "--json",

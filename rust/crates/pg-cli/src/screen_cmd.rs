@@ -6,7 +6,9 @@ use std::io::{self, BufWriter, Write};
 use std::path::Path;
 use std::time::Instant;
 
-use pg_foma::cascade_intersect::query::{resolve, QuerySpec, ResolvedQuery};
+use pg_foma::cascade_intersect::query::{
+    resolve, MemberStatus, QuerySpec, ResolveOptions, ResolvedQuery,
+};
 use pg_foma::cascade_intersect::{build_cascade, BuildError};
 use pg_foma_runtime::cascade::analyzer::CascadeAnalyzer;
 use pg_foma_runtime::cascade::layer::{ReduceCaps, ScreenLayers};
@@ -20,7 +22,7 @@ use serde_json::{json, Value};
 use crate::cli_args::usage;
 use crate::cli_error;
 use crate::formats::SCREEN;
-use crate::screen_query::{self, Cell, QueryRun, Reasons, RowQueries, RowReasons};
+use crate::screen_query::{self, Cell, Cells, QueryRun, Reasons, RowQueries, RowReasons};
 
 /// The `reason` of a `no` for a wordform the grammar's character table cannot segment, the parser's invalid shape.
 const SHAPE_INVALID: &str = "shape.invalid";
@@ -169,6 +171,10 @@ struct Row<'a> {
     reason: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     queries: Option<RowQueries<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    uses: Vec<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    affected: Option<&'static str>,
     #[serde(rename = "queryReasons", skip_serializing_if = "Option::is_none")]
     query_reasons: Option<RowReasons<'a>>,
 }
@@ -288,14 +294,15 @@ impl Answerer<'_, '_> {
     }
 }
 
-/// Answers every query for every input row, one query's screens alive at a time.
+/// Answers every query for every input row; queries needing no screen keep one answer for all rows.
 fn run_queries(
     specs: &[QuerySpec],
-    resolved: &[ResolvedQuery],
+    resolved: Vec<ResolvedQuery>,
     answerer: &mut Answerer<'_, '_>,
     built: Option<(&CascadeAnalyzer, &ScreenLayers<'_>)>,
     entries: &[Entry],
     reasons: &mut Reasons,
+    max_cell_bytes: u64,
 ) -> Vec<QueryRun> {
     if specs.is_empty() {
         return Vec::new();
@@ -308,34 +315,59 @@ fn run_queries(
         Answerer::Refused(code) => Some(code.clone()),
         Answerer::Screen { .. } => None,
     };
-    let undecided_run = |name: &str, code: &str, reasons: &mut Reasons| QueryRun {
-        name: name.to_string(),
-        cells: vec![(Cell::Undecided, Some(reasons.id(code))); entries.len()],
-        build_seconds: 0.0,
-        run_seconds: 0.0,
-        carriers: 0,
-        stats: None,
-    };
+    let mut cell_bytes: u64 = 0;
+    let row_bytes =
+        (entries.len() as u64).saturating_mul(std::mem::size_of::<(Cell, Option<u32>)>() as u64);
     specs
         .iter()
         .zip(resolved)
         .map(|(spec, query)| {
+            let uniform = |query: ResolvedQuery,
+                           refusal: Option<&'static str>,
+                           cell: Cell,
+                           code: Option<&str>,
+                           reasons: &mut Reasons| QueryRun {
+                name: spec.name.clone(),
+                resolved: query,
+                refusal,
+                cells: Cells::All(cell, code.map(|c| reasons.id(c))),
+                build_seconds: 0.0,
+                run_seconds: 0.0,
+                carriers: 0,
+                stats: None,
+            };
+            if let Some(code) = query.code {
+                return uniform(query, Some(code), Cell::Undecided, Some(code), reasons);
+            }
             if let Some(code) = &refused {
-                return undecided_run(&spec.name, code, reasons);
+                return uniform(query, None, Cell::Undecided, Some(code), reasons);
+            }
+            if query.status == MemberStatus::Absent {
+                return uniform(query, None, Cell::No, None, reasons);
             }
             if let Some(code) = query.undecided {
-                return undecided_run(&spec.name, code, reasons);
+                return uniform(query, None, Cell::Undecided, Some(code), reasons);
             }
+            if cell_bytes.saturating_add(row_bytes) > max_cell_bytes {
+                return uniform(
+                    query,
+                    Some(screen_query::CELLS_BUDGET),
+                    Cell::Undecided,
+                    Some(screen_query::CELLS_BUDGET),
+                    reasons,
+                );
+            }
+            cell_bytes += row_bytes;
             let (analyzer, _) = built.expect("a screen answerer has its layers");
             let started = Instant::now();
-            with_query_screen(
+            let (cells, build_seconds, run_seconds, carriers, stats) = with_query_screen(
                 &analyzer.layers().layers,
                 &query.mark,
                 QueryCaps::default(),
                 |screen| {
                     let build_seconds = started.elapsed().as_secs_f64();
                     let run_started = Instant::now();
-                    let cells = tokenized
+                    let cells: Vec<(Cell, Option<u32>)> = tokenized
                         .iter()
                         .map(|t| match t {
                             Some(Tokenized::Tokens(tokens)) => {
@@ -353,16 +385,25 @@ fn run_queries(
                         })
                         .collect();
                     let stats = screen.stats();
-                    QueryRun {
-                        name: spec.name.clone(),
+                    (
                         cells,
                         build_seconds,
-                        run_seconds: run_started.elapsed().as_secs_f64(),
-                        carriers: screen.carriers(),
-                        stats: Some((stats.dstates, stats.tuples, stats.bytes)),
-                    }
+                        run_started.elapsed().as_secs_f64(),
+                        screen.carriers(),
+                        Some((stats.dstates, stats.tuples, stats.bytes)),
+                    )
                 },
-            )
+            );
+            QueryRun {
+                name: spec.name.clone(),
+                resolved: query,
+                refusal: None,
+                cells: Cells::Rows(cells),
+                build_seconds,
+                run_seconds,
+                carriers,
+                stats,
+            }
         })
         .collect()
 }
@@ -502,21 +543,20 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
         .map_or(&[][..], |a| a.layers().phonology.as_slice());
     let resolved: Vec<ResolvedQuery> = specs
         .iter()
-        .map(|spec| {
-            resolve(&grammar, phonology, spec).map_err(|e| cli_error::bad_request(e.text()))
-        })
-        .collect::<Result<_, _>>()?;
+        .map(|spec| resolve(&grammar, phonology, spec, ResolveOptions::default()))
+        .collect();
     let build_seconds = build_started.elapsed().as_secs_f64();
 
     let run_started = Instant::now();
     let mut interned = Reasons::default();
     let query_runs = run_queries(
         &specs,
-        &resolved,
+        resolved,
         &mut answerer,
         analyzer.as_ref().zip(reduced.as_ref()),
         &input.entries,
         &mut interned,
+        screen_query::MAX_CELL_BYTES,
     );
     let sink: Box<dyn Write> = match out_path {
         Some(path) => Box::new(create(path, "write")?),
@@ -533,7 +573,7 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
             RowQueries(
                 query_runs
                     .iter()
-                    .map(|run| (run.name.as_str(), run.cells[row_index].0.label()))
+                    .map(|run| (run.name.as_str(), run.cell(row_index).0.label()))
                     .collect(),
             )
         });
@@ -542,7 +582,7 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
                 query_runs
                     .iter()
                     .filter_map(|run| {
-                        run.cells[row_index]
+                        run.cell(row_index)
                             .1
                             .map(|r| (run.name.as_str(), interned.code(r)))
                     })
@@ -550,6 +590,17 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
             })
             .filter(|v| !v.is_empty())
             .map(RowReasons);
+        let uses: Vec<&str> = query_runs
+            .iter()
+            .filter(|run| run.cell(row_index).0 == Cell::Maybe)
+            .map(|run| run.name.as_str())
+            .collect();
+        let row_affected = (!query_runs.is_empty()).then(|| {
+            screen_query::affected(
+                query_runs.iter().map(|run| run.cell(row_index).0),
+                verdict == Verdict::No,
+            )
+        });
         let row = Row {
             kind: "screen-row",
             index: entry.index,
@@ -557,6 +608,8 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
             outcome: verdict.label(),
             reason: reason.as_deref(),
             queries,
+            uses,
+            affected: row_affected,
             query_reasons,
         };
         serde_json::to_writer(&mut rows, &row).map_err(|e| e.to_string())?;
@@ -645,7 +698,13 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
         })),
     });
     if let (Some(queries), Some(object)) = (queries_summary, body.as_object_mut()) {
+        let refused = query_runs.iter().filter(|run| run.refused()).count();
         object.insert("queries".to_string(), queries);
+        object.insert("queriesRefused".to_string(), json!(refused));
+        object.insert(
+            "wholeCorpus".to_string(),
+            json!(refused > 0 || refusal.is_some()),
+        );
     }
     let summary = crate::formats::stamp(body, SCREEN, &[]);
     let mut file = create(summary_path, "write summary")?;
@@ -858,5 +917,69 @@ mod tests {
             }
         }
         assert!(nos > 0, "the screen answered no for some word");
+    }
+
+    #[test]
+    fn answers_past_the_budget_are_undecided_with_a_code_never_no() {
+        let g = grammar();
+        let mut meter = BuildMeter::default_limits();
+        let (analyzer, _) = analyzer_or_refusal(&g, &mut meter);
+        let analyzer = analyzer.expect("the grammar builds");
+        let reduced = analyzer.layers().screen_layers(ReduceCaps::default());
+        let refs = reduced.refs();
+        let screen = Screen::new(&refs, ScreenCaps::default());
+        let mut answerer = Answerer::Screen {
+            grammar: &g,
+            analyzer: &analyzer,
+            screen: Box::new(screen),
+        };
+        let spec = |name: &str| QuerySpec {
+            name: name.to_string(),
+            objects: vec![pg_foma::cascade_intersect::query::QueryObject {
+                kind: "root".to_string(),
+                id: Some("le1".to_string()),
+                may_be_absent: false,
+            }],
+        };
+        let specs = vec![spec("a"), spec("b")];
+        let resolved: Vec<ResolvedQuery> = specs
+            .iter()
+            .map(|s| {
+                resolve(
+                    &g,
+                    &analyzer.layers().phonology,
+                    s,
+                    ResolveOptions::default(),
+                )
+            })
+            .collect();
+        let entries: Vec<Entry> = ["kat", "tak"]
+            .iter()
+            .enumerate()
+            .map(|(index, w)| Entry {
+                index,
+                wordform: w.to_string(),
+                count: 1,
+            })
+            .collect();
+        let mut reasons = Reasons::default();
+        // room for exactly one query's answers
+        let one_query = 2 * std::mem::size_of::<(Cell, Option<u32>)>() as u64;
+        let runs = run_queries(
+            &specs,
+            resolved,
+            &mut answerer,
+            Some((&analyzer, &reduced)),
+            &entries,
+            &mut reasons,
+            one_query,
+        );
+        assert!(runs[0].refusal.is_none());
+        assert_eq!(runs[1].refusal, Some(screen_query::CELLS_BUDGET));
+        for row in 0..2 {
+            let (cell, reason) = runs[1].cell(row);
+            assert_eq!(cell, Cell::Undecided);
+            assert_eq!(reasons.code(reason.unwrap()), screen_query::CELLS_BUDGET);
+        }
     }
 }

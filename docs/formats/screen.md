@@ -67,33 +67,81 @@ wordform falls as the list grows.
 ## Queries: `--query queries.json`
 
 `--query` asks, for every wordform and every named query, whether some HermitCrab analysis of the
-wordform may use a member of the query. The answer is one-sided like the screen's own `no`:
+wordform may use an object of the query. The answer is one-sided like the screen's own `no`:
 
-- `no`: HermitCrab has no analysis of the wordform that uses any member of the query.
+- `no`: HermitCrab has no analysis of the wordform that uses any object of the query.
 - `maybe`: nothing beyond "not excluded"; HermitCrab confirms.
 - `undecided`: the engine could not prove either; never counted as `no`.
 
-Each query is answered for every wordform on its own marked screens; a word the screen rejects is `no` unless that query's own budget ran out (`undecided`). Absent `--query`, rows and summary are
+Each followed query is answered for every wordform on its own marked screens; a word the screen rejects is `no` unless that query's own budget ran out (`undecided`). Absent `--query`, rows and summary are
 byte-identical to a run without the flag.
 
-The file is a JSON document `{"schema": "pangloss.screen-queries", "schemaVersion": 1, "queries": [...]}`.
-Each query is `{"name": "q1", "roots": [...], "rules": [...], "phonRules": [...], "compound": true}`; the
-members are ORed and at least one must be present. Ids are the grammar's authored ids: `roots` are
-lexical entry ids (a root counts when used as a head or as a compound member), `rules` are a
-morphological rule's own id attribute for any rule kind (a compounding rule named by id answers `undecided` with `construct.compounding-rule-by-id`; use `compound`, which is checked against HermitCrab), and `phonRules` are
-phonological rule ids, where "used" means the rule changed the word (a non-identity pair in that
-rule's layer). A phonological `no` assumes each rule layer's tape equals HermitCrab's intermediate form at that rule, which no gate proves per layer (#728); in a grammar that has both a deleting phonological rule and partial rules, where HermitCrab keeps deleted material for the partial rule to re-spell, every phonological query is `undecided`. On snapshot and `.fwdata` input `roots` are LexEntry guids and `rules` are the morpheme (MSA) guids. `compound` counts any non-head root and every compounding rule. Names are non-empty and
-unique, and ids are non-empty. An unknown field, an unknown id, a query with no member, a duplicate name, a wrong schema and
-more than 64 queries are each a `bad_request` raised before anything is written; there is no silent `no`.
+The file is `{"schema": "pangloss.screen-queries", "schemaVersion": 1, "queries": [...]}`. Each query is
+`{"name": "<unique, non-empty>", "objects": [{"kind": "root", "id": "<guid>", "mayBeAbsent": false}, ...]}`;
+the objects are ORed and never empty. There is no cap on the number of queries; the answers one run keeps
+are bounded (1 GiB, eight bytes per row and query), and a query past that is refused with
+`budget.query-answers`, never answered `no`. The queries are answered one after another, so screen memory is that of one query.
 
-Rows gain `queries`, an object from query name to `maybe`, `no` or `undecided`, in file order. A row with
-an undecided query also carries `queryReasons`, from query name to the reason code (the screen's own
-codes, `budget.query-build` when the marked layer passed the build budget, and
-`construct.phonology-rule-not-modelled` for a phonological rule with no layer, `construct.phonology-deletion-with-partial-rules` for any phonological query in a grammar with a deleting rule and partial rules, `budget.query-carriers` when more than 16 layers carry the query). A grammar the screen
-refuses answers every query `undecided` with the screen's reason, after the ids are checked.
+### Kinds and ids
 
-The summary gains `queries`: `max` (64) and `answered`, one object per query with `counts` and
-`tokenCounts` (`maybe`, `no`, `undecided`), `undecidedByReason`, `carrierLayers` (layers holding the
-query's arcs; zero means no derivation can use it), `buildSeconds`, `runSeconds` and the marked
-screen's `screen` table counters. The queries are answered one after another, so memory is that of one
-query, not of the file. One query holds at most 16 carrier screens (more is `undecided`, `budget.query-carriers`), and their memoised tables share one 1 GiB budget (each screen gets 1 GiB divided by its carrier count, at most the 256 MiB of a plain screen); a screen over its share answers `undecided` with `budget.screen-bytes`, never `no`. Each carrier also holds its own reduced copy of the cascade, so a query costs up to 16 cascades plus 1 GiB of tables.
+| `kind` | `id` | Marks (every match, never a subset) |
+| --- | --- | --- |
+| `root` | LexEntry GUID | each stem entry with that GUID, and every variant copy built from its stem MSAs |
+| `affix` | affix MSA GUID, or LexEntryInflType GUID | every morpheme built from that MSA (variant copies included); an inflection-type GUID marks the null affix and the variant copies of that type |
+| `compound-rule` | MoEndoCompound or MoExoCompound GUID | the rule, or both exocentric halves |
+| `compound-default` | none; an `id` is `mark.unexpected-id` | both synthesised default compounding rules |
+| `phon-rule` | phonological rule id | refused: `mark.unfollowable.phon-rule` (until #728) |
+
+Ids resolve through the source GUIDs the compiler keeps (`LexEntryDef.source_guid`,
+`MorphemeInfo.source_msa_guid` and `source_infl_type_guid`, `CompoundingRuleDef.source_guid`), never through
+engine keys. A grammar with no source GUIDs (HC XML) is addressed by its authored ids: the entry `id`, the
+morphological rule `id`, the compounding rule `id`. A phonological rule is addressed by its id in every grammar.
+Allomorph ids are never sent: mark the owning entry or affix.
+
+Kinds PanGloss knows and does not follow answer `mark.unfollowable.<name>`: `natural-class`, `environment`,
+`feature` (same names), `template` and `slot` (`template-structure`), `stratum`, `character-table` and
+`phoneme` (`alphabet`), `category` and `part-of-speech` (`category`). Any other kind is `mark.unknown-kind`; an
+unknown kind is never a `bad_request`, so a new kind needs no schema change. An object with no arc of its own
+is refused, never marked as an empty set, since an empty mark would answer `no` for words the object changes.
+
+`mayBeAbsent` applies only when the id matches nothing in any family of the grammar: the object then marks
+nothing, sound because a grammar without it has no parse using it (set it for an object added in the
+baseline or deleted in the after run). A matching id ignores the flag. An id that matches only an object of
+another kind is `mark.kind-mismatch`, flagged or not. An id that matches nothing and is not flagged is
+`mark.unknown-id`. `compound-default` is absent, with no flag, when the grammar has no default compounding rules.
+
+### Status of a query
+
+Per query the summary gives `status`:
+
+- `followed`: every object is followed or absent-and-flagged, and at least one is followed; the query marks the union.
+- `absent`: every object is absent; every row is `no` for the name.
+- `refused`: one refused object refuses the whole query, never a followed subset; every row is `undecided` for the
+  name with the refusal `code`. The run still exits 0. The codes are `mark.unknown-id`, `mark.unknown-kind`,
+  `mark.kind-mismatch`, `mark.unexpected-id`, `mark.unfollowable.<name>`, and `budget.query-answers`.
+
+A refused grammar answers every followed or absent query `undecided` with the screen's reason.
+
+### Rows and summary
+
+Rows gain, when `--query` is given:
+
+- `queries`: query name to `maybe`, `no` or `undecided`, in file order.
+- `uses`: the names that are `maybe`, in file order; absent when none.
+- `affected`: `maybe` if any query is `maybe`, else `undecided` if any is, else `no`; a row the screen answers `no` is `no`.
+- `queryReasons`: for each `undecided` query, its reason code (the screen's own codes, `budget.query-build`, `budget.query-carriers`, a refusal code, `construct.phonology-rule-not-modelled`, `construct.phonology-deletion-with-partial-rules`).
+
+A phonological `no` assumes each rule layer's tape equals HermitCrab's intermediate form at that rule, which no gate proves per layer (#728); that is why `phon-rule` is refused for now.
+
+The summary gains `queries.answered`, one object per query in file order: `name`, `status`, `code` (when refused),
+`expands` (`roots`, `rules`, `phonRules`, `layers`: what the query marked), `members` (one `{kind, id, status, code?, matched}` per
+object, `matched` counting the entries and rules the id resolved to), `counts` and `tokenCounts`, `undecidedByReason`,
+`carrierLayers` (layers holding the query's arcs), `buildSeconds`, `runSeconds` and the marked screen's `screen`
+table counters. One query holds at most 16 carrier screens (more is `undecided`, `budget.query-carriers`) whose tables share one 1 GiB
+budget; a screen over its share answers `undecided` with `budget.screen-bytes`. The summary also gains `queriesRefused`
+(count) and `wholeCorpus` (true when any query is refused or the grammar build is refused).
+
+File-level faults stay `bad_request`, raised before anything is written: bad JSON, wrong schema or version, an unknown field, a
+duplicate or empty name, empty `objects`, an object with no `kind`, an empty or missing `id` where the kind needs one, a non-boolean `mayBeAbsent`.
+
+Two runs, one per grammar (baseline and after), answer one queries file; `grammar.fingerprint` tells the summaries apart.
