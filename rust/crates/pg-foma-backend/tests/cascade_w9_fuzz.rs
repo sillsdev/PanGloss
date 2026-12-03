@@ -1577,6 +1577,22 @@ fn a_copy_above_the_buffer_cap_falls_back_to_free() {
 }
 
 #[test]
+fn a_free_copy_may_write_as_many_units_as_its_part_can_hold() {
+    // The middle part holds one to four units (780 strings, above the cap), so its copy is free and must reach four.
+    let x = w9_xml(
+        "linear",
+        &[r(
+            vec![sub(&[ONE, (1, 4), ANY], &["C0", "C1", "I:s", "C1", "C2"])],
+            1,
+        )],
+        &["takiis"],
+        &[],
+    );
+    // HC's quantifier is greedy: part 1 is `akii` and the copy is the full four units.
+    assert_eq!(proposal_of(&x, "takiisakiis"), (false, 1));
+}
+
+#[test]
 fn a_between_copy_in_a_later_stratum_reads_a_private_row() {
     for order in ["linear", "unordered"] {
         let rule = one_rule(
