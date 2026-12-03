@@ -112,7 +112,8 @@ fn the_furthest_match_wins_and_a_restored_segment_follows_the_boundary() {
         (
             include_str!("data/metathesis-match-order/reach-v12-312.xml"),
             "ataa",
-            &["PR1+R1+SU0"][..],
+            // hc.dll lists `PR1+R1+SU0`: its right-to-left swap carries the boundary between the switches ahead of the swapped segment. PanGloss keeps the boundary between them (divergence 137), so the swapped segment sits in the root and the morphs list `R1+PR1+SU0`.
+            &["R1+PR1+SU0"][..],
         ),
         (
             include_str!("data/metathesis-match-order/boundary-v12-072.xml"),
@@ -197,6 +198,23 @@ fn a_right_to_left_rule_gives_both_pairings_too() {
         ("astt", &["R2", "PRE+R2", "R3"][..]),
         ("+asa", &["PRE+R0"][..]),
         ("as+a", &[][..]),
+    ] {
+        assert_eq!(analyses(xml, word), set(expected), "{word}");
+    }
+}
+
+/// Right to left, a boundary between the two switches stays between them: `aps+t` swaps to `apt+s` and `pd` gives `at+s`. hc.dll hands the boundary to `t`'s group and moves it ahead of `t` (`ap+ts`, so `a+ts`); PanGloss gives the answer a fixed Machine gives (divergence 137, sillsdev/machine#649, #725).
+#[test]
+fn a_right_to_left_swap_keeps_a_boundary_between_the_switches() {
+    let xml = include_str!("data/metathesis-match-order/rtl-boundary-between-switches.xml");
+    for (word, expected) in [
+        ("ats", &["PRE+R0"][..]),
+        ("at+s", &["PRE+R0"][..]),
+        ("atsa", &["PRE+R2"][..]),
+        ("at+sa", &["PRE+R2"][..]),
+        ("a+ts", &[][..]),
+        ("a+tsa", &[][..]),
+        ("ast", &["PRE+R1"][..]),
     ] {
         assert_eq!(analyses(xml, word), set(expected), "{word}");
     }
