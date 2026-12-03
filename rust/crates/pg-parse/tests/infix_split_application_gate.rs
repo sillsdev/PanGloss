@@ -1,4 +1,4 @@
-//! The disjunctive candidate environments of a root are tested over the hull of one application's pieces (divergence 138), never over two roots that share an allomorph, and the answer is the same with and without an observer.
+//! A root's disjunctive candidate must also hold over the hull of one application's pieces to block it (divergence 138), never over two roots that share an allomorph, and the answer is the same with and without an observer.
 
 use pg_grammar::load;
 use pg_parse::{Morpher, ParseOptions};
@@ -74,9 +74,9 @@ fn a_split_root_is_tested_over_its_whole_span() {
 }
 
 #[test]
-fn a_candidate_that_holds_only_over_the_whole_split_root_blocks_it() {
-    // The other direction of divergence 138: `# _ #` holds on no single piece, so hc.dll parses `ginabas`; over the hull it holds and blocks gabas.
-    assert_eq!(analyses("blocks", "ginabas"), "-");
+fn a_candidate_that_holds_only_over_the_whole_split_root_does_not_block_it() {
+    // `# _ #` holds on no single piece of `ginabas`, so hc.dll parses it; the hull only licenses, it never blocks (divergence 138 awaits a ruling on machine#630).
+    assert_eq!(analyses("blocks", "ginabas"), "ROOT+INF|ginabas");
     assert_eq!(analyses("blocks", "gabas"), "-");
     assert_eq!(analyses("blocks", "gabasa"), "ROOT+SFX|gabasa");
 }

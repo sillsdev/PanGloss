@@ -1636,13 +1636,7 @@ fn attribute_morphs(
     } else {
         0
     };
-    let next_application = head
-        .morphs
-        .iter()
-        .map(|record| record.application)
-        .max()
-        .unwrap_or(0)
-        .saturating_add(1);
+    let next_application = MorphRecord::next_application(&head.morphs);
     let affix_positions: Vec<u32> = out
         .iter()
         .enumerate()

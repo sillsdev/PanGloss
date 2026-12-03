@@ -80,7 +80,7 @@ pub struct MorphRecord {
     /// How this record is anchored — see `MorphStatus` and `pg_rules::morph::attribute_morphs`'s
     /// doc comment for the C# mechanism each variant ports. `Real` for root records.
     pub status: MorphStatus,
-    /// Which application or root the record's pieces were split from, the same in every trace mode (the primary root is zero; a word never holds 255 applications, and the count saturates). Equality ignores it: it only groups pieces. A byte, so the record stays 40 bytes.
+    /// Which application or root the record's pieces were split from, the same in every trace mode (the primary root is zero; `NO_APPLICATION` marks a record minted after the ids ran out, which no other record shares). Equality ignores it: it only groups pieces. A byte, so the record stays 40 bytes.
     pub application: u8,
     /// Runtime root payload attached to this morph (never word-wide), for supplied/guessed roots.
     pub runtime_root: Option<Rc<RuntimeRoot>>,
@@ -282,6 +282,9 @@ impl MorphLayout {
     }
 }
 
+/// The `application` of a record that has no shareable identity: a word that ran out of ids keeps its per-piece checks for those records.
+pub const NO_APPLICATION: u8 = u8::MAX;
+
 impl PartialEq for MorphRecord {
     fn eq(&self, other: &Self) -> bool {
         self.allomorph == other.allomorph
@@ -297,6 +300,24 @@ impl PartialEq for MorphRecord {
 impl Eq for MorphRecord {}
 
 impl MorphRecord {
+    /// The `application` for a record minted next: one past the largest id in use, or `NO_APPLICATION` once the ids are spent.
+    pub fn next_application(morphs: &[MorphRecord]) -> u8 {
+        morphs
+            .iter()
+            .map(|record| record.application)
+            .filter(|&application| application != NO_APPLICATION)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
+    }
+
+    /// Whether `other` is a piece of the application `self` belongs to (same allomorph and a real shared identity).
+    pub fn shares_application(&self, other: &MorphRecord) -> bool {
+        self.allomorph == other.allomorph
+            && self.application != NO_APPLICATION
+            && self.application == other.application
+    }
+
     /// A record with no passed-over set (root records and hand-built test records).
     pub fn new(allomorph: AllomorphId, morpheme: MorphemeId, order: u32) -> Self {
         MorphRecord {

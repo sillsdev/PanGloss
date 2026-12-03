@@ -344,7 +344,7 @@ pub(crate) fn free_fluctuates<T>(
     (lo..hi).all(|k| eq(&allos[k], &allos[k + 1]))
 }
 
-/// The hull of the pieces of `m`'s application (records of one allomorph that share its `application`); a record that is its whole application keeps `own`, and a compound's second root is a different application.
+/// The hull of the pieces of `m`'s application, over which a candidate must also hold to block (it licenses, never blocks, where hc.dll does not) (records of one allomorph that share its `application`); a record that is its whole application, or has none (`NO_APPLICATION`), keeps `own`, and a compound's second root is a different application.
 fn application_span(
     w: &Word,
     layout: &MorphLayout,
@@ -353,7 +353,7 @@ fn application_span(
 ) -> (u32, u32) {
     let mut span = own;
     for (r, &(s, e)) in w.morphs.iter().zip(&layout.record_ranges) {
-        if r.allomorph == m.allomorph && r.application == m.application {
+        if m.shares_application(r) {
             span = (span.0.min(s), span.1.max(e));
         }
     }
@@ -1060,14 +1060,17 @@ fn allomorphs_valid_impl(
                     if free_fluctuates(allos, ci, idx as usize, root_constraints_equal) {
                         continue;
                     }
-                    if check.envs_ok(
-                        g,
-                        cand.id,
-                        &cand.environments,
-                        &w.shape,
-                        cand_start,
-                        cand_end,
-                    ) && !(cand.is_bound && distinct_count == 1)
+                    if check.envs_ok(g, cand.id, &cand.environments, &w.shape, start, end)
+                        && ((cand_start, cand_end) == (start, end)
+                            || check.envs_ok(
+                                g,
+                                cand.id,
+                                &cand.environments,
+                                &w.shape,
+                                cand_start,
+                                cand_end,
+                            ))
+                        && !(cand.is_bound && distinct_count == 1)
                         && stem_name_gate_reason(g, allos, ci, &w.syn_fs, check.stats()).is_none()
                         && allomorph_co_occurrence_ok(
                             &cand.co_occurrence,
