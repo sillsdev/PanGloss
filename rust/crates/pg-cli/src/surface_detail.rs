@@ -133,7 +133,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--stats-manifest" | "--context" | "--stats" | "--snapshot-out" | "--facts-out"
         | "--facts-context" | "--profile" | "--grammar" | "--pack" | "--policy" | "--request"
         | "--requests" | "--attested" | "--realize-map" | "--targets" | "--counts-out"
-        | "--trace-rejections" | "--project" | "--report-out" => PATH,
+        | "--trace-rejections" | "--query" | "--project" | "--report-out" => PATH,
         "--diagnostics-out" => at(PATH, Experimental),
         "--expect-json" => repeated(PATH),
         "--result-cache" => TEXT,
