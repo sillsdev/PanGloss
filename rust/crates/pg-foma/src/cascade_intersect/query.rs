@@ -11,6 +11,8 @@ use pg_grammar::model::{Grammar, MorphRuleDef, PhonRuleDef};
 /// Why a rule that exists has no marked layer; the code every word of the query then carries.
 pub const PHONOLOGY_NOT_MODELLED: &str = "construct.phonology-rule-not-modelled";
 
+/// A compounding rule named by id: no gate checks it against HermitCrab (use `compound`).
+pub const COMPOUNDING_RULE_BY_ID: &str = "construct.compounding-rule-by-id";
 /// A deleting rule beside partial rules: HermitCrab keeps the deleted material for the partial rule to re-spell, so "the rule changed the word" is not a fact about the surface pairs.
 pub const PHONOLOGY_DELETED_MATERIAL: &str = "construct.phonology-deletion-with-partial-rules";
 
@@ -22,6 +24,11 @@ fn deletes(rule: &PhonRuleDef) -> bool {
             .any(|s| s.rhs.nodes.len() < r.lhs.nodes.len()),
         PhonRuleDef::Metathesis(_) => false,
     }
+}
+
+/// A deleting rule beside partial rules breaks the per-layer tape premise (#728) for every later layer too.
+pub fn deletes_with_partial_rules(g: &Grammar) -> bool {
+    g.prules.iter().any(deletes) && has_partial_rules(g)
 }
 
 fn has_partial_rules(g: &Grammar) -> bool {
@@ -132,6 +139,9 @@ pub fn resolve(
             if rule_key(g, r).as_deref() == Some(id.as_str()) {
                 found = true;
                 mark.tags.insert(Tag::rule(i as u32));
+                if matches!(r, MorphRuleDef::Compounding(_)) {
+                    undecided = Some(COMPOUNDING_RULE_BY_ID);
+                }
             }
         }
         if !found {
@@ -155,7 +165,7 @@ pub fn resolve(
                 .collect();
             if layers_of.is_empty() {
                 undecided = Some(PHONOLOGY_NOT_MODELLED);
-            } else if deletes(r) && has_partial_rules(g) {
+            } else if deletes_with_partial_rules(g) {
                 undecided = Some(PHONOLOGY_DELETED_MATERIAL);
             }
             mark.changed_layers.extend(layers_of);

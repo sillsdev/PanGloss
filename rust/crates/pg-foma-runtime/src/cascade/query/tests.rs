@@ -68,3 +68,18 @@ fn rule_query_on_the_last_layer_is_maybe() {
     let got = with_query_screen(&ls, &spec, QueryCaps::default(), |q| q.answer(&[1]));
     assert_eq!(got, QueryAnswer::Maybe);
 }
+
+#[test]
+fn a_query_over_its_table_budget_is_undecided_never_no() {
+    let ls = layers();
+    let spec = MarkSpec {
+        changed_layers: vec![2],
+        ..MarkSpec::default()
+    };
+    let caps = QueryCaps {
+        total_table_bytes: 1,
+        ..QueryCaps::default()
+    };
+    let got = with_query_screen(&ls, &spec, caps, |q| q.answer(&[1]));
+    assert!(matches!(got, QueryAnswer::Undecided(_)), "{got:?}");
+}

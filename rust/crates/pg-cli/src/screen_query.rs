@@ -82,11 +82,14 @@ fn strings(query: &str, field: &str, value: Option<&Value>) -> Result<Vec<String
     items
         .iter()
         .map(|item| {
-            item.as_str().map(str::to_string).ok_or_else(|| {
-                bad(format!(
-                    "query `{query}`: `{field}` must hold only id strings"
-                ))
-            })
+            item.as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+                .ok_or_else(|| {
+                    bad(format!(
+                        "query `{query}`: `{field}` must hold only non-empty id strings"
+                    ))
+                })
         })
         .collect()
 }

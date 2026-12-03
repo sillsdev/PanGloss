@@ -9,7 +9,7 @@ use cascade_fuzz::alphabet::Alphabet;
 use cascade_fuzz::features::Feature;
 use cascade_fuzz::gen::{generate, AlphabetKind, Generated, Plan};
 use cascade_fuzz::hc;
-use pg_foma::cascade_intersect::query::{resolve, QuerySpec};
+use pg_foma::cascade_intersect::query::{deletes_with_partial_rules, resolve, QuerySpec};
 use pg_foma::cascade_intersect::{build_cascade, check_all};
 use pg_foma_runtime::cascade::analyzer::CascadeLayers;
 use pg_foma_runtime::cascade::layer::MarkFault;
@@ -654,6 +654,51 @@ fn phonological_rule_queries_miss_no_conformance_derivation() {
     assert!(
         changed_words > 20,
         "the gate saw too few changed words: {changed_words}"
+    );
+}
+
+/// A deleting rule beside partial rules breaks the per-layer tape premise for every later layer too (#728), so every phonological query of such a grammar is undecided.
+#[test]
+fn every_phonological_query_is_undecided_where_a_deleting_rule_meets_partial_rules() {
+    let (mut guarded, mut queries) = (0u64, 0u64);
+    for fixture in pg_conformance_fixtures::discover() {
+        let Ok(loaded) = pg_grammar::load(&fixture.load_grammar_xml()) else {
+            continue;
+        };
+        if !deletes_with_partial_rules(&loaded) {
+            continue;
+        }
+        let mut meter = BuildMeter::default_limits();
+        let Ok((layers, _)) = build_cascade(&loaded, false, &mut meter) else {
+            continue;
+        };
+        guarded += 1;
+        for r in &loaded.prules {
+            let id = match r {
+                PhonRuleDef::Rewrite(r) => r.xml_id.clone(),
+                PhonRuleDef::Metathesis(m) => m.xml_id.clone(),
+            };
+            let spec = QuerySpec {
+                name: id.clone(),
+                phon_rules: vec![id],
+                ..QuerySpec::default()
+            };
+            let resolved = resolve(&loaded, &layers.phonology, &spec).unwrap();
+            assert!(
+                resolved.undecided.is_some(),
+                "{} {}",
+                fixture.label(),
+                spec.name
+            );
+            queries += 1;
+        }
+    }
+    println!(
+        "grammars with a deleting rule and partial rules {guarded}, phonological queries {queries}"
+    );
+    assert!(
+        guarded > 0,
+        "no conformance grammar pairs a deleting rule with partial rules"
     );
 }
 

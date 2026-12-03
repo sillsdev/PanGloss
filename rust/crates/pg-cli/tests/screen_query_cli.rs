@@ -160,6 +160,10 @@ fn malformed_query_files_are_refused_by_name() {
             "two queries are named",
         ),
         (queries(json!(many)), "at most 64"),
+        (
+            queries(json!([{"name": "q", "roots": [""]}])),
+            "non-empty id",
+        ),
         ("{\"queries\": []}".to_string(), "schema"),
         ("not json".to_string(), "not JSON"),
     ];

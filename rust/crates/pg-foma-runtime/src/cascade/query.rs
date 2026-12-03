@@ -43,6 +43,8 @@ pub enum QueryReason {
     Screen(ScreenReason),
     /// Building the marked layer passed the build budget.
     Build,
+    /// More layers carry the query than [`MAX_CARRIERS`] allows.
+    Carriers,
 }
 
 impl QueryReason {
@@ -50,6 +52,7 @@ impl QueryReason {
         match self {
             QueryReason::Screen(r) => r.code(),
             QueryReason::Build => "budget.query-build",
+            QueryReason::Carriers => "budget.query-carriers",
         }
     }
 }
@@ -62,11 +65,30 @@ pub enum QueryAnswer {
     Undecided(QueryReason),
 }
 
-/// Bounds on building and running one query.
-#[derive(Clone, Copy, Debug, Default)]
+/// Most layers one query may mark; more answers `undecided` (`budget.query-carriers`).
+pub const MAX_CARRIERS: usize = 16;
+
+/// Accounted table bytes one query may hold across all its carrier screens.
+pub const TOTAL_TABLE_BYTES: u64 = 1 << 30;
+
+/// Bounds on building and running one query. Each carrier screen gets the smaller of
+/// `screen.max_bytes` and `total_table_bytes` divided by the carrier count, so a query's tables
+/// stay within `total_table_bytes`; its reduced stacks are at most [`MAX_CARRIERS`] copies of the cascade.
+#[derive(Clone, Copy, Debug)]
 pub struct QueryCaps {
     pub reduce: ReduceCaps,
     pub screen: ScreenCaps,
+    pub total_table_bytes: u64,
+}
+
+impl Default for QueryCaps {
+    fn default() -> Self {
+        QueryCaps {
+            reduce: ReduceCaps::default(),
+            screen: ScreenCaps::default(),
+            total_table_bytes: TOTAL_TABLE_BYTES,
+        }
+    }
 }
 
 /// The running screens of one query.
@@ -149,6 +171,18 @@ pub fn with_query_screen_fault<R>(
             Err(_) => refused = Some(QueryReason::Build),
         }
     }
+    if marked.len() > MAX_CARRIERS && refused.is_none() {
+        refused = Some(QueryReason::Carriers);
+    }
+    if refused.is_some() {
+        marked.clear();
+    }
+    let mut screen_caps = caps.screen;
+    if !marked.is_empty() {
+        screen_caps.max_bytes = screen_caps
+            .max_bytes
+            .min(caps.total_table_bytes / marked.len() as u64);
+    }
     // Reduce each whole source stack: composition shortens it, so source indices do not apply.
     let sources: Vec<Vec<NfaLayer>> = marked
         .into_iter()
@@ -163,7 +197,7 @@ pub fn with_query_screen_fault<R>(
         .map(|stack| ScreenLayers::build(stack, caps.reduce))
         .collect();
     let stacks: Vec<Vec<&dyn Layer>> = reduced.iter().map(ScreenLayers::refs).collect();
-    let screens: Vec<Screen<'_>> = stacks.iter().map(|s| Screen::new(s, caps.screen)).collect();
+    let screens: Vec<Screen<'_>> = stacks.iter().map(|s| Screen::new(s, screen_caps)).collect();
     let mut qs = QueryScreen { screens, refused };
     f(&mut qs)
 }
