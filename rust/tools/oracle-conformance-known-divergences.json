@@ -67,8 +67,8 @@
     {
       "fixture": "edge-cases/metathesis-deletion-restores-segment-between-switches-rtl",
       "kind": "forward-synthesis",
-      "reason": "6/12 word(s) mismatched: ats: expected [PRE+R0|at+?s] got [PRE+R0|a+?ts]; at+s: expected [PRE+R0|at+?s] got []; atsa: expected [PRE+R2|at+?sa] got [PRE+R2|a+?tsa]; at+sa: expected [PRE+R2|at+?sa] got []; a+ts: expected [] got [PRE+R0|a+?ts]; a+tsa: expected [] got [PRE+R2|a+?tsa]",
-      "note": "Divergence 137 / sillsdev/machine#649 / PanGloss #725: right to left, hc.dll hands the skipped boundary between the switches to the first switch matched and moves it ahead of the swap, so it parses a+?ts and gives at+s no parse; the rows are the answers a fixed Machine gives (forward synthesis, as hc.dll's own GenerateWords for the left-to-right case). Reason text derived from the fieldworks-parser-conformance#109 rows (sillsdev/machine d492d100), not re-measured. Remove when machine#649 lands and the oracle pin moves."
+      "reason": "6/12 word(s) mismatched: ats: expected [PRE+R0|at+?s] got [PRE+R0|a+?ts]; at+s: expected [PRE+R0|at+?s] got []; atsa: expected [PRE+R2|at+?sa] got [PRE+R2|a+?tsa]; at+sa: expected [PRE+R2|at+?sa] got []; a+ts: expected [] got [PRE+R0|a+?ts]; and 1 more",
+      "note": "Divergence 137 / sillsdev/machine#649 / PanGloss #725: right to left, hc.dll hands the skipped boundary between the switches to the first switch matched and moves it ahead of the swap, so it parses a+?ts and gives at+s no parse; the rows are the answers a fixed Machine gives (forward synthesis, as hc.dll's own GenerateWords for the left-to-right case). Reason text measured with the pinned hc-conformance (sillsdev/machine d492d100). Remove when machine#649 lands and the oracle pin moves."
     }
   ],
   "evidence_measured_date": "2026-09-30",
@@ -265,6 +265,30 @@
       "pangloss": "[]",
       "divergence": "137",
       "note": "The suite row is the reference's: hc.dll hands a skipped boundary between the switches to the first switch matched and moves it ahead of the swap (sillsdev/machine#649); PanGloss keeps it between them, the answer a fixed Machine gives (owner 2026-12-02, #725, divergence 137). Delete when machine#649 lands and the suite row is flipped."
+    },
+    {
+      "fixture": "edge-cases/metathesis-boundary-context-left-right-to-left",
+      "word": "ats",
+      "upstream": "[\"PRE_left-right-to-left+Z_left-right-to-left|at+?s\"]",
+      "pangloss": "[\"PRE_left-right-to-left+Z_left-right-to-left|a+?ts\"]",
+      "divergence": "137",
+      "note": "The suite row is the reference's: hc.dll gives a skipped boundary between the context node and the earlier switch to that switch's group, so the swap carries it behind the swapped segment (sillsdev/machine#649); PanGloss leaves it ahead of the pair, the answer a fixed Machine gives and hc.dll's own left-to-right control gives (owner 2026-12-02, #725, divergence 137). Delete when machine#649 lands and the suite row is flipped."
+    },
+    {
+      "fixture": "edge-cases/metathesis-boundary-context-left-right-to-left",
+      "word": "at+s",
+      "upstream": "[\"PRE_left-right-to-left+Z_left-right-to-left|at+?s\"]",
+      "pangloss": "[]",
+      "divergence": "137",
+      "note": "The suite row is the reference's: hc.dll gives a skipped boundary between the context node and the earlier switch to that switch's group, so the swap carries it behind the swapped segment (sillsdev/machine#649); PanGloss leaves it ahead of the pair, the answer a fixed Machine gives and hc.dll's own left-to-right control gives (owner 2026-12-02, #725, divergence 137). Delete when machine#649 lands and the suite row is flipped."
+    },
+    {
+      "fixture": "edge-cases/metathesis-boundary-context-left-right-to-left",
+      "word": "a+ts",
+      "upstream": "[]",
+      "pangloss": "[\"PRE_left-right-to-left+Z_left-right-to-left|a+?ts\"]",
+      "divergence": "137",
+      "note": "The suite row is the reference's: hc.dll gives a skipped boundary between the context node and the earlier switch to that switch's group, so the swap carries it behind the swapped segment (sillsdev/machine#649); PanGloss leaves it ahead of the pair, the answer a fixed Machine gives and hc.dll's own left-to-right control gives (owner 2026-12-02, #725, divergence 137). Delete when machine#649 lands and the suite row is flipped."
     }
   ]
 }
