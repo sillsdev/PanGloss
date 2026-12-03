@@ -33,8 +33,10 @@ jobs:
   # protection, so the jobs below skip on `code != true` instead of the workflow using `paths-ignore`
   # (a workflow that never starts leaves its required checks pending forever).
   # Fail closed: a skipped job counts as passing, so every required job below runs in full when this job
-  # fails or is cancelled (its result is not `success` and not the draft `skipped`), and in the merge
-  # queue it never reads this job's outputs. Only a draft pull request (changes skipped) skips everything.
+  # fails or is cancelled (its result is not `success` and not the draft `skipped`). Only a draft pull request
+  # (changes skipped) skips everything. A docs-only diff skips the Rust jobs in a pull request AND in the merge
+  # queue (rule `docs-only` in rust/tools/ci-preflight.py, which logs the rule and matched paths behind each skip;
+  # nightly.yml runs the full suite on main as the net). If the file list is unavailable the queue runs everything.
   changes:
     name: changes
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true }}
@@ -48,6 +50,12 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      lint: ${{ steps.filter.outputs.lint }}
+      test: ${{ steps.filter.outputs.test }}
+      containment: ${{ steps.filter.outputs.containment }}
+      wasm: ${{ steps.filter.outputs.wasm }}
+      scope: ${{ steps.filter.outputs.scope }}
+      skip_reason: ${{ steps.filter.outputs.skip_reason }}
       windows: ${{ steps.filter.outputs.windows }}
       fst: ${{ steps.filter.outputs.fst }}
       conformance: ${{ steps.filter.outputs.conformance }}
@@ -56,6 +64,7 @@ jobs:
         with:
           sparse-checkout: |
             rust/
+            .github/
           sparse-checkout-cone-mode: false
       - id: filter
         shell: bash
@@ -88,23 +97,25 @@ jobs:
               files=""
             fi
           fi
+          # The preflight script decides the scope and logs the rule and matched paths behind every skip. Docs-only
+          # (ci-preflight.py `docs-only`) skips every job, in the merge queue too; a failure here fails the job and
+          # so runs everything.
+          python3 -I rust/tools/ci-preflight.py --self-test
+          python3 -I rust/tools/test_ci_preflight.py
+          scope=all; skip_reason=""
+          lint=true; test=true; containment=true; wasm=true
           if [[ -n "$files" ]]; then
-            code=false
-            while IFS= read -r f; do
-              # Docs-only means every changed path is prose: a .md file outside rust/ or a top-level
-              # LICENSE*. Other files under docs/ (tests include_str! docs/divergences/evidence/**)
-              # and .md under rust/ (make_report_golden.md) are code. The .md files that tests read
-              # are code too: CLAUDE.md and .claude/ (agent_docs_resolve_gate, build_command_contract),
-              # docs/divergences/ (divergence_catalogue_gate), docs/diagnostics/ and
-              # docs/grammar-diagnostics-reference.md (pg-grammar help paths), docs/fst-plan/ and
-              # docs/research/subrecipes/ (pg-foma-backend contracts), docs/formats/ and
-              # docs/grammar-facts-format.md (pg-facts).
-              case "$f" in
-                rust/*|CLAUDE.md|AGENTS.md|.claude/*|docs/divergences/*|docs/diagnostics/*|docs/fst-plan/*|docs/research/subrecipes/*|docs/formats/*|docs/grammar-facts-format.md|docs/grammar-diagnostics-reference.md) code=true; echo "code change: $f"; break ;;
-                *.md|LICENSE*) ;;
-                *) code=true; echo "code change: $f"; break ;;
-              esac
-            done <<< "$files"
+            decision=$(python3 -I rust/tools/ci-preflight.py <<< "$files")
+            scope=$(sed -n 's/^scope=//p' <<< "$decision")
+            skip_reason=$(sed -n 's/^skip_reason=//p' <<< "$decision")
+            if [[ "$scope" == docs-only ]]; then
+              code=false
+              lint=false; test=false; containment=false; wasm=false
+            fi
+            {
+              echo "### CI preflight"
+              echo "scope: \`$scope\`${skip_reason:+, skipped: $skip_reason}"
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
           # Windows, FST and the conformance step are the slow or separable gates. A pull request runs each
           # only when its diff can reach it. The merge queue (and any run whose file list is unavailable)
@@ -172,7 +183,15 @@ jobs:
           if [[ "$EVENT" == pull_request && "$code" == true && -n "$files" ]]; then
             conformance=$(python3 -I rust/tools/ci-conformance-needed.py <<< "$files")
           fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
+          {
+            echo "code=$code"
+            echo "lint=$lint"
+            echo "test=$test"
+            echo "containment=$containment"
+            echo "wasm=$wasm"
+            echo "scope=$scope"
+            echo "skip_reason=$skip_reason"
+          } >> "$GITHUB_OUTPUT"
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
           echo "fst=$fst" >> "$GITHUB_OUTPUT"
           echo "conformance=$conformance" >> "$GITHUB_OUTPUT"
@@ -187,13 +206,16 @@ jobs:
     uses: ./.github/workflows/rust-gates.yml
     with:
       timeout_minutes: 360
-      run_gates: ${{ github.event_name == 'merge_group' || needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.code == 'true' }}
-      run_fst: ${{ github.event_name == 'merge_group' || needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.fst == 'true' }}
-      run_conformance: ${{ github.event_name == 'merge_group' || needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.conformance == 'true' }}
+      run_gates: ${{ needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.code == 'true' }}
+      run_lint: ${{ needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.lint == 'true' }}
+      run_test: ${{ needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.test == 'true' }}
+      run_fst: ${{ needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.fst == 'true' }}
+      run_conformance: ${{ needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.conformance == 'true' }}
+      skip_reason: ${{ needs.changes.outputs.skip_reason }}
 
   linux-containment:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name == 'merge_group' || needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.code == 'true') }}
+    if: ${{ !cancelled() && (needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.containment == 'true') }}
     name: Linux containment (required)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -216,7 +238,7 @@ jobs:
 
   wasm-js-smoke:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name == 'merge_group' || needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.code == 'true') }}
+    if: ${{ !cancelled() && (needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.wasm == 'true') }}
     name: HC-only WASM JS smoke (required)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -251,11 +273,63 @@ jobs:
     permissions:
       contents: read
 
+  # Every required job above skips when the diff cannot reach it, and GitHub counts a skipped job as passing. This job
+  # makes the decision deliberate: it runs always, names each skip and its rule, and fails when a job the preflight
+  # selected did not succeed or a job it did not select ran anyway. Its own name is not a required check; add it to
+  # the ruleset to make the decision binding.
+  selection-verdict:
+    name: CI selection verdict
+    needs: [changes, gates, linux-containment, wasm-js-smoke, windows]
+    if: ${{ always() && needs.changes.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    defaults:
+      run:
+        working-directory: .
+        shell: bash
+    steps:
+      - name: Selected jobs passed; skipped jobs were skipped by a named rule
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          SCOPE: ${{ needs.changes.outputs.scope }}
+          REASON: ${{ needs.changes.outputs.skip_reason }}
+          CODE: ${{ needs.changes.outputs.code }}
+          CONTAINMENT: ${{ needs.changes.outputs.containment }}
+          WASM: ${{ needs.changes.outputs.wasm }}
+          R_GATES: ${{ needs.gates.result }}
+          R_CONTAINMENT: ${{ needs.linux-containment.result }}
+          R_WASM: ${{ needs.wasm-js-smoke.result }}
+          R_WINDOWS: ${{ needs.windows.result }}
+        run: |
+          set -u
+          echo "changes: $CHANGES, scope=${SCOPE:-n/a}, ${REASON:-nothing skipped by rule}"
+          bad=0
+          # Fail closed: a failed or cancelled changes job ran everything, so every job must have succeeded.
+          if [[ "$CHANGES" != success ]]; then CODE=true; CONTAINMENT=true; WASM=true; fi
+          check() { # name result selected
+            local name=$1 result=$2 selected=$3
+            if [[ "$selected" == true ]]; then
+              if [[ "$result" != success ]]; then echo "::error::$name was selected but its result is $result"; bad=1; else echo "ok: $name ran and succeeded"; fi
+            else
+              if [[ "$result" != skipped ]]; then echo "::error::$name was not selected ($REASON) but its result is $result"; bad=1; else echo "skipped: $name ($REASON)"; fi
+            fi
+          }
+          check "Linux containment" "$R_CONTAINMENT" "$CONTAINMENT"
+          check "HC-only WASM JS smoke" "$R_WASM" "$WASM"
+          if [[ "$CODE" == true ]]; then
+            [[ "$R_GATES" == success ]] && echo "ok: gates ran and succeeded" || { echo "::error::gates result is $R_GATES"; bad=1; }
+          else
+            echo "skipped: lint, build + test, FST, conformance ($REASON); the gates workflow reports each job as skipped"
+          fi
+          [[ "$R_WINDOWS" == success ]] || { echo "::error::Windows aggregate is $R_WINDOWS"; bad=1; }
+          exit $bad
+
   # A called workflow's check is named "<caller> / <callee>", which is not the required check name. This job keeps
   # the required name, passes when the Windows gates were skipped by the path filter, and fails when they failed.
   # It must run when its need is skipped (`!cancelled()`), or the required check would never report.
   windows:
-    needs: windows-gates
+    needs: [changes, windows-gates]
     # always(), not !cancelled(): a cancelled run must fail this check closed (RESULT is then `cancelled`).
     if: ${{ always() }}
     name: Windows clippy, build, tool + hard-link tests (required)
@@ -271,6 +345,12 @@ jobs:
       - name: Windows gates passed or were not selected
         env:
           RESULT: ${{ needs.windows-gates.result }}
+          SCOPE: ${{ needs.changes.outputs.scope }}
+          REASON: ${{ needs.changes.outputs.skip_reason }}
         run: |
           echo "windows-gates: $RESULT"
+          if [[ "$RESULT" == skipped ]]; then
+            # A skipped job counts as passing; say why, so a skip is never silent.
+            echo "skipped: Windows gates (${REASON:-path filter, scope ${SCOPE:-draft}}); see the changes job log for the matched paths"
+          fi
           [[ "$RESULT" == success || "$RESULT" == skipped ]]
