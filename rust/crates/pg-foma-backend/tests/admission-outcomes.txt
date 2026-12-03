@@ -206,6 +206,7 @@ staging:edge-cases/loader-default-symbol	TunedSurfaceProbed	refused
 staging:edge-cases/loader-isactive	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/loader-isactive-breadth	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/metathesis-boundary-between-switches-root	TunedSurfaceProbed	refused
+staging:edge-cases/metathesis-deletion-restores-segment-between-switches-rtl	TunedSurfaceProbed	refused
 staging:edge-cases/metathesis-featureless-phonemes	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/metathesis-middle-context	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/metathesis-reversed-switch-order	TunedSurfaceProbed	refused

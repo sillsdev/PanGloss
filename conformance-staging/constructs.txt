@@ -15,3 +15,5 @@ MorphologicalRule
 # The two staged #735 simultaneous-overlap cases (fpc#111) tag child labels that only the suite at or after fpc 0f345c23 lists; drop these rows when the pin reaches it.
 RewriteRule Simultaneous > insertion subrules at one gap
 RewriteRule Simultaneous > subrules changing different features
+# The staged right-to-left metathesis deletion case (PanGloss#725) tags a child label that only a suite pin covering fpc#113 lists; drop this row when the pin reaches it.
+MetathesisRule > right-to-left application > deletion restores a segment between the switches

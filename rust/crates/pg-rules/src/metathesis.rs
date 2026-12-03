@@ -119,6 +119,21 @@ struct CompiledSwitchPattern {
     switches: (usize, usize),
 }
 
+impl CompiledSwitchPattern {
+    /// Whether pattern node `i` is one of the two switches.
+    fn is_switch(&self, i: usize) -> bool {
+        i == self.switches.0 || i == self.switches.1
+    }
+
+    /// Whether pattern nodes `a` and `b` are the two switches, in either order.
+    fn switch_pair_is(&self, a: usize, b: usize) -> bool {
+        a != b
+            && [a, b]
+                .iter()
+                .all(|&i| i == self.switches.0 || i == self.switches.1)
+    }
+}
+
 /// Compile `pattern`, wrapping the compiled nodes at `left_idx`/`right_idx` in named capture groups so `match_candidates` can recover their matched spans; a `RightToLeft` pattern's nodes and anchors must be given to the compiler in physically-reversed order, since traversal index 0 is the physically last segment.
 /// See docs/research/pg-rules-metathesis-design-notes.md for the verified direction-handling rationale.
 fn compile_switch_pattern(
@@ -651,6 +666,21 @@ fn switch_groups(
                     owner[n] = Some(p);
                     last = Some(p);
                     next += 1;
+                }
+                // Right to left, a boundary between the two switches belongs to the switch matched after it, the physically earlier one: hc.dll hands it to the one matched before it, which drags the boundary ahead of the swapped segments (`aps+t` becomes `ap+ts`), and a fixed Machine keeps it between them (`apt+s`, sillsdev/machine#649, divergence 137).
+                Some(p)
+                    if pattern.right_to_left
+                        && last.is_some_and(|l| pattern.switch_pair_is(l, p)) =>
+                {
+                    owner[n] = Some(p)
+                }
+                // Right to left, a boundary between the earlier switch and a context node before both switches joins no group: hc.dll gives it to the switch matched before it, so `a+st` under `a _ [s t]` swaps to `at+s`, and a fixed Machine leaves it ahead of the pair (`a+ts`, sillsdev/machine#649, divergence 137).
+                Some(p)
+                    if pattern.right_to_left
+                        && last.is_some_and(|l| pattern.is_switch(l))
+                        && p < pattern.switches.0.min(pattern.switches.1) =>
+                {
+                    owner[n] = None
                 }
                 // Before the first pattern node nothing has been matched, so the node joins no group.
                 _ => owner[n] = last,

@@ -1,0 +1,97 @@
+# The right-to-left variant of edge-cases/metathesis-deletion-restores-segment-between-switches: the same grammar, with
+# pr1 rightToLeftIterative. Rows are the INTENDED answers (PanGloss #725, owner decision 2026-12-02: on a confirmed
+# hc.dll defect PanGloss gives the answer a fixed Machine gives), which are the forward synthesis of the grammar
+# (Machine's GenerateWords: PRE+R0 -> aps+t -> pr1 -> apt+s -> pd -> at+s). hc.dll's right-to-left traversal meets t,
+# then steps over the boundary, so the skipped boundary joins t's capture (TraversalMethodBase.Advance) and
+# MoveNodesAfter turns aps+t into ap+ts: hc.dll parses ats and atsa as a+?ts and a+?tsa, and gives no parse to at+s,
+# at+sa (sillsdev/machine#649). The upstream case is sillsdev/fieldworks-parser-conformance#109; its rows are hc.dll's.
+language: MetathesisDeletionRestoresSegmentBetweenSwitchesRtl
+inspired_by: ["synthetic probe (not modeling any real language)"]
+sources:
+  - "sillsdev/machine#649"
+  - "sillsdev/PanGloss#725"
+requires: [phonology]
+words:
+  - word: "t"
+    note: >-
+      Roots t and pt alone: pd deletes the p of pt, and with no prefix there is no s to swap with.
+    parses:
+      - signature: "R0|t"
+        rules: [pd]
+        exercises: ["RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"]
+      - signature: "R1|t"
+        rules: [pd]
+        exercises: ["RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"]
+  - word: "ta"
+    note: >-
+      Root tap alone: pd deletes its p; control for the root PRE+R2 builds on.
+    parses:
+      - signature: "R2|ta"
+        rules: [pd]
+        exercises: ["RewriteRule Iterative (epenthesis/deletion/feature/expansion/merge)"]
+  - word: "ats"
+    note: >-
+      Prefix aps+ then root t, applied right to left: pr1 swaps s and t across the boundary and pd deletes p (apt+s, then at+s). hc.dll gives a+?ts (sillsdev/machine#649); the intended answer has the boundary between t and s.
+    parses:
+      - signature: "PRE+R0|at+?s"
+        rules: [PRE, pd, pr1]
+        exercises: ["MetathesisRule > right-to-left application > deletion restores a segment between the switches"]
+  - word: "at+s"
+    note: >-
+      The same surface with the boundary between t and s. hc.dll gives no parse (sillsdev/machine#649).
+    parses:
+      - signature: "PRE+R0|at+?s"
+        rules: [PRE, pd, pr1]
+        exercises: ["MetathesisRule > right-to-left application > deletion restores a segment between the switches"]
+  - word: "atsa"
+    note: >-
+      Prefix aps+ then root tap, applied right to left: the restored p again sits between the switches. hc.dll gives a+?tsa (sillsdev/machine#649).
+    parses:
+      - signature: "PRE+R2|at+?sa"
+        rules: [PRE, pd, pr1]
+        exercises: ["MetathesisRule > right-to-left application > deletion restores a segment between the switches"]
+  - word: "at+sa"
+    note: >-
+      The same surface with the boundary between t and s. hc.dll gives no parse (sillsdev/machine#649).
+    parses:
+      - signature: "PRE+R2|at+?sa"
+        rules: [PRE, pd, pr1]
+        exercises: ["MetathesisRule > right-to-left application > deletion restores a segment between the switches"]
+  - word: "ast"
+    note: >-
+      Prefix aps+ then root pt: p separates s and t, so pr1 changes nothing in synthesis; pd deletes both p's (as+t). Control that both engines agree on.
+    parses:
+      - signature: "PRE+R1|as+?t"
+        rules: [PRE, pd, pr1]
+    exercises:
+      - "MetathesisRule > interaction with a rewrite rule"
+  - word: "as+t"
+    note: >-
+      The same surface with the boundary written.
+    parses:
+      - signature: "PRE+R1|as+?t"
+        rules: [PRE, pd, pr1]
+    exercises:
+      - "MetathesisRule > interaction with a rewrite rule"
+  - word: "p"
+    note: >-
+      pd deletes every p, so no word surfaces with one.
+    expect_fail: true
+    exercises:
+      - "MetathesisRule > interaction with a rewrite rule"
+  - word: "atap"
+    note: >-
+      The unswapped, undeleted shape of PRE+R2 cannot surface: pr1 and pd are obligatory.
+    expect_fail: true
+    exercises:
+      - "MetathesisRule > interaction with a rewrite rule"
+  - word: "a+ts"
+    note: >-
+      The boundary before t, where hc.dll puts it. The synthesis never produces it (the boundary stays between the switches), so the intended answer is no parse (sillsdev/machine#649).
+    expect_fail: true
+    exercises: ["MetathesisRule > right-to-left application > deletion restores a segment between the switches"]
+  - word: "a+tsa"
+    note: >-
+      The boundary before t, for PRE+R2: no parse, as a+ts (sillsdev/machine#649).
+    expect_fail: true
+    exercises: ["MetathesisRule > right-to-left application > deletion restores a segment between the switches"]
