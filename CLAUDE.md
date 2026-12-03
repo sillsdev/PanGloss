@@ -184,7 +184,7 @@ fetch on its own. `HC_CONFORMANCE_SUITE=<path>` points every consumer at a local
 check. `pg.ps1` never initializes `machine`; only `rust/tools/run-conformance.sh` needs it (CI checks it
 out). Move the suite pin by editing `conformance.commit` to a full SHA that is on the suite's `main`,
 then running `pwsh rust/tools/conformance.ps1`.
-If the new pin has a `reference-defect` row PanGloss does not yet answer as intended, add it to `PENDING_REFERENCE_DEFECT_ROWS` in `rust/crates/pg-parse/tests/conformance_fixtures_gate.rs`, naming its PanGloss issue; the gate fails on a listed row once PanGloss answers it, and the fixing PR removes the entry and adds the row's case to a divergence entry's `Reference-defect rows:` line. Never add a `pangloss_expectations` row for a word that has a row.
+If the new pin has a `reference-defect` row PanGloss does not yet answer as intended, add it to `PENDING_REFERENCE_DEFECT_ROWS` in `rust/crates/pg-parse/tests/conformance_fixtures_gate.rs`, naming its PanGloss issue; the entry pins PanGloss's exact current wrong answer, so a different wrong answer also fails, and the gate fails on a listed row once PanGloss answers it. The fixing PR removes the entry, adds the fixture ID to `rust/tools/known-conformance-divergences.txt` (PanGloss then differs from `words.yaml`, which the C# driver still grades), and adds the row's case to a divergence entry's `Reference-defect rows:` line. Never add a `pangloss_expectations` row for a word that has a row.
 
 ## Releases
 

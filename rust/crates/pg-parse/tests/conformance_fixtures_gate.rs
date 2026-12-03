@@ -10,21 +10,46 @@ use pg_conformance_fixtures::{
 };
 use pg_parse::Morpher;
 
-/// Reference-defect rows (`case word`, issue) PanGloss does not yet answer as intended (ADR 0011); each is a known gap whose mismatch the gate tolerates only while PanGloss still gets it wrong, so an entry cannot go stale. The fixing PR removes its entries.
-const PENDING_REFERENCE_DEFECT_ROWS: &[(&str, &str)] = &[
+/// A reference-defect row PanGloss does not yet answer as intended (ADR 0011): the `case word` key, the exact wrong answer it gives today (the gate's rendering of its analyses), and the issue that fixes it.
+type PendingRow = (&'static str, &'static str, &'static str);
+
+/// Known gaps. The gate tolerates a listed row's mismatch only while PanGloss gives exactly the pinned wrong answer, so a regression to a different wrong answer fails, and an entry fails once PanGloss answers the row. The fixing PR removes its entry and, because PanGloss then differs from `words.yaml`, adds the fixture to `known-conformance-divergences.txt`.
+const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[
     (
         "edge-cases/infix-split-root-allomorph-environment ginabas",
+        "[]",
         "PanGloss#782 (machine#630)",
     ),
     (
         "edge-cases/metathesis-middle-context-restored-optional asa",
+        "[]",
         "PanGloss#763",
     ),
     (
         "edge-cases/metathesis-middle-context-restored-optional +asa",
+        "[]",
         "PanGloss#763",
     ),
 ];
+
+/// Whether the pending list tolerates `got` as the wrong answer of the row `key`.
+fn pending_tolerates(pending: &[PendingRow], key: &str, got: &str) -> bool {
+    pending.iter().any(|(k, g, _)| *k == key && *g == got)
+}
+
+/// Pending entries that no longer earn their place: one naming no graded row (a typo, or a closed row), and one whose row PanGloss now answers as intended.
+fn pending_violations(pending: &[PendingRow], graded: &[GradedRow]) -> Vec<String> {
+    pending
+        .iter()
+        .filter_map(|(key, _, _)| match graded.iter().find(|g| g.key == *key) {
+            None => Some(format!("{key}: names no graded row")),
+            Some(g) if g.answered_as_intended => {
+                Some(format!("{key}: PanGloss now answers it as intended"))
+            }
+            Some(_) => None,
+        })
+        .collect()
+}
 
 /// Lexical entries looked up while analysing `word`, by authored id.
 fn looked_up_entries(grammar: &pg_grammar_model::model::Grammar, word: &str) -> Vec<String> {
@@ -292,6 +317,8 @@ struct GradedRow {
     key: String,
     reference: String,
     answered_as_intended: bool,
+    /// What PanGloss gave instead, as the gate renders it, when it did not answer as intended.
+    wrong_answer: Option<String>,
 }
 
 /// What one replay of every discovered fixture found.
@@ -306,6 +333,7 @@ struct GradedRun {
 #[allow(clippy::print_stderr)]
 fn run_gate(
     reference_defects: &[pg_conformance_fixtures::ReferenceDefectRow],
+    pending: &[PendingRow],
     only: Option<&str>,
 ) -> GradedRun {
     let fixtures: Vec<_> = discover()
@@ -322,6 +350,7 @@ fn run_gate(
     let mut used = vec![false; expectations.len()];
     let mut graded = vec![false; reference_defects.len()];
     let mut answered = vec![false; reference_defects.len()];
+    let mut wrong_answer: Vec<Option<String>> = vec![None; reference_defects.len()];
     let mut replayed_cases = std::collections::BTreeSet::new();
     let mut total_checked = 0usize;
     let mut total_skipped_fixtures = 0usize;
@@ -360,10 +389,8 @@ fn run_gate(
                     // Graded on `intended`: a mismatch is PanGloss giving something else, unless the row is listed as a known gap.
                     let i = row_index(&mismatch.word).expect("a graded word has a row");
                     answered[i] = false;
-                    if PENDING_REFERENCE_DEFECT_ROWS
-                        .iter()
-                        .any(|(key, _)| *key == reference_defects[i].key())
-                    {
+                    wrong_answer[i] = Some(mismatch.got.clone());
+                    if pending_tolerates(pending, &reference_defects[i].key(), &mismatch.got) {
                         continue;
                     }
                 } else if let Some(i) =
@@ -407,6 +434,7 @@ fn run_gate(
             key: r.key(),
             reference: r.reference.clone(),
             answered_as_intended: answered[i],
+            wrong_answer: wrong_answer[i].clone(),
         })
         .collect();
     GradedRun {
@@ -444,7 +472,7 @@ fn report_graded_rows(run: &GradedRun) {
 fn all_discovered_fixtures_match_oracle() {
     let reference_defects =
         suite_reference_defect_rows().unwrap_or_else(|e| panic!("suite status.yaml: {e}"));
-    let run = run_gate(&reference_defects, None);
+    let run = run_gate(&reference_defects, PENDING_REFERENCE_DEFECT_ROWS, None);
     report_graded_rows(&run);
     assert!(
         run.mismatches.is_empty(),
@@ -452,17 +480,10 @@ fn all_discovered_fixtures_match_oracle() {
         run.mismatches.len(),
         run.mismatches.join("\n")
     );
-    let answered_pending: Vec<_> = PENDING_REFERENCE_DEFECT_ROWS
-        .iter()
-        .filter(|(key, _)| {
-            run.graded
-                .iter()
-                .all(|g| g.key != *key || g.answered_as_intended)
-        })
-        .collect();
+    let pending = pending_violations(PENDING_REFERENCE_DEFECT_ROWS, &run.graded);
     assert!(
-        answered_pending.is_empty(),
-        "PENDING_REFERENCE_DEFECT_ROWS entries that PanGloss now answers as intended, or whose row is gone; delete them: {answered_pending:?}"
+        pending.is_empty(),
+        "PENDING_REFERENCE_DEFECT_ROWS entries to delete: {pending:?}"
     );
     assert!(
         run.ungraded.is_empty(),
@@ -485,11 +506,40 @@ fn every_reference_defect_row_has_a_divergence_record_and_no_closed_row_keeps_on
         &rows,
         &PENDING_REFERENCE_DEFECT_ROWS
             .iter()
-            .map(|(key, _)| *key)
+            .map(|(key, _, _)| *key)
             .collect::<Vec<_>>(),
         &divergence_docs(),
     );
     assert!(violations.is_empty(), "{violations:#?}");
+}
+
+/// The C# driver grades the adapter on `words.yaml` and cannot read `intended`, so every non-pending reference-defect row's case (PanGloss differs from words.yaml there) must be a fixture ID in `known-conformance-divergences.txt`; a pending row's fix adds it.
+#[test]
+fn every_answered_reference_defect_case_is_a_known_conformance_divergence() {
+    let path = known_divergences_path().with_file_name("known-conformance-divergences.txt");
+    let text =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: read: {e}", path.display()));
+    let ids: std::collections::BTreeSet<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
+    let missing: std::collections::BTreeSet<String> = suite_reference_defect_rows()
+        .unwrap_or_else(|e| panic!("suite status.yaml: {e}"))
+        .into_iter()
+        .filter(|r| {
+            !PENDING_REFERENCE_DEFECT_ROWS
+                .iter()
+                .any(|(key, _, _)| *key == r.key())
+        })
+        .filter(|r| !ids.contains(r.case.as_str()))
+        .map(|r| r.case)
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "reference-defect cases PanGloss answers as intended but the C# driver would fail on words.yaml; add them to {}: {missing:?}",
+        path.display()
+    );
 }
 
 /// A row whose intended answer PanGloss does not give fails the gate: for a pinned word PanGloss answers exactly as the reference does, an intended answer of `R0|zz` or of `no parse` is a mismatch, graded on the row and never left ungraded.
@@ -508,7 +558,7 @@ fn a_reference_defect_row_pangloss_does_not_answer_as_intended_fails_the_gate() 
             reference: "sillsdev/machine#0".to_string(),
             intended: intended.to_string(),
         }];
-        let run = run_gate(&rows, Some(&case));
+        let run = run_gate(&rows, &[], Some(&case));
         assert!(run.ungraded.is_empty(), "{:?}", run.ungraded);
         assert_eq!(run.mismatches.len(), 1, "{intended}: {:?}", run.mismatches);
         assert!(
@@ -518,6 +568,67 @@ fn a_reference_defect_row_pangloss_does_not_answer_as_intended_fails_the_gate() 
         );
         assert!(!run.graded[0].answered_as_intended);
     }
+}
+
+fn graded_row(key: &str, answered: bool) -> GradedRow {
+    GradedRow {
+        key: key.to_string(),
+        reference: "sillsdev/machine#0".to_string(),
+        answered_as_intended: answered,
+        wrong_answer: (!answered).then(|| "[]".to_string()),
+    }
+}
+
+/// The pending list tolerates exactly the pinned wrong answer, flags an entry PanGloss now answers, and flags a typo.
+#[test]
+fn the_pending_list_tolerates_only_the_pinned_wrong_answer_and_flags_stale_entries() {
+    let pending: &[PendingRow] = &[("c/x w", "[]", "PanGloss#0")];
+    assert!(pending_tolerates(pending, "c/x w", "[]"));
+    assert!(
+        !pending_tolerates(pending, "c/x w", "[\"R0|zz\"]"),
+        "a different wrong answer is a regression"
+    );
+    assert!(!pending_tolerates(pending, "c/x other", "[]"));
+    let unanswered = [graded_row("c/x w", false)];
+    assert!(pending_violations(pending, &unanswered).is_empty());
+    let answered = [graded_row("c/x w", true)];
+    assert_eq!(pending_violations(pending, &answered).len(), 1);
+    let typo: &[PendingRow] = &[("c/x ww", "[]", "PanGloss#0")];
+    assert_eq!(
+        pending_violations(typo, &unanswered).len(),
+        1,
+        "a typo excuses nothing"
+    );
+}
+
+/// A pending row whose wrong answer drifted fails the gate: the mismatch is no longer tolerated.
+#[test]
+fn a_pending_row_that_gives_a_different_wrong_answer_fails_the_gate() {
+    let fixture = discover()
+        .into_iter()
+        .find(|f| f.root == Root::Machine && f.load_words_yaml().skip_in_generic_replay().is_none())
+        .expect("a pinned fixture to grade");
+    let word = first_word(&fixture);
+    let case = format!("{}/{}", fixture.category, fixture.name);
+    let rows = [pg_conformance_fixtures::ReferenceDefectRow {
+        case: case.clone(),
+        word: word.clone(),
+        reference: "sillsdev/machine#0".to_string(),
+        intended: "R0|zz".to_string(),
+    }];
+    let key: &'static str = Box::leak(format!("{case} {word}").into_boxed_str());
+    let wrong = run_gate(&rows, &[], Some(&case));
+    assert_eq!(wrong.mismatches.len(), 1);
+    let got = wrong.graded[0].wrong_answer.clone().unwrap();
+    let got: &'static str = Box::leak(got.into_boxed_str());
+    let tolerated = run_gate(&rows, &[(key, got, "PanGloss#0")], Some(&case));
+    assert!(
+        tolerated.mismatches.is_empty(),
+        "{:?}",
+        tolerated.mismatches
+    );
+    let drifted = run_gate(&rows, &[(key, "[\"other\"]", "PanGloss#0")], Some(&case));
+    assert_eq!(drifted.mismatches.len(), 1);
 }
 
 /// A row whose word no replayed base run holds is reported ungraded rather than passing without a comparison.
@@ -534,7 +645,7 @@ fn a_reference_defect_row_for_a_word_the_fixture_does_not_hold_is_ungraded() {
         reference: "sillsdev/machine#0".to_string(),
         intended: "no parse".to_string(),
     }];
-    let run = run_gate(&rows, Some(&case));
+    let run = run_gate(&rows, &[], Some(&case));
     assert_eq!(run.ungraded, vec![format!("{case} no-such-word")]);
     assert!(run.graded.is_empty());
 }
