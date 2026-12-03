@@ -5,6 +5,13 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.6
+
+Released 2026-12-03.
+
+- A root that an infix splits is no longer blocked by an earlier allomorph whose environment fails over the whole root, so `ginabas` parses as `ROOT+INF` in the infix-split suite grammar where hc.dll gives no parse; the root's own environments stay per piece, the hull never blocks what hc.dll lets pass, and two roots of one allomorph in a compound stay separate (divergence 138, sillsdev/machine#630) (#782).
+- Compound parsing does less work on grammars whose compound head is a self-looping tail (`[h0 ANY+]`): on North Sámi 500 words 15% fewer work steps and 16% less CPU, analyses and their order unchanged. A word near a work cap may now finish where it used to hit the cap (#789).
+
 ## 0.39.5
 
 Released 2026-12-03.
