@@ -59,7 +59,7 @@ edge-cases/metathesis-swap-then-gap
 # `pangloss_expectations` in oracle-conformance-known-divergences.json.
 edge-cases/metathesis-middle-context-emptied-edges
 
-# edge-cases/metathesis-skipped-optional-both-pairings and its -rtl sibling -- (from fpc #110, pinned with #735). The suite rows are the reference's
+# edge-cases/metathesis-skipped-optional-both-pairings and its -rtl sibling -- (from fpc #110, pinned by this bump). Owner-approved deliberate divergence: #614 landed 2026-12-02 23:13 by owner decision (grammars-rig/OWNER-DECISIONS.md:167, PanGloss #392 decided as A). The suite rows are the reference's
 # (sillsdev/machine#649 keeps one pairing of a skipped optional node) and status.yaml records the extra analyses as the intended answer; PanGloss
 # reports both pairings on purpose (#392). Planned difference: docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md;
 # the gate's per-word record is `pangloss_expectations` in oracle-conformance-known-divergences.json.
