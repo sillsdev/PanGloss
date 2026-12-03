@@ -10,7 +10,8 @@
 #                           in a small job given both artifacts in <dir>: fails on any test in neither.
 #                           With FST_SHARDS=<n> and the shards' JUnit reports under <junit-dir>, it also fails unless
 #                           exactly n reports exist and the tests they record as run are exactly the ci-fst list,
-#                           each once: a shard that ran nothing, a duplicate, or a test no shard ran is a failure
+#                           each once: a shard that ran nothing, a duplicate, or a test no shard ran is a failure;
+#                           it then applies the fuzz sweeps' whole-sweep coverage floors to their parts (fuzz-part-floors.py)
 #   all                     all three in order (a local run builds both feature sets)
 # Run from rust/.
 set -euo pipefail
@@ -79,6 +80,8 @@ for f in sys.argv[1:]:
     exit 1
   fi
   echo "ok: every ci-fst test ran in exactly one of the $FST_SHARDS shards"
+  # The W5/W6/W9 fuzz sweeps run as several tests; their whole-sweep floors can only be read from all the shards' reports.
+  python3 -I "$(dirname "${BASH_SOURCE[0]}")/fuzz-part-floors.py" --expect w5,w6,w9,conformance "$2"
 }
 
 case "${1:-all}" in

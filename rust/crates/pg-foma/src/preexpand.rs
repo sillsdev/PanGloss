@@ -422,6 +422,8 @@ struct ExtendCtx<'a> {
     /// Measurement-only safety valve; `None` in production, so every read below is a single branch with zero further cost.
     probe_budget: Option<ProbeBudget<'a>>,
     closure_trace: Option<&'a crate::characterization::ClosureTrace>,
+    /// Test-only partition of the exploration: when set, depth 0 tries only these rule indices (into `rules`). `None` in production, so the exploration is the whole tree.
+    first_rules: Option<&'a [usize]>,
 }
 
 /// `extend`'s output accumulator: composite records, a `(tag_lexc, spelling)` dedup set (a hash set rather than an `O(n^2)` scan, since chains visit thousands of candidates), and the counts report.
@@ -446,6 +448,9 @@ fn extend(
 ) {
     let base_fs = base_word.syn_fs.clone();
     for (ridx, &(mid, role)) in ctx.rules.iter().enumerate() {
+        if depth == 0 && ctx.first_rules.is_some_and(|only| !only.contains(&ridx)) {
+            continue;
+        }
         let rule = &ctx.g.mrules[mid.0 as usize];
         let (req, rule_morpheme) = rule_fs_and_morpheme(rule);
         // Restricts recursion to a rule adjacency the stratum/template machinery can actually produce; `Flat` is an A/B-measurement escape hatch, production always runs `Pruned`. A pure subset restriction: it can only skip a candidate the flat version would also have tried.
@@ -627,6 +632,7 @@ fn process_root_work(
     mode: ExploreMode,
     probe_budget: Option<ProbeBudget<'_>>,
     closure_trace: Option<&crate::characterization::ClosureTrace>,
+    first_rules: Option<&[usize]>,
     work: &RootWork,
 ) -> (Vec<CompositeRec>, CompositeReport) {
     let mut acc = Acc {
@@ -677,6 +683,7 @@ fn process_root_work(
             mode,
             probe_budget,
             closure_trace,
+            first_rules,
         };
         // Seeds the chain's automaton state at the root's own stratum, disabling template entry forever if the root is partial.
         let seed_state = ChainState::seed(g, root_stratum.0, entry.is_partial());
@@ -736,9 +743,11 @@ pub(crate) fn build_composites_with_mode(
     mode: ExploreMode,
     probe_budget: Option<ProbeBudget<'_>>,
 ) -> (Vec<CompositeRec>, CompositeReport) {
-    build_composites_with_mode_and_trace(g, width, phon, mt, mode, probe_budget, None)
+    build_composites_with_mode_and_trace(g, width, phon, mt, mode, probe_budget, None, None)
 }
 
+/// `first_rules` limits depth 0 to those indices into `candidate_rules` (the subtrees under distinct first rules are disjoint, so a test can split one exhaustive exploration into independent runs); `None` explores everything, as production does.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_composites_with_mode_and_trace(
     g: &Grammar,
     width: usize,
@@ -747,6 +756,7 @@ pub(crate) fn build_composites_with_mode_and_trace(
     mode: ExploreMode,
     probe_budget: Option<ProbeBudget<'_>>,
     closure_trace: Option<&crate::characterization::ClosureTrace>,
+    first_rules: Option<&[usize]>,
 ) -> (Vec<CompositeRec>, CompositeReport) {
     if !should_run(g, phon) {
         return (Vec::new(), CompositeReport::default());
@@ -793,6 +803,7 @@ pub(crate) fn build_composites_with_mode_and_trace(
                 mode,
                 probe_budget,
                 closure_trace,
+                first_rules,
                 w,
             )
         })
@@ -812,6 +823,7 @@ pub(crate) fn build_composites_with_mode_and_trace(
                     mode,
                     probe_budget,
                     closure_trace,
+                    first_rules,
                     w,
                 )
             })
@@ -830,6 +842,7 @@ pub(crate) fn build_composites_with_mode_and_trace(
                         mode,
                         probe_budget,
                         closure_trace,
+                        first_rules,
                         w,
                     )
                 })

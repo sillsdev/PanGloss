@@ -127,31 +127,61 @@ fn words() -> Vec<String> {
     all
 }
 
-#[test]
-fn every_synthesis_output_of_an_iterative_insertion_is_in_the_net() {
-    for dir in ["leftToRightIterative", "rightToLeftIterative"] {
-        let g = insertion_grammar(dir);
-        let words = words();
-        for (rule, (id, _)) in RULES.iter().enumerate() {
-            let (net, evidence) = cascade(&g, &[rule]);
-            assert_eq!(evidence.rules[0].construction, RuleConstruction::Site);
-            let (mut checked, mut changed) = (0, 0);
-            for word in &words {
-                let (Some(expected), Some(input)) = (hc_output(&g, rule, word), encoded(&g, word))
-                else {
-                    continue;
-                };
-                checked += 1;
-                changed += usize::from(expected != input);
-                assert!(
-                    relates(&net, &input, &expected),
-                    "{dir} {id}: synthesis output of {word:?} is missing"
-                );
-            }
-            assert!(checked > 60, "{dir} {id}: only {checked} words segmented");
-            assert!(changed > 0, "{dir} {id}: synthesis never inserted");
+const DIRECTIONS: [&str; 2] = ["leftToRightIterative", "rightToLeftIterative"];
+
+/// The rules (indices into `RULES`) each part of `every_synthesis_output_of_an_iterative_insertion_is_in_the_net` checks, under each direction in `DIRECTIONS`. The parts together are every (direction, rule) pair exactly once; `the_insertion_parts_cover_every_direction_and_rule_once` checks it.
+const INSERTION_PARTS: [&[usize]; 2] = [&[0, 1, 2], &[3, 4, 5]];
+
+fn every_synthesis_output_is_in_the_net(dir: &str, rules: &[usize]) {
+    let g = insertion_grammar(dir);
+    let words = words();
+    for &rule in rules {
+        let (id, _) = RULES[rule];
+        let (net, evidence) = cascade(&g, &[rule]);
+        assert_eq!(evidence.rules[0].construction, RuleConstruction::Site);
+        let (mut checked, mut changed) = (0, 0);
+        for word in &words {
+            let (Some(expected), Some(input)) = (hc_output(&g, rule, word), encoded(&g, word))
+            else {
+                continue;
+            };
+            checked += 1;
+            changed += usize::from(expected != input);
+            assert!(
+                relates(&net, &input, &expected),
+                "{dir} {id}: synthesis output of {word:?} is missing"
+            );
         }
+        assert!(checked > 60, "{dir} {id}: only {checked} words segmented");
+        assert!(changed > 0, "{dir} {id}: synthesis never inserted");
     }
+}
+
+macro_rules! insertion_part_tests {
+    ($($name:ident: $dir:expr, $part:expr;)*) => {$(
+        #[test]
+        fn $name() {
+            every_synthesis_output_is_in_the_net(DIRECTIONS[$dir], INSERTION_PARTS[$part]);
+        }
+    )*};
+}
+
+insertion_part_tests! {
+    every_synthesis_output_of_an_iterative_insertion_is_in_the_net_left_to_right_rules_0_2: 0, 0;
+    every_synthesis_output_of_an_iterative_insertion_is_in_the_net_left_to_right_rules_3_5: 0, 1;
+    every_synthesis_output_of_an_iterative_insertion_is_in_the_net_right_to_left_rules_0_2: 1, 0;
+    every_synthesis_output_of_an_iterative_insertion_is_in_the_net_right_to_left_rules_3_5: 1, 1;
+}
+
+#[test]
+fn the_insertion_parts_cover_every_direction_and_rule_once() {
+    let mut covered: Vec<usize> = INSERTION_PARTS
+        .iter()
+        .flat_map(|p| p.iter().copied())
+        .collect();
+    covered.sort_unstable();
+    assert_eq!(covered, (0..RULES.len()).collect::<Vec<_>>());
+    assert_eq!(DIRECTIONS, ["leftToRightIterative", "rightToLeftIterative"]);
 }
 
 #[test]

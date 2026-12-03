@@ -288,3 +288,84 @@ fn the_fuzz_scale_windows_partition_the_full_seed_range() {
     );
     assert!((0..16).all(|i| FuzzScale::Full.runs_item(i / 2)));
 }
+
+/// The split fuzz sweeps (`..._seeds_000_066` and the rest) run exactly the seeds the one test over the whole window ran: at the full 250, at each one-eighth sample, and at explicit windows (the nightly 3000 from an arbitrary start, a replay, an empty window).
+#[test]
+fn the_fuzz_parts_run_every_seed_of_a_window_exactly_once() {
+    use cascade_fuzz::parts::{
+        index_range, part_config, seeds_of, CONFORMANCE_REST_PARTS, FUZZ_PARTS,
+    };
+    use cascade_fuzz::FuzzScale;
+    // The parts tile the nominal range.
+    for parts in [&FUZZ_PARTS[..], &CONFORMANCE_REST_PARTS[..]] {
+        let mut next = 0;
+        for &(lo, hi) in parts {
+            assert_eq!(lo, next, "{parts:?} leaves a gap or overlaps");
+            assert!(hi > lo);
+            next = hi;
+        }
+        assert_eq!(next, 250);
+        // A list of any length (the conformance fixtures) is cut into consecutive ranges that cover each item once.
+        for n in [0u64, 1, 7, 250, 258, 1000] {
+            let mut at = 0;
+            for &(lo, hi) in parts {
+                let r = index_range(n, lo, hi);
+                assert!(r.start == at || r.is_empty(), "n={n} {parts:?}");
+                if !r.is_empty() {
+                    at = r.end;
+                }
+            }
+            assert_eq!(at as u64, n, "n={n} {parts:?}");
+        }
+    }
+    let mut windows: Vec<GateConfig> = Vec::new();
+    for scale in
+        std::iter::once(FuzzScale::Full).chain((0..8).map(|window| FuzzScale::Small { window }))
+    {
+        let w = scale.seed_window(250);
+        windows.push(GateConfig {
+            start: w.start,
+            seeds: w.len,
+            stride: w.stride,
+            ..GateConfig::from_env()
+        });
+    }
+    for (start, seeds) in [
+        (0, 3000),
+        (123_457, 3000),
+        (999_000, 1000),
+        (7, 1),
+        (0, 0),
+        (5, 249),
+    ] {
+        windows.push(GateConfig {
+            start,
+            seeds,
+            stride: 1,
+            ..GateConfig::from_env()
+        });
+    }
+    for whole in windows {
+        let mut ran: Vec<u64> = Vec::new();
+        for (lo, hi) in FUZZ_PARTS {
+            let part = part_config(&whole, lo, hi);
+            assert_eq!(part.stride, whole.stride);
+            ran.extend(seeds_of(&part));
+        }
+        // Parts are consecutive, so concatenated they are the window in order.
+        assert_eq!(ran, seeds_of(&whole), "window {whole:?}");
+    }
+    // The full scale's parts are the nominal seed ranges themselves.
+    let full = GateConfig {
+        start: 0,
+        seeds: 250,
+        stride: 1,
+        ..GateConfig::from_env()
+    };
+    for (lo, hi) in FUZZ_PARTS {
+        assert_eq!(
+            seeds_of(&part_config(&full, lo, hi)),
+            (lo..hi).collect::<Vec<_>>()
+        );
+    }
+}

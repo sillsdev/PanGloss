@@ -110,6 +110,10 @@ jobs:
           cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
           --run-ignored only -p pg-foma-backend
           -E 'binary(fst_oracle) & test(cascade_phon_edit_differential)'
+      # The W5/W6/W9 sweeps run as one test per seed range; their coverage floors hold for all the ranges together.
+      - name: Fuzz sweep coverage floors (all seed ranges together)
+        if: ${{ !cancelled() }}
+        run: python3 -I rust/tools/fuzz-part-floors.py --expect w5,w6,w9,conformance rust/target/nextest/nightly/junit.xml
       - name: Upload JUnit report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
