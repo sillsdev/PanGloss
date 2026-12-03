@@ -2494,7 +2494,6 @@ function Remove-ManagedWorktree {
         Branch           = ''
         Applied          = [bool]$Apply
         DirectoryRemoved = $false
-        Pruned           = $false
         DirtyPaths       = @()
         Targets          = @()
         TargetsRemoved   = @()

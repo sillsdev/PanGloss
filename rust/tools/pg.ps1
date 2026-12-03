@@ -389,7 +389,6 @@ if ($Mode -eq 'remove-worktree') {
     if ($removal.TargetsRemoved.Count -lt $removal.Targets.Count) {
         Write-Host "[pg] $($removal.Targets.Count - $removal.TargetsRemoved.Count) target dir(s) were left in place: $($removal.TargetSkipReason)" -ForegroundColor Yellow
     }
-    if (-not $removal.Pruned) { Write-Host '[pg] `git worktree prune` did not report success -- run it by hand.' -ForegroundColor Yellow }
     exit 0
 }
 
