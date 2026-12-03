@@ -1,0 +1,1 @@
+- A metathesis rule with a middle context node now analyses a word whose middle node a deletion restored as an optional node, so `asa` gets `R0` and `PRE+R0` in `s t a -> a t s` with `t -> 0` and `p -> 0`; hc.dll generates those words but its parser misses them (divergence 132, sillsdev/machine#649) (#763).

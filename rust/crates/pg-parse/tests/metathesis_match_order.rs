@@ -181,15 +181,30 @@ fn featureless_skipped_optional_nodes_merge_their_spellings() {
     }
 }
 
-/// A rule with a middle context node keeps the clean pairing only, as main does (`generate-middle-context.tsv`). Known miss, also on main: `asa` gives no parse although hc.dll generates it from `R0` and `R0+PRE`; whether hc.dll's parser finds them is unverified (PanGloss #763).
+/// A rule with a middle context node keeps the clean pairing only (`generate-middle-context.tsv`). `td`'s analysis restores an optional `t` where the middle node sits, so the middle node matches that optional node and the skipped `p` nodes widen the match: `asa` gets `R0` and `PRE+R0`, which hc.dll generates but its parser misses (sillsdev/machine#649; fieldworks-parser-conformance `metathesis-middle-context-restored-optional`, PanGloss #763).
 #[test]
 fn a_middle_context_node_keeps_the_clean_pairing() {
     let xml = include_str!("data/metathesis-match-order/skipped-middle-context.xml");
     for (word, expected) in [
-        ("asa", &[][..]),
+        ("asa", &["R0", "PRE+R0"][..]),
+        ("+asa", &["PRE+R0"][..]),
         ("aa", &["R1"][..]),
         ("sa", &["R2", "R3", "R5", "PRE+R2"][..]),
         ("+sa", &["PRE+R2"][..]),
+    ] {
+        assert_eq!(analyses(xml, word), set(expected), "{word}");
+    }
+}
+
+/// The same with `rightToLeftIterative`: hc.dll's parser finds `R0` and `PRE+R0` there (two parses of `asa`, one of `+asa`, `hc.dll` d492d100), and PanGloss gives the same.
+#[test]
+fn a_right_to_left_middle_context_node_matches_a_restored_optional_node() {
+    let xml = include_str!("data/metathesis-match-order/skipped-middle-context-rtl.xml");
+    for (word, expected) in [
+        ("asa", &["R0", "PRE+R0"][..]),
+        ("+asa", &["PRE+R0"][..]),
+        ("aa", &["R1"][..]),
+        ("sa", &["R2", "R3", "R5", "PRE+R2"][..]),
     ] {
         assert_eq!(analyses(xml, word), set(expected), "{word}");
     }

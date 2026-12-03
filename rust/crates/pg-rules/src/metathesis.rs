@@ -896,6 +896,8 @@ fn analyze_with_pattern(
 ) -> Vec<Shape> {
     let mut ms = MutShape::from_shape_strrep(input, strrep);
     let mut applied = false;
+    // The nodes strictly between the switches; the analysis pattern has already dropped a boundary there.
+    let middle_nodes = pattern.switches.0.abs_diff(pattern.switches.1) - 1;
     // Machine 1ddef2bd `IterativePhonologicalPatternRule.Apply`: after a match the matcher resumes at the node past the match's end in its direction, so a node the match covered, context included, is never scanned again.
     let mut resume: Option<usize> = None;
     loop {
@@ -909,12 +911,19 @@ fn analyze_with_pattern(
         let skipping = cands
             .iter()
             .filter(|c| {
-                c.entire.1 - c.entire.0 > pattern_len
-                    && segs[c.entire.0..c.entire.1]
+                c.entire.1 - c.entire.0 > pattern_len && {
+                    let consumed = segs[c.entire.0..c.entire.1]
                         .iter()
                         .filter(|s| !s.optional)
-                        .count()
-                        == pattern_len
+                        .count();
+                    // A middle node may match an optional node a deletion restored (divergence 132, PanGloss #763); each switch still consumes a node of its own.
+                    consumed == pattern_len
+                        || (consumed + middle_nodes >= pattern_len
+                            && consumed < pattern_len
+                            && [c.left, c.right]
+                                .iter()
+                                .all(|&(from, to)| segs[from..to].iter().any(|s| !s.optional)))
+                }
             })
             .map(|c| (c, true));
         let mut ordered: Vec<(&Candidate, bool)> = exact.chain(skipping).collect();
@@ -927,7 +936,13 @@ fn analyze_with_pattern(
             let left_nodes = seg_range_to_nodes(&node_of, cand.left);
             let right_nodes = seg_range_to_nodes(&node_of, cand.right);
             let pairings = if skip_optional {
-                skipped_node_pairings(&ms, &segs, &node_of, cand, &left_nodes, &right_nodes)
+                let mut all =
+                    skipped_node_pairings(&ms, &segs, &node_of, cand, &left_nodes, &right_nodes);
+                // With a middle node only the clean pairing is kept: the middle node, not a skipped node, sits between the switches, and handing a skipped node to a switch is hc.dll's defect (sillsdev/machine#649).
+                if middle_nodes > 0 {
+                    all.truncate(1);
+                }
+                all
             } else {
                 vec![(left_nodes, right_nodes)]
             };
