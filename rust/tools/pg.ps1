@@ -501,18 +501,27 @@ if ($targetDir) {
     }
 }
 
-$usedSccache = if (-not $NoSccache) { Use-Sccache } else { $false }
-$sccacheHealth = if ($usedSccache) {
-    Test-SccacheHealth
-} elseif ($NoSccache) {
-    [PSCustomObject]@{ State = 'disabled'; Ok = $true; Detail = 'disabled via -NoSccache' }
-} else {
-    [PSCustomObject]@{ State = 'not-installed'; Ok = $true; Detail = 'sccache not found on PATH' }
+# Linux requires sccache; the only ways around it are explicit and echoed: -NoSccache or PANGLOSS_SCCACHE=off.
+$sccacheOff = $NoSccache -or ($env:PANGLOSS_SCCACHE -eq 'off')
+if ($sccacheOff -and -not $NoSccache) {
+    Write-Host '[pg] PANGLOSS_SCCACHE=off: building without sccache on purpose.' -ForegroundColor Yellow
 }
-if ($usedSccache -and -not $sccacheHealth.Ok) {
-    Write-Host "[pg] sccache is installed but unhealthy: $($sccacheHealth.Detail)" -ForegroundColor Red
-    Write-Host '[pg] recovery: fix sccache (check SCCACHE_DIR permissions / disk space), or pass -NoSccache for the documented no-cache emergency mode.' -ForegroundColor Yellow
-    exit $script:ExitCodeCacheUnavailable
+$sccacheOnPath = [bool](Get-Command sccache -ErrorAction SilentlyContinue)
+$sccacheBlocker = if ($sccacheOff) { $null } else { Get-SccacheBlocker -TargetDir $targetDir -Installed $sccacheOnPath }
+if (-not $sccacheBlocker) {
+    $usedSccache = if (-not $sccacheOff) { Use-Sccache } else { $false }
+    $sccacheHealth = if ($usedSccache) {
+        Test-SccacheHealth
+    } elseif ($sccacheOff) {
+        [PSCustomObject]@{ State = 'disabled'; Ok = $true; Detail = $(if ($NoSccache) { 'disabled via -NoSccache' } else { 'disabled via PANGLOSS_SCCACHE=off' }) }
+    } else {
+        [PSCustomObject]@{ State = 'not-installed'; Ok = $true; Detail = 'sccache not found on PATH -- this worktree compiles every dependency itself; install sccache once per machine (docs/development/agent-build-loop.md, Sharing build output across worktrees)' }
+    }
+    if ($usedSccache) { $sccacheBlocker = Get-SccacheBlocker -TargetDir $targetDir -Health $sccacheHealth }
+}
+if ($sccacheBlocker) {
+    Write-Host "[pg] $($sccacheBlocker.Message)" -ForegroundColor Red
+    exit $sccacheBlocker.Code
 }
 
 # Must come after the health check (starts the daemon) and before cargo runs (priority is inherited at spawn).

@@ -144,6 +144,10 @@ Test-Case 'service-main death probe proves a stubborn descendant and the unit cg
 
 Test-Case 'required HC-only WASM smoke uses pinned tooling and the bounded managed launcher' {
     Assert-True ($wasmJob.Length -gt 0) 'rust-ci.yml must define the separate HC-only WASM smoke job'
+    Assert-Matches $wasmJob "(?im)^\s*PANGLOSS_SCCACHE:\s*'off'\s*$" `
+        'the WASM smoke job calls pg.ps1 without sccache installed, so it must opt out of the Linux sccache requirement visibly'
+    Assert-Matches $linuxJob "(?im)^\s*PANGLOSS_SCCACHE:\s*'off'\s*$" `
+        'the containment job calls pg.ps1 without sccache installed, so it must opt out of the Linux sccache requirement visibly'
     Assert-Matches $wasmJob '(?im)^\s*name:\s*HC-only WASM JS smoke \(required\)\s*$' `
         'the WASM JavaScript smoke job must be explicitly required'
     Assert-Matches $wasmJob '(?im)^\s*runs-on:\s*ubuntu-24\.04\s*$' `

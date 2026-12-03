@@ -48,6 +48,9 @@
   different worktrees. Picked to avoid colliding with cargo's own exit codes (101 on build failure)
   and PowerShell's reserved low range.
 
+  Linux sccache preflight (31-32, beside 13 for an unhealthy probe): 31 sccache not installed, 32 target on a
+  9p /mnt drive.
+
   Host-admission exit codes (29-30), raised by Wait-StileAdmission before any slot is taken or cargo
   starts: 29 `stile admit` failed with anything other than 0 (start) or 10 (wait) -- fail closed;
   30 `stile admit` still said wait (10) when -AdmitTimeoutSeconds ran out, so nothing was started.
@@ -1274,6 +1277,9 @@ $script:ExitCodeWrongBase = 10
 $script:ExitCodeMissingCorpus = 11
 $script:ExitCodeLowDisk = 12
 $script:ExitCodeCacheUnavailable = 13
+# Linux requires sccache by default: not installed and a 9p target each get their own code, unhealthy keeps 13.
+$script:ExitCodeSccacheMissing = 31
+$script:ExitCodeSccacheNineP = 32
 $script:ExitCodeBadTargetOwnership = 14
 $script:ExitCodeBuildSlotTimeout = 15
 $script:ExitCodeZeroCorpusCases = 16
@@ -1738,6 +1744,30 @@ function Write-TargetOwnership {
 }
 
 # --- sccache health ---
+
+function Get-SccacheBlocker {
+    <#
+      .DESCRIPTION
+      On Linux sccache is REQUIRED. Returns a blocker {Code; Message} when it cannot serve this build, or $null.
+      The build must fail on it, never fall back to an uncached build silently. Three causes, each with its
+      own exit code and a fix: not installed (31), target on a 9p Windows mount where it cannot restore hits
+      (32), installed but failing its health probe (13). Opt-outs are explicit and visible: -NoSccache, or
+      PANGLOSS_SCCACHE=off for callers that cannot pass a switch; both are handled by the caller.
+    #>
+    param([string]$TargetDir, $Health = $null, [bool]$Installed = $true, [string]$Platform = $global:PanGlossPlatformAdapter.Platform)
+    if ($Platform -ne 'Linux') { return $null }
+    $optOut = "pass -NoSccache or set PANGLOSS_SCCACHE=off to build uncached on purpose"
+    if (-not $Installed) {
+        return [PSCustomObject]@{ Code = $script:ExitCodeSccacheMissing; Message = "sccache is required on Linux but is not installed. Fix: install it with the stile machine profile (my-skills#8), or put a release binary from github.com/mozilla/sccache/releases on PATH; or $optOut." }
+    }
+    if ($TargetDir -match '^/mnt/[A-Za-z](/|$)') {
+        return [PSCustomObject]@{ Code = $script:ExitCodeSccacheNineP; Message = "sccache cannot restore hits for target dir '$TargetDir' (a 9p Windows mount). Fix: point CARGO_TARGET_DIR at a path on the Linux filesystem, for example under ~/.cache; or $optOut." }
+    }
+    if ($Health -and -not $Health.Ok) {
+        return [PSCustomObject]@{ Code = $script:ExitCodeCacheUnavailable; Message = "sccache is installed but unhealthy: $($Health.Detail). Fix: check SCCACHE_DIR permissions and free disk space, or reinstall sccache; or $optOut." }
+    }
+    return $null
+}
 
 function Test-SccacheHealth {
     <#

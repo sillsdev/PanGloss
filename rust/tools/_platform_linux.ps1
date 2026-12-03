@@ -232,7 +232,8 @@ function global:Resolve-LinuxTargetDir {
     $root = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } elseif ($env:PANGLOSS_SSD_CACHE_ROOT) { $env:PANGLOSS_SSD_CACHE_ROOT } elseif ($env:PANGLOSS_TARGET_ROOT) { $env:PANGLOSS_TARGET_ROOT } elseif ($env:PANGLOSS_CARGO_CACHE_ROOT) { $env:PANGLOSS_CARGO_CACHE_ROOT } else { $null }
     if (-not $root) { return $null }
     if (-not [System.IO.Path]::IsPathRooted($root)) { throw "Linux target root must be an absolute path: $root" }
-    if ($env:CARGO_TARGET_DIR) { return $root }
+    # An explicit CARGO_TARGET_DIR is honoured as given, but still created: the ownership marker is written into it next.
+    if ($env:CARGO_TARGET_DIR) { & $DirectoryCreator $root; return $root }
     $target = $root.TrimEnd('/') + '/' + (Get-WorktreeSlug -RustRoot $RustRoot)
     & $DirectoryCreator $target
     return $target
@@ -253,6 +254,11 @@ function global:Use-LinuxSccache {
         if (-not $env:SCCACHE_DIR -and $env:PANGLOSS_CARGO_CACHE_ROOT) {
             if (-not [System.IO.Path]::IsPathRooted($env:PANGLOSS_CARGO_CACHE_ROOT)) { throw "PANGLOSS_CARGO_CACHE_ROOT must be an absolute path: $($env:PANGLOSS_CARGO_CACHE_ROOT)" }
             $env:SCCACHE_DIR = $env:PANGLOSS_CARGO_CACHE_ROOT.TrimEnd('/') + '/sccache'
+        }
+        # One cache for every worktree of this user: pin sccache's own default location so the size cap below applies to it too.
+        if (-not $env:SCCACHE_DIR) {
+            $cacheHome = if ($env:XDG_CACHE_HOME -and [System.IO.Path]::IsPathRooted($env:XDG_CACHE_HOME)) { $env:XDG_CACHE_HOME } elseif ($env:HOME) { Join-Path $env:HOME '.cache' } else { $null }
+            if ($cacheHome) { $env:SCCACHE_DIR = $cacheHome.TrimEnd('/') + '/sccache' }
         }
         if ($env:SCCACHE_DIR) {
             if (-not [System.IO.Path]::IsPathRooted($env:SCCACHE_DIR)) { throw "SCCACHE_DIR must be an absolute path: $($env:SCCACHE_DIR)" }

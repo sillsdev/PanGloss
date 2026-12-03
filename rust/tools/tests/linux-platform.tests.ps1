@@ -434,8 +434,10 @@ Committed_AS:   2048 kB
         $oldCacheSize = $env:SCCACHE_CACHE_SIZE
         try {
             $env:CARGO_TARGET_DIR = $linuxTarget
-            $resolved = Resolve-TargetDir -RustRoot '/srv/pangloss/rust'
+            $explicitCreated = [System.Collections.Generic.List[string]]::new()
+            $resolved = Resolve-TargetDir -RustRoot '/srv/pangloss/rust' -DirectoryCreator { param([string]$Path) [void]$explicitCreated.Add($Path) }
             Assert-Equal $linuxTarget $resolved 'explicit Linux target root must be preserved'
+            Assert-Equal $linuxTarget ($explicitCreated -join ',') 'an explicit CARGO_TARGET_DIR must be created before the ownership marker is written into it'
             Assert-False ($resolved -match '^[A-Za-z]:[\\/]') 'Linux target must not acquire a Windows drive literal'
             $env:SCCACHE_DIR = '/var/tmp/pangloss-fixture-cache'
             $space = Get-FreeSpaceGB -Path $fixtureRoot
@@ -464,6 +466,16 @@ Committed_AS:   2048 kB
             [void](Use-Sccache -CommandResolver { 'fake-sccache' } -DirectoryCreator { param([string]$Path) [void]$created.Add($Path) })
             Assert-True ($created.Count -eq 1 -and $created[0].StartsWith('/') -and $created[0] -notmatch '^[A-Za-z]:[\\/]') 'explicit Linux cache root must produce a non-Windows sccache directory'
             Assert-True ($created.Count -eq 0 -or ($created[0].StartsWith('/') -and $created[0] -notmatch '^[A-Za-z]:[\\/]')) 'Linux default sccache root must not be a Windows drive path'
+            $env:PANGLOSS_CARGO_CACHE_ROOT = $null
+            $env:SCCACHE_DIR = $null
+            $oldHome = $env:HOME; $oldXdg = $env:XDG_CACHE_HOME
+            try {
+                $env:XDG_CACHE_HOME = $null; $env:HOME = '/home/fixture'
+                [void](Use-Sccache -CommandResolver { 'fake-sccache' } -DirectoryCreator { param([string]$Path) })
+                Assert-Equal '/home/fixture/.cache/sccache' $env:SCCACHE_DIR 'with no cache root configured sccache must use one per-user cache shared by every worktree'
+                Assert-True ($env:SCCACHE_CACHE_SIZE -match '^\d+G$') 'the default per-user cache must carry the free-space-proportional size cap'
+            } finally { $env:HOME = $oldHome; $env:XDG_CACHE_HOME = $oldXdg }
+            $env:SCCACHE_CACHE_SIZE = $null
             $env:RUSTC_WRAPPER = 'fixture-wrapper'
             $env:SCCACHE_DIR = '/var/tmp/original-sccache'
             $env:SCCACHE_CACHE_SIZE = '17G'
@@ -479,6 +491,47 @@ Committed_AS:   2048 kB
             $env:PANGLOSS_SSD_CACHE_ROOT = $oldSsdRoot
             $env:RUSTC_WRAPPER = $oldWrapper
             $env:SCCACHE_CACHE_SIZE = $oldCacheSize
+        }
+    }
+
+    Test-Case 'a missing, 9p-targeted or unhealthy sccache is a blocker with a fix, never a silent fallback' {
+        Assert-LinuxAdapterReady
+        Assert-True ($null -ne (Get-Command Get-SccacheBlocker -CommandType Function -ErrorAction SilentlyContinue)) '_common.ps1 must expose Get-SccacheBlocker'
+        $nineP = Get-SccacheBlocker -TargetDir '/mnt/g/pg714/A' -Platform Linux
+        Assert-True ($nineP.Message -match 'CARGO_TARGET_DIR' -and $nineP.Code -eq 32) 'a 9p target must exit 32 with the move-it fix'
+        $missing = Get-SccacheBlocker -TargetDir '/home/u/target' -Installed $false -Platform Linux
+        Assert-True ($missing.Code -eq 31 -and $missing.Message -match 'my-skills#8' -and $missing.Message -match 'PANGLOSS_SCCACHE=off') 'a missing sccache must exit 31 with the install hint and the explicit opt-out'
+        Assert-True ($null -eq (Get-SccacheBlocker -TargetDir '/home/u/target' -Installed $false -Platform Windows)) 'the require rule is Linux only' 'a /mnt/<drive> target must block the build'
+        Assert-True ($null -eq (Get-SccacheBlocker -TargetDir '/home/u/target' -Platform Linux)) 'an ext4 target raises no blocker'
+        Assert-True ($null -eq (Get-SccacheBlocker -TargetDir '/mntx/target' -Platform Linux)) 'only /mnt/<drive>/ paths count as 9p'
+        $bad = [PSCustomObject]@{ State = 'broken'; Ok = $false; Detail = 'show-stats exited 1' }
+        $unhealthy = Get-SccacheBlocker -TargetDir '/home/u/target' -Health $bad -Platform Linux
+        Assert-True ($unhealthy.Code -eq 13 -and $unhealthy.Message -match 'unhealthy.*Fix:') 'an unhealthy probe must exit 13 with a fix' 'an unhealthy probe must block the build'
+        $good = [PSCustomObject]@{ State = 'ok'; Ok = $true; Detail = '' }
+        Assert-True ($null -eq (Get-SccacheBlocker -TargetDir '/home/u/target' -Health $good -Platform Linux)) 'a healthy probe raises no blocker'
+        $pgText = Get-Content -LiteralPath (Join-Path $toolRoot 'pg.ps1') -Raw
+        Assert-True ($pgText -match 'Get-SccacheBlocker[\s\S]*exit \$sccacheBlocker\.Code') 'pg.ps1 must exit with the blocker code'
+        Assert-True ($pgText -match "PANGLOSS_SCCACHE -eq 'off'") 'PANGLOSS_SCCACHE=off must be the explicit, echoed opt-out'
+        Assert-False ($pgText -match 'Remove-Item Env:RUSTC_WRAPPER') 'pg.ps1 must not fall back to a plain build'
+        Assert-True ($pgText -match 'Get-SccacheBlocker -TargetDir \$targetDir -Installed \$sccacheOnPath') 'a missing sccache must reach the blocker check'
+    }
+
+    Test-Case 'Linux sccache default dir honours XDG_CACHE_HOME, ignores a relative one, and tolerates HOME unset' {
+        Assert-LinuxAdapterReady
+        $o = @{ h = $env:HOME; x = $env:XDG_CACHE_HOME; d = $env:SCCACHE_DIR; r = $env:PANGLOSS_CARGO_CACHE_ROOT; s = $env:SCCACHE_CACHE_SIZE; w = $env:RUSTC_WRAPPER }
+        try {
+            $env:SCCACHE_DIR = $null; $env:PANGLOSS_CARGO_CACHE_ROOT = $null; $env:SCCACHE_CACHE_SIZE = '5G'
+            $env:HOME = '/home/fixture'; $env:XDG_CACHE_HOME = '/xdg/cache'
+            [void](Use-Sccache -CommandResolver { 'fake' } -DirectoryCreator { param([string]$Path) })
+            Assert-Equal '/xdg/cache/sccache' $env:SCCACHE_DIR 'an absolute XDG_CACHE_HOME wins'
+            $env:SCCACHE_DIR = $null; $env:XDG_CACHE_HOME = 'relative/cache'
+            [void](Use-Sccache -CommandResolver { 'fake' } -DirectoryCreator { param([string]$Path) })
+            Assert-Equal '/home/fixture/.cache/sccache' $env:SCCACHE_DIR 'a relative XDG_CACHE_HOME falls back to HOME'
+            $env:SCCACHE_DIR = $null; $env:XDG_CACHE_HOME = $null; $env:HOME = $null
+            [void](Use-Sccache -CommandResolver { 'fake' } -DirectoryCreator { param([string]$Path) })
+            Assert-True ([string]::IsNullOrEmpty($env:SCCACHE_DIR)) 'with HOME unset sccache keeps its own default'
+        } finally {
+            $env:HOME = $o.h; $env:XDG_CACHE_HOME = $o.x; $env:SCCACHE_DIR = $o.d; $env:PANGLOSS_CARGO_CACHE_ROOT = $o.r; $env:SCCACHE_CACHE_SIZE = $o.s; $env:RUSTC_WRAPPER = $o.w
         }
     }
 
@@ -619,7 +672,7 @@ $code = Invoke-ManagedProcess -Exe 'pwsh' -CmdArgs @('-NoProfile', '-Command', "
         $wrapperError = Join-Path $fixtureRoot 'pg-run-proof-wrapper.err'
         $process = Start-Process -FilePath 'pwsh' -PassThru -NoNewWindow -Wait `
             -RedirectStandardOutput $wrapperOutput -RedirectStandardError $wrapperError `
-            -ArgumentList @('-NoProfile', '-File', $pgPath, '-Mode', 'run', '-Exe', '/bin/echo',
+            -ArgumentList @('-NoProfile', '-File', $pgPath, '-Mode', 'run', '-NoSccache', '-Exe', '/bin/echo',
                 '-RunCaptureStdout', $capture, 'linux-wrapper-proof-marker')
         $output = (Get-Content -LiteralPath $wrapperOutput -Raw) + (Get-Content -LiteralPath $wrapperError -Raw)
         Assert-Equal 0 $process.ExitCode "the actual pg.ps1 run wrapper must complete without a parameter-binding failure: $output"

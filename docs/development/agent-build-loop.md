@@ -70,3 +70,51 @@ from an sccache hit.
 
 Record the exact command, target directory, Cargo time, wrapper time, and relevant cache counters.
 A mechanism is accepted only by its observed effect.
+
+## Sharing build output across worktrees (#714)
+
+Decision: every worktree keeps its own `CARGO_TARGET_DIR`; sccache is the shared layer and is on by
+default whenever `sccache` is on PATH (`-NoSccache` is the emergency opt-out). Do not point two
+worktrees at one target directory. Measured on 2026-12-02 (pg-cli, `pg-test-opt`, WSL2, machine at
+load 55-90 on 20 cores, so wall times carry waiting; CPU seconds are user time):
+
+| Case | Target dir | CPU s | Disk |
+|---|---|---|---|
+| Own target, no sccache, test build | 699 MB | 1016 | 699 MB per worktree |
+| Own target, sccache cold | 760 MB | 457 | 760 MB + cache |
+| Own target, sccache warm from another worktree | 766 MB | 455 | 766 MB + 126 MB shared cache |
+| Shared target, second worktree | 760 MB | 875 | +61 MB |
+| Two worktrees building at once, shared target | | wall 373 s | second build blocks on the build-dir lock |
+| Two worktrees building at once, own targets + sccache | | wall 194-309 s | no target lock |
+
+CPU seconds under this load vary by up to about 2x between identical runs (the cold sccache build used
+less CPU than the uncached one); read the rows for direction, not for small differences.
+
+What the numbers say:
+
+- sccache saves compile time on third-party crates (223 Rust hits in the warm run). Workspace crates are
+  keyed by path, so a new worktree recompiles them either way. It does not shrink a target dir.
+- A shared target saves the disk (+61 MB for a second worktree) but not the workspace-crate compiles,
+  because cargo's fingerprints include the checkout path. It also serializes concurrent builds on the
+  build-dir lock, and it is unsafe: cargo uplifts `target/<profile>/pangloss` for every worktree, and
+  integration tests find the binary through `CARGO_BIN_EXE_pangloss` at that uplifted path. After two
+  worktrees built into one target, `deps/` held two different `pangloss` binaries (83 MB and 104 MB)
+  and the uplifted one matched only one of them, so the other worktree's tests would run the wrong
+  parser. That failure is silent, so the repo does not offer a shared target.
+- pg.ps1 already limits builds to two slots machine-wide, so more build parallelism is not the lever.
+  Disk is: a pg-cli build is 0.7 GB, the full workspace 4-7 GB. Keep finished worktrees short-lived and
+  let `pg.ps1 -Mode gc` reclaim their targets.
+
+Setting up sccache on Linux: install a release binary onto PATH (`sccache` 0.20.1,
+`x86_64-unknown-linux-musl`, from github.com/mozilla/sccache/releases). With no `SCCACHE_DIR` or
+`PANGLOSS_CARGO_CACHE_ROOT`, pg.ps1 uses `$XDG_CACHE_HOME/sccache` (else `~/.cache/sccache`), one cache
+for every worktree of the user, capped at a tenth of the free space (20-150 GB). Keep the target
+directory on a local filesystem: on a 9p mount (`/mnt/g`) sccache fails with
+`failed to set permissions for file ... No such file or directory` while restoring a hit.
+On Linux sccache is required. pg.ps1 fails with one error line, and never falls back to an uncached build
+silently: exit 31 when sccache is not installed (install it with the stile machine profile, my-skills#8, or
+a release binary on PATH), exit 32 when the target is under `/mnt/<drive>/` (move `CARGO_TARGET_DIR` to the
+Linux filesystem), exit 13 when the sccache probe fails (check `SCCACHE_DIR` permissions and disk, or
+reinstall). The only ways around it are explicit: `-NoSccache`, or `PANGLOSS_SCCACHE=off` for a caller that
+cannot pass a switch; the latter prints a warning line on every run. CI does not call pg.ps1 and keeps its
+own cache.
