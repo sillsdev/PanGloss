@@ -33,7 +33,7 @@ rejects it; the row carries `reason: "shape.invalid"` and the summary counts the
 `undecided` row per wordform and never `no`. Reason codes follow ADR 0017: `construct.<name>` for a
 construct the cascade has no layer for (for example `construct.phonology-rules`) and `budget.<name>`
 for a spent budget (for example `budget.construction`). The screen engine's own reasons pass through
-unchanged (`ScreenReason::code` in `pg-foma-runtime`, for example `construct.unknown-character` for a character outside the cascade alphabet and `budget.screen-states` for the DFA state cap). A grammar whose `GuessRoots` setting is on is reported like a refused build (`build.status` `refused`, `build.reason` `construct.guess-roots`) and answers `undecided` with `construct.guess-roots` for every wordform, counted in `undecidedByReason`, never `no`: HermitCrab then parses roots the lexicon lacks, which the cascade cannot model. Reasons only grow.
+unchanged (`ScreenReason::code` in `pg-foma-runtime`, for example `construct.unknown-character` for a character outside the cascade alphabet and `budget.screen-states` for the DFA state cap). A grammar whose `GuessRoots` setting is on is reported like a refused build (`build.status` `refused`, `build.reason` `construct.guess-roots`) and answers `undecided` with `construct.guess-roots` for every wordform, counted in `undecidedByReason`, never `no`: HermitCrab then parses roots the lexicon lacks, which the cascade cannot model. `--guess=false` (the flag `batch` has) overrides the project's setting and screens such a grammar: a `no` is then relative to guessing off, which is what the summary's `guessRoots` records (`effective`, and `source` `flag` or `project`); `--guess` or no flag with a guessing project keeps the refusal. Reasons only grow.
 
 ## Summary: `pangloss.screen` version 1 (JSON)
 
@@ -43,6 +43,7 @@ goes to stderr.
 - `pangloss`, `fstBuildId`: the binary's version and build identity.
 - `grammar.fingerprint`: `sha256:` of the grammar file's bytes.
 - `morphemes`: `none`.
+- `guessRoots`: `effective` (bool, the `GuessRoots` setting the answers are relative to) and `source` (`flag` for `--guess[=bool]`, `project` otherwise).
 - `budgets`: `build.{bytes,steps}` and `screen.{maxDstates,maxTuples,maxBytes}`.
 - `build`: `status` `built` or `refused`; a refusal carries `reason` and `detail`.
 - `grammarWarnings`: `count`, at most 20 `listed`, `truncated`.

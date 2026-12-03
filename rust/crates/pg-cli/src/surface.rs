@@ -864,6 +864,11 @@ const SCREEN_FLAGS: &[FlagSpec] = &[
         summary: "none (default); sets is refused until it is implemented",
     },
     FlagSpec {
+        name: "--guess",
+        takes_value: true,
+        summary: "override the project's <HC><GuessRoots> as `batch --guess`; =false screens a guess-roots grammar (a no then means no reading without a guessed root, recorded in the summary's guessRoots); without the flag a guess-roots project is refused",
+    },
+    FlagSpec {
         name: "--query",
         takes_value: true,
         summary: "a pangloss.screen-queries JSON file: each named query of roots, rules, phonRules and compound adds maybe, no or undecided to every row (at most 64 queries)",

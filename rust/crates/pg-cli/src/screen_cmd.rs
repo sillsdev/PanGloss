@@ -38,6 +38,17 @@ fn guess_roots_refusal(grammar: &Grammar) -> Option<(String, String)> {
     })
 }
 
+/// Applies `--guess[=bool]` as `batch` does, overriding the project's `GuessRoots`, and returns the summary's `guessRoots`: the effective setting and where it came from. The refusal and every `no` are relative to that setting.
+fn apply_guess_flag(grammar: &mut Grammar, flag: Option<bool>) -> Value {
+    if let Some(guess) = flag {
+        grammar.guess_roots = guess;
+    }
+    json!({
+        "effective": grammar.guess_roots,
+        "source": if flag.is_some() { "flag" } else { "project" },
+    })
+}
+
 /// The cascade analyzer for `grammar`, or the refusal that stands in for it. A guess-roots grammar is refused before the cascade is built, since the build would be discarded.
 fn analyzer_or_refusal(
     grammar: &Grammar,
@@ -456,7 +467,8 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
     drop(grammar_bytes);
     let loaded = crate::load_grammar_impl(grammar_path, false, crate::StatsIdentityRequest::None)
         .map_err(|error| error.into_command_error())?;
-    let grammar: Grammar = loaded.grammar;
+    let mut grammar: Grammar = loaded.grammar;
+    let guess_roots = apply_guess_flag(&mut grammar, cli.boolean("--guess"));
     let warnings: Vec<String> = loaded.warnings.iter().map(|w| w.to_string()).collect();
     let load_seconds = load_started.elapsed().as_secs_f64();
 
@@ -590,6 +602,7 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
         "fstBuildId": crate::build_info::embedded_build_info(),
         "grammar": {"fingerprint": fingerprint},
         "morphemes": morphemes,
+        "guessRoots": guess_roots,
         "budgets": {
             "build": {"bytes": build_bytes, "steps": build_steps},
             "screen": {
@@ -723,5 +736,127 @@ mod tests {
                 (Verdict::Undecided, Some(code.clone()))
             );
         }
+    }
+
+    #[test]
+    fn guess_false_lets_a_guess_roots_grammar_build_and_the_summary_records_it() {
+        let mut g = grammar();
+        g.guess_roots = true;
+        let mut meter = BuildMeter::default_limits();
+        assert!(
+            analyzer_or_refusal(&g, &mut meter).1.is_some(),
+            "no flag: refused"
+        );
+        let recorded = apply_guess_flag(&mut g, None);
+        assert_eq!(recorded, json!({"effective": true, "source": "project"}));
+        let recorded = apply_guess_flag(&mut g, Some(false));
+        assert_eq!(recorded, json!({"effective": false, "source": "flag"}));
+        let mut meter = BuildMeter::default_limits();
+        let (analyzer, refusal) = analyzer_or_refusal(&g, &mut meter);
+        assert!(refusal.is_none(), "{refusal:?}");
+        assert!(analyzer.is_some(), "the cascade is built");
+        let recorded = apply_guess_flag(&mut g, Some(true));
+        assert_eq!(recorded, json!({"effective": true, "source": "flag"}));
+        let mut meter = BuildMeter::default_limits();
+        assert!(
+            analyzer_or_refusal(&g, &mut meter).1.is_some(),
+            "--guess refuses"
+        );
+    }
+
+    /// A GuessRoots-on project with a lexical pattern: with guessing on HC parses `gad` through a guessed root and the screen is refused; with `--guess=false` the screen builds, and every `no` is a word HC parses to nothing with guessing off (#734).
+    #[test]
+    fn a_no_under_guess_false_is_never_a_word_hc_parses_with_guessing_off() {
+        use pg_parse::{Morpher, ParseOptions};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grammar.xml");
+        std::fs::write(
+            &path,
+            include_str!("../tests/screen_guess_pattern_grammar.xml"),
+        )
+        .unwrap();
+        let loaded = crate::load_grammar_impl(
+            path.to_str().unwrap(),
+            false,
+            crate::StatsIdentityRequest::None,
+        )
+        .map_err(|e| e.into_command_error())
+        .unwrap();
+        let mut g = loaded.grammar;
+        g.guess_roots = true;
+        let guessing = Morpher::new(&g, usize::MAX);
+        assert!(!guessing.lexical_patterns().is_empty());
+        let words = ["ga", "gad", "gag", "dad", "ddd", "gagd", "a", "da", "agd"];
+        let guessed: Vec<&str> = words
+            .iter()
+            .copied()
+            .filter(|w| {
+                !guessing
+                    .parse_word_opts(w, &guessing.project_parse_options())
+                    .analyses
+                    .is_empty()
+            })
+            .collect();
+        let off_opts = ParseOptions::default().with_guess_root(false);
+        let only_guessed: Vec<&str> = guessed
+            .iter()
+            .copied()
+            .filter(|w| guessing.parse_word_opts(w, &off_opts).analyses.is_empty())
+            .collect();
+        assert!(
+            !only_guessed.is_empty(),
+            "control: some word parses only through a guessed root"
+        );
+        let mut meter = BuildMeter::default_limits();
+        assert!(analyzer_or_refusal(&g, &mut meter).1.is_some());
+
+        // the cascade has no node for a lexical-pattern root, so such a grammar is refused (undecided, never no) even with guessing off
+        apply_guess_flag(&mut g, Some(false));
+        let mut meter = BuildMeter::default_limits();
+        let (analyzer, refusal) = analyzer_or_refusal(&g, &mut meter);
+        assert!(analyzer.is_none());
+        assert_eq!(
+            refusal.expect("a pattern root is refused").0,
+            "construct.root-natural-class-node"
+        );
+
+        // without a pattern guessing finds nothing, so the guess-roots project screens under --guess=false and a no is a word HC rejects with guessing on or off
+        let mut g = grammar();
+        g.guess_roots = true;
+        apply_guess_flag(&mut g, Some(false));
+        let mut meter = BuildMeter::default_limits();
+        let (analyzer, refusal) = analyzer_or_refusal(&g, &mut meter);
+        assert!(refusal.is_none(), "{refusal:?}");
+        let analyzer = analyzer.unwrap();
+        let reduced = analyzer.layers().screen_layers(ReduceCaps::default());
+        let refs = reduced.refs();
+        let mut answerer = Answerer::Screen {
+            grammar: &g,
+            analyzer: &analyzer,
+            screen: Box::new(Screen::new(&refs, ScreenCaps::default())),
+        };
+        let off = Morpher::new(&g, usize::MAX).with_guess_roots(false);
+        let on = Morpher::new(&g, usize::MAX).with_guess_roots(true);
+        let words = ["kat", "tak", "zzz", "ka", "katk", "a"];
+        let mut nos = 0;
+        for word in words {
+            let (verdict, _) = answerer.answer(word);
+            if verdict == Verdict::No {
+                nos += 1;
+                assert!(
+                    off.parse_word_opts(word, &off.project_parse_options())
+                        .analyses
+                        .is_empty(),
+                    "{word}: screen no, HC parses with guessing off"
+                );
+                assert!(
+                    on.parse_word_opts(word, &on.project_parse_options())
+                        .analyses
+                        .is_empty(),
+                    "{word}: screen no, HC parses with guessing on"
+                );
+            }
+        }
+        assert!(nos > 0, "the screen answered no for some word");
     }
 }
