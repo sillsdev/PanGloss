@@ -547,8 +547,7 @@ function Get-DoctestInvocation {
         $named = $kept
     }
     foreach ($name in $named) { $cargoArgs += @('-p', $name) }
-    # Only the cargo-level scope flags carry over; nextest-only flags (--run-ignored, -E, ...) would be errors here.
-    # Package scope was resolved above, so -p/--package are not copied again.
+    # Only cargo-level scope flags carry over (nextest-only flags error here); -p/--package were resolved above.
     for ($i = 0; $i -lt $ExtraArgs.Count; $i++) {
         $arg = $ExtraArgs[$i]
         if ($arg -eq '--') { break }
