@@ -416,7 +416,7 @@ jobs:
       - name: FST nextest (ci-fst profile, shard ${{ matrix.shard }}/4)
         working-directory: rust
         run: >-
-          cargo nextest run --archive-file "$RUNNER_TEMP/fst/fst.tar.zst" --extract-to . --workspace-remap .
+          cargo nextest run --archive-file "$RUNNER_TEMP/fst/fst.tar.zst" --extract-to . --extract-overwrite --workspace-remap .
           --profile ci-fst --no-fail-fast --partition count:${{ matrix.shard }}/4
       - name: Upload FST JUnit report
         if: ${{ !cancelled() }}
