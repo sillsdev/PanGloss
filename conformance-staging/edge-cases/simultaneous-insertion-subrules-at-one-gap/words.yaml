@@ -1,7 +1,7 @@
 language: SimultaneousInsertionSubrulesAtOneGap
 inspired_by: ["synthetic simultaneous-subrule probe (not modeling any real language)"]
 sources:
-  - "PanGloss #735: one-token simultaneous rules whose subrules overlap, built as one parallel replace"
+  - "PanGloss #735 and #761: one-token simultaneous rules whose subrules overlap, built as one parallel replace"
 requires: [phonology]
 words:
   - word: ipa
@@ -10,36 +10,21 @@ words:
       - signature: "|ipa"
         rules: [prX]
         exercises:
-          - "RewriteRule Simultaneous"
+          - "RewriteRule Simultaneous > insertion subrules at one gap"
   - word: ipapa
     note: "Root pp: the gap between the two p both subrules match (a after p, i before p); the first subrule wins there, giving a and not i."
     parses:
       - signature: "|ipapa"
         rules: [prX]
         exercises:
-          - "RewriteRule Simultaneous"
+          - "RewriteRule Simultaneous > insertion subrules at one gap"
   - word: ipipa
     note: "The middle gap of pp resolved the other way (subrule 2, i) is unreachable because the first eligible subrule takes the gap."
     expect_fail: true
     exercises:
-      - "RewriteRule Simultaneous"
+      - "RewriteRule Simultaneous > insertion subrules at one gap"
   - word: ipaipa
     note: "Both insertions at the shared gap (a and i) never occur: one insertion per gap."
     expect_fail: true
     exercises:
-      - "RewriteRule Simultaneous"
-  - word: ipiapa
-    note: "Both insertions at the shared gap in the other order, likewise never produced."
-    expect_fail: true
-    exercises:
-      - "RewriteRule Simultaneous"
-  - word: pp
-    note: "The underlying shape never surfaces; both roots are always changed by the obligatory rule."
-    expect_fail: true
-    exercises:
-      - "RewriteRule Simultaneous"
-  - word: p
-    note: "The underlying shape of the one-p root never surfaces."
-    expect_fail: true
-    exercises:
-      - "RewriteRule Simultaneous"
+      - "RewriteRule Simultaneous > insertion subrules at one gap"

@@ -1,7 +1,7 @@
 language: SimultaneousSubrulesChangingDifferentFeatures
 inspired_by: ["synthetic simultaneous-subrule probe (not modeling any real language)"]
 sources:
-  - "PanGloss #735: one-token simultaneous rules whose subrules overlap, built as one parallel replace"
+  - "PanGloss #735 and #761: one-token simultaneous rules whose subrules overlap, built as one parallel replace"
 requires: [phonology]
 words:
   - word: be
@@ -10,19 +10,19 @@ words:
       - signature: "|be"
         rules: [prX]
         exercises:
-          - "RewriteRule Simultaneous"
+          - "RewriteRule Simultaneous > subrules changing different features"
   - word: me
     note: "The overlap resolved the other way (subrule 2 wins) is unreachable, since the first matching subrule takes the site; an engine that offers every matching subrule's output would wrongly analyze it."
     expect_fail: true
     exercises:
-      - "RewriteRule Simultaneous"
+      - "RewriteRule Simultaneous > subrules changing different features"
   - word: ne
     note: "Output of both subrules combined (voiced and nasal) is never produced; each subrule changes a different feature and only one applies per site."
     expect_fail: true
     exercises:
-      - "RewriteRule Simultaneous"
+      - "RewriteRule Simultaneous > subrules changing different features"
   - word: pe
     note: "The underlying shape never surfaces; the rule is obligatory wherever its focus matches."
     expect_fail: true
     exercises:
-      - "RewriteRule Simultaneous"
+      - "RewriteRule Simultaneous > subrules changing different features"
