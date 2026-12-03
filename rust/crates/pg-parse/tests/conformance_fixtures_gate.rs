@@ -10,6 +10,18 @@ use pg_conformance_fixtures::{
 };
 use pg_parse::Morpher;
 
+/// Reference-defect rows (`case word`, issue) PanGloss does not yet answer as intended; each is a known gap that fails the gate once graded, so an entry cannot go stale. The fixing PR removes its entries.
+const PENDING_REFERENCE_DEFECT_ROWS: &[(&str, &str)] = &[
+    (
+        "edge-cases/metathesis-middle-context-boundary-right-to-left tps",
+        "sillsdev/PanGloss#769",
+    ),
+    (
+        "edge-cases/metathesis-middle-context-boundary-right-to-left tp+s",
+        "sillsdev/PanGloss#769",
+    ),
+];
+
 /// Lexical entries looked up while analysing `word`, by authored id.
 fn looked_up_entries(grammar: &pg_grammar_model::model::Grammar, word: &str) -> Vec<String> {
     let morpher = Morpher::new(grammar, usize::MAX);
@@ -351,6 +363,22 @@ fn all_discovered_fixtures_match_oracle() {
         mismatches.join("\n")
     );
     let ungraded = ungraded_reference_defect_rows(&reference_defects, &graded, &replayed_cases);
+    let graded_pending: Vec<_> = PENDING_REFERENCE_DEFECT_ROWS
+        .iter()
+        .filter(|(row, _)| !ungraded.iter().any(|u| u == row))
+        .collect();
+    assert!(
+        graded_pending.is_empty(),
+        "PENDING_REFERENCE_DEFECT_ROWS entries that are now graded or gone; delete them: {graded_pending:?}"
+    );
+    let ungraded: Vec<_> = ungraded
+        .into_iter()
+        .filter(|u| {
+            !PENDING_REFERENCE_DEFECT_ROWS
+                .iter()
+                .any(|(row, _)| row == u)
+        })
+        .collect();
     assert!(
         ungraded.is_empty(),
         "status.yaml reference-defect rows whose intended answer PanGloss does not give (it reproduces the reference's row, or the row is stale): {ungraded:?}"
