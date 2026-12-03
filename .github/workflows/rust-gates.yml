@@ -245,8 +245,8 @@ jobs:
   # build + test and FST do not wait for lint: lint is about 2 minutes of the critical path, and the
   # repository is public, so the runner minutes a failed lint wastes cost nothing. A needs list cannot
   # depend on the event, so this holds for pull requests too.
-  test:
-    name: build + test
+  test-run:
+    name: build + test (nextest)
     needs: preflight
     if: ${{ !failure() && !cancelled() && inputs.run_gates }}
     runs-on: ubuntu-latest
@@ -292,20 +292,54 @@ jobs:
       - name: doctests
         working-directory: rust
         run: cargo test --doc --profile pg-test-opt --no-fail-fast --locked
+      - name: Upload JUnit report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nextest-junit
+          path: rust/target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+
+  # The conformance suite runs beside the nextest job, not inside it: it needs the shipped feature set of `pg-cli`,
+  # which the nextest build (features unified across the workspace) cannot supply, so it builds that binary itself
+  # (about 100 s) and the nextest job no longer waits for it. It restores the same cache as test-run.
+  conformance:
+    name: conformance suite (default engine)
+    needs: preflight
+    if: ${{ !failure() && !cancelled() && inputs.run_gates && !inputs.include_release_gates && inputs.run_conformance }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    permissions:
+      contents: read
+    # Fixture discovery refuses an unclaimed run; claim both roots, as `pg.ps1 -Mode test` does.
+    env:
+      PANGLOSS_CONFORMANCE_SCOPE: all
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          submodules: true
+          fetch-depth: 0
+      - name: Fetch the conformance suite
+        uses: ./.github/actions/conformance-suite
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          shared-key: gate-test
+          # Only main's warm run (cache-warm.yml) saves: pull-request and queue refs write entries no other ref can read.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The engine-agnostic conformance suite, diffed through the suite's own C# driver and the `pangloss batch`
       # binary (`rust/tools/run-conformance.sh`). nextest reads the same fixtures through the Rust loader but
-      # never runs the driver, so this is not covered above. The binary is the pg-test-opt build nextest just
-      # compiled (the release build it replaces cost about 190 s); a release-only difference is graded by the
-      # nightly workflow and by release-extras, which build release. Release runs the suite in `release-extras`,
-      # so it is skipped here for a release. Runs even when nextest failed, so one run reports both.
+      # never runs the driver, so the nextest job does not cover this. A release-only difference is graded by the
+      # nightly workflow and by release-extras, which build release and run the suite themselves, so this job is
+      # skipped for a release.
       - name: Setup .NET (conformance driver)
-        if: ${{ !cancelled() && !inputs.include_release_gates && inputs.run_conformance }}
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: |
             10.0.x
       - name: conformance suite (default engine)
-        if: ${{ !cancelled() && !inputs.include_release_gates && inputs.run_conformance }}
         env:
           PANGLOSS_BIN: ${{ github.workspace }}/rust/target/pg-test-opt/pangloss
         run: |
@@ -324,13 +358,26 @@ jobs:
             echo "::error::run-conformance.sh exited 2 -- a harness-level error (missing conformance suite or machine submodule, missing pangloss binary, or malformed fixture metadata), NOT a conformance regression. Fix the CI environment; do not re-run to get a different answer."
           fi
           exit "$exit_code"
-      - name: Upload JUnit report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: nextest-junit
-          path: rust/target/nextest/ci/junit.xml
-          if-no-files-found: ignore
+
+  # The required check. Its name is what branch protection reads, so it stays "build + test". It fails unless the
+  # nextest job succeeded and conformance either succeeded or was legitimately skipped (a pull request that cannot
+  # reach the pangloss crates, or a release); a cancelled or failed conformance job is a failure.
+  test:
+    name: build + test
+    needs: [test-run, conformance]
+    if: ${{ !cancelled() && inputs.run_gates }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: nextest and conformance both passed
+        env:
+          NEXTEST: ${{ needs.test-run.result }}
+          CONFORMANCE: ${{ needs.conformance.result }}
+          EXPECT_CONFORMANCE: ${{ !inputs.include_release_gates && inputs.run_conformance }}
+        run: |
+          echo "nextest: $NEXTEST; conformance: $CONFORMANCE (expected to run: $EXPECT_CONFORMANCE)"
+          [ "$NEXTEST" = success ] || exit 1
+          if [ "$EXPECT_CONFORMANCE" = true ]; then [ "$CONFORMANCE" = success ]; fi
 
   # The FST gate is one build, six test shards and one aggregate. fst-build compiles the FST test binaries once and
   # ships them as a nextest archive; fst-shard runs a sixth of the tests (a `hash:` partition, so adding a test moves only that test) from that archive on its own runner;
@@ -479,8 +526,8 @@ jobs:
   # their own builds (seconds, no build of its own) and fails when a foma-tools-only test runs in neither job.
   fst-coverage-guard:
     name: FST job coverage guard
-    needs: [test, fst-test]
-    if: ${{ !cancelled() && needs.test.result == 'success' && needs.fst-test.result == 'success' }}
+    needs: [test-run, fst-test]
+    if: ${{ !cancelled() && needs.test-run.result == 'success' && needs.fst-test.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

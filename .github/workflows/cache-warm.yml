@@ -75,7 +75,7 @@ jobs:
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
           tool: nextest@0.9.100
-      - name: build the test binaries (as build + test lists and runs them; the conformance step reuses them)
+      - name: build the test binaries (as build + test lists and runs them)
         run: cargo nextest run --no-run --cargo-profile pg-test-opt --locked
 
   fst:
