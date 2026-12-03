@@ -160,6 +160,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Prove delegated cgroup containment
         run: bash tools/linux-containment-ci.sh
+        env:
+          # pg.ps1 requires sccache on Linux; these jobs do not install it, so they opt out in plain sight (pg.ps1 prints a warning line).
+          PANGLOSS_SCCACHE: 'off'
 
   wasm-js-smoke:
     needs: changes
@@ -183,6 +186,9 @@ jobs:
           fallback: none
       - name: Build and run required HC smoke in a bounded managed service
         run: bash tools/linux-containment-ci.sh --wasm-js-smoke
+        env:
+          # pg.ps1 requires sccache on Linux; these jobs do not install it, so they opt out in plain sight (pg.ps1 prints a warning line).
+          PANGLOSS_SCCACHE: 'off'
 
   windows:
     needs: changes
