@@ -1,0 +1,52 @@
+<#
+  .DESCRIPTION
+  New-TestTempDir puts every fixture under one per-run parent that Write-TestSummary removes, so a
+  finished run (passing or failing) leaves nothing in the temp root; PG_KEEP_TEST_TEMP=1 keeps it.
+#>
+. "$PSScriptRoot\_test-harness.ps1"
+
+$script:Harness = Join-Path $PSScriptRoot '_test-harness.ps1'
+
+function Get-TempRootLeftovers {
+    param([string]$Root)
+    @(Get-ChildItem -LiteralPath $Root -Force | ForEach-Object Name)
+}
+
+function Invoke-TinyRun {
+    # A child run with its own TMPDIR so the assertion sees only what that run leaves behind.
+    param([string]$Temp, [bool]$Failing, [string]$Keep = '')
+    $body = if ($Failing) { "throw 'boom'" } else { '$null = 1' }
+    $script = ". '$($script:Harness)'; `$null = New-TestTempDir -Prefix 'pg-tiny'; `$null = New-TestTempDir; Test-Case 'tiny' { $body }; Write-TestSummary"
+    $old = @{ TMPDIR = $env:TMPDIR; TEMP = $env:TEMP; TMP = $env:TMP; Keep = $env:PG_KEEP_TEST_TEMP }
+    try {
+        $env:TMPDIR = $Temp; $env:TEMP = $Temp; $env:TMP = $Temp; $env:PG_KEEP_TEST_TEMP = $Keep
+        $output = & pwsh -NoProfile -Command $script 2>&1 | Out-String
+        return [PSCustomObject]@{ Exit = $LASTEXITCODE; Output = $output }
+    } finally {
+        $env:TMPDIR = $old.TMPDIR; $env:TEMP = $old.TEMP; $env:TMP = $old.TMP; $env:PG_KEEP_TEST_TEMP = $old.Keep
+    }
+}
+
+Test-Case 'a passing run leaves nothing in the temp root' {
+    $temp = New-TestTempDir -Prefix 'pg-cleanup-host'
+    $r = Invoke-TinyRun -Temp $temp -Failing $false
+    Assert-Equal 0 $r.Exit $r.Output
+    Assert-Equal 0 (Get-TempRootLeftovers $temp).Count 'a finished run must remove its per-run temp parent'
+}
+
+Test-Case 'a failing run still leaves nothing in the temp root' {
+    $temp = New-TestTempDir -Prefix 'pg-cleanup-host'
+    $r = Invoke-TinyRun -Temp $temp -Failing $true
+    Assert-Equal 1 $r.Exit $r.Output
+    Assert-Equal 0 (Get-TempRootLeftovers $temp).Count 'a failing run must still clean up'
+}
+
+Test-Case 'PG_KEEP_TEST_TEMP=1 keeps the directory and prints its path' {
+    $temp = New-TestTempDir -Prefix 'pg-cleanup-host'
+    $r = Invoke-TinyRun -Temp $temp -Failing $false -Keep '1'
+    $left = Get-TempRootLeftovers $temp
+    Assert-Equal 1 $left.Count 'the run parent must be kept'
+    if ($r.Output -notlike "*$($left[0])*") { throw "the kept path was not printed: $($r.Output)" }
+}
+
+Write-TestSummary
