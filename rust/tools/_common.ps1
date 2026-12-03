@@ -541,9 +541,11 @@ function Get-DoctestInvocation {
     $named = @(Get-ExplicitPackageNames -Package $Package -ExtraArgs $ExtraArgs) + @($Packages)
     $named = @($named | Select-Object -Unique)
     if ($null -ne $WorkspacePackages) {
-        $libNames = @($WorkspacePackages | Where-Object { $_.HasLib } | ForEach-Object { $_.Name })
-        $kept = @($named | Where-Object { $libNames -contains $_ })
-        if ($named.Count -gt 0 -and $kept.Count -eq 0) { return $null }
+        # Only a name known to be a bin-only workspace package is dropped; globs and name@version specs pass through.
+        $binOnly = @($WorkspacePackages | Where-Object { -not $_.HasLib } | ForEach-Object { $_.Name })
+        $kept = @($named | Where-Object { $binOnly -notcontains $_ })
+        $wholeWorkspace = @($ExtraArgs | Where-Object { $_ -in @('--workspace', '--all') }).Count -gt 0
+        if ($named.Count -gt 0 -and $kept.Count -eq 0 -and -not $wholeWorkspace) { return $null }
         $named = $kept
     }
     foreach ($name in $named) { $cargoArgs += @('-p', $name) }
@@ -551,7 +553,7 @@ function Get-DoctestInvocation {
     for ($i = 0; $i -lt $ExtraArgs.Count; $i++) {
         $arg = $ExtraArgs[$i]
         if ($arg -eq '--') { break }
-        if ($arg -in @('--workspace', '--all-features', '--no-default-features')) { $cargoArgs += $arg }
+        if ($arg -in @('--workspace', '--all', '--all-features', '--no-default-features')) { $cargoArgs += $arg }
         elseif ($arg -in @('-p', '--package') -and $i + 1 -lt $ExtraArgs.Count) { $i++ }
         elseif ($arg -match '^--package=') { }
         elseif ($arg -in @('--features', '-F', '--exclude') -and $i + 1 -lt $ExtraArgs.Count) { $cargoArgs += @($arg, $ExtraArgs[++$i]) }
