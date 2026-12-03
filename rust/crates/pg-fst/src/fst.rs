@@ -81,7 +81,7 @@ pub struct Fst {
     /// The group `final_group_close_arcs` was first asked about and its answer; one automaton serves one group.
     pub(crate) group_close: std::sync::OnceLock<(String, Option<GroupClose>)>,
     /// Per state: the command range every arc of an accepting self-loop state shares, else `None`; see `Fst::tail_loop`.
-    pub(crate) tail_loops: std::sync::OnceLock<Vec<Option<(u32, u32)>>>,
+    pub(crate) tail_loops: Vec<Option<(u32, u32)>>,
 }
 
 impl Fst {
@@ -126,17 +126,18 @@ impl Fst {
 
     /// The commands of a tail loop state, `None` for any other state. A tail loop state is an accepting, non-start state whose arcs all lead back to itself and all run the same commands, each copying the current position. Walking it from position `p` before the end of the input therefore reaches an accept only at the end, only by consuming or skipping the remaining segments, and always with the same registers: those of the entering instance with each command's destination set to the end of the input.
     pub(crate) fn tail_loop(&self, state: usize) -> Option<&[Cmd]> {
-        let loops = self.tail_loops.get_or_init(|| {
-            (0..self.states.len())
-                .map(|i| self.compute_tail_loop(i))
-                .collect()
-        });
-        loops[state].map(|(lo, hi)| &self.commands[lo as usize..hi as usize])
+        self.tail_loops[state].map(|(lo, hi)| &self.commands[lo as usize..hi as usize])
     }
 
     /// Whether any state is a tail loop state (see `tail_loop`), so a traversal can stop expanding instances that reach it.
     pub fn has_tail_loop(&self) -> bool {
         (0..self.states.len()).any(|i| self.tail_loop(i).is_some())
+    }
+
+    pub(crate) fn compute_tail_loops(&self) -> Vec<Option<(u32, u32)>> {
+        (0..self.states.len())
+            .map(|i| self.compute_tail_loop(i))
+            .collect()
     }
 
     fn compute_tail_loop(&self, state: usize) -> Option<(u32, u32)> {
