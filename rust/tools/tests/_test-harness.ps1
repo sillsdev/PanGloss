@@ -62,15 +62,38 @@ function Assert-Contains {
     }
 }
 
+$script:TestTempRoot = $null
+
 function New-TestTempDir {
-    # Isolated directory under the OS temp root, never a real cache root, so a fixture can never touch it.
+    # Isolated directory under one per-run parent in the OS temp root, never a real cache root, so a fixture can never touch it.
+    # Every directory lives under the parent, so Remove-TestTempRoot (run by Write-TestSummary, or on process exit) removes them all.
     param([string]$Prefix = 'pg-tools-test')
-    $dir = Join-Path ([System.IO.Path]::GetTempPath()) "$Prefix-$([guid]::NewGuid().ToString('N'))"
+    if (-not $script:TestTempRoot) {
+        $script:TestTempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "pg-tools-test-run-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Force -Path $script:TestTempRoot | Out-Null
+        # A script that throws before Write-TestSummary still cleans up when the host exits.
+        Register-EngineEvent -SourceIdentifier PowerShell.Exiting -Action { Remove-TestTempRoot } | Out-Null
+    }
+    $dir = Join-Path $script:TestTempRoot "$Prefix-$([guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     return $dir
 }
 
+function Remove-TestTempRoot {
+    # PG_KEEP_TEST_TEMP=1 keeps the directory for debugging and prints where it is.
+    if (-not $script:TestTempRoot) { return }
+    $root = $script:TestTempRoot
+    $script:TestTempRoot = $null
+    if (-not (Test-Path -LiteralPath $root)) { return }
+    if ($env:PG_KEEP_TEST_TEMP -eq '1') {
+        Write-Host "PG_KEEP_TEST_TEMP=1: keeping test temp directory $root"
+        return
+    }
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 function Write-TestSummary {
+    Remove-TestTempRoot
     $failed = @($script:TestResults | Where-Object { -not $_.Pass })
     $skipped = @($script:TestResults | Where-Object { $_.Skipped })
     Write-Host ''
