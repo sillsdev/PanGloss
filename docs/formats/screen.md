@@ -139,6 +139,11 @@ baseline or deleted in the after run). A matching id ignores the flag. An id tha
 another kind is `mark.kind-mismatch`, flagged or not. An id that matches nothing and is not flagged is
 `mark.unknown-id`. `compound-default` is absent, with no flag, when the grammar has no default compounding rules.
 
+The default compounding rules exist only while the project has no compounding rule, so adding the first rule or
+deleting the last switches them off or on, and the words that change parse use no rule the query names. A
+`compound-rule` member that is absent (`mayBeAbsent`) therefore also marks the default compounding rules when the
+grammar has them: its member stays `absent`, and the query is `followed` over the defaults.
+
 ### Status of a query
 
 Per query the summary gives `status`:

@@ -353,6 +353,27 @@ fn compound_default_marks_both_defaults_and_is_absent_when_the_project_turned_th
     assert_eq!(with_id.code, Some(UNEXPECTED_ID));
 }
 
+/// The defaults exist only while the project has no compounding rule, so a compounding rule absent from a grammar that has them (added in the other run, or deleted from this one) marks them: the words that gain or lose a parse through the defaults use no rule the query names.
+#[test]
+fn an_absent_compound_rule_marks_the_defaults_that_switch_with_it() {
+    let defaults = build(false, false);
+    let q = one(&defaults, "compound-rule", Some("gone"), true);
+    assert_eq!(q.members[0].status, MemberStatus::Absent);
+    assert_eq!(q.status, MemberStatus::Followed, "the defaults are marked");
+    assert_eq!(
+        rule_keys(&defaults, &q),
+        vec![
+            "Default Left Head Compounding".to_string(),
+            "Default Right Head Compounding".to_string()
+        ]
+    );
+    // no defaults in the grammar (authored rules, or the project turned them off): nothing to displace
+    for g in [grammar(false), build(true, false)] {
+        let q = one(&g, "compound-rule", Some("gone"), true);
+        assert_eq!(q.status, MemberStatus::Absent);
+    }
+}
+
 #[test]
 fn a_guid_of_another_kind_is_a_kind_mismatch_even_when_flagged() {
     let g = grammar(false);
