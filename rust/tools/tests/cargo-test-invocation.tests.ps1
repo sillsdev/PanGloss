@@ -191,4 +191,25 @@ Test-Case 'the doctest companion run keeps scope and drops nextest-only flags' {
     Assert-Equal 'test|--doc|--locked|--profile|pg-test-opt|-p|pg-ffi|--features|x|--no-fail-fast|--|needle|--test-threads|2' ($doc -join '|') 'doctest args'
 }
 
+Test-Case 'the compile-only form inserts --no-run after the runner subcommand and keeps every other argument' {
+    $nextest = Get-CargoTestInvocation -Mode test -UseNextest $true -DebugProfile $false -TestThreads 2 -Package pg-parse -Filter needle
+    $co = @(Get-CompileOnlyArgs -CargoArgs $nextest.CargoArgs)
+    Assert-Equal 'nextest|run|--no-run' ($co[0..2] -join '|') 'nextest: --no-run follows `nextest run`'
+    Assert-True (@($nextest.CargoArgs) -contains '--no-fail-fast') 'the run invocation carries --no-fail-fast'
+    Assert-False ($co -contains '--no-fail-fast') 'nextest rejects --no-run with --no-fail-fast, so the compile form drops it'
+    Assert-Equal ((@($nextest.CargoArgs) | Where-Object { $_ -ne '--no-fail-fast' }) -join ' ') ((@($co | Where-Object { $_ -ne '--no-run' })) -join ' ') 'nothing else changes'
+    $plain = Get-CargoTestInvocation -Mode test -UseNextest $false -DebugProfile $false -TestThreads 2 -Package pg-parse -Filter needle
+    $cp = @(Get-CompileOnlyArgs -CargoArgs $plain.CargoArgs)
+    Assert-Equal 'test|--no-run' ($cp[0..1] -join '|') 'cargo test: --no-run follows `test`'
+    Assert-True ([array]::IndexOf($cp, '--no-run') -lt [array]::IndexOf($cp, '--')) '--no-run must precede the libtest separator'
+    $threw = $false
+    try { $null = Get-CompileOnlyArgs -CargoArgs @('build', '--release') } catch { $threw = $true }
+    Assert-True $threw 'a non-test invocation must be refused, not passed through'
+}
+
+Test-Case 'pg.ps1 releases the build slot between compiling and running tests' {
+    $pg = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\pg.ps1')
+    Assert-True ($pg -match '(?s)Get-CompileOnlyArgs.*?Exit-ResourceSlot -Slot \$sem.*?Enter-ResourceSlot -Pool ''run''.*?Invoke-ManagedProcess @invokeArgs') 'compile, release the build slot, take a run slot, then run'
+}
+
 Write-TestSummary

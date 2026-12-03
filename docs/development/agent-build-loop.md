@@ -68,6 +68,16 @@ wait or use an isolated server; do not disrupt the shared daemon. Preserve cache
 experiment explicitly requires eviction, and distinguish a warm Cargo target (zero compiler calls)
 from an sccache hit.
 
+A test run (`-Mode quick|test|conformance-test`) holds a build slot only while it compiles
+(`cargo nextest run --no-run`), then takes a run-pool slot for the tests, so a long fuzz or `-Full` run does not
+pin one of the two build slots; the doctest step runs under the run slot too. When `stile admit` says
+`waiting: disk ...` (the disk floor), pg.ps1 runs `pg.ps1 -Mode gc -Apply -DiskOnly -StaleWorktreeDays 2` once and
+asks stile again at once. `-DiskOnly` deletes target-directory build output, plus `rust/target` of idle worktrees
+with no process inside; it reaps no process or slot holder and removes no worktree. It prints each idle worktree with
+its `stile worktree remove <path>` command for a human. A manual `-Mode gc -Apply -StaleWorktreeDays N` removes a
+worktree only through `stile worktree remove` and refuses a detached HEAD, a branch with no upstream or unpushed
+commits, a locked worktree and any process with its cwd or an open file inside.
+
 Record the exact command, target directory, Cargo time, wrapper time, and relevant cache counters.
 A mechanism is accepted only by its observed effect.
 
@@ -112,9 +122,17 @@ for every worktree of the user, capped at a tenth of the free space (20-150 GB).
 directory on a local filesystem: on a 9p mount (`/mnt/g`) sccache fails with
 `failed to set permissions for file ... No such file or directory` while restoring a hit.
 On Linux sccache is required. pg.ps1 fails with one error line, and never falls back to an uncached build
-silently: exit 31 when sccache is not installed (install it with the stile machine profile, my-skills#8, or
-a release binary on PATH), exit 32 when the target is under `/mnt/<drive>/` (move `CARGO_TARGET_DIR` to the
-Linux filesystem), exit 13 when the sccache probe fails (check `SCCACHE_DIR` permissions and disk, or
-reinstall). The only ways around it are explicit: `-NoSccache`, or `PANGLOSS_SCCACHE=off` for a caller that
+silently:
+- exit 31: sccache is not installed (install it with the stile machine profile, my-skills#8, or a release
+  binary on PATH).
+- exit 32: the target is under `/mnt/<drive>/` (move `CARGO_TARGET_DIR` to the Linux filesystem).
+- exit 13: the sccache probe fails (check `SCCACHE_DIR` permissions and disk, or reinstall), or the running daemon
+  caches somewhere other than `SCCACHE_DIR` or not on a local disk. sccache has one server per port and a daemon
+  left by an experiment keeps its own `SCCACHE_DIR`, so the check reads `sccache --show-stats` and prints the
+  `sccache --stop-server` fix (stop it only when no build runs).
+- Cache errors the daemon counted before the run print a warning with the same fix. Errors that grow while a run
+  compiles make that run exit 13.
+
+pg.ps1 sets `SCCACHE_DIR`, `SCCACHE_CACHE_SIZE` and `SCCACHE_IDLE_TIMEOUT=0` before it starts a daemon. The only ways around it are explicit: `-NoSccache`, or `PANGLOSS_SCCACHE=off` for a caller that
 cannot pass a switch; the latter prints a warning line on every run. CI does not call pg.ps1 and keeps its
 own cache.

@@ -24,6 +24,162 @@ Test-Case 'a gated check skips with the roots it watched, runs naming its trigge
     Assert-True $forced.Run 'a force reason must run the check with no changed path'
 }
 
+function Get-FakeToolTests { param([string[]]$Names = @('pg-a.tests.ps1', 'release-prepare.tests.ps1', 'release-tag.tests.ps1')) @($Names | ForEach-Object { [PSCustomObject]@{ Name = $_ } }) }
+
+Test-Case 'a Rust-only diff skips tool-tests; CI still runs them all' {
+    $d = Get-PrelandToolTestSelection -ChangedPaths @('rust/crates/pg-parse/src/lib.rs', 'docs/notes.md', 'CHANGELOG.md') -ToolTestFiles (Get-FakeToolTests)
+    Assert-False $d.Run 'a crate source change cannot break a tool script'
+    Assert-Equal 0 @($d.Files).Count
+    Assert-True ($d.Reason -match 'Windows job') 'the skip reason names the CI job that still runs them'
+}
+
+Test-Case 'a change to what a tool test reads runs tool-tests without the slow release scripts' {
+    foreach ($path in 'rust/tools/pg.ps1', '.github/workflows/rust-ci.yml', 'AGENTS.md', 'rust/Cargo.lock', 'rust/crates/pg-foma/tests/a.rs', 'rust/crates/pg-cli/Cargo.toml') {
+        $d = Get-PrelandToolTestSelection -ChangedPaths @($path) -ToolTestFiles (Get-FakeToolTests)
+        Assert-True $d.Run "$path must run tool-tests"
+        Assert-Equal 'pg-a.tests.ps1' (@($d.Files).Name -join ',') "$path must not pull the slow release scripts"
+        Assert-True ($d.Reason -match [regex]::Escape($path)) 'reason names the trigger'
+    }
+    Assert-False (Get-PrelandToolTestSelection -ChangedPaths @('rust/crates/pg-foma/src/lib.rs') -ToolTestFiles (Get-FakeToolTests)).Run 'crate src is not read by a tool test'
+}
+
+Test-Case 'release tooling and the shared harness bring the slow release scripts back; a force runs every script' {
+    foreach ($path in 'rust/tools/release.ps1', 'rust/tools/tests/release-tag.tests.ps1', 'rust/tools/tests/_release-fixture.ps1', 'rust/tools/tests/_test-harness.ps1') {
+        $d = Get-PrelandToolTestSelection -ChangedPaths @($path) -ToolTestFiles (Get-FakeToolTests)
+        Assert-Equal 3 @($d.Files).Count "$path must run every script"
+    }
+    $f = Get-PrelandToolTestSelection -ChangedPaths @() -ForceReason 'forced by -All' -ToolTestFiles (Get-FakeToolTests)
+    Assert-True ($f.Run -and @($f.Files).Count -eq 3) 'a force runs everything'
+}
+
+# Repo-relative paths the tool-test scripts name in repo-rooted Join-Path calls, plus the calls it cannot resolve.
+function Get-PathExprRel($e, $real) {
+    # returns @{ Real; Rel; Known }
+    if ($e -is [System.Management.Automation.Language.ParenExpressionAst]) {
+        $c = $e.Pipeline.PipelineElements | Select-Object -First 1
+        if ($c -is [System.Management.Automation.Language.CommandAst] -and $c.GetCommandName() -in 'Join-Path','Resolve-Path') { return Get-PathJoinRel $c $real }
+        return @{ Real = $false; Rel = ''; Known = $true }
+    }
+    if ($e -is [System.Management.Automation.Language.VariableExpressionAst]) {
+        return @{ Real = ($real -contains $e.VariablePath.UserPath.Split(':')[-1]); Rel = ''; Known = $true }
+    }
+    if ($e -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $e -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) {
+        $v = $e.Value.Replace('\', '/')
+        $m = [regex]::Match($v, '^\$\{?([\w:]+)\}?(.*)$')
+        if ($m.Success) { $isReal = $real -contains $m.Groups[1].Value.Split(':')[-1]; $rest = $m.Groups[2].Value }
+        else { $isReal = $false; $rest = $v }
+        if ($rest -match '\$') { return @{ Real = $isReal; Rel = ''; Known = $false } }
+        $rest = ($rest.TrimStart('/') -replace '^(\.\./)+', '' ).Trim('/')
+        return @{ Real = $isReal; Rel = $rest; Known = $true; Literal = (-not $m.Success) }
+    }
+    return @{ Real = $false; Rel = ''; Known = $false; Unknown = $true }
+}
+function Get-PathJoinRel($cmd, $real) {
+    $els = @($cmd.CommandElements | Select-Object -Skip 1 | Where-Object { $_ -isnot [System.Management.Automation.Language.CommandParameterAst] })
+    if ($els.Count -eq 0) { return @{ Real = $false; Rel = ''; Known = $true } }
+    $base = Get-PathExprRel $els[0] $real
+    if ($cmd.GetCommandName() -eq 'Resolve-Path') { return $base }
+    $rel = $base.Rel; $known = $base.Known
+    foreach ($e in $els | Select-Object -Skip 1) {
+        $r = Get-PathExprRel $e $real
+        if (-not $r.Known -or $r.Real -or ($e -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -and $e -isnot [System.Management.Automation.Language.ExpandableStringExpressionAst])) { $known = $false; continue }
+        $rel = if ($rel) { "$rel/$($r.Rel)" } else { $r.Rel }
+    }
+    return @{ Real = $base.Real; Rel = $rel; Known = $known }
+}
+function Get-ToolTestRepoReads {
+    param([string]$TestsDir, [string]$RepoRoot)
+    $bases = @($RepoRoot, (Join-Path $RepoRoot 'rust'), (Join-Path (Join-Path $RepoRoot 'rust') 'tools'), $TestsDir)
+    $reads = [System.Collections.Generic.List[object]]::new()
+    foreach ($f in Get-ChildItem $TestsDir -Filter *.ps1) {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$null)
+        $real = @('PSScriptRoot', 'repoRoot')
+        do {
+            $n = $real.Count
+            foreach ($a in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.AssignmentStatementAst] -and $x.Left -is [System.Management.Automation.Language.VariableExpressionAst] }, $true)) {
+                $name = $a.Left.VariablePath.UserPath.Split(':')[-1]
+                if ($real -contains $name) { continue }
+                $rt = $a.Right.Extent.Text
+                if (($real | Where-Object { $rt -match ('\$\{?(\w+:)?' + $_ + '\b') }) -or $rt -match 'Get-RepoRoot') { $real += $name }
+            }
+        } while ($real.Count -gt $n)
+        $nested = @{}
+        $joins = $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.CommandAst] -and $x.GetCommandName() -eq 'Join-Path' }, $true)
+        foreach ($c in $joins) {
+            $first = @($c.CommandElements | Select-Object -Skip 1)[0]
+            if ($first -is [System.Management.Automation.Language.ParenExpressionAst]) { $inner = $first.Pipeline.PipelineElements[0]; if ($inner -is [System.Management.Automation.Language.CommandAst]) { $nested[$inner.Extent.StartOffset] = 1 } }
+        }
+        foreach ($c in $joins) {
+            if ($nested.ContainsKey($c.Extent.StartOffset)) { continue }
+            $r = Get-PathJoinRel $c $real
+            if (-not $r.Real) { continue }
+            if (-not $r.Known) { $reads.Add([PSCustomObject]@{ Script = $f.Name; Unresolved = $c.Extent.Text; Paths = @() }); continue }
+            $hits = @()
+            foreach ($b in $bases) {
+                $full = [IO.Path]::GetFullPath((Join-Path $b $r.Rel))
+                $fullN = $full.Replace('\', '/'); $rootN = $RepoRoot.Replace('\', '/').TrimEnd('/')
+                if ($fullN.StartsWith($rootN + '/') -and (Test-Path -LiteralPath $full)) { $hits += $fullN.Substring($rootN.Length + 1) }
+            }
+            $reads.Add([PSCustomObject]@{ Script = $f.Name; Unresolved = ''; Paths = @($hits | Sort-Object -Unique) })
+        }
+    }
+    return @($reads)
+}
+
+# Scripts whose Join-Path calls build part of the path at run time; each needs the reason it is safe.
+$script:ToolTestUnresolvedReads = @{
+    'calibration-pmc.tests.ps1'              = 'names files inside its own temp directory'
+    'calibration-set.tests.ps1'              = 'names files inside its own temp directory'
+    'preland-guards.tests.ps1'               = 'reads rust/crates/pg-cli/tests/*, covered by the crate tests/ pattern'
+    'preland.tests.ps1'                      = 'machine/<project> and conformance driver paths: machine is a conformance input, not a tool-test input'
+    'test-harness-consolidation.tests.ps1'   = 'reads rust/crates/<crate>/tests/harnesses/*, covered by the crate tests/ pattern'
+}
+
+Test-Case 'every repo path a tool test script reads is covered by the tool-tests trigger list, whatever its quoting or build' {
+    $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path.TrimEnd('/')
+    $reads = @(Get-ToolTestRepoReads -TestsDir $PSScriptRoot -RepoRoot $repo)
+    Assert-True (@($reads | Where-Object { $_.Paths.Count -gt 0 }).Count -ge 20) "the scan found too few repo reads ($(@($reads).Count)); the AST walk no longer sees the scripts' idiom"
+    $uncovered = @()
+    foreach ($r in ($reads | Where-Object { $_.Paths.Count -gt 0 })) {
+        foreach ($p in ($r.Paths | Where-Object { $_ })) {
+            $probe = if (Test-Path -LiteralPath (Join-Path $repo $p) -PathType Container) { $p.TrimEnd('/') + '/Cargo.toml' } else { $p }
+            $covered = (Test-PrelandPathTrigger -ChangedPaths @($probe) -Roots $script:PrelandToolTestRoots) -or ($probe -match $script:PrelandToolTestCratePattern) -or (Test-PrelandPathTrigger -ChangedPaths @($p.TrimEnd('/') + '/x') -Roots $script:PrelandToolTestRoots)
+            if (-not $covered) { $uncovered += "$($r.Script) -> $p" }
+        }
+    }
+    Assert-Equal 0 $uncovered.Count "tool tests read repo paths PrelandToolTestRoots does not cover; add them so a change runs tool-tests: $(($uncovered | Sort-Object -Unique) -join '; ')"
+    foreach ($u in ($reads | Where-Object { $_.Unresolved })) {
+        Assert-True ($script:ToolTestUnresolvedReads.ContainsKey($u.Script)) "$($u.Script) builds a repo path at run time ($($u.Unresolved)) that this guard cannot resolve; cover it in PrelandToolTestRoots and list the script in ToolTestUnresolvedReads with the reason"
+    }
+    foreach ($k in $script:ToolTestUnresolvedReads.Keys) {
+        Assert-True (@($reads | Where-Object { $_.Script -eq $k -and $_.Unresolved }).Count -gt 0) "ToolTestUnresolvedReads lists $k but it has no unresolved read any more; remove the entry"
+    }
+}
+
+Test-Case 'the drift scan resolves single-quoted, double-quoted, forward-slash and nested Join-Path forms' {
+    $dir = New-TestTempDir 'pg-drift'
+    try {
+        Set-Content -LiteralPath (Join-Path $dir 'x.tests.ps1') -Value @'
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+$a = Join-Path $repoRoot "docs\development\agent-build-loop.md"
+$b = Join-Path $PSScriptRoot "../../../AGENTS.md"
+$c = Join-Path (Join-Path $repoRoot 'rust') 'Cargo.lock'
+$d = Join-Path $repoRoot "rust/tools/$name"
+'@
+        $fake = Join-Path $dir 'rust\tools\tests'
+        $repo = $dir.TrimEnd('/')
+        foreach ($rel in 'docs/development', 'rust/tools/tests') { New-Item -ItemType Directory -Force -Path (Join-Path $repo $rel) | Out-Null }
+        Set-Content -LiteralPath (Join-Path $repo 'docs/development/agent-build-loop.md') -Value x
+        Set-Content -LiteralPath (Join-Path $repo 'AGENTS.md') -Value x
+        Set-Content -LiteralPath (Join-Path $repo 'rust/Cargo.lock') -Value x
+        Move-Item -LiteralPath (Join-Path $dir 'x.tests.ps1') -Destination (Join-Path $repo 'rust/tools/tests/x.tests.ps1')
+        $reads = @(Get-ToolTestRepoReads -TestsDir (Join-Path $repo 'rust/tools/tests') -RepoRoot $repo)
+        $paths = @($reads.Paths | Sort-Object -Unique)
+        foreach ($want in 'docs/development/agent-build-loop.md', 'AGENTS.md', 'rust/Cargo.lock') { Assert-True ($paths -contains $want) "the scan must resolve $want (got: $($paths -join ', '))" }
+        Assert-True (@($reads | Where-Object { $_.Unresolved }).Count -eq 1) 'the variable-built path must be reported unresolved, not ignored'
+    } finally { Remove-Item -Recurse -Force -LiteralPath $dir -ErrorAction SilentlyContinue }
+}
+
 Test-Case 'the scoreboard closure reaches the crates the gate observes and not unrelated ones' {
     $rust = (Resolve-Path "$PSScriptRoot\..\..").Path
     $repo = (Resolve-Path "$rust\..").Path

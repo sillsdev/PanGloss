@@ -19,8 +19,11 @@
                   the FST crates (pg-foma*, queue-owned: their cascade fuzz tests are the CI critical path).
                   Not run when the diff is only docs, tools or workflows.
     stats-manifest real CLI import/batch/facts round trips and stats replay. -Full only (CI's nextest runs it).
-    tool-tests    every rust/tools/tests/*.tests.ps1, in parallel, as CI's Windows job runs them.
-                  Always; overlaps the cargo checks below.
+    tool-tests    rust/tools/tests/*.tests.ps1, in parallel, as CI's Windows job runs them (CI runs all of
+                  them on every PR). Only when the diff touches a path they read (rust/tools/, .github/,
+                  the root docs they check, crate manifests and tests/ trees; PrelandToolTestRoots), and
+                  the slow release-*.tests.ps1 scripts only when release.ps1, a release test or the shared
+                  harness changed. -All or an unresolvable base runs every script. Overlaps the cargo checks.
     conformance   the C# Machine driver over conformance with a freshly built `pangloss` as
                   its adapter, filtered by known-conformance-divergences.txt exactly as
                   run-conformance.sh does in the `build + test` job of Rust CI. `pangloss` is built with the
@@ -225,6 +228,43 @@ function Get-PrelandSelection {
         Scoreboard  = $scoreboard
         Conformance = $conformance
     }
+}
+
+# Repo paths the tool tests read; preland.tests.ps1 fails when a script reads one this list misses.
+$script:PrelandToolTestRoots = @(
+    'rust/tools/', '.github/', '.claude/hooks/', 'AGENTS.md', 'CLAUDE.md', 'THIRD_PARTY_NOTICES.md',
+    'docs/development/', 'docs/preland.md', 'docs/research/optimization/README.md',
+    'rust/Cargo.toml', 'rust/Cargo.lock', 'rust/rust-toolchain.toml',
+    'rust/crates/pg-analyzer/tests/wordmaker_parity.rs',
+    'conformance.commit', 'conformance', 'conformance/', 'machine', 'machine/'
+)
+# test-harness-consolidation reads each crate's manifest and tests/ tree.
+$script:PrelandToolTestCratePattern = '^rust/crates/[^/]+/(Cargo\.toml$|tests/)'
+# The slow release-*.tests.ps1 scripts test the standalone release.ps1, so only these paths need them.
+$script:PrelandReleaseToolTestPattern = '^rust/tools/(release\.ps1$|tests/(release-[^/]*|_release-fixture\.ps1|_test-harness\.ps1)$)'
+
+function Get-PrelandToolTestSelection {
+    <#
+      .DESCRIPTION
+      Pure: which rust/tools/tests/*.tests.ps1 scripts a diff needs. CI's Windows job runs all of them
+      on every PR; locally they are the longest preland step and a Rust-only diff cannot break them.
+      Run is $false (Files empty) when no changed path is one a script reads (PrelandToolTestRoots, the
+      crate manifests and tests/ trees). When it runs, the slow release-*.tests.ps1 scripts are kept
+      only when release.ps1, a release test or the shared harness changed. $ForceReason (-All, an
+      unresolvable base) selects every script. Files are FileInfo objects from $ToolTestFiles.
+    #>
+    param([string[]]$ChangedPaths, [string]$ForceReason = '', [Parameter(Mandatory)]$ToolTestFiles)
+    $all = @($ToolTestFiles)
+    if ($ForceReason) { return [PSCustomObject]@{ Run = $true; Reason = $ForceReason; Files = $all } }
+    $hit = Test-PrelandPathTrigger -ChangedPaths $ChangedPaths -Roots $script:PrelandToolTestRoots
+    if (-not $hit) { $hit = @($ChangedPaths | Where-Object { $_ -match $script:PrelandToolTestCratePattern }) | Select-Object -First 1 }
+    if (-not $hit) {
+        return [PSCustomObject]@{ Run = $false; Files = @(); Reason = "no changed path a tool test reads (rust/tools/, .github/, root docs the scripts check, crate manifests and tests/); CI's Windows job runs them all" }
+    }
+    $releaseHit = @($ChangedPaths | Where-Object { $_ -match $script:PrelandReleaseToolTestPattern }) | Select-Object -First 1
+    if ($releaseHit) { return [PSCustomObject]@{ Run = $true; Files = $all; Reason = "changed: $hit; release scripts included (changed: $releaseHit)" } }
+    $fast = @($all | Where-Object { $_.Name -notlike 'release-*' })
+    [PSCustomObject]@{ Run = $true; Files = $fast; Reason = "changed: $hit; $($all.Count - $fast.Count) slow release script(s) skipped (no release tooling changed)" }
 }
 
 function Get-PrelandFocusedArgs {
@@ -475,6 +515,9 @@ $pgCliGate = $selection.PgCli
 $focusedArgs = Get-PrelandFocusedArgs -Packages $selection.Focused -All:$selection.FocusedAll
 Write-Host "[preland] $(if ($fullRun) { 'full' } else { 'light default (-Full adds the heavy gates the merge queue reruns)' })" -ForegroundColor Cyan
 
+$toolTestAll = @(Get-ChildItem -Path (Join-Path $PSScriptRoot 'tests') -Filter '*.tests.ps1' | Sort-Object Name)
+$toolGate = Get-PrelandToolTestSelection -ChangedPaths $changes.Paths -ForceReason $force -ToolTestFiles $toolTestAll
+
 if ($Plan) {
     Write-Host '[preland] plan (nothing is run):' -ForegroundColor Cyan
     Get-PrelandPlan -Gates @(
@@ -482,20 +525,26 @@ if ($Plan) {
         [PSCustomObject]@{ Check = 'stats-manifest'; Run = $selection.StatsManifest; Reason = $(if ($selection.StatsManifest) { 'full run' } else { 'left to the merge queue (nextest reruns it); -Full runs it locally' }); PgArgs = @('-Mode', 'test', '-Package', 'pg-cli', '-TestTarget', 'stats_manifest_roundtrip') },
         [PSCustomObject]@{ Check = 'pg-cli-gates'; Run = $pgCliGate.Run; Reason = $pgCliGate.Reason; PgArgs = $script:PgCliGateArgs },
         [PSCustomObject]@{ Check = 'scoreboard'; Run = $scoreboardGate.Run; Reason = $scoreboardGate.Reason; PgArgs = @('-Mode', 'test', '-Package', 'pg-foma-backend', '-TestTarget', 'backend_scoreboard_gate') },
+        [PSCustomObject]@{ Check = 'tool-tests'; Run = $toolGate.Run; Reason = "$($toolGate.Reason) ($($toolGate.Files.Count) of $($toolTestAll.Count) scripts)"; PgArgs = @() },
         [PSCustomObject]@{ Check = 'conformance'; Run = $conformanceGate.Run; Reason = $conformanceGate.Reason; PgArgs = @('-Mode', 'build', '-Package', 'pg-cli', '-TestOptBuild') }
     ) | ForEach-Object { Write-Host "  $_" }
     exit 0
 }
 
 # Tool tests take no build slot and touch no cargo state, so they overlap the cargo checks.
-$toolTestFiles = @(Get-ChildItem -Path (Join-Path $PSScriptRoot 'tests') -Filter '*.tests.ps1' | Sort-Object Name)
+$toolTestFiles = @($toolGate.Files)
 $toolSw = [Diagnostics.Stopwatch]::StartNew()
-$toolJob = $toolTestFiles | ForEach-Object -ThrottleLimit $ToolTestThrottle -AsJob -Parallel {
-    $sw = [Diagnostics.Stopwatch]::StartNew()
-    $out = & pwsh -NoProfile -File $_.FullName 2>&1 | Out-String
-    [PSCustomObject]@{ File = $_.Name; ExitCode = $LASTEXITCODE; Seconds = $sw.Elapsed.TotalSeconds; Output = $out }
+$toolJob = $null
+if ($toolGate.Run) {
+    $toolJob = $toolTestFiles | ForEach-Object -ThrottleLimit $ToolTestThrottle -AsJob -Parallel {
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $out = & pwsh -NoProfile -File $_.FullName 2>&1 | Out-String
+        [PSCustomObject]@{ File = $_.Name; ExitCode = $LASTEXITCODE; Seconds = $sw.Elapsed.TotalSeconds; Output = $out }
+    }
+    Write-Host "[preland] tool-tests: $($toolTestFiles.Count) of $($toolTestAll.Count) script(s) started in parallel (throttle $ToolTestThrottle); $($toolGate.Reason)" -ForegroundColor Cyan
+} else {
+    Write-Host "[preland] tool-tests: skipped; $($toolGate.Reason)" -ForegroundColor Cyan
 }
-Write-Host "[preland] tool-tests: $($toolTestFiles.Count) script(s) started in parallel (throttle $ToolTestThrottle)" -ForegroundColor Cyan
 
 # Both gated checks read conformance/; $pinCommit is the oracle build (the `machine` gitlink), matched to a prebuilt driver.
 $fixtureProblem = $null
@@ -651,21 +700,25 @@ if (-not $scoreboardGate.Run) {
     else { Add-Result 'scoreboard' 'FAIL' $seconds "$($scoreboardGate.Reason); pg.ps1 exit $($run.ExitCode); 1 passed seen: $ran; $evidence" (Get-SlotWaitSeconds $run.Lines) }
 }
 
-$null = Wait-Job -Job $toolJob
-$toolSeconds = if ($toolJob.PSEndTime) { ($toolJob.PSEndTime - $toolJob.PSBeginTime).TotalSeconds } else { $toolSw.Elapsed.TotalSeconds }
-$toolResults = @(Receive-Job -Job $toolJob -Wait -AutoRemoveJob)
-$toolFailed = @($toolResults | Where-Object { $_.ExitCode -ne 0 })
-foreach ($f in $toolFailed) {
-    Write-Host "=== FAILED tool test: $($f.File) (exit $($f.ExitCode)) ===" -ForegroundColor Red
-    Write-Host $f.Output
-}
-if ($toolResults.Count -ne $toolTestFiles.Count) {
-    Add-Result 'tool-tests' 'FAIL' $toolSeconds "only $($toolResults.Count) of $($toolTestFiles.Count) script(s) reported"
-} elseif ($toolFailed.Count -gt 0) {
-    Add-Result 'tool-tests' 'FAIL' $toolSeconds "$($toolFailed.Count) of $($toolResults.Count) failed: $(($toolFailed | ForEach-Object File) -join ', ')"
+if (-not $toolGate.Run) {
+    Add-Result 'tool-tests' 'SKIPPED' 0 $toolGate.Reason
 } else {
-    $slowest = $toolResults | Sort-Object Seconds -Descending | Select-Object -First 1
-    Add-Result 'tool-tests' 'PASS' $toolSeconds "$($toolResults.Count) script(s); slowest $($slowest.File) $([math]::Round($slowest.Seconds, 1))s"
+    $null = Wait-Job -Job $toolJob
+    $toolSeconds = if ($toolJob.PSEndTime) { ($toolJob.PSEndTime - $toolJob.PSBeginTime).TotalSeconds } else { $toolSw.Elapsed.TotalSeconds }
+    $toolResults = @(Receive-Job -Job $toolJob -Wait -AutoRemoveJob)
+    $toolFailed = @($toolResults | Where-Object { $_.ExitCode -ne 0 })
+    foreach ($f in $toolFailed) {
+        Write-Host "=== FAILED tool test: $($f.File) (exit $($f.ExitCode)) ===" -ForegroundColor Red
+        Write-Host $f.Output
+    }
+    if ($toolResults.Count -ne $toolTestFiles.Count) {
+        Add-Result 'tool-tests' 'FAIL' $toolSeconds "only $($toolResults.Count) of $($toolTestFiles.Count) script(s) reported"
+    } elseif ($toolFailed.Count -gt 0) {
+        Add-Result 'tool-tests' 'FAIL' $toolSeconds "$($toolFailed.Count) of $($toolResults.Count) failed: $(($toolFailed | ForEach-Object File) -join ', ')"
+    } else {
+        $slowest = $toolResults | Sort-Object Seconds -Descending | Select-Object -First 1
+        Add-Result 'tool-tests' 'PASS' $toolSeconds "$($toolResults.Count) of $($toolTestAll.Count) script(s); $($toolGate.Reason); slowest $($slowest.File) $([math]::Round($slowest.Seconds, 1))s"
+    }
 }
 
 Write-Host ''

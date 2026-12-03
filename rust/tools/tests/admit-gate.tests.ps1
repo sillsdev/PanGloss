@@ -42,6 +42,55 @@ Test-Case 'exit 10, 10, 0 waits twice with backoff, then admits and marks the ru
     $env:PANGLOSS_ADMITTED = $null
 }
 
+function New-DiskStile {
+    param([int[]]$Codes)
+    $state = @{ Codes = $Codes; Calls = 0 }
+    $state.Runner = {
+        param($StileArgs)
+        $i = $state.Calls; $state.Calls++
+        $c = $state.Codes[[Math]::Min($i, $state.Codes.Count - 1)]
+        [PSCustomObject]@{ Code = $c; Out = $(if ($c -eq 10) { 'waiting: disk root has 24.8 GB free (floor 25 GB)' } else { 'start: ok' }) }
+    }.GetNewClosure()
+    $state
+}
+
+Test-Case 'a disk-floor wait runs gc once, reports what it freed, and re-admits at once' {
+    $f = New-DiskStile @(10, 0)
+    $ran = [System.Collections.Generic.List[int]]::new()
+    $relief = { $ran.Add(1); [PSCustomObject]@{ Code = 0; Lines = @('[gc] 2 worktree(s) fully committed and idle 2+ days', '[gc] removed 3 directories; freed 9000000000 file bytes.') } }.GetNewClosure()
+    $slept = [System.Collections.Generic.List[int]]::new()
+    $env:PANGLOSS_ADMITTED = $null; $env:PANGLOSS_SKIP_ADMIT = $null
+    $out = & { Wait-StileAdmission -Jobs 1 -Mode build -Runner $f.Runner -Sleeper { param($s) $slept.Add($s) } -DiskRelief $relief } 6>&1
+    Assert-Equal 0 (@($out | Where-Object { $_ -is [int] })[-1])
+    Assert-Equal 1 $ran.Count 'gc must run once'
+    Assert-Equal 0 $slept.Count 'the retry after gc must not sleep first'
+    $text = ($out | Where-Object { $_ -isnot [int] } | ForEach-Object { "$_" }) -join "`n"
+    Assert-True ($text -match 'freed 9000000000 file bytes') 'what gc freed must be printed'
+    Assert-True ($text -match 'admitted for -Mode build after gc') 'the admit line says gc preceded it'
+    $env:PANGLOSS_ADMITTED = $null
+}
+
+Test-Case 'a disk-floor wait that gc does not clear runs gc only once and then times out' {
+    $f = New-DiskStile @(10)
+    $ran = [System.Collections.Generic.List[int]]::new()
+    $relief = { $ran.Add(1); [PSCustomObject]@{ Code = 0; Lines = @('[gc] removed 0 directories; freed 0 file bytes.') } }.GetNewClosure()
+    $slept = [System.Collections.Generic.List[int]]::new()
+    $env:PANGLOSS_ADMITTED = $null; $env:PANGLOSS_SKIP_ADMIT = $null
+    $out = & { Wait-StileAdmission -Jobs 1 -Mode build -MaxWaitSeconds 0 -Runner $f.Runner -Sleeper { param($s) $slept.Add($s) } -DiskRelief $relief } 6>&1
+    Assert-Equal 1 $ran.Count 'gc runs once per wait, however long the wait'
+    Assert-Equal $script:ExitCodeAdmitTimeout (@($out | Where-Object { $_ -is [int] })[-1]) 'still short on disk after gc: the normal timeout'
+}
+
+Test-Case 'a load wait never runs gc' {
+    $f = New-FakeStile @(10, 0)
+    $ran = [System.Collections.Generic.List[int]]::new()
+    $relief = { $ran.Add(1); [PSCustomObject]@{ Code = 0; Lines = @() } }.GetNewClosure()
+    $env:PANGLOSS_ADMITTED = $null; $env:PANGLOSS_SKIP_ADMIT = $null
+    $null = & { Wait-StileAdmission -Jobs 1 -Mode build -Runner $f.Runner -Sleeper { param($s) } -DiskRelief $relief } 6>&1
+    Assert-Equal 0 $ran.Count 'only a disk-floor wait frees disk'
+    $env:PANGLOSS_ADMITTED = $null
+}
+
 Test-Case 'stile is asked for the jobs the mode uses and passes -ReleaseBlocker through' {
     $f = New-FakeStile @(0)
     $null = Invoke-Admit $f -Blocker 'queue blocked'

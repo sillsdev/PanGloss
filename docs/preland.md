@@ -30,7 +30,7 @@ before a release. A light preland that passes can still fail in the queue; that 
 | `clippy` | `lint` (and FST, Windows), same features | runs |
 | `source-guards` | `build + test` nextest | runs |
 | `focused-tests` | `build + test` nextest, workspace-wide | changed crates and rdeps |
-| `tool-tests` | Windows job, `tools/tests/run-all.ps1` | runs |
+| `tool-tests` | Windows job, `tools/tests/run-all.ps1` (CI runs all of them) | diff touches a path a script reads: `rust/tools/`, `.github/`, root docs, crate manifests and `tests/` (`PrelandToolTestRoots`); the slow `release-*.tests.ps1` only for `release.ps1`, a release test or the harness |
 | `wordmaker-parity` | `build + test` nextest (a pg-analyzer test) | analysis or pin diff |
 | `conformance` | `build + test`, `run-conformance.sh` | analysis, fixture or pin diff |
 | `pg-cli-gates`, `scoreboard` | `FST build + test (required)`, always in merge_group | `-Full` |

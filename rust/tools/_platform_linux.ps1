@@ -249,8 +249,11 @@ function global:Use-LinuxSccache {
     $oldWrapper = $env:RUSTC_WRAPPER
     $oldDir = $env:SCCACHE_DIR
     $oldSize = $env:SCCACHE_CACHE_SIZE
+    $oldIdle = $env:SCCACHE_IDLE_TIMEOUT
     try {
         $env:RUSTC_WRAPPER = 'sccache'
+        # Whichever pg.ps1 first starts the shared daemon sets its environment: pin the idle timeout with the dir and size below.
+        if (-not $env:SCCACHE_IDLE_TIMEOUT) { $env:SCCACHE_IDLE_TIMEOUT = '0' }
         if (-not $env:SCCACHE_DIR -and $env:PANGLOSS_CARGO_CACHE_ROOT) {
             if (-not [System.IO.Path]::IsPathRooted($env:PANGLOSS_CARGO_CACHE_ROOT)) { throw "PANGLOSS_CARGO_CACHE_ROOT must be an absolute path: $($env:PANGLOSS_CARGO_CACHE_ROOT)" }
             $env:SCCACHE_DIR = $env:PANGLOSS_CARGO_CACHE_ROOT.TrimEnd('/') + '/sccache'
@@ -274,6 +277,7 @@ function global:Use-LinuxSccache {
         $env:RUSTC_WRAPPER = $oldWrapper
         $env:SCCACHE_DIR = $oldDir
         $env:SCCACHE_CACHE_SIZE = $oldSize
+        $env:SCCACHE_IDLE_TIMEOUT = $oldIdle
         throw
     }
 }

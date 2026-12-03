@@ -638,6 +638,24 @@ function Get-CargoTestInvocation {
     }
 }
 
+function Get-CompileOnlyArgs {
+    <#
+      .DESCRIPTION
+      Pure: the cargo arguments that build exactly what Get-CargoTestInvocation's arguments would run, and run
+      nothing (`--no-run`, inserted before any `--` runner separator). pg.ps1 uses it to compile inside a build
+      slot, release the slot, and run the tests in the run pool: a long fuzz or -Full test run is CPU-bound on
+      test threads, not building, and must not pin one of the two build slots. The second, running invocation
+      finds every artifact fresh, so it compiles nothing.
+    #>
+    param([Parameter(Mandatory)][string[]]$CargoArgs)
+    $subIndex = if ($CargoArgs.Count -ge 2 -and $CargoArgs[0] -eq 'nextest' -and $CargoArgs[1] -eq 'run') { 1 } elseif ($CargoArgs.Count -ge 1 -and $CargoArgs[0] -eq 'test') { 0 } else { -1 }
+    if ($subIndex -lt 0) { throw "Get-CompileOnlyArgs: not a cargo test / cargo nextest run invocation: $($CargoArgs -join ' ')" }
+    $out = @($CargoArgs[0..$subIndex]) + '--no-run'
+    # nextest refuses --no-run together with either failure-mode flag, and neither changes what is built.
+    if ($CargoArgs.Count -gt $subIndex + 1) { $out += @($CargoArgs[($subIndex + 1)..($CargoArgs.Count - 1)] | Where-Object { $_ -notin @('--no-fail-fast', '--fail-fast') }) }
+    return @($out)
+}
+
 function Get-ExampleFeaturePackages {
     <# .DESCRIPTION Workspace packages that declare an `examples` feature, read from their manifests. #>
     param([string]$CratesRoot = (Join-Path $PSScriptRoot '..\crates'), [switch]$DefaultOnly)
@@ -1763,41 +1781,95 @@ function Get-SccacheBlocker {
     if ($TargetDir -match '^/mnt/[A-Za-z](/|$)') {
         return [PSCustomObject]@{ Code = $script:ExitCodeSccacheNineP; Message = "sccache cannot restore hits for target dir '$TargetDir' (a 9p Windows mount). Fix: point CARGO_TARGET_DIR at a path on the Linux filesystem, for example under ~/.cache; or $optOut." }
     }
+    if ($Health -and -not $Health.Ok -and $Health.State -eq 'misconfigured') {
+        return [PSCustomObject]@{ Code = $script:ExitCodeCacheUnavailable; Message = "sccache daemon is misconfigured: $($Health.Detail) Or $optOut." }
+    }
     if ($Health -and -not $Health.Ok) {
         return [PSCustomObject]@{ Code = $script:ExitCodeCacheUnavailable; Message = "sccache is installed but unhealthy: $($Health.Detail). Fix: check SCCACHE_DIR permissions and free disk space, or reinstall sccache; or $optOut." }
     }
     return $null
 }
 
+function Get-SccacheErrorCounts {
+    <# .DESCRIPTION Cumulative read and write error counts from `sccache --show-stats`, or $null when it cannot be read. #>
+    param([string]$StatsText)
+    if (-not $PSBoundParameters.ContainsKey('StatsText')) {
+        $o = & sccache --show-stats 2>&1
+        if ($LASTEXITCODE -ne 0) { return $null }
+        $StatsText = ($o | Out-String)
+    }
+    [PSCustomObject]@{
+        Write = [int64]([regex]::Match($StatsText, '(?m)^Cache write errors\s+(\d+)')).Groups[1].Value
+        Read  = [int64]([regex]::Match($StatsText, '(?m)^Cache read errors\s+(\d+)')).Groups[1].Value
+    }
+}
+
 function Test-SccacheHealth {
     <#
       .DESCRIPTION
-      Three states, not two: "not installed" is normal local-dev (falls back to an uncached build);
+      Four states, not two: "not installed" is normal local-dev (falls back to an uncached build);
       "installed but --show-stats fails" means something IS on PATH named sccache but can't actually
       talk to its cache (bad SCCACHE_DIR permissions, a stale/corrupt cache, a wrapped compiler
       mismatch) -- that state must FAIL the build, since silently proceeding uncached is exactly how
       "sccache active" claims in a build log stop being trustworthy.
+
+      Answering --show-stats proves only that SOME daemon is up. sccache has one server per port, so a
+      daemon left from an earlier experiment keeps its own SCCACHE_DIR and ignores ours: one ran for
+      hours on a deleted 9p path with 1271 write errors and a 16% hit rate while this check said
+      "healthy". So a daemon whose "Cache location" is not a local disk at -ExpectedDir (default
+      $env:SCCACHE_DIR) is 'misconfigured' and the Detail carries the command that fixes it. Errors the
+      daemon counted before this run are a Warning (Ok stays true); pg.ps1 fails the run if they grow. -StatsText replaces the live probe (tests).
     #>
-    if (-not (Get-Command sccache -ErrorAction SilentlyContinue)) {
-        return [PSCustomObject]@{ State = 'not-installed'; Ok = $false; Detail = 'sccache not found on PATH' }
-    }
-    $stats = & sccache --show-stats 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        return [PSCustomObject]@{
-            State  = 'unhealthy'
-            Ok     = $false
-            Detail = "sccache --show-stats exited $($LASTEXITCODE): $($stats -join ' | ')"
+    param([string]$ExpectedDir = $env:SCCACHE_DIR, [string]$StatsText)
+    if (-not $PSBoundParameters.ContainsKey('StatsText')) {
+        if (-not (Get-Command sccache -ErrorAction SilentlyContinue)) {
+            return [PSCustomObject]@{ State = 'not-installed'; Ok = $false; Detail = 'sccache not found on PATH' }
         }
+        $stats = & sccache --show-stats 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            return [PSCustomObject]@{
+                State  = 'unhealthy'
+                Ok     = $false
+                Detail = "sccache --show-stats exited $($LASTEXITCODE): $($stats -join ' | ')"
+            }
+        }
+        $text = ($stats | Out-String)
+    } else {
+        $text = $StatsText
     }
     # Summarize, don't dump: every field below is OPTIONAL, since a freshly started server reports none of them.
-    $text = ($stats | Out-String)
     $hitRate = ([regex]::Match($text, 'Cache hits rate\s+([\d.]+\s*%)')).Groups[1].Value
     $size = ([regex]::Match($text, 'Cache size\s+(.+)')).Groups[1].Value.Trim()
     $maxSize = ([regex]::Match($text, 'Max cache size\s+(.+)')).Groups[1].Value.Trim()
     $summary = 'responding'
     if ($hitRate) { $summary += ", hit rate $hitRate" }
     if ($size -and $maxSize) { $summary += ", cache $size / $maxSize" }
-    return [PSCustomObject]@{ State = 'healthy'; Ok = $true; Detail = $summary; RawStats = $text }
+
+    $location = ([regex]::Match($text, '(?m)^Cache location\s+(.+?)\s*$')).Groups[1].Value
+    $writeErrors = [int64]([regex]::Match($text, '(?m)^Cache write errors\s+(\d+)')).Groups[1].Value
+    $readErrors = [int64]([regex]::Match($text, '(?m)^Cache read errors\s+(\d+)')).Groups[1].Value
+    $fixDir = if ($ExpectedDir) { $ExpectedDir } else { '<local cache dir>' }
+    $fix = "Fix: sccache --stop-server (interrupts in-flight compiles of other worktrees, so do it when no build runs), then rerun pg.ps1, which starts the daemon with SCCACHE_DIR=$fixDir and SCCACHE_CACHE_SIZE set. Or start it yourself: SCCACHE_DIR=$fixDir SCCACHE_IDLE_TIMEOUT=0 sccache --start-server"
+    $problems = New-Object System.Collections.Generic.List[string]
+    if ($ExpectedDir) {
+        $local = [regex]::Match($location, '^Local disk:\s*"(.*)"$')
+        if (-not $local.Success) {
+            $problems.Add("the running daemon's cache is not a local disk cache (Cache location: '$location')")
+        } elseif ($local.Groups[1].Value.TrimEnd('/', '\') -ne $ExpectedDir.TrimEnd('/', '\')) {
+            $problems.Add("the running daemon caches in '$($local.Groups[1].Value)', not in the expected '$ExpectedDir' (a daemon started earlier with another SCCACHE_DIR keeps it)")
+        }
+    }
+    if ($problems.Count -gt 0) {
+        return [PSCustomObject]@{ State = 'misconfigured'; Ok = $false; Detail = (($problems -join '; ') + ". $fix"); RawStats = $text }
+    }
+    if ($location) { $summary += ", $location" }
+    # Counters are cumulative since the daemon started, so earlier errors are a warning; pg.ps1 fails a run only when they grow during it.
+    $warning = ''
+    if ($writeErrors -gt 0 -or $readErrors -gt 0) {
+        $warning = "the daemon reports $writeErrors cache write errors and $readErrors read errors from before this run, so some misses were not stored. $fix"
+        $summary += "; WARNING: $warning"
+    }
+    return [PSCustomObject]@{ State = 'healthy'; Ok = $true; Detail = $summary; RawStats = $text; Warning = $warning; WriteErrors = $writeErrors; ReadErrors = $readErrors }
 }
 
 # --- Corpus manifest: mirrors pg_conformance_fixtures::corpus's Rust-side reader, same "present"/"required" semantics. ---
@@ -2220,6 +2292,94 @@ function Test-DiskReserve {
     }
 }
 
+function Get-WorktreeProcessClaims {
+    <#
+      .DESCRIPTION
+      PIDs whose working directory or an open file is under -Path, read from /proc (-ProcRoot is replaced by
+      tests). A process this user cannot inspect is skipped. Off Linux there is no census, so it throws and
+      the caller refuses rather than treating "could not look" as "nobody is there".
+    #>
+    param([Parameter(Mandatory)][string]$Path, [string]$ProcRoot = '/proc')
+    if (-not (Test-Path -LiteralPath $ProcRoot -PathType Container)) { throw "process census unavailable: $ProcRoot does not exist" }
+    $prefix = $Path.Replace('\', '/').TrimEnd('/') + '/'
+    $claims = @()
+    foreach ($dir in Get-ChildItem -LiteralPath $ProcRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^\d+$' }) {
+        $targets = @()
+        try { $targets += (Get-Item -LiteralPath (Join-Path $dir.FullName 'cwd') -Force -ErrorAction Stop).LinkTarget } catch { }
+        try { $targets += @(Get-ChildItem -LiteralPath (Join-Path $dir.FullName 'fd') -Force -ErrorAction Stop | ForEach-Object { $_.LinkTarget }) } catch { }
+        $hit = @($targets | Where-Object { $_ -and (($_.Replace('\', '/').TrimEnd('/') + '/').StartsWith($prefix, [StringComparison]::Ordinal)) }) | Select-Object -First 1
+        if ($hit) { $claims += [PSCustomObject]@{ ProcessId = [int]$dir.Name; Target = $hit } }
+    }
+    return @($claims)
+}
+
+function Get-WorktreeRemovalRefusal {
+    <#
+      .DESCRIPTION
+      The first reason deleting this worktree could lose work or pull it out from under someone, or $null:
+      detached HEAD (its commits live only in the reflog this deletion clears), a branch with no upstream or
+      commits not pushed to it, a `git worktree lock`, or a process with its cwd or an open file inside.
+    #>
+    param([Parameter(Mandatory)][string]$Path, [string]$ProcRoot = '/proc')
+    & git -C $Path symbolic-ref -q HEAD 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { return [PSCustomObject]@{ Refusal = 'detached-head'; Detail = "$Path has a detached HEAD; commits not on a branch would be lost" } }
+    $ahead = & git -C $Path rev-list --count '@{u}..HEAD' 2>$null
+    if ($LASTEXITCODE -ne 0) { return [PSCustomObject]@{ Refusal = 'no-upstream'; Detail = "$Path's branch has no upstream, so nothing shows its commits are pushed" } }
+    if ([int]$ahead -gt 0) { return [PSCustomObject]@{ Refusal = 'unpushed'; Detail = "$Path has $ahead commit(s) not pushed to its upstream" } }
+    $listing = @(& git -C $Path worktree list --porcelain 2>$null)
+    $block = $false
+    foreach ($line in $listing) {
+        if ($line -match '^worktree (.+)$') { $block = ((Resolve-ComparablePath -Path $Matches[1]) -eq (Resolve-ComparablePath -Path $Path)) }
+        elseif ($block -and $line -match '^locked') { return [PSCustomObject]@{ Refusal = 'locked'; Detail = "$Path is locked (git worktree lock)" } }
+    }
+    try { $claims = @(Get-WorktreeProcessClaims -Path (Resolve-ComparablePath -Path $Path) -ProcRoot $ProcRoot) }
+    catch { return [PSCustomObject]@{ Refusal = 'census-unavailable'; Detail = $_.Exception.Message } }
+    if ($claims.Count -gt 0) { return [PSCustomObject]@{ Refusal = 'in-use'; Detail = "pid $($claims[0].ProcessId) has $($claims[0].Target) open or as its cwd" } }
+    return $null
+}
+
+function Get-WorktreeLastActivity {
+    <#
+      .DESCRIPTION
+      The newest of the HEAD commit date, the worktree's HEAD and reflog files in its git admin dir, and its
+      root directory: a fresh checkout on an old base, or one just switched to another branch, is not idle.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    $times = @()
+    $stamp = & git -C $Path log -1 --format=%cI 2>$null
+    if ($LASTEXITCODE -eq 0 -and $stamp) { try { $times += [datetime]::Parse($stamp) } catch { } }
+    $admin = & git -C $Path rev-parse --absolute-git-dir 2>$null
+    if ($LASTEXITCODE -eq 0 -and $admin) {
+        foreach ($f in 'HEAD', 'logs/HEAD') { $i = Get-Item -LiteralPath (Join-Path $admin $f) -Force -ErrorAction SilentlyContinue; if ($i) { $times += $i.LastWriteTime } }
+    }
+    $root = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if ($root) { $times += $root.LastWriteTime }
+    if ($times.Count -eq 0) { return $null }
+    return ($times | Measure-Object -Maximum).Maximum
+}
+
+function Remove-WorktreeBuildOutput {
+    <#
+      .DESCRIPTION
+      Deletes only `rust/target` under one worktree: build output that a rebuild recreates, never source, a
+      branch or an ignored data file. Refuses while any process has its cwd or an open file under the worktree.
+      Dry run unless -Apply. Returns Ok, Freed bytes, Refusal.
+    #>
+    param([Parameter(Mandatory)][string]$Path, [switch]$Apply, [string]$ProcRoot = '/proc')
+    $target = Join-Path (Join-Path $Path 'rust') 'target'
+    if (-not (Test-Path -LiteralPath $target -PathType Container)) { return [PSCustomObject]@{ Ok = $true; Freed = [long]0; Refusal = ''; Detail = 'no rust/target' } }
+    try { $claims = @(Get-WorktreeProcessClaims -Path (Resolve-ComparablePath -Path $Path) -ProcRoot $ProcRoot) }
+    catch { return [PSCustomObject]@{ Ok = $false; Freed = [long]0; Refusal = 'census-unavailable'; Detail = $_.Exception.Message } }
+    if ($claims.Count -gt 0) { return [PSCustomObject]@{ Ok = $false; Freed = [long]0; Refusal = 'in-use'; Detail = "pid $($claims[0].ProcessId) has $($claims[0].Target) open or as its cwd" } }
+    $size = Get-TargetFileByteCount -Path $target
+    if (-not $size.Ok) { return [PSCustomObject]@{ Ok = $false; Freed = [long]0; Refusal = 'unmeasurable'; Detail = $size.Detail } }
+    if ($Apply) {
+        try { Remove-Item -Recurse -Force -LiteralPath $target -ErrorAction Stop }
+        catch { return [PSCustomObject]@{ Ok = $false; Freed = [long]0; Refusal = 'delete-failed'; Detail = $_.Exception.Message } }
+    }
+    return [PSCustomObject]@{ Ok = $true; Freed = $size.Bytes; Refusal = ''; Detail = $(if ($Apply) { 'removed' } else { 'would remove' }) }
+}
+
 function Get-StaleWorktreeCandidates {
     <#
       .DESCRIPTION
@@ -2248,11 +2408,8 @@ function Get-StaleWorktreeCandidates {
         if ((Resolve-Path -LiteralPath $path -ErrorAction SilentlyContinue).ProviderPath -eq (Resolve-Path -LiteralPath $RepoRoot).ProviderPath) { continue }
         $dirty = & git -C $path status --porcelain --untracked-files=all 2>$null
         if ($LASTEXITCODE -ne 0 -or $dirty) { continue }
-        $stamp = & git -C $path log -1 --format=%cI 2>$null
-        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($stamp)) { continue }
-        $when = $null
-        try { $when = [datetime]::Parse($stamp) } catch { continue }
-        if ($when -ge $cutoff) { continue }
+        $when = Get-WorktreeLastActivity -Path $path
+        if ($null -eq $when -or $when -ge $cutoff) { continue }
         $found += [PSCustomObject]@{
             Path     = $path
             Name     = Split-Path $path -Leaf
@@ -2302,10 +2459,10 @@ function Remove-ManagedWorktree {
       sweep. The dirty check is character-for-character the one Get-StaleWorktreeCandidates uses, so
       a worktree that sweep offers can never be one this refuses.
 
-      Deletes the directory and prunes rather than calling `git worktree remove`, which refuses
-      outright on a worktree containing a submodule ("working trees containing submodules cannot be
-      moved or removed"), such as one that initialized `machine`. `git submodule deinit -f` first does
-      not change that answer. The ignored `conformance/` clone goes with the directory.
+      Also refuses (Get-WorktreeRemovalRefusal) a detached HEAD, a branch with no upstream or unpushed
+      commits, a locked worktree, and any process with its cwd or an open file inside. The removal itself is
+      `stile worktree remove <path>` without --force (-Remover replaces it in tests); stile absent is a refusal.
+      The ignored `conformance/` clone goes with the directory.
 
       Dry run is the default: without -Apply nothing is deleted and nothing is pruned, and the
       reported target dirs are what removal WOULD free -- classified against the live-slug list this
@@ -2319,7 +2476,14 @@ function Remove-ManagedWorktree {
         [string]$RepositoryId,
         [string[]]$Roots = @($script:SsdCacheRoot, $script:HddCacheRoot),
         # Bound explicitly by tests; otherwise sampled here, matching what gc passes Invoke-TargetGc.
-        [object[]]$BusyProcesses
+        [object[]]$BusyProcesses,
+        [string]$ProcRoot = '/proc',
+        [scriptblock]$Remover = {
+            param($WorktreePath)
+            if (-not (Get-Command stile -ErrorAction SilentlyContinue)) { return [PSCustomObject]@{ Code = 127; Out = 'stile is not on PATH' } }
+            $o = & stile worktree remove $WorktreePath 2>&1
+            [PSCustomObject]@{ Code = $LASTEXITCODE; Out = (($o | Out-String).Trim()) }
+        }
     )
     $result = [ordered]@{
         Ok               = $false
@@ -2330,7 +2494,6 @@ function Remove-ManagedWorktree {
         Branch           = ''
         Applied          = [bool]$Apply
         DirectoryRemoved = $false
-        Pruned           = $false
         DirtyPaths       = @()
         Targets          = @()
         TargetsRemoved   = @()
@@ -2384,6 +2547,12 @@ function Remove-ManagedWorktree {
         return [PSCustomObject]$result
     }
     $result.Branch = (& git -C $full rev-parse --abbrev-ref HEAD 2>$null)
+    $unsafe = Get-WorktreeRemovalRefusal -Path $full -ProcRoot $ProcRoot
+    if ($unsafe) {
+        $result.Refusal = $unsafe.Refusal
+        $result.Detail = $unsafe.Detail
+        return [PSCustomObject]$result
+    }
 
     if (-not $RepositoryId) { $RepositoryId = Get-RepoIdentity -RepoRoot $RepoRoot }
     $liveAfter = @(Get-LiveWorktreeSlugs -RepoRoot $RepoRoot | Where-Object { $_ -ne $result.Slug })
@@ -2400,17 +2569,13 @@ function Remove-ManagedWorktree {
         return [PSCustomObject]$result
     }
 
-    try {
-        Remove-Item -Recurse -Force -LiteralPath $full -ErrorAction Stop
-    } catch {
-        $result.Refusal = 'delete-failed'
-        $result.Detail = "could not delete $full : $($_.Exception.Message)"
+    $removed = & $Remover $full
+    if ($removed.Code -ne 0) {
+        $result.Refusal = 'remove-failed'
+        $result.Detail = "stile worktree remove $full exited $($removed.Code): $($removed.Out)"
         return [PSCustomObject]$result
     }
-    $result.DirectoryRemoved = $true
-
-    & git -C $RepoRoot worktree prune 2>&1 | Out-Null
-    $result.Pruned = ($LASTEXITCODE -eq 0)
+    $result.DirectoryRemoved = -not (Test-Path -LiteralPath $full)
 
     # Invoke-TargetGc's Mandatory array param rejects an empty $scoped outright, so skip the call.
     if ($scoped.Count -gt 0) {
@@ -2833,6 +2998,12 @@ function Wait-StileAdmission {
       visible line, when PANGLOSS_SKIP_ADMIT=1, when PANGLOSS_ADMITTED=1 (a parent pg.ps1 was already
       admitted, e.g. preland's child runs) or when stile is not on PATH (CI). Sets PANGLOSS_ADMITTED=1
       only after being admitted. -Runner and -Sleeper exist so tests need no real stile or clock.
+
+      A wait whose cause is the disk floor ("waiting: disk root has N GB free") will not clear by itself:
+      nothing in this queue frees disk, and such waits ran for an hour. The first time one is seen, run
+      `pg.ps1 -Mode gc -Apply -DiskOnly -StaleWorktreeDays 2` once (disk only: build output, never a worktree,
+      process or slot holder; stale worktrees are listed with their `stile worktree remove` command), print what it freed, and ask stile again at once. It is not repeated: a second
+      disk wait means gc could not free enough, and the line says so. -DiskRelief replaces the gc run (tests).
     #>
     param(
         [int]$Jobs = 1,
@@ -2840,7 +3011,11 @@ function Wait-StileAdmission {
         [int]$MaxWaitSeconds = 3600,
         [string]$ReleaseBlocker = '',
         [scriptblock]$Runner = $null,
-        [scriptblock]$Sleeper = { param($Seconds) Start-Sleep -Seconds $Seconds }
+        [scriptblock]$Sleeper = { param($Seconds) Start-Sleep -Seconds $Seconds },
+        [scriptblock]$DiskRelief = {
+            $o = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'pg.ps1') -Mode gc -Apply -DiskOnly -StaleWorktreeDays 2 2>&1 | ForEach-Object { "$_" }
+            [PSCustomObject]@{ Code = $LASTEXITCODE; Lines = @($o) }
+        }
     )
     if ($env:PANGLOSS_SKIP_ADMIT -eq '1') { Write-Host '[pg] admit: skipped (PANGLOSS_SKIP_ADMIT=1)'; return 0 }
     if ($env:PANGLOSS_ADMITTED -eq '1') { Write-Host '[pg] admit: skipped (parent pg.ps1 already admitted)'; return 0 }
@@ -2853,6 +3028,8 @@ function Wait-StileAdmission {
     if ($ReleaseBlocker) { $stileArgs += @('--release-blocker', $ReleaseBlocker) }
     $started = Get-Date
     $delay = 15
+    $reliefTried = $false
+    $stillNoted = $false
     while ($true) {
         $r = & $Runner $stileArgs
         if ($r.Code -eq 0) {
@@ -2865,6 +3042,31 @@ function Wait-StileAdmission {
             Write-Host "[pg] admit: stile admit failed (exit $($r.Code)): $($r.Out)" -ForegroundColor Red
             Write-Host '[pg] nothing was started. Fix stile, or set PANGLOSS_SKIP_ADMIT=1 only if you own the box.' -ForegroundColor Yellow
             return $script:ExitCodeAdmit
+        }
+        if ($r.Out -match '^waiting: disk\b') {
+            if (-not $reliefTried) {
+                $reliefTried = $true
+                Write-Host "[pg] admit: disk floor ($($r.Out)); running gc once (-Mode gc -Apply -DiskOnly -StaleWorktreeDays 2) to free space" -ForegroundColor Yellow
+                $relief = & $DiskRelief
+                $summary = @($relief.Lines | Where-Object { $_ -match '^\[gc\] (removed|refused|skipped|target-directory|no Linux|\d+ worktree|left|freed|candidate)' })
+                foreach ($line in $summary) { Write-Host "[pg] admit: $line" }
+                if ($summary.Count -eq 0) { Write-Host "[pg] admit: gc printed no result line (exit $($relief.Code)); it freed nothing that it reported" -ForegroundColor Yellow }
+                elseif ($relief.Code -ne 0) { Write-Host "[pg] admit: gc exited $($relief.Code)" -ForegroundColor Yellow }
+                $r = & $Runner $stileArgs
+                if ($r.Code -eq 0) {
+                    $env:PANGLOSS_ADMITTED = '1'
+                    $script:AdmitMarkerOwned = $true
+                    Write-Host "[pg] admit: admitted for -Mode $Mode after gc ($($r.Out))"
+                    return 0
+                }
+                if ($r.Code -ne 10) {
+                    Write-Host "[pg] admit: stile admit failed (exit $($r.Code)): $($r.Out)" -ForegroundColor Red
+                    return $script:ExitCodeAdmit
+                }
+            } elseif (-not $stillNoted) {
+                $stillNoted = $true
+                Write-Host '[pg] admit: still below the disk floor after the one gc run; free space by hand (pg.ps1 -Mode gc, other repos, data) or wait.' -ForegroundColor Yellow
+            }
         }
         $waited = [int]((Get-Date) - $started).TotalSeconds
         if ($waited -ge $MaxWaitSeconds) {
