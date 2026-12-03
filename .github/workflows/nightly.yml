@@ -155,7 +155,7 @@ jobs:
           start=$(jq -r '.plan.outputs.start // "unknown"' <<< "$RESULTS")
           seeds=$(jq -r '.plan.outputs.seeds // "unknown"' <<< "$RESULTS")
           replays=$(
-            fuzz_job=$(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/jobs" --paginate --jq '.jobs[]|select(.name|startswith("cascade fuzz"))|.id' | head -1)
+            fuzz_job=$(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/jobs" --paginate --jq '.jobs[]|select(.name|startswith("cascade fuzz"))|.id' | head -1) || true  # replay lines are a convenience; an API failure must not stop the report
             if [[ -n "$fuzz_job" ]]; then
               gh api "repos/$REPO/actions/jobs/$fuzz_job/logs" 2>/dev/null | sed -E 's/\x1b\[[0-9;]*m//g; s/^[0-9TZ:.-]+ +//' | grep -E 'replay: CASCADE_FUZZ_REPLAY=' | sort -u | head -20 || true
             fi

@@ -203,9 +203,10 @@ jobs:
 
   build:
     name: ${{ matrix.asset }} (${{ matrix.target }})
-    needs: [resolve, gates, windows]
+    needs: [resolve, gates, windows-check, windows]
     # A skipped windows job (the queue already proved Windows) must not skip the build; a failed one does.
-    if: ${{ !failure() && !cancelled() }}
+    # Explicit, so fail-closed does not rest on failure() reading ancestor jobs: Windows must be proven or provably skipped.
+    if: ${{ !failure() && !cancelled() && needs.windows-check.result == 'success' && (needs.windows.result == 'success' || needs.windows.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:

@@ -138,7 +138,7 @@ jobs:
           # group whose changed files (or their removed or added lines) mention a Windows- or Unix-only construct
           # runs Windows too, whatever the paths say. Any error here runs Windows.
           if [[ "$EVENT" == merge_group && "$windows" != true && "$code" == true && -n "$files" ]]; then
-            os_pattern='cfg\((not\()?(windows|unix|target_os|target_family)|cfg_attr\((windows|unix|target_os)|std::os::(unix|windows)|windows_sys|winapi|target_os *='
+            os_pattern='cfg(_attr|!)?[[:space:]]*\([^;{]*(windows|unix|target_os|target_family)|std::os::|windows_sys|winapi'
             patches=$(gh api "repos/$REPO/compare/$MG_BASE...$MG_HEAD" --paginate --jq '.files[] | .patch // ""') || { echo "::warning::could not read the group patches; running Windows"; windows=true; patches=""; }
             if [[ "$windows" != true ]] && grep -Eq -- "$os_pattern" <<< "$patches"; then
               echo "windows: the group diff touches an OS-specific construct"; windows=true
