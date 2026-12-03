@@ -14,13 +14,19 @@ inputs:
     required: false
     default: 2G
 outputs:
+  active:
+    description: 'true when sccache installed and started and cargo is pointed at it; false when the action failed open (no RUSTC_WRAPPER, the build runs uncached).'
+    value: ${{ steps.point.outputs.active }}
   cache-key:
     description: The exact cache key of this run; cache-warm.yml saves under it.
     value: ${{ steps.names.outputs.key }}
 runs:
   using: composite
   steps:
-    - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
+    # Fail open: a cache must never fail a required job. If anything here breaks, cargo runs without a wrapper.
+    - id: install
+      continue-on-error: true
+      uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
       with:
         tool: sccache@0.19.0
         fallback: none
@@ -34,12 +40,16 @@ runs:
         echo "key=sccache-$NAME-$OS-$GITHUB_SHA" >> "$GITHUB_OUTPUT"
         echo "prefix=sccache-$NAME-$OS-" >> "$GITHUB_OUTPUT"
     - name: Restore the sccache directory saved on main
+      continue-on-error: true
       uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/sccache
         key: ${{ steps.names.outputs.key }}
         restore-keys: ${{ steps.names.outputs.prefix }}
     - name: Point cargo at sccache
+      id: point
+      if: ${{ steps.install.outcome == 'success' }}
+      continue-on-error: true
       shell: bash
       env:
         SIZE: ${{ inputs.max-size }}
@@ -47,6 +57,15 @@ runs:
       run: |
         set -euo pipefail
         mkdir -p "$DIR"
+        # The server reads SCCACHE_CACHE_SIZE when it starts, and --zero-stats starts it, so the variables must be in
+        # this shell before that call, not only in GITHUB_ENV (which reaches later steps).
+        export SCCACHE_DIR="$DIR" SCCACHE_CACHE_SIZE="$SIZE"
+        sccache --version
+        sccache --stop-server >/dev/null 2>&1 || true
+        # Zero the counters so the stats step reports this job's hits only.
+        sccache --zero-stats
+        sccache --show-stats | grep -i 'max cache size' || true
+        # Only now, with a working server, point cargo at it.
         {
           echo "RUSTC_WRAPPER=sccache"
           echo "SCCACHE_DIR=$DIR"
@@ -54,11 +73,4 @@ runs:
           # sccache refuses incremental crates, and a fresh checkout gets no use from incremental state.
           echo "CARGO_INCREMENTAL=0"
         } >> "$GITHUB_ENV"
-        sccache --version
-        # The server reads SCCACHE_CACHE_SIZE when it starts, and --zero-stats starts it, so the variables must be in
-        # this shell before that call, not only in GITHUB_ENV (which reaches later steps).
-        export SCCACHE_DIR="$DIR" SCCACHE_CACHE_SIZE="$SIZE"
-        sccache --stop-server >/dev/null 2>&1 || true
-        # Zero the counters so the stats step reports this job's hits only.
-        sccache --zero-stats
-        sccache --show-stats | grep -i 'max cache size'
+        echo "active=true" >> "$GITHUB_OUTPUT"

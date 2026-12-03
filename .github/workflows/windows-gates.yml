@@ -105,4 +105,5 @@ jobs:
       - name: sccache stats
         if: ${{ !cancelled() && !inputs.fat_lto }}
         shell: bash
-        run: sccache --show-stats
+        continue-on-error: true
+        run: sccache --show-stats || true

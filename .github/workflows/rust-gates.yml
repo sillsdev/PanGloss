@@ -367,7 +367,8 @@ jobs:
           exit "$exit_code"
       - name: sccache stats
         if: ${{ !cancelled() }}
-        run: sccache --show-stats
+        continue-on-error: true
+        run: sccache --show-stats || true
 
   # The required check. Its name is what branch protection reads, so it stays "build + test". It fails unless the
   # nextest job succeeded and conformance either succeeded or was legitimately skipped (a pull request that cannot
