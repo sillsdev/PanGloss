@@ -58,3 +58,10 @@ edge-cases/metathesis-swap-then-gap
 # docs/divergences/127-metathesis-analysis-drops-the-middle-context.md; the gate's per-word record is
 # `pangloss_expectations` in oracle-conformance-known-divergences.json.
 edge-cases/metathesis-middle-context-emptied-edges
+
+# edge-cases/metathesis-skipped-optional-both-pairings and its -rtl sibling -- (from fpc #110, pinned with #735). The suite rows are the reference's
+# (sillsdev/machine#649 keeps one pairing of a skipped optional node) and status.yaml records the extra analyses as the intended answer; PanGloss
+# reports both pairings on purpose (#392). Planned difference: docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md;
+# the gate's per-word record is `pangloss_expectations` in oracle-conformance-known-divergences.json.
+edge-cases/metathesis-skipped-optional-both-pairings
+edge-cases/metathesis-skipped-optional-both-pairings-rtl
