@@ -456,6 +456,7 @@ jobs:
           name: fst-nextest-junit-${{ matrix.shard }}
           path: rust/target/nextest/ci-fst/junit.xml
           if-no-files-found: error
+          overwrite: true
 
   # The required check. Its name is what branch protection reads, so it stays "FST build + test (required)". It fails
   # unless the build and every shard succeeded; a skipped or cancelled shard is a failure, not a pass.
