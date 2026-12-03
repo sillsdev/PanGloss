@@ -916,9 +916,9 @@ fn analyze_with_pattern(
                         .iter()
                         .filter(|s| !s.optional)
                         .count();
-                    // A middle node may match an optional node a deletion restored (divergence 132, PanGloss #763); each switch still consumes a node of its own.
+                    // A rule with a middle node also accepts a match in which any node other than the switches (a middle node or a context node) matched an optional segment a deletion restored (divergence 132, PanGloss #763). This is a count test, so it does not say which one; each switch still has to consume a non-optional segment of its own.
                     consumed == pattern_len
-                        || (consumed + middle_nodes >= pattern_len
+                        || (middle_nodes > 0
                             && consumed < pattern_len
                             && [c.left, c.right]
                                 .iter()
@@ -938,7 +938,7 @@ fn analyze_with_pattern(
             let pairings = if skip_optional {
                 let mut all =
                     skipped_node_pairings(&ms, &segs, &node_of, cand, &left_nodes, &right_nodes);
-                // With a middle node only the clean pairing is kept: the middle node, not a skipped node, sits between the switches, and handing a skipped node to a switch is hc.dll's defect (sillsdev/machine#649).
+                // With a middle node only the clean pairing is kept: splitting the skipped nodes would also split the ones the middle node matched. The clean pairing is exact to generation truth on `skipped-middle-context.xml`; a handover pairing for a middle-context rule (the deleted segment as a switch's partner) is not implemented, as on main.
                 if middle_nodes > 0 {
                     all.truncate(1);
                 }

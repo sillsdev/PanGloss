@@ -196,6 +196,20 @@ fn a_middle_context_node_keeps_the_clean_pairing() {
     }
 }
 
+/// A rule with a context node before the switches as well as a middle node: `t s t a -> t a t s`, root `tstapa`. The context `t` and the middle `t` both match optional nodes the deletions restored. hc.dll d492d100 generates `asa` from `R0` and `R0+PRE` and its parser finds neither (sillsdev/machine#649). PanGloss gives `R0`. Known miss: `PRE+R0` (hc.dll generates it) needs one of the two `p` of `pp+` handed to a switch, and a middle-context rule keeps the clean pairing only (PanGloss #786).
+#[test]
+fn a_context_node_and_a_middle_node_may_both_match_restored_optional_nodes() {
+    let xml = include_str!("data/metathesis-match-order/skipped-context-and-middle.xml");
+    for (word, expected) in [
+        ("asa", &["R0"][..]),
+        ("+asa", &[][..]),
+        ("aa", &["R1"][..]),
+        ("sa", &["R2", "R3", "R5", "PRE+R2"][..]),
+    ] {
+        assert_eq!(analyses(xml, word), set(expected), "{word}");
+    }
+}
+
 /// The same with `rightToLeftIterative`: hc.dll's parser finds `R0` and `PRE+R0` there (two parses of `asa`, one of `+asa`, `hc.dll` d492d100), and PanGloss gives the same.
 #[test]
 fn a_right_to_left_middle_context_node_matches_a_restored_optional_node() {
