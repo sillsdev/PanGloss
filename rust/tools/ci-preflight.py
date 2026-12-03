@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """CI preflight: which jobs a change set needs, and the rule behind every skip.
 
-Reads changed paths on stdin, one per line, and prints `key=value` lines on stdout (for $GITHUB_OUTPUT) and one
+Reads changed paths on stdin, one per line, as `<status><TAB><path>` (status as the GitHub files API gives it:
+added, modified, removed, renamed ...) or a bare path (taken as modified), and prints `key=value` lines on stdout (for $GITHUB_OUTPUT) and one
 human line per skipped job on stderr: `skipped: <job> (<rule>); matched paths: ...`.
 
 Three scopes, decided per changed path:
   always   a path no skip may cover (manifests, lock, toolchain, nextest config, crates, conformance pins, the
            workflows that define the jobs, this script and the map). Any one of them runs everything.
-  docs     inert prose: nothing the build or any test reads (rule `docs-only`).
+  docs     inert prose: nothing the build or any test reads (rule `docs-only`). Only an ADDED or MODIFIED file
+           counts: tests and lints read whether a doc exists (agent_docs_resolve_gate, comment hygiene
+           `docs-link-broken`), so a removed or renamed doc, or the old name of a rename, runs everything.
   mapped   a path declared in .github/ci-path-map.yml with the jobs that exercise it (rule = the map rule id).
   (none)   any other path. An unmapped path runs everything: a new path is never silently dropped.
 A change set of docs and mapped paths runs the union of the mapped jobs; docs alone runs none; anything else runs
@@ -62,6 +65,7 @@ READ_BY_TESTS = (
     "docs/fst-plan/**",
     "docs/research/subrecipes/**",
     "docs/formats/**",
+    "docs/research/optimization/README.md",  # ledger-check.tests.ps1 reads it
     "docs/grammar-facts-format.md",
     "docs/grammar-diagnostics-reference.md",
     "rust/**",
@@ -164,11 +168,26 @@ def validate_shape(rules):
     return errs
 
 
-def classify(paths, rules):
-    """(scope, rule_label, jobs or None, evidence). scope is docs-only, mapped or all."""
+# A doc that still exists with new content cannot break an existence check.
+KEPT = ("added", "modified", "changed")
+
+
+def split_entry(line):
+    status, tab, path = line.partition("\t")
+    return (status, path) if tab else ("modified", line)
+
+
+def classify(entries, rules):
+    """(scope, rule_label, jobs or None, evidence). scope is docs-only, mapped or all.
+    `entries` are (status, path) pairs; bare strings count as modified."""
+    entries = [e if isinstance(e, tuple) else ("modified", e) for e in entries]
+    paths = [p for _, p in entries]
     always = [p for p in paths if matches(p, ALWAYS)]
     if always:
         return "all", "always-everything", None, always
+    gone = [p for st, p in entries if st not in KEPT and is_docs_only(p)]
+    if gone:
+        return "all", "removed-or-renamed-doc", None, gone
     unmapped, docs, hits = [], [], {}
     for p in paths:
         if is_docs_only(p):
@@ -218,7 +237,15 @@ def self_test():
     cases = [
         (["docs/design/x.md"], "docs-only", []),
         (["README.md", "changes/unreleased/1-x.md", "docs/media/p.jpg", "LICENSE"], "docs-only", []),
-        (["docs/research/optimization/README.md"], "docs-only", []),
+        (["docs/research/optimization/notes.md"], "docs-only", []),
+        (["docs/research/optimization/README.md"], "all", None),
+        # Deleting docs/design/agent-doc-gates.md (named by CLAUDE.md) must not skip: agent_docs_resolve_gate
+        # reads that it exists. Same for a rename, whose old name arrives as a removal.
+        ([("removed", "docs/design/agent-doc-gates.md")], "all", None),
+        ([("renamed", "docs/design/new.md"), ("removed", "docs/design/agent-doc-gates.md")], "all", None),
+        ([("renamed", "docs/design/new.md")], "all", None),
+        ([("added", "docs/design/new.md"), ("modified", "docs/design/old.md")], "docs-only", []),
+        ([("removed", "rust/tools/a-one.ps1")], "mapped", ["lint", "windows"]),
         (["docs/divergences/x.md"], "all", None),
         (["docs/formats/a.md"], "all", None),
         (["docs/pangloss-retire.schema.json"], "all", None),
@@ -242,6 +269,7 @@ def self_test():
     for paths, scope, jobs in cases:
         got = classify(paths, rules)
         assert got[0] == scope and (jobs is None or got[2] == jobs), (paths, got)
+    assert split_entry("removed\tdocs/a.md") == ("removed", "docs/a.md") and split_entry("docs/a.md") == ("modified", "docs/a.md")
     out, log = report(["docs/a.md"], rules)
     assert "lint=false" in out and "skip_reason=docs-only (rule docs-only)" in out, out
     assert len(log) == len(JOBS) and all("docs/a.md" in l and "rule docs-only" in l for l in log), log
@@ -281,7 +309,7 @@ def main(argv):
         # An unreadable map means no path is mapped: every non-docs path runs everything.
         print(f"::warning::ci-path-map unusable, mapped skips are off: {'; '.join(errs)}", file=sys.stderr)
         rules = []
-    paths = [line.strip() for line in sys.stdin if line.strip()]
+    paths = [split_entry(line.rstrip("\n")) for line in sys.stdin if line.strip()]
     if not paths:
         raise SystemExit("error: no changed paths on stdin; the caller must run everything instead")
     out, log = report(paths, rules)

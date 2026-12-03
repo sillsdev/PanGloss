@@ -42,6 +42,14 @@ class PreflightCli(unittest.TestCase):
                   "THIRD_PARTY_NOTICES.md", "rust/crates/pg-cli/src/make_report_golden.md", "rust/tools/pg.ps1"):
             self.assertEqual(run([p])[1]["scope"], "all", p)
 
+    def test_a_deleted_or_renamed_doc_runs_everything(self):
+        # docs/design/agent-doc-gates.md is named by CLAUDE.md; agent_docs_resolve_gate reads that it exists.
+        rc, kv, err = run(["removed\tdocs/design/agent-doc-gates.md"])
+        self.assertEqual((rc, kv["scope"], kv["rule"]), (0, "all", "removed-or-renamed-doc"))
+        self.assertIn("agent-doc-gates.md", err)
+        self.assertEqual(run(["renamed\tdocs/design/new.md", "removed\tdocs/design/old.md"])[1]["scope"], "all")
+        self.assertEqual(run(["added\tdocs/design/new.md", "modified\tdocs/design/old.md"])[1]["scope"], "docs-only")
+
     def test_mixed_docs_and_code_runs_everything(self):
         self.assertEqual(run(["docs/a.md", "rust/Cargo.lock"])[1]["scope"], "all")
 

@@ -326,7 +326,10 @@ Test-Case 'the light default maps to CI jobs that rerun the skipped gates' {
     Assert-True ($workflow -match 'name: FST build \+ test \(required\)') 'the queue FST job the default relies on was renamed'
     Assert-True ($workflow -match 'name: conformance suite \(default engine\)') 'the queue conformance step the default relies on was renamed'
     $ci = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\..\.github\workflows\rust-ci.yml')
-    Assert-True ($ci -match "run_fst: \$\{\{ github.event_name == 'merge_group'") 'the merge queue must always run the FST job'
+    # The queue runs FST for every change that is not skipped by a named preflight rule (docs-only, or a mapped diff
+    # that does not list FST); the `changes` job sets fst=true for any merge_group diff it keeps as code.
+    Assert-True ($ci -match "run_fst: \$\{\{ [^}]*needs\.changes\.outputs\.fst == 'true'") 'the FST job must follow the changes job fst output'
+    Assert-True ($ci -match '\[\[ "\$EVENT" == merge_group \]\] && fst=true') 'the merge queue must run the FST job for any diff that is not skipped by a preflight rule'
     Assert-True (Test-Path (Join-Path $PSScriptRoot '..\..\crates\pg-analyzer\tests\wordmaker_parity.rs')) 'wordmaker_parity is an ordinary pg-analyzer test, which CI nextest runs'
 }
 

@@ -79,24 +79,34 @@ jobs:
           set -euo pipefail
           code=true
           files=""
+          listing=""
           if [[ "$EVENT" == pull_request ]]; then
             # If the listing fails, run everything rather than fail the job.
-            files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)') || {
+            # Each line is `<status><TAB><path>`; a rename also lists its old name as removed. The preflight needs the
+            # status: deleting or renaming a doc that CLAUDE.md names fails a test that only reads that it exists.
+            listing=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | "\(.status)\t\(.filename)", (if .previous_filename then "removed\t\(.previous_filename)" else empty end)') || {
               echo "::warning::could not list the pull request files; running everything"
-              files=""
+              listing=""
             }
+            # The pull request files API stops at 3000 files; a listing that long may be truncated.
+            if [[ $(grep -c . <<< "$listing") -ge 3000 ]]; then
+              echo "::warning::pull request file list may be truncated; running everything"
+              listing=""
+            fi
           elif [[ "$EVENT" == merge_group ]]; then
             # The queue's own diff: everything the group adds to the base. The compare API lists at most
             # 300 files, so a listing that long may be truncated and runs everything.
-            files=$(gh api "repos/$REPO/compare/$MG_BASE...$MG_HEAD" --paginate --jq '.files[] | .filename, (.previous_filename // empty)') || {
+            listing=$(gh api "repos/$REPO/compare/$MG_BASE...$MG_HEAD" --paginate --jq '.files[] | "\(.status)\t\(.filename)", (if .previous_filename then "removed\t\(.previous_filename)" else empty end)') || {
               echo "::warning::could not compare the merge group; running everything"
-              files=""
+              listing=""
             }
-            if [[ $(grep -c . <<< "$files") -ge 300 ]]; then
+            if [[ $(grep -c . <<< "$listing") -ge 300 ]]; then
               echo "::warning::merge group diff may be truncated; running everything"
-              files=""
+              listing=""
             fi
           fi
+          # Plain paths for the filters below; the status listing goes to the preflight.
+          files=$(cut -f2- <<< "$listing")
           # The preflight script decides the scope and logs the rule and matched paths behind every skip. Docs-only
           # (ci-preflight.py `docs-only`) skips every job, in the merge queue too; a failure here fails the job and
           # so runs everything.
@@ -105,7 +115,7 @@ jobs:
           scope=all; skip_reason=""
           lint=true; test=true; containment=true; wasm=true
           if [[ -n "$files" ]]; then
-            decision=$(python3 -I rust/tools/ci-preflight.py <<< "$files")
+            decision=$(python3 -I rust/tools/ci-preflight.py <<< "$listing")
             scope=$(sed -n 's/^scope=//p' <<< "$decision")
             skip_reason=$(sed -n 's/^skip_reason=//p' <<< "$decision")
             if [[ "$scope" == docs-only ]]; then
