@@ -90,7 +90,7 @@ are bounded (1 GiB, twelve bytes per row and query: about 89 followed queries pe
 | `affix` | affix MSA GUID, or LexEntryInflType GUID | every morpheme built from that MSA or an MSA merged with it (variant copies included); an inflection-type GUID marks the null affix and the variant copies of that type |
 | `compound-rule` | MoEndoCompound or MoExoCompound GUID | the rule, or both exocentric halves |
 | `compound-default` | none; an `id` is `mark.unexpected-id` | both synthesised default compounding rules |
-| `phon-rule` | phonological rule id | refused: `mark.unfollowable.phon-rule` (until #728) |
+| `phon-rule` | phonological rule id | the rule's layer, in every stratum it is placed: a word is `maybe` when some accepting path has a site where the rule can fire, whether that path fired it or not (see "Phonological rules") |
 | `natural-class` | PhNaturalClass GUID | every entry and morphological rule with a class reference in an allomorph environment, an affix or compounding input pattern or an output context (nested contexts included) |
 | `environment` | PhEnvironment GUID | the owners (entries, affix and clitic rules) of every built pass from that GUID, whichever side of the environment became an `EnvironmentDef` and whichever went into the input pattern (a suffix's left side, a prefix's right side, an infix position, a circumfix's inner sides) |
 | `feature` | MPR feature GUID (exception feature, inflection class, entry inflection type), or syntactic feature or value GUID | MPR: every entry, affix allomorph and compounding rule or subrule whose required, excluded, output or entry set holds the bit. Syntactic: every entry, rule, allomorph and compounding rule whose feature structure names the feature (nested included), the entries and rules that use a stem name whose regions name it, and rules that list it as obligatory |
@@ -111,10 +111,8 @@ kind is `mark.reference-unresolved` when the grammar dropped a construct that co
 name, MSA or phonological rule; any skipped definition in an HC XML grammar), because a changed object could make
 that construct valid and no mark names it. The same code answers an environment GUID an allomorph names but no
 environment object stands for (a position, or an environment the compiler dropped) and a syntactic feature
-with a default value. Further refusals by name:
+with a default value. A class or MPR feature that a phonological rule also names marks that rule's layer too (see "Phonological rules"). Further refusals by name:
 
-- A class or MPR feature that a phonological rule also names is `mark.unfollowable.phon-rule` (until #728), because the
-  rule's `no` assumes the layer tape.
 - A phonological feature or value (any token set may change) is `mark.unfollowable.alphabet`; a part of speech is
   `mark.unfollowable.category`.
 - A syntactic feature that an affix template's required structure names is `mark.unfollowable.template-structure`: an
@@ -162,7 +160,22 @@ Rows gain, when `--query` is given:
 - `affected`: `maybe` if any query is `maybe`, else `undecided` if any is, else `no`; a row the screen answers `no` is `no`.
 - `queryReasons`: for each `undecided` query, its reason code (the screen's own codes, `budget.query-build`, `budget.query-carriers`, a refusal code, `construct.phonology-rule-not-modelled`, `construct.phonology-deletion-with-partial-rules`).
 
-A phonological `no` assumes each rule layer's tape equals HermitCrab's intermediate form at that rule, which no gate proves per layer (#728); that is why `phon-rule` is refused for now.
+#### Phonological rules (#728)
+
+Every derivation passes through every phonological rule, applying it or not, so an edit can change a derivation that did
+not fire the old rule: a deleted obligatory rule makes the word it would have changed parse, and a widened environment
+removes a parse that went through the old rule's identity. The mark is therefore not "the rule changed the word" but
+"the rule could have fired on this word": a rule's layer is marked as its firing pairs plus the identity read of every
+input that has a firing site (the skip image). A word that is `no` for the rule in both runs has no accepting path with a
+firing-capable site in either grammar, so its analyses are equal in the two. The premise is that each phonological layer
+contains HermitCrab's single-rule synthesis at HermitCrab's own intermediate forms (so the rest of a derivation survives
+when one rule is skipped or removed), that the joint closure only grows with the rule set, and that HermitCrab's parse set
+changes only through synthesis. The W6 whole-rule gate (`cascade_w6_fuzz.rs`, `w6_nets_contain_single_rule_synthesis_*`)
+carries the containment on closure-row strings; a change that narrows a layer below it breaks #728 as well. The one known
+case outside it, a deleting rule beside partial rules that re-spell the deleted material, answers `undecided` for every
+phonological query of the grammar (`construct.phonology-deletion-with-partial-rules`). A rule with no layer (not modelled) is
+`construct.phonology-rule-not-modelled`. Precision is the cost: a word is `maybe` for each rule whose environment the word
+can meet, fired or not. A rule moved or reordered needs both rules named (the rest of a change is the changed objects).
 
 The summary gains `queries`, an object keyed by query name (names are unique): each value holds `status`, `code` (when refused),
 `expands` (`roots`, `rules`, `phonRules`, `layers`: what the query marked), `members` (one `{kind, id, status, code?, matched}` per

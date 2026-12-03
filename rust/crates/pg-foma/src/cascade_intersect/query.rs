@@ -62,7 +62,6 @@ pub const UNKNOWN_ID: &str = "mark.unknown-id";
 pub const UNKNOWN_KIND: &str = "mark.unknown-kind";
 pub const KIND_MISMATCH: &str = "mark.kind-mismatch";
 pub const UNEXPECTED_ID: &str = "mark.unexpected-id";
-pub const UNFOLLOWABLE_PHON_RULE: &str = "mark.unfollowable.phon-rule";
 pub const REFERENCE_UNRESOLVED: &str = "mark.reference-unresolved";
 const UNFOLLOWABLE_ALPHABET: &str = "mark.unfollowable.alphabet";
 const UNFOLLOWABLE_CATEGORY: &str = "mark.unfollowable.category";
@@ -157,13 +156,6 @@ pub struct Expands {
     pub roots: usize,
     pub rules: usize,
     pub phon_rules: usize,
-}
-
-/// Options of [`resolve`].
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ResolveOptions {
-    /// Follow `phon-rule` objects. Off until #728 proves per-layer faithfulness; the gate sets it.
-    pub follow_phon_rules: bool,
 }
 
 /// A query ready for the marked screen. A query is `Refused` when any member is, `Absent` when
@@ -333,7 +325,6 @@ fn follow_reference(
     g: &Grammar,
     kind: &str,
     id: &str,
-    options: ResolveOptions,
 ) -> Result<(follow::Referrers, usize), &'static str> {
     use follow::FeatureKind;
     if follow::references_may_be_lost(g) {
@@ -375,9 +366,6 @@ fn follow_reference(
     if referrers.template {
         return Err(UNFOLLOWABLE_TEMPLATE);
     }
-    if !referrers.phons.is_empty() && !options.follow_phon_rules {
-        return Err(UNFOLLOWABLE_PHON_RULE);
-    }
     Ok((referrers, matched))
 }
 
@@ -404,12 +392,7 @@ fn report(
 }
 
 /// Resolves `spec` against the grammar and the phonology layers its cascade placed.
-pub fn resolve(
-    g: &Grammar,
-    phonology: &[PhonologyLayer],
-    spec: &QuerySpec,
-    options: ResolveOptions,
-) -> ResolvedQuery {
+pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> ResolvedQuery {
     let mut mark = MarkSpec::default();
     let mut undecided = None;
     let mut members = Vec::new();
@@ -428,15 +411,6 @@ pub fn resolve(
             members.push(report(object, MemberStatus::Refused, Some(code), 0));
             continue;
         }
-        if kind == KIND_PHON_RULE && !options.follow_phon_rules {
-            members.push(report(
-                object,
-                MemberStatus::Refused,
-                Some(UNFOLLOWABLE_PHON_RULE),
-                0,
-            ));
-            continue;
-        }
         if kind == KIND_COMPOUND_DEFAULT && id.is_some() {
             members.push(report(
                 object,
@@ -453,7 +427,7 @@ pub fn resolve(
         let mut found: Option<usize> = None;
         match (kind, id) {
             (KIND_NATURAL_CLASS | KIND_ENVIRONMENT | KIND_FEATURE, Some(id)) => {
-                match follow_reference(g, kind, id, options) {
+                match follow_reference(g, kind, id) {
                     Err(code) => {
                         members.push(report(object, MemberStatus::Refused, Some(code), 0));
                         continue;

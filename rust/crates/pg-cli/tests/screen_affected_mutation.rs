@@ -18,9 +18,16 @@ fn g(n: u32) -> String {
     format!("00000000-0000-0000-0000-{n:012x}")
 }
 
-fn base_snapshot(dir: &Path) -> Value {
-    let project =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/screen-class-env/env-only.fwdata");
+/// `phon.fwdata` keeps the `Voicing` rule (`t` becomes `d` after a vowel); `env-only.fwdata` disables it.
+fn base_snapshot(dir: &Path, kind: &str) -> Value {
+    let file = if kind == "phon-rule" {
+        "phon.fwdata"
+    } else {
+        "env-only.fwdata"
+    };
+    let project = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data/screen-class-env")
+        .join(file);
     let out = dir.join("base.snapshot.json");
     let o = Command::new(BIN)
         .arg("import")
@@ -108,7 +115,7 @@ fn run(dir: &Path, label: &str, snapshot: &Value, case: &Case) -> Run {
     std::fs::write(
         dir.join("queries.json"),
         json!({"schema": "pangloss.screen-queries", "schemaVersion": 1,
-               "queries": [{"name": "q", "objects": [{"kind": case.kind, "id": case.id}]}]})
+               "queries": [{"name": "q", "objects": [{"kind": case.kind, "id": case.id, "mayBeAbsent": true}]}]})
         .to_string(),
     )
     .unwrap();
@@ -163,7 +170,7 @@ fn run(dir: &Path, label: &str, snapshot: &Value, case: &Case) -> Run {
 /// Every word whose parse differs between the runs, which must be `maybe` for the query in at least one of them.
 fn check(case: &Case, expect_followed: bool) {
     let dir = tempfile::tempdir().unwrap();
-    let mut before = base_snapshot(dir.path());
+    let mut before = base_snapshot(dir.path(), case.kind);
     (case.setup)(&mut before);
     let mut after = before.clone();
     (case.edit)(&mut after);
@@ -413,5 +420,49 @@ fn classes_that_share_a_name_refuse_because_a_by_name_reference_can_move_between
             words: &["dat", "tat", "da", "tada"],
         },
         false,
+    );
+}
+
+const VOICING: u32 = 0x18;
+
+/// Roots `at` and `ta` beside `da`: `Voicing` turns `t` into `d` after a vowel, so `at` surfaces as `ad`.
+fn voicing_setup(s: &mut Value) {
+    push_entry(s, entry(0x500, "at", "stem", &[], false, stem(0x500)));
+    push_entry(s, entry(0x600, "ta", "stem", &[], false, stem(0x600)));
+}
+
+fn voicing_case(name: &'static str, edit: fn(&mut Value)) -> Case {
+    Case {
+        name,
+        kind: "phon-rule",
+        id: g(VOICING),
+        setup: voicing_setup,
+        edit,
+        words: &["at", "ad", "ta", "da"],
+    }
+}
+
+/// Deleting an obligatory rule makes `at` parse (it never surfaced) and `ad` stop parsing: the first is not a word the rule changed in the Baseline, only one it could have changed.
+#[test]
+fn deleting_a_phonological_rule_marks_the_words_it_could_have_fired_on() {
+    check(
+        &voicing_case("delete-rule", |s| {
+            s["phonology"]["rules"] = json!([]);
+        }),
+        true,
+    );
+}
+
+/// Dropping the left context makes the rule fire on `ta`, which stops parsing: the Baseline rule never fired there, so only the after run's rule can mark it.
+#[test]
+fn widening_a_phonological_rule_marks_the_words_it_now_fires_on() {
+    check(
+        &voicing_case("widen-rule", |s| {
+            s["phonology"]["rules"][0]["rightHandSides"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("leftContext");
+        }),
+        true,
     );
 }

@@ -243,7 +243,7 @@ fn one(g: &Grammar, kind: &str, id: Option<&str>, absent_ok: bool) -> ResolvedQu
         name: "q".to_string(),
         objects: vec![obj(kind, id, absent_ok)],
     };
-    resolve(g, &[], &spec, ResolveOptions::default())
+    resolve(g, &[], &spec)
 }
 
 fn entry_ids(g: &Grammar, q: &ResolvedQuery) -> Vec<String> {
@@ -410,7 +410,6 @@ fn one_refused_member_refuses_the_whole_query_and_absent_members_drop_out() {
             obj("root", Some(STEM_ENTRY), false),
             obj("affix", Some("nothing"), false),
         ]),
-        ResolveOptions::default(),
     );
     assert_eq!(refused.status, MemberStatus::Refused);
     assert_eq!(refused.code, Some(UNKNOWN_ID));
@@ -424,7 +423,6 @@ fn one_refused_member_refuses_the_whole_query_and_absent_members_drop_out() {
             obj("root", Some("nothing"), true),
             obj("affix", Some(SUFFIX_MSA), false),
         ]),
-        ResolveOptions::default(),
     );
     assert_eq!(mixed.status, MemberStatus::Followed);
     assert_eq!(rule_keys(&g, &mixed), vec![SUFFIX_MSA.to_string()]);
@@ -434,7 +432,7 @@ fn one_refused_member_refuses_the_whole_query_and_absent_members_drop_out() {
 fn kinds_are_followed_refused_by_name_or_unknown() {
     let g = grammar(false);
     let code = |kind: &str| one(&g, kind, Some("x"), false).code;
-    assert_eq!(code("phon-rule"), Some(UNFOLLOWABLE_PHON_RULE));
+    assert_eq!(code("phon-rule"), Some(UNKNOWN_ID));
     assert_eq!(
         code("template"),
         Some("mark.unfollowable.template-structure")
@@ -445,8 +443,11 @@ fn kinds_are_followed_refused_by_name_or_unknown() {
     assert_eq!(code("category"), Some("mark.unfollowable.category"));
     assert_eq!(code("flux-capacitor"), Some(UNKNOWN_KIND));
     // a refused kind is refused even when its id is absent and flagged
+    let q = one(&g, "stratum", Some("x"), true);
+    assert_eq!(q.code, Some("mark.unfollowable.stratum"));
+    // a followed kind with an absent, flagged id marks nothing
     let q = one(&g, "phon-rule", Some("x"), true);
-    assert_eq!(q.code, Some(UNFOLLOWABLE_PHON_RULE));
+    assert_eq!(q.status, MemberStatus::Absent);
 }
 
 #[test]
@@ -832,7 +833,7 @@ mod follow_refs {
     }
 
     #[test]
-    fn a_class_in_a_phonological_rule_is_refused_until_phonological_rules_are_followed() {
+    fn a_class_in_a_phonological_rule_marks_the_rule() {
         for place in ["lhs", "rhs", "left", "right", "metathesis"] {
             let mut g = grammar(false);
             let c = with_class(&mut g, "nc-phon");
@@ -848,23 +849,12 @@ mod follow_refs {
             } else {
                 rewrite(c, place)
             });
-            let q = resolved(&g, "natural-class", "nc-phon");
-            assert_eq!(q.status, MemberStatus::Refused, "{place}");
-            assert_eq!(q.code, Some(UNFOLLOWABLE_PHON_RULE), "{place}");
-            assert!(q.mark.tags.is_empty(), "a refused query marks nothing");
-            // followed on request, the rule's layer is the mark; no layer is placed here so the query is undecided, never `no`
+            // the rule's layer is the mark; no layer is placed here so the query is undecided, never `no`
             let spec = QuerySpec {
                 name: "q".to_string(),
                 objects: vec![obj("natural-class", Some("nc-phon"), false)],
             };
-            let f = resolve(
-                &g,
-                &[],
-                &spec,
-                ResolveOptions {
-                    follow_phon_rules: true,
-                },
-            );
+            let f = resolve(&g, &[], &spec);
             assert_eq!(f.status, MemberStatus::Followed, "{place}");
             assert_eq!(f.expands.phon_rules, 1, "{place}");
             assert_eq!(f.undecided, Some(PHONOLOGY_NOT_MODELLED), "{place}");
@@ -1068,7 +1058,7 @@ mod follow_refs {
     }
 
     #[test]
-    fn an_mpr_feature_in_a_phonological_subrule_is_refused_until_phonological_rules_are_followed() {
+    fn an_mpr_feature_in_a_phonological_subrule_marks_the_rule() {
         let mut g = grammar(false);
         let f = with_mpr(&mut g, "mpr-p");
         let PhonRuleDef::Rewrite(mut r) = rewrite(0, "lhs") else {
@@ -1077,10 +1067,8 @@ mod follow_refs {
         r.subrules[0].excluded_mpr.insert(f);
         g.prules.push(PhonRuleDef::Rewrite(r));
         let q = resolved(&g, "feature", "mpr-p");
-        assert_eq!(
-            (q.status, q.code),
-            (MemberStatus::Refused, Some(UNFOLLOWABLE_PHON_RULE))
-        );
+        assert_eq!((q.status, q.code), (MemberStatus::Followed, None));
+        assert_eq!(q.expands.phon_rules, 1);
     }
 
     fn with_syn(g: &mut Grammar, id: &str, value: &str, default: bool) -> FeatId {

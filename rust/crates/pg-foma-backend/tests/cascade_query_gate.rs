@@ -10,7 +10,7 @@ use cascade_fuzz::features::Feature;
 use cascade_fuzz::gen::{generate, AlphabetKind, Generated, Plan};
 use cascade_fuzz::hc;
 use pg_foma::cascade_intersect::query::{
-    deletes_with_partial_rules, resolve, QueryObject, QuerySpec, ResolveOptions, ResolvedQuery,
+    deletes_with_partial_rules, resolve, QueryObject, QuerySpec, ResolvedQuery,
 };
 use pg_foma::cascade_intersect::{build_cascade, check_all};
 use pg_foma_runtime::cascade::analyzer::CascadeLayers;
@@ -45,7 +45,7 @@ fn object(kind: &str, id: &str) -> QueryObject {
     }
 }
 
-/// Resolves a gate query through the production resolver, phonological rules followed (the gate is what proves them).
+/// Resolves a gate query through the production resolver (the gate is what proves phonological rules).
 fn resolve_gate(
     g: &Grammar,
     phonology: &[pg_foma_runtime::cascade::analyzer::PhonologyLayer],
@@ -80,14 +80,7 @@ fn resolve_gate(
         name: spec.name.clone(),
         objects,
     };
-    let resolved = resolve(
-        g,
-        phonology,
-        &query,
-        ResolveOptions {
-            follow_phon_rules: true,
-        },
-    );
+    let resolved = resolve(g, phonology, &query);
     assert!(
         resolved.code.is_none(),
         "{}: refused {:?}: {:?}",
@@ -570,6 +563,8 @@ struct Tally {
     positives: u64,
     nonhead_positives: u64,
     phon_positives: u64,
+    phon_checks: u64,
+    phon_nos: u64,
     undecided: u64,
     undecided_queries: u64,
     ref_queries: u64,
@@ -690,6 +685,8 @@ fn run_gate(fault: MarkFault, mutate: &Mutate, strict: bool) -> Tally {
                             }
                         };
                         t.checks += 1;
+                        t.phon_checks += u64::from(!spec.phon_rules.is_empty());
+                        t.phon_nos += u64::from(!said && !spec.phon_rules.is_empty());
                         let hc = truth_of(c.grammar, spec, truth);
                         if hc {
                             t.positives += 1;
@@ -706,7 +703,9 @@ fn run_gate(fault: MarkFault, mutate: &Mutate, strict: bool) -> Tally {
                         let projected = referee.ask(tokens, &mut spent, strict);
                         t.projection_skipped += u64::from(projected.is_none());
                         if let Some(projected) = projected {
-                            if projected != said {
+                            // a phonological query also marks the words its rule could have fired on, so it may say more than the firing projection
+                            let may_say_more = !spec.phon_rules.is_empty() && said && !projected;
+                            if projected != said && !may_say_more {
                                 t.disagreements.push(format!(
                                     "seed {} query {:?} word {word:?}: marked {said}, projection {projected}",
                                     c.seed, spec.name
@@ -793,10 +792,144 @@ fn a_reference_query_that_marks_no_referrer_goes_red() {
     assert!(!t.misses.is_empty(), "{:?}", t.checks);
 }
 
+/// A phonological mark is not everything the screen accepts: a rule's layer leaves a real share of the corpus `no`, so marking every word (a mark with no precision) goes red.
 #[test]
-fn a_phonological_query_that_counts_identity_goes_red() {
-    let t = strict_gate(MarkFault::IdentityIsChange, &keep);
-    assert!(!t.disagreements.is_empty(), "{:?}", t.checks);
+fn a_phonological_query_leaves_words_its_rule_could_not_fire_on_unmarked() {
+    let t = gate(MarkFault::None, &keep);
+    println!("phon checks {} no {}", t.phon_checks, t.phon_nos);
+    assert!(
+        t.phon_nos * 4 >= t.phon_checks,
+        "phonological queries mark nearly every word: {} no of {}",
+        t.phon_nos,
+        t.phon_checks
+    );
+}
+
+fn deleted_rule_xml(xml: &str, id: &str) -> String {
+    let open = format!("<PhonologicalRule id=\"{id}\"");
+    let start = xml.find(&open).expect("the rule is in the grammar");
+    let end =
+        start + xml[start..].find("</PhonologicalRule>").unwrap() + "</PhonologicalRule>".len();
+    let mut out = format!("{}{}", &xml[..start], &xml[end..]);
+    // the stratum lists the rule by id
+    let lists = out
+        .match_indices("phonologicalRules=\"")
+        .map(|(i, m)| i + m.len())
+        .collect::<Vec<_>>();
+    for at in lists.into_iter().rev() {
+        let close = at + out[at..].find('"').unwrap();
+        let kept: Vec<&str> = out[at..close].split(' ').filter(|r| *r != id).collect();
+        out.replace_range(at..close, &kept.join(" "));
+    }
+    out
+}
+
+/// What a deletion run saw: the words it could compare, and every thing it skipped, so a green run states how much evidence it carried.
+#[derive(Default, Debug)]
+struct DeletionTally {
+    changed: u64,
+    misses: Vec<String>,
+    /// Words whose HermitCrab run did not finish in one of the two grammars.
+    hc_incomplete: u64,
+    /// Rules whose grammar without the rule did not load.
+    load_skipped: u64,
+    /// Rules whose query is `undecided` (the deletion-with-partial-rules guard).
+    guard_skipped: u64,
+}
+
+/// Deleting a rewrite rule changes the HermitCrab parses of some words, those it fired on and those it would have changed once gone; every one is `maybe` for the rule in the Baseline run.
+fn deletion_tally(fault: MarkFault) -> DeletionTally {
+    let mut tally = DeletionTally::default();
+    for c in corpora() {
+        if c.layers.phonology.is_empty() {
+            continue;
+        }
+        let generated = generate(&Plan::for_seed(c.seed));
+        let morpher = hc::morpher(c.grammar, &generated.morpher);
+        for p in &c.layers.phonology {
+            let PhonRuleDef::Rewrite(r) = &c.grammar.prules[p.rule.0 as usize] else {
+                continue;
+            };
+            let after_xml = deleted_rule_xml(&generated.xml, &r.xml_id);
+            let after_gen = Generated {
+                xml: after_xml,
+                ..generated.clone()
+            };
+            let Ok(after) = hc::load(&after_gen) else {
+                tally.load_skipped += 1;
+                continue;
+            };
+            let after_morpher = hc::morpher(&after, &generated.morpher);
+            let mut words: BTreeSet<String> = c.words.iter().map(|w| w.0.clone()).collect();
+            words.extend(hc::generated_words(&after_morpher, &after, &after_gen, 40));
+            let spec = GateSpec {
+                name: r.xml_id.clone(),
+                phon_rules: vec![r.xml_id.clone()],
+                ..GateSpec::default()
+            };
+            let resolved = resolve_gate(c.grammar, &c.layers.phonology, &spec);
+            if resolved.undecided.is_some() {
+                tally.guard_skipped += 1;
+                continue;
+            }
+            let mut changed_words: Vec<(String, Vec<Token>)> = Vec::new();
+            for w in &words {
+                let (a, b) = (
+                    hc::parse(&morpher, c.grammar, w),
+                    hc::parse(&after_morpher, &after, w),
+                );
+                if a.status != hc::Status::Complete || b.status != hc::Status::Complete {
+                    tally.hc_incomplete += 1;
+                    continue;
+                }
+                if a.multiset == b.multiset {
+                    continue;
+                }
+                let tokens: Option<Vec<Token>> = pg_grammar::nfd::nfd(w)
+                    .chars()
+                    .map(|ch| c.layers.char_ids.get(&ch).copied())
+                    .collect();
+                if let Some(tokens) = tokens {
+                    changed_words.push((w.clone(), tokens));
+                }
+            }
+            with_query_screen_fault(
+                &c.layers.layers,
+                &resolved.mark,
+                QueryCaps::default(),
+                fault,
+                |screen| {
+                    for (w, tokens) in &changed_words {
+                        tally.changed += 1;
+                        if screen.answer(tokens) == QueryAnswer::No {
+                            tally
+                                .misses
+                                .push(format!("seed {} rule {} word {w:?}", c.seed, r.xml_id));
+                        }
+                    }
+                },
+            );
+        }
+    }
+    tally
+}
+
+#[test]
+fn deleting_a_phonological_rule_changes_only_words_marked_for_it() {
+    let t = deletion_tally(MarkFault::None);
+    println!("rule deletion tally {t:?}");
+    assert!(
+        t.misses.is_empty(),
+        "{:?}",
+        &t.misses[..t.misses.len().min(10)]
+    );
+    assert!(t.changed > 5, "the gate saw too few changed words: {t:?}");
+}
+
+#[test]
+fn a_phonological_query_without_its_skip_track_misses_a_deleted_rules_words() {
+    let t = deletion_tally(MarkFault::NoSkipTrack);
+    assert!(!t.misses.is_empty(), "{t:?}: none missed");
 }
 
 /// Every phonological-rule query over the conformance grammars: a word whose HermitCrab derivation changed under the rule is `maybe`.
