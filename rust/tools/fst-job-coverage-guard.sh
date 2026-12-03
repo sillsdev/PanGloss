@@ -4,7 +4,8 @@
 # foma-tools-only pg-cli test that matches no pattern would run nowhere. The guard fails and names each such test.
 # Listing needs only compiled test binaries, so CI lists inside the jobs that already built them:
 #   default-ids <out-dir>   in the build + test job: writes default.ids
-#   fst-ids <out-dir>       in the FST job: writes full.ids (all FST-feature tests) and fst.ids (the ci-fst set)
+#   fst-ids <out-dir>       in the FST build job: writes full.ids (all FST-feature tests) and fst.ids (the ci-fst set);
+#                           with FST_ARCHIVE=<nextest archive> it lists from the archive instead of the build tree
 #   compare <dir>           in a small job given both artifacts in <dir>: fails on any test in neither
 #   all                     all three in order (a local run builds both feature sets)
 # Run from rust/.
@@ -28,8 +29,10 @@ print("\n".join(sorted(out)))' "$1"
 default_ids() { mkdir -p "$1"; cargo nextest list "${common[@]}" | ids 0 >"$1/default.ids"; }
 fst_ids() {
   mkdir -p "$1"
-  cargo nextest list "${common[@]}" "${pkgs[@]}" | ids 0 >"$1/full.ids"
-  cargo nextest list --profile ci-fst "${common[@]}" "${pkgs[@]}" | ids 1 >"$1/fst.ids"
+  local src=("${common[@]}" "${pkgs[@]}")
+  if [ -n "${FST_ARCHIVE:-}" ]; then src=(--archive-file "$FST_ARCHIVE" --workspace-remap . --message-format json); fi
+  cargo nextest list "${src[@]}" | ids 0 >"$1/full.ids"
+  cargo nextest list --profile ci-fst "${src[@]}" | ids 1 >"$1/fst.ids"
 }
 compare() {
   # A broken listing step must fail here, not read as "0 orphans": each list has a floor well below its real size.

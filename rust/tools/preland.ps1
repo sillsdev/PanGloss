@@ -139,7 +139,7 @@ function Get-WorkspaceCrateClosure {
     return @($dirs | Sort-Object)
 }
 
-# Mirrors the fst-test job in rust-gates.yml (`--package=x`: pg.ps1 binds -p and --package to its own -Package); pg.ps1 adds --locked, pg-test-opt, the doctests and the conformance scope.
+# Mirrors the fst-build archive and fst-shard jobs in rust-gates.yml (`--package=x`: pg.ps1 binds -p and --package to its own -Package); pg.ps1 adds --locked, pg-test-opt, the doctests and the conformance scope.
 $script:PgCliGatePackages = @('pg-foma', 'pg-foma-runtime', 'pg-foma-backend', 'pg-cli')
 $script:PgCliGateArgs = @('-Mode', 'test') + @($script:PgCliGatePackages | ForEach-Object { "--package=$_" }) + @('--features', 'pg-cli/foma-tools', '--profile', 'ci')
 # Files pg-cli's tests read from outside the crate closure.

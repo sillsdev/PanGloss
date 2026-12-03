@@ -142,12 +142,15 @@ Test-Case 'the light default maps to CI jobs that rerun the skipped gates' {
 
 Test-Case 'the pg-cli gate runs with the features and nextest profile of CI FST job' {
     $workflow = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\..\.github\workflows\rust-gates.yml')
-    $fst = [regex]::Match($workflow, '(?s)FST nextest \(ci profile\).*?run: >-\s*(.*?)\s*-\s+name:').Groups[1].Value
-    Assert-True ($fst -match '--profile ci' -and $fst -match '--cargo-profile pg-test-opt' -and $fst -match '--locked' -and $fst -match '-p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli') 'CI FST job shape changed; update the preland pg-cli gate'
+    # The FST job is an archive build plus shards: the build step carries the cargo flags, the shard step the nextest profile.
+    $fst = [regex]::Match($workflow, '(?s)name: FST test archive.*?run: >-\s*(.*?)\s*-\s+name:').Groups[1].Value
+    $shard = [regex]::Match($workflow, '(?s)name: FST nextest \(ci-fst profile.*?run: >-\s*(.*?)\s*-\s+name:').Groups[1].Value
+    Assert-True ($shard -match '--profile ci-fst') 'CI FST shard profile changed; update the preland pg-cli gate'
+    Assert-True ($fst -match '--cargo-profile pg-test-opt' -and $fst -match '--locked' -and $fst -match '-p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli') 'CI FST job shape changed; update the preland pg-cli gate'
     Assert-True ($fst -match '--features pg-cli/foma-tools') 'CI FST job features changed; update the preland pg-cli gate'
     $a = $script:PgCliGateArgs -join ' '
     Assert-Equal '-Mode test --package=pg-foma --package=pg-foma-runtime --package=pg-foma-backend --package=pg-cli --features pg-cli/foma-tools --profile ci' $a
-    Assert-True ($workflow -match '(?s)FST doctests.*?--locked.*?-p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --features pg-cli/foma-tools') 'CI FST doctest step changed; update the preland pg-cli gate'
+    Assert-True ($workflow -match '(?s)name: FST doctests.*?--locked.*?-p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --features pg-cli/foma-tools') 'CI FST doctest step changed; update the preland pg-cli gate'
     $pg = Get-Content -Raw (Join-Path $PSScriptRoot '..\pg.ps1')
     Assert-True ($pg.Contains("PANGLOSS_CONFORMANCE_SCOPE = $claimedScope") -and $pg.Contains("'--locked'") -or (Get-Content -Raw (Join-Path $PSScriptRoot '..\_common.ps1')).Contains("'--locked'")) 'pg.ps1 must still supply --locked and the conformance scope'
     $plan = @(Get-PrelandPlan -Gates @([PSCustomObject]@{ Check = 'pg-cli-gates'; Run = $true; Reason = 'changed: rust/crates/pg-foma/src/lib.rs'; PgArgs = $script:PgCliGateArgs }))
