@@ -10,6 +10,9 @@ use pg_conformance_fixtures::{
 };
 use pg_parse::Morpher;
 
+/// Reference-defect rows (`case word`, issue) PanGloss does not yet answer as intended; each is a known gap that fails the gate once graded, so an entry cannot go stale. The fixing PR removes its entries.
+const PENDING_REFERENCE_DEFECT_ROWS: &[(&str, &str)] = &[];
+
 /// Lexical entries looked up while analysing `word`, by authored id.
 fn looked_up_entries(grammar: &pg_grammar_model::model::Grammar, word: &str) -> Vec<String> {
     let morpher = Morpher::new(grammar, usize::MAX);
@@ -278,10 +281,16 @@ struct GateRun {
     stale: Vec<(String, String, &'static str)>,
 }
 
-/// Replays every discovered fixture against `pg_parse::Morpher` and grades the suite's mismatches against `reference_defects`; pathological/crash-pinning fixtures are skipped since a crash fixture has no signature to diff against.
+/// Replays every discovered fixture (or only the one named `category/name`, which skips the stale-expectation check) against `pg_parse::Morpher` and grades the suite's mismatches against `reference_defects`; pathological/crash-pinning fixtures are skipped since a crash fixture has no signature to diff against.
 #[allow(clippy::print_stderr)]
-fn run_gate(reference_defects: &[pg_conformance_fixtures::ReferenceDefectRow]) -> GateRun {
-    let fixtures = discover();
+fn run_gate(
+    reference_defects: &[pg_conformance_fixtures::ReferenceDefectRow],
+    only: Option<&str>,
+) -> GateRun {
+    let fixtures: Vec<_> = discover()
+        .into_iter()
+        .filter(|f| only.is_none_or(|id| id == format!("{}/{}", f.category, f.name)))
+        .collect();
     assert!(
         !fixtures.is_empty(),
         "no conformance fixtures discovered at all — check the suite is fetched \
@@ -350,7 +359,11 @@ fn run_gate(reference_defects: &[pg_conformance_fixtures::ReferenceDefectRow]) -
         total_skipped_fixtures
     );
     let ungraded = ungraded_reference_defect_rows(reference_defects, &graded, &replayed_cases);
-    let stale = pangloss_expectation_violations(&expectations, &used, &fixtures);
+    let stale = if only.is_some() {
+        Vec::new()
+    } else {
+        pangloss_expectation_violations(&expectations, &used, &fixtures)
+    };
     GateRun {
         mismatches,
         ungraded,
@@ -363,17 +376,33 @@ fn run_gate(reference_defects: &[pg_conformance_fixtures::ReferenceDefectRow]) -
 fn all_discovered_fixtures_match_oracle() {
     let reference_defects =
         suite_reference_defect_rows().unwrap_or_else(|e| panic!("suite status.yaml: {e}"));
-    let run = run_gate(&reference_defects);
+    let run = run_gate(&reference_defects, None);
     assert!(
         run.mismatches.is_empty(),
         "{} conformance mismatches across the complete replay:\n{}",
         run.mismatches.len(),
         run.mismatches.join("\n")
     );
+    let graded_pending: Vec<_> = PENDING_REFERENCE_DEFECT_ROWS
+        .iter()
+        .filter(|(row, _)| !run.ungraded.iter().any(|u| u == row))
+        .collect();
     assert!(
-        run.ungraded.is_empty(),
-        "status.yaml reference-defect rows whose intended answer PanGloss does not give (it reproduces the reference's row, or the row is stale): {:?}",
-        run.ungraded
+        graded_pending.is_empty(),
+        "PENDING_REFERENCE_DEFECT_ROWS entries that are now graded or gone; delete them: {graded_pending:?}"
+    );
+    let ungraded: Vec<_> = run
+        .ungraded
+        .iter()
+        .filter(|u| {
+            !PENDING_REFERENCE_DEFECT_ROWS
+                .iter()
+                .any(|(row, _)| row == u)
+        })
+        .collect();
+    assert!(
+        ungraded.is_empty(),
+        "status.yaml reference-defect rows whose intended answer PanGloss does not give (it reproduces the reference's row, or the row is stale): {ungraded:?}"
     );
     assert!(
         run.stale.is_empty(),
@@ -400,7 +429,7 @@ fn a_gradable_reference_defect_row_pangloss_does_not_answer_fails_the_gate() {
         reference: "sillsdev/machine#0".to_string(),
         intended: "R0|zz".to_string(),
     });
-    let run = run_gate(&rows);
+    let run = run_gate(&rows, Some(&case));
     assert_eq!(run.ungraded, vec![format!("{case} {word}")]);
     assert!(run.mismatches.is_empty(), "{:?}", run.mismatches);
 }
