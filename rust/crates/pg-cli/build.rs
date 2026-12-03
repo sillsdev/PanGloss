@@ -18,7 +18,7 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-fn emit_git_watch(root: &Path, path: &str) {
+fn emit_git_watch(root: &Path, path: &str, is_ref: bool) {
     if let Some(path) = git(root, &["rev-parse", "--git-path", path]) {
         let path = PathBuf::from(path);
         let path = if path.is_absolute() {
@@ -27,11 +27,24 @@ fn emit_git_watch(root: &Path, path: &str) {
             root.join(path)
         };
         // Cargo reruns a build script on every build while a watched path is missing. A checkout made by
-        // `git fetch` (CI) has no packed-refs, and a packed branch has no loose ref file, so watching a path
-        // that is absent rebuilt pg-cli (about 90 s) on every cargo invocation. The revision can only change
-        // through a file that exists: HEAD, the index, packed-refs once it exists, or the loose branch ref.
-        if path.exists() {
-            println!("cargo:rerun-if-changed={}", path.display());
+        // `git fetch` (CI) has no packed-refs, and a packed branch has no loose ref file, so watching an absent
+        // path rebuilt pg-cli (about 90 s) on every cargo invocation. An absent path is therefore not watched,
+        // except a ref: committing creates its loose file, which changes the mtime of the nearest existing
+        // directory under refs/, so that directory stands in. (packed-refs needs no stand-in: when it appears the
+        // loose ref it packed is deleted, which is itself a change.)
+        let watch = if path.exists() {
+            Some(path)
+        } else if is_ref {
+            path.ancestors()
+                .skip(1)
+                .find(|dir| dir.is_dir())
+                .filter(|dir| dir.components().any(|c| c.as_os_str() == "refs"))
+                .map(Path::to_path_buf)
+        } else {
+            None
+        };
+        if let Some(watch) = watch {
+            println!("cargo:rerun-if-changed={}", watch.display());
         }
     }
 }
@@ -67,11 +80,11 @@ fn main() {
     let root = repository_root(&manifest);
     let build_revision = match root.as_deref() {
         Some(root) => {
-            emit_git_watch(root, "HEAD");
-            emit_git_watch(root, "index");
-            emit_git_watch(root, "packed-refs");
+            emit_git_watch(root, "HEAD", false);
+            emit_git_watch(root, "index", false);
+            emit_git_watch(root, "packed-refs", false);
             if let Some(reference) = git(root, &["symbolic-ref", "-q", "HEAD"]) {
-                emit_git_watch(root, &reference);
+                emit_git_watch(root, &reference, true);
             }
             if let Some(files) = git(root, &["ls-files", "-z", "--", "rust"]) {
                 for relative in files.split('\0').filter(|path| !path.is_empty()) {

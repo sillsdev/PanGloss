@@ -4,7 +4,7 @@ name: Nightly deep gates
 # start seed that rotates by date, conformance with --include-pathological and over the stress tree, the
 # conformance suite and WordMaker parity on a release build (rust-gates.yml `nightly`), and the full Windows job.
 # It is also the net for what the cheaper PR and queue runs skip: the merge queue runs Windows only when the group
-# diff reaches the `windows` path filter, and conformance in `build + test` grades the pg-test-opt build.
+# diff reaches the `windows` path filter, and the conformance job in rust-gates.yml grades the pg-test-opt build.
 # Not a required check. A failure opens or updates one issue labelled `nightly-failure`, so a red night is never silent.
 #
 # The fpc calibration/ tree is not run: the suite's rule is that no test, adapter or CI job enumerates it.

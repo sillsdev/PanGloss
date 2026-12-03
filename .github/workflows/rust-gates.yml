@@ -42,7 +42,7 @@ on:
         default: true
         type: boolean
       run_conformance:
-        description: Run the conformance suite step of the build + test job. Rust CI passes false for a pull request whose diff cannot reach the pangloss crates or the suite inputs; the merge queue always passes true.
+        description: Run the conformance suite job (its own job; the `build + test` aggregate waits for it). Rust CI passes false for a pull request whose diff cannot reach the pangloss crates or the suite inputs; the merge queue always passes true.
         required: false
         default: true
         type: boolean
