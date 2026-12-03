@@ -5,6 +5,13 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.4
+
+Released 2026-12-03.
+
+- `pangloss screen --query` marks a phonological rule's words more tightly: an iterative epenthesis or deletion rule that has an environment marks only the words with a site where its first application can start, not every word. On tam the four epenthesis rules whose layers are built without their environments go from 247 of 247 words to none and the iterative deletion from 208 to 52; swh's widest rule from 487 to 157 (#774).
+- Right-to-left metathesis: a boundary between the middle context node and the later switch stays in place, so it gives the fixed answer (#769).
+
 ## 0.39.3
 
 Released 2026-12-03.
