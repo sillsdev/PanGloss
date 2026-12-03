@@ -864,11 +864,14 @@ fn optimize(nfa: &Nfa, deterministic: bool, direction: Direction) -> Fst {
         initializers,
         min_hops_to_accept,
         max_hops_to_accept,
-        group_close: std::sync::OnceLock::new(),
+        group_close: Vec::new(),
         tail_loops: Vec::new(),
     };
-    // Built here, not on first use: a lazily built table would put its allocation on whichever word ran first, so that word's cost would depend on what ran before it.
+    // Built here, not on first use: a lazily built table (tail loops, group close arcs) would put its allocation on whichever word ran first, so that word's cost would depend on what ran before it.
     fst.tail_loops = fst.compute_tail_loops();
+    fst.group_close = fst.compute_group_closes();
+    debug_assert_eq!(fst.tail_loops.len(), fst.states.len());
+    debug_assert_eq!(fst.group_close.len(), fst.groups.len());
     fst
 }
 

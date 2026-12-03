@@ -78,8 +78,8 @@ pub struct Fst {
     pub(crate) min_hops_to_accept: Vec<u32>,
     /// Per-state upper bound on the arcs of any path to an accepting state, ignoring constraints; `u32::MAX` means unbounded (a cycle can be walked before accepting) or no accepting state is reachable.
     pub(crate) max_hops_to_accept: Vec<u32>,
-    /// The group `final_group_close_arcs` was first asked about and its answer; one automaton serves one group.
-    pub(crate) group_close: std::sync::OnceLock<(String, Option<GroupClose>)>,
+    /// Per entry of `groups`, same index: what `final_group_close_arcs` answers for that group. Built with the automaton, never on first use.
+    pub(crate) group_close: Vec<Option<GroupClose>>,
     /// Per state: the command range every arc of an accepting self-loop state shares, else `None`; see `Fst::tail_loop`.
     pub(crate) tail_loops: Vec<Option<(u32, u32)>>,
 }
@@ -135,9 +135,11 @@ impl Fst {
     }
 
     pub(crate) fn compute_tail_loops(&self) -> Vec<Option<(u32, u32)>> {
-        (0..self.states.len())
+        let loops: Vec<_> = (0..self.states.len())
             .map(|i| self.compute_tail_loop(i))
-            .collect()
+            .collect();
+        debug_assert_eq!(loops.len(), self.states.len());
+        loops
     }
 
     fn compute_tail_loop(&self, state: usize) -> Option<(u32, u32)> {
@@ -213,14 +215,15 @@ impl Fst {
 
     /// Per arc: whether it leaves the states from which an arc can still write the start or end of group `name`, so the registers it carries are the ones a finisher reports. `None` when the automaton uses register copies, finisher chains, initializers on the end register, or accepting states that route the group's registers differently; and when no arc qualifies.
     pub fn final_group_close_arcs(&self, name: &str) -> Option<&GroupClose> {
-        let (cached, close) = self
-            .group_close
-            .get_or_init(|| (name.to_string(), self.compute_group_close(name)));
-        assert_eq!(
-            cached, name,
-            "an automaton caches the close arcs of one group"
-        );
-        close.as_ref()
+        let i = self.groups.iter().position(|(n, _)| n == name)?;
+        self.group_close[i].as_ref()
+    }
+
+    pub(crate) fn compute_group_closes(&self) -> Vec<Option<GroupClose>> {
+        self.groups
+            .iter()
+            .map(|(name, _)| self.compute_group_close(name))
+            .collect::<Vec<_>>()
     }
 
     fn compute_group_close(&self, name: &str) -> Option<GroupClose> {
