@@ -1306,8 +1306,8 @@ pub(crate) fn segs_of(
         }
         lanes
     };
-    let mut segs = Vec::new();
-    let mut node_of = Vec::new();
+    let mut segs = Vec::with_capacity(shape.len());
+    let mut node_of = Vec::with_capacity(shape.len());
     for i in 0..shape.len() {
         match shape.kind(i) {
             NodeKind::Segment => {
@@ -1343,10 +1343,11 @@ enum Origin {
 }
 
 #[derive(Clone, Debug)]
-struct OutNode {
+struct OutNode<'a> {
     kind: NodeKind,
     char_def: u32,
-    lanes: Vec<u64>,
+    /// Width-`W` lane row: borrowed from the source shape when it already has that width, so a copied node costs no allocation.
+    lanes: std::borrow::Cow<'a, [u64]>,
     optional: bool,
     origin: Origin,
     /// Char-def-set identity, consulted only when `char_def == NO_CHAR_DEF`; a real `char_def` leaves this `Unrestricted` and unread.
@@ -1356,11 +1357,11 @@ struct OutNode {
 }
 
 /// Freezes interior `OutNode`s into a bracketed `Shape`; optional segments use a delete-then-reinsert workaround since `ShapeBuilder` has no set-flags-in-place.
-fn freeze_out(g: &Grammar, nodes: &[OutNode]) -> Shape {
+fn freeze_out(g: &Grammar, nodes: &[OutNode<'_>]) -> Shape {
     let w = feat_width(g) as u32;
     let mut b = ShapeBuilder::with_features_capacity(w, nodes.len());
     // One row buffer for every node: a row is copied into the shape, never kept.
-    let mut lanes = Vec::new();
+    let mut lanes = Vec::with_capacity(w as usize);
     for (i, n) in nodes.iter().enumerate() {
         fit_into(g, &n.lanes, &mut lanes);
         match n.kind {
@@ -1501,7 +1502,7 @@ fn morph_runs(positions: &[u32]) -> Vec<(u32, u32)> {
 }
 
 fn copied_group_positions(
-    out: &[OutNode],
+    out: &[OutNode<'_>],
     layout: &MorphLayout,
     group_index: usize,
     head_source: bool,
@@ -1542,7 +1543,7 @@ struct SourceMorphs<'a> {
 }
 
 fn append_source_groups(
-    out: &[OutNode],
+    out: &[OutNode<'_>],
     source: SourceMorphs<'_>,
     new_host: Option<usize>,
     pending: &mut Vec<PendingMorphGroup>,
@@ -1611,7 +1612,7 @@ fn append_source_groups(
 
 /// Replays MarkMorph claims and transfers groups, then serializes range/slot order in postorder.
 fn attribute_morphs(
-    out: &[OutNode],
+    out: &[OutNode<'_>],
     head: &Word,
     non_head: Option<&Word>,
     affix: Option<(
@@ -1778,7 +1779,7 @@ struct PartSource<'a> {
 fn copy_part(
     g: &Grammar,
     table: TableId,
-    out: &mut Vec<OutNode>,
+    out: &mut Vec<OutNode<'_>>,
     src: &PartSource,
     modify: Option<&SimpleContext>,
     force_origin: Option<bool>,
@@ -1786,7 +1787,7 @@ fn copy_part(
     let Some((s, e)) = src.range else { return };
     let pins = modify.map(|c| ctx_pins(g, table, c)).unwrap_or_default();
     // C# `GetSkippedOptionalNodes`: a run of Optional nodes immediately left of the capture, reaching back to the left anchor, folds into the copy — hence the two-pronged boundary-or-optional predicate.
-    let mut positions: Vec<usize> = Vec::new();
+    let mut positions: Vec<usize> = Vec::with_capacity(e.saturating_sub(s));
     if s < e {
         let first_node = src.node_of[s];
         let skippable =
@@ -1806,14 +1807,15 @@ fn copy_part(
         }
     }
     positions.extend(src.node_of[s..e].iter().copied());
+    out.reserve(positions.len());
     for &p in &positions {
-        let mut lanes = fit(g, src.shape.node_lanes(p));
+        let mut lanes: std::borrow::Cow<'_, [u64]> = fit(g, src.shape.node_lanes(p)).into();
         let kind = src.shape.kind(p);
         let mut char_def = src.shape.char_def(p);
         let mut cd_set = cd_set_of(src.shape, p);
         if kind == NodeKind::Segment {
             for &(f, bits) in &pins {
-                lanes[f] = bits; // priority-union: the ctx value wins
+                lanes.to_mut()[f] = bits; // priority-union: the ctx value wins
             }
             if let Some(ctx) = modify {
                 // A modified node must not keep the source's literal char_def, or a modified "p" would still render/match only as "p"; clearing to `NO_CHAR_DEF` plus `ctx_cd_set` cannot under-restrict.
@@ -1861,16 +1863,17 @@ fn copy_part(
 fn insert_segments(
     g: &Grammar,
     table: TableId,
-    out: &mut Vec<OutNode>,
+    out: &mut Vec<OutNode<'_>>,
     seg_shape: &Shape,
     origin: Origin,
 ) {
+    out.reserve(seg_shape.len().saturating_sub(2)); // interior: all but the two anchors
     for (idx, kind, char_def, _flags) in seg_shape.interior() {
         let _ = idx;
         out.push(OutNode {
             kind,
             char_def,
-            lanes: cd_lanes(g, table, char_def),
+            lanes: cd_lanes(g, table, char_def).into(),
             optional: false,
             origin,
             cd_set: CdSet::Unrestricted,
@@ -2893,7 +2896,7 @@ fn synth_process_allomorph(
     // Empty unless the RHS actually repeats an `Input` part, so a non-reduplicating allomorph pays only for an empty map.
     let redup = classify_redup(allo.lhs.len() as u16, &allo.rhs, allo.redup_hint);
 
-    let mut out: Vec<OutNode> = Vec::new();
+    let mut out: Vec<OutNode<'_>> = Vec::new();
     for (rhs_idx, action) in allo.rhs.iter().enumerate() {
         match action {
             OutputAction::Copy(PartRef::Input(i)) => {
@@ -2930,7 +2933,7 @@ fn synth_process_allomorph(
                 out.push(OutNode {
                     kind: NodeKind::Segment,
                     char_def: NO_CHAR_DEF,
-                    lanes: ctx_lanes(g, table, ctx),
+                    lanes: ctx_lanes(g, table, ctx).into(),
                     optional: false,
                     origin: Origin::Affix,
                     cd_set: ctx_cd_set(g, table, ctx),
@@ -3282,21 +3285,56 @@ fn group_name(part: &str, idx: usize) -> String {
     format!("{part}_{idx}")
 }
 
+/// The name of input part `idx` (`p0`, `p1`, ...): the first 16 are static strings, so naming a part allocates nothing.
+fn input_part_name(prefix: char, idx: usize) -> std::borrow::Cow<'static, str> {
+    const P: [&str; 16] = [
+        "p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11", "p12", "p13",
+        "p14", "p15",
+    ];
+    match (prefix, P.get(idx)) {
+        ('p', Some(name)) => std::borrow::Cow::Borrowed(name),
+        _ => std::borrow::Cow::Owned(format!("{prefix}{idx}")),
+    }
+}
+
+/// `group_name` written into `buf`, so a loop over capture indexes keeps one string.
+fn group_name_into<'a>(buf: &'a mut String, part: &str, idx: usize) -> &'a str {
+    use std::fmt::Write;
+    buf.clear();
+    let _ = write!(buf, "{part}_{idx}");
+    buf
+}
+
+/// A lane row of width `W`: `lanes` itself when it already has that width (the usual case), else a fitted copy.
+fn fit_cow<'a>(g: &Grammar, lanes: &'a [u64]) -> std::borrow::Cow<'a, [u64]> {
+    if lanes.len() == feat_width(g) {
+        std::borrow::Cow::Borrowed(lanes)
+    } else {
+        std::borrow::Cow::Owned(fit(g, lanes))
+    }
+}
+
 /// `GenerateShape`: re-emits captured original LHS parts as output nodes, dropping inserted material; modify parts get their changed features underspecified.
 #[allow(clippy::too_many_arguments)]
-fn generate_shape(
+fn generate_shape<'a, N: AsRef<str>>(
     g: &Grammar,
     table: TableId,
-    lhs_parts: &[(String, &Pattern)],
+    lhs_parts: &[(N, &Pattern)],
     lhs: &AnalysisLhs,
     fst: &Fst,
     result: &FstResult,
     node_of: &[usize],
-    shape: &Shape,
-) -> Vec<OutNode> {
+    shape: &'a Shape,
+) -> Vec<OutNode<'a>> {
     let mut out = Vec::new();
+    let mut group = String::new();
     for (name, part) in lhs_parts {
-        if lhs.merged.values().any(|r| r.parts[1..].contains(name)) {
+        let name = name.as_ref();
+        if lhs
+            .merged
+            .values()
+            .any(|r| r.parts[1..].iter().any(|p| p == name))
+        {
             continue; // emitted with the first part of its run
         }
         if let Some(run) = lhs.merged.get(name) {
@@ -3305,7 +3343,7 @@ fn generate_shape(
                     out.push(OutNode {
                         kind: shape.kind(p),
                         char_def: shape.char_def(p),
-                        lanes: fit(g, shape.node_lanes(p)),
+                        lanes: fit_cow(g, shape.node_lanes(p)),
                         optional: shape.flags(p).is_optional(),
                         origin: Origin::Head(p - 1),
                         cd_set: cd_set_of(shape, p),
@@ -3317,7 +3355,7 @@ fn generate_shape(
                 for part in run
                     .parts
                     .iter()
-                    .filter_map(|n| lhs_parts.iter().find(|(m, _)| m == n))
+                    .filter_map(|n| lhs_parts.iter().find(|(m, _)| m.as_ref() == n.as_str()))
                 {
                     untruncate(g, table, &mut out, part.1);
                 }
@@ -3338,14 +3376,16 @@ fn generate_shape(
         });
         let mut emitted = false;
         for idx in 0..count {
-            if let Some((s, e)) = fst.get_offsets(&group_name(name, idx), &result.registers) {
+            if let Some((s, e)) =
+                fst.get_offsets(group_name_into(&mut group, name, idx), &result.registers)
+            {
                 for &p in &node_of[s as usize..e as usize] {
-                    let mut lanes = fit(g, shape.node_lanes(p));
+                    let mut lanes = fit_cow(g, shape.node_lanes(p));
                     let mut char_def = shape.char_def(p);
                     if shape.kind(p) == NodeKind::Segment {
                         if let Some(feats) = &modify_pins {
                             for &f in feats {
-                                lanes[f] = full_mask(g, f); // underspecify (undo the change)
+                                lanes.to_mut()[f] = full_mask(g, f); // underspecify (undo the change)
                             }
                             // The analysis-side counterpart of `copy_part`'s modify handling: clearing char_def makes lookup fall back to lane unification, since a pre-modification lexical root can't be found while this node still claims to be the post-modification one. Divergence 128 (partial-feature grammars): in a featureless grammar this recovers every root the lanes admit, where hc.dll keeps the node's own StrRep united with the class's.
                             char_def = NO_CHAR_DEF;
@@ -3388,11 +3428,11 @@ fn generate_shape(
 }
 
 /// Materializes a part's constraints as output nodes (C# `Untruncate`); an **unbounded** quantifier emits NOTHING (infinity is encoded as -1), never a fabricated `max(min, 1)` phantom wildcard.
-fn untruncate(g: &Grammar, table: TableId, out: &mut Vec<OutNode>, part: &Pattern) {
+fn untruncate(g: &Grammar, table: TableId, out: &mut Vec<OutNode<'_>>, part: &Pattern) {
     fn emit(
         g: &Grammar,
         table: TableId,
-        out: &mut Vec<OutNode>,
+        out: &mut Vec<OutNode<'_>>,
         nodes: &[PatternNode],
         optional: bool,
     ) {
@@ -3404,7 +3444,7 @@ fn untruncate(g: &Grammar, table: TableId, out: &mut Vec<OutNode>, part: &Patter
                 PatternNode::Context(sc) => out.push(OutNode {
                     kind: NodeKind::Segment,
                     char_def: NO_CHAR_DEF,
-                    lanes: ctx_lanes(g, table, sc),
+                    lanes: ctx_lanes(g, table, sc).into(),
                     optional,
                     origin: Origin::Affix,
                     cd_set: ctx_cd_set(g, table, sc),
@@ -3419,7 +3459,7 @@ fn untruncate(g: &Grammar, table: TableId, out: &mut Vec<OutNode>, part: &Patter
                         out.push(OutNode {
                             kind: NodeKind::Segment,
                             char_def: cd.0,
-                            lanes: cd_lanes(g, table, cd.0),
+                            lanes: cd_lanes(g, table, cd.0).into(),
                             optional,
                             origin: Origin::Affix,
                             cd_set: CdSet::Unrestricted,
@@ -3814,7 +3854,7 @@ fn ana_allomorph_matches(
     recorder: Option<&dyn Recorder>,
 ) -> Vec<Word> {
     // Named once, and only for an allomorph that matches at all: most never do.
-    let mut parts: Option<Vec<(String, &Pattern)>> = None;
+    let mut parts: Option<Vec<(std::borrow::Cow<'static, str>, &Pattern)>> = None;
     let mut allo_out: Vec<Word> = Vec::new();
     let check_repeated_parts =
         prune_disagreeing_copies && has_repeated_part_action_group(&allo.rhs);
@@ -3881,7 +3921,7 @@ fn ana_allomorph_matches(
             allo.lhs
                 .iter()
                 .enumerate()
-                .map(|(i, p)| (format!("p{i}"), p))
+                .map(|(i, p)| (input_part_name('p', i), p))
                 .collect()
         });
         let out = generate_shape(g, table, parts, lhs, fst, &result, node_of, &word.shape);
@@ -4522,7 +4562,7 @@ fn synth_compound_subrule(
     let head_ranges = part_ranges(head_fst, head_names, &head_res);
     let nh_ranges = part_ranges(nh_fst, nh_names, &nh_res);
 
-    let mut out: Vec<OutNode> = Vec::new();
+    let mut out: Vec<OutNode<'_>> = Vec::new();
     for action in &sr.rhs {
         match action {
             OutputAction::Copy(PartRef::Head(i)) => {
@@ -4551,7 +4591,7 @@ fn synth_compound_subrule(
             OutputAction::InsertContext(ctx) => out.push(OutNode {
                 kind: NodeKind::Segment,
                 char_def: NO_CHAR_DEF,
-                lanes: ctx_lanes(g, table, ctx),
+                lanes: ctx_lanes(g, table, ctx).into(),
                 optional: false,
                 origin: Origin::Insert,
                 cd_set: ctx_cd_set(g, table, ctx),
@@ -4767,6 +4807,7 @@ fn ana_compound_subrule(
         .map(|(n, p)| (n.clone(), *p))
         .collect();
     let mut sr_out: Vec<Word> = Vec::new();
+    let mut group = String::new();
     let mut transduce = Transduce::new(fst, segs).anchored(true, true);
     if let Some(ends) = prefix_ends {
         transduce = transduce.group_end_mask(&group_name("n0", 0), ends);
@@ -4778,7 +4819,7 @@ fn ana_compound_subrule(
         // Acceptable only if at least one head part was captured.
         let head_captured = head_parts.iter().any(|(name, _)| {
             (0..*lhs.captured.get(name).unwrap_or(&0)).any(|idx| {
-                fst.get_offsets(&group_name(name, idx), &result.registers)
+                fst.get_offsets(group_name_into(&mut group, name, idx), &result.registers)
                     .is_some()
             })
         });
@@ -4805,12 +4846,11 @@ fn ana_compound_subrule(
             &word.shape,
         );
         let nh_out = generate_shape(g, table, &nh_parts, lhs, fst, &result, node_of, &word.shape);
-        let head_shape = freeze_out(g, &head_out);
         let nh_shape = freeze_out(g, &nh_out);
         match root_filter {
             None => {
                 let mut w = word.clone();
-                w.shape = head_shape;
+                w.shape = freeze_out(g, &head_out);
                 w.syn_fs = new_syn.clone();
                 // Must push the split-off non-head AND advance the index in lock-step, or `current_non_head()`'s index-based lookup leaves the just-split non-head invisible to `synth_compound`'s gate.
                 w.non_head_unapplied(Word::new(nh_shape, word.stratum));
@@ -4841,6 +4881,11 @@ fn ana_compound_subrule(
                         prod_rejected.is_some().then_some(&mut rejected_nh),
                     ),
                 };
+                // A split whose roots all failed discards its head shape unused, so freeze it only once something needs it. `freeze_out` charges no work, so deferring it moves no step.
+                if resolved.is_empty() && rejected_nh.is_empty() {
+                    continue;
+                }
+                let head_shape = freeze_out(g, &head_out);
                 if let Some(sink) = prod_rejected.as_deref_mut() {
                     // The same candidate C# hands the trace: this split's head shape with the rejected root as the current non-head.
                     for nh in rejected_nh {
@@ -4981,12 +5026,12 @@ fn non_head_prefix_walk<'f>(
         return None;
     }
     // The input's segments as the non-head search will see any prefix of them: the same copy `generate_shape` makes of each, frozen once.
-    let nodes: Vec<OutNode> = node_of
+    let nodes: Vec<OutNode<'_>> = node_of
         .iter()
         .map(|&p| OutNode {
             kind: word.shape.kind(p),
             char_def: word.shape.char_def(p),
-            lanes: fit(g, word.shape.node_lanes(p)),
+            lanes: fit_cow(g, word.shape.node_lanes(p)),
             optional: word.shape.flags(p).is_optional(),
             origin: Origin::Head(p - 1),
             cd_set: cd_set_of(&word.shape, p),
