@@ -81,7 +81,7 @@ for f in sys.argv[1:]:
   fi
   echo "ok: every ci-fst test ran in exactly one of the $FST_SHARDS shards"
   # The W5/W6/W9 fuzz sweeps run as several tests; their whole-sweep floors can only be read from all the shards' reports.
-  python3 -I "$(dirname "${BASH_SOURCE[0]}")/fuzz-part-floors.py" --expect w5,w6,w9,conformance "$2"
+  python3 -I "$(dirname "${BASH_SOURCE[0]}")/fuzz-part-floors.py" --expect w5,w6,w9,conformance,conformance:heavy "$2"
 }
 
 case "${1:-all}" in

@@ -1063,6 +1063,23 @@ fn the_heavy_conformance_grammars_are_in_the_suite() {
     }
 }
 
+/// The parts run `without_allowed_incomplete` per part, which cannot see a stale entry of a grammar the suite no longer holds (a pin bump); this does.
+#[test]
+fn every_allowed_incomplete_grammar_is_in_the_suite() {
+    let labels: Vec<String> =
+        pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
+            .iter()
+            .map(|f| f.label())
+            .collect();
+    for allowed in &ALLOWED_INCOMPLETE {
+        assert!(
+            labels.iter().any(|l| l == allowed.label),
+            "{} is allowed incomplete but not in the suite: remove the entry",
+            allowed.label
+        );
+    }
+}
+
 #[test]
 fn the_heavy_and_rest_conformance_parts_cover_every_grammar_once() {
     let labels: Vec<String> =

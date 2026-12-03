@@ -7,8 +7,9 @@ in-bound grammars and applied words, a T2 word ran, ...) need the whole sweep, s
 `FUZZ_PART {json}` line with its counters and the floors, and this script merges the lines of a sweep and checks
 them. It also fails unless the parts of every sweep are present, once each, and tile the nominal 0..250 range.
 
-  fuzz-part-floors.py [--expect w5,w6,w9] <junit.xml or directory of them>...
+  fuzz-part-floors.py [--expect w5,w6,w9,conformance,conformance:heavy] <junit.xml or directory of them>...
 
+`--expect group:heavy` also requires the conformance heavy part, which reports the empty range 0..0 and so is invisible to the tiling check.
 Reads the `system-out` of each test case in the JUnit reports (the nextest profiles keep it for these tests).
 """
 import argparse
@@ -95,8 +96,13 @@ def main():
         seen.add(key)
         groups.setdefault(part["group"], []).append(part)
     for g in filter(None, args.expect.split(",")):
-        if g not in groups:
-            errors.append(f"{g}: no part of the sweep reported a FUZZ_PART line")
+        group, _, kind = g.partition(":")
+        if group not in groups:
+            errors.append(f"{group}: no part of the sweep reported a FUZZ_PART line")
+        elif kind == "heavy" and (group, 0, 0) not in seen:
+            errors.append(f"{group}: the heavy part (range 0..0) did not report; the rest parts tile without it")
+        elif kind not in ("", "heavy"):
+            errors.append(f"--expect {g}: unknown part kind {kind!r}")
     for group, parts in sorted(groups.items()):
         errs = check_group(group, parts)
         errors += errs
