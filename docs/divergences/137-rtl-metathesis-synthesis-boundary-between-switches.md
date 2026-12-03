@@ -13,7 +13,7 @@ Grammar q3f with `pr1` (`s t -> t s`) `rightToLeftIterative`, prefix `aps+`, and
 | `atsa`, `at+sa` | `a+?tsa` / no parse | `PRE+R2\|at+?sa` |
 | `a+ts`, `a+tsa` | `PRE+R0\|a+?ts`, `PRE+R2\|a+?tsa` | no parse |
 
-PanGloss gives a skipped boundary that lies between the two switch nodes (right to left only) to the switch matched after it, the physically earlier one. A boundary beside a switch and a context node keeps hc.dll's grouping, which the suite pins (`metathesis-boundary-context-left-right-to-left`: `ats` is `at+?s`). A rule with a middle context node between the switches is unchanged.
+PanGloss gives a skipped boundary that lies between the two switch nodes (right to left only) to the switch matched after it, the physically earlier one. The same swap in the suite's `edge-cases/metathesis-boundary-right-to-left-prefix` (prefix or suffix `s`, boundary, root `t`) changes too: PanGloss gives `t+?s` and `g+?f` where the suite records hc.dll's `+?ts` and `+?gf` (words `ts`, `+ts`, `t+s`, `gf`, `+gf`; `pangloss_expectations` rows), and the morph order of review probe v12-312 (`ataa`: `R1+PR1+SU0` for `PR1+R1+SU0`). Those suite rows need `reference-defect` rows in the suite's `status.yaml` with machine#649; until then the gate excuses them through `pangloss_expectations`. A boundary beside a switch and a context node keeps hc.dll's grouping, which the suite pins (`metathesis-boundary-context-left-right-to-left`: `ats` is `at+?s`). A rule with a middle context node between the switches is unchanged.
 
 ## C# site
 
