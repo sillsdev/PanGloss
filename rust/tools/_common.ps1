@@ -518,6 +518,16 @@ function Get-ExplicitPackageNames {
     return @($names | Select-Object -Unique)
 }
 
+function Remove-DroppedPackageFeatures {
+    <# .DESCRIPTION Drops `pkg/feature` entries naming a package the doctest run no longer selects: cargo rejects a package-qualified feature for an unselected package ("none of the selected packages contains this feature"). Unqualified and other packages' entries stay. #>
+    param([string]$Features, [string[]]$Dropped = @())
+    $keep = @($Features -split '[,\s]+' | Where-Object { $_ } | Where-Object {
+        $f = $_
+        -not ($Dropped | Where-Object { $f.StartsWith("$_/") -or $f.StartsWith("$_?/") })
+    })
+    return ($keep -join ',')
+}
+
 function Get-DoctestInvocation {
     <#
       .DESCRIPTION
@@ -540,10 +550,12 @@ function Get-DoctestInvocation {
     if (-not $DebugProfile) { $cargoArgs += @('--profile', $testProfile) }
     $named = @(Get-ExplicitPackageNames -Package $Package -ExtraArgs $ExtraArgs) + @($Packages)
     $named = @($named | Select-Object -Unique)
+    $droppedBinOnly = @()
     if ($null -ne $WorkspacePackages) {
         # Only a name known to be a bin-only workspace package is dropped; globs and name@version specs pass through.
         $binOnly = @($WorkspacePackages | Where-Object { -not $_.HasLib } | ForEach-Object { $_.Name })
         $kept = @($named | Where-Object { $binOnly -notcontains $_ })
+        $droppedBinOnly = @($named | Where-Object { $binOnly -contains $_ })
         $wholeWorkspace = @($ExtraArgs | Where-Object { $_ -in @('--workspace', '--all') }).Count -gt 0
         if ($named.Count -gt 0 -and $kept.Count -eq 0 -and -not $wholeWorkspace) { return $null }
         $named = $kept
@@ -556,8 +568,16 @@ function Get-DoctestInvocation {
         if ($arg -in @('--workspace', '--all', '--all-features', '--no-default-features')) { $cargoArgs += $arg }
         elseif ($arg -in @('-p', '--package') -and $i + 1 -lt $ExtraArgs.Count) { $i++ }
         elseif ($arg -match '^--package=') { }
-        elseif ($arg -in @('--features', '-F', '--exclude') -and $i + 1 -lt $ExtraArgs.Count) { $cargoArgs += @($arg, $ExtraArgs[++$i]) }
-        elseif ($arg -match '^(--features|-F|--exclude)=') { $cargoArgs += $arg }
+        elseif ($arg -in @('--features', '-F') -and $i + 1 -lt $ExtraArgs.Count) {
+            $list = Remove-DroppedPackageFeatures -Features $ExtraArgs[++$i] -Dropped $droppedBinOnly
+            if ($list) { $cargoArgs += @($arg, $list) }
+        }
+        elseif ($arg -match '^(--features|-F)=(.*)$') {
+            $list = Remove-DroppedPackageFeatures -Features $Matches[2] -Dropped $droppedBinOnly
+            if ($list) { $cargoArgs += "$($Matches[1])=$list" }
+        }
+        elseif ($arg -eq '--exclude' -and $i + 1 -lt $ExtraArgs.Count) { $cargoArgs += @($arg, $ExtraArgs[++$i]) }
+        elseif ($arg -match '^--exclude=') { $cargoArgs += $arg }
     }
     if (-not $FailFast) { $cargoArgs += '--no-fail-fast' }
     $trailing = @('--test-threads', "$TestThreads")

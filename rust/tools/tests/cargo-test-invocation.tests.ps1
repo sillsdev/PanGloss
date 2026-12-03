@@ -259,4 +259,18 @@ Test-Case '--workspace with a bin-only -p still runs the library doctests' {
     Assert-Equal 'test|--doc|--locked|--workspace|--no-fail-fast|--|--test-threads|2' ($doc -join '|') 'workspace kept, bin-only dropped'
 }
 
+Test-Case 'doctests drop pkg/feature entries of a bin-only package they no longer select (preland pg-cli-gates)' {
+    $ws = @(
+        [PSCustomObject]@{ Name = 'pg-cli'; HasLib = $false },
+        [PSCustomObject]@{ Name = 'pg-foma'; HasLib = $true }
+    )
+    $doc = Get-DoctestInvocation -DebugProfile:$false -TestThreads 2 -WorkspacePackages $ws `
+        -ExtraArgs @('--package=pg-foma', '--package=pg-cli', '--features', 'pg-cli/foma-tools', '--profile', 'ci')
+    Assert-Equal 'test|--doc|--locked|--profile|pg-test-opt|-p|pg-foma|--no-fail-fast|--|--test-threads|2' ($doc -join '|') 'qualified feature of the dropped pg-cli must not reach cargo'
+    $mixed = Get-DoctestInvocation -DebugProfile:$false -TestThreads 2 -WorkspacePackages $ws `
+        -ExtraArgs @('--package=pg-foma', '--package=pg-cli', '--features', 'pg-cli/foma-tools,pg-foma/examples')
+    Assert-Contains $mixed 'pg-foma/examples' 'features of selected packages stay'
+    Assert-False (($mixed -join ' ') -match 'pg-cli/') 'dropped package features are removed'
+}
+
 Write-TestSummary
