@@ -206,6 +206,7 @@ staging:edge-cases/loader-default-symbol	TunedSurfaceProbed	refused
 staging:edge-cases/loader-isactive	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/loader-isactive-breadth	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/metathesis-boundary-between-switches-root	TunedSurfaceProbed	refused
+staging:edge-cases/metathesis-deletion-restores-segment-between-switches-rtl	TunedSurfaceProbed	refused
 staging:edge-cases/metathesis-featureless-phonemes	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/metathesis-middle-context	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/metathesis-reversed-switch-order	TunedSurfaceProbed	refused
@@ -235,7 +236,9 @@ staging:edge-cases/rtl-epenthesis-cursor-after-apply	TunedSurfaceProbed	oracle_e
 staging:edge-cases/rtl-expansion-context	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/rtl-expansion-final-anchor	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/segment-natural-class-table-binding	TunedSurfaceProbed	oracle_exact
+staging:edge-cases/simultaneous-insertion-subrules-at-one-gap	TunedSurfaceProbed	refused
 staging:edge-cases/simultaneous-overlap-expansion	TunedSurfaceProbed	oracle_exact
+staging:edge-cases/simultaneous-subrules-changing-different-features	TunedSurfaceProbed	refused
 staging:edge-cases/spelling-coverage-compound-boundary-double	TunedSurfaceProbed	refused
 staging:edge-cases/spelling-coverage-compound-boundary-lead	TunedSurfaceProbed	refused
 staging:edge-cases/spelling-coverage-compound-boundary-trail	TunedSurfaceProbed	refused

@@ -1731,3 +1731,225 @@ fn simul_del_deletion_env_read_on_a_node_another_subrule_changes() {
     assert!(n >= 1, "{n}");
     assert_eq!(probe_parses(&x, &["prW"], &["att"], &["ak"]), 1);
 }
+
+// A one-token simultaneous rule whose subrules overlap: HC reads every environment on the unchanged input.
+
+/// Two substitution subrules on one focus whose environments both hold at a position: first match wins, in both orders.
+#[test]
+fn simul_overlap_two_substitution_subrules_with_overlapping_environments_match_hc() {
+    let roots = [
+        "atta", "att", "tta", "ata", "kta", "atk", "atat", "tat", "tt", "ttt", "akta",
+    ];
+    let a = (Some("ncK"), Some("ncA"), None);
+    let b = (Some("ncA"), None, Some("ncA"));
+    for subs in [[a, b], [b, a]] {
+        let rule = rewrite_subs("prW", "simultaneous", "ncT", &subs);
+        let grammar = pg_grammar::load(&with_rules(
+            &xml(&[&["a"], &["t"], &["k"]], None, &[linear(vec![], &roots)]),
+            &w6b_classes(),
+            std::slice::from_ref(&rule),
+            &["prW"],
+        ))
+        .unwrap();
+        assert!(check_all(&grammar, false).is_empty(), "{subs:?} is refused");
+        let n = w6b_agree(&[rule], &["prW"], &roots, None, 5);
+        assert!(n >= 4, "{subs:?}: {n}");
+    }
+}
+
+/// The same overlap on deletion subrules, on a deletion beside a substitution, and with a right-anchored-style empty side.
+#[test]
+fn simul_overlap_deletion_subrules_with_overlapping_environments_match_hc() {
+    let roots = ["atta", "tat", "ata", "tt", "attat", "kta", "atk", "akat"];
+    for subs in [
+        [(None, Some("ncA"), None), (None, None, Some("ncA"))],
+        [(None, None, Some("ncA")), (Some("ncK"), Some("ncA"), None)],
+        [(Some("ncK"), Some("ncA"), None), (None, None, None)],
+    ] {
+        let rule = rewrite_subs("prW", "simultaneous", "ncT", &subs);
+        let n = w6b_agree(&[rule], &["prW"], &roots, None, 5);
+        assert!(n >= 4, "{subs:?}: {n}");
+    }
+}
+
+/// Overlapping subrules across a boundary, and after an iterative rule that builds their environment.
+#[test]
+fn simul_overlap_across_a_boundary_and_after_an_iterative_rule_match_hc() {
+    let roots = ["t+at", "ka+t", "ta+t", "tat", "t+ta", "at+t", "atta"];
+    let subs = [
+        (Some("ncK"), Some("ncA"), None),
+        (Some("ncA"), None, Some("ncA")),
+    ];
+    let rule = rewrite_subs("prW", "simultaneous", "ncT", &subs);
+    let n = w6b_agree(&[rule], &["prW"], &roots, Some("+"), 5);
+    assert!(n >= 3, "{n}");
+    let feed = rewrite_subs(
+        "prF",
+        "leftToRightIterative",
+        "ncK",
+        &[(Some("ncA"), None, Some("ncT"))],
+    );
+    let rule = rewrite_subs("prW", "simultaneous", "ncT", &subs);
+    let roots = ["atkta", "kta", "atta", "ktt", "tkt", "akat"];
+    let n = w6b_agree(&[feed, rule], &["prF", "prW"], &roots, None, 5);
+    assert!(n >= 3, "{n}");
+}
+
+/// One subrule of `xrule`: output class (empty deletes), environment classes, an anchored right side, an MPR gate.
+#[derive(Clone, Copy)]
+struct XSub {
+    out: &'static str,
+    left: Option<&'static str>,
+    right: Option<&'static str>,
+    anchored: bool,
+    gated: bool,
+}
+
+const fn xs(out: &'static str, left: Option<&'static str>, right: Option<&'static str>) -> XSub {
+    XSub {
+        out,
+        left,
+        right,
+        anchored: false,
+        gated: false,
+    }
+}
+
+/// A simultaneous rule with an optional focus class (none inserts) and any mix of subrule shapes.
+fn xrule(focus: Option<&str>, subs: &[XSub]) -> String {
+    let node = |c: &str| format!("<SimpleContext naturalClass=\"{c}\" />");
+    let body: String = subs
+        .iter()
+        .map(|s| {
+            let tpl = |c: &str, fin: bool| {
+                let flag = if fin { " finalBoundaryCondition=\"true\"" } else { "" };
+                format!(
+                    "<PhoneticTemplate{flag}><PhoneticSequence>{}</PhoneticSequence></PhoneticTemplate>",
+                    node(c)
+                )
+            };
+            let left = s
+                .left
+                .map(|c| format!("<LeftEnvironment>{}</LeftEnvironment>", tpl(c, false)))
+                .unwrap_or_default();
+            let right = match (s.right, s.anchored) {
+                (Some(c), a) => format!("<RightEnvironment>{}</RightEnvironment>", tpl(c, a)),
+                (None, true) => "<RightEnvironment><PhoneticTemplate finalBoundaryCondition=\"true\"><PhoneticSequence /></PhoneticTemplate></RightEnvironment>".to_owned(),
+                (None, false) => String::new(),
+            };
+            let env = if left.is_empty() && right.is_empty() {
+                String::new()
+            } else {
+                format!("<Environment>{left}{right}</Environment>")
+            };
+            let gate = if s.gated { " requiredMPRFeatures=\"mprA\"" } else { "" };
+            let out = if s.out.is_empty() { String::new() } else { node(s.out) };
+            format!(
+                "<PhonologicalSubrule{gate}><PhoneticOutput><PhoneticSequence>{out}</PhoneticSequence></PhoneticOutput>{env}</PhonologicalSubrule>"
+            )
+        })
+        .collect();
+    let input = focus.map_or_else(
+        || "<PhoneticInput />".to_owned(),
+        |c| {
+            format!(
+                "<PhoneticInput><PhoneticSequence>{}</PhoneticSequence></PhoneticInput>",
+                node(c)
+            )
+        },
+    );
+    format!(
+        "<PhonologicalRule id=\"prW\" multipleApplicationOrder=\"simultaneous\"><Name>prW</Name>\
+{input}<PhonologicalSubrules>{body}</PhonologicalSubrules></PhonologicalRule>"
+    )
+}
+
+/// The rule admitted by the cascade and agreeing with HC on every word up to `len`; returns how many HC parses.
+fn xagree(rule: String, roots: &[&'static str], len: usize) -> usize {
+    let strata = [linear(vec![], roots)];
+    let base = xml(&[&["a"], &["t"], &["k"]], None, &strata).replace(
+        "</PhonologicalFeatureSystem>",
+        "</PhonologicalFeatureSystem><MorphologicalPhonologicalRuleFeatures>\
+<MorphologicalPhonologicalRuleFeature id=\"mprA\">A</MorphologicalPhonologicalRuleFeature>\
+</MorphologicalPhonologicalRuleFeatures>",
+    );
+    let x = with_rules(&base, &w6b_classes(), &[rule], &["prW"]);
+    let grammar = pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}"));
+    let refusals = check_all(&grammar, false);
+    assert!(
+        refusals.is_empty(),
+        "refused: {:?}",
+        refusals.iter().map(|r| r.text()).collect::<Vec<_>>()
+    );
+    agree_everywhere(&x, len)
+}
+
+/// Two insertion subrules whose environments both hold at one gap: one insertion, the first match, in both orders.
+#[test]
+fn simul_overlap_two_insertion_subrules_at_one_gap_match_hc() {
+    let roots = ["tt", "t", "ta", "at", "tat", "kt", "tk"];
+    let a = xs("ncA", Some("ncT"), None);
+    let b = xs("ncK", None, Some("ncT"));
+    for subs in [[a, b], [b, a]] {
+        let n = xagree(xrule(None, &subs), &roots, 5);
+        assert!(n >= 4, "{n}");
+    }
+    let c = xs("ncK", None, None);
+    for subs in [[a, c], [c, a]] {
+        assert!(xagree(xrule(None, &subs), &roots, 5) >= 4);
+    }
+}
+
+/// Design 6.3: both environments read the unchanged input, so `tt` gives `ak` and sequential composition would give `at`.
+#[test]
+fn simul_overlap_each_environment_reads_the_unchanged_input_not_the_previous_subrule() {
+    let s1 = xs("ncA", None, Some("ncTK"));
+    let s2 = xs("ncK", Some("ncTK"), None);
+    for subs in [[s1, s2], [s2, s1]] {
+        let n = xagree(xrule(Some("ncT"), &subs), &["tt", "ttt", "tk"], 4);
+        assert!(n >= 1, "{n}");
+        let strata = [linear(vec![], &["tt"])];
+        let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
+        let x = with_rules(
+            &base,
+            &w6b_classes(),
+            &[xrule(Some("ncT"), &subs)],
+            &["prW"],
+        );
+        // Sequential composition would give `at` and so analyse it; HC analyses neither word.
+        agree(&x, &["ak", "at", "kt", "ka", "tt"]);
+    }
+}
+
+/// Anchored right environments, the shape of CEB's rules, with deletion, substitution and insertion.
+#[test]
+fn simul_overlap_anchored_environments_match_hc() {
+    let roots = ["att", "tat", "ta", "tt", "kat", "atta", "t"];
+    let anch = |out, left| XSub {
+        anchored: true,
+        ..xs(out, left, None)
+    };
+    for subs in [
+        [anch("", Some("ncA")), xs("ncK", None, Some("ncA"))],
+        [xs("ncK", None, Some("ncA")), anch("ncA", Some("ncA"))],
+        [anch("", None), anch("ncK", Some("ncA"))],
+    ] {
+        assert!(xagree(xrule(Some("ncT"), &subs), &roots, 5) >= 3);
+    }
+    let ins = [anch("ncA", Some("ncT")), xs("ncK", Some("ncT"), None)];
+    assert!(xagree(xrule(None, &ins), &roots, 5) >= 3);
+}
+
+/// An MPR-gated subrule beside an ungated one: the gate is dropped in the net, never narrowing it.
+#[test]
+fn simul_overlap_a_gated_subrule_beside_an_ungated_one_matches_hc() {
+    let roots = ["atta", "tat", "att", "tt"];
+    let gated = XSub {
+        gated: true,
+        ..xs("ncK", Some("ncA"), None)
+    };
+    let free = xs("ncA", None, Some("ncA"));
+    for subs in [[gated, free], [free, gated]] {
+        assert!(xagree(xrule(Some("ncT"), &subs), &roots, 5) >= 3);
+    }
+}

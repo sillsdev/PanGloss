@@ -88,8 +88,7 @@ site emits a temporary symbol, transparent to contexts and erased from the outpu
 after the batch. This avoids an empty-to-empty insertion center, which foma cannot
 represent with an epsilon alternative. Direct tests cover expansions before and
 after the target, multi-segment replacements, contractions, deletion and insertion, in both directions and modes; iterative
-empty focus asserts a typed refusal. Iterative multi-token foci and the overlapping
-one-token simultaneous foci take the block relation below. Iterative contexts use the
+empty focus asserts a typed refusal. Iterative multi-token foci take the block relation below; one-token simultaneous rules, overlapping or not, are a parallel replace. Iterative contexts use the
 processed side. RTL batches mirror all operands and swap the environments, compile
 with LTR processed contexts, then reverse both tapes of the complete relation.
 This preserves RTL feeding while avoiding foma's lossy `\\` construction with
@@ -256,8 +255,7 @@ evidence for this construction contract, not an independent universal proof.
 
 ### Block relation
 
-An iterative focus of several tokens, and a one-token simultaneous focus the shape
-check rejects because matches can overlap, lower to `[ ? | block ]*` instead of the
+An iterative focus of several tokens lowers to `[ ? | block ]*` instead of the
 per-site construction. Identity passes at every token, and each block rewrites one
 focus occurrence; boundary tokens between focus nodes are transparent. The
 relation ignores environments and applicability gates, so a block may apply wherever

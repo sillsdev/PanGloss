@@ -219,8 +219,6 @@ fn an_absent_id_is_refused_unless_flagged_and_never_run_fatal() {
 fn a_refused_member_refuses_the_whole_query() {
     let dir = tempfile::tempdir().unwrap();
     let text = queries(json!([
-        {"name": "phon", "objects": [obj("phon-rule", "pr1")]},
-        {"name": "mix", "objects": [obj("root", "entry0"), obj("phon-rule", "pr1")]},
         {"name": "kind", "objects": [obj("root", "entry0"), obj("flux-capacitor", "x")]},
         {"name": "tmpl", "objects": [obj("template", "t")]},
         {"name": "kindid", "objects": [obj("root", "affix")]},
@@ -230,8 +228,6 @@ fn a_refused_member_refuses_the_whole_query() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let s = summary(dir.path());
     let cases = [
-        ("phon", "mark.unfollowable.phon-rule"),
-        ("mix", "mark.unfollowable.phon-rule"),
         ("kind", "mark.unknown-kind"),
         ("tmpl", "mark.unfollowable.template-structure"),
         ("kindid", "mark.kind-mismatch"),
@@ -246,10 +242,10 @@ fn a_refused_member_refuses_the_whole_query() {
             assert_eq!(r["queryReasons"][name], code, "{name}");
         }
     }
-    let mix = query_summary(&s, "mix");
+    let mix = query_summary(&s, "kind");
     assert_eq!(mix["members"][0]["status"], "followed");
     assert_eq!(mix["members"][1]["status"], "refused");
-    assert_eq!(s["queriesRefused"], 6);
+    assert_eq!(s["queriesRefused"], 4);
 }
 
 #[test]
@@ -476,8 +472,8 @@ fn a_fwdata_environment_or_class_used_by_an_affix_allomorph_marks_the_word_that_
 }
 
 #[test]
-fn a_fwdata_class_a_phonological_rule_also_names_is_refused_by_name_and_an_unknown_one_is_unknown()
-{
+fn a_fwdata_class_a_phonological_rule_also_names_marks_the_rule_layer_and_an_unknown_one_is_unknown(
+) {
     let (rows, summary) = screen_class_env(
         "phon.fwdata",
         json!([
@@ -487,9 +483,9 @@ fn a_fwdata_class_a_phonological_rule_also_names_is_refused_by_name_and_an_unkno
         ]),
     );
     let q = query_summary(&summary, "class");
-    assert_eq!(q["status"], "refused");
-    assert_eq!(q["code"], "mark.unfollowable.phon-rule");
-    assert_eq!(rows[0]["queries"]["class"], "undecided");
+    assert_eq!(q["status"], "followed");
+    assert_eq!(q["expands"]["phonRules"], 1);
+    assert_ne!(rows[0]["queries"]["class"], "undecided");
     assert_eq!(rows[0]["queries"]["env"], "maybe");
     assert_eq!(query_summary(&summary, "ghost")["code"], "mark.unknown-id");
 }

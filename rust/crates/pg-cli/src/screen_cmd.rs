@@ -6,9 +6,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::Path;
 use std::time::Instant;
 
-use pg_foma::cascade_intersect::query::{
-    resolve, MemberStatus, QuerySpec, ResolveOptions, ResolvedQuery,
-};
+use pg_foma::cascade_intersect::query::{resolve, MemberStatus, QuerySpec, ResolvedQuery};
 use pg_foma::cascade_intersect::{build_cascade, BuildError};
 use pg_foma_runtime::cascade::analyzer::CascadeAnalyzer;
 use pg_foma_runtime::cascade::layer::{ReduceCaps, ScreenLayers};
@@ -543,7 +541,7 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
         .map_or(&[][..], |a| a.layers().phonology.as_slice());
     let resolved: Vec<ResolvedQuery> = specs
         .iter()
-        .map(|spec| resolve(&grammar, phonology, spec, ResolveOptions::default()))
+        .map(|spec| resolve(&grammar, phonology, spec))
         .collect();
     let build_seconds = build_started.elapsed().as_secs_f64();
 
@@ -944,14 +942,7 @@ mod tests {
         let specs = vec![spec("a"), spec("b")];
         let resolved: Vec<ResolvedQuery> = specs
             .iter()
-            .map(|s| {
-                resolve(
-                    &g,
-                    &analyzer.layers().phonology,
-                    s,
-                    ResolveOptions::default(),
-                )
-            })
+            .map(|s| resolve(&g, &analyzer.layers().phonology, s))
             .collect();
         let entries: Vec<Entry> = ["kat", "tak"]
             .iter()

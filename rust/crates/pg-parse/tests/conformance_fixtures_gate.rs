@@ -3,8 +3,9 @@
 use pg_conformance_fixtures::{
     all_staged_fixtures, assert_matches_oracle, discover, graduation_guard_violations,
     known_divergences_path, pangloss_expectation_for, pangloss_expectation_violations,
-    parse_pangloss_expectations, parse_upstream_baseline, replay_against_oracle,
-    replay_fixture_runs, require_fixture, staging_root, staging_upstream_violations, Root,
+    parse_pangloss_expectations, parse_upstream_baseline, reference_defect_row_for,
+    replay_against_oracle, replay_fixture_runs, require_fixture, staging_root,
+    staging_upstream_violations, suite_reference_defect_rows, ungraded_reference_defect_rows, Root,
     WordsYaml,
 };
 use pg_parse::Morpher;
@@ -281,7 +282,11 @@ fn all_discovered_fixtures_match_oracle() {
     );
 
     let expectations = recorded_pangloss_expectations();
+    let reference_defects =
+        suite_reference_defect_rows().unwrap_or_else(|e| panic!("suite status.yaml: {e}"));
     let mut used = vec![false; expectations.len()];
+    let mut graded = vec![false; reference_defects.len()];
+    let mut replayed_cases = std::collections::BTreeSet::new();
     let mut total_checked = 0usize;
     let mut total_skipped_fixtures = 0usize;
     let mut total_variant_runs = 0usize;
@@ -294,15 +299,28 @@ fn all_discovered_fixtures_match_oracle() {
             total_skipped_fixtures += 1;
             continue;
         }
+        if f.root == Root::Machine {
+            replayed_cases.insert(fixture_id.clone());
+        }
         for run in replay_fixture_runs(f, &words_yaml) {
             if !run.is_base {
                 total_variant_runs += 1;
             }
             for mismatch in &run.replay.mismatches {
+                let defect_row = (f.root == Root::Machine)
+                    .then(|| reference_defect_row_for(&reference_defects, &fixture_id, mismatch))
+                    .flatten();
+                if let Some(i) = defect_row {
+                    graded[i] = true;
+                }
                 if let Some(i) =
                     pangloss_expectation_for(&expectations, f.root, &fixture_id, mismatch)
                 {
                     used[i] = true;
+                    continue;
+                }
+                // Owner rule (#725): a word with a `reference-defect` row in the suite's status.yaml is graded on its intended answer, not on the reference's row.
+                if defect_row.is_some() {
                     continue;
                 }
                 let detail = format!(
@@ -331,6 +349,11 @@ fn all_discovered_fixtures_match_oracle() {
         "{} conformance mismatches across the complete replay:\n{}",
         mismatches.len(),
         mismatches.join("\n")
+    );
+    let ungraded = ungraded_reference_defect_rows(&reference_defects, &graded, &replayed_cases);
+    assert!(
+        ungraded.is_empty(),
+        "status.yaml reference-defect rows whose intended answer PanGloss does not give (it reproduces the reference's row, or the row is stale): {ungraded:?}"
     );
     let stale = pangloss_expectation_violations(&expectations, &used, &fixtures);
     assert!(
@@ -402,6 +425,39 @@ fn upstream_expect_fail_rows_for_divergence_132_are_recorded_pangloss_expectatio
         4,
         "an entry naming no discovered fixture is stale"
     );
+}
+
+/// The suffix cell of `metathesis-boundary-right-to-left-prefix` swaps to `g+f` as a fixed Machine does (divergence 137); the suite has no `g+f` word, so it is pinned here on the suite's own grammar.
+#[test]
+fn a_right_to_left_suffix_swap_keeps_the_boundary_between_the_switches() {
+    let f = require_fixture("edge-cases", "metathesis-boundary-right-to-left-prefix");
+    let grammar = f.load_grammar();
+    let morpher = Morpher::new(&grammar, usize::MAX);
+    let words = WordsYaml::from_yaml_str(
+        "language: X\nwords:\n  - word: g+f\n    parses:\n      - signature: PRE_suffix+Z_suffix|g+?f\n        rules: []\n",
+    )
+    .unwrap();
+    let replay = replay_against_oracle(&words, &morpher);
+    assert!(replay.mismatches.is_empty(), "{:?}", replay.mismatches);
+    assert_eq!(replay.checked, 1);
+}
+
+/// Right to left, a boundary between the context node and the switches stays out of the switches' groups: `a+st` under `a _ [s t]` swaps to `a+ts`, so `ats` and `a+ts` parse and `at+s` does not, as the hc.dll left-to-right control gives (divergence 137, sillsdev/machine#649). The suite records hc.dll's `at+?s`, `at+s` parsing and `a+ts` rejected.
+#[test]
+fn a_right_to_left_boundary_before_the_context_stays_out_of_the_switch_group() {
+    let f = require_fixture(
+        "edge-cases",
+        "metathesis-boundary-context-left-right-to-left",
+    );
+    let grammar = f.load_grammar();
+    let morpher = Morpher::new(&grammar, usize::MAX);
+    let sig = "PRE_left-right-to-left+Z_left-right-to-left|a+?ts";
+    let yaml = format!(
+        "language: X\nwords:\n  - word: ats\n    parses:\n      - signature: {sig}\n        rules: []\n  - word: a+ts\n    parses:\n      - signature: {sig}\n        rules: []\n  - word: at+s\n    expect_fail: true\n"
+    );
+    let replay = replay_against_oracle(&WordsYaml::from_yaml_str(&yaml).unwrap(), &morpher);
+    assert!(replay.mismatches.is_empty(), "{:?}", replay.mismatches);
+    assert_eq!(replay.checked, 3);
 }
 
 /// The suite rows for `metathesis-skipped-optional-both-pairings` and its right-to-left sibling (sillsdev/fieldworks-parser-conformance#110) are hc.dll's, which lacks the analyses divergence 132 is about; once those fixtures are pinned, the recorded expectations must excuse exactly PanGloss's extra analyses, only on the pinned copy, and the suite's own grammar must show them.

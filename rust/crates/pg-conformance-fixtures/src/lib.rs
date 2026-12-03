@@ -864,6 +864,115 @@ pub fn pangloss_expectation_violations(
         .collect()
 }
 
+/// One `reference-defect` word row of the suite's `status.yaml`: a word the reference gets wrong today, with the answer a fixed reference gives (PROTOCOL.md section 12, `intended`). The owner rule (#725) grades PanGloss on that answer, not on the reference's row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferenceDefectRow {
+    /// The suite test case, such as `edge-cases/metathesis-swap-then-gap`.
+    pub case: String,
+    pub word: String,
+    /// The `sillsdev/machine` issue or pull request.
+    pub reference: String,
+    /// The free-text `intended` field, as written.
+    pub intended: String,
+}
+
+/// Every `reference-defect` row that names a word and carries `intended`, from `status.yaml` text.
+pub fn parse_reference_defect_rows(yaml: &str) -> Result<Vec<ReferenceDefectRow>, String> {
+    #[derive(Deserialize)]
+    struct Status {
+        #[serde(default)]
+        exceptions: Vec<Row>,
+    }
+    #[derive(Deserialize)]
+    struct Row {
+        case: String,
+        #[serde(default)]
+        word: Option<String>,
+        kind: String,
+        #[serde(default, rename = "ref")]
+        reference: String,
+        #[serde(default)]
+        intended: Option<String>,
+    }
+    let status: Status = serde_yaml::from_str(yaml).map_err(|e| format!("status.yaml: {e}"))?;
+    Ok(status
+        .exceptions
+        .into_iter()
+        .filter(|r| r.kind == "reference-defect")
+        .filter_map(|r| {
+            Some(ReferenceDefectRow {
+                case: r.case,
+                word: r.word?,
+                reference: r.reference,
+                intended: r.intended?,
+            })
+        })
+        .collect())
+}
+
+/// The signatures an `intended` text names, when it is a plain list of them: `PRE+R0|at+?s, rules [PRE, pd, pr1]` and `R0|asa, PRE+R0|+?asa and R1|asa` qualify; prose such as `R2 (and NU0+R2)` does not (`None`), and such a word stays with `pangloss_expectations`.
+pub fn intended_signatures(intended: &str) -> Option<Vec<String>> {
+    let head = intended
+        .split_once(", rules [")
+        .map_or(intended, |(head, _)| head);
+    let parts: Vec<String> = head
+        .replace(" and ", ", ")
+        .split(", ")
+        .map(|p| p.trim().to_string())
+        .collect();
+    parts
+        .iter()
+        .all(|p| p.contains('|') && !p.contains(' ') && !p.contains('('))
+        .then_some(parts)
+}
+
+/// The reference-defect row that grades `mismatch` as the intended answer, as an index into `rows`: the word has a row whose `intended` is a plain signature list that PanGloss's analyses equal, as multisets.
+pub fn reference_defect_row_for(
+    rows: &[ReferenceDefectRow],
+    fixture_id: &str,
+    mismatch: &OracleMismatch,
+) -> Option<usize> {
+    rows.iter().position(|r| {
+        r.case == fixture_id
+            && r.word == mismatch.word
+            && intended_signatures(&r.intended)
+                .is_some_and(|sigs| format!("{:?}", comparable_multiset(&sigs)) == mismatch.got)
+    })
+}
+
+/// Whether a reference-defect row grades `mismatch` as the intended answer.
+pub fn reference_defect_excuses(
+    rows: &[ReferenceDefectRow],
+    fixture_id: &str,
+    mismatch: &OracleMismatch,
+) -> bool {
+    reference_defect_row_for(rows, fixture_id, mismatch).is_some()
+}
+
+/// The gradable rows (plain-signature `intended`) on replayed fixtures that PanGloss did not answer as intended, as `case word` strings: `matched[i]` says row `i` was seen graded. A gradable row whose word shows no mismatch means PanGloss gives the reference's row (the defect) or the reference has been fixed (the row is stale); either way it must not pass silently.
+pub fn ungraded_reference_defect_rows(
+    rows: &[ReferenceDefectRow],
+    matched: &[bool],
+    replayed_cases: &std::collections::BTreeSet<String>,
+) -> Vec<String> {
+    rows.iter()
+        .zip(matched)
+        .filter(|(r, m)| {
+            !**m && replayed_cases.contains(&r.case) && intended_signatures(&r.intended).is_some()
+        })
+        .map(|(r, _)| format!("{} {}", r.case, r.word))
+        .collect()
+}
+
+/// The suite's `status.yaml` rows of kind `reference-defect` (empty when the pinned suite has none).
+pub fn suite_reference_defect_rows() -> Result<Vec<ReferenceDefectRow>, String> {
+    match std::fs::read_to_string(suite_root().join("status.yaml")) {
+        Ok(text) => parse_reference_defect_rows(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("status.yaml: {e}")),
+    }
+}
+
 // Validate nested payloads; tolerate unknown top-level metadata.
 
 #[derive(Debug, Clone, Deserialize)]
