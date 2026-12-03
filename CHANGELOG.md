@@ -5,6 +5,13 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.3
+
+Released 2026-12-03.
+
+- `pangloss screen --query` follows `phon-rule` objects (and the classes and features phonological rules name): a word is `maybe` when the rule could have fired on it, fired or not, so a deleted or edited rule marks the words it changed and the words that gain a parse. A deleting rule beside partial rules and a rule with no layer stay `undecided` (#728).
+- Right-to-left metathesis synthesis gives the fixed answer on confirmed hc.dll defects, with the oracle rule and the right-to-left metathesis boundary (#725).
+
 ## 0.39.2
 
 Released 2026-12-03.

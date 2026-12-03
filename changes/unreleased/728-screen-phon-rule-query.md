@@ -1,1 +1,0 @@
-- `pangloss screen --query` follows `phon-rule` objects (and the classes and features phonological rules name): a word is `maybe` when the rule could have fired on it, fired or not, so a deleted or edited rule marks the words it changed and the words that gain a parse. A deleting rule beside partial rules and a rule with no layer stay `undecided` (#728).
