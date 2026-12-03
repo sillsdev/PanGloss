@@ -184,6 +184,7 @@ fetch on its own. `HC_CONFORMANCE_SUITE=<path>` points every consumer at a local
 check. `pg.ps1` never initializes `machine`; only `rust/tools/run-conformance.sh` needs it (CI checks it
 out). Move the suite pin by editing `conformance.commit` to a full SHA that is on the suite's `main`,
 then running `pwsh rust/tools/conformance.ps1`.
+If the new pin has a `reference-defect` row PanGloss does not yet answer as intended, add it to `PENDING_REFERENCE_DEFECT_ROWS` in `rust/crates/pg-parse/tests/conformance_fixtures_gate.rs`, naming its issue; the fixing PR removes it.
 
 ## Releases
 

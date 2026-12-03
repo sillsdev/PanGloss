@@ -674,11 +674,11 @@ fn switch_groups(
                 {
                     owner[n] = Some(p)
                 }
-                // Right to left, a boundary between the earlier switch and a context node before both switches joins no group: hc.dll gives it to the switch matched before it, so `a+st` under `a _ [s t]` swaps to `at+s`, and a fixed Machine leaves it ahead of the pair (`a+ts`, sillsdev/machine#649, divergence 137).
+                // Right to left, a boundary between the earlier switch and a context node before both switches joins no group: hc.dll gives it to the switch matched before it, so `a+st` under `a _ [s t]` swaps to `at+s`, and a fixed Machine leaves it ahead of the pair (`a+ts`, sillsdev/machine#649, divergence 137). The same holds for a boundary between the later switch and the middle context node (`s p + t`): a fixed Machine keeps it in place (`tp+s`, sillsdev/machine#649, #769).
                 Some(p)
                     if pattern.right_to_left
                         && last.is_some_and(|l| pattern.is_switch(l))
-                        && p < pattern.switches.0.min(pattern.switches.1) =>
+                        && !pattern.is_switch(p) =>
                 {
                     owner[n] = None
                 }
