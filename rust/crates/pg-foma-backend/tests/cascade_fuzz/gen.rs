@@ -975,6 +975,8 @@ struct PhonSpec {
     opaque: bool,
     /// Fricative to stop, which respells a stop-made-fricative row back to an attested segment.
     respell: bool,
+    /// A second subrule whose environment overlaps the first, so both hold at one position and the first match decides (simultaneous one-token rules only).
+    overlap: bool,
 }
 
 fn template(nodes: &str, initial: bool, final_: bool) -> String {
@@ -1165,6 +1167,7 @@ impl Builder<'_> {
                 nodes += 1;
             }
         }
+        let (env_left_s, env_right_s) = (env_left.clone(), env_right.clone());
         let env = if env_left.is_some() || env_right.is_some() {
             let l = env_left
                 .map(|t| format!("<LeftEnvironment>{t}</LeftEnvironment>"))
@@ -1176,9 +1179,39 @@ impl Builder<'_> {
         } else {
             String::new()
         };
+        // Overlap: the first subrule gains a left vowel and the second a right vowel, so both hold between two vowels.
+        let (env, second) = if spec.overlap {
+            let v = self.class(Role::Vowel, &mut feats);
+            let out2 = if spec.kind == Kind::Delete {
+                String::new()
+            } else {
+                let f = self.class(Role::Fric, &mut feats);
+                sc(&f)
+            };
+            let l = format!(
+                "<LeftEnvironment>{}</LeftEnvironment>",
+                env_left_s.unwrap_or_else(|| template(&sc(&v), false, false))
+            );
+            let r1 = env_right_s
+                .map(|t| format!("<RightEnvironment>{t}</RightEnvironment>"))
+                .unwrap_or_default();
+            let env1 = format!("<Environment>{l}{r1}</Environment>");
+            let env2 = format!(
+                "<Environment><RightEnvironment>{}</RightEnvironment></Environment>",
+                template(&sc(&v), false, false)
+            );
+            (
+                env1,
+                format!(
+                    "<PhonologicalSubrule><PhoneticOutput><PhoneticSequence>{out2}</PhoneticSequence></PhoneticOutput>{env2}</PhonologicalSubrule>"
+                ),
+            )
+        } else {
+            (env, String::new())
+        };
         let xml = format!(
             "\n      <PhonologicalRule id=\"{id}\" multipleApplicationOrder=\"{order_attr}\"><Name>{id}</Name>{variable}\
-             {focus_in}<PhonologicalSubrules><PhonologicalSubrule>{focus_out}{env}</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>"
+             {focus_in}<PhonologicalSubrules><PhonologicalSubrule>{focus_out}{env}</PhonologicalSubrule>{second}</PhonologicalSubrules></PhonologicalRule>"
         );
         self.phon_defs.push_str(&xml);
         self.strata[stratum].phon_ids.push(id.clone());
@@ -1248,6 +1281,7 @@ impl Builder<'_> {
             free: false,
             opaque: false,
             respell: false,
+            overlap: false,
         };
         for (f, kind) in [
             (Feature::RewriteSubstitute, Kind::Substitute),
@@ -1363,6 +1397,14 @@ impl Builder<'_> {
         if !self.plan.seed.is_multiple_of(4) {
             for spec in &mut specs {
                 spec.opaque = spec.kind == Kind::Substitute
+                    && spec.order == Order::Simultaneous
+                    && spec.focus == Focus::Single
+                    && spec.alpha == AlphaUse::None;
+            }
+        }
+        if (self.plan.seed / 2).is_multiple_of(2) {
+            for spec in &mut specs {
+                spec.overlap = matches!(spec.kind, Kind::Substitute | Kind::Delete)
                     && spec.order == Order::Simultaneous
                     && spec.focus == Focus::Single
                     && spec.alpha == AlphaUse::None;
@@ -2001,6 +2043,7 @@ pub fn generate(plan: &Plan) -> Generated {
                 free: false,
                 opaque: false,
                 respell: false,
+                overlap: false,
             };
             b.phon_rule(&spec, 0);
         }

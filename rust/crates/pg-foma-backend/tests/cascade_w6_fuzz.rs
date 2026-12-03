@@ -1731,3 +1731,66 @@ fn simul_del_deletion_env_read_on_a_node_another_subrule_changes() {
     assert!(n >= 1, "{n}");
     assert_eq!(probe_parses(&x, &["prW"], &["att"], &["ak"]), 1);
 }
+
+// A one-token simultaneous rule whose subrules overlap: HC reads every environment on the unchanged input.
+
+/// Two substitution subrules on one focus whose environments both hold at a position: first match wins, in both orders.
+#[test]
+fn simul_overlap_two_substitution_subrules_with_overlapping_environments_match_hc() {
+    let roots = [
+        "atta", "att", "tta", "ata", "kta", "atk", "atat", "tat", "tt", "ttt", "akta",
+    ];
+    let a = (Some("ncK"), Some("ncA"), None);
+    let b = (Some("ncA"), None, Some("ncA"));
+    for subs in [[a, b], [b, a]] {
+        let rule = rewrite_subs("prW", "simultaneous", "ncT", &subs);
+        let grammar = pg_grammar::load(&with_rules(
+            &xml(&[&["a"], &["t"], &["k"]], None, &[linear(vec![], &roots)]),
+            &w6b_classes(),
+            std::slice::from_ref(&rule),
+            &["prW"],
+        ))
+        .unwrap();
+        assert!(check_all(&grammar, false).is_empty(), "{subs:?} is refused");
+        let n = w6b_agree(&[rule], &["prW"], &roots, None, 5);
+        assert!(n >= 4, "{subs:?}: {n}");
+    }
+}
+
+/// The same overlap on deletion subrules, on a deletion beside a substitution, and with a right-anchored-style empty side.
+#[test]
+fn simul_overlap_deletion_subrules_with_overlapping_environments_match_hc() {
+    let roots = ["atta", "tat", "ata", "tt", "attat", "kta", "atk", "akat"];
+    for subs in [
+        [(None, Some("ncA"), None), (None, None, Some("ncA"))],
+        [(None, None, Some("ncA")), (Some("ncK"), Some("ncA"), None)],
+        [(Some("ncK"), Some("ncA"), None), (None, None, None)],
+    ] {
+        let rule = rewrite_subs("prW", "simultaneous", "ncT", &subs);
+        let n = w6b_agree(&[rule], &["prW"], &roots, None, 5);
+        assert!(n >= 4, "{subs:?}: {n}");
+    }
+}
+
+/// Overlapping subrules across a boundary, and after an iterative rule that builds their environment.
+#[test]
+fn simul_overlap_across_a_boundary_and_after_an_iterative_rule_match_hc() {
+    let roots = ["t+at", "ka+t", "ta+t", "tat", "t+ta", "at+t", "atta"];
+    let subs = [
+        (Some("ncK"), Some("ncA"), None),
+        (Some("ncA"), None, Some("ncA")),
+    ];
+    let rule = rewrite_subs("prW", "simultaneous", "ncT", &subs);
+    let n = w6b_agree(&[rule], &["prW"], &roots, Some("+"), 5);
+    assert!(n >= 3, "{n}");
+    let feed = rewrite_subs(
+        "prF",
+        "leftToRightIterative",
+        "ncK",
+        &[(Some("ncA"), None, Some("ncT"))],
+    );
+    let rule = rewrite_subs("prW", "simultaneous", "ncT", &subs);
+    let roots = ["atkta", "kta", "atta", "ktt", "tkt", "akat"];
+    let n = w6b_agree(&[feed, rule], &["prF", "prW"], &roots, None, 5);
+    assert!(n >= 3, "{n}");
+}
