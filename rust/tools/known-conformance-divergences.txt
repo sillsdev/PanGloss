@@ -65,3 +65,9 @@ edge-cases/metathesis-middle-context-emptied-edges
 # the gate's per-word record is `pangloss_expectations` in oracle-conformance-known-divergences.json.
 edge-cases/metathesis-skipped-optional-both-pairings
 edge-cases/metathesis-skipped-optional-both-pairings-rtl
+
+# edge-cases/metathesis-deletion-restores-segment-between-switches-rtl -- the words `ats`, `atsa`, `at+s`, `at+sa`, `a+ts` and `a+tsa`: hc.dll hands the skipped boundary between the
+# switches to the first switch matched and moves it ahead of the swap; PanGloss keeps it between the switches, the answer a fixed Machine gives
+# (sillsdev/machine#649, #725). Planned difference: docs/divergences/137-rtl-metathesis-synthesis-boundary-between-switches.md;
+# the gate's per-word record is `pangloss_expectations` in oracle-conformance-known-divergences.json.
+edge-cases/metathesis-deletion-restores-segment-between-switches-rtl

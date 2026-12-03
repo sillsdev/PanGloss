@@ -287,6 +287,38 @@
       "pangloss": "[]",
       "divergence": "137",
       "note": "Divergence 137 / sillsdev/machine#649 / PanGloss #725: right to left, hc.dll hands the skipped boundary between the switches to the first switch matched and moves it ahead of the swap, so it parses a+tsa although synthesis keeps the boundary between the switches and never produces it; the suite row is the reference's and its status.yaml intended answer is no parse. Delete when machine#649 lands and the suite row is flipped."
+    },
+    {
+      "fixture": "edge-cases/metathesis-deletion-restores-segment-between-switches-rtl",
+      "word": "ats",
+      "upstream": "[\"PRE+R0|a+?ts\"]",
+      "pangloss": "[\"PRE+R0|at+?s\"]",
+      "divergence": "137",
+      "note": "Divergence 137 / sillsdev/machine#649 / PanGloss #725: right to left, hc.dll hands the skipped boundary between the switches to the first switch matched and moves it ahead of the swap, so the suite row is a+ts-shaped; PanGloss keeps the boundary between the switches, the answer a fixed Machine gives (the status.yaml intended answer). Delete when machine#649 lands and the suite row is flipped."
+    },
+    {
+      "fixture": "edge-cases/metathesis-deletion-restores-segment-between-switches-rtl",
+      "word": "atsa",
+      "upstream": "[\"PRE+R2|a+?tsa\"]",
+      "pangloss": "[\"PRE+R2|at+?sa\"]",
+      "divergence": "137",
+      "note": "Divergence 137 / sillsdev/machine#649 / PanGloss #725: right to left, hc.dll hands the skipped boundary between the switches to the first switch matched and moves it ahead of the swap, so the suite row is a+ts-shaped; PanGloss keeps the boundary between the switches, the answer a fixed Machine gives (the status.yaml intended answer). Delete when machine#649 lands and the suite row is flipped."
+    },
+    {
+      "fixture": "edge-cases/metathesis-deletion-restores-segment-between-switches-rtl",
+      "word": "at+s",
+      "upstream": "[]",
+      "pangloss": "[\"PRE+R0|at+?s\"]",
+      "divergence": "137",
+      "note": "Divergence 137 / sillsdev/machine#649 / PanGloss #725: right to left, hc.dll hands the skipped boundary between the switches to the first switch matched and moves it ahead of the swap, so the suite row is a+ts-shaped; PanGloss keeps the boundary between the switches, the answer a fixed Machine gives (the status.yaml intended answer). Delete when machine#649 lands and the suite row is flipped."
+    },
+    {
+      "fixture": "edge-cases/metathesis-deletion-restores-segment-between-switches-rtl",
+      "word": "at+sa",
+      "upstream": "[]",
+      "pangloss": "[\"PRE+R2|at+?sa\"]",
+      "divergence": "137",
+      "note": "Divergence 137 / sillsdev/machine#649 / PanGloss #725: right to left, hc.dll hands the skipped boundary between the switches to the first switch matched and moves it ahead of the swap, so the suite row is a+ts-shaped; PanGloss keeps the boundary between the switches, the answer a fixed Machine gives (the status.yaml intended answer). Delete when machine#649 lands and the suite row is flipped."
     }
   ]
 }
