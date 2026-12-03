@@ -896,6 +896,8 @@ fn analyze_with_pattern(
 ) -> Vec<Shape> {
     let mut ms = MutShape::from_shape_strrep(input, strrep);
     let mut applied = false;
+    // The nodes strictly between the switches; the analysis pattern has already dropped a boundary there.
+    let middle_nodes = pattern.switches.0.abs_diff(pattern.switches.1) - 1;
     // Machine 1ddef2bd `IterativePhonologicalPatternRule.Apply`: after a match the matcher resumes at the node past the match's end in its direction, so a node the match covered, context included, is never scanned again.
     let mut resume: Option<usize> = None;
     loop {
@@ -909,12 +911,19 @@ fn analyze_with_pattern(
         let skipping = cands
             .iter()
             .filter(|c| {
-                c.entire.1 - c.entire.0 > pattern_len
-                    && segs[c.entire.0..c.entire.1]
+                c.entire.1 - c.entire.0 > pattern_len && {
+                    let consumed = segs[c.entire.0..c.entire.1]
                         .iter()
                         .filter(|s| !s.optional)
-                        .count()
-                        == pattern_len
+                        .count();
+                    // A rule with a middle node also accepts a match that consumed fewer non-optional segments than the pattern has nodes, by at most the number of middle nodes, because a node matched an optional segment a deletion restored (divergence 132, PanGloss #763). This is a count test: it does not say which node matched it, and each switch still has to consume a non-optional segment of its own. When a context node as well as the middle node matches a restored segment the shortfall exceeds the bound and the match is not admitted (PanGloss #786).
+                    consumed == pattern_len
+                        || (consumed + middle_nodes >= pattern_len
+                            && consumed < pattern_len
+                            && [c.left, c.right]
+                                .iter()
+                                .all(|&(from, to)| segs[from..to].iter().any(|s| !s.optional)))
+                }
             })
             .map(|c| (c, true));
         let mut ordered: Vec<(&Candidate, bool)> = exact.chain(skipping).collect();
@@ -927,7 +936,13 @@ fn analyze_with_pattern(
             let left_nodes = seg_range_to_nodes(&node_of, cand.left);
             let right_nodes = seg_range_to_nodes(&node_of, cand.right);
             let pairings = if skip_optional {
-                skipped_node_pairings(&ms, &segs, &node_of, cand, &left_nodes, &right_nodes)
+                let mut all =
+                    skipped_node_pairings(&ms, &segs, &node_of, cand, &left_nodes, &right_nodes);
+                // With a middle node only the clean pairing is kept: splitting the skipped nodes would also split the ones the middle node matched. The clean pairing is exact to generation truth on `skipped-middle-context.xml`; a handover pairing for a middle-context rule (the deleted segment as a switch's partner) is not implemented, as on main.
+                if middle_nodes > 0 {
+                    all.truncate(1);
+                }
+                all
             } else {
                 vec![(left_nodes, right_nodes)]
             };
