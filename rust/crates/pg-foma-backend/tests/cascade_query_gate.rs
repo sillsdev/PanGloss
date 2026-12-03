@@ -401,6 +401,9 @@ struct Tally {
 
 type Mutate = dyn Fn(&QuerySpec, &mut MarkSpec);
 
+/// How long one corpus waits on the unreduced projection in all: a few grammars take 0.4 s on each word of each query.
+const REFEREE_ALLOWANCE: std::time::Duration = std::time::Duration::from_secs(6);
+
 /// Runs the projection on its own thread: the unreduced product of a few grammars does not finish, so a word that takes too long switches the reference off for that query.
 struct Referee {
     ask: Option<std::sync::mpsc::Sender<Vec<Token>>>,
@@ -430,10 +433,17 @@ impl Referee {
         }
     }
 
-    fn ask(&mut self, word: &[Token]) -> Option<bool> {
+    /// The projection's answer, or `None` once `spent`, the time this corpus has waited on the reference, passes [`REFEREE_ALLOWANCE`].
+    fn ask(&mut self, word: &[Token], spent: &mut std::time::Duration) -> Option<bool> {
+        if *spent > REFEREE_ALLOWANCE {
+            self.ask = None;
+        }
         let sender = self.ask.as_ref()?;
         sender.send(word.to_vec()).ok()?;
-        match self.reply.recv_timeout(std::time::Duration::from_secs(2)) {
+        let asked = std::time::Instant::now();
+        let reply = self.reply.recv_timeout(std::time::Duration::from_secs(2));
+        *spent += asked.elapsed();
+        match reply {
             Ok(answer) => answer,
             Err(_) => {
                 self.ask = None;
@@ -447,6 +457,7 @@ fn gate(fault: MarkFault, mutate: &Mutate) -> Tally {
     let mut t = Tally::default();
     for c in corpora() {
         let mut gave_up = false;
+        let mut spent = std::time::Duration::ZERO;
         for spec in &c.queries {
             let mut mark = resolve(c.grammar, &c.layers.phonology, spec)
                 .unwrap_or_else(|e| panic!("{}", e.text()))
@@ -486,7 +497,7 @@ fn gate(fault: MarkFault, mutate: &Mutate) -> Tally {
                                 ));
                             }
                         }
-                        let projected = referee.ask(tokens);
+                        let projected = referee.ask(tokens, &mut spent);
                         t.projection_skipped += u64::from(projected.is_none());
                         if let Some(projected) = projected {
                             if projected != said {

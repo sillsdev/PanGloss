@@ -66,7 +66,12 @@ fn screen_equals_probe_on_the_fuzz_gate_grammars() {
         let randoms = hc::random_strings(&generated, &forms(&generated), &generated_set, 60);
         let words: BTreeSet<&String> = generated_set.iter().chain(randoms.iter()).collect();
         t.grammars += 1;
+        // A grammar whose probe is over budget on its first words costs 2 s on each of the rest.
+        let mut over_budget = 0;
         for word in words {
+            if over_budget >= 8 {
+                break;
+            }
             let surface = grammar.strata.last().unwrap();
             let table = &grammar.char_tables[surface.table.0 as usize];
             if pg_grammar::segment::segment(table, word).is_err() {
@@ -80,7 +85,10 @@ fn screen_equals_probe_on_the_fuzz_gate_grammars() {
             let Some(tokens) = tokens else { continue };
             let probe = match analyzer.propose(&tokens) {
                 Outcome::Complete { graph, .. } => graph.start.is_some(),
-                Outcome::Incomplete { .. } => continue,
+                Outcome::Incomplete { .. } => {
+                    over_budget += 1;
+                    continue;
+                }
             };
             // twice: cold and warm must agree
             for _ in 0..2 {

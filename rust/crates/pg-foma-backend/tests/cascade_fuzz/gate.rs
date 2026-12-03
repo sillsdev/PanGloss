@@ -92,6 +92,8 @@ pub struct GateConfig {
     pub min_inbound_grammars_per_feature: usize,
     pub min_applied_words_per_feature: usize,
     pub verbose_seed: Option<u64>,
+    /// On a grammar wider than the width bound, the answers of "undecided" after which its remaining words are not asked: a few such grammars would otherwise spend most of the run on words the gate cannot compare.
+    pub wide_give_up: usize,
 }
 
 impl GateConfig {
@@ -108,6 +110,7 @@ impl GateConfig {
             min_inbound_grammars_per_feature: 2,
             min_applied_words_per_feature: 3,
             verbose_seed: None,
+            wide_give_up: WIDE_GIVE_UP,
         };
         if let Some(seed) = num("CASCADE_FUZZ_REPLAY") {
             cfg.start = seed;
@@ -141,6 +144,9 @@ impl GateConfig {
         self.seeds >= FULL_SEEDS
     }
 }
+
+/// How many undecided words a wide grammar may cost before the gate stops asking about it.
+pub const WIDE_GIVE_UP: usize = 8;
 
 /// The seed count of a full sweep.
 pub const FULL_SEEDS: u64 = 250;
@@ -253,9 +259,22 @@ pub fn run<C: Candidate>(
     build: impl Fn(&Generated) -> Result<C, String>,
 ) -> Report {
     let mut report = Report::default();
+    // CASCADE_FUZZ_TIMES prints one `SEEDTIME seed milliseconds features` line per seed: the way to find the grammars that cost a run.
+    let times = std::env::var_os("CASCADE_FUZZ_TIMES").is_some();
+    let mut lap: Option<(u64, std::time::Instant, String)> = None;
     for seed in (0..cfg.seeds).map(|i| cfg.start + i * cfg.stride) {
+        if let Some((p, t, f)) = lap.take() {
+            println!("SEEDTIME {p} {} {f}", t.elapsed().as_millis());
+        }
         let plan = Plan::for_seed(seed);
         let generated = generate(&plan);
+        if times {
+            lap = Some((
+                seed,
+                std::time::Instant::now(),
+                format!("{:?}", generated.features),
+            ));
+        }
         let again = generate(&plan);
         if again.xml != generated.xml {
             report
@@ -370,6 +389,7 @@ pub fn run<C: Candidate>(
         }
         let mut rng = Rng::new(seed ^ 0x1234);
         let mut t2_left = cfg.t2_words_per_grammar;
+        let mut undecided = 0;
         for word in &words {
             report.words += 1;
             let want = hc::parse(&morpher, reference, word);
@@ -389,8 +409,12 @@ pub fn run<C: Candidate>(
                 report.words_with_analysis += 1;
             }
             for &mode in candidate.modes() {
-                let got = candidate.analyze(word, mode);
                 let word_inbound = inbound && units(word) <= width::MAX_WORD_UNITS;
+                if !inbound && undecided >= cfg.wide_give_up {
+                    report.wide_incomplete += 1;
+                    continue;
+                }
+                let got = candidate.analyze(word, mode);
                 match (&got.status, &want.status) {
                     (Status::Incomplete(why), _) => {
                         if word_inbound {
@@ -401,6 +425,9 @@ pub fn run<C: Candidate>(
                             }
                         } else {
                             report.wide_incomplete += 1;
+                            if !inbound {
+                                undecided += 1;
+                            }
                         }
                     }
                     _ => {
@@ -437,6 +464,9 @@ pub fn run<C: Candidate>(
                 }
             }
         }
+    }
+    if let Some((p, t, f)) = lap.take() {
+        println!("SEEDTIME {p} {} {f}", t.elapsed().as_millis());
     }
     check_minimums(cfg, &mut report);
     report

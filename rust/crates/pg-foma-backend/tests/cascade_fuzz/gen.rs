@@ -1257,9 +1257,9 @@ impl Builder<'_> {
             if w(self, f) {
                 let mut spec = new_spec(kind);
                 if kind == Kind::Insert {
-                    // Odd seeds insert iteratively, even seeds simultaneously.
+                    // Three seeds in four insert iteratively: the new shapes took draws, and IterativeEpenthesis fell under its W6 floor.
                     spec.order = match self.plan.seed % 4 {
-                        1 => Order::LeftToRight,
+                        1 | 2 => Order::LeftToRight,
                         3 => Order::RightToLeft,
                         _ => Order::Simultaneous,
                     };
