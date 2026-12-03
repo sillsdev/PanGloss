@@ -1,4 +1,4 @@
-//! Iterative metathesis matches where C# HermitCrab (Machine 1ddef2bd) matches: each search resumes past the previous match, and at one start the furthest match wins. Expected analyses are C# replays of each grammar, except the skipped-optional cases and `asps`, which are forward generation: hc.dll keeps one pairing of a skipped node and PanGloss both (divergence 132).
+//! Iterative metathesis matches where C# HermitCrab (Machine 1ddef2bd) matches: each search resumes past the previous match, and at one start the furthest match wins. Expected analyses are C# replays of each grammar, except the skipped-optional cases and `asps`, which are forward generation (hc.dll `GenerateWords`, docs/divergences/evidence/132): the matcher of hc.dll keeps one pairing of a skipped node, whichever the direction, and PanGloss keeps every pairing that synthesises (divergence 132).
 
 use pg_parse::Morpher;
 use std::collections::BTreeSet;
@@ -144,5 +144,60 @@ fn a_skipped_optional_node_gives_both_pairings() {
         ("as+a", &[][..]),
     ] {
         assert_eq!(analyses(&xml, word), set(expected), "{word}");
+    }
+}
+
+/// Two skipped optional nodes (k = 2) give three splits; each analysis below is a derivation hc.dll `GenerateWords` performs (`generate-two-skipped.tsv`).
+#[test]
+fn two_skipped_optional_nodes_give_every_split() {
+    let xml = include_str!("data/metathesis-match-order/skipped-two-optional.xml");
+    for (word, expected) in [
+        ("aas", &["R0", "PRE+R0"][..]),
+        ("asa", &["R1", "R2", "R3", "PRE+R1", "PRE+R2"][..]),
+        ("+aas", &["PRE+R0"][..]),
+        ("+asa", &["PRE+R1", "PRE+R2"][..]),
+    ] {
+        assert_eq!(analyses(xml, word), set(expected), "{word}");
+    }
+}
+
+/// The same with no phonological features: the widened spellings of the two pairings merge (`generate-two-skipped-featureless.tsv`).
+#[test]
+fn featureless_skipped_optional_nodes_merge_their_spellings() {
+    let xml = include_str!("data/metathesis-match-order/skipped-two-optional-featureless.xml");
+    for (word, expected) in [
+        ("aas", &[][..]),
+        ("asa", &["R2", "R3", "PRE+R2"][..]),
+        ("+asa", &["PRE+R2"][..]),
+    ] {
+        assert_eq!(analyses(xml, word), set(expected), "{word}");
+    }
+}
+
+/// A rule with a middle context node keeps the clean pairing only: the optional nodes the middle node skipped stay with it, as C# leaves them (`generate-middle-context.tsv`).
+#[test]
+fn a_middle_context_node_keeps_the_clean_pairing() {
+    let xml = include_str!("data/metathesis-match-order/skipped-middle-context.xml");
+    for (word, expected) in [
+        ("asa", &[][..]),
+        ("aa", &["R1"][..]),
+        ("sa", &["R2", "R3", "R5", "PRE+R2"][..]),
+        ("+sa", &["PRE+R2"][..]),
+    ] {
+        assert_eq!(analyses(xml, word), set(expected), "{word}");
+    }
+}
+
+/// With `rightToLeftIterative` hc.dll's matcher keeps the clean pairing and generates the skipped-node one too (`generate-probe-rtl.tsv`); PanGloss gives both.
+#[test]
+fn a_right_to_left_rule_gives_both_pairings_too() {
+    let xml = include_str!("data/metathesis-match-order/skipped-optional-both-pairings-rtl.xml");
+    for (word, expected) in [
+        ("asa", &["R0", "PRE+R0", "R1"][..]),
+        ("astt", &["R2", "PRE+R2", "R3"][..]),
+        ("+asa", &["PRE+R0"][..]),
+        ("as+a", &[][..]),
+    ] {
+        assert_eq!(analyses(xml, word), set(expected), "{word}");
     }
 }

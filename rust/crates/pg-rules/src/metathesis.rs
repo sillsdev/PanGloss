@@ -839,10 +839,13 @@ fn skipped_node_pairings(
         .find(|&i| !segs[i].optional);
     let first_of_second = (second_range.0..second_range.1).find(|&i| !segs[i].optional);
     if let (Some(from), Some(to)) = (last_of_first, first_of_second) {
-        let gap: Vec<usize> = (from + 1..to)
-            .filter(|&i| segs[i].optional)
-            .map(|i| node_of[i])
-            .collect();
+        // A node between the switches that is not optional is a middle-context node; the optional nodes it skipped stay with it, as C# leaves them in the middle group, so only adjacent switches split.
+        let adjacent = (from + 1..to).all(|i| segs[i].optional);
+        let gap: Vec<usize> = if adjacent {
+            (from + 1..to).map(|i| node_of[i]).collect()
+        } else {
+            Vec::new()
+        };
         for i in 0..gap.len() {
             let mut front = first.clone();
             front.extend(&gap[..i]);
@@ -898,7 +901,7 @@ fn analyze_with_pattern(
             } else {
                 vec![(left_nodes, right_nodes)]
             };
-            // The first pairing is the clean one, so a dirty node there rejects the candidate as it always did; a later pairing that touches a dirty node is dropped alone.
+            // The first pairing is the clean one, so a dirty node there rejects the candidate as it always did; a later pairing that touches a dirty node (a skipped node an earlier match widened) is dropped alone.
             if pairings[0]
                 .0
                 .iter()
