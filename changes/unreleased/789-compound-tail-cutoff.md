@@ -1,0 +1,1 @@
+- Compound parsing does less work on grammars whose compound head is a self-looping tail (`[h0 ANY+]`): on North Sámi 500 words 15% fewer work steps and 16% less CPU, analyses and their order unchanged. A word near a work cap may now finish where it used to hit the cap (#789).

@@ -80,6 +80,8 @@ pub struct Fst {
     pub(crate) max_hops_to_accept: Vec<u32>,
     /// The group `final_group_close_arcs` was first asked about and its answer; one automaton serves one group.
     pub(crate) group_close: std::sync::OnceLock<(String, Option<GroupClose>)>,
+    /// Per state: the command range every arc of an accepting self-loop state shares, else `None`; see `Fst::tail_loop`.
+    pub(crate) tail_loops: Vec<Option<(u32, u32)>>,
 }
 
 impl Fst {
@@ -120,6 +122,39 @@ impl Fst {
     #[inline]
     pub(crate) fn max_hops_to_accept(&self) -> &[u32] {
         &self.max_hops_to_accept
+    }
+
+    /// The commands of a tail loop state, `None` for any other state. A tail loop state is an accepting, non-start state whose arcs all lead back to itself and all run the same commands, each copying the current position. Walking it from position `p` before the end of the input therefore reaches an accept only at the end, only by consuming or skipping the remaining segments, and always with the same registers: those of the entering instance with each command's destination set to the end of the input.
+    pub(crate) fn tail_loop(&self, state: usize) -> Option<&[Cmd]> {
+        self.tail_loops[state].map(|(lo, hi)| &self.commands[lo as usize..hi as usize])
+    }
+
+    /// Whether any state is a tail loop state (see `tail_loop`), so a traversal can stop expanding instances that reach it.
+    pub fn has_tail_loop(&self) -> bool {
+        (0..self.states.len()).any(|i| self.tail_loop(i).is_some())
+    }
+
+    pub(crate) fn compute_tail_loops(&self) -> Vec<Option<(u32, u32)>> {
+        (0..self.states.len())
+            .map(|i| self.compute_tail_loop(i))
+            .collect()
+    }
+
+    fn compute_tail_loop(&self, state: usize) -> Option<(u32, u32)> {
+        let meta = &self.states[state];
+        if !meta.accepting || state == self.start as usize || meta.arc_lo == meta.arc_hi {
+            return None;
+        }
+        let arcs = &self.arcs[meta.arc_lo as usize..meta.arc_hi as usize];
+        let first = arcs[0];
+        let cmds = |arc: &Arc| &self.commands[arc.cmd_lo as usize..arc.cmd_hi as usize];
+        let same = arcs
+            .iter()
+            .all(|arc| arc.target as usize == state && cmds(arc) == cmds(&first));
+        let current_position_only = cmds(&first)
+            .iter()
+            .all(|c| c.src == crate::CURRENT_POSITION);
+        (same && current_position_only).then_some((first.cmd_lo, first.cmd_hi))
     }
 
     /// Per arc, the groups it closes and the groups it opens, by name: a group's end (`tag + 1`) or start (`tag`) register is written either by the arc itself or by a finisher copying a register that arc wrote. `None` when any arc command copies a register, a finisher writes the current position, or two accepting states disagree about what a register means.

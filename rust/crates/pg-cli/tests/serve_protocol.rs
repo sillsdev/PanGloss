@@ -291,15 +291,15 @@ fn plain_work_steps_equal_batch_work_steps() {
     }
 }
 
-/// Near `--work-cap` plain (untraced, as batch) and `ruleTrace:true` can disagree: niyidtan caps plain at 300 but analyses traced.
+/// Near `--work-cap` plain (untraced, as batch) and `ruleTrace:true` can disagree: niyidtan caps plain at 270 but analyses traced.
 #[test]
 fn near_the_work_cap_plain_follows_batch_not_the_traced_parse() {
     let project = staged("prefixal-discontinuous-slot-dependency");
-    let (mut server, _) = Server::start(&project, &["--work-cap", "300"]);
+    let (mut server, _) = Server::start(&project, &["--work-cap", "270"]);
     let plain = server.parse("p", "niyidtan", false);
     let traced =
         server.ask(json!({"id": "t", "op": "parse", "word": "niyidtan", "ruleTrace": true}));
-    let (batch_status, _) = batch_work_steps(&project, "niyidtan", &["--work-cap", "300"]);
+    let (batch_status, _) = batch_work_steps(&project, "niyidtan", &["--work-cap", "270"]);
     assert_eq!(plain["status"], "CAP", "{plain}");
     assert_eq!(batch_status, "CAP");
     assert_eq!(traced["status"], "ok", "{traced}");

@@ -850,7 +850,7 @@ fn optimize(nfa: &Nfa, deterministic: bool, direction: Direction) -> Fst {
         }
     };
 
-    Fst {
+    let mut fst = Fst {
         states,
         arcs,
         commands,
@@ -865,7 +865,11 @@ fn optimize(nfa: &Nfa, deterministic: bool, direction: Direction) -> Fst {
         min_hops_to_accept,
         max_hops_to_accept,
         group_close: std::sync::OnceLock::new(),
-    }
+        tail_loops: Vec::new(),
+    };
+    // Built here, not on first use: a lazily built table would put its allocation on whichever word ran first, so that word's cost would depend on what ran before it.
+    fst.tail_loops = fst.compute_tail_loops();
+    fst
 }
 
 impl crate::compile::CompileInput {

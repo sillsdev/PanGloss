@@ -694,6 +694,7 @@ pub struct Transduce<'f> {
     end_anchor: bool,
     interchange: Option<Interchange>,
     group_mask: Option<GroupEndMask<'f>>,
+    tail_cutoff: bool,
 }
 
 /// Drops an instance on the arc that closes `group` when its end is not in `end_ok`; see `Transduce::group_end_mask`.
@@ -706,6 +707,42 @@ struct GroupEndMask<'f> {
     end_ok: &'f [bool],
     /// Segments before this many are all optional.
     optional_lead: usize,
+}
+
+/// Per position, whether an instance in one tail loop state reaches the end of the input; filled from the right as far as the traversal asks.
+struct TailReach {
+    state: usize,
+    /// `reach[p]`: the walk from `p` gets to the end by consuming a segment an arc accepts and then moving on, or skipping a run of optional segments.
+    reach: Vec<bool>,
+    /// Whether the walk gets to the end from `low` just after a segment was consumed before it: `reach[low]`, or `low` is optional, skipped, and the walk goes on.
+    onward: bool,
+    /// Positions from here to the end are filled.
+    low: usize,
+}
+
+impl TailReach {
+    fn new(state: usize, n: usize) -> Self {
+        let mut reach = vec![false; n + 1];
+        reach[n] = true;
+        TailReach {
+            state,
+            reach,
+            onward: true,
+            low: n,
+        }
+    }
+
+    /// One constraint test per position filled: not charged as work, since the plain walk this replaces pays at least one unit for each position it visits.
+    fn reaches(&mut self, t: &Transduce, p: usize) -> bool {
+        let arcs = t.state_arcs(self.state);
+        while self.low > p {
+            let q = self.low - 1;
+            self.reach[q] = self.onward && arcs.iter().any(|arc| t.check_input_match(arc, q));
+            self.onward = self.reach[q] || (t.seg(q).optional && self.onward);
+            self.low = q;
+        }
+        self.reach[p]
+    }
 }
 
 /// What `advance` needs to know about the arc beyond the arc itself.
@@ -734,6 +771,7 @@ impl<'f> Transduce<'f> {
             end_anchor: false,
             interchange: None,
             group_mask: None,
+            tail_cutoff: true,
         }
     }
 
@@ -771,6 +809,12 @@ impl<'f> Transduce<'f> {
                 optional_lead,
             });
         }
+        self
+    }
+
+    /// Turn the tail cut-off (see `Fst::tail_loop`) on or off; it is on by default and changes no match, only the work. Off is the plain walk the cut-off must equal.
+    pub fn tail_cutoff(mut self, on: bool) -> Self {
+        self.tail_cutoff = on;
         self
     }
 
@@ -920,6 +964,18 @@ impl<'f> Transduce<'f> {
         state: usize,
         cur_results: &mut Vec<FstResult>,
     ) {
+        self.accept_at(ann_index, registers, state, cur_results, true);
+    }
+
+    /// `check_accepting`, charging a unit per result only when `charged`.
+    fn accept_at(
+        &self,
+        ann_index: usize,
+        registers: &[Packed],
+        state: usize,
+        cur_results: &mut Vec<FstResult>,
+        charged: bool,
+    ) {
         let meta = self.fst.states[state];
         if !meta.accepting {
             return;
@@ -927,7 +983,7 @@ impl<'f> Transduce<'f> {
         if self.end_anchor && ann_index != self.n() {
             return;
         }
-        if !crate::work::consume() {
+        if charged && !crate::work::consume() {
             return;
         }
         let next_ann = self.next_ann_pos(ann_index);
@@ -958,7 +1014,7 @@ impl<'f> Transduce<'f> {
             // Each info needs its own copy of the registers; the last one takes the original.
             let mut match_registers = Some(match_registers);
             for (k, info) in infos.iter().enumerate() {
-                if !crate::work::consume() {
+                if charged && !crate::work::consume() {
                     return;
                 }
                 let mine = if k + 1 == infos.len() {
@@ -1122,6 +1178,16 @@ impl<'f> Transduce<'f> {
         }
     }
 
+    /// The shared commands of `state` when it is a tail loop state (`Fst::tail_loop`) none of whose arcs closes the masked group.
+    fn tail_loop_of(&self, state: usize) -> Option<&[Cmd]> {
+        let cmds = self.fst.tail_loop(state)?;
+        let meta = &self.fst.states[state];
+        match &self.group_mask {
+            Some(m) if (meta.arc_lo as usize..meta.arc_hi as usize).any(|a| m.closing[a]) => None,
+            _ => Some(cmds),
+        }
+    }
+
     // --- per-start-position traversal ---------------------------------------------------------
 
     fn traverse_from(
@@ -1185,7 +1251,36 @@ impl<'f> Transduce<'f> {
             let required_after = (self.end_anchor
                 && max_hops[self.fst.start() as usize] != u32::MAX)
                 .then(|| self.required_suffix_counts());
-            while let Some(inst) = stack.pop() {
+            // The tail cut-off needs every result at the end of the input (an end anchor), no tiling guard, and no hop bound that depends on the segments still required.
+            let tail_cutoff = self.tail_cutoff
+                && self.end_anchor
+                && self.interchange.is_none()
+                && required_after.is_none();
+            let mut tail_reach: Vec<TailReach> = Vec::new();
+            while let Some(mut inst) = stack.pop() {
+                if tail_cutoff && inst.ann_index < n {
+                    if let Some(cmds) = self.tail_loop_of(inst.state) {
+                        let slot = match tail_reach.iter().position(|r| r.state == inst.state) {
+                            Some(slot) => slot,
+                            None => {
+                                tail_reach.push(TailReach::new(inst.state, n));
+                                tail_reach.len() - 1
+                            }
+                        };
+                        if tail_reach[slot].reaches(self, inst.ann_index) {
+                            // The cut charges its command writes but not the result: the arc that made this instance paid, and the walk this replaces merges walks that end alike and pays for one result where the cut makes each, so charging the result could cost more. Every walk to the end writes the loop destinations from the last segment it passes: the end of the input, as `advance` does when no segment follows.
+                            let regs = writable(&mut inst.registers);
+                            Self::execute_commands(
+                                regs,
+                                cmds,
+                                Packed::at(self.end_pos(), false),
+                                Packed::at(self.ann_end(n - 1), false),
+                            );
+                            self.accept_at(n, &inst.registers, inst.state, &mut cur_results, false);
+                        }
+                        continue;
+                    }
+                }
                 // See the deterministic branch's comment above: `Arc` is `Copy` and this slice borrows straight from the frozen `Fst`, so no per-pop clone is needed.
                 let arcs = self.state_arcs(inst.state);
                 let arc_base = self.fst.states[inst.state].arc_lo as usize;
