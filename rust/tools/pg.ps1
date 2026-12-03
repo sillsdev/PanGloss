@@ -1123,7 +1123,26 @@ try {
             Priority = $Priority
         }
         if ($null -ne $linuxHostProof) { $invokeArgs['HostCgroupProof'] = $linuxHostProof }
-        $code = Invoke-ManagedProcess @invokeArgs
+        if ($Mode -in @('quick', 'test', 'conformance-test')) {
+            # Tests run in the run pool: a long test run is test-thread CPU and must not pin a build slot.
+            $compileInvoke = $invokeArgs.Clone()
+            $compileInvoke['CmdArgs'] = @(Get-CompileOnlyArgs -CargoArgs $cargoArgs)
+            Write-Host "[pg] cargo $($compileInvoke.CmdArgs -join ' ')  (compile only; the build slot is released before the tests run)" -ForegroundColor Cyan
+            $code = Invoke-ManagedProcess @compileInvoke
+            if ($code -eq 0) {
+                Exit-ResourceSlot -Slot $sem
+                $sem = Enter-ResourceSlot -Pool 'run' -MaxConcurrent $runSlots -TimeoutSeconds $BuildSlotTimeoutSeconds
+                if (-not $sem) {
+                    Write-Host "[pg] compiled, but timed out after ${BuildSlotTimeoutSeconds}s waiting for a run slot (max $runSlots concurrent across all worktrees); the tests did not run. Rerun: nothing recompiles." -ForegroundColor Red
+                    $code = $script:ExitCodeBuildSlotTimeout
+                } else {
+                    Write-Host '[pg] build slot released; running the tests in the run pool.' -ForegroundColor DarkGray
+                    $code = Invoke-ManagedProcess @invokeArgs
+                }
+            }
+        } else {
+            $code = Invoke-ManagedProcess @invokeArgs
+        }
         # nextest does not run doctests; without this step they would silently stop being tested.
         if ($code -eq 0 -and $useNextest -and $Mode -eq 'test' -and -not $TestTarget) {
             $skipDoc = $false

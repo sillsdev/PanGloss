@@ -638,6 +638,24 @@ function Get-CargoTestInvocation {
     }
 }
 
+function Get-CompileOnlyArgs {
+    <#
+      .DESCRIPTION
+      Pure: the cargo arguments that build exactly what Get-CargoTestInvocation's arguments would run, and run
+      nothing (`--no-run`, inserted before any `--` runner separator). pg.ps1 uses it to compile inside a build
+      slot, release the slot, and run the tests in the run pool: a long fuzz or -Full test run is CPU-bound on
+      test threads, not building, and must not pin one of the two build slots. The second, running invocation
+      finds every artifact fresh, so it compiles nothing.
+    #>
+    param([Parameter(Mandatory)][string[]]$CargoArgs)
+    $subIndex = if ($CargoArgs.Count -ge 2 -and $CargoArgs[0] -eq 'nextest' -and $CargoArgs[1] -eq 'run') { 1 } elseif ($CargoArgs.Count -ge 1 -and $CargoArgs[0] -eq 'test') { 0 } else { -1 }
+    if ($subIndex -lt 0) { throw "Get-CompileOnlyArgs: not a cargo test / cargo nextest run invocation: $($CargoArgs -join ' ')" }
+    $out = @($CargoArgs[0..$subIndex]) + '--no-run'
+    # nextest refuses --no-run together with either failure-mode flag, and neither changes what is built.
+    if ($CargoArgs.Count -gt $subIndex + 1) { $out += @($CargoArgs[($subIndex + 1)..($CargoArgs.Count - 1)] | Where-Object { $_ -notin @('--no-fail-fast', '--fail-fast') }) }
+    return @($out)
+}
+
 function Get-ExampleFeaturePackages {
     <# .DESCRIPTION Workspace packages that declare an `examples` feature, read from their manifests. #>
     param([string]$CratesRoot = (Join-Path $PSScriptRoot '..\crates'), [switch]$DefaultOnly)
@@ -1763,6 +1781,9 @@ function Get-SccacheBlocker {
     if ($TargetDir -match '^/mnt/[A-Za-z](/|$)') {
         return [PSCustomObject]@{ Code = $script:ExitCodeSccacheNineP; Message = "sccache cannot restore hits for target dir '$TargetDir' (a 9p Windows mount). Fix: point CARGO_TARGET_DIR at a path on the Linux filesystem, for example under ~/.cache; or $optOut." }
     }
+    if ($Health -and -not $Health.Ok -and $Health.State -eq 'misconfigured') {
+        return [PSCustomObject]@{ Code = $script:ExitCodeCacheUnavailable; Message = "sccache daemon is misconfigured: $($Health.Detail) Or $optOut." }
+    }
     if ($Health -and -not $Health.Ok) {
         return [PSCustomObject]@{ Code = $script:ExitCodeCacheUnavailable; Message = "sccache is installed but unhealthy: $($Health.Detail). Fix: check SCCACHE_DIR permissions and free disk space, or reinstall sccache; or $optOut." }
     }
@@ -1772,31 +1793,65 @@ function Get-SccacheBlocker {
 function Test-SccacheHealth {
     <#
       .DESCRIPTION
-      Three states, not two: "not installed" is normal local-dev (falls back to an uncached build);
+      Four states, not two: "not installed" is normal local-dev (falls back to an uncached build);
       "installed but --show-stats fails" means something IS on PATH named sccache but can't actually
       talk to its cache (bad SCCACHE_DIR permissions, a stale/corrupt cache, a wrapped compiler
       mismatch) -- that state must FAIL the build, since silently proceeding uncached is exactly how
       "sccache active" claims in a build log stop being trustworthy.
+
+      Answering --show-stats proves only that SOME daemon is up. sccache has one server per port, so a
+      daemon left from an earlier experiment keeps its own SCCACHE_DIR and ignores ours: one ran for
+      hours on a deleted 9p path with 1271 write errors and a 16% hit rate while this check said
+      "healthy". So a daemon whose "Cache location" is not a local disk at -ExpectedDir (default
+      $env:SCCACHE_DIR), or that reports any cache read or write error since it started, is
+      'misconfigured' and the Detail carries the command that fixes it. -StatsText replaces the live probe (tests).
     #>
-    if (-not (Get-Command sccache -ErrorAction SilentlyContinue)) {
-        return [PSCustomObject]@{ State = 'not-installed'; Ok = $false; Detail = 'sccache not found on PATH' }
-    }
-    $stats = & sccache --show-stats 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        return [PSCustomObject]@{
-            State  = 'unhealthy'
-            Ok     = $false
-            Detail = "sccache --show-stats exited $($LASTEXITCODE): $($stats -join ' | ')"
+    param([string]$ExpectedDir = $env:SCCACHE_DIR, [string]$StatsText)
+    if (-not $PSBoundParameters.ContainsKey('StatsText')) {
+        if (-not (Get-Command sccache -ErrorAction SilentlyContinue)) {
+            return [PSCustomObject]@{ State = 'not-installed'; Ok = $false; Detail = 'sccache not found on PATH' }
         }
+        $stats = & sccache --show-stats 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            return [PSCustomObject]@{
+                State  = 'unhealthy'
+                Ok     = $false
+                Detail = "sccache --show-stats exited $($LASTEXITCODE): $($stats -join ' | ')"
+            }
+        }
+        $text = ($stats | Out-String)
+    } else {
+        $text = $StatsText
     }
     # Summarize, don't dump: every field below is OPTIONAL, since a freshly started server reports none of them.
-    $text = ($stats | Out-String)
     $hitRate = ([regex]::Match($text, 'Cache hits rate\s+([\d.]+\s*%)')).Groups[1].Value
     $size = ([regex]::Match($text, 'Cache size\s+(.+)')).Groups[1].Value.Trim()
     $maxSize = ([regex]::Match($text, 'Max cache size\s+(.+)')).Groups[1].Value.Trim()
     $summary = 'responding'
     if ($hitRate) { $summary += ", hit rate $hitRate" }
     if ($size -and $maxSize) { $summary += ", cache $size / $maxSize" }
+
+    $location = ([regex]::Match($text, '(?m)^Cache location\s+(.+?)\s*$')).Groups[1].Value
+    $writeErrors = [int64]([regex]::Match($text, '(?m)^Cache write errors\s+(\d+)')).Groups[1].Value
+    $readErrors = [int64]([regex]::Match($text, '(?m)^Cache read errors\s+(\d+)')).Groups[1].Value
+    $fixDir = if ($ExpectedDir) { $ExpectedDir } else { '<local cache dir>' }
+    $fix = "Fix: sccache --stop-server (interrupts in-flight compiles of other worktrees, so do it when no build runs), then rerun pg.ps1, which starts the daemon with SCCACHE_DIR=$fixDir and SCCACHE_CACHE_SIZE set. Or start it yourself: SCCACHE_DIR=$fixDir SCCACHE_IDLE_TIMEOUT=0 sccache --start-server"
+    $problems = New-Object System.Collections.Generic.List[string]
+    if ($ExpectedDir) {
+        $local = [regex]::Match($location, '^Local disk:\s*"(.*)"$')
+        if (-not $local.Success) {
+            $problems.Add("the running daemon's cache is not a local disk cache (Cache location: '$location')")
+        } elseif ($local.Groups[1].Value.TrimEnd('/', '\') -ne $ExpectedDir.TrimEnd('/', '\')) {
+            $problems.Add("the running daemon caches in '$($local.Groups[1].Value)', not in the expected '$ExpectedDir' (a daemon started earlier with another SCCACHE_DIR keeps it)")
+        }
+    }
+    if ($writeErrors -gt 0 -or $readErrors -gt 0) {
+        $problems.Add("the daemon reports $writeErrors cache write errors and $readErrors read errors since it started, so its misses are not being stored")
+    }
+    if ($problems.Count -gt 0) {
+        return [PSCustomObject]@{ State = 'misconfigured'; Ok = $false; Detail = (($problems -join '; ') + ". $fix"); RawStats = $text }
+    }
+    if ($location) { $summary += ", $location" }
     return [PSCustomObject]@{ State = 'healthy'; Ok = $true; Detail = $summary; RawStats = $text }
 }
 
@@ -2833,6 +2888,12 @@ function Wait-StileAdmission {
       visible line, when PANGLOSS_SKIP_ADMIT=1, when PANGLOSS_ADMITTED=1 (a parent pg.ps1 was already
       admitted, e.g. preland's child runs) or when stile is not on PATH (CI). Sets PANGLOSS_ADMITTED=1
       only after being admitted. -Runner and -Sleeper exist so tests need no real stile or clock.
+
+      A wait whose cause is the disk floor ("waiting: disk root has N GB free") will not clear by itself:
+      nothing in this queue frees disk, and such waits ran for an hour. The first time one is seen, run
+      `pg.ps1 -Mode gc -Apply -StaleWorktreeDays 2` once (stale targets and committed idle worktrees; it
+      refuses live builds), print what it freed, and ask stile again at once. It is not repeated: a second
+      disk wait means gc could not free enough, and the line says so. -DiskRelief replaces the gc run (tests).
     #>
     param(
         [int]$Jobs = 1,
@@ -2840,7 +2901,11 @@ function Wait-StileAdmission {
         [int]$MaxWaitSeconds = 3600,
         [string]$ReleaseBlocker = '',
         [scriptblock]$Runner = $null,
-        [scriptblock]$Sleeper = { param($Seconds) Start-Sleep -Seconds $Seconds }
+        [scriptblock]$Sleeper = { param($Seconds) Start-Sleep -Seconds $Seconds },
+        [scriptblock]$DiskRelief = {
+            $o = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'pg.ps1') -Mode gc -Apply -StaleWorktreeDays 2 2>&1 | ForEach-Object { "$_" }
+            [PSCustomObject]@{ Code = $LASTEXITCODE; Lines = @($o) }
+        }
     )
     if ($env:PANGLOSS_SKIP_ADMIT -eq '1') { Write-Host '[pg] admit: skipped (PANGLOSS_SKIP_ADMIT=1)'; return 0 }
     if ($env:PANGLOSS_ADMITTED -eq '1') { Write-Host '[pg] admit: skipped (parent pg.ps1 already admitted)'; return 0 }
@@ -2853,6 +2918,8 @@ function Wait-StileAdmission {
     if ($ReleaseBlocker) { $stileArgs += @('--release-blocker', $ReleaseBlocker) }
     $started = Get-Date
     $delay = 15
+    $reliefTried = $false
+    $stillNoted = $false
     while ($true) {
         $r = & $Runner $stileArgs
         if ($r.Code -eq 0) {
@@ -2865,6 +2932,31 @@ function Wait-StileAdmission {
             Write-Host "[pg] admit: stile admit failed (exit $($r.Code)): $($r.Out)" -ForegroundColor Red
             Write-Host '[pg] nothing was started. Fix stile, or set PANGLOSS_SKIP_ADMIT=1 only if you own the box.' -ForegroundColor Yellow
             return $script:ExitCodeAdmit
+        }
+        if ($r.Out -match '^waiting: disk\b') {
+            if (-not $reliefTried) {
+                $reliefTried = $true
+                Write-Host "[pg] admit: disk floor ($($r.Out)); running gc once (-Mode gc -Apply -StaleWorktreeDays 2) to free space" -ForegroundColor Yellow
+                $relief = & $DiskRelief
+                $summary = @($relief.Lines | Where-Object { $_ -match '^\[gc\] (removed|refused|skipped|target-directory|no Linux|\d+ worktree|left)' })
+                foreach ($line in $summary) { Write-Host "[pg] admit: $line" }
+                if ($summary.Count -eq 0) { Write-Host "[pg] admit: gc printed no result line (exit $($relief.Code)); it freed nothing that it reported" -ForegroundColor Yellow }
+                elseif ($relief.Code -ne 0) { Write-Host "[pg] admit: gc exited $($relief.Code)" -ForegroundColor Yellow }
+                $r = & $Runner $stileArgs
+                if ($r.Code -eq 0) {
+                    $env:PANGLOSS_ADMITTED = '1'
+                    $script:AdmitMarkerOwned = $true
+                    Write-Host "[pg] admit: admitted for -Mode $Mode after gc ($($r.Out))"
+                    return 0
+                }
+                if ($r.Code -ne 10) {
+                    Write-Host "[pg] admit: stile admit failed (exit $($r.Code)): $($r.Out)" -ForegroundColor Red
+                    return $script:ExitCodeAdmit
+                }
+            } elseif (-not $stillNoted) {
+                $stillNoted = $true
+                Write-Host '[pg] admit: still below the disk floor after the one gc run; free space by hand (pg.ps1 -Mode gc, other repos, data) or wait.' -ForegroundColor Yellow
+            }
         }
         $waited = [int]((Get-Date) - $started).TotalSeconds
         if ($waited -ge $MaxWaitSeconds) {

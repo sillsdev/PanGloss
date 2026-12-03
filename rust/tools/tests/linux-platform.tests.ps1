@@ -516,6 +516,22 @@ Committed_AS:   2048 kB
         Assert-True ($pgText -match 'Get-SccacheBlocker -TargetDir \$targetDir -Installed \$sccacheOnPath') 'a missing sccache must reach the blocker check'
     }
 
+    Test-Case 'a daemon on the wrong cache dir, a non-local cache, or with cache errors is misconfigured and the message carries the fix' {
+        $stats = { param($loc, $w, $r) "Compile requests 10`nCache hits 4`nCache hits rate 40.00 %`nCache read errors $r`nCache write errors $w`nCache location $loc`nCache size 1 GiB`nMax cache size 20 GiB`n" }
+        $good = Test-SccacheHealth -ExpectedDir '/home/u/.cache/sccache' -StatsText (& $stats 'Local disk: "/home/u/.cache/sccache"' 0 0)
+        Assert-True ($good.Ok -and $good.State -eq 'healthy' -and $good.Detail -match 'hit rate 40') 'a local disk cache at the expected dir with no errors is healthy'
+        $wrongDir = Test-SccacheHealth -ExpectedDir '/home/u/.cache/sccache' -StatsText (& $stats 'Local disk: "/mnt/g/pg714/sccache"' 1271 240)
+        Assert-False $wrongDir.Ok 'the daemon left on the 9p dir must fail'
+        Assert-Equal 'misconfigured' $wrongDir.State
+        Assert-True ($wrongDir.Detail -match '/mnt/g/pg714/sccache' -and $wrongDir.Detail -match '1271 cache write errors' -and $wrongDir.Detail -match 'sccache --stop-server' -and $wrongDir.Detail -match 'SCCACHE_DIR=/home/u/.cache/sccache') 'names the wrong dir, the error count and the fix command'
+        Assert-False (Test-SccacheHealth -ExpectedDir '/home/u/.cache/sccache' -StatsText (& $stats 'Local disk: "/home/u/.cache/sccache"' 3 0)).Ok 'write errors alone fail'
+        Assert-False (Test-SccacheHealth -ExpectedDir '/home/u/.cache/sccache' -StatsText (& $stats 'Local disk: "/home/u/.cache/sccache"' 0 2)).Ok 'read errors alone fail'
+        $remote = Test-SccacheHealth -ExpectedDir '/home/u/.cache/sccache' -StatsText (& $stats 'S3, bucket: Bucket(name=b)' 0 0)
+        Assert-True (-not $remote.Ok -and $remote.Detail -match 'not a local disk cache') 'a remote cache is refused'
+        $blocker = Get-SccacheBlocker -TargetDir '/home/u/target' -Health $wrongDir -Platform Linux
+        Assert-True ($blocker.Code -eq 13 -and $blocker.Message -match 'misconfigured' -and $blocker.Message -notmatch 'check SCCACHE_DIR permissions') 'pg.ps1 exits 13 with the daemon fix, not the generic hint'
+    }
+
     Test-Case 'Linux sccache default dir honours XDG_CACHE_HOME, ignores a relative one, and tolerates HOME unset' {
         Assert-LinuxAdapterReady
         $o = @{ h = $env:HOME; x = $env:XDG_CACHE_HOME; d = $env:SCCACHE_DIR; r = $env:PANGLOSS_CARGO_CACHE_ROOT; s = $env:SCCACHE_CACHE_SIZE; w = $env:RUSTC_WRAPPER }

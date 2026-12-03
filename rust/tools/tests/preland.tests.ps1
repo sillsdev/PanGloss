@@ -24,6 +24,53 @@ Test-Case 'a gated check skips with the roots it watched, runs naming its trigge
     Assert-True $forced.Run 'a force reason must run the check with no changed path'
 }
 
+function Get-FakeToolTests { param([string[]]$Names = @('pg-a.tests.ps1', 'release-prepare.tests.ps1', 'release-tag.tests.ps1')) @($Names | ForEach-Object { [PSCustomObject]@{ Name = $_ } }) }
+
+Test-Case 'a Rust-only diff skips tool-tests; CI still runs them all' {
+    $d = Get-PrelandToolTestSelection -ChangedPaths @('rust/crates/pg-parse/src/lib.rs', 'docs/notes.md', 'CHANGELOG.md') -ToolTestFiles (Get-FakeToolTests)
+    Assert-False $d.Run 'a crate source change cannot break a tool script'
+    Assert-Equal 0 @($d.Files).Count
+    Assert-True ($d.Reason -match 'Windows job') 'the skip reason names the CI job that still runs them'
+}
+
+Test-Case 'a change to what a tool test reads runs tool-tests without the slow release scripts' {
+    foreach ($path in 'rust/tools/pg.ps1', '.github/workflows/rust-ci.yml', 'AGENTS.md', 'rust/Cargo.lock', 'rust/crates/pg-foma/tests/a.rs', 'rust/crates/pg-cli/Cargo.toml') {
+        $d = Get-PrelandToolTestSelection -ChangedPaths @($path) -ToolTestFiles (Get-FakeToolTests)
+        Assert-True $d.Run "$path must run tool-tests"
+        Assert-Equal 'pg-a.tests.ps1' (@($d.Files).Name -join ',') "$path must not pull the slow release scripts"
+        Assert-True ($d.Reason -match [regex]::Escape($path)) 'reason names the trigger'
+    }
+    Assert-False (Get-PrelandToolTestSelection -ChangedPaths @('rust/crates/pg-foma/src/lib.rs') -ToolTestFiles (Get-FakeToolTests)).Run 'crate src is not read by a tool test'
+}
+
+Test-Case 'release tooling and the shared harness bring the slow release scripts back; a force runs every script' {
+    foreach ($path in 'rust/tools/release.ps1', 'rust/tools/tests/release-tag.tests.ps1', 'rust/tools/tests/_release-fixture.ps1', 'rust/tools/tests/_test-harness.ps1') {
+        $d = Get-PrelandToolTestSelection -ChangedPaths @($path) -ToolTestFiles (Get-FakeToolTests)
+        Assert-Equal 3 @($d.Files).Count "$path must run every script"
+    }
+    $f = Get-PrelandToolTestSelection -ChangedPaths @() -ForceReason 'forced by -All' -ToolTestFiles (Get-FakeToolTests)
+    Assert-True ($f.Run -and @($f.Files).Count -eq 3) 'a force runs everything'
+}
+
+Test-Case 'every repo path a tool test script reads is covered by the tool-tests trigger list' {
+    $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
+    $reads = @()
+    foreach ($f in Get-ChildItem -Path $PSScriptRoot -Filter '*.ps1') {
+        $text = Get-Content -Raw -LiteralPath $f.FullName
+        foreach ($m in [regex]::Matches($text, 'Join-Path \$repoRoot ''([^'']+)''')) { $reads += $m.Groups[1].Value }
+        foreach ($m in [regex]::Matches($text, 'Join-Path \$PSScriptRoot ''(?:\.\.\\){3}([^'']+)''')) { $reads += $m.Groups[1].Value }
+        foreach ($m in [regex]::Matches($text, 'Join-Path \$PSScriptRoot ''(?:\.\.\\){2}(crates[^'']+)''')) { $reads += "rust\$($m.Groups[1].Value)" }
+    }
+    Assert-True ($reads.Count -ge 8) "the scan must find the scripts' repo reads (found $($reads.Count)); update this scan if the idiom changed"
+    foreach ($r in ($reads | Sort-Object -Unique)) {
+        $p = $r.Replace('\', '/')
+        # A bare directory read (a crate root) is covered through its manifest and tests tree.
+        $probe = if ([IO.Path]::GetExtension($p)) { $p } else { $p.TrimEnd('/') + '/Cargo.toml' }
+        $covered = (Test-PrelandPathTrigger -ChangedPaths @($probe) -Roots $script:PrelandToolTestRoots) -or ($probe -match $script:PrelandToolTestCratePattern)
+        Assert-True $covered "tool tests read '$p' but PrelandToolTestRoots does not cover it; add it so a change to it runs tool-tests"
+    }
+}
+
 Test-Case 'the scoreboard closure reaches the crates the gate observes and not unrelated ones' {
     $rust = (Resolve-Path "$PSScriptRoot\..\..").Path
     $repo = (Resolve-Path "$rust\..").Path
