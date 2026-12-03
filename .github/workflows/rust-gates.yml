@@ -262,7 +262,10 @@ jobs:
           tool: nextest@0.9.100
       - name: nextest (ci profile)
         working-directory: rust
-        run: cargo nextest run --profile ci --cargo-profile pg-test-opt --no-fail-fast --locked
+        run: |
+          # The conformance step grades the pangloss this run builds: it must be newer than this marker.
+          touch "$RUNNER_TEMP/nextest-started"
+          cargo nextest run --profile ci --cargo-profile pg-test-opt --no-fail-fast --locked
       # nextest does not run doctests.
       - name: doctests
         working-directory: rust
@@ -286,11 +289,14 @@ jobs:
         run: |
           # The binary is the one nextest built for pg-cli's own integration tests (CARGO_BIN_EXE_pangloss), in the
           # same profile and feature resolution; a separate `cargo build` recompiled the workspace (measured).
-          # A binary older than this checkout came from the restored cache, not from this commit: refuse it.
-          if [ ! -x "$PANGLOSS_BIN" ] || [ ! "$PANGLOSS_BIN" -nt rust/Cargo.lock ]; then
-            echo "::error::$PANGLOSS_BIN is missing or predates this checkout; nextest did not build pangloss for this commit, so conformance would grade a stale binary. Harness error, not a conformance regression."
+          # A binary not written after the nextest step started came from the restored cache, not from this commit: refuse it.
+          if [ ! -x "$PANGLOSS_BIN" ] || [ ! -e "$RUNNER_TEMP/nextest-started" ] || [ ! "$PANGLOSS_BIN" -nt "$RUNNER_TEMP/nextest-started" ]; then
+            echo "::error::$PANGLOSS_BIN is missing or was not built by this run's nextest step, so conformance would grade a stale binary. Harness error, not a conformance regression."
             exit 2
           fi
+          # Cargo unifies features across the whole nextest build, so this binary is not the shipped `-p pg-cli` build.
+          # Fail if the difference is anything but the known inert extras.
+          bash rust/tools/ci-feature-diff.sh
           set +e
           bash rust/tools/run-conformance.sh
           exit_code=$?

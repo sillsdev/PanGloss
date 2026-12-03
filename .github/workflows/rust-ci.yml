@@ -55,8 +55,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: |
-            rust/Cargo.lock
-            rust/tools/ci-conformance-needed.py
+            rust/
           sparse-checkout-cone-mode: false
       - id: filter
         shell: bash
@@ -134,6 +133,23 @@ jobs:
               esac
               if [[ "$windows" == true && "$fst" == true ]]; then break; fi
             done <<< "$files"
+          fi
+          # The path list above is hand-maintained, and in the queue Windows no longer runs on every group. So a
+          # group whose changed files (or their removed or added lines) mention a Windows- or Unix-only construct
+          # runs Windows too, whatever the paths say. Any error here runs Windows.
+          if [[ "$EVENT" == merge_group && "$windows" != true && "$code" == true && -n "$files" ]]; then
+            os_pattern='cfg\((not\()?(windows|unix|target_os|target_family)|cfg_attr\((windows|unix|target_os)|std::os::(unix|windows)|windows_sys|winapi|target_os *='
+            patches=$(gh api "repos/$REPO/compare/$MG_BASE...$MG_HEAD" --paginate --jq '.files[] | .patch // ""') || { echo "::warning::could not read the group patches; running Windows"; windows=true; patches=""; }
+            if [[ "$windows" != true ]] && grep -Eq -- "$os_pattern" <<< "$patches"; then
+              echo "windows: the group diff touches an OS-specific construct"; windows=true
+            fi
+            if [[ "$windows" != true ]]; then
+              while IFS= read -r f; do
+                if [[ "$f" == *.rs && -f "$f" ]] && grep -Eq -- "$os_pattern" "$f"; then
+                  echo "windows: $f mentions an OS-specific construct"; windows=true; break
+                fi
+              done <<< "$files"
+            fi
           fi
           # Conformance grades the `pangloss` binary: a pull request runs it when the diff reaches that binary's
           # crates (computed from Cargo.lock, not listed here) or the suite's inputs; the merge queue always does.
@@ -217,6 +233,7 @@ jobs:
     # list in full, runs it.
     if: ${{ !cancelled() && (needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.windows == 'true') }}
     # The Linux gates never compile cfg(windows) code; v0.8.0's Windows release build broke unseen.
+    # The same steps are in windows-gates.yml (nightly and release); keep them in step, including the pass counts.
     name: Windows clippy, build, tool + hard-link tests (required)
     runs-on: windows-latest
     timeout-minutes: 60
