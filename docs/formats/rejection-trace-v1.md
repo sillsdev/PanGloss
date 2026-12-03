@@ -18,7 +18,7 @@ the fixed-weight cost of the ordinary search is unavailable in that run.
 Run from the repository root with a built `pangloss` on PATH. The XML fixture is synthetic.
 
 ```sh
-grammar=rust/crates/pg-cli/tests/data/trace-family.xml
+grammar=rust/crates/pg-parse/tests/data/trace-family.xml
 scratch=$(mktemp -d)
 pangloss parse "$grammar" kib --trace-rejections "$scratch/accepted.jsonl"
 pangloss parse "$grammar" zzz --trace-rejections "$scratch/no-root.jsonl"

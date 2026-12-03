@@ -165,13 +165,7 @@ $script:PrelandConformanceCargoGateInputs = @('conformance.commit', 'conformance
 # Paths whose change can alter any crate's tests; the same list rust-ci.yml's windows/fst filters treat as global.
 $script:PrelandGlobalInputs = @('rust/Cargo.toml', 'rust/Cargo.lock', 'rust/rust-toolchain.toml', 'rust/.config/', '.cargo/', 'rust/.cargo/')
 # Fixture and data inputs the tests read, with the crates that read them (they also trigger conformance).
-$script:PrelandFixtureReaders = [ordered]@{
-    'samples/data/'             = @('pg-cli')
-    'conformance-staging/'      = @('pg-conformance-fixtures', 'pg-cli')
-    'docs/divergences/'         = @('pg-cli')
-    'docs/formats/'             = @('pg-cli')
-    'rust/tools/fixtures/'      = @('pg-cli')
-}
+$script:PrelandFixtureReaders = $script:FixtureReaders
 
 function Get-PrelandFocusedScope {
     <#

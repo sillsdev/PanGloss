@@ -1475,7 +1475,10 @@ mod tests {
     }
 
     fn load(name: &str) -> Grammar {
-        let path = format!("{}/../pg-cli/tests/data/{name}", env!("CARGO_MANIFEST_DIR"));
+        let path = format!(
+            "{}/../pg-parse/tests/data/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
         pg_grammar::load(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 

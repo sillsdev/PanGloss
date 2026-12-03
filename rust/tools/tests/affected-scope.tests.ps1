@@ -30,6 +30,15 @@ Test-Case 'docs, CI and tooling changes map to no crate' {
     Assert-Equal 0 $s.Changed.Count 'nothing to run'
 }
 
+Test-Case 'a fixture input maps to the crates that read it, from the one map preland also uses' {
+    $real = @('pg-cli', 'pg-ffi', 'pg-lexicon', 'pg-rules', 'pg-other') | ForEach-Object { New-Pkg $_ }
+    $s = Get-AffectedScope -ChangedPaths @('rust/tools/fixtures/supplied-lexicon-host-smoke.xml') -Packages $real
+    Assert-False $s.Global 'a fixture is not global'
+    Assert-Equal 'pg-cli,pg-ffi,pg-lexicon,pg-rules' ($s.Changed -join ',') 'readers of rust/tools/fixtures'
+    Assert-Equal 'pg-cli' ((Get-AffectedScope -ChangedPaths @('docs/formats/a.md') -Packages $real).Changed -join ',') 'docs/formats readers'
+    Assert-Equal 0 @((Get-AffectedScope -ChangedPaths @('rust/tools/pg.ps1') -Packages $real).Changed).Count 'other tooling stays inert'
+}
+
 Test-Case 'shared paths fall back to the full suite' {
     foreach ($path in @('rust/Cargo.toml', 'rust/Cargo.lock', 'rust/.config/nextest.toml', 'rust/rust-toolchain.toml',
             'conformance-staging/a/words.yaml', 'conformance.commit', 'rust/stray.rs')) {

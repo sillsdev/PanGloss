@@ -38,7 +38,7 @@ fn cli_json_equals_the_serialised_library_result() {
     std::fs::write(&ldml, LDML).unwrap();
     std::fs::write(&one, "kibes vem, zozozo kibes\n").unwrap();
     std::fs::write(&two, "kib qqqq").unwrap();
-    let grammar = data("trace-family.xml");
+    let grammar = data("../../../pg-parse/tests/data/trace-family.xml");
     let pack = format!("xx={}", grammar.display());
 
     let output = cli(&[
@@ -122,7 +122,10 @@ fn cli_max_alternatives_caps_a_hyphenated_occurrence_as_incomplete() {
     )
     .unwrap();
     std::fs::write(&text, "kib-vem-kib").unwrap();
-    let pack = format!("xx={}", data("trace-family.xml").display());
+    let pack = format!(
+        "xx={}",
+        data("../../../pg-parse/tests/data/trace-family.xml").display()
+    );
     let run = |extra: &[&str]| {
         let mut args: Vec<&std::ffi::OsStr> = vec![
             "--profile".as_ref(),

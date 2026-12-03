@@ -7,7 +7,7 @@ use pg_analyzer::{
 };
 use pg_parse::Morpher;
 
-const GRAMMAR: &str = include_str!("../../pg-cli/tests/data/trace-family.xml");
+const GRAMMAR: &str = include_str!("../../pg-parse/tests/data/trace-family.xml");
 const LDML: &str =
     "<ldml><characters><exemplarCharacters>[a-z]</exemplarCharacters></characters></ldml>";
 const AFF: &str = "SET UTF-8\nTRY esianrtolcdugmphbyfvkwzx\nBREAK 0\n";

@@ -295,7 +295,11 @@ fn failure_kind(r: &Value) -> &str {
 
 #[test]
 fn an_expected_sequence_that_parses_is_accepted_with_its_analysis() {
-    let r = answer_on("trace-family.xml", "kibes", &["--expect", "eKib,mrTense"]);
+    let r = answer_on(
+        "../../../pg-parse/tests/data/trace-family.xml",
+        "kibes",
+        &["--expect", "eKib,mrTense"],
+    );
     assert_eq!(r["result"], "accepted", "{r}");
     assert!(r["failure"].is_null() && r["stop"].is_null());
     assert_eq!(r["analysis"]["used"][0]["morpheme"], "eKib");
@@ -304,7 +308,11 @@ fn an_expected_sequence_that_parses_is_accepted_with_its_analysis() {
 
 #[test]
 fn a_surface_no_expected_sequence_produces_is_no_morph_match() {
-    let r = answer_on("trace-family.xml", "kibes", &["--expect", "eKib,mrPl"]);
+    let r = answer_on(
+        "../../../pg-parse/tests/data/trace-family.xml",
+        "kibes",
+        &["--expect", "eKib,mrPl"],
+    );
     assert_eq!(failure_kind(&r), "no_morph_match", "{r}");
     assert_eq!(r["failure"]["provenance"], "derived");
 }
@@ -312,7 +320,7 @@ fn a_surface_no_expected_sequence_produces_is_no_morph_match() {
 #[test]
 fn a_morpheme_co_occurrence_exclusion_is_an_adhoc_prohibition() {
     let r = answer_on(
-        "trace-family.xml",
+        "../../../pg-parse/tests/data/trace-family.xml",
         "kibuton",
         &["--expect", "eKib,mrPast2,mrPl"],
     );
@@ -348,7 +356,7 @@ fn a_morpheme_co_occurrence_exclusion_is_an_adhoc_prohibition() {
 #[test]
 fn a_failure_outside_the_named_kinds_is_unknown_with_a_stop_reason() {
     let r = answer_on(
-        "trace-family.xml",
+        "../../../pg-parse/tests/data/trace-family.xml",
         "toy",
         &["--expect", "eTay@aTayRestricted"],
     );
@@ -359,7 +367,11 @@ fn a_failure_outside_the_named_kinds_is_unknown_with_a_stop_reason() {
 
 #[test]
 fn a_candidate_with_no_lexical_entry_is_unknown_no_root() {
-    let r = answer_on("trace-family.xml", "es", &["--expect", "mrTense"]);
+    let r = answer_on(
+        "../../../pg-parse/tests/data/trace-family.xml",
+        "es",
+        &["--expect", "mrTense"],
+    );
     assert_eq!(r["result"], "unknown", "{r}");
     assert_eq!(r["stop"], "no_root");
 }
@@ -367,7 +379,7 @@ fn a_candidate_with_no_lexical_entry_is_unknown_no_root() {
 #[test]
 fn an_excluded_environment_names_the_actual_context() {
     let r = answer_on(
-        "why-not-environments.xml",
+        "../../../pg-parse/tests/data/why-not-environments.xml",
         "salk",
         &["--expect", "eSal,mrSufK"],
     );
@@ -385,7 +397,7 @@ fn an_excluded_environment_names_the_actual_context() {
     assert!(r["failure"]["object"]["guid"].is_null(), "{r}");
     assert!(r["failure"]["morphs"][0]["form_guid"].is_null(), "{r}");
     let ok = answer_on(
-        "why-not-environments.xml",
+        "../../../pg-parse/tests/data/why-not-environments.xml",
         "salt",
         &["--expect", "eSal,mrSufT"],
     );
@@ -395,14 +407,14 @@ fn an_excluded_environment_names_the_actual_context() {
 #[test]
 fn a_required_environment_the_context_does_not_meet_is_environment_unmet() {
     let r = answer_on(
-        "why-not-environments.xml",
+        "../../../pg-parse/tests/data/why-not-environments.xml",
         "monk",
         &["--expect", "eMon,mrSufK"],
     );
     assert_eq!(failure_kind(&r), "environment_unmet", "{r}");
     assert_eq!(r["failure"]["environment"]["allomorph_id"], "aMon");
     let ok = answer_on(
-        "why-not-environments.xml",
+        "../../../pg-parse/tests/data/why-not-environments.xml",
         "mont",
         &["--expect", "eMon,mrSufT"],
     );
@@ -412,7 +424,7 @@ fn a_required_environment_the_context_does_not_meet_is_environment_unmet() {
 #[test]
 fn a_suffix_the_word_does_not_end_in_is_no_morph_match() {
     let r = answer_on(
-        "why-not-environments.xml",
+        "../../../pg-parse/tests/data/why-not-environments.xml",
         "losk",
         &["--expect", "eLos,mrSufT"],
     );
@@ -473,7 +485,7 @@ fn the_suite_runner_writes_one_row_per_query_in_the_suite_shape() {
     .unwrap();
     let o = Command::new(BIN)
         .arg("why-not")
-        .arg(data("trace-family.xml"))
+        .arg(data("../../../pg-parse/tests/data/trace-family.xml"))
         .arg(&queries)
         .arg("--out")
         .arg(&out)
@@ -606,7 +618,11 @@ fn an_unfilled_required_slot_names_its_template_and_slot() {
 
 #[test]
 fn a_family_block_names_the_blocking_entry() {
-    let r = answer_on("trace-family.xml", "zodut", &["--expect", "eZod,mrPast2"]);
+    let r = answer_on(
+        "../../../pg-parse/tests/data/trace-family.xml",
+        "zodut",
+        &["--expect", "eZod,mrPast2"],
+    );
     assert_eq!(failure_kind(&r), "other_gate", "{r}");
     let f = &r["failure"];
     assert_eq!(f["gate"], "family_block");
@@ -797,7 +813,7 @@ fn two_candidates_are_ranked_and_the_furthest_is_marked_best() {
 fn suite_mode_refuses_json_and_expect_flags() {
     let o = Command::new(BIN)
         .arg("why-not")
-        .arg(data("trace-family.xml"))
+        .arg(data("../../../pg-parse/tests/data/trace-family.xml"))
         .args(["q.jsonl", "--out", "o.jsonl", "--json"])
         .output()
         .unwrap();
@@ -845,14 +861,18 @@ fn every_declared_kind_is_really_answered_and_the_rest_are_unknown() {
         .map(|k| k.as_str().unwrap().to_string())
         .collect();
     let seen = [
-        answer_on("trace-family.xml", "kibes", &["--expect", "eKib,mrPl"]),
         answer_on(
-            "why-not-environments.xml",
+            "../../../pg-parse/tests/data/trace-family.xml",
+            "kibes",
+            &["--expect", "eKib,mrPl"],
+        ),
+        answer_on(
+            "../../../pg-parse/tests/data/why-not-environments.xml",
             "salk",
             &["--expect", "eSal,mrSufK"],
         ),
         answer_on(
-            "trace-family.xml",
+            "../../../pg-parse/tests/data/trace-family.xml",
             "kibuton",
             &["--expect", "eKib,mrPast2,mrPl"],
         ),
@@ -892,7 +912,7 @@ fn assert_no_engine_ordinals(r: &Value) {
 #[test]
 fn an_environment_failure_names_its_allomorph_and_morpheme_by_grammar_xml_id() {
     let r = answer_on(
-        "why-not-environments.xml",
+        "../../../pg-parse/tests/data/why-not-environments.xml",
         "salk",
         &["--expect", "eSal,mrSufK"],
     );
@@ -932,7 +952,7 @@ fn an_allomorph_prohibition_names_both_allomorphs_and_a_typed_absent_rule() {
 #[test]
 fn a_morpheme_prohibition_names_both_morphemes_by_id_in_plain() {
     let r = answer_on(
-        "trace-family.xml",
+        "../../../pg-parse/tests/data/trace-family.xml",
         "kibuton",
         &["--expect", "eKib,mrPast2,mrPl"],
     );
@@ -948,7 +968,11 @@ fn a_morpheme_prohibition_names_both_morphemes_by_id_in_plain() {
 
 #[test]
 fn an_accepted_analysis_is_named_by_authored_ids_only() {
-    let r = answer_on("trace-family.xml", "kibes", &["--expect", "eKib,mrTense"]);
+    let r = answer_on(
+        "../../../pg-parse/tests/data/trace-family.xml",
+        "kibes",
+        &["--expect", "eKib,mrTense"],
+    );
     let a = &r["analysis"]["analysis"];
     assert_eq!(a["morphs"][0]["morpheme"], "eKib", "{r}");
     assert_eq!(a["morphs"][1]["morpheme"], "mrTense");
@@ -961,7 +985,11 @@ fn an_accepted_analysis_is_named_by_authored_ids_only() {
 
 #[test]
 fn a_no_morph_match_names_its_morphs_by_id() {
-    let r = answer_on("trace-family.xml", "kibes", &["--expect", "eKib,mrPl"]);
+    let r = answer_on(
+        "../../../pg-parse/tests/data/trace-family.xml",
+        "kibes",
+        &["--expect", "eKib,mrPl"],
+    );
     assert_eq!(r["failure"]["morphs"][0]["morpheme"], "eKib", "{r}");
     assert_eq!(r["failure"]["morphs"][1]["morpheme"], "mrPl");
     assert_no_engine_ordinals(&r);
@@ -969,12 +997,14 @@ fn a_no_morph_match_names_its_morphs_by_id() {
 
 #[test]
 fn a_guid_shaped_environment_id_authored_in_grammar_xml_is_not_reported_as_a_guid() {
-    let xml = std::fs::read_to_string(data("why-not-environments.xml"))
-        .unwrap()
-        .replace(
-            "<Environment>",
-            "<Environment id=\"3f2a1b4c-0000-4000-8000-000000000001\">",
-        );
+    let xml = std::fs::read_to_string(data(
+        "../../../pg-parse/tests/data/why-not-environments.xml",
+    ))
+    .unwrap()
+    .replace(
+        "<Environment>",
+        "<Environment id=\"3f2a1b4c-0000-4000-8000-000000000001\">",
+    );
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("g.xml");
     std::fs::write(&path, xml).unwrap();
