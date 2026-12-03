@@ -865,6 +865,7 @@ fn optimize(nfa: &Nfa, deterministic: bool, direction: Direction) -> Fst {
         min_hops_to_accept,
         max_hops_to_accept,
         group_close: std::sync::OnceLock::new(),
+        tail_loops: std::sync::OnceLock::new(),
     }
 }
 

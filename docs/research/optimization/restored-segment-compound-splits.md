@@ -153,3 +153,14 @@ Tags: MEASURED for #673 and both forms of D1, which were run; PROPOSED for D2, w
 - **D1r, the eligibility-restricted walk.** It kept only trie nodes with an eligible accept at or below them and answered splits without touching the per-word root cache. It was exact (the same argument and fuzz as D1c, plus a shadow comparison of 250,030 splits with 0 differences) and gained more (-20.4% on the variant sample, against -13.3%). It was not taken because it lost the cache hits: 111 of 491 base words and 108 of 491 variant words did more work, up to +13.3%, since each of its walks costs more than a root-cache hit. The landing checklist treats a filter that adds time where it cannot help as a blocker.
   - Restoring its gain without the regression needs its restricted answers kept across rule applications, for example as root-cache entries keyed by stratum, shape and requirement. That is a memo beyond the root-trie exception and needs owner approval. Not proposed.
   - Its code (an eligibility parameter on the walk, a pruned step, and a restricted accept read) was removed before landing; the commit `b5c4c6794` on the investigator's branch has the last form that had it, with `81dc8db86` before the cache was routed.
+
+## C1 tail cut-off (compound-tail-cutoff)
+
+- **Status:** in-progress (2026-12-03, PanGloss #789; draft PR). Replaces D2 for FieldWorks grammars, whose compound rule compiles to `[n0 ANY+][h0 ANY+]`; D2 stays proposed, not built, for other heads.
+- **Blowup it targets:** after the first member closes, each split walks the head to the end of the shape; on `ANY+` that walk has one possible answer. Census (temporary counter, work steps, Linux, provisional): tail pops are 57.5% of compound work on the 25 costliest sme words (6.15M of 10.70M) and 43.0% on the 500-word sample (10.75M of 24.98M, 12% of its 87.4M steps). Upper bound for D2 on the same runs: 65% and 54%. swh and tam: no compound traversal.
+- **Mechanism:** a non-start accepting state whose arcs are all self-loops with the same position-copying commands is a tail loop (`Fst::tail_loop`). With an end anchor, the traversal answers an instance popped there at p < n from a lazily filled right-to-left reachability array and emits the one result the walk would, without expanding it.
+- **Where in PanGloss:** `rust/crates/pg-fst/src/fst.rs` (`tail_loop`), `traverse.rs` (`TailReach`, the pop in `traverse_from`). In C#: `Fst.cs` Transduce traversal.
+- **Parity risk:** none by argument, the result list is the plain walk's: see `_briefs/pangloss/design-compound-head-table.md` and `tests/tail_cutoff.rs`. Work steps change; some words can cost a few units more.
+- **Memo/cache?** no. One `Vec<bool>` of n+1 per traversal and tail state, not retained.
+- **Issues:** sillsdev/PanGloss#789.
+- **Next step:** sweep and conformance (recorded in the PR).
