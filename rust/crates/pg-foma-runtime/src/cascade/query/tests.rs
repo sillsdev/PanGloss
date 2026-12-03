@@ -1,7 +1,6 @@
 //! Witnesses: a query stack built from source layers survives composition of untagged runs.
 use super::super::{
-    BuildMeter, Input, NfaBuilder, NfaLayer, Output, QueryAnswer, QueryCaps, ReduceCaps,
-    ScreenLayers, Tag, TokenSet,
+    BuildMeter, Input, NfaBuilder, NfaLayer, Output, QueryAnswer, QueryCaps, Tag, TokenSet,
 };
 use super::{with_query_screen, MarkSpec};
 fn layers() -> Vec<NfaLayer> {
