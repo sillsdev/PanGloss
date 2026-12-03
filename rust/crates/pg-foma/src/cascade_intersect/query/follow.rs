@@ -100,6 +100,17 @@ fn phon_rule_hits(r: &PhonRuleDef, hit: &dyn Fn(&SimpleContext) -> bool) -> bool
     }
 }
 
+/// Whether two natural classes share a non-empty name, the key environment tokens resolve a class by.
+pub(super) fn class_names_collide(g: &Grammar) -> bool {
+    let mut seen = BTreeSet::new();
+    g.class_names_collide
+        || g.natural_classes
+            .iter()
+            .filter_map(|c| c.name.as_deref())
+            .filter(|n| !n.is_empty())
+            .any(|n| !seen.insert(n))
+}
+
 /// Everything that names a natural class in one of `classes` (indices into `natural_classes`): entry and affix allomorph environments, affix and compounding patterns and outputs, and phonological rules.
 pub(super) fn class_referrers(g: &Grammar, classes: &[u32]) -> Referrers {
     let hit = |sc: &SimpleContext| classes.contains(&sc.nat_class.0);
@@ -168,9 +179,14 @@ pub(super) fn environment_referrers(g: &Grammar, id: &str) -> (Referrers, usize)
         };
         let n = allomorphs
             .iter()
-            .flat_map(|a| a.environments.iter())
-            .filter(|env| environment_matches(env, id))
-            .count();
+            .map(|a| {
+                a.environments
+                    .iter()
+                    .filter(|env| environment_matches(env, id))
+                    .count()
+                    + a.env_guids.iter().filter(|g| g.as_str() == id).count()
+            })
+            .sum::<usize>();
         if n > 0 {
             matched += n;
             out.rules.insert(i as u32);

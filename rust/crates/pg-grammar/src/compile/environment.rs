@@ -137,33 +137,56 @@ pub(crate) fn record_unattempted(snapshot: &pg_snapshot::Snapshot, ctx: &Ctx) {
     }
 }
 
-/// Environment GUIDs an allomorph names, as environment or position, that no allomorph of the built grammar carries as an `EnvironmentDef::source`: whatever the compiler did with them, no environment object stands for them.
+/// Environment GUIDs that some allomorph names, as environment or position, without a built allomorph pass from that allomorph carrying them: whatever the compiler did with the pair, no environment object stands for it.
 pub(crate) fn unplaced_environments(
     snapshot: &pg_snapshot::Snapshot,
     grammar: &crate::model::Grammar,
 ) -> std::collections::BTreeSet<String> {
-    let placed: std::collections::BTreeSet<&str> = grammar
-        .entries
+    let mut placed: std::collections::BTreeSet<(String, String)> =
+        std::collections::BTreeSet::new();
+    let mut place = |id: crate::model::AllomorphId, envs: Vec<String>| {
+        let Some(source) = grammar.allomorph_sources.get(id.0 as usize) else {
+            return;
+        };
+        for form in source.form_guids.iter().flatten() {
+            for env in &envs {
+                placed.insert((form.clone(), env.clone()));
+            }
+        }
+    };
+    let sourced = |defs: &[crate::model::EnvironmentDef]| -> Vec<String> {
+        defs.iter()
+            .filter_map(|env| env.source.as_ref()?.guid.clone())
+            .collect()
+    };
+    for entry in &grammar.entries {
+        for a in &entry.allomorphs {
+            place(a.id, sourced(&a.environments));
+        }
+    }
+    for a in grammar
+        .mrules
         .iter()
-        .flat_map(|e| e.allomorphs.iter().flat_map(|a| a.environments.iter()))
-        .chain(
-            grammar
-                .mrules
-                .iter()
-                .filter_map(|r| r.affix_allomorphs())
-                .flatten()
-                .flat_map(|a| a.environments.iter()),
-        )
-        .filter_map(|env| env.source.as_ref()?.guid.as_deref())
-        .collect();
+        .filter_map(|r| r.affix_allomorphs())
+        .flatten()
+    {
+        let mut envs = sourced(&a.environments);
+        envs.extend(a.env_guids.iter().cloned());
+        place(a.id, envs);
+    }
     snapshot
         .lexicon
         .entries
         .iter()
         .flat_map(|entry| entry.allomorphs.iter())
-        .flat_map(|a| a.environments.iter().chain(&a.positions))
-        .filter(|guid| !placed.contains(guid.as_str()))
-        .cloned()
+        .flat_map(|a| {
+            a.environments
+                .iter()
+                .chain(&a.positions)
+                .map(move |env| (a.guid.as_str(), env))
+        })
+        .filter(|(form, env)| !placed.contains(&((*form).to_string(), (*env).clone())))
+        .map(|(_, env)| env.clone())
         .collect()
 }
 

@@ -458,15 +458,11 @@ fn a_fwdata_environment_or_class_used_by_an_affix_allomorph_marks_the_word_that_
         json!([
             {"name": "vowel-env", "objects": [obj("environment", ENV_AFTER_VOWEL)]},
             {"name": "class", "objects": [obj("natural-class", CLASS_V)]},
-            {"name": "dropped-env", "objects": [obj("environment", ENV_BEFORE_D)]},
+            {"name": "before-d", "objects": [obj("environment", ENV_BEFORE_D)]},
         ]),
     );
-    // the compiler builds no allomorph pass for `beforeD`, so nothing in the grammar stands for it: refused, never "no"
-    let dropped = query_summary(&summary, "dropped-env");
-    assert_eq!(dropped["status"], "refused", "{dropped}");
-    assert_eq!(dropped["code"], "mark.reference-unresolved", "{dropped}");
-    assert_eq!(rows[0]["queries"]["dropped-env"], "undecided");
-    for name in ["vowel-env", "class"] {
+    // `beforeD` is `/_d` on a prefix: its right side is built into the pattern, not into an `EnvironmentDef`
+    for name in ["vowel-env", "class", "before-d"] {
         let q = query_summary(&summary, name);
         assert_eq!(q["status"], "followed", "{name}: {q}");
         assert!(q["expands"]["rules"].as_u64().unwrap() > 0, "{name}: {q}");

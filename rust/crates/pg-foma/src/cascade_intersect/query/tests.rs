@@ -893,6 +893,24 @@ mod follow_refs {
     }
 
     #[test]
+    fn classes_that_share_a_name_are_refused_by_name_because_a_by_name_reference_can_move() {
+        let mut g = grammar(false);
+        let a = with_class(&mut g, "nc-a");
+        let b = with_class(&mut g, "nc-b");
+        let q = resolved(&g, "natural-class", "nc-a");
+        assert_eq!(q.status, MemberStatus::Followed);
+        g.natural_classes[a as usize].name = Some("V".into());
+        g.natural_classes[b as usize].name = Some("V".into());
+        for id in ["nc-a", "nc-b"] {
+            let q = resolved(&g, "natural-class", id);
+            assert_eq!(
+                (q.status, q.code),
+                (MemberStatus::Refused, Some(REFERENCE_UNRESOLVED))
+            );
+        }
+    }
+
+    #[test]
     fn an_unknown_class_is_refused_unless_flagged_and_a_class_id_under_another_kind_is_a_mismatch()
     {
         let mut g = grammar(false);

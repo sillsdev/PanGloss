@@ -92,7 +92,7 @@ are bounded (1 GiB, twelve bytes per row and query: about 89 followed queries pe
 | `compound-default` | none; an `id` is `mark.unexpected-id` | both synthesised default compounding rules |
 | `phon-rule` | phonological rule id | refused: `mark.unfollowable.phon-rule` (until #728) |
 | `natural-class` | PhNaturalClass GUID | every entry and morphological rule with a class reference in an allomorph environment, an affix or compounding input pattern or an output context (nested contexts included) |
-| `environment` | PhEnvironment GUID | the owners (entries, affix rules) of every allomorph environment built from that GUID |
+| `environment` | PhEnvironment GUID | the owners (entries, affix and clitic rules) of every built pass from that GUID, whichever side of the environment became an `EnvironmentDef` and whichever went into the input pattern (a suffix's left side, a prefix's right side, an infix position, a circumfix's inner sides) |
 | `feature` | MPR feature GUID (exception feature, inflection class, entry inflection type), or syntactic feature or value GUID | MPR: every entry, affix allomorph and compounding rule or subrule whose required, excluded, output or entry set holds the bit. Syntactic: every entry, rule, allomorph and compounding rule whose feature structure names the feature (nested included), the entries and rules that use a stem name whose regions name it, and rules that list it as obligatory |
 
 Ids resolve through the source GUIDs the compiler keeps (`LexEntryDef.source_guid`,
@@ -121,8 +121,13 @@ with a default value. Further refusals by name:
   optional slot can accept a bare stem that uses none of the template's rules.
 
 A present object no referrer names is followed with an empty mark (every row `no`): nothing in the grammar uses it.
-An object absent from the grammar is `mayBeAbsent` territory as for every kind (a class no construct names is
-compacted away by the compiler and is absent).
+An object absent from the grammar is `mayBeAbsent` territory as for every kind: an id that matches nothing is
+`mark.unknown-id` unless flagged (the compiler compacts away only unnamed classes, so a named class nothing uses is
+present and followed with an empty mark).
+
+Two classes that share a name are `mark.reference-unresolved` for `natural-class`: environment tokens and affix
+patterns resolve a class by name, the first of equal names winning, so an edit can move a reference to a class that
+was not queried.
 
 Kinds PanGloss knows and does not follow answer `mark.unfollowable.<name>`: `template` and `slot`
 (`template-structure`), `stratum`, `character-table` and `phoneme` (`alphabet`), `category` and

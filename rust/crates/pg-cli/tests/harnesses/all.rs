@@ -52,6 +52,9 @@ mod result_cache_cli;
 #[path = "../rule_costs_cli.rs"]
 mod rule_costs_cli;
 #[cfg(feature = "foma-tools")]
+#[path = "../screen_affected_mutation.rs"]
+mod screen_affected_mutation;
+#[cfg(feature = "foma-tools")]
 #[path = "../screen_cli.rs"]
 mod screen_cli;
 #[cfg(feature = "foma-tools")]

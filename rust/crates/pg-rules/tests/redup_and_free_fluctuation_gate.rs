@@ -87,6 +87,7 @@ fn allomorph(
     redup_hint: ReduplicationHint,
 ) -> AffixAllomorphDef {
     AffixAllomorphDef {
+        env_guids: Vec::new(),
         xml_key: String::new(),
         id: AllomorphId(id),
         environments: vec![],

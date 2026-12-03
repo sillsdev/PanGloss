@@ -849,6 +849,7 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
         skipped_allomorph_parts: ro_dropped_parts,
         rejected_kinds: Default::default(),
         unplaced_environments: Default::default(),
+        class_names_collide: false,
         mrules: acc.mrules,
         templates: acc.templates,
         entries: acc.entries,
@@ -2105,6 +2106,7 @@ fn load_affix_allomorph(
     let rhs = load_morph_rhs(output, &vars, &part_names, default_table, ro)?;
 
     Ok(AffixAllomorphDef {
+        env_guids: Vec::new(),
         id: allo_id,
         xml_key: sub.attr("id").unwrap_or("").to_string(),
         environments,

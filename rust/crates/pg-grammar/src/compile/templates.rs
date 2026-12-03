@@ -451,6 +451,7 @@ fn build_null_affix_rule(
 
     let xml_key = acc.snapshot_allomorph_key(&format!("null-affix#{}", it.guid));
     let allo = crate::model::AffixAllomorphDef {
+        env_guids: Vec::new(),
         id: allo_id,
         xml_key,
         environments: Vec::new(),

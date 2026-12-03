@@ -341,6 +341,10 @@ fn follow_reference(
     }
     let (referrers, matched) = match kind {
         KIND_NATURAL_CLASS => {
+            // Environment tokens and affix patterns resolve a class by its name, the first of equal names winning: with a shared name an edit can move a reference to a class that was not queried.
+            if follow::class_names_collide(g) {
+                return Err(REFERENCE_UNRESOLVED);
+            }
             let classes: Vec<u32> = g
                 .natural_classes
                 .iter()
