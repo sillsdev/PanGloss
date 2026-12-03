@@ -238,10 +238,10 @@ fn assert_code_on_every_surface(
     item
 }
 
-/// motif-cli item 5: the `could not be segmented with this project's phonemes` finding (a `warning:` line when the load proceeds) is one code in grammar-health and `--diagnostics-out`; a load it refuses carries it in the compile-error report.
+/// motif-cli item 5: the `could not be segmented with this project's phonemes` finding (a `warning:` line, since the load proceeds) is one code in grammar-health, serve and `--diagnostics-out`.
 #[test]
 fn an_unsegmentable_allomorph_is_grammar_allomorph_unsegmentable() {
-    // A second allomorph whose form holds a control character: the load is refused, and the finding keeps its code in the compile-error report.
+    // A second allomorph whose form holds a control character: the allomorph is dropped, the load proceeds, and the finding keeps its code on every surface.
     let mut snapshot = snapshot(vec![marker("bd-plus")]);
     let mut bad = snapshot.lexicon.entries[0].allomorphs[0].clone();
     bad.guid = "allo-bad".to_string();
@@ -251,7 +251,7 @@ fn an_unsegmentable_allomorph_is_grammar_allomorph_unsegmentable() {
         &snapshot,
         "grammar.allomorph.unsegmentable",
         "could not be segmented with this project's phonemes:",
-        true,
+        false,
     );
     assert!(
         item["subjects"]
