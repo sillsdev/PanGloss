@@ -206,8 +206,8 @@ jobs:
   # One job for the three cheap lint gates: they shared a checkout, toolchain and rust-cache restore
   # three times over. Each step still runs when an earlier one failed, so a single run reports every
   # lint failure, as the three jobs did.
-  lint:
-    name: lint
+  lint-run:
+    name: lint (run)
     needs: preflight
     if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_lint }}
     runs-on: ubuntu-latest
@@ -260,6 +260,29 @@ jobs:
         run: |
           cargo fetch --locked --manifest-path rust/Cargo.toml
           pwsh -NoProfile -File rust/tools/third-party-notices.ps1 -Mode Check
+
+  # The required check "lint". The steps run in lint-run; this aggregate always reports, so a lint skipped by the
+  # preflight (docs-only, a mapped diff) passes with a log line naming the rule, never as a bare skipped job.
+  lint:
+    name: lint
+    needs: lint-run
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: lint passed, or was skipped by a named rule
+        env:
+          SELECTED: ${{ inputs.run_gates && inputs.run_lint }}
+          REASON: ${{ inputs.skip_reason }}
+          RESULT: ${{ needs.lint-run.result }}
+        run: |
+          if [ "$SELECTED" != true ]; then
+            echo "skipped: lint (${REASON:-not selected for this run}); lint (run): $RESULT"
+            [ "$RESULT" = skipped ]
+            exit
+          fi
+          echo "lint (run): $RESULT"
+          [ "$RESULT" = success ]
 
   # build + test and FST do not wait for lint: lint is about 2 minutes of the critical path, and the
   # repository is public, so the runner minutes a failed lint wastes cost nothing. A needs list cannot
