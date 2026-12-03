@@ -299,6 +299,24 @@ impl std::hash::Hash for RegKey {
     }
 }
 
+/// Work lists one `run` reuses for every start position instead of allocating them anew.
+struct Scratch {
+    stack: Vec<Inst>,
+    /// Drained after all optional successors of one arc have been evaluated.
+    continuations: Vec<Inst>,
+    seen: Seen,
+}
+
+impl Default for Scratch {
+    fn default() -> Self {
+        Scratch {
+            stack: Vec::new(),
+            continuations: Vec::new(),
+            seen: Seen::new(),
+        }
+    }
+}
+
 /// Outcome of `Seen::insert`.
 enum Insert {
     Present,
@@ -313,6 +331,17 @@ impl Seen {
         Seen::Small {
             set: HashSet::default(),
             charge: RetainedCharge(0),
+        }
+    }
+
+    /// Empty, as `Seen::new()` would be, keeping a small set's table for reuse: its retained charge is returned now.
+    fn reset(&mut self) {
+        match self {
+            Seen::Small { set, charge } => {
+                set.clear();
+                *charge = RetainedCharge(0);
+            }
+            Seen::Large(_) => *self = Seen::new(),
         }
     }
 
@@ -903,10 +932,17 @@ impl<'f> Transduce<'f> {
         }
         let next_ann = self.next_ann_pos(ann_index);
         pg_cost::add_registers(registers.len());
-        let mut packed = registers.to_vec();
         let fin = &self.fst.commands[meta.fin_lo as usize..meta.fin_hi as usize];
-        Self::execute_commands(&mut packed, fin, Packed::UNSET, Packed::UNSET);
-        let match_registers: Vec<Register> = packed.iter().map(|r| r.unpack()).collect();
+        // The finisher commands write a private copy; with none, the live registers are read as they are, and with some the copy stays on the stack unless the automaton has an unusually large register file.
+        let mut packed: smallvec::SmallVec<[Packed; 32]> = smallvec::SmallVec::new();
+        let finished: &[Packed] = if fin.is_empty() {
+            registers
+        } else {
+            packed.extend_from_slice(registers);
+            Self::execute_commands(&mut packed, fin, Packed::UNSET, Packed::UNSET);
+            &packed
+        };
+        let match_registers: Vec<Register> = finished.iter().map(|r| r.unpack()).collect();
 
         let infos = &self.fst.accept_infos[meta.accept_lo as usize..meta.accept_hi as usize];
         if infos.is_empty() {
@@ -919,14 +955,24 @@ impl<'f> Transduce<'f> {
                 order: cur_results.len(),
             });
         } else {
-            for info in infos {
+            // Each info needs its own copy of the registers; the last one takes the original.
+            let mut match_registers = Some(match_registers);
+            for (k, info) in infos.iter().enumerate() {
                 if !crate::work::consume() {
                     return;
                 }
-                pg_cost::add_registers(match_registers.len());
+                let mine = if k + 1 == infos.len() {
+                    match_registers.take().expect("kept for the last info")
+                } else {
+                    match_registers
+                        .as_ref()
+                        .expect("kept until the last info")
+                        .clone()
+                };
+                pg_cost::add_registers(mine.len());
                 cur_results.push(FstResult {
                     id: info.id.clone(),
-                    registers: match_registers.clone(),
+                    registers: mine,
                     priority: info.priority,
                     is_lazy: false,
                     next_ann,
@@ -1028,11 +1074,11 @@ impl<'f> Transduce<'f> {
         registers: &mut [Packed],
         cmds: &[Cmd],
         init_anns: &mut InitAnns,
-    ) -> Vec<Inst> {
+        insts: &mut Vec<Inst>,
+    ) {
         if !crate::work::consume() {
-            return Vec::new();
+            return;
         }
-        let mut insts: Vec<Inst> = Vec::new();
         let offset = self.ann_start(*ann_index);
 
         if self.start_anchor && self.seg(*ann_index).optional {
@@ -1041,7 +1087,7 @@ impl<'f> Transduce<'f> {
                 pg_cost::add_registers(registers.len());
                 let mut regs = registers.to_vec();
                 let mut ni = next_index;
-                insts.extend(self.initialize(&mut ni, &mut regs, cmds, init_anns));
+                self.initialize(&mut ni, &mut regs, cmds, init_anns, insts);
             }
         }
 
@@ -1059,7 +1105,6 @@ impl<'f> Transduce<'f> {
             init_anns.insert(*ann_index);
         }
         *ann_index += 1;
-        insts
     }
 
     fn check_accepting_start_state(
@@ -1085,13 +1130,19 @@ impl<'f> Transduce<'f> {
         init_registers: &mut [Packed],
         cmds: &[Cmd],
         init_anns: &mut InitAnns,
+        scratch: &mut Scratch,
     ) -> Vec<FstResult> {
         let deterministic = self.fst.is_deterministic();
-        let seeds = self.initialize(ann_index, init_registers, cmds, init_anns);
-        let mut stack: Vec<Inst> = seeds;
+        // The work lists are the run's scratch: emptied here (an earlier start position may have returned early), refilled below, never read across start positions.
+        let Scratch {
+            stack,
+            continuations,
+            seen,
+        } = scratch;
+        stack.clear();
+        continuations.clear();
+        self.initialize(ann_index, init_registers, cmds, init_anns, stack);
         let mut cur_results: Vec<FstResult> = Vec::new();
-        // Reuse storage across arcs, draining only after all optional successors have been evaluated.
-        let mut continuations = Vec::new();
 
         if deterministic {
             let __o2_det_start = profile::start();
@@ -1107,7 +1158,7 @@ impl<'f> Transduce<'f> {
                     }
                     if self.check_input_match(arc, inst.ann_index) {
                         let ctx = self.arc_ctx(inst.ann_index, arc_index);
-                        self.advance(inst, arc, ctx, false, &mut cur_results, &mut continuations);
+                        self.advance(inst, arc, ctx, false, &mut cur_results, continuations);
                         for ni in continuations.drain(..) {
                             stack.push(ni);
                         }
@@ -1126,7 +1177,8 @@ impl<'f> Transduce<'f> {
             let n = self.n();
             let fst_states = self.fst.states.len();
             let slots = self.fst.register_count() as usize * 2;
-            let mut traversed = Seen::new();
+            seen.reset();
+            let traversed = &mut *seen;
             let min_hops = self.fst.min_hops_to_accept();
             // Under an end anchor every required segment still ahead costs one more arc.
             let max_hops = self.fst.max_hops_to_accept();
@@ -1162,7 +1214,7 @@ impl<'f> Transduce<'f> {
                             ctx,
                             false,
                             &mut cur_results,
-                            &mut continuations,
+                            continuations,
                         );
                         for mut new_inst in continuations.drain(..) {
                             let parent = inst.record.map(|r| (r, &*inst.registers));
@@ -1181,6 +1233,8 @@ impl<'f> Transduce<'f> {
             if let Some(start) = __o2_nondet_start {
                 profile::record_nondet(start.elapsed().as_nanos(), traversed.len());
             }
+            // The visited set's charge is returned when the traversal ends, as before; only its table is kept for the next start position.
+            traversed.reset();
         }
 
         self.check_accepting_start_state(init_anns, init_registers, &mut cur_results);
@@ -1206,26 +1260,36 @@ impl<'f> Transduce<'f> {
         let mut result_list: Vec<FstResult> = Vec::new();
         let mut init_anns = InitAnns::default();
         let mut ann_index = 0usize;
+        let mut scratch = Scratch::default();
+        let mut init_registers = vec![Packed::UNSET; reg_slots];
+        // The non-position initializer commands do not depend on the start position.
+        let cmds: Vec<Cmd> = self
+            .fst
+            .initializers
+            .iter()
+            .filter(|cmd| cmd.dest != 0)
+            .copied()
+            .collect();
 
         while ann_index < self.n() {
             if !crate::work::consume() {
                 return Vec::new();
             }
             pg_cost::add_registers(reg_slots);
-            let mut init_registers = vec![Packed::UNSET; reg_slots];
+            init_registers.fill(Packed::UNSET);
             let offset = self.ann_start(ann_index);
             // initializers: dest==0 set directly; others -> cmds (Fst.cs:376-387).
-            let mut cmds: Vec<Cmd> = Vec::new();
-            for cmd in &self.fst.initializers {
-                if cmd.dest == 0 {
-                    init_registers[0] = Packed::at(offset, true);
-                } else {
-                    cmds.push(*cmd);
-                }
+            if self.fst.initializers.iter().any(|cmd| cmd.dest == 0) {
+                init_registers[0] = Packed::at(offset, true);
             }
 
-            let mut cur =
-                self.traverse_from(&mut ann_index, &mut init_registers, &cmds, &mut init_anns);
+            let mut cur = self.traverse_from(
+                &mut ann_index,
+                &mut init_registers,
+                &cmds,
+                &mut init_anns,
+                &mut scratch,
+            );
             if crate::work::stopped() {
                 return Vec::new();
             }
