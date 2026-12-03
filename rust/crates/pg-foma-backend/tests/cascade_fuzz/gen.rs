@@ -1348,21 +1348,6 @@ impl Builder<'_> {
             specs[i].order = *order;
         }
         for spec in &mut specs {
-            // A simultaneous multi-token substitution is the overlapping focus the backend refuses by name (#753): the generator draws it only as the refusal shape, so the drawn rule goes iterative and a single-token rule carries the simultaneous mode.
-            if spec.kind == Kind::Substitute
-                && spec.focus == Focus::Multi
-                && spec.order == Order::Simultaneous
-            {
-                spec.order = Order::LeftToRight;
-            }
-        }
-        if w(self, Feature::ModeSimultaneous)
-            && !specs.iter().any(|s| s.order == Order::Simultaneous)
-        {
-            specs.push(new_spec(Kind::Substitute));
-            specs.last_mut().expect("just pushed").order = Order::Simultaneous;
-        }
-        for spec in &mut specs {
             // The multi-token deletion is the iterative shape; a simultaneous one is the refused overlapping focus the substitution already covers.
             if spec.kind == Kind::Delete
                 && spec.focus == Focus::Multi
