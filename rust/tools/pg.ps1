@@ -347,7 +347,7 @@ if ($Mode -eq 'new-worktree') {
     $meta = Write-WorktreeMeta -RepoRoot $newRoot -RequestedRevision $Base -ResolvedObjectId $resolved -Branch $Branch
     Write-Host "[pg] recorded base in $(Get-WorktreeMetaPath -RepoRoot $newRoot)" -ForegroundColor Green
     Write-Host "[pg] requested '$($meta.requested_revision)' -> resolved $($meta.resolved_object_id)" -ForegroundColor DarkGray
-    Write-Host '[pg] NOTE: private corpora under samples/data/ are gitignored and are NOT copied into a new worktree. Corpus-backed suites there will refuse under -Mode corpus-test until you populate it or set PANGLOSS_CORPUS_ROOT.' -ForegroundColor Yellow
+    Write-Host '[pg] NOTE: private corpora under samples/data/ are gitignored and are NOT copied into a new worktree. Corpus-backed suites read the shared corpus root (PANGLOSS_CORPUS_ROOT, else ~/.cache/pangloss/corpus; see docs/design/shared-corpus.md) and refuse under -Mode corpus-test until it is populated.' -ForegroundColor Yellow
 
     # Born ready: fetches the suite now rather than leaving every fresh worktree to fail it later.
     $conformanceResult = Sync-ConformanceSuite -RepoRoot $newRoot
@@ -723,7 +723,7 @@ if ($HygieneBootstrap) {
 if ($Mode -eq 'corpus-test' -and -not $corpusState.Ok) {
     Write-Host '[pg] corpus-test refused BEFORE starting cargo -- required corpus file(s) missing:' -ForegroundColor Red
     foreach ($m in $corpusState.Missing) { Write-Host "  $m" -ForegroundColor Red }
-    Write-Host "[pg] recovery: populate $($corpusState.CorpusRoot), or point PANGLOSS_CORPUS_ROOT at a populated corpus root." -ForegroundColor Yellow
+    Write-Host "[pg] recovery: $(Get-CorpusPopulateHint -CorpusRoot $corpusState.CorpusRoot)" -ForegroundColor Yellow
     exit $script:ExitCodeMissingCorpus
 }
 

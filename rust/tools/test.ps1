@@ -6,7 +6,7 @@
   its own long-standing parameter names into a `pg.ps1 -Mode test` call, so existing callers keep
   working unchanged.
 
-  For corpus-backed suites (anything gated on samples/data/), use
+  For corpus-backed suites (anything gated on the shared corpus root, docs/design/shared-corpus.md), use
   `rust\tools\pg.ps1 -Mode corpus-test` directly instead -- that mode validates every required
   corpus file before Cargo starts, runs ignored tests (every corpus gate is #[ignore]d precisely
   because it needs the private corpus), and fails a run that records zero executed corpus cases.

@@ -3,10 +3,10 @@
     "Declares every PRIVATE corpus input this repository's tests depend on. Contains NO corpus",
     "content -- only names, relative paths, purpose, and which tests require them.",
     "",
-    "Why this file exists: the real-language inputs under samples/data/ are intentionally",
+    "Why this file exists: the real-language inputs under the shared corpus root (docs/design/shared-corpus.md) are intentionally",
     "untracked, and many corpus-dependent tests are #[ignore]d with a skip-if-absent guard. That",
     "combination is a false-success path -- a worktree can report that it ran the corpus suite",
-    "while testing no corpus data at all. Observed: a fresh agent worktree has no samples/data/,",
+    "while testing no corpus data at all. Observed: a fresh agent worktree had no private corpus of its own,",
     "so every such test returned success having measured nothing.",
     "",
     "Contract: `pg.ps1 -Mode corpus-test` validates every required path in this manifest BEFORE",
@@ -21,7 +21,6 @@
     "repository's history, so a fail-closed contract named a gate that could never run."
   ],
   "schema_version": 1,
-  "corpus_root": "samples/data",
   "corpora": [
     {
       "logical_name": "indonesian",
