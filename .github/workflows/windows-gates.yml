@@ -1,8 +1,8 @@
 name: Windows gates
 
 # The Windows clippy, release build, PowerShell tool tests and file-semantics tests, as a reusable workflow. Used by
-# nightly.yml (full run on main) and release.yml (when the merge queue skipped Windows for the release commit).
-# The `windows` job in rust-ci.yml has the same steps inline; keep the three in step (a follow-up extracts it there too).
+# rust-ci.yml (pull requests and the merge queue, path-filtered), nightly.yml (full run on main) and release.yml
+# (when the merge queue skipped Windows for the release commit).
 
 on:
   workflow_call:

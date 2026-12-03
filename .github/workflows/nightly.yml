@@ -121,7 +121,7 @@ jobs:
       timeout_minutes: 120
 
   windows:
-    # Steps live in windows-gates.yml; rust-ci.yml's `windows` job has the same steps inline.
+    # Steps live in windows-gates.yml (shared with rust-ci.yml and release.yml).
     name: Windows
     if: ${{ github.repository == 'sillsdev/PanGloss' }}
     uses: ./.github/workflows/windows-gates.yml
