@@ -10,18 +10,6 @@ use pg_conformance_fixtures::{
 };
 use pg_parse::Morpher;
 
-/// Reference-defect rows (`case word`, issue) PanGloss does not yet answer as intended; each is a known gap that fails the gate once graded, so an entry cannot go stale. The fixing PR removes its entries.
-const PENDING_REFERENCE_DEFECT_ROWS: &[(&str, &str)] = &[
-    (
-        "edge-cases/metathesis-middle-context-boundary-right-to-left tps",
-        "sillsdev/PanGloss#769",
-    ),
-    (
-        "edge-cases/metathesis-middle-context-boundary-right-to-left tp+s",
-        "sillsdev/PanGloss#769",
-    ),
-];
-
 /// Lexical entries looked up while analysing `word`, by authored id.
 fn looked_up_entries(grammar: &pg_grammar_model::model::Grammar, word: &str) -> Vec<String> {
     let morpher = Morpher::new(grammar, usize::MAX);
@@ -283,9 +271,16 @@ fn staged_fixtures_have_upstream_pr_or_not_producible_reason() {
     );
 }
 
-/// Every discovered fixture's `words.yaml` replayed against `pg_parse::Morpher`; pathological/crash-pinning fixtures are skipped since a crash fixture has no signature to diff against.
-#[test]
-fn all_discovered_fixtures_match_oracle() {
+/// What one replay of every discovered fixture found.
+struct GateRun {
+    mismatches: Vec<String>,
+    ungraded: Vec<String>,
+    stale: Vec<(String, String, &'static str)>,
+}
+
+/// Replays every discovered fixture against `pg_parse::Morpher` and grades the suite's mismatches against `reference_defects`; pathological/crash-pinning fixtures are skipped since a crash fixture has no signature to diff against.
+#[allow(clippy::print_stderr)]
+fn run_gate(reference_defects: &[pg_conformance_fixtures::ReferenceDefectRow]) -> GateRun {
     let fixtures = discover();
     assert!(
         !fixtures.is_empty(),
@@ -294,8 +289,6 @@ fn all_discovered_fixtures_match_oracle() {
     );
 
     let expectations = recorded_pangloss_expectations();
-    let reference_defects =
-        suite_reference_defect_rows().unwrap_or_else(|e| panic!("suite status.yaml: {e}"));
     let mut used = vec![false; expectations.len()];
     let mut graded = vec![false; reference_defects.len()];
     let mut replayed_cases = std::collections::BTreeSet::new();
@@ -320,7 +313,7 @@ fn all_discovered_fixtures_match_oracle() {
             }
             for mismatch in &run.replay.mismatches {
                 let defect_row = (f.root == Root::Machine)
-                    .then(|| reference_defect_row_for(&reference_defects, &fixture_id, mismatch))
+                    .then(|| reference_defect_row_for(reference_defects, &fixture_id, mismatch))
                     .flatten();
                 if let Some(i) = defect_row {
                     graded[i] = true;
@@ -356,39 +349,65 @@ fn all_discovered_fixtures_match_oracle() {
         fixtures.len() - total_skipped_fixtures,
         total_skipped_fixtures
     );
-    assert!(
-        mismatches.is_empty(),
-        "{} conformance mismatches across the complete replay:\n{}",
-        mismatches.len(),
-        mismatches.join("\n")
-    );
-    let ungraded = ungraded_reference_defect_rows(&reference_defects, &graded, &replayed_cases);
-    let graded_pending: Vec<_> = PENDING_REFERENCE_DEFECT_ROWS
-        .iter()
-        .filter(|(row, _)| !ungraded.iter().any(|u| u == row))
-        .collect();
-    assert!(
-        graded_pending.is_empty(),
-        "PENDING_REFERENCE_DEFECT_ROWS entries that are now graded or gone; delete them: {graded_pending:?}"
-    );
-    let ungraded: Vec<_> = ungraded
-        .into_iter()
-        .filter(|u| {
-            !PENDING_REFERENCE_DEFECT_ROWS
-                .iter()
-                .any(|(row, _)| row == u)
-        })
-        .collect();
-    assert!(
-        ungraded.is_empty(),
-        "status.yaml reference-defect rows whose intended answer PanGloss does not give (it reproduces the reference's row, or the row is stale): {ungraded:?}"
-    );
+    let ungraded = ungraded_reference_defect_rows(reference_defects, &graded, &replayed_cases);
     let stale = pangloss_expectation_violations(&expectations, &used, &fixtures);
+    GateRun {
+        mismatches,
+        ungraded,
+        stale,
+    }
+}
+
+/// Every discovered fixture's `words.yaml` replayed against `pg_parse::Morpher`, graded on the suite's `reference-defect` rows.
+#[test]
+fn all_discovered_fixtures_match_oracle() {
+    let reference_defects =
+        suite_reference_defect_rows().unwrap_or_else(|e| panic!("suite status.yaml: {e}"));
+    let run = run_gate(&reference_defects);
     assert!(
-        stale.is_empty(),
-        "pangloss_expectations entries in {} that no longer apply: {stale:?}",
-        known_divergences_path().display()
+        run.mismatches.is_empty(),
+        "{} conformance mismatches across the complete replay:\n{}",
+        run.mismatches.len(),
+        run.mismatches.join("\n")
     );
+    assert!(
+        run.ungraded.is_empty(),
+        "status.yaml reference-defect rows whose intended answer PanGloss does not give (it reproduces the reference's row, or the row is stale): {:?}",
+        run.ungraded
+    );
+    assert!(
+        run.stale.is_empty(),
+        "pangloss_expectations entries in {} that no longer apply: {:?}",
+        known_divergences_path().display(),
+        run.stale
+    );
+}
+
+/// The gate fails on a gradable `reference-defect` row whose intended answer PanGloss does not give: a row for a pinned word that PanGloss answers exactly as the reference does (so it never mismatches and is never graded) is reported, and nothing else is.
+#[test]
+fn a_gradable_reference_defect_row_pangloss_does_not_answer_fails_the_gate() {
+    let mut rows =
+        suite_reference_defect_rows().unwrap_or_else(|e| panic!("suite status.yaml: {e}"));
+    let fixture = discover()
+        .into_iter()
+        .find(|f| f.root == Root::Machine && f.load_words_yaml().skip_in_generic_replay().is_none())
+        .expect("a pinned fixture to grade");
+    let word = first_word(&fixture);
+    let case = format!("{}/{}", fixture.category, fixture.name);
+    rows.push(pg_conformance_fixtures::ReferenceDefectRow {
+        case: case.clone(),
+        word: word.clone(),
+        reference: "sillsdev/machine#0".to_string(),
+        intended: "R0|zz".to_string(),
+    });
+    let run = run_gate(&rows);
+    assert_eq!(run.ungraded, vec![format!("{case} {word}")]);
+    assert!(run.mismatches.is_empty(), "{:?}", run.mismatches);
+}
+
+/// The first word of the fixture's base list.
+fn first_word(f: &pg_conformance_fixtures::FixtureRef) -> String {
+    f.load_words_yaml().words[0].word.clone()
 }
 
 fn recorded_pangloss_expectations() -> Vec<pg_conformance_fixtures::PanglossExpectation> {
@@ -487,6 +506,21 @@ fn a_right_to_left_boundary_before_the_context_stays_out_of_the_switch_group() {
     assert!(replay.mismatches.is_empty(), "{:?}", replay.mismatches);
     assert_eq!(replay.checked, 3);
 }
+/// Right to left, a boundary between the middle context node and the later switch stays out of the later switch's group: `sp+t` under `s p t -> t p s` swaps to `tp+s` (sillsdev/machine#649, #769), so `tps` and `tp+s` parse and `pts` and `p+ts` do not.
+#[test]
+fn a_right_to_left_boundary_after_the_middle_node_stays_out_of_the_later_switch_group() {
+    let f = require_fixture(
+        "edge-cases",
+        "metathesis-middle-context-boundary-right-to-left",
+    );
+    let grammar = f.load_grammar();
+    let morpher = Morpher::new(&grammar, usize::MAX);
+    let yaml = "language: X\nwords:\n  - word: tps\n    parses:\n      - signature: R0+PRE|tp+?s\n        rules: [PRE, pr1]\n  - word: tp+s\n    parses:\n      - signature: R0+PRE|tp+?s\n        rules: [PRE, pr1]\n  - word: pts\n    expect_fail: true\n  - word: p+ts\n    expect_fail: true\n";
+    let replay = replay_against_oracle(&WordsYaml::from_yaml_str(yaml).unwrap(), &morpher);
+    assert!(replay.mismatches.is_empty(), "{:?}", replay.mismatches);
+    assert_eq!(replay.checked, 4);
+}
+
 /// Named regression pin for the four affix-shape constructs, so their coverage doesn't silently disappear if `all_discovered_fixtures_match_oracle` is ever narrowed.
 #[test]
 fn w91_affix_shapes_covered_by_upstream_fixtures() {
