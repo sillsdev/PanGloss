@@ -344,6 +344,24 @@ pub(crate) fn free_fluctuates<T>(
     (lo..hi).all(|k| eq(&allos[k], &allos[k + 1]))
 }
 
+/// The hull of the pieces of `m`'s application (same allomorph and occurrence), or `own` for an unsplit root.
+fn application_span(
+    sorted: &[&MorphRecord],
+    sorted_indices: &[usize],
+    record_ranges: &[(u32, u32)],
+    m: &MorphRecord,
+    own: (u32, u32),
+) -> (u32, u32) {
+    let mut span = own;
+    for (r, &index) in sorted.iter().zip(sorted_indices) {
+        if r.allomorph == m.allomorph && r.observation_occurrence == m.observation_occurrence {
+            let (s, e) = record_ranges[index];
+            span = (span.0.min(s), span.1.max(e));
+        }
+    }
+    span
+}
+
 /// Recorded passed-over indices, or every earlier index when none were recorded (root morphs).
 fn disjunctive_candidates(m: &MorphRecord, own_index: usize) -> Vec<usize> {
     match &m.passed_over {
@@ -1033,6 +1051,14 @@ fn allomorphs_valid_impl(
                 }
                 // The candidate's own allomorph-co-occurrence rules are checked here; morpheme-level rules are provably a
                 // no-op per candidate and are intentionally omitted -- see docs/research/pg-rules-validity-design-notes.md.
+                let (cand_start, cand_end) = application_span(
+                    // divergence 138: candidates see the whole application
+                    &sorted,
+                    &sorted_indices,
+                    &layout.record_ranges,
+                    m,
+                    (start, end),
+                );
                 for ci in disjunctive_candidates(m, idx as usize) {
                     let _candidate_owner = check.time_owner(g, allos[ci].id);
                     if !pg_fst::work::consume() {
@@ -1042,8 +1068,14 @@ fn allomorphs_valid_impl(
                     if free_fluctuates(allos, ci, idx as usize, root_constraints_equal) {
                         continue;
                     }
-                    if check.envs_ok(g, cand.id, &cand.environments, &w.shape, start, end)
-                        && !(cand.is_bound && distinct_count == 1)
+                    if check.envs_ok(
+                        g,
+                        cand.id,
+                        &cand.environments,
+                        &w.shape,
+                        cand_start,
+                        cand_end,
+                    ) && !(cand.is_bound && distinct_count == 1)
                         && stem_name_gate_reason(g, allos, ci, &w.syn_fs, check.stats()).is_none()
                         && allomorph_co_occurrence_ok(
                             &cand.co_occurrence,

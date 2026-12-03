@@ -21,7 +21,7 @@ defect. A row is confirmed when a `sillsdev/machine` issue names the defect and 
 suite's `status.yaml` carries a `reference-defect` row for the word. Every such difference is a
 **temporary** entry here (status "remove when machine#N lands and the oracle pin moves"), its fixture
 pins the intended answer, and the harness grades those words against the intended answer instead of
-`hc.dll`'s row. Entries 127, 132 and 137 are of this kind.
+`hc.dll`'s row. Entries 127, 132, 137 and 138 are of this kind.
 
 ## What counts as an entry
 
@@ -89,6 +89,7 @@ hc.dll was built for the fully featured end. Where its behaviour on a featureles
 | 135 | [PanGloss applies the stored per-affix `maxApps`; FieldWorks HCLoader reads it only in an unmerged draft](135-affix-max-applications-honoured.md) | behavioural (loader only) | temporary: remove when FieldWorks PR #1263 (LT-22699) merges | `HCLoader.cs` (no read of `HC/AffixRules`); machine `AffixProcessRule.cs` (`MaxApplicationCount`), `XmlLanguageLoader.cs:868-870` | `pg-fwdata/src/parser_params.rs`; `pg-grammar/src/compile/affixes.rs` | `pg-grammar/tests/affix_max_applications.rs`; suite `edge-cases/affix-multiple-application` (`fieldworks_producible: true`, pinned to FW #1263 @ `0ead571c`) |
 | 136 | [A duplicate phoneme or boundary representation is skipped with a warning; hc.dll throws](136-duplicate-representation-warn-and-skip.md) | behavioural (loader only) | temporary: remove when Machine `CharacterDefinitionTable.Add` skips duplicates | machine `CharacterDefinitionTable.cs:60-66` | `pg-grammar/src/compile/chardef.rs` (`build_raw`) | `pg-grammar/src/compile/tests.rs::duplicate_phoneme_and_boundary_representations_load_with_a_warning_and_the_first_wins` |
 | 137 | [Right to left, hc.dll hands a skipped boundary to the wrong switch group (between the switches, after the context before them, or after the middle context node) and moves it across the swap; PanGloss keeps it in place](137-rtl-metathesis-synthesis-boundary-between-switches.md) | behavioural (C# defect, machine#649) | temporary: remove when machine#649 lands and the oracle pin moves | `TraversalMethodBase.Advance` (lines 282-291); `SynthesisMetathesisRuleSpec.ApplyRhs`/`MoveNodesAfter` (112-113) | `pg-rules/src/metathesis.rs` (`switch_groups`) | suite `edge-cases/metathesis-deletion-restores-segment-between-switches-rtl` (fieldworks-parser-conformance#109, #113); `pg-parse/tests/metathesis_match_order.rs` and `conformance_fixtures_gate.rs` tests |
+| 138 | [hc.dll tests a root's disjunctive allomorph environments once per infix piece; PanGloss tests them once over the whole root](138-infix-split-root-allomorph-environment-tested-once.md) | behavioural (C# defect, machine#630) | temporary: remove when machine#630 lands and the oracle pin moves | `Allomorph.IsWordValid` (`Allomorph.cs` 105-140) | `pg-rules/src/validity.rs` (`application_span`) | suite `edge-cases/infix-split-root-allomorph-environment`; `conformance_fixtures_gate.rs` |
 
 ## Retired entries
 

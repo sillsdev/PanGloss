@@ -83,3 +83,9 @@ edge-cases/metathesis-skipped-optional-both-pairings-rtl
 # (sillsdev/machine#649, #725). Planned difference: docs/divergences/137-rtl-metathesis-synthesis-boundary-between-switches.md;
 # the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
 edge-cases/metathesis-deletion-restores-segment-between-switches-rtl
+
+# edge-cases/infix-split-root-allomorph-environment -- the word `ginabas`: hc.dll tests the root allomorph's disjunctive environment at each infix piece and gives no parse;
+# PanGloss tests it once over the whole root, the answer a fixed Machine gives (sillsdev/machine#630, PanGloss #782). Planned difference:
+# docs/divergences/138-infix-split-root-allomorph-environment-tested-once.md;
+# the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
+edge-cases/infix-split-root-allomorph-environment
