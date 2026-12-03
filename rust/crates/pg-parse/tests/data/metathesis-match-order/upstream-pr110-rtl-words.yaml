@@ -1,0 +1,56 @@
+# The same grammar as metathesis-skipped-optional-both-pairings with pr1 rightToLeftIterative: with a
+# right-to-left matcher the reference keeps the clean pairing (switch with switch) and misses the
+# pairing that hands the skipped p to a switch, the reverse of the left-to-right case.
+# Rule pr1 `s a -> a s` then pd `p -> 0`; prefix PRE `pp+` takes verbs only (R1 and R3 are nouns).
+# Forward synthesis (S0 applies pr1, then pd), which the reference's own GenerateWords reproduces:
+#   R0 (aspa) -> asa; PRE+R0: pp+aspa -> +asa surfaces as asa; R1 (saa) -> asa.
+#   R2 (astt) -> astt; PRE+R2 -> astt;                         R3 (satt) -> astt.
+# So asa and astt each have three analyses. The reference's rows lack PRE+R0|+?asa and PRE+R2|+?astt (and
+# so +asa has no parse); they are derived, not recorded. A word row in status.yaml cannot say "one parse
+# missing" (see the left-to-right case), so the missing analyses are named here and in the word notes.
+language: MetathesisSkippedOptionalBothPairingsRtl
+inspired_by: ["synthetic metathesis probe (not modeling any real language)"]
+sources:
+  - "sillsdev/machine#649"
+  - "sillsdev/PanGloss#392"
+requires: [phonology]
+words:
+  - word: asa
+    note: >-
+      Recorded: R0 (aspa) loses its p, and R1 (saa) swaps to asa, the clean pairing. Derived, not recorded:
+      PRE+R0, which needs two p before the root, one of them the skipped p handed to a switch (sillsdev/machine#649).
+    parses:
+      - signature: "R0|asa"
+        rules: [pd, pr1]
+        exercises: ["MetathesisRule > interaction with a rewrite rule"]
+      - signature: "R1|asa"
+        rules: [pd, pr1]
+        exercises: ["MetathesisRule > interaction with a rewrite rule"]
+  - word: astt
+    note: >-
+      The same with the roots astt (R2) and satt (R3). Recorded: R2 and R3. Derived, not recorded: PRE+R2
+      (sillsdev/machine#649).
+    parses:
+      - signature: "R2|astt"
+        rules: [pr1]
+        exercises: ["MetathesisRule > interaction with a rewrite rule"]
+      - signature: "R3|astt"
+        rules: [pr1]
+        exercises: ["MetathesisRule > interaction with a rewrite rule"]
+  - word: "+asa"
+    note: >-
+      The prefixed word written with its boundary; only PRE+R0 has one, which the reference does not find, so
+      it gives no parse (sillsdev/machine#649).
+    expect_fail: true
+    exercises:
+      - "MetathesisRule > interaction with a rewrite rule"
+  - word: "as+a"
+    note: Control, the boundary is not where PRE puts it.
+    expect_fail: true
+    exercises:
+      - "MetathesisRule > interaction with a rewrite rule"
+  - word: ast
+    note: Control, no root or prefixed root surfaces as ast.
+    expect_fail: true
+    exercises:
+      - "MetathesisRule > interaction with a rewrite rule"
