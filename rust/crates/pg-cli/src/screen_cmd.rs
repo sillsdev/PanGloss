@@ -763,4 +763,100 @@ mod tests {
             "--guess refuses"
         );
     }
+
+    /// A GuessRoots-on project with a lexical pattern: with guessing on HC parses `gad` through a guessed root and the screen is refused; with `--guess=false` the screen builds, and every `no` is a word HC parses to nothing with guessing off (#734).
+    #[test]
+    fn a_no_under_guess_false_is_never_a_word_hc_parses_with_guessing_off() {
+        use pg_parse::{Morpher, ParseOptions};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grammar.xml");
+        std::fs::write(
+            &path,
+            include_str!("../tests/screen_guess_pattern_grammar.xml"),
+        )
+        .unwrap();
+        let loaded = crate::load_grammar_impl(
+            path.to_str().unwrap(),
+            false,
+            crate::StatsIdentityRequest::None,
+        )
+        .map_err(|e| e.into_command_error())
+        .unwrap();
+        let mut g = loaded.grammar;
+        g.guess_roots = true;
+        let guessing = Morpher::new(&g, usize::MAX);
+        assert!(!guessing.lexical_patterns().is_empty());
+        let words = ["ga", "gad", "gag", "dad", "ddd", "gagd", "a", "da", "agd"];
+        let guessed: Vec<&str> = words
+            .iter()
+            .copied()
+            .filter(|w| {
+                !guessing
+                    .parse_word_opts(w, &guessing.project_parse_options())
+                    .analyses
+                    .is_empty()
+            })
+            .collect();
+        let off_opts = ParseOptions::default().with_guess_root(false);
+        let only_guessed: Vec<&str> = guessed
+            .iter()
+            .copied()
+            .filter(|w| guessing.parse_word_opts(w, &off_opts).analyses.is_empty())
+            .collect();
+        assert!(
+            !only_guessed.is_empty(),
+            "control: some word parses only through a guessed root"
+        );
+        let mut meter = BuildMeter::default_limits();
+        assert!(analyzer_or_refusal(&g, &mut meter).1.is_some());
+
+        // the cascade has no node for a lexical-pattern root, so such a grammar is refused (undecided, never no) even with guessing off
+        apply_guess_flag(&mut g, Some(false));
+        let mut meter = BuildMeter::default_limits();
+        let (analyzer, refusal) = analyzer_or_refusal(&g, &mut meter);
+        assert!(analyzer.is_none());
+        assert_eq!(
+            refusal.expect("a pattern root is refused").0,
+            "construct.root-natural-class-node"
+        );
+
+        // without a pattern guessing finds nothing, so the guess-roots project screens under --guess=false and a no is a word HC rejects with guessing on or off
+        let mut g = grammar();
+        g.guess_roots = true;
+        apply_guess_flag(&mut g, Some(false));
+        let mut meter = BuildMeter::default_limits();
+        let (analyzer, refusal) = analyzer_or_refusal(&g, &mut meter);
+        assert!(refusal.is_none(), "{refusal:?}");
+        let analyzer = analyzer.unwrap();
+        let reduced = analyzer.layers().screen_layers(ReduceCaps::default());
+        let refs = reduced.refs();
+        let mut answerer = Answerer::Screen {
+            grammar: &g,
+            analyzer: &analyzer,
+            screen: Box::new(Screen::new(&refs, ScreenCaps::default())),
+        };
+        let off = Morpher::new(&g, usize::MAX).with_guess_roots(false);
+        let on = Morpher::new(&g, usize::MAX).with_guess_roots(true);
+        let words = ["kat", "tak", "zzz", "ka", "katk", "a"];
+        let mut nos = 0;
+        for word in words {
+            let (verdict, _) = answerer.answer(word);
+            if verdict == Verdict::No {
+                nos += 1;
+                assert!(
+                    off.parse_word_opts(word, &off.project_parse_options())
+                        .analyses
+                        .is_empty(),
+                    "{word}: screen no, HC parses with guessing off"
+                );
+                assert!(
+                    on.parse_word_opts(word, &on.project_parse_options())
+                        .analyses
+                        .is_empty(),
+                    "{word}: screen no, HC parses with guessing on"
+                );
+            }
+        }
+        assert!(nos > 0, "the screen answered no for some word");
+    }
 }

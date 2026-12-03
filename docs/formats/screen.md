@@ -43,6 +43,7 @@ goes to stderr.
 - `pangloss`, `fstBuildId`: the binary's version and build identity.
 - `grammar.fingerprint`: `sha256:` of the grammar file's bytes.
 - `morphemes`: `none`.
+- `guessRoots`: `effective` (bool, the `GuessRoots` setting the answers are relative to) and `source` (`flag` for `--guess[=bool]`, `project` otherwise).
 - `budgets`: `build.{bytes,steps}` and `screen.{maxDstates,maxTuples,maxBytes}`.
 - `build`: `status` `built` or `refused`; a refusal carries `reason` and `detail`.
 - `grammarWarnings`: `count`, at most 20 `listed`, `truncated`.
