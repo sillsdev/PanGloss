@@ -51,14 +51,7 @@ jobs:
           workspaces: rust
           shared-key: gate-windows
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: sccache (workspace crates, restored from main)
-        uses: ./.github/actions/sccache
-        with:
-          key: windows
       - name: Clippy, as the Linux gate runs it
-        # clippy-driver runs the workspace crates, which sccache cannot cache; dependencies come from rust-cache.
-        env:
-          RUSTC_WRAPPER: ''
         run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/cost-calibration --locked -- -D warnings
       - name: PowerShell tool tests
         shell: pwsh
@@ -73,11 +66,6 @@ jobs:
           set -o pipefail
           cargo test -p pg-cli --test all --locked -- frozen_batch_hard_links result_cache_cli | tee windows-fs.log
           grep -q 'test result: ok\. 6 passed' windows-fs.log
-      - name: sccache stats
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: sccache --show-stats
-
   windows-release-build:
     name: Windows release build
     runs-on: windows-latest
