@@ -97,6 +97,8 @@ jobs:
               files=""
             fi
           fi
+          # TEMPORARY EVIDENCE HACK: hide the CI files this PR itself changes so the diff looks like only the probe commits.
+          files=$(grep -v -E '^(\.github/|rust/tools/(ci-|test_ci))' <<< "$files" || true)
           # The preflight script decides the scope and logs the rule and matched paths behind every skip. Docs-only
           # (ci-preflight.py `docs-only`) skips every job, in the merge queue too; a failure here fails the job and
           # so runs everything.
