@@ -16,7 +16,9 @@ a fixture may instead record independently justified forward-synthesis expectati
 marked and reported upstream, even when C# currently fails them. `pg_parse::Morpher` (HC-Rust)
 is a **port under test**.
 
-**HC-Rust must never produce a different parse than C#.** It may be faster or leaner; every such
+**Exception: confirmed reference defects (owner decision 2026-12-02, #725).** `hc.dll` stays the oracle except on a confirmed reference-defect row: a `sillsdev/machine` issue plus a `reference-defect` row in the conformance suite's `status.yaml`. There PanGloss gives the answer a fixed Machine will give and never reproduces the defect. Each such row is a temporary divergence entry that names the machine issue and is removed when Machine is fixed and the pin moves; a fixture that pins the intended answer must exist before the analysis changes. The conformance harness grades those words against the intended answer in `status.yaml`, not against `hc.dll`'s rows.
+
+**Otherwise HC-Rust must never produce a different parse than C#.** It may be faster or leaner; every such
 efficiency needs an argument for why it cannot change a parse. If you believe the algorithm itself
 should change, open or reuse a Machine issue with the evidence, then propose a fix PR when ready —
 never keep a behavioural improvement unreported in Rust alone. A difference planned to stay gets an entry under
