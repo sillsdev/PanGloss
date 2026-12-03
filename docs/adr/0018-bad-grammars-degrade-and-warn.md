@@ -37,6 +37,16 @@ Anything that refers to a skipped item is dropped exactly as HCLoader drops it. 
 | c | metathesis rule loses a switch node | the whole rule (machine #665; FieldWorks LT-22930 to follow) | |
 | d1 | allomorph environment names a missing item (1234-1320) | that environment | the allomorph, with a blank environment when any required one is invalid |
 | d2/d3 | affix-process input or output names a missing item (1397-1465, 1153) | the allomorph | the entry |
+| e | allomorph form cannot be segmented against the phoneme inventory (`InvalidShapeException`; PanGloss #709) | the allomorph, `grammar.allomorph.unsegmentable`; an unsegmentable environment form drops only that environment as row d1 does, under `grammar.environment.invalid` | the entry, and the load |
+
+Row e, site by site (FieldWorks `HCLoader.cs` line, then the PanGloss drop path):
+
+| HCLoader | Form | PanGloss |
+|---|---|---|
+| 773, 849 | stem allomorph of a stem or variant entry | `lexicon.rs` `reject(ALLOMORPH_UNSEGMENTABLE)`; the entry drops only when no allomorph is left |
+| 1122 | circumfix prefix and suffix pairing | `affixes.rs` circumfix expansion, `reject_with_source(ALLOMORPH_UNSEGMENTABLE)` for the failing half |
+| 1149 | affix-process allomorph (an insert text that cannot be segmented fails the process build) | `affixes.rs` process build, `reject(ALLOMORPH_PROCESS_BUILD_FAILED)` (`grammar.allomorph.process-build-failed`) when no pass builds; it is the process path's own code, not `grammar.allomorph.unsegmentable` |
+| 1181, 1204 | form-based affix or stem-as-affix allomorph, per environment | `affixes.rs` rule-form build, same reject; an environment whose own literal cannot be segmented is `ENVIRONMENT_INVALID` (d1); the form is built once per environment, so a form that cannot be segmented records one `ALLOMORPH_ENVIRONMENT_BUILD_FAILED` issue for each failing environment (they surface as a single `grammar.allomorph.environment-build-failed` warning), then rejects with one `ALLOMORPH_UNSEGMENTABLE` warning when every environment failed |
 
 PanGloss #644 earlier set the same rule for a duplicate phoneme or boundary representation: warn, first wins.
 

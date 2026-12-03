@@ -308,9 +308,10 @@ fn provisional_letter_keeps_the_stem_and_control_preserves_the_owner_drop() {
         && i.source
             .as_ref()
             .is_some_and(|source| source.id == "allo-a")));
+    assert!(out.issues.iter().all(|issue| !issue.fatal));
     assert!(out.issues.iter().any(|issue| {
-        issue.code == pg_snapshot::ImportWarningCode::SubstrateClassificationAmbiguous
-            && issue.fatal
+        issue.code == pg_snapshot::ImportWarningCode::AllomorphUnsegmentable
+            && !issue.fatal
             && issue
                 .source
                 .as_ref()

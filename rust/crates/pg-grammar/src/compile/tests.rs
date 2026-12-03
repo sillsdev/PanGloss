@@ -322,18 +322,20 @@ fn provisional_letter_units_keep_a_composed_or_decomposed_grapheme_together() {
 }
 
 #[test]
-fn provisional_letter_control_refusal_names_the_owners_allomorph() {
+fn provisional_letter_control_drop_names_the_owners_allomorph() {
     let (mut snapshot, _) = fixture();
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "ku\u{0001}ma")];
-    let error = compile_project_with(&snapshot, CompileOptions::default()).unwrap_err();
-    assert!(error.issues().iter().any(|issue| issue.code
-        == pg_snapshot::ImportWarningCode::SubstrateClassificationAmbiguous
-        && issue.fatal
+    let error = compile_project_with(&snapshot, CompileOptions::default())
+        .expect("an unsegmentable form is dropped and warned, never a refusal (ADR 0018)");
+    assert!(error.issues.iter().all(|issue| !issue.fatal));
+    assert!(error.issues.iter().any(|issue| issue.code
+        == super::issue_codes::ALLOMORPH_UNSEGMENTABLE
+        && !issue.fatal
         && issue
             .source
             .as_ref()
             .is_some_and(|source| source.id == "allo-stem")));
-    assert!(error.issues().iter().any(|issue| issue.code
+    assert!(error.issues.iter().any(|issue| issue.code
         == super::issue_codes::ALLOMORPH_UNSEGMENTABLE
         && issue
             .source
@@ -342,15 +344,16 @@ fn provisional_letter_control_refusal_names_the_owners_allomorph() {
 }
 
 #[test]
-fn provisional_letter_overlap_with_an_authored_multigraph_refuses_by_name() {
+fn provisional_letter_overlap_with_an_authored_multigraph_drops_the_allomorph_by_name() {
     let (mut snapshot, _) = fixture();
     snapshot.phonology.phonemes.push(phoneme("ph-ch", "ch"));
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "ch\u{0301}uma")];
-    let error = compile_project_with(&snapshot, CompileOptions::default()).unwrap_err();
-    assert!(error.issues().iter().any(|issue| issue.code
-        == pg_snapshot::ImportWarningCode::SubstrateClassificationAmbiguous
-        && issue.fatal
-        && issue.message.contains("still cannot be segmented")
+    let error = compile_project_with(&snapshot, CompileOptions::default())
+        .expect("an unsegmentable form is dropped and warned, never a refusal (ADR 0018)");
+    assert!(error.issues.iter().all(|issue| !issue.fatal));
+    assert!(error.issues.iter().any(|issue| issue.code
+        == super::issue_codes::ALLOMORPH_UNSEGMENTABLE
+        && !issue.fatal
         && issue
             .source
             .as_ref()
@@ -732,9 +735,10 @@ fn compacted_natural_class_and_msa_without_usable_allomorphs_reach_grammar_healt
         },
     )
     .unwrap();
-    assert!(refused.issues.iter().any(|issue| issue.code
-        == pg_snapshot::ImportWarningCode::SubstrateClassificationAmbiguous
-        && issue.fatal));
+    assert!(refused
+        .issues
+        .iter()
+        .any(|issue| issue.code == super::issue_codes::ALLOMORPH_UNSEGMENTABLE && !issue.fatal));
     let msa_without_allomorphs = refused
         .warnings
         .iter()
@@ -3883,10 +3887,12 @@ fn unsegmentable_allomorph_is_rejected_with_a_structured_warning() {
         );
     }
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "xy\u{0001}z")];
-    let error = compile_project_with(&snapshot, CompileOptions::default()).unwrap_err();
-    assert!(error.issues().iter().any(|issue| issue.code
-        == pg_snapshot::ImportWarningCode::SubstrateClassificationAmbiguous
-        && issue.fatal
+    let error = compile_project_with(&snapshot, CompileOptions::default())
+        .expect("an unsegmentable form is dropped and warned, never a refusal (ADR 0018)");
+    assert!(error.issues.iter().all(|issue| !issue.fatal));
+    assert!(error.issues.iter().any(|issue| issue.code
+        == super::issue_codes::ALLOMORPH_UNSEGMENTABLE
+        && !issue.fatal
         && issue
             .source
             .as_ref()
@@ -4035,6 +4041,111 @@ fn an_unresolved_environment_guid_on_a_root_allomorph_names_its_allomorph() {
             .any(|i| i.code == super::issue_codes::ENVIRONMENT_INVALID && !i.fatal),
         "expected a non-fatal ENVIRONMENT_INVALID issue; got {issues:?}"
     );
+}
+
+#[test]
+fn an_unsegmentable_environment_form_drops_the_environment_and_keeps_the_allomorph() {
+    let (mut snapshot, _f) = fixture();
+    snapshot
+        .phonology
+        .environments
+        .push(pg_snapshot::phonology::Environment {
+            guid: "env-unsegmentable".into(),
+            name: "unsegmentable".into(),
+            representation: "/ k\u{0001} _".into(),
+        });
+    snapshot.lexicon.entries[0].allomorphs[0]
+        .environments
+        .push("env-unsegmentable".to_string());
+
+    let out = compile_project_with(&snapshot, CompileOptions::default())
+        .expect("an unsegmentable environment form never refuses the load (ADR 0018)");
+    assert!(
+        out.issues.iter().all(|issue| !issue.fatal),
+        "{:?}",
+        out.issues
+    );
+    assert_eq!(
+        out.grammar.entries[0].allomorphs.len(),
+        1,
+        "the allomorph survives with the environment dropped"
+    );
+    assert!(out.grammar.entries[0].allomorphs[0].environments.is_empty());
+    let dropped: Vec<_> = out
+        .warnings
+        .iter()
+        .filter(|w| w.code == super::issue_codes::ENVIRONMENT_INVALID.wire())
+        .collect();
+    assert!(!dropped.is_empty(), "{:?}", out.warnings);
+    assert!(out
+        .warnings
+        .iter()
+        .all(|w| w.code != super::issue_codes::ALLOMORPH_UNSEGMENTABLE.wire()));
+}
+
+/// An affix-process allomorph whose insert text cannot be segmented is dropped by the process build, so it carries `grammar.allomorph.process-build-failed` (one warning), not the unsegmentable code; the load proceeds (ADR 0018 row e).
+#[test]
+fn an_unsegmentable_insert_text_drops_the_process_allomorph_with_one_process_build_warning() {
+    let (mut snapshot, _) = fixture();
+    snapshot.lexicon.entries[1].allomorphs[0].process = Some(AffixProcess {
+        input: vec![PhonContext::Variable],
+        output: vec![
+            RuleMapping::CopyFromInput { part: 1 },
+            RuleMapping::InsertSegments {
+                text: "k\u{1}a".to_string(),
+            },
+        ],
+    });
+    let out = compile_project_with(&snapshot, CompileOptions::default())
+        .expect("an unsegmentable insert text never refuses the load");
+    assert!(out.issues.iter().all(|i| !i.fatal), "{:?}", out.issues);
+    let count = |code: pg_snapshot::ImportWarningCode| {
+        out.warnings
+            .iter()
+            .filter(|w| w.code == code.wire())
+            .count()
+    };
+    assert_eq!(count(super::issue_codes::ALLOMORPH_PROCESS_BUILD_FAILED), 1);
+    assert_eq!(count(super::issue_codes::ALLOMORPH_UNSEGMENTABLE), 0);
+}
+
+/// A form-based affix allomorph is built once per environment. When its own form cannot be segmented every pass fails: one `environment-build-failed` note per environment, then one `unsegmentable` warning for the allomorph (ADR 0018 row e).
+#[test]
+fn an_unsegmentable_affix_form_with_two_environments_notes_each_and_warns_once() {
+    let (mut snapshot, _) = fixture();
+    snapshot
+        .phonology
+        .environments
+        .push(pg_snapshot::phonology::Environment {
+            guid: "env-second".into(),
+            name: "second".into(),
+            representation: "/ k _".into(),
+        });
+    let first = snapshot.phonology.environments[0].guid.clone();
+    let allo = &mut snapshot.lexicon.entries[1].allomorphs[0];
+    allo.process = None;
+    allo.forms = vec![ws("sen", "k\u{1}a")];
+    allo.environments = vec![first, "env-second".to_string()];
+    let out = compile_project_with(&snapshot, CompileOptions::default())
+        .expect("an unsegmentable affix form never refuses the load");
+    assert!(out.issues.iter().all(|i| !i.fatal), "{:?}", out.issues);
+    let count = |code: pg_snapshot::ImportWarningCode| {
+        out.warnings
+            .iter()
+            .filter(|w| w.code == code.wire())
+            .count()
+    };
+    let notes = out
+        .issues
+        .iter()
+        .filter(|i| i.code == super::issue_codes::ALLOMORPH_ENVIRONMENT_BUILD_FAILED)
+        .count();
+    assert_eq!(
+        notes, 2,
+        "one note per failing environment: {:?}",
+        out.issues
+    );
+    assert_eq!(count(super::issue_codes::ALLOMORPH_UNSEGMENTABLE), 1);
 }
 
 #[test]
@@ -4564,10 +4675,12 @@ fn affix_allomorph_unsegmentable_text_is_a_recall_gap_not_a_project_refusal() {
             "allo-suffix"
         )));
     snapshot.lexicon.entries[1].allomorphs[0].forms = vec![ws("sen", "q\u{0001}a")];
-    let error = compile_project_with(&snapshot, CompileOptions::default()).unwrap_err();
-    assert!(error.issues().iter().any(|issue| issue.code
-        == pg_snapshot::ImportWarningCode::SubstrateClassificationAmbiguous
-        && issue.fatal
+    let error = compile_project_with(&snapshot, CompileOptions::default())
+        .expect("an unsegmentable form is dropped and warned, never a refusal (ADR 0018)");
+    assert!(error.issues.iter().all(|issue| !issue.fatal));
+    assert!(error.issues.iter().any(|issue| issue.code
+        == super::issue_codes::ALLOMORPH_UNSEGMENTABLE
+        && !issue.fatal
         && issue
             .source
             .as_ref()
@@ -5821,15 +5934,17 @@ fn provisional_letter_keeps_the_allomorph_and_control_refusal_agrees_with_owner(
         .iter()
         .any(|warning| warning.code == "provisional.letter" && warning.message.contains("'q'")));
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "ku\u{0001}ma")];
-    let error = compile_project_with(&snapshot, CompileOptions::default()).unwrap_err();
-    assert!(error.issues().iter().any(|issue| issue.code
-        == pg_snapshot::ImportWarningCode::SubstrateClassificationAmbiguous
-        && issue.fatal
+    let error = compile_project_with(&snapshot, CompileOptions::default())
+        .expect("an unsegmentable form is dropped and warned, never a refusal (ADR 0018)");
+    assert!(error.issues.iter().all(|issue| !issue.fatal));
+    assert!(error.issues.iter().any(|issue| issue.code
+        == super::issue_codes::ALLOMORPH_UNSEGMENTABLE
+        && !issue.fatal
         && issue
             .source
             .as_ref()
             .is_some_and(|source| source.id == "allo-stem")));
-    assert!(error.issues().iter().any(|issue| issue.code
+    assert!(error.issues.iter().any(|issue| issue.code
         == super::issue_codes::ALLOMORPH_UNSEGMENTABLE
         && issue
             .source
@@ -6712,8 +6827,8 @@ fn discarded_affix_environment_does_not_refuse_a_surviving_sibling() {
         && !issue.fatal
         && issue.class == IssueClass::UnreachableInGrammar));
     assert!(refused.issues.iter().any(|issue| issue.code
-        == pg_snapshot::ImportWarningCode::SubstrateClassificationAmbiguous
-        && issue.fatal
+        == super::issue_codes::ALLOMORPH_UNSEGMENTABLE
+        && !issue.fatal
         && issue
             .source
             .as_ref()

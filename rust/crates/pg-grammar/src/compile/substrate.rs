@@ -137,19 +137,8 @@ pub(crate) fn complete(
                     break;
                 }
             }
+            // HCLoader catches InvalidShapeException and drops the form (ADR 0018); the owner warns.
             if !reported.contains(source) {
-                let reason = if raw.seen_nfd.contains(letter) {
-                    "it already has a definition, but its spelling still cannot be segmented"
-                } else {
-                    "it contains an unclassifiable control character"
-                };
-                issues.push(ConversionIssue {
-                    code: ImportWarningCode::SubstrateClassificationAmbiguous,
-                    class: IssueClass::SubstrateUnresolvable,
-                    source: Some(source.clone()),
-                    fatal: true,
-                    message: format!("Cannot define a provisional letter for {letter:?} in {text:?}: {reason}. Correct this allomorph's spelling in FieldWorks."),
-                });
                 report.ambiguous_uses.push(source.clone());
                 reported.push(source.clone());
             }

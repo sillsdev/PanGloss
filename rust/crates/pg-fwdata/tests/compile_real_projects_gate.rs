@@ -53,12 +53,8 @@ fn compile_and_report(project_dir_name: &str, max_ambiguous: usize, max_unresolv
             boundary.representation, boundary.evidence
         );
     }
-    for issue in out
-        .issues
-        .iter()
-        .filter(|i| i.code == pg_snapshot::ImportWarningCode::SubstrateClassificationAmbiguous)
-    {
-        eprintln!("  ambiguous: {}", issue.message);
+    for source in &out.substrate.ambiguous_uses {
+        eprintln!("  ambiguous: {:?} {}", source.kind, source.id);
     }
 
     let expected_environments: &[(&str, &str)] = if project_dir_name == "Sena 3" {
@@ -156,24 +152,6 @@ fn compile_and_report(project_dir_name: &str, max_ambiguous: usize, max_unresolv
         }
     }
 
-    let unexpected: Vec<&str> = out
-        .issues
-        .iter()
-        .filter(|i| i.code == pg_snapshot::ImportWarningCode::SubstrateClassificationAmbiguous)
-        .filter(|i| {
-            !i.source
-                .as_ref()
-                .is_some_and(|source| source.kind == pg_snapshot::FwClass::PhEnvironment)
-        })
-        .map(|i| i.message.as_str())
-        .filter(|m| unexpected_ambiguous_char(m))
-        .collect();
-    assert!(
-        unexpected.is_empty(),
-        "{project_dir_name}: ambiguous issue over a character outside the known \
-         `-`/`'`/`:`/`_`/`^` set: {unexpected:#?}"
-    );
-
     let form_ambiguities = out
         .substrate
         .ambiguous_uses
@@ -190,38 +168,6 @@ fn compile_and_report(project_dir_name: &str, max_ambiguous: usize, max_unresolv
         "{project_dir_name}: unresolved_uses grew to {} (ratchet: {max_unresolved})",
         out.substrate.unresolved_uses.len()
     );
-}
-
-/// Matches `ambiguous_issue`'s literal `{ch:?} at position` fragment -- a plain substring search over the whole message is vacuous, since the fixed template text always itself contains a `:` and `{ch:?}`'s own Debug-escaping quotes.
-fn unexpected_ambiguous_char(message: &str) -> bool {
-    const KNOWN_CHARS: [char; 5] = ['-', '\'', ':', '_', '^'];
-    !KNOWN_CHARS
-        .iter()
-        .any(|c| message.contains(&format!("{c:?} at position")))
-}
-
-#[cfg(test)]
-mod unexpected_ambiguous_char_tests {
-    use super::unexpected_ambiguous_char;
-
-    /// The bug this guards: a bare `:`/`'` substring search matches every message regardless of the actual failing character, since the fixed template text contains both.
-    #[test]
-    fn a_known_character_is_not_flagged() {
-        let msg = "cannot segment \"alt:.nkhundu\": ':' at position 3 is neither a vernacular \
-                   exemplar, an authored boundary, nor in the safe boundary table; refusing \
-                   rather than guessing whether it is a segment or a boundary";
-        assert!(!unexpected_ambiguous_char(msg));
-    }
-
-    #[test]
-    fn a_genuinely_new_character_is_flagged() {
-        let msg = "cannot segment \"pakati_na_kati\": '_' at position 6 is neither a vernacular \
-                   exemplar, an authored boundary, nor in the safe boundary table; refusing \
-                   rather than guessing whether it is a segment or a boundary";
-        // '_' is already in KNOWN_CHARS, so substitute a truly unknown character instead.
-        let msg_with_unknown_char = msg.replace('_', "~");
-        assert!(unexpected_ambiguous_char(&msg_with_unknown_char));
-    }
 }
 
 #[test]

@@ -299,18 +299,31 @@ fn command_includes_import_warnings_and_infers_fwdata_project() {
         "--out".to_string(),
         control_output.to_string_lossy().into_owned(),
     ])
-    .expect_err("an unclassifiable control still refuses the grammar");
-    assert!(error.contains("error(s)"), "{error}");
+    .expect_err("the stem loses its only allomorph, which grammar-health reports as an error");
+    assert!(error.contains("1 error(s)"), "{error}");
     let control_report: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(control_output).unwrap()).unwrap();
-    let refusal = control_report["diagnostics"]
+    let drops: Vec<_> = control_report["diagnostics"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|finding| finding["code"] == "substrate.classification-ambiguous")
-        .expect("the named refusal remains in the report");
-    assert_eq!(refusal["level"], "error");
-    assert!(refusal["subjects"]
+        .filter(|finding| finding["code"] == "grammar.allomorph.unsegmentable")
+        .collect();
+    assert_eq!(drops.len(), 1, "one warning per drop: {drops:?}");
+    assert_eq!(drops[0]["level"], "warning");
+    let errors: Vec<_> = control_report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["level"] == "error")
+        .map(|finding| finding["code"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        errors,
+        ["grammar.msa.no-allomorphs"],
+        "the load itself succeeded"
+    );
+    assert!(drops[0]["subjects"]
         .as_array()
         .unwrap()
         .iter()
