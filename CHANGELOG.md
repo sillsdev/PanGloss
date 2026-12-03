@@ -5,6 +5,15 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.38.0
+
+Released 2026-12-02.
+
+- CLI: every command except `serve` and `fst-verify` now takes a bare `--json` that prints a failure as one `pangloss.error` document on stdout, usage errors found before any output path is known included (`analyze-text`, `batch`, `generate`, `import`, `grammar-health`, `stats-cache`, `phonology-examples`, `fst-health`, `make-report` and `recipe-optimize` gained it; the commands that already had it are unchanged). Stderr keeps the same line (#678, #642).
+- A phonological-rule node naming a phoneme, boundary marker or natural class that was never loaded is left out with one `grammar.rule.node-dropped` warning instead of refusing the project, as FieldWorks does; an allomorph naming an environment that does not exist drops it with a `grammar.environment.invalid` warning (the `grammar.environment.unresolved` code is removed); an HC XML rule, environment or affix allomorph naming an undefined character definition or class degrades the same way (#695, ADR 0018). The refusals that remain are listed in the ADR.
+- Diagnostics: a saturated `--trace-rejections` row now keeps synthesis-stage stops. A quarter of the path and event limits is held back for the first synthesis rejection of each reason (disjunctive-allomorph blocking, an allomorph environment failure, a surface mismatch, a completion stop), so the analysis-side observations that precede synthesis no longer fill the row and leave Motif at "no stop recorded". `why-not` names the pinned allomorph whose input pattern missed during synthesis when the derivation ends in an unnamed `PartialParse` (#702). Analyses, their order and work counters are unchanged; the rejection schema is unchanged.
+- The cascade yes/no screen composes each run of adjacent layers that write no tags into one reduced layer, so a grammar's many small phonology layers stop multiplying into the screen's tuple width; every answer is unchanged and a state, arc or work cap ends a run.
+
 ## 0.37.2
 
 Released 2026-12-02.
