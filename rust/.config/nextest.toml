@@ -71,7 +71,7 @@ final-status-level = "skip"
 default-filter = """
 not package(pg-cli) | (package(pg-cli) & (
   binary_id(pg-cli::recipe_optimize_timeout)
-  | test(/^(batch_engine::fst_|four_grammar_recipe_evidence::|recipe_optimize_continuation::|screen_cli::|screen_query_cli::)/)
+  | test(/^(batch_engine::fst_|four_grammar_recipe_evidence::|recipe_optimize_continuation::|screen_affected_mutation::|screen_cli::|screen_query_cli::)/)
   | test(/^(backend_report|readiness_policy|readiness_verdict|fst_engine|fst_health|fst_verify|make_report|coverage|screen_cmd|plan_diagram|recipe_optimize)::tests::/)
   | test(/^batch_prefilter::tests::with_foma::/)
   | test(/^grammar_health::tests::fst_switch_and_auto_order/)

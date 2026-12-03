@@ -774,6 +774,8 @@ pub struct AffixAllomorphDef {
     /// The `<MorphologicalSubrule id="...">` attribute; empty when the XML carries none. From an XML grammar this is the grammar.xml id. A grammar compiled from a snapshot has no XML, so its keys are opaque (form guid(s) plus an occurrence count) and valid only within that one compiled grammar; never store them. Read it through `Grammar::allomorph_xml_key`.
     pub xml_key: String,
     pub environments: Vec<EnvironmentDef>,
+    /// The `PhEnvironment` GUIDs this pass was built from, whichever side became pattern: the compiler puts a suffix's left side, a prefix's right side, an infix's both sides and a circumfix's inner sides into `lhs`, so `environments` alone does not name them. Empty for XML grammars and passes with no environment.
+    pub env_guids: Vec<String>,
     /// `<AllomorphCoOccurrenceRule>`s whose `primaryAllomorph` is this subrule's allomorph
     /// (plan W6; the XML id C#'s `_allomorphs` dict keys AffixProcessAllomorphs by is the
     /// `<MorphologicalSubrule id="...">` attribute, not the owning rule's own id).
@@ -1257,6 +1259,12 @@ pub struct Grammar {
     pub sense_msas: std::collections::BTreeMap<String, (String, String)>,
     /// The `guessRoot` argument the project's host passes to C# `Morpher.ParseWord`. FieldWorks reads it from `<HC><GuessRoots>` (default `true`); `<HermitCrabInput>` XML cannot carry it, and the C# `hc` tool parses with `guessRoot = false`, so it is `false` there.
     pub guess_roots: bool,
+    /// Kinds of source object the compiler rejected, so a reader knows a reference to a class, environment, feature or rule may have been dropped rather than never made. Empty for HC XML, which records its drops in the `skipped_*` fields.
+    pub rejected_kinds: std::collections::BTreeSet<pg_snapshot::InventoryKind>,
+    /// FieldWorks environment GUIDs an allomorph names (as environment or position) that no `EnvironmentDef::source` carries: the compiler built them into patterns or dropped them, so no environment object stands for them. Empty for HC XML.
+    pub unplaced_environments: std::collections::BTreeSet<String>,
+    /// Two natural classes of the source share a name (the abbreviation environment tokens resolve a class by, the first winning), counted before the compiler drops or compacts any class. False for HC XML, whose classes are all kept.
+    pub class_names_collide: bool,
 }
 
 /// Why [`Grammar::allomorph_by_xml_key`] found no single allomorph.

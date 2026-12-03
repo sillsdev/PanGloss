@@ -137,6 +137,59 @@ pub(crate) fn record_unattempted(snapshot: &pg_snapshot::Snapshot, ctx: &Ctx) {
     }
 }
 
+/// Environment GUIDs that some allomorph names, as environment or position, without a built allomorph pass from that allomorph carrying them: whatever the compiler did with the pair, no environment object stands for it.
+pub(crate) fn unplaced_environments(
+    snapshot: &pg_snapshot::Snapshot,
+    grammar: &crate::model::Grammar,
+) -> std::collections::BTreeSet<String> {
+    let mut placed: std::collections::BTreeSet<(String, String)> =
+        std::collections::BTreeSet::new();
+    let mut place = |id: crate::model::AllomorphId, envs: Vec<String>| {
+        let Some(source) = grammar.allomorph_sources.get(id.0 as usize) else {
+            return;
+        };
+        for form in source.form_guids.iter().flatten() {
+            for env in &envs {
+                placed.insert((form.clone(), env.clone()));
+            }
+        }
+    };
+    let sourced = |defs: &[crate::model::EnvironmentDef]| -> Vec<String> {
+        defs.iter()
+            .filter_map(|env| env.source.as_ref()?.guid.clone())
+            .collect()
+    };
+    for entry in &grammar.entries {
+        for a in &entry.allomorphs {
+            place(a.id, sourced(&a.environments));
+        }
+    }
+    for a in grammar
+        .mrules
+        .iter()
+        .filter_map(|r| r.affix_allomorphs())
+        .flatten()
+    {
+        let mut envs = sourced(&a.environments);
+        envs.extend(a.env_guids.iter().cloned());
+        place(a.id, envs);
+    }
+    snapshot
+        .lexicon
+        .entries
+        .iter()
+        .flat_map(|entry| entry.allomorphs.iter())
+        .flat_map(|a| {
+            a.environments
+                .iter()
+                .chain(&a.positions)
+                .map(move |env| (a.guid.as_str(), env))
+        })
+        .filter(|(form, env)| !placed.contains(&((*form).to_string(), (*env).clone())))
+        .map(|(_, env)| env.clone())
+        .collect()
+}
+
 /// Resolves environment guids into `EnvironmentDef`s, recording a warning for an unresolved or invalid environment; shared by `build_root_allomorph` and `build_circumfix_allomorphs`.
 pub(crate) fn resolve_environment_defs<'a>(
     guids: impl IntoIterator<Item = &'a str>,

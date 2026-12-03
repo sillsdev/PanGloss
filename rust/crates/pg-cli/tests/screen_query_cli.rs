@@ -422,3 +422,74 @@ fn a_fwdata_root_query_on_an_entry_with_a_stem_and_an_affix_msa_marks_both_its_r
         "the clitic rule and the affix-MSA rule: {q}"
     );
 }
+
+const CLASS_V: &str = "00000000-0000-0000-0000-000000000016";
+const ENV_AFTER_VOWEL: &str = "00000000-0000-0000-0000-000000000017";
+const ENV_BEFORE_D: &str = "00000000-0000-0000-0000-000000000030";
+
+/// Screens `tada` (the prefix with its second environment) and `da` (the root alone) against a `screen-class-env` project.
+fn screen_class_env(project: &str, list: Value) -> (Vec<Value>, Value) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("words.tsv"), "tada\nda\n").unwrap();
+    std::fs::write(dir.path().join("queries.json"), queries(list)).unwrap();
+    let grammar = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data/screen-class-env")
+        .join(project);
+    let o = Command::new(BIN)
+        .arg("screen")
+        .arg(grammar)
+        .arg(dir.path().join("words.tsv"))
+        .args(["--guess=false", "--out"])
+        .arg(dir.path().join("rows.jsonl"))
+        .arg("--summary-out")
+        .arg(dir.path().join("summary.json"))
+        .arg("--query")
+        .arg(dir.path().join("queries.json"))
+        .output()
+        .expect("run pangloss screen");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    (rows(dir.path()), summary(dir.path()))
+}
+
+#[test]
+fn a_fwdata_environment_or_class_used_by_an_affix_allomorph_marks_the_word_that_uses_the_affix() {
+    let (rows, summary) = screen_class_env(
+        "env-only.fwdata",
+        json!([
+            {"name": "vowel-env", "objects": [obj("environment", ENV_AFTER_VOWEL)]},
+            {"name": "class", "objects": [obj("natural-class", CLASS_V)]},
+            {"name": "before-d", "objects": [obj("environment", ENV_BEFORE_D)]},
+        ]),
+    );
+    // `beforeD` is `/_d` on a prefix: its right side is built into the pattern, not into an `EnvironmentDef`
+    for name in ["vowel-env", "class", "before-d"] {
+        let q = query_summary(&summary, name);
+        assert_eq!(q["status"], "followed", "{name}: {q}");
+        assert!(q["expands"]["rules"].as_u64().unwrap() > 0, "{name}: {q}");
+        assert_eq!(
+            rows[0]["queries"][name], "maybe",
+            "{name} on tada: {}",
+            rows[0]
+        );
+        assert_eq!(rows[1]["queries"][name], "no", "{name} on da: {}", rows[1]);
+    }
+}
+
+#[test]
+fn a_fwdata_class_a_phonological_rule_also_names_is_refused_by_name_and_an_unknown_one_is_unknown()
+{
+    let (rows, summary) = screen_class_env(
+        "phon.fwdata",
+        json!([
+            {"name": "class", "objects": [obj("natural-class", CLASS_V)]},
+            {"name": "env", "objects": [obj("environment", ENV_AFTER_VOWEL)]},
+            {"name": "ghost", "objects": [obj("natural-class", "99999999-9999-4999-8999-999999999999")]},
+        ]),
+    );
+    let q = query_summary(&summary, "class");
+    assert_eq!(q["status"], "refused");
+    assert_eq!(q["code"], "mark.unfollowable.phon-rule");
+    assert_eq!(rows[0]["queries"]["class"], "undecided");
+    assert_eq!(rows[0]["queries"]["env"], "maybe");
+    assert_eq!(query_summary(&summary, "ghost")["code"], "mark.unknown-id");
+}

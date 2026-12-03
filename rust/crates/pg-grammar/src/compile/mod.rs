@@ -721,6 +721,9 @@ pub(crate) fn compile_project_recording_with(
         skipped_class_members: Vec::new(),
         skipped_pattern_nodes: Vec::new(),
         skipped_allomorph_parts: Vec::new(),
+        rejected_kinds: Default::default(),
+        unplaced_environments: Default::default(),
+        class_names_collide: false,
         mrules: acc.mrules,
         templates: acc.templates,
         entries: acc.entries,
@@ -773,6 +776,10 @@ pub(crate) fn compile_project_recording_with(
         removed_cooccurrence,
         removed_natclasses,
     );
+
+    grammar.rejected_kinds = recorder.rejected_kinds().clone();
+    grammar.unplaced_environments = environment::unplaced_environments(snapshot, &grammar);
+    grammar.class_names_collide = natclass::source_names_collide(snapshot);
 
     grammar.shrink_to_fit();
     grammar.final_template_prune_facts()?;

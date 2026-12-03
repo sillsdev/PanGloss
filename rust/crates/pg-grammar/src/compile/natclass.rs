@@ -385,3 +385,19 @@ pub(crate) fn compact_to_referenced(
 
     removed
 }
+
+/// Whether two of the snapshot's natural classes share a non-empty name, before any is dropped or compacted away.
+pub(crate) fn source_names_collide(snapshot: &pg_snapshot::Snapshot) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    snapshot
+        .phonology
+        .natural_classes
+        .iter()
+        .map(|c| match c {
+            SnapNaturalClass::Segments { name, .. } | SnapNaturalClass::Features { name, .. } => {
+                name.as_str()
+            }
+        })
+        .filter(|n| !n.is_empty())
+        .any(|n| !seen.insert(n))
+}

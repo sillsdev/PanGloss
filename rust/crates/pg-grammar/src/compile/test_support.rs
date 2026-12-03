@@ -34,6 +34,9 @@ pub fn assert_grammars_equal(a: &crate::model::Grammar, b: &crate::model::Gramma
         representative_msas: representative_msas_a,
         sense_msas: sense_msas_a,
         guess_roots: guess_roots_a,
+        rejected_kinds: rejected_kinds_a,
+        unplaced_environments: unplaced_environments_a,
+        class_names_collide: class_names_collide_a,
     } = a;
     let crate::model::Grammar {
         name: name_b,
@@ -66,6 +69,9 @@ pub fn assert_grammars_equal(a: &crate::model::Grammar, b: &crate::model::Gramma
         representative_msas: representative_msas_b,
         sense_msas: sense_msas_b,
         guess_roots: guess_roots_b,
+        rejected_kinds: rejected_kinds_b,
+        unplaced_environments: unplaced_environments_b,
+        class_names_collide: class_names_collide_b,
     } = b;
 
     assert_eq!(name_a, name_b, "name");
@@ -147,6 +153,15 @@ pub fn assert_grammars_equal(a: &crate::model::Grammar, b: &crate::model::Gramma
             skipped_allomorph_parts_b
         ),
         "prules"
+    );
+    assert_eq!(rejected_kinds_a, rejected_kinds_b, "rejected_kinds");
+    assert_eq!(
+        unplaced_environments_a, unplaced_environments_b,
+        "unplaced_environments"
+    );
+    assert_eq!(
+        class_names_collide_a, class_names_collide_b,
+        "class_names_collide"
     );
     assert_eq!(
         format!("{:?}", mrules_a),

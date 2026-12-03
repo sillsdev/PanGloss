@@ -719,6 +719,7 @@ fn build_circumfix_allomorphs(
                             id: AllomorphId(0),
                             xml_key: String::new(),
                             environments,
+                            env_guids: pass_env_guids([prefix_pass.as_ref(), suffix_pass.as_ref()]),
                             co_occurrence: Vec::new(),
                             required_syn_fs: acc
                                 .fs_interner
@@ -1272,6 +1273,7 @@ fn build_affix_allomorphs_for(
                     id: AllomorphId(0),
                     xml_key: String::new(),
                     environments,
+                    env_guids: pass_env_guids([pass.as_ref()]),
                     co_occurrence: Vec::new(),
                     required_syn_fs,
                     vars: crate::model::VarTable::default(),
@@ -1342,6 +1344,25 @@ fn build_affix_allomorphs_for(
 
 /// LHS/RHS/environment triple a concatenative shape builds.
 type ConcatBuild = (Vec<Pattern>, Vec<OutputAction>, Vec<EnvironmentDef>);
+
+/// The environment GUIDs of the passes an allomorph was built from.
+fn pass_env_guids<'a>(
+    passes: impl IntoIterator<Item = Option<&'a ResolvedEnvironmentPass>>,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for source in passes
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.source.as_ref())
+    {
+        if let Some(guid) = source.guid.clone().or_else(|| source.id.clone()) {
+            if !out.contains(&guid) {
+                out.push(guid);
+            }
+        }
+    }
+    out
+}
 
 struct ResolvedEnvironmentPass {
     resolution: environment::EnvironmentResolution,
@@ -1658,6 +1679,7 @@ fn build_process_allomorph(
     };
 
     Ok(AffixAllomorphDef {
+        env_guids: Vec::new(),
         id: AllomorphId(0),
         xml_key: String::new(),
         environments: Vec::new(),

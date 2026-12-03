@@ -1,0 +1,1 @@
+- `pangloss screen --query` follows `natural-class`, `environment` and `feature` objects by marking every entry and rule that references them; a reference it cannot place exactly stays refused by name (`mark.reference-unresolved`, `mark.unfollowable.*`) (#738).

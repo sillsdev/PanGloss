@@ -191,6 +191,8 @@ pub struct SelectionRecorder {
     represented_kinds: &'static [InventoryKind],
     /// Owner-selected literal text for substrate inference; independent of the stage sets below.
     text_uses: Vec<(SourceRef, String)>,
+    /// Kinds of source object any owner rejected, kept even by a lean recorder: a screen asks whether a reference may have been lost.
+    rejected_kinds: BTreeSet<InventoryKind>,
 }
 
 impl SelectionRecorder {
@@ -355,6 +357,7 @@ impl SelectionRecorder {
         issue: ConversionIssue,
         reason_code: LoadReasonCode,
     ) {
+        self.rejected_kinds.insert(key.kind);
         if self.lean {
             self.issues.push(issue);
             return;
@@ -388,6 +391,7 @@ impl SelectionRecorder {
             Some(false),
             "rejected_without_issue requires loaded=false"
         );
+        self.rejected_kinds.insert(draft.subject.kind);
         if self.lean {
             return;
         }
@@ -541,6 +545,11 @@ impl SelectionRecorder {
             }
         }
         Ok(())
+    }
+
+    /// Every kind of source object an owner rejected so far, whether or not the recorder is lean.
+    pub fn rejected_kinds(&self) -> &BTreeSet<InventoryKind> {
+        &self.rejected_kinds
     }
 
     pub fn finish(self) -> (ConversionInventory, Vec<ConversionIssue>) {
