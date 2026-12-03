@@ -182,7 +182,10 @@ jobs:
           run_id=$(gh run list -R "${{ github.repository }}" --workflow rust-ci.yml --commit "$SOURCE_SHA" --limit 20 \
             --json databaseId,event,conclusion --jq '[.[] | select((.event == "merge_group" or .event == "push") and .conclusion == "success")] | .[0].databaseId // empty')
           if [[ -n "$run_id" ]]; then
-            conclusion=$(gh run view -R "${{ github.repository }}" "$run_id" --json jobs --jq '[.jobs[] | select(.name | startswith("Windows clippy, build"))] | .[0].conclusion // "absent"')
+            # Match the callee job of rust-ci.yml's windows-gates call, not the required-name aggregator job
+            # ("Windows clippy, build, ... (required)"): the aggregator succeeds when Windows was skipped by the path
+            # filter, which would let a release skip Windows. Skipped or missing here means run the gates.
+            conclusion=$(gh run view -R "${{ github.repository }}" "$run_id" --json jobs --jq '[.jobs[] | select(.name | startswith("Windows gates / Windows clippy, build"))] | .[0].conclusion // "absent"')
             echo "queue run $run_id: Windows job concluded $conclusion"
             if [[ "$conclusion" == success ]]; then needed=false; fi
           else

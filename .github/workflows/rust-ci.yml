@@ -256,14 +256,17 @@ jobs:
   # It must run when its need is skipped (`!cancelled()`), or the required check would never report.
   windows:
     needs: windows-gates
-    if: ${{ !cancelled() }}
+    # always(), not !cancelled(): a cancelled run must fail this check closed (RESULT is then `cancelled`).
+    if: ${{ always() }}
     name: Windows clippy, build, tool + hard-link tests (required)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     defaults:
       run:
+        # The workflow default is rust/, which this job (no checkout) does not have.
         working-directory: .
+        shell: bash
     steps:
       - name: Windows gates passed or were not selected
         env:
