@@ -53,6 +53,38 @@ path = "junit.xml"
 store-success-output = false
 store-failure-output = true
 
+# CI's FST job: the `ci` profile minus the pg-cli tests the default job already runs. The FST job
+# builds pg-cli with `--features pg-cli/foma-tools`, so every pg-cli test the default job runs
+# (same names) also exists there: 762 duplicates, so each such test runs in exactly one job.
+# What stays is the 119 pg-cli tests that exist only with that feature (the `fst_*` tests of
+# batch_engine, screen_cli, the fst/readiness/backend-report/make-report/coverage/plan-diagram
+# modules, the with_foma prefilter tests and the recipe_optimize_timeout binary).
+# A NEW pg-cli test that is compiled only with foma-tools must match one of these patterns, or
+# it runs in neither job; keep them in step with its `cfg(feature = "foma-tools")`.
+# This nextest (0.9.100) ignores `inherits`, so the settings of `ci` are repeated here.
+[profile.ci-fst]
+retries = 0
+test-threads = "num-cpus"
+fail-fast = false
+failure-output = "immediate-final"
+final-status-level = "skip"
+default-filter = """
+not package(pg-cli) | (package(pg-cli) & (
+  binary_id(pg-cli::recipe_optimize_timeout)
+  | test(/^(batch_engine::fst_|four_grammar_recipe_evidence::|recipe_optimize_continuation::|screen_cli::)/)
+  | test(/^(backend_report|readiness_policy|readiness_verdict|fst_engine|fst_health|fst_verify|make_report|coverage|screen_cmd|plan_diagram|recipe_optimize)::tests::/)
+  | test(/^batch_prefilter::tests::with_foma::/)
+  | test(/^grammar_health::tests::fst_switch_and_auto_order/)
+  | test(/^pack::tests::an_oversized_payload_is_labelled/)
+  | test(/^surface::tests::make_report_allow_unproven/)
+))
+"""
+
+[profile.ci-fst.junit]
+path = "junit.xml"
+store-success-output = false
+store-failure-output = true
+
 # Real-process containment tests (job objects / cgroups / rlimits) act on process-wide kernel
 # state; run them one at a time so a limit set by one cannot be observed by another.
 [test-groups]

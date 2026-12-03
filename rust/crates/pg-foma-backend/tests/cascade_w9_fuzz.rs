@@ -178,8 +178,9 @@ const W9_FEATURES: [Feature; 17] = [
 
 #[test]
 fn the_cascade_agrees_with_plain_hc_on_the_w9_feature_set() {
-    let mut cfg = GateConfig::from_env();
-    let full = cfg.seeds >= 250;
+    let mut cfg = GateConfig::from_env_scaled();
+    // The coverage floors below hold for the full seed count only; a small run checks agreement alone.
+    let full = cfg.is_full();
     cfg.min_inbound_grammars_per_feature = 0;
     cfg.min_applied_words_per_feature = 0;
     let (min_inbound, min_applied) = (2, 3);

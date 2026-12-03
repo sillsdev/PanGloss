@@ -297,6 +297,10 @@ jobs:
       contents: read
     env:
       PANGLOSS_CONFORMANCE_SCOPE: all
+      # The one fuzz knob (rust/crates/pg-foma-backend/tests/cascade_fuzz/mod.rs): the merge queue runs every
+      # seed of the cascade fuzz sweeps; a pull request runs one eighth, the window picked by its head commit
+      # so successive pushes cover different seeds. Named, witness, mutation and gate tests never scale.
+      PANGLOSS_FUZZ_SCALE: ${{ github.event_name == 'merge_group' && 'full' || format('small@{0}', github.event.pull_request.head.sha || github.sha) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -320,10 +324,11 @@ jobs:
         working-directory: rust
         run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --all-targets --features pg-cli/foma-tools,pg-cli/developer-tools,pg-foma/examples,pg-foma-backend/examples --locked -- -D warnings
       # Explicit packages: the three FST crates are outside default-members. pg-cli owns foma-tools.
+      # The ci-fst profile (rust/.config/nextest.toml) leaves out the pg-cli tests the build + test job already runs.
       - name: FST nextest (ci profile)
         working-directory: rust
         run: >-
-          cargo nextest run --profile ci --cargo-profile pg-test-opt --no-fail-fast --locked
+          cargo nextest run --profile ci-fst --cargo-profile pg-test-opt --no-fail-fast --locked
           -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --features pg-cli/foma-tools
       - name: FST doctests
         working-directory: rust
@@ -335,8 +340,38 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: fst-nextest-junit
-          path: rust/target/nextest/ci/junit.xml
+          path: rust/target/nextest/ci-fst/junit.xml
           if-no-files-found: error
+
+  # ci-fst leaves out pg-cli tests by name. This job (off the critical path: it only lists tests) fails when a
+  # foma-tools-only test matches no pattern and so runs in neither the default job nor the FST job.
+  fst-coverage-guard:
+    name: FST job coverage guard
+    needs: [preflight, lint]
+    if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_fst }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      PANGLOSS_CONFORMANCE_SCOPE: all
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          submodules: true
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: fst-guard
+      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
+        with:
+          tool: nextest@0.9.100
+      - name: no test runs in neither job
+        working-directory: rust
+        run: bash tools/fst-job-coverage-guard.sh
 
   release-extras:
     name: release gates (WordMaker parity, conformance)
