@@ -1538,6 +1538,7 @@ struct SourceMorphs<'a> {
     first_fallback: bool,
     transfer_descendants: bool,
     occurrence_offset: u16,
+    application_offset: u8,
 }
 
 fn append_source_groups(
@@ -1570,6 +1571,7 @@ fn append_source_groups(
                 record.observation_occurrence = record
                     .observation_occurrence
                     .saturating_add(source.occurrence_offset);
+                record.application = record.application.saturating_add(source.application_offset);
                 record.status = MorphStatus::Real;
                 let children = if run_index == primary && source.transfer_descendants {
                     transfer_children(source.word, group, start)
@@ -1634,6 +1636,13 @@ fn attribute_morphs(
     } else {
         0
     };
+    let next_application = head
+        .morphs
+        .iter()
+        .map(|record| record.application)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
     let affix_positions: Vec<u32> = out
         .iter()
         .enumerate()
@@ -1656,6 +1665,7 @@ fn attribute_morphs(
                     morpheme,
                     order: start,
                     observation_occurrence: next_occurrence,
+                    application: next_application,
                     passed_over: Some(passed.into()),
                     status: MorphStatus::Real,
                     runtime_root: None,
@@ -1682,6 +1692,7 @@ fn attribute_morphs(
             first_fallback: affix.is_some() && affix_primary.is_none(),
             transfer_descendants: affix.is_some(),
             occurrence_offset: 0,
+            application_offset: 0,
         },
         affix_primary,
         &mut pending,
@@ -1697,6 +1708,7 @@ fn attribute_morphs(
                 first_fallback: false,
                 transfer_descendants: false,
                 occurrence_offset: next_occurrence,
+                application_offset: next_application,
             },
             None,
             &mut pending,
@@ -1715,6 +1727,7 @@ fn attribute_morphs(
                     morpheme,
                     order,
                     observation_occurrence: next_occurrence,
+                    application: next_application,
                     passed_over: Some(passed.into()),
                     status: MorphStatus::Floating,
                     runtime_root: None,

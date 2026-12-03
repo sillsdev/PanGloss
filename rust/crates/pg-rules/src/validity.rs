@@ -344,18 +344,16 @@ pub(crate) fn free_fluctuates<T>(
     (lo..hi).all(|k| eq(&allos[k], &allos[k + 1]))
 }
 
-/// The hull of the pieces of `m`'s application (same allomorph and occurrence), or `own` for an unsplit root.
+/// The hull of the pieces of `m`'s application (records of one allomorph that share its `application`); a record that is its whole application keeps `own`, and a compound's second root is a different application.
 fn application_span(
-    sorted: &[&MorphRecord],
-    sorted_indices: &[usize],
-    record_ranges: &[(u32, u32)],
+    w: &Word,
+    layout: &MorphLayout,
     m: &MorphRecord,
     own: (u32, u32),
 ) -> (u32, u32) {
     let mut span = own;
-    for (r, &index) in sorted.iter().zip(sorted_indices) {
-        if r.allomorph == m.allomorph && r.observation_occurrence == m.observation_occurrence {
-            let (s, e) = record_ranges[index];
+    for (r, &(s, e)) in w.morphs.iter().zip(&layout.record_ranges) {
+        if r.allomorph == m.allomorph && r.application == m.application {
             span = (span.0.min(s), span.1.max(e));
         }
     }
@@ -1049,16 +1047,10 @@ fn allomorphs_valid_impl(
                         || format!("{:?}", def.environments),
                     );
                 }
+                let (cand_start, cand_end) = application_span(w, &layout, m, (start, end));
+
                 // The candidate's own allomorph-co-occurrence rules are checked here; morpheme-level rules are provably a
                 // no-op per candidate and are intentionally omitted -- see docs/research/pg-rules-validity-design-notes.md.
-                let (cand_start, cand_end) = application_span(
-                    // divergence 138: candidates see the whole application
-                    &sorted,
-                    &sorted_indices,
-                    &layout.record_ranges,
-                    m,
-                    (start, end),
-                );
                 for ci in disjunctive_candidates(m, idx as usize) {
                     let _candidate_owner = check.time_owner(g, allos[ci].id);
                     if !pg_fst::work::consume() {

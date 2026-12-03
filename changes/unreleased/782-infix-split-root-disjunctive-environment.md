@@ -1,0 +1,1 @@
+- A root that an infix splits is now blocked or allowed by its earlier allomorphs' environments as one root, so `ginabas` parses as `ROOT+INF` in the infix-split suite grammar where hc.dll gives no parse; the root's own environments stay per piece, and two roots of one allomorph in a compound stay separate (divergence 138, sillsdev/machine#630) (#782).

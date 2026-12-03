@@ -68,7 +68,7 @@ impl WordFlags {
 /// `Real.order` is a positioned run's start; singleton statuses use their node anchor. The vector
 /// stores top-level range order with each genuine child block immediately before its host.
 // C layout keeps defined fields at bytes 8..16: with passed_over there, None left that word undefined and the compiler filled it from a register holding glibc's tcache key, so every later free took the double-free scan.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 #[repr(C)]
 pub struct MorphRecord {
     pub allomorph: AllomorphId,
@@ -80,6 +80,8 @@ pub struct MorphRecord {
     /// How this record is anchored — see `MorphStatus` and `pg_rules::morph::attribute_morphs`'s
     /// doc comment for the C# mechanism each variant ports. `Real` for root records.
     pub status: MorphStatus,
+    /// Which application or root the record's pieces were split from, the same in every trace mode (the primary root is zero; a word never holds 255 applications, and the count saturates). Equality ignores it: it only groups pieces. A byte, so the record stays 40 bytes.
+    pub application: u8,
     /// Runtime root payload attached to this morph (never word-wide), for supplied/guessed roots.
     pub runtime_root: Option<Rc<RuntimeRoot>>,
     /// The same-rule allomorph indices that successfully
@@ -280,6 +282,20 @@ impl MorphLayout {
     }
 }
 
+impl PartialEq for MorphRecord {
+    fn eq(&self, other: &Self) -> bool {
+        self.allomorph == other.allomorph
+            && self.morpheme == other.morpheme
+            && self.order == other.order
+            && self.observation_occurrence == other.observation_occurrence
+            && self.status == other.status
+            && self.runtime_root == other.runtime_root
+            && self.passed_over == other.passed_over
+    }
+}
+
+impl Eq for MorphRecord {}
+
 impl MorphRecord {
     /// A record with no passed-over set (root records and hand-built test records).
     pub fn new(allomorph: AllomorphId, morpheme: MorphemeId, order: u32) -> Self {
@@ -288,6 +304,7 @@ impl MorphRecord {
             morpheme,
             order,
             observation_occurrence: 0,
+            application: 0,
             passed_over: None,
             status: MorphStatus::Real,
             runtime_root: None,
