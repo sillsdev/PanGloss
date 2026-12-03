@@ -279,6 +279,16 @@ jobs:
             echo "::error::run-conformance.sh exited 2 -- a harness-level error (missing conformance suite or machine submodule, missing pangloss binary, or malformed fixture metadata), NOT a conformance regression. Fix the CI environment; do not re-run to get a different answer."
           fi
           exit "$exit_code"
+      # Lists the tests this job runs, for the coverage guard job; the test binaries are already built.
+      - name: list default-job tests (coverage guard input)
+        working-directory: rust
+        run: bash tools/fst-job-coverage-guard.sh default-ids target/guard
+      - name: Upload coverage guard input
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: guard-default
+          path: rust/target/guard/default.ids
+          if-no-files-found: error
       - name: Upload JUnit report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -335,6 +345,16 @@ jobs:
         run: >-
           cargo test --doc --profile pg-test-opt --no-fail-fast --locked
           -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --features pg-cli/foma-tools
+      # The FST feature set's full and ci-fst lists, for the coverage guard job; the test binaries are already built.
+      - name: list FST-job tests (coverage guard input)
+        working-directory: rust
+        run: bash tools/fst-job-coverage-guard.sh fst-ids target/guard
+      - name: Upload coverage guard input
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: guard-fst
+          path: rust/target/guard/*.ids
+          if-no-files-found: error
       - name: Upload FST JUnit report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -343,35 +363,27 @@ jobs:
           path: rust/target/nextest/ci-fst/junit.xml
           if-no-files-found: error
 
-  # ci-fst leaves out pg-cli tests by name. This job (off the critical path: it only lists tests) fails when a
-  # foma-tools-only test matches no pattern and so runs in neither the default job nor the FST job.
+  # ci-fst leaves out pg-cli tests by name. This job compares the test lists the build + test and FST jobs wrote after
+  # their own builds (seconds, no build of its own) and fails when a foma-tools-only test runs in neither job.
   fst-coverage-guard:
     name: FST job coverage guard
-    needs: [preflight, lint]
-    if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_fst }}
+    needs: [test, fst-test]
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.fst-test.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     permissions:
       contents: read
-    env:
-      PANGLOSS_CONFORMANCE_SCOPE: all
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.source_sha || github.sha }}
-          submodules: true
-          fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          workspaces: rust
-          key: fst-guard
-      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
-        with:
-          tool: nextest@0.9.100
+          pattern: guard-*
+          path: guard
+          merge-multiple: true
       - name: no test runs in neither job
-        working-directory: rust
-        run: bash tools/fst-job-coverage-guard.sh
+        run: bash rust/tools/fst-job-coverage-guard.sh compare guard
 
   release-extras:
     name: release gates (WordMaker parity, conformance)
