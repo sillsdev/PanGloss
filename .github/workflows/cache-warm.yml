@@ -5,7 +5,9 @@ name: Cache warm
 # the Rust CI jobs build, on main, under the same rust-cache `shared-key`s, so every later run restores
 # a cache that matches Cargo.lock and the toolchain instead of recompiling 60-90 dependencies.
 #
-# It runs when the dependency inputs change on main, daily (an entry unused for 7 days is evicted), and on demand.
+# The same run also saves the sccache directory (workspace crates, keyed by content), one per OS (the `test` job for
+# Linux, the `windows` job for Windows), pruning the older ones so they cannot crowd the rust-cache entries out of the
+# repository's 10 GB cache budget. It runs when the dependency inputs change on main, daily (an entry unused for 7 days is evicted), and on demand.
 # Keep each job's build commands equal to the matching Rust CI job's; the shared-key names are the contract.
 on:
   push:
@@ -18,6 +20,7 @@ on:
       - rust-toolchain.toml
       - .cargo/**
       - .github/workflows/cache-warm.yml
+      - .github/actions/sccache/**
   schedule:
     - cron: '23 4 * * *'
   workflow_dispatch:
@@ -35,6 +38,8 @@ concurrency:
 
 permissions:
   contents: read
+  # gh cache delete: the sccache entries older than this run's are removed after it saves.
+  actions: write
 
 jobs:
   lint:
@@ -72,11 +77,48 @@ jobs:
           workspaces: rust
           shared-key: gate-test
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: sccache (workspace crates)
+        id: sccache
+        uses: ./.github/actions/sccache
+        with:
+          key: linux
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
           tool: nextest@0.9.100
       - name: build the test binaries (as build + test lists and runs them)
         run: cargo nextest run --no-run --cargo-profile pg-test-opt --locked
+      # The FST archive and the conformance build compile with other feature sets than the line above; the gates
+      # share this one Linux sccache directory, so they are compiled here too (not warm for rust-cache: gate-fst has its own).
+      - name: compile the FST test archive for the sccache directory
+        run: >-
+          cargo nextest archive --archive-file "$RUNNER_TEMP/fst.tar.zst" --cargo-profile pg-test-opt --locked
+          -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --features pg-cli/foma-tools
+      - name: compile the conformance binary (shipped feature set) for the sccache directory
+        run: cargo build --profile pg-test-opt -p pg-cli --locked
+      - name: sccache stats
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: sccache --show-stats
+      # The one writer. The key ends in the commit, so each warm run saves a fresh entry; the restore step in
+      # the gates takes the newest by prefix. Entries unused for 7 days are evicted by GitHub.
+      - name: Save the sccache directory
+        if: ${{ github.ref == 'refs/heads/main' && !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ steps.sccache.outputs.cache-key }}
+      - name: Keep only the newest sccache entry
+        if: ${{ github.ref == 'refs/heads/main' && !cancelled() }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: ${{ steps.sccache.outputs.cache-key }}
+        run: |
+          set -euo pipefail
+          gh cache list -R "${{ github.repository }}" --key sccache-linux-Linux- --limit 100 --json key --jq '.[].key' |
+            while IFS= read -r key; do
+              if [[ "$key" != "$KEEP" ]]; then gh cache delete -R "${{ github.repository }}" "$key"; fi
+            done
 
   fst:
     name: warm FST cache
@@ -117,10 +159,43 @@ jobs:
           workspaces: rust
           shared-key: gate-windows
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: sccache (workspace crates)
+        id: sccache
+        uses: ./.github/actions/sccache
+        with:
+          key: windows
       - name: Clippy, as the Windows job runs it
+        env:
+          RUSTC_WRAPPER: ''
         run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/cost-calibration --locked -- -D warnings
       - name: Build the file-semantics test binary (dev profile)
         run: cargo test -p pg-cli --test all --locked --no-run
+      - name: Build the pg-test-opt binary for the sccache directory (as the Windows build job does)
+        run: cargo build --profile pg-test-opt -p pg-cli --features foma-tools --locked
+      - name: sccache stats
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: sccache --show-stats
+      # The one writer. The key ends in the commit, so each warm run saves a fresh entry; the restore step in
+      # the gates takes the newest by prefix. Entries unused for 7 days are evicted by GitHub.
+      - name: Save the sccache directory
+        if: ${{ github.ref == 'refs/heads/main' && !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ steps.sccache.outputs.cache-key }}
+      - name: Keep only the newest sccache entry
+        if: ${{ github.ref == 'refs/heads/main' && !cancelled() }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: ${{ steps.sccache.outputs.cache-key }}
+        run: |
+          set -euo pipefail
+          gh cache list -R "${{ github.repository }}" --key sccache-windows-Windows- --limit 100 --json key --jq '.[].key' |
+            while IFS= read -r key; do
+              if [[ "$key" != "$KEEP" ]]; then gh cache delete -R "${{ github.repository }}" "$key"; fi
+            done
 
   windows-release:
     name: warm Windows pg-test-opt build cache
