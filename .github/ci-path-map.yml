@@ -1,0 +1,47 @@
+# Which Rust CI jobs exercise which tool and workflow paths (design: _briefs/pangloss/design-change-based-testing.md,
+# option (b), #802). Read by rust/tools/ci-preflight.py in the `changes` job of rust-ci.yml.
+#
+# The rule is closed-world and fails safe: a changed path that is not listed here runs EVERYTHING. A pull request
+# or merge group skips a job only when every changed path is docs (rule `docs-only`, in the script) or is listed
+# below, and then runs exactly the union of the listed jobs. Release PRs, Cargo.toml and Cargo.lock, the nextest
+# config, the toolchain, crates, conformance pins, the workflows that define the jobs, this file and the preflight
+# scripts always run everything (the ALWAYS list in ci-preflight.py); the guard fails a rule that matches one.
+# Nightly (nightly.yml) runs the whole suite on main, so a wrong entry here is caught within a day.
+#
+# Add a path only after grepping rust/crates and the workflows for who reads it. Every glob must match a file
+# (rust/tools/ci-path-map-guard.py runs in preflight). Format: only this subset is parsed; jobs are
+# lint, test, fst, conformance, containment, wasm, windows (conformance needs test).
+rules:
+  - id: calibration-tools
+    why: PowerShell calibration and PMC tools; no crate test reads them (grep rust/crates), only their own tests in the lint harness check and the Windows tool tests do
+    paths:
+      - rust/tools/calibration-set.ps1
+      - rust/tools/_calibration-set.ps1
+      - rust/tools/_calibration-pmc.ps1
+      - rust/tools/_calibration-pmc-measure.ps1
+      - rust/tools/pmc-setup.ps1
+      - rust/tools/_pmc-setup.ps1
+      - rust/tools/retune-parser-work.ps1
+      - rust/tools/_retune-parser-work.ps1
+      - rust/tools/tests/calibration-pmc-etl.tests.ps1
+      - rust/tools/tests/calibration-pmc.tests.ps1
+      - rust/tools/tests/calibration-set.tests.ps1
+      - rust/tools/tests/pmc-setup.tests.ps1
+      - rust/tools/tests/retune-parser-work.tests.ps1
+    jobs: [lint, windows]
+  - id: ledger-check
+    why: the ledger-line workflow runs ledger-check.ps1 on its own; its tests are in the Windows tool tests; no crate test reads either
+    paths:
+      - rust/tools/ledger-check.ps1
+      - rust/tools/tests/ledger-check.tests.ps1
+      - .github/workflows/ledger-line.yml
+    jobs: [lint, windows]
+  - id: peripheral-workflows
+    why: workflows with their own triggers that rust-ci never calls; no crate test reads .github (grep rust/crates); nightly.yml is proven by the nightly run itself
+    paths:
+      - .github/workflows/gf-ci.yml
+      - .github/workflows/macos-smoke.yml
+      - .github/workflows/coverage.yml
+      - .github/workflows/cache-warm.yml
+      - .github/workflows/nightly.yml
+    jobs: [lint]

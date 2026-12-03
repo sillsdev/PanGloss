@@ -108,10 +108,14 @@ jobs:
           # Plain paths for the filters below; the status listing goes to the preflight.
           files=$(cut -f2- <<< "$listing")
           # The preflight script decides the scope and logs the rule and matched paths behind every skip. Docs-only
-          # (ci-preflight.py `docs-only`) skips every job, in the merge queue too; a failure here fails the job and
-          # so runs everything.
+          # (ci-preflight.py `docs-only`) skips every job, in the merge queue too; a mapped tools or workflow path
+          # skips what the map does not list for it; a failure here fails the job and so runs everything.
           python3 -I rust/tools/ci-preflight.py --self-test
           python3 -I rust/tools/test_ci_preflight.py
+          # The declared path map (.github/ci-path-map.yml): every mapped path exists, none is reserved for
+          # run-everything, and an unmapped path falls back to everything. A failing guard fails this job.
+          python3 -I rust/tools/ci-path-map-guard.py --self-test
+          python3 -I rust/tools/ci-path-map-guard.py
           scope=all; skip_reason=""
           lint=true; test=true; containment=true; wasm=true
           if [[ -n "$files" ]]; then
@@ -192,6 +196,15 @@ jobs:
           python3 -I rust/tools/ci-conformance-needed.py --self-test
           if [[ "$EVENT" == pull_request && "$code" == true && -n "$files" ]]; then
             conformance=$(python3 -I rust/tools/ci-conformance-needed.py <<< "$files")
+          fi
+          # A change set that is all docs and mapped paths (.github/ci-path-map.yml) runs exactly the mapped jobs.
+          # Anything unmapped or reserved (scope=all) keeps the filters above.
+          if [[ "$scope" == mapped ]]; then
+            for job in lint test fst conformance containment wasm windows; do
+              v=$(sed -n "s/^$job=//p" <<< "$decision")
+              [[ "$v" == true || "$v" == false ]] || { echo "::error::preflight gave no $job"; exit 1; }
+              printf -v "$job" '%s' "$v"
+            done
           fi
           {
             echo "code=$code"
