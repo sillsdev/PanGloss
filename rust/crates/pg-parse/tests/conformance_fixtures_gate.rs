@@ -14,13 +14,11 @@ use pg_parse::Morpher;
 type PendingRow = (&'static str, &'static str, &'static str);
 
 /// Known gaps. The gate tolerates a listed row's mismatch only while PanGloss gives exactly the pinned wrong answer, so a regression to a different wrong answer fails, and an entry fails once PanGloss answers the row. The fixing PR removes its entry and, because PanGloss then differs from `words.yaml`, adds the fixture to `known-conformance-divergences.txt`.
-const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[
-    (
-        "edge-cases/infix-split-root-allomorph-environment ginabas",
-        "[]",
-        "PanGloss#782 (machine#630)",
-    ),
-];
+const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[(
+    "edge-cases/infix-split-root-allomorph-environment ginabas",
+    "[]",
+    "PanGloss#782 (machine#630)",
+)];
 
 /// Whether the pending list tolerates `got` as the wrong answer of the row `key`.
 fn pending_tolerates(pending: &[PendingRow], key: &str, got: &str) -> bool {
