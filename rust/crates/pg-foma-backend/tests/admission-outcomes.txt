@@ -78,6 +78,8 @@ machine:edge-cases/head-ambiguous-compounding	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/infix-ambiguous-site	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/infix-interdigitation	TunedSurfaceProbed	refused
 machine:edge-cases/infix-split-root-allomorph-environment	TunedSurfaceProbed	oracle_exact
+machine:edge-cases/infix-split-root-allomorph-environment-compound	TunedSurfaceProbed	oracle_exact
+machine:edge-cases/infix-split-root-allomorph-word-boundary-environment	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/interposed-optional-multi-rhs	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/iterative-epenthesis-cascade	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/lexical-lookup-sibling-allomorphs	TunedSurfaceProbed	refused

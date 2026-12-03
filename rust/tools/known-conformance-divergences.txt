@@ -97,3 +97,16 @@ edge-cases/metathesis-deletion-restores-segment-between-switches-rtl
 # docs/divergences/138-infix-split-root-allomorph-environment-whole-root.md;
 # the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
 edge-cases/infix-split-root-allomorph-environment
+
+# edge-cases/infix-split-root-allomorph-word-boundary-environment -- the words `ginabas` and `ginabs` (sillsdev/machine#630, PanGloss #804; in the suite since fieldworks-parser-conformance#121): hc.dll tests the root allomorph's `# _ #` environment at each infix piece, so it parses `ginabas` and gives `ginabs` no parse;
+# PanGloss tests it over the whole root, the answer a fixed Machine gives. Planned difference: docs/divergences/138-infix-split-root-allomorph-environment-whole-root.md;
+# the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
+edge-cases/infix-split-root-allomorph-word-boundary-environment
+
+# edge-cases/infix-split-root-allomorph-environment-compound -- the word `ginabasgabas` (sillsdev/machine#630, PanGloss #804): hc.dll blocks the infix-split root's `gabas` at the piece `g` inside a compound; PanGloss tests the environment over the whole root. Planned difference:
+# docs/divergences/138-infix-split-root-allomorph-environment-whole-root.md; the cargo gate grades it on the suite's `reference-defect` row (`intended`), which the C# driver cannot do, so this fixture ID stays here.
+edge-cases/infix-split-root-allomorph-environment-compound
+
+# edge-cases/discontinuous-morph-environment -- the words `zuexbu` and `zuixdu` (sillsdev/machine#630, PanGloss #804): hc.dll tests the root's required environment at each piece of the root split by the infix and gives no parse; PanGloss tests it over the whole root. Planned difference:
+# docs/divergences/138-infix-split-root-allomorph-environment-whole-root.md; the cargo gate grades them on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
+edge-cases/discontinuous-morph-environment
