@@ -235,7 +235,8 @@ $script:PrelandToolTestRoots = @(
     'rust/tools/', '.github/', '.claude/hooks/', 'AGENTS.md', 'CLAUDE.md', 'THIRD_PARTY_NOTICES.md',
     'docs/development/', 'docs/preland.md', 'docs/research/optimization/README.md',
     'rust/Cargo.toml', 'rust/Cargo.lock', 'rust/rust-toolchain.toml',
-    'rust/crates/pg-analyzer/tests/wordmaker_parity.rs'
+    'rust/crates/pg-analyzer/tests/wordmaker_parity.rs',
+    'conformance.commit', 'conformance', 'conformance/', 'machine', 'machine/'
 )
 # test-harness-consolidation reads each crate's manifest and tests/ tree.
 $script:PrelandToolTestCratePattern = '^rust/crates/[^/]+/(Cargo\.toml$|tests/)'

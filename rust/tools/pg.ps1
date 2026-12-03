@@ -226,6 +226,8 @@ param(
     [switch]$All,
     # gc only: also reclaim fully-committed worktrees idle this many days; 0 (default) leaves them alone.
     [int]$StaleWorktreeDays = 0,
+    # gc only: disk only. Deletes build output, never a worktree; lists stale worktrees with their `stile worktree remove` command; reaps no process or build-slot holder.
+    [switch]$DiskOnly,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$ExtraArgs = @()
 )
 
@@ -518,6 +520,10 @@ if (-not $sccacheBlocker) {
         [PSCustomObject]@{ State = 'not-installed'; Ok = $true; Detail = 'sccache not found on PATH -- this worktree compiles every dependency itself; install sccache once per machine (docs/development/agent-build-loop.md, Sharing build output across worktrees)' }
     }
     if ($usedSccache) { $sccacheBlocker = Get-SccacheBlocker -TargetDir $targetDir -Health $sccacheHealth }
+    if ($usedSccache -and -not $sccacheBlocker) {
+        $sccacheErrorBaseline = Get-SccacheErrorCounts
+        if ($sccacheHealth.Warning) { Write-Host "[pg] WARNING: sccache: $($sccacheHealth.Warning)" -ForegroundColor Yellow }
+    }
 }
 if ($sccacheBlocker) {
     Write-Host "[pg] $($sccacheBlocker.Message)" -ForegroundColor Red
@@ -799,19 +805,21 @@ if ($Mode -eq 'gc') {
             Write-Host "[gc] refused: Linux process census is incomplete: $reason" -ForegroundColor Red
             exit $script:ExitCodeGcUnsafe
         }
-        $processGc = Remove-LinuxOrphanedBuildProcesses -ProcessSnapshot $procSnapshot -Apply:$gcApply
-        Write-Host "[gc] process sweep: killed $($processGc.Killed.Count); would reap $($processGc.WouldKill.Count); refused $($processGc.Refused.Count); other-user processes left untouched $($processGc.OtherUsers.Count)" -ForegroundColor Cyan
-        foreach ($p in $processGc.Killed) { Write-Host "[gc] reaped PID $($p.ProcessId) ($($p.Name))" -ForegroundColor Yellow }
-        foreach ($p in $processGc.WouldKill) { Write-Host "[gc] would reap PID $($p.ProcessId) ($($p.Name))" -ForegroundColor Yellow }
-        foreach ($p in $processGc.Refused) { Write-Host "[gc] left PID $($p.ProcessId) ($($p.Name)): $($p.Reason)" -ForegroundColor DarkYellow }
-        foreach ($p in $processGc.OtherUsers) { Write-Host "[gc] left PID $($p.ProcessId) ($($p.Name)): $($p.Reason)" -ForegroundColor DarkYellow }
-        if ($processGc.SlotFailures.Count -gt 0) {
-            foreach ($failure in $processGc.SlotFailures) { Write-Host "[gc] refused slot ownership: $failure" -ForegroundColor Red }
-            exit $script:ExitCodeGcUnsafe
+        if (-not $DiskOnly) {
+            $processGc = Remove-LinuxOrphanedBuildProcesses -ProcessSnapshot $procSnapshot -Apply:$gcApply
+            Write-Host "[gc] process sweep: killed $($processGc.Killed.Count); would reap $($processGc.WouldKill.Count); refused $($processGc.Refused.Count); other-user processes left untouched $($processGc.OtherUsers.Count)" -ForegroundColor Cyan
+            foreach ($p in $processGc.Killed) { Write-Host "[gc] reaped PID $($p.ProcessId) ($($p.Name))" -ForegroundColor Yellow }
+            foreach ($p in $processGc.WouldKill) { Write-Host "[gc] would reap PID $($p.ProcessId) ($($p.Name))" -ForegroundColor Yellow }
+            foreach ($p in $processGc.Refused) { Write-Host "[gc] left PID $($p.ProcessId) ($($p.Name)): $($p.Reason)" -ForegroundColor DarkYellow }
+            foreach ($p in $processGc.OtherUsers) { Write-Host "[gc] left PID $($p.ProcessId) ($($p.Name)): $($p.Reason)" -ForegroundColor DarkYellow }
+            if ($processGc.SlotFailures.Count -gt 0) {
+                foreach ($failure in $processGc.SlotFailures) { Write-Host "[gc] refused slot ownership: $failure" -ForegroundColor Red }
+                exit $script:ExitCodeGcUnsafe
+            }
+            $slotGc = Get-LinuxAgedBuildSlotRefusals -ProcessSnapshot $procSnapshot
+            Write-Host "[gc] aged live build slots left running: $($slotGc.Refused.Count)" -ForegroundColor Cyan
+            foreach ($p in $slotGc.Refused) { Write-Host "[gc] left build-slot PID $($p.ProcessId): $($p.Reason)" -ForegroundColor DarkYellow }
         }
-        $slotGc = Get-LinuxAgedBuildSlotRefusals -ProcessSnapshot $procSnapshot
-        Write-Host "[gc] aged live build slots left running: $($slotGc.Refused.Count)" -ForegroundColor Cyan
-        foreach ($p in $slotGc.Refused) { Write-Host "[gc] left build-slot PID $($p.ProcessId): $($p.Reason)" -ForegroundColor DarkYellow }
         $procSnapshot = Get-LinuxProcessSnapshot
         if ($procSnapshot.Failures.Count -gt 0 -or $null -eq $procSnapshot.EffectiveUid) {
             $reason = if ($procSnapshot.Failures.Count -gt 0) { $procSnapshot.Failures -join '; ' } else { 'effective UID could not be established' }
@@ -820,9 +828,11 @@ if ($Mode -eq 'gc') {
         }
     } else {
         $procSnapshot = Get-ProcessSnapshot
-        Remove-OrphanedCargoProcesses -WhatIfOnly:(-not $gcApply) -Snapshot $procSnapshot
-        Remove-OrphanedScanProcesses -WhatIfOnly:(-not $gcApply) -Snapshot $procSnapshot
-        Remove-StaleBuildSlotHolders -WhatIfOnly:(-not $gcApply)
+        if (-not $DiskOnly) {
+            Remove-OrphanedCargoProcesses -WhatIfOnly:(-not $gcApply) -Snapshot $procSnapshot
+            Remove-OrphanedScanProcesses -WhatIfOnly:(-not $gcApply) -Snapshot $procSnapshot
+            Remove-StaleBuildSlotHolders -WhatIfOnly:(-not $gcApply)
+        }
     }
 
     # Worktrees first: a target dir stays `live` while its worktree is registered, so the reverse order would report the dirs this frees as untouchable.
@@ -834,6 +844,15 @@ if ($Mode -eq 'gc') {
         $stale = @(Get-StaleWorktreeCandidates -RepoRoot $repoRoot -IdleDays $StaleWorktreeDays)
         Write-Host "[gc] $($stale.Count) worktree(s) fully committed and idle $StaleWorktreeDays+ days" -ForegroundColor Cyan
         foreach ($w in $stale) {
+            if ($DiskOnly) {
+                $o = Remove-WorktreeBuildOutput -Path $w.Path -Apply:$gcApply
+                if ($o.Ok) { Write-Host "[gc] $(if ($gcApply) { 'freed' } else { 'would free' }) $([math]::Round($o.Freed / 1GB, 2))GB of rust/target in worktree $($w.Name) [$($w.Branch)], $($w.IdleDays)d idle" -ForegroundColor Yellow }
+                else { Write-Host "[gc] skipped $($w.Name) rust/target ($($o.Refusal)): $($o.Detail)" -ForegroundColor Yellow }
+                $why = Get-WorktreeRemovalRefusal -Path $w.Path
+                if ($why) { Write-Host "[gc] candidate worktree $($w.Name) not removable now ($($why.Refusal)): $($why.Detail)" -ForegroundColor DarkYellow }
+                else { Write-Host "[gc] candidate worktree $($w.Name) [$($w.Branch)] could go: stile worktree remove $($w.Path)" -ForegroundColor Yellow }
+                continue
+            }
             $busyWorktreeProcesses = if ($gcApply) { @(Get-LiveBuildProcesses -Snapshot $(if ($IsLinux) { $procSnapshot.Processes } else { $null })) } else { @() }
             $r = Remove-ManagedWorktree -RepoRoot $repoRoot -Path $w.Path -Apply:$gcApply -RepositoryId $repoId -BusyProcesses $busyWorktreeProcesses -Roots $gcRoots
             if (-not $r.Ok) {
@@ -1177,6 +1196,15 @@ try {
         Write-Host "[pg] WARNING: only ${freeAfter}GB free on the target drive after this run." -ForegroundColor Red
         Write-Host '[pg] Recover with: pg.ps1 -Mode gc (dry run, then -Apply). It only removes target dirs this repository owns and never touches an unmarked, other-repo, or still-live one.' -ForegroundColor Yellow
         Write-Host '[pg] If that frees little, the space is likely a LOCAL rust/target from a bare-cargo run, which sits on the system drive because it bypassed target-dir redirection.' -ForegroundColor Yellow
+    }
+}
+
+# Errors the daemon counted before this run only warn; errors that appear while this run compiled mean its misses were not stored.
+if ($usedSccache -and $sccacheErrorBaseline) {
+    $sccacheErrorsNow = Get-SccacheErrorCounts
+    if ($sccacheErrorsNow -and ($sccacheErrorsNow.Write -gt $sccacheErrorBaseline.Write -or $sccacheErrorsNow.Read -gt $sccacheErrorBaseline.Read)) {
+        Write-Host "[pg] sccache cache errors grew during this run (write $($sccacheErrorBaseline.Write) -> $($sccacheErrorsNow.Write), read $($sccacheErrorBaseline.Read) -> $($sccacheErrorsNow.Read)): its misses were not stored. Fix: check SCCACHE_DIR's disk space and permissions, then sccache --stop-server when no build runs (it also resets these counters)." -ForegroundColor Red
+        $code = $script:ExitCodeCacheUnavailable
     }
 }
 
