@@ -5,6 +5,15 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.0
+
+Released 2026-12-03.
+
+- Batch: `--analyses --rules-fired` adds `rulesFired` to each reading, the keys of the morphological, affix-process, compound and phonological rules its derivation applied in firing order and the template and slot each affix filled, for Motif's Regression Selection (#672). It runs in the same pass as `--stats --cache`. Rows without the flag keep their exact bytes, `schemaVersion` stays 1, and no reading, order or work counter changes.
+- `pangloss screen --query queries.json` answers `maybe`, `no` or `undecided` per wordform and named query of roots, morphological rules, phonological rules and compounding, without parsing the words (#699).
+- Grammar load: an allomorph whose spelling cannot be segmented against the phoneme inventory (an unclassifiable control character, or a letter that overlaps a multigraph) is dropped with one `grammar.allomorph.unsegmentable` warning instead of refusing the whole load, as FieldWorks HCLoader drops it (ADR 0018, #709). `pangloss serve` now answers `ready` with the warning in `diagnostics`, where it answered `fatal` with none; `--diagnostics-out` and the MCP carry it too. The `substrate.classification-ambiguous` code, which described the refusal, is removed. An affix-process allomorph whose insert text cannot be segmented is dropped under `grammar.allomorph.process-build-failed`, and a form-based affix that fails in every environment records an environment-build-failed issue per environment (one `grammar.allomorph.environment-build-failed` warning) before its single unsegmentable warning.
+- `pangloss screen --guess[=bool]` overrides the project's `GuessRoots` as `batch --guess` does: `--guess=false` screens a guess-roots grammar (a `no` is then relative to guessing off) instead of refusing it, and the summary records `guessRoots` (`effective`, `source`). With no flag a guessing project is still refused (#734).
+
 ## 0.38.0
 
 Released 2026-12-02.

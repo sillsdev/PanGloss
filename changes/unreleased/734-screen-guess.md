@@ -1,1 +1,0 @@
-- `pangloss screen --guess[=bool]` overrides the project's `GuessRoots` as `batch --guess` does: `--guess=false` screens a guess-roots grammar (a `no` is then relative to guessing off) instead of refusing it, and the summary records `guessRoots` (`effective`, `source`). With no flag a guessing project is still refused (#734).
