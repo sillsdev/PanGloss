@@ -28,7 +28,7 @@ pub(super) fn affix_grammar() -> Grammar {
 }
 
 #[global_allocator]
-static COUNTING: pg_cost::CountingAllocator = pg_cost::CountingAllocator;
+static COUNTING: pg_cost::CountingAllocator = pg_cost::CountingAllocator::SYSTEM;
 
 /// Turns the pg-cost meter on, as `pangloss batch --prefilter auto` does, so the gate prices parses in full parser work.
 fn meter_on() {

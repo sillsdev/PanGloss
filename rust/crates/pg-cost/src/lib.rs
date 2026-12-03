@@ -43,8 +43,13 @@ pub fn charge_work() {
     }
 }
 
-/// The allocator a host must install for bytes to count; it forwards everything to `System`.
-pub struct CountingAllocator;
+/// The allocator a host must install for bytes to count; it forwards everything to `A`, `System` unless the host picks another (`CountingAllocator::SYSTEM`, or `CountingAllocator(MiMalloc)`).
+pub struct CountingAllocator<A = System>(pub A);
+
+impl CountingAllocator<System> {
+    /// Counting over the system allocator.
+    pub const SYSTEM: Self = Self(System);
+}
 
 #[inline]
 fn add_bytes(size: usize) {
@@ -61,27 +66,27 @@ fn add_allocation(size: usize) {
     }
 }
 
-// SAFETY: every method delegates to `System`, which upholds `GlobalAlloc`'s contract; the wrapper
+// SAFETY: every method delegates to `A`, which upholds `GlobalAlloc`'s contract; the wrapper
 // only adds to a thread-local counter, and that counter has no destructor and never allocates.
 #[allow(unsafe_code)]
-unsafe impl GlobalAlloc for CountingAllocator {
+unsafe impl<A: GlobalAlloc> GlobalAlloc for CountingAllocator<A> {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         add_allocation(layout.size());
-        unsafe { System.alloc(layout) }
+        unsafe { self.0.alloc(layout) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        unsafe { System.dealloc(ptr, layout) }
+        unsafe { self.0.dealloc(ptr, layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         add_allocation(new_size);
-        unsafe { System.realloc(ptr, layout, new_size) }
+        unsafe { self.0.realloc(ptr, layout, new_size) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         add_allocation(layout.size());
-        unsafe { System.alloc_zeroed(layout) }
+        unsafe { self.0.alloc_zeroed(layout) }
     }
 }
 

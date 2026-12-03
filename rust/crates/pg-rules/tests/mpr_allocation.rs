@@ -5,7 +5,7 @@ use pg_grammar_model::model::{
 };
 
 #[global_allocator]
-static ALLOCATOR: pg_cost::CountingAllocator = pg_cost::CountingAllocator;
+static ALLOCATOR: pg_cost::CountingAllocator = pg_cost::CountingAllocator::SYSTEM;
 
 fn set(ids: &[u32]) -> MprSet {
     let mut value = MprSet::EMPTY;

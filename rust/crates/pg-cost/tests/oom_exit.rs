@@ -22,6 +22,23 @@ fn child_roles() {
             drop(oversized());
             unreachable!("the allocation failure must end the process");
         }
+        Ok("race") => {
+            pg_cost::oom::set_command("batch");
+            let gate = std::sync::Arc::new(std::sync::Barrier::new(4));
+            let threads: Vec<_> = (0..4)
+                .map(|_| {
+                    let gate = gate.clone();
+                    std::thread::spawn(move || {
+                        gate.wait();
+                        drop(oversized());
+                    })
+                })
+                .collect();
+            for thread in threads {
+                let _ = thread.join();
+            }
+            unreachable!("the allocation failure must end the process");
+        }
         Ok("recoverable") => {
             let mut buffer: Vec<u8> = Vec::new();
             let refused =
@@ -61,4 +78,16 @@ fn allocation_failure_exits_with_the_reserved_status_and_record() {
 fn recoverable_allocation_returns_the_refusal() {
     let output = run_role("recoverable");
     assert_eq!(output.status.code(), Some(0), "{:?}", output);
+}
+
+#[test]
+fn concurrent_failures_write_one_record() {
+    let output = run_role("race");
+    assert_eq!(output.status.code(), Some(i32::from(OUT_OF_MEMORY_EXIT)));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let records = stderr
+        .lines()
+        .filter(|line| line.contains("run.out-of-memory"))
+        .count();
+    assert_eq!(records, 1, "{stderr:?}");
 }

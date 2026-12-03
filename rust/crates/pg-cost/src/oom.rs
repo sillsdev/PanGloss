@@ -5,7 +5,7 @@
 
 use std::alloc::{GlobalAlloc, Layout};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
 /// The process exit status after an allocation failure; `docs/formats/error.md` documents it.
 pub const OUT_OF_MEMORY_EXIT: u8 = 75;
@@ -13,6 +13,8 @@ pub const OUT_OF_MEMORY_EXIT: u8 = 75;
 const COMMAND_CAPACITY: usize = 48;
 static COMMAND: [AtomicU8; COMMAND_CAPACITY] = [const { AtomicU8::new(0) }; COMMAND_CAPACITY];
 static COMMAND_LEN: AtomicUsize = AtomicUsize::new(0);
+/// The first thread to fail owns the record; later ones wait for it to end the process.
+static REPORTING: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     static RECOVERABLE: Cell<u32> = const { Cell::new(0) };
@@ -34,6 +36,7 @@ pub fn set_command(name: &str) {
 }
 
 /// Runs `f` with allocation failure returned to the caller as null instead of ending the process, for code that asks with `try_reserve` and handles the refusal.
+/// Keep `f` to that one fallible call: an ordinary allocation inside it gets null from a failed allocator and aborts through the standard handler, with the old text and no exit 75.
 pub fn recoverable<R>(f: impl FnOnce() -> R) -> R {
     struct Restore;
     impl Drop for Restore {
@@ -91,6 +94,12 @@ fn failed(size: usize) -> *mut u8 {
     if RECOVERABLE.try_with(Cell::get).unwrap_or(0) > 0 {
         return std::ptr::null_mut();
     }
+    if REPORTING.swap(true, Ordering::AcqRel) {
+        // Another thread is writing the one record and will end the process; yielding allocates nothing.
+        loop {
+            std::thread::yield_now();
+        }
+    }
     let mut buffer = [0u8; 384];
     let len = record(size, &mut buffer);
     write_stderr(&buffer[..len]);
@@ -141,10 +150,19 @@ fn record(size: usize, buffer: &mut [u8]) -> usize {
 
 #[cfg(unix)]
 fn write_stderr(mut bytes: &[u8]) {
+    // A signal can interrupt the write; retry a bounded number of times so the loop ends.
+    let mut interrupted = 0;
     while !bytes.is_empty() {
         // SAFETY: `bytes` is a live slice; `write(2)` reads at most its length and allocates nothing.
         #[allow(unsafe_code)]
         let written = unsafe { libc::write(2, bytes.as_ptr().cast(), bytes.len()) };
+        if written < 0
+            && interrupted < 16
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR)
+        {
+            interrupted += 1;
+            continue;
+        }
         if written <= 0 {
             return;
         }

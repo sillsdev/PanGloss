@@ -921,6 +921,10 @@ fn run_recipe_optimize_supervised(args: &[String]) -> Result<(), RecipeOptimizeE
         {
             return if status.success() {
                 merge_supervisor_memory_peak(&parsed, observed_peak)
+            } else if status.code() == Some(i32::from(pg_cost::oom::OUT_OF_MEMORY_EXIT)) {
+                Err(RecipeOptimizeError::Runtime(
+                    "recipe worker ran out of memory (exit 75, run.out-of-memory; its record is on stderr above)".to_string(),
+                ))
             } else {
                 Err(RecipeOptimizeError::Runtime(format!(
                     "recipe worker exited with {status}"

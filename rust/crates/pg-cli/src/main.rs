@@ -533,13 +533,13 @@ fn parse_word_mem_cap(value: &str) -> Result<Option<usize>, String> {
 #[cfg(feature = "alloc-trace")]
 #[global_allocator]
 static GLOBAL_ALLOC: pg_cost::oom::OomExit<alloc_trace::CountingAlloc> =
-    pg_cost::oom::OomExit(alloc_trace::CountingAlloc);
+    pg_cost::oom::OomExit(alloc_trace::CountingAlloc(std::alloc::System));
 
 /// Inert until `--cost-column` or `cost-calibrate` turns counting on.
 #[cfg(not(feature = "alloc-trace"))]
 #[global_allocator]
 static GLOBAL_ALLOC: pg_cost::oom::OomExit<pg_cost::CountingAllocator> =
-    pg_cost::oom::OomExit(pg_cost::CountingAllocator);
+    pg_cost::oom::OomExit(pg_cost::CountingAllocator::SYSTEM);
 
 #[allow(clippy::print_stderr, clippy::disallowed_methods)]
 fn main() -> ExitCode {
