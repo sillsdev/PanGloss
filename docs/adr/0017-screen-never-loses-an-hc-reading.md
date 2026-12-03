@@ -43,7 +43,7 @@ A grammar, or a wordform in it, that uses a construct the cascade has no layer f
 `undecided(construct.<name>)`. It never answers `no`, and it never answers `yes` from a partial model.
 This is ADR 0001's fail-closed boundary applied per wordform: the capability envelope decides, and a
 grammar the cascade cannot model answers `undecided` with a typed reason. A grammar refused wholesale still
-emits one `undecided(construct.*)` row per wordform; an absent row is not an `undecided` and counts as a loss. Constructs move from `undecided` to decided one at a time, each with its conformance coverage.
+emits one `undecided(construct.*)` row per wordform; an absent row is not an `undecided` and counts as a loss. Constructs move from `undecided` to decided one at a time, each with its conformance coverage. A `no` is relative to the `GuessRoots` setting the summary records: `screen --guess=false` screens a guessing project, and its `no` means HC has no reading without a guessed root.
 
 ### The conformance grammars are the contract and the completeness gate
 

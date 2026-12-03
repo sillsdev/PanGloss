@@ -123,3 +123,52 @@ fn screen_equals_probe_on_the_fuzz_gate_grammars() {
         "too little coverage: {t:?}"
     );
 }
+
+/// With guessing off, a screen `no` is a word HC parses to nothing with guessing off (#734).
+#[test]
+fn a_screen_no_agrees_with_hc_run_with_guessing_off() {
+    let (mut nos, mut grammars) = (0u64, 0u64);
+    let mut wrong = Vec::new();
+    for seed in 0..40u64 {
+        let generated = generate(&Plan::for_seed(seed));
+        let Ok(grammar) = hc::load(&generated) else {
+            continue;
+        };
+        let grammar: &'static pg_grammar::model::Grammar = Box::leak(Box::new(grammar));
+        if !check_all(grammar, generated.supplied_roots).is_empty() {
+            continue;
+        }
+        let mut meter = BuildMeter::default_limits();
+        let Ok((layers, _)) = build_cascade(grammar, generated.supplied_roots, &mut meter) else {
+            continue;
+        };
+        let analyzer = CascadeAnalyzer::new(layers);
+        let reduced = analyzer.layers().screen_layers(ReduceCaps::default());
+        let reduced_refs = reduced.refs();
+        let mut screen = Screen::new(&reduced_refs, ScreenCaps::default());
+        let morpher = hc::morpher(grammar, &generated.morpher).with_guess_roots(false);
+        let generated_set = hc::generated_words(&morpher, grammar, &generated, 120);
+        let randoms = hc::random_strings(&generated, &forms(&generated), &generated_set, 60);
+        grammars += 1;
+        for word in generated_set.iter().chain(randoms.iter()) {
+            let ids = &analyzer.layers().char_ids;
+            let tokens: Option<Vec<u32>> = pg_grammar::nfd::nfd(word)
+                .chars()
+                .map(|c| ids.get(&c).copied())
+                .collect();
+            let Some(tokens) = tokens else { continue };
+            if screen.screen(&tokens) == Screened::No {
+                nos += 1;
+                let parsed = hc::parse(&morpher, grammar, word);
+                if parsed.analysis_count() != 0 {
+                    wrong.push(format!("seed {seed} {word:?}: screen no, HC parses"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+    assert!(
+        grammars > 5 && nos > 50,
+        "too little coverage: {grammars} {nos}"
+    );
+}
