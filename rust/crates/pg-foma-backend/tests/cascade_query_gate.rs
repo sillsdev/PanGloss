@@ -563,6 +563,7 @@ struct Tally {
     positives: u64,
     nonhead_positives: u64,
     phon_positives: u64,
+    phon_checks: u64,
     phon_nos: u64,
     undecided: u64,
     undecided_queries: u64,
@@ -684,6 +685,7 @@ fn run_gate(fault: MarkFault, mutate: &Mutate, strict: bool) -> Tally {
                             }
                         };
                         t.checks += 1;
+                        t.phon_checks += u64::from(!spec.phon_rules.is_empty());
                         t.phon_nos += u64::from(!said && !spec.phon_rules.is_empty());
                         let hc = truth_of(c.grammar, spec, truth);
                         if hc {
@@ -790,11 +792,17 @@ fn a_reference_query_that_marks_no_referrer_goes_red() {
     assert!(!t.misses.is_empty(), "{:?}", t.checks);
 }
 
-/// Words HermitCrab parses the same way with and without each phonological rule are `no` for it somewhere: the mark is not everything the screen accepts.
+/// A phonological mark is not everything the screen accepts: a rule's layer leaves a real share of the corpus `no`, so marking every word (a mark with no precision) goes red.
 #[test]
 fn a_phonological_query_leaves_words_its_rule_could_not_fire_on_unmarked() {
     let t = gate(MarkFault::None, &keep);
-    assert!(t.phon_nos > 0, "{t:?}");
+    println!("phon checks {} no {}", t.phon_checks, t.phon_nos);
+    assert!(
+        t.phon_nos * 4 >= t.phon_checks,
+        "phonological queries mark nearly every word: {} no of {}",
+        t.phon_nos,
+        t.phon_checks
+    );
 }
 
 fn deleted_rule_xml(xml: &str, id: &str) -> String {
@@ -816,9 +824,22 @@ fn deleted_rule_xml(xml: &str, id: &str) -> String {
     out
 }
 
+/// What a deletion run saw: the words it could compare, and every thing it skipped, so a green run states how much evidence it carried.
+#[derive(Default, Debug)]
+struct DeletionTally {
+    changed: u64,
+    misses: Vec<String>,
+    /// Words whose HermitCrab run did not finish in one of the two grammars.
+    hc_incomplete: u64,
+    /// Rules whose grammar without the rule did not load.
+    load_skipped: u64,
+    /// Rules whose query is `undecided` (the deletion-with-partial-rules guard).
+    guard_skipped: u64,
+}
+
 /// Deleting a rewrite rule changes the HermitCrab parses of some words, those it fired on and those it would have changed once gone; every one is `maybe` for the rule in the Baseline run.
-fn deletion_tally(fault: MarkFault) -> (u64, Vec<String>) {
-    let (mut changed, mut misses) = (0u64, Vec::new());
+fn deletion_tally(fault: MarkFault) -> DeletionTally {
+    let mut tally = DeletionTally::default();
     for c in corpora() {
         if c.layers.phonology.is_empty() {
             continue;
@@ -835,6 +856,7 @@ fn deletion_tally(fault: MarkFault) -> (u64, Vec<String>) {
                 ..generated.clone()
             };
             let Ok(after) = hc::load(&after_gen) else {
+                tally.load_skipped += 1;
                 continue;
             };
             let after_morpher = hc::morpher(&after, &generated.morpher);
@@ -847,6 +869,7 @@ fn deletion_tally(fault: MarkFault) -> (u64, Vec<String>) {
             };
             let resolved = resolve_gate(c.grammar, &c.layers.phonology, &spec);
             if resolved.undecided.is_some() {
+                tally.guard_skipped += 1;
                 continue;
             }
             let mut changed_words: Vec<(String, Vec<Token>)> = Vec::new();
@@ -856,6 +879,7 @@ fn deletion_tally(fault: MarkFault) -> (u64, Vec<String>) {
                     hc::parse(&after_morpher, &after, w),
                 );
                 if a.status != hc::Status::Complete || b.status != hc::Status::Complete {
+                    tally.hc_incomplete += 1;
                     continue;
                 }
                 if a.multiset == b.multiset {
@@ -876,30 +900,36 @@ fn deletion_tally(fault: MarkFault) -> (u64, Vec<String>) {
                 fault,
                 |screen| {
                     for (w, tokens) in &changed_words {
-                        changed += 1;
+                        tally.changed += 1;
                         if screen.answer(tokens) == QueryAnswer::No {
-                            misses.push(format!("seed {} rule {} word {w:?}", c.seed, r.xml_id));
+                            tally
+                                .misses
+                                .push(format!("seed {} rule {} word {w:?}", c.seed, r.xml_id));
                         }
                     }
                 },
             );
         }
     }
-    (changed, misses)
+    tally
 }
 
 #[test]
 fn deleting_a_phonological_rule_changes_only_words_marked_for_it() {
-    let (changed, misses) = deletion_tally(MarkFault::None);
-    println!("words changed by a rule deletion {changed}");
-    assert!(misses.is_empty(), "{:?}", &misses[..misses.len().min(10)]);
-    assert!(changed > 5, "the gate saw too few changed words: {changed}");
+    let t = deletion_tally(MarkFault::None);
+    println!("rule deletion tally {t:?}");
+    assert!(
+        t.misses.is_empty(),
+        "{:?}",
+        &t.misses[..t.misses.len().min(10)]
+    );
+    assert!(t.changed > 5, "the gate saw too few changed words: {t:?}");
 }
 
 #[test]
 fn a_phonological_query_without_its_skip_track_misses_a_deleted_rules_words() {
-    let (changed, misses) = deletion_tally(MarkFault::NoSkipTrack);
-    assert!(!misses.is_empty(), "{changed} changed words, none missed");
+    let t = deletion_tally(MarkFault::NoSkipTrack);
+    assert!(!t.misses.is_empty(), "{t:?}: none missed");
 }
 
 /// Every phonological-rule query over the conformance grammars: a word whose HermitCrab derivation changed under the rule is `maybe`.

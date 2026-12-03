@@ -112,9 +112,13 @@ A phonological query marks a word when its rule's layer could have fired on some
 (the layer's pairs with a change, plus the identity read of every input that has one). A rule edit or deletion changes
 the derivations that fired the old rule and those the new rule fires on, so the Baseline and the after run together
 cover every changed word; marking only the derivations that fired the rule would miss a word that gains a parse when an
-obligatory rule is deleted. The premise is narrower than the screen's: where HermitCrab fires the rule at a spelled
-form, the layer can fire at that form on some accepting path. The deletion-with-partial-rules guard covers the one known
-break, and the conformance and fuzz gates plus a Baseline/after mutation case carry the rest (#728).
+obligatory rule is deleted. The premise is that each phonological layer contains HermitCrab's single-rule synthesis at
+HermitCrab's own intermediate forms (so the rest of a derivation survives when one rule is skipped or removed), that the
+joint closure only grows with the rule set, and that HermitCrab's parse set changes only through synthesis, not through the
+analysis side of a rule. The W6 whole-rule gate (`cascade_w6_fuzz.rs`, `w6_nets_contain_single_rule_synthesis_*`) carries the
+containment on closure-row strings, so a change that narrows a layer below it also breaks #728. The deletion-with-partial-rules
+guard covers the one known break outside it; the conformance and fuzz gates plus a Baseline/after mutation case carry the
+rest (#728).
 
 ## Considered and rejected
 

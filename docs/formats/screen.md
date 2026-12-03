@@ -111,9 +111,8 @@ kind is `mark.reference-unresolved` when the grammar dropped a construct that co
 name, MSA or phonological rule; any skipped definition in an HC XML grammar), because a changed object could make
 that construct valid and no mark names it. The same code answers an environment GUID an allomorph names but no
 environment object stands for (a position, or an environment the compiler dropped) and a syntactic feature
-with a default value. Further refusals by name:
+with a default value. A class or MPR feature that a phonological rule also names marks that rule's layer too (see "Phonological rules"). Further refusals by name:
 
-- A class or MPR feature that a phonological rule also names marks that rule's layer too (see "Phonological rules").
 - A phonological feature or value (any token set may change) is `mark.unfollowable.alphabet`; a part of speech is
   `mark.unfollowable.category`.
 - A syntactic feature that an affix template's required structure names is `mark.unfollowable.template-structure`: an
@@ -168,11 +167,13 @@ not fire the old rule: a deleted obligatory rule makes the word it would have ch
 removes a parse that went through the old rule's identity. The mark is therefore not "the rule changed the word" but
 "the rule could have fired on this word": a rule's layer is marked as its firing pairs plus the identity read of every
 input that has a firing site (the skip image). A word that is `no` for the rule in both runs has no accepting path with a
-firing-capable site in either grammar, so its analyses are equal in the two. The premise is that where HermitCrab fires the
-rule at a spelled form, the layer can fire at that form on some accepting path (every layer contains the identity and
-over-approximates HermitCrab, so this fails only through state the spelled tape does not show). The one known case, a
-deleting rule beside partial rules that re-spell the deleted material, answers `undecided` for every phonological query of
-the grammar (`construct.phonology-deletion-with-partial-rules`). A rule with no layer (not modelled) is
+firing-capable site in either grammar, so its analyses are equal in the two. The premise is that each phonological layer
+contains HermitCrab's single-rule synthesis at HermitCrab's own intermediate forms (so the rest of a derivation survives
+when one rule is skipped or removed), that the joint closure only grows with the rule set, and that HermitCrab's parse set
+changes only through synthesis. The W6 whole-rule gate (`cascade_w6_fuzz.rs`, `w6_nets_contain_single_rule_synthesis_*`)
+carries the containment on closure-row strings; a change that narrows a layer below it breaks #728 as well. The one known
+case outside it, a deleting rule beside partial rules that re-spell the deleted material, answers `undecided` for every
+phonological query of the grammar (`construct.phonology-deletion-with-partial-rules`). A rule with no layer (not modelled) is
 `construct.phonology-rule-not-modelled`. Precision is the cost: a word is `maybe` for each rule whose environment the word
 can meet, fired or not. A rule moved or reordered needs both rules named (the rest of a change is the changed objects).
 

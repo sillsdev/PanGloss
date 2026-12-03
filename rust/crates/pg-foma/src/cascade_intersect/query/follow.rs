@@ -16,7 +16,7 @@ pub(super) struct Referrers {
     pub entries: BTreeSet<u32>,
     /// Morphological rules (affix arcs, compounding arcs).
     pub rules: BTreeSet<u32>,
-    /// Phonological rules; the marked screen follows them only when asked.
+    /// Phonological rules; the marked screen follows them always.
     pub phons: BTreeSet<u32>,
     /// An affix template constrains the reference: a template with every slot optional can accept a bare stem that uses none of its rules, so no referrer set bounds the change.
     pub template: bool,
