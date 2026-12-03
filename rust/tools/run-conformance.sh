@@ -10,7 +10,12 @@
 # `pangloss batch <grammar> <words> --out <output>` already speaks that exact contract (5-column
 # idx/word/ms/status/signature TSV, `--start` resumption) — nothing engine-side needed to run this.
 #
-# Usage: rust/tools/run-conformance.sh [--include-pathological] [--skip-build] [--engine=default|foma]
+# Usage: rust/tools/run-conformance.sh [--include-pathological] [--skip-build] [--engine=default|foma] [--tree=<subdir>]
+#
+# `PANGLOSS_BIN=<path>` grades that `pangloss` binary instead of building a release one: the `build + test`
+# job passes the pg-test-opt binary nextest already compiled, saving the separate release build. The driver is
+# still built. `--tree=stress` grades conformance/stress (the slow-by-design trees fpc runs with
+# --include-pathological in its own CI) instead of the whole suite; the nightly workflow uses both.
 #
 # `--engine=foma` (P3, docs/fst-plan/foma-fst-plan.md 3b): passes `--engine=foma` through to every
 # `pangloss batch` invocation the driver makes, so the SAME script runs the conformance suite against
@@ -32,15 +37,17 @@ conformance_project="$machine_dir/src/SIL.Machine.Morphology.HermitCrab.Conforma
 
 include_pathological=""
 skip_build=""
+tree=""
 engine="default"
 for arg in "$@"; do
   case "$arg" in
     --include-pathological) include_pathological="--include-pathological" ;;
     --skip-build) skip_build="1" ;;
     --engine=*) engine="${arg#--engine=}" ;;
+    --tree=*) tree="${arg#--tree=}" ;;
     *)
       echo "unknown argument: $arg" >&2
-      echo "usage: $0 [--include-pathological] [--skip-build] [--engine=default|foma]" >&2
+      echo "usage: $0 [--include-pathological] [--skip-build] [--engine=default|foma] [--tree=<subdir>]" >&2
       exit 2
       ;;
   esac
@@ -67,14 +74,34 @@ if [ ! -f "$conformance_project/SIL.Machine.Morphology.HermitCrab.Conformance.cs
   exit 2
 fi
 
+fixtures_dir="$conformance_dir"
+if [ -n "$tree" ]; then
+  case "$tree" in
+    stress) ;;
+    *)
+      echo "invalid --tree: $tree (expected stress; calibration/ is never run as conformance)" >&2
+      exit 2
+      ;;
+  esac
+  fixtures_dir="$conformance_dir/$tree"
+  if [ ! -d "$fixtures_dir" ]; then
+    echo "error: $fixtures_dir does not exist in the pinned conformance suite" >&2
+    exit 2
+  fi
+fi
+
 if [ "$skip_build" != "1" ]; then
-  echo "[run-conformance] building pangloss (release)..." >&2
-  (cd "$repo_root/rust" && cargo build --release -p pg-cli)
+  if [ -n "${PANGLOSS_BIN:-}" ]; then
+    echo "[run-conformance] using PANGLOSS_BIN=$PANGLOSS_BIN (no pangloss build)" >&2
+  else
+    echo "[run-conformance] building pangloss (release)..." >&2
+    (cd "$repo_root/rust" && cargo build --release -p pg-cli)
+  fi
   echo "[run-conformance] building the conformance driver..." >&2
   dotnet build "$conformance_project" -v quiet
 fi
 
-pangloss_bin="$repo_root/rust/target/release/pangloss"
+pangloss_bin="${PANGLOSS_BIN:-$repo_root/rust/target/release/pangloss}"
 if [ ! -x "$pangloss_bin" ] && [ -x "$pangloss_bin.exe" ]; then
   pangloss_bin="$pangloss_bin.exe"
 fi
@@ -92,7 +119,7 @@ trap 'rm -f "$out"' EXIT
 set +e
 echo "[run-conformance] engine=$engine" >&2
 dotnet run --no-build --project "$conformance_project" -- \
-  --fixtures "$conformance_dir" \
+  --fixtures "$fixtures_dir" \
   --adapter "$pangloss_bin batch {grammar} {words} --out {output} $engine_flag" \
   --capabilities phonology \
   $include_pathological | tee "$out"

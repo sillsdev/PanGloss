@@ -41,6 +41,16 @@ on:
         required: false
         default: true
         type: boolean
+      run_conformance:
+        description: Run the conformance suite step of the build + test job. Rust CI passes false for a pull request whose diff cannot reach the pangloss crates or the suite inputs; the merge queue always passes true.
+        required: false
+        default: true
+        type: boolean
+      nightly:
+        description: Run only the release-extras job, with the pathological and stress conformance runs added (nightly.yml). Pass run_gates false with it.
+        required: false
+        default: false
+        type: boolean
       timeout_minutes:
         description: Maximum time allowed for the test job.
         required: false
@@ -257,20 +267,30 @@ jobs:
       - name: doctests
         working-directory: rust
         run: cargo test --doc --profile pg-test-opt --no-fail-fast --locked
-      # The engine-agnostic conformance suite, diffed through the suite's own C# driver and the release
-      # `pangloss batch` binary (`rust/tools/run-conformance.sh`). nextest reads the same fixtures through
-      # the Rust loader but never runs the driver, so this is not covered above. Release runs it in
-      # `release-extras`, so it is skipped here for a release. Runs even when nextest failed, so one run
-      # reports both.
+      # The engine-agnostic conformance suite, diffed through the suite's own C# driver and the `pangloss batch`
+      # binary (`rust/tools/run-conformance.sh`). nextest reads the same fixtures through the Rust loader but
+      # never runs the driver, so this is not covered above. The binary is the pg-test-opt build nextest just
+      # compiled (the release build it replaces cost about 190 s); a release-only difference is graded by the
+      # nightly workflow and by release-extras, which build release. Release runs the suite in `release-extras`,
+      # so it is skipped here for a release. Runs even when nextest failed, so one run reports both.
       - name: Setup .NET (conformance driver)
-        if: ${{ !cancelled() && !inputs.include_release_gates }}
+        if: ${{ !cancelled() && !inputs.include_release_gates && inputs.run_conformance }}
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: |
             10.0.x
       - name: conformance suite (default engine)
-        if: ${{ !cancelled() && !inputs.include_release_gates }}
+        if: ${{ !cancelled() && !inputs.include_release_gates && inputs.run_conformance }}
+        env:
+          PANGLOSS_BIN: ${{ github.workspace }}/rust/target/pg-test-opt/pangloss
         run: |
+          # The binary is the one nextest built for pg-cli's own integration tests (CARGO_BIN_EXE_pangloss), in the
+          # same profile and feature resolution; a separate `cargo build` recompiled the workspace (measured).
+          # A binary older than this checkout came from the restored cache, not from this commit: refuse it.
+          if [ ! -x "$PANGLOSS_BIN" ] || [ ! "$PANGLOSS_BIN" -nt rust/Cargo.lock ]; then
+            echo "::error::$PANGLOSS_BIN is missing or predates this checkout; nextest did not build pangloss for this commit, so conformance would grade a stale binary. Harness error, not a conformance regression."
+            exit 2
+          fi
           set +e
           bash rust/tools/run-conformance.sh
           exit_code=$?
@@ -388,7 +408,7 @@ jobs:
   release-extras:
     name: release gates (WordMaker parity, conformance)
     needs: preflight
-    if: ${{ inputs.include_release_gates && !failure() && !cancelled() }}
+    if: ${{ (inputs.include_release_gates || inputs.nightly) && !failure() && !cancelled() }}
     runs-on: ubuntu-22.04
     timeout-minutes: ${{ inputs.timeout_minutes }}
     env:
@@ -446,3 +466,11 @@ jobs:
             echo "::error::run-conformance.sh exited 2 -- a harness-level error, not a conformance verdict. Fix the environment; do not re-run to get a different answer."
           fi
           exit "$exit_code"
+      # Nightly only: the slow-by-design trees, graded by the same release-build binary the step above just built
+      # (`--skip-build` keeps it and the driver). Each runs even when an earlier one failed.
+      - name: conformance suite, pathological fixtures (nightly)
+        if: ${{ inputs.nightly && !cancelled() }}
+        run: bash rust/tools/run-conformance.sh --skip-build --include-pathological
+      - name: conformance stress tree, pathological fixtures (nightly)
+        if: ${{ inputs.nightly && !cancelled() }}
+        run: bash rust/tools/run-conformance.sh --skip-build --include-pathological --tree=stress
