@@ -229,6 +229,20 @@ fn every_admitted_grammar_has_a_complete_accounting() {
     assert!(admitted > 0);
 }
 
+/// Seeds the nightly sweeps found drawing a simultaneous multi-token rule with no refusal planned (#753); the first two are from the sweep at b1380c41, the others from the same range on the later generator.
+#[test]
+fn a_generated_grammar_with_no_planned_refusal_is_never_refused_for_overlapping_focus() {
+    for seed in [370418u64, 372898, 370038, 371731] {
+        let generated = cascade_fuzz::gen::generate(&cascade_fuzz::gen::Plan::for_seed(seed));
+        let c = CascadeCandidate::build(&generated).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+        assert!(
+            generated.refusal.is_some() || !matches!(c.admission(), Admission::Refused(_)),
+            "seed {seed}: {:?}",
+            c.admission()
+        );
+    }
+}
+
 // Named cases: small hand-written grammars compared with plain HC word by word.
 
 /// A subrule as `(left-hand parts, right-hand actions)`; parts are `(min, max)` over any segment.
