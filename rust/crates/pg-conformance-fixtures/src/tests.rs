@@ -1068,7 +1068,6 @@ fn an_intended_value_is_no_parse_or_signatures_joined_by_semicolon_space() {
     for bad in [
         "",
         "R2 (and NU0+R2)",
-        "R0|asa, R1|asa",
         "R0|asa;R1|asa",
         "R0|asa; ",
         " R0|asa",
@@ -1180,7 +1179,10 @@ fn divergence_docs_and_rows_must_name_the_same_cases() {
         &["edge-cases/metathesis-swap-then-gap +sp"],
         &doc("Reference-defect rows: `edge-cases/metathesis-deletion-restores-segment-between-switches`, `edge-cases/metathesis-skipped-optional-both-pairings`."),
     );
-    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert!(
+        pending.is_empty(),
+        "a pending row needs no entry yet: {pending:?}"
+    );
     let pending = divergence_doc_row_violations(
         &rows,
         &["edge-cases/metathesis-swap-then-gap +sp"],

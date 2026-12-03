@@ -897,7 +897,7 @@ pub fn intended_multiset(intended: &str) -> Result<Vec<String>, String> {
     let parts: Vec<&str> = intended.split("; ").collect();
     if let Some(bad) = parts
         .iter()
-        .find(|p| p.is_empty() || p.trim() != **p || !p.contains('|'))
+        .find(|p| p.is_empty() || p.trim() != **p || !p.contains('|') || p.contains(';'))
     {
         return Err(format!(
             "{bad:?} is not `no parse` or signatures joined by \"; \""
