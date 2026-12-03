@@ -95,11 +95,8 @@ fn maybes(rows: &[Value], query: &str) -> Vec<String> {
 }
 
 fn query_summary<'a>(summary: &'a Value, name: &str) -> &'a Value {
-    summary["queries"]["answered"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|q| q["name"] == name)
+    summary["queries"]
+        .get(name)
         .unwrap_or_else(|| panic!("no query {name} in {summary}"))
 }
 
@@ -156,7 +153,7 @@ fn roots_and_rules_answer_per_word_and_rows_carry_uses_and_affected() {
     assert_eq!(s["queriesRefused"], 0);
     assert_eq!(s["wholeCorpus"], false);
     assert!(s["queries"].get("max").is_none());
-    assert_eq!(s["queries"]["answered"].as_array().unwrap().len(), 5);
+    assert_eq!(s["queries"].as_object().unwrap().len(), 5);
     let q = query_summary(&s, "either");
     assert_eq!(q["status"], "followed");
     assert_eq!(q["expands"]["roots"], 1);
@@ -266,10 +263,7 @@ fn more_than_sixty_four_queries_are_answered() {
     let rows = rows(dir.path());
     assert_eq!(rows[0]["queries"].as_object().unwrap().len(), 200);
     assert_eq!(
-        summary(dir.path())["queries"]["answered"]
-            .as_array()
-            .unwrap()
-            .len(),
+        summary(dir.path())["queries"].as_object().unwrap().len(),
         200
     );
     assert_eq!(rows[0]["queries"]["q198"], "maybe");
@@ -361,4 +355,38 @@ fn without_query_the_rows_and_summary_keys_are_unchanged() {
     let plain: Vec<Value> = rows(dir.path());
     let queried: Vec<Value> = rows(with.path()).into_iter().map(strip).collect();
     assert_eq!(plain, queried, "--query adds keys and changes none");
+}
+
+/// A `.fwdata` project whose enclitic entry `ke` is also loaded as an affix-process rule: HermitCrab parses `take` through that rule.
+const CLITIC_ENTRY: &str = "11111111-1111-4111-8111-111111111111";
+
+#[test]
+fn a_fwdata_root_query_on_a_clitic_entry_answers_maybe_for_the_word_its_rule_builds() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("words.tsv"), "take\n").unwrap();
+    std::fs::write(
+        dir.path().join("queries.json"),
+        queries(json!([{"name": "clitic", "objects": [obj("root", CLITIC_ENTRY)]}])),
+    )
+    .unwrap();
+    let grammar =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/screen-clitic-root/project.fwdata");
+    let o = Command::new(BIN)
+        .arg("screen")
+        .arg(grammar)
+        .arg(dir.path().join("words.tsv"))
+        .args(["--guess=false", "--out"])
+        .arg(dir.path().join("rows.jsonl"))
+        .arg("--summary-out")
+        .arg(dir.path().join("summary.json"))
+        .arg("--query")
+        .arg(dir.path().join("queries.json"))
+        .output()
+        .expect("run pangloss screen");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let rows = rows(dir.path());
+    assert_eq!(rows[0]["queries"]["clitic"], "maybe", "{}", rows[0]);
+    let q = query_summary(&summary(dir.path()), "clitic").clone();
+    assert_eq!(q["status"], "followed");
+    assert!(q["expands"]["rules"].as_u64().unwrap() > 0, "{q}");
 }

@@ -79,15 +79,15 @@ byte-identical to a run without the flag.
 The file is `{"schema": "pangloss.screen-queries", "schemaVersion": 1, "queries": [...]}`. Each query is
 `{"name": "<unique, non-empty>", "objects": [{"kind": "root", "id": "<guid>", "mayBeAbsent": false}, ...]}`;
 the objects are ORed and never empty. There is no cap on the number of queries; the answers one run keeps
-are bounded (1 GiB, eight bytes per row and query), and a query past that is refused with
-`budget.query-answers`, never answered `no`. The queries are answered one after another, so screen memory is that of one query.
+are bounded (1 GiB, twelve bytes per row and query: about 89 followed queries per million wordforms), and a query past that is refused with
+`budget.query-answers`, never answered `no`; at that scale every query beyond the first 89 or so is undecided for every row (whole corpus) until the answers are stored more compactly (#739). The queries are answered one after another, so screen memory is that of one query.
 
 ### Kinds and ids
 
 | `kind` | `id` | Marks (every match, never a subset) |
 | --- | --- | --- |
-| `root` | LexEntry GUID | each stem entry with that GUID, and every variant copy built from its stem MSAs |
-| `affix` | affix MSA GUID, or LexEntryInflType GUID | every morpheme built from that MSA (variant copies included); an inflection-type GUID marks the null affix and the variant copies of that type |
+| `root` | LexEntry GUID | each stem entry with that GUID, every variant copy built from its stem MSAs, and the affix-process rules built from those stem MSAs (a clitic entry or clitic variant is also loaded as a rule) |
+| `affix` | affix MSA GUID, or LexEntryInflType GUID | every morpheme built from that MSA or an MSA merged with it (variant copies included); an inflection-type GUID marks the null affix and the variant copies of that type |
 | `compound-rule` | MoEndoCompound or MoExoCompound GUID | the rule, or both exocentric halves |
 | `compound-default` | none; an `id` is `mark.unexpected-id` | both synthesised default compounding rules |
 | `phon-rule` | phonological rule id | refused: `mark.unfollowable.phon-rule` (until #728) |
@@ -133,7 +133,7 @@ Rows gain, when `--query` is given:
 
 A phonological `no` assumes each rule layer's tape equals HermitCrab's intermediate form at that rule, which no gate proves per layer (#728); that is why `phon-rule` is refused for now.
 
-The summary gains `queries.answered`, one object per query in file order: `name`, `status`, `code` (when refused),
+The summary gains `queries`, an object keyed by query name (names are unique): each value holds `status`, `code` (when refused),
 `expands` (`roots`, `rules`, `phonRules`, `layers`: what the query marked), `members` (one `{kind, id, status, code?, matched}` per
 object, `matched` counting the entries and rules the id resolved to), `counts` and `tokenCounts`, `undecidedByReason`,
 `carrierLayers` (layers holding the query's arcs), `buildSeconds`, `runSeconds` and the marked screen's `screen`

@@ -200,8 +200,8 @@ fn phon_key(rule: &PhonRuleDef) -> &str {
     }
 }
 
-/// The stem entries a root id names, plus variant copies sharing their stem MSA.
-fn root_entries(g: &Grammar, id: &str) -> Vec<u32> {
+/// The stem entries and clitic rules a root id names, with variant copies sharing its stem MSAs.
+fn root_marks(g: &Grammar, id: &str) -> (Vec<u32>, Vec<u32>) {
     let mut msas: Vec<&str> = Vec::new();
     let mut direct: Vec<u32> = Vec::new();
     for (i, e) in g.entries.iter().enumerate() {
@@ -227,6 +227,12 @@ fn root_entries(g: &Grammar, id: &str) -> Vec<u32> {
             }
         }
     }
+    for (entry, msa) in g.sense_msas.values() {
+        if entry == id {
+            msas.push(msa);
+            msas.push(g.representative_msa(msa));
+        }
+    }
     let mut out = direct;
     for (i, e) in g.entries.iter().enumerate() {
         let m = e.morpheme.0;
@@ -239,7 +245,24 @@ fn root_entries(g: &Grammar, id: &str) -> Vec<u32> {
             out.push(i as u32);
         }
     }
-    out
+    // Clitic entries and their variants are also loaded as affix-process rules built from the stem MSA.
+    let mut rules = Vec::new();
+    for (i, r) in g.mrules.iter().enumerate() {
+        let Some(m) = r.morpheme() else { continue };
+        let info = &g.morphemes[m.0 as usize];
+        if !is_stem(g, m.0) {
+            continue;
+        }
+        let owned = info.owner.as_ref().is_some_and(|o| o.entry_guid == id);
+        let shared = info
+            .source_msa_guid
+            .as_deref()
+            .is_some_and(|msa| msas.contains(&msa));
+        if owned || shared {
+            rules.push(i as u32);
+        }
+    }
+    (out, rules)
 }
 
 /// Morphemes an affix id names: by MSA GUID, by inflection-type GUID, or by authored key.
@@ -248,7 +271,11 @@ fn affix_morphemes(g: &Grammar, id: &str) -> Vec<u32> {
     let mut out = Vec::new();
     for (m, info) in g.morphemes.iter().enumerate() {
         let m = m as u32;
-        let by_msa = info.source_msa_guid.as_deref() == Some(rep) && !is_stem(g, m);
+        let by_msa = info
+            .source_msa_guid
+            .as_deref()
+            .is_some_and(|s| s == id || g.representative_msa(s) == rep)
+            && !is_stem(g, m);
         let by_type = info.source_infl_type_guid.as_deref() == Some(id);
         let by_key = !has_source_guid(g, m)
             && info.xml_key == id
@@ -265,7 +292,9 @@ fn affix_morphemes(g: &Grammar, id: &str) -> Vec<u32> {
 fn any_other_family(g: &Grammar, id: &str, skip: &str) -> bool {
     let rep = g.representative_msa(id);
     // For a `root` object that matched nothing, an entry GUID that owns morphemes owns affixes: another family.
-    let roots = (skip != KIND_ROOT && g.entries.iter().any(|e| entry_key(e) == id))
+    let roots = (skip != KIND_ROOT
+        && (g.entries.iter().any(|e| entry_key(e) == id)
+            || g.sense_msas.values().any(|(entry, _)| entry == id)))
         || g.morphemes
             .iter()
             .any(|m| m.owner.as_ref().is_some_and(|o| o.entry_guid == id));
@@ -345,7 +374,7 @@ pub fn resolve(
         let mut rules: Vec<u32> = Vec::new();
         let mut phons: Vec<u32> = Vec::new();
         match (kind, id) {
-            (KIND_ROOT, Some(id)) => entries = root_entries(g, id),
+            (KIND_ROOT, Some(id)) => (entries, rules) = root_marks(g, id),
             (KIND_AFFIX, Some(id)) => {
                 let ms = affix_morphemes(g, id);
                 for (i, r) in g.mrules.iter().enumerate() {

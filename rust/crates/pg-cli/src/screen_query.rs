@@ -17,7 +17,7 @@ pub(crate) const QUERIES_SCHEMA: &str = "pangloss.screen-queries";
 /// The `schemaVersion` of the `--query` file.
 pub(crate) const QUERIES_VERSION: u64 = 1;
 
-/// Accounted bytes of answers one run keeps across its queries (eight per row and query); a query that would pass it is refused with [`CELLS_BUDGET`], never answered `no`.
+/// Accounted bytes of answers one run keeps across its queries (twelve per row and query); a query that would pass it is refused with [`CELLS_BUDGET`], never answered `no`.
 pub(crate) const MAX_CELL_BYTES: u64 = 1 << 30;
 
 /// The refusal code of a query the answer budget cannot hold.
@@ -290,9 +290,9 @@ fn member_json(m: &pg_foma::cascade_intersect::query::MemberReport) -> Value {
     Value::Object(o)
 }
 
-/// The summary's `queries` object: `answered`, one object per query in file order.
+/// The summary's `queries` object: one object per query, keyed by query name (names are unique).
 pub(crate) fn summary_json(runs: &[QueryRun], reasons: &Reasons, counts: &[u64]) -> Value {
-    let list: Vec<Value> = runs
+    let list: serde_json::Map<String, Value> = runs
         .iter()
         .map(|run| {
             let mut rows = [0u64; 3];
@@ -318,7 +318,6 @@ pub(crate) fn summary_json(runs: &[QueryRun], reasons: &Reasons, counts: &[u64])
             };
             let expands = &run.resolved.expands;
             let mut object = json!({
-                "name": run.name,
                 "status": status.label(),
                 "expands": {
                     "roots": expands.roots,
@@ -340,8 +339,8 @@ pub(crate) fn summary_json(runs: &[QueryRun], reasons: &Reasons, counts: &[u64])
             if let (Some(code), Some(map)) = (run.refusal, object.as_object_mut()) {
                 map.insert("code".into(), json!(code));
             }
-            object
+            (run.name.clone(), object)
         })
         .collect();
-    json!({"answered": list})
+    Value::Object(list)
 }

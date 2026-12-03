@@ -62,6 +62,14 @@ fn grammar(no_default_compounding: bool) -> Grammar {
 }
 
 fn build(no_default_compounding: bool, authored_compounds: bool) -> Grammar {
+    build_with(no_default_compounding, authored_compounds, |_| {})
+}
+
+fn build_with(
+    no_default_compounding: bool,
+    authored_compounds: bool,
+    edit: impl FnOnce(&mut Vec<LexEntry>),
+) -> Grammar {
     let noun = PartOfSpeech {
         guid: "pos-noun".to_string(),
         name: "Noun".to_string(),
@@ -210,7 +218,11 @@ fn build(no_default_compounding: bool, authored_compounds: bool) -> Grammar {
         morphology,
         Lexicon {
             msa_equality: None,
-            entries: vec![stem, suffix, variant],
+            entries: {
+                let mut entries = vec![stem, suffix, variant];
+                edit(&mut entries);
+                entries
+            },
         },
     );
     pg_grammar::compile_project(&snapshot)
@@ -472,4 +484,153 @@ fn a_hc_xml_grammar_without_source_guids_is_addressed_by_its_authored_ids() {
         false,
     );
     assert_eq!(default.code, Some(UNKNOWN_ID), "a default has no id");
+}
+
+const CLITIC_ENTRY: &str = "entry-clitic";
+const CLITIC_MSA: &str = "msa-clitic";
+
+fn stem_msa(guid: &str) -> Msa {
+    Msa::Stem {
+        guid: guid.to_string(),
+        part_of_speech: Some("pos-noun".to_string()),
+        inflection_class: None,
+        features: None,
+        exception_features: Vec::new(),
+        from_parts_of_speech: Vec::new(),
+        slots: Vec::new(),
+    }
+}
+
+fn clitic_entry(guid: &str, msa: &str, morph_type: MorphType, form: &str) -> LexEntry {
+    LexEntry {
+        guid: guid.to_string(),
+        citation_form: vec![ws(form)],
+        lexeme_morph_type: morph_type,
+        allomorphs: vec![allomorph(&format!("allo-{guid}"), morph_type, form)],
+        msas: vec![stem_msa(msa)],
+        senses: vec![Sense {
+            guid: format!("sense-{guid}"),
+            gloss: vec![WsForm {
+                ws: "en".to_string(),
+                form: "CL".to_string(),
+            }],
+            definition: Vec::new(),
+            msa: Some(msa.to_string()),
+        }],
+        entry_refs: Vec::new(),
+    }
+}
+
+fn clitic_rules(g: &Grammar) -> usize {
+    g.mrules
+        .iter()
+        .filter(|r| {
+            matches!(r, MorphRuleDef::AffixProcess(_))
+                && r.morpheme().is_some_and(|m| {
+                    g.morphemes[m.0 as usize].source_msa_guid.as_deref() == Some(CLITIC_MSA)
+                })
+        })
+        .count()
+}
+
+#[test]
+fn a_root_guid_also_marks_the_affix_process_rule_built_from_a_clitic_entrys_stem_msa() {
+    let g = build_with(false, true, |entries| {
+        entries.push(clitic_entry(
+            CLITIC_ENTRY,
+            CLITIC_MSA,
+            MorphType::Enclitic,
+            "ke",
+        ));
+    });
+    assert!(clitic_rules(&g) > 0, "the fixture builds a clitic rule");
+    let q = one(&g, "root", Some(CLITIC_ENTRY), false);
+    assert_eq!(q.status, MemberStatus::Followed);
+    assert_eq!(
+        rule_keys(&g, &q),
+        vec![CLITIC_MSA.to_string()],
+        "the clitic rule is marked"
+    );
+    assert_eq!(q.expands.rules, clitic_rules(&g));
+    // the stem MSA names no affix of its own: still refused as another kind
+    let a = one(&g, "affix", Some(CLITIC_MSA), true);
+    assert_eq!(a.code, Some(KIND_MISMATCH));
+}
+
+#[test]
+fn a_variant_of_a_clitic_entry_marks_its_clitic_rule_through_the_stem_msa() {
+    let g = build_with(false, true, |entries| {
+        entries.push(clitic_entry(
+            CLITIC_ENTRY,
+            CLITIC_MSA,
+            MorphType::Stem,
+            "ke",
+        ));
+        let mut v = clitic_entry("entry-clitic-variant", "unused", MorphType::Enclitic, "ge");
+        v.msas.clear();
+        v.senses.clear();
+        v.entry_refs = vec![EntryRef::Variant {
+            ref_type: RefType::Variant,
+            guid: "entryref-clitic-variant".to_string(),
+            component_lexemes: vec![CLITIC_ENTRY.to_string()],
+            variant_entry_types: vec![INFL_TYPE.to_string()],
+        }];
+        entries.push(v);
+    });
+    for id in [CLITIC_ENTRY, "entry-clitic-variant"] {
+        let q = one(&g, "root", Some(id), false);
+        assert_eq!(q.status, MemberStatus::Followed, "{id}");
+        assert!(
+            rule_keys(&g, &q).iter().any(|k| k == CLITIC_MSA),
+            "{id} marks the clitic rule: {:?}",
+            rule_keys(&g, &q)
+        );
+    }
+}
+
+#[test]
+fn an_affix_msa_also_marks_the_rule_built_from_an_unmerged_msa_naming_it_as_representative() {
+    let mut g = grammar(false);
+    g.representative_msas
+        .insert(SUFFIX_MSA.to_string(), "msa-merged".to_string());
+    let q = one(&g, "affix", Some(SUFFIX_MSA), false);
+    assert_eq!(q.status, MemberStatus::Followed);
+    assert_eq!(rule_keys(&g, &q), vec![SUFFIX_MSA.to_string()]);
+    let r = one(&g, "affix", Some("msa-merged"), false);
+    assert_eq!(rule_keys(&g, &r), vec![SUFFIX_MSA.to_string()]);
+}
+
+#[test]
+fn a_flagged_root_with_no_built_entry_resolves_through_the_senses_to_its_variant_copies() {
+    // the main entry has no eligible stem form, so no stem entry is built for it
+    let mut g = grammar(false);
+    g.entries.retain(|e| entry_key(e) != STEM_ENTRY);
+    assert!(!g.entries.iter().any(|e| entry_key(e) == STEM_ENTRY));
+    let q = one(&g, "root", Some(STEM_ENTRY), true);
+    assert_eq!(q.status, MemberStatus::Followed, "not absent");
+    assert_eq!(
+        entry_ids(&g, &q),
+        vec![format!("{VARIANT_ENTRY}#{STEM_MSA}")]
+    );
+}
+
+#[test]
+fn a_variant_of_an_affix_entry_has_no_kind_of_its_own_and_is_refused() {
+    let g = build_with(false, true, |entries| {
+        let mut v = clitic_entry("entry-suffix-variant", "unused", MorphType::Suffix, "tu");
+        v.msas.clear();
+        v.senses.clear();
+        v.entry_refs = vec![EntryRef::Variant {
+            ref_type: RefType::Variant,
+            guid: "entryref-suffix-variant".to_string(),
+            component_lexemes: vec![SUFFIX_ENTRY.to_string()],
+            variant_entry_types: vec![INFL_TYPE.to_string()],
+        }];
+        entries.push(v);
+    });
+    for kind in ["root", "affix"] {
+        let q = one(&g, kind, Some("entry-suffix-variant"), false);
+        assert_eq!(q.status, MemberStatus::Refused, "{kind}");
+        assert!(q.code.is_some(), "{kind}");
+    }
 }
