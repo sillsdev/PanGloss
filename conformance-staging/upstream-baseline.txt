@@ -27,7 +27,6 @@ edge-cases/loader-default-symbol
 edge-cases/loader-isactive
 edge-cases/loader-isactive-breadth
 edge-cases/metathesis-featureless-phonemes
-edge-cases/metathesis-middle-context
 edge-cases/mpr-group-overwrite-without-realizational
 edge-cases/mpr-overwrite-order-dependence
 edge-cases/multi-table-metathesis-shared-representation
@@ -35,7 +34,6 @@ edge-cases/per-site-alpha-rewrite
 edge-cases/per-site-alpha-rewrite-rtl
 edge-cases/permissive-intermediate-class
 edge-cases/permissive-multisegment-output
-edge-cases/pos-scoped-deletion-blocks-metathesis
 edge-cases/realizational-reduplication-no-proposal-route
 edge-cases/rewrite-analysis-feature-neutralization
 edge-cases/right-to-left-cross-table-segments-environment
