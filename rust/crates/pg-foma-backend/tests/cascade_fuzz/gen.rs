@@ -1182,11 +1182,20 @@ impl Builder<'_> {
         // Overlap: the first subrule gains a left vowel and the second a right vowel, so both hold between two vowels.
         let (env, second) = if spec.overlap {
             let v = self.class(Role::Vowel, &mut feats);
-            let out2 = if spec.kind == Kind::Delete {
-                String::new()
-            } else {
-                let f = self.class(Role::Fric, &mut feats);
-                sc(&f)
+            let out2 = match spec.kind {
+                Kind::Delete => String::new(),
+                Kind::Insert => {
+                    let c = self.class(Role::Cons, &mut feats);
+                    sc(&c)
+                }
+                Kind::Substitute => {
+                    let f = self.class(Role::Fric, &mut feats);
+                    if spec.alpha == AlphaUse::Direct {
+                        Self::alpha_node(&f)
+                    } else {
+                        sc(&f)
+                    }
+                }
             };
             let l = format!(
                 "<LeftEnvironment>{}</LeftEnvironment>",
@@ -1404,10 +1413,14 @@ impl Builder<'_> {
         }
         if (self.plan.seed / 2).is_multiple_of(2) {
             for spec in &mut specs {
-                spec.overlap = matches!(spec.kind, Kind::Substitute | Kind::Delete)
-                    && spec.order == Order::Simultaneous
-                    && spec.focus == Focus::Single
-                    && spec.alpha == AlphaUse::None;
+                spec.overlap = spec.order == Order::Simultaneous
+                    && match spec.kind {
+                        Kind::Insert => true,
+                        Kind::Substitute => {
+                            spec.focus == Focus::Single && spec.alpha != AlphaUse::AcrossGap
+                        }
+                        Kind::Delete => spec.focus == Focus::Single,
+                    };
             }
         }
         let mut meta = Vec::new();

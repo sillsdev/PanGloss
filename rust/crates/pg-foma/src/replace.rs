@@ -619,11 +619,9 @@ pub(crate) fn compile_rewrite_rule_subset_inner(
 ) -> Result<(Fsm, Vec<TupleReport>), PhonologyLoweringError> {
     let permissive = bundles.is_some();
     let unsupported = || PhonologyLoweringError::UnsupportedRewrite(rule.xml_id.clone());
-    // Permissive one-token simultaneous rules are parallel replaces, so only the exact compiler needs disjoint subrules.
-    let parallel_ok = permissive
-        && rule.mode == RewriteMode::Simultaneous
-        && rule.lhs.nodes.len() <= 1
-        && !rule.subrules.iter().any(|s| s.self_opaquing);
+    // Permissive one-token simultaneous rules are parallel replaces, so only the exact compiler needs disjoint subrules; self_opaquing only drives HC's analysis loop, so it is no bar to a synthesis relation.
+    let parallel_ok =
+        permissive && rule.mode == RewriteMode::Simultaneous && rule.lhs.nodes.len() <= 1;
     if !(parallel_ok || is_fully_supported_shape(g, rule)) || has_quantified_target(rule) {
         return Err(unsupported());
     }
