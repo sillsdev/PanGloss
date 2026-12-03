@@ -55,6 +55,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: clippy (as the lint job runs it)
         run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/cost-calibration,pg-cli/foma-tools --locked -- -D warnings
+      - name: clippy (FST crates,  and feature-gated tools)
+        run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --all-targets --features pg-cli/foma-tools,pg-cli/developer-tools,pg-foma/examples,pg-foma-backend/examples --locked -- -D warnings
 
   test:
     name: warm build + test cache
@@ -85,8 +87,6 @@ jobs:
         with:
           submodules: true
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
@@ -96,8 +96,6 @@ jobs:
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
           tool: nextest@0.9.152
-      - name: clippy (FST crates and feature-gated tools)
-        run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --all-targets --features pg-cli/foma-tools,pg-cli/developer-tools,pg-foma/examples,pg-foma-backend/examples --locked -- -D warnings
       - name: build the FST test archive (as fst-build does)
         run: >-
           cargo nextest archive --archive-file "$RUNNER_TEMP/fst.tar.zst" --cargo-profile pg-test-opt --locked
