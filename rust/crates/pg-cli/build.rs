@@ -26,7 +26,13 @@ fn emit_git_watch(root: &Path, path: &str) {
         } else {
             root.join(path)
         };
-        println!("cargo:rerun-if-changed={}", path.display());
+        // Cargo reruns a build script on every build while a watched path is missing. A checkout made by
+        // `git fetch` (CI) has no packed-refs, and a packed branch has no loose ref file, so watching a path
+        // that is absent rebuilt pg-cli (about 90 s) on every cargo invocation. The revision can only change
+        // through a file that exists: HEAD, the index, packed-refs once it exists, or the loose branch ref.
+        if path.exists() {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
     }
 }
 
