@@ -5,7 +5,7 @@ use pg_parse::{result_multiset, Morpher, ParseOptions};
 fn assert_all_fixture_runs(name: &str) {
     let fixture = require_fixture("edge-cases", name);
     let words = fixture.load_words_yaml();
-    let runs = replay_fixture_runs(&fixture, &words);
+    let runs = replay_fixture_runs(&fixture, &words, &[]);
     assert_eq!(runs.len(), 1 + words.variants.len());
     for run in &runs {
         assert!(

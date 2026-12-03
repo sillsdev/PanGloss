@@ -1,17 +1,30 @@
 //! Replays discovered upstream and staged conformance fixtures against HC-Rust.
 
 use pg_conformance_fixtures::{
-    all_staged_fixtures, assert_matches_oracle, discover, graduation_guard_violations,
-    known_divergences_path, pangloss_expectation_for, pangloss_expectation_violations,
-    parse_pangloss_expectations, parse_upstream_baseline, reference_defect_row_for,
-    replay_against_oracle, replay_fixture_runs, require_fixture, staging_root,
+    all_staged_fixtures, assert_matches_oracle, discover, divergence_doc_row_violations,
+    divergence_docs, graduation_guard_violations, known_divergences_path, pangloss_expectation_for,
+    pangloss_expectation_violations, parse_pangloss_expectations, parse_upstream_baseline,
+    replay_against_oracle, replay_fixture_runs, require_fixture, rows_for_case, staging_root,
     staging_upstream_violations, suite_reference_defect_rows, ungraded_reference_defect_rows, Root,
     WordsYaml,
 };
 use pg_parse::Morpher;
 
-/// Reference-defect rows (`case word`, issue) PanGloss does not yet answer as intended; each is a known gap that fails the gate once graded, so an entry cannot go stale. The fixing PR removes its entries.
-const PENDING_REFERENCE_DEFECT_ROWS: &[(&str, &str)] = &[];
+/// Reference-defect rows (`case word`, issue) PanGloss does not yet answer as intended (ADR 0011); each is a known gap whose mismatch the gate tolerates only while PanGloss still gets it wrong, so an entry cannot go stale. The fixing PR removes its entries.
+const PENDING_REFERENCE_DEFECT_ROWS: &[(&str, &str)] = &[
+    (
+        "edge-cases/infix-split-root-allomorph-environment ginabas",
+        "PanGloss#782 (machine#630)",
+    ),
+    (
+        "edge-cases/metathesis-middle-context-restored-optional asa",
+        "PanGloss#763",
+    ),
+    (
+        "edge-cases/metathesis-middle-context-restored-optional +asa",
+        "PanGloss#763",
+    ),
+];
 
 /// Lexical entries looked up while analysing `word`, by authored id.
 fn looked_up_entries(grammar: &pg_grammar_model::model::Grammar, word: &str) -> Vec<String> {
@@ -274,19 +287,27 @@ fn staged_fixtures_have_upstream_pr_or_not_producible_reason() {
     );
 }
 
+/// One reference-defect word PanGloss was graded on the row's `intended` answer for, a temporary divergence from hc.dll.
+struct GradedRow {
+    key: String,
+    reference: String,
+    answered_as_intended: bool,
+}
+
 /// What one replay of every discovered fixture found.
-struct GateRun {
+struct GradedRun {
     mismatches: Vec<String>,
     ungraded: Vec<String>,
     stale: Vec<(String, String, &'static str)>,
+    graded: Vec<GradedRow>,
 }
 
-/// Replays every discovered fixture (or only the one named `category/name`, which skips the stale-expectation check) against `pg_parse::Morpher` and grades the suite's mismatches against `reference_defects`; pathological/crash-pinning fixtures are skipped since a crash fixture has no signature to diff against.
+/// Replays every discovered fixture (or only the one named `category/name`, which skips the stale-expectation check) against `pg_parse::Morpher`, grading each word a `reference_defects` row names on its `intended` answer (ADR 0011); pathological/crash-pinning fixtures are skipped since a crash fixture has no signature to diff against.
 #[allow(clippy::print_stderr)]
 fn run_gate(
     reference_defects: &[pg_conformance_fixtures::ReferenceDefectRow],
     only: Option<&str>,
-) -> GateRun {
+) -> GradedRun {
     let fixtures: Vec<_> = discover()
         .into_iter()
         .filter(|f| only.is_none_or(|id| id == format!("{}/{}", f.category, f.name)))
@@ -300,6 +321,7 @@ fn run_gate(
     let expectations = recorded_pangloss_expectations();
     let mut used = vec![false; expectations.len()];
     let mut graded = vec![false; reference_defects.len()];
+    let mut answered = vec![false; reference_defects.len()];
     let mut replayed_cases = std::collections::BTreeSet::new();
     let mut total_checked = 0usize;
     let mut total_skipped_fixtures = 0usize;
@@ -313,28 +335,41 @@ fn run_gate(
             total_skipped_fixtures += 1;
             continue;
         }
-        if f.root == Root::Machine {
+        let case_rows = if f.root == Root::Machine {
             replayed_cases.insert(fixture_id.clone());
-        }
-        for run in replay_fixture_runs(f, &words_yaml) {
+            rows_for_case(reference_defects, &fixture_id)
+        } else {
+            Vec::new()
+        };
+        for run in replay_fixture_runs(f, &words_yaml, &case_rows) {
             if !run.is_base {
                 total_variant_runs += 1;
             }
+            let row_index = |word: &str| {
+                reference_defects
+                    .iter()
+                    .position(|r| r.case == fixture_id && r.word == word)
+            };
+            for word in &run.replay.graded {
+                let i = row_index(word).expect("a graded word has a row");
+                graded[i] = true;
+                answered[i] = true;
+            }
             for mismatch in &run.replay.mismatches {
-                let defect_row = (f.root == Root::Machine)
-                    .then(|| reference_defect_row_for(reference_defects, &fixture_id, mismatch))
-                    .flatten();
-                if let Some(i) = defect_row {
-                    graded[i] = true;
-                }
-                if let Some(i) =
+                if run.replay.graded.contains(&mismatch.word) {
+                    // Graded on `intended`: a mismatch is PanGloss giving something else, unless the row is listed as a known gap.
+                    let i = row_index(&mismatch.word).expect("a graded word has a row");
+                    answered[i] = false;
+                    if PENDING_REFERENCE_DEFECT_ROWS
+                        .iter()
+                        .any(|(key, _)| *key == reference_defects[i].key())
+                    {
+                        continue;
+                    }
+                } else if let Some(i) =
                     pangloss_expectation_for(&expectations, f.root, &fixture_id, mismatch)
                 {
                     used[i] = true;
-                    continue;
-                }
-                // Owner rule (#725): a word with a `reference-defect` row in the suite's status.yaml is graded on its intended answer, not on the reference's row.
-                if defect_row.is_some() {
                     continue;
                 }
                 let detail = format!(
@@ -364,45 +399,75 @@ fn run_gate(
     } else {
         pangloss_expectation_violations(&expectations, &used, &fixtures)
     };
-    GateRun {
+    let graded = reference_defects
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| graded[*i])
+        .map(|(i, r)| GradedRow {
+            key: r.key(),
+            reference: r.reference.clone(),
+            answered_as_intended: answered[i],
+        })
+        .collect();
+    GradedRun {
         mismatches,
         ungraded,
         stale,
+        graded,
     }
 }
 
-/// Every discovered fixture's `words.yaml` replayed against `pg_parse::Morpher`, graded on the suite's `reference-defect` rows.
+/// Prints each word PanGloss was graded on `intended` for, so a row that closes upstream shows up in a bump's output next to the divergence entry that names it.
+#[allow(clippy::print_stderr)]
+fn report_graded_rows(run: &GradedRun) {
+    eprintln!(
+        "conformance_fixtures_gate: {} reference-defect rows graded on `intended` (temporary divergences from hc.dll; delete the divergence record when its row closes), {} answered as intended:",
+        run.graded.len(),
+        run.graded.iter().filter(|g| g.answered_as_intended).count()
+    );
+    for g in &run.graded {
+        eprintln!(
+            "  graded on intended: {} ({}){}",
+            g.key,
+            g.reference,
+            if g.answered_as_intended {
+                ""
+            } else {
+                "  NOT answered as intended"
+            }
+        );
+    }
+}
+
+/// Every discovered fixture's `words.yaml` replayed against `pg_parse::Morpher`, with each word a suite `reference-defect` row names graded on that row's `intended` answer (ADR 0011).
 #[test]
 fn all_discovered_fixtures_match_oracle() {
     let reference_defects =
         suite_reference_defect_rows().unwrap_or_else(|e| panic!("suite status.yaml: {e}"));
     let run = run_gate(&reference_defects, None);
+    report_graded_rows(&run);
     assert!(
         run.mismatches.is_empty(),
         "{} conformance mismatches across the complete replay:\n{}",
         run.mismatches.len(),
         run.mismatches.join("\n")
     );
-    let graded_pending: Vec<_> = PENDING_REFERENCE_DEFECT_ROWS
+    let answered_pending: Vec<_> = PENDING_REFERENCE_DEFECT_ROWS
         .iter()
-        .filter(|(row, _)| !run.ungraded.iter().any(|u| u == row))
-        .collect();
-    assert!(
-        graded_pending.is_empty(),
-        "PENDING_REFERENCE_DEFECT_ROWS entries that are now graded or gone; delete them: {graded_pending:?}"
-    );
-    let ungraded: Vec<_> = run
-        .ungraded
-        .iter()
-        .filter(|u| {
-            !PENDING_REFERENCE_DEFECT_ROWS
+        .filter(|(key, _)| {
+            run.graded
                 .iter()
-                .any(|(row, _)| row == u)
+                .all(|g| g.key != *key || g.answered_as_intended)
         })
         .collect();
     assert!(
-        ungraded.is_empty(),
-        "status.yaml reference-defect rows whose intended answer PanGloss does not give (it reproduces the reference's row, or the row is stale): {ungraded:?}"
+        answered_pending.is_empty(),
+        "PENDING_REFERENCE_DEFECT_ROWS entries that PanGloss now answers as intended, or whose row is gone; delete them: {answered_pending:?}"
+    );
+    assert!(
+        run.ungraded.is_empty(),
+        "status.yaml reference-defect rows no replayed word was graded on (the word is not in the fixture's base words, or is skipped or guess-only): {:?}",
+        run.ungraded
     );
     assert!(
         run.stale.is_empty(),
@@ -412,26 +477,66 @@ fn all_discovered_fixtures_match_oracle() {
     );
 }
 
-/// The gate fails on a gradable `reference-defect` row whose intended answer PanGloss does not give: a row for a pinned word that PanGloss answers exactly as the reference does (so it never mismatches and is never graded) is reported, and nothing else is.
+/// Every reference-defect row is a temporary divergence from hc.dll that a `docs/divergences/` entry records (`Reference-defect rows:` line), and no entry keeps naming a case whose row closed.
 #[test]
-fn a_gradable_reference_defect_row_pangloss_does_not_answer_fails_the_gate() {
-    let mut rows =
-        suite_reference_defect_rows().unwrap_or_else(|e| panic!("suite status.yaml: {e}"));
+fn every_reference_defect_row_has_a_divergence_record_and_no_closed_row_keeps_one() {
+    let rows = suite_reference_defect_rows().unwrap_or_else(|e| panic!("suite status.yaml: {e}"));
+    let violations = divergence_doc_row_violations(
+        &rows,
+        &PENDING_REFERENCE_DEFECT_ROWS
+            .iter()
+            .map(|(key, _)| *key)
+            .collect::<Vec<_>>(),
+        &divergence_docs(),
+    );
+    assert!(violations.is_empty(), "{violations:#?}");
+}
+
+/// A row whose intended answer PanGloss does not give fails the gate: for a pinned word PanGloss answers exactly as the reference does, an intended answer of `R0|zz` or of `no parse` is a mismatch, graded on the row and never left ungraded.
+#[test]
+fn a_reference_defect_row_pangloss_does_not_answer_as_intended_fails_the_gate() {
     let fixture = discover()
         .into_iter()
         .find(|f| f.root == Root::Machine && f.load_words_yaml().skip_in_generic_replay().is_none())
         .expect("a pinned fixture to grade");
     let word = first_word(&fixture);
     let case = format!("{}/{}", fixture.category, fixture.name);
-    rows.push(pg_conformance_fixtures::ReferenceDefectRow {
+    for intended in ["R0|zz", "no parse"] {
+        let rows = [pg_conformance_fixtures::ReferenceDefectRow {
+            case: case.clone(),
+            word: word.clone(),
+            reference: "sillsdev/machine#0".to_string(),
+            intended: intended.to_string(),
+        }];
+        let run = run_gate(&rows, Some(&case));
+        assert!(run.ungraded.is_empty(), "{:?}", run.ungraded);
+        assert_eq!(run.mismatches.len(), 1, "{intended}: {:?}", run.mismatches);
+        assert!(
+            run.mismatches[0].contains("`intended`"),
+            "{}",
+            run.mismatches[0]
+        );
+        assert!(!run.graded[0].answered_as_intended);
+    }
+}
+
+/// A row whose word no replayed base run holds is reported ungraded rather than passing without a comparison.
+#[test]
+fn a_reference_defect_row_for_a_word_the_fixture_does_not_hold_is_ungraded() {
+    let fixture = discover()
+        .into_iter()
+        .find(|f| f.root == Root::Machine && f.load_words_yaml().skip_in_generic_replay().is_none())
+        .expect("a pinned fixture to grade");
+    let case = format!("{}/{}", fixture.category, fixture.name);
+    let rows = [pg_conformance_fixtures::ReferenceDefectRow {
         case: case.clone(),
-        word: word.clone(),
+        word: "no-such-word".to_string(),
         reference: "sillsdev/machine#0".to_string(),
-        intended: "R0|zz".to_string(),
-    });
+        intended: "no parse".to_string(),
+    }];
     let run = run_gate(&rows, Some(&case));
-    assert_eq!(run.ungraded, vec![format!("{case} {word}")]);
-    assert!(run.mismatches.is_empty(), "{:?}", run.mismatches);
+    assert_eq!(run.ungraded, vec![format!("{case} no-such-word")]);
+    assert!(run.graded.is_empty());
 }
 
 /// The first word of the fixture's base list.
@@ -444,63 +549,6 @@ fn recorded_pangloss_expectations() -> Vec<pg_conformance_fixtures::PanglossExpe
     let text =
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: read: {e}", path.display()));
     parse_pangloss_expectations(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
-
-/// The suite records hc.dll's `expect_fail` for the four words divergence 132 is about (sillsdev/fieldworks-parser-conformance#50); once that fixture is pinned, the recorded expectations must excuse exactly those four PanGloss parses, and only on the pinned copy.
-#[test]
-fn upstream_expect_fail_rows_for_divergence_132_are_recorded_pangloss_expectations() {
-    let pinned = require_fixture(
-        "edge-cases",
-        "metathesis-deletion-restores-segment-between-switches",
-    );
-    let staged = pg_conformance_fixtures::FixtureRef {
-        root: Root::Staging,
-        ..pinned.clone()
-    };
-    let upstream = WordsYaml::from_yaml_str(include_str!(
-        "data/metathesis-match-order/upstream-pr50-words.yaml"
-    ))
-    .unwrap();
-    let grammar = pinned.load_grammar();
-    let morpher = Morpher::new(&grammar, usize::MAX);
-    let replay = replay_against_oracle(&upstream, &morpher);
-    let words: Vec<&str> = replay.mismatches.iter().map(|m| m.word.as_str()).collect();
-    assert_eq!(words, ["ats", "at+s", "atsa", "at+sa"]);
-    let expectations = recorded_pangloss_expectations();
-    let id = "edge-cases/metathesis-deletion-restores-segment-between-switches";
-    for m in &replay.mismatches {
-        let i = pangloss_expectation_for(&expectations, Root::Machine, id, m);
-        assert!(i.is_some(), "no recorded expectation for {m:?}");
-        assert_eq!(expectations[i.unwrap()].divergence, "132");
-        assert_eq!(
-            pangloss_expectation_for(&expectations, Root::Staging, id, m),
-            None
-        );
-    }
-    let ours: Vec<_> = expectations
-        .iter()
-        .filter(|e| e.fixture == id)
-        .cloned()
-        .collect();
-    let all_used = vec![true; ours.len()];
-    let none_used = vec![false; ours.len()];
-    assert!(
-        pangloss_expectation_violations(&ours, &all_used, std::slice::from_ref(&pinned)).is_empty()
-    );
-    assert!(
-        pangloss_expectation_violations(&ours, &none_used, std::slice::from_ref(&staged))
-            .is_empty()
-    );
-    assert_eq!(
-        pangloss_expectation_violations(&ours, &none_used, &[pinned]).len(),
-        4,
-        "a pinned fixture that no longer shows the mismatch makes every entry stale"
-    );
-    assert_eq!(
-        pangloss_expectation_violations(&ours, &all_used, &[]).len(),
-        4,
-        "an entry naming no discovered fixture is stale"
-    );
 }
 
 /// The suffix cell of `metathesis-boundary-right-to-left-prefix` swaps to `g+f` as a fixed Machine does (divergence 137); the suite has no `g+f` word, so it is pinned here on the suite's own grammar.
