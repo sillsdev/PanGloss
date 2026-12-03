@@ -171,6 +171,35 @@ fn seen_answers_as_a_hash_set_across_the_switch() {
     assert_eq!(seen.len(), reference.len());
 }
 
+/// A ceiling hit while one start position fills the reused set leaves nothing charged once the set is reset, so the next start position begins at zero.
+#[test]
+fn seen_reset_after_a_ceiling_hit_holds_no_charge() {
+    let registers: Rc<[Packed]> = Rc::from(vec![Packed::UNSET; 2]);
+    let inst = |state| Inst {
+        state,
+        ann_index: 0,
+        registers: Rc::clone(&registers),
+        record: None,
+    };
+    let one_entry = SMALL_ENTRY_BYTES + std::mem::size_of_val(&*registers);
+    let budget = crate::work::WorkBudget::new(usize::MAX / 2).with_retained_cap(Some(one_entry));
+    let _scope = budget.enter();
+    let mut seen = Seen::new();
+    assert!(matches!(
+        seen.insert(&inst(0), None, 4, 10, 2),
+        Insert::New(None)
+    ));
+    assert_eq!(budget.retained(), one_entry);
+    assert!(matches!(
+        seen.insert(&inst(1), None, 4, 10, 2),
+        Insert::Ceiling
+    ));
+    assert!(budget.retained_capped());
+    seen.reset();
+    assert_eq!(budget.retained(), 0);
+    assert_eq!(seen.len(), 0);
+}
+
 /// Storage is charged to the active budget and returned when the set is dropped; a ceiling below the first chunk refuses instead of storing.
 #[test]
 fn visited_charges_its_storage_and_refuses_past_the_ceiling() {
