@@ -5,7 +5,7 @@ use foma::minimize::fsm_minimize;
 use foma::options::FomaOptions;
 use foma::types::Fsm;
 use pg_grammar::chardef::CharDefId;
-use pg_grammar::model::{Grammar, PatternNode, PhonRuleDef, TableId};
+use pg_grammar::model::{Grammar, PatternNode, PhonRuleDef, RewriteRuleDef, TableId};
 
 use crate::admission::meter::Meter;
 use crate::lower::{is_block_rule, is_free_insertion_rule, IntermediateBundles};
@@ -87,6 +87,21 @@ impl CascadeParts {
             spelling: self.spelling,
             tokens: self.tokens,
         }
+    }
+
+    /// The one-pass relation of `rule` with its environments kept; its changing paths read the inputs with a first site. `None` when it does not compile or `meter` runs out.
+    pub(crate) fn site_net(
+        &self,
+        opts: &FomaOptions,
+        g: &Grammar,
+        rule: &RewriteRuleDef,
+        meter: &Meter,
+    ) -> Option<Fsm> {
+        let (net, _) =
+            compile_rewrite_rule_subset_inner(opts, g, rule, &|_| true, Some(&self.bundles), meter)
+                .ok()?;
+        let net = meter.minimize(opts, net);
+        (!meter.refused()).then_some(net)
     }
 
     /// Builds every structure for the rewrite rules in `prules_in_order`; metathesis and multi-table grammars are refused.

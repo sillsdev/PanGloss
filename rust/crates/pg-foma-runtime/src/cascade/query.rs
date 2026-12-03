@@ -10,7 +10,7 @@
 //! A phonological query marks a word when some accepting path has a site where the rule's layer can
 //! fire, whether the path fired it or skipped it (the layer's skip track, see [`super::layer::mark`]):
 //! an edit or deletion changes the derivations that fired the old rule and the ones the new rule fires
-//! on. Its `no` assumes that where HC fires the rule at a spelled form, the layer can fire there too (#728).
+//! on. A rule the net builds without its environments reads only the inputs where its first site is. Its `no` assumes that where HC fires the rule at a spelled form, the layer can fire there too (#728).
 
 use rustc_hash::FxHashSet;
 
@@ -191,6 +191,12 @@ pub fn with_query_screen_fault<R>(
         .map(|(li, m)| {
             let mut stack = layers.to_vec();
             stack[li] = m;
+            // A rule built without its environments fires only where its first site is; the marked copy reads only those inputs.
+            if spec.changed_layers.contains(&li) {
+                if let Some(sites) = layers[li].sites() {
+                    stack.insert(li, sites.clone());
+                }
+            }
             stack
         })
         .collect();
