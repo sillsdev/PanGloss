@@ -9,7 +9,7 @@ hc.dll itself performs, whatever its parser finds.
 
 | file | grammar | what it shows |
 | --- | --- | --- |
-| `generate-probe.tsv` | `conformance-staging/edge-cases/metathesis-skipped-optional-both-pairings` | `asa` from `R0`, `R0+PRE` and `R1`; `astt` from `R2`, `R2+PRE` and `R3`. hc.dll's parser finds `R0` and `PRE+R0`, not `R1` |
+| `generate-probe.tsv` | `conformance/edge-cases/metathesis-skipped-optional-both-pairings` (the pinned suite) | `asa` from `R0`, `R0+PRE` and `R1`; `astt` from `R2`, `R2+PRE` and `R3`. hc.dll's parser finds `R0` and `PRE+R0`, not `R1` |
 | `generate-probe-rtl.tsv` | the same with `pr1` `rightToLeftIterative` (`metathesis-match-order/skipped-optional-both-pairings-rtl.xml`) | the same six derivations; hc.dll's parser then finds `R0` and `R1` and not `PRE+R0`, the reverse gap |
 | `generate-a51-155.tsv` | `metathesis-match-order/reach-a51-155.xml` | `R1` and `R1+NU0` both generate `asps`, the two analyses PanGloss gives it and hc.dll's parser does not |
 | `generate-two-skipped.tsv`, `generate-two-skipped-featureless.tsv` | `metathesis-match-order/skipped-two-optional*.xml` (k = 2) | every analysis PanGloss gives `aas` and `asa` is generated |

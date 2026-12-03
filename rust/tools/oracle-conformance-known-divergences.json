@@ -35,18 +35,6 @@
       "note": "Divergence 132 (the mechanism of divergence 050 / Machine #520): hc.dll at 1ddef2bd pairs a switch with the optional p that pd's analysis restored, so it cannot parse words its own GenerateWords produces. Reason text measured 2026-11-20 with the 1ddef2bd hc-conformance self-check. sillsdev/machine#649; the suite copy (sillsdev/fieldworks-parser-conformance#50) records these four words as expect_fail, which pangloss_expectations below excuses once pinned. Remove when machine#649 lands and the oracle pin moves."
     },
     {
-      "fixture": "edge-cases/metathesis-skipped-optional-both-pairings",
-      "kind": "forward-synthesis",
-      "reason": "2/5 word(s) mismatched: asa: expected [PRE+R0|+?asa | R0|asa | R1|asa] got [PRE+R0|+?asa | R0|asa]; astt: expected [PRE+R2|+?astt | R2|astt | R3|astt] got [PRE+R2|+?astt | R2|astt]",
-      "note": "Divergence 132 / sillsdev/machine#649 / PanGloss #392: hc.dll at 1ddef2bd keeps only the pairing that hands the skipped optional p to a switch, so it lacks R1|asa and R3|astt, which pangloss generate produces. Reason text measured with the 1ddef2bd hc-conformance self-check. Remove when machine#649 lands (keeping both pairings) and the oracle pin moves."
-    },
-    {
-      "fixture": "edge-cases/metathesis-skipped-optional-both-pairings-rtl",
-      "kind": "forward-synthesis",
-      "reason": "3/5 word(s) mismatched: asa: expected [PRE+R0|+?asa | R0|asa | R1|asa] got [R0|asa | R1|asa]; astt: expected [PRE+R2|+?astt | R2|astt | R3|astt] got [R2|astt | R3|astt]; +asa: expected [PRE+R0|+?asa] got []",
-      "note": "Divergence 132 / sillsdev/machine#649 / PanGloss #392: with a rightToLeftIterative rule hc.dll keeps only the clean pairing (the switch with the other switch), so it lacks PRE+R0|+?asa and PRE+R2|+?astt, which pangloss generate and hc.dll's own GenerateWords produce. Reason text measured with the d492d100 hc-conformance self-check. Remove when machine#649 lands (keeping both pairings) and the oracle pin moves."
-    },
-    {
       "fixture": "edge-cases/featureless-modify-from-input",
       "kind": "forward-synthesis",
       "reason": "3/8 word(s) mismatched: kitas: expected [KATA+MODS|kitas | KITA+MODS|kitas] got [KITA+MODS|kitas]; tisis: expected [TASI+MODS|tisis] got []; pisas: expected [PASA+MODS|pisas] got []",
@@ -63,12 +51,6 @@
       "kind": "forward-synthesis",
       "reason": "2/4 word(s) mismatched: aa: expected [] got [ATA|aa]; a: expected [] got [PA|a]",
       "note": "Divergence 129 (partial-feature grammars, owner decision 2026-11-05): PanGloss lets a segment with no value for a feature satisfy a [feature:-] rule target; hc.dll matches by subsumption. Expectations are PanGloss's, hc.dll's own answers are in STAGING.md."
-    },
-    {
-      "fixture": "edge-cases/metathesis-deletion-restores-segment-between-switches-rtl",
-      "kind": "forward-synthesis",
-      "reason": "6/12 word(s) mismatched: ats: expected [PRE+R0|at+?s] got [PRE+R0|a+?ts]; at+s: expected [PRE+R0|at+?s] got []; atsa: expected [PRE+R2|at+?sa] got [PRE+R2|a+?tsa]; at+sa: expected [PRE+R2|at+?sa] got []; a+ts: expected [] got [PRE+R0|a+?ts]; and 1 more",
-      "note": "Divergence 137 / sillsdev/machine#649 / PanGloss #725: right to left, hc.dll hands the skipped boundary between the switches to the first switch matched and moves it ahead of the swap, so it parses a+?ts and gives at+s no parse; the rows are the answers a fixed Machine gives (forward synthesis, as hc.dll's own GenerateWords for the left-to-right case). Reason text measured with the pinned hc-conformance (sillsdev/machine d492d100). Remove when machine#649 lands and the oracle pin moves."
     }
   ],
   "evidence_measured_date": "2026-09-30",
@@ -289,6 +271,54 @@
       "pangloss": "[\"PRE_left-right-to-left+Z_left-right-to-left|a+?ts\"]",
       "divergence": "137",
       "note": "The suite row is the reference's: hc.dll gives a skipped boundary between the context node and the earlier switch to that switch's group, so the swap carries it behind the swapped segment (sillsdev/machine#649); PanGloss leaves it ahead of the pair, the answer a fixed Machine gives and hc.dll's own left-to-right control gives (owner 2026-12-02, #725, divergence 137). Delete when machine#649 lands and the suite row is flipped."
+    },
+    {
+      "fixture": "edge-cases/metathesis-deletion-restores-segment-between-switches-rtl",
+      "word": "a+ts",
+      "upstream": "[\"PRE+R0|a+?ts\"]",
+      "pangloss": "[]",
+      "divergence": "137",
+      "note": "Divergence 137 / sillsdev/machine#649 / PanGloss #725: right to left, hc.dll hands the skipped boundary between the switches to the first switch matched and moves it ahead of the swap, so it parses a+ts although synthesis keeps the boundary between the switches and never produces it; the suite row is the reference's and its status.yaml intended answer is no parse. Delete when machine#649 lands and the suite row is flipped."
+    },
+    {
+      "fixture": "edge-cases/metathesis-deletion-restores-segment-between-switches-rtl",
+      "word": "a+tsa",
+      "upstream": "[\"PRE+R2|a+?tsa\"]",
+      "pangloss": "[]",
+      "divergence": "137",
+      "note": "Divergence 137 / sillsdev/machine#649 / PanGloss #725: right to left, hc.dll hands the skipped boundary between the switches to the first switch matched and moves it ahead of the swap, so it parses a+tsa although synthesis keeps the boundary between the switches and never produces it; the suite row is the reference's and its status.yaml intended answer is no parse. Delete when machine#649 lands and the suite row is flipped."
+    },
+    {
+      "fixture": "edge-cases/metathesis-deletion-restores-segment-between-switches-rtl",
+      "word": "ats",
+      "upstream": "[\"PRE+R0|a+?ts\"]",
+      "pangloss": "[\"PRE+R0|at+?s\"]",
+      "divergence": "137",
+      "note": "Divergence 137 / sillsdev/machine#649 / PanGloss #725: right to left, hc.dll hands the skipped boundary between the switches to the first switch matched and moves it ahead of the swap, so the suite row is a+ts-shaped; PanGloss keeps the boundary between the switches, the answer a fixed Machine gives (the status.yaml intended answer). Delete when machine#649 lands and the suite row is flipped."
+    },
+    {
+      "fixture": "edge-cases/metathesis-deletion-restores-segment-between-switches-rtl",
+      "word": "atsa",
+      "upstream": "[\"PRE+R2|a+?tsa\"]",
+      "pangloss": "[\"PRE+R2|at+?sa\"]",
+      "divergence": "137",
+      "note": "Divergence 137 / sillsdev/machine#649 / PanGloss #725: right to left, hc.dll hands the skipped boundary between the switches to the first switch matched and moves it ahead of the swap, so the suite row is a+ts-shaped; PanGloss keeps the boundary between the switches, the answer a fixed Machine gives (the status.yaml intended answer). Delete when machine#649 lands and the suite row is flipped."
+    },
+    {
+      "fixture": "edge-cases/metathesis-deletion-restores-segment-between-switches-rtl",
+      "word": "at+s",
+      "upstream": "[]",
+      "pangloss": "[\"PRE+R0|at+?s\"]",
+      "divergence": "137",
+      "note": "Divergence 137 / sillsdev/machine#649 / PanGloss #725: right to left, hc.dll hands the skipped boundary between the switches to the first switch matched and moves it ahead of the swap, so the suite row is a+ts-shaped; PanGloss keeps the boundary between the switches, the answer a fixed Machine gives (the status.yaml intended answer). Delete when machine#649 lands and the suite row is flipped."
+    },
+    {
+      "fixture": "edge-cases/metathesis-deletion-restores-segment-between-switches-rtl",
+      "word": "at+sa",
+      "upstream": "[]",
+      "pangloss": "[\"PRE+R2|at+?sa\"]",
+      "divergence": "137",
+      "note": "Divergence 137 / sillsdev/machine#649 / PanGloss #725: right to left, hc.dll hands the skipped boundary between the switches to the first switch matched and moves it ahead of the swap, so the suite row is a+ts-shaped; PanGloss keeps the boundary between the switches, the answer a fixed Machine gives (the status.yaml intended answer). Delete when machine#649 lands and the suite row is flipped."
     }
   ]
 }

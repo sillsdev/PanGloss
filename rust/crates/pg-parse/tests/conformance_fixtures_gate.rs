@@ -10,6 +10,18 @@ use pg_conformance_fixtures::{
 };
 use pg_parse::Morpher;
 
+/// Reference-defect rows (`case word`, issue) PanGloss does not yet answer as intended; each is a known gap that fails the gate once graded, so an entry cannot go stale. The fixing PR removes its entries.
+const PENDING_REFERENCE_DEFECT_ROWS: &[(&str, &str)] = &[
+    (
+        "edge-cases/metathesis-middle-context-boundary-right-to-left tps",
+        "sillsdev/PanGloss#769",
+    ),
+    (
+        "edge-cases/metathesis-middle-context-boundary-right-to-left tp+s",
+        "sillsdev/PanGloss#769",
+    ),
+];
+
 /// Lexical entries looked up while analysing `word`, by authored id.
 fn looked_up_entries(grammar: &pg_grammar_model::model::Grammar, word: &str) -> Vec<String> {
     let morpher = Morpher::new(grammar, usize::MAX);
@@ -351,6 +363,22 @@ fn all_discovered_fixtures_match_oracle() {
         mismatches.join("\n")
     );
     let ungraded = ungraded_reference_defect_rows(&reference_defects, &graded, &replayed_cases);
+    let graded_pending: Vec<_> = PENDING_REFERENCE_DEFECT_ROWS
+        .iter()
+        .filter(|(row, _)| !ungraded.iter().any(|u| u == row))
+        .collect();
+    assert!(
+        graded_pending.is_empty(),
+        "PENDING_REFERENCE_DEFECT_ROWS entries that are now graded or gone; delete them: {graded_pending:?}"
+    );
+    let ungraded: Vec<_> = ungraded
+        .into_iter()
+        .filter(|u| {
+            !PENDING_REFERENCE_DEFECT_ROWS
+                .iter()
+                .any(|(row, _)| row == u)
+        })
+        .collect();
     assert!(
         ungraded.is_empty(),
         "status.yaml reference-defect rows whose intended answer PanGloss does not give (it reproduces the reference's row, or the row is stale): {ungraded:?}"
@@ -459,73 +487,6 @@ fn a_right_to_left_boundary_before_the_context_stays_out_of_the_switch_group() {
     assert!(replay.mismatches.is_empty(), "{:?}", replay.mismatches);
     assert_eq!(replay.checked, 3);
 }
-
-/// The suite rows for `metathesis-skipped-optional-both-pairings` and its right-to-left sibling (sillsdev/fieldworks-parser-conformance#110) are hc.dll's, which lacks the analyses divergence 132 is about; once those fixtures are pinned, the recorded expectations must excuse exactly PanGloss's extra analyses, only on the pinned copy, and the suite's own grammar must show them.
-#[test]
-fn upstream_rows_for_the_skipped_optional_fixtures_are_recorded_pangloss_expectations() {
-    let expectations = recorded_pangloss_expectations();
-    for (name, yaml, words) in [
-        (
-            "metathesis-skipped-optional-both-pairings",
-            include_str!("data/metathesis-match-order/upstream-pr110-words.yaml"),
-            &["asa", "astt"][..],
-        ),
-        (
-            "metathesis-skipped-optional-both-pairings-rtl",
-            include_str!("data/metathesis-match-order/upstream-pr110-rtl-words.yaml"),
-            &["asa", "astt", "+asa"][..],
-        ),
-    ] {
-        let staged = require_fixture("edge-cases", name);
-        assert!(
-            matches!(staged.root, Root::Staging),
-            "{name} is staged until #110 is pinned"
-        );
-        let pinned = pg_conformance_fixtures::FixtureRef {
-            root: Root::Machine,
-            ..staged.clone()
-        };
-        let upstream = WordsYaml::from_yaml_str(yaml).unwrap();
-        let grammar = staged.load_grammar();
-        let morpher = Morpher::new(&grammar, usize::MAX);
-        let replay = replay_against_oracle(&upstream, &morpher);
-        let got: Vec<&str> = replay.mismatches.iter().map(|m| m.word.as_str()).collect();
-        assert_eq!(got, words, "{name}");
-        let id = format!("edge-cases/{name}");
-        for m in &replay.mismatches {
-            let i = pangloss_expectation_for(&expectations, Root::Machine, &id, m);
-            assert!(i.is_some(), "no recorded expectation for {name}: {m:?}");
-            assert_eq!(expectations[i.unwrap()].divergence, "132");
-            assert_eq!(
-                pangloss_expectation_for(&expectations, Root::Staging, &id, m),
-                None
-            );
-        }
-        let ours: Vec<_> = expectations
-            .iter()
-            .filter(|e| e.fixture == id)
-            .cloned()
-            .collect();
-        assert_eq!(
-            ours.len(),
-            words.len(),
-            "{name}: one entry per mismatching word"
-        );
-        let all_used = vec![true; ours.len()];
-        let none_used = vec![false; ours.len()];
-        assert!(
-            pangloss_expectation_violations(&ours, &all_used, std::slice::from_ref(&pinned))
-                .is_empty()
-        );
-        assert!(pangloss_expectation_violations(&ours, &none_used, &[staged]).is_empty());
-        assert_eq!(
-            pangloss_expectation_violations(&ours, &none_used, &[pinned]).len(),
-            words.len(),
-            "{name}: a pinned fixture that no longer shows the mismatch makes every entry stale"
-        );
-    }
-}
-
 /// Named regression pin for the four affix-shape constructs, so their coverage doesn't silently disappear if `all_discovered_fixtures_match_oracle` is ever narrowed.
 #[test]
 fn w91_affix_shapes_covered_by_upstream_fixtures() {

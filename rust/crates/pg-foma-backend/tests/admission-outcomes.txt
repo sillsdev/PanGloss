@@ -92,8 +92,12 @@ machine:edge-cases/metathesis-boundary-morph-order-compound	TunedSurfaceProbed	r
 machine:edge-cases/metathesis-boundary-null-prefix	TunedSurfaceProbed	refused
 machine:edge-cases/metathesis-boundary-right-to-left-prefix	TunedSurfaceProbed	refused
 machine:edge-cases/metathesis-deletion-restores-segment-between-switches	TunedSurfaceProbed	refused
+machine:edge-cases/metathesis-deletion-restores-segment-between-switches-rtl	TunedSurfaceProbed	refused
+machine:edge-cases/metathesis-middle-context-boundary-right-to-left	TunedSurfaceProbed	refused
 machine:edge-cases/metathesis-middle-context-emptied-edges	TunedSurfaceProbed	refused
 machine:edge-cases/metathesis-segment-class-union	TunedSurfaceProbed	refused
+machine:edge-cases/metathesis-skipped-optional-both-pairings	TunedSurfaceProbed	refused
+machine:edge-cases/metathesis-skipped-optional-both-pairings-rtl	TunedSurfaceProbed	refused
 machine:edge-cases/metathesis-swap-then-gap	TunedSurfaceProbed	refused
 machine:edge-cases/morphotactic-attribute-breadth	TunedSurfaceProbed	refused
 machine:edge-cases/mpr-gated-exception	TunedSurfaceProbed	refused
@@ -134,7 +138,9 @@ machine:edge-cases/shared-template-unconstrained-suffix	TunedSurfaceProbed	oracl
 machine:edge-cases/simultaneous-expansion-terminates	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/simultaneous-feeding	TunedSurfaceProbed	refused
 machine:edge-cases/simultaneous-feeding-control-iterative	TunedSurfaceProbed	refused
+machine:edge-cases/simultaneous-insertion-subrules-at-one-gap	TunedSurfaceProbed	refused
 machine:edge-cases/simultaneous-subrule-genuine-overlap	TunedSurfaceProbed	oracle_exact
+machine:edge-cases/simultaneous-subrules-changing-different-features	TunedSurfaceProbed	refused
 machine:edge-cases/spelling-coverage-compound-affix-feeds	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/spelling-coverage-compound-allomorphs	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/spelling-coverage-compound-depth-limit	TunedSurfaceProbed	refused
@@ -206,12 +212,9 @@ staging:edge-cases/loader-default-symbol	TunedSurfaceProbed	refused
 staging:edge-cases/loader-isactive	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/loader-isactive-breadth	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/metathesis-boundary-between-switches-root	TunedSurfaceProbed	refused
-staging:edge-cases/metathesis-deletion-restores-segment-between-switches-rtl	TunedSurfaceProbed	refused
 staging:edge-cases/metathesis-featureless-phonemes	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/metathesis-middle-context	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/metathesis-reversed-switch-order	TunedSurfaceProbed	refused
-staging:edge-cases/metathesis-skipped-optional-both-pairings	TunedSurfaceProbed	refused
-staging:edge-cases/metathesis-skipped-optional-both-pairings-rtl	TunedSurfaceProbed	refused
 staging:edge-cases/mpr-group-overwrite-without-realizational	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/mpr-overwrite-order-dependence	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/multi-table-metathesis-shared-representation	TunedSurfaceProbed	oracle_exact
@@ -236,9 +239,7 @@ staging:edge-cases/rtl-epenthesis-cursor-after-apply	TunedSurfaceProbed	oracle_e
 staging:edge-cases/rtl-expansion-context	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/rtl-expansion-final-anchor	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/segment-natural-class-table-binding	TunedSurfaceProbed	oracle_exact
-staging:edge-cases/simultaneous-insertion-subrules-at-one-gap	TunedSurfaceProbed	refused
 staging:edge-cases/simultaneous-overlap-expansion	TunedSurfaceProbed	oracle_exact
-staging:edge-cases/simultaneous-subrules-changing-different-features	TunedSurfaceProbed	refused
 staging:edge-cases/spelling-coverage-compound-boundary-double	TunedSurfaceProbed	refused
 staging:edge-cases/spelling-coverage-compound-boundary-lead	TunedSurfaceProbed	refused
 staging:edge-cases/spelling-coverage-compound-boundary-trail	TunedSurfaceProbed	refused
