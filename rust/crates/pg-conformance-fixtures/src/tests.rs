@@ -1010,3 +1010,101 @@ fn compound_first_members_after_optional_starts_keep_the_search_readings() {
 fn deletion_analysis_keeps_copies_that_stack_beside_a_dead_trigger() {
     assert_eq!(replay_local_fixture("deletion-dead-trigger-stack"), 1);
 }
+
+const STATUS_YAML: &str = r#"
+version: 1
+exceptions:
+  - case: edge-cases/a
+    kind: pending-upstream
+    ref: "sillsdev/FieldWorks#1"
+    ref_type: pr
+    affects: loader
+    reason: "x"
+  - case: edge-cases/metathesis-deletion-restores-segment-between-switches
+    word: "ats"
+    kind: reference-defect
+    ref: "sillsdev/machine#649"
+    ref_type: issue
+    affects: engine
+    reason: "no parse"
+    intended: "PRE+R0|at+?s, rules [PRE, pd, pr1]"
+  - case: edge-cases/metathesis-skipped-optional-both-pairings
+    word: "asa"
+    kind: reference-defect
+    ref: "sillsdev/machine#649"
+    ref_type: issue
+    affects: engine
+    reason: "lacks one"
+    intended: "R0|asa, PRE+R0|+?asa and R1|asa"
+  - case: edge-cases/metathesis-swap-then-gap
+    word: "sp"
+    kind: reference-defect
+    ref: "sillsdev/machine#649"
+    ref_type: issue
+    affects: engine
+    reason: "no parse"
+    intended: "R2 (and NU0+R2, whose prefix is a bare boundary)"
+"#;
+
+fn mismatch(word: &str, got: &str) -> OracleMismatch {
+    OracleMismatch {
+        word: word.to_string(),
+        what: "analysis multiset mismatch vs oracle",
+        got: got.to_string(),
+        expected: "[]".to_string(),
+    }
+}
+
+#[test]
+fn only_word_rows_of_kind_reference_defect_are_read() {
+    let rows = parse_reference_defect_rows(STATUS_YAML).unwrap();
+    let words: Vec<_> = rows.iter().map(|r| r.word.as_str()).collect();
+    assert_eq!(words, ["ats", "asa", "sp"]);
+}
+
+#[test]
+fn intended_text_is_graded_only_when_it_is_a_plain_signature_list() {
+    assert_eq!(
+        intended_signatures("PRE+R0|at+?s, rules [PRE, pd, pr1]"),
+        Some(vec!["PRE+R0|at+?s".to_string()])
+    );
+    assert_eq!(
+        intended_signatures("R0|asa, PRE+R0|+?asa and R1|asa"),
+        Some(vec![
+            "R0|asa".to_string(),
+            "PRE+R0|+?asa".to_string(),
+            "R1|asa".to_string()
+        ])
+    );
+    assert_eq!(
+        intended_signatures("R2 (and NU0+R2, whose prefix is a bare boundary)"),
+        None
+    );
+}
+
+#[test]
+fn a_reference_defect_row_excuses_exactly_the_intended_answer() {
+    let rows = parse_reference_defect_rows(STATUS_YAML).unwrap();
+    let case = "edge-cases/metathesis-deletion-restores-segment-between-switches";
+    assert!(reference_defect_excuses(
+        &rows,
+        case,
+        &mismatch("ats", r#"["PRE+R0|at+?s"]"#)
+    ));
+    assert!(
+        !reference_defect_excuses(&rows, case, &mismatch("ats", r#"["PRE+R0|a+?ts"]"#)),
+        "the reference's own wrong answer is not the intended one"
+    );
+    assert!(
+        !reference_defect_excuses(&rows, case, &mismatch("at+s", r#"["PRE+R0|at+?s"]"#)),
+        "a row covers its own word only"
+    );
+    assert!(
+        !reference_defect_excuses(
+            &rows,
+            "edge-cases/metathesis-swap-then-gap",
+            &mismatch("sp", r#"["R2"]"#)
+        ),
+        "prose that is not a signature list is never graded"
+    );
+}

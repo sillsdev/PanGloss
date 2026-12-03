@@ -3,9 +3,9 @@
 use pg_conformance_fixtures::{
     all_staged_fixtures, assert_matches_oracle, discover, graduation_guard_violations,
     known_divergences_path, pangloss_expectation_for, pangloss_expectation_violations,
-    parse_pangloss_expectations, parse_upstream_baseline, replay_against_oracle,
-    replay_fixture_runs, require_fixture, staging_root, staging_upstream_violations, Root,
-    WordsYaml,
+    parse_pangloss_expectations, parse_upstream_baseline, reference_defect_excuses,
+    replay_against_oracle, replay_fixture_runs, require_fixture, staging_root,
+    staging_upstream_violations, suite_reference_defect_rows, Root, WordsYaml,
 };
 use pg_parse::Morpher;
 
@@ -281,6 +281,8 @@ fn all_discovered_fixtures_match_oracle() {
     );
 
     let expectations = recorded_pangloss_expectations();
+    let reference_defects =
+        suite_reference_defect_rows().unwrap_or_else(|e| panic!("suite status.yaml: {e}"));
     let mut used = vec![false; expectations.len()];
     let mut total_checked = 0usize;
     let mut total_skipped_fixtures = 0usize;
@@ -303,6 +305,12 @@ fn all_discovered_fixtures_match_oracle() {
                     pangloss_expectation_for(&expectations, f.root, &fixture_id, mismatch)
                 {
                     used[i] = true;
+                    continue;
+                }
+                // Owner rule (#725): a word with a `reference-defect` row in the suite's status.yaml is graded on its intended answer, not on the reference's row.
+                if f.root == Root::Machine
+                    && reference_defect_excuses(&reference_defects, &fixture_id, mismatch)
+                {
                     continue;
                 }
                 let detail = format!(
