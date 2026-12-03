@@ -395,3 +395,4 @@ non-prefix/suffix roles, and the templated emitter's own doc says "No composite 
 `RepresentsWithKnownGap` means "emits something, just not provably a superset" — `CannotRepresent`
 looks closer to the truth. This is why the circumfix predicate was deliberately NOT narrowed: with
 rows that generous, narrowing would have been the coverage-inheritance trap run backwards.
+
