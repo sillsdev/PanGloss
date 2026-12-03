@@ -437,7 +437,7 @@ fn nodes_of_type<'a>(
     }
 }
 
-const FAMILY_XML: &str = include_str!("../../tests/data/trace-family.xml");
+const FAMILY_XML: &str = include_str!("../../../pg-parse/tests/data/trace-family.xml");
 
 #[test]
 fn family_blocking_records_reason_and_replacement_entry() {

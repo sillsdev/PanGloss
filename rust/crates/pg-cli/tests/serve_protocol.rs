@@ -147,7 +147,8 @@ fn assert_warm_equals_cold(
 
 #[test]
 fn ready_line_announces_its_schema_and_load_time() {
-    let (server, ready) = Server::start(&data("trace-family.xml"), &[]);
+    let (server, ready) =
+        Server::start(&data("../../../pg-parse/tests/data/trace-family.xml"), &[]);
     assert_eq!(ready["type"], "ready");
     assert_eq!(ready["schema"], "pangloss.serve");
     assert_eq!(ready["schemaVersion"], 4);
@@ -159,7 +160,7 @@ fn ready_line_announces_its_schema_and_load_time() {
 
 #[test]
 fn warm_trace_details_equal_cold_parse_for_words_and_non_words() {
-    let project = data("trace-family.xml");
+    let project = data("../../../pg-parse/tests/data/trace-family.xml");
     let (mut server, _) = Server::start(&project, &[]);
     let mut largest = 0;
     for word in [
@@ -189,7 +190,8 @@ fn warm_trace_details_equal_cold_parse_for_words_and_non_words() {
 
 #[test]
 fn a_repeated_word_gives_the_same_result_each_time() {
-    let (mut server, _) = Server::start(&data("trace-family.xml"), &[]);
+    let (mut server, _) =
+        Server::start(&data("../../../pg-parse/tests/data/trace-family.xml"), &[]);
     let mut first = server.parse("a", "zodut", true)["result"].clone();
     let mut second = server.parse("b", "zodut", true)["result"].clone();
     strip_timing(&mut first);
@@ -200,7 +202,7 @@ fn a_repeated_word_gives_the_same_result_each_time() {
 
 #[test]
 fn warm_plain_mode_equals_cold_stdout_exactly() {
-    let project = data("trace-family.xml");
+    let project = data("../../../pg-parse/tests/data/trace-family.xml");
     let (mut server, _) = Server::start(&project, &[]);
     for word in ["zodut", "vem", "kib", "xqzzkt"] {
         assert_warm_equals_cold(&mut server, &project, word, false, &[]);
@@ -211,7 +213,7 @@ fn warm_plain_mode_equals_cold_stdout_exactly() {
 /// Plain mode builds and sends the rule-trace tree only when `ruleTrace` is true.
 #[test]
 fn plain_mode_carries_the_rule_trace_only_when_asked() {
-    let project = data("trace-family.xml");
+    let project = data("../../../pg-parse/tests/data/trace-family.xml");
     let (mut server, _) = Server::start(&project, &[]);
     for word in ["zodut", "vem", "xqzzkt"] {
         let (cold, _) = cold_raw(&project, word, false, &[]);
@@ -270,7 +272,10 @@ fn batch_work_steps(project: &str, word: &str, extra: &[&str]) -> (String, u64) 
 #[test]
 fn plain_work_steps_equal_batch_work_steps() {
     for (project, words) in [
-        (data("trace-family.xml"), vec!["zodut", "vem", "xqzzkt"]),
+        (
+            data("../../../pg-parse/tests/data/trace-family.xml"),
+            vec!["zodut", "vem", "xqzzkt"],
+        ),
         (
             staged("prefixal-discontinuous-slot-dependency"),
             vec!["niyidtan"],
@@ -318,7 +323,7 @@ fn describe_declares_the_parse_request_fields() {
 
 #[test]
 fn an_incomplete_parse_is_a_result_with_the_cold_exit_code() {
-    let project = data("trace-family.xml");
+    let project = data("../../../pg-parse/tests/data/trace-family.xml");
     let (mut server, _) = Server::start(&project, &["--work-cap", "100"]);
     assert_warm_equals_cold(&mut server, &project, "zodut", true, &["--work-cap", "100"]);
     let r = server.parse("p", "zodut", false);
@@ -338,7 +343,10 @@ fn an_incomplete_parse_is_a_result_with_the_cold_exit_code() {
 #[test]
 fn results_carry_the_words_search_counts_in_both_modes() {
     for extra in [&[][..], &["--work-cap", "100"][..]] {
-        let (mut server, _) = Server::start(&data("trace-family.xml"), extra);
+        let (mut server, _) = Server::start(
+            &data("../../../pg-parse/tests/data/trace-family.xml"),
+            extra,
+        );
         for word in ["zodut", "vem", "xqzzkt"] {
             let detailed = server.parse("d", word, true);
             let plain = server.parse("p", word, false);
@@ -400,7 +408,8 @@ fn guessed_words_match_cold_in_both_modes() {
 
 #[test]
 fn an_oversized_request_line_is_refused_and_the_server_keeps_running() {
-    let (mut server, _) = Server::start(&data("trace-family.xml"), &[]);
+    let (mut server, _) =
+        Server::start(&data("../../../pg-parse/tests/data/trace-family.xml"), &[]);
     server.send_raw(&"x".repeat((1 << 20) + 10));
     let r = server.read_line();
     assert_eq!(
@@ -414,7 +423,8 @@ fn an_oversized_request_line_is_refused_and_the_server_keeps_running() {
 
 #[test]
 fn closing_stdin_during_a_long_parse_exits_promptly() {
-    let (mut server, _) = Server::start(&data("trace-family.xml"), &[]);
+    let (mut server, _) =
+        Server::start(&data("../../../pg-parse/tests/data/trace-family.xml"), &[]);
     let word = "zodut".repeat(3000);
     server.send_raw(
         &json!({"id": "slow", "op": "parse", "word": word, "traceDetails": true}).to_string(),
@@ -433,7 +443,8 @@ fn closing_stdin_during_a_long_parse_exits_promptly() {
 
 #[test]
 fn bad_requests_get_an_error_and_the_server_keeps_running() {
-    let (mut server, _) = Server::start(&data("trace-family.xml"), &[]);
+    let (mut server, _) =
+        Server::start(&data("../../../pg-parse/tests/data/trace-family.xml"), &[]);
 
     server.send_raw("{not json");
     let r = server.read_line();
@@ -486,7 +497,8 @@ fn bad_requests_get_an_error_and_the_server_keeps_running() {
 
 #[test]
 fn shutdown_answers_bye_and_exits_zero() {
-    let (mut server, _) = Server::start(&data("trace-family.xml"), &[]);
+    let (mut server, _) =
+        Server::start(&data("../../../pg-parse/tests/data/trace-family.xml"), &[]);
     let r = server.ask(json!({"id": "bye-1", "op": "shutdown"}));
     assert_eq!(r, json!({"id": "bye-1", "type": "bye"}));
     assert!(server.finish().success());
@@ -494,7 +506,7 @@ fn shutdown_answers_bye_and_exits_zero() {
 
 #[test]
 fn eof_on_stdin_exits_zero_without_output() {
-    let (server, _) = Server::start(&data("trace-family.xml"), &[]);
+    let (server, _) = Server::start(&data("../../../pg-parse/tests/data/trace-family.xml"), &[]);
     assert!(server.finish().success());
 }
 
@@ -520,7 +532,10 @@ fn a_missing_project_flag_is_a_fatal_usage_error() {
 
 #[test]
 fn timing_flag_adds_phase_timings() {
-    let (mut server, ready) = Server::start(&data("trace-family.xml"), &["--timing"]);
+    let (mut server, ready) = Server::start(
+        &data("../../../pg-parse/tests/data/trace-family.xml"),
+        &["--timing"],
+    );
     assert!(ready["timing"]["compileMs"].is_u64(), "{ready}");
     assert!(ready["timing"]["importMs"].is_u64(), "{ready}");
     let r = server.parse("t", "vem", true);
@@ -566,7 +581,8 @@ fn result_status_distinguishes_work_limit_from_timeout_in_both_modes() {
         (&["--work-cap", "100"][..], "CAP"),
         (&["--word-timeout-ms", "0"][..], "TIMEOUT"),
     ] {
-        let (mut server, _) = Server::start(&data("trace-family.xml"), args);
+        let (mut server, _) =
+            Server::start(&data("../../../pg-parse/tests/data/trace-family.xml"), args);
         for details in [false, true] {
             let response = server.parse("word", "zodut", details);
             assert_eq!(response["type"], "result");

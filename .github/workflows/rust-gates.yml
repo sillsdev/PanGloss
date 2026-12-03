@@ -235,6 +235,10 @@ jobs:
       - name: test-harness consolidation (PowerShell)
         if: ${{ !cancelled() }}
         run: pwsh -NoProfile -File rust/tools/tests/test-harness-consolidation.tests.ps1
+      # Selection soundness: a crate may read another crate's files only when it depends on that crate, or crate-graph selection skips it when the data changes.
+      - name: test-data ownership (PowerShell)
+        if: ${{ !cancelled() }}
+        run: pwsh -NoProfile -File rust/tools/test-data-ownership.ps1
       # Offline against the fetched registry: fails when THIRD_PARTY_NOTICES.md no longer matches Cargo.lock.
       - name: third-party notices are current
         if: ${{ !cancelled() }}

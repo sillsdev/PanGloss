@@ -170,7 +170,7 @@ $script:PrelandFixtureReaders = [ordered]@{
     'conformance-staging/'      = @('pg-conformance-fixtures', 'pg-cli')
     'docs/divergences/'         = @('pg-cli')
     'docs/formats/'             = @('pg-cli')
-    'rust/tools/fixtures/'      = @('pg-cli')
+    'rust/tools/fixtures/'      = @('pg-cli', 'pg-ffi', 'pg-lexicon', 'pg-rules')
 }
 
 function Get-PrelandFocusedScope {

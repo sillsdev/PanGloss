@@ -21,7 +21,7 @@ mod target;
 mod trace_off;
 
 const BIN: &str = env!("CARGO_BIN_EXE_pangloss");
-const GRAMMAR: &str = include_str!("data/trace-family.xml");
+const GRAMMAR: &str = include_str!("../../pg-parse/tests/data/trace-family.xml");
 const ALLOMORPH_BLOCKED: &str = include_str!("data/trace-allomorph-blocked.xml");
 const SYNTHESIS_STOPS: &str = include_str!("data/trace-synthesis-stops.xml");
 fn disjunctive_synthesis() -> String {

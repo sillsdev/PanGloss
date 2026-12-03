@@ -249,7 +249,7 @@ mod tests {
 
     fn grammar() -> Grammar {
         let path = format!(
-            "{}/tests/data/why-not-environments.xml",
+            "{}/../pg-parse/tests/data/why-not-environments.xml",
             env!("CARGO_MANIFEST_DIR")
         );
         crate::load_grammar(&path).unwrap().0

@@ -254,6 +254,11 @@ Test-Case 'a fixture or data change adds conformance and the crates that read it
     Assert-Contains (Get-TestSelection -Paths @('conformance-staging/a/words.yaml')).Focused 'pg-conformance-fixtures'
 }
 
+Test-Case 'a rust/tools/fixtures change selects every crate whose tests read it' {
+    $sel = Get-TestSelection -Paths @('rust/tools/fixtures/supplied-lexicon-host-smoke.xml')
+    foreach ($c in 'pg-cli', 'pg-ffi', 'pg-lexicon', 'pg-rules') { Assert-Contains $sel.Focused $c "$c reads rust/tools/fixtures" }
+}
+
 Test-Case 'a conformance pin or fixture diff runs conformance_fixtures_gate and the scoreboard even in the light default (#796)' {
     foreach ($path in $script:PrelandConformanceCargoGateInputs) {
         $probe = if ($path.EndsWith('/')) { "${path}x" } else { $path }

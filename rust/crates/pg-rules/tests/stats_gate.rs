@@ -252,7 +252,6 @@ fn engine_phase_profiler_is_absent_from_the_stats_surface() {
         manifest_dir.join("src/morph.rs"),
         manifest_dir.join("src/stratum.rs"),
         workspace_crates.join("pg-parse/src/morpher.rs"),
-        workspace_crates.join("pg-cli/src/main.rs"),
     ];
     let forbidden = [
         "stats-calibrate",
