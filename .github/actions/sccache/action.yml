@@ -22,7 +22,7 @@ runs:
   steps:
     - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
       with:
-        tool: sccache@0.20.1
+        tool: sccache@0.19.0
         fallback: none
     - id: names
       shell: bash
