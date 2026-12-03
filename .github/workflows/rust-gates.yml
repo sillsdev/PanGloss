@@ -323,23 +323,22 @@ jobs:
         with:
           workspaces: rust
           key: fst
+      # Newer than the 0.9.100 the other jobs pin: 0.9.100 cannot archive with Rust 1.100's build-script output layout
+      # ("No such file ... build/pg-cli/<hash>/output", seen on #743). Build and shards must agree on the version.
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
-          tool: nextest@0.9.100
+          tool: nextest@0.9.152
       # The FST crates sit outside default-members and pg-cli's tool modules behind features; the stderr lints must see them too.
       - name: clippy (FST crates and feature-gated tools)
         working-directory: rust
         run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --all-targets --features pg-cli/foma-tools,pg-cli/developer-tools,pg-foma/examples,pg-foma-backend/examples --locked -- -D warnings
       # Explicit packages: the three FST crates are outside default-members. pg-cli owns foma-tools.
       # The archive holds every FST-feature test binary; the ci-fst profile (rust/.config/nextest.toml) picks what runs.
-      # A restored cache can leave pg-cli's build script marked fresh with its `output` file gone, which makes
-      # `nextest archive` fail while packing build script outputs (seen on #743). Rebuild that one crate.
       - name: FST test archive
         working-directory: rust
-        run: |
-          cargo clean -p pg-cli --profile pg-test-opt
-          cargo nextest archive --archive-file "$RUNNER_TEMP/fst.tar.zst" --cargo-profile pg-test-opt --locked \
-            -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --features pg-cli/foma-tools
+        run: >-
+          cargo nextest archive --archive-file "$RUNNER_TEMP/fst.tar.zst" --cargo-profile pg-test-opt --locked
+          -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --features pg-cli/foma-tools
       - name: Archive size
         run: ls -l "$RUNNER_TEMP/fst.tar.zst"
       # nextest does not run doctests; they stay here (about a second) because they cannot be partitioned.
@@ -398,9 +397,11 @@ jobs:
       - name: Fetch the conformance suite
         uses: ./.github/actions/conformance-suite
       - uses: dtolnay/rust-toolchain@stable
+      # Newer than the 0.9.100 the other jobs pin: 0.9.100 cannot archive with Rust 1.100's build-script output layout
+      # ("No such file ... build/pg-cli/<hash>/output", seen on #743). Build and shards must agree on the version.
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
-          tool: nextest@0.9.100
+          tool: nextest@0.9.152
       - name: Download FST test archive
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
