@@ -257,7 +257,7 @@ function global:Use-LinuxSccache {
         }
         # One cache for every worktree of this user: pin sccache's own default location so the size cap below applies to it too.
         if (-not $env:SCCACHE_DIR) {
-            $cacheHome = if ($env:XDG_CACHE_HOME -and [System.IO.Path]::IsPathRooted($env:XDG_CACHE_HOME)) { $env:XDG_CACHE_HOME } elseif ($env:HOME) { Join-Path $env:HOME '.cache' } else { $null }
+            $cacheHome = if ($env:XDG_CACHE_HOME -and [System.IO.Path]::IsPathRooted($env:XDG_CACHE_HOME)) { $env:XDG_CACHE_HOME } elseif ($env:HOME) { $env:HOME.TrimEnd('/') + '/.cache' } else { $null }
             if ($cacheHome) { $env:SCCACHE_DIR = $cacheHome.TrimEnd('/') + '/sccache' }
         }
         if ($env:SCCACHE_DIR) {

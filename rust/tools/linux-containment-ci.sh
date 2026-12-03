@@ -201,6 +201,7 @@ if [[ "${1:-}" == --wasm-js-smoke ]]; then
         --setenv=HOME="$HOME" \
         --setenv=PATH="$PATH" \
         --setenv=PANGLOSS_WASM_SMOKE_REQUIRED=1 \
+        --setenv=PANGLOSS_SCCACHE="${PANGLOSS_SCCACHE:-}" \
         --setenv=GITHUB_ACTIONS="${GITHUB_ACTIONS:-true}" \
         --setenv=CI="${CI:-true}" \
         --property=Delegate=memory \
@@ -251,6 +252,7 @@ sudo --non-interactive systemd-run --quiet --wait --pipe --collect \
     --setenv=HOME="$HOME" \
     --setenv=PATH="$PATH" \
     --setenv=PANGLOSS_CGROUP_TEST_REQUIRED=1 \
+    --setenv=PANGLOSS_SCCACHE="${PANGLOSS_SCCACHE:-}" \
     --setenv=GITHUB_ACTIONS="${GITHUB_ACTIONS:-true}" \
     --setenv=CI="${CI:-true}" \
     --property=Delegate=memory \
