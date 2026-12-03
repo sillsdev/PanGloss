@@ -109,12 +109,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: cp rust/target/nextest/nightly/junit.xml rust/target/fuzz-sweeps-junit.xml
       - name: Phon-rule edit differential over the conformance grammars (ignored in the merge queue)
+        if: ${{ !cancelled() }}
         working-directory: rust
         run: >-
           cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
           --run-ignored only -p pg-foma-backend
           -E 'binary(fst_oracle) & test(cascade_phon_edit_differential)'
       - name: Preexpand first-rule parts add up to the unsplit exploration (ignored in the merge queue)
+        if: ${{ !cancelled() }}
         working-directory: rust
         run: >-
           cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked

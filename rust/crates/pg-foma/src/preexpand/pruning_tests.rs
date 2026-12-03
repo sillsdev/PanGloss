@@ -231,9 +231,9 @@ fn the_four_rule_chain_parts_cover_every_first_rule_once() {
     );
 }
 
-/// The split explorations add up to the unsplit one: same records, same counters. Slow (it runs the whole exploration once more), so it is run by hand: `-- --ignored`.
+/// The split explorations add up to the unsplit one: same records, same counters. Slow (it runs the whole exploration once more), so only the nightly workflow runs it.
 #[test]
-#[ignore = "runs the unsplit exhaustive exploration; the proof that the parts add up to it"]
+#[ignore = "runs the unsplit exhaustive exploration; runner: cargo nextest run -p pg-foma --run-ignored only -E 'test(the_four_rule_chain_parts_add_up_to_the_unsplit_exploration)' (nightly.yml)"]
 fn the_four_rule_chain_parts_add_up_to_the_unsplit_exploration() {
     let (whole_recs, whole) = explore_four_rule_chain(None);
     let (mut recs, mut probed_by_depth) = (Vec::new(), Vec::<usize>::new());
