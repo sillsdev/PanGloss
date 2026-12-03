@@ -1427,8 +1427,7 @@ fn an_unbounded_copy_before_its_source_agrees_with_hc() {
 
 #[test]
 fn an_unbounded_part_copied_after_a_bounded_one_is_faithful_at_its_later_occurrence() {
-    // `[X*][C] -> 1 i:k 0 i:a 1`: the items are `S1 N S0 N S1`, no adjacent `S0 S1`, so the rule is interior and `faithful_choice` runs.
-    // The right choice reads part 0 at its only copy; taking part 1's first copy instead (G3) leaves part 0 discarded and its copy free.
+    // `S1 N S0 N S1` has no adjacent `S0 S1`, so the rule is interior; taking part 1's first copy as faithful (G3) discards part 0.
     let parts = [ANY, ONE];
     let out = ["C1", "I:k", "C0", "I:a", "C1"];
     let roots = ["kit", "tak"];
@@ -1438,7 +1437,10 @@ fn an_unbounded_part_copied_after_a_bounded_one_is_faithful_at_its_later_occurre
         let x = w9_xml(order, &[r(vec![sub(&parts, &out)], 1)], &roots, &[]);
         // `tkkiat` is root `kit` with part 1 `t`; `tksssat` would need the root `ssst`.
         assert!(!proposal_of(&x, "tkkiat").0, "{order}");
-        assert!(proposal_of(&x, "tksssat").0, "{order}: part 1's first copy was taken as faithful");
+        assert!(
+            proposal_of(&x, "tksssat").0,
+            "{order}: part 1's first copy was taken as faithful"
+        );
     }
 }
 
