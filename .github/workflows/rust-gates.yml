@@ -297,20 +297,17 @@ jobs:
           path: rust/target/nextest/ci/junit.xml
           if-no-files-found: ignore
 
-  fst-test:
-    name: FST build + test (required)
+  # The FST gate is one build, four test shards and one aggregate. fst-build compiles the FST test binaries once and
+  # ships them as a nextest archive; fst-shard runs a quarter of the tests from that archive on its own runner;
+  # fst-test is the required check. A test binary is never compiled twice.
+  fst-build:
+    name: FST build (archive)
     needs: [preflight, lint]
     if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_fst }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: read
-    env:
-      PANGLOSS_CONFORMANCE_SCOPE: all
-      # The one fuzz knob (rust/crates/pg-foma-backend/tests/cascade_fuzz/mod.rs): the merge queue runs every
-      # seed of the cascade fuzz sweeps; a pull request runs one eighth, the window picked by its head commit
-      # so successive pushes cover different seeds. Named, witness, mutation and gate tests never scale.
-      PANGLOSS_FUZZ_SCALE: ${{ github.event_name == 'merge_group' && 'full' || format('small@{0}', github.event.pull_request.head.sha || github.sha) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -334,20 +331,25 @@ jobs:
         working-directory: rust
         run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --all-targets --features pg-cli/foma-tools,pg-cli/developer-tools,pg-foma/examples,pg-foma-backend/examples --locked -- -D warnings
       # Explicit packages: the three FST crates are outside default-members. pg-cli owns foma-tools.
-      # The ci-fst profile (rust/.config/nextest.toml) leaves out the pg-cli tests the build + test job already runs.
-      - name: FST nextest (ci profile)
+      # The archive holds every FST-feature test binary; the ci-fst profile (rust/.config/nextest.toml) picks what runs.
+      - name: FST test archive
         working-directory: rust
         run: >-
-          cargo nextest run --profile ci-fst --cargo-profile pg-test-opt --no-fail-fast --locked
+          cargo nextest archive --archive-file "$RUNNER_TEMP/fst.tar.zst" --cargo-profile pg-test-opt --locked
           -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --features pg-cli/foma-tools
+      - name: Archive size
+        run: ls -l "$RUNNER_TEMP/fst.tar.zst"
+      # nextest does not run doctests; they stay here (about a second) because they cannot be partitioned.
       - name: FST doctests
         working-directory: rust
         run: >-
           cargo test --doc --profile pg-test-opt --no-fail-fast --locked
           -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --features pg-cli/foma-tools
-      # The FST feature set's full and ci-fst lists, for the coverage guard job; the test binaries are already built.
+      # The FST feature set's full and ci-fst lists, read from the archive (no build), for the coverage guard job.
       - name: list FST-job tests (coverage guard input)
         working-directory: rust
+        env:
+          FST_ARCHIVE: ${{ runner.temp }}/fst.tar.zst
         run: bash tools/fst-job-coverage-guard.sh fst-ids target/guard
       - name: Upload coverage guard input
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -355,13 +357,82 @@ jobs:
           name: guard-fst
           path: rust/target/guard/*.ids
           if-no-files-found: error
+      # nextest already writes zstd; compressing again only costs time.
+      - name: Upload FST test archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fst-archive
+          path: ${{ runner.temp }}/fst.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  fst-shard:
+    name: FST test shard ${{ matrix.shard }}/4
+    needs: fst-build
+    if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_fst }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      PANGLOSS_CONFORMANCE_SCOPE: all
+      # The one fuzz knob (rust/crates/pg-foma-backend/tests/cascade_fuzz/mod.rs): the merge queue runs every
+      # seed of the cascade fuzz sweeps; a pull request runs one eighth, the window picked by its head commit
+      # so successive pushes cover different seeds. Named, witness, mutation and gate tests never scale.
+      PANGLOSS_FUZZ_SCALE: ${{ github.event_name == 'merge_group' && 'full' || format('small@{0}', github.event.pull_request.head.sha || github.sha) }}
+    steps:
+      # The checkout supplies the fixtures, the conformance suite and the nextest config; the binaries come from the archive.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          submodules: true
+          fetch-depth: 0
+      - name: Fetch the conformance suite
+        uses: ./.github/actions/conformance-suite
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
+        with:
+          tool: nextest@0.9.100
+      - name: Download FST test archive
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: fst-archive
+          path: ${{ runner.temp }}/fst
+      # The ci-fst profile (rust/.config/nextest.toml) leaves out the pg-cli tests the build + test job already runs.
+      - name: FST nextest (ci-fst profile, shard ${{ matrix.shard }}/4)
+        working-directory: rust
+        run: >-
+          cargo nextest run --archive-file "$RUNNER_TEMP/fst/fst.tar.zst" --workspace-remap .
+          --profile ci-fst --no-fail-fast --partition count:${{ matrix.shard }}/4
       - name: Upload FST JUnit report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: fst-nextest-junit
+          name: fst-nextest-junit-${{ matrix.shard }}
           path: rust/target/nextest/ci-fst/junit.xml
           if-no-files-found: error
+
+  # The required check. Its name is what branch protection reads, so it stays "FST build + test (required)". It fails
+  # unless the build and every shard succeeded; a skipped or cancelled shard is a failure, not a pass.
+  fst-test:
+    name: FST build + test (required)
+    needs: [fst-build, fst-shard]
+    if: ${{ !cancelled() && inputs.run_gates && inputs.run_fst && needs.fst-build.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: build and all four shards succeeded
+        env:
+          BUILD: ${{ needs.fst-build.result }}
+          SHARDS: ${{ needs.fst-shard.result }}
+        run: |
+          echo "fst-build: $BUILD; fst-shard (4 of 4 expected): $SHARDS"
+          [ "$BUILD" = success ] && [ "$SHARDS" = success ]
 
   # ci-fst leaves out pg-cli tests by name. This job compares the test lists the build + test and FST jobs wrote after
   # their own builds (seconds, no build of its own) and fails when a foma-tools-only test runs in neither job.
