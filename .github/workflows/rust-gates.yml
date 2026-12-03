@@ -284,21 +284,13 @@ jobs:
         env:
           PANGLOSS_BIN: ${{ github.workspace }}/rust/target/pg-test-opt/pangloss
         run: |
-          # The binary is the one nextest built for pg-cli's own integration tests (CARGO_BIN_EXE_pangloss), in the
-          # same profile and feature resolution; a separate `cargo build` recompiled the workspace (measured).
-          # Ask cargo, not the clock: the same unit set nextest compiled (default members, bins and test targets, so
-          # the same feature unification) must already be up to date. If it is not, this recompiles and the
-          # difference shows in the log; if pangloss is not in that set, the binary check below is a harness error.
-          # A file timestamp cannot tell a stale cached binary from a fresh one cargo found unchanged (measured:
-          # a marker touched before nextest wrongly refused an unchanged cached build).
-          (cd rust && cargo build --profile pg-test-opt --locked --bins --tests)
-          if [ ! -x "$PANGLOSS_BIN" ]; then
-            echo "::error::$PANGLOSS_BIN is missing after the build. Harness error, not a conformance regression."
-            exit 2
-          fi
-          # Cargo unifies features across the whole nextest build, so this binary is not the shipped `-p pg-cli` build.
-          # Fail if the difference is anything but the known inert extras.
-          bash rust/tools/ci-feature-diff.sh
+          # Build exactly what ships (`-p pg-cli`, default features) in the pg-test-opt profile rather than grading
+          # the binary nextest built: cargo unifies features across a nextest build (pg-ffi turns on pg-parse's
+          # `test-panic-hook`), and a file in the restored cache cannot be told from a fresh one by timestamp
+          # (measured: a marker-file check refused an unchanged cached build). Cargo itself
+          # decides freshness here, so the graded binary is always built from these sources with the shipped
+          # feature set. It costs about 100 s against about 190 s for the release build it replaces.
+          (cd rust && cargo build --profile pg-test-opt -p pg-cli --locked)
           set +e
           bash rust/tools/run-conformance.sh
           exit_code=$?
