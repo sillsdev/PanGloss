@@ -5,6 +5,13 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.1
+
+Released 2026-12-03.
+
+- v0.39.0 was tagged but never published (its publish job was skipped, fixed by #764), so 0.39.1 is the first published build with 0.39.0's changes.
+- Metathesis analysis keeps both pairings when its match skips an optional node a deletion restored between the switches: the switch with the other switch and the switch with the skipped node, so a prefixed word whose second prefix segment is that node (`pp+aspa` as `asa` in the `metathesis-skipped-optional-both-pairings` fixture) parses next to the root that needs the clean pairing (#392).
+
 ## 0.39.0
 
 Released 2026-12-03.
