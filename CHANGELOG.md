@@ -5,6 +5,13 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.2
+
+Released 2026-12-03.
+
+- `pangloss screen --query` follows `natural-class`, `environment` and `feature` objects by marking every entry and rule that references them; a reference it cannot place exactly stays refused by name (`mark.reference-unresolved`, `mark.unfollowable.*`) (#738).
+- screen: the cascade admits one-token or empty-focus simultaneous phonological rules whose subrules overlap, built as a parallel replace; multi-token simultaneous focus is still refused by name. sme's screen goes from all words undecided to none undecided (#761, #735).
+
 ## 0.39.1
 
 Released 2026-12-03.
