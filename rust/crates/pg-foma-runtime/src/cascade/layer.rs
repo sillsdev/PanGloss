@@ -310,6 +310,27 @@ impl NfaLayer {
         self
     }
 
+    /// This layer without the first arc into a final state, or None when there is none: one site lost.
+    #[doc(hidden)]
+    pub fn without_a_final_arc(&self) -> Option<NfaLayer> {
+        let mut out = self.clone();
+        let into_final = |i: &u32| out.states[self.arcs[*i as usize].to as usize].is_final;
+        for q in 0..out.states.len() {
+            let st = &out.states[q];
+            let hit_tok = st.toks.iter().position(|(_, i)| into_final(i));
+            let hit_class = st.classes.iter().position(&into_final);
+            if let Some(k) = hit_tok {
+                out.states[q].toks.remove(k);
+                return Some(out);
+            }
+            if let Some(k) = hit_class {
+                out.states[q].classes.remove(k);
+                return Some(out);
+            }
+        }
+        None
+    }
+
     pub fn sites(&self) -> Option<&NfaLayer> {
         self.sites.as_deref()
     }

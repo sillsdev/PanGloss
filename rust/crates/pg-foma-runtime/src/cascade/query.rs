@@ -203,15 +203,12 @@ pub fn with_query_screen_fault<R>(
             // A rule built without its environments fires only where its first site is; the marked copy reads only those inputs.
             if spec.changed_layers.contains(&li) {
                 if let Some(sites) = layers[li].sites() {
-                    let sites = if fault == MarkFault::EmptySites {
-                        empty_layer(sites.universe(), &mut meter)
-                    } else {
-                        Some(sites.clone())
+                    let sites = match fault {
+                        MarkFault::EmptySites => empty_layer(sites.universe(), &mut meter),
+                        MarkFault::OneSiteLess => sites.without_a_final_arc(),
+                        _ => Some(sites.clone()),
                     };
-                    match sites {
-                        Some(sites) => stack.insert(li, sites),
-                        None => refused = Some(QueryReason::Build),
-                    }
+                    stack.insert(li, sites.expect("a planted sites fault must build: an unbuildable plant is a harness error"));
                 }
             }
             stack
