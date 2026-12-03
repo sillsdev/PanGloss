@@ -237,6 +237,7 @@ codegen-units = 16
 # measured 22.4s of a 23.6s one-test-file relink; with `lto = false` the same relink takes 1.3s.
 [profile.pg-test-opt]
 inherits = "release"
+opt-level = 2
 lto = false
 codegen-units = 16
 # Line tables, not full DWARF: keeps panic/backtrace locations useful for a failing corpus or perf
@@ -256,4 +257,5 @@ codegen-units = 64
 # Third-party crates keep no debug info in tests: nobody steps into them, and it trims the PDBs LLD
 # writes for every test executable. Workspace crates keep line tables (above) for backtraces.
 [profile.pg-test-opt.package."*"]
+opt-level = 3
 debug = false
