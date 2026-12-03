@@ -1054,17 +1054,24 @@ fn phonological_rule_queries_miss_no_conformance_derivation() {
 
 #[test]
 fn a_phonological_query_with_empty_or_narrowed_sites_misses_hc_changed_words() {
-    for fault in [MarkFault::EmptySites, MarkFault::OneSiteLess] {
-        let t = conformance_phon_tally(
-            fault,
-            (fault == MarkFault::EmptySites).then_some(PLANT_FIXTURE),
+    for (fault, fixture) in [
+        (MarkFault::EmptySites, EMPTY_PLANT_FIXTURE),
+        (MarkFault::OneSiteLess, NARROW_PLANT_FIXTURE),
+    ] {
+        let t = conformance_phon_tally(fault, Some(fixture));
+        assert!(
+            t.through_sites_pairs > 0,
+            "{fixture}: no HC-changed word passes through a sites layer, so the plant is vacuous: {t:?}"
         );
         assert!(!t.misses.is_empty(), "{fault:?} {t:?}: none missed");
     }
 }
 
-/// A fixture with sites layers on both an epenthesis and a deletion rule, where the planted faults must show.
-const PLANT_FIXTURE: &str = "change-epenthesis-prefix-deletion-chain";
+/// A fixture whose epenthesis and deletion rules have sites layers, where the empty plant must show.
+const EMPTY_PLANT_FIXTURE: &str = "change-epenthesis-prefix-deletion-chain";
+
+/// A fixture where dropping one arc into a final state of the sites layer hides a word HC changes.
+const NARROW_PLANT_FIXTURE: &str = "class-deletion-reinsertion-strrep";
 
 /// (word, rule) pairs of HC-changed conformance words through a rule with a sites layer: calibrated at 39, re-measure when the corpus or word generation changes.
 const SITES_PAIRS_FLOOR: u64 = 30;
