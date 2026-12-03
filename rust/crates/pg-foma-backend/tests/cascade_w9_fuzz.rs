@@ -1426,29 +1426,19 @@ fn an_unbounded_copy_before_its_source_agrees_with_hc() {
 }
 
 #[test]
-fn two_unbounded_parts_copied_out_of_order_take_their_later_faithful_occurrences() {
-    // `1 0 1`: part 1 may not be faithful at its first occurrence, part 0 would then never be read.
-    let roots = ["tak", "kata"];
+fn an_unbounded_part_copied_after_a_bounded_one_is_faithful_at_its_later_occurrence() {
+    // `[X*][C] -> 1 i:k 0 i:a 1`: the items are `S1 N S0 N S1`, no adjacent `S0 S1`, so the rule is interior and `faithful_choice` runs.
+    // The right choice reads part 0 at its only copy; taking part 1's first copy instead (G3) leaves part 0 discarded and its copy free.
+    let parts = [ANY, ONE];
+    let out = ["C1", "I:k", "C0", "I:a", "C1"];
+    let roots = ["kit", "tak"];
     for order in ["linear", "unordered"] {
-        let rules = vec![r(vec![sub(&[ANY, ANY], &["C1", "C0", "C1"])], 1)];
-        let x = w9_xml(order, &rules, &roots, &[]);
-        let mut seeds: Vec<String> = Vec::new();
-        for root in roots {
-            for cut in 0..=root.len() {
-                let (p0, p1) = root.split_at(cut);
-                seeds.push(format!("{p1}{p0}{p1}"));
-            }
-        }
-        let words = with_neighbours(&seeds);
-        let refs: Vec<&str> = words.iter().map(String::as_str).collect();
-        let analysed = agree(&x, &refs);
-        assert!(analysed >= 4, "{order}: {analysed}");
-        // Every output ends with the root, whichever occurrences are faithful: the later ones.
-        assert!(!proposal_of(&x, "ttak").0, "{order}");
-        assert!(
-            proposal_of(&x, "kiii").0,
-            "{order}: the first occurrence of part 1 was taken as faithful"
-        );
+        let analysed = grt_case(order, &parts, &out, &roots, false);
+        assert!(analysed >= 2, "{order}: {analysed}");
+        let x = w9_xml(order, &[r(vec![sub(&parts, &out)], 1)], &roots, &[]);
+        // `tkkiat` is root `kit` with part 1 `t`; `tksssat` would need the root `ssst`.
+        assert!(!proposal_of(&x, "tkkiat").0, "{order}");
+        assert!(proposal_of(&x, "tksssat").0, "{order}: part 1's first copy was taken as faithful");
     }
 }
 
@@ -1658,7 +1648,7 @@ const LNG_SEGMENTS: [(&str, &str, &str, &str, &str); 6] = [
 
 struct LngSub {
     parts: Vec<(i32, i32, &'static str)>,
-    /// `C0`, `I:s`, `M1:class` (Modify part 1 by `class`), `A1:class` (the same with an alpha variable on the length feature), `X:class` (InsertContext).
+    /// `C0`, `I:s`, `M1:class` (Modify part 1 by `class`), `A1:class` (the same with an alpha variable on the length feature), `B1:class` (the same with the variable on the front feature, which the class does not pin), `X:class` (InsertContext).
     out: Vec<&'static str>,
 }
 
@@ -1761,7 +1751,7 @@ fn lng_xml(strata: &[LngStratum], prules: &[String]) -> String {
                         )
                     })
                     .collect();
-                let mut alpha = false;
+                let mut alpha: Option<&str> = None;
                 let out: String = sb
                     .out
                     .iter()
@@ -1777,7 +1767,7 @@ fn lng_xml(strata: &[LngStratum], prules: &[String]) -> String {
                             &m[1..]
                         ),
                         Some((m, class)) => {
-                            alpha = true;
+                            alpha = Some(if m.starts_with('B') { "ff" } else { "fl" });
                             format!(
                                 "<ModifyFromInput index=\"{id}s{j}p{}\"><SimpleContext naturalClass=\"{class}\"><AlphaVariables><AlphaVariable variableFeature=\"varA\" /></AlphaVariables></SimpleContext></ModifyFromInput>",
                                 &m[1..]
@@ -1786,11 +1776,9 @@ fn lng_xml(strata: &[LngStratum], prules: &[String]) -> String {
                         None => format!("<CopyFromInput index=\"{id}s{j}p{}\" />", &a[1..]),
                     })
                     .collect();
-                let variables = if alpha {
-                    "<VariableFeatures><VariableFeature id=\"varA\" name=\"a\" phonologicalFeature=\"fl\" /></VariableFeatures>"
-                } else {
-                    ""
-                };
+                let variables = alpha.map_or(String::new(), |feature| {
+                    format!("<VariableFeatures><VariableFeature id=\"varA\" name=\"a\" phonologicalFeature=\"{feature}\" /></VariableFeatures>")
+                });
                 x += &format!(
                     "<MorphologicalSubrule id=\"{id}s{j}\"><MorphologicalInput>{parts}</MorphologicalInput><MorphologicalOutput>{out}</MorphologicalOutput>{variables}</MorphologicalSubrule>"
                 );
@@ -2008,6 +1996,17 @@ fn a_modify_with_an_alpha_variable_agrees_with_hc() {
         seeds.extend(long_last(&LNG_ROOTS));
         let n = lng_agree(&x, &seeds);
         assert!(n >= 4, "{order}: {n}");
+        // The variable on a lane the class does not pin: the image keeps the source's value there.
+        let other = lng_rule(
+            vec![lng_sub(
+                vec![(0, -1, "ncAny"), (1, 1, "ncCons")],
+                vec!["C0", "B1:ncLong"],
+            )],
+            1,
+        );
+        let x = lng_xml(&[lng_stratum(order, vec![other], &LNG_ROOTS)], &[]);
+        let n = lng_agree(&x, &seeds);
+        assert!(n >= 4, "{order} other lane: {n}");
     }
 }
 

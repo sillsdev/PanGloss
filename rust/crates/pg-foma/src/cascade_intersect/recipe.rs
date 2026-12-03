@@ -574,9 +574,14 @@ fn part_references(a: &AffixAllomorphDef) -> Result<Vec<(usize, usize)>, Refusal
 
 /// Per part reference in right-hand-side order, whether it is the part's faithful occurrence: increasing in part and position, every unbounded part among them; `Err` when an unbounded part cannot be.
 fn faithful_choice(a: &AffixAllomorphDef) -> Result<Vec<bool>, Refusal> {
-    let n = a.lhs.len();
     let copies = part_references(a)?;
     let ub: Vec<bool> = a.lhs.iter().map(|p| unbounded(&p.nodes)).collect();
+    choose_faithful(&ub, &copies)
+}
+
+/// [`faithful_choice`] over which parts are unbounded and the part each right-hand-side copy refers to.
+fn choose_faithful(ub: &[bool], copies: &[(usize, usize)]) -> Result<Vec<bool>, Refusal> {
+    let n = ub.len();
     for (part, &u) in ub.iter().enumerate() {
         if u && !copies.iter().any(|c| c.1 == part) {
             return Err(Refusal::new(
@@ -918,4 +923,27 @@ pub fn recipe_t(ctx: &RecipeCtx, a: &AffixAllomorphDef) -> Result<Machine, Refus
     }
     sk.finals[cur] = true;
     Ok(sk.finish(start))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::choose_faithful;
+
+    /// `copies[i].1` is the part copy `i` refers to.
+    fn copies(parts: &[usize]) -> Vec<(usize, usize)> {
+        parts.iter().enumerate().map(|(p, &k)| (p, k)).collect()
+    }
+
+    #[test]
+    fn an_unbounded_part_that_is_copied_before_a_later_one_takes_its_later_occurrence() {
+        // `[X*][C] -> 1 i 0 i 1`: part 0 is unbounded, so the faithful occurrences are copy 1 (part 0) then copy 2 (part 1).
+        let chosen = choose_faithful(&[true, false], &copies(&[1, 0, 1])).unwrap();
+        assert_eq!(chosen, [false, true, true]);
+    }
+
+    #[test]
+    fn a_bounded_part_takes_its_first_occurrence_when_no_unbounded_part_needs_it() {
+        let chosen = choose_faithful(&[false, false], &copies(&[0, 1, 0])).unwrap();
+        assert_eq!(chosen, [true, true, false]);
+    }
 }
