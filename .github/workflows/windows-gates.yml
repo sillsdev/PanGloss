@@ -1,7 +1,9 @@
 name: Windows gates
 
-# The Windows clippy, release build, PowerShell tool tests and file-semantics tests, as a reusable workflow of two parallel jobs
-# (the fat-LTO release build is the longest step and nothing else uses its binary). Used by
+# The Windows clippy, optimized build, PowerShell tool tests and file-semantics tests, as a reusable workflow of two parallel jobs
+# (the optimized build is the longest step and nothing else uses its binary). The build is the pg-test-opt profile
+# (what the Linux gates test), unless the caller passes `fat_lto`: the nightly run does, so the fat-LTO release build of
+# the Windows binary still compiles and links every day, and release.yml's own build job builds the shipped one. Used by
 # rust-ci.yml (pull requests and the merge queue, path-filtered), nightly.yml (full run on main) and release.yml
 # (when the merge queue skipped Windows for the release commit).
 
@@ -13,6 +15,11 @@ on:
         required: false
         default: ''
         type: string
+      fat_lto:
+        description: Build the fat-LTO release profile instead of pg-test-opt (nightly; the merge queue and pull requests use pg-test-opt).
+        required: false
+        default: false
+        type: boolean
 
 env:
   CARGO_TERM_COLOR: always
@@ -82,7 +89,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-          shared-key: gate-windows-release
+          shared-key: gate-windows-${{ inputs.fat_lto && 'release' || 'test-opt' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build the release binary
+      - name: Build the pg-test-opt binary
+        if: ${{ !inputs.fat_lto }}
+        run: cargo build --profile pg-test-opt -p pg-cli --features foma-tools --locked
+      - name: Build the fat-LTO release binary
+        if: ${{ inputs.fat_lto }}
         run: cargo build --release -p pg-cli --features foma-tools --locked

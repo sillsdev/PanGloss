@@ -123,7 +123,7 @@ jobs:
         run: cargo test -p pg-cli --test all --locked --no-run
 
   windows-release:
-    name: warm Windows release-build cache
+    name: warm Windows pg-test-opt build cache
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -134,7 +134,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-          shared-key: gate-windows-release
+          shared-key: gate-windows-test-opt
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build the release binary
-        run: cargo build --release -p pg-cli --features foma-tools --locked
+      - name: Build the pg-test-opt binary (as the Windows build job does)
+        run: cargo build --profile pg-test-opt -p pg-cli --features foma-tools --locked

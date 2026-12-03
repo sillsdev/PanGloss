@@ -2,7 +2,7 @@ name: Nightly deep gates
 
 # The depth the merge queue does not pay for on every PR, run once a day on main: the 3000-seed cascade fuzz at a
 # start seed that rotates by date, conformance with --include-pathological and over the stress tree, the
-# conformance suite and WordMaker parity on a release build (rust-gates.yml `nightly`), and the full Windows job.
+# conformance suite and WordMaker parity on a release build (rust-gates.yml `nightly`), and the full Windows job (with the fat-LTO release build the queue skips).
 # It is also the net for what the cheaper PR and queue runs skip: the merge queue runs Windows only when the group
 # diff reaches the `windows` path filter, and conformance in `build + test` grades the pg-test-opt build.
 # Not a required check. A failure opens or updates one issue labelled `nightly-failure`, so a red night is never silent.
@@ -133,6 +133,9 @@ jobs:
     uses: ./.github/workflows/windows-gates.yml
     permissions:
       contents: read
+    with:
+      # The queue builds Windows with pg-test-opt; the fat-LTO release build is proven here, once a day.
+      fat_lto: true
 
   report:
     name: report (open or update the nightly-failure issue)
