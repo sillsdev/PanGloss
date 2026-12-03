@@ -159,7 +159,7 @@ jobs:
                 rust/crates/pg-worker-containment/*|rust/crates/pg-cost/src/lib.rs|rust/crates/pg-ffi/tests/header_abi.rs) windows=true ;;
                 rust/crates/pg-stats/src/path.rs|rust/crates/pg-stats/src/cache/staged/stage_file.rs|rust/crates/pg-facts/src/write.rs|rust/crates/pg-foma-runtime/src/construction.rs) windows=true ;;
                 rust/crates/pg-rules/tests/shape_graph_heap.rs) windows=true ;;
-                rust/crates/pg-cli/src/main.rs|rust/crates/pg-cli/src/stats_manifest.rs|rust/crates/pg-cli/src/fst_verify/tests.rs|rust/crates/pg-cli/tests/*) windows=true ;;
+                rust/crates/pg-cli/src/main.rs|rust/crates/pg-cli/src/lib.rs|rust/crates/pg-cli/src/stats_manifest.rs|rust/crates/pg-cli/src/fst_verify/tests.rs|rust/crates/pg-cli/tests/*) windows=true ;;
               esac
               # The workspace manifests, the pins, the build inputs and the closure script itself; the crates come from the closure above.
               case "$f" in

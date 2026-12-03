@@ -16,7 +16,7 @@
 //!
 //! # Documented gap: grammar-format dispatch duplicates `pg-cli::load_grammar`
 //! `load_grammar_for_worker` re-implements the same `.xml`/`.json`/`.fwdata` three-way extension
-//! dispatch `pg-cli/src/main.rs::load_grammar` already has, rather than sharing it, since
+//! dispatch `pg-cli/src/lib.rs::load_grammar` already has, rather than sharing it, since
 //! `pg-cli` depends on `pg-foma` (not the reverse) and this module needs to be able to load a
 //! grammar entirely inside the spawned child process, independent of any `pg-cli`-specific code.
 //! The two dispatch functions must be kept in sync by hand if a fourth format is ever added; flagged
@@ -172,7 +172,7 @@ fn decode_frame_body<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, Fra
 // Request
 
 /// Which of `pg-cli`'s three supported grammar-path shapes `CompileWorkerRequest::grammar_path`
-/// names (mirrors `pg-cli/src/main.rs::load_grammar`'s own extension dispatch; see this module's
+/// names (mirrors `pg-cli/src/lib.rs::load_grammar`'s own extension dispatch; see this module's
 /// top doc "Documented gap").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

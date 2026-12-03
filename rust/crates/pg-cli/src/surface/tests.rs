@@ -1,6 +1,6 @@
 use super::*;
 
-/// The dispatch names `main.rs::run` matched before this table existed, pinned here.
+/// The dispatch names `lib.rs::run` matched before this table existed, pinned here.
 const HISTORICAL_DISPATCH_LITERALS: &[&str] = &[
     "batch",
     "generate",
@@ -49,7 +49,7 @@ fn table_covers_every_historical_dispatch_literal() {
     }
 }
 
-/// Extracts `Some("...")` match-arm literals from `main.rs`'s own source text.
+/// Extracts `Some("...")` match-arm literals from `lib.rs`'s own source text.
 fn some_string_match_literals(source: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = source;
@@ -64,7 +64,7 @@ fn some_string_match_literals(source: &str) -> Vec<String> {
 
 #[test]
 fn no_dispatch_literal_in_main_escapes_the_table() {
-    let source = include_str!("../main.rs");
+    let source = include_str!("../lib.rs");
     let known_non_command_specials = ["--version", "-V", "--describe", "--help", "-h", "describe"];
     for literal in some_string_match_literals(source) {
         if known_non_command_specials.contains(&literal.as_str()) {
@@ -72,7 +72,7 @@ fn no_dispatch_literal_in_main_escapes_the_table() {
         }
         assert!(
             find_command(&literal).is_some(),
-            "main.rs matches on \"{literal}\" but it has no COMMANDS row -- the table has \
+            "lib.rs matches on \"{literal}\" but it has no COMMANDS row -- the table has \
                  drifted from the real dispatch"
         );
     }

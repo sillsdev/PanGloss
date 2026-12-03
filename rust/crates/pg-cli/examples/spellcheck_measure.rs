@@ -10,7 +10,7 @@ use pg_featstruct::FeatureValue;
 use pg_grammar::model::Grammar;
 use pg_parse::{hc_parse_batch, Morpher, WordAnalysis};
 
-/// Mirrors `pg-cli`'s `load_grammar` dispatch exactly (`src/main.rs`) so this harness accepts the same three grammar-path shapes.
+/// Mirrors `pg-cli`'s `load_grammar` dispatch exactly (`src/lib.rs`) so this harness accepts the same three grammar-path shapes.
 fn load_grammar(path: &str) -> (Grammar, Vec<pg_snapshot::Warning>) {
     let ext = std::path::Path::new(path)
         .extension()

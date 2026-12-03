@@ -3001,10 +3001,10 @@ fn result_cache_key_changes_with_the_executable_the_grammar_and_the_options() {
     assert_ne!(base, key("g1", "exe1", &[]));
 }
 
-/// The removed phase profiler must not return to main.rs.
+/// The removed phase profiler must not return to lib.rs.
 #[test]
 fn engine_phase_profiler_is_absent_from_main() {
-    let source = include_str!("main.rs");
+    let source = include_str!("lib.rs");
     for symbol in [
         "stats-calibrate",
         "stats_calibrate",
@@ -3017,7 +3017,7 @@ fn engine_phase_profiler_is_absent_from_main() {
     ] {
         assert!(
             !source.contains(symbol),
-            "removed engine phase profiler symbol {symbol:?} remains in src/main.rs"
+            "removed engine phase profiler symbol {symbol:?} remains in src/lib.rs"
         );
     }
 }

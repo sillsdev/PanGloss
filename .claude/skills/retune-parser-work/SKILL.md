@@ -30,13 +30,13 @@ or in the next change if not.
 Skip when the change does not reach the parser. Decide with the diff, not a guess:
 
 ```
-git diff --name-only origin/main...HEAD | grep -E '^rust/(crates/(pg-parse|pg-rules|pg-fst|pg-shape|pg-featstruct|pg-grammar-model|pg-snapshot|pg-cost|pg-grammar)/(src/|Cargo\.toml$)|crates/pg-cli/src/main\.rs$|Cargo\.toml$|Cargo\.lock$)' | grep -vE '(^|/)tests?(\.rs|/)'
+git diff --name-only origin/main...HEAD | grep -E '^rust/(crates/(pg-parse|pg-rules|pg-fst|pg-shape|pg-featstruct|pg-grammar-model|pg-snapshot|pg-cost|pg-grammar)/(src/|Cargo\.toml$)|crates/pg-cli/src/(main|lib)\.rs$|Cargo\.toml$|Cargo\.lock$)' | grep -vE '(^|/)tests?(\.rs|/)'
 ```
 
 The crates are `pg-parse` and its normal dependencies in the workspace, plus `pg-grammar`, which builds the
 grammar the parser reads. No output: skip. Output: read it. A `Cargo.lock` or profile change counts only if
 it moves a dependency of those crates or the release profile. The global allocator in
-`rust/crates/pg-cli/src/main.rs` also counts, because it prices every allocated byte; read that file's hunk. Changes to
+`rust/crates/pg-cli/src/lib.rs` also counts, because it prices every allocated byte; read that file's hunk. Changes to
 `pg-facts`, `pg-assess`, the rest of `pg-cli`, tests, tooling and docs do not reach the parser, so a
 `pangloss facts` speedup never triggers this skill. The rule held on #123 (FST traversal hash: reaches),
 #122 (pruning: reaches), and #127 and #125 (facts: skip).

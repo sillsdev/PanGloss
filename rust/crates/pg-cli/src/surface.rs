@@ -1,5 +1,5 @@
 #![allow(clippy::print_stderr, clippy::disallowed_methods)]
-//! The dispatch table `main.rs::run` looks up by name, and the source `pangloss --describe` renders as JSON.
+//! The dispatch table `lib.rs::run` looks up by name, and the source `pangloss --describe` renders as JSON.
 
 use std::process::ExitCode;
 
