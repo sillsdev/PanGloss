@@ -210,6 +210,7 @@ Test-Case 'the compile-only form inserts --no-run after the runner subcommand an
 Test-Case 'pg.ps1 releases the build slot between compiling and running tests' {
     $pg = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\pg.ps1')
     Assert-True ($pg -match '(?s)Get-CompileOnlyArgs.*?Exit-ResourceSlot -Slot \$sem.*?Enter-ResourceSlot -Pool ''run''.*?Invoke-ManagedProcess @invokeArgs') 'compile, release the build slot, take a run slot, then run'
+}
 
 $docWs = @(
     [PSCustomObject]@{ Name = 'pg-cli'; HasLib = $false },
