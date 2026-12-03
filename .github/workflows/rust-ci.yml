@@ -5,6 +5,9 @@ name: Rust CI
 # identical tree. Coverage (formerly the push-only job) is in coverage.yml; release preflight reads the
 # merge_group run.
 on:
+  # PROOF-ONLY
+  push:
+    branches: [ci-nightly-tiers]
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
