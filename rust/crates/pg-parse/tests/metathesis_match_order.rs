@@ -116,6 +116,12 @@ fn the_furthest_match_wins_and_a_restored_segment_follows_the_boundary() {
             &["R1+PR1+SU0"][..],
         ),
         (
+            include_str!("data/metathesis-match-order/reach-v12-312.xml"),
+            // hc.dll accepts `+ataa` (boundary ahead of the swapped segment); a fixed Machine does not.
+            "+ataa",
+            &[][..],
+        ),
+        (
             include_str!("data/metathesis-match-order/boundary-v12-072.xml"),
             "pa+p",
             &["PR0+R2"][..],

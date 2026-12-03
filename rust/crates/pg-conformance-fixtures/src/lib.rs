@@ -926,18 +926,42 @@ pub fn intended_signatures(intended: &str) -> Option<Vec<String>> {
         .then_some(parts)
 }
 
-/// Whether a reference-defect row grades `mismatch` as the intended answer: the word has a row whose `intended` is a plain signature list that PanGloss's analyses equal, as multisets.
-pub fn reference_defect_excuses(
+/// The reference-defect row that grades `mismatch` as the intended answer, as an index into `rows`: the word has a row whose `intended` is a plain signature list that PanGloss's analyses equal, as multisets.
+pub fn reference_defect_row_for(
     rows: &[ReferenceDefectRow],
     fixture_id: &str,
     mismatch: &OracleMismatch,
-) -> bool {
-    rows.iter().any(|r| {
+) -> Option<usize> {
+    rows.iter().position(|r| {
         r.case == fixture_id
             && r.word == mismatch.word
             && intended_signatures(&r.intended)
                 .is_some_and(|sigs| format!("{:?}", comparable_multiset(&sigs)) == mismatch.got)
     })
+}
+
+/// Whether a reference-defect row grades `mismatch` as the intended answer.
+pub fn reference_defect_excuses(
+    rows: &[ReferenceDefectRow],
+    fixture_id: &str,
+    mismatch: &OracleMismatch,
+) -> bool {
+    reference_defect_row_for(rows, fixture_id, mismatch).is_some()
+}
+
+/// The gradable rows (plain-signature `intended`) on replayed fixtures that PanGloss did not answer as intended, as `case word` strings: `matched[i]` says row `i` was seen graded. A gradable row whose word shows no mismatch means PanGloss gives the reference's row (the defect) or the reference has been fixed (the row is stale); either way it must not pass silently.
+pub fn ungraded_reference_defect_rows(
+    rows: &[ReferenceDefectRow],
+    matched: &[bool],
+    replayed_cases: &std::collections::BTreeSet<String>,
+) -> Vec<String> {
+    rows.iter()
+        .zip(matched)
+        .filter(|(r, m)| {
+            !**m && replayed_cases.contains(&r.case) && intended_signatures(&r.intended).is_some()
+        })
+        .map(|(r, _)| format!("{} {}", r.case, r.word))
+        .collect()
 }
 
 /// The suite's `status.yaml` rows of kind `reference-defect` (empty when the pinned suite has none).

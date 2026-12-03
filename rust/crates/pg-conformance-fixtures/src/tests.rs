@@ -1108,3 +1108,26 @@ fn a_reference_defect_row_excuses_exactly_the_intended_answer() {
         "prose that is not a signature list is never graded"
     );
 }
+
+#[test]
+fn a_gradable_row_that_nothing_graded_is_reported() {
+    let rows = parse_reference_defect_rows(STATUS_YAML).unwrap();
+    let replayed: std::collections::BTreeSet<String> = [
+        "edge-cases/metathesis-deletion-restores-segment-between-switches",
+        "edge-cases/metathesis-skipped-optional-both-pairings",
+        "edge-cases/metathesis-swap-then-gap",
+    ]
+    .map(String::from)
+    .into();
+    // Only `ats` was seen graded (PanGloss gave the intended answer); `asa` was not, so PanGloss gives the reference's row or the row is stale. `sp` is prose, never gradable.
+    assert_eq!(
+        ungraded_reference_defect_rows(&rows, &[true, false, false], &replayed),
+        ["edge-cases/metathesis-skipped-optional-both-pairings asa"]
+    );
+    assert!(ungraded_reference_defect_rows(&rows, &[true, true, false], &replayed).is_empty());
+    let none: std::collections::BTreeSet<String> = Default::default();
+    assert!(
+        ungraded_reference_defect_rows(&rows, &[false; 3], &none).is_empty(),
+        "a case that was not replayed is not judged"
+    );
+}
