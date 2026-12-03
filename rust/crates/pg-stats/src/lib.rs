@@ -42,3 +42,4 @@ pub use schema::{
     COMPACT_SCHEMA_VERSION, COUNTER_SEMANTICS_VERSION, SCHEMA_VERSION, WORD_ONLY_SCHEMA_VERSION,
 };
 pub use work_cap::WorkCap;
+// probe
