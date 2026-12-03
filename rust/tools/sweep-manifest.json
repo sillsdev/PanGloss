@@ -1,0 +1,20 @@
+{
+  "$comment": [
+    "The grammars the work sweep runs (docs/design/shared-corpus.md, .claude/skills/land-an-optimization/sweep.md).",
+    "Names and relative paths only -- no corpus content. Each entry lives at <corpus root>/sweep/<name>/{grammar,words};",
+    "the corpus root is PANGLOSS_CORPUS_ROOT or the shared default (rust/tools/_common.ps1 Get-CorpusRoot).",
+    "Per-word timeouts are wall clock, so they are set high enough that load cannot move a word to TIMEOUT on one side only (two runs of one binary disagreed on 6 mbugwe words at 20000 ms).",
+    "`exclude_words` drops words whose status depends on the wall clock even for one binary (mbugwe `maanja` ends MEMCAP or TIMEOUT run to run; settle it by hand per sweep.md).",
+    "Populate an entry with rust/tools/corpus-populate.ps1. `args` are extra `pangloss batch` flags for that grammar."
+  ],
+  "schema_version": 1,
+  "entries": [
+    { "name": "indonesian", "grammar": "indonesian.xml", "words": "words.txt", "args": [] },
+    { "name": "sena",       "grammar": "sena.xml",       "words": "words.txt", "args": [] },
+    { "name": "amharic",    "grammar": "amharic.xml",    "words": "words.txt", "args": [] },
+    { "name": "aweti",      "grammar": "aweti.xml",      "words": "words.txt", "args": [] },
+    { "name": "mbugwe",     "grammar": "mbugwe.xml",     "words": "words.txt", "args": ["--word-timeout-ms", "300000"], "exclude_words": ["maanja"] },
+    { "name": "tam",        "grammar": "tam.fwdata",     "words": "words.txt", "args": ["--word-timeout-ms", "300000"] },
+    { "name": "swh",        "grammar": "swh.fwdata",     "words": "words.txt", "args": [] }
+  ]
+}

@@ -32,6 +32,8 @@ Usage:
     python parse_compare.py <rust.tsv> <reference.tsv> [--show N] [--multiset]
 
     --show N    list up to N words from each non-parse-exact bucket (default 20)
+    --work      also compare the work_steps column (batch --work-columns): print
+                "MORE-WORK n" for words whose rust side spent more steps than the reference
     --multiset  treat differing duplicate counts as a real difference (SET_EQUAL
                 pairs are then reported as DIFFERENT)
 """
@@ -53,6 +55,21 @@ def load(path):
             status = parts[3]
             sig = parts[4] if len(parts) >= 5 else "-"
             out[word] = (status, sig)
+    return out
+
+
+def load_work(path):
+    """word -> work_steps (the column after the signature) for result lines that carry one."""
+    out = {}
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) < 6 or parts[2] == "STARTED":
+                continue
+            try:
+                out[parts[1]] = int(parts[5])
+            except ValueError:
+                pass
     return out
 
 
@@ -97,6 +114,7 @@ def main():
     if "--show" in sys.argv:
         show = int(sys.argv[sys.argv.index("--show") + 1])
         args = [a for a in args if a != str(show)]
+    show_work = "--work" in sys.argv
     if len(args) != 2:
         print(__doc__)
         sys.exit(2)
@@ -132,6 +150,15 @@ def main():
           f"(work cap fired on rust and/or reference -- partial, not comparable)")
     print(f"  NOT parse-exact{not_exact:>6}  ({100.0*not_exact/n if n else 0:5.1f}%)   "
           f"(status or analysis-set differs, excludes CAPPED)")
+
+    if show_work:
+        wr, wx = load_work(args[0]), load_work(args[1])
+        shared = wr.keys() & wx.keys()
+        more = sorted(w for w in shared if wr[w] > wx[w])
+        print(f"  MORE-WORK      {len(more):>6}  (of {len(shared)} words with a work column; "
+              f"rust steps {sum(wr[w] for w in shared)} vs reference {sum(wx[w] for w in shared)})")
+        for w in more[:show]:
+            print(f"    {w}: rust {wr[w]} > ref {wx[w]}")
 
     for k in ("CAPPED", "STATUS_DIFF", "SET_EQUAL", "DIFFERENT"):
         ws = sorted(buckets[k])

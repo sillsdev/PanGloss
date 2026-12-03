@@ -3,7 +3,6 @@ use super::*;
 fn synthetic() -> Manifest {
     Manifest {
         schema_version: 1,
-        corpus_root: "samples/data".into(),
         corpora: vec![CorpusEntry {
             logical_name: "synthetic".into(),
             purpose: "a synthetic corpus used only to prove fail-closed behaviour".into(),

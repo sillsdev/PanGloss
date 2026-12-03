@@ -15,7 +15,6 @@ New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
 $manifestJson = @'
 {
   "schema_version": 1,
-  "corpus_root": "samples/data",
   "corpora": [
     {
       "logical_name": "synthetic",
@@ -69,7 +68,7 @@ Test-Case 'once every required file exists, Test-CorpusPresent reports Ok with a
     Assert-Equal 0 $r.Missing.Count
 }
 
-Test-Case 'PANGLOSS_CORPUS_ROOT overrides the manifest-declared corpus_root' {
+Test-Case 'PANGLOSS_CORPUS_ROOT overrides the shared default root' {
     $restore = $env:PANGLOSS_CORPUS_ROOT
     try {
         $env:PANGLOSS_CORPUS_ROOT = $corpusRoot
@@ -78,6 +77,58 @@ Test-Case 'PANGLOSS_CORPUS_ROOT overrides the manifest-declared corpus_root' {
     } finally {
         $env:PANGLOSS_CORPUS_ROOT = $restore
     }
+}
+
+Test-Case 'with no override the root is the shared cache path, never inside the repository' {
+    $restore = @($env:PANGLOSS_CORPUS_ROOT, $env:XDG_CACHE_HOME)
+    try {
+        $env:PANGLOSS_CORPUS_ROOT = $null
+        $env:XDG_CACHE_HOME = $null
+        $root = Get-CorpusRoot -RepoRoot $fakeRepo
+        Assert-Equal (Get-DefaultCorpusRoot) $root
+        Assert-True ($root -like '*pangloss*corpus') "default root should end in pangloss/corpus: $root"
+        Assert-False ($root.StartsWith($fakeRepo)) 'the shared root must not live inside the worktree'
+        $env:XDG_CACHE_HOME = $corpusRoot
+        if ($env:OS -ne 'Windows_NT') { Assert-Equal (Join-Path (Join-Path $corpusRoot 'pangloss') 'corpus') (Get-CorpusRoot -RepoRoot $fakeRepo) }
+    } finally {
+        $env:PANGLOSS_CORPUS_ROOT = $restore[0]
+        $env:XDG_CACHE_HOME = $restore[1]
+    }
+}
+
+Test-Case 'the populate hint names the root, the populate script and the env var' {
+    $hint = Get-CorpusPopulateHint -CorpusRoot '/x/corpus'
+    Assert-True $hint.Contains('/x/corpus') 'hint must mention /x/corpus'
+    Assert-True $hint.Contains('corpus-populate.ps1') 'hint must mention corpus-populate.ps1'
+    Assert-True $hint.Contains('PANGLOSS_CORPUS_ROOT') 'hint must mention PANGLOSS_CORPUS_ROOT'
+}
+
+Test-Case 'Test-SweepEntryPresent resolves <root>/sweep/<name>/ and reports missing files' {
+    $entry = [PSCustomObject]@{ name = 'syn'; grammar = 'syn.xml'; words = 'words.txt' }
+    Assert-False (Test-SweepEntryPresent -Entry $entry -CorpusRoot $corpusRoot).Ok
+    $dir = Join-Path (Join-Path $corpusRoot 'sweep') 'syn'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    Set-Content -Path (Join-Path $dir 'syn.xml') -Value 'g'
+    Set-Content -Path (Join-Path $dir 'words.txt') -Value 'w'
+    Assert-True (Test-SweepEntryPresent -Entry $entry -CorpusRoot $corpusRoot).Ok
+}
+
+Test-Case 'sweep.ps1 refuses a missing corpus with exit 11 and the populate command' {
+    $empty = New-TestTempDir -Prefix 'pg-sweep-empty'
+    $fakeBin = Join-Path $empty 'pangloss'
+    Set-Content -Path $fakeBin -Value 'x'
+    $out = & pwsh -NoProfile -File (Join-Path $PSScriptRoot '..\sweep.ps1') -Before $fakeBin -After $fakeBin -CorpusRoot $empty -OutDir (Join-Path $empty 'o') 2>&1 | Out-String
+    Assert-Equal 11 $LASTEXITCODE
+    Assert-True $out.Contains('sweep corpus missing') 'output must mention sweep corpus missing'
+    Assert-True $out.Contains('corpus-populate.ps1') 'output must mention corpus-populate.ps1'
+    Remove-Item -Recurse -Force $empty -ErrorAction SilentlyContinue
+}
+
+Test-Case 'the committed sweep manifest names only relative, unique entries' {
+    $m = Get-SweepManifest -RepoRoot (Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent)
+    Assert-True ($m.entries.Count -gt 0)
+    Assert-Equal $m.entries.Count @($m.entries | Select-Object -ExpandProperty name -Unique).Count
+    foreach ($e in $m.entries) { Assert-False ([IO.Path]::IsPathRooted($e.grammar) -or $e.grammar -like '*..*') "entry $($e.name) grammar must be relative" }
 }
 
 Remove-Item -Recurse -Force $fakeRepo -ErrorAction SilentlyContinue

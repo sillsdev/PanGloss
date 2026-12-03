@@ -7,6 +7,12 @@ Reached from step 3 and step 4 of `SKILL.md`. Paths below are from this machine;
 Keep your scripts, lists and logs in your own subdirectory of `<scratch>` (or the lane directory), for example `<scratch>/<lane>/`, never at
 the root of a shared session scratchpad: a shared `build.sh` was clobbered by another worker on 2026-11-27. Every `<scratch>/...` path below means that subdirectory.
 
+## Corpus and the sweep tool
+
+Grammars and word lists come from the shared corpus root (`PANGLOSS_CORPUS_ROOT`, else `~/.cache/pangloss/corpus`), never from the worktree;
+`rust/tools/sweep.ps1 -Before <bin> -After <bin>` runs every manifest grammar and fails on a non-exact word or more work. Populate and layout:
+`docs/design/shared-corpus.md`. The manual commands below are for runs the tool does not cover (Cebuano, capped-word settling, raised caps).
+
 ## One core, one run (default)
 
 The sweep takes one core. One grammar at a time, `--threads=1`, one process, never beside another sweep run:

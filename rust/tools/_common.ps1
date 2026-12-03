@@ -1809,17 +1809,63 @@ function Get-CorpusManifest {
     return Get-Content $path -Raw | ConvertFrom-Json
 }
 
+function Get-DefaultCorpusRoot {
+    <#
+      .DESCRIPTION
+      The shared corpus location outside every checkout: $XDG_CACHE_HOME/pangloss/corpus, else
+      ~/.cache/pangloss/corpus (%LOCALAPPDATA%\pangloss\corpus on Windows). Mirrors
+      pg_conformance_fixtures::corpus::default_corpus_root(). docs/design/shared-corpus.md
+    #>
+    if ($env:OS -eq 'Windows_NT') {
+        $base = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $env:USERPROFILE 'AppData\Local' }
+    } elseif ($env:XDG_CACHE_HOME) {
+        $base = $env:XDG_CACHE_HOME
+    } else {
+        $base = Join-Path $env:HOME '.cache'
+    }
+    return Join-Path (Join-Path $base 'pangloss') 'corpus'
+}
+
 function Get-CorpusRoot {
     <#
       .DESCRIPTION
-      PANGLOSS_CORPUS_ROOT overrides the manifest's own corpus_root, exactly like
-      pg_conformance_fixtures::corpus::corpus_root() on the Rust side -- a linked worktree can point
-      this at an external corpus location instead of copying gigabytes of private data per worktree.
+      PANGLOSS_CORPUS_ROOT when set, else the shared default (Get-DefaultCorpusRoot), exactly like
+      pg_conformance_fixtures::corpus::corpus_root() on the Rust side. Never a path inside the
+      worktree: every worktree reads one shared corpus instead of copying gigabytes of private data.
     #>
     param([string]$RepoRoot = (Get-RepoRoot), $Manifest)
     if ($env:PANGLOSS_CORPUS_ROOT) { return $env:PANGLOSS_CORPUS_ROOT }
-    if (-not $Manifest) { $Manifest = Get-CorpusManifest -RepoRoot $RepoRoot }
-    return Join-Path $RepoRoot ($Manifest.corpus_root -replace '/', '\')
+    return Get-DefaultCorpusRoot
+}
+
+function Get-CorpusPopulateHint {
+    param([string]$CorpusRoot)
+    return "populate $CorpusRoot once for every worktree with: pwsh -File rust/tools/corpus-populate.ps1 -Name <entry> -Grammar <file> -Words <file> (see docs/design/shared-corpus.md), or point PANGLOSS_CORPUS_ROOT at a populated corpus root."
+}
+
+function Get-SweepManifest {
+    param([string]$RepoRoot = (Get-RepoRoot))
+    $path = Join-Path (Join-Path (Join-Path $RepoRoot 'rust') 'tools') 'sweep-manifest.json'
+    if (-not (Test-Path $path)) { throw "sweep manifest not found: $path" }
+    return Get-Content $path -Raw | ConvertFrom-Json
+}
+
+function Test-SweepEntryPresent {
+    <#
+      .DESCRIPTION
+      Resolves one sweep-manifest entry under the corpus root: <root>/sweep/<name>/<grammar> and
+      <root>/sweep/<name>/<words>. Returns the absolute paths and whether both exist.
+    #>
+    param([Parameter(Mandatory)]$Entry, [Parameter(Mandatory)][string]$CorpusRoot)
+    $dir = Join-Path (Join-Path $CorpusRoot 'sweep') $Entry.name
+    $grammar = Join-Path $dir $Entry.grammar
+    $words = Join-Path $dir $Entry.words
+    return [PSCustomObject]@{
+        Name    = $Entry.name
+        Grammar = $grammar
+        Words   = $words
+        Ok      = ((Test-Path $grammar -PathType Leaf) -and (Test-Path $words -PathType Leaf))
+    }
 }
 
 function Test-CorpusPresent {

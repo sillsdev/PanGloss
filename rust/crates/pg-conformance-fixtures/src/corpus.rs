@@ -39,14 +39,44 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
-/// The manifest's `corpus_root`, overridable by `PANGLOSS_CORPUS_ROOT` so a linked worktree can
-/// point at an external corpus instead of copying gigabytes per worktree.
+/// Env var that names the shared corpus root explicitly.
+pub const ROOT_ENV: &str = "PANGLOSS_CORPUS_ROOT";
+
+/// The shared corpus location every worktree reads when `PANGLOSS_CORPUS_ROOT` is unset: a cache
+/// directory outside every checkout (`$XDG_CACHE_HOME/pangloss/corpus`, else
+/// `~/.cache/pangloss/corpus`; `%LOCALAPPDATA%\pangloss\corpus` on Windows). Mirrors
+/// `Get-CorpusRoot` in `rust/tools/_common.ps1`; populate it with `rust/tools/corpus-populate.ps1`.
+pub fn default_corpus_root() -> PathBuf {
+    let env_dir = |name: &str| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let base = if cfg!(windows) {
+        env_dir("LOCALAPPDATA").unwrap_or_else(|| {
+            env_dir("USERPROFILE")
+                .unwrap_or_default()
+                .join("AppData")
+                .join("Local")
+        })
+    } else {
+        env_dir("XDG_CACHE_HOME")
+            .unwrap_or_else(|| env_dir("HOME").unwrap_or_default().join(".cache"))
+    };
+    base.join("pangloss").join("corpus")
+}
+
+/// `PANGLOSS_CORPUS_ROOT` when set, else the shared default. Never a path inside the worktree, so a
+/// fresh worktree reads the same corpus as the main clone instead of copying gigabytes.
 pub fn corpus_root() -> PathBuf {
-    match std::env::var("PANGLOSS_CORPUS_ROOT") {
+    match std::env::var(ROOT_ENV) {
         Ok(root) if !root.trim().is_empty() => PathBuf::from(root),
-        _ => repo_root().join("samples").join("data"),
+        _ => default_corpus_root(),
     }
 }
+
+const POPULATE_HINT: &str =
+    "populate it once for every worktree with `pwsh -File rust/tools/corpus-populate.ps1` (see docs/design/shared-corpus.md), or set PANGLOSS_CORPUS_ROOT";
 
 /// Whether a missing corpus input must be a hard failure rather than a skip.
 pub fn required() -> bool {
@@ -74,7 +104,7 @@ pub fn path(relative: &str) -> Option<PathBuf> {
         panic!(
             "required corpus input missing: {relative}\n  \
              resolved to: {}\n  \
-             corpus root: {} (override with PANGLOSS_CORPUS_ROOT)\n  \
+             corpus root: {} -- {POPULATE_HINT}\n  \
              {REQUIRED_ENV} is set, so this is a hard failure rather than a skip. Either provide \
              the corpus or do not run this suite in corpus-required mode.",
             candidate.display(),
@@ -92,8 +122,9 @@ pub fn require(relative: &str) -> PathBuf {
         candidate.is_file(),
         "corpus input absent: {relative}\n  resolved to: {}\n  \
          This test was requested explicitly, so it fails rather than reporting a pass it did not \
-         earn. Corpus root override: PANGLOSS_CORPUS_ROOT.",
-        candidate.display()
+         earn. Corpus root: {}; {POPULATE_HINT}.",
+        candidate.display(),
+        corpus_root().display()
     );
     candidate
 }
@@ -232,7 +263,6 @@ pub struct CorpusEntry {
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct Manifest {
     pub schema_version: u16,
-    pub corpus_root: String,
     pub corpora: Vec<CorpusEntry>,
 }
 
@@ -257,9 +287,6 @@ pub fn validate_manifest(m: &Manifest) -> Vec<String> {
     let mut problems = Vec::new();
     if m.schema_version != 1 {
         problems.push(format!("unsupported schema_version {}", m.schema_version));
-    }
-    if m.corpus_root.trim().is_empty() {
-        problems.push("corpus_root is empty".to_owned());
     }
     if m.corpora.is_empty() {
         problems.push("manifest declares no corpora".to_owned());
@@ -298,7 +325,7 @@ pub fn validate_manifest(m: &Manifest) -> Vec<String> {
             let p = Path::new(&f.path);
             if p.is_absolute() || f.path.contains("..") {
                 problems.push(format!(
-                    "{}: file path must be relative to corpus_root and must not escape it: {}",
+                    "{}: file path must be relative to the corpus root and must not escape it: {}",
                     c.logical_name, f.path
                 ));
             }
