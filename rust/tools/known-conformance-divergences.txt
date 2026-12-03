@@ -37,6 +37,13 @@ edge-cases/metathesis-boundary-right-to-left-prefix
 # the gate's per-word record is `pangloss_expectations` in oracle-conformance-known-divergences.json.
 edge-cases/metathesis-boundary-context-left-right-to-left
 
+# edge-cases/metathesis-middle-context-boundary-right-to-left -- the words `tps` and `tp+s`: a right-to-left swap with a
+# boundary between the middle context node and the later switch. hc.dll drops the middle context (machine#619) and hands
+# the skipped boundary to the later switch's group (machine#649), so it gives no parse to any swapped word; PanGloss keeps
+# the boundary in place (`tp+?s`), the answer a fixed Machine gives (#769). Planned difference:
+# docs/divergences/137-rtl-metathesis-synthesis-boundary-between-switches.md; graded on the suite's `reference-defect` rows.
+edge-cases/metathesis-middle-context-boundary-right-to-left
+
 # staging:edge-cases/family-blocked-generation -- hc.dll reports B twice for `aat` (the plain lookup of B and the
 # blocked A+T, whose fresh B seed is not value-equal to the looked-up one); PanGloss deduplicates by WordKey
 # and reports B once. The suite retired the fixture at df2b0e7, so PanGloss keeps it in conformance-staging/ with
