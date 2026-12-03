@@ -91,6 +91,9 @@ are bounded (1 GiB, twelve bytes per row and query: about 89 followed queries pe
 | `compound-rule` | MoEndoCompound or MoExoCompound GUID | the rule, or both exocentric halves |
 | `compound-default` | none; an `id` is `mark.unexpected-id` | both synthesised default compounding rules |
 | `phon-rule` | phonological rule id | refused: `mark.unfollowable.phon-rule` (until #728) |
+| `natural-class` | PhNaturalClass GUID | every entry and morphological rule with a class reference in an allomorph environment, an affix or compounding input pattern or an output context (nested contexts included) |
+| `environment` | PhEnvironment GUID | the owners (entries, affix rules) of every allomorph environment built from that GUID |
+| `feature` | MPR feature GUID (exception feature, inflection class, entry inflection type), or syntactic feature or value GUID | MPR: every entry, affix allomorph and compounding rule or subrule whose required, excluded, output or entry set holds the bit. Syntactic: every entry, rule, allomorph and compounding rule whose feature structure names the feature (nested included), the entries and rules that use a stem name whose regions name it, and rules that list it as obligatory |
 
 Ids resolve through the source GUIDs the compiler keeps (`LexEntryDef.source_guid`,
 `MorphemeInfo.source_msa_guid` and `source_infl_type_guid`, `CompoundingRuleDef.source_guid`), never through
@@ -98,11 +101,34 @@ engine keys. A grammar with no source GUIDs (HC XML) is addressed by its authore
 morphological rule `id`, the compounding rule `id`. A phonological rule is addressed by its id in every grammar.
 Allomorph ids are never sent: mark the owning entry or affix.
 
-Kinds PanGloss knows and does not follow answer `mark.unfollowable.<name>`: `natural-class`, `environment`,
-`feature` (same names), `template` and `slot` (`template-structure`), `stratum`, `character-table` and
-`phoneme` (`alphabet`), `category` and `part-of-speech` (`category`). Any other kind is `mark.unknown-kind`; an
-unknown kind is never a `bad_request`, so a new kind needs no schema change. An object with no arc of its own
-is refused, never marked as an empty set, since an empty mark would answer `no` for words the object changes.
+#### Following references (#738)
+
+A reference kind marks every *referrer*: any derivation whose acceptance depends on the object contains one,
+so a change that gains or loses a parse is `maybe` on the Baseline or the after run. Over-marking costs
+precision only. The index reads the grammar model the cascade was built from, not source text. A reference
+kind is `mark.reference-unresolved` when the grammar dropped a construct that could have carried the reference
+(a rejected environment, natural class, allomorph, affix process, compounding rule, feature, rule feature, stem
+name, MSA or phonological rule; any skipped definition in an HC XML grammar), because a changed object could make
+that construct valid and no mark names it. The same code answers an environment GUID an allomorph names but no
+environment object stands for (a position, or an environment the compiler dropped) and a syntactic feature
+with a default value. Further refusals by name:
+
+- A class or MPR feature that a phonological rule also names is `mark.unfollowable.phon-rule` (until #728), because the
+  rule's `no` assumes the layer tape.
+- A phonological feature or value (any token set may change) is `mark.unfollowable.alphabet`; a part of speech is
+  `mark.unfollowable.category`.
+- A syntactic feature that an affix template's required structure names is `mark.unfollowable.template-structure`: an
+  optional slot can accept a bare stem that uses none of the template's rules.
+
+A present object no referrer names is followed with an empty mark (every row `no`): nothing in the grammar uses it.
+An object absent from the grammar is `mayBeAbsent` territory as for every kind (a class no construct names is
+compacted away by the compiler and is absent).
+
+Kinds PanGloss knows and does not follow answer `mark.unfollowable.<name>`: `template` and `slot`
+(`template-structure`), `stratum`, `character-table` and `phoneme` (`alphabet`), `category` and
+`part-of-speech` (`category`). Any other kind is `mark.unknown-kind`; an
+unknown kind is never a `bad_request`, so a new kind needs no schema change. A kind whose object can change
+acceptance without any referrer in the derivation is refused, never marked as an empty set.
 
 `mayBeAbsent` applies only when the id matches nothing in any family of the grammar: the object then marks
 nothing, sound because a grammar without it has no parse using it (set it for an object added in the
@@ -118,7 +144,7 @@ Per query the summary gives `status`:
 - `absent`: every object is absent; every row is `no` for the name.
 - `refused`: one refused object refuses the whole query, never a followed subset; every row is `undecided` for the
   name with the refusal `code`. The run still exits 0. The codes are `mark.unknown-id`, `mark.unknown-kind`,
-  `mark.kind-mismatch`, `mark.unexpected-id`, `mark.unfollowable.<name>`, and `budget.query-answers`.
+  `mark.kind-mismatch`, `mark.unexpected-id`, `mark.unfollowable.<name>`, `mark.reference-unresolved`, and `budget.query-answers`.
 
 A refused grammar answers every followed or absent query `undecided` with the screen's reason.
 

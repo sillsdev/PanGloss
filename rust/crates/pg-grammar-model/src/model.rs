@@ -1257,6 +1257,10 @@ pub struct Grammar {
     pub sense_msas: std::collections::BTreeMap<String, (String, String)>,
     /// The `guessRoot` argument the project's host passes to C# `Morpher.ParseWord`. FieldWorks reads it from `<HC><GuessRoots>` (default `true`); `<HermitCrabInput>` XML cannot carry it, and the C# `hc` tool parses with `guessRoot = false`, so it is `false` there.
     pub guess_roots: bool,
+    /// Kinds of source object the compiler rejected, so a reader knows a reference to a class, environment, feature or rule may have been dropped rather than never made. Empty for HC XML, which records its drops in the `skipped_*` fields.
+    pub rejected_kinds: std::collections::BTreeSet<pg_snapshot::InventoryKind>,
+    /// FieldWorks environment GUIDs an allomorph names (as environment or position) that no `EnvironmentDef::source` carries: the compiler built them into patterns or dropped them, so no environment object stands for them. Empty for HC XML.
+    pub unplaced_environments: std::collections::BTreeSet<String>,
 }
 
 /// Why [`Grammar::allomorph_by_xml_key`] found no single allomorph.

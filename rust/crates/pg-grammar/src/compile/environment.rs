@@ -137,6 +137,36 @@ pub(crate) fn record_unattempted(snapshot: &pg_snapshot::Snapshot, ctx: &Ctx) {
     }
 }
 
+/// Environment GUIDs an allomorph names, as environment or position, that no allomorph of the built grammar carries as an `EnvironmentDef::source`: whatever the compiler did with them, no environment object stands for them.
+pub(crate) fn unplaced_environments(
+    snapshot: &pg_snapshot::Snapshot,
+    grammar: &crate::model::Grammar,
+) -> std::collections::BTreeSet<String> {
+    let placed: std::collections::BTreeSet<&str> = grammar
+        .entries
+        .iter()
+        .flat_map(|e| e.allomorphs.iter().flat_map(|a| a.environments.iter()))
+        .chain(
+            grammar
+                .mrules
+                .iter()
+                .filter_map(|r| r.affix_allomorphs())
+                .flatten()
+                .flat_map(|a| a.environments.iter()),
+        )
+        .filter_map(|env| env.source.as_ref()?.guid.as_deref())
+        .collect();
+    snapshot
+        .lexicon
+        .entries
+        .iter()
+        .flat_map(|entry| entry.allomorphs.iter())
+        .flat_map(|a| a.environments.iter().chain(&a.positions))
+        .filter(|guid| !placed.contains(guid.as_str()))
+        .cloned()
+        .collect()
+}
+
 /// Resolves environment guids into `EnvironmentDef`s, recording a warning for an unresolved or invalid environment; shared by `build_root_allomorph` and `build_circumfix_allomorphs`.
 pub(crate) fn resolve_environment_defs<'a>(
     guids: impl IntoIterator<Item = &'a str>,

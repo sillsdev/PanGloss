@@ -439,10 +439,7 @@ fn kinds_are_followed_refused_by_name_or_unknown() {
         code("template"),
         Some("mark.unfollowable.template-structure")
     );
-    assert_eq!(
-        code("natural-class"),
-        Some("mark.unfollowable.natural-class")
-    );
+    assert_eq!(code("natural-class"), Some(UNKNOWN_ID));
     assert_eq!(code("stratum"), Some("mark.unfollowable.stratum"));
     assert_eq!(code("character-table"), Some("mark.unfollowable.alphabet"));
     assert_eq!(code("category"), Some("mark.unfollowable.category"));
@@ -646,4 +643,549 @@ fn a_root_guid_marks_every_rule_the_entry_owns_whatever_its_msa_class() {
     assert_eq!(pure.status, MemberStatus::Followed);
     assert_eq!(rule_keys(&g, &pure), vec![SUFFIX_MSA.to_string()]);
     // the mixed stem+affix entry is covered end to end by the `.fwdata` CLI test
+}
+
+// --- Following references: natural class, environment, feature ----------------------------------
+
+mod follow_refs {
+    use super::*;
+    use pg_featstruct::{FeatId, FeatureStructBuilder, FeatureValue, SymbolBits};
+    use pg_grammar::model::{
+        CompoundingSubruleDef, Dir, EnvironmentDef, EnvironmentSource, MetathesisRuleDef,
+        MprFeatureDef, MprId, NatClassId, NaturalClass, NaturalClassKind, OutputAction, PartRef,
+        Pattern, PatternNode, PhonRuleDef, RewriteMode, RewriteRuleDef, RewriteSubruleDef,
+        SimpleContext, SynFeature, SynFeatureKind, VarTable,
+    };
+
+    fn context(class: u32) -> PatternNode {
+        PatternNode::Context(SimpleContext {
+            nat_class: NatClassId(class),
+            vars: Vec::new(),
+        })
+    }
+
+    /// A pattern that names `class` only inside a quantifier, so a walk that skips nested nodes misses it.
+    fn nested(class: u32) -> Pattern {
+        Pattern {
+            nodes: vec![PatternNode::Quantifier {
+                min: 0,
+                max: None,
+                children: vec![context(class)],
+            }],
+        }
+    }
+
+    fn with_class(g: &mut Grammar, id: &str) -> u32 {
+        g.natural_classes.push(NaturalClass {
+            xml_id: id.to_string(),
+            name: None,
+            full_name: None,
+            kind: NaturalClassKind::Segments(Vec::new()),
+        });
+        (g.natural_classes.len() - 1) as u32
+    }
+
+    fn rule_index(g: &Grammar, key: &str) -> usize {
+        g.mrules
+            .iter()
+            .position(|r| match r {
+                MorphRuleDef::Compounding(c) => c.xml_id == key,
+                other => g.morphemes[other.morpheme().unwrap().0 as usize].xml_key == key,
+            })
+            .unwrap_or_else(|| panic!("no rule {key}"))
+    }
+
+    fn entry_index(g: &Grammar, key: &str) -> usize {
+        g.entries
+            .iter()
+            .position(|e| g.morphemes[e.morpheme.0 as usize].xml_key == key)
+            .unwrap_or_else(|| panic!("no entry {key}"))
+    }
+
+    fn affix_allomorph<'a>(
+        g: &'a mut Grammar,
+        key: &str,
+    ) -> &'a mut pg_grammar::model::AffixAllomorphDef {
+        let i = rule_index(g, key);
+        match &mut g.mrules[i] {
+            MorphRuleDef::AffixProcess(a) => &mut a.allomorphs[0],
+            _ => panic!("not an affix process"),
+        }
+    }
+
+    fn resolved(g: &Grammar, kind: &str, id: &str) -> ResolvedQuery {
+        one(g, kind, Some(id), false)
+    }
+
+    fn only(g: &Grammar, q: &ResolvedQuery, entries: &[&str], rules: &[&str]) {
+        assert_eq!(q.status, MemberStatus::Followed, "{:?}", q.members);
+        assert_eq!(entry_ids(g, q), entries, "entries");
+        assert_eq!(rule_keys(g, q), rules, "rules");
+    }
+
+    fn env_with(class: u32, guid: Option<&str>) -> EnvironmentDef {
+        let mut e = EnvironmentDef::new(true, Some(nested(class)), None);
+        e.source = Some(EnvironmentSource {
+            id: guid.map(str::to_string),
+            guid: guid.map(str::to_string),
+            text: None,
+        });
+        e
+    }
+
+    #[test]
+    fn a_class_in_an_entry_allomorph_environment_marks_that_entry_only() {
+        let mut g = grammar(false);
+        let c = with_class(&mut g, "nc-entry");
+        let e = entry_index(&g, STEM_MSA);
+        g.entries[e].allomorphs[0]
+            .environments
+            .push(env_with(c, None));
+        let q = resolved(&g, "natural-class", "nc-entry");
+        only(&g, &q, &[STEM_MSA], &[]);
+        assert_eq!(q.members[0].matched, 1);
+        // a class named nowhere marks nothing and is still followed (a present object with no referrer)
+        with_class(&mut g, "nc-unused");
+        let u = resolved(&g, "natural-class", "nc-unused");
+        only(&g, &u, &[], &[]);
+    }
+
+    #[test]
+    fn a_class_in_each_affix_holder_marks_that_rule_only() {
+        for holder in ["environment", "lhs", "modify", "insert"] {
+            let mut g = grammar(false);
+            let c = with_class(&mut g, "nc-affix");
+            let a = affix_allomorph(&mut g, SUFFIX_MSA);
+            let sc = SimpleContext {
+                nat_class: NatClassId(c),
+                vars: Vec::new(),
+            };
+            match holder {
+                "environment" => a.environments.push(env_with(c, None)),
+                "lhs" => a.lhs.push(nested(c)),
+                "modify" => a.rhs.push(OutputAction::Modify(PartRef::Input(0), sc)),
+                _ => a.rhs.push(OutputAction::InsertContext(sc)),
+            }
+            let q = resolved(&g, "natural-class", "nc-affix");
+            only(&g, &q, &[], &[SUFFIX_MSA]);
+        }
+    }
+
+    #[test]
+    fn a_class_in_a_compounding_subrule_marks_that_rule_only() {
+        for holder in ["head", "non-head", "rhs"] {
+            let mut g = grammar(false);
+            let c = with_class(&mut g, "nc-cmp");
+            let i = rule_index(&g, "endo#Endo");
+            let MorphRuleDef::Compounding(rule) = &mut g.mrules[i] else {
+                panic!()
+            };
+            let mut sub = CompoundingSubruleDef {
+                vars: VarTable::default(),
+                required_mpr: Default::default(),
+                excluded_mpr: Default::default(),
+                out_mpr: Default::default(),
+                head_lhs: Vec::new(),
+                non_head_lhs: Vec::new(),
+                rhs: Vec::new(),
+            };
+            match holder {
+                "head" => sub.head_lhs.push(nested(c)),
+                "non-head" => sub.non_head_lhs.push(nested(c)),
+                _ => sub.rhs.push(OutputAction::InsertContext(SimpleContext {
+                    nat_class: NatClassId(c),
+                    vars: Vec::new(),
+                })),
+            }
+            rule.subrules.push(sub);
+            let q = resolved(&g, "natural-class", "nc-cmp");
+            only(&g, &q, &[], &["endo#Endo"]);
+        }
+    }
+
+    fn rewrite(class: u32, place: &str) -> PhonRuleDef {
+        let sub = |left: Option<Pattern>, right: Option<Pattern>, rhs: Pattern| RewriteSubruleDef {
+            required_pos: None,
+            required_mpr: Default::default(),
+            excluded_mpr: Default::default(),
+            rhs,
+            left_env: left,
+            right_env: right,
+            self_opaquing: false,
+        };
+        let empty = Pattern::default();
+        let (lhs, subrule) = match place {
+            "lhs" => (nested(class), sub(None, None, empty)),
+            "rhs" => (empty, sub(None, None, nested(class))),
+            "left" => (empty, sub(Some(nested(class)), None, Pattern::default())),
+            _ => (empty, sub(None, Some(nested(class)), Pattern::default())),
+        };
+        PhonRuleDef::Rewrite(RewriteRuleDef {
+            xml_id: "pr".to_string(),
+            name: None,
+            mode: RewriteMode::Iterative,
+            dir: Dir::LeftToRight,
+            vars: VarTable::default(),
+            lhs,
+            subrules: vec![subrule],
+        })
+    }
+
+    #[test]
+    fn a_class_in_a_phonological_rule_is_refused_until_phonological_rules_are_followed() {
+        for place in ["lhs", "rhs", "left", "right", "metathesis"] {
+            let mut g = grammar(false);
+            let c = with_class(&mut g, "nc-phon");
+            g.prules.push(if place == "metathesis" {
+                PhonRuleDef::Metathesis(MetathesisRuleDef {
+                    xml_id: "pr".to_string(),
+                    name: None,
+                    dir: Dir::LeftToRight,
+                    pattern: nested(c),
+                    left_switch: 0,
+                    right_switch: 0,
+                })
+            } else {
+                rewrite(c, place)
+            });
+            let q = resolved(&g, "natural-class", "nc-phon");
+            assert_eq!(q.status, MemberStatus::Refused, "{place}");
+            assert_eq!(q.code, Some(UNFOLLOWABLE_PHON_RULE), "{place}");
+            assert!(q.mark.tags.is_empty(), "a refused query marks nothing");
+            // followed on request, the rule's layer is the mark; no layer is placed here so the query is undecided, never `no`
+            let spec = QuerySpec {
+                name: "q".to_string(),
+                objects: vec![obj("natural-class", Some("nc-phon"), false)],
+            };
+            let f = resolve(
+                &g,
+                &[],
+                &spec,
+                ResolveOptions {
+                    follow_phon_rules: true,
+                },
+            );
+            assert_eq!(f.status, MemberStatus::Followed, "{place}");
+            assert_eq!(f.expands.phon_rules, 1, "{place}");
+            assert_eq!(f.undecided, Some(PHONOLOGY_NOT_MODELLED), "{place}");
+        }
+    }
+
+    #[test]
+    fn a_class_resolves_by_the_class_and_not_by_its_neighbour() {
+        let mut g = grammar(false);
+        let a = with_class(&mut g, "nc-a");
+        let b = with_class(&mut g, "nc-b");
+        let e = entry_index(&g, STEM_MSA);
+        g.entries[e].allomorphs[0]
+            .environments
+            .push(env_with(a, None));
+        affix_allomorph(&mut g, SUFFIX_MSA)
+            .environments
+            .push(env_with(b, None));
+        only(&g, &resolved(&g, "natural-class", "nc-a"), &[STEM_MSA], &[]);
+        only(
+            &g,
+            &resolved(&g, "natural-class", "nc-b"),
+            &[],
+            &[SUFFIX_MSA],
+        );
+    }
+
+    #[test]
+    fn an_unknown_class_is_refused_unless_flagged_and_a_class_id_under_another_kind_is_a_mismatch()
+    {
+        let mut g = grammar(false);
+        with_class(&mut g, "nc-here");
+        let q = resolved(&g, "natural-class", "nc-nowhere");
+        assert_eq!(
+            (q.status, q.code),
+            (MemberStatus::Refused, Some(UNKNOWN_ID))
+        );
+        let f = one(&g, "natural-class", Some("nc-nowhere"), true);
+        assert_eq!(f.status, MemberStatus::Absent);
+        let m = resolved(&g, "environment", "nc-here");
+        assert_eq!(
+            (m.status, m.code),
+            (MemberStatus::Refused, Some(KIND_MISMATCH))
+        );
+        let m = one(&g, "feature", Some("nc-here"), true);
+        assert_eq!(
+            (m.status, m.code),
+            (MemberStatus::Refused, Some(KIND_MISMATCH))
+        );
+    }
+
+    #[test]
+    fn a_grammar_that_dropped_a_construct_refuses_every_reference_kind_by_name() {
+        let mut g = grammar(false);
+        with_class(&mut g, "nc-x");
+        g.rejected_kinds
+            .insert(pg_snapshot::InventoryKind::Environment);
+        for (kind, id) in [
+            ("natural-class", "nc-x"),
+            ("environment", "env-x"),
+            ("feature", "f-x"),
+        ] {
+            let q = one(&g, kind, Some(id), true);
+            assert_eq!(
+                (q.status, q.code),
+                (MemberStatus::Refused, Some(REFERENCE_UNRESOLVED)),
+                "{kind}"
+            );
+        }
+        // a rejected kind that cannot hide a reference does not refuse
+        let mut g = grammar(false);
+        with_class(&mut g, "nc-x");
+        g.rejected_kinds.insert(pg_snapshot::InventoryKind::Phoneme);
+        assert_eq!(
+            resolved(&g, "natural-class", "nc-x").status,
+            MemberStatus::Followed
+        );
+    }
+
+    #[test]
+    fn an_environment_marks_the_owners_of_every_object_it_names() {
+        let mut g = grammar(false);
+        let c = with_class(&mut g, "nc-any");
+        let e = entry_index(&g, STEM_MSA);
+        g.entries[e].allomorphs[0]
+            .environments
+            .push(env_with(c, Some("env-1")));
+        affix_allomorph(&mut g, SUFFIX_MSA)
+            .environments
+            .push(env_with(c, Some("env-1")));
+        affix_allomorph(&mut g, SUFFIX_MSA)
+            .environments
+            .push(env_with(c, Some("env-2")));
+        let q = resolved(&g, "environment", "env-1");
+        only(&g, &q, &[STEM_MSA], &[SUFFIX_MSA]);
+        assert_eq!(q.members[0].matched, 2);
+        let q = resolved(&g, "environment", "env-2");
+        only(&g, &q, &[], &[SUFFIX_MSA]);
+    }
+
+    #[test]
+    fn an_environment_the_compiler_could_not_place_is_unresolved_never_absent() {
+        let mut g = grammar(false);
+        g.unplaced_environments.insert("env-lost".to_string());
+        let q = one(&g, "environment", Some("env-lost"), true);
+        assert_eq!(
+            (q.status, q.code),
+            (MemberStatus::Refused, Some(REFERENCE_UNRESOLVED))
+        );
+        let q = one(&g, "environment", Some("env-never"), true);
+        assert_eq!(q.status, MemberStatus::Absent);
+    }
+
+    fn with_mpr(g: &mut Grammar, id: &str) -> MprId {
+        g.mpr_features.push(MprFeatureDef {
+            xml_id: id.to_string(),
+            name: id.to_string(),
+        });
+        g.mpr_names.push(id.to_string());
+        MprId::try_from(g.mpr_features.len() - 1).unwrap()
+    }
+
+    #[test]
+    fn an_mpr_feature_marks_each_holder_of_its_bit() {
+        for holder in [
+            "entry",
+            "required",
+            "excluded",
+            "out",
+            "compound-restriction",
+            "compound-sub",
+        ] {
+            let mut g = grammar(false);
+            let f = with_mpr(&mut g, "mpr-f");
+            let e = entry_index(&g, STEM_MSA);
+            let (entries, rules): (&[&str], &[&str]) = match holder {
+                "entry" => {
+                    g.entries[e].mpr.insert(f);
+                    (&[STEM_MSA], &[])
+                }
+                "required" => {
+                    affix_allomorph(&mut g, SUFFIX_MSA).required_mpr.insert(f);
+                    (&[], &[SUFFIX_MSA])
+                }
+                "excluded" => {
+                    affix_allomorph(&mut g, SUFFIX_MSA).excluded_mpr.insert(f);
+                    (&[], &[SUFFIX_MSA])
+                }
+                "out" => {
+                    affix_allomorph(&mut g, SUFFIX_MSA).out_mpr.insert(f);
+                    (&[], &[SUFFIX_MSA])
+                }
+                "compound-restriction" => {
+                    let i = rule_index(&g, "endo#Endo");
+                    let MorphRuleDef::Compounding(c) = &mut g.mrules[i] else {
+                        panic!()
+                    };
+                    c.head_prod_restrictions_mpr.insert(f);
+                    (&[], &["endo#Endo"])
+                }
+                _ => {
+                    let i = rule_index(&g, "endo#Endo");
+                    let MorphRuleDef::Compounding(c) = &mut g.mrules[i] else {
+                        panic!()
+                    };
+                    let mut sub = CompoundingSubruleDef {
+                        vars: VarTable::default(),
+                        required_mpr: Default::default(),
+                        excluded_mpr: Default::default(),
+                        out_mpr: Default::default(),
+                        head_lhs: Vec::new(),
+                        non_head_lhs: Vec::new(),
+                        rhs: Vec::new(),
+                    };
+                    sub.excluded_mpr.insert(f);
+                    c.subrules.push(sub);
+                    (&[], &["endo#Endo"])
+                }
+            };
+            let q = resolved(&g, "feature", "mpr-f");
+            only(&g, &q, entries, rules);
+        }
+    }
+
+    #[test]
+    fn an_mpr_feature_in_a_phonological_subrule_is_refused_until_phonological_rules_are_followed() {
+        let mut g = grammar(false);
+        let f = with_mpr(&mut g, "mpr-p");
+        let PhonRuleDef::Rewrite(mut r) = rewrite(0, "lhs") else {
+            panic!()
+        };
+        r.subrules[0].excluded_mpr.insert(f);
+        g.prules.push(PhonRuleDef::Rewrite(r));
+        let q = resolved(&g, "feature", "mpr-p");
+        assert_eq!(
+            (q.status, q.code),
+            (MemberStatus::Refused, Some(UNFOLLOWABLE_PHON_RULE))
+        );
+    }
+
+    fn with_syn(g: &mut Grammar, id: &str, value: &str, default: bool) -> FeatId {
+        g.syn_features.features.push(SynFeature {
+            xml_id: id.to_string(),
+            name: id.to_string(),
+            kind: SynFeatureKind::Symbolic {
+                symbols: vec![(value.to_string(), "v".to_string())],
+                default_symbol: default.then_some(0),
+            },
+        });
+        FeatId((g.syn_features.features.len() - 1) as u16)
+    }
+
+    fn fs_with(g: &mut Grammar, feat: FeatId, nest: bool) -> pg_featstruct::FsId {
+        let mut leaf = FeatureStructBuilder::new();
+        leaf.add(feat, FeatureValue::Symbolic(SymbolBits(1)));
+        let value = leaf.build();
+        let mut b = FeatureStructBuilder::new();
+        if nest {
+            // the head feature holds the struct, as the compiler wraps head features
+            let head = g.syn_features.head.unwrap_or(FeatId(0));
+            b.add(head, FeatureValue::Complex(value));
+        } else {
+            b.add(feat, FeatureValue::Symbolic(SymbolBits(1)));
+        }
+        g.fs_interner.intern(b.build())
+    }
+
+    #[test]
+    fn a_syntactic_feature_or_value_marks_each_holder_of_a_structure_that_names_it() {
+        for holder in [
+            "entry",
+            "rule-required",
+            "rule-out",
+            "allomorph",
+            "compound",
+            "obligatory",
+            "nested",
+        ] {
+            let mut g = grammar(false);
+            let f = with_syn(&mut g, "syn-f", "syn-v", false);
+            let fs = fs_with(&mut g, f, holder == "nested");
+            let e = entry_index(&g, STEM_MSA);
+            let i = rule_index(&g, SUFFIX_MSA);
+            let c = rule_index(&g, "endo#Endo");
+            let (entries, rules): (&[&str], &[&str]) = match holder {
+                "entry" | "nested" => {
+                    g.entries[e].syn_fs = fs;
+                    (&[STEM_MSA], &[])
+                }
+                "rule-required" | "rule-out" | "obligatory" => {
+                    let MorphRuleDef::AffixProcess(a) = &mut g.mrules[i] else {
+                        panic!()
+                    };
+                    match holder {
+                        "rule-required" => a.required_syn_fs = fs,
+                        "rule-out" => a.out_syn_fs = fs,
+                        _ => a.obligatory_features.push(f),
+                    }
+                    (&[], &[SUFFIX_MSA])
+                }
+                "allomorph" => {
+                    affix_allomorph(&mut g, SUFFIX_MSA).required_syn_fs = fs;
+                    (&[], &[SUFFIX_MSA])
+                }
+                _ => {
+                    let MorphRuleDef::Compounding(r) = &mut g.mrules[c] else {
+                        panic!()
+                    };
+                    r.non_head_required_syn_fs = fs;
+                    (&[], &["endo#Endo"])
+                }
+            };
+            for id in ["syn-f", "syn-v"] {
+                if holder == "obligatory" && id == "syn-v" {
+                    continue;
+                }
+                only(&g, &resolved(&g, "feature", id), entries, rules);
+            }
+        }
+    }
+
+    #[test]
+    fn a_syntactic_feature_in_a_template_or_with_a_default_or_a_phonological_or_category_id_is_refused(
+    ) {
+        let mut g = grammar(false);
+        let f = with_syn(&mut g, "syn-t", "syn-tv", false);
+        let fs = fs_with(&mut g, f, false);
+        g.templates[0].required_syn_fs = fs;
+        let q = resolved(&g, "feature", "syn-t");
+        assert_eq!(
+            (q.status, q.code),
+            (MemberStatus::Refused, Some(UNFOLLOWABLE_TEMPLATE))
+        );
+        let mut g = grammar(false);
+        with_syn(&mut g, "syn-d", "syn-dv", true);
+        let q = resolved(&g, "feature", "syn-d");
+        assert_eq!(
+            (q.status, q.code),
+            (MemberStatus::Refused, Some(REFERENCE_UNRESOLVED))
+        );
+        let g = grammar(false);
+        let pos = &g.syn_features.features[g.syn_features.pos.0 as usize];
+        let pos_guid = match &pos.kind {
+            SynFeatureKind::Symbolic { symbols, .. } => symbols[0].0.clone(),
+            SynFeatureKind::Complex => panic!(),
+        };
+        let q = resolved(&g, "feature", &pos_guid);
+        assert_eq!(
+            (q.status, q.code),
+            (MemberStatus::Refused, Some(UNFOLLOWABLE_CATEGORY))
+        );
+        let (id, symbol) = {
+            let p = &g.phon_features;
+            let flat = pg_grammar::featsys::FlatIndex(0);
+            (p.feature_xml_id(flat).to_string(), flat)
+        };
+        let _ = symbol;
+        let q = resolved(&g, "feature", &id);
+        assert_eq!(
+            (q.status, q.code),
+            (MemberStatus::Refused, Some(UNFOLLOWABLE_ALPHABET))
+        );
+    }
 }

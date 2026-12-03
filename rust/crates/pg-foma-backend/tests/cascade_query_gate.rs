@@ -33,6 +33,8 @@ struct GateSpec {
     rules: Vec<String>,
     phon_rules: Vec<String>,
     compound: bool,
+    /// Reference objects (`natural-class`, `environment`) by kind and authored id.
+    refs: Vec<(&'static str, String)>,
 }
 
 fn object(kind: &str, id: &str) -> QueryObject {
@@ -66,6 +68,7 @@ fn resolve_gate(
         ));
     }
     objects.extend(spec.phon_rules.iter().map(|id| object("phon-rule", id)));
+    objects.extend(spec.refs.iter().map(|(kind, id)| object(kind, id)));
     if spec.compound {
         for r in &g.mrules {
             if let MorphRuleDef::Compounding(c) = r {
@@ -254,6 +257,40 @@ fn queries_for(
         compound: true,
         ..GateSpec::default()
     });
+    for c in &g.natural_classes {
+        let (e, r, p) = ref_holders(g, "natural-class", &c.xml_id);
+        if !(e.is_empty() && r.is_empty() && p.is_empty()) {
+            out.push(GateSpec {
+                name: format!("class {}", c.xml_id),
+                refs: vec![("natural-class", c.xml_id.clone())],
+                ..GateSpec::default()
+            });
+        }
+    }
+    let mut envs: BTreeSet<String> = BTreeSet::new();
+    for a in g
+        .entries
+        .iter()
+        .flat_map(|e| e.allomorphs.iter().flat_map(|a| a.environments.iter()))
+        .chain(
+            g.mrules
+                .iter()
+                .filter_map(|r| r.affix_allomorphs())
+                .flatten()
+                .flat_map(|a| a.environments.iter()),
+        )
+    {
+        if let Some(id) = a.source.as_ref().and_then(|s| s.id.clone()) {
+            envs.insert(id);
+        }
+    }
+    for id in envs {
+        out.push(GateSpec {
+            name: format!("environment {id}"),
+            refs: vec![("environment", id)],
+            ..GateSpec::default()
+        });
+    }
     for p in &layers.phonology {
         let PhonRuleDef::Rewrite(r) = &g.prules[p.rule.0 as usize] else {
             continue;
@@ -289,7 +326,70 @@ fn truth_of(g: &Grammar, spec: &GateSpec, t: &Truth) -> bool {
             xml == id && t.changed.contains(&(i as u32))
         })
     });
-    root_hit || rule_hit || phon_hit || (spec.compound && t.compound)
+    let ref_hit = spec.refs.iter().any(|(kind, id)| {
+        let (entries, rules, phons) = ref_holders(g, kind, id);
+        entries.iter().any(|e| t.roots.contains(e))
+            || rules.iter().any(|r| t.rules.contains(r))
+            || phons.iter().any(|p| t.changed.contains(p))
+    });
+    root_hit || rule_hit || phon_hit || ref_hit || (spec.compound && t.compound)
+}
+
+/// The holders of a reference, found by reading the model's `Debug` text rather than through the index under test: a class by its `NatClassId(n)`, an environment by its source id.
+fn ref_holders(g: &Grammar, kind: &str, id: &str) -> (Vec<u32>, Vec<u32>, Vec<u32>) {
+    let (mut entries, mut rules, mut phons) = (Vec::new(), Vec::new(), Vec::new());
+    if kind == "natural-class" {
+        let needle: Vec<String> = g
+            .natural_classes
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.xml_id == id)
+            .map(|(i, _)| format!("NatClassId({i})"))
+            .collect();
+        let hit = |text: String| needle.iter().any(|n| text.contains(n));
+        for (i, e) in g.entries.iter().enumerate() {
+            if hit(format!(
+                "{:?}",
+                e.allomorphs
+                    .iter()
+                    .map(|a| format!("{:?}", a.environments))
+                    .collect::<Vec<_>>()
+            )) {
+                entries.push(i as u32);
+            }
+        }
+        for (i, r) in g.mrules.iter().enumerate() {
+            if hit(format!("{r:?}")) {
+                rules.push(i as u32);
+            }
+        }
+        for (i, p) in g.prules.iter().enumerate() {
+            if hit(format!("{p:?}")) {
+                phons.push(i as u32);
+            }
+        }
+    } else {
+        let holds = |envs: &[pg_grammar::model::EnvironmentDef]| {
+            envs.iter().any(|e| {
+                e.source
+                    .as_ref()
+                    .is_some_and(|s| s.id.as_deref() == Some(id))
+            })
+        };
+        for (i, e) in g.entries.iter().enumerate() {
+            if e.allomorphs.iter().any(|a| holds(&a.environments)) {
+                entries.push(i as u32);
+            }
+        }
+        for (i, r) in g.mrules.iter().enumerate() {
+            if r.affix_allomorphs()
+                .is_some_and(|a| a.iter().any(|a| holds(&a.environments)))
+            {
+                rules.push(i as u32);
+            }
+        }
+    }
+    (entries, rules, phons)
 }
 
 fn corpora() -> &'static Vec<Corpus> {
@@ -466,6 +566,9 @@ struct Tally {
     nonhead_positives: u64,
     phon_positives: u64,
     undecided: u64,
+    undecided_queries: u64,
+    ref_queries: u64,
+    ref_positives: u64,
     projection_skipped: u64,
     misses: Vec<String>,
     disagreements: Vec<String>,
@@ -520,8 +623,15 @@ fn gate(fault: MarkFault, mutate: &Mutate) -> Tally {
     for c in corpora() {
         let mut gave_up = false;
         for spec in &c.queries {
-            let mut mark = resolve_gate(c.grammar, &c.layers.phonology, spec).mark;
+            let resolved = resolve_gate(c.grammar, &c.layers.phonology, spec);
+            if !spec.refs.is_empty() && resolved.undecided.is_some() {
+                // the screen answers every word undecided for a mark it cannot place
+                t.undecided_queries += 1;
+                continue;
+            }
+            let mut mark = resolved.mark;
             mutate(spec, &mut mark);
+            t.ref_queries += u64::from(!spec.refs.is_empty());
             let mut referee = Referee::start(Projection::new(c, &mark));
             if gave_up {
                 referee.ask = None;
@@ -549,6 +659,7 @@ fn gate(fault: MarkFault, mutate: &Mutate) -> Tally {
                             t.positives += 1;
                             t.nonhead_positives += u64::from(truth.compound);
                             t.phon_positives += u64::from(!spec.phon_rules.is_empty());
+                            t.ref_positives += u64::from(!spec.refs.is_empty());
                             if !said {
                                 t.misses.push(format!(
                                     "seed {} query {:?} word {word:?}",
@@ -596,6 +707,8 @@ fn the_marked_screen_misses_nothing_plain_hc_uses_and_equals_the_projection() {
     assert!(t.positives > 200, "too few HC positives: {t:?}");
     assert!(t.nonhead_positives > 0, "no compound positives: {t:?}");
     assert!(t.phon_positives > 0, "no phonological positives: {t:?}");
+    assert!(t.ref_queries > 0, "no reference queries: {t:?}");
+    assert!(t.ref_positives > 0, "no reference positives: {t:?}");
 }
 
 fn red(t: &Tally) -> bool {
@@ -623,6 +736,16 @@ fn a_root_query_without_its_non_head_tags_goes_red() {
         if !spec.roots.is_empty() && !spec.compound {
             mark.tags
                 .retain(|t| !matches!(t.kind(), Ok(TagKind::NonHead(_))));
+        }
+    });
+    assert!(!t.misses.is_empty(), "{:?}", t.checks);
+}
+
+#[test]
+fn a_reference_query_that_marks_no_referrer_goes_red() {
+    let t = gate(MarkFault::None, &|spec, mark| {
+        if !spec.refs.is_empty() {
+            mark.tags.clear();
         }
     });
     assert!(!t.misses.is_empty(), "{:?}", t.checks);

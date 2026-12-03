@@ -7103,7 +7103,13 @@ fn prerelease_missing_template_slots_have_owner_fields_and_unavailable_targets()
         } else {
             template.suffix_slots.push(missing.into());
         }
-        let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        let mut output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        // the dangling slot is the one difference: the recorder rejected it, and the grammar says so
+        assert!(output
+            .grammar
+            .rejected_kinds
+            .contains(&InventoryKind::TemplateSlot));
+        output.grammar.rejected_kinds = baseline.grammar.rejected_kinds.clone();
         assert_grammars_equal(&baseline.grammar, &output.grammar);
         let missing_object = InventoryKey::object(InventoryKind::TemplateSlot, missing);
         assert!(!output

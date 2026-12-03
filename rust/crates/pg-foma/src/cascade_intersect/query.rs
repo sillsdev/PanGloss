@@ -7,6 +7,8 @@
 //! an object with no source GUID (HC XML) is addressed by its authored id. One GUID marks every
 //! object it names. One function decides what an id means, so the command and the tests cannot drift.
 
+mod follow;
+
 use pg_foma_runtime::cascade::analyzer::PhonologyLayer;
 use pg_foma_runtime::cascade::{MarkSpec, Tag};
 use pg_grammar::model::{Grammar, MorphRuleDef, PhonRuleDef};
@@ -46,6 +48,9 @@ pub const KIND_AFFIX: &str = "affix";
 pub const KIND_COMPOUND_RULE: &str = "compound-rule";
 pub const KIND_COMPOUND_DEFAULT: &str = "compound-default";
 pub const KIND_PHON_RULE: &str = "phon-rule";
+pub const KIND_NATURAL_CLASS: &str = "natural-class";
+pub const KIND_ENVIRONMENT: &str = "environment";
+pub const KIND_FEATURE: &str = "feature";
 
 /// Names of the two synthesised default compounding rules (`compile/compounding.rs`).
 const DEFAULT_COMPOUNDING: [&str; 2] = [
@@ -58,12 +63,13 @@ pub const UNKNOWN_KIND: &str = "mark.unknown-kind";
 pub const KIND_MISMATCH: &str = "mark.kind-mismatch";
 pub const UNEXPECTED_ID: &str = "mark.unexpected-id";
 pub const UNFOLLOWABLE_PHON_RULE: &str = "mark.unfollowable.phon-rule";
+pub const REFERENCE_UNRESOLVED: &str = "mark.reference-unresolved";
+const UNFOLLOWABLE_ALPHABET: &str = "mark.unfollowable.alphabet";
+const UNFOLLOWABLE_CATEGORY: &str = "mark.unfollowable.category";
+const UNFOLLOWABLE_TEMPLATE: &str = "mark.unfollowable.template-structure";
 
 fn unfollowable_code(kind: &str) -> Option<&'static str> {
     Some(match kind {
-        "natural-class" => "mark.unfollowable.natural-class",
-        "environment" => "mark.unfollowable.environment",
-        "feature" => "mark.unfollowable.feature",
         "template" | "slot" => "mark.unfollowable.template-structure",
         "stratum" => "mark.unfollowable.stratum",
         "character-table" | "phoneme" => "mark.unfollowable.alphabet",
@@ -76,7 +82,14 @@ fn unfollowable_code(kind: &str) -> Option<&'static str> {
 pub fn kind_is_known(kind: &str) -> bool {
     matches!(
         kind,
-        KIND_ROOT | KIND_AFFIX | KIND_COMPOUND_RULE | KIND_COMPOUND_DEFAULT | KIND_PHON_RULE
+        KIND_ROOT
+            | KIND_AFFIX
+            | KIND_COMPOUND_RULE
+            | KIND_COMPOUND_DEFAULT
+            | KIND_PHON_RULE
+            | KIND_NATURAL_CLASS
+            | KIND_ENVIRONMENT
+            | KIND_FEATURE
     ) || unfollowable_code(kind).is_some()
 }
 
@@ -84,7 +97,13 @@ pub fn kind_is_known(kind: &str) -> bool {
 pub fn kind_needs_id(kind: &str) -> bool {
     matches!(
         kind,
-        KIND_ROOT | KIND_AFFIX | KIND_COMPOUND_RULE | KIND_PHON_RULE
+        KIND_ROOT
+            | KIND_AFFIX
+            | KIND_COMPOUND_RULE
+            | KIND_PHON_RULE
+            | KIND_NATURAL_CLASS
+            | KIND_ENVIRONMENT
+            | KIND_FEATURE
     )
 }
 
@@ -306,7 +325,63 @@ fn any_other_family(g: &Grammar, id: &str, skip: &str) -> bool {
             .iter()
             .any(|r| matches!(r, MorphRuleDef::Compounding(c) if compound_key_matches(c, id)));
     let phon = skip != KIND_PHON_RULE && g.prules.iter().any(|r| phon_key(r) == id);
-    roots || affix || compound || phon
+    roots || affix || compound || phon || any_reference_kind(g, id, skip)
+}
+
+/// What a reference kind reaches (or why it cannot be followed), and how many source objects the id named.
+fn follow_reference(
+    g: &Grammar,
+    kind: &str,
+    id: &str,
+    options: ResolveOptions,
+) -> Result<(follow::Referrers, usize), &'static str> {
+    use follow::FeatureKind;
+    if follow::references_may_be_lost(g) {
+        return Err(REFERENCE_UNRESOLVED);
+    }
+    let (referrers, matched) = match kind {
+        KIND_NATURAL_CLASS => {
+            let classes: Vec<u32> = g
+                .natural_classes
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.xml_id == id)
+                .map(|(i, _)| i as u32)
+                .collect();
+            if classes.is_empty() {
+                return Ok((follow::Referrers::default(), 0));
+            }
+            (follow::class_referrers(g, &classes), classes.len())
+        }
+        KIND_ENVIRONMENT => {
+            if g.unplaced_environments.contains(id) {
+                return Err(REFERENCE_UNRESOLVED);
+            }
+            follow::environment_referrers(g, id)
+        }
+        _ => match follow::feature_kind(g, id) {
+            None => return Ok((follow::Referrers::default(), 0)),
+            Some(FeatureKind::Phonological) => return Err(UNFOLLOWABLE_ALPHABET),
+            Some(FeatureKind::Category) => return Err(UNFOLLOWABLE_CATEGORY),
+            Some(FeatureKind::Defaulted) => return Err(REFERENCE_UNRESOLVED),
+            Some(FeatureKind::Mpr(bit)) => (follow::mpr_referrers(g, bit), 1),
+            Some(FeatureKind::Syntactic(feat)) => (follow::syntactic_referrers(g, feat), 1),
+        },
+    };
+    if referrers.template {
+        return Err(UNFOLLOWABLE_TEMPLATE);
+    }
+    if !referrers.phons.is_empty() && !options.follow_phon_rules {
+        return Err(UNFOLLOWABLE_PHON_RULE);
+    }
+    Ok((referrers, matched))
+}
+
+fn any_reference_kind(g: &Grammar, id: &str, skip: &str) -> bool {
+    (skip != KIND_NATURAL_CLASS && g.natural_classes.iter().any(|c| c.xml_id == id))
+        || (skip != KIND_ENVIRONMENT
+            && (g.unplaced_environments.contains(id) || follow::environment_referrers(g, id).1 > 0))
+        || (skip != KIND_FEATURE && follow::feature_kind(g, id).is_some())
 }
 
 fn report(
@@ -371,7 +446,22 @@ pub fn resolve(
         let mut entries: Vec<u32> = Vec::new();
         let mut rules: Vec<u32> = Vec::new();
         let mut phons: Vec<u32> = Vec::new();
+        let mut found: Option<usize> = None;
         match (kind, id) {
+            (KIND_NATURAL_CLASS | KIND_ENVIRONMENT | KIND_FEATURE, Some(id)) => {
+                match follow_reference(g, kind, id, options) {
+                    Err(code) => {
+                        members.push(report(object, MemberStatus::Refused, Some(code), 0));
+                        continue;
+                    }
+                    Ok((referrers, matched)) => {
+                        entries = referrers.entries.into_iter().collect();
+                        rules = referrers.rules.into_iter().collect();
+                        phons = referrers.phons.into_iter().collect();
+                        found = Some(matched);
+                    }
+                }
+            }
             (KIND_ROOT, Some(id)) => (entries, rules) = root_marks(g, id),
             (KIND_AFFIX, Some(id)) => {
                 let ms = affix_morphemes(g, id);
@@ -412,7 +502,7 @@ pub fn resolve(
                 continue;
             }
         }
-        let matched = entries.len() + rules.len() + phons.len();
+        let matched = found.unwrap_or(entries.len() + rules.len() + phons.len());
         if matched == 0 {
             let (status, code) = match id {
                 // `compound-default` with no defaults in the grammar is absent with no flag

@@ -847,6 +847,8 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
         skipped_class_members,
         skipped_pattern_nodes: ro_dropped_nodes,
         skipped_allomorph_parts: ro_dropped_parts,
+        rejected_kinds: Default::default(),
+        unplaced_environments: Default::default(),
         mrules: acc.mrules,
         templates: acc.templates,
         entries: acc.entries,
