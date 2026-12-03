@@ -16,7 +16,8 @@ use rustc_hash::FxHashSet;
 
 use super::budget::BuildMeter;
 use super::layer::{
-    Layer, LayerMark, MarkFault, NfaLayer, ReduceCaps, ScreenLayers, Tag, TagKind, Token,
+    Layer, LayerMark, MarkFault, NfaBuilder, NfaLayer, ReduceCaps, ScreenLayers, Tag, TagKind,
+    Token,
 };
 use super::screen::{Screen, ScreenCaps, ScreenReason, ScreenStats, Screened};
 
@@ -139,6 +140,14 @@ impl QueryScreen<'_> {
     }
 }
 
+/// A layer that accepts nothing.
+fn empty_layer(universe: u32, meter: &mut BuildMeter) -> Option<NfaLayer> {
+    let mut b = NfaBuilder::new("no sites", universe, meter);
+    let start = b.add_state(false).ok()?;
+    b.set_start(start);
+    Some(b.finish())
+}
+
 /// Builds the marked screens of `spec` over the source `layers` and runs `f` on them.
 pub fn with_query_screen<R>(
     layers: &[NfaLayer],
@@ -194,7 +203,12 @@ pub fn with_query_screen_fault<R>(
             // A rule built without its environments fires only where its first site is; the marked copy reads only those inputs.
             if spec.changed_layers.contains(&li) {
                 if let Some(sites) = layers[li].sites() {
-                    stack.insert(li, sites.clone());
+                    let sites = match fault {
+                        MarkFault::EmptySites => empty_layer(sites.universe(), &mut meter),
+                        MarkFault::OneSiteLess => sites.without_a_final_arc(),
+                        _ => Some(sites.clone()),
+                    };
+                    stack.insert(li, sites.expect("a planted sites fault must build: an unbuildable plant is a harness error"));
                 }
             }
             stack

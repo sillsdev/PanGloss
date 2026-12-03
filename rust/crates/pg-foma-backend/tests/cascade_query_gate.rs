@@ -929,14 +929,27 @@ fn a_phonological_query_without_its_skip_track_misses_a_deleted_rules_words() {
     assert!(!t.misses.is_empty(), "{t:?}: none missed");
 }
 
-/// Every phonological-rule query over the conformance grammars: a word whose HermitCrab derivation changed under the rule is `maybe`.
-#[test]
-fn phonological_rule_queries_miss_no_conformance_derivation() {
+/// What one conformance pass saw: HC-changed words, how many passed through a rule whose layer carries a sites layer, and the misses.
+#[derive(Debug, Default)]
+struct ConformanceTally {
+    changed_words: u64,
+    through_sites_pairs: u64,
+    misses: Vec<String>,
+}
+
+fn conformance_phon_tally(fault: MarkFault, only: Option<&str>) -> ConformanceTally {
     let mut undecided_queries = 0u64;
     let (mut grammars, mut layered, mut checks, mut changed_words, mut skipped) =
         (0u64, 0u64, 0u64, 0u64, 0u64);
     let mut misses: Vec<String> = Vec::new();
+    let mut through_sites_pairs = 0u64;
     for fixture in pg_conformance_fixtures::discover() {
+        if fault != MarkFault::None && !misses.is_empty() {
+            break;
+        }
+        if only.is_some_and(|o| !fixture.label().contains(o)) {
+            continue;
+        }
         if std::env::var("CASCADE_QUERY_FIXTURE").is_ok_and(|f| !fixture.label().contains(&f)) {
             continue;
         }
@@ -999,11 +1012,13 @@ fn phonological_rule_queries_miss_no_conformance_derivation() {
                 &layers.layers,
                 &mark,
                 QueryCaps::default(),
-                MarkFault::None,
+                fault,
                 |screen| {
                     for (word, tokens, truth) in &words {
                         if truth.changed.contains(&p.rule.0) {
                             changed_words += 1;
+                            through_sites_pairs +=
+                                u64::from(layers.layers[p.layer].sites().is_some());
                             checks += 1;
                             if screen.answer(tokens) == QueryAnswer::No {
                                 misses.push(format!("{} {} {word:?}", fixture.label(), r.xml_id));
@@ -1014,13 +1029,52 @@ fn phonological_rule_queries_miss_no_conformance_derivation() {
             );
         }
     }
-    println!("grammars {grammars} with phonology {layered} changed-word checks {checks} hc-skipped {skipped} undecided queries {undecided_queries}");
-    assert!(misses.is_empty(), "{misses:?}");
+    println!("grammars {grammars} with phonology {layered} changed-word checks {checks} through sites {through_sites_pairs} hc-skipped {skipped} undecided queries {undecided_queries}");
+    ConformanceTally {
+        changed_words,
+        through_sites_pairs,
+        misses,
+    }
+}
+
+/// Every phonological-rule query over the conformance grammars: a word whose HermitCrab derivation changed under the rule is `maybe`.
+#[test]
+fn phonological_rule_queries_miss_no_conformance_derivation() {
+    let t = conformance_phon_tally(MarkFault::None, None);
+    assert!(t.misses.is_empty(), "{:?}", t.misses);
     assert!(
-        changed_words > 20,
-        "the gate saw too few changed words: {changed_words}"
+        t.changed_words > 20,
+        "the gate saw too few changed words: {t:?}"
+    );
+    assert!(
+        t.through_sites_pairs >= SITES_PAIRS_FLOOR,
+        "too few HC-changed words passed through a rule with a sites layer: {t:?}"
     );
 }
+
+#[test]
+fn a_phonological_query_with_empty_or_narrowed_sites_misses_hc_changed_words() {
+    for (fault, fixture) in [
+        (MarkFault::EmptySites, EMPTY_PLANT_FIXTURE),
+        (MarkFault::OneSiteLess, NARROW_PLANT_FIXTURE),
+    ] {
+        let t = conformance_phon_tally(fault, Some(fixture));
+        assert!(
+            t.through_sites_pairs > 0,
+            "{fixture}: no HC-changed word passes through a sites layer, so the plant is vacuous: {t:?}"
+        );
+        assert!(!t.misses.is_empty(), "{fault:?} {t:?}: none missed");
+    }
+}
+
+/// A fixture whose epenthesis and deletion rules have sites layers, where the empty plant must show.
+const EMPTY_PLANT_FIXTURE: &str = "change-epenthesis-prefix-deletion-chain";
+
+/// A fixture where dropping one arc into a final state of the sites layer hides a word HC changes.
+const NARROW_PLANT_FIXTURE: &str = "class-deletion-reinsertion-strrep";
+
+/// (word, rule) pairs of HC-changed conformance words through a rule with a sites layer: calibrated at 39, re-measure when the corpus or word generation changes.
+const SITES_PAIRS_FLOOR: u64 = 30;
 
 /// A deleting rule beside partial rules breaks the per-layer tape premise for every later layer too (#728), so every phonological query of such a grammar is undecided.
 #[test]

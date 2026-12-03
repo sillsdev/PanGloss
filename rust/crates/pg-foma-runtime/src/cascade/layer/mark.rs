@@ -39,6 +39,10 @@ pub enum MarkFault {
     MarkedOnWrongCopy,
     /// A phonological layer keeps only its firing pairs, not the skip track.
     NoSkipTrack,
+    /// A phonological layer's sites layer accepts nothing, so its marked copy reads no input.
+    EmptySites,
+    /// A phonological layer's sites layer loses one arc into a final state, so some sites are missed.
+    OneSiteLess,
 }
 
 /// One arc cut into the part that is marked and the part that is not.

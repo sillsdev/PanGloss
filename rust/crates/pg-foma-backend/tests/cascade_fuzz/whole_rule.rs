@@ -144,12 +144,24 @@ fn elements(g: &Grammar, rows: &[(CharDefId, Vec<u64>)]) -> Vec<Element> {
     out
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Plant {
+    #[default]
+    None,
+    Empty,
+    OneSiteLess,
+}
+
 #[derive(Default)]
 struct Tally {
     grammars: usize,
     refused: Vec<String>,
     nets: std::collections::BTreeMap<String, (u64, u64, u64)>,
     net_misses: Vec<String>,
+    /// HC-changed strings the site net of a rule with a sites layer was asked about.
+    site_checked: u64,
+    /// The planted defect on every site net.
+    plant: Plant,
 }
 struct NetCtx<'a> {
     g: &'a Grammar,
@@ -203,11 +215,13 @@ impl NetCtx<'_> {
     }
 }
 
-/// HC's synthesis and the net on `string`: `Ok(applied)` when related, `Err` on a miss, `None` with no token.
+/// HC's synthesis and the net on `string`: `Ok(applied)` when related, `Err` on a miss, `None` with no token. A string HC changes must also be an input where the site net changes something.
 fn net_check(
     ctx: &NetCtx,
     rule: &RewriteRuleDef,
     net: &foma::types::Fsm,
+    site: Option<&foma::types::Fsm>,
+    site_checked: &mut u64,
     string: &[BlockNode],
 ) -> Option<Result<bool, String>> {
     let input: Vec<Vec<char>> = string.iter().map(|n| ctx.tokens(n)).collect();
@@ -261,6 +275,17 @@ fn net_check(
     for hc in &hcs {
         if let Err(e) = check_one(net, &texts, hc, applied)? {
             return Some(Err(e));
+        }
+    }
+    if let Some(site) = site {
+        for hc in hcs.iter().filter(|h| **h != input) {
+            *site_checked += 1;
+            if check_one(site, &texts, hc, true)?.is_err() {
+                return Some(Err(format!(
+                    "HC changes {:?} but the site net does not relate it to HC's output",
+                    texts[0]
+                )));
+            }
         }
     }
     Some(Ok(applied))
@@ -318,6 +343,31 @@ fn check_one(
     )))
 }
 
+/// The site net with the planted defect applied: nothing, an empty language, or the first changing string's spelling cut out of the net.
+fn plant_site(net: &foma::types::Fsm, plant: Plant) -> foma::types::Fsm {
+    let opts = foma::options::FomaOptions::default();
+    let n = net.clone();
+    match plant {
+        Plant::None => n,
+        Plant::Empty => foma::structures::fsm_empty_set(),
+        Plant::OneSiteLess => {
+            // Cut every input containing one symbol, the net's first ordinary one: the sites behind that symbol are lost.
+            let Some(sym) = n
+                .sigma
+                .iter()
+                .find(|x| x.number >= 3)
+                .map(|x| x.symbol.clone())
+            else {
+                return foma::structures::fsm_empty_set();
+            };
+            let cut =
+                foma::regex::fsm_parse_regex(&opts, &format!("~[?* \"{sym}\" ?*]"), None, None)
+                    .unwrap();
+            foma::constructions::fsm_compose(&opts, cut, n)
+        }
+    }
+}
+
 fn whole_rule(g: &Grammar, label: &str, shard: Option<usize>, tally: &mut Tally) {
     if g.char_tables.len() != 1 {
         return;
@@ -335,7 +385,8 @@ fn whole_rule(g: &Grammar, label: &str, shard: Option<usize>, tally: &mut Tally)
     let elems = elements(g, parts.rows());
     let ctx = NetCtx { g, parts };
     let only = std::env::var("PG_W6_WHOLE_RULE_RULE").ok();
-    for part in &parts.rules {
+    for (k, part) in parts.rules.iter().enumerate() {
+        let site = nets.site_net(k).map(|n| plant_site(n, tally.plant));
         let Some(rule) = g.prules.iter().find_map(|r| match r {
             PhonRuleDef::Rewrite(r) if r.xml_id == part.rule => Some(r),
             _ => None,
@@ -387,7 +438,14 @@ fn whole_rule(g: &Grammar, label: &str, shard: Option<usize>, tally: &mut Tally)
                 continue;
             }
             let string: Vec<BlockNode> = idxs.iter().map(|&i| elems[i].node.clone()).collect();
-            match net_check(&ctx, rule, &part.net, &string) {
+            match net_check(
+                &ctx,
+                rule,
+                &part.net,
+                site.as_ref(),
+                &mut tally.site_checked,
+                &string,
+            ) {
                 None => skipped += 1,
                 Some(Ok(a)) => {
                     ran += 1;
@@ -487,6 +545,7 @@ fn whole_rule_shard(shard: usize) {
     for (k, (ran, hit, skipped)) in &tally.nets {
         println!("W6R net {k}: strings={ran} applied={hit} no_token_skipped={skipped}");
     }
+    println!("W6R site-checked={}", tally.site_checked);
     println!(
         "W6R grammars={} refused={} misses={}",
         tally.grammars,
@@ -548,6 +607,64 @@ fn w6_whole_rule_each_kind_applies() {
         "{} misses",
         tally.net_misses.len()
     );
+}
+
+/// HC-changed (string, output) pairs the site check must see over every fixture but the spread grammar: measured 3799, so the floor is calibrated and must be re-measured on a fixture change. Every shard runs the same check too.
+const SITE_FLOOR: u64 = 2000;
+
+fn run_site_fixtures(plant: Plant, stop: impl Fn(&Tally) -> bool) -> Tally {
+    let mut tally = Tally {
+        plant,
+        ..Tally::default()
+    };
+    for f in
+        pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
+    {
+        let label = f.label();
+        if SPREAD.iter().any(|s| label.contains(s)) {
+            continue;
+        }
+        if let Ok(g) = pg_grammar::load(&f.load_grammar_xml()) {
+            whole_rule(&g, &label, None, &mut tally);
+        }
+        if stop(&tally) {
+            break;
+        }
+    }
+    tally
+}
+
+/// Every fixture's site nets contain HC's output wherever HC changes a short string, and the check is not vacuous (#781).
+#[test]
+fn w6_site_nets_contain_hc_output_for_every_fixture() {
+    let tally = run_site_fixtures(Plant::None, |_| false);
+    println!("W6R site-checked={}", tally.site_checked);
+    assert!(
+        tally.site_checked >= SITE_FLOOR,
+        "site containment saw {} HC-changed strings, under the floor {SITE_FLOOR}",
+        tally.site_checked
+    );
+    assert!(
+        tally.net_misses.is_empty(),
+        "{:?}",
+        &tally.net_misses[..tally.net_misses.len().min(5)]
+    );
+}
+
+/// A site net that is empty, or that lost the sites behind one symbol, must turn the check red.
+#[test]
+fn w6_site_check_goes_red_on_empty_and_narrowed_site_nets() {
+    for plant in [Plant::Empty, Plant::OneSiteLess] {
+        let tally = run_site_fixtures(plant, |t| !t.net_misses.is_empty());
+        assert!(
+            tally
+                .net_misses
+                .iter()
+                .any(|m| m.contains("site net does not relate")),
+            "{} checks, no site miss",
+            tally.site_checked
+        );
+    }
 }
 
 #[test]
