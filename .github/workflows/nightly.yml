@@ -2,9 +2,11 @@ name: Nightly deep gates
 
 # The depth the merge queue does not pay for on every PR, run once a day on main: the 3000-seed cascade fuzz at a
 # start seed that rotates by date, conformance with --include-pathological and over the stress tree, the
-# conformance suite and WordMaker parity on a release build (rust-gates.yml `nightly`), and the full Windows job.
-# It is also the net for what the cheaper PR and queue runs skip: the merge queue runs Windows only when the group
-# diff reaches the `windows` path filter, and conformance in `build + test` grades the pg-test-opt build.
+# conformance suite and WordMaker parity on a release build (rust-gates.yml `nightly`), the full Windows job, and
+# the full Rust suite exactly as the merge queue runs it: lint, the default nextest `ci` profile with doctests and
+# conformance, the `ci-fst` profile shards and the FST job coverage guard (rust-gates.yml with run_gates true).
+# It is the net for what the cheaper PR and queue runs skip (docs-only and tools-only groups skip jobs by rule, see
+# rust-ci.yml `changes`; the queue runs Windows only when the group diff reaches the `windows` path filter).
 # Not a required check. A failure opens or updates one issue labelled `nightly-failure`, so a red night is never silent.
 #
 # The fpc calibration/ tree is not run: the suite's rule is that no test, adapter or CI job enumerates it.
@@ -115,15 +117,18 @@ jobs:
           if-no-files-found: ignore
 
   conformance:
-    name: conformance (release build), WordMaker parity
-    # rust-gates.yml's release-extras job: the release build, the default run, WordMaker parity, then the
-    # pathological and stress runs. The other gate jobs skip on run_gates=false.
+    name: full suite (default + ci-fst), conformance (release build), WordMaker parity
+    # rust-gates.yml with every job on: lint, build + test (default nextest suite, doctests, conformance), the
+    # ci-fst profile shards and the coverage guard, plus release-extras (the release build, WordMaker parity,
+    # then the pathological and stress runs). A failure here reaches the `report` job below.
     uses: ./.github/workflows/rust-gates.yml
     permissions:
       contents: read
     with:
       nightly: true
-      run_gates: false
+      run_gates: true
+      run_fst: true
+      run_conformance: true
       timeout_minutes: 120
 
   windows:
