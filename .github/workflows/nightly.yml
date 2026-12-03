@@ -100,6 +100,12 @@ jobs:
           cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
           -p pg-foma-backend
           -E 'binary(cascade_fuzz_gate) | binary(cascade_w5_fuzz) | binary(cascade_w6_fuzz) | binary(cascade_w9_fuzz)'
+      - name: Phon-rule edit differential over the conformance grammars (ignored in the merge queue)
+        working-directory: rust
+        run: >-
+          cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
+          --run-ignored only -p pg-foma-backend
+          -E 'binary(fst_oracle) & test(cascade_phon_edit_differential)'
       - name: Upload JUnit report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

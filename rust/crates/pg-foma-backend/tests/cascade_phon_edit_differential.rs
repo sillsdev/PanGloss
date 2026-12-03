@@ -247,7 +247,10 @@ struct Tally {
     shapes: BTreeMap<String, u64>,
     /// Rules edited per shape.
     rules: BTreeMap<String, u64>,
+    units_built: u64,
     edits_run: u64,
+    words_compared: u64,
+    words_timed_out: u64,
     edits_unloadable: u64,
     queries_undecided: u64,
     words_hc_incomplete: u64,
@@ -337,6 +340,7 @@ fn run_unit(unit: &Unit, faults: Faults, stop_on_miss: bool, tally: &mut Tally) 
     let Some(before) = build_side(&unit.flavor, &unit.xml) else {
         return;
     };
+    tally.units_built += 1;
     let mut parsed: HashMap<String, hc::Outcome> = HashMap::new();
     for p in &before.layers.phonology {
         let PhonRuleDef::Rewrite(r) = &before.grammar.prules[p.rule.0 as usize] else {
@@ -370,8 +374,11 @@ fn run_unit(unit: &Unit, faults: Faults, stop_on_miss: bool, tally: &mut Tally) 
                     .or_insert_with(|| hc::parse(&before.morpher, before.grammar, w))
                     .clone();
                 let b = hc::parse(&after.morpher, after.grammar, w);
+                tally.words_compared += 1;
                 if a.status != hc::Status::Complete || b.status != hc::Status::Complete {
                     tally.words_hc_incomplete += 1;
+                    let timed = |o: &hc::Outcome| matches!(&o.status, hc::Status::Incomplete(r) if r.contains("timeout"));
+                    tally.words_timed_out += u64::from(timed(&a) || timed(&b));
                     continue;
                 }
                 if a.multiset == b.multiset {
@@ -481,8 +488,8 @@ fn fuzz_units() -> Vec<Unit> {
     out
 }
 
-/// Fixtures whose cascade build does not finish in test time, as the W6 whole-rule gate skips them.
-const HEAVY: &[&str] = &["ambiguous-disagree-feature-class-bounded-rtl"];
+/// Fixtures whose cascade build does not finish in test time, as the W6 whole-rule gate skips them (its `SPREAD` list in `cascade_fuzz/whole_rule.rs`).
+const HEAVY: &[&str] = &["machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl"];
 
 /// The first words of a fixture's list that its edits are asked about, so one long list cannot set the run's cost.
 const CONFORMANCE_WORDS: usize = 60;
@@ -492,7 +499,7 @@ fn conformance_units() -> Vec<Unit> {
     for fixture in
         pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
     {
-        if HEAVY.iter().any(|h| fixture.label().contains(h)) {
+        if HEAVY.contains(&fixture.label().as_str()) {
             continue;
         }
         let xml = fixture.load_grammar_xml();
@@ -521,29 +528,20 @@ fn conformance_units() -> Vec<Unit> {
     out
 }
 
-fn run_all(faults: Faults, stop_on_miss: bool) -> Tally {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Fuzz,
+    Conformance,
+}
+
+fn run_all(source: Source, faults: Faults, stop_on_miss: bool) -> Tally {
     let mut tally = Tally::default();
-    let only = std::env::var("CASCADE_PHON_EDIT_ONLY").unwrap_or_default();
-    let fuzz = if only == "conformance" {
-        Vec::new()
-    } else {
-        fuzz_units()
+    let units = match source {
+        Source::Fuzz => fuzz_units(),
+        Source::Conformance => conformance_units(),
     };
-    let conf = if only == "fuzz" {
-        Vec::new()
-    } else {
-        conformance_units()
-    };
-    for unit in fuzz.into_iter().chain(conf) {
-        let started = std::time::Instant::now();
-        let edits_before = tally.edits_run;
+    for unit in units {
         run_unit(&unit, faults, stop_on_miss, &mut tally);
-        println!(
-            "unit {} edits {} in {:?}",
-            unit.label,
-            tally.edits_run - edits_before,
-            started.elapsed()
-        );
         if stop_on_miss && !tally.misses().is_empty() {
             break;
         }
@@ -551,60 +549,166 @@ fn run_all(faults: Faults, stop_on_miss: bool) -> Tally {
     tally
 }
 
-/// Changed words every shape must have shown, over every edit. The corpora hold no iterative feature change with a sites layer, and no epenthesis or deletion that is simultaneous with one, because the sites layer exists only for the iterative rules the cascade widens.
-const SHAPE_FLOORS: &[(&str, u64)] = &[
-    ("iterative/deletion/no-sites", 10),
-    ("iterative/deletion/sites", 60),
-    ("iterative/epenthesis/sites", 150),
-    ("iterative/feature-change/no-sites", 1000),
-    ("simultaneous/deletion/no-sites", 40),
-    ("simultaneous/epenthesis/no-sites", 60),
-    ("simultaneous/feature-change/no-sites", 200),
+/// What a source must have shown, per shape: rules edited and changed words over every edit. The corpora hold no iterative feature change with a sites layer, and no simultaneous rule with one, because the sites layer exists only for the iterative rules the cascade widens. Simultaneous deletion and epenthesis come from two or three rules, so a pass there is thin evidence.
+struct Floor {
+    shape: &'static str,
+    rules: u64,
+    words: u64,
+}
+
+const FUZZ_FLOORS: &[Floor] = &[
+    Floor {
+        shape: "iterative/epenthesis/sites",
+        rules: 1,
+        words: 30,
+    },
+    Floor {
+        shape: "iterative/feature-change/no-sites",
+        rules: 30,
+        words: 600,
+    },
+    Floor {
+        shape: "simultaneous/deletion/no-sites",
+        rules: 1,
+        words: 15,
+    },
+    Floor {
+        shape: "simultaneous/feature-change/no-sites",
+        rules: 1,
+        words: 100,
+    },
+];
+const CONFORMANCE_FLOORS: &[Floor] = &[
+    Floor {
+        shape: "iterative/deletion/no-sites",
+        rules: 6,
+        words: 10,
+    },
+    Floor {
+        shape: "iterative/deletion/sites",
+        rules: 8,
+        words: 60,
+    },
+    Floor {
+        shape: "iterative/epenthesis/sites",
+        rules: 9,
+        words: 150,
+    },
+    Floor {
+        shape: "iterative/feature-change/no-sites",
+        rules: 50,
+        words: 500,
+    },
+    Floor {
+        shape: "simultaneous/deletion/no-sites",
+        rules: 1,
+        words: 13,
+    },
+    Floor {
+        shape: "simultaneous/epenthesis/no-sites",
+        rules: 2,
+        words: 60,
+    },
+    Floor {
+        shape: "simultaneous/feature-change/no-sites",
+        rules: 3,
+        words: 25,
+    },
 ];
 
-/// Changed words every edit, read in each direction, must have shown over every shape.
+/// What the run may skip, as a fraction of what it could have compared (in thousandths), so a run that skips everything goes red.
+const MAX_UNLOADABLE_PER_MILLE: u64 = 20;
+const MAX_INCOMPLETE_PER_MILLE: u64 = 20;
+const MAX_UNDECIDED_PER_MILLE: u64 = 40;
+
+/// Changed words every listed edit must have shown over every shape. Narrow and insert read the same pairs backwards, so they carry no floor of their own, and the fuzz corpora hold no reorder that changes a word.
 const EDIT_FLOOR: u64 = 10;
 
 fn report(t: &Tally) {
     println!("changed words per shape {:?}", t.shapes);
     println!(
-        "rules per shape {:?} edits run {} unloadable {} undecided queries {} hc-incomplete words {} unrepresentable {}",
-        t.rules, t.edits_run, t.edits_unloadable, t.queries_undecided, t.words_hc_incomplete, t.words_unrepresentable
+        "units {} rules per shape {:?} edits run {} unloadable {} undecided queries {} words compared {} hc-incomplete {} (timed out {}) unrepresentable {}",
+        t.units_built, t.rules, t.edits_run, t.edits_unloadable, t.queries_undecided, t.words_compared, t.words_hc_incomplete, t.words_timed_out, t.words_unrepresentable
     );
     for ((shape, edit), c) in &t.by {
         println!("  {shape:<40} {edit:<8} changed {}", c.changed);
     }
 }
 
-#[test]
-fn editing_a_phonological_rule_changes_only_words_marked_before_or_after() {
+fn check(source: Source, floors: &[Floor], edits: &[&str], min_units: u64) {
     let start = std::time::Instant::now();
-    let t = run_all(NO_FAULTS, false);
+    let t = run_all(source, NO_FAULTS, false);
     report(&t);
     println!("wall {:?}", start.elapsed());
     let misses = t.misses();
     assert!(misses.is_empty(), "{:?}", &misses[..misses.len().min(10)]);
-    for (shape, floor) in SHAPE_FLOORS {
-        let got = t.shapes.get(*shape).copied().unwrap_or(0);
+    assert!(
+        t.units_built >= min_units,
+        "only {} units built",
+        t.units_built
+    );
+    let attempted = t.edits_run + t.edits_unloadable;
+    assert!(
+        t.edits_unloadable * 1000 <= attempted * MAX_UNLOADABLE_PER_MILLE,
+        "{} of {attempted} edits did not load",
+        t.edits_unloadable
+    );
+    assert!(
+        t.words_hc_incomplete * 1000 <= t.words_compared * MAX_INCOMPLETE_PER_MILLE,
+        "{} of {} words were incomplete in HC ({} timed out)",
+        t.words_hc_incomplete,
+        t.words_compared,
+        t.words_timed_out
+    );
+    assert!(
+        t.queries_undecided * 1000 <= t.edits_run * MAX_UNDECIDED_PER_MILLE,
+        "{} undecided queries over {} edits",
+        t.queries_undecided,
+        t.edits_run
+    );
+    for f in floors {
+        let rules = t.rules.get(f.shape).copied().unwrap_or(0);
+        let words = t.shapes.get(f.shape).copied().unwrap_or(0);
         assert!(
-            got >= *floor,
-            "shape {shape}: {got} changed words, floor {floor}"
+            rules >= f.rules && words >= f.words,
+            "shape {}: {rules} rules (floor {}), {words} changed words (floor {})",
+            f.shape,
+            f.rules,
+            f.words
         );
     }
-    for edit in ["delete", "insert", "widen", "narrow", "rhs", "reorder"] {
+    for edit in edits {
         let got: u64 =
             t.by.iter()
-                .filter(|((_, e), _)| *e == edit)
+                .filter(|((_, e), _)| e == edit)
                 .map(|(_, c)| c.changed)
                 .sum();
         assert!(got >= EDIT_FLOOR, "edit {edit}: {got} changed words");
     }
 }
 
+#[test]
+fn editing_a_fuzz_grammars_rule_changes_only_words_marked_before_or_after() {
+    check(Source::Fuzz, FUZZ_FLOORS, &["delete", "widen", "rhs"], 20);
+}
+
+/// The conformance sweep costs about a minute, so it runs in the nightly workflow (`--run-ignored only`), not in the merge queue.
+#[test]
+#[ignore = "nightly: the conformance sweep"]
+fn editing_a_conformance_grammars_rule_changes_only_words_marked_before_or_after() {
+    check(
+        Source::Conformance,
+        CONFORMANCE_FLOORS,
+        &["delete", "widen", "rhs", "reorder"],
+        60,
+    );
+}
+
 /// Planted: the skip track dropped from the grammar after only.
 #[test]
 fn a_skip_track_missing_from_the_after_run_is_caught() {
     let t = run_all(
+        Source::Fuzz,
         Faults {
             before: MarkFault::None,
             after: MarkFault::NoSkipTrack,
@@ -618,6 +722,7 @@ fn a_skip_track_missing_from_the_after_run_is_caught() {
 #[test]
 fn a_skip_track_missing_from_both_runs_is_caught() {
     let t = run_all(
+        Source::Fuzz,
         Faults {
             before: MarkFault::NoSkipTrack,
             after: MarkFault::NoSkipTrack,
