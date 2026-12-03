@@ -161,7 +161,7 @@ fn two_skipped_optional_nodes_give_every_split() {
     }
 }
 
-/// The same with no phonological features: the widened spellings of the two pairings merge (`generate-two-skipped-featureless.tsv`).
+/// The same with no phonological features: the widened spellings of the two pairings merge (`generate-two-skipped-featureless.tsv`). Known miss, also on main: `aas` lacks `R0` and `PRE+R0` and `asa` lacks `R1` and `PRE+R1`, which hc.dll generates; the merged spellings of a featureless widened node do not reach them (cause not traced; PanGloss #763 tracks the sibling middle-context miss).
 #[test]
 fn featureless_skipped_optional_nodes_merge_their_spellings() {
     let xml = include_str!("data/metathesis-match-order/skipped-two-optional-featureless.xml");
@@ -174,7 +174,7 @@ fn featureless_skipped_optional_nodes_merge_their_spellings() {
     }
 }
 
-/// A rule with a middle context node keeps the clean pairing only: the optional nodes the middle node skipped stay with it, as C# leaves them (`generate-middle-context.tsv`).
+/// A rule with a middle context node keeps the clean pairing only, as main does (`generate-middle-context.tsv`). Known miss, also on main: `asa` gives no parse although hc.dll generates it from `R0` and `R0+PRE`; whether hc.dll's parser finds them is unverified (PanGloss #763).
 #[test]
 fn a_middle_context_node_keeps_the_clean_pairing() {
     let xml = include_str!("data/metathesis-match-order/skipped-middle-context.xml");

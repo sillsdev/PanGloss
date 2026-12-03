@@ -1,6 +1,6 @@
 # hc.dll's own `GenerateWords` on the grammars divergence 132 grades PanGloss against
 
-`observer.cs` (a console project, `observer.csproj`, with `<HintPath>` pointing at the pinned `hc-conformance` driver at
+`observer.cs` (a console project, `observer.csproj`, with `HintPath`s from `$(HcConformanceDir)` (default `~/.cache/pangloss/hc-conformance/d492d100...`) at the pinned `hc-conformance` driver at
 machine `d492d100`) loads a grammar with `XmlLanguageLoader`, and for every lexical entry runs `Morpher.GenerateWords` with no
 affix, with each affix rule, and with each ordered pair of affix rules. A `generate-<grammar>.tsv` row is `root`, `rules`
 (`(root)` for none) and the sorted surfaces joined by `;`; a combination that generates nothing is not printed. This is C#'s
