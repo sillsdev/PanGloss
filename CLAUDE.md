@@ -16,7 +16,7 @@ a fixture may instead record independently justified forward-synthesis expectati
 marked and reported upstream, even when C# currently fails them. `pg_parse::Morpher` (HC-Rust)
 is a **port under test**.
 
-**Exception: confirmed reference defects (owner decision 2026-12-02, #725).** `hc.dll` stays the oracle except on a confirmed reference-defect row: a `sillsdev/machine` issue plus a `reference-defect` row in the conformance suite's `status.yaml`. There PanGloss gives the answer a fixed Machine will give and never reproduces the defect. Each such row is a temporary divergence entry that names the machine issue and is removed when Machine is fixed and the pin moves; a fixture that pins the intended answer must exist before the analysis changes. The conformance harness grades those words against the intended answer in `status.yaml`, not against `hc.dll`'s rows.
+**Exception: confirmed reference defects (owner decision 2026-12-02, #725).** `hc.dll` stays the oracle except on a confirmed reference-defect row: a `sillsdev/machine` issue plus a `reference-defect` row in the conformance suite's `status.yaml`. There PanGloss gives the answer a fixed Machine will give and never reproduces the defect. Each such row is a temporary divergence entry that names the machine issue and is removed when Machine is fixed and the pin moves; a fixture that pins the intended answer must exist before the analysis changes. The conformance gate grades every such word against the row's `intended` answer (`no parse` included, bracketed classes compared as sets of whole members; PROTOCOL.md section 12, fpc ADR 0011), not against `hc.dll`'s rows, and lists each graded row; a `docs/divergences/` entry names the row's test case on a `Reference-defect rows:` line.
 
 **Otherwise HC-Rust must never produce a different parse than C#.** It may be faster or leaner; every such
 efficiency needs an argument for why it cannot change a parse. If you believe the algorithm itself
@@ -184,7 +184,7 @@ fetch on its own. `HC_CONFORMANCE_SUITE=<path>` points every consumer at a local
 check. `pg.ps1` never initializes `machine`; only `rust/tools/run-conformance.sh` needs it (CI checks it
 out). Move the suite pin by editing `conformance.commit` to a full SHA that is on the suite's `main`,
 then running `pwsh rust/tools/conformance.ps1`.
-If the new pin has a `reference-defect` row PanGloss does not yet answer as intended, add it to `PENDING_REFERENCE_DEFECT_ROWS` in `rust/crates/pg-parse/tests/conformance_fixtures_gate.rs`, naming its issue; the fixing PR removes it.
+If the new pin has a `reference-defect` row PanGloss does not yet answer as intended, add it to `PENDING_REFERENCE_DEFECT_ROWS` in `rust/crates/pg-parse/tests/conformance_fixtures_gate.rs`, naming its PanGloss issue; the entry pins PanGloss's exact current wrong answer, so a different wrong answer also fails, and the gate fails on a listed row once PanGloss answers it. The fixing PR removes the entry, adds the fixture ID to `rust/tools/known-conformance-divergences.txt` (PanGloss then differs from `words.yaml`, which the C# driver still grades), and adds the row's case to a divergence entry's `Reference-defect rows:` line. Never add a `pangloss_expectations` row for a word that has a row.
 
 ## Releases
 

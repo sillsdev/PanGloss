@@ -530,7 +530,7 @@ fn wrong_variant_expectations_fail_under_its_named_independent_settings_run() {
         words: words.words.clone(),
     });
 
-    let runs = replay_fixture_runs(&fixture, &words);
+    let runs = replay_fixture_runs(&fixture, &words, &[]);
     assert_eq!(runs.len(), 2);
     assert!(
         runs[0].replay.mismatches.is_empty(),
@@ -684,7 +684,7 @@ fn a_variant_with_no_visible_words_is_not_reported_as_exercised() {
         },
         words: words.words.clone(),
     });
-    let runs = replay_fixture_runs(&fixture, &words);
+    let runs = replay_fixture_runs(&fixture, &words, &[]);
     assert_eq!(runs[0].replay.checked, 1);
     assert!(runs[0].replay.mismatches.is_empty());
     assert_eq!(runs[1].replay.checked, 0);
@@ -1027,7 +1027,7 @@ exceptions:
     ref_type: issue
     affects: engine
     reason: "no parse"
-    intended: "PRE+R0|at+?s, rules [PRE, pd, pr1]"
+    intended: "PRE+R0|at+?s"
   - case: edge-cases/metathesis-skipped-optional-both-pairings
     word: "asa"
     kind: reference-defect
@@ -1035,82 +1035,92 @@ exceptions:
     ref_type: issue
     affects: engine
     reason: "lacks one"
-    intended: "R0|asa, PRE+R0|+?asa and R1|asa"
+    intended: "PRE+R0|+?asa; R0|asa; R1|asa"
   - case: edge-cases/metathesis-swap-then-gap
-    word: "sp"
+    word: "+sp"
     kind: reference-defect
     ref: "sillsdev/machine#649"
     ref_type: issue
     affects: engine
-    reason: "no parse"
-    intended: "R2 (and NU0+R2, whose prefix is a bare boundary)"
+    reason: "the reference parses it"
+    intended: "no parse"
 "#;
-
-fn mismatch(word: &str, got: &str) -> OracleMismatch {
-    OracleMismatch {
-        word: word.to_string(),
-        what: "analysis multiset mismatch vs oracle",
-        got: got.to_string(),
-        expected: "[]".to_string(),
-    }
-}
 
 #[test]
 fn only_word_rows_of_kind_reference_defect_are_read() {
     let rows = parse_reference_defect_rows(STATUS_YAML).unwrap();
     let words: Vec<_> = rows.iter().map(|r| r.word.as_str()).collect();
-    assert_eq!(words, ["ats", "asa", "sp"]);
+    assert_eq!(words, ["ats", "asa", "+sp"]);
 }
 
 #[test]
-fn intended_text_is_graded_only_when_it_is_a_plain_signature_list() {
+fn an_intended_value_is_no_parse_or_signatures_joined_by_semicolon_space() {
+    assert_eq!(intended_multiset("no parse"), Ok(Vec::new()));
     assert_eq!(
-        intended_signatures("PRE+R0|at+?s, rules [PRE, pd, pr1]"),
-        Some(vec!["PRE+R0|at+?s".to_string()])
-    );
-    assert_eq!(
-        intended_signatures("R0|asa, PRE+R0|+?asa and R1|asa"),
-        Some(vec![
-            "R0|asa".to_string(),
+        intended_multiset("PRE+R0|+?asa; R0|asa; R0|asa"),
+        Ok(vec![
             "PRE+R0|+?asa".to_string(),
-            "R1|asa".to_string()
-        ])
+            "R0|asa".to_string(),
+            "R0|asa".to_string()
+        ]),
+        "repeats are kept"
+    );
+    for bad in [
+        "",
+        "R2 (and NU0+R2)",
+        "R0|asa;R1|asa",
+        "R0|asa; ",
+        " R0|asa",
+    ] {
+        assert!(intended_multiset(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn bracketed_classes_in_an_intended_value_compare_as_sets() {
+    assert_eq!(
+        intended_multiset("R0|b[ae]t; R1|[^ba]c"),
+        intended_multiset("R1|[^ab]c; R0|b[ea]t"),
+        "PROTOCOL.md section 4: class members are a set, entries a multiset"
     );
     assert_eq!(
-        intended_signatures("R2 (and NU0+R2, whose prefix is a bare boundary)"),
-        None
+        intended_multiset("R0|b[a(ch)e]t"),
+        intended_multiset("R0|b[(ch)ea]t"),
+        "a multi-character member sorts whole"
+    );
+    assert_ne!(
+        intended_multiset("R0|b[a(ch)]t"),
+        intended_multiset("R0|b[a(hc)]t")
+    );
+    assert_ne!(
+        intended_multiset("R0|b[ae]t"),
+        intended_multiset("R0|b[aei]t")
     );
 }
 
 #[test]
-fn a_reference_defect_row_excuses_exactly_the_intended_answer() {
-    let rows = parse_reference_defect_rows(STATUS_YAML).unwrap();
-    let case = "edge-cases/metathesis-deletion-restores-segment-between-switches";
-    assert!(reference_defect_excuses(
-        &rows,
-        case,
-        &mismatch("ats", r#"["PRE+R0|at+?s"]"#)
-    ));
+fn a_malformed_or_duplicate_reference_defect_row_is_refused() {
+    let row = |extra: &str| {
+        format!(
+            "exceptions:\n  - case: c/x\n    word: w\n    kind: reference-defect\n    ref: r\n{extra}"
+        )
+    };
     assert!(
-        !reference_defect_excuses(&rows, case, &mismatch("ats", r#"["PRE+R0|a+?ts"]"#)),
-        "the reference's own wrong answer is not the intended one"
+        parse_reference_defect_rows(&row("")).is_err(),
+        "no intended"
     );
+    assert!(parse_reference_defect_rows(&row("    intended: \"prose\"\n")).is_err());
+    let ok = row("    intended: \"no parse\"\n");
+    assert_eq!(parse_reference_defect_rows(&ok).unwrap().len(), 1);
+    let twice = format!("{ok}{}", &ok["exceptions:\n".len()..]);
     assert!(
-        !reference_defect_excuses(&rows, case, &mismatch("at+s", r#"["PRE+R0|at+?s"]"#)),
-        "a row covers its own word only"
-    );
-    assert!(
-        !reference_defect_excuses(
-            &rows,
-            "edge-cases/metathesis-swap-then-gap",
-            &mismatch("sp", r#"["R2"]"#)
-        ),
-        "prose that is not a signature list is never graded"
+        parse_reference_defect_rows(&twice).is_err(),
+        "same word twice"
     );
 }
 
 #[test]
-fn a_gradable_row_that_nothing_graded_is_reported() {
+fn a_row_that_nothing_graded_is_reported() {
     let rows = parse_reference_defect_rows(STATUS_YAML).unwrap();
     let replayed: std::collections::BTreeSet<String> = [
         "edge-cases/metathesis-deletion-restores-segment-between-switches",
@@ -1119,15 +1129,67 @@ fn a_gradable_row_that_nothing_graded_is_reported() {
     ]
     .map(String::from)
     .into();
-    // Only `ats` was seen graded (PanGloss gave the intended answer); `asa` was not, so PanGloss gives the reference's row or the row is stale. `sp` is prose, never gradable.
     assert_eq!(
         ungraded_reference_defect_rows(&rows, &[true, false, false], &replayed),
-        ["edge-cases/metathesis-skipped-optional-both-pairings asa"]
+        [
+            "edge-cases/metathesis-skipped-optional-both-pairings asa",
+            "edge-cases/metathesis-swap-then-gap +sp"
+        ],
+        "a `no parse` row is graded like any other"
     );
-    assert!(ungraded_reference_defect_rows(&rows, &[true, true, false], &replayed).is_empty());
+    assert!(ungraded_reference_defect_rows(&rows, &[true; 3], &replayed).is_empty());
     let none: std::collections::BTreeSet<String> = Default::default();
     assert!(
         ungraded_reference_defect_rows(&rows, &[false; 3], &none).is_empty(),
         "a case that was not replayed is not judged"
+    );
+}
+
+#[test]
+fn divergence_docs_and_rows_must_name_the_same_cases() {
+    let rows = parse_reference_defect_rows(STATUS_YAML).unwrap();
+    let doc = |text: &str| vec![("132.md".to_string(), text.to_string())];
+    let all = "Reference-defect rows: `edge-cases/metathesis-deletion-restores-segment-between-switches`, `edge-cases/metathesis-skipped-optional-both-pairings`, `edge-cases/metathesis-swap-then-gap` (sillsdev/machine#649).";
+    assert!(divergence_doc_row_violations(&rows, &[], &doc(all)).is_empty());
+    let missing = divergence_doc_row_violations(
+        &rows,
+        &[],
+        &doc("Reference-defect rows: `edge-cases/metathesis-swap-then-gap`."),
+    );
+    assert_eq!(missing.len(), 2, "{missing:?}");
+    let closed = divergence_doc_row_violations(
+        &rows,
+        &[],
+        &doc(&format!(
+            "{all}\nReference-defect rows: `edge-cases/closed-case`."
+        )),
+    );
+    assert_eq!(closed.len(), 1, "{closed:?}");
+    assert!(closed[0].contains("closed-case"), "{closed:?}");
+    let prose = divergence_doc_row_violations(
+        &rows,
+        &[],
+        &doc(&format!(
+            "{all}\nSee also `edge-cases/other`, mentioned in prose."
+        )),
+    );
+    assert!(prose.is_empty(), "only marker lines count: {prose:?}");
+    let pending = divergence_doc_row_violations(
+        &rows,
+        &["edge-cases/metathesis-swap-then-gap +sp"],
+        &doc("Reference-defect rows: `edge-cases/metathesis-deletion-restores-segment-between-switches`, `edge-cases/metathesis-skipped-optional-both-pairings`."),
+    );
+    assert!(
+        pending.is_empty(),
+        "a pending row needs no entry yet: {pending:?}"
+    );
+    let pending = divergence_doc_row_violations(
+        &rows,
+        &["edge-cases/metathesis-swap-then-gap +sp"],
+        &doc(all),
+    );
+    assert!(
+        pending.is_empty(),
+        "an entry may already name a pending case: {pending:?}"
     );
 }

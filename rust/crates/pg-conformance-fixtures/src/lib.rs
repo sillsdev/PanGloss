@@ -864,7 +864,7 @@ pub fn pangloss_expectation_violations(
         .collect()
 }
 
-/// One `reference-defect` word row of the suite's `status.yaml`: a word the reference gets wrong today, with the answer a fixed reference gives (PROTOCOL.md section 12, `intended`). The owner rule (#725) grades PanGloss on that answer, not on the reference's row.
+/// One `reference-defect` word row of the suite's `status.yaml`: a word the reference gets wrong today, with the answer a fixed reference gives (PROTOCOL.md section 12, `intended`). The owner rule (#725, ADR 0011) grades PanGloss on that answer, not on the reference's row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReferenceDefectRow {
     /// The suite test case, such as `edge-cases/metathesis-swap-then-gap`.
@@ -872,11 +872,41 @@ pub struct ReferenceDefectRow {
     pub word: String,
     /// The `sillsdev/machine` issue or pull request.
     pub reference: String,
-    /// The free-text `intended` field, as written.
+    /// The `intended` field as written: `no parse`, or the sorted signatures joined by `; `.
     pub intended: String,
 }
 
-/// Every `reference-defect` row that names a word and carries `intended`, from `status.yaml` text.
+impl ReferenceDefectRow {
+    /// The `case word` key the gate reports and `PENDING_REFERENCE_DEFECT_ROWS` names.
+    pub fn key(&self) -> String {
+        format!("{} {}", self.case, self.word)
+    }
+
+    /// The intended answer as the comparable multiset a replay produces: empty for `no parse`.
+    pub fn intended_multiset(&self) -> Vec<String> {
+        intended_multiset(&self.intended)
+            .unwrap_or_else(|e| panic!("{}: intended: {e}", self.key()))
+    }
+}
+
+/// The signature multiset a status.yaml `intended` value names (PROTOCOL.md section 12): `no parse` is the empty multiset, anything else is signatures joined by `; `, repeats kept. Bracketed classes are order-normalized so they compare as sets (section 4).
+pub fn intended_multiset(intended: &str) -> Result<Vec<String>, String> {
+    if intended == "no parse" {
+        return Ok(Vec::new());
+    }
+    let parts: Vec<&str> = intended.split("; ").collect();
+    if let Some(bad) = parts
+        .iter()
+        .find(|p| p.is_empty() || p.trim() != **p || !p.contains('|') || p.contains(';'))
+    {
+        return Err(format!(
+            "{bad:?} is not `no parse` or signatures joined by \"; \""
+        ));
+    }
+    Ok(comparable_multiset(&parts))
+}
+
+/// Every `reference-defect` row from `status.yaml` text. Each is a word row with a well-formed `intended` (ADR 0011); a row without one, or naming a word twice, is an error.
 pub fn parse_reference_defect_rows(yaml: &str) -> Result<Vec<ReferenceDefectRow>, String> {
     #[derive(Deserialize)]
     struct Status {
@@ -895,73 +925,119 @@ pub fn parse_reference_defect_rows(yaml: &str) -> Result<Vec<ReferenceDefectRow>
         intended: Option<String>,
     }
     let status: Status = serde_yaml::from_str(yaml).map_err(|e| format!("status.yaml: {e}"))?;
-    Ok(status
+    let mut rows: Vec<ReferenceDefectRow> = Vec::new();
+    for r in status
         .exceptions
         .into_iter()
         .filter(|r| r.kind == "reference-defect")
-        .filter_map(|r| {
-            Some(ReferenceDefectRow {
-                case: r.case,
-                word: r.word?,
-                reference: r.reference,
-                intended: r.intended?,
-            })
-        })
-        .collect())
+    {
+        let row = ReferenceDefectRow {
+            word: r.word.ok_or_else(|| {
+                format!("status.yaml: reference-defect row {} has no word", r.case)
+            })?,
+            intended: r.intended.ok_or_else(|| {
+                format!(
+                    "status.yaml: reference-defect row {} has no `intended`",
+                    r.case
+                )
+            })?,
+            case: r.case,
+            reference: r.reference,
+        };
+        intended_multiset(&row.intended).map_err(|e| format!("status.yaml: {}: {e}", row.key()))?;
+        if rows.iter().any(|o| o.key() == row.key()) {
+            return Err(format!("status.yaml: {} appears twice", row.key()));
+        }
+        rows.push(row);
+    }
+    Ok(rows)
 }
 
-/// The signatures an `intended` text names, when it is a plain list of them: `PRE+R0|at+?s, rules [PRE, pd, pr1]` and `R0|asa, PRE+R0|+?asa and R1|asa` qualify; prose such as `R2 (and NU0+R2)` does not (`None`), and such a word stays with `pangloss_expectations`.
-pub fn intended_signatures(intended: &str) -> Option<Vec<String>> {
-    let head = intended
-        .split_once(", rules [")
-        .map_or(intended, |(head, _)| head);
-    let parts: Vec<String> = head
-        .replace(" and ", ", ")
-        .split(", ")
-        .map(|p| p.trim().to_string())
-        .collect();
-    parts
-        .iter()
-        .all(|p| p.contains('|') && !p.contains(' ') && !p.contains('('))
-        .then_some(parts)
+/// The rows of `rows` that name a word of the test case `case`, for replaying it.
+pub fn rows_for_case<'a>(
+    rows: &'a [ReferenceDefectRow],
+    case: &str,
+) -> Vec<&'a ReferenceDefectRow> {
+    rows.iter().filter(|r| r.case == case).collect()
 }
 
-/// The reference-defect row that grades `mismatch` as the intended answer, as an index into `rows`: the word has a row whose `intended` is a plain signature list that PanGloss's analyses equal, as multisets.
-pub fn reference_defect_row_for(
-    rows: &[ReferenceDefectRow],
-    fixture_id: &str,
-    mismatch: &OracleMismatch,
-) -> Option<usize> {
-    rows.iter().position(|r| {
-        r.case == fixture_id
-            && r.word == mismatch.word
-            && intended_signatures(&r.intended)
-                .is_some_and(|sigs| format!("{:?}", comparable_multiset(&sigs)) == mismatch.got)
-    })
-}
-
-/// Whether a reference-defect row grades `mismatch` as the intended answer.
-pub fn reference_defect_excuses(
-    rows: &[ReferenceDefectRow],
-    fixture_id: &str,
-    mismatch: &OracleMismatch,
-) -> bool {
-    reference_defect_row_for(rows, fixture_id, mismatch).is_some()
-}
-
-/// The gradable rows (plain-signature `intended`) on replayed fixtures that PanGloss did not answer as intended, as `case word` strings: `matched[i]` says row `i` was seen graded. A gradable row whose word shows no mismatch means PanGloss gives the reference's row (the defect) or the reference has been fixed (the row is stale); either way it must not pass silently.
+/// The rows (`case word`) of `rows` on replayed test cases that were never graded on `intended`, where `graded[i]` says row `i` was: the word is missing from the fixture's base words, or is skipped or guess-only there, so nothing compared PanGloss with the intended answer.
 pub fn ungraded_reference_defect_rows(
     rows: &[ReferenceDefectRow],
-    matched: &[bool],
+    graded: &[bool],
     replayed_cases: &std::collections::BTreeSet<String>,
 ) -> Vec<String> {
     rows.iter()
-        .zip(matched)
-        .filter(|(r, m)| {
-            !**m && replayed_cases.contains(&r.case) && intended_signatures(&r.intended).is_some()
-        })
-        .map(|(r, _)| format!("{} {}", r.case, r.word))
+        .zip(graded)
+        .filter(|(r, g)| !**g && replayed_cases.contains(&r.case))
+        .map(|(r, _)| r.key())
         .collect()
+}
+
+/// The marker a `docs/divergences/` entry starts a line with to name the suite test cases whose `reference-defect` rows it records, as backticked ids: ``Reference-defect rows: `edge-cases/x`, `edge-cases/y` (sillsdev/machine#649)``.
+pub const DIVERGENCE_ROW_MARKER: &str = "Reference-defect rows:";
+
+/// Every `docs/divergences/*.md` file as `(file name, text)`.
+pub fn divergence_docs() -> Vec<(String, String)> {
+    let dir = repo_root().join("docs/divergences");
+    let mut docs: Vec<(String, String)> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+        .filter_map(Result::ok)
+        .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
+        .map(|e| {
+            let text = std::fs::read_to_string(e.path())
+                .unwrap_or_else(|err| panic!("{}: {err}", e.path().display()));
+            (e.file_name().to_string_lossy().into_owned(), text)
+        })
+        .collect();
+    docs.sort();
+    docs
+}
+
+/// Where the divergence docs and the suite's `reference-defect` rows disagree: a row whose test case no entry names (a temporary divergence nobody recorded), and a test case an entry names that has no row (the row closed upstream, so the entry's temporary part is done). A row whose key is in `pending` is not yet a divergence (PanGloss still gives the reference's answer), so it needs no entry, though an entry may already name it.
+pub fn divergence_doc_row_violations(
+    rows: &[ReferenceDefectRow],
+    pending: &[&str],
+    docs: &[(String, String)],
+) -> Vec<String> {
+    let mut cited: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for (file, text) in docs {
+        for line in text
+            .lines()
+            .filter(|l| l.starts_with(DIVERGENCE_ROW_MARKER))
+        {
+            for case in line
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .filter(|c| c.contains('/'))
+            {
+                cited
+                    .entry(case.to_string())
+                    .or_default()
+                    .push(file.clone());
+            }
+        }
+    }
+    let row_cases: std::collections::BTreeSet<&str> =
+        rows.iter().map(|r| r.case.as_str()).collect();
+    let required: std::collections::BTreeSet<&str> = rows
+        .iter()
+        .filter(|r| !pending.contains(&r.key().as_str()))
+        .map(|r| r.case.as_str())
+        .collect();
+    let mut violations: Vec<String> = required
+        .iter()
+        .filter(|c| !cited.contains_key(**c))
+        .map(|c| format!("{c}: reference-defect rows, but no docs/divergences entry has a `{DIVERGENCE_ROW_MARKER}` line naming it"))
+        .collect();
+    violations.extend(
+        cited
+            .iter()
+            .filter(|(c, _)| !row_cases.contains(c.as_str()))
+            .map(|(c, files)| format!("{c}: named by {files:?}, but the suite has no reference-defect row for it; the row closed, so remove it from the entry")),
+    );
+    violations
 }
 
 /// The suite's `status.yaml` rows of kind `reference-defect` (empty when the pinned suite has none).
@@ -1822,6 +1898,21 @@ impl WordEntry {
     }
 }
 
+/// The members of a class body: one character, or a parenthesized multi-character segment such as `(ch)`, which stays whole (PROTOCOL.md section 12).
+fn class_members(body: &str) -> Vec<String> {
+    let mut units = Vec::new();
+    let mut rest = body;
+    while let Some(c) = rest.chars().next() {
+        let len = match (c, rest.find(')')) {
+            ('(', Some(close)) => close + 1,
+            _ => c.len_utf8(),
+        };
+        units.push(rest[..len].to_string());
+        rest = &rest[len..];
+    }
+    units
+}
+
 /// Sorts the members of every bracketed class (`[ea]` -> `[ae]`, `[^ea]` -> `[^ae]`) in a signature
 /// entry. HermitCrab renders class members in character-table insertion order, which FieldWorks
 /// fills from an unordered collection, so member order is not part of the shape
@@ -1842,11 +1933,11 @@ pub fn normalize_class_order(signature: &str) -> String {
             Some(members) => ("^", members),
             None => ("", inner),
         };
-        let mut chars: Vec<char> = members.chars().collect();
-        chars.sort_unstable();
+        let mut units = class_members(members);
+        units.sort_unstable();
         out.push_str(&rest[..=open]);
         out.push_str(negation);
-        out.extend(chars);
+        out.extend(units);
         out.push(']');
         rest = &after[close + 1..];
     }
@@ -1929,6 +2020,8 @@ pub struct OracleMismatch {
 pub struct OracleReplay {
     pub checked: usize,
     pub mismatches: Vec<OracleMismatch>,
+    /// Words compared with a `reference-defect` row's `intended` answer instead of the fixture's expected rows.
+    pub graded: Vec<String>,
 }
 
 /// One independently evaluated run for a fixture. `is_base` marks the only run included in the
@@ -1942,12 +2035,19 @@ pub struct NamedOracleReplay {
 
 /// Replay the base run and every declared settings variant. Each grammar is freshly loaded from
 /// `grammar.xml`; the variant does not inherit the base run's `morpher:` settings.
-pub fn replay_fixture_runs(fixture: &FixtureRef, words_yaml: &WordsYaml) -> Vec<NamedOracleReplay> {
+///
+/// `rows` are the suite's `reference-defect` rows for this test case; the base run grades each of their words on `intended` (the variants never do: a variant's settings can change a word's answer).
+pub fn replay_fixture_runs(
+    fixture: &FixtureRef,
+    words_yaml: &WordsYaml,
+    rows: &[&ReferenceDefectRow],
+) -> Vec<NamedOracleReplay> {
     let mut runs = Vec::with_capacity(1 + words_yaml.variants.len());
     let run = |name: String, words: &WordsYaml, is_base: bool| {
         let grammar = fixture.load_grammar_with_settings(&words.morpher);
         let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
-        let mut replay = replay_against_oracle(words, &morpher);
+        let mut replay =
+            replay_against_oracle_graded(words, &morpher, if is_base { rows } else { &[] });
         if replay.checked == 0 {
             replay.mismatches.push(OracleMismatch {
                 word: "<run>".to_string(),
@@ -1990,6 +2090,15 @@ pub fn replay_fixture_runs(fixture: &FixtureRef, words_yaml: &WordsYaml) -> Vec<
 /// already joins, called directly here rather than reparsed out of the joined string, so this
 /// cannot drift from what `signature()`/`expected_signature()` report.
 pub fn replay_against_oracle(words_yaml: &WordsYaml, morpher: &pg_parse::Morpher) -> OracleReplay {
+    replay_against_oracle_graded(words_yaml, morpher, &[])
+}
+
+/// [`replay_against_oracle`] with the suite's `reference-defect` rows applied: a word a row names is compared with the row's `intended` multiset (`no parse` is the empty one), not with the fixture's expected rows, and is listed in [`OracleReplay::graded`] (ADR 0011). A graded word the engine answers as the reference does is a mismatch like any other.
+pub fn replay_against_oracle_graded(
+    words_yaml: &WordsYaml,
+    morpher: &pg_parse::Morpher,
+    rows: &[&ReferenceDefectRow],
+) -> OracleReplay {
     let mut replay = OracleReplay::default();
     for unapplied in words_yaml.morpher.unapplied(morpher) {
         replay.mismatches.push(OracleMismatch {
@@ -2040,12 +2149,24 @@ pub fn replay_against_oracle(words_yaml: &WordsYaml, morpher: &pg_parse::Morpher
         }
         // See this function's doc comment: multiset, not joined-string, comparison.
         let got_multiset = comparable_multiset(&pg_parse::result_multiset(&outcome.analyses));
-        let expected_multiset = comparable_multiset(&w.expected_multiset());
+        let defect: Option<&&ReferenceDefectRow> = rows.iter().find(|r| r.word == w.word);
+        if defect.is_some() {
+            replay.graded.push(w.word.clone());
+        }
+        let expected_multiset = match defect {
+            Some(row) => row.intended_multiset(),
+            None => comparable_multiset(&w.expected_multiset()),
+        };
         if got_multiset != expected_multiset {
             replay.mismatches.push(OracleMismatch {
                 word: w.word.clone(),
-                what: "analysis multiset mismatch vs oracle (HC-Rust must reproduce the oracle's \
-                       exact derivation count per entry, not only its set of distinct analyses)",
+                what: if defect.is_some() {
+                    "analysis multiset mismatch vs the status.yaml `intended` answer of a \
+                     reference-defect row (HC-Rust must give the fixed answer, not the reference's)"
+                } else {
+                    "analysis multiset mismatch vs oracle (HC-Rust must reproduce the oracle's \
+                     exact derivation count per entry, not only its set of distinct analyses)"
+                },
                 got: format!("{got_multiset:?}"),
                 expected: format!("{expected_multiset:?}"),
             });

@@ -2,6 +2,7 @@
 
 Kind: behavioural (PanGloss is correct; hc.dll has a C# defect).
 Status: temporary-permanent: remove when sillsdev/machine#619 lands and the oracle pin moves. Then delete this entry, the `forward-synthesis` marker in the staged fixture and its `oracle-conformance-known-divergences.json` row. Issue #162 (ledger rows 122 and 123).
+Reference-defect rows: `edge-cases/metathesis-middle-context-emptied-edges` (`tps`, `tp+s`, `t+ps`; sillsdev/machine#619). The gate grades those words on the rows' `intended` answer, not hc.dll's `expect_fail`; delete this line when the rows close.
 
 ## Decision
 
@@ -23,4 +24,4 @@ Until the fix lands PanGloss gives a parse hc.dll does not: `kita` -> `TIKA|kita
 
 C# replay on `hc.dll` (machine `4d9b454d`, `hc-conformance` self-check) of `conformance-staging/edge-cases/metathesis-middle-context`: `kita` has exactly one analysis (`KITA|kita`), `tika` none. The fixture now records the forward-synthesis answer (`# oracle-provenance: forward-synthesis`) and is listed in `rust/tools/oracle-conformance-known-divergences.json` as an exact reviewed mismatch. Unit pin `pg-rules/tests/metathesis_gate.rs::metathesis_middle_context_node_round_trips`.
 
-Second replay (2026-11-26, PanGloss #388, closed as a duplicate of this entry): in `conformance/edge-cases/metathesis-middle-context-emptied-edges` (rule `s p t -> t p s`, a deletion, two prefixes) hc.dll at Machine `ba6dfa106` gives no parse for `tps`, `tp+s` and `t+ps`: the trace shows `pr0`'s analysis matching nothing on `tps`, because the rebuilt pattern looks for adjacent switches. PanGloss parses all three (`R0+PR0+PR1` and `R2+PR0+PR1`). The suite rows are hc.dll's (`expect_fail`), and the three PanGloss parses are `pangloss_expectations` of `edge-cases/metathesis-middle-context-emptied-edges`. The suite carries both fixtures (fieldworks-parser-conformance c406cf9 and 0b7db29), with controls `psaa` and `p+t`.
+Second replay (2026-11-26, PanGloss #388, closed as a duplicate of this entry): in `conformance/edge-cases/metathesis-middle-context-emptied-edges` (rule `s p t -> t p s`, a deletion, two prefixes) hc.dll at Machine `ba6dfa106` gives no parse for `tps`, `tp+s` and `t+ps`: the trace shows `pr0`'s analysis matching nothing on `tps`, because the rebuilt pattern looks for adjacent switches. PanGloss parses all three (`R0+PR0+PR1` and `R2+PR0+PR1`). The suite rows are hc.dll's (`expect_fail`), and the gate grades the three words on the `reference-defect` rows' `intended` answer (the two parses). The suite carries both fixtures (fieldworks-parser-conformance c406cf9 and 0b7db29), with controls `psaa` and `p+t`.

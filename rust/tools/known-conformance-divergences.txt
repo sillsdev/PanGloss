@@ -19,29 +19,28 @@ edge-cases/simultaneous-epenthesis-cascade
 # edge-cases/metathesis-deletion-restores-segment-between-switches -- (from fpc #50). Its words.yaml records `ats`, `at+s`, `atsa` and `at+sa` as
 # expect_fail: the founding oracle cannot parse them (sillsdev/machine#649), and PanGloss pairs only
 # the nodes the switches consumed, so it parses each as `PRE+R0` or `PRE+R2`. Planned difference:
-# docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md; the gate's per-word record is `pangloss_expectations` in
-# oracle-conformance-known-divergences.json.
+# docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md; the cargo gate grades them on the suite's `reference-defect` rows (`intended`), which the C# driver cannot, so this ID stays here.
 edge-cases/metathesis-deletion-restores-segment-between-switches
 
 # edge-cases/metathesis-boundary-right-to-left-prefix -- the words `ts`, `+ts`, `t+s`, `gf` and `+gf`: a right-to-left
 # swap across a prefix or suffix boundary. hc.dll hands the skipped boundary to the first switch matched and moves
 # it ahead of the swap (`+?ts`); PanGloss keeps the boundary between the switches (`t+?s`), the answer a fixed Machine
 # gives (sillsdev/machine#649, #725). Planned difference: docs/divergences/137-rtl-metathesis-synthesis-boundary-between-switches.md;
-# the gate's per-word record is `pangloss_expectations` in oracle-conformance-known-divergences.json.
+# the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
 edge-cases/metathesis-boundary-right-to-left-prefix
 
 # edge-cases/metathesis-boundary-context-left-right-to-left -- the words `ats`, `at+s` and `a+ts`: a right-to-left swap
 # after a context node. hc.dll gives the skipped boundary between the context and the earlier switch to that switch's
 # group and moves it behind the swap (`at+?s`); PanGloss leaves it ahead of the pair (`a+?ts`), the answer a fixed Machine
 # and hc.dll's left-to-right control give (sillsdev/machine#649, #725). Planned difference: docs/divergences/137-rtl-metathesis-synthesis-boundary-between-switches.md;
-# the gate's per-word record is `pangloss_expectations` in oracle-conformance-known-divergences.json.
+# the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
 edge-cases/metathesis-boundary-context-left-right-to-left
 
 # edge-cases/metathesis-middle-context-boundary-right-to-left -- the words `tps` and `tp+s`: a right-to-left swap with a
 # boundary between the middle context node and the later switch. hc.dll drops the middle context (machine#619) and hands
 # the skipped boundary to the later switch's group (machine#649), so it gives no parse to any swapped word; PanGloss keeps
 # the boundary in place (`tp+?s`), the answer a fixed Machine gives (#769). Planned difference:
-# docs/divergences/137-rtl-metathesis-synthesis-boundary-between-switches.md; graded on the suite's `reference-defect` rows.
+# docs/divergences/137-rtl-metathesis-synthesis-boundary-between-switches.md; graded on the suite's `reference-defect` rows (`intended`); the C# driver cannot, so this fixture ID stays here.
 edge-cases/metathesis-middle-context-boundary-right-to-left
 
 # staging:edge-cases/family-blocked-generation -- hc.dll reports B twice for `aat` (the plain lookup of B and the
@@ -56,30 +55,31 @@ staging:edge-cases/family-blocked-generation
 # hc.dll's deletion analysis restores an optional node between a metathesis rule's switches and pairs it with one,
 # so the swap is never undone and there is no parse (sillsdev/machine#649); PanGloss also keeps the clean pairing of the switches and
 # parses them. Planned difference: docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md;
-# the gate's per-word record is `pangloss_expectations` in oracle-conformance-known-divergences.json.
+# the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
 edge-cases/metathesis-swap-then-gap
 
 # edge-cases/metathesis-middle-context-emptied-edges -- (PanGloss #388.) `tps tp+s t+ps`: hc.dll's
 # AnalysisMetathesisRuleSpec drops the middle context of `s p t -> t p s`, so it cannot undo the swap and has no
 # parse (sillsdev/machine#619); PanGloss keeps the middle and parses them. Planned difference:
-# docs/divergences/127-metathesis-analysis-drops-the-middle-context.md; the gate's per-word record is
-# `pangloss_expectations` in oracle-conformance-known-divergences.json.
+# docs/divergences/127-metathesis-analysis-drops-the-middle-context.md; the cargo gate grades them on the suite's
+# `reference-defect` rows (`intended`), which the C# driver cannot, so this ID stays here.
 edge-cases/metathesis-middle-context-emptied-edges
 
 # edge-cases/metathesis-middle-context-restored-optional -- the words `asa` and `+asa` (PanGloss #763): hc.dll's analysis of `s t a -> a t s` joins the optional `p` that `pd` restores next to the right switch to that switch and pairs it with the left one, so it cannot undo the swap and has no parse
 # (sillsdev/machine#649; the suite rows are empty and status.yaml records `R0|asa`, `PRE+R0|+?asa` as the intended answers). PanGloss lets the middle node match the restored optional `t` and gives them. Planned difference:
 # docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md.
+# The cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
 edge-cases/metathesis-middle-context-restored-optional
 
 # edge-cases/metathesis-skipped-optional-both-pairings and its -rtl sibling -- (from fpc #110, pinned by this bump). Owner-approved deliberate divergence: #614 landed 2026-12-02 23:13 by owner decision (grammars-rig/OWNER-DECISIONS.md:167, PanGloss #392 decided as A). The suite rows are the reference's
 # (sillsdev/machine#649 keeps one pairing of a skipped optional node) and status.yaml records the extra analyses as the intended answer; PanGloss
 # reports both pairings on purpose (#392). Planned difference: docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md;
-# the gate's per-word record is `pangloss_expectations` in oracle-conformance-known-divergences.json.
+# the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
 edge-cases/metathesis-skipped-optional-both-pairings
 edge-cases/metathesis-skipped-optional-both-pairings-rtl
 
 # edge-cases/metathesis-deletion-restores-segment-between-switches-rtl -- the words `ats`, `atsa`, `at+s`, `at+sa`, `a+ts` and `a+tsa`: hc.dll hands the skipped boundary between the
 # switches to the first switch matched and moves it ahead of the swap; PanGloss keeps it between the switches, the answer a fixed Machine gives
 # (sillsdev/machine#649, #725). Planned difference: docs/divergences/137-rtl-metathesis-synthesis-boundary-between-switches.md;
-# the gate's per-word record is `pangloss_expectations` in oracle-conformance-known-divergences.json.
+# the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
 edge-cases/metathesis-deletion-restores-segment-between-switches-rtl
