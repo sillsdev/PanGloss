@@ -67,6 +67,25 @@ impl NfaLayer {
         fault: MarkFault,
         meter: &mut BuildMeter,
     ) -> Result<Option<NfaLayer>, BuildRefused> {
+        self.build_marked(mark, fault, false, meter)
+    }
+
+    /// The identity on the inputs of the paths that cross a changing arc, or `None` when no arc changes: the strings this layer could fire on.
+    pub fn firing_inputs(&self, meter: &mut BuildMeter) -> Result<Option<NfaLayer>, BuildRefused> {
+        let mark = LayerMark {
+            tag: &|_| false,
+            changes: true,
+        };
+        self.build_marked(&mark, MarkFault::None, true, meter)
+    }
+
+    fn build_marked(
+        &self,
+        mark: &LayerMark<'_>,
+        fault: MarkFault,
+        only_skip: bool,
+        meter: &mut BuildMeter,
+    ) -> Result<Option<NfaLayer>, BuildRefused> {
         let any = self
             .arcs
             .iter()
@@ -76,7 +95,7 @@ impl NfaLayer {
         }
         let n = self.states.len() as StateId;
         // Track 0 fires, track 1 (phonological layers) skips; copy `c` of track `t` starts at `(2 * t + c) * n`.
-        let skip = mark.changes && fault != MarkFault::NoSkipTrack;
+        let skip = mark.changes && fault != MarkFault::NoSkipTrack && !only_skip;
         let tracks: u32 = if skip { 2 } else { 1 };
         let mut b = NfaBuilder::new("marked", self.universe, meter);
         for _ in 0..tracks {
@@ -120,7 +139,7 @@ impl NfaLayer {
                             None => cut.input,
                         };
                         let output = match (t, input) {
-                            (0, _) => a.output,
+                            (0, _) if !only_skip => a.output,
                             (_, Input::Eps) => Output::Eps,
                             _ => Output::Same,
                         };

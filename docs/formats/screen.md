@@ -175,7 +175,7 @@ carries the containment on closure-row strings; a change that narrows a layer be
 case outside it, a deleting rule beside partial rules that re-spell the deleted material, answers `undecided` for every
 phonological query of the grammar (`construct.phonology-deletion-with-partial-rules`). A rule with no layer (not modelled) is
 `construct.phonology-rule-not-modelled`. Precision is the cost: a word is `maybe` for each rule whose environment the word
-can meet, fired or not. A rule moved or reordered needs both rules named (the rest of a change is the changed objects).
+can meet, fired or not. A rule the layer builds without its environments (iterative epenthesis, iterative deletion) is restricted to the inputs where the rule's own one-pass net first changes something, since the first application of a rewrite checks its environment on the unchanged input (#774). A rule moved or reordered needs both rules named (the rest of a change is the changed objects).
 
 The summary gains `queries`, an object keyed by query name (names are unique): each value holds `status`, `code` (when refused),
 `expands` (`roots`, `rules`, `phonRules`, `layers`: what the query marked), `members` (one `{kind, id, status, code?, matched}` per

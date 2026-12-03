@@ -168,7 +168,7 @@ fn run(dir: &Path, label: &str, snapshot: &Value, case: &Case) -> Run {
 }
 
 /// Every word whose parse differs between the runs, which must be `maybe` for the query in at least one of them.
-fn check(case: &Case, expect_followed: bool) {
+fn check(case: &Case, expect_followed: bool) -> (Run, Run) {
     let dir = tempfile::tempdir().unwrap();
     let mut before = base_snapshot(dir.path(), case.kind);
     (case.setup)(&mut before);
@@ -204,6 +204,7 @@ fn check(case: &Case, expect_followed: bool) {
             b.parses[i]
         );
     }
+    (a, b)
 }
 
 #[test]
@@ -465,4 +466,47 @@ fn widening_a_phonological_rule_marks_the_words_it_now_fires_on() {
         }),
         true,
     );
+}
+
+/// `Voicing` rebuilt as an iterative epenthesis, `0 -> d / V _ t`: the layer is built without the environment, yet only a word with an `a` before a `t` is a site.
+fn epenthesis_setup(s: &mut Value) {
+    push_entry(s, entry(0x500, "at", "stem", &[], false, stem(0x500)));
+    push_entry(s, entry(0x600, "ta", "stem", &[], false, stem(0x600)));
+    let rule = &mut s["phonology"]["rules"][0];
+    let focus = rule["structuralDescription"][0].take();
+    rule["structuralDescription"] = json!([]);
+    rule["rightHandSides"][0]["rightContext"] = focus;
+}
+
+/// Deleting an iterative epenthesis rule with an environment marks the words that have a site and leaves the others `no` in both runs, though the layer is the environment-free relation.
+#[test]
+fn an_epenthesis_rule_marks_only_the_words_with_a_site() {
+    let (a, b) = check(
+        &Case {
+            name: "delete-epenthesis",
+            kind: "phon-rule",
+            id: g(VOICING),
+            setup: |s| {
+                epenthesis_setup(s);
+            },
+            edit: |s| {
+                s["phonology"]["rules"] = json!([]);
+            },
+            words: &["at", "adt", "ta", "da"],
+        },
+        true,
+    );
+    for run in [&a, &b] {
+        let answers: Vec<&str> = run
+            .rows
+            .iter()
+            .map(|r| r["queries"]["q"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            answers[2..],
+            ["no", "no"],
+            "ta and da have no site: {answers:?} {}",
+            run.summary["queries"]["q"]
+        );
+    }
 }

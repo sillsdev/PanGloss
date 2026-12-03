@@ -506,19 +506,16 @@ struct Projection {
 
 impl Projection {
     fn new(c: &Corpus, spec: &MarkSpec) -> Self {
-        let layers = c
-            .layers
-            .layers
-            .iter()
-            .enumerate()
-            .map(|(i, l)| {
-                if spec.changed_layers.contains(&i) {
-                    tagged_changes(l)
-                } else {
-                    l.clone()
-                }
-            })
-            .collect();
+        let mut layers = Vec::new();
+        for (i, l) in c.layers.layers.iter().enumerate() {
+            if spec.changed_layers.contains(&i) {
+                // a rule built without its environments reads only the inputs where its first site is
+                layers.extend(l.sites().cloned());
+                layers.push(tagged_changes(l));
+            } else {
+                layers.push(l.clone());
+            }
+        }
         Projection {
             layers,
             spec: spec.clone(),

@@ -299,9 +299,21 @@ pub struct NfaLayer {
     states: Vec<NState>,
     arcs: Vec<TableArc>,
     has_edits: bool,
+    /// The identity on the inputs where this phonological layer could first fire, when its environments were dropped from the net; a query restricts its marked copy to them.
+    sites: Option<std::sync::Arc<NfaLayer>>,
 }
 
 impl NfaLayer {
+    /// This layer with the identity layer of the inputs a query may mark attached.
+    pub fn with_sites(mut self, sites: NfaLayer) -> Self {
+        self.sites = Some(std::sync::Arc::new(sites));
+        self
+    }
+
+    pub fn sites(&self) -> Option<&NfaLayer> {
+        self.sites.as_deref()
+    }
+
     pub fn universe(&self) -> u32 {
         self.universe
     }
@@ -538,6 +550,7 @@ impl<'m> NfaBuilder<'m> {
                 states: Vec::new(),
                 arcs: Vec::new(),
                 has_edits: false,
+                sites: None,
             },
             meter,
             name: name.to_string(),

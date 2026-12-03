@@ -28,6 +28,7 @@ use pg_grammar::model::{
 use super::refusal::{construct, BuildError, Refusal};
 use crate::admission::meter::Meter;
 use crate::cascade_parts::{CascadeParts, PrivateRow};
+use crate::lower::is_free_insertion_rule;
 use crate::replace::PhonologyLoweringError;
 
 const PUA_BASE: u32 = 0xE000;
@@ -84,6 +85,19 @@ fn widened(r: &RewriteRuleDef) -> RewriteRuleDef {
     w
 }
 
+/// Whether the layer is built from the rule without its environments (iterative epenthesis, iterative deletion) that the rule has.
+fn dropped_environments(r: &RewriteRuleDef) -> bool {
+    let has_env = r
+        .subrules
+        .iter()
+        .any(|s| s.left_env.is_some() || s.right_env.is_some());
+    let iterative = r.mode == RewriteMode::Iterative;
+    let epenthesis = is_free_insertion_rule(r);
+    let deletion =
+        iterative && !r.lhs.nodes.is_empty() && r.subrules.iter().any(|s| s.rhs.nodes.is_empty());
+    has_env && (epenthesis || deletion)
+}
+
 fn lowering_refusal(e: &PhonologyLoweringError) -> BuildError {
     BuildError::Refused(Refusal::new(construct::PHONOLOGY_SHAPE, e.to_string()))
 }
@@ -102,6 +116,8 @@ pub struct PhonNets {
     pub order: Vec<(usize, String, usize)>,
     /// Extra tokens after the table's.
     pub(crate) private: Vec<PrivateRow>,
+    /// For each net, the rule's one-pass relation with its environments kept, when its layer was built without them.
+    sites: Vec<Option<Fsm>>,
 }
 
 impl PhonNets {
@@ -193,6 +209,16 @@ pub fn compile_nets(g: &Grammar, units: u64) -> Result<Option<PhonNets>, BuildEr
         )));
     }
     let private = parts.private_rows(g);
+    // A separate meter: a rule whose site net does not fit keeps its wide layer.
+    let site_meter = Meter::within(units);
+    let sites = list
+        .iter()
+        .map(|(_, _, r)| {
+            dropped_environments(r)
+                .then(|| parts.site_net(&opts, g, &synthesis_view(r), &site_meter))
+                .flatten()
+        })
+        .collect();
     let order = list
         .iter()
         .map(|(s, p, r)| (*s, r.xml_id.clone(), *p))
@@ -201,6 +227,7 @@ pub fn compile_nets(g: &Grammar, units: u64) -> Result<Option<PhonNets>, BuildEr
         parts,
         order,
         private,
+        sites,
     }))
 }
 
@@ -230,8 +257,8 @@ fn read_net(
         if s.number <= IDENTITY {
             continue;
         }
-        // The replace compiler's unchanged-insertion marker stays in sigma after its arcs are erased.
-        if s.symbol == "@PG_OPTIONAL_INSERTION@" {
+        // The replace compiler's insertion markers stay in sigma after their arcs are erased.
+        if s.symbol == "@PG_OPTIONAL_INSERTION@" || s.symbol.starts_with("@PG_INSERTION_") {
             scratch.insert(s.number);
             continue;
         }
@@ -317,6 +344,68 @@ fn read_net(
     Ok(sk)
 }
 
+fn assemble(
+    name: &str,
+    universe: u32,
+    pending: &[TokenSet],
+    sk: &Skeleton,
+    wrap: bool,
+    meter: &mut BuildMeter,
+) -> Result<NfaLayer, BuildRefused> {
+    let mut b = NfaBuilder::new(name, universe, meter);
+    for set in pending {
+        b.add_set(set.clone())?;
+    }
+    for &f in &sk.finals {
+        b.add_state(f)?;
+    }
+    let mut start = sk.start as u32;
+    if wrap {
+        let all = b.add_set(TokenSet::from_tokens(
+            universe,
+            &(0..universe).collect::<Vec<_>>(),
+        ))?;
+        let s = b.add_state(true)?;
+        b.add_arc(s, Input::Class(all), Output::Same, s, &[], 0, 0)?;
+        for (from, i, o, to) in &sk.arcs {
+            if *from == sk.start {
+                b.add_arc(s, *i, *o, *to as u32, &[], 0, 0)?;
+            }
+        }
+        start = s;
+    }
+    b.set_start(start);
+    for (from, i, o, to) in &sk.arcs {
+        b.add_arc(*from as u32, *i, *o, *to as u32, &[], 0, 0)?;
+    }
+    Ok(b.finish())
+}
+
+/// The identity on the inputs where the rule's one-pass net changes something; `None` when the net changes nothing.
+fn site_layer(
+    net: &Fsm,
+    rule: &str,
+    tokens: u32,
+    universe: u32,
+    name: &str,
+    meter: &mut BuildMeter,
+) -> Result<Option<NfaLayer>, BuildError> {
+    let mut pending: Vec<TokenSet> = Vec::new();
+    let sk = read_net(net, rule, tokens, universe, &mut |s| {
+        pending.push(s);
+        Ok(pending.len() as u32 - 1)
+    })?;
+    let one_pass = assemble(
+        &format!("{name} sites"),
+        universe,
+        &pending,
+        &sk,
+        false,
+        meter,
+    )?;
+    Ok(one_pass.firing_inputs(meter)?)
+}
+
 /// One layer per net, each checked for the identity from its start state.
 pub fn layers(
     g: &Grammar,
@@ -335,34 +424,8 @@ pub fn layers(
             pending.push(s);
             Ok(pending.len() as u32 - 1)
         })?;
-        let build = |wrap: bool, meter: &mut BuildMeter| -> Result<NfaLayer, BuildRefused> {
-            let mut b = NfaBuilder::new(&name, universe, meter);
-            for set in &pending {
-                b.add_set(set.clone())?;
-            }
-            for &f in &sk.finals {
-                b.add_state(f)?;
-            }
-            let mut start = sk.start as u32;
-            if wrap {
-                let all = b.add_set(TokenSet::from_tokens(
-                    universe,
-                    &(0..universe).collect::<Vec<_>>(),
-                ))?;
-                let s = b.add_state(true)?;
-                b.add_arc(s, Input::Class(all), Output::Same, s, &[], 0, 0)?;
-                for (from, i, o, to) in &sk.arcs {
-                    if *from == sk.start {
-                        b.add_arc(s, *i, *o, *to as u32, &[], 0, 0)?;
-                    }
-                }
-                start = s;
-            }
-            b.set_start(start);
-            for (from, i, o, to) in &sk.arcs {
-                b.add_arc(*from as u32, *i, *o, *to as u32, &[], 0, 0)?;
-            }
-            Ok(b.finish())
+        let build = |wrap: bool, meter: &mut BuildMeter| {
+            assemble(&name, universe, &pending, &sk, wrap, meter)
         };
         let mut layer = build(false, meter)?;
         let mut wrapped = false;
@@ -371,6 +434,15 @@ pub fn layers(
             layer = build(true, meter)?;
             wrapped = true;
             debug_assert!(start_is_identity_loop(&layer, universe));
+        }
+        if let Some(net) = &nets.sites[k] {
+            // Site layers have their own build meter and never refuse the cascade: a rule whose site layer does not fit keeps its wide layer.
+            let mut site_meter = BuildMeter::default_limits();
+            if let Ok(Some(sites)) =
+                site_layer(net, &r.xml_id, tokens, universe, &name, &mut site_meter)
+            {
+                layer = layer.with_sites(sites);
+            }
         }
         out.push(PhonLayer {
             stratum,
