@@ -35,13 +35,8 @@ pub enum InteriorKind {
     InsertContext,
     /// Some part of the left-hand side is not copied (and the copies are otherwise in order).
     Truncation,
-    /// A part copied more than once, the parts first copied in order and all of them copied, but
-    /// not around one faithful run of the parts (see [`RedupEdges`]): a copy between them.
+    /// A part copied more than once that is not an edge shape (see [`RedupEdges`]): Recipe T models it.
     Reduplication,
-    /// A part copied more than once and the parts first copied out of order.
-    ReduplicationReordered,
-    /// A part copied more than once and some part never copied.
-    ReduplicationDropped,
     /// Infix, reordering or no copy at all.
     Other,
 }
@@ -182,21 +177,7 @@ fn redup_or(a: &AffixAllomorphDef) -> AlloShape {
     if !repeated {
         return AlloShape::Interior(InteriorKind::Other);
     }
-    let mut firsts: Vec<u16> = Vec::new();
-    for x in &a.rhs {
-        if let OutputAction::Copy(PartRef::Input(k)) = x {
-            if !firsts.contains(k) {
-                firsts.push(*k);
-            }
-        }
-    }
-    AlloShape::Interior(if !firsts.windows(2).all(|w| w[0] < w[1]) {
-        InteriorKind::ReduplicationReordered
-    } else if (0..a.lhs.len() as u16).any(|k| !firsts.contains(&k)) {
-        InteriorKind::ReduplicationDropped
-    } else {
-        InteriorKind::Reduplication
-    })
+    AlloShape::Interior(InteriorKind::Reduplication)
 }
 
 pub fn classify(a: &AffixAllomorphDef) -> AlloShape {

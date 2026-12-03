@@ -292,13 +292,18 @@ fn truth_of(g: &Grammar, spec: &GateSpec, t: &Truth) -> bool {
     root_hit || rule_hit || phon_hit || (spec.compound && t.compound)
 }
 
+/// The seeds every corpus run covers; the compounding corpora come after them.
+fn base_seeds() -> u64 {
+    std::env::var("CASCADE_QUERY_SEEDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(24)
+}
+
 fn corpora() -> &'static Vec<Corpus> {
     static CORPORA: OnceLock<Vec<Corpus>> = OnceLock::new();
     CORPORA.get_or_init(|| {
-        let seeds: u64 = std::env::var("CASCADE_QUERY_SEEDS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(24);
+        let seeds = base_seeds();
         let started = std::time::Instant::now();
         let mut out = Vec::new();
         let compounding = (seeds..600)
@@ -473,6 +478,9 @@ struct Tally {
 
 type Mutate = dyn Fn(&GateSpec, &mut MarkSpec);
 
+/// How long one corpus waits on the unreduced projection in all: a few grammars take 0.4 s on each word of each query.
+const REFEREE_ALLOWANCE: std::time::Duration = std::time::Duration::from_secs(6);
+
 /// Runs the projection on its own thread: the unreduced product of a few grammars does not finish, so a word that takes too long switches the reference off for that query.
 struct Referee {
     ask: Option<std::sync::mpsc::Sender<Vec<Token>>>,
@@ -502,10 +510,25 @@ impl Referee {
         }
     }
 
-    fn ask(&mut self, word: &[Token]) -> Option<bool> {
+    /// The projection's answer, or `None` once `spent`, the time this corpus has waited on the reference, passes [`REFEREE_ALLOWANCE`].
+    fn ask(
+        &mut self,
+        word: &[Token],
+        spent: &mut std::time::Duration,
+        strict: bool,
+    ) -> Option<bool> {
+        if !strict && *spent > REFEREE_ALLOWANCE {
+            self.ask = None;
+        }
         let sender = self.ask.as_ref()?;
         sender.send(word.to_vec()).ok()?;
-        match self.reply.recv_timeout(std::time::Duration::from_secs(2)) {
+        let asked = std::time::Instant::now();
+        let wait = if strict { 120 } else { 2 };
+        let reply = self
+            .reply
+            .recv_timeout(std::time::Duration::from_secs(wait));
+        *spent += asked.elapsed();
+        match reply {
             Ok(answer) => answer,
             Err(_) => {
                 self.ask = None;
@@ -515,15 +538,28 @@ impl Referee {
     }
 }
 
+/// The gate with the reference waited on as long as it takes, over the base seeds alone: what a fault test needs to go red whatever the load.
+fn strict_gate(fault: MarkFault, mutate: &Mutate) -> Tally {
+    run_gate(fault, mutate, true)
+}
+
 fn gate(fault: MarkFault, mutate: &Mutate) -> Tally {
+    run_gate(fault, mutate, false)
+}
+
+fn run_gate(fault: MarkFault, mutate: &Mutate, strict: bool) -> Tally {
     let mut t = Tally::default();
     for c in corpora() {
+        if strict && c.seed >= base_seeds() {
+            continue;
+        }
         let mut gave_up = false;
+        let mut spent = std::time::Duration::ZERO;
         for spec in &c.queries {
             let mut mark = resolve_gate(c.grammar, &c.layers.phonology, spec).mark;
             mutate(spec, &mut mark);
             let mut referee = Referee::start(Projection::new(c, &mark));
-            if gave_up {
+            if gave_up && !strict {
                 referee.ask = None;
             }
             t.queries += 1;
@@ -556,7 +592,7 @@ fn gate(fault: MarkFault, mutate: &Mutate) -> Tally {
                                 ));
                             }
                         }
-                        let projected = referee.ask(tokens);
+                        let projected = referee.ask(tokens, &mut spent, strict);
                         t.projection_skipped += u64::from(projected.is_none());
                         if let Some(projected) = projected {
                             if projected != said {
@@ -592,6 +628,12 @@ fn the_marked_screen_misses_nothing_plain_hc_uses_and_equals_the_projection() {
         &t.disagreements[..t.disagreements.len().min(10)]
     );
     assert_eq!(t.undecided, 0, "default caps decide every fuzz word");
+    assert!(
+        t.projection_skipped * 4 <= t.checks,
+        "referee starved: the projection answered {} of {} checked words, so the differential is not running: {t:?}",
+        t.checks - t.projection_skipped.min(t.checks),
+        t.checks
+    );
     assert!(t.checks > 2000, "{t:?}");
     assert!(t.positives > 200, "too few HC positives: {t:?}");
     assert!(t.nonhead_positives > 0, "no compound positives: {t:?}");
@@ -604,22 +646,22 @@ fn red(t: &Tally) -> bool {
 
 #[test]
 fn copy_zero_final_goes_red() {
-    assert!(red(&gate(MarkFault::FinalCopy0, &keep)));
+    assert!(red(&strict_gate(MarkFault::FinalCopy0, &keep)));
 }
 
 #[test]
 fn a_dropped_marked_arc_goes_red() {
-    assert!(red(&gate(MarkFault::DroppedMarkedArc, &keep)));
+    assert!(red(&strict_gate(MarkFault::DroppedMarkedArc, &keep)));
 }
 
 #[test]
 fn a_mark_on_the_wrong_copy_goes_red() {
-    assert!(red(&gate(MarkFault::MarkedOnWrongCopy, &keep)));
+    assert!(red(&strict_gate(MarkFault::MarkedOnWrongCopy, &keep)));
 }
 
 #[test]
 fn a_root_query_without_its_non_head_tags_goes_red() {
-    let t = gate(MarkFault::None, &|spec, mark| {
+    let t = strict_gate(MarkFault::None, &|spec, mark| {
         if !spec.roots.is_empty() && !spec.compound {
             mark.tags
                 .retain(|t| !matches!(t.kind(), Ok(TagKind::NonHead(_))));
@@ -630,7 +672,7 @@ fn a_root_query_without_its_non_head_tags_goes_red() {
 
 #[test]
 fn a_phonological_query_that_counts_identity_goes_red() {
-    let t = gate(MarkFault::IdentityIsChange, &keep);
+    let t = strict_gate(MarkFault::IdentityIsChange, &keep);
     assert!(!t.disagreements.is_empty(), "{:?}", t.checks);
 }
 

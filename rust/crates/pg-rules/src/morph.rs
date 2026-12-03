@@ -1209,6 +1209,20 @@ fn ctx_cd_set(g: &Grammar, table: TableId, ctx: &SimpleContext) -> CdSet {
     )
 }
 
+/// The char-defs a `SimpleContext` node is spelled from: `None` when the class means any segment.
+pub fn ctx_cd_members(g: &Grammar, table: TableId, ctx: &SimpleContext) -> Option<Vec<CharDefId>> {
+    match ctx_cd_set(g, table, ctx) {
+        CdSet::Unrestricted => None,
+        CdSet::Members(bits) => Some(
+            g.char_tables[table.0 as usize]
+                .iter()
+                .filter(|(id, _)| bits.contains(id.0))
+                .map(|(id, _)| id)
+                .collect(),
+        ),
+    }
+}
+
 /// The owned `CdSet` for a copied `OutNode`: harmlessly `Unrestricted` for a concrete source (its `char_def` already carries identity), real propagation only when the source was itself `NO_CHAR_DEF`.
 fn cd_set_of(shape: &Shape, p: usize) -> CdSet {
     match shape.node_cd_set(p) {

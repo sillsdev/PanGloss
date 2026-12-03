@@ -1147,24 +1147,25 @@ fn refusal_texts(rules: Vec<RuleSpec>) -> Vec<String> {
 }
 
 #[test]
-fn reduplication_that_reorders_or_drops_a_part_is_refused_by_name() {
-    for (rhs, name) in [
-        (
-            vec![O::Copy(1), O::Copy(0), O::Copy(0), O::Copy(2)],
-            "reduplication that reorders the parts",
-        ),
-        (
-            vec![O::Copy(0), O::Ins("s"), O::Copy(1), O::Copy(2), O::Copy(0)],
-            "reduplication with copies between the faithful parts",
-        ),
-        (
-            vec![O::Copy(0), O::Copy(0), O::Copy(2)],
-            "reduplication that drops a part",
-        ),
+fn only_unbounded_parts_that_cannot_be_read_in_order_are_refused_by_name() {
+    for rhs in [
+        vec![O::Copy(1), O::Copy(0), O::Copy(0), O::Copy(2)],
+        vec![O::Copy(0), O::Ins("s"), O::Copy(1), O::Copy(2), O::Copy(0)],
+        vec![O::Copy(0), O::Copy(0), O::Copy(2)],
     ] {
         let texts = refusal_texts(vec![redup(&[(&[P::One, P::One, P::Star], &rhs)])]);
-        assert!(texts.iter().any(|t| t.contains(name)), "{name}: {texts:?}");
+        assert!(texts.is_empty(), "{texts:?}");
     }
+    let texts = refusal_texts(vec![redup(&[(
+        &[P::Star, P::Star],
+        &[O::Copy(1), O::Copy(0)],
+    )])]);
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("reordered unbounded parts")),
+        "{texts:?}"
+    );
 }
 
 #[test]

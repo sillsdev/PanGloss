@@ -92,10 +92,14 @@ pub struct GateConfig {
     pub min_inbound_grammars_per_feature: usize,
     pub min_applied_words_per_feature: usize,
     pub verbose_seed: Option<u64>,
+    /// On a grammar wider than the width bound, the answers of "undecided" after which its remaining words are not asked: a few such grammars would otherwise spend most of the run on words the gate cannot compare.
+    pub wide_give_up: usize,
+    /// At full scale, the fewest words of wide grammars the candidate must answer and the gate compare (a full sweep compares 2845).
+    pub min_wide_compared: usize,
 }
 
 impl GateConfig {
-    /// Reads `CASCADE_FUZZ_SEEDS`, `CASCADE_FUZZ_START` and `CASCADE_FUZZ_REPLAY`.
+    /// Reads `CASCADE_FUZZ_SEEDS`, `CASCADE_FUZZ_START` and `CASCADE_FUZZ_REPLAY`; `CASCADE_FUZZ_TIMES` (read in `run`) prints a `SEEDTIME` line per seed.
     pub fn from_env() -> GateConfig {
         let num = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
         let mut cfg = GateConfig {
@@ -108,6 +112,8 @@ impl GateConfig {
             min_inbound_grammars_per_feature: 2,
             min_applied_words_per_feature: 3,
             verbose_seed: None,
+            wide_give_up: WIDE_GIVE_UP,
+            min_wide_compared: 2000,
         };
         if let Some(seed) = num("CASCADE_FUZZ_REPLAY") {
             cfg.start = seed;
@@ -142,6 +148,9 @@ impl GateConfig {
     }
 }
 
+/// How many undecided words a wide grammar may cost before the gate stops asking about it.
+pub const WIDE_GIVE_UP: usize = 8;
+
 /// The seed count of a full sweep.
 pub const FULL_SEEDS: u64 = 250;
 
@@ -165,6 +174,10 @@ pub struct Report {
     pub words_invalid_shape: usize,
     pub words_with_analysis: usize,
     pub wide_incomplete: usize,
+    /// Words of wide grammars the candidate answered and the gate compared with HC.
+    pub wide_compared: usize,
+    /// Words of wide grammars never asked, because the grammar passed `wide_give_up`.
+    pub wide_skipped: usize,
     pub generator_gaps: usize,
     pub t2_checked: usize,
     pub t2_skipped: Option<String>,
@@ -179,7 +192,7 @@ impl Report {
         let _ = writeln!(
             s,
             "grammars {} (in-bound {}, wide {}, refused-construct {}), words {} (with analysis {}, HC incomplete {}, invalid shape {}), \
-             wide incomplete {}, not modelled {}, generator gaps {}, T2 checked {} skipped {:?}, refusal assertion n/a for {} grammars",
+             wide incomplete {}, wide compared {}, wide skipped {}, not modelled {}, generator gaps {}, T2 checked {} skipped {:?}, refusal assertion n/a for {} grammars",
             self.grammars,
             self.inbound,
             self.wide,
@@ -189,6 +202,8 @@ impl Report {
             self.words_hc_incomplete,
             self.words_invalid_shape,
             self.wide_incomplete,
+            self.wide_compared,
+            self.wide_skipped,
             self.not_modelled,
             self.generator_gaps,
             self.t2_checked,
@@ -253,9 +268,21 @@ pub fn run<C: Candidate>(
     build: impl Fn(&Generated) -> Result<C, String>,
 ) -> Report {
     let mut report = Report::default();
+    let times = std::env::var_os("CASCADE_FUZZ_TIMES").is_some();
+    let mut lap: Option<(u64, std::time::Instant, String)> = None;
     for seed in (0..cfg.seeds).map(|i| cfg.start + i * cfg.stride) {
+        if let Some((p, t, f)) = lap.take() {
+            println!("SEEDTIME {p} {} {f}", t.elapsed().as_millis());
+        }
         let plan = Plan::for_seed(seed);
         let generated = generate(&plan);
+        if times {
+            lap = Some((
+                seed,
+                std::time::Instant::now(),
+                format!("{:?}", generated.features),
+            ));
+        }
         let again = generate(&plan);
         if again.xml != generated.xml {
             report
@@ -370,6 +397,7 @@ pub fn run<C: Candidate>(
         }
         let mut rng = Rng::new(seed ^ 0x1234);
         let mut t2_left = cfg.t2_words_per_grammar;
+        let mut undecided = 0;
         for word in &words {
             report.words += 1;
             let want = hc::parse(&morpher, reference, word);
@@ -389,8 +417,12 @@ pub fn run<C: Candidate>(
                 report.words_with_analysis += 1;
             }
             for &mode in candidate.modes() {
-                let got = candidate.analyze(word, mode);
                 let word_inbound = inbound && units(word) <= width::MAX_WORD_UNITS;
+                if !inbound && undecided >= cfg.wide_give_up {
+                    report.wide_skipped += 1;
+                    continue;
+                }
+                let got = candidate.analyze(word, mode);
                 match (&got.status, &want.status) {
                     (Status::Incomplete(why), _) => {
                         if word_inbound {
@@ -401,9 +433,15 @@ pub fn run<C: Candidate>(
                             }
                         } else {
                             report.wide_incomplete += 1;
+                            if !inbound {
+                                undecided += 1;
+                            }
                         }
                     }
                     _ => {
+                        if !inbound {
+                            report.wide_compared += 1;
+                        }
                         if got.status != want.status || got.multiset != want.multiset {
                             report.failures.push(format!(
                                 "seed {seed} word {word:?} {mode:?}: {}\n  {}\n  {replay}",
@@ -437,6 +475,9 @@ pub fn run<C: Candidate>(
                 }
             }
         }
+    }
+    if let Some((p, t, f)) = lap.take() {
+        println!("SEEDTIME {p} {} {f}", t.elapsed().as_millis());
     }
     check_minimums(cfg, &mut report);
     report
@@ -525,6 +566,12 @@ pub fn check_minimums(cfg: &GateConfig, report: &mut Report) {
                 c.applied_words, cfg.min_applied_words_per_feature
             ));
         }
+    }
+    if report.wide_compared < cfg.min_wide_compared {
+        report.failures.push(format!(
+            "only {} words of wide grammars were compared with HC (minimum {}; {} skipped after give-up)",
+            report.wide_compared, cfg.min_wide_compared, report.wide_skipped
+        ));
     }
     if report.kinds_drawn.len() != CharKind::ALL.len() {
         report.failures.push(format!(

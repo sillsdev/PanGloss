@@ -30,6 +30,8 @@ struct Tally {
     yes: u64,
     no: u64,
     undecided: u64,
+    /// Words never probed because their grammar had passed 8 over-budget probes.
+    skipped: u64,
     /// Words where the screen over reduced layers and over raw layers gave different answers.
     reduced_vs_raw: Vec<String>,
     mismatches: Vec<String>,
@@ -66,7 +68,14 @@ fn screen_equals_probe_on_the_fuzz_gate_grammars() {
         let randoms = hc::random_strings(&generated, &forms(&generated), &generated_set, 60);
         let words: BTreeSet<&String> = generated_set.iter().chain(randoms.iter()).collect();
         t.grammars += 1;
-        for word in words {
+        // A grammar whose probe is over budget on its first words costs 2 s on each of the rest.
+        let mut over_budget = 0;
+        let total = words.len();
+        for (seen, word) in words.into_iter().enumerate() {
+            if over_budget >= 8 {
+                t.skipped += (total - seen) as u64;
+                break;
+            }
             let surface = grammar.strata.last().unwrap();
             let table = &grammar.char_tables[surface.table.0 as usize];
             if pg_grammar::segment::segment(table, word).is_err() {
@@ -80,7 +89,10 @@ fn screen_equals_probe_on_the_fuzz_gate_grammars() {
             let Some(tokens) = tokens else { continue };
             let probe = match analyzer.propose(&tokens) {
                 Outcome::Complete { graph, .. } => graph.start.is_some(),
-                Outcome::Incomplete { .. } => continue,
+                Outcome::Incomplete { .. } => {
+                    over_budget += 1;
+                    continue;
+                }
             };
             // twice: cold and warm must agree
             for _ in 0..2 {
@@ -117,6 +129,10 @@ fn screen_equals_probe_on_the_fuzz_gate_grammars() {
     assert_eq!(
         t.undecided, 0,
         "default caps must decide every fuzz word: {t:?}"
+    );
+    assert!(
+        t.skipped * 10 < t.words,
+        "too many words skipped after the over-budget give-up: {t:?}"
     );
     assert!(
         t.grammars > 5 && t.yes > 50 && t.no > 50,

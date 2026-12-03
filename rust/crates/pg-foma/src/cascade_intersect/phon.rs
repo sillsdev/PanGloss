@@ -21,7 +21,9 @@ use pg_foma_runtime::cascade::layer::{Layer, LayerScratch};
 use pg_foma_runtime::cascade::{
     BuildMeter, BuildRefused, BuildStop, Input, NfaBuilder, NfaLayer, Output, TokenSet,
 };
-use pg_grammar::model::{Grammar, PatternNode, PhonRuleDef, RewriteMode, RewriteRuleDef};
+use pg_grammar::model::{
+    Grammar, MorphRuleDef, OutputAction, PatternNode, PhonRuleDef, RewriteMode, RewriteRuleDef,
+};
 
 use super::refusal::{construct, BuildError, Refusal};
 use crate::admission::meter::Meter;
@@ -142,10 +144,25 @@ fn rewrites_of(g: &Grammar) -> Vec<(usize, usize, &RewriteRuleDef)> {
     out
 }
 
-/// Builds the nets of every rewrite rule of every stratum under a foma budget of `units`.
+/// Whether an affix or compounding rule writes a `Modify` or `InsertContext`, whose rows only the joint closure holds.
+pub fn has_morphology_rows(g: &Grammar) -> bool {
+    let writes = |actions: &[OutputAction]| {
+        actions
+            .iter()
+            .any(|a| matches!(a, OutputAction::Modify(..) | OutputAction::InsertContext(_)))
+    };
+    g.mrules.iter().any(|rule| match rule {
+        MorphRuleDef::Compounding(c) => c.subrules.iter().any(|s| writes(&s.rhs)),
+        other => other
+            .affix_allomorphs()
+            .is_some_and(|alls| alls.iter().any(|a| writes(&a.rhs))),
+    })
+}
+
+/// Builds the nets of every rewrite rule of every stratum under a foma budget of `units`; a grammar with only `Modify` or `InsertContext` still gets the closure.
 pub fn compile_nets(g: &Grammar, units: u64) -> Result<Option<PhonNets>, BuildError> {
     let list = rewrites_of(g);
-    if list.is_empty() {
+    if list.is_empty() && !has_morphology_rows(g) {
         return Ok(None);
     }
     for (_, _, r) in &list {
