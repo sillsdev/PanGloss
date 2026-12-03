@@ -154,11 +154,12 @@ fn read_frame_body<R: Read>(
     len: usize,
 ) -> Result<Vec<u8>, FrameError> {
     let mut buf = Vec::new();
-    buf.try_reserve_exact(len)
-        .map_err(|error| FrameError::AllocationFailed {
+    pg_cost::oom::recoverable(|| buf.try_reserve_exact(len)).map_err(|error| {
+        FrameError::AllocationFailed {
             declared: declared_len,
             detail: error.to_string(),
-        })?;
+        }
+    })?;
     buf.resize(len, 0);
     r.read_exact(&mut buf).map_err(FrameError::Io)?;
     Ok(buf)

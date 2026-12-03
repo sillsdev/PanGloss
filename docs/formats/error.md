@@ -10,6 +10,7 @@ Every `pangloss` command exits by one table, and a command that takes `--json` p
 | 1 | The command ran and failed, or refused the request (an unreadable or uncompilable grammar, a refused export, an unwritable output). The message is on stderr. |
 | 2 | Usage error: an unknown or repeated flag, a missing or bad value, conflicting flags, a wrong argument count. Nothing ran. |
 | 3 | A prerequisite is missing: an earlier step's output the command needs is absent, such as a stats cache without per-object facts (`stats`, `facts`) or a `batch` table without `--cost-column` (`cost-compare`). |
+| 75 | Out of memory: the allocator refused a request and the process ended at once. Any command can return it, so `commands[].exitCodes` does not list it; `interfaces.error.outOfMemoryExit` in `--describe` names it. It is the one exit with no `--json` document on stdout: see below. |
 
 `pangloss --describe` declares the codes each command can return under `commands[].exitCodes`; a test fails when a command returns a code it does not declare.
 
@@ -48,3 +49,13 @@ One vocabulary, shared with the `serve` protocol ([serve-protocol.md](serve-prot
 | `internal` | 1 | The command ran and failed in a way with no more specific code. |
 
 `export-hc-xml` and `facts` also keep the typed codes their stderr lines have always led with (`snapshot_unreadable`, `output_exists` and so on); `commands[].errorCodes` in `--describe` lists exactly the codes a command can return. `serve` reports its startup failures as a `{"type":"fatal","code":...}` line with the same codes, and exits 2 or 1 by the table.
+
+### Out of memory (`run.out-of-memory`, exit 75)
+
+When an allocation fails, the process cannot build a document: nothing may allocate, and rows already printed may sit in a stdout buffer that is never flushed. It writes one preformatted `pangloss.error` line to **stderr** with a raw write, then exits 75 without running destructors. The line is the same document as above:
+
+```json
+{"type":"error","schema":"pangloss.error","schemaVersion":1,"command":"batch","code":"run.out-of-memory","message":"memory allocation of 8589934592 bytes failed","hint":"lower --threads or --word-mem-cap-mib, or give the process more memory","detail":{"requestedBytes":8589934592}}
+```
+
+`command` is the subcommand's name (empty before one is known), `detail.requestedBytes` is the request that failed. Stdout may hold a partial result and is not a document; a caller reading it must check the exit status first. The exit status is the reliable signal (the record is best effort: stderr may be closed). It replaces the Rust allocator's abort text and the SIGABRT or fail-fast status that preceded it, so a host matching `memory allocation of ... bytes failed` should match exit 75 (or the `run.out-of-memory` code) instead. A word stopped at `--word-mem-cap-mib` is not this: that is a `MEMCAP` status in the data and exits 0. 75 is `EX_TEMPFAIL` in `sysexits.h`, clear of the 128+signal statuses and of every other status pangloss and its tools use.

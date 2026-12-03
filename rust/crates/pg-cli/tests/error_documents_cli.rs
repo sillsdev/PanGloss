@@ -48,6 +48,31 @@ fn error_document(out: &Output, command: &str) -> Value {
 }
 
 #[test]
+fn allocation_failure_exits_75_with_an_out_of_memory_record_on_stderr() {
+    let out = Command::new(BIN)
+        .args(["parse", "g.xml", "walked"])
+        .env("PANGLOSS_TEST_FORCE_ALLOC_FAILURE", "1")
+        .output()
+        .expect("pangloss starts");
+    assert_eq!(out.status.code(), Some(75));
+    assert_eq!(stdout(&out), "");
+    let text = stderr(&out);
+    let record: Value = serde_json::from_str(text.trim()).expect("stderr is one JSON record");
+    assert_eq!(record["type"], "error");
+    assert_eq!(record["schema"], "pangloss.error");
+    assert_eq!(record["schemaVersion"], 1);
+    assert_eq!(record["command"], "parse");
+    assert_eq!(record["code"], "run.out-of-memory");
+    assert_eq!(record["detail"]["requestedBytes"], isize::MAX as u64);
+    let described = describe();
+    assert_eq!(described["interfaces"]["error"]["outOfMemoryExit"], 75);
+    assert_eq!(
+        described["interfaces"]["error"]["outOfMemoryCode"],
+        "run.out-of-memory"
+    );
+}
+
+#[test]
 fn usage_error_exits_2_with_a_usage_document_and_the_stderr_text() {
     let out = run(&["why-not", "g.xml", "walked", "--bogus", "--json"]);
     assert_eq!(out.status.code(), Some(2));

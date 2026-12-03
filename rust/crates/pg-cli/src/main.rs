@@ -532,12 +532,14 @@ fn parse_word_mem_cap(value: &str) -> Result<Option<usize>, String> {
 /// Allocator-level ground truth for `docs/research/word-memory-trace.md`; off unless built with `--features alloc-trace`.
 #[cfg(feature = "alloc-trace")]
 #[global_allocator]
-static GLOBAL_ALLOC: alloc_trace::CountingAlloc = alloc_trace::CountingAlloc;
+static GLOBAL_ALLOC: pg_cost::oom::OomExit<alloc_trace::CountingAlloc> =
+    pg_cost::oom::OomExit(alloc_trace::CountingAlloc);
 
 /// Inert until `--cost-column` or `cost-calibrate` turns counting on.
 #[cfg(not(feature = "alloc-trace"))]
 #[global_allocator]
-static GLOBAL_ALLOC: pg_cost::CountingAllocator = pg_cost::CountingAllocator;
+static GLOBAL_ALLOC: pg_cost::oom::OomExit<pg_cost::CountingAllocator> =
+    pg_cost::oom::OomExit(pg_cost::CountingAllocator);
 
 #[allow(clippy::print_stderr, clippy::disallowed_methods)]
 fn main() -> ExitCode {
@@ -565,6 +567,10 @@ fn main() -> ExitCode {
 
 fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(command) = args.get(1) {
+        pg_cost::oom::set_command(command);
+    }
+    force_allocation_failure_for_test();
     match args.get(1).map(String::as_str) {
         Some("--version") | Some("-V") => {
             println!("pangloss {}", env!("CARGO_PKG_VERSION"));
@@ -581,6 +587,15 @@ fn run() -> ExitCode {
             None => surface::top_usage_error(&format!("unknown command `{name}`")),
         },
         None => surface::top_usage_error("missing command"),
+    }
+}
+
+/// Test hook: `PANGLOSS_TEST_FORCE_ALLOC_FAILURE` makes the run request an allocation no allocator can grant, so a test can see the out-of-memory exit.
+fn force_allocation_failure_for_test() {
+    if std::env::var_os("PANGLOSS_TEST_FORCE_ALLOC_FAILURE").is_some() {
+        drop(std::hint::black_box(Vec::<u8>::with_capacity(
+            isize::MAX as usize,
+        )));
     }
 }
 

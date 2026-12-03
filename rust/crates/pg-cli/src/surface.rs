@@ -366,6 +366,8 @@ fn interfaces() -> InterfacesDescribe {
             "schema": "pangloss.error",
             "schemaVersion": crate::cli_error::SCHEMA_VERSION,
             "sharedCodes": crate::cli_error::SHARED_CODES,
+            "outOfMemoryExit": pg_cost::oom::OUT_OF_MEMORY_EXIT,
+            "outOfMemoryCode": "run.out-of-memory",
         }),
     }
 }
