@@ -1425,6 +1425,33 @@ fn an_unbounded_copy_before_its_source_agrees_with_hc() {
     );
 }
 
+#[test]
+fn two_unbounded_parts_copied_out_of_order_take_their_later_faithful_occurrences() {
+    // `1 0 1`: part 1 may not be faithful at its first occurrence, part 0 would then never be read.
+    let roots = ["tak", "kata"];
+    for order in ["linear", "unordered"] {
+        let rules = vec![r(vec![sub(&[ANY, ANY], &["C1", "C0", "C1"])], 1)];
+        let x = w9_xml(order, &rules, &roots, &[]);
+        let mut seeds: Vec<String> = Vec::new();
+        for root in roots {
+            for cut in 0..=root.len() {
+                let (p0, p1) = root.split_at(cut);
+                seeds.push(format!("{p1}{p0}{p1}"));
+            }
+        }
+        let words = with_neighbours(&seeds);
+        let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+        let analysed = agree(&x, &refs);
+        assert!(analysed >= 4, "{order}: {analysed}");
+        // Every output ends with the root, whichever occurrences are faithful: the later ones.
+        assert!(!proposal_of(&x, "ttak").0, "{order}");
+        assert!(
+            proposal_of(&x, "kiii").0,
+            "{order}: the first occurrence of part 1 was taken as faithful"
+        );
+    }
+}
+
 fn boundary_xml(order: &str, rules: &[R], roots: &[&str]) -> String {
     w9_xml(order, rules, roots, &[]).replace(
         "</SegmentDefinitions></CharacterDefinitionTable>",
