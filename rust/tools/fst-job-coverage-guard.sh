@@ -32,7 +32,13 @@ fst_ids() {
   cargo nextest list --profile ci-fst "${common[@]}" "${pkgs[@]}" | ids 1 >"$1/fst.ids"
 }
 compare() {
-  for f in default full fst; do [ -s "$1/$f.ids" ] || { echo "::error::coverage guard: $1/$f.ids is missing or empty"; exit 1; }; done
+  # A broken listing step must fail here, not read as "0 orphans": each list has a floor well below its real size.
+  for spec in default:1000 full:1000 fst:500; do
+    f="${spec%%:*}"; floor="${spec##*:}"
+    [ -f "$1/$f.ids" ] || { echo "::error::coverage guard: $1/$f.ids is missing"; exit 1; }
+    n="$(wc -l <"$1/$f.ids")"
+    [ "$n" -ge "$floor" ] || { echo "::error::coverage guard: $1/$f.ids has $n lines, fewer than the floor of $floor; the listing step is broken"; exit 1; }
+  done
   orphans="$(sort "$1/full.ids" | comm -23 - <(sort "$1/default.ids") | comm -23 - <(sort "$1/fst.ids"))"
   echo "default $(wc -l <"$1/default.ids"), full FST feature set $(wc -l <"$1/full.ids"), ci-fst $(wc -l <"$1/fst.ids")"
   if [ -n "$orphans" ]; then
