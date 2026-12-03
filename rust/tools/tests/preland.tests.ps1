@@ -254,6 +254,21 @@ Test-Case 'a fixture or data change adds conformance and the crates that read it
     Assert-Contains (Get-TestSelection -Paths @('conformance-staging/a/words.yaml')).Focused 'pg-conformance-fixtures'
 }
 
+Test-Case 'a conformance pin or fixture diff runs conformance_fixtures_gate and the scoreboard even in the light default (#796)' {
+    foreach ($path in $script:PrelandConformanceCargoGateInputs) {
+        $probe = if ($path.EndsWith('/')) { "${path}x" } else { $path }
+        $sel = Get-TestSelection -Paths @($probe)
+        Assert-True $sel.ConformanceFixtures.Run "$probe must run conformance_fixtures_gate"
+        Assert-True $sel.Scoreboard.Run "$probe must run backend_scoreboard_gate"
+    }
+    $pin = Get-TestSelection -Paths @('conformance.commit')
+    Assert-False ($pin.Focused -contains 'pg-parse') 'focused-tests alone does not select pg-parse for a pin bump, which is why the explicit gate exists'
+    $other = Get-TestSelection -Paths @('rust/crates/pg-wasm/src/lib.rs', 'docs/notes.md')
+    Assert-False $other.ConformanceFixtures.Run 'an unrelated diff must not run conformance_fixtures_gate'
+    Assert-False $other.Scoreboard.Run 'an unrelated diff must not run the scoreboard by default'
+    Assert-True (Get-TestSelection -Paths @('docs/notes.md') -Force 'forced by -All').ConformanceFixtures.Run '-All runs it'
+}
+
 Test-Case 'the default skips the queue-owned gates and runs conformance only for analysis changes' {
     $small = Get-TestSelection -Paths @('rust/crates/pg-cli/src/main.rs')
     Assert-Equal 'pg-cli' ($small.Focused -join ',')
