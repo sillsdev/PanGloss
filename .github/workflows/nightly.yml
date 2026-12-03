@@ -22,9 +22,6 @@ on:
         description: First fuzz seed; blank derives it from today's date.
         required: false
         default: ''
-  # PROOF-ONLY
-  push:
-    branches: [ci-nightly-tiers]
 
 permissions:
   contents: read
