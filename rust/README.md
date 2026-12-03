@@ -107,12 +107,12 @@ Profiles live in `rust/.config/nextest.toml`:
 | `ci-fst` | the FST job | `ci` without the pg-cli tests the default job already runs (762 duplicates), so each test runs in one job (`rust/tools/fst-job-coverage-guard.sh`, its own CI job, fails if a test then runs in neither) |
 | `census` | `--profile census` | 30 min ceiling for the deliberately long measurement tests |
 
-Rust CI and Release share an explicit `FST build + test (required)` job in
-`.github/workflows/rust-gates.yml`. It runs `pg-foma`, `pg-foma-runtime`, `pg-foma-backend`
+Rust CI and Release share an explicit `FST build + test (required)` check in
+`.github/workflows/rust-gates.yml`: one build job archives the test binaries, four shard jobs run a quarter of the tests each, and the check fails unless all of them pass. Together they run `pg-foma`, `pg-foma-runtime`, `pg-foma-backend`
 and `pg-cli` with `pg-cli/foma-tools`, including doctests, against both synthetic fixture roots.
 This reaches the backend scoreboard, faithfulness ratchet, capability and seam gates even though
-the three FST crates are outside `default-members`. Failures fail the workflow; the job uploads
-its own `fst-nextest-junit` artifact (`target/nextest/ci-fst/junit.xml`). The heavy cascade fuzz sweeps
+the three FST crates are outside `default-members`. Failures fail the workflow; each shard uploads
+its own `fst-nextest-junit-N` artifact (`target/nextest/ci-fst/junit.xml`). The heavy cascade fuzz sweeps
 (`cascade_w5/w6/w9_fuzz` and the 16 `w6_nets_contain_single_rule_synthesis_shard*` tests) follow
 `PANGLOSS_FUZZ_SCALE`: `full` in the merge queue, otherwise every eighth seed (and two of the 16 shards), the offset set by
 `small@<commit>`. An unset `PANGLOSS_FUZZ_SCALE` means `small` (offset 0), so a plain local `cargo nextest run` runs the small sample; set `PANGLOSS_FUZZ_SCALE=full` for the whole sweep.
