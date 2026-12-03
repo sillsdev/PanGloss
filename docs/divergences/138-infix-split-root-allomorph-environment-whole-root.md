@@ -31,6 +31,10 @@ The root's own environment check stays per piece, as hc.dll does it. That asymme
 
 The suite case `conformance/edge-cases/infix-split-root-allomorph-environment` (`ginabas` graded on its `intended` answer by `conformance_fixtures_gate`); `rust/crates/pg-parse/tests/infix_split_application_gate.rs` (a compound of two roots of one allomorph, both directions, with and without an observer); the fixture stays in `rust/tools/known-conformance-divergences.txt` because the C# driver cannot grade `intended`.
 
+## A split root inside a compound
+
+A split root inside a compound (`ginabasgabas` in the gate's compound grammar) gets the same whole-span licensing: hc.dll blocks it at the piece `g` for the same reason, and PanGloss parses it as `ROOT+INF|ginabasgabas`. The suite row names only the bare word `ginabas`; an fpc row for the compound word is requested. Until it exists this word is a divergence without a row.
+
 ## The blocking direction
 
 A candidate `# _ #` holds on no single piece of `ginabas` but holds over the whole root. If #630's intended semantics test the candidate once over the whole root, a fixed Machine would block `gabas` there, where hc.dll parses it. No `reference-defect` row covers that, so PanGloss keeps hc.dll's answer: the hull licenses and never blocks (`a_candidate_that_holds_only_over_the_whole_split_root_does_not_block_it` pins it). The conformance lead was asked on 2026-12-03 whether #630's intended semantics block too; if the ruling says so, a row and a follow-up PR add the blocking direction and this entry changes. Circumfix pieces, the affix arm and the guessed-root arm keep per-piece spans, and a word that has run out of application ids (`NO_APPLICATION`) keeps per-piece spans for the records it could not number.

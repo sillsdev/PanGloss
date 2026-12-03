@@ -80,3 +80,51 @@ fn a_candidate_that_holds_only_over_the_whole_split_root_does_not_block_it() {
     assert_eq!(analyses("blocks", "gabas"), "-");
     assert_eq!(analyses("blocks", "gabasa"), "ROOT+SFX|gabasa");
 }
+
+/// The answers hc.dll gives at machine d492d100 to every word of both grammars.
+const HC_DLL: &[(&str, &str, &str)] = &[
+    ("compound", "gabas", "ROOT|gabas"),
+    ("compound", "gabasa", "-"),
+    ("compound", "gabasgabas", "ROOT|gabasgabas"),
+    (
+        "compound",
+        "gabasgabasa",
+        "ROOT+SFX|gabasgabasa;ROOT+SFX|gabasgabasa",
+    ),
+    ("compound", "gabsgabas", "-"),
+    ("compound", "gabasgabsa", "-"),
+    ("compound", "ginabas", "-"),
+    ("compound", "ginabasgabas", "-"),
+    ("compound", "gabsa", "ROOT+SFX|gabsa"),
+    ("compound", "gabsgabsa", "-"),
+    ("compound", "gabs", "-"),
+    ("blocks", "gabas", "-"),
+    ("blocks", "gabasa", "ROOT+SFX|gabasa"),
+    ("blocks", "gabasgabas", "-"),
+    ("blocks", "gabasgabasa", "-"),
+    ("blocks", "gabsgabas", "-"),
+    ("blocks", "gabasgabsa", "-"),
+    ("blocks", "ginabas", "ROOT+INF|ginabas"),
+    ("blocks", "ginabasgabas", "-"),
+    ("blocks", "gabsa", "-"),
+    ("blocks", "gabsgabsa", "-"),
+    ("blocks", "gabs", "ROOT|gabs"),
+];
+
+/// The only words PanGloss answers differently from hc.dll: machine#630's defect, a split root blocked at its first piece.
+const DIVERGENT: &[(&str, &str)] = &[("compound", "ginabas"), ("compound", "ginabasgabas")];
+
+#[test]
+fn only_the_machine_630_words_differ_from_hc_dll() {
+    for (grammar, word, hc) in HC_DLL {
+        let got = analyses(grammar, word);
+        if DIVERGENT.contains(&(*grammar, *word)) {
+            assert_ne!(
+                &got, hc,
+                "{grammar} {word}: hc.dll's defect is gone, drop the divergence"
+            );
+        } else {
+            assert_eq!(&got, hc, "{grammar} {word}");
+        }
+    }
+}
