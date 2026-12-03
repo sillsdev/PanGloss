@@ -62,12 +62,13 @@ impl CascadeCandidate {
                 Err(e) => return Err(e.text()),
             }
         } else {
-            let text = refusals
-                .iter()
-                .map(|r| r.text())
-                .collect::<Vec<_>>()
-                .join(" | ");
-            if NAMED.iter().any(|n| text.contains(n)) {
+            let texts: Vec<String> = refusals.iter().map(|r| r.text()).collect();
+            let text = texts.join(" | ");
+            // W6 counts this refusal as undecided when no refusal was planned, and so does W9 (#753): the generator may draw a simultaneous multi-token substitution beside a planned-refusal-free grammar, and the backend refuses it by name on purpose.
+            let unplanned_overlap = is_unplanned_overlap_only(generated.refusal.is_some(), &texts);
+            if unplanned_overlap {
+                (Admission::NotModelled(text), None, None)
+            } else if NAMED.iter().any(|n| text.contains(n)) {
                 (Admission::Refused(text), None, None)
             } else {
                 if generated.features.iter().all(|f| W9_FEATURES.contains(f)) {
@@ -87,6 +88,31 @@ impl CascadeCandidate {
             accounting,
         })
     }
+}
+
+/// Whether every refusal of a grammar with no planned refusal is the overlapping-focus one; a second named construct keeps it Refused.
+fn is_unplanned_overlap_only(refusal_planned: bool, texts: &[String]) -> bool {
+    !refusal_planned
+        && !texts.is_empty()
+        && texts
+            .iter()
+            .all(|t| t.contains("overlapping simultaneous multi-token focus"))
+}
+
+#[test]
+fn an_overlap_refusal_beside_another_named_construct_stays_refused() {
+    let overlap = "not modelled: overlapping simultaneous multi-token focus: rule pr1".to_string();
+    let other = "supplied roots: the grammar names them".to_string();
+    assert!(is_unplanned_overlap_only(
+        false,
+        std::slice::from_ref(&overlap)
+    ));
+    assert!(is_unplanned_overlap_only(
+        false,
+        &[overlap.clone(), overlap.clone()]
+    ));
+    assert!(!is_unplanned_overlap_only(false, &[overlap.clone(), other]));
+    assert!(!is_unplanned_overlap_only(true, &[overlap]));
 }
 
 fn outcome_of(grammar: &Grammar, status: Status, analyses: &[pg_parse::WordAnalysis]) -> Outcome {
@@ -227,6 +253,35 @@ fn every_admitted_grammar_has_a_complete_accounting() {
         }
     }
     assert!(admitted > 0);
+}
+
+/// The nightly sweeps (#753) found seeds whose grammar draws a simultaneous multi-token rule with no refusal planned; the backend refuses it by name, so W9 must count it undecided, never refused-by-the-generator.
+#[test]
+fn an_unplanned_overlapping_focus_refusal_is_undecided_not_a_failure() {
+    let mut undecided = 0;
+    let named = [370418u64, 372898, 370038, 371731];
+    for seed in named.into_iter().chain(0..600) {
+        let generated = cascade_fuzz::gen::generate(&cascade_fuzz::gen::Plan::for_seed(seed));
+        let c = CascadeCandidate::build(&generated).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+        match c.admission() {
+            Admission::Refused(t) if generated.refusal.is_none() => {
+                panic!("seed {seed}: refused without a planned refusal: {t}")
+            }
+            Admission::NotModelled(t)
+                if generated.refusal.is_none()
+                    && t.contains("overlapping simultaneous multi-token focus") =>
+            {
+                assert!(
+                    generated.features.contains(&Feature::ModeSimultaneous),
+                    "seed {seed}: {:?}",
+                    generated.features
+                );
+                undecided += 1;
+            }
+            _ => {}
+        }
+    }
+    assert!(undecided > 0, "no seed draws the unplanned shape any more");
 }
 
 // Named cases: small hand-written grammars compared with plain HC word by word.
