@@ -4044,6 +4044,46 @@ fn an_unresolved_environment_guid_on_a_root_allomorph_names_its_allomorph() {
 }
 
 #[test]
+fn an_unsegmentable_environment_form_drops_the_environment_and_keeps_the_allomorph() {
+    let (mut snapshot, _f) = fixture();
+    snapshot
+        .phonology
+        .environments
+        .push(pg_snapshot::phonology::Environment {
+            guid: "env-unsegmentable".into(),
+            name: "unsegmentable".into(),
+            representation: "/ k\u{0001} _".into(),
+        });
+    snapshot.lexicon.entries[0].allomorphs[0]
+        .environments
+        .push("env-unsegmentable".to_string());
+
+    let out = compile_project_with(&snapshot, CompileOptions::default())
+        .expect("an unsegmentable environment form never refuses the load (ADR 0018)");
+    assert!(
+        out.issues.iter().all(|issue| !issue.fatal),
+        "{:?}",
+        out.issues
+    );
+    assert_eq!(
+        out.grammar.entries[0].allomorphs.len(),
+        1,
+        "the allomorph survives with the environment dropped"
+    );
+    assert!(out.grammar.entries[0].allomorphs[0].environments.is_empty());
+    let dropped: Vec<_> = out
+        .warnings
+        .iter()
+        .filter(|w| w.code == super::issue_codes::ENVIRONMENT_INVALID.wire())
+        .collect();
+    assert!(!dropped.is_empty(), "{:?}", out.warnings);
+    assert!(out
+        .warnings
+        .iter()
+        .all(|w| w.code != super::issue_codes::ALLOMORPH_UNSEGMENTABLE.wire()));
+}
+
+#[test]
 fn circumfix_cross_product_expansion_is_synthesized_and_represented() {
     let (snapshot, _f) = circumfix_snapshot(&[], &[]);
     let (_grammar, warnings, inventory, _issues) = compile_recording_ok(&snapshot);
