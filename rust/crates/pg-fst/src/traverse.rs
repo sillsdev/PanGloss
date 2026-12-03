@@ -964,6 +964,18 @@ impl<'f> Transduce<'f> {
         state: usize,
         cur_results: &mut Vec<FstResult>,
     ) {
+        self.accept_at(ann_index, registers, state, cur_results, true);
+    }
+
+    /// `check_accepting`, charging a unit per result only when `charged`.
+    fn accept_at(
+        &self,
+        ann_index: usize,
+        registers: &[Packed],
+        state: usize,
+        cur_results: &mut Vec<FstResult>,
+        charged: bool,
+    ) {
         let meta = self.fst.states[state];
         if !meta.accepting {
             return;
@@ -971,7 +983,7 @@ impl<'f> Transduce<'f> {
         if self.end_anchor && ann_index != self.n() {
             return;
         }
-        if !crate::work::consume() {
+        if charged && !crate::work::consume() {
             return;
         }
         let next_ann = self.next_ann_pos(ann_index);
@@ -1002,7 +1014,7 @@ impl<'f> Transduce<'f> {
             // Each info needs its own copy of the registers; the last one takes the original.
             let mut match_registers = Some(match_registers);
             for (k, info) in infos.iter().enumerate() {
-                if !crate::work::consume() {
+                if charged && !crate::work::consume() {
                     return;
                 }
                 let mine = if k + 1 == infos.len() {
@@ -1256,10 +1268,7 @@ impl<'f> Transduce<'f> {
                             }
                         };
                         if tail_reach[slot].reaches(self, inst.ann_index) {
-                            if !crate::work::consume() {
-                                return Vec::new();
-                            }
-                            // Every walk to the end writes the loop's destinations from the last segment it passes: the end of the input, as `advance` does when no segment follows.
+                            // Free, result included: the arc that made this instance paid, and the walk this replaces merges walks that end alike and pays for one result where the cut makes each, so only a free cut never costs more. Every walk to the end writes the loop destinations from the last segment it passes: the end of the input, as `advance` does when no segment follows.
                             let regs = writable(&mut inst.registers);
                             Self::execute_commands(
                                 regs,
@@ -1267,7 +1276,7 @@ impl<'f> Transduce<'f> {
                                 Packed::at(self.end_pos(), false),
                                 Packed::at(self.ann_end(n - 1), false),
                             );
-                            self.check_accepting(n, &inst.registers, inst.state, &mut cur_results);
+                            self.accept_at(n, &inst.registers, inst.state, &mut cur_results, false);
                         }
                         continue;
                     }

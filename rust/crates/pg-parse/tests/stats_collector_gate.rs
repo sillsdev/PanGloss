@@ -845,12 +845,12 @@ fn fact_work_is_segments_examined_not_the_word_work_steps_total() {
     assert_eq!(
         measured,
         vec![
-            ("sumulat", 691, 359),
-            ("keadilan", 996, 429),
-            ("katibɯd", 815, 336),
-            ("katibɯt", 579, 238),
-            ("pur", 321, 148),
-            ("gas", 548, 95),
+            ("sumulat", 667, 359),
+            ("keadilan", 966, 429),
+            ("katibɯd", 794, 336),
+            ("katibɯt", 558, 238),
+            ("pur", 315, 148),
+            ("gas", 506, 95),
         ],
         "(word, work_steps, SUM(fact.work))"
     );

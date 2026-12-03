@@ -74,6 +74,12 @@ fn check(fst: &Fst, segs: &[Segment], mask: Option<&[bool]>) -> (usize, usize) {
     let plain = run(fst, segs, mask, false);
     let cut = run(fst, segs, mask, true);
     assert_eq!(cut.rows, plain.rows);
+    assert!(
+        cut.work <= plain.work,
+        "cut {} vs plain {}",
+        cut.work,
+        plain.work
+    );
     (plain.work, cut.work)
 }
 
@@ -198,7 +204,7 @@ fn every_shape_equals_the_plain_walk_on_random_words() {
             }
         }
     }
-    // A word can cost a few units more: the plain walk's visited set merges equal instances before they emit a result that `distinct` then drops, and the cut-off emits it.
+    // `check` already asserted that no word costs more.
     assert!(
         total_cut < total_plain,
         "the cut-off saved nothing: {total_cut} vs {total_plain}"
