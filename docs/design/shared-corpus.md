@@ -30,9 +30,19 @@ pwsh -File rust/tools/sweep.ps1 -Before <bin-main> -After <bin-change> -OutDir <
 
 It runs each grammar one at a time with `--threads=1 --work-columns`, compares with
 `parse_compare.py --multiset --work` and exits 1 on any NOT-parse-exact word, word on one side, or word
-with more work steps. A manifest entry may list `exclude_words` whose status depends on the wall clock even for one binary (mbugwe `maanja`, settled by hand per `sweep.md`). CAPPED words are counted, not failed: compare their partial signatures by hand
-(`.claude/skills/land-an-optimization/sweep.md`).
+with more work steps.
+CAPPED words are counted, not failed: compare their partial signatures by hand (`sweep.md`). An entry may
+list `exclude_words` whose status depends on the wall clock even for one binary (mbugwe `maanja`, settled
+by hand); the sweep refuses unless exactly `excluded_count` lines were removed.
+
+**Verified, not trusted.** Each manifest entry pins `grammar_sha256`, `words_sha256` and `word_count`.
+`sweep.ps1` checks them before running and `corpus-populate.ps1` checks its source before writing; a
+stale, truncated or foreign file is refused with exit 11 and the mismatch named, never swept. Populate
+stages into a temp directory and swaps in by rename under an exclusive lock (`<root>/.populate.lock`);
+a sweep holds the lock shared for its whole run, so it never sees a partial entry. Changing a grammar or
+word list means updating the pins in the same PR.
 
 **When the corpus is missing**, `sweep.ps1` and `pg.ps1 -Mode corpus-test` refuse before running with
 exit 11, name the missing files and the root they looked in, and print the populate command. A corpus
-gate called directly through cargo panics with the same pointer when `PANGLOSS_CORPUS_REQUIRED` is set.
+gate called directly through cargo (`corpus::path`) panics with the same pointer; there is no silent skip.
+`PANGLOSS_CORPUS_OPTIONAL=1` opts a run into skipping missing inputs (ignored under `PANGLOSS_CORPUS_REQUIRED`).

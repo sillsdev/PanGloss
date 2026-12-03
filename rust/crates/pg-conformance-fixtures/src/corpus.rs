@@ -89,24 +89,40 @@ pub fn required() -> bool {
     }
 }
 
+/// Env var that opts a run into skipping missing corpus inputs. Absent, a missing input fails loudly.
+pub const OPTIONAL_ENV: &str = "PANGLOSS_CORPUS_OPTIONAL";
+
+/// Whether the caller explicitly accepted that missing corpus inputs are skipped (`path` returns
+/// `None`). Any value other than empty, `0` or `false` opts in.
+pub fn optional() -> bool {
+    match std::env::var(OPTIONAL_ENV) {
+        Ok(v) => {
+            let v = v.trim().to_ascii_lowercase();
+            !(v.is_empty() || v == "0" || v == "false")
+        }
+        Err(_) => false,
+    }
+}
+
 /// A corpus file's path when present.
 ///
 /// # Panics
-/// When `required` is on and the file is absent — the whole point of this module. The message
-/// names the file, the resolved root, and how the caller got into required mode, because the usual
-/// symptom otherwise is a mysteriously-passing suite.
+/// When the file is absent, unless `PANGLOSS_CORPUS_OPTIONAL` is set (an explicit opt-out; there is
+/// no silent skip). The message names the file, the resolved root and how to populate it, because
+/// the usual symptom otherwise is a mysteriously-passing suite. `PANGLOSS_CORPUS_REQUIRED` (set by
+/// `pg.ps1 -Mode corpus-test`) overrides the opt-out.
 pub fn path(relative: &str) -> Option<PathBuf> {
     let candidate = corpus_root().join(relative);
     if candidate.is_file() {
         return Some(candidate);
     }
-    if required() {
+    if required() || !optional() {
         panic!(
-            "required corpus input missing: {relative}\n  \
+            "corpus input missing: {relative}\n  \
              resolved to: {}\n  \
              corpus root: {} -- {POPULATE_HINT}\n  \
-             {REQUIRED_ENV} is set, so this is a hard failure rather than a skip. Either provide \
-             the corpus or do not run this suite in corpus-required mode.",
+             This is a hard failure, not a skip. To skip missing inputs on purpose set \
+             {OPTIONAL_ENV}=1 (ignored when {REQUIRED_ENV} is set).",
             candidate.display(),
             corpus_root().display()
         );

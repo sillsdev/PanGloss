@@ -1850,21 +1850,69 @@ function Get-SweepManifest {
     return Get-Content $path -Raw | ConvertFrom-Json
 }
 
+function Open-CorpusLock {
+    <#
+      .DESCRIPTION
+      Advisory lock on <root>/.populate.lock (the OS file lock .NET takes for FileShare, a flock on
+      Linux). corpus-populate holds it exclusively while it swaps an entry in; sweep holds it shared for
+      its whole run, so a sweep never reads an entry mid-swap and a populate never swaps under a sweep.
+      Returns the open stream (dispose to release), or $null after -TimeoutSeconds.
+      With -Shared and no root yet there is nothing to lock: returns a placeholder object.
+    #>
+    param([Parameter(Mandatory)][string]$CorpusRoot, [switch]$Shared, [int]$TimeoutSeconds = 60)
+    if ($Shared -and -not (Test-Path $CorpusRoot -PathType Container)) { return [PSCustomObject]@{ NoRoot = $true } }
+    New-Item -ItemType Directory -Force -Path $CorpusRoot | Out-Null
+    $path = Join-Path $CorpusRoot '.populate.lock'
+    if (-not (Test-Path $path)) { New-Item -ItemType File -Force -Path $path | Out-Null }
+    $access = if ($Shared) { [IO.FileAccess]::Read } else { [IO.FileAccess]::ReadWrite }
+    $share = if ($Shared) { [IO.FileShare]::Read } else { [IO.FileShare]::None }
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ($true) {
+        try { return [IO.File]::Open($path, [IO.FileMode]::Open, $access, $share) }
+        catch [IO.IOException] {
+            if ((Get-Date) -gt $deadline) { return $null }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+}
+
+function Get-SweepWordCount {
+    param([Parameter(Mandatory)][string]$Path)
+    return @(Get-Content -LiteralPath $Path | Where-Object { $_.Trim() }).Count
+}
+
 function Test-SweepEntryPresent {
     <#
       .DESCRIPTION
-      Resolves one sweep-manifest entry under the corpus root: <root>/sweep/<name>/<grammar> and
-      <root>/sweep/<name>/<words>. Returns the absolute paths and whether both exist.
+      Resolves one sweep-manifest entry under the corpus root (<root>/sweep/<name>/<grammar>,
+      <root>/sweep/<name>/<words>) and VERIFIES it against the manifest: grammar_sha256,
+      words_sha256 and word_count. A stale, truncated or foreign file is a Problem, never a pass.
+      Returns the absolute paths, Ok, and the Problem text when not Ok.
     #>
     param([Parameter(Mandatory)]$Entry, [Parameter(Mandatory)][string]$CorpusRoot)
     $dir = Join-Path (Join-Path $CorpusRoot 'sweep') $Entry.name
     $grammar = Join-Path $dir $Entry.grammar
     $words = Join-Path $dir $Entry.words
+    $problem = $null
+    if (-not (Test-Path $grammar -PathType Leaf) -or -not (Test-Path $words -PathType Leaf)) {
+        $problem = "missing: expected $grammar and $words"
+    } else {
+        foreach ($pair in @(@('grammar', $grammar, $Entry.grammar_sha256), @('words', $words, $Entry.words_sha256))) {
+            if (-not $pair[2]) { $problem = "manifest entry '$($Entry.name)' has no $($pair[0])_sha256"; break }
+            $actual = (Get-FileHash -LiteralPath $pair[1] -Algorithm SHA256).Hash.ToLower()
+            if ($actual -ne $pair[2].ToLower()) { $problem = "$($pair[0]) sha256 mismatch for $($pair[1]): manifest $($pair[2]), file $actual (stale, truncated or from another source)"; break }
+        }
+        if (-not $problem) {
+            $count = Get-SweepWordCount -Path $words
+            if ($count -ne [int]$Entry.word_count) { $problem = "word count mismatch for ${words}: manifest $($Entry.word_count), file $count" }
+        }
+    }
     return [PSCustomObject]@{
         Name    = $Entry.name
         Grammar = $grammar
         Words   = $words
-        Ok      = ((Test-Path $grammar -PathType Leaf) -and (Test-Path $words -PathType Leaf))
+        Ok      = (-not $problem)
+        Problem = $problem
     }
 }
 

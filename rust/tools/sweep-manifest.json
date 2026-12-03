@@ -5,16 +5,17 @@
     "the corpus root is PANGLOSS_CORPUS_ROOT or the shared default (rust/tools/_common.ps1 Get-CorpusRoot).",
     "Per-word timeouts are wall clock, so they are set high enough that load cannot move a word to TIMEOUT on one side only (two runs of one binary disagreed on 6 mbugwe words at 20000 ms).",
     "`exclude_words` drops words whose status depends on the wall clock even for one binary (mbugwe `maanja` ends MEMCAP or TIMEOUT run to run; settle it by hand per sweep.md).",
+    "`grammar_sha256`, `words_sha256` and `word_count` pin the exact corpus the sweep was proven on; sweep.ps1 refuses (exit 11) on any mismatch and corpus-populate.ps1 refuses a source that does not match. `excluded_count` is the number of lines `exclude_words` must remove. Changing a grammar or word list means updating these in the same PR.",
     "Populate an entry with rust/tools/corpus-populate.ps1. `args` are extra `pangloss batch` flags for that grammar."
   ],
   "schema_version": 1,
-  "entries": [
-    { "name": "indonesian", "grammar": "indonesian.xml", "words": "words.txt", "args": [] },
-    { "name": "sena",       "grammar": "sena.xml",       "words": "words.txt", "args": [] },
-    { "name": "amharic",    "grammar": "amharic.xml",    "words": "words.txt", "args": [] },
-    { "name": "aweti",      "grammar": "aweti.xml",      "words": "words.txt", "args": [] },
-    { "name": "mbugwe",     "grammar": "mbugwe.xml",     "words": "words.txt", "args": ["--word-timeout-ms", "300000"], "exclude_words": ["maanja"] },
-    { "name": "tam",        "grammar": "tam.fwdata",     "words": "words.txt", "args": ["--word-timeout-ms", "300000"] },
-    { "name": "swh",        "grammar": "swh.fwdata",     "words": "words.txt", "args": [] }
+    "entries": [
+    {"name": "indonesian", "grammar": "indonesian.xml", "words": "words.txt", "args": [], "grammar_sha256": "99efecbe952a08f80fd3cc3e6587356ff95063e5d2d982fb3294f01fa5ccad9e", "words_sha256": "35a0436238ca2a2155a72f503937e50a6f1601fdf7340171e6ed5061b0662e47", "word_count": 70},
+    {"name": "sena", "grammar": "sena.xml", "words": "words.txt", "args": [], "grammar_sha256": "ad37df39a49f5b419d77e0b6b606da3cff9943e2baca8292e1adcb8fb07e53cf", "words_sha256": "10aac81da774db818bcf06baf6147b19993b19fbee7571fc98320d96dfc1c350", "word_count": 6146},
+    {"name": "amharic", "grammar": "amharic.xml", "words": "words.txt", "args": [], "grammar_sha256": "d8602ee22b6b24ea5188619e626ff75176f29ecafdf16476fa265324a7891d83", "words_sha256": "33124870ea1ef148759220c3dbf513042682934e94131443bb4b4e53db6ee57e", "word_count": 673},
+    {"name": "aweti", "grammar": "aweti.xml", "words": "words.txt", "args": [], "grammar_sha256": "1a383327232ce4b33c911743058e62b23e7360752c3556e8c0dc091f067a98f5", "words_sha256": "5a2619f33a2ed3c3c3d6741649890f247c0ba46c82dfc6df12b0291722cf0a12", "word_count": 206},
+    {"name": "mbugwe", "grammar": "mbugwe.xml", "words": "words.txt", "args": ["--word-timeout-ms", "300000"], "exclude_words": ["maanja"], "grammar_sha256": "6d6a52fb0e089df514007f8e1a278eff2e383748e516d276ff30ab152b63c535", "words_sha256": "dbe998e2dbbfee76f3b26dbcd4da28040533bb3c0704b22076af5a1b66d5913d", "word_count": 1645, "excluded_count": 1},
+    {"name": "tam", "grammar": "tam.fwdata", "words": "words.txt", "args": ["--word-timeout-ms", "300000"], "grammar_sha256": "2033919e7a6980c43e695c03e973a48503e745db5eebed8eb837de935dabb94e", "words_sha256": "e0e66b96a9500021eed618c3e246275b1b5ce1822a7e8aa67c493411368244b0", "word_count": 6959},
+    {"name": "swh", "grammar": "swh.fwdata", "words": "words.txt", "args": [], "grammar_sha256": "55534c2154cca9577d96f941c6536f0cf6e8118e482ca46e1c0da9b0fc59d931", "words_sha256": "5bc35fffc01fc9129e4935859c0d817987fee542ff708837e9e19f559d540b6d", "word_count": 6346}
   ]
 }

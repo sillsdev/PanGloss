@@ -20,12 +20,13 @@ param(
     [Parameter(Mandatory)][string]$After,
     [string]$OutDir,
     [string[]]$Entries,
-    [string]$CorpusRoot
+    [string]$CorpusRoot,
+    [string]$RepoRoot
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_common.ps1')
 
-$repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$repoRoot = if ($RepoRoot) { $RepoRoot } else { Split-Path (Split-Path $PSScriptRoot -Parent) -Parent }
 if (-not $CorpusRoot) { $CorpusRoot = Get-CorpusRoot -RepoRoot $repoRoot }
 $manifest = Get-SweepManifest -RepoRoot $repoRoot
 $selected = @($manifest.entries | Where-Object { -not $Entries -or $Entries -contains $_.name })
@@ -34,11 +35,14 @@ foreach ($bin in @($Before, $After)) {
     if (-not (Test-Path $bin -PathType Leaf)) { Write-Host "[sweep] binary not found: $bin" -ForegroundColor Red; exit 2 }
 }
 
+# A populate holds the exclusive lock while it swaps entries in; wait for it rather than read half an entry.
+$lock = Open-CorpusLock -CorpusRoot $CorpusRoot -Shared -TimeoutSeconds 120
+if (-not $lock) { Write-Host "[sweep] refused: a corpus-populate holds the lock on $CorpusRoot for over 120 s; retry when it finishes." -ForegroundColor Red; exit $script:ExitCodeMissingCorpus }
 $resolved = @($selected | ForEach-Object { Test-SweepEntryPresent -Entry $_ -CorpusRoot $CorpusRoot })
 $missing = @($resolved | Where-Object { -not $_.Ok })
 if ($missing.Count -gt 0) {
-    Write-Host "[sweep] refused BEFORE running: sweep corpus missing under $CorpusRoot -- $(($missing | ForEach-Object Name) -join ', ')" -ForegroundColor Red
-    foreach ($m in $missing) { Write-Host "  $($m.Name): expected $($m.Grammar) and $($m.Words)" -ForegroundColor Red }
+    Write-Host "[sweep] refused BEFORE running: sweep corpus missing or does not match sweep-manifest.json under $CorpusRoot -- $(($missing | ForEach-Object Name) -join ', ')" -ForegroundColor Red
+    foreach ($m in $missing) { Write-Host "  $($m.Name): $($m.Problem)" -ForegroundColor Red }
     Write-Host "[sweep] recovery: $(Get-CorpusPopulateHint -CorpusRoot $CorpusRoot)" -ForegroundColor Yellow
     exit $script:ExitCodeMissingCorpus
 }
@@ -55,7 +59,13 @@ foreach ($e in $selected) {
     $words = $r.Words
     if ($e.exclude_words) {
         $words = Join-Path $OutDir "$($e.name).words.txt"
-        Get-Content -LiteralPath $r.Words | Where-Object { $e.exclude_words -notcontains $_.Trim() } | Set-Content -LiteralPath $words
+        $kept = @(Get-Content -LiteralPath $r.Words | Where-Object { $e.exclude_words -notcontains $_.Trim() })
+        $dropped = [int]$e.word_count - @($kept | Where-Object { $_.Trim() }).Count
+        if ($dropped -ne [int]$e.excluded_count) {
+            Write-Host "[sweep] refused: $($e.name) exclude_words removed $dropped line(s), manifest expects $($e.excluded_count)" -ForegroundColor Red
+            exit $script:ExitCodeMissingCorpus
+        }
+        Set-Content -LiteralPath $words -Value $kept
         Write-Host "[sweep] $($e.name): excluding $($e.exclude_words -join ', ') (wall-clock dependent; see sweep-manifest.json)"
     }
     $tsv = @{}

@@ -211,3 +211,37 @@ fn required_mode_reads_the_env_var_in_both_directions() {
         std::env::set_var(REQUIRED_ENV, v);
     }
 }
+
+#[test]
+fn a_missing_corpus_input_panics_unless_optional_is_set() {
+    // One test owns every env var it touches, for the same reason as above.
+    let saved: Vec<(&str, Option<String>)> = [ROOT_ENV, OPTIONAL_ENV, REQUIRED_ENV]
+        .into_iter()
+        .map(|k| (k, std::env::var(k).ok()))
+        .collect();
+    let empty = std::env::temp_dir().join(format!("pg-corpus-empty-{}", std::process::id()));
+    std::fs::create_dir_all(&empty).unwrap();
+    std::env::set_var(ROOT_ENV, &empty);
+    std::env::remove_var(REQUIRED_ENV);
+
+    std::env::remove_var(OPTIONAL_ENV);
+    assert!(
+        std::panic::catch_unwind(|| path("absent.txt")).is_err(),
+        "a missing input must fail loudly by default"
+    );
+    std::env::set_var(OPTIONAL_ENV, "1");
+    assert_eq!(path("absent.txt"), None, "explicit opt-out skips");
+    std::env::set_var(REQUIRED_ENV, "1");
+    assert!(
+        std::panic::catch_unwind(|| path("absent.txt")).is_err(),
+        "required mode overrides the opt-out"
+    );
+
+    std::fs::remove_dir_all(&empty).ok();
+    for (k, v) in saved {
+        match v {
+            Some(v) => std::env::set_var(k, v),
+            None => std::env::remove_var(k),
+        }
+    }
+}
