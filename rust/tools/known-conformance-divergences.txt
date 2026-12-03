@@ -65,6 +65,14 @@ edge-cases/metathesis-swap-then-gap
 # `reference-defect` rows (`intended`), which the C# driver cannot, so this ID stays here.
 edge-cases/metathesis-middle-context-emptied-edges
 
+# edge-cases/metathesis-middle-context -- the word `kita` (PanGloss #162, sillsdev/machine#619; in the suite since fieldworks-parser-conformance#120): hc.dll's AnalysisMetathesisRuleSpec drops the middle context of `t i k -> k i t`, so it never recovers root `tika`; PanGloss keeps it and gives both analyses. Planned difference:
+# docs/divergences/127-metathesis-analysis-drops-the-middle-context.md; the cargo gate grades the word on the suite's `reference-defect` rows (`intended`), which the C# driver cannot, so this ID stays here.
+edge-cases/metathesis-middle-context
+
+# edge-cases/pos-scoped-deletion-blocks-metathesis -- the words `nui` and `mu+i` (sillsdev/machine#520, the mechanism of #649; in the suite since fieldworks-parser-conformance#120): hc.dll finds no parse for the two metathesis words while a part-of-speech-scoped deletion restores an optional node between the switches; PanGloss pairs only the nodes the switches consumed and parses them. Planned difference:
+# docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md; the cargo gate grades them on the suite's `reference-defect` rows (`intended`), which the C# driver cannot, so this ID stays here.
+edge-cases/pos-scoped-deletion-blocks-metathesis
+
 # edge-cases/metathesis-middle-context-restored-optional -- the words `asa` and `+asa` (PanGloss #763): hc.dll's analysis of `s t a -> a t s` joins the optional `p` that `pd` restores next to the right switch to that switch and pairs it with the left one, so it cannot undo the swap and has no parse
 # (sillsdev/machine#649; the suite rows are empty and status.yaml records `R0|asa`, `PRE+R0|+?asa` as the intended answers). PanGloss lets the middle node match the restored optional `t` and gives them. Planned difference:
 # docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md.

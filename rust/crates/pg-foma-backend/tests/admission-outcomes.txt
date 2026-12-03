@@ -93,6 +93,7 @@ machine:edge-cases/metathesis-boundary-null-prefix	TunedSurfaceProbed	refused
 machine:edge-cases/metathesis-boundary-right-to-left-prefix	TunedSurfaceProbed	refused
 machine:edge-cases/metathesis-deletion-restores-segment-between-switches	TunedSurfaceProbed	refused
 machine:edge-cases/metathesis-deletion-restores-segment-between-switches-rtl	TunedSurfaceProbed	refused
+machine:edge-cases/metathesis-middle-context	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/metathesis-middle-context-boundary-right-to-left	TunedSurfaceProbed	refused
 machine:edge-cases/metathesis-middle-context-emptied-edges	TunedSurfaceProbed	refused
 machine:edge-cases/metathesis-middle-context-restored-optional	TunedSurfaceProbed	refused
@@ -123,6 +124,7 @@ machine:edge-cases/partial-rule-infixed-material	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/partial-rule-truncated-material	TunedSurfaceProbed	refused
 machine:edge-cases/partial-rule-wrapped-material	TunedSurfaceProbed	refused
 machine:edge-cases/pattern-root-required-environment	TunedSurfaceProbed	refused
+machine:edge-cases/pos-scoped-deletion-blocks-metathesis	TunedSurfaceProbed	refused
 machine:edge-cases/prefix-required-environment-after-epenthesis	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/prefix-required-environment-after-epenthesis-later-compound	TunedSurfaceProbed	refused
 machine:edge-cases/prefix-required-environment-after-epenthesis-later-suffix	TunedSurfaceProbed	oracle_exact
@@ -214,7 +216,6 @@ staging:edge-cases/loader-isactive	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/loader-isactive-breadth	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/metathesis-boundary-between-switches-root	TunedSurfaceProbed	refused
 staging:edge-cases/metathesis-featureless-phonemes	TunedSurfaceProbed	oracle_exact
-staging:edge-cases/metathesis-middle-context	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/metathesis-reversed-switch-order	TunedSurfaceProbed	refused
 staging:edge-cases/mpr-group-overwrite-without-realizational	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/mpr-overwrite-order-dependence	TunedSurfaceProbed	oracle_exact
@@ -225,7 +226,6 @@ staging:edge-cases/per-site-alpha-rewrite	TunedSurfaceProbed	refused
 staging:edge-cases/per-site-alpha-rewrite-rtl	TunedSurfaceProbed	refused
 staging:edge-cases/permissive-intermediate-class	TunedSurfaceProbed	refused
 staging:edge-cases/permissive-multisegment-output	TunedSurfaceProbed	oracle_exact
-staging:edge-cases/pos-scoped-deletion-blocks-metathesis	TunedSurfaceProbed	refused
 staging:edge-cases/prefix-excluded-environment-after-epenthesis	TunedSurfaceProbed	oracle_exact
 staging:edge-cases/realizational-reduplication-no-proposal-route	TunedSurfaceProbed	refused
 staging:edge-cases/rewrite-analysis-feature-neutralization	TunedSurfaceProbed	oracle_exact

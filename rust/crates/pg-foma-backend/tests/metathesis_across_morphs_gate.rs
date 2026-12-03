@@ -95,7 +95,7 @@ fn an_earlier_metathesis_pass_that_changes_a_morph_edge_is_refused() {
 #[test]
 fn a_cross_morph_swap_that_keeps_the_morph_order_is_refused() {
     assert!(refused_as_metathesis_across_morphs(
-        "staging:edge-cases/pos-scoped-deletion-blocks-metathesis"
+        "machine:edge-cases/pos-scoped-deletion-blocks-metathesis"
     ));
 }
 
