@@ -108,5 +108,48 @@ class MapCli(unittest.TestCase):
         self.assertEqual([(r["id"], r["paths"], r["jobs"]) for r in ours], [(r["id"], r["paths"], r["jobs"]) for r in theirs])
 
 
+class GuardCli(unittest.TestCase):
+    GUARD = os.path.join(HERE, "ci-path-map-guard.py")
+
+    def guard(self, map_text, files):
+        root = tempfile.mkdtemp()
+        for f in files:
+            os.makedirs(os.path.dirname(os.path.join(root, f)), exist_ok=True)
+            open(os.path.join(root, f), "w").close()
+        path = os.path.join(root, "m.yml")
+        with open(path, "w") as fh:
+            fh.write(map_text)
+        p = subprocess.run([sys.executable, "-I", self.GUARD, "--map", path, "--root", root], capture_output=True, text=True)
+        return p.returncode, p.stdout
+
+    OK = "rules:\n  - id: t\n    why: w\n    paths:\n      - rust/tools/a.ps1\n    jobs: [lint]\n"
+
+    def test_sound_map_passes(self):
+        self.assertEqual(self.guard(self.OK, ["rust/tools/a.ps1"])[0], 0)
+
+    def test_a_mapped_path_that_does_not_exist_fails(self):
+        rc, out = self.guard(self.OK, ["rust/tools/other.ps1"])
+        self.assertEqual(rc, 1)
+        self.assertIn("matches no file", out)
+
+    def test_a_rule_over_a_run_everything_path_fails(self):
+        rc, out = self.guard(self.OK.replace("rust/tools/a.ps1", "rust/Cargo.lock"), ["rust/Cargo.lock"])
+        self.assertEqual(rc, 1)
+        self.assertIn("always runs everything", out)
+
+    def test_deleting_a_mapped_file_fails_the_guard_so_everything_runs(self):
+        # `changes` fails when the guard fails, and a failed `changes` runs every job (fail closed).
+        rc, out = self.guard(self.OK, [])
+        self.assertEqual(rc, 1)
+        self.assertIn("matches no file", out)
+
+    def test_the_repository_map_passes(self):
+        root = os.path.abspath(os.path.join(HERE, "..", ".."))
+        if not os.path.exists(os.path.join(root, ".github", "ci-path-map.yml")):
+            self.skipTest("no map in this tree")
+        p = subprocess.run([sys.executable, "-I", self.GUARD, "--root", root, "--map", os.path.join(root, ".github", "ci-path-map.yml")], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

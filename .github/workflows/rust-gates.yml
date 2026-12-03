@@ -231,6 +231,16 @@ jobs:
       - name: fmt --check
         working-directory: rust
         run: cargo fmt --all -- --check
+      # Every workflow file is checked on every lint run, so a workflow-only change (mapped to lint in
+      # .github/ci-path-map.yml) is validated even though nothing runs it on a pull request. Syntax, expressions,
+      # job and input names; shellcheck and pyflakes are off so only workflow structure can fail this step.
+      - name: actionlint (workflow files)
+        if: ${{ !cancelled() }}
+        working-directory: .
+        run: |
+          python3 -m venv "$RUNNER_TEMP/actionlint-venv"
+          "$RUNNER_TEMP/actionlint-venv/bin/pip" install --quiet actionlint-py==1.7.12.25
+          "$RUNNER_TEMP/actionlint-venv/bin/actionlint" -shellcheck= -pyflakes= .github/workflows/*.yml
       # Examples are behind each crate's `examples` feature so test builds skip them; lint them anyway.
       - name: clippy
         if: ${{ !cancelled() }}
