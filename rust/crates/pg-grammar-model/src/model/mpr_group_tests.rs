@@ -55,15 +55,16 @@ fn ungrouped_required_features_use_all_semantics() {
 }
 
 #[test]
-fn excluded_any_type_group_fails_only_when_every_member_present() {
+fn excluded_any_type_group_fails_when_any_member_present() {
     let groups = [group(
         MprGroupMatchType::Any,
         MprGroupOutput::Append,
         &[0, 1],
     )];
-    // Only one of the two excluded features present -> still passes (Any-excluded fails only when ALL members are present).
-    assert!(mpr_excluded_ok(&groups, &set(&[0, 1]), &set(&[0])));
+    // FieldWorks excludes "none of these": one carried member fails the gate (sillsdev/machine#668).
+    assert!(!mpr_excluded_ok(&groups, &set(&[0, 1]), &set(&[0])));
     assert!(!mpr_excluded_ok(&groups, &set(&[0, 1]), &set(&[0, 1])));
+    assert!(mpr_excluded_ok(&groups, &set(&[0, 1]), &set(&[2])));
 }
 
 #[test]
@@ -113,7 +114,7 @@ fn observed_mpr_gates_attribute_members_and_stop_before_unreached_groups() {
     assert!(mpr_match_observed(
         &groups,
         &set(&[0, 1, 2]),
-        &set(&[1]),
+        &set(&[3]),
         true,
         |bucket, blocked| seen.push((bucket, blocked))
     ));
@@ -127,6 +128,15 @@ fn observed_mpr_gates_attribute_members_and_stop_before_unreached_groups() {
         |bucket, blocked| seen.push((bucket, blocked))
     ));
     assert_eq!(seen.last(), Some(&(set(&[1, 2]), set(&[1, 2]))));
+    seen.clear();
+    assert!(!mpr_match_observed(
+        &groups,
+        &set(&[1, 2]),
+        &set(&[1]),
+        true,
+        |bucket, blocked| seen.push((bucket, blocked))
+    ));
+    assert_eq!(seen.last(), Some(&(set(&[1, 2]), set(&[1]))));
 }
 
 #[test]
@@ -194,8 +204,9 @@ fn wide_groups_partition_match_exclude_and_overwrite_without_aliases() {
     assert!(mpr_required_ok(&groups, &required, &set(&[64, 299, 300])));
     assert!(!mpr_required_ok(&groups, &required, &set(&[0, 299, 300])));
     assert!(!mpr_required_ok(&groups, &required, &set(&[64, 299])));
-    assert!(mpr_excluded_ok(&groups, &set(&[63, 64]), &set(&[63])));
+    assert!(!mpr_excluded_ok(&groups, &set(&[63, 64]), &set(&[63])));
     assert!(!mpr_excluded_ok(&groups, &set(&[63, 64]), &set(&[63, 64])));
+    assert!(mpr_excluded_ok(&groups, &set(&[63, 64]), &set(&[255])));
     assert!(!mpr_excluded_ok(&groups, &set(&[299, 300]), &set(&[299])));
     assert_eq!(
         mpr_add_output(&groups, &set(&[0, 63, 255, 299]), &set(&[256, 300])),
@@ -216,7 +227,7 @@ fn overlapping_wide_groups_keep_first_group_ownership() {
     let required = set(&[64, 128, 299]);
     assert!(mpr_required_ok(&groups, &required, &set(&[64, 128])));
     assert!(!mpr_required_ok(&groups, &required, &set(&[64, 299])));
-    assert!(mpr_excluded_ok(&groups, &set(&[64, 299]), &set(&[64])));
+    assert!(!mpr_excluded_ok(&groups, &set(&[64, 299]), &set(&[64])));
     assert!(!mpr_excluded_ok(
         &groups,
         &set(&[64, 299]),

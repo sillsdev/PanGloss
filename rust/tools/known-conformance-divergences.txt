@@ -110,3 +110,9 @@ edge-cases/infix-split-root-allomorph-environment-compound
 # edge-cases/discontinuous-morph-environment -- the words `zuexbu` and `zuixdu` (sillsdev/machine#630, PanGloss #804): hc.dll tests the root's required environment at each piece of the root split by the infix and gives no parse; PanGloss tests it over the whole root. Planned difference:
 # docs/divergences/138-infix-split-root-allomorph-environment-whole-root.md; the cargo gate grades them on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
 edge-cases/discontinuous-morph-environment
+
+# edge-cases/excluded-classes-any-of -- the words `bok`, `dok`, `myk`, `nyk` (no parse in PanGloss, parsed by hc.dll) and `bak`, `dak`, `muk`, `nuk` (parsed in
+# PanGloss, no parse in hc.dll): hc.dll excludes a word from an any-of inflection-class group only when it carries every excluded class, so a rule that excludes two
+# classes excludes no word (sillsdev/machine#668); PanGloss excludes when the word carries any one, as FieldWorks means "none of these". Planned difference:
+# docs/divergences/139-excluded-inflection-classes-exclude-on-any.md; the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
+edge-cases/excluded-classes-any-of

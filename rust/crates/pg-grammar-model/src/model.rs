@@ -1049,9 +1049,11 @@ pub fn mpr_required_ok(groups: &[MprGroup], required: &MprSet, have: &MprSet) ->
     )
 }
 
-/// C# `MprFeatureSet.IsMatchExcluded` (`MprFeatureSet.cs:72-96`): the dual of
-/// `mpr_required_ok` — ungrouped features and `All`-type group members must ALL be absent; an
-/// `Any`-type group only needs one member absent (fails only when every member is present).
+/// `MprFeatureSet.IsMatchExcluded` (`MprFeatureSet.cs:72-96`) as FieldWorks means it: "none of
+/// these". Ungrouped features and members of every group, `All` or `Any`, must ALL be absent. The
+/// reference excludes from an `Any` group only a word carrying EVERY excluded member
+/// (`group.All`, sillsdev/machine#668), which a stem with one inflection class never does;
+/// PanGloss gives the answer fixed Machine gives (`group.Any`), `docs/divergences/139-*`.
 pub fn mpr_excluded_ok(groups: &[MprGroup], excluded: &MprSet, have: &MprSet) -> bool {
     mpr_match(
         groups,
@@ -1063,7 +1065,7 @@ pub fn mpr_excluded_ok(groups: &[MprGroup], excluded: &MprSet, have: &MprSet) ->
 }
 
 /// Observe only evaluated buckets. For an All bucket, `blocked` contains the failing members;
-/// for an Any bucket, every member shares the collective decision. The callback never decides admission.
+/// for a required Any bucket, every member shares the collective decision. The callback never decides admission.
 pub fn mpr_match_observed(
     groups: &[MprGroup],
     test: &MprSet,
@@ -1103,7 +1105,7 @@ fn mpr_match(
             (MprGroupMatchType::All, false) => bucket.is_subset_of(have),
             (MprGroupMatchType::All, true) => !bucket.overlaps(have),
             (MprGroupMatchType::Any, false) => bucket.overlaps(have),
-            (MprGroupMatchType::Any, true) => !bucket.is_subset_of(have),
+            (MprGroupMatchType::Any, true) => !bucket.overlaps(have),
         };
         if let Some(observe) = observe.as_mut() {
             let blocked = if passed {
@@ -1111,8 +1113,10 @@ fn mpr_match(
             } else {
                 match (mt, excluded) {
                     (MprGroupMatchType::All, false) => bucket.difference(have),
-                    (MprGroupMatchType::All, true) => bucket.intersection(have),
-                    (MprGroupMatchType::Any, _) => bucket.clone(),
+                    (MprGroupMatchType::All | MprGroupMatchType::Any, true) => {
+                        bucket.intersection(have)
+                    }
+                    (MprGroupMatchType::Any, false) => bucket.clone(),
                 }
             };
             observe(group, bucket, blocked);
