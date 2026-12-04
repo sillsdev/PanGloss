@@ -181,7 +181,7 @@ fn featureless_skipped_optional_nodes_merge_their_spellings() {
     }
 }
 
-/// A rule with a middle context node keeps the clean pairing only (`generate-middle-context.tsv`). `td`'s analysis restores an optional `t` where the middle node sits, so the middle node matches that optional node and the skipped `p` nodes widen the match: `asa` gets `R0` and `PRE+R0`, which hc.dll generates but its parser misses (sillsdev/machine#649; fieldworks-parser-conformance `metathesis-middle-context-restored-optional`, PanGloss #763).
+/// A rule with a middle context node gives the clean pairing's analyses and no more (`generate-middle-context.tsv`) `td`'s analysis restores an optional `t` where the middle node sits, so the middle node matches that optional node and the skipped `p` nodes widen the match: `asa` gets `R0` and `PRE+R0`, which hc.dll generates but its parser misses (sillsdev/machine#649; fieldworks-parser-conformance `metathesis-middle-context-restored-optional`, PanGloss #763).
 #[test]
 fn a_middle_context_node_keeps_the_clean_pairing() {
     let xml = include_str!("data/metathesis-match-order/skipped-middle-context.xml");
@@ -196,12 +196,12 @@ fn a_middle_context_node_keeps_the_clean_pairing() {
     }
 }
 
-/// Known gap (PanGloss #786): `t s t a -> t a t s`, root `tstapa`. The context `t` and the middle `t` both need to match restored optional nodes, which exceeds the one-node shortfall the filter admits. hc.dll d492d100 generates `asa` from `R0` and `R0+PRE` but its parser finds nothing (sillsdev/machine#649); PanGloss finds nothing either. Both engines miss `R0` and `PRE+R0`; the fpc case is filed with #786.
+/// `t s t a -> t a t s`, root `tstapa` (PanGloss #786): the context `t` and the middle `t` both match restored optional nodes. hc.dll d492d100 generates `asa` from `R0` and `R0+PRE` but its parser finds nothing (sillsdev/machine#649); PanGloss gives `R0`. `PRE+R0` stays out of reach in both engines: it needs the deleted `p`, `p` and `t` in a row before the root, and deletion analysis restores one optional node per gap (divergence 132, "Not closed here").
 #[test]
-fn a_context_node_plus_a_middle_node_restored_optional_is_a_known_gap() {
+fn a_context_node_and_a_middle_node_may_both_match_restored_optional_nodes() {
     let xml = include_str!("data/metathesis-match-order/skipped-context-and-middle.xml");
     for (word, expected) in [
-        ("asa", &[][..]),
+        ("asa", &["R0"][..]),
         ("+asa", &[][..]),
         ("aa", &["R1"][..]),
         ("sa", &["R2", "R3", "R5", "PRE+R2"][..]),
