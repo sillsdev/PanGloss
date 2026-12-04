@@ -572,17 +572,26 @@ function Invoke-CommentHygieneReport {
         return $false
     }
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    $hygieneOut = & pwsh -NoProfile -File $hygiene 2>&1
+    # In-process: comment-hygiene.ps1 is a thin wrapper, and a child pwsh costs ~1 s of start-up per run.
+    $hygieneExit = 2
+    try {
+        . (Join-Path $ToolRoot '_comment-hygiene-tool.ps1')
+        $binary = Resolve-HygieneTool
+        $hygieneOut = & $binary --repo-root (Join-Path $ToolRoot '../..') --list-limit 400 2>&1
+        $hygieneExit = $LASTEXITCODE
+    } catch {
+        $hygieneOut = @("comment-hygiene: $_")
+    }
     $sw.Stop()
     $secs = [math]::Round($sw.Elapsed.TotalSeconds, 1)
-    if ($LASTEXITCODE -eq 0) {
+    if ($hygieneExit -eq 0) {
         Write-Host "[pg] comment hygiene: clean (${secs}s)." -ForegroundColor Green
         return $true
     }
-    if ($LASTEXITCODE -eq 1) {
+    if ($hygieneExit -eq 1) {
         Write-Host "[pg] comment hygiene: violations present (${secs}s)." -ForegroundColor Red
     } else {
-        Write-Host "[pg] comment hygiene CHECKER FAILED (exit $LASTEXITCODE) -- no hygiene verdict (${secs}s)." -ForegroundColor Red
+        Write-Host "[pg] comment hygiene CHECKER FAILED (exit $hygieneExit) -- no hygiene verdict (${secs}s)." -ForegroundColor Red
     }
     $hygieneOut | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
     $false
@@ -1028,18 +1037,26 @@ if ($Mode -ne 'run' -and -not $runnerLabel) {
 
 # `run` still takes a slot, but its own pool; -Heavy opts a build-sized probe back into the build pool.
 # docs/research/build-resource-governance.md
+# Fresh tree: the clippy and compile-only steps would compile nothing, so skip admission, the build slot and both steps.
+$freshTree = $false
+if ($IsLinux -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootstrap -and (Get-Command stile -ErrorAction SilentlyContinue)) {
+    $probeCommands = if ($Mode -eq 'check') { @(,$cargoArgs) } else { @(,$lintArgs; ,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) }
+    $freshTree = Test-FreshBuildTree -Commands $probeCommands -WorkingDirectory $rustRoot
+    if ($freshTree) { $lintArgs = $null }
+}
 $slotPool = if ($Mode -eq 'run' -and -not $Heavy) { 'run' } else { 'build' }
 $slotLimit = if ($slotPool -eq 'run') { $runSlots } else { $MaxConcurrent }
 $script:CurrentPgMode = $Mode
 # Heavy modes wait for host admission before taking a slot, after every refusal above so a refused run never waits.
-if ($Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc') -or ($Mode -eq 'run' -and $Heavy)) {
+if (-not $freshTree -and ($Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc') -or ($Mode -eq 'run' -and $Heavy))) {
     # A non-cargo heavy mode (`run -Exe`) compiles nothing: one job.
     $admitJobs = if ($Mode -eq 'run' -and $Exe) { 1 } else { $Jobs }
     $admitCode = Wait-StileAdmission -Jobs $admitJobs -Mode $Mode -MaxWaitSeconds $AdmitTimeoutSeconds -ReleaseBlocker $ReleaseBlocker
     if ($admitCode -ne 0) { exit $admitCode }
 }
-$sem = Enter-ResourceSlot -Pool $slotPool -MaxConcurrent $slotLimit -TimeoutSeconds $BuildSlotTimeoutSeconds
-if (-not $sem) {
+if ($freshTree) { $slotPool = 'run'; $slotLimit = $runSlots }
+$sem = if ($freshTree -and $Mode -eq 'check') { $null } else { Enter-ResourceSlot -Pool $slotPool -MaxConcurrent $slotLimit -TimeoutSeconds $BuildSlotTimeoutSeconds }
+if (-not $sem -and -not ($freshTree -and $Mode -eq 'check')) {
     Clear-StileAdmissionMarker
     Write-Host "[pg] timed out after ${BuildSlotTimeoutSeconds}s waiting for a $slotPool slot (max $slotLimit concurrent across all worktrees) -- another worktree is holding them all." -ForegroundColor Red
     exit $script:ExitCodeBuildSlotTimeout
@@ -1068,6 +1085,8 @@ try {
     if ($lintCode -ne 0) {
         Write-Host "[pg] lint gate FAILED (cargo exit $lintCode): fix the clippy errors above before $Mode runs. It is the same command CI's clippy job runs." -ForegroundColor Red
         $code = $script:ExitCodeLint
+    } elseif ($freshTree -and $Mode -eq 'check') {
+        $code = 0
     } elseif ($Mode -eq 'run') {
         Write-Host "[pg] run ($($runPlan.Label)): $($runPlan.LaunchExe) $($runPlan.LaunchArgs -join ' ')  (target-dir: $(if ($targetDir) { $targetDir } else { '<default>' }))" -ForegroundColor Cyan
         $invokeArgs = @{
@@ -1141,7 +1160,7 @@ try {
             Priority = $Priority
         }
         if ($null -ne $linuxHostProof) { $invokeArgs['HostCgroupProof'] = $linuxHostProof }
-        if ($Mode -in @('quick', 'test', 'conformance-test')) {
+        if ($Mode -in @('quick', 'test', 'conformance-test') -and -not $freshTree) {
             # Tests run in the run pool: a long test run is test-thread CPU and must not pin a build slot.
             $compileInvoke = $invokeArgs.Clone()
             $compileInvoke['CmdArgs'] = @(Get-CompileOnlyArgs -CargoArgs $cargoArgs)

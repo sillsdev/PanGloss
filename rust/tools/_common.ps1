@@ -718,6 +718,50 @@ function Get-CompileOnlyArgs {
     return @($out)
 }
 
+function Test-FreshBuildTree {
+    <#
+      .DESCRIPTION
+      True when every command in -Commands (arrays of cargo arguments) succeeds with nothing to compile, so the
+      caller may skip admission and the build slot. Each runs with RUSTC_WRAPPER=pg-fresh-probe.sh, which refuses
+      any real compile and records it in PG_PROBE_MARK; success with no mark means all artifacts were fresh.
+      A refused compile makes cargo fail without touching artifacts, so a later normal build is unaffected.
+      PANGLOSS_FRESH_PROBE=off disables it. -Runner(CargoArgs, Env) returns cargo's exit code (tests inject it).
+    #>
+    param(
+        [Parameter(Mandatory)][object[]]$Commands,
+        [string]$WrapperPath = (Join-Path $PSScriptRoot 'pg-fresh-probe.sh'),
+        [string]$WorkingDirectory = (Get-Location).Path,
+        [scriptblock]$Runner = $null
+    )
+    if ($env:PANGLOSS_FRESH_PROBE -eq 'off') { Write-Host '[pg] fresh probe: off (PANGLOSS_FRESH_PROBE=off)'; return $false }
+    if (-not $Runner) {
+        $Runner = {
+            param($CargoArgs, $ProbeEnv)
+            $saved = @{}
+            foreach ($k in $ProbeEnv.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $ProbeEnv[$k]) }
+            Push-Location $WorkingDirectory
+            try { & cargo @CargoArgs *> $null; $LASTEXITCODE } finally {
+                Pop-Location
+                foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+            }
+        }
+    }
+    $mark = Join-Path ([IO.Path]::GetTempPath()) "pg-probe-$([guid]::NewGuid().ToString('N')).mark"
+    $probeEnv = @{ RUSTC_WRAPPER = $WrapperPath; PG_PROBE_MARK = $mark }
+    $fresh = $true
+    try {
+        foreach ($cargoArgs in $Commands) {
+            $code = & $Runner @($cargoArgs) $probeEnv
+            if ($code -ne 0 -or ((Test-Path -LiteralPath $mark) -and (Get-Item -LiteralPath $mark).Length -gt 0)) { $fresh = $false; break }
+        }
+    } finally {
+        Remove-Item -LiteralPath $mark -Force -ErrorAction SilentlyContinue
+    }
+    if ($fresh) { Write-Host '[pg] fresh: nothing to compile -- skipping admit and the build slot' -ForegroundColor Green }
+    else { Write-Host '[pg] fresh probe: compile needed -- normal admission' }
+    return $fresh
+}
+
 function Get-ExampleFeaturePackages {
     <# .DESCRIPTION Workspace packages that declare an `examples` feature, read from their manifests. #>
     param([string]$CratesRoot = (Join-Path $PSScriptRoot '..\crates'), [switch]$DefaultOnly)
@@ -1079,14 +1123,16 @@ function Set-SccacheServerPriority {
     #>
     param([ValidateSet('Idle', 'BelowNormal', 'Normal')][string]$Priority = 'BelowNormal')
     $changed = 0
+    $denied = 0
     foreach ($p in @(Get-Process -Name sccache -ErrorAction SilentlyContinue)) {
         try {
             if ($p.PriorityClass -ne $Priority) { $p.PriorityClass = $Priority; $changed++ }
         } catch {
             # Non-fatal by design: a build at the wrong priority is a performance problem, not one worth refusing to start over.
-            Write-Host "[pg] note: could not set $Priority priority on sccache server (pid $($p.Id)): $($_.Exception.Message)" -ForegroundColor DarkGray
+            $denied++
         }
     }
+    if ($denied) { Write-Host "[pg] note: could not set $Priority priority on $denied sccache process(es) (permission denied)" -ForegroundColor DarkGray }
     return $changed
 }
 
