@@ -45,6 +45,10 @@ Test-Case 'a nonzero exit with no marker falls back and stops probing' {
     Assert-True ($r.Text -match 'compile needed')
 }
 
+Test-Case 'on Windows the probe reports stale without running anything' -WindowsOnly 'the probe is off on Windows, so pg.ps1 keeps its old flow' {
+    Assert-False ((Test-FreshBuildTree -Commands @(, @('clippy')) 6>&1 | Where-Object { $_ -is [bool] })[-1])
+}
+
 Test-Case 'PANGLOSS_FRESH_PROBE=off runs nothing and says so' {
     $r = Invoke-Probe -Codes @(0) -Off 'off'
     Assert-False $r.Fresh
@@ -52,7 +56,7 @@ Test-Case 'PANGLOSS_FRESH_PROBE=off runs nothing and says so' {
     Assert-True ($r.Text -match 'fresh probe: off')
 }
 
-Test-Case 'the probe wrapper passes -vV through and refuses --emit with exit 97, recording the mark' {
+Test-Case 'the probe wrapper passes -vV through and refuses --emit with exit 97, recording the mark' -LinuxOnly 'the probe is a /bin/sh script' {
     $mark = Join-Path ([IO.Path]::GetTempPath()) "pg-probe-test-$([guid]::NewGuid().ToString('N')).mark"
     $env:PG_PROBE_MARK = $mark
     try {
@@ -79,7 +83,7 @@ Test-Case 'pg.ps1 skips admission, the build slot and the compile-only step only
     Assert-True ($pgScript -match "(?s)-and -not \`$freshTree\) \{\s*# Tests run") 'compile-only is skipped when fresh'
 }
 
-Test-Case 'end to end: a tiny crate probes fresh after a build, stale after a touch, and builds normally afterwards' {
+Test-Case 'end to end: a tiny crate probes fresh after a build, stale after a touch, and builds normally afterwards' -LinuxOnly 'the probe is a /bin/sh script' {
     if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { Write-Host '        (skipped: cargo not on PATH)'; return }
     $d = Join-Path ([IO.Path]::GetTempPath()) "pg-probe-e2e-$([guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Force (Join-Path $d 'src') | Out-Null

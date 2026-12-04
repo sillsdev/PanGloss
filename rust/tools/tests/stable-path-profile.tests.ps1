@@ -79,7 +79,7 @@ Test-Case 'the disk guard fires only below the floor and only removes the increm
     } finally { Remove-Item -Recurse -Force $t -ErrorAction SilentlyContinue }
 }
 
-Test-Case 'PANGLOSS_STABLE_PATH=off leaves no namespace' {
+Test-Case 'PANGLOSS_STABLE_PATH=off leaves no namespace' -LinuxOnly 'the namespace is bwrap, Linux-only' {
     $env:PANGLOSS_STABLE_PATH = 'off'
     try {
         $r = Initialize-StableNamespace -RepoRoot $repo
@@ -93,7 +93,7 @@ Test-Case 'pg.ps1 applies the profile choice only to the local modes' {
     Assert-True ($pg -match 'if \(\$Mode -in \$script:LocalProfileModes\) \{ \$script:TestOptProfile = \$testProfileChoice\.Profile \}')
 }
 
-Test-Case 'real bwrap: the namespace command maps the repo to the stable root' {
+Test-Case 'real bwrap: the namespace command maps the repo to the stable root' -LinuxOnly 'bwrap is Linux-only' {
     if (-not (Get-Command bwrap -ErrorAction SilentlyContinue)) { Write-Host '        (skipped: bwrap not on PATH)'; return }
     $d = Join-Path ([IO.Path]::GetTempPath()) "pg-ns-$([guid]::NewGuid().ToString('N'))"
     $st = Join-Path ([IO.Path]::GetTempPath()) "pg-ns-stable-$([guid]::NewGuid().ToString('N'))"

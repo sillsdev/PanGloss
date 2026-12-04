@@ -734,6 +734,8 @@ function Test-FreshBuildTree {
         [scriptblock]$Runner = $null
     )
     if ($env:PANGLOSS_FRESH_PROBE -eq 'off') { Write-Host '[pg] fresh probe: off (PANGLOSS_FRESH_PROBE=off)'; return $false }
+    # The wrapper is a /bin/sh script: Linux and macOS only; elsewhere pg.ps1 behaves as before. A test-injected runner still runs.
+    if (-not $Runner -and $IsWindows) { return $false }
     if (-not $Runner) {
         $Runner = {
             param($CargoArgs, $ProbeEnv)

@@ -20,10 +20,16 @@ function Get-HygieneInputFingerprint {
 }
 
 function Get-HygieneStoreRoot {
-    # Per-user, shared by every worktree: the checker is keyed by content, so one build serves them all.
-    if ($IsWindows) { return Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'pangloss/comment-hygiene' }
-    $cacheHome = if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME '.cache' }
-    Join-Path $cacheHome 'pangloss/comment-hygiene'
+    # Per-user, per OS and arch; PANGLOSS_HYGIENE_STORE replaces the base so tests isolate their store.
+    $base = if ($env:PANGLOSS_HYGIENE_STORE) { $env:PANGLOSS_HYGIENE_STORE }
+    elseif ($IsWindows) { Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'pangloss/comment-hygiene' }
+    else {
+        $cacheHome = if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME '.cache' }
+        Join-Path $cacheHome 'pangloss/comment-hygiene'
+    }
+    $os = if ($IsWindows) { 'windows' } elseif ($IsMacOS) { 'macos' } else { 'linux' }
+    $arch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+    Join-Path $base "$os-$arch"
 }
 
 function Get-HygieneCachedPath {

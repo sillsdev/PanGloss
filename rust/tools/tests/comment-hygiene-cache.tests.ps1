@@ -8,15 +8,14 @@ if (Test-Path $helper) { . $helper }
 
 function Use-TempStore {
     param([scriptblock]$Body)
-    $old = $env:XDG_CACHE_HOME
+    $old = $env:PANGLOSS_HYGIENE_STORE
     $store = New-TestTempDir -Prefix 'pg-hygiene-store'
-    $env:XDG_CACHE_HOME = $store
-    try { & $Body $store } finally { $env:XDG_CACHE_HOME = $old; Remove-Item -LiteralPath $store -Recurse -Force -ErrorAction SilentlyContinue }
+    $env:PANGLOSS_HYGIENE_STORE = $store
+    try { & $Body $store } finally { $env:PANGLOSS_HYGIENE_STORE = $old; Remove-Item -LiteralPath $store -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
 function Test-CaseIsolated {
     param([string]$Name, [scriptblock]$Body)
-    if ($IsWindows) { Write-Host "  SKIP  $Name (Windows: the per-user store ignores XDG_CACHE_HOME, so it cannot be isolated)" -ForegroundColor Yellow; return }
     $inner = $Body
     Test-Case $Name { Use-TempStore $inner }.GetNewClosure()
 }
@@ -67,8 +66,8 @@ Test-CaseIsolated 'bootstrap refuses test selectors before compiling' {
     }
 }
 
-# Resolved in the real store first: a bootstrap inside a temp XDG_CACHE_HOME would also move sccache's directory.
-$script:StampTestBinary = if ($IsWindows) { $null } else { Resolve-HygieneTool }
+# Resolved in the real store first, so the isolated case does not bootstrap a build into its temp store.
+$script:StampTestBinary = Resolve-HygieneTool
 Test-CaseIsolated 'an executable with another source stamp is never published' {
     $binary = $script:StampTestBinary
     $root = New-TestTempDir -Prefix 'pg-hygiene-wrong-stamp'
@@ -152,8 +151,10 @@ Test-CaseIsolated 'native bootstrap isolates outer Cargo arguments and restores 
 
 Test-Case 'the tool store is per-user, not per-worktree' {
     Use-TempStore { param($store)
-        if ($IsWindows) { return }
-        Assert-Equal (Join-Path $store 'pangloss/comment-hygiene/abc/pg-comment-hygiene') (Get-HygieneCachedPath -Fingerprint 'abc')
+        $name = if ($IsWindows) { 'pg-comment-hygiene.exe' } else { 'pg-comment-hygiene' }
+        $os = if ($IsWindows) { 'windows' } elseif ($IsMacOS) { 'macos' } else { 'linux' }
+        $arch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+        Assert-Equal (Join-Path $store "$os-$arch/abc/$name") (Get-HygieneCachedPath -Fingerprint 'abc')
     }
 }
 
