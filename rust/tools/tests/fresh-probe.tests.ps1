@@ -63,6 +63,10 @@ Test-Case 'the probe wrapper passes -vV through and refuses --emit with exit 97,
         $null = & sh $wrapper rustc --emit=link --crate-name x 2>&1
         Assert-Equal 97 $LASTEXITCODE
         Assert-True ((Get-Content -Raw -LiteralPath $mark) -match '--emit=link')
+        Remove-Item -LiteralPath $mark -Force
+        $null = & sh $wrapper rustc '@args.txt' 2>&1
+        Assert-Equal 97 $LASTEXITCODE 'an @argfile hides --emit, so it counts as a compile'
+        Assert-True (Test-Path -LiteralPath $mark)
     } finally {
         $env:PG_PROBE_MARK = $null
         Remove-Item -LiteralPath $mark -Force -ErrorAction SilentlyContinue
@@ -73,6 +77,33 @@ Test-Case 'pg.ps1 skips admission, the build slot and the compile-only step only
     Assert-True ($pgScript -match '(?s)if \(-not \$freshTree -and \(\$Mode -in @\(''check'', ''quick''.{0,500}Wait-StileAdmission') 'admission is gated on a non-fresh tree'
     Assert-True ($pgScript -match '(?s)if \(\$freshTree\) \{ \$slotPool = ''run''') 'a fresh tree takes only the run pool'
     Assert-True ($pgScript -match "(?s)-and -not \`$freshTree\) \{\s*# Tests run") 'compile-only is skipped when fresh'
+}
+
+Test-Case 'end to end: a tiny crate probes fresh after a build, stale after a touch, and builds normally afterwards' {
+    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { Write-Host '        (skipped: cargo not on PATH)'; return }
+    $d = Join-Path ([IO.Path]::GetTempPath()) "pg-probe-e2e-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Force (Join-Path $d 'src') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $d 'Cargo.toml'), "[package]`nname = `"probe_e2e`"`nversion = `"0.0.0`"`nedition = `"2021`"`n")
+    [IO.File]::WriteAllText((Join-Path $d 'src/lib.rs'), "pub fn a() -> u8 { 1 }`n")
+    $oldTarget = $env:CARGO_TARGET_DIR; $oldWrap = $env:RUSTC_WRAPPER; $oldProbe = $env:PANGLOSS_FRESH_PROBE
+    $env:CARGO_TARGET_DIR = Join-Path $d 'target'; $env:RUSTC_WRAPPER = $null; $env:PANGLOSS_FRESH_PROBE = $null
+    $global:PgStableNs = $null
+    try {
+        Push-Location $d
+        & cargo build -q 2>&1 | Out-Null
+        Assert-Equal 0 $LASTEXITCODE 'baseline build'
+        $cmds = @(, @('build', '-q'))
+        Assert-True ((Test-FreshBuildTree -Commands $cmds -WorkingDirectory $d 6>&1 | Where-Object { $_ -is [bool] })[-1]) 'fresh after a build'
+        [IO.File]::WriteAllText((Join-Path $d 'src/lib.rs'), "pub fn a() -> u8 { 2 }`n")
+        Assert-False ((Test-FreshBuildTree -Commands $cmds -WorkingDirectory $d 6>&1 | Where-Object { $_ -is [bool] })[-1]) 'stale after a touch'
+        & cargo build -q 2>&1 | Out-Null
+        Assert-Equal 0 $LASTEXITCODE 'a normal build works after a refused probe'
+        Assert-True ((Test-FreshBuildTree -Commands $cmds -WorkingDirectory $d 6>&1 | Where-Object { $_ -is [bool] })[-1]) 'fresh again'
+    } finally {
+        Pop-Location
+        $env:CARGO_TARGET_DIR = $oldTarget; $env:RUSTC_WRAPPER = $oldWrap; $env:PANGLOSS_FRESH_PROBE = $oldProbe
+        Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
+    }
 }
 
 Write-TestSummary

@@ -93,4 +93,17 @@ Test-Case 'pg.ps1 applies the profile choice only to the local modes' {
     Assert-True ($pg -match 'if \(\$Mode -in \$script:LocalProfileModes\) \{ \$script:TestOptProfile = \$testProfileChoice\.Profile \}')
 }
 
+Test-Case 'real bwrap: the namespace command maps the repo to the stable root' {
+    if (-not (Get-Command bwrap -ErrorAction SilentlyContinue)) { Write-Host '        (skipped: bwrap not on PATH)'; return }
+    $d = Join-Path ([IO.Path]::GetTempPath()) "pg-ns-$([guid]::NewGuid().ToString('N'))"
+    $st = Join-Path ([IO.Path]::GetTempPath()) "pg-ns-stable-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Force $d, $st | Out-Null
+    try {
+        $c = New-StableNamespaceCommand -Exe 'pwd' -WorkingDirectory $d -RepoRoot $d -StableRoot $st
+        $out = & bwrap @($c.CmdArgs) 2>&1
+        if ($LASTEXITCODE -ne 0) { Write-Host '        (skipped: bwrap cannot create the mount here)'; return }
+        Assert-Equal $st ("$out".Trim())
+    } finally { Remove-Item -Recurse -Force $d, $st -ErrorAction SilentlyContinue }
+}
+
 Write-TestSummary

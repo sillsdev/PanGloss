@@ -835,13 +835,18 @@ function Initialize-StableNamespace {
     if (-not $IsLinux) { return 'off: not Linux' }
     if ($env:PANGLOSS_STABLE_PATH -eq 'off') { return 'off: PANGLOSS_STABLE_PATH=off' }
     if (-not (Get-Command bwrap -ErrorAction SilentlyContinue)) { Write-Host '[pg] note: bwrap not found; building without the stable-path namespace (sccache will not share workspace crates across worktrees)' -ForegroundColor DarkGray; return 'off: bwrap missing' }
-    & bwrap --dev-bind / / true *> $null
-    if ($LASTEXITCODE -ne 0) { Write-Host '[pg] note: bwrap self-test failed; building without the stable-path namespace' -ForegroundColor DarkGray; return 'off: bwrap self-test failed' }
     $stable = Get-StableRoot
-    if (-not [IO.Directory]::Exists($stable)) {
-        [void][IO.Directory]::CreateDirectory($stable)
-        [IO.File]::WriteAllText((Join-Path $stable 'README.txt'), "Mount point. Inside pg.ps1 builds this path IS the worktree being built; outside, it is empty. A path under it in build output means the same path under your worktree.`n")
+    try {
+        if (-not [IO.Directory]::Exists($stable)) {
+            [void][IO.Directory]::CreateDirectory($stable)
+            [IO.File]::WriteAllText((Join-Path $stable 'README.txt'), "Mount point. Inside pg.ps1 builds this path IS the worktree being built; outside, it is empty. A path under it in build output means the same path under your worktree.`n")
+        }
+    } catch {
+        Write-Host "[pg] note: cannot create the stable-path mount point ($($_.Exception.Message)); building without the namespace" -ForegroundColor DarkGray
+        return 'off: mount point not creatable'
     }
+    & bwrap --dev-bind / / --bind $RepoRoot.TrimEnd('/') $stable true *> $null
+    if ($LASTEXITCODE -ne 0) { Write-Host '[pg] note: bwrap self-test failed; building without the stable-path namespace' -ForegroundColor DarkGray; return 'off: bwrap self-test failed' }
     $global:PgStableNs = [PSCustomObject]@{ RepoRoot = $RepoRoot.TrimEnd('/'); StableRoot = $stable }
     "on: $($global:PgStableNs.RepoRoot) mounted at $stable"
 }

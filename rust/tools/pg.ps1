@@ -542,7 +542,7 @@ if ($usedSccache) {
 if ($usedSccache -and $IsLinux -and -not $inCi -and $testProfileChoice.Local) { $env:SCCACHE_ALLOW_INCREMENTAL = 'cache' }
 # After the daemon is up: a daemon auto-started inside the namespace would pin its mount.
 $stableNsNote = 'off: mode keeps the real worktree path'
-if ($Mode -in $script:LocalProfileModes -and -not $HygieneBootstrap -and -not $inCi) { $stableNsNote = Initialize-StableNamespace -RepoRoot $repoRoot }
+if ($Mode -in $script:LocalProfileModes -and -not $HygieneBootstrap -and -not $inCi -and $usedSccache) { $stableNsNote = Initialize-StableNamespace -RepoRoot $repoRoot }
 
 $baseCheck = Test-WorktreeBase -Mode $BaseMode -RepoRoot $repoRoot
 
@@ -1049,16 +1049,9 @@ if ($Mode -ne 'run' -and -not $runnerLabel) {
     $runnerLabel = if ($useNextest) { 'nextest' } elseif ($Mode -eq 'lock-refresh') { 'cargo update --workspace --offline' } elseif ($Mode -eq 'check') { 'cargo clippy' } elseif ($Mode -eq 'build' -or $Mode -eq 'release') { 'cargo build' } elseif ($Mode -eq 'doc') { 'rustdoc' } else { 'cargo test' }
 }
 
-if ($testProfileChoice.Local -and $Mode -in $script:LocalProfileModes) {
-    $minFree = 30.0
-    if ($env:PANGLOSS_INCREMENTAL_MIN_FREE_GB -and [double]::TryParse($env:PANGLOSS_INCREMENTAL_MIN_FREE_GB, [ref]$minFree)) { }
-    $incrTarget = if ($targetDir) { $targetDir } else { Join-Path $rustRoot 'target' }
-    $null = Invoke-IncrementalDiskGuard -TargetDir $incrTarget -FreeGB (Get-FreeSpaceGB -Path $(if (Test-Path $incrTarget) { $incrTarget } else { $rustRoot })) -MinFreeGB $minFree
-}
-
 # Fresh tree: the clippy and compile-only steps would compile nothing, so skip admission, the build slot and both steps.
 $freshTree = $false
-if ($IsLinux -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootstrap -and (Get-Command stile -ErrorAction SilentlyContinue)) {
+if ($IsLinux -and -not $inCi -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootstrap -and (Get-Command stile -ErrorAction SilentlyContinue)) {
     $probeCommands = if ($Mode -eq 'check') { @(,$cargoArgs) } else { @(,$lintArgs; ,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) }
     $freshTree = Test-FreshBuildTree -Commands $probeCommands -WorkingDirectory $rustRoot
     if ($freshTree) { $lintArgs = $null }
@@ -1096,6 +1089,17 @@ if (-not $memCheckNow.Ok) {
 $code = 1
 $hygienePreviousStamp = $env:PANGLOSS_HYGIENE_BUILD_FINGERPRINT
 try {
+    # Only a compiling run needs it, and the slot is held so no other run of this worktree is mid-compile.
+    if (-not $freshTree -and $testProfileChoice.Local -and $Mode -in $script:LocalProfileModes) {
+        $minFree = 30.0
+        if ($env:PANGLOSS_INCREMENTAL_MIN_FREE_GB) {
+            $parsedFree = 0.0
+            if ([double]::TryParse($env:PANGLOSS_INCREMENTAL_MIN_FREE_GB, [ref]$parsedFree)) { $minFree = $parsedFree }
+            else { Write-Host "[pg] PANGLOSS_INCREMENTAL_MIN_FREE_GB='$($env:PANGLOSS_INCREMENTAL_MIN_FREE_GB)' is not a number; using 30" -ForegroundColor Yellow }
+        }
+        $incrTarget = if ($targetDir) { $targetDir } else { Join-Path $rustRoot 'target' }
+        $null = Invoke-IncrementalDiskGuard -TargetDir $incrTarget -FreeGB (Get-FreeSpaceGB -Path $(if (Test-Path $incrTarget) { $incrTarget } else { $rustRoot })) -MinFreeGB $minFree
+    }
     $lintCode = 0
     if ($lintArgs) {
         Write-Host "[pg] lint gate: cargo $($lintArgs -join ' ')" -ForegroundColor Cyan
