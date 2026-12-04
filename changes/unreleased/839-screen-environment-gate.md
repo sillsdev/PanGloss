@@ -1,0 +1,2 @@
+- `screen --query` on an environment query answers `no` for a word with no witness for any surface environment the query touches, when every per-run condition of the design holds, and reports the outcome as `envGate` in the summary (#839).
+  - Ledger: n/a (screen precision)

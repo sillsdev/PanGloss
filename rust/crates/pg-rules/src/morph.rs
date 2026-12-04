@@ -2017,7 +2017,7 @@ pub(crate) fn env_set_equal(
 /// `Allomorph.ConstraintsEqual` as `AffixProcessAllomorph` overrides it: same environments as a
 /// set, same required/excluded MPR sets, structurally identical LHS pattern list (order matters),
 /// and a value-equal required syntactic FS.
-pub(crate) fn constraints_equal(g: &Grammar, a: &AffixAllomorphDef, b: &AffixAllomorphDef) -> bool {
+pub fn constraints_equal(g: &Grammar, a: &AffixAllomorphDef, b: &AffixAllomorphDef) -> bool {
     env_set_equal(&a.environments, &b.environments)
         && a.required_mpr == b.required_mpr
         && a.excluded_mpr == b.excluded_mpr

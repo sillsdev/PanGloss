@@ -58,6 +58,8 @@ pub(crate) struct QueryRun {
     pub(crate) run_seconds: f64,
     pub(crate) carriers: usize,
     pub(crate) stats: Option<(usize, usize, u64)>,
+    /// What the environment gate did for this query (#839), when the query was an environment query.
+    pub(crate) env_gate: Option<Value>,
 }
 
 impl QueryRun {
@@ -338,6 +340,9 @@ pub(crate) fn summary_json(runs: &[QueryRun], reasons: &Reasons, counts: &[u64])
             });
             if let (Some(code), Some(map)) = (run.refusal, object.as_object_mut()) {
                 map.insert("code".into(), json!(code));
+            }
+            if let (Some(gate), Some(map)) = (&run.env_gate, object.as_object_mut()) {
+                map.insert("envGate".into(), gate.clone());
             }
             (run.name.clone(), object)
         })

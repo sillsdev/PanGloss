@@ -37,6 +37,7 @@ pub mod differential;
 pub use pg_foma_runtime::confirm;
 pub mod emit;
 pub mod enumerate;
+pub mod env_witness;
 pub mod gate;
 pub mod grammar_health;
 #[cfg(test)]

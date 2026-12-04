@@ -7,6 +7,7 @@
 //! an object with no source GUID (HC XML) is addressed by its authored id. One GUID marks every
 //! object it names. One function decides what an id means, so the command and the tests cannot drift.
 
+pub mod env_gate;
 mod follow;
 
 use pg_foma_runtime::cascade::analyzer::PhonologyLayer;
@@ -171,6 +172,10 @@ pub struct ResolvedQuery {
     pub expands: Expands,
     /// Set when a member cannot be marked at run time: every word is then undecided with this code.
     pub undecided: Option<&'static str>,
+    /// Set when a followed environment query may answer `no` for a word with no witness for any of its surface environments (#839).
+    pub env_gate: Option<env_gate::EnvGate>,
+    /// Why an environment query that was followed cannot use the gate.
+    pub env_gate_wide: Option<&'static str>,
 }
 
 fn entry_key(e: &pg_grammar::model::LexEntryDef) -> &str {
@@ -566,6 +571,11 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
         undecided = None;
         expands = Expands::default();
     }
+    let (env_gate, env_gate_wide) = if status == MemberStatus::Followed {
+        environment_gate(g, spec, &members, &roots_marked, &rules_marked)
+    } else {
+        (None, None)
+    };
     ResolvedQuery {
         mark,
         status,
@@ -573,7 +583,45 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
         members,
         expands,
         undecided,
+        env_gate,
+        env_gate_wide,
     }
+}
+
+/// The per-word gate of a followed query made only of environments, or why it has none.
+fn environment_gate(
+    g: &Grammar,
+    spec: &QuerySpec,
+    members: &[MemberReport],
+    entries: &[u32],
+    rules: &[u32],
+) -> (Option<env_gate::EnvGate>, Option<&'static str>) {
+    if spec.objects.iter().any(|o| o.kind != KIND_ENVIRONMENT) {
+        return (None, None);
+    }
+    let q: std::collections::BTreeSet<String> = spec
+        .objects
+        .iter()
+        .zip(members)
+        .filter(|(_, m)| m.status == MemberStatus::Followed)
+        .filter_map(|(o, _)| o.id.clone())
+        .collect();
+    let mut gate = env_gate::EnvGate::default();
+    for &i in entries {
+        if let Err(why) = env_gate::root_entry(g, &g.entries[i as usize].allomorphs, &q, &mut gate)
+        {
+            return (None, Some(why));
+        }
+    }
+    for &i in rules {
+        let Some(passes) = g.mrules[i as usize].affix_allomorphs() else {
+            return (None, Some("wide.non-affix-rule"));
+        };
+        if let Err(why) = env_gate::affix_rule(g, passes, &q, &mut gate) {
+            return (None, Some(why));
+        }
+    }
+    (Some(gate), None)
 }
 
 #[cfg(test)]

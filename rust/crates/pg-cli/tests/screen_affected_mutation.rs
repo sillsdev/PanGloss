@@ -1142,3 +1142,309 @@ fn editing_a_non_head_roots_exception_features_marks_the_word_it_now_compounds_i
     };
     check(&case, true);
 }
+
+/// The surface-environment gate (#839): `no` without a witness, only while every per-run condition holds.
+const ENV_Q: u32 = 0x40;
+const ENV_N1: u32 = 0x41;
+const ENV_N2: u32 = 0x42;
+
+/// The screen run alone (no parse), over `objects`, on `snapshot`.
+fn screen_objects(snapshot: &Value, objects: Value, words: &[&str]) -> (Vec<Value>, Value) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.snapshot.json");
+    std::fs::write(&path, snapshot.to_string()).unwrap();
+    std::fs::write(dir.path().join("words.tsv"), words.join("\n") + "\n").unwrap();
+    std::fs::write(
+        dir.path().join("queries.json"),
+        json!({"schema": "pangloss.screen-queries", "schemaVersion": 1,
+               "queries": [{"name": "q", "objects": objects}]})
+        .to_string(),
+    )
+    .unwrap();
+    let rows_path = dir.path().join("rows.jsonl");
+    let summary_path = dir.path().join("summary.json");
+    let o = Command::new(BIN)
+        .arg("screen")
+        .arg(&path)
+        .arg(dir.path().join("words.tsv"))
+        .args(["--guess=false", "--out"])
+        .arg(&rows_path)
+        .arg("--summary-out")
+        .arg(&summary_path)
+        .arg("--query")
+        .arg(dir.path().join("queries.json"))
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let rows = std::fs::read_to_string(rows_path)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let summary = serde_json::from_str(&std::fs::read_to_string(summary_path).unwrap()).unwrap();
+    (rows, summary)
+}
+
+fn gate_snapshot(setup: fn(&mut Value)) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = base_snapshot(dir.path(), "environment", "gate");
+    setup(&mut s);
+    s
+}
+
+fn env_object(n: u32) -> Value {
+    json!([{"kind": "environment", "id": g(n), "mayBeAbsent": true}])
+}
+
+fn cell(rows: &[Value], i: usize) -> String {
+    rows[i]["queries"]["q"].as_str().unwrap().to_string()
+}
+
+fn gate(summary: &Value) -> &Value {
+    &summary["queries"]["q"]["envGate"]
+}
+
+/// A suffix `t` that is licensed after a vowel by a pass the query does not touch, and by a second environment `Q` (`/_dd`) it does.
+fn suffix_with_q(s: &mut Value) {
+    add_environment(s, ENV_Q, "/_dd");
+    push_entry(
+        s,
+        entry(
+            0x500,
+            "t",
+            "suffix",
+            &[ENV_AFTER_VOWEL, ENV_Q],
+            false,
+            infl(0x500),
+        ),
+    );
+}
+
+#[test]
+fn a_suffix_whose_right_environment_has_no_witness_in_the_word_answers_no() {
+    let (rows, summary) = screen_objects(
+        &gate_snapshot(suffix_with_q),
+        env_object(ENV_Q),
+        &["dat", "ddat", "dd", "tt"],
+    );
+    assert_eq!(gate(&summary)["status"], "applied", "{summary}");
+    // `dat` and `tt` have no `dd` anywhere, so the Q pass cannot fire on them
+    assert_eq!(cell(&rows, 0), "no", "dat");
+    assert_eq!(cell(&rows, 3), "no", "tt");
+    assert_eq!(gate(&summary)["answeredNo"], 2, "{summary}");
+}
+
+/// Condition 2: with no environment outside the query the allomorph's behaviour is the query's alone.
+#[test]
+fn a_suffix_whose_only_environment_is_queried_stays_marked() {
+    let case = Case {
+        name: "gate-u-empty",
+        kind: "environment",
+        id: g(ENV_Q),
+        setup: |s| {
+            add_environment(s, ENV_Q, "/_dd");
+            push_entry(s, entry(0x500, "t", "suffix", &[ENV_Q], false, infl(0x500)));
+        },
+        // the left context of a suffix environment is built into the rule: `t` now follows a vowel
+        edit: |s| set_environment(s, ENV_Q, "/[V]_"),
+        words: &["dat", "da", "tat"],
+    };
+    let (a, _) = check(&case, true);
+    assert_eq!(gate(&a.summary)["status"], "wide", "{}", a.summary);
+    assert!(
+        gate(&a.summary)["reason"]
+            .as_str()
+            .unwrap()
+            .contains("outside-the-query"),
+        "{}",
+        a.summary
+    );
+}
+
+/// Condition 3: the neighbours of the queried pass are equal, so removing it makes them free-fluctuate.
+#[test]
+fn a_queried_pass_between_equal_neighbours_stays_marked() {
+    let (rows, summary) = screen_objects(
+        &gate_snapshot(|s| {
+            add_environment(s, ENV_N1, "/_aa");
+            add_environment(s, ENV_N2, "/_aa");
+            add_environment(s, ENV_Q, "/_dd");
+            push_entry(
+                s,
+                entry(
+                    0x500,
+                    "t",
+                    "suffix",
+                    &[ENV_N1, ENV_Q, ENV_N2],
+                    false,
+                    infl(0x500),
+                ),
+            );
+        }),
+        env_object(ENV_Q),
+        &["dat", "tt"],
+    );
+    assert_eq!(gate(&summary)["status"], "wide", "{summary}");
+    assert!(
+        gate(&summary)["reason"]
+            .as_str()
+            .unwrap()
+            .contains("free-fluctuation"),
+        "{summary}"
+    );
+    assert_ne!(cell(&rows, 0), "no", "dat stays on the marked screen");
+}
+
+/// Condition 4: a query with a member this run could not follow is refused as a whole, never narrowed.
+#[test]
+fn a_query_with_an_unfollowed_member_is_never_narrowed() {
+    let (rows, summary) = screen_objects(
+        &gate_snapshot(suffix_with_q),
+        json!([{"kind": "environment", "id": g(ENV_Q), "mayBeAbsent": true},
+               {"kind": "environment", "id": g(0xfff), "mayBeAbsent": false}]),
+        &["dat", "tt"],
+    );
+    assert_ne!(summary["queries"]["q"]["status"], "followed", "{summary}");
+    assert!(gate(&summary).is_null(), "{summary}");
+    assert!((0..2).all(|i| cell(&rows, i) != "no"), "{rows:?}");
+}
+
+/// A query that also names a non-environment object keeps the whole marked screen.
+#[test]
+fn a_mixed_query_is_never_narrowed() {
+    let (rows, summary) = screen_objects(
+        &gate_snapshot(suffix_with_q),
+        json!([{"kind": "environment", "id": g(ENV_Q), "mayBeAbsent": true},
+               {"kind": "natural-class", "id": g(CLASS_V), "mayBeAbsent": true}]),
+        &["dat", "tt"],
+    );
+    assert!(gate(&summary).is_null(), "{summary}");
+    assert_ne!(cell(&rows, 0), "no", "dat");
+}
+
+/// Roots keep both sides as surface environments; a root allomorph with an unqueried environment is narrowed.
+fn root_with_q(s: &mut Value) {
+    add_environment(s, ENV_Q, "/d_");
+    push_entry(
+        s,
+        entry(
+            0x500,
+            "t",
+            "stem",
+            &[ENV_BEFORE_D, ENV_Q],
+            false,
+            stem(0x500),
+        ),
+    );
+}
+
+#[test]
+fn a_root_whose_queried_environment_has_no_witness_in_the_word_answers_no() {
+    let (rows, summary) = screen_objects(
+        &gate_snapshot(root_with_q),
+        env_object(ENV_Q),
+        &["tt", "dt", "ta"],
+    );
+    assert_eq!(gate(&summary)["status"], "applied", "{summary}");
+    assert_eq!(cell(&rows, 0), "no", "tt has no `d` for Q to follow");
+    assert_eq!(cell(&rows, 2), "no", "ta has no `d` for Q to follow");
+    assert_eq!(gate(&summary)["answeredNo"], 2, "{summary}");
+}
+
+/// Condition 3 for roots: an allomorph that equals a sibling once Q is removed from both.
+#[test]
+fn root_allomorphs_equal_once_the_query_is_removed_stay_marked() {
+    let (rows, summary) = screen_objects(
+        &gate_snapshot(|s| {
+            add_environment(s, ENV_Q, "/d_");
+            let mut e = entry(0x500, "t", "stem", &[], false, stem(0x500));
+            e["allomorphs"] = json!([
+                {"guid": g(0x501), "morphType": "stem", "isAbstract": false,
+                 "forms": [{"ws": "fx", "form": "t"}], "environments": [g(ENV_BEFORE_D), g(ENV_Q)]},
+                {"guid": g(0x503), "morphType": "stem", "isAbstract": false,
+                 "forms": [{"ws": "fx", "form": "t"}], "environments": [g(ENV_BEFORE_D)]},
+            ]);
+            push_entry(s, e);
+        }),
+        env_object(ENV_Q),
+        &["tt", "dt"],
+    );
+    assert_eq!(gate(&summary)["status"], "wide", "{summary}");
+    assert_ne!(cell(&rows, 0), "no");
+}
+
+/// Condition 3 is evaluated over the whole query: `A1 = {H, F, G}` equals `A2 = {H}` only once both F and G are removed.
+fn joint_roots(s: &mut Value) {
+    add_environment(s, ENV_Q, "/d_");
+    add_environment(s, ENV_N1, "/a_");
+    let mut e = entry(0x500, "t", "stem", &[], false, stem(0x500));
+    e["allomorphs"] = json!([
+        {"guid": g(0x501), "morphType": "stem", "isAbstract": false,
+         "forms": [{"ws": "fx", "form": "t"}],
+         "environments": [g(ENV_BEFORE_D), g(ENV_Q), g(ENV_N1)]},
+        {"guid": g(0x503), "morphType": "stem", "isAbstract": false,
+         "forms": [{"ws": "fx", "form": "t"}], "environments": [g(ENV_BEFORE_D)]},
+    ]);
+    push_entry(s, e);
+}
+
+#[test]
+fn environments_the_query_names_together_are_removed_together_before_comparing_siblings() {
+    let snapshot = gate_snapshot(joint_roots);
+    let both = json!([{"kind": "environment", "id": g(ENV_Q), "mayBeAbsent": true},
+                      {"kind": "environment", "id": g(ENV_N1), "mayBeAbsent": true}]);
+    let (_, summary) = screen_objects(&snapshot, both, &["tt"]);
+    assert_eq!(gate(&summary)["status"], "wide", "{summary}");
+    // either member alone leaves A1 different from A2, so the gate applies
+    let (_, one) = screen_objects(&snapshot, env_object(ENV_Q), &["tt"]);
+    assert_eq!(gate(&one)["status"], "applied", "{one}");
+}
+
+/// Condition 1: a queried pass with no surface environment (here `/[V]_`, built into the rule) keeps the query wide, whatever the other passes say.
+#[test]
+fn a_queried_stem_side_only_pass_next_to_a_gated_one_stays_marked() {
+    let case = Case {
+        name: "gate-stem-side-only",
+        kind: "environment",
+        id: g(ENV_AFTER_VOWEL),
+        setup: |s| {
+            push_entry(
+                s,
+                entry(
+                    0x500,
+                    "t",
+                    "suffix",
+                    &[ENV_BEFORE_D, ENV_AFTER_VOWEL],
+                    false,
+                    infl(0x500),
+                ),
+            )
+        },
+        // `t` followed a vowel; it now follows `d`
+        edit: |s| set_environment(s, ENV_AFTER_VOWEL, "/d_"),
+        words: &["dat", "da", "ddt"],
+    };
+    let (a, _) = check(&case, true);
+    assert_eq!(gate(&a.summary)["status"], "wide", "{}", a.summary);
+}
+
+/// A circumfix half is wide under its own reason.
+#[test]
+fn a_queried_circumfix_pass_is_wide_as_a_circumfix() {
+    let (_, summary) = screen_objects(
+        &gate_snapshot(|s| {
+            let mut e = entry(0x500, "t", "circumfix", &[], false, infl(0x500));
+            e["allomorphs"] = json!([
+                {"guid": g(0x501), "morphType": "prefix", "isAbstract": false,
+                 "forms": [{"ws": "fx", "form": "t"}], "environments": [g(ENV_AFTER_VOWEL), g(ENV_BEFORE_D)]},
+                {"guid": g(0x503), "morphType": "suffix", "isAbstract": false,
+                 "forms": [{"ws": "fx", "form": "t"}], "environments": [g(ENV_BEFORE_D)]},
+            ]);
+            push_entry(s, e);
+        }),
+        env_object(ENV_AFTER_VOWEL),
+        &["tdat"],
+    );
+    assert_eq!(gate(&summary)["status"], "wide", "{summary}");
+    assert_eq!(gate(&summary)["reason"], "wide.circumfix", "{summary}");
+}

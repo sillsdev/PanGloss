@@ -720,6 +720,11 @@ impl JointClosure {
         self.bundles.boundary_ids(g)
     }
 
+    /// The rows after the attested ones, each with its spellings.
+    pub(crate) fn private_rows(&self, g: &Grammar) -> Vec<crate::cascade_parts::PrivateRow> {
+        self.bundles.private_rows(g)
+    }
+
     /// Whether some row has these lanes, a zero lane in the row standing for any value in `lanes`.
     pub fn covers(&self, lanes: &[u64]) -> bool {
         self.bundles.rows.iter().any(|(_, row)| {

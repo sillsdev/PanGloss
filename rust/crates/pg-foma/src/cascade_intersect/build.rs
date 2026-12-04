@@ -227,6 +227,27 @@ impl Stratum<'_> {
     }
 }
 
+/// The written forms of a closure row beyond the table: the forms of its spellings, and nothing when no attested segment is compatible or a lane is any-value.
+pub(crate) fn private_row_forms(
+    table: &pg_grammar::chardef::CharDefTable,
+    row: &crate::cascade_parts::PrivateRow,
+) -> Vec<Vec<char>> {
+    let mut forms: BTreeSet<Vec<char>> = BTreeSet::new();
+    for cd in &row.spellings {
+        forms.extend(
+            table
+                .get(*cd)
+                .representations_nfd()
+                .iter()
+                .map(|r| r.chars().collect()),
+        );
+    }
+    if forms.is_empty() || row.any_value {
+        forms.insert(Vec::new());
+    }
+    forms.into_iter().collect()
+}
+
 /// Compiles `g`. `supplied_roots` is the reference morpher's `has_supplied_roots()`.
 pub fn build_cascade(
     g: &Grammar,
@@ -255,20 +276,8 @@ pub fn build_cascade_within(
                 "closure rows are not numbered after the table".into(),
             ));
         }
-        let mut forms: BTreeSet<Vec<char>> = BTreeSet::new();
-        for cd in &row.spellings {
-            forms.extend(
-                table
-                    .get(*cd)
-                    .representations_nfd()
-                    .iter()
-                    .map(|r| r.chars().collect()),
-            );
-        }
-        if forms.is_empty() || row.any_value {
-            forms.insert(Vec::new());
-        }
-        spelling.forms.push(forms.into_iter().collect());
+        let forms = private_row_forms(table, row);
+        spelling.forms.push(forms);
     }
     let token_count = (table.len() + private.len()) as u32;
     let char_ids: BTreeMap<char, u32> = Spelling::alphabet(table)
