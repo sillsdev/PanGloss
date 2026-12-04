@@ -1,4 +1,3 @@
-#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! `FomaAnalyzer`: the public
 //! product API tying `crate::analyzer::FomaProposer` (propose), `crate::peel::ReduplicationPeeler`
 //! (the redup peel), and `crate::confirm` (verify + multiplicity recovery) into one `analyze_word` call
@@ -685,12 +684,6 @@ impl<'g> FomaAnalyzer<'g> {
     pub fn analyze_word(&mut self, word: &str) -> FomaOutcome {
         let (candidates, peel_used, peel_chain_depth_error) = self.propose_candidates(word);
         let candidates_generated = candidates.len();
-        // HC_DEBUG_CANDIDATES=1 (diagnostic-only, off by default): the fast way to tell whether a runaway is in propose/peel vs. confirm without a debugger attached.
-        if std::env::var("HC_DEBUG_CANDIDATES").is_ok() {
-            eprintln!(
-                "[HC_DEBUG_CANDIDATES] word={word:?} candidates_generated={candidates_generated}"
-            );
-        }
         let mut analyses = Vec::new();
         let mut structured = Vec::new();
         // Batched confirm: one union re-parse routes every outcome to its candidate's bucket, content-identical to per-candidate confirm_all at 1/N the re-parse cost.

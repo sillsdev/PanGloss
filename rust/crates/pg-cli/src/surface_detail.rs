@@ -511,7 +511,6 @@ pub(crate) const ENVIRONMENT: &[EnvVar] = &[
         "HC_ALLOC_STATS",
         "allocation counters; counts only in an alloc-trace build",
     ),
-    knob("HC_DEBUG_CANDIDATES", "print FST candidate debugging lines"),
     knob("HC_APPLY_PATH_BUDGET", "FST apply path allowance"),
     knob("HC_APPLY_CANDIDATE_BUDGET", "FST apply candidate allowance"),
     knob(
@@ -523,7 +522,6 @@ pub(crate) const ENVIRONMENT: &[EnvVar] = &[
         "FST compound chain depth allowance",
     ),
     knob("HC_PREEXPAND_PROBE_CAP", "FST pre-expansion probe cap"),
-    knob("PG_ROOT_CACHE_STATS", "print root-search cache statistics"),
     knob("PANGLOSS_TRACE_EMIT_STAGES", "trace FST emit stages"),
     knob(
         "PANGLOSS_CGROUP_DELEGATED_ROOT",

@@ -1,4 +1,3 @@
-#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Per-word cache of complete, ordered grammar-trie results.
 
 #[cfg(test)]
@@ -32,12 +31,6 @@ struct Entry {
 }
 
 type Table = FxHashMap<Shape, Entry>;
-
-/// `PG_ROOT_CACHE_STATS`, read once.
-fn stats_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("PG_ROOT_CACHE_STATS").is_some())
-}
 
 pub(crate) struct RootSearchCache {
     tables: Vec<Option<Table>>,
@@ -146,9 +139,6 @@ impl RootSearchCache {
     pub(crate) fn finish(&self) {
         #[cfg(test)]
         TEST_LAST_HITS.with(|value| value.set(self.hits));
-        if stats_enabled() {
-            eprintln!("ROOT_CACHE peak_bytes={} hits={}", self.peak, self.hits);
-        }
     }
 }
 
