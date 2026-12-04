@@ -32,8 +32,8 @@ storage, and chain identities, with fourfold allowance for container capacity.
 The deduplication set shares that budget. There is no visited-state cache. The
 former `PANGLOSS_TRACE_EMIT_STAGES` stderr trace (stage times, retained payload,
 slot allocation, work, node and commutation counts) was removed with #642; stage
-times are in the compile profile (`CompileProfile` stages), and the closure
-counters are in `ClosureEvidence`.
+times are in the compile profile (`CompileProfile` stages); the closure
+counters were dropped with the trace.
 
 Canonicalization is limited to affix-process rules and roots in the first,
 unordered stratum without templates. Later strata must contain no entries,

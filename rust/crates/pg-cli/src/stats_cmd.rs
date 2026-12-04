@@ -813,15 +813,11 @@ impl BatchStatsCache {
     }
 
     fn finish_writing(&mut self) -> Result<(pg_stats::StatsCache, i64), String> {
-        let (cache, run_id) = self
-            .writer
-            .take()
-            .expect("active stats writer")
-            .finish()
-            .map_err(|error| error.to_string())?;
+        let finished = self.writer.take().expect("active stats writer").finish();
         for line in self.write_notices.lines(&self.notice_directory) {
             eprintln!("{line}");
         }
+        let (cache, run_id) = finished.map_err(|error| error.to_string())?;
         let elapsed = Duration::from_nanos(self.elapsed_ns.min(u128::from(u64::MAX)) as u64);
         println!(
             "stats: analyzed={} skipped={} summed_word_ms={:.3}",
@@ -937,18 +933,18 @@ fn prepare_batch_stats_hc_inner(
             "--stats-compact requires full stats",
         ));
     }
-    let announce_wait = {
+    let wait_notice: pg_stats::cache::staged::WaitNotifier = {
         let cache_path = cache_path.clone();
-        move || {
+        std::sync::Arc::new(move || {
             eprintln!(
                 "stats: waiting for the cache write lock at {}",
                 cache_path.display()
             );
-        }
+        })
     };
     let outcome =
         pg_stats::StatsCache::open_batch(&cache_path, grammar_hash, profile, compact, &mut || {
-            announce_wait()
+            wait_notice()
         })
         .map_err(|e| e.to_string())?;
     if frozen && outcome.wiped {
@@ -1014,15 +1010,6 @@ fn prepare_batch_stats_hc_inner(
         None
     } else {
         std::num::NonZeroUsize::new(STATS_FLUSH_BATCH)
-    };
-    let wait_notice: pg_stats::cache::staged::WaitNotifier = {
-        let cache_path = cache_path.clone();
-        std::sync::Arc::new(move || {
-            eprintln!(
-                "stats: waiting for the cache write lock at {}",
-                cache_path.display()
-            );
-        })
     };
     #[cfg(not(test))]
     let writer = pg_stats::cache::staged::BatchWriter::new_supervised;
