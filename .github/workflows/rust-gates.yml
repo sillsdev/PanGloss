@@ -228,6 +228,8 @@ jobs:
           shared-key: gate-lint
           # Only main's warm run (cache-warm.yml) saves: pull-request and queue refs write entries no other ref can read.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/mold
+        if: runner.os == 'Linux'
       - name: fmt --check
         working-directory: rust
         run: cargo fmt --all -- --check
@@ -321,6 +323,8 @@ jobs:
           shared-key: gate-test
           # Only main's warm run (cache-warm.yml) saves: pull-request and queue refs write entries no other ref can read.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/mold
+        if: runner.os == 'Linux'
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
           tool: nextest@0.9.100
@@ -380,6 +384,8 @@ jobs:
           shared-key: gate-test
           # Only main's warm run (cache-warm.yml) saves: pull-request and queue refs write entries no other ref can read.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/mold
+        if: runner.os == 'Linux'
       - name: sccache (workspace crates, restored from main)
         uses: ./.github/actions/sccache
         with:
@@ -473,6 +479,8 @@ jobs:
           shared-key: gate-fst
           # Only main's warm run (cache-warm.yml) saves: pull-request and queue refs write entries no other ref can read.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/mold
+        if: runner.os == 'Linux'
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
           tool: nextest@0.9.152
@@ -540,6 +548,8 @@ jobs:
       - name: Fetch the conformance suite
         uses: ./.github/actions/conformance-suite
       - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/mold
+        if: runner.os == 'Linux'
       # Newer than the 0.9.100 the other jobs pin: 0.9.100 cannot archive with Rust 1.100's build-script output layout
       # ("No such file ... build/pg-cli/<hash>/output", seen on #743). Build and shards must agree on the version.
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
@@ -646,6 +656,8 @@ jobs:
         with:
           workspaces: rust
           save-if: false
+      - uses: ./.github/actions/mold
+        if: runner.os == 'Linux'
       - name: Setup .NET
         uses: actions/setup-dotnet@v5
         with:

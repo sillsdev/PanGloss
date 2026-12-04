@@ -246,6 +246,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+      - uses: ./.github/actions/mold
+        if: runner.os == 'Linux'
 
       - name: Build pg-cli
         working-directory: rust

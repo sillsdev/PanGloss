@@ -85,6 +85,8 @@ jobs:
         with:
           workspaces: rust
           key: fst
+      - uses: ./.github/actions/mold
+        if: runner.os == 'Linux'
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
           tool: nextest@0.9.100

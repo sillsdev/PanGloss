@@ -1,0 +1,10 @@
+#!/bin/sh
+# Cargo linker for x86_64 Linux: the system cc, told to link with mold when mold is installed, else plain cc.
+# A linker wrapper (not RUSTFLAGS) on purpose: `-C link-arg` in RUSTFLAGS enters every unit's fingerprint and
+# would rebuild every cached dependency; the linker setting does not. The flag goes last so it wins over the
+# `-fuse-ld=lld` stable rustc adds by default. Selected by CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER, set by
+# .github/actions/mold (CI) and by Use-Mold in rust/tools/_common.ps1 (pg.ps1).
+if command -v mold >/dev/null 2>&1; then
+  exec cc "$@" -fuse-ld=mold
+fi
+exec cc "$@"

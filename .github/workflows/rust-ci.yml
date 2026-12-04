@@ -253,6 +253,8 @@ jobs:
       - name: Fetch the conformance suite
         uses: ./.github/actions/conformance-suite
       - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/mold
+        if: runner.os == 'Linux'
       - name: Prove delegated cgroup containment
         run: bash tools/linux-containment-ci.sh
         env:
@@ -272,6 +274,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+      - uses: ./.github/actions/mold
+        if: runner.os == 'Linux'
       - uses: actions/setup-node@v4
         with:
           node-version: 22

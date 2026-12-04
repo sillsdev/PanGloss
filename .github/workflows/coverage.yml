@@ -47,6 +47,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+      - uses: ./.github/actions/mold
+        if: runner.os == 'Linux'
       # Same profile as the `test` job, for the same reason: unoptimized, this suite does not finish.
       - run: cargo llvm-cov --workspace --profile pg-test-opt --no-fail-fast --lcov --output-path lcov.info
       - uses: codecov/codecov-action@v4

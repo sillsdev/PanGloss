@@ -56,6 +56,8 @@ jobs:
           workspaces: rust
           shared-key: gate-lint
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/mold
+        if: runner.os == 'Linux'
       - name: clippy (as the lint job runs it)
         run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/cost-calibration,pg-cli/foma-tools --locked -- -D warnings
       - name: clippy (FST crates,  and feature-gated tools)
@@ -75,6 +77,8 @@ jobs:
           workspaces: rust
           shared-key: gate-test
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/mold
+        if: runner.os == 'Linux'
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
           tool: nextest@0.9.100
@@ -100,6 +104,8 @@ jobs:
           workspaces: rust
           shared-key: gate-test
           save-if: false
+      - uses: ./.github/actions/mold
+        if: runner.os == 'Linux'
       - name: sccache (workspace crates)
         id: sccache
         uses: ./.github/actions/sccache
@@ -147,6 +153,8 @@ jobs:
           workspaces: rust
           shared-key: gate-fst
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/mold
+        if: runner.os == 'Linux'
       # The version fst-build pins (rust-gates.yml explains why); the archive must be built the way fst-build builds it.
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:

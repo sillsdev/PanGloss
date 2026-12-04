@@ -1,0 +1,18 @@
+name: mold linker for Linux jobs
+description: >-
+  Installs mold (pinned setup-mold, not made the default ld) and points cargo's x86_64-unknown-linux-gnu linker at
+  rust/tools/cc-mold, which runs cc with -fuse-ld=mold. Needs the repository checked out. Linux only: callers add
+  `if: runner.os == 'Linux'`. Place it AFTER Swatinem/rust-cache: rust-cache hashes CARGO_* env vars into its key, so
+  setting the linker before it would miss main's warm cache on every run. Fails open: if the install fails, cc-mold falls back to plain cc. The linker setting is
+  not part of cargo's fingerprint, so rust-cache and sccache entries stay valid. Windows keeps rust-lld
+  (.cargo/config.toml).
+runs:
+  using: composite
+  steps:
+    - uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
+      continue-on-error: true
+      with:
+        make-default: false
+    - name: Point cargo at cc-mold
+      shell: bash
+      run: echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=$GITHUB_WORKSPACE/rust/tools/cc-mold" >> "$GITHUB_ENV"
