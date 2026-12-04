@@ -28,6 +28,7 @@ machine:edge-cases/circumfix-conditioned-halves	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/circumfix-cross-product-and-infix-drop	TunedSurfaceProbed	refused
 machine:edge-cases/circumfix-in-template-slot	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/circumfix-infix-interior-action-precedence	TunedSurfaceProbed	compiles_but_misses
+machine:edge-cases/class-conditioned-allomorph-does-not-block	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/class-deletion-reinsertion-strrep	TunedSurfaceProbed	refused
 machine:edge-cases/clitic-enclitic-and-proclitic	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/clitic-flex-layout-blocking-morphology	TunedSurfaceProbed	oracle_exact
@@ -65,6 +66,7 @@ machine:edge-cases/empty-required-template-slot	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/epenthesis-beside-prefix-then-prefix-deletion	TunedSurfaceProbed	refused
 machine:edge-cases/epenthesis-fed-merge	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/epenthesis-then-swap-with-root-keeps-its-edge	TunedSurfaceProbed	refused
+machine:edge-cases/excluded-classes-any-of	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/expansion-interposed-optional	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/expansion-overlapping-targets	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/feature-gating-breadth	TunedSurfaceProbed	oracle_exact
@@ -173,6 +175,7 @@ machine:edge-cases/spelling-coverage-copy-slots-completed	TunedSurfaceProbed	ora
 machine:edge-cases/spelling-coverage-copy-slots-one	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/spelling-coverage-copy-slots-reversed	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/standalone-combining-mark	TunedSurfaceProbed	oracle_exact
+machine:edge-cases/stem-name-elsewhere-allomorph	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/stem-name-multi-feature-region	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/stem-name-restricted-root-allomorph	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/strrep-identity	TunedSurfaceProbed	oracle_exact
