@@ -8,7 +8,7 @@ free-fluctuates with a sibling that lists it once; PanGloss blocked the sibling 
 C# verdict: `kots` parses as DUP+SSFX, `pols` (environment sets differ) has no parse. Replayed with `hc-conformance`
 self-check at the machine pin (cache `002bef18`). Source of the bug: the Rust port.
 
-FieldWorks-producible: two environments with the same structure attached to one allomorph.
+FieldWorks-producible: `HCLoader.LoadRootAllomorph` (`Src/LexText/ParserCore/HCLoader.cs`, lines 864-870) loops over `allo.PhoneEnvRC` and adds one `AllomorphEnvironment` per `IPhEnvironment`, with the name outside equality, so two distinct environments of the same shape reach Machine's `HashSet` as equal members.
 upstream: https://github.com/sillsdev/fieldworks-parser-conformance/pull/123
 
 Oracle: founding-oracle
