@@ -118,7 +118,16 @@ with a default value. A class or MPR feature that a phonological rule also names
 - A syntactic feature that an affix template's required structure names is `mark.unfollowable.template-structure`: an
   optional slot can accept a bare stem that uses none of the template's rules.
 
-The index is gated against changed parses (ADR 0017), not yet on every holder. `screen_affected_mutation.rs` edits or deletes an object, parses both corpora and requires every changed word to be `maybe` or `undecided` in one run (it also fails when a hand-edited snapshot has a key the snapshot types drop). It covers a class (affix and stem environments, a phonological rule), an environment (affix, stem, deleted), a syntactic feature on a derivational suffix and an exception feature (deletion refuses the after run; the holder mark is tested positively). `cascade_query_gate` asks class, environment and MPR-feature queries against plain HermitCrab, and plants a no-referrer defect and a feature-specific one. Not yet covered by a mutation case (#829): a class in an affix lhs/rhs or compounding pattern, a feature on a compounding subrule or a phonological subrule, a stem name.
+The index is gated against changed parses (ADR 0017), not yet on every holder. `screen_affected_mutation.rs` edits or deletes an object, parses both corpora and requires every changed word to be `maybe` or `undecided` in one run (it also fails when a hand-edited snapshot has a key the snapshot types drop). It covers a class (affix and stem environments, a phonological rule), an environment (affix, stem, deleted), a syntactic feature on a derivational suffix and an exception feature (deletion refuses the after run; the holder mark is tested positively). `cascade_query_gate` asks class, environment and MPR-feature queries against plain HermitCrab, and plants a no-referrer defect and a feature-specific one.
+
+Also gated by mutation cases (each requires the Baseline run alone to mark the changed words):
+- a class in an affix process input part;
+- an exception feature on a compounding rule's constituent, an inflection class on a compounding outcome (the subrule's `out_mpr`) and an exception feature on a phonological subrule;
+- a syntactic feature in a stem name's region.
+
+Pinned, not mutable: a class an affix process inserts is refused (`construct.class-modify-without-feature-lanes`). FieldWorks cannot express a class in a compounding pattern or a required or excluded exception feature on a compounding subrule, so those arms have no case.
+
+Not yet covered (#835): the oracle gate (`cascade_query_gate`) has no phonological-rule holders for feature queries.
 
 A present object no referrer names is followed with an empty mark (every row `no`): nothing in the grammar uses it.
 An object absent from the grammar is `mayBeAbsent` territory as for every kind: an id that matches nothing is
