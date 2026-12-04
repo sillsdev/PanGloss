@@ -84,6 +84,7 @@ and `pg-ffi --features foma-tools` on `x86_64-pc-windows-msvc` and `x86_64-unkno
 | js-sys | 0.3.103 | MIT OR Apache-2.0 |
 | lazy_static | 1.5.0 | MIT OR Apache-2.0 |
 | libc | 0.2.186 | MIT OR Apache-2.0 |
+| libmimalloc-sys | 0.1.49 | MIT |
 | libsqlite3-sys | 0.30.1 | MIT |
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | log | 0.4.33 | MIT OR Apache-2.0 |
@@ -91,6 +92,7 @@ and `pg-ffi --features foma-tools` on `x86_64-pc-windows-msvc` and `x86_64-unkno
 | logos-codegen | 0.15.1 | MIT OR Apache-2.0 |
 | logos-derive | 0.15.1 | MIT OR Apache-2.0 |
 | memchr | 2.8.3 | Unlicense OR MIT |
+| mimalloc | 0.1.52 | MIT |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 |
 | nfst-lexc | 0.4.1 | MIT OR Apache-2.0 |
 | nfst-syntax | 0.3.0 | MIT OR Apache-2.0 |
@@ -3912,6 +3914,36 @@ DEALINGS IN THE SOFTWARE.
 
 ~~~~text
 Copyright (c) The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+~~~~
+
+### libmimalloc-sys 0.1.49, mimalloc 0.1.52
+
+~~~~text
+Copyright 2019 Octavian Oncescu
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated

@@ -343,11 +343,6 @@ impl Shape {
         )
     }
 
-    /// Identifies the shared allocation: equal for clones of one shape, distinct for live shapes that are merely equal.
-    pub fn allocation_id(&self) -> usize {
-        Arc::as_ptr(&self.data) as usize
-    }
-
     /// Heap bytes this shape's allocations take: the shared block, each non-empty column and each spilled set, rounded as a 64-bit glibc chunk (8-byte header, 16-byte steps, 32 minimum). Never below the allocator's chunks and at most one 16-byte step per column above them, unlike the loose [`Shape::heap_bytes_upper_bound`]; counts the shared block in full even when other shapes point at it.
     pub fn heap_bytes(&self) -> usize {
         fn chunk(bytes: usize) -> usize {

@@ -69,6 +69,17 @@ tighten the limit or `--work-cap unbounded` to lift it. A word that hits the cap
 which counted analysis attempts, was removed and is refused like any unknown option. `parse` uses
 the same default.
 
+### Memory and threads
+
+The `pangloss` binary allocates with mimalloc (the library crates and the wasm build keep the system
+allocator). mimalloc gives each worker thread its own heap, so peak memory grows with `--threads`:
+fewer threads, less memory. If RAM is short, lower `--threads`; the output does not change with it.
+Measured peak RSS against the system allocator at the default thread count: a Tamil grammar, 500
+words, 38 to 63 MiB (about 9 MiB per worker, a fixed cost that did not grow from 500 to 2,000 words:
+40 to 112 MiB at 8 threads); a North Sami grammar, 2,000 words, 308 to 304 MiB. With `--threads 1`
+the same Tamil list is 32 to 58 MiB and the North Sami list 298 to 309 MiB. User CPU fell 17% (Tamil,
+500 words, `--threads 1`) and 15% (North Sami, 2,000 words).
+
 ## Run the FST path
 
 The proposing FST is compiled at grammar load when `compile_analyzer` is called from Rust. The

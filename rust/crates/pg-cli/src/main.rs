@@ -535,11 +535,17 @@ fn parse_word_mem_cap(value: &str) -> Result<Option<usize>, String> {
 static GLOBAL_ALLOC: pg_cost::oom::OomExit<alloc_trace::CountingAlloc> =
     pg_cost::oom::OomExit(alloc_trace::CountingAlloc(std::alloc::System));
 
+/// The allocator under the byte counter: mimalloc, which gives each worker thread its own heap (peak memory grows with `--threads`); wasm32 keeps the system allocator.
+#[cfg(all(not(feature = "alloc-trace"), not(target_arch = "wasm32")))]
+type BaseAllocator = mimalloc::MiMalloc;
+#[cfg(all(not(feature = "alloc-trace"), target_arch = "wasm32"))]
+type BaseAllocator = std::alloc::System;
+
 /// Inert until `--cost-column` or `cost-calibrate` turns counting on.
 #[cfg(not(feature = "alloc-trace"))]
 #[global_allocator]
-static GLOBAL_ALLOC: pg_cost::oom::OomExit<pg_cost::CountingAllocator> =
-    pg_cost::oom::OomExit(pg_cost::CountingAllocator::SYSTEM);
+static GLOBAL_ALLOC: pg_cost::oom::OomExit<pg_cost::CountingAllocator<BaseAllocator>> =
+    pg_cost::oom::OomExit(pg_cost::CountingAllocator(BaseAllocator {}));
 
 #[allow(clippy::print_stderr, clippy::disallowed_methods)]
 fn main() -> ExitCode {
