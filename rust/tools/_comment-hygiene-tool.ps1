@@ -5,7 +5,7 @@ Resolves a content-keyed native checker, building through pg.ps1 only on a cache
 function Get-HygieneInputFingerprint {
     param([Parameter(Mandatory)][string]$RepoRoot)
     $paths = @(
-        Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'rust/crates/pg-comment-hygiene') -Recurse -File
+        [IO.DirectoryInfo]::new((Join-Path $RepoRoot 'rust/crates/pg-comment-hygiene')).EnumerateFiles('*', [IO.SearchOption]::AllDirectories)
         foreach ($relative in @('rust/Cargo.toml', 'rust/Cargo.lock', '.cargo/config.toml', '.cargo/config', 'rust/.cargo/config.toml', 'rust/.cargo/config', 'rust-toolchain', 'rust-toolchain.toml', 'rust/rust-toolchain', 'rust/rust-toolchain.toml')) {
             $path = Join-Path $RepoRoot $relative
             if (Test-Path -LiteralPath $path -PathType Leaf) { Get-Item -LiteralPath $path }
@@ -13,7 +13,7 @@ function Get-HygieneInputFingerprint {
     ) | Sort-Object FullName
     $parts = foreach ($file in $paths) {
         $relative = [IO.Path]::GetRelativePath($RepoRoot, $file.FullName)
-        "$relative`n$((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash)"
+        "$relative`n$([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($file.FullName))))"
     }
     $bytes = [Text.Encoding]::UTF8.GetBytes(($parts -join "`n"))
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()

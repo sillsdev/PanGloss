@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 
 function Get-RustFmtInputFiles {
     param([Parameter(Mandatory)][string]$RepoRoot, [Parameter(Mandatory)][string]$RustRoot)
-    $files = @(Get-ChildItem -LiteralPath $RustRoot -Recurse -File | Where-Object {
+    $files = @([IO.DirectoryInfo]::new($RustRoot).EnumerateFiles('*', [IO.SearchOption]::AllDirectories) | Where-Object {
         $_.Extension -eq '.rs' -or $_.Name -eq 'Cargo.toml' -or $_.Name -in @('rustfmt.toml', '.rustfmt.toml')
     })
     foreach ($relative in @('rust-toolchain', 'rust-toolchain.toml', 'rustfmt.toml', '.rustfmt.toml', '.cargo/config', '.cargo/config.toml', 'rust/.cargo/config', 'rust/.cargo/config.toml')) {
@@ -23,7 +23,7 @@ function Get-RustFmtInputFingerprint {
     [void]$builder.AppendLine($ToolIdentity)
     foreach ($file in @(Get-RustFmtInputFiles -RepoRoot $RepoRoot -RustRoot $RustRoot)) {
         $relative = [IO.Path]::GetRelativePath($RepoRoot, $file.FullName).Replace('\', '/')
-        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash
+        $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($file.FullName)))
         [void]$builder.AppendLine("$relative`0$hash")
     }
     $bytes = [Text.Encoding]::UTF8.GetBytes($builder.ToString())
