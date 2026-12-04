@@ -755,7 +755,6 @@ fn a_zone_drops_a_boundary_token_it_reads_and_spelling_gives_an_unspellable_row_
         &[5],
         pg_foma::cascade_intersect::zone::ZoneKind::Pool,
         &[],
-        &Vec::new(),
         &mut meter,
     )
     .unwrap()

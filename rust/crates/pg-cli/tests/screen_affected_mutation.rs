@@ -959,3 +959,167 @@ fn an_inflection_class_a_compounding_outcome_carries_is_marked_before_the_edit()
     let expands = &a.summary["queries"]["q"]["expands"];
     assert_eq!(expands["rules"], 2, "{expands}");
 }
+
+const OTHER_POS: u32 = 0x900;
+const TIGHT: u32 = 0x910;
+
+fn stem_in(n: u32, pos: Option<u32>, exception: Option<u32>) -> Value {
+    let mut msa = json!({"kind": "stem", "guid": g(n + 2)});
+    if let Some(p) = pos {
+        msa["part_of_speech"] = json!(g(p));
+    }
+    if let Some(e) = exception {
+        msa["exception_features"] = json!([g(e)]);
+    }
+    msa
+}
+
+/// An endocentric rule, head on the right, so its left side is the non-head. The roots `ba` (noun), `na` (another category), `ga` (noun carrying the exception feature) and `ka` (no category at all); the defaults are off.
+fn nonhead_setup(s: &mut Value) {
+    s["morphology"]["partsOfSpeech"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"guid": g(OTHER_POS), "name": "Other", "abbreviation": "oth"}));
+    s["morphology"]["exceptionFeatures"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"guid": g(TIGHT), "name": "Tight", "abbreviation": "tt"}));
+    for (n, form, pos, exception) in [
+        (0x500, "ba", Some(0xc), None),
+        (0x510, "na", Some(OTHER_POS), None),
+        (0x520, "ga", Some(0xc), Some(TIGHT)),
+        (0x530, "ka", None, None),
+    ] {
+        push_entry(
+            s,
+            entry(n, form, "stem", &[], false, stem_in(n, pos, exception)),
+        );
+    }
+    s["morphology"]["parserParameters"]["noDefaultCompounding"] = json!(true);
+    s["morphology"]["compoundRules"] = json!([{
+        "kind": "endocentric", "guid": g(ENDO_RULE), "name": "Endo", "disabled": false,
+        "head_last": true, "left": {"partOfSpeech": g(0xc)}, "right": {}, "overriding": {},
+    }]);
+}
+
+const NONHEAD_WORDS: &[&str] = &["bana", "naba", "gaba", "kaba", "baga", "ba"];
+
+fn nonhead_case(name: &'static str, kind: &'static str, id: String, edit: fn(&mut Value)) -> Case {
+    Case {
+        name,
+        kind,
+        id,
+        setup: nonhead_setup,
+        edit,
+        words: NONHEAD_WORDS,
+    }
+}
+
+fn left_of_rule(s: &mut Value) -> &mut Value {
+    &mut s["morphology"]["compoundRules"][0]["left"]
+}
+
+/// The query's answer for each word on the Baseline run alone.
+fn baseline_answers(case: &Case) -> Vec<(String, String)> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut before = base_snapshot(dir.path(), case.kind, case.name);
+    (case.setup)(&mut before);
+    let r = run(dir.path(), "before", &before, case);
+    case.words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            (
+                (*w).to_string(),
+                r.rows[i]["queries"]["q"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+fn answer(rows: &[(String, String)], word: &str) -> String {
+    rows.iter().find(|(w, _)| w == word).unwrap().1.clone()
+}
+
+/// A word whose left constituent is a root of another category has no compound parse, so the rule's query answers `no`; one whose left constituent has the category, or none, stays `maybe`.
+#[test]
+fn a_compound_query_leaves_out_words_whose_non_head_fails_the_rules_category() {
+    let case = nonhead_case("category-filter", "compound-rule", g(ENDO_RULE), |_| {});
+    let rows = baseline_answers(&case);
+    assert_eq!(answer(&rows, "bana"), "maybe", "{rows:?}");
+    assert_eq!(answer(&rows, "gaba"), "maybe", "{rows:?}");
+    // a root with no category unifies with any requirement
+    assert_eq!(answer(&rows, "kaba"), "maybe", "{rows:?}");
+    assert_eq!(answer(&rows, "naba"), "no", "{rows:?}");
+}
+
+/// The rule's non-head exception features: a root needs one of them, and a root that lacks them is out.
+#[test]
+fn a_compound_query_leaves_out_words_whose_non_head_lacks_the_rules_exception_feature() {
+    let mut case = nonhead_case("mpr-filter", "compound-rule", g(ENDO_RULE), |_| {});
+    case.setup = |s| {
+        nonhead_setup(s);
+        *left_of_rule(s) = json!({"exceptionFeatures": [g(TIGHT)]});
+    };
+    let rows = baseline_answers(&case);
+    assert_eq!(answer(&rows, "gaba"), "maybe", "{rows:?}");
+    assert_eq!(answer(&rows, "bana"), "no", "{rows:?}");
+    assert_eq!(answer(&rows, "kaba"), "no", "{rows:?}");
+}
+
+/// Editing the rule's non-head category flips which roots it takes: `bana` loses its parse and `naba` gains one, and each is `maybe` in the run that has it.
+#[test]
+fn editing_a_compound_rules_non_head_category_marks_the_words_that_gain_and_lose() {
+    check(
+        &nonhead_case("edit-category", "compound-rule", g(ENDO_RULE), |s| {
+            left_of_rule(s)["partOfSpeech"] = json!(g(OTHER_POS))
+        }),
+        true,
+    );
+}
+
+/// Adding an exception feature requirement narrows the rule: the words that lose their parse are `maybe` in the Baseline run, where the old requirement licensed them.
+#[test]
+fn editing_a_compound_rules_non_head_exception_features_marks_the_words_that_lose() {
+    check(
+        &nonhead_case(
+            "edit-exception-features",
+            "compound-rule",
+            g(ENDO_RULE),
+            |s| *left_of_rule(s) = json!({"exceptionFeatures": [g(TIGHT)]}),
+        ),
+        true,
+    );
+}
+
+/// An edit to the non-head root's own category makes `naba` parse in the after run only; the root query must mark it there, because the Baseline filter leaves `na` out.
+#[test]
+fn editing_a_non_head_roots_category_marks_the_word_it_now_compounds_into() {
+    check(
+        &nonhead_case("edit-root-category", "root", g(0x510), |s| {
+            for e in s["lexicon"]["entries"].as_array_mut().unwrap() {
+                if e["guid"] == json!(g(0x510)) {
+                    e["msas"][0]["part_of_speech"] = json!(g(0xc));
+                }
+            }
+        }),
+        true,
+    );
+}
+
+/// The same for an exception feature given to a root.
+#[test]
+fn editing_a_non_head_roots_exception_features_marks_the_word_it_now_compounds_into() {
+    let mut case = nonhead_case("edit-root-exception", "root", g(0x500), |s| {
+        for e in s["lexicon"]["entries"].as_array_mut().unwrap() {
+            if e["guid"] == json!(g(0x500)) {
+                e["msas"][0]["exception_features"] = json!([g(TIGHT)]);
+            }
+        }
+    });
+    case.setup = |s| {
+        nonhead_setup(s);
+        *left_of_rule(s) = json!({"exceptionFeatures": [g(TIGHT)]});
+    };
+    check(&case, true);
+}

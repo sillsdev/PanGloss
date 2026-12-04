@@ -1216,3 +1216,84 @@ mod follow_refs {
         );
     }
 }
+
+mod non_head_sets {
+    use super::*;
+    use crate::cascade_intersect::lex::{non_head_lexicon, non_head_sets};
+    use pg_grammar::model::{LexEntryId, MRuleId, MprId, MprSet, StratumDef, StratumId};
+
+    fn endo(g: &Grammar) -> MRuleId {
+        let i = g
+            .mrules
+            .iter()
+            .position(|r| matches!(r, MorphRuleDef::Compounding(c) if c.xml_id == ENDO))
+            .unwrap();
+        MRuleId(i as u32)
+    }
+
+    fn entries_of(g: &Grammar, id: MRuleId) -> Vec<u32> {
+        let sets = non_head_sets(g, &non_head_lexicon(g));
+        let mut out: Vec<u32> = sets[&id].iter().map(|(e, _)| *e).collect();
+        out.dedup();
+        out
+    }
+
+    fn all_entries(g: &Grammar) -> Vec<u32> {
+        let mut out: Vec<u32> = non_head_lexicon(g).iter().map(|(e, _)| *e).collect();
+        out.dedup();
+        out
+    }
+
+    #[test]
+    fn a_rule_with_no_restriction_takes_every_entry() {
+        let g = grammar(true);
+        assert_eq!(entries_of(&g, endo(&g)), all_entries(&g));
+    }
+
+    #[test]
+    fn a_rules_exception_features_keep_only_the_entries_that_share_one() {
+        let mut g = grammar(true);
+        let id = endo(&g);
+        let stem = g
+            .entries
+            .iter()
+            .position(|e| e.source_guid.as_deref() == Some(STEM_ENTRY))
+            .unwrap();
+        g.entries[stem].mpr.insert(MprId(0));
+        let MorphRuleDef::Compounding(c) = &mut g.mrules[id.0 as usize] else {
+            unreachable!()
+        };
+        c.non_head_prod_restrictions_mpr = MprSet::EMPTY;
+        c.non_head_prod_restrictions_mpr.insert(MprId(0));
+        assert_eq!(entries_of(&g, id), vec![stem as u32]);
+    }
+
+    #[test]
+    fn an_entry_of_another_stratum_is_left_out_unless_a_stratum_that_lists_the_rule_holds_it() {
+        let mut g = grammar(true);
+        let id = endo(&g);
+        let stem = g
+            .entries
+            .iter()
+            .position(|e| e.source_guid.as_deref() == Some(STEM_ENTRY))
+            .unwrap();
+        let s0 = &g.strata[0];
+        let second = StratumDef {
+            name: None,
+            table: s0.table,
+            mrule_order: s0.mrule_order,
+            prules: Vec::new(),
+            mrules: Vec::new(),
+            templates: Vec::new(),
+            entries: vec![LexEntryId(stem as u32)],
+        };
+        g.strata[0].entries.retain(|e| e.0 as usize != stem);
+        g.strata.push(second);
+        let morpheme = g.entries[stem].morpheme.0 as usize;
+        g.morphemes[morpheme].stratum = StratumId(1);
+        assert!(!entries_of(&g, id).contains(&(stem as u32)));
+        // a rule the second stratum also lists may be the one HC attaches to it
+        g.strata[1].mrules.push(id);
+        assert!(entries_of(&g, id).contains(&(stem as u32)));
+    }
+}

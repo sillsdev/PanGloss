@@ -16,7 +16,7 @@ use pg_grammar::chardef::CharDefKind;
 use pg_grammar::model::{Grammar, MRuleId, MorphRuleDef, MorphRuleOrder, PRuleId};
 
 use super::compound::classify_subrule;
-use super::lex::{build_lex, non_head_lexicon};
+use super::lex::{build_lex, non_head_lexicon, non_head_sets, NonHeadSets};
 use super::phon;
 use super::recipe::{recipe_t, RecipeCtx};
 use super::refusal::{check, construct, BuildError, Refusal, MAX_LAYERS};
@@ -94,7 +94,12 @@ fn rule_interior(g: &Grammar, id: MRuleId) -> Result<bool, BuildError> {
 }
 
 /// The zone alternatives of a rule: its edge-only allomorphs, or its compounding subrules.
-fn rule_alts(g: &Grammar, id: MRuleId, units: &Arc<[u32]>) -> Result<(Vec<Alt>, u32), BuildError> {
+fn rule_alts(
+    g: &Grammar,
+    id: MRuleId,
+    units: &Arc<[u32]>,
+    nh_sets: &NonHeadSets,
+) -> Result<(Vec<Alt>, u32), BuildError> {
     if let MorphRuleDef::Compounding(c) = &g.mrules[id.0 as usize] {
         let mut alts = Vec::new();
         for (k, sub) in c.subrules.iter().enumerate() {
@@ -104,10 +109,12 @@ fn rule_alts(g: &Grammar, id: MRuleId, units: &Arc<[u32]>) -> Result<(Vec<Alt>, 
                     id.0
                 ))
             })?;
+            let lexicon = nh_sets.get(&id).cloned().unwrap_or_default();
             let nh = |prefix: bool, before, after| NhBlock {
                 prefix,
                 before,
                 after,
+                lexicon: lexicon.clone(),
             };
             alts.push(if shape.non_head_first {
                 Alt {
@@ -153,8 +160,13 @@ fn rule_alts(g: &Grammar, id: MRuleId, units: &Arc<[u32]>) -> Result<(Vec<Alt>, 
 }
 
 /// The reduplication alternatives of a rule and its bound.
-fn redup_alts(g: &Grammar, id: MRuleId, units: &Arc<[u32]>) -> Result<(Vec<Alt>, u32), BuildError> {
-    let (alts, bound) = rule_alts(g, id, units)?;
+fn redup_alts(
+    g: &Grammar,
+    id: MRuleId,
+    units: &Arc<[u32]>,
+    nh_sets: &NonHeadSets,
+) -> Result<(Vec<Alt>, u32), BuildError> {
+    let (alts, bound) = rule_alts(g, id, units, nh_sets)?;
     Ok((
         alts.into_iter().filter(|a| a.redup.is_some()).collect(),
         bound,
@@ -284,14 +296,14 @@ pub fn build_cascade_within(
     let mut names = vec!["Lex".to_string()];
     let mut phonology: Vec<PhonologyLayer> = Vec::new();
 
-    let lexicon = if g
+    let nh_sets = if g
         .mrules
         .iter()
         .any(|r| matches!(r, MorphRuleDef::Compounding(_)))
     {
-        non_head_lexicon(g)
+        non_head_sets(g, &non_head_lexicon(g))
     } else {
-        Vec::new()
+        NonHeadSets::new()
     };
     let mut phon_layers: Option<Vec<phon::PhonLayer>> = None;
     let ctx = RecipeCtx::new(g, nets.as_ref().map(|n| n.parts())).map_err(BuildError::Refused)?;
@@ -327,15 +339,7 @@ pub fn build_cascade_within(
          -> Result<(), BuildError> {
             let name = format!("Zone {si}.{zone_no}");
             zone_no += 1;
-            let z = build_zone(
-                &name,
-                universe,
-                &boundaries,
-                kind,
-                positions,
-                &lexicon,
-                meter,
-            )?;
+            let z = build_zone(&name, universe, &boundaries, kind, positions, meter)?;
             if !z.layer.identity_test(meter)? {
                 return Err(BuildError::Accounting(format!(
                     "{name} does not contain the identity from its start state"
@@ -357,7 +361,7 @@ pub fn build_cascade_within(
                         }
                         acct.linear_interior_rules.insert(id);
                         let bound = rule_bound(g, id)? as usize;
-                        let (alts, _) = redup_alts(g, id, units)?;
+                        let (alts, _) = redup_alts(g, id, units, &nh_sets)?;
                         let per_copy = if alts.is_empty() { 1 } else { 2 };
                         if over_layer_limit(st.layers.len() + bound * per_copy) {
                             return Err(too_many_layers(st.layers.len() + bound * per_copy + 2));
@@ -390,7 +394,7 @@ pub fn build_cascade_within(
                             }
                         }
                     } else {
-                        let (alts, max_apps) = rule_alts(g, id, units)?;
+                        let (alts, max_apps) = rule_alts(g, id, units, &nh_sets)?;
                         run.push(Position::new(max_apps, alts));
                     }
                 }
@@ -426,7 +430,7 @@ pub fn build_cascade_within(
                         st.push(format!("H {si}.{hno} slot"), h.layer)?;
                         let mut redups = Vec::new();
                         for &id in rules {
-                            redups.extend(redup_alts(g, id, units)?.0);
+                            redups.extend(redup_alts(g, id, units, &nh_sets)?.0);
                         }
                         if !redups.is_empty() {
                             run.push(Position::new(1, redups));
@@ -434,7 +438,7 @@ pub fn build_cascade_within(
                     } else {
                         let mut alts = Vec::new();
                         for &id in rules {
-                            alts.extend(rule_alts(g, id, units)?.0);
+                            alts.extend(rule_alts(g, id, units, &nh_sets)?.0);
                         }
                         run.push(Position::new(1, alts));
                     }
@@ -447,7 +451,7 @@ pub fn build_cascade_within(
                 let mut roles: Vec<MRuleId> = stratum.mrules.clone();
                 roles.extend(slot_rules.iter().flatten().copied());
                 for &id in &roles {
-                    let (alts, max_apps) = rule_alts(g, id, units)?;
+                    let (alts, max_apps) = rule_alts(g, id, units, &nh_sets)?;
                     positions.push(Position::new(max_apps, alts));
                     if rule_interior(g, id)? && !interior.contains(&id) {
                         interior.push(id);
