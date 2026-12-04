@@ -5,6 +5,14 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.13
+
+Released 2026-12-04.
+
+- Four library crates no longer write to stderr: the root-search cache counters (`PG_ROOT_CACHE_STATS`), the FST candidate debug line (`HC_DEBUG_CANDIDATES`), the oracle-preparation progress lines and the unregistered-warning-code notice are gone (the last is already carried by `ImportWarningCode::Unregistered`); the stderr allow-list shrinks by four files (part of #642).
+- A phonological rule that excludes several inflection classes now excludes a stem of any one of them, as FieldWorks means "none of these", instead of only a stem carrying every one (sillsdev/machine#668, divergence 139).
+- The cascade layer build no longer slows quadratically on a state with very many token arcs: a rewrite rule over a large alphabet built its layer in about 50 s per rule and now takes under 5 s (provisional figure, measured on a loaded WSL host), with the same layers (#823)
+
 ## 0.39.12
 
 Released 2026-12-04.
