@@ -5,6 +5,14 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.10
+
+Released 2026-12-04.
+
+- `screen --query` marks a compound rule only for words whose non-head is a root HermitCrab can take: one of the rule's own stratum whose syntactic features unify with the rule's non-head requirement; before, any root counted. Following a syntactic feature that a non-head requirement names is now refused as `mark.unfollowable.non-head-restriction` (#832).
+- `screen --query` on an environment query answers `no` for a word with no witness for any surface environment the query touches, when every per-run condition of the design holds, and reports the outcome as `envGate` in the summary (#839).
+  - Ledger: n/a (screen precision)
+
 ## 0.39.9
 
 Released 2026-12-04.
