@@ -1226,7 +1226,7 @@ mod non_head_sets {
         let i = g
             .mrules
             .iter()
-            .position(|r| matches!(r, MorphRuleDef::Compounding(c) if c.xml_id == ENDO))
+            .position(|r| matches!(r, MorphRuleDef::Compounding(c) if c.xml_id == "endo#Endo"))
             .unwrap();
         MRuleId(i as u32)
     }
@@ -1259,13 +1259,21 @@ mod non_head_sets {
             .iter()
             .position(|e| e.source_guid.as_deref() == Some(STEM_ENTRY))
             .unwrap();
+        for e in &mut g.entries {
+            e.mpr = MprSet::EMPTY;
+        }
         g.entries[stem].mpr.insert(MprId(0));
         let MorphRuleDef::Compounding(c) = &mut g.mrules[id.0 as usize] else {
             unreachable!()
         };
         c.non_head_prod_restrictions_mpr = MprSet::EMPTY;
         c.non_head_prod_restrictions_mpr.insert(MprId(0));
-        assert_eq!(entries_of(&g, id), vec![stem as u32]);
+        let dbg: Vec<_> = g
+            .entries
+            .iter()
+            .map(|e| (e.source_guid.clone(), e.mpr.iter().count()))
+            .collect();
+        assert_eq!(entries_of(&g, id), vec![stem as u32], "{dbg:?}");
     }
 
     #[test]
