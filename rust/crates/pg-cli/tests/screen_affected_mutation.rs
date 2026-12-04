@@ -754,3 +754,158 @@ fn an_exception_feature_an_affix_requires_marks_the_words_that_use_the_affix() {
     let expands = &run.summary["queries"]["q"]["expands"];
     assert_eq!(expands["rules"], 1, "{expands}");
 }
+
+/// `check`, plus every changed word must be marked by the Baseline run alone: a deleted object makes the after run refuse and answer `undecided`, which would hide a missing holder.
+fn check_marked_before(case: &Case) -> (Run, Run) {
+    let (a, b) = check(case, true);
+    for i in 0..case.words.len() {
+        if a.parses[i] != b.parses[i] {
+            assert_ne!(
+                a.rows[i]["queries"]["q"].as_str().unwrap(),
+                "no",
+                "{}: the Baseline run does not mark `{}`: {}",
+                case.name,
+                case.words[i],
+                a.summary["queries"]["q"]
+            );
+        }
+    }
+    (a, b)
+}
+
+/// A suffix `t` whose only allomorph is the process `<stem> [V]` -> `<stem> [V] t`, so it attaches to a stem that ends in a member of class `V`.
+fn class_in_process_input_setup(s: &mut Value) {
+    let mut e = entry(0x300, "t", "suffix", &[], false, infl(0x300));
+    e["allomorphs"][0].as_object_mut().unwrap().remove("forms");
+    e["allomorphs"][0]["process"] = json!({
+        "input": [{"kind": "variable"}, {"kind": "naturalClass", "natural_class": g(CLASS_V)}],
+        "output": [{"kind": "copyFromInput", "part": 1}, {"kind": "copyFromInput", "part": 2},
+                   {"kind": "insertSegments", "text": "t"}],
+    });
+    push_entry(s, e);
+}
+
+/// The class a process names in its input part moves from `a` to `d`: `dat` stops parsing and `dadt` starts.
+#[test]
+fn a_natural_class_in_an_affix_process_input_is_marked_before_the_edit() {
+    check_marked_before(&Case {
+        name: "class-in-process-input",
+        kind: "natural-class",
+        id: g(CLASS_V),
+        setup: class_in_process_input_setup,
+        // `d` is phoneme 0x1b
+        edit: |s| natural_class_phonemes(s, 0x1b),
+        words: &["dat", "dadt", "da"],
+    });
+}
+
+/// A suffix whose process inserts one segment of class `V` after the stem.
+fn class_in_process_output_setup(s: &mut Value) {
+    let mut e = entry(0x300, "t", "suffix", &[], false, infl(0x300));
+    e["allomorphs"][0].as_object_mut().unwrap().remove("forms");
+    e["allomorphs"][0]["process"] = json!({
+        "input": [{"kind": "variable"}],
+        "output": [{"kind": "copyFromInput", "part": 1},
+                   {"kind": "insertNaturalClass", "natural_class": g(CLASS_V)}],
+    });
+    push_entry(s, e);
+}
+
+/// The class a process inserts moves from `a` to `d`: `daa` stops parsing and `dad` starts.
+#[test]
+fn a_natural_class_in_an_affix_process_output_is_marked_before_the_edit() {
+    check_marked_before(&Case {
+        name: "class-in-process-output",
+        kind: "natural-class",
+        id: g(CLASS_V),
+        setup: class_in_process_output_setup,
+        edit: |s| natural_class_phonemes(s, 0x1b),
+        words: &["daa", "dad", "da"],
+    });
+}
+
+/// The exception feature `F` registered, and nothing yet holding it.
+fn register_mpr(s: &mut Value) {
+    s["morphology"]["exceptionFeatures"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"guid": g(MPR), "name": "F", "abbreviation": "F"}));
+}
+
+fn drop_mpr(s: &mut Value) {
+    s["morphology"]["exceptionFeatures"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|f| f["guid"] != json!(g(MPR)));
+}
+
+/// A compounding rule that requires `F` of its left constituent, which no stem holds: `bada` parses only once `F` and the requirement are gone.
+#[test]
+fn an_exception_feature_a_compounding_rule_requires_is_marked_before_the_edit() {
+    check_marked_before(&Case {
+        name: "mpr-compound",
+        kind: "feature",
+        id: g(MPR),
+        setup: |s| {
+            register_mpr(s);
+            compound_setup(s, false);
+            s["morphology"]["compoundRules"][0]["left"] = json!({"exceptionFeatures": [g(MPR)]});
+        },
+        edit: drop_mpr,
+        words: &["bada", "daba", "ba", "da"],
+    });
+}
+
+/// `Voicing` fires only on a stem that holds `F`, which `at` does not: deleting `F` and the requirement makes it fire, so `at` stops parsing and `ad` starts.
+#[test]
+fn an_exception_feature_a_phonological_rule_requires_is_marked_before_the_edit() {
+    check_marked_before(&Case {
+        name: "mpr-phon-rule",
+        kind: "feature",
+        id: g(MPR),
+        setup: |s| {
+            voicing_setup(s);
+            register_mpr(s);
+            s["phonology"]["rules"][0]["rightHandSides"][0]["requiredRuleFeatures"] =
+                json!([g(MPR)]);
+        },
+        edit: |s| {
+            drop_mpr(s);
+            s["phonology"]["rules"][0]["rightHandSides"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("requiredRuleFeatures");
+        },
+        words: &["at", "ad", "ta", "da"],
+    });
+}
+
+const STEM_NAME: u32 = 0x70;
+
+/// A stem `ba` whose allomorph carries a stem name for singular words, and a derivational suffix `a` that attaches only to that stem name.
+fn stem_name_setup(s: &mut Value) {
+    s["morphology"]["partsOfSpeech"][0]["stemNames"] = json!([{
+        "guid": g(STEM_NAME), "name": "Sg",
+        "regions": [{"values": [{"feature": g(NUMBER), "value": {"kind": "closed", "value": g(SINGULAR)}}]}],
+    }]);
+    let mut e = entry(0x500, "ba", "stem", &[], false, stem(0x500));
+    e["allomorphs"][0]["stemName"] = json!(g(STEM_NAME));
+    push_entry(s, e);
+    let mut e = entry(0x300, "a", "suffix", &[], false, Value::Null);
+    e["msas"] = json!([{"kind": "derivational", "guid": g(0x302), "from_part_of_speech": g(0xc),
+                         "to_part_of_speech": g(0xc), "from_stem_name": g(STEM_NAME)}]);
+    push_entry(s, e);
+}
+
+/// A syntactic feature that only a stem name's region mentions: the entry that carries the stem name and the rule that requires it are its holders.
+#[test]
+fn a_syntactic_feature_a_stem_name_region_names_is_marked_before_the_edit() {
+    check_marked_before(&Case {
+        name: "stem-name-region",
+        kind: "feature",
+        id: g(SINGULAR),
+        setup: stem_name_setup,
+        edit: drop_singular,
+        words: &["ba", "baa", "da"],
+    });
+}
