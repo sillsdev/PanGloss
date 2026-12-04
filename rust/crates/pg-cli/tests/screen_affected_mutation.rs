@@ -1141,6 +1141,7 @@ fn editing_a_non_head_roots_exception_features_marks_the_word_it_now_compounds_i
         *left_of_rule(s) = json!({"exceptionFeatures": [g(TIGHT)]});
     };
     check(&case, true);
+}
 
 /// The surface-environment gate (#839): `no` without a witness, only while every per-run condition holds.
 const ENV_Q: u32 = 0x40;
