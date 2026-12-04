@@ -18,7 +18,7 @@ Windows clone (`herdr-x run win`). Motif is under an owner order of no legacy an
 
 ## What is frozen
 
-Anything Motif parses keeps its shape and its default bytes: batch TSV 5, `pangloss.trace-details` 7, `pangloss.diagnostic` 2,
+Anything Motif parses keeps its shape and its default bytes: batch TSV 5, `pangloss.trace-details` 7, `pangloss.diagnostic` 3,
 `pangloss.grammar-health` 6, facts 10, stats cache 13, the serve `parse` result, `--describe`. Only additive keys until the pin moves.
 
 ## The near-miss (#521)

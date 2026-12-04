@@ -1,6 +1,6 @@
 {
   "schema": "pangloss.diagnostic",
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "columns": [
     "direction",
     "kind",
