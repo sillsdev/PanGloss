@@ -5,6 +5,13 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.7
+
+Released 2026-12-03.
+
+- When an allocation fails, `pangloss` now exits 75 and writes one `pangloss.error` line with code `run.out-of-memory` and `detail.requestedBytes` to stderr, instead of the allocator's abort text (`memory allocation of N bytes failed`) and SIGABRT or a fail-fast status; a host that matched that text must match exit 75 or the code instead. `--describe` names both under `interfaces.error` (#710).
+- A root that an infix splits has its own environments and its disjunctive allomorph environments evaluated over the whole root, in both directions, as the fixed Machine does: a candidate `_ V` that holds only at the first piece no longer blocks, so `ginabas` parses as `ROOT+INF` where hc.dll gives no parse; a candidate `# _ #` that holds only over the whole root now blocks and `ginabs` parses; and `zuexbu` and `zuixdu` parse (divergence 138, sillsdev/machine#630) (#782, #804).
+
 ## 0.39.6
 
 Released 2026-12-03.
