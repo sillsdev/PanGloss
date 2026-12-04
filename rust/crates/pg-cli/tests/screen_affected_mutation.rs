@@ -925,3 +925,37 @@ fn a_syntactic_feature_a_stem_name_region_names_is_marked_before_the_edit() {
     assert_eq!(expands["rules"], 1, "{expands}");
     assert_eq!(expands["roots"], 1, "{expands}");
 }
+
+const INFL_CLASS: u32 = 0x71;
+
+/// A compounding rule whose outcome carries inflection class `IC` (the subrule's `out_mpr`), and a derivational suffix `t` that attaches only to stems of `IC`: `badat` parses, `dat` does not, until the class is deleted and the requirement with it.
+fn compound_out_class_setup(s: &mut Value) {
+    s["morphology"]["partsOfSpeech"][0]["inflectionClasses"] =
+        json!([{"guid": g(INFL_CLASS), "name": "IC", "abbreviation": "IC"}]);
+    compound_setup(s, false);
+    s["morphology"]["compoundRules"][0]["overriding"] = json!({"inflectionClass": g(INFL_CLASS)});
+    let mut e = entry(0x300, "t", "suffix", &[], false, Value::Null);
+    e["msas"] = json!([{"kind": "derivational", "guid": g(0x302), "from_part_of_speech": g(0xc),
+                         "to_part_of_speech": g(0xc), "from_inflection_class": g(INFL_CLASS)}]);
+    push_entry(s, e);
+}
+
+/// The class reaches the compounding rule only through its subrule's `out_mpr`; the suffix that requires it is the other holder, so the expansion must count both rules.
+#[test]
+fn an_inflection_class_a_compounding_outcome_carries_is_marked_before_the_edit() {
+    let (a, _) = check_marked_before(&Case {
+        name: "compound-out-class",
+        kind: "feature",
+        id: g(INFL_CLASS),
+        setup: compound_out_class_setup,
+        edit: |s| {
+            s["morphology"]["partsOfSpeech"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("inflectionClasses");
+        },
+        words: &["badat", "dat", "bada", "da"],
+    });
+    let expands = &a.summary["queries"]["q"]["expands"];
+    assert_eq!(expands["rules"], 2, "{expands}");
+}
