@@ -14,6 +14,8 @@ test-concurrency-hook = ["pg-foma-runtime/test-concurrency-hook"]
 test-support = ["pg-foma/test-support", "pg-foma-runtime/test-support"]
 
 [dependencies]
+# `recoverable` marks the one allocation whose refusal is handled, so the out-of-memory exit leaves it alone.
+pg-cost.workspace = true
 pg-conformance-fixtures.workspace = true
 pg-foma.workspace = true
 pg-foma-runtime.workspace = true

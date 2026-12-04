@@ -110,7 +110,7 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 
 ## Exit codes and error codes
 
-Every command exits by the table in [error.md](error.md): 0 ran (honest non-answers included), 1 ran and failed or refused, 2 usage, 3 missing prerequisite. `--describe` declares each command's `exitCodes`; a test fails when a command returns an undeclared code. Under a bare `--json` a failure prints one `pangloss.error` document on stdout (`interfaces.error` in `--describe` names the schema and shared codes; `commands[].errorCodes` lists a command's codes). Commands without `--json` write free text to stderr only.
+Every command exits by the table in [error.md](error.md): 0 ran (honest non-answers included), 1 ran and failed or refused, 2 usage, 3 missing prerequisite, 75 out of memory (any command; one stderr `run.out-of-memory` record, no stdout document). `--describe` declares each command's `exitCodes`; a test fails when a command returns an undeclared code. Under a bare `--json` a failure prints one `pangloss.error` document on stdout (`interfaces.error` in `--describe` names the schema and shared codes; `commands[].errorCodes` lists a command's codes). Commands without `--json` write free text to stderr only.
 
 | Command | Exits | `--json` error codes |
 |---|---|---|

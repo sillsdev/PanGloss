@@ -3,7 +3,7 @@
 use pg_fst::{CompileInput, CompileNode, Segment, Transduce};
 
 #[global_allocator]
-static ALLOC: pg_cost::CountingAllocator = pg_cost::CountingAllocator;
+static ALLOC: pg_cost::CountingAllocator = pg_cost::CountingAllocator::SYSTEM;
 
 fn seg(bit: u64) -> Segment {
     Segment::new(vec![1u64 << bit])

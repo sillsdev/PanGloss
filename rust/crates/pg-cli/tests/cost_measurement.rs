@@ -3,7 +3,7 @@
 use pg_parse::Morpher;
 
 #[global_allocator]
-static ALLOC: pg_cost::CountingAllocator = pg_cost::CountingAllocator;
+static ALLOC: pg_cost::CountingAllocator = pg_cost::CountingAllocator::SYSTEM;
 
 const GRAMMAR: &str = include_str!("../../../tools/fixtures/supplied-lexicon-host-smoke.xml");
 const WORDS: [&str; 4] = ["milu", "milusi", "kolota", "zzz"];

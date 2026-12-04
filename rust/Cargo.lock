@@ -837,6 +837,7 @@ name = "pg-cost"
 version = "0.39.6"
 dependencies = [
  "libc",
+ "serde_json",
 ]
 
 [[package]]
@@ -920,6 +921,7 @@ dependencies = [
  "foma",
  "getrandom 0.3.4",
  "pg-conformance-fixtures",
+ "pg-cost",
  "pg-featstruct",
  "pg-foma",
  "pg-foma-backend",
