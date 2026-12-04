@@ -5,6 +5,12 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.12
+
+Released 2026-12-04.
+
+- `screen --query` marks a compound rule only for words whose head root can reach the rule's head requirement (the closure of the root's features under the grammar's affix, realizational and compounding rules): on a tam copy with one noun+noun rule the marked share falls from 77.3% to 29.4%. A syntactic feature a requirement checks is refused as `mark.unfollowable.category-track` where that restriction excludes roots (#832).
+
 ## 0.39.11
 
 Released 2026-12-04.
