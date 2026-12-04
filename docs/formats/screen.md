@@ -131,7 +131,7 @@ Also gated by mutation cases (each requires the Baseline run alone to mark the c
 
 Pinned, not mutable: a class an affix process inserts is refused (`construct.class-modify-without-feature-lanes`). FieldWorks cannot express a class in a compounding pattern or a required or excluded exception feature on a compounding subrule, so those arms have no case.
 
-Not yet covered (#835): the oracle gate (`cascade_query_gate`) has no phonological-rule holders for feature queries.
+The oracle gate (`cascade_query_gate`) also asks an MPR feature whose only holder is a phonological subrule (a feature that subrule excludes), and a fault that drops the phonological holders goes red.
 
 A present object no referrer names is followed with an empty mark (every row `no`): nothing in the grammar uses it.
 An object absent from the grammar is `mayBeAbsent` territory as for every kind: an id that matches nothing is

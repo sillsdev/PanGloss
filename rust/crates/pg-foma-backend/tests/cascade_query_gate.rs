@@ -263,8 +263,14 @@ fn queries_for(
     for (i, f) in g.mpr_features.iter().enumerate() {
         let (e, r, p) = ref_holders(g, "feature", &f.xml_id);
         if !(e.is_empty() && r.is_empty() && p.is_empty()) {
+            // a feature whose only holder is a phonological subrule: the marked phon layer alone must carry it
+            let name = if e.is_empty() && r.is_empty() {
+                format!("feature phon {i}")
+            } else {
+                format!("feature {i}")
+            };
             out.push(GateSpec {
-                name: format!("feature {i}"),
+                name,
                 refs: vec![("feature", f.xml_id.clone())],
                 ..GateSpec::default()
             });
@@ -381,6 +387,16 @@ fn ref_holders(g: &Grammar, kind: &str, id: &str) -> (Vec<u32>, Vec<u32>, Vec<u3
         else {
             return (entries, rules, phons);
         };
+        for (i, p) in g.prules.iter().enumerate() {
+            if let PhonRuleDef::Rewrite(r) = p {
+                if r.subrules
+                    .iter()
+                    .any(|s| s.required_mpr.contains(f) || s.excluded_mpr.contains(f))
+                {
+                    phons.push(i as u32);
+                }
+            }
+        }
         let allo = |a: &pg_grammar::model::AffixAllomorphDef| {
             a.required_mpr.contains(f) || a.excluded_mpr.contains(f) || a.out_mpr.contains(f)
         };
@@ -435,6 +451,34 @@ fn base_seeds() -> u64 {
         .unwrap_or(24)
 }
 
+/// The MPR feature only a phonological subrule holds in the gate corpora.
+const PHON_MPR: &str = "mprPhonGate";
+
+/// The same grammar with its first phonological subrule excluding a feature no entry, affix or other rule holds: HC parses exactly as before, and a query on that feature has a phonological rule as its only holder.
+fn with_phon_mpr_holder(xml: &str) -> Option<String> {
+    const SUBRULE: &str = "<PhonologicalSubrule>";
+    const BLOCK_END: &str = "</MorphologicalPhonologicalRuleFeatures>";
+    let feature = format!(
+        "<MorphologicalPhonologicalRuleFeature id=\"{PHON_MPR}\">P</MorphologicalPhonologicalRuleFeature>"
+    );
+    let at = xml.find(SUBRULE)?;
+    let mut out = xml.to_string();
+    out.replace_range(
+        at..at + SUBRULE.len(),
+        &format!("<PhonologicalSubrule excludedMPRFeatures=\"{PHON_MPR}\">"),
+    );
+    if let Some(end) = out.find(BLOCK_END) {
+        out.insert_str(end, &feature);
+    } else {
+        let at = out.find("\n    <NaturalClasses>")?;
+        out.insert_str(
+            at,
+            &format!("\n    <MorphologicalPhonologicalRuleFeatures>{feature}{BLOCK_END}"),
+        );
+    }
+    Some(out)
+}
+
 fn corpora() -> &'static Vec<Corpus> {
     static CORPORA: OnceLock<Vec<Corpus>> = OnceLock::new();
     CORPORA.get_or_init(|| {
@@ -449,7 +493,10 @@ fn corpora() -> &'static Vec<Corpus> {
             })
             .take(12);
         for seed in (0..seeds).chain(compounding) {
-            let generated = generate(&Plan::for_seed(seed));
+            let mut generated = generate(&Plan::for_seed(seed));
+            if let Some(xml) = with_phon_mpr_holder(&generated.xml) {
+                generated.xml = xml;
+            }
             let Ok(grammar) = hc::load(&generated) else {
                 continue;
             };
@@ -610,6 +657,7 @@ struct Tally {
     ref_positives: u64,
     feature_queries: u64,
     feature_positives: u64,
+    phon_feature_positives: u64,
     projection_skipped: u64,
     misses: Vec<String>,
     disagreements: Vec<String>,
@@ -736,6 +784,8 @@ fn run_gate(fault: MarkFault, mutate: &Mutate, strict: bool) -> Tally {
                             t.phon_positives += u64::from(!spec.phon_rules.is_empty());
                             t.ref_positives += u64::from(!spec.refs.is_empty());
                             t.feature_positives += u64::from(spec.name.starts_with("feature "));
+                            t.phon_feature_positives +=
+                                u64::from(spec.name.starts_with("feature phon "));
                             if !said {
                                 t.misses.push(format!(
                                     "seed {} query {:?} word {word:?}",
@@ -795,6 +845,10 @@ fn the_marked_screen_misses_nothing_plain_hc_uses_and_equals_the_projection() {
     assert!(t.ref_positives > 0, "no reference positives: {t:?}");
     assert!(t.feature_queries >= 2, "too few feature queries: {t:?}");
     assert!(t.feature_positives > 0, "no feature positives: {t:?}");
+    assert!(
+        t.phon_feature_positives > 0,
+        "no phonological-holder feature positives: {t:?}"
+    );
 }
 
 fn red(t: &Tally) -> bool {
@@ -848,6 +902,21 @@ fn a_feature_index_that_skips_the_entry_holders_goes_red() {
     });
     assert!(
         t.misses.iter().any(|m| m.contains("\"feature ")),
+        "{:?}",
+        t.misses
+    );
+}
+
+/// A feature only a phonological subrule holds is answered through the phon layer's changed pairs: a query that drops them marks nothing, so every word the subrule changed is missed.
+#[test]
+fn a_feature_index_that_skips_the_phonological_holders_goes_red() {
+    let t = strict_gate(MarkFault::None, &|spec, mark| {
+        if spec.name.starts_with("feature phon ") {
+            mark.changed_layers.clear();
+        }
+    });
+    assert!(
+        t.misses.iter().any(|m| m.contains("\"feature phon ")),
         "{:?}",
         t.misses
     );
