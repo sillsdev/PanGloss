@@ -1,0 +1,1 @@
+- A metathesis rule with a middle node now also lets a context node match an optional segment a deletion restored, so `asa` gets `R0` in `t s t a -> t a t s` with `t -> 0` and `p -> 0` (hc.dll generates it, its parser misses it; divergence 132, sillsdev/machine#649); `PRE+R0` for that word is still a known miss (#786).

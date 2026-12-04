@@ -898,6 +898,8 @@ fn analyze_with_pattern(
     let mut applied = false;
     // The nodes strictly between the switches; the analysis pattern has already dropped a boundary there.
     let middle_nodes = pattern.switches.0.abs_diff(pattern.switches.1) - 1;
+    // With a middle node, any node but the switches may match an optional segment a deletion restored (a context node as well as the middle node).
+    let restorable = if middle_nodes > 0 { pattern_len - 2 } else { 0 };
     // Machine 1ddef2bd `IterativePhonologicalPatternRule.Apply`: after a match the matcher resumes at the node past the match's end in its direction, so a node the match covered, context included, is never scanned again.
     let mut resume: Option<usize> = None;
     loop {
@@ -916,9 +918,9 @@ fn analyze_with_pattern(
                         .iter()
                         .filter(|s| !s.optional)
                         .count();
-                    // A rule with a middle node also accepts a match that consumed fewer non-optional segments than the pattern has nodes, by at most the number of middle nodes, because a node matched an optional segment a deletion restored (divergence 132, PanGloss #763). This is a count test: it does not say which node matched it, and each switch still has to consume a non-optional segment of its own. When a context node as well as the middle node matches a restored segment the shortfall exceeds the bound and the match is not admitted (PanGloss #786).
+                    // A rule with a middle node also accepts a match that consumed fewer non-optional segments than the pattern has nodes, by at most the number of nodes that are not switches, because a context or middle node matched an optional segment a deletion restored (divergence 132, PanGloss #763, #786). This is a count test: it does not say which node matched it, and each switch still has to consume a non-optional segment of its own.
                     consumed == pattern_len
-                        || (consumed + middle_nodes >= pattern_len
+                        || (consumed + restorable >= pattern_len
                             && consumed < pattern_len
                             && [c.left, c.right]
                                 .iter()
@@ -938,7 +940,7 @@ fn analyze_with_pattern(
             let pairings = if skip_optional {
                 let mut all =
                     skipped_node_pairings(&ms, &segs, &node_of, cand, &left_nodes, &right_nodes);
-                // With a middle node only the clean pairing is kept: splitting the skipped nodes would also split the ones the middle node matched. The clean pairing is exact to generation truth on `skipped-middle-context.xml`; a handover pairing for a middle-context rule (the deleted segment as a switch's partner) is not implemented, as on main.
+                // With a middle node only the clean pairing is kept: splitting the skipped nodes would also split the ones the middle node matched. The clean pairing is exact to generation truth on `skipped-middle-context.xml` and no grammar is known to need a handover pairing for a middle-context rule (PanGloss #786), so it is not implemented.
                 if middle_nodes > 0 {
                     all.truncate(1);
                 }
