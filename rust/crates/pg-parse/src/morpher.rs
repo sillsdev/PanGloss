@@ -44,6 +44,19 @@ fn consume_parser_work(
     })
 }
 
+/// Record `w` as abandoned by the ceiling that stopped the search, so the path is never silently dropped.
+fn record_cut(recorder: Option<&dyn pg_rules::observations::Recorder>, w: &Word) {
+    if let (Some(recorder), Some(cause)) = (recorder, pg_rules::observations::CutCause::active()) {
+        recorder.record_terminal(
+            w,
+            Decision::Cut {
+                cause,
+                stratum: w.stratum,
+            },
+        );
+    }
+}
+
 /// A last-analysed stratum with fewer output words than this is too small for its folded alternatives to matter, and is not asked the early root check.
 const EARLY_ROOT_CHECK_WORDS: usize = 1024;
 
@@ -1459,6 +1472,7 @@ impl<'g> Morpher<'g> {
                     pg_fst::work::consume()
                 };
                 if !dispatch_ok {
+                    record_cut(recorder, aw);
                     break;
                 }
                 // `HC_ALT_YIELD=1`: this canonical's stashed alternatives count (docs/research/alt-yield.md).
@@ -1506,6 +1520,7 @@ impl<'g> Morpher<'g> {
                         syn_word.stratum,
                         Direction::Synthesis,
                     ) {
+                        record_cut(recorder, &syn_word);
                         break;
                     }
                     // Recovers the shape-equivalent candidates `merge_equivalent` folded away; skipping this loses real analyses whenever merging is on (the default).
@@ -1524,6 +1539,7 @@ impl<'g> Morpher<'g> {
                             alt.stratum,
                             Direction::Synthesis,
                         ) {
+                            record_cut(recorder, &alt);
                             break;
                         }
                         if !tree_tracing
@@ -1550,6 +1566,7 @@ impl<'g> Morpher<'g> {
                             None,
                         ) {
                             if pg_fst::work::stopped() {
+                                record_cut(recorder, &vw);
                                 break;
                             }
                             candidates_generated += 1;
@@ -1561,6 +1578,7 @@ impl<'g> Morpher<'g> {
                                 continue;
                             }
                             if pg_fst::work::stopped() {
+                                record_cut(recorder, &vw);
                                 break;
                             }
                             self.commit_uses(stats, &vw);
@@ -1603,6 +1621,7 @@ impl<'g> Morpher<'g> {
                         aw.stratum,
                         Direction::Analysis,
                     ) {
+                        record_cut(recorder, aw);
                         break;
                     }
                     if let Some(stats) = stats {
@@ -1630,6 +1649,7 @@ impl<'g> Morpher<'g> {
                             synthesis_word.stratum,
                             Direction::Synthesis,
                         ) {
+                            record_cut(recorder, &synthesis_word);
                             break;
                         }
                         let expanded = recorder.map_or_else(
@@ -1647,6 +1667,7 @@ impl<'g> Morpher<'g> {
                                 alt.stratum,
                                 Direction::Synthesis,
                             ) {
+                                record_cut(recorder, &alt);
                                 break;
                             }
                             for vw in self.synthesis_pipeline_traced(
@@ -1660,6 +1681,7 @@ impl<'g> Morpher<'g> {
                                 },
                             ) {
                                 if pg_fst::work::stopped() {
+                                    record_cut(recorder, &vw);
                                     break;
                                 }
                                 candidates_generated += 1;
@@ -2182,6 +2204,7 @@ impl<'g> Morpher<'g> {
                     StratumId(s as u8),
                     Direction::Synthesis,
                 ) {
+                    record_cut(recorder, w);
                     break;
                 }
                 if !admitted {
@@ -2203,6 +2226,15 @@ impl<'g> Morpher<'g> {
                     node_parent,
                 ) {
                     if work_budget.is_some_and(|budget| !budget.admit_candidate()) {
+                        if let Some(recorder) = recorder {
+                            recorder.record_terminal(
+                                &o,
+                                Decision::Cut {
+                                    cause: pg_rules::observations::CutCause::PathCap,
+                                    stratum: o.stratum,
+                                },
+                            );
+                        }
                         return Vec::new();
                     }
                     if let Some(recorder) = recorder {
@@ -2273,7 +2305,14 @@ impl<'g> Morpher<'g> {
                     );
                 }
                 if let Some(recorder) = trace.mode().recorder() {
-                    recorder.unobserved_terminal(w);
+                    pg_rules::observations::record_terminal_or_cut(
+                        recorder,
+                        w,
+                        Decision::ValidityRejected {
+                            stratum: w.stratum,
+                            allomorph: None,
+                        },
+                    );
                 } else if trace.is_tracing() {
                     let event = trace.failed(parent, w, FailureReason::ObligatorySyntacticFeatures);
                     if trace.captures_failure_context() {
@@ -2349,11 +2388,9 @@ impl<'g> Morpher<'g> {
                 }
             }
         } else if !ok {
-            if let Some(recorder) = trace_mode.recorder().filter(|_| {
-                pg_fst::work::active_budget()
-                    .is_none_or(|budget| !budget.capped() && !budget.timed_out())
-            }) {
-                recorder.record_terminal(
+            if let Some(recorder) = trace_mode.recorder() {
+                pg_rules::observations::record_terminal_or_cut(
+                    recorder,
                     w,
                     Decision::SurfaceMismatch {
                         table: g.strata[n - 1].table,

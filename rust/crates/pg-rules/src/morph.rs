@@ -2382,18 +2382,15 @@ fn synth_affix_cached<const COLLECT_STATS: bool>(
                         FailureReason::Pattern,
                     );
                 } else if let Some(recorder) = mode.recorder() {
-                    if pg_fst::work::active_budget()
-                        .is_none_or(|budget| !budget.capped() && !budget.timed_out())
-                    {
-                        recorder.record_at(
-                            word,
-                            Decision::MorphPatternNoMatch {
-                                allomorph: allo.id,
-                                table,
-                                analysis: false,
-                            },
-                        );
-                    }
+                    crate::observations::record_or_cut(
+                        recorder,
+                        word,
+                        Decision::MorphPatternNoMatch {
+                            allomorph: allo.id,
+                            table,
+                            analysis: false,
+                        },
+                    );
                 }
             }
         }
@@ -2720,18 +2717,15 @@ fn synth_realizational_cached<const COLLECT_STATS: bool>(
                         FailureReason::Pattern,
                     );
                 } else if let Some(recorder) = mode.recorder() {
-                    if pg_fst::work::active_budget()
-                        .is_none_or(|budget| !budget.capped() && !budget.timed_out())
-                    {
-                        recorder.record_at(
-                            word,
-                            Decision::MorphPatternNoMatch {
-                                allomorph: allo.id,
-                                table,
-                                analysis: false,
-                            },
-                        );
-                    }
+                    crate::observations::record_or_cut(
+                        recorder,
+                        word,
+                        Decision::MorphPatternNoMatch {
+                            allomorph: allo.id,
+                            table,
+                            analysis: false,
+                        },
+                    );
                 }
             }
         }
@@ -3884,11 +3878,9 @@ fn ana_allomorph_matches(
         Vec::new()
     };
     if let Some(recorder) = recorder {
-        if matches.is_empty()
-            && pg_fst::work::active_budget()
-                .is_none_or(|budget| !budget.capped() && !budget.timed_out())
-        {
-            recorder.record_at(
+        if matches.is_empty() {
+            crate::observations::record_or_cut(
+                recorder,
                 word,
                 Decision::MorphPatternNoMatch {
                     allomorph: allo.id,

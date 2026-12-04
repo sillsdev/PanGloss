@@ -138,7 +138,7 @@ fn discarded_duplicates_join_to_the_retained_paths() {
             path["mergedIntoPathId"],
             merge["operands"]["retainedPathId"]
         );
-        assert_eq!(path["firstRejectEventId"], Value::Null);
+        assert_eq!(path["firstRejectEventId"], merge["eventId"]);
     }
     assert_eq!(records[records.len() - 2]["search"]["outputCount"], 1);
 }

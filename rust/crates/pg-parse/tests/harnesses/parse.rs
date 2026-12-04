@@ -118,6 +118,8 @@ mod trace_gate;
 mod trace_phon_gate;
 #[path = "../trace_rule_sequence_gate.rs"]
 mod trace_rule_sequence_gate;
+#[path = "../trace_stop_reasons.rs"]
+mod trace_stop_reasons;
 #[path = "../trace_template_outcomes.rs"]
 mod trace_template_outcomes;
 #[path = "../truncate_morphotactic_identity.rs"]

@@ -2548,11 +2548,9 @@ pub(crate) fn synthesize_with_mpr_cached_traced_stats(
     );
     let result = rewrite_for_outcomes(&ms, &outcomes, &input.shape);
     if let Some(observation) = observation {
-        if result.is_none()
-            && pg_fst::work::active_budget()
-                .is_none_or(|budget| !budget.capped() && !budget.timed_out())
-        {
-            observation.recorder.record_at(
+        if result.is_none() {
+            crate::observations::record_or_cut(
+                observation.recorder,
                 input,
                 Decision::RewriteNoOutput {
                     rule: pid,

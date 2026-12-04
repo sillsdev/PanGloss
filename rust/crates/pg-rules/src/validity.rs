@@ -640,7 +640,14 @@ fn fail(
         {
             recorder.record_terminal(w, Decision::BoundRoot { allomorph: object });
         }
-        crate::trace::TraceMode::Observe(recorder) => recorder.unobserved_terminal(w),
+        crate::trace::TraceMode::Observe(recorder) => crate::observations::record_terminal_or_cut(
+            recorder,
+            w,
+            Decision::ValidityRejected {
+                stratum: w.stratum,
+                allomorph: Some(object),
+            },
+        ),
         _ => {}
     }
     false
@@ -656,15 +663,15 @@ fn fail_allomorph_blocked(
     w: &Word,
 ) -> bool {
     if let Some(recorder) = trace.mode().recorder() {
-        if pg_fst::work::active_budget()
-            .is_none_or(|budget| !budget.capped() && !budget.timed_out())
-        {
-            recorder.record_terminal(w, Decision::AllomorphBlocked { blocked, blocker });
-            if w.collect_partials() {
-                record_partial_gate(g, object);
-            }
-            return false;
+        crate::observations::record_terminal_or_cut(
+            recorder,
+            w,
+            Decision::AllomorphBlocked { blocked, blocker },
+        );
+        if w.collect_partials() {
+            record_partial_gate(g, object);
         }
+        return false;
     }
     fail_with_context(
         g,
@@ -706,7 +713,14 @@ fn fail_with_context(
         crate::trace::TraceMode::Observe(recorder)
             if !matches!(reason, FailureReason::Environments) =>
         {
-            recorder.unobserved_terminal(w);
+            crate::observations::record_terminal_or_cut(
+                recorder,
+                w,
+                Decision::ValidityRejected {
+                    stratum: w.stratum,
+                    allomorph: Some(object),
+                },
+            );
         }
         _ => {}
     }
@@ -729,19 +743,16 @@ fn fail_with_environment_context(
     legacy_environment: impl FnOnce() -> String,
 ) -> bool {
     if let Some(recorder) = trace.mode().recorder() {
-        if pg_fst::work::active_budget()
-            .is_none_or(|budget| !budget.capped() && !budget.timed_out())
-        {
-            recorder.record_terminal(
-                w,
-                Decision::Environment {
-                    constraint_owner: rejection.constraint_owner,
-                    allomorph: rejection.object,
-                    span: rejection.span,
-                    alternatives: &rejection.alternatives,
-                },
-            );
-        }
+        crate::observations::record_terminal_or_cut(
+            recorder,
+            w,
+            Decision::Environment {
+                constraint_owner: rejection.constraint_owner,
+                allomorph: rejection.object,
+                span: rejection.span,
+                alternatives: &rejection.alternatives,
+            },
+        );
     }
     fail_with_context(
         g,

@@ -3,10 +3,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, Write};
 
 use pg_grammar::model::{
-    AllomorphId, Grammar, LexEntryId, MRuleId, MprId, MprSet, StemNameId, TemplateId,
+    AllomorphId, Grammar, LexEntryId, MRuleId, MprId, MprSet, StemNameId, StratumId, TemplateId,
 };
 use pg_parse::ParseOutcome;
-use pg_rules::observations::{Decision, MprGateOwner};
+use pg_rules::observations::{CutCause, Decision, MprGateOwner, TemplateClause};
 use pg_rules::trace::TraceHandle;
 use pg_rules::word::Word;
 use serde::Deserialize;
@@ -135,6 +135,22 @@ const TEMPLATE_INELIGIBLE: Tuple = [
     "template_ineligible",
     "template_slot",
 ];
+const TEMPLATE_INELIGIBLE_ANALYSIS: Tuple = [
+    "analysis",
+    "observe",
+    "template",
+    "template_ineligible",
+    "template_slot",
+];
+const CUT_PATH_CAP: Tuple = ["none", "cut", "search", "path_cap", "none"];
+const CUT_BUDGET: Tuple = ["none", "cut", "search", "budget", "none"];
+const VALIDITY_REJECTED: Tuple = [
+    "synthesis",
+    "reject",
+    "validity",
+    "validity_rejected",
+    "none",
+];
 const OPTIONAL_ANALYSIS: Tuple = [
     "analysis",
     "observe",
@@ -262,6 +278,10 @@ pub(super) const TUPLES: &[Tuple] = &[
     ALLOMORPH_BLOCKED_SYNTHESIS,
     SURFACE,
     TEMPLATE_INELIGIBLE,
+    TEMPLATE_INELIGIBLE_ANALYSIS,
+    CUT_PATH_CAP,
+    CUT_BUDGET,
+    VALIDITY_REJECTED,
     OPTIONAL_ANALYSIS,
     OPTIONAL_SYNTHESIS,
     AFTER_FINAL,
@@ -876,6 +896,8 @@ struct Capture {
     uncertain_terminal: bool,
     lineage_lost: bool,
     reasons: BTreeMap<&'static str, usize>,
+    /// Whether a path cut by each `CutCause` was offered to the row, so a stopped row without one records the cause once.
+    cuts: [bool; 2],
 }
 
 pub(super) struct Recorder<'a> {
@@ -921,6 +943,7 @@ impl<'a> Recorder<'a> {
                 ambiguous_output: false,
                 priority_kept: [false; 4],
                 synthesis_stops_kept: BTreeSet::new(),
+                cuts: [false; 2],
                 deferred: Vec::new(),
                 deferred_bytes: 0,
                 deferred_events: 0,
@@ -969,6 +992,32 @@ impl<'a> Recorder<'a> {
         };
         let bound = self.target.take();
         let capture = self.capture.get_mut();
+        // A ceiling stopped the search; its cause is on record even when no owner saw the abandoned path.
+        let stratum = StratumId(self.identity.grammar.strata.len().saturating_sub(1) as u8);
+        for (cause, stopped) in [
+            (
+                CutCause::PathCap,
+                outcome.capture_capped || outcome.word_mem_capped,
+            ),
+            (
+                CutCause::Budget,
+                work_limited || outcome.timed_out || outcome.capped,
+            ),
+        ] {
+            if stopped && !capture.cuts[cause as usize] {
+                capture.retain(
+                    self.identity,
+                    Limits::new(self.row, self.paths, self.events, bound.is_some()),
+                    Witness::Decision {
+                        decision: Decision::Cut { cause, stratum },
+                        word: None,
+                        complete: true,
+                    },
+                    Parent::Unavailable,
+                    bound.as_ref().and_then(|binding| binding.as_ref().ok()),
+                );
+            }
+        }
         capture.finish_deferred(Limits::new(
             self.row,
             self.paths,
@@ -1037,6 +1086,11 @@ impl<'a> Recorder<'a> {
             }
         };
         let capture = self.capture.into_inner();
+        debug_assert!(
+            unexplained_paths(&capture.evidence.bytes).is_empty(),
+            "every retained path is accepted or names the event that stopped or observed it: {:?}",
+            unexplained_paths(&capture.evidence.bytes)
+        );
         let mut tally = capture.tally;
         tally.bytes = capture.evidence.bytes.len();
         Row {
@@ -1249,6 +1303,13 @@ impl Capture {
         target: Option<&Target<'_>>,
     ) {
         let event = !matches!(witness, Witness::Output(_));
+        if let Witness::Decision {
+            decision: Decision::Cut { cause, .. },
+            ..
+        } = &witness
+        {
+            self.cuts[*cause as usize] = true;
+        }
         let order = self.seen;
         self.seen = order.saturating_add(1);
         self.seen_events = self.seen_events.saturating_add(usize::from(event));
@@ -1485,6 +1546,7 @@ impl Capture {
                     json!({"index": index, "identity": output_morph(group, id, morph)})
                 }).collect();
                 let target = lineage::path_target(relation_name, bindings, incompatible.clone());
+                let route = route(group, id, &witness);
                 let (outcome, output_id, output_status, merge_status) = match &witness {
                     Witness::Output(output) => (
                         "accepted",
@@ -1511,8 +1573,11 @@ impl Capture {
                     Witness::Decision { .. } if decision_rejected => {
                         ("rejected", None, "not_applicable", "not_applicable")
                     }
+                    Witness::Decision { decision, .. } if decision_tuple(decision)[1] == "cut" => {
+                        ("cut", None, "not_applicable", "not_applicable")
+                    }
                     Witness::Decision { .. } => {
-                        ("unresolved", None, "not_applicable", "not_applicable")
+                        ("observed", None, "not_applicable", "not_applicable")
                     }
                 };
                 group.line(lineage::path(
@@ -1524,10 +1589,11 @@ impl Capture {
                     outcome,
                     output_id,
                     output_status,
-                    decision_rejected.then_some(order),
+                    (!matches!(witness, Witness::Output(_))).then_some(order),
                     plan.join,
                     merge_status,
                     target,
+                    route,
                 ));
                 reason = match &witness {
                     Witness::Decision { decision, .. } => record_event(
@@ -1860,6 +1926,91 @@ impl pg_rules::observations::Recorder for Recorder<'_> {
     }
 }
 
+/// The ids of retained paths that are neither accepted nor tied to an event of their own: the evidence of one row must have none.
+pub(crate) fn unexplained_paths(evidence: &[u8]) -> Vec<u64> {
+    let records: Vec<Value> = evidence
+        .split(|&byte| byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .filter_map(|line| serde_json::from_slice(line).ok())
+        .collect();
+    records
+        .iter()
+        .filter(|record| record["type"] == "path")
+        .filter(|path| !matches!(path["outcome"].as_str(), Some("intermediate" | "accepted")))
+        .filter(|path| {
+            let stop = &path["firstRejectEventId"];
+            !records.iter().any(|event| {
+                event["type"] == "event"
+                    && event["eventId"] == *stop
+                    && event["pathId"] == path["pathId"]
+            })
+        })
+        .filter_map(|path| path["pathId"].as_u64())
+        .collect()
+}
+
+/// The part-of-speech route the path was trying, read from the template it entered or declined, the entry it looked up, or the word's own features; `null` while the word is unconstrained.
+fn route(group: &mut Group<'_>, id: &Identity<'_>, witness: &Witness<'_>) -> Value {
+    use pg_featstruct::FeatureValue;
+    use pg_grammar::model::SynFeatureKind;
+
+    let grammar = id.grammar;
+    let pos = grammar.syn_features.pos;
+    let bits_of = |fs: &pg_featstruct::FeatureStruct| match fs.get(pos) {
+        Some(FeatureValue::Symbolic(bits)) => Some(bits.raw()),
+        _ => None,
+    };
+    let bits = match witness {
+        Witness::Decision {
+            decision:
+                Decision::RequiredSlotUnfilled { template, .. }
+                | Decision::OptionalSlotSkipped { template, .. }
+                | Decision::TemplateIneligible { template, .. },
+            ..
+        } => bits_of(
+            grammar
+                .fs_interner
+                .get(grammar.templates[template.0 as usize].required_syn_fs),
+        ),
+        Witness::Decision {
+            decision: Decision::LookupFeatures { entry, .. },
+            ..
+        } => bits_of(
+            grammar
+                .fs_interner
+                .get(grammar.entries[entry.0 as usize].syn_fs),
+        ),
+        Witness::Decision {
+            word: Some(word), ..
+        }
+        | Witness::Merge { word, .. } => bits_of(&word.syn_fs),
+        _ => None,
+    };
+    let (Some(bits), SynFeatureKind::Symbolic { symbols, .. }) =
+        (bits, &grammar.syn_features.features[pos.0 as usize].kind)
+    else {
+        return Value::Null;
+    };
+    // Every symbol allowed is no route at all.
+    if bits == pg_featstruct::full_mask(symbols.len() as u32) || bits == 0 {
+        return Value::Null;
+    }
+    let mut names = Vec::new();
+    let mut values = Vec::new();
+    for (bit, (guid, name)) in symbols.iter().enumerate() {
+        if bits & (1 << bit) != 0 {
+            names.push(json!(name));
+            values.push(group.compiled_object(
+                id,
+                "value",
+                (u32::from(pos.0) << 16) | bit as u32,
+                Some(guid),
+            ));
+        }
+    }
+    json!({"names": names, "values": values})
+}
+
 fn subject(mut object: Value, role: &str) -> Value {
     object["role"] = json!(role);
     object
@@ -1887,7 +2038,14 @@ fn decision_tuple(decision: &Decision<'_>) -> Tuple {
         Decision::AllomorphBlocked { .. } => ALLOMORPH_BLOCKED,
         Decision::AllomorphBlockedAtSynthesis { .. } => ALLOMORPH_BLOCKED_SYNTHESIS,
         Decision::SurfaceMismatch { .. } => SURFACE,
+        Decision::TemplateIneligible { analysis: true, .. } => TEMPLATE_INELIGIBLE_ANALYSIS,
         Decision::TemplateIneligible { .. } => TEMPLATE_INELIGIBLE,
+        Decision::Cut {
+            cause: CutCause::PathCap,
+            ..
+        } => CUT_PATH_CAP,
+        Decision::Cut { .. } => CUT_BUDGET,
+        Decision::ValidityRejected { .. } => VALIDITY_REJECTED,
         Decision::OptionalSlotSkipped { analysis: true, .. } => OPTIONAL_ANALYSIS,
         Decision::OptionalSlotSkipped { .. } => OPTIONAL_SYNTHESIS,
         Decision::FinalTemplatePolicy {
@@ -2051,17 +2209,34 @@ fn record_event(
             json!({"status": "captured", "required": 0, "actual": remaining}),
         ),
         Decision::TemplateIneligible {
-            template,
-            partial_root,
+            template, clause, ..
         } => {
             let template = group.template(id, template);
+            let clause = match clause {
+                TemplateClause::Syntactic => "syntactic",
+                TemplateClause::PartialRoot => "partial_root",
+                TemplateClause::FinalPolicy => "final_policy",
+            };
             (
                 template.clone(),
                 None,
                 json!({"status": "captured", "template": template,
-                "slot": null, "eligibleTemplates": null, "clause": if partial_root {"partial_root"} else {"syntactic"}}),
+                "slot": null, "eligibleTemplates": null, "clause": clause}),
             )
         }
+        Decision::Cut { stratum, .. } => (
+            group.structural(id, "stratum", stratum.0),
+            None,
+            json!({"status": "captured"}),
+        ),
+        Decision::ValidityRejected { stratum, allomorph } => (
+            match allomorph.filter(|&allomorph| allomorph != AllomorphId::GUESSED) {
+                Some(allomorph) => group.allomorph(id, allomorph),
+                None => group.structural(id, "stratum", stratum.0),
+            },
+            None,
+            json!({"status": "partial"}),
+        ),
         Decision::OptionalSlotSkipped { template, slot, .. } => {
             let template_ref = group.template(id, template);
             let slot = group.slot(id, template, slot, &template_ref);

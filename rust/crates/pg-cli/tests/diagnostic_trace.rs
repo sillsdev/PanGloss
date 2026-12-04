@@ -13,6 +13,8 @@ mod lineage;
 mod owner;
 #[path = "diagnostic_trace/schema.rs"]
 mod schema;
+#[path = "diagnostic_trace/stop_reasons.rs"]
+mod stop_reasons;
 #[path = "diagnostic_trace/target.rs"]
 mod target;
 
@@ -139,12 +141,23 @@ fn check_joins(data: &[Value]) {
                 assert_eq!(path["depth"], depth + 1);
             }
         }
-        let rejected = path["firstRejectEventId"].as_u64();
-        assert_eq!(rejected.is_some(), path["outcome"] == "rejected");
-        if rejected.is_some() {
-            let event = events[&(ordinal, rejected)];
+        let stop = path["firstRejectEventId"].as_u64();
+        let outcome = path["outcome"].as_str().unwrap();
+        assert_eq!(
+            stop.is_some(),
+            !matches!(outcome, "accepted" | "intermediate"),
+            "only an accepted or intermediate path lacks a stop event"
+        );
+        if stop.is_some() {
+            let event = events[&(ordinal, stop)];
             assert_eq!(event["pathId"].as_u64(), path_id);
-            assert_eq!(event["kind"], "reject");
+            let kind = match outcome {
+                "rejected" => "reject",
+                "cut" => "cut",
+                "merged" | "observed" => "observe",
+                other => panic!("unexpected outcome {other}"),
+            };
+            assert_eq!(event["kind"], kind);
         }
         let output = path["outputId"].as_u64();
         let output_status = path["outputStatus"].as_str().unwrap();
@@ -1045,6 +1058,7 @@ fn describe_advertises_exactly_the_tuples_emitted_by_the_cli() {
         .chain(alternatives)
         .chain(owner::tuple_fixtures())
         .chain(lineage::tuple_fixtures())
+        .chain(stop_reasons::tuple_fixtures())
         .chain(target::tuple_fixtures())
         .flatten()
         .filter(|record| record["type"] == "event")

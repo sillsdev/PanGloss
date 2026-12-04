@@ -180,6 +180,7 @@ impl Lineage {
                     vec![],
                     vec![],
                 ),
+                Value::Null,
             ));
         }
     }
@@ -211,10 +212,11 @@ pub(super) fn path(
     merge_id: Option<usize>,
     merge_status: &str,
     target: Value,
+    route: Value,
 ) -> Value {
     json!({"type": "path", "row": row, "pathId": id, "parentPathId": parent,
         "parentStatus": parent_status, "depth": depth, "outcome": outcome,
         "outputId": output_id, "outputStatus": output_status,
         "firstRejectEventId": first_reject, "mergedIntoPathId": merge_id,
-        "mergeStatus": merge_status, "target": target})
+        "mergeStatus": merge_status, "target": target, "route": route})
 }

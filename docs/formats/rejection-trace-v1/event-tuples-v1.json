@@ -771,6 +771,34 @@
       "generation_seed",
       "no_generation_seed",
       "seed"
+    ],
+    [
+      "none",
+      "cut",
+      "search",
+      "path_cap",
+      "none"
+    ],
+    [
+      "none",
+      "cut",
+      "search",
+      "budget",
+      "none"
+    ],
+    [
+      "synthesis",
+      "reject",
+      "validity",
+      "validity_rejected",
+      "none"
+    ],
+    [
+      "analysis",
+      "observe",
+      "template",
+      "template_ineligible",
+      "template_slot"
     ]
   ]
 }

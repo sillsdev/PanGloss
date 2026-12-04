@@ -29,6 +29,73 @@ pub trait Recorder {
     fn unobserved_terminal(&self, _word: &Word) {}
 }
 
+/// The clause that kept a path out of a template.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TemplateClause {
+    /// The template needs a part of speech or features the word does not unify with.
+    Syntactic,
+    /// The word's root is partial.
+    PartialRoot,
+    /// The stratum enforces final-template ordering and the template is final but the word is not yet templated.
+    FinalPolicy,
+}
+
+/// Why a path was abandoned without the grammar rejecting it: a resource ceiling stopped the search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CutCause {
+    /// The count or size of retained words or captures reached its ceiling.
+    PathCap,
+    /// The work-step allowance or the deadline was spent.
+    Budget,
+}
+
+impl CutCause {
+    /// The cause the stopped `budget` reports, or `None` while it still has allowance.
+    pub fn of(budget: &pg_fst::work::WorkBudget) -> Option<Self> {
+        if budget.word_capped() || budget.retained_capped() {
+            Some(Self::PathCap)
+        } else if budget.capped() || budget.timed_out() {
+            Some(Self::Budget)
+        } else {
+            None
+        }
+    }
+
+    /// The cause the active diagnostic budget reports, or `None` while it has allowance.
+    pub fn active() -> Option<Self> {
+        pg_fst::work::active_budget().and_then(|budget| Self::of(&budget))
+    }
+}
+
+/// Record `decision` at `word` while the search still has allowance. Once a ceiling has stopped it, a
+/// missing result can come from the ceiling rather than the grammar, so the path is recorded as cut instead.
+pub fn record_or_cut(recorder: &dyn Recorder, word: &Word, decision: Decision<'_>) {
+    match CutCause::active() {
+        None => recorder.record_at(word, decision),
+        Some(cause) => recorder.record_terminal(
+            word,
+            Decision::Cut {
+                cause,
+                stratum: word.stratum,
+            },
+        ),
+    }
+}
+
+/// As `record_or_cut` for a decision that ends the word's path.
+pub fn record_terminal_or_cut(recorder: &dyn Recorder, word: &Word, decision: Decision<'_>) {
+    match CutCause::active() {
+        None => recorder.record_terminal(word, decision),
+        Some(cause) => recorder.record_terminal(
+            word,
+            Decision::Cut {
+                cause,
+                stratum: word.stratum,
+            },
+        ),
+    }
+}
+
 pub struct ObservationTrace<'a>(pub &'a dyn Recorder);
 
 impl TraceSink for ObservationTrace<'_> {
@@ -105,7 +172,8 @@ pub enum Decision<'a> {
     },
     TemplateIneligible {
         template: TemplateId,
-        partial_root: bool,
+        clause: TemplateClause,
+        analysis: bool,
     },
     OptionalSlotSkipped {
         template: TemplateId,
@@ -150,6 +218,16 @@ pub enum Decision<'a> {
     AllomorphBlockedAtSynthesis {
         blocked: AllomorphId,
         blocker: AllomorphId,
+    },
+    /// A resource ceiling abandoned the path; the grammar did not reject it.
+    Cut {
+        cause: CutCause,
+        stratum: StratumId,
+    },
+    /// A validity gate with no dedicated reason rejected the word. `allomorph` owns the failed gate; a gate of the word itself has none and names its stratum.
+    ValidityRejected {
+        stratum: StratumId,
+        allomorph: Option<AllomorphId>,
     },
     SurfaceMismatch {
         table: TableId,

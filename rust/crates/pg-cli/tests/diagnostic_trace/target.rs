@@ -785,7 +785,7 @@ fn merged_compatible_histories_keep_earliest_death_unknown() {
         .iter()
         .find(|row| row["type"] == "path" && row["pathId"] == merge["pathId"])
         .unwrap();
-    assert_eq!(merged["firstRejectEventId"], Value::Null);
+    assert_eq!(merged["firstRejectEventId"], merge["eventId"]);
     assert_eq!(merged["mergeStatus"], "retained");
 }
 
