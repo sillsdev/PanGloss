@@ -278,6 +278,56 @@ Test-Case 'a pin newer than the mirror is fetched into the mirror once' {
     Assert-Equal 0 $LASTEXITCODE 'the mirror now holds the new pin'
 }
 
+Test-Case 'a mirror with a missing blob is removed, the clone falls back, and the next run rebuilds a healthy mirror' -LinuxOnly 'the mirror is off on Windows' {
+    $source = New-SuiteSourceRepo
+    $pin = (git -C $source rev-parse HEAD).Trim()
+    $script:ConformanceSuiteUrl = $source
+    Assert-True (Sync-ConformanceSuite -RepoRoot (New-PinnedRepoRoot -Pin $pin)).Ok
+    $mirror = Get-ConformanceMirrorPath
+    $blob = (git -C $mirror rev-parse "${pin}:constructs.txt").Trim()
+    $loose = Join-Path $mirror "objects/$($blob.Substring(0, 2))/$($blob.Substring(2))"
+    Assert-True (Test-Path -LiteralPath $loose) 'the blob is a loose object in the mirror'
+    Remove-Item -LiteralPath $loose -Force
+    $root = New-PinnedRepoRoot -Pin $pin
+    $r = Sync-ConformanceSuite -RepoRoot $root
+    Assert-True $r.Ok $r.Detail
+    Assert-Equal $pin ((git -C (Join-Path $root 'conformance') rev-parse HEAD).Trim())
+    $again = Sync-ConformanceSuite -RepoRoot (New-PinnedRepoRoot -Pin $pin)
+    Assert-True ($again.Ok -and $again.Detail -match 'mirror') "the rebuilt mirror serves the next run: $($again.Detail)"
+    & git -C $mirror rev-list --objects --quiet $pin
+    Assert-Equal 0 $LASTEXITCODE 'the rebuilt mirror holds every object'
+}
+
+Test-Case 'a pin the mirror and the remote lack leaves nothing at the destination and keeps a healthy mirror' -LinuxOnly 'the mirror is off on Windows' {
+    $source = New-SuiteSourceRepo
+    $pin = (git -C $source rev-parse HEAD).Trim()
+    $script:ConformanceSuiteUrl = $source
+    Assert-True (Sync-ConformanceSuite -RepoRoot (New-PinnedRepoRoot -Pin $pin)).Ok
+    $dest = Join-Path (New-TestTempDir -Prefix 'pg-suite-dest') 'conformance'
+    Assert-False (Copy-ConformanceFromMirror -Pin ('9' * 40) -Destination $dest) 'an unknown pin fails'
+    Assert-False (Test-Path -LiteralPath $dest) 'nothing is left behind'
+    Assert-True (Test-ConformanceMirrorValid -Path (Get-ConformanceMirrorPath)) 'a healthy mirror is kept'
+}
+
+Test-Case 'a destination that cannot be written does not cost a healthy mirror, and stale half-built mirrors are cleaned' -LinuxOnly 'uses a path under a regular file' {
+    $source = New-SuiteSourceRepo
+    $pin = (git -C $source rev-parse HEAD).Trim()
+    $script:ConformanceSuiteUrl = $source
+    Assert-True (Sync-ConformanceSuite -RepoRoot (New-PinnedRepoRoot -Pin $pin)).Ok
+    $mirror = Get-ConformanceMirrorPath
+    $stale = "$mirror.new-1"
+    New-Item -ItemType Directory -Force -Path $stale | Out-Null
+    (Get-Item -LiteralPath $stale).LastWriteTimeUtc = [DateTime]::UtcNow.AddHours(-2)
+    $fresh = "$mirror.new-2"
+    New-Item -ItemType Directory -Force -Path $fresh | Out-Null
+    $file = Join-Path (New-TestTempDir -Prefix 'pg-suite-dest') 'afile'
+    Set-Content -Path $file -Value 'x'
+    Assert-False (Copy-ConformanceFromMirror -Pin $pin -Destination (Join-Path $file 'conformance'))
+    Assert-True (Test-ConformanceMirrorValid -Path $mirror) 'the mirror survives a destination fault'
+    Assert-False (Test-Path -LiteralPath $stale) 'a stale half-built mirror is removed'
+    Assert-True (Test-Path -LiteralPath $fresh) 'a recent one may belong to a running clone'
+}
+
 Test-Case 'PANGLOSS_CONFORMANCE_MIRROR=off neither reads nor creates a mirror' {
     $source = New-SuiteSourceRepo
     $pin = (git -C $source rev-parse HEAD).Trim()

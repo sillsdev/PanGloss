@@ -923,100 +923,6 @@ function Get-ClippyInvocation {
     $cargoArgs + @('--', '-D', 'warnings')
 }
 
-$script:LintCacheKeepEntries = 64
-$script:LintCacheEnv = @('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'RUSTC_BOOTSTRAP', 'CLIPPY_CONF_DIR', 'CLIPPY_ARGS', 'CARGO_BUILD_TARGET', 'RUSTUP_TOOLCHAIN')
-
-function Get-LintCacheDir {
-    param([string]$CacheHome = $(if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME '.cache' }))
-    Join-Path $CacheHome 'pangloss/lint-ok'
-}
-
-$script:LintFingerprintFailure = ''
-function Get-LintFingerprint {
-    <#
-      .DESCRIPTION
-      An exact fingerprint of everything a clippy verdict depends on, or $null when any part cannot be read (the
-      caller then lints for real). The repository content is the git tree of the whole checkout including dirty and
-      untracked files, built in a throwaway copy of the index (ignored files such as target/ and the
-      conformance/ checkout are not in it), so one changed byte anywhere changes the key. It also covers the cargo arguments (profile, package,
-      features), the toolchain and clippy versions, the lint-relevant environment and any personal cargo config.
-      -Runner(Name, Arguments) returns an output string, so tests can fake tool versions.
-    #>
-    param(
-        [Parameter(Mandatory)][string]$RepoRoot,
-        [Parameter(Mandatory)][string]$RustRoot,
-        [Parameter(Mandatory)][string[]]$LintArgs
-    )
-    $tmpIndex = Join-Path ([IO.Path]::GetTempPath()) "pg-lint-index-$([guid]::NewGuid().ToString('N'))"
-    $savedIndex = $env:GIT_INDEX_FILE
-    try {
-        $indexPath = "$(& git -C $RepoRoot rev-parse --path-format=absolute --git-path index 2>$null)".Trim()
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $indexPath)) { $script:LintFingerprintFailure = "no git index at '$indexPath'"; return $null }
-        Copy-Item -LiteralPath $indexPath -Destination $tmpIndex
-        $env:GIT_INDEX_FILE = $tmpIndex
-        $null = & git -C $RepoRoot add -A -- . 2>$null
-        if ($LASTEXITCODE -ne 0) { $script:LintFingerprintFailure = "git add exit $LASTEXITCODE"; return $null }
-        $tree = "$(& git -C $RepoRoot write-tree 2>$null)".Trim()
-        if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40,64}$') { $script:LintFingerprintFailure = "git write-tree exit $LASTEXITCODE"; return $null }
-    } catch { $script:LintFingerprintFailure = "git: $_"; return $null } finally {
-        $env:GIT_INDEX_FILE = $savedIndex
-        Remove-Item -LiteralPath $tmpIndex -Force -ErrorAction SilentlyContinue
-    }
-    Push-Location $RustRoot
-    try {
-        $rustcVersion = (& rustc -vV 2>$null) -join "`n"
-        if ($LASTEXITCODE -ne 0 -or -not $rustcVersion) { $script:LintFingerprintFailure = 'rustc -vV failed'; return $null }
-        $clippyVersion = (& cargo clippy -V 2>$null) -join "`n"
-        if ($LASTEXITCODE -ne 0 -or -not $clippyVersion) { $script:LintFingerprintFailure = 'cargo clippy -V failed'; return $null }
-    } catch { $script:LintFingerprintFailure = "toolchain: $_"; return $null } finally { Pop-Location }
-    $parts = [System.Collections.Generic.List[string]]::new()
-    $parts.Add("tree=$tree"); $parts.Add("rustc=$rustcVersion"); $parts.Add("clippy=$clippyVersion"); $parts.Add("args=$($LintArgs -join ' ')")
-    foreach ($name in $script:LintCacheEnv) { $parts.Add("env:$name=$([Environment]::GetEnvironmentVariable($name))") }
-    foreach ($cfg in @((Join-Path $RustRoot '.cargo/config.toml'), (Join-Path $RustRoot '.cargo/config'), (Join-Path $HOME '.cargo/config.toml'), (Join-Path $HOME '.cargo/config'))) {
-        if (Test-Path -LiteralPath $cfg -PathType Leaf) { $parts.Add("cfg:$cfg=$((Get-FileHash -LiteralPath $cfg -Algorithm SHA256).Hash)") }
-    }
-    $sha = [Security.Cryptography.SHA256]::Create()
-    -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($parts -join "`n")) | ForEach-Object { $_.ToString('x2') })
-}
-
-function Test-LintCacheHit {
-    <# .DESCRIPTION $true when a clean clippy run was recorded under this fingerprint; refreshes the entry's recency. #>
-    param([Parameter(Mandatory)][string]$Fingerprint, [string]$Dir = (Get-LintCacheDir))
-    $entry = Join-Path $Dir $Fingerprint
-    if (-not (Test-Path -LiteralPath $entry -PathType Leaf)) { return $false }
-    try { (Get-Item -LiteralPath $entry).LastWriteTimeUtc = [DateTime]::UtcNow } catch { }
-    return $true
-}
-
-function Add-LintCacheEntry {
-    <# .DESCRIPTION Records a clean clippy run (never a failure) and keeps only the newest entries. #>
-    param([Parameter(Mandatory)][string]$Fingerprint, [string]$Note = '', [string]$Dir = (Get-LintCacheDir), [int]$Keep = $script:LintCacheKeepEntries)
-    try {
-        New-Item -ItemType Directory -Force -Path $Dir | Out-Null
-        $tmp = Join-Path $Dir ".$Fingerprint.$PID"
-        Set-Content -LiteralPath $tmp -Value "clean clippy run $([DateTime]::UtcNow.ToString('o'))`n$Note"
-        Move-Item -LiteralPath $tmp -Destination (Join-Path $Dir $Fingerprint) -Force
-        $entries = @(Get-ChildItem -LiteralPath $Dir -File | Where-Object { $_.Name -match '^[0-9a-f]{64}$' } | Sort-Object LastWriteTimeUtc -Descending)
-        foreach ($old in $entries | Select-Object -Skip $Keep) { Remove-Item -LiteralPath $old.FullName -Force -ErrorAction SilentlyContinue }
-    } catch { }
-}
-
-function Get-LintCacheVerdict {
-    <#
-      .DESCRIPTION
-      Decides whether the lint gate may be skipped. Returns Hit (clean run recorded for this exact content and
-      command) and Fingerprint (to record after a clean run; $null when caching does not apply). Linux, local only:
-      PANGLOSS_LINT_CACHE=off, CI and Windows always lint. A failed lint is never recorded, so a hit can only
-      replay a pass; the tests still compile and run either way.
-    #>
-    param([Parameter(Mandatory)][string]$RepoRoot, [Parameter(Mandatory)][string]$RustRoot, [Parameter(Mandatory)][string[]]$LintArgs, [bool]$InCi = $false, [string]$Dir = (Get-LintCacheDir))
-    if ($env:PANGLOSS_LINT_CACHE -eq 'off') { Write-Host '[pg] lint cache: off (PANGLOSS_LINT_CACHE=off)'; return [PSCustomObject]@{ Hit = $false; Fingerprint = $null } }
-    if (-not $IsLinux -or $InCi) { return [PSCustomObject]@{ Hit = $false; Fingerprint = $null } }
-    $fp = Get-LintFingerprint -RepoRoot $RepoRoot -RustRoot $RustRoot -LintArgs $LintArgs
-    if (-not $fp) { Write-Host "[pg] lint cache: unavailable ($script:LintFingerprintFailure); linting for real"; return [PSCustomObject]@{ Hit = $false; Fingerprint = $null } }
-    [PSCustomObject]@{ Hit = (Test-LintCacheHit -Fingerprint $fp -Dir $Dir); Fingerprint = $fp }
-}
-
 function Get-GatedExamplePackage {
     <#
       .DESCRIPTION
@@ -2508,7 +2414,8 @@ function Copy-ConformanceFromMirror {
       topping up the mirror under a lock first (one network fetch for every worktree on the machine). The clone is
       hardlinked, not --shared, so deleting the mirror never breaks a checkout. Returns $true only when
       -Destination's HEAD was read back as -Pin; on any failure it leaves nothing at -Destination and returns
-      $false, and the caller falls back to a plain clone. A mirror that will not clone is removed so the next run rebuilds it.
+      $false, and the caller falls back to a plain clone. A mirror that cannot supply the pin, or whose checkout is not the pin, is removed under the lock so the next run rebuilds it;
+      a healthy mirror is kept when the destination is what failed. Stale mirror.new-* directories over an hour old are cleaned.
     #>
     param([Parameter(Mandatory)][string]$Pin, [Parameter(Mandatory)][string]$Destination)
     $mirror = Get-ConformanceMirrorPath
@@ -2520,11 +2427,14 @@ function Copy-ConformanceFromMirror {
         while ($null -eq $lock) {
             try { $lock = [IO.File]::Open("$mirror.lock", 'OpenOrCreate', 'ReadWrite', 'None') }
             catch [IO.IOException] {
-                if ([DateTime]::UtcNow -gt $deadline) { return $false }
+                if ([DateTime]::UtcNow -gt $deadline) { Write-Host '[conformance] the suite mirror lock is held for over 120 s; cloning without the mirror.' -ForegroundColor Yellow; return $false }
                 Start-Sleep -Milliseconds 200
             }
         }
         $have = $false
+        foreach ($stale in @(Get-ChildItem -Path "$mirror.new-*" -Directory -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddHours(-1) })) {
+            Remove-Item -LiteralPath $stale.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        }
         if ((Test-Path -LiteralPath $mirror) -and -not (Test-ConformanceMirrorValid -Path $mirror)) {
             Remove-Item -LiteralPath $mirror -Recurse -Force -ErrorAction SilentlyContinue
         }
@@ -2546,15 +2456,25 @@ function Copy-ConformanceFromMirror {
             if ($LASTEXITCODE -ne 0) { return $false }
         }
         $null = & git clone --quiet --local --no-checkout $mirror $Destination 2>&1
-        if ($LASTEXITCODE -ne 0) {
-            Remove-Item -LiteralPath $mirror -Recurse -Force -ErrorAction SilentlyContinue
-            return $false
+        $cloned = ($LASTEXITCODE -eq 0)
+        if ($cloned) {
+            $null = & git -C $Destination remote set-url origin $script:ConformanceSuiteUrl 2>&1
+            $null = & git -C $Destination checkout --quiet --detach $Pin 2>&1
+            $cloned = ($LASTEXITCODE -eq 0)
+            # A mirror missing a blob can still exit 0 from checkout and leave the file deleted: a dirty status is a failed checkout.
+            if ($cloned) { $cloned = (@(& git -C $Destination status --porcelain 2>$null).Count -eq 0 -and $LASTEXITCODE -eq 0) }
         }
-        $null = & git -C $Destination remote set-url origin $script:ConformanceSuiteUrl 2>&1
-        $null = & git -C $Destination checkout --quiet --detach $Pin 2>&1
-        if ($LASTEXITCODE -ne 0) { return $false }
-        $head = "$(& git -C $Destination rev-parse HEAD 2>$null)".Trim()
-        return ($LASTEXITCODE -eq 0 -and $head -eq $Pin)
+        $head = if ($cloned) { "$(& git -C $Destination rev-parse HEAD 2>$null)".Trim() } else { '' }
+        if ($cloned -and $head -eq $Pin) { return $true }
+        # Leave nothing behind. A mirror that verifies is kept: the destination was at fault, not the mirror.
+        if (Test-Path -LiteralPath $Destination) { Remove-Item -LiteralPath $Destination -Recurse -Force -ErrorAction SilentlyContinue }
+        $null = & git -C $mirror rev-list --objects --quiet $Pin 2>&1
+        $mirrorHealthy = ($LASTEXITCODE -eq 0)
+        if ($cloned -or -not $mirrorHealthy) {
+            Write-Host '[conformance] the suite mirror did not yield the pin; removing it so the next run rebuilds it.' -ForegroundColor Yellow
+            Remove-Item -LiteralPath $mirror -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        return $false
     } catch {
         return $false
     } finally {

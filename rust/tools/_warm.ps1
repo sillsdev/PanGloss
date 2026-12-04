@@ -6,6 +6,11 @@
   (inside the runner) still decides what is fresh. A hit needs an exact key match plus an unchanged build
   directory witness; anything else is a miss and the full path runs and rewrites the stamp.
   Escape switches: PANGLOSS_WARM=off (never read or write stamps), PANGLOSS_DOCTEST_SKIP=off (always run doctests).
+
+  The same content key names the cross-worktree gate store (~/.cache/pangloss/gates): one file per <content key>.<gate>
+  for rustfmt, comment hygiene and each clippy command. A worktree whose exact tree, environment and toolchain already
+  passed a gate anywhere skips it. Only passes are recorded, never a test result.
+  Escape switch: PANGLOSS_LINT_CACHE=off (never read or write the store).
 #>
 
 function Get-WarmStampDir {
@@ -44,39 +49,84 @@ function Get-WarmDirtyDigest {
 function Get-WarmEnvDigest {
     <#
       .DESCRIPTION
-      Sorted name=value lines of every CARGO_*, RUSTC*, RUSTDOC*, RUSTFLAGS and PANGLOSS_* variable. Excluded because pg.ps1
-      sets or varies them per run with no effect on what cargo builds: CARGO_BUILD_JOBS (memory-derived job count),
-      PANGLOSS_ADMITTED and PANGLOSS_SKIP_ADMIT (admission bookkeeping), PANGLOSS_WARM and PANGLOSS_DOCTEST_SKIP (the
-      switches of this path), PANGLOSS_CONFORMANCE_SCOPE (set after the key is taken).
+      Sorted name=value lines of every CARGO_*, RUSTC*, RUSTFLAGS*, RUSTDOC*, RUSTUP_*, CLIPPY_* and PANGLOSS_* variable,
+      plus a content hash of the directory CLIPPY_CONF_DIR names. Excluded because pg.ps1 sets or varies them per run
+      with no effect on what cargo builds: CARGO_TARGET_DIR, CARGO_MANIFEST_*, CARGO_BUILD_JOBS (memory-derived job
+      count), PANGLOSS_ADMITTED and PANGLOSS_SKIP_ADMIT (admission bookkeeping), PANGLOSS_WARM, PANGLOSS_LINT_CACHE and
+      PANGLOSS_DOCTEST_SKIP (the switches of this path), PANGLOSS_CONFORMANCE_SCOPE (set after the key is taken), and RUSTC_WRAPPER=sccache (pg.ps1 sets it after the key is
+      taken; the wrapper does not change what is compiled or linted). Any other RUSTC_WRAPPER value is keyed.
     #>
-    $skip = @('CARGO_BUILD_JOBS', 'PANGLOSS_ADMITTED', 'PANGLOSS_SKIP_ADMIT', 'PANGLOSS_WARM', 'PANGLOSS_DOCTEST_SKIP', 'PANGLOSS_CONFORMANCE_SCOPE')
+    $skip = @('CARGO_TARGET_DIR', 'CARGO_BUILD_JOBS', 'PANGLOSS_ADMITTED', 'PANGLOSS_SKIP_ADMIT', 'PANGLOSS_WARM', 'PANGLOSS_LINT_CACHE', 'PANGLOSS_DOCTEST_SKIP', 'PANGLOSS_CONFORMANCE_SCOPE')
     [Environment]::GetEnvironmentVariables().GetEnumerator() |
-        Where-Object { $_.Key -match '^(CARGO_|RUSTC|RUSTDOC|RUSTFLAGS$|PANGLOSS_)' -and $_.Key -notin $skip } |
+        Where-Object { $_.Key -match '^(CARGO_|RUSTC|RUSTFLAGS|RUSTDOC|RUSTUP_|CLIPPY_|PANGLOSS_)' -and $_.Key -notin $skip -and $_.Key -notlike 'CARGO_MANIFEST_*' -and -not ($_.Key -eq 'RUSTC_WRAPPER' -and $_.Value -eq 'sccache') } |
         Sort-Object Key | ForEach-Object { "env=$($_.Key)=$($_.Value)" }
+    $conf = $env:CLIPPY_CONF_DIR
+    if ($conf) {
+        if ([IO.Directory]::Exists($conf)) {
+            foreach ($f in @(Get-ChildItem -LiteralPath $conf -File -Force | Sort-Object Name)) { "clippy-conf=$($f.Name) $(Get-Sha256Hex -Bytes ([IO.File]::ReadAllBytes($f.FullName)))" }
+        } else { 'clippy-conf=absent' }
+    }
+}
+
+function Get-WarmConfigDigest {
+    <# .DESCRIPTION One line per cargo config that can change a build: every .cargo/config and .cargo/config.toml from -RustRoot up to the filesystem root (named by its path relative to -RustRoot, so checkouts at the same depth share a key), then $CARGO_HOME (default ~/.cargo) config and config.toml. Gitignored files are covered because they are read directly. #>
+    param([Parameter(Mandatory)][string]$RustRoot)
+    $lines = [Collections.Generic.List[string]]::new()
+    $dir = [IO.Path]::GetFullPath($RustRoot).TrimEnd('/')
+    $rel = ''
+    $guard = 0
+    while ($dir -and $guard++ -lt 64) {
+        foreach ($name in 'config', 'config.toml') {
+            $cfg = Join-Path $dir ".cargo/$name"
+            $h = if ([IO.File]::Exists($cfg)) { Get-Sha256Hex -Bytes ([IO.File]::ReadAllBytes($cfg)) } else { 'absent' }
+            $lines.Add("config=$rel.cargo/$name $h")
+        }
+        $parent = [IO.Path]::GetDirectoryName($dir)
+        if (-not $parent -or $parent -eq $dir) { break }
+        $dir = $parent; $rel += '../'
+    }
+    $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+    foreach ($name in 'config', 'config.toml') {
+        $cfg = Join-Path $cargoHome $name
+        $h = if ([IO.File]::Exists($cfg)) { Get-Sha256Hex -Bytes ([IO.File]::ReadAllBytes($cfg)) } else { 'absent' }
+        $lines.Add("cargo-home-config=$name $h")
+    }
+    , $lines.ToArray()
 }
 
 function Get-WarmToolchainId {
-    <# .DESCRIPTION rustc -vV and cargo clippy -V run from the rust root, so rust-toolchain.toml applies as it does to the build. #>
+    <# .DESCRIPTION rustc -vV and cargo clippy -V run from the rust root, so rust-toolchain.toml applies as it does to the build. $null when either fails. #>
     param([Parameter(Mandatory)][string]$RustRoot)
     Push-Location $RustRoot
-    try { "rustc=$(@(& rustc -vV 2>$null) -join '|') clippy=$(@(& cargo clippy -V 2>$null) -join '|')" } finally { Pop-Location }
+    try {
+        $rustc = @(& rustc -vV 2>$null) -join '|'
+        $rustcExit = $LASTEXITCODE
+        $clippy = @(& cargo clippy -V 2>$null) -join '|'
+        if ($rustcExit -ne 0 -or $LASTEXITCODE -ne 0 -or -not $rustc -or -not $clippy) { return $null }
+        "rustc=$rustc clippy=$clippy"
+    } catch { $null } finally { Pop-Location }
 }
 
-function Get-WarmTreeKey {
+function Get-WarmContentKey {
     <#
       .DESCRIPTION
-      Hex key over the git tree of HEAD, the dirty-content digest, the submodule status with each initialized
-      submodule's own digest, the gitignored rust/.cargo config files, the cargo/rustc/PANGLOSS environment and
-      -Parts (mode, profile, package, flags, toolchain). $null, with the reason on the information stream, when it
-      cannot be computed exactly: not a git tree, over 300 dirty paths, or a dirty file over 8 MB. Other ignored
-      files are not covered; the newest-input mtime check in Get-WarmNewestInputTicks guards them.
+      The one content fingerprint of this file: hex over the git tree of HEAD, the dirty-content digest, the submodule
+      status with each initialized submodule's own digest, every cargo config from the rust root up to / and in CARGO_HOME (gitignored ones included),
+      the cargo/rustc/PANGLOSS environment and, when -RustRoot is given, rustc -vV and cargo clippy -V. It names no path
+      and no mode, so two checkouts of identical content share it. $null, with the reason on the information stream,
+      when it cannot be computed exactly: not a git tree, over 300 dirty paths, a dirty file over 8 MB, or no toolchain
+      answer. Other ignored files are not covered; the newest-input mtime check in Get-WarmNewestInputTicks guards them.
     #>
-    param([Parameter(Mandatory)][string]$RepoRoot, [string[]]$Parts = @())
+    param([Parameter(Mandatory)][string]$RepoRoot, [string]$RustRoot)
     $tree = @(& git -C $RepoRoot rev-parse 'HEAD^{tree}' 2>$null)
     if ($LASTEXITCODE -ne 0 -or $tree.Count -ne 1) { Write-Host '[pg] warm: no key (not a git tree)' -ForegroundColor DarkGray; return $null }
     $sb = [Text.StringBuilder]::new()
     [void]$sb.Append("tree=$($tree[0])`n")
-    foreach ($p in $Parts) { [void]$sb.Append("part=$p`n") }
+    if ($RustRoot) {
+        $toolchain = Get-WarmToolchainId -RustRoot $RustRoot
+        if (-not $toolchain) { Write-Host '[pg] warm: no key (rustc -vV or cargo clippy -V failed)' -ForegroundColor DarkGray; return $null }
+        [void]$sb.Append("$toolchain`n")
+    }
     foreach ($e in @(Get-WarmEnvDigest)) { [void]$sb.Append("$e`n") }
     $digest = Get-WarmDirtyDigest -Root $RepoRoot
     if ($null -eq $digest) { Write-Host '[pg] warm: no key (over 300 dirty paths or a dirty file over 8 MB); running every gate' -ForegroundColor DarkGray; return $null }
@@ -93,11 +143,60 @@ function Get-WarmTreeKey {
         if ($null -eq $subDigest) { Write-Host '[pg] warm: no key (a submodule is too dirty); running every gate' -ForegroundColor DarkGray; return $null }
         foreach ($l in $subDigest) { [void]$sb.Append("sub=$l`n") }
     }
-    foreach ($cfg in @((Join-Path $RepoRoot 'rust/.cargo/config.toml'), (Join-Path $RepoRoot 'rust/.cargo/config'), (Join-Path $HOME '.cargo/config.toml'))) {
-        $h = if ([IO.File]::Exists($cfg)) { Get-Sha256Hex -Bytes ([IO.File]::ReadAllBytes($cfg)) } else { 'absent' }
-        [void]$sb.Append("config=$cfg $h`n")
-    }
+    $cfgRoot = if ($RustRoot) { $RustRoot } else { Join-Path $RepoRoot 'rust' }
+    foreach ($l in (Get-WarmConfigDigest -RustRoot $cfgRoot)) { [void]$sb.Append("$l`n") }
     Get-Sha256Hex -Bytes ([Text.Encoding]::UTF8.GetBytes($sb.ToString()))
+}
+
+function Get-WarmTreeKey {
+    <#
+      .DESCRIPTION
+      The per-worktree stamp key: the content key (pass -ContentKey to reuse one already taken, else it is computed)
+      mixed with -Parts (mode, profile, package, flags, checkout path). $null when the content key is $null.
+    #>
+    param([Parameter(Mandatory)][string]$RepoRoot, [string[]]$Parts = @(), [string]$RustRoot, [string]$ContentKey)
+    if (-not $ContentKey) { $ContentKey = Get-WarmContentKey -RepoRoot $RepoRoot -RustRoot $RustRoot }
+    if (-not $ContentKey) { return $null }
+    $sb = [Text.StringBuilder]::new()
+    [void]$sb.Append("content=$ContentKey`n")
+    foreach ($p in $Parts) { [void]$sb.Append("part=$p`n") }
+    Get-Sha256Hex -Bytes ([Text.Encoding]::UTF8.GetBytes($sb.ToString()))
+}
+
+function Get-GateStoreDir {
+    param([string]$CacheHome = $(if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME '.cache' }))
+    Join-Path $CacheHome 'pangloss/gates'
+}
+
+function Get-GateId {
+    <# .DESCRIPTION A file-name-safe gate id: the gate name, plus a short hash of -Detail (the clippy command, the rustfmt identity) when given. #>
+    param([Parameter(Mandatory)][ValidateSet('fmt', 'hygiene', 'clippy')][string]$Gate, [string]$Detail = '')
+    if (-not $Detail) { return $Gate }
+    "$Gate-$((Get-Sha256Hex -Bytes ([Text.Encoding]::UTF8.GetBytes($Detail))).Substring(0, 16))"
+}
+
+function Test-GateVerdict {
+    <# .DESCRIPTION $true when the gate passed for exactly this content key (any worktree, this user); refreshes the entry's recency. Always $false with PANGLOSS_LINT_CACHE=off. #>
+    param([string]$ContentKey, [Parameter(Mandatory)][string]$GateId, [string]$Dir = (Get-GateStoreDir))
+    if ($env:PANGLOSS_LINT_CACHE -eq 'off' -or -not $ContentKey) { return $false }
+    $entry = Join-Path $Dir "$ContentKey.$GateId"
+    if (-not [IO.File]::Exists($entry)) { return $false }
+    try { [IO.File]::SetLastWriteTimeUtc($entry, [DateTime]::UtcNow) } catch { }
+    $true
+}
+
+function Add-GateVerdict {
+    <# .DESCRIPTION Records a passed gate (callers never call this for a failure) and keeps the newest 192 entries. #>
+    param([string]$ContentKey, [Parameter(Mandatory)][string]$GateId, [string]$Dir = (Get-GateStoreDir), [int]$Keep = 192)
+    if ($env:PANGLOSS_LINT_CACHE -eq 'off' -or -not $ContentKey) { return }
+    try {
+        [void][IO.Directory]::CreateDirectory($Dir)
+        $tmp = Join-Path $Dir ".$ContentKey.$GateId.$PID"
+        [IO.File]::WriteAllText($tmp, "passed $GateId $([DateTime]::UtcNow.ToString('o'))`n")
+        [IO.File]::Move($tmp, (Join-Path $Dir "$ContentKey.$GateId"), $true)
+        $all = @(Get-ChildItem -LiteralPath $Dir -File | Where-Object { $_.Name -match '^[0-9a-f]{64}\.' } | Sort-Object LastWriteTimeUtc -Descending)
+        if ($all.Count -gt $Keep) { $all | Select-Object -Skip $Keep | Remove-Item -Force -ErrorAction SilentlyContinue }
+    } catch { }
 }
 
 function Get-WarmNewestInputTicks {
