@@ -144,7 +144,7 @@ everything including test code and lints it as CI does. `-Mode quick` adds unit 
 `-Mode test` / `-Mode conformance-test` are authoritative — a green `quick` is not a green suite.
 
 **Fail up front, not at release.** Every compile mode applies rustfmt, then refuses on a comment
-hygiene violation (exit 41), then runs the same clippy (exit 40) before any test or build starts. So
+hygiene violation (exit 41) or an unlisted root-level test file (exit 44; `-Mode preland` uses 42 and 43), then runs the same clippy (exit 40) before any test or build starts. So
 a tree that passes a managed run passes CI's fmt, clippy and hygiene gates. Fix what they report;
 never route around them with bare cargo or an `#[allow]` you cannot justify. Run `-Mode check`
 before every commit, and commit the rustfmt reflow with the change. *Scar: v0.5.0 needed three

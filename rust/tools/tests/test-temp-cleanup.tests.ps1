@@ -68,6 +68,14 @@ if ($IsLinux) {
             Assert-Equal $parent $env:TMPDIR 'TMPDIR is restored'
         } finally { $env:TMPDIR = $old }
     }
+
+    Test-Case 'a pg run temp root whose pid is alive is not swept' {
+        $parent = New-TestTempDir -Prefix 'run-live'
+        $live = Join-Path $parent "pg-run-$PID-cafef00d"
+        New-Item -ItemType Directory -Force -Path $live | Out-Null
+        Remove-StalePgRunTempRoots -Parent $parent
+        Assert-True (Test-Path -LiteralPath $live) 'a live run root must survive'
+    }
 }
 
 Write-TestSummary
