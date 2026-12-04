@@ -19,17 +19,40 @@ function Get-HygieneInputFingerprint {
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
 }
 
+function Get-HygieneStoreRoot {
+    # Per-user, shared by every worktree: the checker is keyed by content, so one build serves them all.
+    if ($IsWindows) { return Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'pangloss/comment-hygiene' }
+    $cacheHome = if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME '.cache' }
+    Join-Path $cacheHome 'pangloss/comment-hygiene'
+}
+
 function Get-HygieneCachedPath {
-    param([string]$RepoRoot, [string]$Fingerprint)
+    param([string]$Fingerprint)
     $name = if ($IsWindows) { 'pg-comment-hygiene.exe' } else { 'pg-comment-hygiene' }
-    return Join-Path $RepoRoot ".tmp/comment-hygiene/$Fingerprint/$name"
+    return Join-Path (Get-HygieneStoreRoot) "$Fingerprint/$name"
+}
+
+function Invoke-HygieneStoreEviction {
+    <# .DESCRIPTION Keeps the -Keep most recently used fingerprint dirs; the -Protect one is never deleted. #>
+    param([string]$Protect, [int]$Keep = 8)
+    $root = Get-HygieneStoreRoot
+    if (-not [IO.Directory]::Exists($root)) { return }
+    $dirs = @([IO.DirectoryInfo]::new($root).EnumerateDirectories() | Sort-Object LastWriteTimeUtc -Descending)
+    foreach ($d in ($dirs | Select-Object -Skip $Keep)) {
+        if ($d.Name -eq $Protect) { continue }
+        try { Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction Stop } catch {}
+    }
 }
 
 function Resolve-HygieneTool {
     $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
     $fingerprint = Get-HygieneInputFingerprint -RepoRoot $root
-    $binary = Get-HygieneCachedPath -RepoRoot $root -Fingerprint $fingerprint
-    if (Test-Path -LiteralPath $binary -PathType Leaf) { return $binary }
+    $binary = Get-HygieneCachedPath -Fingerprint $fingerprint
+    if (Test-Path -LiteralPath $binary -PathType Leaf) {
+        # Recency drives eviction, so a hit refreshes the directory's mtime.
+        try { (Get-Item -LiteralPath (Split-Path $binary)).LastWriteTimeUtc = [DateTime]::UtcNow } catch {}
+        return $binary
+    }
     [Console]::Error.WriteLine('[hygiene] native checker missing or stale; bootstrapping through the managed build.')
     Push-Location $root
     $hadCargoPassthrough = Test-Path Env:PANGLOSS_EXTRA_ARGS
@@ -45,7 +68,7 @@ function Resolve-HygieneTool {
         Pop-Location
     }
     $fingerprint = Get-HygieneInputFingerprint -RepoRoot $root
-    $binary = Get-HygieneCachedPath -RepoRoot $root -Fingerprint $fingerprint
+    $binary = Get-HygieneCachedPath -Fingerprint $fingerprint
     if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'Managed bootstrap did not publish a current native hygiene checker.' }
     return $binary
 }
@@ -67,7 +90,7 @@ function Publish-HygieneTool {
     if ((Get-HygieneInputFingerprint -RepoRoot $RepoRoot) -ne $Fingerprint) {
         throw 'Hygiene build inputs changed during compilation; rerun bootstrap before using the checker.'
     }
-    $destination = Get-HygieneCachedPath -RepoRoot $RepoRoot -Fingerprint $Fingerprint
+    $destination = Get-HygieneCachedPath -Fingerprint $Fingerprint
     if (-not (Test-Path -LiteralPath $SourcePath -PathType Leaf)) { throw "Hygiene bootstrap produced no executable at $SourcePath." }
     New-Item -ItemType Directory -Force (Split-Path $destination) | Out-Null
     $temporary = Join-Path (Split-Path $destination) "$([guid]::NewGuid().ToString('N'))-$([IO.Path]::GetFileName($destination))"
@@ -77,6 +100,8 @@ function Publish-HygieneTool {
         if ($LASTEXITCODE -ne 0 -or $stamp -cne $Fingerprint) { throw 'Built hygiene executable does not match the requested source fingerprint; refusing publication.' }
         if ((Get-HygieneInputFingerprint -RepoRoot $RepoRoot) -ne $Fingerprint) { throw 'Hygiene inputs changed before publication; rerun bootstrap.' }
         [IO.File]::Move($temporary, $destination, $true)
+        (Get-Item -LiteralPath (Split-Path $destination)).LastWriteTimeUtc = [DateTime]::UtcNow
+        Invoke-HygieneStoreEviction -Protect $Fingerprint
     } finally {
         if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force }
     }
