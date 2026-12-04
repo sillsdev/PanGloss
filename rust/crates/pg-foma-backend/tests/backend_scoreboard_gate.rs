@@ -49,7 +49,7 @@ impl Bucket {
 const EXPECTED: &[(EmissionStrategy, Bucket)] = &[(
     EmissionStrategy::TunedSurfaceProbed,
     Bucket {
-        oracle_exact: 146,
+        oracle_exact: 152,
         compiles_but_misses: 1,
         refused: 120,
         unmeasurable: 0,

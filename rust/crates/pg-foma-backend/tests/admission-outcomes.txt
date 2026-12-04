@@ -12,6 +12,11 @@ machine:edge-cases/alpha-variable-name-collision	TunedSurfaceProbed	refused
 machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl	TunedSurfaceProbed	refused
 machine:edge-cases/archiphoneme-environment-surface-input	TunedSurfaceProbed	refused
 machine:edge-cases/authored-null-affix-allomorph	TunedSurfaceProbed	oracle_exact
+machine:edge-cases/bad-data-affix-environment-and-unsegmentable-allomorph	TunedSurfaceProbed	oracle_exact
+machine:edge-cases/bad-data-allomorph-environment-skipped-segment	TunedSurfaceProbed	oracle_exact
+machine:edge-cases/bad-data-class-skipped-member	TunedSurfaceProbed	oracle_exact
+machine:edge-cases/bad-data-metathesis-skipped-switch	TunedSurfaceProbed	oracle_exact
+machine:edge-cases/bad-data-rule-node-skipped-segment	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/boundary-first-in-narrowing-lhs	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/boundary-first-in-narrowing-lhs-strrep	TunedSurfaceProbed	refused
 machine:edge-cases/boundary-mid-in-narrowing-lhs-strrep	TunedSurfaceProbed	oracle_exact
@@ -55,6 +60,7 @@ machine:edge-cases/diacritic-segments	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/discontinuous-morph-environment	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/disjunctive-folded-env-blocks	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/disjunctive-recheck	TunedSurfaceProbed	oracle_exact
+machine:edge-cases/duplicate-representation-first-wins	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/empty-required-template-slot	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/epenthesis-beside-prefix-then-prefix-deletion	TunedSurfaceProbed	refused
 machine:edge-cases/epenthesis-fed-merge	TunedSurfaceProbed	oracle_exact
