@@ -1,0 +1,1 @@
+- The environment gate's witness now has red-first tests for class membership by unification, rows written as nothing and authored text instead of the compiled environment, and the screen tests keep an infix pass of an environment query marked beside an unqueried one (#839).
