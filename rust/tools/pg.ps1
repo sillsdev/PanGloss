@@ -1075,13 +1075,25 @@ if ($Mode -ne 'run' -and -not $runnerLabel) {
     $runnerLabel = if ($useNextest) { 'nextest' } elseif ($Mode -eq 'lock-refresh') { 'cargo update --workspace --offline' } elseif ($Mode -eq 'check') { 'cargo clippy' } elseif ($Mode -eq 'build' -or $Mode -eq 'release') { 'cargo build' } elseif ($Mode -eq 'doc') { 'rustdoc' } else { 'cargo test' }
 }
 
+# A clean clippy run recorded for this exact tree and command (any worktree, this user) makes the lint gate redundant.
+$lintFingerprint = $null
+if ($lintArgs -and $Mode -ne 'check') {
+    $lintVerdict = Get-LintCacheVerdict -RepoRoot $repoRoot -RustRoot $rustRoot -LintArgs $lintArgs -InCi $inCi
+    $lintFingerprint = $lintVerdict.Fingerprint
+    if ($lintVerdict.Hit) {
+        Write-Host "[pg] lint gate: skipped -- an identical tree and command already passed clippy ($($lintFingerprint.Substring(0, 12)); PANGLOSS_LINT_CACHE=off to force)" -ForegroundColor Green
+        $lintArgs = $null
+        $lintFingerprint = $null
+    }
+}
+
 # Fresh tree: the clippy and compile-only steps would compile nothing, so skip admission, the build slot and both steps.
 $freshTree = $false
 if ($warmHit) {
     $freshTree = $true
     $lintArgs = $null
 } elseif ($IsLinux -and -not $inCi -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootstrap -and (Get-Command stile -ErrorAction SilentlyContinue)) {
-    $probeCommands = if ($Mode -eq 'check') { @(,$cargoArgs) } else { @(,$lintArgs; ,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) }
+    $probeCommands = if ($Mode -eq 'check') { @(,$cargoArgs) } elseif ($lintArgs) { @(,$lintArgs; ,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) } else { @(,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) }
     $freshTree = Test-FreshBuildTree -Commands $probeCommands -WorkingDirectory $rustRoot
     if ($freshTree) { $lintArgs = $null; Save-PgWarmStamp -ExitCodes @(0) }
 }
@@ -1135,6 +1147,7 @@ try {
         $lintInvoke = @{ Exe = 'cargo'; CmdArgs = $lintArgs; WorkingDirectory = $rustRoot; Priority = $Priority }
         if ($null -ne $linuxHostProof) { $lintInvoke['HostCgroupProof'] = $linuxHostProof }
         $lintCode = Invoke-ManagedProcess @lintInvoke
+        if ($lintCode -eq 0 -and $lintFingerprint) { Add-LintCacheEntry -Fingerprint $lintFingerprint -Note "cargo $($lintArgs -join ' ')" }
     }
     if ($lintCode -ne 0) {
         Write-Host "[pg] lint gate FAILED (cargo exit $lintCode): fix the clippy errors above before $Mode runs. It is the same command CI's clippy job runs." -ForegroundColor Red

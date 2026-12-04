@@ -923,6 +923,99 @@ function Get-ClippyInvocation {
     $cargoArgs + @('--', '-D', 'warnings')
 }
 
+$script:LintCacheKeepEntries = 64
+$script:LintCacheEnv = @('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'RUSTC_BOOTSTRAP', 'CLIPPY_CONF_DIR', 'CLIPPY_ARGS', 'CARGO_BUILD_TARGET', 'RUSTUP_TOOLCHAIN')
+
+function Get-LintCacheDir {
+    param([string]$CacheHome = $(if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME '.cache' }))
+    Join-Path $CacheHome 'pangloss/lint-ok'
+}
+
+function Get-LintFingerprint {
+    <#
+      .DESCRIPTION
+      An exact fingerprint of everything a clippy verdict depends on, or $null when any part cannot be read (the
+      caller then lints for real). The repository content is the git tree of the whole checkout including dirty and
+      untracked files, built in a throwaway copy of the index (conformance/ and machine/ left out: clippy never reads
+      them), so one changed byte anywhere changes the key. It also covers the cargo arguments (profile, package,
+      features), the toolchain and clippy versions, the lint-relevant environment and any personal cargo config.
+      -Runner(Name, Arguments) returns an output string, so tests can fake tool versions.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        [Parameter(Mandatory)][string]$RustRoot,
+        [Parameter(Mandatory)][string[]]$LintArgs
+    )
+    $tmpIndex = Join-Path ([IO.Path]::GetTempPath()) "pg-lint-index-$([guid]::NewGuid().ToString('N'))"
+    $savedIndex = $env:GIT_INDEX_FILE
+    try {
+        $indexPath = "$(& git -C $RepoRoot rev-parse --path-format=absolute --git-path index 2>$null)".Trim()
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $indexPath)) { return $null }
+        Copy-Item -LiteralPath $indexPath -Destination $tmpIndex
+        $env:GIT_INDEX_FILE = $tmpIndex
+        $null = & git -C $RepoRoot add -A -- . ':(exclude)conformance' ':(exclude)machine' 2>$null
+        if ($LASTEXITCODE -ne 0) { return $null }
+        $tree = "$(& git -C $RepoRoot write-tree 2>$null)".Trim()
+        if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40,64}$') { return $null }
+    } catch { return $null } finally {
+        $env:GIT_INDEX_FILE = $savedIndex
+        Remove-Item -LiteralPath $tmpIndex -Force -ErrorAction SilentlyContinue
+    }
+    Push-Location $RustRoot
+    try {
+        $rustcVersion = (& rustc -vV 2>$null) -join "`n"
+        if ($LASTEXITCODE -ne 0 -or -not $rustcVersion) { return $null }
+        $clippyVersion = (& cargo clippy -V 2>$null) -join "`n"
+        if ($LASTEXITCODE -ne 0 -or -not $clippyVersion) { return $null }
+    } catch { return $null } finally { Pop-Location }
+    $parts = [System.Collections.Generic.List[string]]::new()
+    $parts.Add("tree=$tree"); $parts.Add("rustc=$rustcVersion"); $parts.Add("clippy=$clippyVersion"); $parts.Add("args=$($LintArgs -join ' ')")
+    foreach ($name in $script:LintCacheEnv) { $parts.Add("env:$name=$([Environment]::GetEnvironmentVariable($name))") }
+    foreach ($cfg in @((Join-Path $RustRoot '.cargo/config.toml'), (Join-Path $RustRoot '.cargo/config'), (Join-Path $HOME '.cargo/config.toml'), (Join-Path $HOME '.cargo/config'))) {
+        if (Test-Path -LiteralPath $cfg -PathType Leaf) { $parts.Add("cfg:$cfg=$((Get-FileHash -LiteralPath $cfg -Algorithm SHA256).Hash)") }
+    }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($parts -join "`n")) | ForEach-Object { $_.ToString('x2') })
+}
+
+function Test-LintCacheHit {
+    <# .DESCRIPTION $true when a clean clippy run was recorded under this fingerprint; refreshes the entry's recency. #>
+    param([Parameter(Mandatory)][string]$Fingerprint, [string]$Dir = (Get-LintCacheDir))
+    $entry = Join-Path $Dir $Fingerprint
+    if (-not (Test-Path -LiteralPath $entry -PathType Leaf)) { return $false }
+    try { (Get-Item -LiteralPath $entry).LastWriteTimeUtc = [DateTime]::UtcNow } catch { }
+    return $true
+}
+
+function Add-LintCacheEntry {
+    <# .DESCRIPTION Records a clean clippy run (never a failure) and keeps only the newest entries. #>
+    param([Parameter(Mandatory)][string]$Fingerprint, [string]$Note = '', [string]$Dir = (Get-LintCacheDir), [int]$Keep = $script:LintCacheKeepEntries)
+    try {
+        New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+        $tmp = Join-Path $Dir ".$Fingerprint.$PID"
+        Set-Content -LiteralPath $tmp -Value "clean clippy run $([DateTime]::UtcNow.ToString('o'))`n$Note"
+        Move-Item -LiteralPath $tmp -Destination (Join-Path $Dir $Fingerprint) -Force
+        $entries = @(Get-ChildItem -LiteralPath $Dir -File | Where-Object { $_.Name -match '^[0-9a-f]{64}$' } | Sort-Object LastWriteTimeUtc -Descending)
+        foreach ($old in $entries | Select-Object -Skip $Keep) { Remove-Item -LiteralPath $old.FullName -Force -ErrorAction SilentlyContinue }
+    } catch { }
+}
+
+function Get-LintCacheVerdict {
+    <#
+      .DESCRIPTION
+      Decides whether the lint gate may be skipped. Returns Hit (clean run recorded for this exact content and
+      command) and Fingerprint (to record after a clean run; $null when caching does not apply). Linux, local only:
+      PANGLOSS_LINT_CACHE=off, CI and Windows always lint. A failed lint is never recorded, so a hit can only
+      replay a pass; the tests still compile and run either way.
+    #>
+    param([Parameter(Mandatory)][string]$RepoRoot, [Parameter(Mandatory)][string]$RustRoot, [Parameter(Mandatory)][string[]]$LintArgs, [bool]$InCi = $false, [string]$Dir = (Get-LintCacheDir))
+    if ($env:PANGLOSS_LINT_CACHE -eq 'off') { Write-Host '[pg] lint cache: off (PANGLOSS_LINT_CACHE=off)'; return [PSCustomObject]@{ Hit = $false; Fingerprint = $null } }
+    if (-not $IsLinux -or $InCi) { return [PSCustomObject]@{ Hit = $false; Fingerprint = $null } }
+    $fp = Get-LintFingerprint -RepoRoot $RepoRoot -RustRoot $RustRoot -LintArgs $LintArgs
+    if (-not $fp) { return [PSCustomObject]@{ Hit = $false; Fingerprint = $null } }
+    [PSCustomObject]@{ Hit = (Test-LintCacheHit -Fingerprint $fp -Dir $Dir); Fingerprint = $fp }
+}
+
 function Get-GatedExamplePackage {
     <#
       .DESCRIPTION
