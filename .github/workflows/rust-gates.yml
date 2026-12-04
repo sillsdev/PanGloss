@@ -245,13 +245,14 @@ jobs:
       - name: clippy
         if: ${{ !cancelled() }}
         working-directory: rust
-        run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/cost-calibration,pg-cli/foma-tools --locked -- -D warnings
-      # The FST crates sit outside default-members and pg-cli's tool modules behind features; the stderr lints must see them too.
+        run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/foma-tools --locked -- -D warnings
+      # The foma crates sit outside default-members and pg-cli's screen behind `foma-tools`; the stderr lints must see them too.
+      # The quarantined proposer (`old-fst`, ADR 0019) is not built or linted here.
       # Here, not in fst-build: lint is off the critical path, and fst-build's archive is the head of the FST chain.
-      - name: clippy (FST crates and feature-gated tools)
+      - name: clippy (cascade/screen crates and feature-gated tools)
         if: ${{ !cancelled() }}
         working-directory: rust
-        run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --all-targets --features pg-cli/foma-tools,pg-cli/developer-tools,pg-foma/examples,pg-foma-backend/examples --locked -- -D warnings
+        run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --all-targets --features pg-cli/foma-tools,pg-foma/examples --locked -- -D warnings
       # Every PR and every release. Cheap: no test binaries, only a doc build. One script defines it.
       - name: comment hygiene + rustdoc (-D warnings)
         if: ${{ !cancelled() }}
@@ -451,7 +452,7 @@ jobs:
   # ships them as a nextest archive; fst-shard runs a sixth of the tests (a `hash:` partition, so adding a test moves only that test) from that archive on its own runner;
   # fst-test is the required check. A test binary is never compiled twice.
   fst-build:
-    name: FST build (archive)
+    name: cascade/screen build (archive)
     needs: preflight
     if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_fst }}
     runs-on: ubuntu-latest
@@ -478,14 +479,14 @@ jobs:
           tool: nextest@0.9.152
       # Explicit packages: the three FST crates are outside default-members. pg-cli owns foma-tools.
       # The archive holds every FST-feature test binary; the ci-fst profile (rust/.config/nextest.toml) picks what runs.
-      - name: FST test archive
+      - name: cascade/screen test archive
         working-directory: rust
         run: >-
           cargo nextest archive --archive-file "$RUNNER_TEMP/fst.tar.zst" --cargo-profile pg-test-opt --locked
           -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --features pg-cli/foma-tools
       - name: Archive size
         run: ls -l "$RUNNER_TEMP/fst.tar.zst"
-      - name: FST doctests
+      - name: cascade/screen doctests
         working-directory: rust
         run: >-
           cargo test --doc --profile pg-test-opt --no-fail-fast --locked
@@ -503,7 +504,7 @@ jobs:
           path: rust/target/guard/*.ids
           if-no-files-found: error
       # nextest already writes zstd; compressing again only costs time.
-      - name: Upload FST test archive
+      - name: Upload cascade/screen test archive
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: fst-archive
@@ -513,7 +514,7 @@ jobs:
           if-no-files-found: error
 
   fst-shard:
-    name: FST test shard ${{ matrix.shard }}/6
+    name: cascade/screen test shard ${{ matrix.shard }}/6
     needs: fst-build
     if: ${{ !failure() && !cancelled() && inputs.run_gates && inputs.run_fst }}
     runs-on: ubuntu-latest
@@ -545,7 +546,7 @@ jobs:
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
           tool: nextest@0.9.152
-      - name: Download FST test archive
+      - name: Download cascade/screen test archive
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: fst-archive
@@ -556,12 +557,12 @@ jobs:
       # Extract into rust/target, the path the archive was built at: pg-cli tests bake `env!("CARGO_BIN_EXE_pangloss")`
       # in at compile time, so the binary must sit at the build-time path (a default temp extraction fails them with ENOENT).
       # The ci-fst profile (rust/.config/nextest.toml) leaves out the pg-cli tests the build + test job already runs.
-      - name: FST nextest (ci-fst profile, shard ${{ matrix.shard }}/6)
+      - name: cascade/screen nextest (ci-fst profile, shard ${{ matrix.shard }}/6)
         working-directory: rust
         run: >-
           cargo nextest run --archive-file "$RUNNER_TEMP/fst/fst.tar.zst" --extract-to . --extract-overwrite --workspace-remap .
           --profile ci-fst --no-fail-fast --partition hash:${{ matrix.shard }}/6
-      - name: Upload FST JUnit report
+      - name: Upload cascade/screen JUnit report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

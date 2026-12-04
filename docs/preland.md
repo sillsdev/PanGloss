@@ -18,7 +18,7 @@ Fixture and data paths (`samples/data/`, `conformance-staging/`, `docs/divergenc
 ## `-Full` and `-All`
 
 `-Full` adds the queue-owned gates, path-gated on the diff from `origin/main`: `pg-cli-gates` (the FST test
-set), `scoreboard`, `stats-manifest`, and conformance for `pg-cli` and the shared build inputs. `-All` runs
+set), `stats-manifest`, and conformance for `pg-cli` and the shared build inputs. `-All` runs
 everything regardless. Use `-Full` when the change moves analyses or work counters, touches the FST crates, or
 before a release. A light preland that passes can still fail in the queue; that is the trade.
 
@@ -33,7 +33,7 @@ before a release. A light preland that passes can still fail in the queue; that 
 | `tool-tests` | Windows job, `tools/tests/run-all.ps1` (CI runs all of them) | diff touches a path a script reads: `rust/tools/`, `.github/`, root docs, crate manifests and `tests/` (`PrelandToolTestRoots`); the slow `release-*.tests.ps1` only for `release.ps1`, a release test or the harness |
 | `wordmaker-parity` | `build + test` nextest (a pg-analyzer test) | analysis or pin diff |
 | `conformance` | `build + test`, `run-conformance.sh` | analysis, fixture or pin diff |
-| `pg-cli-gates`, `scoreboard` | `FST build + test (required)`, always in merge_group | `-Full`; `scoreboard` and `conformance_fixtures_gate` also run by default on a conformance pin or fixture diff (#796) |
+| `pg-cli-gates` | `FST build + test (required)`, always in merge_group | `-Full`; `conformance_fixtures_gate` also runs by default on a conformance pin or fixture diff (#796) |
 | `stats-manifest` | `build + test` and FST nextest | `-Full` |
 
 On a PR, CI path-filters its gates; in the merge queue all run. The one local-only check is that `conformance`

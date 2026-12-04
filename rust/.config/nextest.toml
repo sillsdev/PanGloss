@@ -53,14 +53,18 @@ path = "junit.xml"
 store-success-output = false
 store-failure-output = true
 
-# CI's FST job: the `ci` profile minus the pg-cli tests the default job already runs. The FST job
-# builds pg-cli with `--features pg-cli/foma-tools`, so every pg-cli test the default job runs
-# (same names) also exists there: 762 duplicates, so each such test runs in exactly one job.
-# What stays is the 119 pg-cli tests that exist only with that feature (the `fst_*` tests of
-# batch_engine, screen_cli, the fst/readiness/backend-report/make-report/coverage/plan-diagram
-# modules, the with_foma prefilter tests and the recipe_optimize_timeout binary).
-# A NEW pg-cli test that is compiled only with foma-tools must match one of these patterns, or
-# it runs in neither job; keep them in step with its `cfg(feature = "foma-tools")`.
+# CI's cascade/screen job (the job id stays `fst`): the `ci` profile minus the pg-cli tests the default job already runs.
+# The job builds pg-cli with `--features pg-cli/foma-tools`, so every pg-cli test the default job runs (same names)
+# also exists there; each such test runs in exactly one job. What stays is the pg-cli tests that exist only with
+# that feature: `pangloss screen` (screen_cli, screen_query_cli, screen_affected_mutation, screen_cmd, screen_query).
+#
+# The compiled foma proposer is quarantined (docs/adr/0019-quarantine-the-compiled-foma-proposer.md). Its tests are
+# compiled out by the off-by-default `old-fst` feature, not filtered out here, so this job neither builds nor runs
+# them: pg-foma `admission`/`emit`/..., pg-foma-backend's scoreboard, coverage and spelling gates, and pg-cli's
+# `batch --engine fst`, prefilter, make-report, recipe-optimize, readiness, health and backend-report tests. What it
+# keeps testing is the lazy cascade, `pangloss screen` and what they share: `replace`, `lower`, `Meter`
+# (`meter`), `pin_confirm`, `compose_budget`, `construction`, `word_timer`, and the `cascade_*` gates.
+# A NEW pg-cli test that is compiled only with foma-tools must match the pattern below, or it runs in neither job.
 # This nextest (0.9.100) ignores `inherits`, so the settings of `ci` are repeated here.
 [profile.ci-fst]
 retries = 0
@@ -69,15 +73,7 @@ fail-fast = false
 failure-output = "immediate-final"
 final-status-level = "skip"
 default-filter = """
-not package(pg-cli) | (package(pg-cli) & (
-  binary_id(pg-cli::recipe_optimize_timeout)
-  | test(/^(batch_engine::fst_|four_grammar_recipe_evidence::|recipe_optimize_continuation::|screen_affected_mutation::|screen_cli::|screen_query_cli::)/)
-  | test(/^(backend_report|readiness_policy|readiness_verdict|fst_engine|fst_health|fst_verify|make_report|coverage|screen_cmd|plan_diagram|recipe_optimize)::tests::/)
-  | test(/^batch_prefilter::tests::with_foma::/)
-  | test(/^grammar_health::tests::fst_switch_and_auto_order/)
-  | test(/^pack::tests::an_oversized_payload_is_labelled/)
-  | test(/^surface::tests::make_report_allow_unproven/)
-))
+not package(pg-cli) | (package(pg-cli) & test(/^(screen_affected_mutation|screen_cli|screen_query_cli|screen_cmd|screen_query)::/))
 """
 
 [profile.ci-fst.junit]
