@@ -145,9 +145,12 @@ pub(crate) fn run_grammar_health_with_limits(
                 &loaded.warnings,
                 checks,
                 |diagnostics| {
+                    #[cfg(feature = "old-fst")]
                     if fst {
                         fst_check_error = extend_fst_diagnostics(&loaded.grammar, diagnostics);
                     }
+                    #[cfg(not(feature = "old-fst"))]
+                    let _ = diagnostics;
                 },
             )?;
             shadowed_report = run.shadowed_report;
@@ -505,14 +508,6 @@ fn extend_fst_diagnostics(
         Ok(reason) => reason,
         Err(error) => Some(error.to_string()),
     }
-}
-
-#[cfg(not(feature = "old-fst"))]
-fn extend_fst_diagnostics(
-    _grammar: &pg_grammar::model::Grammar,
-    _diagnostics: &mut Vec<GrammarHealthDiagnostic>,
-) -> Option<String> {
-    Some("FST inspection requires the old-fst feature.".to_string())
 }
 
 pub(crate) fn fieldworks_project_for_path(

@@ -63,7 +63,7 @@ store-failure-output = true
 # them: pg-foma `admission`/`emit`/..., pg-foma-backend's scoreboard, coverage and spelling gates, and pg-cli's
 # `batch --engine fst`, prefilter, make-report, recipe-optimize, readiness, health and backend-report tests. What it
 # keeps testing is the lazy cascade, `pangloss screen` and what they share: `replace`, `lower`, `Meter`
-# (`meter`), `pin_confirm`, `compose_budget`, `construction`, `word_timer`, and the `cascade_*` gates.
+# (`meter`), `pin_confirm`, `compose_budget`, `construction`, and the `cascade_*` gates.
 # A NEW pg-cli test that is compiled only with foma-tools must match the pattern below, or it runs in neither job.
 # This nextest (0.9.100) ignores `inherits`, so the settings of `ci` are repeated here.
 [profile.ci-fst]

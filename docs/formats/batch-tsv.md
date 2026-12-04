@@ -69,6 +69,8 @@ version. It does not depend on thread count, machine or load. `cost` repeats exa
 
 ## Engine selection
 
+The `fst` engine and `--prefilter` exist only in a build with the quarantined `old-fst` feature (ADR 0019); a default build accepts `--engine hc` only and has no `--prefilter`. What follows describes the quarantined build.
+
 **FST mode has no per-word deadline or process RSS bound. Use an external watchdog with a
 deadline and process memory ceiling.** Proposal caps do not contain HC confirmation; a word
 can stall the batch or exhaust memory. Supervise each word in a child process when per-word
@@ -105,7 +107,7 @@ FST refuses `--stats`, cache options, `--partials`, `--work-columns`, `--cost-co
 `--word-timeout-ms`, `--always-enforce-final-templates`, per-word HC profiling diagnostics,
 `--prefilter auto|on`, and enabled root guessing (including a project's `GuessRoots` unless
 overridden with `--guess=false`). It honours the grammar's template setting through the confirming
-HC morpher. `--prefilter off` is accepted. Parse and serve continue to use HC.
+HC morpher. `--prefilter off` is accepted (old-fst builds). Parse and serve continue to use HC.
 
 ## Root guessing
 
@@ -164,7 +166,7 @@ and retains at most K summaries, up to K deferred evictions, plus the current se
 trail length; each rejection compares at most three fixed-size keys and shares a reference.
 Evicted payloads are reclaimed at the next candidate boundary or parse completion, outside rejection
 hooks. It retains neither rejected `Word` objects nor their source/alternative graphs.
-`--partials` requires `--prefilter off`: prefilter refusals bypass the parser gates that supply
+`--partials` requires `--prefilter off` (old-fst builds; a default build has no prefilter): prefilter refusals bypass the parser gates that supply
 these summaries. Optional parser-work and cost columns remain at the end of each result row.
 
 ## Other lines a reader must accept

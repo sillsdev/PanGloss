@@ -43,7 +43,7 @@ HermitCrab is the default engine. It is a port of the C# parser, line for line, 
 reference the rest is checked against. `parse`, `batch`, `serve` and `generate` use it, and
 `--trace` works only here.
 
-The FST path is opt-in (`batch --engine=fst` in a `foma-tools` build; release builds have it). A
+The compiled FST path (`batch --engine=fst`) is quarantined behind the off-by-default `old-fst` cargo feature (ADR 0019); no release build has it. A
 [foma](https://fomafst.github.io/) network compiled from the grammar proposes candidate analyses,
 and HermitCrab confirms each one. The proposer can cost speed and not correctness: an over-proposed
 candidate is rejected by the confirmer, and every analysis the full engine finds is proposed. The

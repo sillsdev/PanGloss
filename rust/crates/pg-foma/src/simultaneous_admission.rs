@@ -219,3 +219,6 @@ pub(crate) fn simultaneous_rule_admitted_for_compile(
     subrules_pairwise_verdict(g, rule, &subrules)
         .map_err(|(i, j, witness)| format!("subrules {i} and {j}: {witness}"))
 }
+
+#[cfg(test)]
+mod tests;

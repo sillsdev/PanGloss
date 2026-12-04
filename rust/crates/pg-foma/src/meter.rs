@@ -19,6 +19,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 #[cfg(test)]
 mod minimize_tests;
 mod subset;
+#[cfg(test)]
+mod tests;
 
 /// States and arcs of one foma network.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]

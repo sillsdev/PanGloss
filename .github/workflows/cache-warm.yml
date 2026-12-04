@@ -173,7 +173,7 @@ jobs:
           shared-key: gate-windows
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Clippy, as the Windows job runs it
-        run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/cost-calibration --locked -- -D warnings
+        run: cargo clippy --all-targets --features pg-cli/examples --locked -- -D warnings
       - name: Build the file-semantics test binary (dev profile)
         run: cargo test -p pg-cli --test all --locked --no-run
   windows-release:
