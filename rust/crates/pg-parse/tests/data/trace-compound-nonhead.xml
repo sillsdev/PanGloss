@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Synthetic. A noun compounding rule whose first member must be a bare root, a plural suffix that makes `kibes` (not a root), and the roots kib and zod. HermitCrab AnalysisCompoundingRule.cs:66 drops a split whose first member is not a root. Oracle: written against HC-Rust, not replayed on hc.dll; it records the trace stop, not a parse expectation. -->
+<HermitCrabInput><Language><Name>CompoundNonHead</Name>
+      <PartsOfSpeech><PartOfSpeech id="p"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+      <CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions>
+        <SegmentDefinition id="cb"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cd"><Representations><Representation>d</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="ce"><Representations><Representation>e</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="ci"><Representations><Representation>i</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="ck"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="co"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cs"><Representations><Representation>s</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cz"><Representations><Representation>z</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions></CharacterDefinitionTable>
+      <NaturalClasses><SegmentNaturalClass id="nc"><Name>Any</Name><Segment segment="cb" /><Segment segment="cd" /><Segment segment="ce" /><Segment segment="ci" /><Segment segment="ck" /><Segment segment="co" /><Segment segment="cs" /><Segment segment="cz" /></SegmentNaturalClass></NaturalClasses>
+      <Strata><Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="crNn mrPl">
+        <Name>S</Name><MorphologicalRuleDefinitions><MorphologicalRule id="mrPl" requiredPartsOfSpeech="p" outputPartOfSpeech="p"><Name>mrPl</Name>
+        <MorphologicalSubrules><MorphologicalSubrule><MorphologicalInput><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>es</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules>
+      </MorphologicalRule>
+          <CompoundingRule id="crNn" headPartsOfSpeech="p" nonHeadPartsOfSpeech="p" outputPartOfSpeech="p"><Name>nounNoun</Name>
+            <CompoundingSubrules><CompoundingSubrule>
+              <HeadMorphologicalInput><PhoneticSequence id="hd"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+              <NonHeadMorphologicalInput><PhoneticSequence id="nh"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="nh" /><CopyFromInput index="hd" /></MorphologicalOutput>
+            </CompoundingSubrule></CompoundingSubrules>
+          </CompoundingRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="eKib" partOfSpeech="p"><MorphemeId>KIB</MorphemeId><Allomorphs><Allomorph id="aKib"><PhoneticShape>kib</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>
+          <LexicalEntry id="eZod" partOfSpeech="p"><MorphemeId>ZOD</MorphemeId><Allomorphs><Allomorph id="aZod"><PhoneticShape>zod</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>
+        </LexicalEntries>
+      </Stratum></Strata></Language></HermitCrabInput>

@@ -222,6 +222,13 @@ const MORPH_SYNTHESIS: Tuple = [
     "pattern_no_match",
     "shape",
 ];
+const COMPOUND_NONHEAD_NOT_ROOT: Tuple = [
+    "analysis",
+    "observe",
+    "morphology",
+    "compound_nonhead_not_root",
+    "shape",
+];
 const MORPH_MPR_REQUIRED: Tuple = [
     "synthesis",
     "observe",
@@ -301,6 +308,7 @@ pub(super) const TUPLES: &[Tuple] = &[
     REWRITE_SYNTHESIS,
     MORPH_ANALYSIS,
     MORPH_SYNTHESIS,
+    COMPOUND_NONHEAD_NOT_ROOT,
     MORPH_MPR_REQUIRED,
     MORPH_MPR_EXCLUDED,
     PHON_MPR_REQUIRED,
@@ -2074,6 +2082,7 @@ fn decision_tuple(decision: &Decision<'_>) -> Tuple {
         Decision::RewriteNoOutput { .. } => REWRITE_SYNTHESIS,
         Decision::MorphPatternNoMatch { analysis: true, .. } => MORPH_ANALYSIS,
         Decision::MorphPatternNoMatch { .. } => MORPH_SYNTHESIS,
+        Decision::CompoundNonHeadNotRoot { .. } => COMPOUND_NONHEAD_NOT_ROOT,
         Decision::MprGate {
             owner: MprGateOwner::RewriteSubrule { .. },
             excluded: true,
@@ -2344,6 +2353,29 @@ fn record_event(
             )),
             json!({"status": "unavailable", "requested": null, "built": null}),
         ),
+        Decision::CompoundNonHeadNotRoot {
+            rule,
+            subrule,
+            table,
+            non_head,
+        } => {
+            let rule_ref = group.rule(id, rule);
+            let site = group.subrule(id, "morphology", rule.0, subrule, &rule_ref);
+            let spelled = pg_parse::surface::to_regex_display(
+                &id.grammar.char_tables[table.0 as usize],
+                non_head,
+            );
+            if !group.fits(spelled.len()) {
+                group.overflow = true;
+                return None;
+            }
+            (
+                rule_ref,
+                Some(subject(site, "constraint_owner")),
+                json!({"status": "captured",
+                "requested": null, "built": {"value": spelled, "kind": "pattern"}}),
+            )
+        }
         Decision::MprGate {
             owner,
             tested,

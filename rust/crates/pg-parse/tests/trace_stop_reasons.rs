@@ -99,3 +99,36 @@ fn naming_the_failed_environment_side_costs_no_work() {
         assert_eq!(observed.work_steps, ordinary.work_steps, "{word}");
     }
 }
+
+const COMPOUND: &str = include_str!("data/trace-compound-nonhead.xml");
+
+#[derive(Default)]
+struct NotRoot(RefCell<Vec<String>>);
+
+impl Recorder for NotRoot {
+    fn record(&self, _decision: Decision<'_>) {}
+
+    fn record_at(&self, _word: &Word, decision: Decision<'_>) {
+        if let Decision::CompoundNonHeadNotRoot { non_head, .. } = decision {
+            self.0.borrow_mut().push(format!("{}", non_head.len()));
+        }
+    }
+}
+
+/// A split whose first member is no root is named to a recorder and costs the parse nothing, and the answers do not move.
+#[test]
+fn naming_a_non_head_that_is_not_a_root_costs_no_work_and_moves_no_answer() {
+    let grammar = load(COMPOUND).expect("grammar");
+    let morpher = Morpher::new(&grammar, usize::MAX);
+    let mut named = 0;
+    for word in ["kibeszod", "kibzod", "zodkibes", "zodzod", "kibes", "kib"] {
+        let options = ParseOptions::default();
+        let ordinary = morpher.parse_word_opts(word, &options);
+        let seen = NotRoot::default();
+        let (observed, _) = morpher.parse_word_observed(word, &options, &seen);
+        assert_eq!(observed.work_steps, ordinary.work_steps, "{word}");
+        assert_eq!(observed.analyses, ordinary.analyses, "{word}");
+        named += seen.0.borrow().len();
+    }
+    assert!(named > 0, "some split was named");
+}

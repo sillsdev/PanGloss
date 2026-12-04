@@ -2717,6 +2717,7 @@
             "applied",
             "bound_root",
             "budget",
+            "compound_nonhead_not_root",
             "cut_unattributed",
             "disjunctive_allomorph",
             "environment",
@@ -4344,6 +4345,29 @@
                 },
                 "reason": {
                   "const": "pattern_no_match"
+                },
+                "operands": {
+                  "properties": {
+                    "kind": {
+                      "const": "shape"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "properties": {
+                "direction": {
+                  "const": "analysis"
+                },
+                "kind": {
+                  "const": "observe"
+                },
+                "stage": {
+                  "const": "morphology"
+                },
+                "reason": {
+                  "const": "compound_nonhead_not_root"
                 },
                 "operands": {
                   "properties": {

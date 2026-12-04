@@ -201,6 +201,13 @@ pub enum Decision<'a> {
         table: TableId,
         analysis: bool,
     },
+    /// A compounding rule's analysis split a first member off the word, and no root allomorph of the stratum matches it, so HermitCrab (`AnalysisCompoundingRule.cs:66`) drops the split unseen.
+    CompoundNonHeadNotRoot {
+        rule: MRuleId,
+        subrule: usize,
+        table: TableId,
+        non_head: &'a pg_shape::Shape,
+    },
     MprGate {
         owner: MprGateOwner,
         tested: &'a MprSet,

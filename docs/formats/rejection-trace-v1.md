@@ -249,6 +249,7 @@ stage and operand kind). `--describe` lists the tuples the binary emits.
 | `pattern_no_output` | a rule matched but produced no output shape (the end of an application with no output) |
 | `head_pattern` | a compounding rule's head pattern did not match |
 | `nonhead_pattern` | a compounding rule's non-head pattern did not match |
+| `compound_nonhead_not_root` | analysis split a first member off the word for a compounding rule and no root allomorph of the stratum matches it, so HermitCrab drops the split (`AnalysisCompoundingRule.cs:66`). The event is an `observe`; its `subject` is the compounding rule and its `constraint_owner` is the subrule that matched `operands` is the `shape` operand with `requested` null and `built` the non-head's shape as a pattern (`kind: pattern`), for example a derived stem such as `kibes` for root `kib` plus a suffix. A split whose first member is a root that fails a compounding feature or productivity gate is not this code. One event per dropped split, bounded by the capture limits |
 | `lexical_family_replacement` | a lexical family member replaced the allomorph |
 | `required_pos` | a phonological subrule's part of speech did not fit the word |
 | `bound_root` | a bound root stands alone |
