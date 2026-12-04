@@ -5,6 +5,12 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.9
+
+Released 2026-12-04.
+
+- Rejection trace: every retained path now names the event that stopped or observed it (#836). **Format change for Motif (`rejection-trace-v1`, `pangloss.diagnostic` schemaVersion 2 to 3):** path outcome `unresolved` is gone (observations are `observed`), outcome `cut` is new, `firstRejectEventId` is set for every outcome but `accepted`, each path carries a `route` naming its part of speech, and new event reasons `path_cap`, `budget`, `cut_unattributed` (kind `cut`, stage `search`), `validity_rejected`, `environment_unmet` (an allomorph whose required environments none matched; `operands.unmet` lists each environment with the failing side `left`, `right` or `both`) and an analysis-side `template_ineligible` record the paths a ceiling, a validity gate or an ineligible template used to drop silently. Reason codes are documented in `docs/formats/rejection-trace-v1.md`.
+
 ## 0.39.8
 
 Released 2026-12-04.
