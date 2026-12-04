@@ -33,7 +33,7 @@ struct GateSpec {
     rules: Vec<String>,
     phon_rules: Vec<String>,
     compound: bool,
-    /// Reference objects (`natural-class`, `environment`) by kind and authored id.
+    /// Reference objects (`natural-class`, `environment`, `feature`) by kind and authored id.
     refs: Vec<(&'static str, String)>,
 }
 
@@ -260,6 +260,16 @@ fn queries_for(
             });
         }
     }
+    for (i, f) in g.mpr_features.iter().enumerate() {
+        let (e, r, p) = ref_holders(g, "feature", &f.xml_id);
+        if !(e.is_empty() && r.is_empty() && p.is_empty()) {
+            out.push(GateSpec {
+                name: format!("feature {i}"),
+                refs: vec![("feature", f.xml_id.clone())],
+                ..GateSpec::default()
+            });
+        }
+    }
     let mut envs: BTreeSet<String> = BTreeSet::new();
     for a in g
         .entries
@@ -359,6 +369,38 @@ fn ref_holders(g: &Grammar, kind: &str, id: &str) -> (Vec<u32>, Vec<u32>, Vec<u3
         for (i, p) in g.prules.iter().enumerate() {
             if hit(format!("{p:?}")) {
                 phons.push(i as u32);
+            }
+        }
+    } else if kind == "feature" {
+        // an MPR feature, read through the holders' sets directly (not the index under test)
+        let Some(f) = g
+            .mpr_features
+            .iter()
+            .position(|f| f.xml_id == id)
+            .and_then(|i| pg_grammar::model::MprId::try_from(i).ok())
+        else {
+            return (entries, rules, phons);
+        };
+        let allo = |a: &pg_grammar::model::AffixAllomorphDef| {
+            a.required_mpr.contains(f) || a.excluded_mpr.contains(f) || a.out_mpr.contains(f)
+        };
+        for (i, e) in g.entries.iter().enumerate() {
+            if e.mpr.contains(f) {
+                entries.push(i as u32);
+            }
+        }
+        for (i, r) in g.mrules.iter().enumerate() {
+            let hit = match r {
+                MorphRuleDef::AffixProcess(a) => a.allomorphs.iter().any(allo),
+                MorphRuleDef::Realizational(a) => a.allomorphs.iter().any(allo),
+                MorphRuleDef::Compounding(c) => c.subrules.iter().any(|s| {
+                    s.required_mpr.contains(f)
+                        || s.excluded_mpr.contains(f)
+                        || s.out_mpr.contains(f)
+                }),
+            };
+            if hit {
+                rules.push(i as u32);
             }
         }
     } else {
@@ -566,6 +608,8 @@ struct Tally {
     undecided_queries: u64,
     ref_queries: u64,
     ref_positives: u64,
+    feature_queries: u64,
+    feature_positives: u64,
     projection_skipped: u64,
     misses: Vec<String>,
     disagreements: Vec<String>,
@@ -660,6 +704,7 @@ fn run_gate(fault: MarkFault, mutate: &Mutate, strict: bool) -> Tally {
             let mut mark = resolved.mark;
             mutate(spec, &mut mark);
             t.ref_queries += u64::from(!spec.refs.is_empty());
+            t.feature_queries += u64::from(spec.name.starts_with("feature "));
             let mut referee = Referee::start(Projection::new(c, &mark));
             if gave_up && !strict {
                 referee.ask = None;
@@ -690,6 +735,7 @@ fn run_gate(fault: MarkFault, mutate: &Mutate, strict: bool) -> Tally {
                             t.nonhead_positives += u64::from(truth.compound);
                             t.phon_positives += u64::from(!spec.phon_rules.is_empty());
                             t.ref_positives += u64::from(!spec.refs.is_empty());
+                            t.feature_positives += u64::from(spec.name.starts_with("feature "));
                             if !said {
                                 t.misses.push(format!(
                                     "seed {} query {:?} word {word:?}",
@@ -747,6 +793,8 @@ fn the_marked_screen_misses_nothing_plain_hc_uses_and_equals_the_projection() {
     assert!(t.phon_positives > 0, "no phonological positives: {t:?}");
     assert!(t.ref_queries > 0, "no reference queries: {t:?}");
     assert!(t.ref_positives > 0, "no reference positives: {t:?}");
+    assert!(t.feature_queries >= 2, "too few feature queries: {t:?}");
+    assert!(t.feature_positives > 0, "no feature positives: {t:?}");
 }
 
 fn red(t: &Tally) -> bool {
@@ -787,6 +835,22 @@ fn a_reference_query_that_marks_no_referrer_goes_red() {
         }
     });
     assert!(!t.misses.is_empty(), "{:?}", t.checks);
+}
+
+/// A feature index that skips the entry holders marks the affix rules that require the feature and not the stems that hold it. (Skipping the allomorph holders instead is invisible to words: every word through a requiring suffix has a holding stem, so the entry marks cover it; the mutation case `an_exception_feature_an_affix_requires_marks_the_words_that_use_the_affix` asserts the rule holder by its expansion.)
+#[test]
+fn a_feature_index_that_skips_the_entry_holders_goes_red() {
+    let t = gate(MarkFault::None, &|spec, mark| {
+        if spec.name.starts_with("feature ") {
+            mark.tags
+                .retain(|t| matches!(t.kind(), Ok(TagKind::Rule(_))));
+        }
+    });
+    assert!(
+        t.misses.iter().any(|m| m.contains("\"feature ")),
+        "{:?}",
+        t.misses
+    );
 }
 
 /// A phonological mark is not everything the screen accepts: a rule's layer leaves a real share of the corpus `no`, so marking every word (a mark with no precision) goes red.

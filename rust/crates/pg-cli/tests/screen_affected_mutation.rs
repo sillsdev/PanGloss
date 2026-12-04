@@ -19,8 +19,8 @@ fn g(n: u32) -> String {
 }
 
 /// `phon.fwdata` keeps the `Voicing` rule (`t` becomes `d` after a vowel); `env-only.fwdata` disables it.
-fn base_snapshot(dir: &Path, kind: &str) -> Value {
-    let file = if kind == "phon-rule" {
+fn base_snapshot(dir: &Path, kind: &str, name: &str) -> Value {
+    let file = if kind == "phon-rule" || name.contains("phon-rule") {
         "phon.fwdata"
     } else {
         "env-only.fwdata"
@@ -167,13 +167,26 @@ fn run(dir: &Path, label: &str, snapshot: &Value, case: &Case) -> Run {
     }
 }
 
+/// serde ignores unknown keys, so a misspelled or wrongly cased field of a hand-edited snapshot is silently dropped and the case tests something else; a snapshot must survive a typed round trip unchanged.
+fn assert_keys_survive(case: &Case, label: &str, snapshot: &Value) {
+    let typed: pg_snapshot::Snapshot = serde_json::from_value(snapshot.clone()).unwrap();
+    let back = serde_json::to_value(&typed).unwrap();
+    assert_eq!(
+        &back, snapshot,
+        "{}: the {label} snapshot has a key the snapshot types drop",
+        case.name
+    );
+}
+
 /// Every word whose parse differs between the runs, which must be `maybe` for the query in at least one of them.
 fn check(case: &Case, expect_followed: bool) -> (Run, Run) {
     let dir = tempfile::tempdir().unwrap();
-    let mut before = base_snapshot(dir.path(), case.kind);
+    let mut before = base_snapshot(dir.path(), case.kind, case.name);
     (case.setup)(&mut before);
     let mut after = before.clone();
     (case.edit)(&mut after);
+    assert_keys_survive(case, "before", &before);
+    assert_keys_survive(case, "after", &after);
     let a = run(dir.path(), "before", &before, case);
     let b = run(dir.path(), "after", &after, case);
     let changed: Vec<usize> = (0..case.words.len())
@@ -365,8 +378,8 @@ fn a_natural_class_used_in_a_suffix_environment_is_marked_when_its_members_chang
 fn number_feature_setup(s: &mut Value) {
     let features = json!({"values": [{"feature": g(NUMBER), "value": {"kind": "closed", "value": g(SINGULAR)}}]});
     let mut e = entry(0x300, "t", "suffix", &[], false, Value::Null);
-    e["msas"] = json!([{"kind": "derivational", "guid": g(0x302), "fromPartOfSpeech": g(0xc),
-                         "toPartOfSpeech": g(0xc), "fromFeatures": features}]);
+    e["msas"] = json!([{"kind": "derivational", "guid": g(0x302), "from_part_of_speech": g(0xc),
+                         "to_part_of_speech": g(0xc), "from_features": features}]);
     push_entry(s, e);
     for m in s["lexicon"]["entries"][0]["msas"].as_array_mut().unwrap() {
         m["features"] = features.clone();
@@ -573,4 +586,171 @@ fn adding_the_first_compounding_rule_marks_the_words_the_defaults_lose() {
         ),
         true,
     );
+}
+
+/// The `Voicing` rule names class `V` as its left context, so a class edit changes the words the rule fires on: only the rule's layer carries it, since no entry or allomorph environment names `V` in `phon.fwdata`'s Baseline of these words.
+#[test]
+fn a_natural_class_a_phonological_rule_names_is_marked_through_the_rule() {
+    check(
+        &Case {
+            name: "class-in-phon-rule",
+            kind: "natural-class",
+            id: g(CLASS_V),
+            setup: voicing_setup,
+            // `d` is phoneme 0x1b: `t` no longer voices after the vowel `a`
+            edit: |s| natural_class_phonemes(s, 0x1b),
+            words: &["at", "ad", "ta", "da"],
+        },
+        true,
+    );
+}
+
+const ENV_STEM: u32 = 0x32;
+
+/// A stem `t` that may stand only before `a`, and the suffix `a`: the environment belongs to an entry, not to an affix rule.
+fn stem_environment_setup(s: &mut Value) {
+    add_environment(s, ENV_STEM, "/_a");
+    push_entry(
+        s,
+        entry(0x300, "t", "stem", &[ENV_STEM], false, stem(0x300)),
+    );
+    push_entry(s, entry(0x400, "a", "suffix", &[], false, infl(0x400)));
+}
+
+#[test]
+fn an_environment_on_a_stem_allomorph_is_marked_through_its_entry() {
+    check(
+        &Case {
+            name: "stem-environment",
+            kind: "environment",
+            id: g(ENV_STEM),
+            setup: stem_environment_setup,
+            edit: |s| set_environment(s, ENV_STEM, "/_d"),
+            words: &["ta", "da", "tada"],
+        },
+        true,
+    );
+}
+
+#[test]
+fn a_natural_class_on_a_stem_allomorph_environment_is_marked_through_its_entry() {
+    check(
+        &Case {
+            name: "stem-environment-class",
+            kind: "natural-class",
+            id: g(CLASS_V),
+            setup: |s| {
+                add_environment(s, ENV_STEM, "/_[V]");
+                push_entry(
+                    s,
+                    entry(0x300, "t", "stem", &[ENV_STEM], false, stem(0x300)),
+                );
+                push_entry(s, entry(0x400, "a", "suffix", &[], false, infl(0x400)));
+            },
+            // `d` is phoneme 0x1b: `t` may no longer stand before `a`
+            edit: |s| natural_class_phonemes(s, 0x1b),
+            words: &["ta", "da", "tada"],
+        },
+        true,
+    );
+}
+
+#[test]
+fn deleting_an_environment_object_the_allomorph_names_never_answers_no() {
+    let case = Case {
+        name: "delete-environment",
+        kind: "environment",
+        id: g(ENV_STEM),
+        setup: |s| {
+            stem_environment_setup(s);
+            set_environment(s, ENV_STEM, "/_d");
+        },
+        edit: |s| {
+            s["phonology"]["environments"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|e| e["guid"] != json!(g(ENV_STEM)));
+        },
+        words: &["ta", "da", "tada"],
+    };
+    let (a, b) = check(&case, true);
+    // `ta` gains its parse once the dangling environment stops restricting `t`; the after run's own answer for it must not be `no`
+    assert_ne!(a.parses[0], b.parses[0], "{}", case.name);
+    let after = b.rows[0]["queries"]["q"].as_str().unwrap();
+    assert_ne!(after, "no", "after run: {}", b.summary["queries"]["q"]);
+}
+
+const MPR: u32 = 0x60;
+
+/// A derivational suffix `t` that requires the exception feature `F` of its stem, which no stem has: `dat` parses only once the feature is deleted from the registry and the requirement with it.
+fn mpr_setup(s: &mut Value) {
+    s["morphology"]["exceptionFeatures"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"guid": g(MPR), "name": "F", "abbreviation": "F"}));
+    let mut e = entry(0x300, "t", "suffix", &[], false, Value::Null);
+    e["msas"] = json!([{"kind": "derivational", "guid": g(0x302), "from_part_of_speech": g(0xc),
+                         "to_part_of_speech": g(0xc), "from_exception_features": [g(MPR)]}]);
+    push_entry(s, e);
+}
+
+/// Deleting the feature leaves the suffix's reference dangling, so the after run refuses and covers the gained parse; the Baseline mark is exercised by the next test.
+#[test]
+fn deleting_an_exception_feature_an_affix_requires_refuses_the_after_run() {
+    let (a, b) = check(
+        &Case {
+            name: "mpr-affix",
+            kind: "feature",
+            id: g(MPR),
+            setup: mpr_setup,
+            edit: |s| {
+                s["morphology"]["exceptionFeatures"]
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|f| f["guid"] != json!(g(MPR)));
+            },
+            words: &["dat", "da", "tada"],
+        },
+        true,
+    );
+    assert_eq!(a.summary["queries"]["q"]["status"], "followed");
+    assert_eq!(
+        b.summary["queries"]["q"]["code"], "mark.reference-unresolved",
+        "{}",
+        b.summary["queries"]["q"]
+    );
+    assert_eq!(b.rows[0]["queries"]["q"], "undecided");
+}
+
+/// With a stem that holds `F`, `dat` parses through the suffix that requires it, so the suffix rule (the holder in `mpr_referrers`) must be among the marks.
+#[test]
+fn an_exception_feature_an_affix_requires_marks_the_words_that_use_the_affix() {
+    let case = Case {
+        name: "mpr-holder",
+        kind: "feature",
+        id: g(MPR),
+        setup: |s| {
+            mpr_setup(s);
+            for m in s["lexicon"]["entries"][0]["msas"].as_array_mut().unwrap() {
+                m["exception_features"] = json!([g(MPR)]);
+            }
+        },
+        edit: |_| {},
+        words: &["dat", "da", "tada"],
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut snapshot = base_snapshot(dir.path(), case.kind, case.name);
+    (case.setup)(&mut snapshot);
+    assert_keys_survive(&case, "before", &snapshot);
+    let run = run(dir.path(), "before", &snapshot, &case);
+    assert!(run.parses[0].contains("da+"), "{:?}", run.parses);
+    let answers: Vec<&str> = run
+        .rows
+        .iter()
+        .map(|r| r["queries"]["q"].as_str().unwrap())
+        .collect();
+    // every word has the holding stem `da`; the suffix rule is the second holder, which only the expansion shows
+    assert_eq!(answers, ["maybe", "maybe", "maybe"]);
+    let expands = &run.summary["queries"]["q"]["expands"];
+    assert_eq!(expands["rules"], 1, "{expands}");
 }
