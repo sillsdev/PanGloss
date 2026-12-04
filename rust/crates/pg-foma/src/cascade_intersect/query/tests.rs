@@ -1311,3 +1311,258 @@ mod non_head_sets {
         assert!(entries_of(&g, id).contains(&(stem as u32)));
     }
 }
+
+mod head_classes {
+    use super::*;
+    use crate::cascade_intersect::head_class::HeadClasses;
+    use pg_featstruct::{FeatId, FeatureStructBuilder, FeatureValue, SymbolBits};
+    use pg_grammar::model::{RealizationalRuleDef, SynFeature, SynFeatureKind};
+
+    /// A feature `A` with values `x` (bit 0) and `y` (bit 1).
+    fn feature_a(g: &mut Grammar) -> FeatId {
+        g.syn_features.features.push(SynFeature {
+            xml_id: "syn-a".to_string(),
+            name: "A".to_string(),
+            kind: SynFeatureKind::Symbolic {
+                symbols: vec![
+                    ("syn-ax".to_string(), "x".to_string()),
+                    ("syn-ay".to_string(), "y".to_string()),
+                ],
+                default_symbol: None,
+            },
+        });
+        FeatId((g.syn_features.features.len() - 1) as u16)
+    }
+
+    fn fs_of(g: &mut Grammar, feat: FeatId, bits: u32) -> pg_featstruct::FsId {
+        let mut b = FeatureStructBuilder::new();
+        b.add(feat, FeatureValue::Symbolic(SymbolBits(u64::from(bits))));
+        g.fs_interner.intern(b.build())
+    }
+
+    fn compound_index(g: &Grammar) -> usize {
+        g.mrules
+            .iter()
+            .position(|r| matches!(r, MorphRuleDef::Compounding(_)))
+            .unwrap()
+    }
+
+    fn suffix_index(g: &Grammar) -> usize {
+        g.mrules
+            .iter()
+            .position(|r| matches!(r, MorphRuleDef::AffixProcess(_)))
+            .unwrap()
+    }
+
+    /// Every entry holds `A=y`; the first compounding rule needs `A=x` of its head; the suffix needs `A=y` and writes `out`.
+    fn setup(out_x: bool, realizational: bool) -> (Grammar, usize) {
+        let mut g = grammar(true);
+        let a = feature_a(&mut g);
+        let (x, y, empty) = (
+            fs_of(&mut g, a, 1),
+            fs_of(&mut g, a, 2),
+            g.fs_interner
+                .intern(pg_featstruct::FeatureStruct::default()),
+        );
+        for e in &mut g.entries {
+            e.syn_fs = y;
+        }
+        let c = compound_index(&g);
+        let MorphRuleDef::Compounding(r) = &mut g.mrules[c] else {
+            panic!()
+        };
+        r.head_required_syn_fs = x;
+        let out = if out_x { x } else { empty };
+        let s = suffix_index(&g);
+        if realizational {
+            let MorphRuleDef::AffixProcess(a) = &mut g.mrules[s] else {
+                panic!()
+            };
+            let moved = RealizationalRuleDef {
+                morpheme: a.morpheme,
+                name: a.name.clone(),
+                blockable: a.blockable,
+                required_syn_fs: y,
+                real_fs: out,
+                allomorphs: std::mem::take(&mut a.allomorphs),
+            };
+            g.mrules[s] = MorphRuleDef::Realizational(moved);
+        } else {
+            let MorphRuleDef::AffixProcess(a) = &mut g.mrules[s] else {
+                panic!()
+            };
+            a.required_syn_fs = y;
+            a.out_syn_fs = out;
+        }
+        (g, c)
+    }
+
+    #[test]
+    fn a_root_that_cannot_reach_the_head_requirement_is_left_out() {
+        let (g, c) = setup(false, false);
+        let keep = HeadClasses::build(&g)
+            .keep(&[c as u32])
+            .expect("every root is excluded");
+        assert!(keep.iter().all(|k| !k));
+    }
+
+    #[test]
+    fn an_affix_that_writes_the_required_value_bridges_the_category() {
+        let (g, c) = setup(true, false);
+        assert_eq!(HeadClasses::build(&g).keep(&[c as u32]), None);
+    }
+
+    #[test]
+    fn a_realizational_rule_bridges_through_its_real_fs() {
+        let (g, c) = setup(true, true);
+        assert_eq!(HeadClasses::build(&g).keep(&[c as u32]), None);
+        let (g, c) = setup(false, true);
+        assert!(HeadClasses::build(&g).keep(&[c as u32]).is_some());
+    }
+
+    /// The first (endocentric) and last (exocentric) compounding rules, by `mrules` index.
+    fn both_compounds(g: &Grammar) -> (usize, usize) {
+        let v: Vec<usize> = g
+            .mrules
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| matches!(r, MorphRuleDef::Compounding(_)))
+            .map(|(i, _)| i)
+            .collect();
+        assert!(v.len() >= 2, "the fixture authors two compounding rules");
+        (v[0], v[v.len() - 1])
+    }
+
+    #[test]
+    fn an_exocentric_out_feeds_a_second_compound_rule() {
+        // Roots hold A=y; the second rule needs A=y and writes A=x, which the first needs.
+        let (mut g, _) = setup(false, false);
+        let a = FeatId((g.syn_features.features.len() - 1) as u16);
+        let (x, y) = (fs_of(&mut g, a, 1), fs_of(&mut g, a, 2));
+        let (first, second) = both_compounds(&g);
+        let MorphRuleDef::Compounding(r) = &mut g.mrules[first] else {
+            panic!()
+        };
+        r.head_required_syn_fs = x;
+        let MorphRuleDef::Compounding(r) = &mut g.mrules[second] else {
+            panic!()
+        };
+        r.head_required_syn_fs = y;
+        r.out_syn_fs = x;
+        let classes = HeadClasses::build(&g);
+        assert_eq!(classes.keep(&[first as u32]), None);
+        assert_eq!(classes.keep(&[second as u32]), None);
+        // Without the bridge no root reaches A=x.
+        let MorphRuleDef::Compounding(r) = &mut g.mrules[second] else {
+            panic!()
+        };
+        r.out_syn_fs = g
+            .fs_interner
+            .intern(pg_featstruct::FeatureStruct::default());
+        let keep = HeadClasses::build(&g)
+            .keep(&[first as u32])
+            .expect("no root reaches A=x");
+        assert!(keep.iter().all(|k| !k));
+    }
+
+    #[test]
+    fn an_entry_with_no_category_heads_every_rule() {
+        let (mut g, c) = setup(false, false);
+        let empty = g
+            .fs_interner
+            .intern(pg_featstruct::FeatureStruct::default());
+        g.entries[0].syn_fs = empty;
+        let keep = HeadClasses::build(&g)
+            .keep(&[c as u32])
+            .expect("the other roots are excluded");
+        assert!(keep[0], "the no-POS entry heads the rule");
+        assert!(keep[1..].iter().all(|k| !k));
+    }
+
+    #[test]
+    fn a_closure_past_the_cap_admits_every_rule_and_is_counted() {
+        let (g, c) = setup(true, false);
+        let capped = HeadClasses::build_capped(&g, 1);
+        assert!(capped.cap_fallbacks() > 0);
+        assert_eq!(capped.keep(&[c as u32]), None);
+        let (g, _) = setup(true, false);
+        assert_eq!(HeadClasses::build(&g).cap_fallbacks(), 0);
+    }
+
+    #[test]
+    fn a_gate_feature_is_refused_only_while_the_restriction_excludes_roots() {
+        let (g, _) = setup(false, false);
+        for id in ["syn-a", "syn-ax"] {
+            let q = one(&g, "feature", Some(id), false);
+            assert_eq!(
+                (q.status, q.code),
+                (MemberStatus::Refused, Some(UNFOLLOWABLE_CATEGORY_TRACK)),
+                "{id}"
+            );
+        }
+        // a trivial partition (the bridge reaches every root) is as wide as before: followable
+        let (g, _) = setup(true, false);
+        assert_eq!(
+            one(&g, "feature", Some("syn-a"), false).status,
+            MemberStatus::Followed
+        );
+        // a feature no requirement names, only an `out` writes, stays followable even while roots are excluded
+        let (mut g, _) = setup(false, false);
+        g.syn_features.features.push(SynFeature {
+            xml_id: "syn-b".to_string(),
+            name: "B".to_string(),
+            kind: SynFeatureKind::Symbolic {
+                symbols: vec![("syn-bx".to_string(), "x".to_string())],
+                default_symbol: None,
+            },
+        });
+        let b = FeatId((g.syn_features.features.len() - 1) as u16);
+        let out = fs_of(&mut g, b, 1);
+        let s = suffix_index(&g);
+        let MorphRuleDef::AffixProcess(a) = &mut g.mrules[s] else {
+            panic!()
+        };
+        a.out_syn_fs = out;
+        assert_eq!(
+            one(&g, "feature", Some("syn-b"), false).status,
+            MemberStatus::Followed
+        );
+    }
+
+    #[test]
+    fn a_compound_query_with_other_members_splits_and_a_pure_one_does_not() {
+        let (g, _) = setup(false, false);
+        let compound = resolved_all(&g, &[("compound-rule", "compound-endo")]);
+        let head = compound.head.as_ref().expect("roots are excluded");
+        assert!(head.other.is_none());
+        assert!(head.excluded > 0);
+        let mixed = resolved_all(
+            &g,
+            &[("compound-rule", "compound-endo"), ("root", STEM_ENTRY)],
+        );
+        let head = mixed.head.as_ref().expect("roots are excluded");
+        assert!(
+            head.other.is_some(),
+            "the root member runs on the full stack"
+        );
+        let (g, _) = setup(true, false);
+        assert!(resolved_all(&g, &[("compound-rule", "compound-endo")])
+            .head
+            .is_none());
+    }
+
+    fn resolved_all(g: &Grammar, members: &[(&str, &str)]) -> ResolvedQuery {
+        let spec = QuerySpec {
+            name: "q".to_string(),
+            objects: members
+                .iter()
+                .map(|(k, i)| QueryObject {
+                    kind: (*k).to_string(),
+                    id: Some((*i).to_string()),
+                    may_be_absent: false,
+                })
+                .collect(),
+        };
+        resolve(g, &[], &spec)
+    }
+}

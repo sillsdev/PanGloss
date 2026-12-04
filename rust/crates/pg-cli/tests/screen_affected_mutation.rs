@@ -1508,3 +1508,232 @@ fn a_queried_infix_pass_beside_an_unqueried_one_stays_marked() {
         words: &["da", "dta", "dat", "tda", "dtat"],
     });
 }
+
+// The compound head side (#832): a compound-rule query keeps only the roots that can head the rule, so every edit that lets a root head it (or stops it) must still mark the word.
+
+const SUFFIX_T: u32 = 0x300;
+const PLURAL: u32 = 0x09;
+
+/// An endocentric rule with the head on the right that needs category `0xc` of its head. The roots `ba` and `ka` (that category) and `na` (another); `defaults` are off.
+fn head_setup(s: &mut Value) {
+    s["morphology"]["partsOfSpeech"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"guid": g(OTHER_POS), "name": "Other", "abbreviation": "oth"}));
+    for (n, form, pos) in [
+        (0x500, "ba", 0xc),
+        (0x510, "na", OTHER_POS),
+        (0x520, "ka", 0xc),
+    ] {
+        push_entry(
+            s,
+            entry(n, form, "stem", &[], false, stem_in(n, Some(pos), None)),
+        );
+    }
+    s["morphology"]["parserParameters"]["noDefaultCompounding"] = json!(true);
+    s["morphology"]["compoundRules"] = json!([{
+        "kind": "endocentric", "guid": g(ENDO_RULE), "name": "Endo", "disabled": false,
+        "head_last": true, "left": {}, "right": {"partOfSpeech": g(0xc)}, "overriding": {},
+    }]);
+}
+
+/// A derivational suffix `t` that turns the other category into the one the rule's head needs, so `na` + `t` is a head.
+fn bridge_setup(s: &mut Value) {
+    head_setup(s);
+    push_entry(s, bridge_entry(None));
+}
+
+fn bridge_entry(from_features: Option<Value>) -> Value {
+    let mut m = json!({"kind": "derivational", "guid": g(SUFFIX_T + 2), "from_part_of_speech": g(OTHER_POS),
+                       "to_part_of_speech": g(0xc)});
+    if let Some(f) = from_features {
+        m["from_features"] = f;
+    }
+    entry(SUFFIX_T, "t", "suffix", &[], false, m)
+}
+
+fn head_case(
+    name: &'static str,
+    setup: fn(&mut Value),
+    edit: fn(&mut Value),
+    words: &'static [&'static str],
+) -> Case {
+    Case {
+        name,
+        kind: "compound-rule",
+        id: g(ENDO_RULE),
+        setup,
+        edit,
+        words,
+    }
+}
+
+/// Only roots of the head category head the rule: `bana` (head `na`) has no compound parse and answers `no`, while `baka` and `naka` (any non-head) stay `maybe`.
+#[test]
+fn a_compound_query_leaves_out_words_whose_head_root_fails_the_rules_head_category() {
+    let rows = baseline_answers(&head_case(
+        "head-filter",
+        head_setup,
+        |_| {},
+        &["baka", "naka", "bana"],
+    ));
+    assert_eq!(answer(&rows, "baka"), "maybe", "{rows:?}");
+    assert_eq!(answer(&rows, "naka"), "maybe", "{rows:?}");
+    assert_eq!(answer(&rows, "bana"), "no", "{rows:?}");
+}
+
+/// A root edited into the head category: `bana` gains its parse in the after run, where `na` heads the rule.
+#[test]
+fn editing_a_head_roots_category_marks_the_word_it_now_compounds_into() {
+    check(
+        &head_case(
+            "edit-head-root-category",
+            head_setup,
+            |s| {
+                for e in s["lexicon"]["entries"].as_array_mut().unwrap() {
+                    if e["guid"] == json!(g(0x510)) {
+                        e["msas"][0]["part_of_speech"] = json!(g(0xc));
+                    }
+                }
+            },
+            &["baka", "bana", "naka"],
+        ),
+        true,
+    );
+}
+
+/// The rule's head requirement moves to the other category: `bana` gains a parse and `baka` loses it, each `maybe` in the run that has it.
+#[test]
+fn editing_a_compound_rules_head_category_marks_the_words_that_gain_and_lose() {
+    check(
+        &head_case(
+            "edit-head-category",
+            head_setup,
+            |s| {
+                s["morphology"]["compoundRules"][0]["right"] = json!({"partOfSpeech": g(OTHER_POS)})
+            },
+            &["baka", "bana", "naka"],
+        ),
+        true,
+    );
+}
+
+/// A derivational suffix changes the category of the head before the rule applies, so `na` + `t` heads it: `banat` is `maybe` in the run that has the suffix.
+#[test]
+fn an_affix_that_bridges_to_the_head_category_keeps_its_root_in_the_restricted_lexicon() {
+    let rows = baseline_answers(&head_case(
+        "bridge",
+        bridge_setup,
+        |_| {},
+        &["banat", "bana", "baka"],
+    ));
+    assert_eq!(answer(&rows, "banat"), "maybe", "{rows:?}");
+    // the class is per root: `na` heads the rule only through `t`, but the screen does not track that
+    assert_eq!(answer(&rows, "bana"), "maybe", "{rows:?}");
+    check(
+        &head_case(
+            "delete-bridge",
+            bridge_setup,
+            |s| {
+                s["lexicon"]["entries"]
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|e| e["guid"] != json!(g(SUFFIX_T)));
+            },
+            &["banat", "bana", "baka"],
+        ),
+        true,
+    );
+}
+
+fn number_value(value: u32) -> Value {
+    json!({"values": [{"feature": g(NUMBER), "value": {"kind": "closed", "value": g(value)}}]})
+}
+
+/// The bridging suffix needs `Number=singular` of its stem and `na` carries `plural`, so `na` + `t` has no parse until the feature (and every reference to it) is deleted.
+fn gated_bridge_setup(s: &mut Value) {
+    head_setup(s);
+    push_entry(s, bridge_entry(Some(number_value(SINGULAR))));
+    for e in s["lexicon"]["entries"].as_array_mut().unwrap() {
+        if e["guid"] == json!(g(0x510)) {
+            e["msas"][0]["features"] = number_value(PLURAL);
+        }
+    }
+}
+
+fn delete_number(s: &mut Value) {
+    s["featureSystems"]["morphosyntactic"]["closedFeatures"] = json!([]);
+    for e in s["lexicon"]["entries"].as_array_mut().unwrap() {
+        for m in e["msas"].as_array_mut().unwrap() {
+            let m = m.as_object_mut().unwrap();
+            m.remove("features");
+            m.remove("from_features");
+        }
+    }
+}
+
+/// Deleting the feature a bridging affix requires frees `na`: `banat` gains its parse and the rule's query marks it in the after run.
+#[test]
+fn deleting_a_gate_feature_marks_the_word_the_freed_root_now_compounds_into() {
+    check(
+        &head_case(
+            "gate-feature-delete",
+            gated_bridge_setup,
+            delete_number,
+            &["banat", "baka", "bana"],
+        ),
+        true,
+    );
+}
+
+/// Adding the requirement and the conflicting value takes `banat` away: the Baseline, whose `na` is unconstrained, marks it.
+#[test]
+fn adding_a_gate_feature_marks_the_word_it_takes_away() {
+    check(
+        &head_case(
+            "gate-feature-add",
+            bridge_setup,
+            |s| {
+                for e in s["lexicon"]["entries"].as_array_mut().unwrap() {
+                    if e["guid"] == json!(g(SUFFIX_T)) {
+                        e["msas"][0]["from_features"] = number_value(SINGULAR);
+                    }
+                    if e["guid"] == json!(g(0x510)) {
+                        e["msas"][0]["features"] = number_value(PLURAL);
+                    }
+                }
+            },
+            &["banat", "baka", "bana"],
+        ),
+        true,
+    );
+}
+
+/// One query naming the rule and a root: the rule's part runs on the restricted stack, the root's on the full one, and a word is `maybe` if either says so. `bana` has no compound parse, yet it uses root `na`.
+#[test]
+fn a_mixed_query_answers_maybe_when_the_non_compound_member_marks_the_word() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = base_snapshot(dir.path(), "compound-rule", "mixed");
+    head_setup(&mut s);
+    let words = ["baka", "bana", "ba"];
+    let (rows, summary) = screen_objects(
+        &s,
+        json!([{"kind": "compound-rule", "id": g(ENDO_RULE)}, {"kind": "root", "id": g(0x510)}]),
+        &words,
+    );
+    let q: Vec<&str> = rows
+        .iter()
+        .map(|r| r["queries"]["q"].as_str().unwrap())
+        .collect();
+    assert_eq!(q, ["maybe", "maybe", "no"], "{summary}");
+    let (rows, _) = screen_objects(
+        &s,
+        json!([{"kind": "compound-rule", "id": g(ENDO_RULE)}]),
+        &words,
+    );
+    let q: Vec<&str> = rows
+        .iter()
+        .map(|r| r["queries"]["q"].as_str().unwrap())
+        .collect();
+    assert_eq!(q, ["maybe", "no", "no"]);
+}

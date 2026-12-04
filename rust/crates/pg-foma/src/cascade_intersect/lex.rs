@@ -35,6 +35,17 @@ pub fn build_lex(
     universe: u32,
     meter: &mut BuildMeter,
 ) -> Result<LexBuilt, BuildError> {
+    build_lex_of(g, universe, None, meter)
+}
+
+/// `Lex` holding only the entries `keep` marks (a compound-rule query's head roots, #832); the
+/// accounting set then lists only what was built.
+pub fn build_lex_of(
+    g: &Grammar,
+    universe: u32,
+    keep: Option<&[bool]>,
+    meter: &mut BuildMeter,
+) -> Result<LexBuilt, BuildError> {
     let mut b = NfaBuilder::new("Lex", universe, meter);
     let start = b.add_state(false)?;
     b.set_start(start);
@@ -42,6 +53,9 @@ pub fn build_lex(
     let mut children: HashMap<(u32, u32), u32> = HashMap::new();
     let mut allomorphs = BTreeSet::new();
     for (ei, entry) in g.entries.iter().enumerate() {
+        if keep.is_some_and(|k| !k[ei]) {
+            continue;
+        }
         let stratum = g.morphemes[entry.morpheme.0 as usize].stratum;
         let table = &g.char_tables[g.strata[stratum.0 as usize].table.0 as usize];
         for (ai, allo) in entry.allomorphs.iter().enumerate() {

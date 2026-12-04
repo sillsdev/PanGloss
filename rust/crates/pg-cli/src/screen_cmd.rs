@@ -7,13 +7,14 @@ use std::path::Path;
 use std::time::Instant;
 
 use pg_foma::cascade_intersect::query::{resolve, MemberStatus, QuerySpec, ResolvedQuery};
-use pg_foma::cascade_intersect::{build_cascade, BuildError};
+use pg_foma::cascade_intersect::{build_cascade, head_class, BuildError};
 use pg_foma::env_witness::WitnessIndex;
 use pg_foma_runtime::cascade::analyzer::CascadeAnalyzer;
 use pg_foma_runtime::cascade::layer::{ReduceCaps, ScreenLayers};
 use pg_foma_runtime::cascade::screen::{Screen, ScreenCaps, ScreenReason, Screened};
 use pg_foma_runtime::cascade::BuildMeter;
-use pg_foma_runtime::cascade::{with_query_screen, QueryCaps};
+use pg_foma_runtime::cascade::NfaLayer;
+use pg_foma_runtime::cascade::{with_query_screen, MarkSpec, QueryAnswer, QueryCaps};
 use pg_grammar::model::Grammar;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -336,6 +337,7 @@ fn run_queries(
                 carriers: 0,
                 stats: None,
                 env_gate: None,
+                head: None,
             };
             if let Some(code) = query.code {
                 return uniform(query, Some(code), Cell::Undecided, Some(code), reasons);
@@ -418,41 +420,92 @@ fn run_queries(
                 )),
             };
             let started = Instant::now();
-            let (cells, build_seconds, run_seconds, carriers, stats) = if needs.iter().any(|n| *n) {
-                with_query_screen(
-                    &analyzer.layers().layers,
-                    &query.mark,
-                    QueryCaps::default(),
-                    |screen| {
-                        let build_seconds = started.elapsed().as_secs_f64();
+            let (cells, build_seconds, run_seconds, carriers, stats, head_json) = if needs
+                .iter()
+                .any(|n| *n)
+            {
+                // A compound-rule query runs its compounding rules on a stack whose `Lex` holds only the roots that can head them (#832).
+                let full = &analyzer.layers().layers;
+                let restricted = query
+                    .head
+                    .as_ref()
+                    .and_then(|h| head_class::restricted_layers(grammar, full, &h.keep));
+                let passes: Vec<(&[NfaLayer], &MarkSpec)> = match (&query.head, &restricted) {
+                    (Some(h), Some(stack)) => {
+                        let mut v: Vec<(&[NfaLayer], &MarkSpec)> =
+                            vec![(stack.as_slice(), &h.compound)];
+                        if let Some(o) = &h.other {
+                            v.push((full.as_slice(), o));
+                        }
+                        v
+                    }
+                    _ => vec![(full.as_slice(), &query.mark)],
+                };
+                let mut answers: Vec<Option<QueryAnswer>> = vec![None; tokenized.len()];
+                let (mut run_seconds, mut carriers) = (0.0, 0);
+                let mut sum = (0usize, 0usize, 0u64);
+                let mut pass_counts = Vec::new();
+                for (layers, mark) in &passes {
+                    let counts = with_query_screen(layers, mark, QueryCaps::default(), |screen| {
                         let run_started = Instant::now();
-                        let cells: Vec<(Cell, Option<u32>)> = tokenized
-                            .iter()
-                            .enumerate()
-                            .map(|(i, t)| match (fixed(t, reasons), t) {
-                                (Some(cell), _) => cell,
-                                (None, Some(Tokenized::Tokens(tokens))) if needs[i] => {
-                                    screen_query::cell_of(screen.answer(tokens), reasons)
+                        let mut counts = [0u64; 3];
+                        for (i, t) in tokenized.iter().enumerate() {
+                            if let (None, Some(Tokenized::Tokens(tokens))) = (fixed(t, reasons), t)
+                            {
+                                if needs[i] {
+                                    let a = screen.answer(tokens);
+                                    counts[match a {
+                                        QueryAnswer::Maybe => 0,
+                                        QueryAnswer::No => 1,
+                                        QueryAnswer::Undecided(_) => 2,
+                                    }] += 1;
+                                    answers[i] = Some(match answers[i] {
+                                        Some(prev) => prev.or(a),
+                                        None => a,
+                                    });
                                 }
-                                (None, _) => (Cell::No, None),
-                            })
-                            .collect();
+                            }
+                        }
                         let stats = screen.stats();
-                        (
-                            cells,
-                            build_seconds,
-                            run_started.elapsed().as_secs_f64(),
-                            screen.carriers(),
-                            Some((stats.dstates, stats.tuples, stats.bytes)),
-                        )
-                    },
-                )
+                        run_seconds += run_started.elapsed().as_secs_f64();
+                        carriers += screen.carriers();
+                        sum.0 += stats.dstates;
+                        sum.1 += stats.tuples;
+                        sum.2 += stats.bytes;
+                        counts
+                    });
+                    pass_counts.push(counts);
+                }
+                let build_seconds = started.elapsed().as_secs_f64() - run_seconds;
+                let cells: Vec<(Cell, Option<u32>)> = tokenized
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| match (fixed(t, reasons), t) {
+                        (Some(cell), _) => cell,
+                        (None, Some(Tokenized::Tokens(_))) if needs[i] => {
+                            screen_query::cell_of(answers[i].expect("a screened word has an answer"), reasons)
+                        }
+                        (None, _) => (Cell::No, None),
+                    })
+                    .collect();
+                let head_json = query.head.as_ref().map(|h| {
+                    let named = |c: &[u64; 3]| json!({"maybe": c[0], "no": c[1], "undecided": c[2]});
+                    json!({
+                        "status": if restricted.is_some() { "restricted" } else { "wide" },
+                        "keptRoots": h.keep.len() - h.excluded,
+                        "excludedRoots": h.excluded,
+                        "closureCapFallbacks": h.cap_fallbacks,
+                        "compound": pass_counts.first().map(named),
+                        "other": if restricted.is_some() { pass_counts.get(1).map(named) } else { None },
+                    })
+                });
+                (cells, build_seconds, run_seconds, carriers, Some(sum), head_json)
             } else {
                 let cells = tokenized
                     .iter()
                     .map(|t| fixed(t, reasons).unwrap_or((Cell::No, None)))
                     .collect();
-                (cells, 0.0, started.elapsed().as_secs_f64(), 0, None)
+                (cells, 0.0, started.elapsed().as_secs_f64(), 0, None, None)
             };
             QueryRun {
                 name: spec.name.clone(),
@@ -464,6 +517,7 @@ fn run_queries(
                 carriers,
                 stats,
                 env_gate,
+                head: head_json,
             }
         })
         .collect()

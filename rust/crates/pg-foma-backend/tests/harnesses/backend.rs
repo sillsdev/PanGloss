@@ -49,6 +49,8 @@ mod cascade_fuzz_gate;
 mod cascade_phon_edit_differential;
 #[path = "../cascade_query_gate.rs"]
 mod cascade_query_gate;
+#[path = "../cascade_query_head_conformance_sweep.rs"]
+mod cascade_query_head_conformance_sweep;
 #[path = "../cascade_screen_agreement.rs"]
 mod cascade_screen_agreement;
 #[path = "../cascade_screen_conformance_gate.rs"]

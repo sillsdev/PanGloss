@@ -82,6 +82,7 @@ function Get-TestSourceCrateSpecs {
             'cascade_fuzz_gate.rs'
             'cascade_phon_edit_differential.rs'
             'cascade_query_gate.rs'
+            'cascade_query_head_conformance_sweep.rs'
             'cascade_screen_agreement.rs'
             'cascade_screen_conformance_gate.rs'
             'cascade_sena_recall.rs'

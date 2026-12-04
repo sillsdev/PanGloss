@@ -121,6 +121,26 @@ with a default value. A class or MPR feature that a phonological rule also names
   the cascade keeps only the roots whose features unify with that requirement, so deleting the feature gives the
   rule roots the Baseline run has no path for. A rule's non-head exception features are not tested at all, so
   following one still reaches every root the rule could take.
+- A syntactic feature that some requirement checks (an affix or realizational rule's required structure, or a
+  compounding rule's head requirement) is `mark.unfollowable.category-track`, but only in a run where the head
+  restriction below excludes roots: deleting it widens which roots can head a rule, which the restricted run has no
+  path for. `out`-only and entry-only features stay followable.
+
+### Compound heads
+
+A query that marks a compounding rule runs that rule on a stack whose `Lex` holds only the roots that can head it;
+the plain screen and every other query use the full `Lex`. A root can head a rule when some feature structure it
+reaches by synthesis satisfies the rule's head requirement. The reach is the closure of the root's own structure under
+every affix, realizational (`real_fs`) and compounding rule (a rule applies when its requirement unifies, then
+`priority_union(unify(requirement, f), out)`), ignoring order, strata and counts, and projected onto the features some
+requirement checks. A start whose closure passes 4096 structures admits every rule and is counted in `closureCapFallbacks`.
+When every root can head the rule (default compounding, or no head requirement) the query is unchanged.
+
+A query with other members runs as two parts: the compounding rules on the restricted stack, everything else on the
+full one. The answer is `maybe` if either part says `maybe`, `no` only if both say `no`, and otherwise `undecided`
+(with the reason of the undecided part). The query's summary gains `headRoots`: `status` (`restricted`, or `wide` when
+the restricted `Lex` could not be built and the full one was used), `keptRoots`, `excludedRoots`,
+`closureCapFallbacks`, and each part's `maybe`, `no` and `undecided` counts.
 
 The index is gated against changed parses (ADR 0017), not yet on every holder. `screen_affected_mutation.rs` edits or deletes an object, parses both corpora and requires every changed word to be `maybe` or `undecided` in one run (it also fails when a hand-edited snapshot has a key the snapshot types drop). It covers a class (affix and stem environments, a phonological rule), an environment (affix, stem, deleted), a syntactic feature on a derivational suffix and an exception feature (deletion refuses the after run; the holder mark is tested positively). `cascade_query_gate` asks class, environment and MPR-feature queries against plain HermitCrab, and plants a no-referrer defect and a feature-specific one.
 

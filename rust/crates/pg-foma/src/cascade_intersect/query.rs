@@ -15,6 +15,8 @@ use pg_foma_runtime::cascade::{MarkSpec, Tag};
 use pg_grammar::model::{Grammar, MorphRuleDef, PhonRuleDef};
 use pg_snapshot::FwClass;
 
+use super::head_class::HeadClasses;
+
 /// Why a rule that exists has no marked layer; the code every word of the query then carries.
 pub const PHONOLOGY_NOT_MODELLED: &str = "construct.phonology-rule-not-modelled";
 
@@ -67,6 +69,7 @@ pub const REFERENCE_UNRESOLVED: &str = "mark.reference-unresolved";
 const UNFOLLOWABLE_ALPHABET: &str = "mark.unfollowable.alphabet";
 const UNFOLLOWABLE_CATEGORY: &str = "mark.unfollowable.category";
 const UNFOLLOWABLE_NON_HEAD: &str = "mark.unfollowable.non-head-restriction";
+const UNFOLLOWABLE_CATEGORY_TRACK: &str = "mark.unfollowable.category-track";
 const UNFOLLOWABLE_TEMPLATE: &str = "mark.unfollowable.template-structure";
 
 fn unfollowable_code(kind: &str) -> Option<&'static str> {
@@ -176,6 +179,24 @@ pub struct ResolvedQuery {
     pub env_gate: Option<env_gate::EnvGate>,
     /// Why an environment query that was followed cannot use the gate.
     pub env_gate_wide: Option<&'static str>,
+    /// Set when the query marks compounding rules and some roots cannot head any of them (#832).
+    pub head: Option<HeadSplit>,
+}
+
+/// A followed query split in two: its compounding rules, marked in a stack whose `Lex` holds only the
+/// roots that can head one of them, and everything else, marked on the full stack. A word is `maybe`
+/// if either says `maybe`, `no` only if both say `no`, and otherwise `undecided`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeadSplit {
+    /// The compounding rules' tags, run on the restricted stack.
+    pub compound: MarkSpec,
+    /// The rest of the query, run on the full stack; `None` when the query marks only compounding rules.
+    pub other: Option<MarkSpec>,
+    /// The roots kept in `Lex`, by entry index.
+    pub keep: Vec<bool>,
+    pub excluded: usize,
+    /// Starts whose closure passed the cap and admit every rule.
+    pub cap_fallbacks: usize,
 }
 
 fn entry_key(e: &pg_grammar::model::LexEntryDef) -> &str {
@@ -331,6 +352,7 @@ fn follow_reference(
     g: &Grammar,
     kind: &str,
     id: &str,
+    classes: &std::cell::OnceCell<HeadClasses>,
 ) -> Result<(follow::Referrers, usize), &'static str> {
     use follow::FeatureKind;
     if follow::references_may_be_lost(g) {
@@ -370,6 +392,14 @@ fn follow_reference(
                 if follow::non_head_names(g, feat) {
                     return Err(UNFOLLOWABLE_NON_HEAD);
                 }
+                // A feature a requirement checks decides which roots head a compound rule; where the head restriction drops roots, deleting it widens the head classes unseen by the Baseline.
+                if follow::gate_names(g, feat)
+                    && classes
+                        .get_or_init(|| HeadClasses::build(g))
+                        .excludes_roots()
+                {
+                    return Err(UNFOLLOWABLE_CATEGORY_TRACK);
+                }
                 (follow::syntactic_referrers(g, feat), 1)
             }
         },
@@ -404,6 +434,8 @@ fn report(
 
 /// Resolves `spec` against the grammar and the phonology layers its cascade placed.
 pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> ResolvedQuery {
+    // Built at most once per resolve, by whichever of the feature refusal or the head split needs it first.
+    let classes = std::cell::OnceCell::new();
     let mut mark = MarkSpec::default();
     let mut undecided = None;
     let mut members = Vec::new();
@@ -440,7 +472,7 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
         let mut found: Option<usize> = None;
         match (kind, id) {
             (KIND_NATURAL_CLASS | KIND_ENVIRONMENT | KIND_FEATURE, Some(id)) => {
-                match follow_reference(g, kind, id) {
+                match follow_reference(g, kind, id, &classes) {
                     Err(code) => {
                         members.push(report(object, MemberStatus::Refused, Some(code), 0));
                         continue;
@@ -576,6 +608,11 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
     } else {
         (None, None)
     };
+    let head = if status == MemberStatus::Followed {
+        head_split(g, &classes, &mark, &rules_marked)
+    } else {
+        None
+    };
     ResolvedQuery {
         mark,
         status,
@@ -585,7 +622,44 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
         undecided,
         env_gate,
         env_gate_wide,
+        head,
     }
+}
+
+/// Splits `mark` into its compounding rules and the rest when some root cannot head them.
+fn head_split(
+    g: &Grammar,
+    classes: &std::cell::OnceCell<HeadClasses>,
+    mark: &MarkSpec,
+    rules: &[u32],
+) -> Option<HeadSplit> {
+    let compounds: Vec<u32> = rules
+        .iter()
+        .copied()
+        .filter(|&r| matches!(g.mrules[r as usize], MorphRuleDef::Compounding(_)))
+        .collect();
+    if compounds.is_empty() {
+        return None;
+    }
+    let keep = classes
+        .get_or_init(|| HeadClasses::build(g))
+        .keep(&compounds)?;
+    let mut compound = MarkSpec::default();
+    let mut other = mark.clone();
+    for &r in &compounds {
+        compound.tags.insert(Tag::rule(r));
+        other.tags.remove(&Tag::rule(r));
+    }
+    let rest = !other.tags.is_empty() || other.any_nonhead || !other.changed_layers.is_empty();
+    Some(HeadSplit {
+        compound,
+        other: rest.then_some(other),
+        excluded: keep.iter().filter(|k| !**k).count(),
+        keep,
+        cap_fallbacks: classes
+            .get_or_init(|| HeadClasses::build(g))
+            .cap_fallbacks(),
+    })
 }
 
 /// The per-word gate of a followed query made only of environments, or why it has none.

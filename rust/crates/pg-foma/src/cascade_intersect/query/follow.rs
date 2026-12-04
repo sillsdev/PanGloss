@@ -315,6 +315,18 @@ pub(super) fn non_head_names(g: &Grammar, feat: FeatId) -> bool {
     })
 }
 
+/// Whether a requirement that gates which roots can head a compound rule names `feat`: an affix, realizational or head requirement (recursively).
+pub(super) fn gate_names(g: &Grammar, feat: FeatId) -> bool {
+    g.mrules.iter().any(|r| {
+        let fs = match r {
+            MorphRuleDef::AffixProcess(a) => a.required_syn_fs,
+            MorphRuleDef::Realizational(a) => a.required_syn_fs,
+            MorphRuleDef::Compounding(c) => c.head_required_syn_fs,
+        };
+        mentions(g.fs_interner.get(fs), feat)
+    })
+}
+
 /// Every holder of a syntactic feature structure: entries, affix and compounding rules and their allomorphs, stem names (through the entries and rules that name them) and templates.
 pub(super) fn syntactic_referrers(g: &Grammar, feat: FeatId) -> Referrers {
     let in_fs = |fs: FsId| mentions(g.fs_interner.get(fs), feat);
