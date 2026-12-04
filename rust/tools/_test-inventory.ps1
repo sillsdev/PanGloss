@@ -1,5 +1,4 @@
-# The pg-* test-source inventory shared by test-harness-consolidation.tests.ps1 and `pg.ps1 -Mode check`.
-# A root-level tests/*.rs that is not listed in ExpectedSourceNames below, or not imported by a harness, fails CI.
+# A root-level tests/*.rs missing from ExpectedSourceNames or from a harness fails CI, and pg.ps1 refuses it first.
 
 function Get-TestTargets {
     param([string]$Text)
