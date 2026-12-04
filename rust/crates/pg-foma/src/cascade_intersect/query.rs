@@ -675,6 +675,11 @@ fn mark_passes_from(g: &Grammar, mark: &mut MarkSpec, rule: u32, from: u32) {
     let count = g.mrules[rule as usize]
         .affix_allomorphs()
         .map_or(0, |a| a.len() as u32);
+    mark_pass_range(mark, rule, from, count);
+}
+
+/// `mark_passes_from` over a known allomorph count.
+fn mark_pass_range(mark: &mut MarkSpec, rule: u32, from: u32, count: u32) {
     for k in from..count.max(from + 1) {
         match Tag::pass(rule, k) {
             Some(tag) => {

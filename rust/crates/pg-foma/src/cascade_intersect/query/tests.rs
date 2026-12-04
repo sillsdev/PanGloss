@@ -1048,6 +1048,33 @@ mod follow_refs {
         a.allomorphs = all;
     }
 
+    /// A rule or allomorph index that does not fit a pass tag marks the whole rule, which every arc of the rule carries.
+    #[test]
+    fn a_pass_that_does_not_fit_marks_the_whole_rule() {
+        let limit = 1 << 15;
+        let mut m = MarkSpec::default();
+        mark_pass_range(&mut m, limit, 2, 5);
+        assert_eq!(
+            m.tags.iter().copied().collect::<Vec<_>>(),
+            [Tag::rule(limit)]
+        );
+        let mut m = MarkSpec::default();
+        mark_pass_range(&mut m, 7, limit - 1, limit + 1);
+        assert_eq!(
+            m.tags.len(),
+            2,
+            "the last fitting pass and then the whole rule"
+        );
+        assert!(m.tags.contains(&Tag::pass(7, limit - 1).unwrap()));
+        assert!(m.tags.contains(&Tag::rule(7)));
+        let mut m = MarkSpec::default();
+        mark_pass_range(&mut m, 7, 3, 0);
+        assert_eq!(
+            m.tags.iter().copied().collect::<Vec<_>>(),
+            [Tag::pass(7, 3).unwrap()]
+        );
+    }
+
     #[test]
     fn an_environment_marks_its_allomorph_and_the_later_ones_never_an_earlier_one() {
         let mut g = grammar(false);

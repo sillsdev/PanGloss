@@ -1738,20 +1738,32 @@ fn a_mixed_query_answers_maybe_when_the_non_compound_member_marks_the_word() {
     assert_eq!(q, ["maybe", "no", "no"]);
 }
 
-/// A suffix entry with two allomorphs in order: `t`, whose only environment is `Q` (`/_dd`), and `a`, with none. `q_first` puts the queried allomorph first.
-fn two_allomorph_suffix(s: &mut Value, q_first: bool) {
-    add_environment(s, ENV_Q, "/_dd");
-    let mut e = entry(0x500, "t", "suffix", &[], false, infl(0x500));
-    let queried = json!({"guid": g(0x501), "morphType": "suffix", "isAbstract": false,
-                         "forms": [{"ws": "fx", "form": "t"}], "environments": [g(ENV_Q)]});
-    let plain = json!({"guid": g(0x503), "morphType": "suffix", "isAbstract": false,
-                       "forms": [{"ws": "fx", "form": "a"}]});
+/// An entry with two allomorphs of `morph_type` in order: `queried` (spelled `qform`), whose only environment is `Q` (`rep`), and a plain one spelled `pform` (`^0`: a null allomorph) with none. `q_first` puts the queried allomorph first.
+fn two_allomorphs(
+    s: &mut Value,
+    q_first: bool,
+    morph_type: &str,
+    rep: &str,
+    qform: &str,
+    pform: &str,
+) {
+    add_environment(s, ENV_Q, rep);
+    let mut e = entry(0x500, qform, morph_type, &[], false, infl(0x500));
+    let queried = json!({"guid": g(0x501), "morphType": morph_type, "isAbstract": false,
+                         "forms": [{"ws": "fx", "form": qform}], "environments": [g(ENV_Q)]});
+    let plain = json!({"guid": g(0x503), "morphType": morph_type, "isAbstract": false,
+                       "forms": [{"ws": "fx", "form": pform}]});
     e["allomorphs"] = if q_first {
         json!([queried, plain])
     } else {
         json!([plain, queried])
     };
     push_entry(s, e);
+}
+
+/// A suffix entry with two allomorphs in order: `t`, whose only environment is `Q` (`/_dd`), and `a`, with none.
+fn two_allomorph_suffix(s: &mut Value, q_first: bool) {
+    two_allomorphs(s, q_first, "suffix", "/_dd", "t", "a");
 }
 
 /// S2: a pass mark is the queried allomorph and the ones after it. The allomorph before it is neither blocked by it nor validated by it, so a word only it spells is `no`.
@@ -1788,4 +1800,32 @@ fn an_allomorph_after_the_queried_one_stays_marked() {
         "daa must change for the case to prove the later allomorph: {:?} {:?}",
         a.parses, b.parses
     );
+}
+
+/// A null allomorph after the queried one is a wholly faithful pass that the synthesis loop merges into one arc; it carries the pass tags of every faithful allomorph, so it stays marked.
+#[test]
+fn a_null_allomorph_after_the_queried_one_stays_marked() {
+    let case = Case {
+        name: "pass-null",
+        kind: "environment",
+        id: g(ENV_Q),
+        setup: |s| two_allomorphs(s, true, "suffix", "/_dd", "t", "^0"),
+        edit: |s| set_environment(s, ENV_Q, "/_#"),
+        words: &["dat", "da", "daa", "dd"],
+    };
+    check(&case, true);
+}
+
+/// The pass mark on a prefix, whose environment is built into the input pattern from the other side.
+#[test]
+fn a_prefix_allomorph_after_the_queried_one_stays_marked() {
+    let case = Case {
+        name: "pass-prefix",
+        kind: "environment",
+        id: g(ENV_Q),
+        setup: |s| two_allomorphs(s, true, "prefix", "/_d", "t", "a"),
+        edit: |s| set_environment(s, ENV_Q, "/_a"),
+        words: &["tda", "ada", "dad", "taa", "aa"],
+    };
+    check(&case, true);
 }
