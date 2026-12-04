@@ -53,10 +53,10 @@ function Get-WarmEnvDigest {
       plus a content hash of the directory CLIPPY_CONF_DIR names. Excluded because pg.ps1 sets or varies them per run
       with no effect on what cargo builds: CARGO_TARGET_DIR, CARGO_MANIFEST_*, CARGO_BUILD_JOBS (memory-derived job
       count), PANGLOSS_ADMITTED and PANGLOSS_SKIP_ADMIT (admission bookkeeping), PANGLOSS_WARM, PANGLOSS_LINT_CACHE and
-      PANGLOSS_DOCTEST_SKIP (the switches of this path), PANGLOSS_CONFORMANCE_SCOPE (set after the key is taken), and RUSTC_WRAPPER=sccache (pg.ps1 sets it after the key is
+      PANGLOSS_DOCTEST_SKIP (the switches of this path), PANGLOSS_CONFORMANCE_SCOPE and PANGLOSS_CORPUS_REQUIRED (set after the key is taken, no effect on fmt, hygiene or clippy), and RUSTC_WRAPPER=sccache (pg.ps1 sets it after the key is
       taken; the wrapper does not change what is compiled or linted). Any other RUSTC_WRAPPER value is keyed.
     #>
-    $skip = @('CARGO_TARGET_DIR', 'CARGO_BUILD_JOBS', 'PANGLOSS_ADMITTED', 'PANGLOSS_SKIP_ADMIT', 'PANGLOSS_WARM', 'PANGLOSS_LINT_CACHE', 'PANGLOSS_DOCTEST_SKIP', 'PANGLOSS_CONFORMANCE_SCOPE')
+    $skip = @('CARGO_TARGET_DIR', 'CARGO_BUILD_JOBS', 'PANGLOSS_ADMITTED', 'PANGLOSS_SKIP_ADMIT', 'PANGLOSS_WARM', 'PANGLOSS_LINT_CACHE', 'PANGLOSS_DOCTEST_SKIP', 'PANGLOSS_CONFORMANCE_SCOPE', 'PANGLOSS_CORPUS_REQUIRED')
     [Environment]::GetEnvironmentVariables().GetEnumerator() |
         Where-Object { $_.Key -match '^(CARGO_|RUSTC|RUSTFLAGS|RUSTDOC|RUSTUP_|CLIPPY_|PANGLOSS_)' -and $_.Key -notin $skip -and $_.Key -notlike 'CARGO_MANIFEST_*' -and -not ($_.Key -eq 'RUSTC_WRAPPER' -and $_.Value -eq 'sccache') } |
         Sort-Object Key | ForEach-Object { "env=$($_.Key)=$($_.Value)" }
@@ -194,6 +194,7 @@ function Add-GateVerdict {
         $tmp = Join-Path $Dir ".$ContentKey.$GateId.$PID"
         [IO.File]::WriteAllText($tmp, "passed $GateId $([DateTime]::UtcNow.ToString('o'))`n")
         [IO.File]::Move($tmp, (Join-Path $Dir "$ContentKey.$GateId"), $true)
+        foreach ($t in @(Get-ChildItem -LiteralPath $Dir -File -Force | Where-Object { $_.Name.StartsWith('.') -and $_.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddHours(-1) })) { Remove-Item -LiteralPath $t.FullName -Force -ErrorAction SilentlyContinue }
         $all = @(Get-ChildItem -LiteralPath $Dir -File | Where-Object { $_.Name -match '^[0-9a-f]{64}\.' } | Sort-Object LastWriteTimeUtc -Descending)
         if ($all.Count -gt $Keep) { $all | Select-Object -Skip $Keep | Remove-Item -Force -ErrorAction SilentlyContinue }
     } catch { }

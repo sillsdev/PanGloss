@@ -78,6 +78,17 @@ Test-Case 'a verdict is per gate and per command, misses before a pass, and the 
     Assert-True (Test-GateVerdict -ContentKey ('5' * 64) -GateId 'hygiene' -Dir $dir) 'the newest stays'
 }
 
+Test-Case 'a killed run temp file older than an hour is evicted, a fresh one is not' {
+    $dir = New-TestTempDir -Prefix 'pg-gate-tmp'
+    $old = Join-Path $dir ".$('e' * 64).fmt.123"
+    $new = Join-Path $dir ".$('f' * 64).fmt.456"
+    Set-Content -Path $old -Value x; Set-Content -Path $new -Value x
+    (Get-Item -Force -LiteralPath $old).LastWriteTimeUtc = [DateTime]::UtcNow.AddHours(-2)
+    Add-GateVerdict -ContentKey ('a' * 64) -GateId 'fmt' -Dir $dir
+    Assert-False (Test-Path -LiteralPath $old) 'stale temp removed'
+    Assert-True (Test-Path -LiteralPath $new) 'recent temp kept'
+}
+
 Test-Case 'PANGLOSS_LINT_CACHE=off neither reads nor writes the store' {
     $dir = New-TestTempDir -Prefix 'pg-gate-off'
     $k = 'c' * 64
@@ -135,7 +146,7 @@ rustflags = ["-C", "x"]'
     try { Assert-Equal $k1 (Get-WarmContentKey -RepoRoot $root) 'pg sets RUSTC_WRAPPER=sccache after the key' } finally { $env:RUSTC_WRAPPER = $null }
     $env:RUSTC_WRAPPER = 'other'
     try { Assert-True ((Get-WarmContentKey -RepoRoot $root) -ne $k1) 'another wrapper is keyed' } finally { $env:RUSTC_WRAPPER = $null }
-    foreach ($name in 'CARGO_TARGET_DIR', 'CARGO_MANIFEST_DIR', 'CARGO_BUILD_JOBS', 'PANGLOSS_ADMITTED') {
+    foreach ($name in 'CARGO_TARGET_DIR', 'CARGO_MANIFEST_DIR', 'CARGO_BUILD_JOBS', 'PANGLOSS_ADMITTED', 'PANGLOSS_CORPUS_REQUIRED') {
         [Environment]::SetEnvironmentVariable($name, 'v')
         try { Assert-Equal $k1 (Get-WarmContentKey -RepoRoot $root) "$name is bookkeeping" } finally { [Environment]::SetEnvironmentVariable($name, [NullString]::Value) }
     }
