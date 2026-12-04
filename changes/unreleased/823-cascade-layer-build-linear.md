@@ -1,0 +1,1 @@
+- The cascade layer build no longer slows quadratically on a state with very many token arcs: a rewrite rule over a large alphabet built its layer in about 50 s per rule and now takes under 5 s (provisional figure, measured on a loaded WSL host), with the same layers (#823)

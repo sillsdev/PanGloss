@@ -687,16 +687,17 @@ impl<'m> NfaBuilder<'m> {
         let st = &mut self.layer.states[from as usize];
         match input {
             Input::Eps => st.eps.push(ai),
-            Input::Tok(t) => {
-                let at = st.toks.partition_point(|&(k, _)| k <= t);
-                st.toks.insert(at, (t, ai));
-            }
+            Input::Tok(t) => st.toks.push((t, ai)),
             Input::Class(_) => st.classes.push(ai),
         }
         Ok(())
     }
 
-    pub fn finish(self) -> NfaLayer {
+    /// Each state's token arcs are kept in the order the arcs were added within one token, and sorted by token here: a stable sort once, where inserting every arc at its place cost a memmove of the whole row per arc and made a state with a million token arcs quadratic.
+    pub fn finish(mut self) -> NfaLayer {
+        for st in &mut self.layer.states {
+            st.toks.sort_by_key(|&(t, _)| t);
+        }
         self.layer
     }
 }
