@@ -144,6 +144,7 @@ const TEMPLATE_INELIGIBLE_ANALYSIS: Tuple = [
 ];
 const CUT_PATH_CAP: Tuple = ["none", "cut", "search", "path_cap", "none"];
 const CUT_BUDGET: Tuple = ["none", "cut", "search", "budget", "none"];
+const CUT_UNATTRIBUTED: Tuple = ["none", "cut", "search", "cut_unattributed", "none"];
 const VALIDITY_REJECTED: Tuple = [
     "synthesis",
     "reject",
@@ -185,6 +186,13 @@ const ENVIRONMENT: Tuple = [
     "validity",
     "environment",
     "environment",
+];
+const ENVIRONMENT_UNMET: Tuple = [
+    "synthesis",
+    "reject",
+    "validity",
+    "environment_unmet",
+    "environment_unmet",
 ];
 const REWRITE_ANALYSIS: Tuple = [
     "analysis",
@@ -281,12 +289,14 @@ pub(super) const TUPLES: &[Tuple] = &[
     TEMPLATE_INELIGIBLE_ANALYSIS,
     CUT_PATH_CAP,
     CUT_BUDGET,
+    CUT_UNATTRIBUTED,
     VALIDITY_REJECTED,
     OPTIONAL_ANALYSIS,
     OPTIONAL_SYNTHESIS,
     AFTER_FINAL,
     AFTER_NONFINAL,
     ENVIRONMENT,
+    ENVIRONMENT_UNMET,
     REWRITE_ANALYSIS,
     REWRITE_SYNTHESIS,
     MORPH_ANALYSIS,
@@ -897,7 +907,7 @@ struct Capture {
     lineage_lost: bool,
     reasons: BTreeMap<&'static str, usize>,
     /// Whether a path cut by each `CutCause` was offered to the row, so a stopped row without one records the cause once.
-    cuts: [bool; 2],
+    cuts: [bool; 3],
 }
 
 pub(super) struct Recorder<'a> {
@@ -943,7 +953,7 @@ impl<'a> Recorder<'a> {
                 ambiguous_output: false,
                 priority_kept: [false; 4],
                 synthesis_stops_kept: BTreeSet::new(),
-                cuts: [false; 2],
+                cuts: [false; 3],
                 deferred: Vec::new(),
                 deferred_bytes: 0,
                 deferred_events: 0,
@@ -994,14 +1004,13 @@ impl<'a> Recorder<'a> {
         let capture = self.capture.get_mut();
         // A ceiling stopped the search; its cause is on record even when no owner saw the abandoned path.
         let stratum = StratumId(self.identity.grammar.strata.len().saturating_sub(1) as u8);
+        // `capped` is also set when a retention ceiling stopped the search, so the step budget counts only without one.
+        let retention = outcome.capture_capped || outcome.word_mem_capped;
         for (cause, stopped) in [
-            (
-                CutCause::PathCap,
-                outcome.capture_capped || outcome.word_mem_capped,
-            ),
+            (CutCause::PathCap, retention),
             (
                 CutCause::Budget,
-                work_limited || outcome.timed_out || outcome.capped,
+                !retention && (work_limited || outcome.timed_out || outcome.capped),
             ),
         ] {
             if stopped && !capture.cuts[cause as usize] {
@@ -1009,7 +1018,10 @@ impl<'a> Recorder<'a> {
                     self.identity,
                     Limits::new(self.row, self.paths, self.events, bound.is_some()),
                     Witness::Decision {
-                        decision: Decision::Cut { cause, stratum },
+                        decision: Decision::Cut {
+                            cause: CutCause::Unattributed,
+                            stratum,
+                        },
                         word: None,
                         complete: true,
                     },
@@ -2044,6 +2056,10 @@ fn decision_tuple(decision: &Decision<'_>) -> Tuple {
             cause: CutCause::PathCap,
             ..
         } => CUT_PATH_CAP,
+        Decision::Cut {
+            cause: CutCause::Unattributed,
+            ..
+        } => CUT_UNATTRIBUTED,
         Decision::Cut { .. } => CUT_BUDGET,
         Decision::ValidityRejected { .. } => VALIDITY_REJECTED,
         Decision::OptionalSlotSkipped { analysis: true, .. } => OPTIONAL_ANALYSIS,
@@ -2052,6 +2068,7 @@ fn decision_tuple(decision: &Decision<'_>) -> Tuple {
             after_final: true, ..
         } => AFTER_FINAL,
         Decision::FinalTemplatePolicy { .. } => AFTER_NONFINAL,
+        Decision::Environment { alternatives, .. } if all_unmet(alternatives) => ENVIRONMENT_UNMET,
         Decision::Environment { .. } => ENVIRONMENT,
         Decision::RewriteNoOutput { analysis: true, .. } => REWRITE_ANALYSIS,
         Decision::RewriteNoOutput { .. } => REWRITE_SYNTHESIS,
@@ -2069,6 +2086,11 @@ fn decision_tuple(decision: &Decision<'_>) -> Tuple {
         Decision::MprGate { excluded: true, .. } => MORPH_MPR_EXCLUDED,
         Decision::MprGate { .. } => MORPH_MPR_REQUIRED,
     }
+}
+
+/// Whether every evaluated environment was a required one the morph did not meet.
+fn all_unmet(alternatives: &[pg_rules::trace::EnvironmentResult]) -> bool {
+    !alternatives.is_empty() && alternatives.iter().all(|result| result.unmet.is_some())
 }
 
 fn record_event(
@@ -2276,17 +2298,36 @@ fn record_event(
                         "excluded"
                     }
                 });
-            let alternatives = alternatives
-                .iter()
-                .map(|result| group.environment(id, constraint_owner, result.index))
-                .collect::<Vec<_>>();
-            (
-                owner,
-                also,
-                json!({"status": "captured", "alternatives": alternatives,
+            if all_unmet(alternatives) {
+                let unmet = alternatives
+                    .iter()
+                    .map(|result| {
+                        let side = match result.unmet {
+                            Some(pg_rules::trace::EnvironmentSide::Left) => "left",
+                            Some(pg_rules::trace::EnvironmentSide::Right) => "right",
+                            _ => "both",
+                        };
+                        json!({"environment": group.environment(id, constraint_owner, result.index),
+                            "side": side})
+                    })
+                    .collect::<Vec<_>>();
+                let operands = json!({"status": "captured", "unmet": unmet,
+                    "span": {"start": span.0, "endExclusive": u64::from(span.1) + 1,
+                        "unit": "interior_segment"}});
+                (owner, also, operands)
+            } else {
+                let alternatives = alternatives
+                    .iter()
+                    .map(|result| group.environment(id, constraint_owner, result.index))
+                    .collect::<Vec<_>>();
+                (
+                    owner,
+                    also,
+                    json!({"status": "captured", "alternatives": alternatives,
                 "span": {"start": span.0, "endExclusive": u64::from(span.1) + 1,
                     "unit": "interior_segment"}, "polarity": polarity}),
-            )
+                )
+            }
         }
         Decision::RewriteNoOutput { rule, .. } => (
             group.phon_rule(id, rule),

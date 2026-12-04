@@ -734,6 +734,13 @@
       "synthesis",
       "reject",
       "validity",
+      "environment_unmet",
+      "environment_unmet"
+    ],
+    [
+      "synthesis",
+      "reject",
+      "validity",
       "allomorph_cooccurrence",
       "cooccurrence"
     ],
@@ -784,6 +791,13 @@
       "cut",
       "search",
       "budget",
+      "none"
+    ],
+    [
+      "none",
+      "cut",
+      "search",
+      "cut_unattributed",
       "none"
     ],
     [

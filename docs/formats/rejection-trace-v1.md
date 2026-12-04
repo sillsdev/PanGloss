@@ -47,7 +47,7 @@ exact and a caller making distinct passes can supply a pass ID for each invocati
 ```json
 {
   "schema": "pangloss.diagnostic",
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "spellingPolicy": "exact",
   "passId": "original",
   "targets": [{"row": 0, "requestId": "example"}]
@@ -176,8 +176,11 @@ not list the tuple in `--describe` never emits it.
 
 Every `path` record that is not an `intermediate` ancestor ends in exactly one outcome, and
 every outcome but `accepted` names the event that explains it. Absence of a reason is not a
-state of the format: the CLI asserts this on every row in debug builds, and a consumer can
-rely on it.
+state of the format. A recording site that is missing shows up as `cut_unattributed` (below), not
+as a path with no reason, and the tests sweep the work cap to keep that code unreachable. A path
+the capture limits drop (`--trace-max-paths`, `--trace-max-events`) is not in the artifact at all;
+`capture.truncatedBy` says so, and a ceiling's cut recorded after the limit is reached can be
+among the omitted events.
 
 | `outcome` | Meaning | `firstRejectEventId` |
 | --- | --- | --- |
@@ -252,6 +255,7 @@ stage and operand kind). `--describe` lists the tuples the binary emits.
 | `disjunctive_allomorph` | disjunctive allomorph precedence refused the allomorph without naming a blocker (reserved) |
 | `allomorph_blocked` | an earlier allomorph of the same morpheme was eligible, so the used one is refused |
 | `environment` | no declared environment accepts the morph's span |
+| `environment_unmet` | every environment the allomorph declares is a required one and none matched. The event's owner is the allomorph. `operands.unmet` has one entry per environment, in declared order: `{environment: <objectRef>, side}`, where `side` is `left`, `right` or `both`, the side or sides of that environment the morph's neighbours failed. Excluded environments, or a mix of required and excluded, stay `environment` |
 | `allomorph_cooccurrence` | an allomorph co-occurrence rule refuses the word |
 | `morpheme_cooccurrence` | a morpheme co-occurrence rule refuses the word |
 | `surface_mismatch` | the synthesized surface form differs from the requested spelling |
@@ -260,6 +264,7 @@ stage and operand kind). `--describe` lists the tuples the binary emits.
 | `validity_rejected` | a validity gate with no dedicated code refused the word (a feature, stem-name, co-occurrence or obligatory-feature check); the subject names the gate's allomorph, or the stratum for a gate of the word itself |
 | `path_cap` | the count or size of retained words or captures reached its ceiling, so the path was abandoned |
 | `budget` | the work-step allowance or the deadline was spent, so the path was abandoned |
+| `cut_unattributed` | a ceiling stopped the row and no site recorded which path it cut; this marks a missing recording site, so file a bug naming the word and the caps |
 
 An exhausted search frontier is `lookup_no_seed` or `root_not_viable`; a stratum or template with
 nothing applicable is `template_ineligible` or `applicable_templates_not_applied`; the end of a

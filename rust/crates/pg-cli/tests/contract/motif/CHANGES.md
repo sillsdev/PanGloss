@@ -11,3 +11,4 @@ One line per regeneration: the reason, then the digest of the fixtures it produc
 - S8 of #552: outputs become flags; schema + schemaVersion on every JSON document (changes/unreleased/540-outputs-become-flags.md, #540, #546) (fixtures sha256 a25ced518d6c29147ea5575d244b2b457bf657e9dbd3ab242cf9dfe9df42ce4b)
 - parse-analysis id, phonology-examples --out and schemaVersion, facts context schema (fixtures sha256 f11a3928cf3b68801a402e6aab74f46e7c6904d63e1af824ec5dbb98eecd7056)
 - serve 4: ready carries required diagnostics (changes/unreleased/642-serve-ready-diagnostics.md, #642) (fixtures sha256 10f55b822eb61508b1407643f3bb75a67faeda861e8f40d970fd02e53ec4d1bd)
+- trace stop reasons: pangloss.diagnostic schemaVersion 3, route on paths, environment_unmet, cut reasons (changes/unreleased/836-trace-stop-reasons.md, #836) (fixtures sha256 21ea724c59b457a465162c5b97c44471a4acd026adad009d1e6146e856fbb2eb)

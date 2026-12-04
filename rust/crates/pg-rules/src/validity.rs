@@ -71,8 +71,8 @@ use crate::morph::segs_of;
 use crate::rewrite::{compile_env_allomorph, independent_env_ok, EnvFst};
 use crate::stats::{Direction, ObjectKind, StatsCollector};
 use crate::trace::{
-    EnvironmentResult, FailureReason, NoopSink, RejectionEvidence, TraceHandle, TraceObject,
-    TraceSink,
+    EnvironmentResult, EnvironmentSide, FailureReason, NoopSink, RejectionEvidence, TraceHandle,
+    TraceObject, TraceSink,
 };
 use crate::word::{MorphLayout, MorphRecord, Word};
 
@@ -241,10 +241,37 @@ impl EnvCheck<'_> {
                     EnvironmentCapture::Tree => env.source.as_ref(),
                     _ => None,
                 };
+                let unmet = if env.require {
+                    // Naming the failed side re-runs the matchers, which must not spend the parse's work: a traced parse keeps the cost of an untraced one.
+                    let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
+                    {
+                        let sides = |left: &Option<EnvFst>, right: &Option<EnvFst>| {
+                            let left_ok = independent_env_ok(g, left, &segs, start as usize, true);
+                            let right_ok =
+                                independent_env_ok(g, right, &segs, end as usize + 1, false);
+                            match (left_ok, right_ok) {
+                                (false, false) => Some(EnvironmentSide::Both),
+                                (false, true) => Some(EnvironmentSide::Left),
+                                (true, false) => Some(EnvironmentSide::Right),
+                                (true, true) => None,
+                            }
+                        };
+                        match cached {
+                            Some(cache) => sides(&cache[index].0, &cache[index].1),
+                            None => sides(
+                                &compile_env_allomorph(g, TABLE, env.left.as_ref()),
+                                &compile_env_allomorph(g, TABLE, env.right.as_ref()),
+                            ),
+                        }
+                    }
+                } else {
+                    None
+                };
                 results.push(EnvironmentResult {
                     index,
                     require: env.require,
                     accepted,
+                    unmet,
                     source_id: source.and_then(|s| s.id.clone()),
                     authored_text: source.and_then(|s| s.text.clone()),
                 });

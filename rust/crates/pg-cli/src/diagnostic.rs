@@ -17,7 +17,7 @@ use evidence::{Identity, Recorder};
 
 pub(crate) const ERROR_PREFIX: &str = "PANGLOSS_DIAGNOSTIC_ERROR ";
 pub(crate) const SCHEMA: &str = "pangloss.diagnostic";
-pub(crate) const SCHEMA_VERSION: u32 = 2;
+pub(crate) const SCHEMA_VERSION: u32 = 3;
 const DEFAULT_PATHS: usize = 16;
 const DEFAULT_DEPTH: usize = 32;
 const DEFAULT_EVENTS: usize = 128;

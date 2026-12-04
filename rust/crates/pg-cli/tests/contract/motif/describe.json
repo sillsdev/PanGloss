@@ -16,6 +16,10 @@
             {
               "flags": [
                 {
+                  "name": "--json",
+                  "takes_value": false
+                },
+                {
                   "name": "--word-mem-cap-mib",
                   "takes_value": true
                 },
@@ -54,6 +58,10 @@
                 {
                   "name": "--all-readings",
                   "takes_value": false
+                },
+                {
+                  "name": "--diagnostics-out",
+                  "takes_value": true
                 }
               ],
               "hidden": false,
@@ -64,6 +72,10 @@
             },
             {
               "flags": [
+                {
+                  "name": "--json",
+                  "takes_value": false
+                },
                 {
                   "name": "--out",
                   "takes_value": true
@@ -126,6 +138,10 @@
                 },
                 {
                   "name": "--morph-spans",
+                  "takes_value": false
+                },
+                {
+                  "name": "--rules-fired",
                   "takes_value": false
                 },
                 {
@@ -207,6 +223,10 @@
                 {
                   "name": "--prefilter",
                   "takes_value": true
+                },
+                {
+                  "name": "--diagnostics-out",
+                  "takes_value": true
                 }
               ],
               "hidden": false,
@@ -243,6 +263,10 @@
                 {
                   "name": "--limit",
                   "takes_value": true
+                },
+                {
+                  "name": "--diagnostics-out",
+                  "takes_value": true
                 }
               ],
               "hidden": false,
@@ -253,6 +277,10 @@
             },
             {
               "flags": [
+                {
+                  "name": "--json",
+                  "takes_value": false
+                },
                 {
                   "name": "--request",
                   "takes_value": true
@@ -284,6 +312,10 @@
                 {
                   "name": "--trace-all",
                   "takes_value": false
+                },
+                {
+                  "name": "--diagnostics-out",
+                  "takes_value": true
                 }
               ],
               "hidden": false,
@@ -367,6 +399,10 @@
                 {
                   "name": "--guess",
                   "takes_value": true
+                },
+                {
+                  "name": "--diagnostics-out",
+                  "takes_value": true
                 }
               ],
               "hidden": false,
@@ -408,6 +444,10 @@
                 },
                 {
                   "name": "--word-timeout-ms",
+                  "takes_value": true
+                },
+                {
+                  "name": "--diagnostics-out",
                   "takes_value": true
                 }
               ],
@@ -452,7 +492,15 @@
             {
               "flags": [
                 {
+                  "name": "--json",
+                  "takes_value": false
+                },
+                {
                   "name": "--out",
+                  "takes_value": true
+                },
+                {
+                  "name": "--diagnostics-out",
                   "takes_value": true
                 }
               ],
@@ -515,6 +563,10 @@
             {
               "flags": [
                 {
+                  "name": "--json",
+                  "takes_value": false
+                },
+                {
                   "name": "--out",
                   "takes_value": true
                 },
@@ -567,6 +619,10 @@
             },
             {
               "flags": [
+                {
+                  "name": "--json",
+                  "takes_value": false
+                },
                 {
                   "name": "--cache",
                   "takes_value": true
@@ -654,7 +710,15 @@
             {
               "flags": [
                 {
+                  "name": "--json",
+                  "takes_value": false
+                },
+                {
                   "name": "--out",
+                  "takes_value": true
+                },
+                {
+                  "name": "--diagnostics-out",
                   "takes_value": true
                 }
               ],
@@ -820,6 +884,41 @@
                   "analysis",
                   "observe",
                   "template",
+                  "template_ineligible",
+                  "template_slot"
+                ],
+                [
+                  "none",
+                  "cut",
+                  "search",
+                  "path_cap",
+                  "none"
+                ],
+                [
+                  "none",
+                  "cut",
+                  "search",
+                  "budget",
+                  "none"
+                ],
+                [
+                  "none",
+                  "cut",
+                  "search",
+                  "cut_unattributed",
+                  "none"
+                ],
+                [
+                  "synthesis",
+                  "reject",
+                  "validity",
+                  "validity_rejected",
+                  "none"
+                ],
+                [
+                  "analysis",
+                  "observe",
+                  "template",
                   "optional_slot_skipped",
                   "template_slot"
                 ],
@@ -850,6 +949,13 @@
                   "validity",
                   "environment",
                   "environment"
+                ],
+                [
+                  "synthesis",
+                  "reject",
+                  "validity",
+                  "environment_unmet",
+                  "environment_unmet"
                 ],
                 [
                   "analysis",
@@ -974,7 +1080,7 @@
                 "syntactic_features"
               ],
               "schema": "pangloss.diagnostic",
-              "schemaVersion": 2,
+              "schemaVersion": 3,
               "selectors": [
                 "authored_morphs",
                 "structural_zero",
@@ -990,6 +1096,8 @@
               ]
             },
             "error": {
+              "outOfMemoryCode": "run.out-of-memory",
+              "outOfMemoryExit": 75,
               "schema": "pangloss.error",
               "schemaVersion": 1,
               "sharedCodes": [

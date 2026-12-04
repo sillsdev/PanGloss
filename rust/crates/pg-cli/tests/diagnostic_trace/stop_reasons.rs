@@ -184,12 +184,61 @@ fn a_final_template_refused_by_policy_is_named_in_analysis() {
     stopped_paths(&records);
 }
 
+fn unattributed(records: &[Value]) -> usize {
+    records
+        .iter()
+        .filter(|record| record["reason"] == "cut_unattributed")
+        .count()
+}
+
+/// Every work cap from one step upward stops the search at some site; each site must say which path it cut.
+#[test]
+fn no_work_cap_leaves_a_cut_unattributed() {
+    let template = template_grammar();
+    let rewrite = rewrite_grammar();
+    let clash = lexical_pos_clash_grammar();
+    let early = early_root_grammar();
+    let cases: [(&str, &str); 7] = [
+        (GRAMMAR, "kibes"),
+        (GRAMMAR, "kibuton"),
+        (&template, "kibes"),
+        (&template, "kibeson"),
+        (&rewrite, "kib"),
+        (&clash, "kibes"),
+        (&early, AMBIGUOUS_ROOTLESS_WORD),
+    ];
+    let mut cut = 0;
+    for (xml, word) in cases {
+        for cap in 1..=120 {
+            let records = parse_with_search(xml, word, &["--work-cap", &cap.to_string()], FULL);
+            assert_eq!(unattributed(&records), 0, "{word} at work cap {cap}");
+            cut += records.iter().filter(|r| r["reason"] == "budget").count();
+        }
+    }
+    assert!(cut > 50, "the sweep recorded only {cut} budget cuts");
+}
+
+/// A word-memory ceiling is a retention cut and is named as one.
+#[test]
+fn a_word_memory_ceiling_is_a_path_cap_not_unattributed() {
+    let records = parse_with_search(
+        &early_root_grammar(),
+        AMBIGUOUS_ROOTLESS_WORD,
+        &["--word-mem-cap-mib", "1"],
+        FULL,
+    );
+    assert_eq!(unattributed(&records), 0);
+    event(&records, "path_cap", "none");
+}
+
 pub(super) fn tuple_fixtures() -> Vec<Vec<Value>> {
     vec![
         parse(&noun_route_grammar(), "kib", FULL),
         parse(GRAMMAR, "kibuton", FULL),
         parse(&final_policy_grammar(), "mot", FULL),
-        parse_with_search(GRAMMAR, "kibes", &["--work-cap", "40"], FULL),
+        parse_with_search(GRAMMAR, "kibes", &["--work-cap", "85"], FULL),
+        excluded_environment_records(),
+        parse(&environment_grammar(&side("Right")), "kib", FULL),
         parse_with_search(
             &early_root_grammar(),
             AMBIGUOUS_ROOTLESS_WORD,
@@ -197,4 +246,140 @@ pub(super) fn tuple_fixtures() -> Vec<Vec<Value>> {
             FULL,
         ),
     ]
+}
+
+fn environment_grammar(sides: &str) -> String {
+    environment_grammar_with("RequiredEnvironments", sides)
+}
+
+fn environment_grammar_with(element: &str, sides: &str) -> String {
+    GRAMMAR
+        .replace(
+            r#"<Allomorph id="aKib"><PhoneticShape>kib</PhoneticShape>"#,
+            &format!(
+                r#"<Allomorph id="aKib"><PhoneticShape>kib</PhoneticShape>
+            <{element}><Environment id="needsCa">{sides}</Environment></{element}>"#
+            ),
+        )
+        .replace(
+            r#"<LexicalEntry id="eKib" partOfSpeech="posV">"#,
+            r#"<LexicalEntry id="eOtherKib" partOfSpeech="posV"><MorphemeId>other</MorphemeId><Allomorphs>
+             <Allomorph id="aOtherKib"><PhoneticShape>kib</PhoneticShape></Allomorph>
+           </Allomorphs></LexicalEntry><LexicalEntry id="eKib" partOfSpeech="posV">"#,
+        )
+}
+
+fn side(name: &str) -> String {
+    side_of(name, "ca")
+}
+
+fn side_of(name: &str, segment: &str) -> String {
+    format!(
+        r#"<{name}Environment><PhoneticTemplate><PhoneticSequence><Segment segment="{segment}" /></PhoneticSequence></PhoneticTemplate></{name}Environment>"#
+    )
+}
+
+/// An excluded environment the morph meets is the plain `environment` rejection; only unmet required ones are `environment_unmet`.
+fn excluded_environment_records() -> Vec<Value> {
+    parse(
+        &environment_grammar_with("ExcludedEnvironments", &side_of("Right", "ce")),
+        "kibes",
+        FULL,
+    )
+}
+
+/// The `environment_unmet` event of a parse, as its owner, the `unmet` entries and the sides.
+fn unmet_event(sides: &str) -> (Value, Vec<String>) {
+    let records = parse(&environment_grammar(sides), "kib", FULL);
+    let found = event(&records, "environment_unmet", "synthesis");
+    assert_eq!(found["kind"], "reject");
+    assert_eq!(found["stage"], "validity");
+    assert_eq!(found["operands"]["kind"], "environment_unmet");
+    let unmet = found["operands"]["unmet"].as_array().unwrap();
+    assert_eq!(unmet.len(), 1, "{found}");
+    assert_eq!(unmet[0]["environment"]["kind"], "environment", "{found}");
+    let owner = found["objectRefs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|reference| reference["role"] == "subject")
+        .unwrap_or_else(|| panic!("no subject in {found}"));
+    assert_eq!(owner["kind"], "allomorph", "{found}");
+    let sides = unmet
+        .iter()
+        .map(|entry| entry["side"].as_str().unwrap().to_owned())
+        .collect();
+    (owner.clone(), sides)
+}
+
+#[test]
+fn an_affix_blocked_by_its_right_environment_names_the_right_side() {
+    assert_eq!(unmet_event(&side("Right")).1, ["right"]);
+}
+
+#[test]
+fn an_allomorph_blocked_by_its_left_environment_names_the_left_side() {
+    assert_eq!(unmet_event(&side("Left")).1, ["left"]);
+}
+
+#[test]
+fn an_allomorph_blocked_on_both_sides_names_both() {
+    assert_eq!(
+        unmet_event(&format!("{}{}", side("Left"), side("Right"))).1,
+        ["both"]
+    );
+}
+
+#[test]
+fn an_excluded_environment_the_morph_meets_is_still_environment() {
+    let records = excluded_environment_records();
+    let found = event(&records, "environment", "synthesis");
+    assert_eq!(found["operands"]["polarity"], "excluded");
+    assert!(records.iter().all(|r| r["reason"] != "environment_unmet"));
+}
+
+/// The paths a `kibes` parse at work cap `cap` cut for the budget, each of which must hang off the search tree.
+fn budget_cut_paths(cap: u32) -> Vec<Value> {
+    let records = parse_with_search(GRAMMAR, "kibes", &["--work-cap", &cap.to_string()], FULL);
+    assert_eq!(unattributed(&records), 0, "cap {cap}");
+    let paths = by_id(&records, "path", "pathId");
+    records
+        .iter()
+        .filter(|r| r["type"] == "event" && r["reason"] == "budget")
+        .map(|cut| paths[&cut["pathId"].as_u64().unwrap()].clone())
+        .collect()
+}
+
+/// Work cap 84 stops the search inside the root lookup, before the lookup completes.
+#[test]
+fn a_cap_inside_the_root_lookup_cuts_the_lookup_path() {
+    let records = parse_with_search(GRAMMAR, "kibes", &["--work-cap", "84"], FULL);
+    assert!(records.iter().all(|r| r["reason"] != "lookup_completed"));
+    let cut = event(&records, "budget", "none");
+    assert_eq!(cut["kind"], "cut");
+    assert_eq!(cut["stage"], "search");
+}
+
+/// Caps 86 to 89 stop a synthesis candidate while its alternatives are expanded or just after; each cut names that candidate's path.
+#[test]
+fn a_cap_inside_the_alternative_expansion_names_the_candidate() {
+    for cap in 86..=89 {
+        let cuts = budget_cut_paths(cap);
+        assert!(!cuts.is_empty(), "cap {cap} recorded no budget cut");
+        assert!(
+            cuts.iter().all(|path| path["outcome"] == "cut"),
+            "cap {cap}"
+        );
+    }
+}
+
+/// From cap 90 the stop falls inside synthesis proper, and every abandoned word hangs off the retained tree.
+#[test]
+fn a_cap_inside_synthesis_cuts_words_with_a_parent() {
+    let cuts = budget_cut_paths(90);
+    assert!(!cuts.is_empty());
+    assert!(
+        cuts.iter().all(|path| !path["parentPathId"].is_null()),
+        "{cuts:?}"
+    );
 }

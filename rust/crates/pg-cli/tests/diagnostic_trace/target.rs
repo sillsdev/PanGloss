@@ -79,7 +79,7 @@ fn selected_with_search(
         &request,
         json!({
             "schema": SCHEMA,
-            "schemaVersion": 2,
+            "schemaVersion": 3,
             "targets": [{"row": 0, "requestId": "target-fixture", "selector": selector}]
         })
         .to_string(),
@@ -151,7 +151,7 @@ fn related_links_do_not_count_as_subject_bindings() {
     ] {
         fs::write(&grammar, source).unwrap();
         let data = trace_parse(&grammar, &artifact, ROOT, &[], &[]);
-        let rejection = event(&data, "environment", "synthesis");
+        let rejection = event(&data, "environment_unmet", "synthesis");
         let allomorph = mapping(&data, &rejection["objectRefs"][0]);
         assert_eq!(allomorph["bindingStatus"], binding);
         assert_eq!(allomorph["sources"], allomorph_sources);
@@ -388,7 +388,7 @@ fn terminal_environment_witness_explains_an_exact_target_rejection() {
     assert_eq!(target["membership"], "absent");
     assert_eq!(target["status"], "rejected");
     assert_eq!(target["coverage"], "exhausted");
-    let rejected = event(&full, "environment", "synthesis");
+    let rejected = event(&full, "environment_unmet", "synthesis");
     let path = full
         .iter()
         .find(|row| row["type"] == "path" && row["pathId"] == rejected["pathId"])
@@ -416,7 +416,7 @@ fn terminal_environment_witness_explains_an_exact_target_rejection() {
             .count(),
         1
     );
-    event(&one_event, "environment", "synthesis");
+    event(&one_event, "environment_unmet", "synthesis");
 
     let limited = selected(
         &source,
@@ -436,7 +436,9 @@ fn terminal_environment_witness_explains_an_exact_target_rejection() {
         .unwrap()
         .contains(&json!("witness_truncated")));
     assert_eq!(limited_end["capture"]["truncatedBy"], json!(["bytes"]));
-    assert!(limited.iter().all(|row| row["reason"] != "environment"));
+    assert!(limited
+        .iter()
+        .all(|row| row["reason"] != "environment_unmet"));
 }
 
 #[test]
@@ -810,7 +812,7 @@ fn a_preserved_target_rejection_is_distinct_from_the_accepted_sibling() {
     let end = completion(&data);
     assert_eq!(end["search"]["outputCount"], 1);
     assert_eq!(end["target"]["status"], "rejected");
-    let rejected = event(&data, "environment", "synthesis");
+    let rejected = event(&data, "environment_unmet", "synthesis");
     let dead = data
         .iter()
         .find(|row| row["type"] == "path" && row["pathId"] == rejected["pathId"])

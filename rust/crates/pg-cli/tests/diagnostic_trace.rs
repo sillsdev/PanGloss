@@ -98,7 +98,7 @@ fn trace_parse(
     assert!(summary.len() < 2048);
     let data = records(artifact);
     assert_eq!(data[0]["schema"], "pangloss.diagnostic");
-    assert_eq!(data[0]["schemaVersion"], 2);
+    assert_eq!(data[0]["schemaVersion"], 3);
     assert_eq!(data.last().unwrap()["processedRows"], 1);
     check_joins(&data);
     data
@@ -670,7 +670,7 @@ fn artifacts_are_input_ordered_and_cold_work_is_unchanged() {
         &request,
         serde_json::to_vec(&json!({
             "schema": "pangloss.diagnostic",
-            "schemaVersion": 2,
+            "schemaVersion": 3,
             "targets": [{"row": 2, "requestId": "\"".repeat(127), "selector": {
                 "rootIndex": 0, "morphs": [{"kind": "unavailable"}]
             }}]
@@ -1073,7 +1073,18 @@ fn describe_advertises_exactly_the_tuples_emitted_by_the_cli() {
             .map(|value| value.as_str().unwrap().to_owned())
         })
         .collect();
-    let missing: Vec<_> = advertised.difference(&emitted).collect();
+    // `cut_unattributed` marks a missing recording site and no fixture may reach it; `no_work_cap_leaves_a_cut_unattributed` proves that by sweeping the work cap.
+    let guard: BTreeSet<[String; 5]> = BTreeSet::from([[
+        "none".into(),
+        "cut".into(),
+        "search".into(),
+        "cut_unattributed".into(),
+        "none".into(),
+    ]]);
+    let missing: Vec<_> = advertised
+        .difference(&emitted)
+        .filter(|tuple| !guard.contains(*tuple))
+        .collect();
     let unexpected: Vec<_> = emitted.difference(&advertised).collect();
     assert!(
         missing.is_empty() && unexpected.is_empty(),
