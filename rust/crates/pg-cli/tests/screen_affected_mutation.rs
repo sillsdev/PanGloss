@@ -1482,7 +1482,11 @@ fn an_environment_with_a_boundary_literal_never_resolves_so_no_word_is_narrowed(
         env_object(ENV_SHAPE),
         &["dat", "datd", "dtd", "tt"],
     );
-    assert_ne!(summary["queries"]["q"]["status"], "followed", "{summary}");
+    assert_eq!(summary["queries"]["q"]["status"], "refused", "{summary}");
+    assert_eq!(
+        summary["queries"]["q"]["code"], "mark.reference-unresolved",
+        "{summary}"
+    );
     assert!(gate(&summary).is_null(), "{summary}");
     assert!((0..4).all(|i| cell(&rows, i) != "no"), "{rows:?}");
 }

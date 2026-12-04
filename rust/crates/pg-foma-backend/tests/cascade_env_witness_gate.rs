@@ -120,6 +120,7 @@ fn every_planted_unsoundness_in_the_witness_is_caught() {
         Mutation::NoBoundarySkip,
         Mutation::NoEmptySpelling,
         Mutation::AttestedRowsOnly,
+        Mutation::MemberListOnly,
         Mutation::LongestFormOnly,
         Mutation::DropLeftAnchor,
         Mutation::DropRightAnchor,
