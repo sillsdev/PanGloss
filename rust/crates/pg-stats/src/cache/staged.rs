@@ -1,4 +1,3 @@
-#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Ordered, atomic batch writes for fresh and populated stats caches.
 use super::{insert_run, validate_identity, Record, StatsCache, StatsRunBuffer, StatsRunWriter};
 use crate::{
@@ -259,6 +258,56 @@ pub struct BatchWriter {
     worker: Worker,
     publication: Option<Publication>,
     failed: bool,
+    notices: WriteNotices,
+}
+
+/// What a batch write did that the caller may want to report: stale staging files it swept and
+/// whether it waited for the cache write lock (reported live through the optional notifier). A cloneable handle that stays valid after `finish`,
+/// so the caller reads it once the write is over.
+#[derive(Clone, Default)]
+pub struct WriteNotices {
+    pub stage_sweep: StageSweep,
+    lock_waited: Arc<AtomicBool>,
+    notify: Option<WaitNotifier>,
+}
+
+/// Called once, from the writing thread, when a batch write starts waiting for the cache write lock.
+pub type WaitNotifier = Arc<dyn Fn() + Send + Sync>;
+
+impl WriteNotices {
+    fn note_wait(&self) {
+        if !self.lock_waited.swap(true, Ordering::Relaxed) {
+            if let Some(notify) = &self.notify {
+                notify();
+            }
+        }
+    }
+
+    pub fn waited_for_lock(&self) -> bool {
+        self.lock_waited.load(Ordering::Relaxed)
+    }
+
+    /// One line per notice, for a caller that echoes them.
+    pub fn lines(&self, directory: &Path) -> Vec<String> {
+        let mut lines = Vec::new();
+        let sweep = self.stage_sweep;
+        if sweep.files > 0 {
+            lines.push(format!(
+                "stats: removed {} stale staging files ({} bytes) left by killed batches in {}",
+                sweep.files,
+                sweep.bytes,
+                directory.display()
+            ));
+        }
+        if sweep.skipped > 0 {
+            lines.push(format!(
+                "stats: skipped {} stale staging files that could not be removed in {}",
+                sweep.skipped,
+                directory.display()
+            ));
+        }
+        lines
+    }
 }
 
 struct Publication {
@@ -278,7 +327,18 @@ impl BatchWriter {
         chunk: Option<NonZeroUsize>,
         check_run: impl Fn(&Connection) -> Result<(), StatsError> + Send + 'static,
     ) -> Result<Self, StatsError> {
-        Self::with_stage(cache, run, chunk, check_run, StageFile::local)
+        Self::new_notifying(cache, run, chunk, check_run, None)
+    }
+
+    /// `new`, with `on_wait` called live when the write waits for the cache write lock.
+    pub fn new_notifying(
+        cache: StatsCache,
+        run: RunMetadata,
+        chunk: Option<NonZeroUsize>,
+        check_run: impl Fn(&Connection) -> Result<(), StatsError> + Send + 'static,
+        on_wait: Option<WaitNotifier>,
+    ) -> Result<Self, StatsError> {
+        Self::with_stage(cache, run, chunk, check_run, on_wait, StageFile::local)
     }
 
     /// Uses a cleanup subprocess that owns the staging file across interrupts.
@@ -287,8 +347,9 @@ impl BatchWriter {
         run: RunMetadata,
         chunk: Option<NonZeroUsize>,
         check_run: impl Fn(&Connection) -> Result<(), StatsError> + Send + 'static,
+        on_wait: Option<WaitNotifier>,
     ) -> Result<Self, StatsError> {
-        Self::with_stage(cache, run, chunk, check_run, StageFile::supervised)
+        Self::with_stage(cache, run, chunk, check_run, on_wait, StageFile::supervised)
     }
 
     fn with_stage(
@@ -296,6 +357,7 @@ impl BatchWriter {
         run: RunMetadata,
         chunk: Option<NonZeroUsize>,
         check_run: impl Fn(&Connection) -> Result<(), StatsError> + Send + 'static,
+        on_wait: Option<WaitNotifier>,
         make_stage: impl FnOnce(&Path) -> io::Result<StageFile>,
     ) -> Result<Self, StatsError> {
         let directory = cache
@@ -305,27 +367,17 @@ impl BatchWriter {
             .filter(|path| !path.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."))
             .to_owned();
+        let mut notices = WriteNotices {
+            notify: on_wait,
+            ..WriteNotices::default()
+        };
         let fresh: bool =
             cache
                 .conn
                 .query_row("SELECT NOT EXISTS(SELECT 1 FROM run)", [], |row| row.get(0))?;
         if fresh {
-            let swept = sweep_stale_stages(&directory, STALE_STAGE_AGE).unwrap_or_default();
-            if swept.files > 0 {
-                eprintln!(
-                    "stats: removed {} stale staging files ({} bytes) left by killed batches in {}",
-                    swept.files,
-                    swept.bytes,
-                    directory.display()
-                );
-            }
-            if swept.skipped > 0 {
-                eprintln!(
-                    "stats: skipped {} stale staging files that could not be removed in {}",
-                    swept.skipped,
-                    directory.display()
-                );
-            }
+            notices.stage_sweep =
+                sweep_stale_stages(&directory, STALE_STAGE_AGE).unwrap_or_default();
             let file = make_stage(&directory)?;
             let path = file.path().to_owned();
             let schema = cache.schema_version;
@@ -340,6 +392,7 @@ impl BatchWriter {
             Ok(Self {
                 worker,
                 failed: false,
+                notices,
                 publication: Some(Publication {
                     cache,
                     file,
@@ -359,13 +412,15 @@ impl BatchWriter {
                 )
                 .into());
             }
+            let waited = notices.clone();
             let worker = Worker::start(run, chunk, &directory, move |run, cancelled| {
-                cache.into_batch_run(run, &check_run, Some(cancelled))
+                cache.into_batch_run(run, &check_run, Some(cancelled), &mut || waited.note_wait())
             })?;
             Ok(Self {
                 worker,
                 publication: None,
                 failed: false,
+                notices,
             })
         }
     }
@@ -399,6 +454,11 @@ impl BatchWriter {
         Ok(())
     }
 
+    /// A handle to what this write reports; read it after `finish`.
+    pub fn notices(&self) -> WriteNotices {
+        self.notices.clone()
+    }
+
     pub fn finish(self) -> Result<(StatsCache, i64), StatsError> {
         if self.failed {
             return Err(StatsError::RunWriteFailed);
@@ -406,6 +466,7 @@ impl BatchWriter {
         let Self {
             worker,
             publication,
+            notices,
             ..
         } = self;
         let Some(mut stage) = publication else {
@@ -418,24 +479,31 @@ impl BatchWriter {
             .take()
             .map(StatsRunBuffer::seal)
             .transpose()?;
-        if stage
-            .cache
-            .publish_stage(stage.file.path(), &stage.run, &*stage.check_run)?
-        {
+        if stage.cache.publish_stage(
+            stage.file.path(),
+            &stage.run,
+            &*stage.check_run,
+            &mut || notices.note_wait(),
+        )? {
             return Ok((stage.cache, last));
         }
         let log = log.ok_or_else(|| {
             std::io::Error::other("frozen stats destination gained rows during parsing")
         })?;
-        let writer = stage
-            .cache
-            .into_batch_run(&stage.run, &*stage.check_run, None)?;
+        let writer =
+            stage
+                .cache
+                .into_batch_run(&stage.run, &*stage.check_run, None, &mut || {
+                    notices.note_wait()
+                })?;
         log.replay_into(writer, &stage.run, stage.chunk)
     }
 }
 
+/// Retries `operation` while the cache is write-locked, calling `on_wait` once at the first wait so
+/// the caller can report it as it happens.
 pub(super) fn retry_busy<T>(
-    path: &dyn std::fmt::Display,
+    on_wait: &mut dyn FnMut(),
     cancelled: Option<&AtomicBool>,
     mut operation: impl FnMut() -> Result<T, StatsError>,
 ) -> Result<T, StatsError> {
@@ -447,7 +515,7 @@ pub(super) fn retry_busy<T>(
         match operation() {
             Err(error) if error.is_busy() => {
                 if !waiting {
-                    eprintln!("stats: waiting for the cache write lock at {path}");
+                    on_wait();
                     waiting = true;
                 }
                 // SQLite can return BUSY immediately during WAL setup or recovery.
@@ -464,9 +532,9 @@ impl StatsCache {
         run: &RunMetadata,
         check_run: &CheckRun,
         cancelled: Option<&AtomicBool>,
+        on_wait: &mut dyn FnMut(),
     ) -> Result<StatsRunWriter, StatsError> {
-        let path = self.conn.path().unwrap_or("<cache>");
-        retry_busy(&path, cancelled, || {
+        retry_busy(on_wait, cancelled, || {
             Ok(self.conn.execute_batch("BEGIN IMMEDIATE")?)
         })?;
         check_run(&self.conn)?;
@@ -478,15 +546,15 @@ impl StatsCache {
         path: &Path,
         run: &RunMetadata,
         check_run: &CheckRun,
+        on_wait: &mut dyn FnMut(),
     ) -> Result<bool, StatsError> {
         let path = path
             .to_str()
             .ok_or_else(|| std::io::Error::other("stats staging path is not UTF-8"))?;
-        let destination = self.conn.path().unwrap_or("<cache>");
-        retry_busy(&destination, None, || {
+        retry_busy(on_wait, None, || {
             Ok(self.conn.execute("ATTACH DATABASE ?1 AS staged", [path])?)
         })?;
-        let tx = retry_busy(&destination, None, || {
+        let tx = retry_busy(on_wait, None, || {
             Ok(rusqlite::Transaction::new_unchecked(
                 &self.conn,
                 TransactionBehavior::Immediate,
@@ -548,6 +616,31 @@ impl StatsCache {
 mod tests {
     use super::*;
     use crate::cache::tests::{sample_run, sample_word};
+
+    #[test]
+    fn write_notices_are_returned_rather_than_printed() {
+        let notices = WriteNotices {
+            stage_sweep: StageSweep {
+                files: 2,
+                bytes: 10,
+                skipped: 1,
+            },
+            ..WriteNotices::default()
+        };
+        let called = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&called);
+        let notices = WriteNotices {
+            notify: Some(Arc::new(move || seen.store(true, Ordering::Relaxed))),
+            ..notices
+        };
+        assert!(!notices.waited_for_lock());
+        notices.note_wait();
+        assert!(notices.waited_for_lock() && called.load(Ordering::Relaxed));
+        let lines = notices.lines(Path::new("/cache"));
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("removed 2 stale staging files (10 bytes)"));
+        assert!(lines[1].contains("skipped 1 stale"));
+    }
 
     #[test]
     fn a_spilling_queue_works_under_a_low_descriptor_limit() {

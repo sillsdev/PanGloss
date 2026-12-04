@@ -522,7 +522,6 @@ pub(crate) const ENVIRONMENT: &[EnvVar] = &[
         "FST compound chain depth allowance",
     ),
     knob("HC_PREEXPAND_PROBE_CAP", "FST pre-expansion probe cap"),
-    knob("PANGLOSS_TRACE_EMIT_STAGES", "trace FST emit stages"),
     knob(
         "PANGLOSS_CGROUP_DELEGATED_ROOT",
         "delegated cgroup root for worker containment (Linux)",

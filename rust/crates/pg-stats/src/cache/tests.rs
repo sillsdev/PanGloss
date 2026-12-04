@@ -306,9 +306,15 @@ fn spill_file_is_truncated_and_offsets_reused_without_mixing_words() {
 fn final_checkpoint_waits_for_a_reader_instead_of_failing_the_batch() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("cache.sqlite");
-    let mut cache = StatsCache::open_batch(&path, "hash-a", schema::StatsProfile::Full, false)
-        .unwrap()
-        .cache;
+    let mut cache = StatsCache::open_batch(
+        &path,
+        "hash-a",
+        schema::StatsProfile::Full,
+        false,
+        &mut || {},
+    )
+    .unwrap()
+    .cache;
     cache.flush(&sample_run(), &[sample_word("first")]).unwrap();
     // A snapshot older than the last commit blocks a TRUNCATE checkpoint.
     let reader = Connection::open(&path).unwrap();

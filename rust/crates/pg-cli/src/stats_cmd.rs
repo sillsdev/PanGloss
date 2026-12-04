@@ -746,6 +746,8 @@ fn syntactic_gate_key(
 
 pub(crate) struct BatchStatsCache {
     writer: Option<pg_stats::cache::staged::BatchWriter>,
+    write_notices: pg_stats::cache::staged::WriteNotices,
+    notice_directory: std::path::PathBuf,
     analyzed: usize,
     elapsed_ns: u128,
     profile: StatsProfile,
@@ -811,12 +813,11 @@ impl BatchStatsCache {
     }
 
     fn finish_writing(&mut self) -> Result<(pg_stats::StatsCache, i64), String> {
-        let (cache, run_id) = self
-            .writer
-            .take()
-            .expect("active stats writer")
-            .finish()
-            .map_err(|error| error.to_string())?;
+        let finished = self.writer.take().expect("active stats writer").finish();
+        for line in self.write_notices.lines(&self.notice_directory) {
+            eprintln!("{line}");
+        }
+        let (cache, run_id) = finished.map_err(|error| error.to_string())?;
         let elapsed = Duration::from_nanos(self.elapsed_ns.min(u128::from(u64::MAX)) as u64);
         println!(
             "stats: analyzed={} skipped={} summed_word_ms={:.3}",
@@ -932,7 +933,19 @@ fn prepare_batch_stats_hc_inner(
             "--stats-compact requires full stats",
         ));
     }
-    let outcome = pg_stats::StatsCache::open_batch(&cache_path, grammar_hash, profile, compact)
+    let wait_notice: pg_stats::cache::staged::WaitNotifier = {
+        let cache_path = cache_path.clone();
+        std::sync::Arc::new(move || {
+            eprintln!(
+                "stats: waiting for the cache write lock at {}",
+                cache_path.display()
+            );
+        })
+    };
+    let outcome =
+        pg_stats::StatsCache::open_batch(&cache_path, grammar_hash, profile, compact, &mut || {
+            wait_notice()
+        })
         .map_err(|e| e.to_string())?;
     if frozen && outcome.wiped {
         return Err(format!(
@@ -1001,11 +1014,19 @@ fn prepare_batch_stats_hc_inner(
     #[cfg(not(test))]
     let writer = pg_stats::cache::staged::BatchWriter::new_supervised;
     #[cfg(test)]
-    let writer = pg_stats::cache::staged::BatchWriter::new;
-    let writer = writer(outcome.cache, run, chunk, check_run).map_err(|e| e.to_string())?;
+    let writer = pg_stats::cache::staged::BatchWriter::new_notifying;
+    let writer = writer(outcome.cache, run, chunk, check_run, Some(wait_notice))
+        .map_err(|e| e.to_string())?;
+    let write_notices = writer.notices();
+    let notice_directory = cache_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
 
     Ok(BatchStatsCache {
         writer: Some(writer),
+        write_notices,
+        notice_directory,
         analyzed: 0,
         elapsed_ns: 0,
         profile,

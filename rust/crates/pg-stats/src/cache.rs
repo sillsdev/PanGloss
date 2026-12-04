@@ -578,12 +578,14 @@ impl StatsCache {
         Self::open_with_version(cache_path, grammar_hash, schema::WORD_ONLY_SCHEMA_VERSION)
     }
 
-    /// Opens a batch cache, waiting for a publisher that already holds the SQLite write lock.
+    /// Opens a batch cache, waiting for a publisher that already holds the SQLite write lock;
+    /// `on_wait` is called once when the wait begins.
     pub fn open_batch(
         cache_path: &Path,
         grammar_hash: &str,
         profile: schema::StatsProfile,
         compact: bool,
+        on_wait: &mut dyn FnMut(),
     ) -> Result<OpenOutcome, StatsError> {
         let version = match (profile, compact) {
             (schema::StatsProfile::Full, false) => schema::SCHEMA_VERSION,
@@ -593,7 +595,7 @@ impl StatsCache {
                 return Err(StatsError::WordOnlyFactsUnavailable)
             }
         };
-        staged::retry_busy(&cache_path.display(), None, || {
+        staged::retry_busy(on_wait, None, || {
             Self::open_with_timeout(cache_path, grammar_hash, version, staged::BUSY_TIMEOUT)
         })
     }

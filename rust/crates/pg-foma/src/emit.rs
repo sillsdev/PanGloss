@@ -1,4 +1,3 @@
-#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! The emitter: `Grammar -> lexc source`.
 //!
 //! ## Structure: a faithful mirror of `hc-hybrid/src/trie.rs`'s morphotactics
@@ -221,12 +220,6 @@ pub use pg_foma_runtime::emit_report::{
     EmitReport, EmitResult, EnumBudgetExceeded, FomaTier, UncoveredItem,
 };
 use pg_grammar::grammar_health::GrammarHealthCode;
-
-fn trace_emit_stage(stage: CompileStage, elapsed: std::time::Duration, allow_env_trace: bool) {
-    if allow_env_trace && std::env::var_os("PANGLOSS_TRACE_EMIT_STAGES").is_some() {
-        eprintln!("pangloss emit stage {}: {elapsed:?}", stage.label());
-    }
-}
 
 /// Floor for a derivation layer chain's depth (the actual depth is the rule count routed to that
 /// side, but never less than trie's `deriv_depth = 2` — staying >= trie's language is the
@@ -3508,7 +3501,7 @@ fn emit_with_budget_profiled_with_strategy(
     profile: Option<&mut CompileProfileBuilder>,
     strategy: SurfaceEmitStrategy,
 ) -> EmitResult {
-    emit_with_budget_profiled_with_strategy_and_trace(g, precision, profile, strategy, None, true)
+    emit_with_budget_profiled_with_strategy_and_trace(g, precision, profile, strategy, None)
 }
 
 /// Runs the ordinary TunedSurface emitter with its finite internal caps.
@@ -3524,7 +3517,6 @@ pub fn emit_tuned_surface(g: &Grammar) -> EmitResult {
         None,
         SurfaceEmitStrategy::default(),
         Some(&trace),
-        false,
     )
 }
 
@@ -3559,7 +3551,6 @@ fn emit_with_budget_profiled_with_strategy_and_trace(
     profile: Option<&mut CompileProfileBuilder>,
     strategy: SurfaceEmitStrategy,
     closure_trace: Option<&crate::characterization::ClosureTrace>,
-    allow_env_trace: bool,
 ) -> EmitResult {
     emit_with_budget_profiled_with_strategy_and_trace_limits(
         g,
@@ -3567,7 +3558,6 @@ fn emit_with_budget_profiled_with_strategy_and_trace(
         profile,
         strategy,
         closure_trace,
-        allow_env_trace,
         None,
     )
 }
@@ -3597,7 +3587,6 @@ pub(crate) fn emit_configured_surface(
             ..Default::default()
         },
         Some(&trace),
-        true,
         bounds.derivation_depth,
     )
 }
@@ -3608,7 +3597,6 @@ fn emit_with_budget_profiled_with_strategy_and_trace_limits(
     mut profile: Option<&mut CompileProfileBuilder>,
     strategy: SurfaceEmitStrategy,
     closure_trace: Option<&crate::characterization::ClosureTrace>,
-    allow_env_trace: bool,
     derivation_depth: Option<usize>,
 ) -> EmitResult {
     if alpha_environment_refusal(g) {
@@ -3691,11 +3679,6 @@ fn emit_with_budget_profiled_with_strategy_and_trace_limits(
     if let Some(p) = profile.as_deref_mut() {
         p.push_stage(CompileStage::SurfaceSetup, stage_start.elapsed());
     }
-    trace_emit_stage(
-        CompileStage::SurfaceSetup,
-        stage_start.elapsed(),
-        allow_env_trace,
-    );
     stage_start = Instant::now();
 
     let allowed_entries = match strategy.root_scope {
@@ -3714,11 +3697,6 @@ fn emit_with_budget_profiled_with_strategy_and_trace_limits(
     if let Some(p) = profile.as_deref_mut() {
         p.push_stage(CompileStage::RootCollection, stage_start.elapsed());
     }
-    trace_emit_stage(
-        CompileStage::RootCollection,
-        stage_start.elapsed(),
-        allow_env_trace,
-    );
     stage_start = Instant::now();
 
     // Built once and shared by both composite builders below, so they prune against the identical automaton instead of each reading the env vars for their own.
@@ -3762,11 +3740,6 @@ fn emit_with_budget_profiled_with_strategy_and_trace_limits(
     if let Some(p) = profile.as_deref_mut() {
         p.push_stage(CompileStage::PreexpandComposites, stage_start.elapsed());
     }
-    trace_emit_stage(
-        CompileStage::PreexpandComposites,
-        stage_start.elapsed(),
-        allow_env_trace,
-    );
     stage_start = Instant::now();
 
     // plan_wants_structural_composite is the same plan-derived decision that gated the Morpher build above, so this stays zero-cost for a grammar with no structural rule.
@@ -3804,9 +3777,6 @@ fn emit_with_budget_profiled_with_strategy_and_trace_limits(
         .lock()
         .expect("structural trace poisoned")
         .clone();
-    if allow_env_trace && std::env::var_os("PANGLOSS_TRACE_EMIT_STAGES").is_some() {
-        eprintln!("pangloss structural closure: nodes={} work={} retained_charge={} dedup_bytes={} commutations={} proof_attempts={} proof_fail_no_reverse={} proof_fail_state={} proof_fail_word={} seen_duplicate_hits={}", structural_stats.nodes, structural_stats.work, structural_stats.retained_bytes, structural_stats.dedup_bytes, structural_stats.commutations, structural_stats.proof_attempts, structural_stats.proof_fail_no_reverse, structural_stats.proof_fail_state, structural_stats.proof_fail_word, structural_stats.seen_duplicate_hits);
-    }
     let structural_refusal = structural_stats.refusal;
     if let Some(refusal) = structural_refusal {
         if let Some(trace) = closure_trace {
@@ -3825,11 +3795,6 @@ fn emit_with_budget_profiled_with_strategy_and_trace_limits(
     if let Some(p) = profile.as_deref_mut() {
         p.push_stage(CompileStage::StructuralComposites, stage_start.elapsed());
     }
-    trace_emit_stage(
-        CompileStage::StructuralComposites,
-        stage_start.elapsed(),
-        allow_env_trace,
-    );
     stage_start = Instant::now();
 
     if let Some(trace) = closure_trace {
