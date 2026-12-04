@@ -218,7 +218,7 @@ Test-Case 'a missing pin file and a conformance/ that is not a clone both fail w
 
 # --- The per-user mirror ---
 
-Test-Case 'a second worktree is cloned from the mirror without touching the remote, at exactly the pin' {
+Test-Case 'a second worktree is cloned from the mirror without touching the remote, at exactly the pin' -LinuxOnly 'the mirror is off on Windows' {
     $source = New-SuiteSourceRepo
     $pin = (git -C $source rev-parse HEAD).Trim()
     $script:ConformanceSuiteUrl = $source
@@ -235,7 +235,7 @@ Test-Case 'a second worktree is cloned from the mirror without touching the remo
     Assert-Equal 0 @(Get-ChildItem -Path $second -Filter '.conformance-clone-*' -Force).Count
 }
 
-Test-Case 'a deleted mirror falls back to a plain clone and is rebuilt' {
+Test-Case 'a deleted mirror falls back to a plain clone and is rebuilt' -LinuxOnly 'the mirror is off on Windows' {
     $source = New-SuiteSourceRepo
     $pin = (git -C $source rev-parse HEAD).Trim()
     $script:ConformanceSuiteUrl = $source
@@ -248,7 +248,7 @@ Test-Case 'a deleted mirror falls back to a plain clone and is rebuilt' {
     Assert-True (Test-Path -LiteralPath (Get-ConformanceMirrorPath)) 'the mirror is recreated'
 }
 
-Test-Case 'a corrupt mirror is replaced, and the remote being gone as well still fails closed' {
+Test-Case 'a corrupt mirror is replaced, and the remote being gone as well still fails closed' -LinuxOnly 'the mirror is off on Windows' {
     $source = New-SuiteSourceRepo
     $pin = (git -C $source rev-parse HEAD).Trim()
     $script:ConformanceSuiteUrl = $source
@@ -264,7 +264,7 @@ Test-Case 'a corrupt mirror is replaced, and the remote being gone as well still
     Assert-False (Sync-ConformanceSuite -RepoRoot (New-PinnedRepoRoot -Pin $pin)).Ok 'no mirror and no remote fails'
 }
 
-Test-Case 'a pin newer than the mirror is fetched into the mirror once' {
+Test-Case 'a pin newer than the mirror is fetched into the mirror once' -LinuxOnly 'the mirror is off on Windows' {
     $source = New-SuiteSourceRepo
     $pin1 = (git -C $source rev-parse HEAD).Trim()
     $script:ConformanceSuiteUrl = $source
