@@ -7,7 +7,7 @@ pwsh -NoProfile -File rust/tools/pg.ps1 -Mode check -Package <package>
 ```
 
 Every compile mode fails up front on anything CI would refuse, before tests or a build start:
-rustfmt is applied to the tree, a comment-hygiene violation exits 41, and clippy with `-D warnings`
+rustfmt is applied to the tree, a comment-hygiene violation exits 41, a root-level `tests/*.rs` missing from `rust/tools/_test-inventory.ps1` exits 44 (the message names the entry to edit; `-Mode preland` exits 42 on a failed check and 43 on a wait timeout), and clippy with `-D warnings`
 (the same command CI runs; `-Mode check` is that command) exits 40. Fix what they report and rerun;
 do not switch to bare cargo to get past them. Run `-Mode check` before every commit.
 

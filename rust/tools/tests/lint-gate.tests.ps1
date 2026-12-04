@@ -71,4 +71,13 @@ Test-Case 'comment hygiene is fatal in every compile mode' {
     Assert-Equal 41 $script:ExitCodeCommentHygiene 'comment hygiene exit code'
 }
 
+Test-Case 'pg.ps1 refuses an unlisted test source with exit 44 before rustfmt and cargo' {
+    $gateAt = $pgScript.IndexOf('Get-TestSourceMappingProblems', [StringComparison]::Ordinal)
+    $exitAt = $pgScript.IndexOf('exit $script:ExitCodeTestInventory', [StringComparison]::Ordinal)
+    $fmtAt = $pgScript.IndexOf('Invoke-RustFmt -RustRoot $rustRoot', [StringComparison]::Ordinal)
+    Assert-True ($gateAt -gt 0 -and $gateAt -lt $exitAt -and $exitAt -lt $fmtAt) 'the inventory gate must exit before rustfmt runs'
+    Assert-True ($pgScript -match '(?s)if \(-not \$warmHit -and \$Mode -in[^\n]*\{\s*\$inventoryProblems') 'the gate must be skipped on a warm hit only'
+    Assert-Equal 44 $script:ExitCodeTestInventory 'the documented exit code'
+}
+
 Write-TestSummary

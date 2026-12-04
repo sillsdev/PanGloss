@@ -1539,12 +1539,43 @@ $script:ExitCodeAdmit = 29
 $script:ExitCodeAdmitTimeout = 30
 # Clippy (or the type-check under it) failed before tests or a build started; CI's clippy job would fail the same tree.
 $script:ExitCodeLint = 40
+function Remove-StalePgRunTempRoots {
+    # Roots left by a run that was killed: the pid in the name no longer exists.
+    param([Parameter(Mandatory)][string]$Parent)
+    foreach ($dir in @(Get-ChildItem -LiteralPath $Parent -Directory -Filter 'pg-run-*' -ErrorAction SilentlyContinue)) {
+        if ($dir.Name -notmatch '^pg-run-(\d+)-') { continue }
+        if (Test-Path -LiteralPath "/proc/$($Matches[1])") { continue }
+        Remove-Item -LiteralPath $dir.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function New-PgRunTempRoot {
+    # Linux only: tests that make scratch directories under temp_dir() land in one root that Remove-PgRunTempRoot deletes. Returns $null when off.
+    if (-not $IsLinux -or $env:PANGLOSS_RUN_TMP -eq 'off' -or $env:PG_KEEP_TEST_TEMP -eq '1') { return $null }
+    $parent = [System.IO.Path]::GetTempPath().TrimEnd('/')
+    Remove-StalePgRunTempRoots -Parent $parent
+    $root = Join-Path $parent "pg-run-$PID-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+    New-Item -ItemType Directory -Force -Path $root | Out-Null
+    $env:TMPDIR = $root
+    return $root
+}
+
+function Remove-PgRunTempRoot {
+    param([string]$Root, [string]$PreviousTmpDir)
+    if (-not $Root) { return }
+    $env:TMPDIR = $PreviousTmpDir
+    if (-not $PreviousTmpDir) { Remove-Item Env:TMPDIR -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $Root -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 # -Mode preland: at least one pre-land check failed or could not run.
 $script:ExitCodePrelandFailed = 42
 # -Mode preland: a build-slot or admission wait timed out and no check failed; the wait, not the tree, is what to retry.
 $script:ExitCodePrelandTimeout = 43
 # Comment hygiene found violations or could not run; CI's release gate would refuse the same tree.
 $script:ExitCodeCommentHygiene = 41
+# A root-level tests/*.rs is missing from rust/tools/_test-inventory.ps1 or its harness; CI's test-harness consolidation gate would fail the same tree.
+$script:ExitCodeTestInventory = 44
 
 function Get-ConformanceReportEvidence {
     param([string[]]$Lines, [int]$ExitCode)

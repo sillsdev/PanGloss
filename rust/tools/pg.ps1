@@ -233,6 +233,7 @@ param(
 
 . "$PSScriptRoot\_common.ps1"
 . "$PSScriptRoot\_warm.ps1"
+. "$PSScriptRoot\_test-inventory.ps1"
 
 if (-not $IsWindows -and -not $IsLinux) {
     Write-Host '[pg] unsupported platform: this tool supports Windows and Linux only.' -ForegroundColor Red
@@ -783,6 +784,18 @@ if (-not $memCheck.Ok -and $Mode -notin @('gc', 'doctor')) {
     exit $script:ExitCodeLowMemory
 }
 
+# Skipped on a warm hit: the stamp key hashes every tracked, changed and untracked file, so a hit proves the inventory is unchanged.
+if (-not $warmHit -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release')) {
+    $inventoryProblems = @(Get-TestSourceCrateSpecs -RepoRoot $repoRoot | ForEach-Object {
+        Get-TestSourceMappingProblems -Spec $_ -InventoryPath 'rust/tools/_test-inventory.ps1'
+    })
+    if ($inventoryProblems.Count -gt 0) {
+        foreach ($problem in $inventoryProblems) { Write-Host "[pg] $problem" -ForegroundColor Red }
+        Write-Host '[pg] refused BEFORE starting cargo: CI test-harness consolidation (rust/tools/tests/test-harness-consolidation.tests.ps1) fails this tree.' -ForegroundColor Red
+        exit $script:ExitCodeTestInventory
+    }
+}
+
 if (-not $warmHit -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
     Invoke-RustFmt -RustRoot $rustRoot
 }
@@ -1160,6 +1173,8 @@ if (-not $memCheckNow.Ok) {
 
 $code = 1
 $hygienePreviousStamp = $env:PANGLOSS_HYGIENE_BUILD_FINGERPRINT
+$runTempRoot = $null
+$previousTmpDir = $null
 try {
     # Only a compiling run needs it, and the slot is held so no other run of this worktree is mid-compile.
     if (-not $freshTree -and $testProfileChoice.Local -and $Mode -in $script:LocalProfileModes) {
@@ -1253,6 +1268,10 @@ try {
         Write-Host "[pg] corpus-test executed $totalCases corpus case(s) across $($caseLines.Count) label(s)." -ForegroundColor Green
     } else {
         Write-Host "[pg] cargo $($cargoArgs -join ' ')  (target-dir: $(if ($targetDir) { $targetDir } else { '<default>' }), runner: $runnerLabel)" -ForegroundColor Cyan
+        if ($Mode -in @('quick', 'test', 'conformance-test')) {
+            $previousTmpDir = $env:TMPDIR
+            $runTempRoot = New-PgRunTempRoot
+        }
         $invokeArgs = @{
             Exe = 'cargo'; CmdArgs = $cargoArgs; WorkingDirectory = $rustRoot
             Priority = $Priority
@@ -1313,6 +1332,7 @@ try {
         }
     }
 } finally {
+    Remove-PgRunTempRoot -Root $runTempRoot -PreviousTmpDir $previousTmpDir
     Clear-StileAdmissionMarker
     if ($HygieneBootstrap) { $env:PANGLOSS_HYGIENE_BUILD_FINGERPRINT = $hygienePreviousStamp }
     Exit-ResourceSlot -Slot $sem
