@@ -232,6 +232,7 @@ param(
 )
 
 . "$PSScriptRoot\_common.ps1"
+. "$PSScriptRoot\_warm.ps1"
 
 if (-not $IsWindows -and -not $IsLinux) {
     Write-Host '[pg] unsupported platform: this tool supports Windows and Linux only.' -ForegroundColor Red
@@ -463,6 +464,46 @@ if ($targetDir) { $env:CARGO_TARGET_DIR = $targetDir }
 
 $repoId = Get-RepoIdentity -RepoRoot $repoRoot
 
+# Warm path (_warm.ps1): a stamp holds gate verdicts only, never a test result; the runner always runs.
+$warmEligible = $IsLinux -and -not $inCi -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootstrap -and -not $Affected -and $env:PANGLOSS_WARM -ne 'off' -and $env:PANGLOSS_FRESH_PROBE -ne 'off' -and (Get-Command stile -ErrorAction SilentlyContinue)
+$warmProfile = if ($DebugProfile) { 'debug' } else { $script:TestOptProfile }
+$warmTargetDir = if ($targetDir) { $targetDir } else { Join-Path $rustRoot 'target' }
+$warmHit = $false
+$warmKey = $null
+# One content key serves both the per-worktree stamp and the cross-worktree gate store (fmt, hygiene, clippy verdicts).
+$storeEligible = $IsLinux -and -not $inCi -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release') -and -not $HygieneBootstrap -and $env:PANGLOSS_LINT_CACHE -ne 'off'
+$contentKey = $null
+if ($warmEligible -or $storeEligible) { $contentKey = Get-WarmContentKey -RepoRoot $repoRoot -RustRoot $rustRoot }
+if (-not $contentKey -and $storeEligible) { Write-Host '[pg] gate store: no content key; every gate runs for real' }
+$gateKey = if ($storeEligible) { $contentKey } else { $null }
+if ($warmEligible -and $contentKey) {
+    $warmKey = Get-WarmTreeKey -RepoRoot $repoRoot -ContentKey $contentKey -Parts @("mode=$Mode", "profile=$warmProfile", "package=$Package", "target=$TestTarget", "debug=$DebugProfile", "nonextest=$NoNextest",
+        "extra=$($ExtraArgs -join ' ')", "root=$repoRoot")
+    $warmWitness = Get-WarmWitness -TargetDir $warmTargetDir -Profile $warmProfile
+    if ($warmKey -and $warmWitness) { $warmHit = Test-WarmStamp -Key $warmKey -Witness $warmWitness -NewestInputTicks (Get-WarmNewestInputTicks -RepoRoot $repoRoot) }
+}
+# The key was taken before the gates ran, so an edit made during the run is never stamped.
+function Test-ContentKeyUnchanged {
+    # Recomputed after a gate passed: an edit that landed mid-run means the verdict names a tree nobody checked.
+    param([string]$Key)
+    if (-not $Key) { return $false }
+    $now = Get-WarmContentKey -RepoRoot $repoRoot -RustRoot $rustRoot
+    if ($now -eq $Key) { return $true }
+    Write-Host '[pg] the tree changed while the gate ran; its verdict is not recorded' -ForegroundColor DarkGray
+    $false
+}
+function Save-GateVerdict {
+    param([Parameter(Mandatory)][string]$GateId)
+    if ($gateKey -and (Test-ContentKeyUnchanged -Key $gateKey)) { Add-GateVerdict -ContentKey $gateKey -GateId $GateId }
+}
+function Save-PgWarmStamp {
+    param([int[]]$ExitCodes = @(0))
+    if (-not $warmEligible -or -not $warmKey) { return }
+    if (@($ExitCodes | Where-Object { $_ -ne 0 }).Count -eq 0 -and -not (Test-ContentKeyUnchanged -Key $contentKey)) { return }
+    $w = Get-WarmWitness -TargetDir $warmTargetDir -Profile $warmProfile
+    if ($w) { Write-WarmStampIfPassed -Key $warmKey -Witness $w -ExitCodes $ExitCodes }
+}
+
 function Test-BackendCardRegenerationScope {
     param(
         [string]$BuildMode,
@@ -514,7 +555,9 @@ $sccacheOnPath = [bool](Get-Command sccache -ErrorAction SilentlyContinue)
 $sccacheBlocker = if ($sccacheOff) { $null } else { Get-SccacheBlocker -TargetDir $targetDir -Installed $sccacheOnPath }
 if (-not $sccacheBlocker) {
     $usedSccache = if (-not $sccacheOff) { Use-Sccache } else { $false }
-    $sccacheHealth = if ($usedSccache) {
+    $sccacheHealth = if ($usedSccache -and $warmHit) {
+        [PSCustomObject]@{ State = 'skipped'; Ok = $true; Detail = 'not probed on the warm path (PANGLOSS_WARM=off probes it)' }
+    } elseif ($usedSccache) {
         Test-SccacheHealth
     } elseif ($sccacheOff) {
         [PSCustomObject]@{ State = 'disabled'; Ok = $true; Detail = $(if ($NoSccache) { 'disabled via -NoSccache' } else { 'disabled via PANGLOSS_SCCACHE=off' }) }
@@ -535,7 +578,7 @@ if ($sccacheBlocker) {
 # Must come after the health check (starts the daemon) and before cargo runs (priority is inherited at spawn).
 # Called unconditionally, even for 'Normal' -- see docs/research/build-resource-governance.md.
 if ($usedSccache) {
-    $null = Set-SccacheServerPriority -Priority $Priority
+    if (-not $warmHit) { $null = Set-SccacheServerPriority -Priority $Priority }
 }
 
 # Client-side env, so no daemon restart: lets sccache cache incremental crates instead of refusing them.
@@ -633,19 +676,27 @@ function Invoke-RustFmt {
         Write-Host '[pg] rustfmt: could not identify cargo/rustfmt -- continuing to the build for a real diagnostic.' -ForegroundColor Yellow
         return
     }
+    $fmtGate = Get-GateId -Gate fmt -Detail "$($fmtVersion -join ' ')|$($cargoVersion -join ' ')"
+    if (Test-GateVerdict -ContentKey $gateKey -GateId $fmtGate) {
+        Write-Host '[pg] rustfmt: skipped -- an identical tree already passed it (PANGLOSS_LINT_CACHE=off to force).' -ForegroundColor Green
+        return
+    }
     $head = @(& git -C $repo rev-parse HEAD 2>$null | Select-Object -First 1)
     if ($LASTEXITCODE -ne 0 -or -not $head) { $head = "unresolved-$([guid]::NewGuid().ToString('N'))" }
     $result = Invoke-RustFmtCached -RepoRoot $repo -RustRoot $RustRoot `
         -ToolIdentity "$($fmtVersion -join ' ')|$($cargoVersion -join ' ')" -Head "$head"
     switch ($result.Status) {
-        'Cached' { Write-Host '[pg] rustfmt: cached clean.' -ForegroundColor Green }
+        'Cached' { Write-Host '[pg] rustfmt: cached clean.' -ForegroundColor Green; Save-GateVerdict -GateId $fmtGate }
         'Clean' {
+            Save-GateVerdict -GateId $fmtGate
             $scope = if (@($result.Packages).Count) { "$(@($result.Packages).Count) changed package(s)" } else { 'workspace' }
             Write-Host "[pg] rustfmt: already formatted ($scope)." -ForegroundColor Green
         }
         'Applied' {
             $scope = if (@($result.Packages).Count) { "$(@($result.Packages).Count) changed package(s)" } else { 'workspace' }
             Write-Host "[pg] rustfmt: applied ($($result.Hunks) hunk(s), $scope -- changes are in your working tree now)." -ForegroundColor Yellow
+            # The keys were taken before the reflow, so they no longer name the tree that is about to be linted and tested.
+            $script:gateKey = $null; $script:warmKey = $null; $script:contentKey = $null
         }
         'ChangedDuringCheck' {
             Write-Host '[pg] rustfmt: inputs changed during formatting/check; result was not cached.' -ForegroundColor Yellow
@@ -679,14 +730,15 @@ $profileLabel = switch ($Mode) {
     default { if ($DebugProfile) { 'dev' } else { 'release (fat LTO)' } }
 }
 
-Write-Preflight -Mode $Mode -Profile $profileLabel -RepoRoot $repoRoot -TargetDir $targetDir `
+if ($warmHit) { Write-Host "[pg] warm: this tree already passed fmt, hygiene and clippy for these inputs; skipping their re-run and the verbose preflight (PANGLOSS_WARM=off disables)" -ForegroundColor Green }
+else { Write-Preflight -Mode $Mode -Profile $profileLabel -RepoRoot $repoRoot -TargetDir $targetDir `
     -BaseCheck $baseCheck -SccacheHealth $sccacheHealth -FreeGB $freeGB -DiskCheck $diskCheck `
     -MemoryCheck $memCheck -RunSlots $runSlots `
     -CorpusState $corpusState -ConformanceCheck $conformanceCheck `
     -MaxConcurrent $MaxConcurrent -Jobs $Jobs -JobsExplicit:$jobsExplicit `
     -JobsBudget $jobsBudget -MemoryPerJobGB $perJobMemGB `
     -TestThreads $(if ($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) { $TestThreads } else { 0 }) `
-    -TestThreadsBudget $testThreadsBudget -Priority $Priority -HostCgroupProof $linuxHostProof
+    -TestThreadsBudget $testThreadsBudget -Priority $Priority -HostCgroupProof $linuxHostProof }
 
 if ($Mode -in $script:LocalProfileModes) {
     Write-Host "profile choice: $($testProfileChoice.Profile) ($($testProfileChoice.Reason))"
@@ -731,17 +783,21 @@ if (-not $memCheck.Ok -and $Mode -notin @('gc', 'doctor')) {
     exit $script:ExitCodeLowMemory
 }
 
-if ($Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
+if (-not $warmHit -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
     Invoke-RustFmt -RustRoot $rustRoot
 }
 
 # Fatal in every compile mode: CI refuses the same tree. doctor reports it below; a stale native checker may bootstrap a nested build.
 if ($HygieneBootstrap) {
     Write-Host '[pg] hygiene preflight omitted only while compiling the checker itself.'
-} elseif ($Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
-    if (-not (Invoke-CommentHygieneReport -ToolRoot $PSScriptRoot)) {
+} elseif (-not $warmHit -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
+    if (Test-GateVerdict -ContentKey $gateKey -GateId (Get-GateId -Gate hygiene)) {
+        Write-Host '[pg] comment hygiene: skipped -- an identical tree already passed it (PANGLOSS_LINT_CACHE=off to force).' -ForegroundColor Green
+    } elseif (-not (Invoke-CommentHygieneReport -ToolRoot $PSScriptRoot)) {
         Write-Host '[pg] refused BEFORE starting cargo: fix the comment-hygiene violations above (rules: .claude/skills/code-comments/SKILL.md; offenders: rust/tools/comment-hygiene.ps1 -List).' -ForegroundColor Red
         exit $script:ExitCodeCommentHygiene
+    } else {
+        Save-GateVerdict -GateId (Get-GateId -Gate hygiene)
     }
 }
 
@@ -1051,12 +1107,26 @@ if ($Mode -ne 'run' -and -not $runnerLabel) {
     $runnerLabel = if ($useNextest) { 'nextest' } elseif ($Mode -eq 'lock-refresh') { 'cargo update --workspace --offline' } elseif ($Mode -eq 'check') { 'cargo clippy' } elseif ($Mode -eq 'build' -or $Mode -eq 'release') { 'cargo build' } elseif ($Mode -eq 'doc') { 'rustdoc' } else { 'cargo test' }
 }
 
+# A clean clippy run recorded for this exact content and command (any worktree, this user) makes the lint gate redundant.
+$lintGate = $null
+if ($lintArgs -and $Mode -ne 'check' -and $gateKey) {
+    $lintGate = Get-GateId -Gate clippy -Detail ($lintArgs -join ' ')
+    if (Test-GateVerdict -ContentKey $gateKey -GateId $lintGate) {
+        Write-Host "[pg] lint gate: skipped -- an identical tree and command already passed clippy ($($gateKey.Substring(0, 12)); PANGLOSS_LINT_CACHE=off to force)" -ForegroundColor Green
+        $lintArgs = $null
+        $lintGate = $null
+    }
+}
+
 # Fresh tree: the clippy and compile-only steps would compile nothing, so skip admission, the build slot and both steps.
 $freshTree = $false
-if ($IsLinux -and -not $inCi -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootstrap -and (Get-Command stile -ErrorAction SilentlyContinue)) {
-    $probeCommands = if ($Mode -eq 'check') { @(,$cargoArgs) } else { @(,$lintArgs; ,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) }
+if ($warmHit) {
+    $freshTree = $true
+    $lintArgs = $null
+} elseif ($IsLinux -and -not $inCi -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootstrap -and (Get-Command stile -ErrorAction SilentlyContinue)) {
+    $probeCommands = if ($Mode -eq 'check') { @(,$cargoArgs) } elseif ($lintArgs) { @(,$lintArgs; ,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) } else { @(,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) }
     $freshTree = Test-FreshBuildTree -Commands $probeCommands -WorkingDirectory $rustRoot
-    if ($freshTree) { $lintArgs = $null }
+    if ($freshTree) { $lintArgs = $null; Save-PgWarmStamp -ExitCodes @(0) }
 }
 # `run` still takes a slot, but its own pool; -Heavy opts a build-sized probe back into the build pool.
 # docs/research/build-resource-governance.md
@@ -1108,6 +1178,7 @@ try {
         $lintInvoke = @{ Exe = 'cargo'; CmdArgs = $lintArgs; WorkingDirectory = $rustRoot; Priority = $Priority }
         if ($null -ne $linuxHostProof) { $lintInvoke['HostCgroupProof'] = $linuxHostProof }
         $lintCode = Invoke-ManagedProcess @lintInvoke
+        if ($lintCode -eq 0 -and $lintGate) { Save-GateVerdict -GateId $lintGate }
     }
     if ($lintCode -ne 0) {
         Write-Host "[pg] lint gate FAILED (cargo exit $lintCode): fix the clippy errors above before $Mode runs. It is the same command CI's clippy job runs." -ForegroundColor Red
@@ -1194,6 +1265,7 @@ try {
             Write-Host "[pg] cargo $($compileInvoke.CmdArgs -join ' ')  (compile only; the build slot is released before the tests run)" -ForegroundColor Cyan
             $code = Invoke-ManagedProcess @compileInvoke
             if ($code -eq 0) {
+                Save-PgWarmStamp -ExitCodes @($lintCode, $code)
                 Exit-ResourceSlot -Slot $sem
                 $sem = Enter-ResourceSlot -Pool 'run' -MaxConcurrent $runSlots -TimeoutSeconds $BuildSlotTimeoutSeconds
                 if (-not $sem) {
@@ -1207,11 +1279,16 @@ try {
         } else {
             $code = Invoke-ManagedProcess @invokeArgs
         }
+        if ($Mode -eq 'check' -and -not $freshTree) { Save-PgWarmStamp -ExitCodes @($lintCode, $code) }
         # nextest does not run doctests; without this step they would silently stop being tested.
         if ($code -eq 0 -and $useNextest -and $Mode -eq 'test' -and -not $TestTarget) {
             $skipDoc = $false
             if ($doctestScoped -and $doctestPackages.Count -eq 0) { $skipDoc = $true }
             $docArgs = $null
+            if (-not $skipDoc -and $Package -and $Filter -and -not $doctestScoped -and (Test-DoctestsCannotMatch -Filter $Filter -CrateDir (Join-Path $rustRoot "crates/$Package"))) {
+                $skipDoc = $true
+                Write-Host "[pg] doctests skipped: '$Filter' appears in no file of $Package, so no doctest name can match (PANGLOSS_DOCTEST_SKIP=off runs them)." -ForegroundColor DarkGray
+            }
             if (-not $skipDoc) {
                 $docWs = @(Get-WorkspacePackages -RustRoot $rustRoot -RepoRoot $repoRoot)
                 $docArgs = Get-DoctestInvocation -DebugProfile:$DebugProfile -TestThreads $TestThreads `

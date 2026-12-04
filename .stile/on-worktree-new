@@ -1,0 +1,5 @@
+#!/bin/sh
+# stile runs this in a new worktree: put the pinned conformance suite in place (a local clone from the per-user mirror) so the first test run does not clone it. Best effort; nothing here compiles.
+command -v pwsh >/dev/null 2>&1 || exit 0
+pwsh -NoProfile -File rust/tools/conformance.ps1 2>&1 | tail -n 1
+exit 0

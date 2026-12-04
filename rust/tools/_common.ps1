@@ -2388,6 +2388,101 @@ function Find-PinMatchedConformanceDriver {
     return [PSCustomObject]@{ Ok = $false; ExePath = $null; Detail = $detail }
 }
 
+function Get-ConformanceMirrorPath {
+    <#
+      .DESCRIPTION
+      The per-user bare mirror of the suite, one per remote URL so a test remote never shares one with the real suite.
+      $null when PANGLOSS_CONFORMANCE_MIRROR=off, on Windows, and in CI (a CI job clones once and has no second worktree).
+    #>
+    param([string]$CacheHome = $(if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME '.cache' }))
+    if ($env:PANGLOSS_CONFORMANCE_MIRROR -eq 'off' -or $IsWindows -or $env:GITHUB_ACTIONS) { return $null }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $key = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($script:ConformanceSuiteUrl))[0..5] | ForEach-Object { $_.ToString('x2') })
+    Join-Path $CacheHome "pangloss/conformance-mirror-$key.git"
+}
+
+function Test-ConformanceMirrorValid {
+    param([Parameter(Mandatory)][string]$Path)
+    $bare = "$(& git -C $Path rev-parse --is-bare-repository 2>$null)".Trim()
+    return ($LASTEXITCODE -eq 0 -and $bare -eq 'true' -and (Test-Path -LiteralPath (Join-Path $Path 'objects')))
+}
+
+function Copy-ConformanceFromMirror {
+    <#
+      .DESCRIPTION
+      Fills -Destination with a checkout of the suite at exactly -Pin from the per-user bare mirror, creating or
+      topping up the mirror under a lock first (one network fetch for every worktree on the machine). The clone is
+      hardlinked, not --shared, so deleting the mirror never breaks a checkout. Returns $true only when
+      -Destination's HEAD was read back as -Pin; on any failure it leaves nothing at -Destination and returns
+      $false, and the caller falls back to a plain clone. A mirror that cannot supply the pin, or whose checkout is not the pin, is removed under the lock so the next run rebuilds it;
+      a healthy mirror is kept when the destination is what failed. Stale mirror.new-* directories over an hour old are cleaned.
+    #>
+    param([Parameter(Mandatory)][string]$Pin, [Parameter(Mandatory)][string]$Destination)
+    $mirror = Get-ConformanceMirrorPath
+    if (-not $mirror) { return $false }
+    $lock = $null
+    try {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $mirror) | Out-Null
+        $deadline = [DateTime]::UtcNow.AddSeconds(120)
+        while ($null -eq $lock) {
+            try { $lock = [IO.File]::Open("$mirror.lock", 'OpenOrCreate', 'ReadWrite', 'None') }
+            catch [IO.IOException] {
+                if ([DateTime]::UtcNow -gt $deadline) { Write-Host '[conformance] the suite mirror lock is held for over 120 s; cloning without the mirror.' -ForegroundColor Yellow; return $false }
+                Start-Sleep -Milliseconds 200
+            }
+        }
+        $have = $false
+        foreach ($stale in @(Get-ChildItem -Path "$mirror.new-*" -Directory -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddHours(-1) })) {
+            Remove-Item -LiteralPath $stale.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if ((Test-Path -LiteralPath $mirror) -and -not (Test-ConformanceMirrorValid -Path $mirror)) {
+            Remove-Item -LiteralPath $mirror -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path -LiteralPath $mirror) {
+            & git -C $mirror cat-file -e "$Pin^{commit}" 2>$null
+            $have = ($LASTEXITCODE -eq 0)
+        } else {
+            $half = "$mirror.new-$PID"
+            if (Test-Path -LiteralPath $half) { Remove-Item -LiteralPath $half -Recurse -Force }
+            Write-Host '[conformance] creating the per-user suite mirror ...' -ForegroundColor Cyan
+            $null = & git clone --quiet --bare $script:ConformanceSuiteUrl $half 2>&1
+            if ($LASTEXITCODE -ne 0) { Remove-Item -LiteralPath $half -Recurse -Force -ErrorAction SilentlyContinue; return $false }
+            Move-Item -LiteralPath $half -Destination $mirror
+            & git -C $mirror cat-file -e "$Pin^{commit}" 2>$null
+            $have = ($LASTEXITCODE -eq 0)
+        }
+        if (-not $have) {
+            $null = & git -C $mirror fetch --quiet --no-tags origin $Pin 2>&1
+            if ($LASTEXITCODE -ne 0) { return $false }
+        }
+        $null = & git clone --quiet --local --no-checkout $mirror $Destination 2>&1
+        $cloned = ($LASTEXITCODE -eq 0)
+        if ($cloned) {
+            $null = & git -C $Destination remote set-url origin $script:ConformanceSuiteUrl 2>&1
+            $null = & git -C $Destination checkout --quiet --detach $Pin 2>&1
+            $cloned = ($LASTEXITCODE -eq 0)
+            # A mirror missing a blob can still exit 0 from checkout and leave the file deleted: a dirty status is a failed checkout.
+            if ($cloned) { $cloned = (@(& git -C $Destination status --porcelain 2>$null).Count -eq 0 -and $LASTEXITCODE -eq 0) }
+        }
+        $head = if ($cloned) { "$(& git -C $Destination rev-parse HEAD 2>$null)".Trim() } else { '' }
+        if ($cloned -and $head -eq $Pin) { return $true }
+        # Leave nothing behind. A mirror that verifies is kept: the destination was at fault, not the mirror.
+        if (Test-Path -LiteralPath $Destination) { Remove-Item -LiteralPath $Destination -Recurse -Force -ErrorAction SilentlyContinue }
+        $null = & git -C $mirror rev-list --objects --quiet $Pin 2>&1
+        $mirrorHealthy = ($LASTEXITCODE -eq 0)
+        if ($cloned -or -not $mirrorHealthy) {
+            Write-Host '[conformance] the suite mirror did not yield the pin; removing it so the next run rebuilds it.' -ForegroundColor Yellow
+            Remove-Item -LiteralPath $mirror -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        return $false
+    } catch {
+        return $false
+    } finally {
+        if ($lock) { $lock.Dispose() }
+    }
+}
+
+
 function Sync-ConformanceSuite {
     <#
       .DESCRIPTION
@@ -2466,6 +2561,11 @@ function Sync-ConformanceSuite {
     # Absent: clone beside it, then rename, so an interrupted clone never leaves a half checkout at conformance/.
     $tmp = Join-Path $RepoRoot ".conformance-clone-$PID"
     if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+    if (Copy-ConformanceFromMirror -Pin $pin -Destination $tmp) {
+        Move-Item -LiteralPath $tmp -Destination $suiteDir
+        return [PSCustomObject]@{ Ok = $true; Mode = 'cloned'; Detail = "conformance cloned at $short (from the per-user mirror)"; RecoveryCommand = '' }
+    }
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
     Write-Host "[conformance] conformance/ not found -- cloning the suite at $short ..." -ForegroundColor Cyan
     $out = & git clone --quiet --filter=blob:none --no-checkout $script:ConformanceSuiteUrl $tmp 2>&1
     if ($LASTEXITCODE -eq 0) {

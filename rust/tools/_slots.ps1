@@ -70,6 +70,16 @@ function Enter-ResourceSlot {
         $mutexes += New-ResourceSlotMutex -Name "$($contract.Prefix)$i"
     }
 
+    $waited = [Diagnostics.Stopwatch]::StartNew()
+    $index = -1
+    # An uncontended slot is taken without the waiting banner and the holder listing (about 0.4 s of JSON and process reads).
+    try {
+        for ($i = 0; $i -lt $mutexes.Count -and $index -lt 0; $i++) { if ($mutexes[$i].WaitOne(0)) { $index = $i } }
+    } catch [System.Threading.AbandonedMutexException] {
+        $index = $i
+        Write-Host "[build-env] recovered an abandoned $Pool slot ($index) -- its previous holder exited without releasing it." -ForegroundColor Yellow
+    }
+    if ($index -lt 0) {
     Write-Host "[build-env] waiting for a $Pool slot ($MaxConcurrent concurrent across all worktrees)..." -ForegroundColor DarkGray
     try {
         foreach ($h in @(Get-SlotHolders -Pool $Pool)) {
@@ -79,8 +89,6 @@ function Enter-ResourceSlot {
     } catch {}
 
     $timeoutMs = if ($TimeoutSeconds -le 0) { [System.Threading.Timeout]::Infinite } else { $TimeoutSeconds * 1000 }
-    $waited = [Diagnostics.Stopwatch]::StartNew()
-    $index = -1
     try {
         if ($mutexes.Count -gt 1 -and ($IsLinux -or $IsMacOS)) {
             $index = Wait-AnyMutexByPolling -Mutexes $mutexes -TimeoutMs $timeoutMs -Pool $Pool
@@ -90,6 +98,7 @@ function Enter-ResourceSlot {
     } catch [System.Threading.AbandonedMutexException] {
         $index = $_.Exception.MutexIndex
         Write-Host "[build-env] recovered an abandoned $Pool slot ($index) -- its previous holder exited without releasing it." -ForegroundColor Yellow
+    }
     }
 
     if ($index -eq [System.Threading.WaitHandle]::WaitTimeout -or $index -lt 0) {
@@ -130,7 +139,7 @@ function Exit-ResourceSlot {
 function Get-SlotLedgerPath {
     param([ValidateSet('build', 'run')][string]$Pool = 'build')
     $root = if ($env:PANGLOSS_STATE_ROOT) { $env:PANGLOSS_STATE_ROOT } elseif ($env:ProgramData) { Join-Path $env:ProgramData 'PanGloss' } else { Join-Path ([System.IO.Path]::GetTempPath()) 'PanGloss' }
-    if (-not (Test-Path $root)) { New-Item -ItemType Directory -Force -Path $root | Out-Null }
+    if (-not [IO.Directory]::Exists($root)) { [void][IO.Directory]::CreateDirectory($root) }
     return (Join-Path $root "$Pool-slots")
 }
 
@@ -142,10 +151,11 @@ function Write-SlotHolder {
         [string]$Worktree = ''
     )
     $dir = Get-SlotLedgerPath -Pool $Pool
-    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    [void][IO.Directory]::CreateDirectory($dir)
     if (-not $Mode) { $Mode = if ($script:CurrentPgMode) { $script:CurrentPgMode } else { 'build' } }
     if (-not $Worktree) { $Worktree = try { Split-Path (Get-RepoRoot) -Leaf } catch { 'unknown' } }
     $worktreePath = try { Get-RepoRoot } catch { '' }
+    if (-not $PSBoundParameters.ContainsKey('Worktree') -and $worktreePath) { $Worktree = Split-Path $worktreePath -Leaf }
     $startTicks = ''
     if ($IsLinux) {
         $self = Get-LinuxProcessRecord -ProcessId $PID
@@ -157,12 +167,12 @@ function Write-SlotHolder {
         TargetDir = [string]$env:CARGO_TARGET_DIR; ProcStartTicks = $startTicks
         AcquiredAt = (Get-Date).ToString('HH:mm:ss'); AcquiredAtUtc = (Get-Date).ToUniversalTime().ToString('o')
     } |
-        ConvertTo-Json -Compress | Set-Content -Path (Join-Path $dir "slot$Slot.json") -Encoding UTF8
+        ConvertTo-Json -Compress | ForEach-Object { [IO.File]::WriteAllText((Join-Path $dir "slot$Slot.json"), $_, [Text.UTF8Encoding]::new($true)) }
 }
 
 function Clear-SlotHolder {
     param([ValidateSet('build', 'run')][string]$Pool = 'build', [Parameter(Mandatory)][int]$Slot)
-    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path (Get-SlotLedgerPath -Pool $Pool) "slot$Slot.json")
+    try { [IO.File]::Delete((Join-Path (Get-SlotLedgerPath -Pool $Pool) "slot$Slot.json")) } catch { }
 }
 
 function Get-SlotHolders {
