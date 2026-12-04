@@ -234,6 +234,15 @@ fn exit_now() -> ! {
     }
 }
 
+/// No raw stderr write exists here (wasm32), and abort is the only exit that allocates nothing.
+#[cfg(not(any(unix, windows)))]
+fn write_stderr(_bytes: &[u8]) {}
+
+#[cfg(not(any(unix, windows)))]
+fn exit_now() -> ! {
+    std::process::abort()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
