@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput>
+  <Language>
+    <Name>DuplicateEnvironmentsFreeFluctuate</Name>
+    <PartsOfSpeech>
+      <PartOfSpeech id="posRoot"><Name>root</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <!-- requires: [] - zero PhonologicalRule/MetathesisRule elements. A PhonologicalFeatureSystem
+         is still declared, giving every segment a UNIQUE symbol, for the same pre-existing Tier-1
+         reason edge-cases/disjunctive-recheck's own header names: without it a SegmentNaturalClass
+         constraint (ncS below) degrades to "any segment" in this port's bridge layer, which would
+         make the disjunctive contrast row (kots) pass for the wrong reason. -->
+    <PhonologicalFeatureSystem>
+      <SymbolicFeature id="featPh">
+        <Name>ph</Name>
+        <Symbols>
+          <Symbol id="symP">p</Symbol><Symbol id="symO">o</Symbol><Symbol id="symL">l</Symbol><Symbol id="symE">e</Symbol>
+          <Symbol id="symK">k</Symbol><Symbol id="symI">i</Symbol><Symbol id="symT">t</Symbol><Symbol id="symS">s</Symbol>
+        </Symbols>
+      </SymbolicFeature>
+    </PhonologicalFeatureSystem>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cp"><Representations><Representation>p</Representation></Representations><FeatureValue feature="featPh" symbolValues="symP" /></SegmentDefinition>
+        <SegmentDefinition id="co"><Representations><Representation>o</Representation></Representations><FeatureValue feature="featPh" symbolValues="symO" /></SegmentDefinition>
+        <SegmentDefinition id="cl"><Representations><Representation>l</Representation></Representations><FeatureValue feature="featPh" symbolValues="symL" /></SegmentDefinition>
+        <SegmentDefinition id="ce"><Representations><Representation>e</Representation></Representations><FeatureValue feature="featPh" symbolValues="symE" /></SegmentDefinition>
+        <SegmentDefinition id="ck"><Representations><Representation>k</Representation></Representations><FeatureValue feature="featPh" symbolValues="symK" /></SegmentDefinition>
+        <SegmentDefinition id="ci"><Representations><Representation>i</Representation></Representations><FeatureValue feature="featPh" symbolValues="symI" /></SegmentDefinition>
+        <SegmentDefinition id="ct"><Representations><Representation>t</Representation></Representations><FeatureValue feature="featPh" symbolValues="symT" /></SegmentDefinition>
+        <SegmentDefinition id="cs"><Representations><Representation>s</Representation></Representations><FeatureValue feature="featPh" symbolValues="symS" /></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+      <SegmentNaturalClass id="ncS"><Name>Sclass</Name><Segment segment="cs" /></SegmentNaturalClass>
+      <SegmentNaturalClass id="ncT"><Name>Tclass</Name><Segment segment="ct" /></SegmentNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="ruleS">
+        <Name>S</Name>
+        <MorphologicalRuleDefinitions>
+          <!-- Unconstrained suffix "-s", used only to give eOrd's allomorph 0 a following "s" to be
+               disjunctively gated against. -->
+          <MorphologicalRule id="ruleS" requiredPartsOfSpeech="posRoot" outputPartOfSpeech="posRoot">
+            <Name>sSuffix</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subS">
+                <MorphologicalInput><PhoneticSequence id="sStem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="sStem" /><InsertSegments><PhoneticShape>s</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>SSFX</MorphemeId>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <!-- eDup: allomorph 0 lists the same environment twice (two environments, same structure), allomorph 1 lists it once. As SETS they are equal, so the two free-fluctuate. -->
+          <LexicalEntry id="eDup" partOfSpeech="posRoot">
+            <Allomorphs>
+              <Allomorph id="eDup0"><PhoneticShape>kit</PhoneticShape><RequiredEnvironments><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncS" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncS" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></RequiredEnvironments></Allomorph>
+              <Allomorph id="eDup1"><PhoneticShape>kot</PhoneticShape><RequiredEnvironments><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncS" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></RequiredEnvironments></Allomorph>
+            </Allomorphs>
+            <MorphemeId>DUP</MorphemeId>
+            <Gloss>dup</Gloss>
+          </LexicalEntry>
+          <!-- eDif: negative control; the second environment differs, so the sets differ and allomorph 1 is blocked. -->
+          <LexicalEntry id="eDif" partOfSpeech="posRoot">
+            <Allomorphs>
+              <Allomorph id="eDif0"><PhoneticShape>pil</PhoneticShape><RequiredEnvironments><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncS" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncT" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></RequiredEnvironments></Allomorph>
+              <Allomorph id="eDif1"><PhoneticShape>pol</PhoneticShape><RequiredEnvironments><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncS" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></RequiredEnvironments></Allomorph>
+            </Allomorphs>
+            <MorphemeId>DIF</MorphemeId>
+            <Gloss>dif</Gloss>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>

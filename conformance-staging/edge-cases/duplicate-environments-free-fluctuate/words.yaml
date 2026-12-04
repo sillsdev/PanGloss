@@ -1,0 +1,40 @@
+# Oracle: founding oracle. Rows are from the hc.dll replay (hc-conformance self-check) at the machine pin.
+language: DuplicateEnvironmentsFreeFluctuate
+inspired_by: ["synthetic: two FieldWorks environments with the same structure on one allomorph"]
+sources: ["sillsdev/machine Allomorph.cs (_environments HashSet, SetEquals)"]
+requires: []
+words:
+  - word: kit
+    note: >-
+      eDup allomorph 0 bare; its own right environment fails at word end so no derivation spells it.
+    expect_fail: true
+
+  - word: kits
+    note: >-
+      eDup allomorph 0 before the suffix: its environment holds.
+    parses:
+      - signature: "DUP+SSFX|kits"
+        gloss: dup-SSFX
+        rules: [ruleS]
+
+  - word: kots
+    note: >-
+      THE construct: allomorph 1 would be blocked by allomorph 0 unless the two free-fluctuate; their environment lists are equal as sets (duplicate), so it is accepted.
+    parses:
+      - signature: "DUP+SSFX|kots"
+        gloss: dup-SSFX
+        rules: [ruleS]
+
+  - word: pils
+    note: >-
+      eDif allomorph 0 before the suffix: environments are alternatives, so the lone s satisfies it.
+    parses:
+      - signature: "DIF+SSFX|pils"
+        gloss: dif-SSFX
+        rules: [ruleS]
+
+  - word: pols
+    note: >-
+      negative control: allomorph 0 holds here and the two environment sets differ (s,t against s), so allomorph 1 is blocked. Zero parses.
+    expect_fail: true
+    blocked_by: [ruleS]
