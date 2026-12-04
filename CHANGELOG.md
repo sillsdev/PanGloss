@@ -5,6 +5,15 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.11
+
+Released 2026-12-04.
+
+- The cascade product walks each layer and token once per expansion instead of once per chain above it, so a word no longer pays about 0.4 s of pre-pass even under a small step budget; fuzz seed 85 runs in 1.9 s instead of 25.5 s (WSL, provisional), and on 500 Tamil words 306 products complete instead of 70, with the same graphs where both complete (#765).
+- The `screen --query` oracle gate now follows an MPR feature whose only holder is a phonological subrule and compares the marks with HermitCrab (#835); the mutation cases for the other holder kinds of #829 were already in (#833).
+- The environment gate's witness has new unit tests: class membership by unification (a planted member-list mutation is caught), rows written as nothing, and a fixture contrast showing the authored two-sided text refutes a word the compiled environment admits; the screen tests keep an infix pass of an environment query marked beside an unqueried one (#839).
+- Allomorph environment lists now compare as sets, as Machine's `HashSet.SetEquals` does: an allomorph that lists a structurally equal environment twice free-fluctuates with a sibling listing it once, so the sibling is no longer blocked (#848).
+
 ## 0.39.10
 
 Released 2026-12-04.
