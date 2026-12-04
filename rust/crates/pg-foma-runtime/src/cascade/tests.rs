@@ -1781,3 +1781,25 @@ fn an_arc_naming_a_token_outside_the_alphabet_is_refused_at_build() {
     b.set_start(s);
     let _ = b.add_arc(s, Input::Eps, Output::Tok(u32::MAX), s, &[], 0, 0);
 }
+
+/// Token arcs added out of token order come back sorted by token, and in the order added within one token (#823).
+#[test]
+fn token_arcs_added_out_of_order_read_back_sorted_and_stable() {
+    let mut meter = BuildMeter::default_limits();
+    let mut b = NfaBuilder::new("order", 8, &mut meter);
+    let s = b.add_state(true).unwrap();
+    let t = b.add_state(true).unwrap();
+    for (input, output) in [(5, 1), (2, 7), (5, 0), (2, 3), (0, 0), (7, 7), (5, 6)] {
+        b.add_arc(s, Input::Tok(input), Output::Tok(output), t, &[], 0, 0)
+            .unwrap();
+    }
+    let l = b.finish();
+    let mut scratch = LayerScratch::default();
+    let mut seen: Vec<Option<u32>> = Vec::new();
+    l.arcs_free(&mut scratch, s, &mut |a| seen.push(a.output));
+    let want = [0, 7, 3, 1, 0, 6, 7].map(Some);
+    assert_eq!(seen, want);
+    let mut at5: Vec<Option<u32>> = Vec::new();
+    l.arcs_from(&mut scratch, s, Some(5), &mut |a| at5.push(a.output));
+    assert_eq!(at5, [Some(1), Some(0), Some(6)]);
+}
