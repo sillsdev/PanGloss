@@ -45,6 +45,7 @@ pg-fst.workspace = true
 name = "backend"
 path = "tests/harnesses/backend.rs"
 
+# Standalone: it measures wall-clock speedup, so no other test may share its process.
 [[test]]
 name = "typology_speedup"
 path = "tests/typology_speedup.rs"

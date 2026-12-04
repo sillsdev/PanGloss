@@ -95,7 +95,7 @@ Run full managed `check` before each commit and again on the exact committed SHA
 
 Freeze separate baseline/changed release binaries through `pg.ps1 -Mode build`
 (for the measurement example use
-`PANGLOSS_EXTRA_ARGS='--example grammar_pass' pg_gate -Mode build -Package pg-foma`),
+`PANGLOSS_EXTRA_ARGS='--example grammar_pass --features examples' pg_gate -Mode build -Package pg-foma`),
 and record immutable Rust SHA, Machine pin `4d9b454d` (verify the full pin), grammar
 hash, word-file hash, options and all effective bounds. Use these local inputs from
 `/home/johnm/work/fst-production-20261103/fst-strategies-inputs.json`:

@@ -113,7 +113,7 @@ jobs:
         working-directory: rust
         run: >-
           cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
-          --run-ignored only -p pg-foma-backend
+          --run-ignored only --no-tests=fail -p pg-foma-backend
           -E 'binary(backend) & test(cascade_phon_edit_differential)'
       - name: Preexpand first-rule parts add up to the unsplit exploration (ignored in the merge queue)
         if: ${{ !cancelled() }}

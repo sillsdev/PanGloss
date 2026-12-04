@@ -376,8 +376,10 @@ pub fn validate_manifest(m: &Manifest) -> Vec<String> {
 /// A `requiring_tests` entry parsed into the source location that must contain it.
 ///
 /// Two forms are accepted, mirroring how these suites are actually invoked:
-/// - `pg-<crate> --test <target> [<test_fn>]` — an integration test target under
+/// - `pg-<crate> --test <target> [<test_fn>]` — an integration test file under
 ///   `rust/crates/<crate>/tests/<target>.rs`, optionally narrowed to one test function in it.
+///   `<target>` is the file stem, which a harness may absorb as a module; run it with
+///   `pg.ps1 -TestTarget <target>`, which resolves the harness, not with cargo's `--test`.
 /// - `pg-<crate> (lib) <module_path>::<test_fn>` — a unit test inside `rust/crates/<crate>/src/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RequiringTest {
