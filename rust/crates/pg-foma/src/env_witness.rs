@@ -357,3 +357,216 @@ impl WitnessIndex {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! The witness on small grammars built in code: each case holds, and the planted mutation that drops its path fails it.
+
+    use pg_snapshot::feature::FeatureSystems;
+    use pg_snapshot::lexicon::{Allomorph, LexEntry, Lexicon, Msa, Sense};
+    use pg_snapshot::morphology::{AffixSlot, AffixTemplate, MorphType, Morphology, PartOfSpeech};
+    use pg_snapshot::phonology::{BoundaryMarker, Environment, NaturalClass, Phoneme, Phonology};
+    use pg_snapshot::project::Project;
+    use pg_snapshot::{Snapshot, WsForm};
+
+    use super::*;
+
+    fn ws(form: &str) -> WsForm {
+        WsForm {
+            ws: "sen".to_string(),
+            form: form.to_string(),
+        }
+    }
+
+    fn phoneme(rep: &str) -> Phoneme {
+        Phoneme {
+            guid: format!("ph-{rep}"),
+            name: rep.to_string(),
+            representations: vec![ws(rep)],
+            features: None,
+            basic_ipa_symbol: None,
+        }
+    }
+
+    fn allomorph(guid: &str, morph_type: MorphType, form: &str, envs: &[&str]) -> Allomorph {
+        Allomorph {
+            guid: guid.to_string(),
+            morph_type,
+            is_abstract: false,
+            forms: vec![ws(form)],
+            environments: envs.iter().map(|e| e.to_string()).collect(),
+            positions: Vec::new(),
+            stem_name: None,
+            inflection_classes: Vec::new(),
+            ms_env_features: None,
+            ms_env_part_of_speech: None,
+            process: None,
+        }
+    }
+
+    fn entry(guid: &str, msa: Msa, morph_type: MorphType, form: &str, envs: &[&str]) -> LexEntry {
+        let msa_guid = format!("msa-{guid}");
+        LexEntry {
+            guid: guid.to_string(),
+            citation_form: vec![ws(form)],
+            lexeme_morph_type: morph_type,
+            allomorphs: vec![allomorph(&format!("allo-{guid}"), morph_type, form, envs)],
+            msas: vec![msa],
+            senses: vec![Sense {
+                guid: format!("sense-{guid}"),
+                gloss: vec![WsForm {
+                    ws: "en".to_string(),
+                    form: guid.to_string(),
+                }],
+                definition: Vec::new(),
+                msa: Some(msa_guid),
+            }],
+            entry_refs: Vec::new(),
+        }
+    }
+
+    /// Phonemes `t`, `s`, `a`, the digraph `ts`, a class `[C]` of `t` and `ts`, a boundary `+`, and a suffix `-x` licensed by `representation`.
+    fn grammar(representation: &str) -> Grammar {
+        let noun = PartOfSpeech {
+            guid: "pos".to_string(),
+            name: "Noun".to_string(),
+            abbreviation: "n".to_string(),
+            children: Vec::new(),
+            inflection_classes: Vec::new(),
+            default_inflection_class: None,
+            inflectable_features: Vec::new(),
+            stem_names: Vec::new(),
+            affix_slots: vec![AffixSlot {
+                guid: "slot".to_string(),
+                name: "Pl".to_string(),
+                optional: false,
+            }],
+            affix_templates: vec![AffixTemplate {
+                guid: "tmpl".to_string(),
+                name: "T".to_string(),
+                disabled: false,
+                prefix_slots: Vec::new(),
+                suffix_slots: vec!["slot".to_string()],
+                is_final: true,
+            }],
+        };
+        let stem = entry(
+            "stem",
+            Msa::Stem {
+                guid: "msa-stem".to_string(),
+                part_of_speech: Some("pos".to_string()),
+                inflection_class: None,
+                features: None,
+                exception_features: Vec::new(),
+                from_parts_of_speech: Vec::new(),
+                slots: Vec::new(),
+            },
+            MorphType::Stem,
+            "ta",
+            &[],
+        );
+        let suffix = entry(
+            "suffix",
+            Msa::Inflectional {
+                guid: "msa-suffix".to_string(),
+                part_of_speech: Some("pos".to_string()),
+                slots: vec!["slot".to_string()],
+                features: None,
+                exception_features: Vec::new(),
+            },
+            MorphType::Suffix,
+            "x",
+            &["env"],
+        );
+        let snapshot = Snapshot::new(
+            Project {
+                name: "Test".to_string(),
+                vernacular_writing_systems: vec!["sen".to_string()],
+                analysis_writing_systems: vec!["en".to_string()],
+                exemplar_characters: Vec::new(),
+            },
+            FeatureSystems::default(),
+            Phonology {
+                phonemes: ["t", "s", "a", "ts"].iter().map(|p| phoneme(p)).collect(),
+                boundary_markers: vec![BoundaryMarker {
+                    guid: "bd-plus".to_string(),
+                    name: "+".to_string(),
+                    representations: vec![ws("+")],
+                }],
+                natural_classes: vec![NaturalClass::Segments {
+                    guid: "nc-c".to_string(),
+                    name: "C".to_string(),
+                    display_name: None,
+                    phonemes: vec!["ph-t".to_string(), "ph-ts".to_string()],
+                }],
+                environments: vec![Environment {
+                    guid: "env".to_string(),
+                    name: "e".to_string(),
+                    representation: representation.to_string(),
+                }],
+                ..Phonology::default()
+            },
+            Morphology {
+                parts_of_speech: vec![noun],
+                ..Morphology::default()
+            },
+            Lexicon {
+                msa_equality: None,
+                entries: vec![stem, suffix],
+            },
+        );
+        pg_grammar::compile_project(&snapshot)
+            .expect("the fixture compiles")
+            .0
+    }
+
+    fn compiled(g: &Grammar) -> EnvironmentDef {
+        g.mrules
+            .iter()
+            .filter_map(|r| r.affix_allomorphs())
+            .flatten()
+            .flat_map(|a| a.environments.iter())
+            .next()
+            .expect("the suffix has a compiled environment")
+            .clone()
+    }
+
+    fn witness_of(g: &Grammar, m: Mutation, word: &str) -> bool {
+        let index = WitnessIndex::build(g).unwrap().with_mutation(m);
+        let env = compiled(g);
+        index.witness(&index.compile(g, &env), &word.chars().collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_boundary_row_between_two_nodes_is_skipped() {
+        let g = grammar("/_ta");
+        assert!(witness_of(&g, Mutation::None, "ta"));
+        assert!(witness_of(&g, Mutation::None, "t+a"));
+        assert!(!witness_of(&g, Mutation::NoBoundarySkip, "t+a"));
+    }
+
+    #[test]
+    fn a_digraph_and_its_letters_are_both_tried() {
+        let g = grammar("/_[C]s");
+        assert!(witness_of(&g, Mutation::None, "ts"));
+        assert!(!witness_of(&g, Mutation::LongestFormOnly, "ts"));
+    }
+
+    #[test]
+    fn the_witness_reads_the_compiled_environment_not_the_authored_text() {
+        // `[C]` before the suffix is built into the affix rule, so only `s` remains to witness
+        let g = grammar("/[C]_s");
+        let env = compiled(&g);
+        assert!(env.left.is_none(), "the left context lives in the rule");
+        assert!(witness_of(&g, Mutation::None, "s"));
+        assert!(!witness_of(&g, Mutation::None, "t"));
+    }
+
+    #[test]
+    fn the_span_between_the_sides_is_free() {
+        let g = grammar("/_ta");
+        assert!(witness_of(&g, Mutation::None, "ta"));
+        let both = grammar("/[C]_s");
+        assert!(witness_of(&both, Mutation::None, "satas"));
+    }
+}

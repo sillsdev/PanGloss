@@ -614,10 +614,11 @@ fn environment_gate(
         }
     }
     for &i in rules {
-        if let Some(passes) = g.mrules[i as usize].affix_allomorphs() {
-            if let Err(why) = env_gate::affix_rule(g, passes, &q, &mut gate) {
-                return (None, Some(why));
-            }
+        let Some(passes) = g.mrules[i as usize].affix_allomorphs() else {
+            return (None, Some("wide.non-affix-rule"));
+        };
+        if let Err(why) = env_gate::affix_rule(g, passes, &q, &mut gate) {
+            return (None, Some(why));
         }
     }
     (Some(gate), None)

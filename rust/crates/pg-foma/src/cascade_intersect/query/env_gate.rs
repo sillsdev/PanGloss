@@ -123,7 +123,15 @@ pub fn affix_rule(
         };
         // HC XML (no FieldWorks environment identity): no pass model.
         if !env_is_fieldworks_q(e, q) {
-            return Err("wide.hc-xml-allomorph");
+            let halves = g
+                .allomorph_sources
+                .get(a.id.0 as usize)
+                .map_or(0, |s| s.form_guids.len());
+            return Err(if halves > 1 {
+                "wide.circumfix"
+            } else {
+                "wide.hc-xml-allomorph"
+            });
         }
         gate.add(e);
     }

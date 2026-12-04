@@ -1398,3 +1398,52 @@ fn environments_the_query_names_together_are_removed_together_before_comparing_s
     let (_, one) = screen_objects(&snapshot, env_object(ENV_Q), &["tt"]);
     assert_eq!(gate(&one)["status"], "applied", "{one}");
 }
+
+/// Condition 1: a queried pass with no surface environment (here `/[V]_`, built into the rule) keeps the query wide, whatever the other passes say.
+#[test]
+fn a_queried_stem_side_only_pass_next_to_a_gated_one_stays_marked() {
+    let case = Case {
+        name: "gate-stem-side-only",
+        kind: "environment",
+        id: g(ENV_AFTER_VOWEL),
+        setup: |s| {
+            push_entry(
+                s,
+                entry(
+                    0x500,
+                    "t",
+                    "suffix",
+                    &[ENV_BEFORE_D, ENV_AFTER_VOWEL],
+                    false,
+                    infl(0x500),
+                ),
+            )
+        },
+        // `t` followed a vowel; it now follows `d`
+        edit: |s| set_environment(s, ENV_AFTER_VOWEL, "/d_"),
+        words: &["dat", "da", "ddt"],
+    };
+    let (a, _) = check(&case, true);
+    assert_eq!(gate(&a.summary)["status"], "wide", "{}", a.summary);
+}
+
+/// A circumfix half is wide under its own reason.
+#[test]
+fn a_queried_circumfix_pass_is_wide_as_a_circumfix() {
+    let (_, summary) = screen_objects(
+        &gate_snapshot(|s| {
+            let mut e = entry(0x500, "t", "circumfix", &[], false, infl(0x500));
+            e["allomorphs"] = json!([
+                {"guid": g(0x501), "morphType": "prefix", "isAbstract": false,
+                 "forms": [{"ws": "fx", "form": "t"}], "environments": [g(ENV_AFTER_VOWEL), g(ENV_BEFORE_D)]},
+                {"guid": g(0x503), "morphType": "suffix", "isAbstract": false,
+                 "forms": [{"ws": "fx", "form": "t"}], "environments": [g(ENV_BEFORE_D)]},
+            ]);
+            push_entry(s, e);
+        }),
+        env_object(ENV_AFTER_VOWEL),
+        &["tdat"],
+    );
+    assert_eq!(gate(&summary)["status"], "wide", "{summary}");
+    assert_eq!(gate(&summary)["reason"], "wide.circumfix", "{summary}");
+}

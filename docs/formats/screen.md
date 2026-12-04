@@ -186,7 +186,7 @@ A followed query made only of `environment` objects may answer `no` for a word w
 the word has no witness for any surface environment the query touches. A witness is a span-free test over the cascade's
 closure rows through their spellings (classes by unification, boundary rows and unspelled rows skippable). The gate holds
 for a query only while every owner it marks satisfies the per-run conditions: each queried pass has a compiled surface
-environment of a gated shape (require, no alpha variable, no boundary literal, bounded iteration) from a FieldWorks
+environment of a gated shape (require, no alpha variable, no boundary literal, bounded quantifier) from a FieldWorks
 environment; the allomorph keeps an environment outside the query; the non-queried neighbours of each block of queried
 passes (a root allomorph and each sibling, also with the query removed from both) are not equal, where the query is the whole set of its environment members removed together, never one member at a time; and every member of the
 query was followed. Stem-side-only passes, infixes, reduplication, stem-allomorph affix processes, HC XML allomorphs and a
@@ -194,8 +194,30 @@ mixed query (any non-environment member) stay on the whole marked screen. A gram
 `InsertContext` rows, or with several character tables, has no informative witness and is not narrowed.
 The summary's query object gains `envGate`: `status` `applied` (with `environments` and `answeredNo`), `wide` (with the
 `reason` the query kept the whole marked screen) or `unavailable` (with the `reason` no witness index exists). It is
-absent for a query that is not an environment query. The screen has no per-word parse budget, so a word that
-HermitCrab would give up on is not told apart here.
+absent for a query that is not an environment query. A circumfix pass has its own wide reason, `wide.circumfix`.
+
+Contracts the caller must hold:
+
+- One query per Proposal: send every changed environment of a Proposal as members of ONE query. The gate compares each
+  allomorph and each neighbour pair with the whole set removed together; two queries that each name part of the set can both
+  pass while the union would not (passes `[p, q1, q2, n]` with `p` equal to `n`).
+
+#### Budget contract
+
+`screen` is FST-only and has no per-word parse budget. A `no`, from the marked screen or from the environment gate, means
+"the analyses are identical if both parses run to completion". The caller must treat as affected, whatever the screen says:
+
+1. any word whose last real parse was capped, timed out or ran out of memory;
+2. any word whose last parse used at least 90% of a cap (work, path or time): a screened edit can change HermitCrab's work
+   through rejected tries without changing any analysis, so a word near its cap can newly exhaust it;
+3. any word that is `maybe`, `undecided` or refused, as now.
+
+A screen `no` guarantees identical analyses, not an identical HermitCrab search or work count: HermitCrab still tries rules
+and allomorphs that cannot succeed, and an edit can change that work, without bound for a rule edit. The 90% headroom rule
+forces such words in for a re-parse; a budget flip outside that margin is out of contract, and the once-per-round full-corpus
+run is the backstop. Rule 1 (the baseline rule) is tracked in Motif as motif#1158.
+
+This hole is shared by every screen `no`; the gate does not introduce it.
 
 #### Phonological rules (#728)
 
