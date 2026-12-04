@@ -47,6 +47,8 @@ pub enum CutCause {
     PathCap,
     /// The work-step allowance or the deadline was spent.
     Budget,
+    /// A ceiling stopped the row and no site recorded which path it cut. Only the row writer produces it; it marks a missing site.
+    Unattributed,
 }
 
 impl CutCause {

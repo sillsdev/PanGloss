@@ -1228,11 +1228,25 @@ impl Word {
         self.expand_alternatives_impl(Some(recorder))
     }
 
+    /// A ceiling stopped the expansion, so the word's alternatives were never built; the path says so.
+    fn record_expansion_cut(&self, recorder: Option<&dyn crate::observations::Recorder>) {
+        if let (Some(recorder), Some(cause)) = (recorder, crate::observations::CutCause::active()) {
+            recorder.record_terminal(
+                self,
+                crate::observations::Decision::Cut {
+                    cause,
+                    stratum: self.stratum,
+                },
+            );
+        }
+    }
+
     fn expand_alternatives_impl(
         &self,
         recorder: Option<&dyn crate::observations::Recorder>,
     ) -> Vec<Word> {
         if !pg_fst::work::consume() {
+            self.record_expansion_cut(recorder);
             return Vec::new();
         }
         let mut out: Vec<Word> = Vec::new();
@@ -1255,6 +1269,7 @@ impl Word {
                 delta.reverse();
                 for original in o {
                     if !pg_fst::work::consume() {
+                        self.record_expansion_cut(recorder);
                         return Vec::new();
                     }
                     let mut alt = original.clone();
@@ -1301,10 +1316,14 @@ impl Word {
         for alt in self.alternatives.iter() {
             out.extend(alt.word(self).expand_alternatives_impl(recorder));
             if pg_fst::work::stopped() {
+                self.record_expansion_cut(recorder);
                 return Vec::new();
             }
         }
         if pg_fst::work::stopped() {
+            for abandoned in &out {
+                abandoned.record_expansion_cut(recorder);
+            }
             Vec::new()
         } else {
             out

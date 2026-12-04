@@ -77,3 +77,25 @@ fn a_spent_word_memory_ceiling_records_the_path_it_abandoned() {
         "some word-memory ceiling stops the search and records a path-cap cut"
     );
 }
+
+/// Naming the side an environment failed on re-runs its matchers, and that work is not charged: observing a parse costs what the plain parse costs.
+#[test]
+fn naming_the_failed_environment_side_costs_no_work() {
+    let xml = GRAMMAR.replace(
+        r#"<Allomorph id="aKib"><PhoneticShape>kib</PhoneticShape>"#,
+        r#"<Allomorph id="aKib"><PhoneticShape>kib</PhoneticShape>
+            <RequiredEnvironments><Environment id="needsCa"><LeftEnvironment><PhoneticTemplate>
+              <PhoneticSequence><Segment segment="ca" /></PhoneticSequence>
+            </PhoneticTemplate></LeftEnvironment><RightEnvironment><PhoneticTemplate>
+              <PhoneticSequence><Segment segment="ca" /></PhoneticSequence>
+            </PhoneticTemplate></RightEnvironment></Environment></RequiredEnvironments>"#,
+    );
+    let grammar = load(&xml).expect("grammar");
+    let morpher = Morpher::new(&grammar, usize::MAX);
+    for word in ["kib", "kibes", "kibuton"] {
+        let options = ParseOptions::default();
+        let ordinary = morpher.parse_word_opts(word, &options);
+        let (observed, _) = morpher.parse_word_observed(word, &options, &Cuts::default());
+        assert_eq!(observed.work_steps, ordinary.work_steps, "{word}");
+    }
+}

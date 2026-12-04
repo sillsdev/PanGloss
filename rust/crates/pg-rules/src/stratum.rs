@@ -1097,6 +1097,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             return Vec::new();
         }
         if self.over_budget() {
+            self.cut(w);
             return Vec::new();
         }
         let rule = &self.g.mrules[id.0 as usize];
@@ -1159,6 +1160,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             )
         });
         if !self.tick() {
+            self.cut(w);
             return Vec::new();
         }
         // `morph`'s allomorph loops record attempts/work/outputs themselves now; see `crate::stats::MRuleStatsCtx`.
@@ -1214,6 +1216,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         };
         drop(_obj_time);
         if pg_fst::work::stopped() {
+            self.cut(w);
             return Vec::new();
         }
         // PORT-CORRESPONDENCE: `AnalysisAffixProcessRule` leaves `FinalTemplateState` alone for a clitic rule, in a template slot or not.
@@ -2609,6 +2612,15 @@ fn guided_synth(
         role,
     );
     if pg_fst::work::stopped() {
+        if let (Some(recorder), Some(cause)) = (trace.mode().recorder(), CutCause::active()) {
+            recorder.record_terminal(
+                w,
+                Decision::Cut {
+                    cause,
+                    stratum: w.stratum,
+                },
+            );
+        }
         return Vec::new();
     }
     for o in &mut outs {
@@ -2756,7 +2768,6 @@ pub fn synthesize_phonological_stratum_traced(
 
     for &pid in &sd.prules {
         if budget.synthesis_over_budget() {
-            cut_synthesis(trace, budget, &input);
             break;
         }
         visited_prule_ids.push(pid);
@@ -2945,9 +2956,13 @@ pub fn synthesize_stratum_traced_with_policy(
         rule_filter.is_none_or(|f| f(RuleRef::Stratum(s)))
     });
     let mut out = WordSet::default();
-    for w in candidates {
+    let mut remaining = candidates.into_iter();
+    while let Some(w) = remaining.next() {
         if !pg_fst::work::consume() {
             cut_synthesis(trace, budget, &w);
+            for abandoned in remaining {
+                cut_synthesis(trace, budget, &abandoned);
+            }
             return Vec::new();
         }
         let w_parent = w.trace.unwrap_or(node_parent);
@@ -2997,6 +3012,7 @@ pub fn synthesize_stratum_traced_with_policy(
             node_parent,
         );
         let Some(mut nw) = outcome.output else {
+            cut_synthesis(trace, budget, &w);
             return Vec::new();
         };
         nw.flags.is_last_applied_rule_final = None;
@@ -3176,6 +3192,7 @@ fn synth_apply_templates(
     policy: FinalTemplateSynthesisPolicy,
 ) -> Vec<Word> {
     if budget.synthesis_over_budget() {
+        cut_synthesis(trace, budget, input);
         return Vec::new();
     }
     // The realizational/syntactic unifiability check returns early BEFORE `choose_inflectional_stem` runs, against the word as handed in.
