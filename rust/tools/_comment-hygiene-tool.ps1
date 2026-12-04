@@ -5,7 +5,7 @@ Resolves a content-keyed native checker, building through pg.ps1 only on a cache
 function Get-HygieneInputFingerprint {
     param([Parameter(Mandatory)][string]$RepoRoot)
     $paths = @(
-        Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'rust/crates/pg-comment-hygiene') -Recurse -File
+        [IO.DirectoryInfo]::new((Join-Path $RepoRoot 'rust/crates/pg-comment-hygiene')).EnumerateFiles('*', [IO.SearchOption]::AllDirectories)
         foreach ($relative in @('rust/Cargo.toml', 'rust/Cargo.lock', '.cargo/config.toml', '.cargo/config', 'rust/.cargo/config.toml', 'rust/.cargo/config', 'rust-toolchain', 'rust-toolchain.toml', 'rust/rust-toolchain', 'rust/rust-toolchain.toml')) {
             $path = Join-Path $RepoRoot $relative
             if (Test-Path -LiteralPath $path -PathType Leaf) { Get-Item -LiteralPath $path }
@@ -13,23 +13,52 @@ function Get-HygieneInputFingerprint {
     ) | Sort-Object FullName
     $parts = foreach ($file in $paths) {
         $relative = [IO.Path]::GetRelativePath($RepoRoot, $file.FullName)
-        "$relative`n$((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash)"
+        "$relative`n$([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($file.FullName))))"
     }
     $bytes = [Text.Encoding]::UTF8.GetBytes(($parts -join "`n"))
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
 }
 
+function Get-HygieneStoreRoot {
+    # Per-user, per OS and arch; PANGLOSS_HYGIENE_STORE replaces the base so tests isolate their store.
+    $base = if ($env:PANGLOSS_HYGIENE_STORE) { $env:PANGLOSS_HYGIENE_STORE }
+    elseif ($IsWindows) { Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'pangloss/comment-hygiene' }
+    else {
+        $cacheHome = if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME '.cache' }
+        Join-Path $cacheHome 'pangloss/comment-hygiene'
+    }
+    $os = if ($IsWindows) { 'windows' } elseif ($IsMacOS) { 'macos' } else { 'linux' }
+    $arch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+    Join-Path $base "$os-$arch"
+}
+
 function Get-HygieneCachedPath {
-    param([string]$RepoRoot, [string]$Fingerprint)
+    param([string]$Fingerprint)
     $name = if ($IsWindows) { 'pg-comment-hygiene.exe' } else { 'pg-comment-hygiene' }
-    return Join-Path $RepoRoot ".tmp/comment-hygiene/$Fingerprint/$name"
+    return Join-Path (Get-HygieneStoreRoot) "$Fingerprint/$name"
+}
+
+function Invoke-HygieneStoreEviction {
+    <# .DESCRIPTION Keeps the -Keep most recently used fingerprint dirs; the -Protect one is never deleted. #>
+    param([string]$Protect, [int]$Keep = 8)
+    $root = Get-HygieneStoreRoot
+    if (-not [IO.Directory]::Exists($root)) { return }
+    $dirs = @([IO.DirectoryInfo]::new($root).EnumerateDirectories() | Sort-Object LastWriteTimeUtc -Descending)
+    foreach ($d in ($dirs | Select-Object -Skip $Keep)) {
+        if ($d.Name -eq $Protect) { continue }
+        try { Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction Stop } catch {}
+    }
 }
 
 function Resolve-HygieneTool {
     $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
     $fingerprint = Get-HygieneInputFingerprint -RepoRoot $root
-    $binary = Get-HygieneCachedPath -RepoRoot $root -Fingerprint $fingerprint
-    if (Test-Path -LiteralPath $binary -PathType Leaf) { return $binary }
+    $binary = Get-HygieneCachedPath -Fingerprint $fingerprint
+    if (Test-Path -LiteralPath $binary -PathType Leaf) {
+        # Recency drives eviction, so a hit refreshes the directory's mtime.
+        try { (Get-Item -LiteralPath (Split-Path $binary)).LastWriteTimeUtc = [DateTime]::UtcNow } catch {}
+        return $binary
+    }
     [Console]::Error.WriteLine('[hygiene] native checker missing or stale; bootstrapping through the managed build.')
     Push-Location $root
     $hadCargoPassthrough = Test-Path Env:PANGLOSS_EXTRA_ARGS
@@ -45,7 +74,7 @@ function Resolve-HygieneTool {
         Pop-Location
     }
     $fingerprint = Get-HygieneInputFingerprint -RepoRoot $root
-    $binary = Get-HygieneCachedPath -RepoRoot $root -Fingerprint $fingerprint
+    $binary = Get-HygieneCachedPath -Fingerprint $fingerprint
     if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'Managed bootstrap did not publish a current native hygiene checker.' }
     return $binary
 }
@@ -67,7 +96,7 @@ function Publish-HygieneTool {
     if ((Get-HygieneInputFingerprint -RepoRoot $RepoRoot) -ne $Fingerprint) {
         throw 'Hygiene build inputs changed during compilation; rerun bootstrap before using the checker.'
     }
-    $destination = Get-HygieneCachedPath -RepoRoot $RepoRoot -Fingerprint $Fingerprint
+    $destination = Get-HygieneCachedPath -Fingerprint $Fingerprint
     if (-not (Test-Path -LiteralPath $SourcePath -PathType Leaf)) { throw "Hygiene bootstrap produced no executable at $SourcePath." }
     New-Item -ItemType Directory -Force (Split-Path $destination) | Out-Null
     $temporary = Join-Path (Split-Path $destination) "$([guid]::NewGuid().ToString('N'))-$([IO.Path]::GetFileName($destination))"
@@ -77,6 +106,8 @@ function Publish-HygieneTool {
         if ($LASTEXITCODE -ne 0 -or $stamp -cne $Fingerprint) { throw 'Built hygiene executable does not match the requested source fingerprint; refusing publication.' }
         if ((Get-HygieneInputFingerprint -RepoRoot $RepoRoot) -ne $Fingerprint) { throw 'Hygiene inputs changed before publication; rerun bootstrap.' }
         [IO.File]::Move($temporary, $destination, $true)
+        (Get-Item -LiteralPath (Split-Path $destination)).LastWriteTimeUtc = [DateTime]::UtcNow
+        Invoke-HygieneStoreEviction -Protect $Fingerprint
     } finally {
         if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force }
     }

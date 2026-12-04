@@ -168,11 +168,13 @@ function Clear-SlotHolder {
 function Get-SlotHolders {
     param([ValidateSet('build', 'run')][string]$Pool = 'build')
     $dir = Get-SlotLedgerPath -Pool $Pool
-    if (-not (Test-Path $dir)) { return @() }
+    if (-not [IO.Directory]::Exists($dir)) { return @() }
     $out = @()
-    foreach ($f in @(Get-ChildItem -Path $dir -Filter 'slot*.json' -ErrorAction SilentlyContinue)) {
+    # .NET enumeration: Get-ChildItem/Get-Content cost ~0.7 s of provider start-up on a cold pwsh.
+    foreach ($path in @([IO.Directory]::EnumerateFiles($dir, 'slot*.json'))) {
+        $f = [PSCustomObject]@{ FullName = $path; BaseName = [IO.Path]::GetFileNameWithoutExtension($path) }
         try {
-            $e = Get-Content $f.FullName -Raw | ConvertFrom-Json
+            $e = [IO.File]::ReadAllText($path) | ConvertFrom-Json
             $alive = $false
             $startTicks = [string]$e.ProcStartTicks
             if ($IsLinux -and (Get-Command Get-LinuxProcessRecord -ErrorAction SilentlyContinue)) {

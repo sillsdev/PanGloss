@@ -259,3 +259,16 @@ codegen-units = 64
 # writes for every test executable. Workspace crates keep line tables (above) for backtraces.
 [profile.pg-test-opt.package."*"]
 debug = false
+
+# Local Linux inner loop for check/test (pg.ps1 selects it; CI and Windows keep pg-test-opt). Workspace crates build at opt-level 1
+# with incremental so an edit recompiles one crate quickly; dependencies stay at opt-level 3. lto = "off" because rustc's default
+# thin-local LTO with incremental failed to link pangloss.
+[profile.pg-test-local]
+inherits = "pg-test-opt"
+opt-level = 1
+incremental = true
+lto = "off"
+
+[profile.pg-test-local.package."*"]
+opt-level = 3
+debug = false

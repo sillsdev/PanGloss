@@ -718,6 +718,158 @@ function Get-CompileOnlyArgs {
     return @($out)
 }
 
+function Test-FreshBuildTree {
+    <#
+      .DESCRIPTION
+      True when every command in -Commands (arrays of cargo arguments) succeeds with nothing to compile, so the
+      caller may skip admission and the build slot. Each runs with RUSTC_WRAPPER=pg-fresh-probe.sh, which refuses
+      any real compile and records it in PG_PROBE_MARK; success with no mark means all artifacts were fresh.
+      A refused compile makes cargo fail without touching artifacts, so a later normal build is unaffected.
+      PANGLOSS_FRESH_PROBE=off disables it. -Runner(CargoArgs, Env) returns cargo's exit code (tests inject it).
+    #>
+    param(
+        [Parameter(Mandatory)][object[]]$Commands,
+        [string]$WrapperPath = (Join-Path $PSScriptRoot 'pg-fresh-probe.sh'),
+        [string]$WorkingDirectory = (Get-Location).Path,
+        [scriptblock]$Runner = $null
+    )
+    if ($env:PANGLOSS_FRESH_PROBE -eq 'off') { Write-Host '[pg] fresh probe: off (PANGLOSS_FRESH_PROBE=off)'; return $false }
+    # The wrapper is a /bin/sh script: Linux and macOS only; elsewhere pg.ps1 behaves as before. A test-injected runner still runs.
+    if (-not $Runner -and $IsWindows) { return $false }
+    if (-not $Runner) {
+        $Runner = {
+            param($CargoArgs, $ProbeEnv)
+            $saved = @{}
+            foreach ($k in $ProbeEnv.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $ProbeEnv[$k]) }
+            Push-Location $WorkingDirectory
+            try {
+                if ($global:PgStableNs) {
+                    $ns = New-StableNamespaceCommand -Exe 'cargo' -CmdArgs $CargoArgs -WorkingDirectory $WorkingDirectory `
+                        -RepoRoot $global:PgStableNs.RepoRoot -StableRoot $global:PgStableNs.StableRoot -CargoTargetDir "$env:CARGO_TARGET_DIR"
+                    & $ns.Exe @($ns.CmdArgs) *> $null
+                } else { & cargo @CargoArgs *> $null }
+                $LASTEXITCODE
+            } finally {
+                Pop-Location
+                foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+            }
+        }
+    }
+    $mark = Join-Path ([IO.Path]::GetTempPath()) "pg-probe-$([guid]::NewGuid().ToString('N')).mark"
+    $probeEnv = @{ RUSTC_WRAPPER = $WrapperPath; PG_PROBE_MARK = $mark }
+    $fresh = $true
+    try {
+        foreach ($cargoArgs in $Commands) {
+            $code = & $Runner @($cargoArgs) $probeEnv
+            if ($code -ne 0 -or ((Test-Path -LiteralPath $mark) -and (Get-Item -LiteralPath $mark).Length -gt 0)) { $fresh = $false; break }
+        }
+    } finally {
+        Remove-Item -LiteralPath $mark -Force -ErrorAction SilentlyContinue
+    }
+    if ($fresh) { Write-Host '[pg] fresh: nothing to compile -- skipping admit and the build slot' -ForegroundColor Green }
+    else { Write-Host '[pg] fresh probe: compile needed -- normal admission' }
+    return $fresh
+}
+
+$script:LocalProfileModes = @('check', 'quick', 'test', 'corpus-test', 'conformance-test')
+
+function Get-PgTestProfile {
+    <#
+      .DESCRIPTION
+      Pure: the cargo profile the check/test modes build with. pg-test-local (incremental, opt-level 1) only on a
+      local Linux run; CI, Windows, -DebugProfile and other modes keep pg-test-opt. -Override forces a profile name.
+    #>
+    param([string]$Mode, [bool]$IsLinuxHost, [bool]$InCi, [bool]$DebugProfile, [string]$Override = '')
+    if ($Mode -notin $script:LocalProfileModes) { return [PSCustomObject]@{ Profile = 'pg-test-opt'; Local = $false; Reason = 'mode keeps the shared profile' } }
+    if ($Override) { return [PSCustomObject]@{ Profile = $Override; Local = ($Override -eq 'pg-test-local'); Reason = "PANGLOSS_TEST_PROFILE=$Override" } }
+    if (-not $IsLinuxHost) { return [PSCustomObject]@{ Profile = 'pg-test-opt'; Local = $false; Reason = 'not Linux' } }
+    if ($InCi) { return [PSCustomObject]@{ Profile = 'pg-test-opt'; Local = $false; Reason = 'CI' } }
+    if ($DebugProfile) { return [PSCustomObject]@{ Profile = 'pg-test-opt'; Local = $false; Reason = '-DebugProfile' } }
+    [PSCustomObject]@{ Profile = 'pg-test-local'; Local = $true; Reason = 'local Linux: incremental, opt-level 1' }
+}
+
+function Get-StableRoot {
+    param([string]$CacheHome = $(if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME '.cache' }))
+    Join-Path $CacheHome 'pangloss/stable-worktree'
+}
+
+function Convert-ToStablePath {
+    <# .DESCRIPTION Pure: rewrites a leading repo root (at a path boundary) to the stable root; anything else is unchanged. #>
+    param([AllowEmptyString()][string]$Text, [string]$RepoRoot, [string]$StableRoot)
+    $repo = $RepoRoot.TrimEnd('/')
+    if ($Text -eq $repo) { return $StableRoot }
+    if ($Text.StartsWith("$repo/")) { return $StableRoot + $Text.Substring($repo.Length) }
+    $Text
+}
+
+function Convert-FromStablePath {
+    <# .DESCRIPTION Pure: rewrites every stable root in relayed output back to the repo root. #>
+    param([AllowEmptyString()][string]$Text, [string]$RepoRoot, [string]$StableRoot)
+    $Text.Replace($StableRoot.TrimEnd('/'), $RepoRoot.TrimEnd('/'))
+}
+
+function New-StableNamespaceCommand {
+    <#
+      .DESCRIPTION
+      Pure: the bwrap command that runs `Exe CmdArgs` with the worktree bind-mounted at the stable root, so rustc
+      sees one path for every worktree and sccache keys match across them. Args and CARGO_TARGET_DIR under the repo
+      root are rewritten; a target dir outside it is left alone. SCCACHE_CLIENT_SIDE=1 keeps the compile in the
+      client (inside the mount) and SCCACHE_LOG is unset because it forces server-side mode.
+    #>
+    param([string]$Exe, [string[]]$CmdArgs = @(), [string]$WorkingDirectory, [string]$RepoRoot, [string]$StableRoot, [string]$CargoTargetDir = '')
+    $repo = $RepoRoot.TrimEnd('/')
+    $cwd = Convert-ToStablePath -Text $WorkingDirectory -RepoRoot $repo -StableRoot $StableRoot
+    $bw = @('--dev-bind', '/', '/', '--bind', $repo, $StableRoot, '--chdir', $cwd)
+    if ($CargoTargetDir) { $bw += @('--setenv', 'CARGO_TARGET_DIR', (Convert-ToStablePath -Text $CargoTargetDir -RepoRoot $repo -StableRoot $StableRoot)) }
+    $bw += @('--setenv', 'SCCACHE_CLIENT_SIDE', '1', '--unsetenv', 'SCCACHE_LOG', '--', $Exe)
+    $rewritten = @($CmdArgs | ForEach-Object { Convert-ToStablePath -Text $_ -RepoRoot $repo -StableRoot $StableRoot })
+    [PSCustomObject]@{ Exe = 'bwrap'; CmdArgs = @($bw + $rewritten) }
+}
+
+function Initialize-StableNamespace {
+    <#
+      .DESCRIPTION
+      Enables the stable-path namespace for this process: Linux, bwrap on PATH, PANGLOSS_STABLE_PATH not off and a
+      one-time self-test passing. Returns a reason string either way; $global:PgStableNs holds the roots when active.
+    #>
+    param([Parameter(Mandatory)][string]$RepoRoot)
+    $global:PgStableNs = $null
+    if (-not $IsLinux) { return 'off: not Linux' }
+    if ($env:PANGLOSS_STABLE_PATH -eq 'off') { return 'off: PANGLOSS_STABLE_PATH=off' }
+    if (-not (Get-Command bwrap -ErrorAction SilentlyContinue)) { Write-Host '[pg] note: bwrap not found; building without the stable-path namespace (sccache will not share workspace crates across worktrees)' -ForegroundColor DarkGray; return 'off: bwrap missing' }
+    $stable = Get-StableRoot
+    try {
+        if (-not [IO.Directory]::Exists($stable)) {
+            [void][IO.Directory]::CreateDirectory($stable)
+            [IO.File]::WriteAllText((Join-Path $stable 'README.txt'), "Mount point. Inside pg.ps1 builds this path IS the worktree being built; outside, it is empty. A path under it in build output means the same path under your worktree.`n")
+        }
+    } catch {
+        Write-Host "[pg] note: cannot create the stable-path mount point ($($_.Exception.Message)); building without the namespace" -ForegroundColor DarkGray
+        return 'off: mount point not creatable'
+    }
+    & bwrap --dev-bind / / --bind $RepoRoot.TrimEnd('/') $stable true *> $null
+    if ($LASTEXITCODE -ne 0) { Write-Host '[pg] note: bwrap self-test failed; building without the stable-path namespace' -ForegroundColor DarkGray; return 'off: bwrap self-test failed' }
+    $global:PgStableNs = [PSCustomObject]@{ RepoRoot = $RepoRoot.TrimEnd('/'); StableRoot = $stable }
+    "on: $($global:PgStableNs.RepoRoot) mounted at $stable"
+}
+
+function Test-IncrementalDiskLow {
+    <# .DESCRIPTION Pure: true when free space is known and below the floor. #>
+    param($FreeGB, [double]$MinFreeGB = 30)
+    $null -ne $FreeGB -and [double]$FreeGB -lt $MinFreeGB
+}
+
+function Invoke-IncrementalDiskGuard {
+    <# .DESCRIPTION Deletes <target>/pg-test-local/incremental when the target filesystem is low on space; safe because cargo freshness never reads it. #>
+    param([Parameter(Mandatory)][string]$TargetDir, $FreeGB, [double]$MinFreeGB = 30)
+    if (-not (Test-IncrementalDiskLow -FreeGB $FreeGB -MinFreeGB $MinFreeGB)) { return $false }
+    $dir = Join-Path $TargetDir 'pg-test-local/incremental'
+    if (-not (Test-Path -LiteralPath $dir)) { return $false }
+    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Host "[pg] low disk ($FreeGB GB free, floor $MinFreeGB GB): removed $dir (the next build recompiles it)" -ForegroundColor Yellow
+    $true
+}
+
 function Get-ExampleFeaturePackages {
     <# .DESCRIPTION Workspace packages that declare an `examples` feature, read from their manifests. #>
     param([string]$CratesRoot = (Join-Path $PSScriptRoot '..\crates'), [switch]$DefaultOnly)
@@ -1079,14 +1231,16 @@ function Set-SccacheServerPriority {
     #>
     param([ValidateSet('Idle', 'BelowNormal', 'Normal')][string]$Priority = 'BelowNormal')
     $changed = 0
+    $denied = 0
     foreach ($p in @(Get-Process -Name sccache -ErrorAction SilentlyContinue)) {
         try {
             if ($p.PriorityClass -ne $Priority) { $p.PriorityClass = $Priority; $changed++ }
         } catch {
             # Non-fatal by design: a build at the wrong priority is a performance problem, not one worth refusing to start over.
-            Write-Host "[pg] note: could not set $Priority priority on sccache server (pid $($p.Id)): $($_.Exception.Message)" -ForegroundColor DarkGray
+            $denied++
         }
     }
+    if ($denied) { Write-Host "[pg] note: could not set $Priority priority on $denied sccache process(es) (permission denied)" -ForegroundColor DarkGray }
     return $changed
 }
 

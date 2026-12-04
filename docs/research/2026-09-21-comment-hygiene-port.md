@@ -29,7 +29,7 @@ preflight or process-tree polling delay. A failed or stale tool cannot silently 
 CI must retain an explicit fatal hygiene check. Other PowerShell performance opportunities
 are separate work, not changes bundled into this port.
 
-The implemented launcher uses a content-keyed executable under ignored `.tmp/comment-hygiene/`.
+The implemented launcher uses a content-keyed executable in a per-user store shared by all worktrees (`~/.cache/pangloss/comment-hygiene/` on Linux, `%LOCALAPPDATA%\pangloss\comment-hygiene\` on Windows), keeping the 8 most recently used.
 Missing/stale tools bootstrap only the isolated package through `pg.ps1`; the bootstrap switch
 rejects other packages, profiles, modes, and Cargo passthrough. Warm scans execute the checker
 directly. Release CI invokes the same native binary through its existing Cargo workflow, avoiding

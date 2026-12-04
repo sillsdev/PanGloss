@@ -20,8 +20,15 @@ function Test-Case {
         [Parameter(Mandatory)][string]$Name,
         [Parameter(Mandatory)][scriptblock]$Body,
         # Why the case only means something on Windows; elsewhere it is reported as skipped, never passed.
-        [string]$WindowsOnly = ''
+        [string]$WindowsOnly = '',
+        # Why the case needs Linux (bwrap, /bin/sh, procfs); elsewhere it is reported as skipped, never passed.
+        [string]$LinuxOnly = ''
     )
+    if ($LinuxOnly -and -not $IsLinux) {
+        $script:TestResults += [PSCustomObject]@{ Name = $Name; Pass = $true; Skipped = $true; Error = $LinuxOnly }
+        Write-Host "  SKIP  $Name (Linux-only: $LinuxOnly)" -ForegroundColor Yellow
+        return
+    }
     if ($WindowsOnly -and -not $IsWindows) {
         $script:TestResults += [PSCustomObject]@{ Name = $Name; Pass = $true; Skipped = $true; Error = $WindowsOnly }
         Write-Host "  SKIP  $Name (Windows-only: $WindowsOnly)" -ForegroundColor Yellow

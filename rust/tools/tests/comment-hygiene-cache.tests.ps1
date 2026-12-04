@@ -6,6 +6,20 @@ Checks content-based freshness of the native hygiene tool cache.
 $helper = Join-Path $PSScriptRoot '../_comment-hygiene-tool.ps1'
 if (Test-Path $helper) { . $helper }
 
+function Use-TempStore {
+    param([scriptblock]$Body)
+    $old = $env:PANGLOSS_HYGIENE_STORE
+    $store = New-TestTempDir -Prefix 'pg-hygiene-store'
+    $env:PANGLOSS_HYGIENE_STORE = $store
+    try { & $Body $store } finally { $env:PANGLOSS_HYGIENE_STORE = $old; Remove-Item -LiteralPath $store -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+function Test-CaseIsolated {
+    param([string]$Name, [scriptblock]$Body)
+    $inner = $Body
+    Test-Case $Name { Use-TempStore $inner }.GetNewClosure()
+}
+
 Test-Case 'source content, not timestamps, determines the tool cache key' {
     $root = New-TestTempDir -Prefix 'pg-hygiene-cache'
     try {
@@ -38,13 +52,13 @@ Test-Case 'artifact discovery honors Cargo executable paths, including configure
     Assert-Equal 'D:/configured/triple/debug/pg-comment-hygiene.exe' (Get-HygieneArtifactPath -Lines $lines)
 }
 
-Test-Case 'successful Cargo without a checker executable cannot publish a tool' {
+Test-CaseIsolated 'successful Cargo without a checker executable cannot publish a tool' {
     $refused = $false
     try { Get-HygieneArtifactPath -Lines @('{"reason":"build-finished","success":true}') } catch { $refused = $true }
     Assert-True $refused
 }
 
-Test-Case 'bootstrap refuses test selectors before compiling' {
+Test-CaseIsolated 'bootstrap refuses test selectors before compiling' {
     $pg = Join-Path $PSScriptRoot '../pg.ps1'
     foreach ($selector in @('-TestTarget', '-Filter')) {
         $out = & pwsh -NoProfile -File $pg -Mode build -Package pg-comment-hygiene -DebugProfile -HygieneBootstrap $selector unwanted 2>&1 | Out-String
@@ -52,8 +66,10 @@ Test-Case 'bootstrap refuses test selectors before compiling' {
     }
 }
 
-Test-Case 'an executable with another source stamp is never published' {
-    $binary = Resolve-HygieneTool
+# Resolved in the real store first, so the isolated case does not bootstrap a build into its temp store.
+$script:StampTestBinary = Resolve-HygieneTool
+Test-CaseIsolated 'an executable with another source stamp is never published' {
+    $binary = $script:StampTestBinary
     $root = New-TestTempDir -Prefix 'pg-hygiene-wrong-stamp'
     try {
         $src = Join-Path $root 'rust/crates/pg-comment-hygiene/src'
@@ -65,7 +81,7 @@ Test-Case 'an executable with another source stamp is never published' {
             $refused = $_ -match 'does not match the requested source fingerprint'
         }
         Assert-True $refused 'wrong executable stamp must refuse publication explicitly'
-        Assert-False (Test-Path (Get-HygieneCachedPath -RepoRoot $root -Fingerprint $key))
+        Assert-False (Test-Path (Get-HygieneCachedPath -Fingerprint $key))
         Assert-Equal 0 @(Get-ChildItem $root -Recurse -File | Where-Object Name -Like '*pg-comment-hygiene*').Count
     } finally {
         Remove-Item -LiteralPath $root -Recurse -Force
@@ -78,7 +94,7 @@ Test-Case 'a locked bootstrap capture cannot overturn a successful build' {
         'temporary capture cleanup must tolerate the Start-Process redirect-handle race'
 }
 
-Test-Case 'native bootstrap isolates outer Cargo arguments and restores caller state' {
+Test-CaseIsolated 'native bootstrap isolates outer Cargo arguments and restores caller state' {
     $fixture = New-TestTempDir -Prefix 'pg-hygiene-env'
     $fixtureBinary = Join-Path $fixture 'isolated-checker.exe'
     $observations = [Collections.Generic.List[object]]::new()
@@ -130,6 +146,46 @@ Test-Case 'native bootstrap isolates outer Cargo arguments and restores caller s
         else { Remove-Item Env:PANGLOSS_EXTRA_ARGS -ErrorAction SilentlyContinue }
         if (Test-Path -LiteralPath $fixtureBinary) { Remove-Item -LiteralPath $fixtureBinary -Force }
         Remove-Item -LiteralPath $fixture -Force
+    }
+}
+
+Test-Case 'the tool store is per-user, not per-worktree' {
+    Use-TempStore { param($store)
+        $name = if ($IsWindows) { 'pg-comment-hygiene.exe' } else { 'pg-comment-hygiene' }
+        $os = if ($IsWindows) { 'windows' } elseif ($IsMacOS) { 'macos' } else { 'linux' }
+        $arch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+        Assert-Equal (Join-Path $store "$os-$arch/abc/$name") (Get-HygieneCachedPath -Fingerprint 'abc')
+    }
+}
+
+Test-Case 'eviction keeps the 8 most recently used fingerprints and never the protected one' {
+    Use-TempStore { param($store)
+        $root = Get-HygieneStoreRoot
+        foreach ($i in 1..12) {
+            $d = Join-Path $root "fp$i"
+            New-Item -ItemType Directory -Force $d | Out-Null
+            (Get-Item $d).LastWriteTimeUtc = [DateTime]::UtcNow.AddMinutes(-100 + $i)
+        }
+        # fp1 is the oldest but protected (just published).
+        Invoke-HygieneStoreEviction -Protect 'fp1'
+        $left = @(Get-ChildItem $root -Directory | ForEach-Object Name | Sort-Object)
+        Assert-True ($left -contains 'fp1') 'protected dir survives'
+        foreach ($n in 5..12) { Assert-True ($left -contains "fp$n") "fp$n is among the newest 8" }
+        foreach ($n in 2..4) { Assert-False ($left -contains "fp$n") "fp$n is evicted" }
+        Assert-Equal 9 $left.Count
+    }
+}
+
+Test-Case 'a cache hit refreshes the directory mtime' {
+    Use-TempStore { param($store)
+        $repo = (Resolve-Path "$PSScriptRoot/../../..").Path
+        $fp = Get-HygieneInputFingerprint -RepoRoot $repo
+        $bin = Get-HygieneCachedPath -Fingerprint $fp
+        New-Item -ItemType File -Force $bin | Out-Null
+        $dir = Split-Path $bin
+        (Get-Item $dir).LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(-3)
+        Assert-Equal $bin (Resolve-HygieneTool)
+        Assert-True (((Get-Item $dir).LastWriteTimeUtc) -gt [DateTime]::UtcNow.AddMinutes(-5)) 'mtime touched'
     }
 }
 
