@@ -931,13 +931,14 @@ function Get-LintCacheDir {
     Join-Path $CacheHome 'pangloss/lint-ok'
 }
 
+$script:LintFingerprintFailure = ''
 function Get-LintFingerprint {
     <#
       .DESCRIPTION
       An exact fingerprint of everything a clippy verdict depends on, or $null when any part cannot be read (the
       caller then lints for real). The repository content is the git tree of the whole checkout including dirty and
-      untracked files, built in a throwaway copy of the index (conformance/ and machine/ left out: clippy never reads
-      them), so one changed byte anywhere changes the key. It also covers the cargo arguments (profile, package,
+      untracked files, built in a throwaway copy of the index (ignored files such as target/ and the
+      conformance/ checkout are not in it), so one changed byte anywhere changes the key. It also covers the cargo arguments (profile, package,
       features), the toolchain and clippy versions, the lint-relevant environment and any personal cargo config.
       -Runner(Name, Arguments) returns an output string, so tests can fake tool versions.
     #>
@@ -950,24 +951,24 @@ function Get-LintFingerprint {
     $savedIndex = $env:GIT_INDEX_FILE
     try {
         $indexPath = "$(& git -C $RepoRoot rev-parse --path-format=absolute --git-path index 2>$null)".Trim()
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $indexPath)) { return $null }
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $indexPath)) { $script:LintFingerprintFailure = "no git index at '$indexPath'"; return $null }
         Copy-Item -LiteralPath $indexPath -Destination $tmpIndex
         $env:GIT_INDEX_FILE = $tmpIndex
-        $null = & git -C $RepoRoot add -A -- . ':(exclude)conformance' ':(exclude)machine' 2>$null
-        if ($LASTEXITCODE -ne 0) { return $null }
+        $null = & git -C $RepoRoot add -A -- . 2>$null
+        if ($LASTEXITCODE -ne 0) { $script:LintFingerprintFailure = "git add exit $LASTEXITCODE"; return $null }
         $tree = "$(& git -C $RepoRoot write-tree 2>$null)".Trim()
-        if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40,64}$') { return $null }
-    } catch { return $null } finally {
+        if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40,64}$') { $script:LintFingerprintFailure = "git write-tree exit $LASTEXITCODE"; return $null }
+    } catch { $script:LintFingerprintFailure = "git: $_"; return $null } finally {
         $env:GIT_INDEX_FILE = $savedIndex
         Remove-Item -LiteralPath $tmpIndex -Force -ErrorAction SilentlyContinue
     }
     Push-Location $RustRoot
     try {
         $rustcVersion = (& rustc -vV 2>$null) -join "`n"
-        if ($LASTEXITCODE -ne 0 -or -not $rustcVersion) { return $null }
+        if ($LASTEXITCODE -ne 0 -or -not $rustcVersion) { $script:LintFingerprintFailure = 'rustc -vV failed'; return $null }
         $clippyVersion = (& cargo clippy -V 2>$null) -join "`n"
-        if ($LASTEXITCODE -ne 0 -or -not $clippyVersion) { return $null }
-    } catch { return $null } finally { Pop-Location }
+        if ($LASTEXITCODE -ne 0 -or -not $clippyVersion) { $script:LintFingerprintFailure = 'cargo clippy -V failed'; return $null }
+    } catch { $script:LintFingerprintFailure = "toolchain: $_"; return $null } finally { Pop-Location }
     $parts = [System.Collections.Generic.List[string]]::new()
     $parts.Add("tree=$tree"); $parts.Add("rustc=$rustcVersion"); $parts.Add("clippy=$clippyVersion"); $parts.Add("args=$($LintArgs -join ' ')")
     foreach ($name in $script:LintCacheEnv) { $parts.Add("env:$name=$([Environment]::GetEnvironmentVariable($name))") }
@@ -1012,7 +1013,7 @@ function Get-LintCacheVerdict {
     if ($env:PANGLOSS_LINT_CACHE -eq 'off') { Write-Host '[pg] lint cache: off (PANGLOSS_LINT_CACHE=off)'; return [PSCustomObject]@{ Hit = $false; Fingerprint = $null } }
     if (-not $IsLinux -or $InCi) { return [PSCustomObject]@{ Hit = $false; Fingerprint = $null } }
     $fp = Get-LintFingerprint -RepoRoot $RepoRoot -RustRoot $RustRoot -LintArgs $LintArgs
-    if (-not $fp) { return [PSCustomObject]@{ Hit = $false; Fingerprint = $null } }
+    if (-not $fp) { Write-Host "[pg] lint cache: unavailable ($script:LintFingerprintFailure); linting for real"; return [PSCustomObject]@{ Hit = $false; Fingerprint = $null } }
     [PSCustomObject]@{ Hit = (Test-LintCacheHit -Fingerprint $fp -Dir $Dir); Fingerprint = $fp }
 }
 

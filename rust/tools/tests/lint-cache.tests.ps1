@@ -44,6 +44,20 @@ Test-Case 'the fingerprint is stable and changes with tracked, untracked and rev
     Assert-Equal $base (Get-Fp -Root $root) 'an ignored build output must not'
 }
 
+Test-Case 'an ignored nested clone such as conformance/ neither breaks nor changes the fingerprint' {
+    $root = New-LintRepo
+    Add-Content -Path (Join-Path $root '.gitignore') -Value '/conformance/'
+    git -C $root add -A | Out-Null
+    git -C $root @script:Git commit -q -m ignore | Out-Null
+    $base = Get-Fp -Root $root
+    Assert-True ($base -match '^[0-9a-f]{64}$') "fingerprint: $base"
+    $nested = Join-Path $root 'conformance'
+    New-Item -ItemType Directory -Force -Path $nested | Out-Null
+    git -C $nested init -q | Out-Null
+    Set-Content -Path (Join-Path $nested 'constructs.txt') -Value 'x'
+    Assert-Equal $base (Get-Fp -Root $root)
+}
+
 Test-Case 'two checkouts of the same content share a fingerprint, and the command and environment are part of it' {
     $root = New-LintRepo
     $clone = New-TestTempDir -Prefix 'pg-lint-clone'
