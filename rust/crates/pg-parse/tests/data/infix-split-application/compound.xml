@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
-<!-- Test grammar derived from the suite's infix-split-root-allomorph-environment: the candidate environment of the first allomorph is `# _ V`, and a compounding rule joins two roots. -->
+<!-- Synthetic probe: gabs / # _ V before the elsewhere form gabas, an infix that splits the root, a suffix, and a compounding rule
+     that joins two roots. A split root is tested around its whole span; a root compounded with itself is tested around each copy. -->
 <HermitCrabInput>
   <Language>
     <Name>InfixSplitRootAllomorphEnvironment</Name>
@@ -12,7 +13,7 @@
         <Name>id</Name>
         <Symbols>
           <Symbol id="sG">g</Symbol><Symbol id="sA">a</Symbol><Symbol id="sB">b</Symbol>
-          <Symbol id="sS">s</Symbol><Symbol id="sI">i</Symbol><Symbol id="sN">n</Symbol>
+          <Symbol id="sS">s</Symbol><Symbol id="sI">i</Symbol><Symbol id="sN">n</Symbol><Symbol id="sD">d</Symbol><Symbol id="sO">o</Symbol><Symbol id="sM">m</Symbol>
         </Symbols>
       </SymbolicFeature>
     </PhonologicalFeatureSystem>
@@ -25,6 +26,9 @@
         <SegmentDefinition id="cS"><Representations><Representation>s</Representation></Representations><FeatureValue feature="featId" symbolValues="sS" /></SegmentDefinition>
         <SegmentDefinition id="cI"><Representations><Representation>i</Representation></Representations><FeatureValue feature="featId" symbolValues="sI" /></SegmentDefinition>
         <SegmentDefinition id="cN"><Representations><Representation>n</Representation></Representations><FeatureValue feature="featId" symbolValues="sN" /></SegmentDefinition>
+        <SegmentDefinition id="cD"><Representations><Representation>d</Representation></Representations><FeatureValue feature="featId" symbolValues="sD" /></SegmentDefinition>
+        <SegmentDefinition id="cO"><Representations><Representation>o</Representation></Representations><FeatureValue feature="featId" symbolValues="sO" /></SegmentDefinition>
+        <SegmentDefinition id="cM"><Representations><Representation>m</Representation></Representations><FeatureValue feature="featId" symbolValues="sM" /></SegmentDefinition>
       </SegmentDefinitions>
     </CharacterDefinitionTable>
     <NaturalClasses>
@@ -78,6 +82,12 @@
               <Allomorph id="aGabas"><PhoneticShape>gabas</PhoneticShape></Allomorph>
             </Allomorphs>
             <MorphemeId>ROOT</MorphemeId><Gloss>root</Gloss>
+          </LexicalEntry>
+          <LexicalEntry id="eFree" partOfSpeech="posV">
+            <Allomorphs>
+              <Allomorph id="aDom"><PhoneticShape>dom</PhoneticShape></Allomorph>
+            </Allomorphs>
+            <MorphemeId>FREE</MorphemeId><Gloss>free</Gloss>
           </LexicalEntry>
         </LexicalEntries>
       </Stratum>

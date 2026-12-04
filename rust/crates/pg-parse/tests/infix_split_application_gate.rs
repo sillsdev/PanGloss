@@ -1,4 +1,4 @@
-//! A root's disjunctive candidate must also hold over the hull of one application's pieces to block it (divergence 138), never over two roots that share an allomorph, and the answer is the same with and without an observer.
+//! A root's own environment and its disjunctive candidates are tested over the hull of one application's pieces (divergence 138), never over two roots that share an allomorph, and the answer is the same with and without an observer.
 
 use pg_grammar::load;
 use pg_parse::{Morpher, ParseOptions};
@@ -71,12 +71,14 @@ fn a_split_root_is_tested_over_its_whole_span() {
         analyses("compound", "ginabasgabas"),
         "ROOT+INF|ginabasgabas"
     );
+    assert_eq!(analyses("compound", "dinom"), "FREE+INF|dinom");
 }
 
 #[test]
-fn a_candidate_that_holds_only_over_the_whole_split_root_does_not_block_it() {
-    // `# _ #` holds on no single piece of `ginabas`, so hc.dll parses it; the hull only licenses, it never blocks (divergence 138 awaits a ruling on machine#630).
-    assert_eq!(analyses("blocks", "ginabas"), "ROOT+INF|ginabas");
+fn a_candidate_that_holds_only_over_the_whole_split_root_blocks_it() {
+    // `# _ #` holds on no single piece of `ginabas`, so hc.dll parses it; over the hull both neighbours are word edges, so the candidate applies and blocks `gabas` (machine#630, the reading of #631).
+    assert_eq!(analyses("blocks", "ginabas"), "-");
+    assert_eq!(analyses("blocks", "ginabs"), "ROOT+INF|ginabs");
     assert_eq!(analyses("blocks", "gabas"), "-");
     assert_eq!(analyses("blocks", "gabasa"), "ROOT+SFX|gabasa");
 }
@@ -98,6 +100,7 @@ const HC_DLL: &[(&str, &str, &str)] = &[
     ("compound", "gabsa", "ROOT+SFX|gabsa"),
     ("compound", "gabsgabsa", "-"),
     ("compound", "gabs", "-"),
+    ("compound", "dinom", "FREE+INF|dinom"),
     ("blocks", "gabas", "-"),
     ("blocks", "gabasa", "ROOT+SFX|gabasa"),
     ("blocks", "gabasgabas", "-"),
@@ -106,13 +109,19 @@ const HC_DLL: &[(&str, &str, &str)] = &[
     ("blocks", "gabasgabsa", "-"),
     ("blocks", "ginabas", "ROOT+INF|ginabas"),
     ("blocks", "ginabasgabas", "-"),
+    ("blocks", "ginabs", "-"),
     ("blocks", "gabsa", "-"),
     ("blocks", "gabsgabsa", "-"),
     ("blocks", "gabs", "ROOT|gabs"),
 ];
 
-/// The only words PanGloss answers differently from hc.dll: machine#630's defect, a split root blocked at its first piece.
-const DIVERGENT: &[(&str, &str)] = &[("compound", "ginabas"), ("compound", "ginabasgabas")];
+/// The only words PanGloss answers differently from hc.dll: machine#630's defect, a split root's allomorph environment tested at each piece. The fpc rows are `infix-split-root-allomorph-environment` (`ginabas`), `-word-boundary-environment` (`ginabas`, `ginabs`) and `-compound` (`ginabasgabas`).
+const DIVERGENT: &[(&str, &str)] = &[
+    ("compound", "ginabas"),
+    ("compound", "ginabasgabas"),
+    ("blocks", "ginabas"),
+    ("blocks", "ginabs"),
+];
 
 #[test]
 fn only_the_machine_630_words_differ_from_hc_dll() {

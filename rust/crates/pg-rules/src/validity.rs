@@ -344,7 +344,7 @@ pub(crate) fn free_fluctuates<T>(
     (lo..hi).all(|k| eq(&allos[k], &allos[k + 1]))
 }
 
-/// The hull of the pieces of `m`'s application, over which a candidate must also hold to block (it licenses, never blocks, where hc.dll does not) (records of one allomorph that share its `application`); a record that is its whole application, or has none (`NO_APPLICATION`), keeps `own`, and a compound's second root is a different application.
+/// The hull of the pieces of `m`'s application (records of one allomorph that share its `application`), over which a root's own environment and its disjunctive candidates are tested (divergence 138); a record that is its whole application, or has none (`NO_APPLICATION`), keeps `own`, and a compound's second root is a different application.
 fn application_span(
     w: &Word,
     layout: &MorphLayout,
@@ -1025,12 +1025,13 @@ fn allomorphs_valid_impl(
                         },
                     );
                 }
+                let span = application_span(w, &layout, m, (start, end));
                 if let Err(alternatives) = check.evaluate(
                     g,
                     m.allomorph,
                     &def.environments,
                     &w.shape,
-                    (start, end),
+                    span,
                     environment_capture,
                 ) {
                     return fail_with_environment_context(
@@ -1041,13 +1042,12 @@ fn allomorphs_valid_impl(
                         EnvironmentRejection {
                             object: m.allomorph,
                             constraint_owner: m.allomorph,
-                            span: (start, end),
+                            span,
                             alternatives,
                         },
                         || format!("{:?}", def.environments),
                     );
                 }
-                let (cand_start, cand_end) = application_span(w, &layout, m, (start, end));
 
                 // The candidate's own allomorph-co-occurrence rules are checked here; morpheme-level rules are provably a
                 // no-op per candidate and are intentionally omitted -- see docs/research/pg-rules-validity-design-notes.md.
@@ -1060,16 +1060,7 @@ fn allomorphs_valid_impl(
                     if free_fluctuates(allos, ci, idx as usize, root_constraints_equal) {
                         continue;
                     }
-                    if check.envs_ok(g, cand.id, &cand.environments, &w.shape, start, end)
-                        && ((cand_start, cand_end) == (start, end)
-                            || check.envs_ok(
-                                g,
-                                cand.id,
-                                &cand.environments,
-                                &w.shape,
-                                cand_start,
-                                cand_end,
-                            ))
+                    if check.envs_ok(g, cand.id, &cand.environments, &w.shape, span.0, span.1)
                         && !(cand.is_bound && distinct_count == 1)
                         && stem_name_gate_reason(g, allos, ci, &w.syn_fs, check.stats()).is_none()
                         && allomorph_co_occurrence_ok(

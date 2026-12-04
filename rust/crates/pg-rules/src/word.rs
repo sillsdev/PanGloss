@@ -311,9 +311,11 @@ impl MorphRecord {
             .saturating_add(1)
     }
 
-    /// Whether `other` is a piece of the application `self` belongs to (same allomorph and a real shared identity).
+    /// Whether `other` is a piece of the application `self` belongs to (same allomorph and a real shared identity). A `SubsumedChild` record takes its host's range, not its own text, so it is never a piece and has no pieces: its span stays per record.
     pub fn shares_application(&self, other: &MorphRecord) -> bool {
-        self.allomorph == other.allomorph
+        self.status != MorphStatus::SubsumedChild
+            && other.status != MorphStatus::SubsumedChild
+            && self.allomorph == other.allomorph
             && self.application != NO_APPLICATION
             && self.application == other.application
     }

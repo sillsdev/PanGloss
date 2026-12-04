@@ -250,4 +250,10 @@ fn application_ids_run_out_into_a_record_no_other_record_shares() {
     assert!(record(2).shares_application(&record(2)));
     assert!(!record(2).shares_application(&record(3)));
     assert!(!record(NO_APPLICATION).shares_application(&record(NO_APPLICATION)));
+    // A subsumed child carries its host's range, so it neither widens nor is widened: its own environment keeps the per-record range.
+    let mut child = record(2);
+    child.status = MorphStatus::SubsumedChild;
+    assert!(!child.shares_application(&record(2)));
+    assert!(!record(2).shares_application(&child));
+    assert!(!child.shares_application(&child));
 }

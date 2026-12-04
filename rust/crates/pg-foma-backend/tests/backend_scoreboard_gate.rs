@@ -45,11 +45,11 @@ impl Bucket {
 
 // Both divergence directions remain visible; recall and soundness are hard zero-defect invariants.
 
-// oracle_exact 144, compiles_but_misses 1, refused 120 at suite pin 84a083c (adds metathesis-middle-context-restored-optional, refused; before that the five staged cases moved to the pin, all still refused; adds metathesis-middle-context-boundary-right-to-left, refused; before that at suite pin da9f2f4 adds the staged metathesis-deletion-restores-segment-between-switches-rtl cell, refused by the tuned backend; adds the two staged #735 simultaneous-overlap cells, both refused by the surface-probe envelope for feature-class outputs; adds same-form-allomorphs-by-class, same-form-allomorphs-by-environment, stem-name-multi-feature-region and compound-output-inflection-class, all exact; before that 238d52b added deletion-elsewhere-pair-root-recovery, exact, and multisymbol-environment-containment, refused for the character-table spelling-closure predicate), where the suite merged many cases into shared grammars and the staged compound-depth-mpr-restricted cell is refused; earlier moves are in git history.
+// oracle_exact 146, compiles_but_misses 1, refused 120 at suite pin cad833e (adds the suite cases infix-split-root-allomorph-word-boundary-environment and infix-split-root-allomorph-environment-compound, both exact; before that at suite pin 84a083c adds metathesis-middle-context-restored-optional, refused; before that the five staged cases moved to the pin, all still refused; adds metathesis-middle-context-boundary-right-to-left, refused; before that at suite pin da9f2f4 adds the staged metathesis-deletion-restores-segment-between-switches-rtl cell, refused by the tuned backend; adds the two staged #735 simultaneous-overlap cells, both refused by the surface-probe envelope for feature-class outputs; adds same-form-allomorphs-by-class, same-form-allomorphs-by-environment, stem-name-multi-feature-region and compound-output-inflection-class, all exact; before that 238d52b added deletion-elsewhere-pair-root-recovery, exact, and multisymbol-environment-containment, refused for the character-table spelling-closure predicate), where the suite merged many cases into shared grammars and the staged compound-depth-mpr-restricted cell is refused; earlier moves are in git history.
 const EXPECTED: &[(EmissionStrategy, Bucket)] = &[(
     EmissionStrategy::TunedSurfaceProbed,
     Bucket {
-        oracle_exact: 144,
+        oracle_exact: 146,
         compiles_but_misses: 1,
         refused: 120,
         unmeasurable: 0,
