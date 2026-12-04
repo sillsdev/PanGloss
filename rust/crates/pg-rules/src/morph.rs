@@ -1998,20 +1998,8 @@ pub(crate) fn env_set_equal(
     a: &[pg_grammar_model::model::EnvironmentDef],
     b: &[pg_grammar_model::model::EnvironmentDef],
 ) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut used = vec![false; b.len()];
-    'outer: for x in a {
-        for (i, y) in b.iter().enumerate() {
-            if !used[i] && x == y {
-                used[i] = true;
-                continue 'outer;
-            }
-        }
-        return false;
-    }
-    true
+    // `SetEquals`: structurally equal duplicates collapse, so compare membership both ways, not counts.
+    a.iter().all(|x| b.contains(x)) && b.iter().all(|y| a.contains(y))
 }
 
 /// `Allomorph.ConstraintsEqual` as `AffixProcessAllomorph` overrides it: same environments as a
@@ -5343,5 +5331,63 @@ mod copy_prune_tests {
             OutputAction::Copy(PartRef::Input(0)),
             OutputAction::Modify(PartRef::Input(0), context),
         ]));
+    }
+}
+
+#[cfg(test)]
+mod env_set_equal_tests {
+    use super::env_set_equal;
+    use pg_grammar_model::model::{
+        EnvironmentDef, EnvironmentSource, NatClassId, Pattern, PatternNode, SimpleContext,
+    };
+
+    fn env(nat_class: u32, guid: &str) -> EnvironmentDef {
+        let right = Pattern {
+            nodes: vec![PatternNode::Context(SimpleContext {
+                nat_class: NatClassId(nat_class),
+                vars: Vec::new(),
+            })],
+        };
+        let mut e = EnvironmentDef::new(true, None, Some(right));
+        e.source = Some(EnvironmentSource {
+            id: None,
+            guid: Some(guid.to_string()),
+            text: None,
+        });
+        e
+    }
+
+    /// C# `Allomorph._environments` is a `HashSet` compared with `SetEquals` (Allomorph.cs:14,102): a structurally equal duplicate under another guid collapses into one member.
+    #[test]
+    fn environment_lists_compare_as_sets_not_multisets() {
+        let u = env(1, "u");
+        let u_again = env(1, "u-prime");
+        let q = env(2, "q");
+        // Root allomorph A = {U, U', Q}, sibling S = {U}: not equal while Q is present.
+        assert!(!env_set_equal(
+            &[u.clone(), u_again.clone(), q.clone()],
+            std::slice::from_ref(&u)
+        ));
+        // Deleting Q leaves A = {U, U'} against S = {U}: equal as sets.
+        assert!(env_set_equal(
+            &[u.clone(), u_again.clone()],
+            std::slice::from_ref(&u)
+        ));
+        assert!(env_set_equal(
+            std::slice::from_ref(&u),
+            &[u.clone(), u_again.clone()]
+        ));
+        // Equal lengths but different multiplicities are still set-equal.
+        assert!(env_set_equal(
+            &[u.clone(), u_again.clone(), q.clone()],
+            &[u.clone(), q.clone(), q.clone()]
+        ));
+        // A member missing on either side is unequal.
+        assert!(!env_set_equal(
+            &[u.clone(), u_again.clone()],
+            &[u.clone(), q.clone()]
+        ));
+        assert!(env_set_equal(&[], &[]));
+        assert!(!env_set_equal(&[], std::slice::from_ref(&u)));
     }
 }

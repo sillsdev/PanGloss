@@ -228,3 +228,70 @@ pub fn root_entry(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pg_grammar::model::{AllomorphId, EnvironmentSource, NatClassId, SegmentedText};
+
+    fn grammar() -> Grammar {
+        pg_grammar::load(
+            r#"<HermitCrabInput><Language><Name>X</Name>
+          <PartsOfSpeech><PartOfSpeech id="posV"><Name>v</Name></PartOfSpeech></PartsOfSpeech>
+          <CharacterDefinitionTable id="t1"><Name>Main</Name>
+            <SegmentDefinitions><SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition></SegmentDefinitions>
+          </CharacterDefinitionTable>
+          <NaturalClasses><SegmentNaturalClass id="ncAll"><Name>All</Name><Segment segment="cA" /></SegmentNaturalClass></NaturalClasses>
+        </Language></HermitCrabInput>"#,
+        )
+        .expect("minimal grammar")
+    }
+
+    fn env(nat_class: u32, guid: &str) -> EnvironmentDef {
+        let right = Pattern {
+            nodes: vec![PatternNode::Context(pg_grammar::model::SimpleContext {
+                nat_class: NatClassId(nat_class),
+                vars: Vec::new(),
+            })],
+        };
+        let mut e = EnvironmentDef::new(true, None, Some(right));
+        e.source = Some(EnvironmentSource {
+            id: None,
+            guid: Some(guid.to_string()),
+            text: None,
+        });
+        e
+    }
+
+    fn root(id: u32, environments: Vec<EnvironmentDef>) -> RootAllomorphDef {
+        RootAllomorphDef {
+            id: AllomorphId(id),
+            xml_key: String::new(),
+            shape: SegmentedText {
+                text: "a".to_string(),
+                shape: Default::default(),
+            },
+            is_bound: false,
+            environments,
+            co_occurrence: Vec::new(),
+            properties: Vec::new(),
+            stem_name: None,
+            is_pattern: false,
+        }
+    }
+
+    /// Machine's `Allomorph._environments` is a `HashSet` (`SetEquals`): with Q deleted, A = {U, U', Q} becomes {U, U'}, which equals S = {U}, so the pair free-fluctuates and the gate must stay wide (#848).
+    #[test]
+    fn a_root_whose_duplicate_environments_equal_a_sibling_once_q_is_removed_stays_wide() {
+        let g = grammar();
+        let (u, u_again, q) = (env(0, "u"), env(0, "u-prime"), env(0, "q"));
+        let a = root(0, vec![u.clone(), u_again, q]);
+        let s = root(1, vec![u]);
+        let query: BTreeSet<String> = ["q".to_string()].into();
+        let mut gate = EnvGate::default();
+        assert_eq!(
+            root_entry(&g, &[a, s], &query, &mut gate),
+            Err("wide.free-fluctuation-across-the-query")
+        );
+    }
+}
