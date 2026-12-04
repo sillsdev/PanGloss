@@ -22,7 +22,6 @@ ulimit -v 8388608
 export PANGLOSS_MACHINE_CHECKOUTS=/mnt/h/repos/machine
 export POWERSHELL_TELEMETRY_OPTOUT=1
 export DOTNET_GCHeapHardLimit=0x40000000
-export PANGLOSS_TRACE_EMIT_STAGES=1
 export PANGLOSS_FST_HANG_GUARD_SECONDS=3600
 export RAYON_NUM_THREADS=4
 # -File treats a bare -- as an ambiguous parameter; use the managed binder-proof channel.

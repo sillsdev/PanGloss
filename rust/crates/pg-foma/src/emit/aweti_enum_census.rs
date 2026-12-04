@@ -22,7 +22,6 @@ fn load_aweti() -> Option<Grammar> {
             !corpus::required(),
             "PANGLOSS_CORPUS_REQUIRED is set but aweti.json is not present in the corpus root"
         );
-        eprintln!("skipping: aweti.json not present (set PANGLOSS_CORPUS_ROOT)");
         return None;
     };
     let json =

@@ -29,9 +29,11 @@ process memory cap; keep the external process limit.
 
 The byte charge includes both copies of surface/tag strings, record and hash
 storage, and chain identities, with fourfold allowance for container capacity.
-The deduplication set shares that budget. Opt-in `PANGLOSS_TRACE_EMIT_STAGES`
-output includes its measured retained payload and slot allocation, along with
-work, node, and commutation counts. There is no visited-state cache.
+The deduplication set shares that budget. There is no visited-state cache. The
+former `PANGLOSS_TRACE_EMIT_STAGES` stderr trace (stage times, retained payload,
+slot allocation, work, node and commutation counts) was removed with #642; stage
+times are in the compile profile (`CompileProfile` stages), and the closure
+counters are in `ClosureEvidence`.
 
 Canonicalization is limited to affix-process rules and roots in the first,
 unordered stratum without templates. Later strata must contain no entries,
@@ -59,8 +61,7 @@ full morphological parser confirms all FST proposals.
 
 ## Headroom against the defaults
 
-Measured at this branch with `PANGLOSS_TRACE_EMIT_STAGES=1`; the trace line now
-also reports `proof_attempts`, `proof_fail_no_reverse`, `proof_fail_state`,
+Measured at this branch with the since-removed `PANGLOSS_TRACE_EMIT_STAGES=1` trace, which also reported `proof_attempts`, `proof_fail_no_reverse`, `proof_fail_state`,
 `proof_fail_word` and `seen_duplicate_hits`. Defaults are 100,000 work (synthesis
 calls) and a 16,777,216-byte charge.
 
