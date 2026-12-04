@@ -68,6 +68,20 @@ pub enum QueryAnswer {
     Undecided(QueryReason),
 }
 
+impl QueryAnswer {
+    /// The answer of a query made of two parts: `Maybe` if either is, `No` only if both are,
+    /// otherwise `Undecided` with the undecided part's reason (the first one's when both are).
+    pub fn or(self, other: QueryAnswer) -> QueryAnswer {
+        match (self, other) {
+            (QueryAnswer::Maybe, _) | (_, QueryAnswer::Maybe) => QueryAnswer::Maybe,
+            (QueryAnswer::Undecided(r), _) | (_, QueryAnswer::Undecided(r)) => {
+                QueryAnswer::Undecided(r)
+            }
+            (QueryAnswer::No, QueryAnswer::No) => QueryAnswer::No,
+        }
+    }
+}
+
 /// Most layers one query may mark; more answers `undecided` (`budget.query-carriers`).
 pub const MAX_CARRIERS: usize = 16;
 

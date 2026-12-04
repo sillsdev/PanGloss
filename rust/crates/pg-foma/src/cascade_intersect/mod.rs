@@ -8,6 +8,7 @@
 
 pub mod build;
 pub mod compound;
+pub mod head_class;
 pub mod lex;
 pub mod phon;
 pub mod query;

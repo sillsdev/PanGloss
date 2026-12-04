@@ -60,6 +60,8 @@ pub(crate) struct QueryRun {
     pub(crate) stats: Option<(usize, usize, u64)>,
     /// What the environment gate did for this query (#839), when the query was an environment query.
     pub(crate) env_gate: Option<Value>,
+    /// How a compound-rule query used the head restriction (#832).
+    pub(crate) head: Option<Value>,
 }
 
 impl QueryRun {
@@ -343,6 +345,9 @@ pub(crate) fn summary_json(runs: &[QueryRun], reasons: &Reasons, counts: &[u64])
             }
             if let (Some(gate), Some(map)) = (&run.env_gate, object.as_object_mut()) {
                 map.insert("envGate".into(), gate.clone());
+            }
+            if let (Some(head), Some(map)) = (&run.head, object.as_object_mut()) {
+                map.insert("headRoots".into(), head.clone());
             }
             (run.name.clone(), object)
         })
