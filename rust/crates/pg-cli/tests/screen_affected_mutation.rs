@@ -1053,18 +1053,37 @@ fn a_compound_query_leaves_out_words_whose_non_head_fails_the_rules_category() {
     assert_eq!(answer(&rows, "naba"), "no", "{rows:?}");
 }
 
-/// The rule's non-head exception features: a root needs one of them, and a root that lacks them is out.
+/// The rule's non-head exception features are not tested by the screen: a root without them stays marked, because deleting the feature gives its word a parse the Baseline cannot show.
 #[test]
-fn a_compound_query_leaves_out_words_whose_non_head_lacks_the_rules_exception_feature() {
-    let mut case = nonhead_case("mpr-filter", "compound-rule", g(ENDO_RULE), |_| {});
+fn a_compound_query_does_not_narrow_by_the_rules_exception_features() {
+    let mut case = nonhead_case("mpr-wide", "compound-rule", g(ENDO_RULE), |_| {});
     case.setup = |s| {
         nonhead_setup(s);
         *left_of_rule(s) = json!({"exceptionFeatures": [g(TIGHT)]});
     };
     let rows = baseline_answers(&case);
-    assert_eq!(answer(&rows, "gaba"), "maybe", "{rows:?}");
-    assert_eq!(answer(&rows, "bana"), "no", "{rows:?}");
-    assert_eq!(answer(&rows, "kaba"), "no", "{rows:?}");
+    for w in ["gaba", "bana", "kaba"] {
+        assert_eq!(answer(&rows, w), "maybe", "{w}: {rows:?}");
+    }
+}
+
+/// Deleting the feature that is the rule's only non-head restriction frees every root: `bana` gains its parse, so the feature query must not answer `no` for it.
+#[test]
+fn deleting_the_only_exception_feature_a_compound_rule_restricts_by_marks_the_word_it_frees() {
+    let mut case = nonhead_case("mpr-delete", "feature", g(TIGHT), |s| {
+        s["morphology"]["exceptionFeatures"] = json!([]);
+        *left_of_rule(s) = json!({});
+        for e in s["lexicon"]["entries"].as_array_mut().unwrap() {
+            for m in e["msas"].as_array_mut().unwrap() {
+                m.as_object_mut().unwrap().remove("exception_features");
+            }
+        }
+    });
+    case.setup = |s| {
+        nonhead_setup(s);
+        *left_of_rule(s) = json!({"exceptionFeatures": [g(TIGHT)]});
+    };
+    check(&case, true);
 }
 
 /// Editing the rule's non-head category flips which roots it takes: `bana` loses its parse and `naba` gains one, and each is `maybe` in the run that has it.

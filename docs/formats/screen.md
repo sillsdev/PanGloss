@@ -117,6 +117,10 @@ with a default value. A class or MPR feature that a phonological rule also names
   `mark.unfollowable.category`.
 - A syntactic feature that an affix template's required structure names is `mark.unfollowable.template-structure`: an
   optional slot can accept a bare stem that uses none of the template's rules.
+- A syntactic feature that a compounding rule's non-head requirement names is `mark.unfollowable.non-head-restriction`:
+  the cascade keeps only the roots whose features unify with that requirement, so deleting the feature gives the
+  rule roots the Baseline run has no path for. A rule's non-head exception features are not tested at all, so
+  following one still reaches every root the rule could take.
 
 The index is gated against changed parses (ADR 0017), not yet on every holder. `screen_affected_mutation.rs` edits or deletes an object, parses both corpora and requires every changed word to be `maybe` or `undecided` in one run (it also fails when a hand-edited snapshot has a key the snapshot types drop). It covers a class (affix and stem environments, a phonological rule), an environment (affix, stem, deleted), a syntactic feature on a derivational suffix and an exception feature (deletion refuses the after run; the holder mark is tested positively). `cascade_query_gate` asks class, environment and MPR-feature queries against plain HermitCrab, and plants a no-referrer defect and a feature-specific one.
 

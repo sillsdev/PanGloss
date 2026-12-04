@@ -10,12 +10,14 @@
 //! - non-head first: `lead · NH · mid · stem · trail`: prefix block `lead · NH · mid`, plain suffix `trail`.
 //!
 //! `NH` is an entry HermitCrab can take as the rule's non-head (`lex::non_head_sets`): an entry of the
-//! stratum the rule sits in whose syntactic features unify with the rule's `NonHeadRequiredSyntacticFeatureStruct`
-//! and whose MPR features meet the rule's `NonHeadProdRestrictionsMprFeatures`, the three tests of
-//! `AnalysisCompoundingRule.Apply`. Each is the rule's, so a subrule never narrows it. What stays wide: the
-//! head side (the cascade has no category track), the non-head's own shape (any segmentation of a root), and
-//! the subrule's `required_mpr` / `excluded_mpr` (a test of the head). Each side of an edit is screened on its own
-//! grammar, so a filter built from one grammar never hides a parse the other grammar has. The entry is
+//! stratum the rule sits in whose syntactic features unify with the rule's `NonHeadRequiredSyntacticFeatureStruct`,
+//! two of the three tests of `AnalysisCompoundingRule.Apply`. Each is the rule's, so a subrule never narrows it.
+//! What stays wide: the head side (the cascade has no category track), the non-head's own shape (any
+//! segmentation of a root), the rule's `NonHeadProdRestrictionsMprFeatures` (narrowing by it would hide the words
+//! a deleted exception feature gives back, which the Baseline cannot see) and the subrule's `required_mpr` /
+//! `excluded_mpr` (a test of the head). Each side of an edit is screened on its own grammar. A query that follows a
+//! syntactic feature a rule's non-head requirement names is refused (`mark.unfollowable.non-head-restriction`), for
+//! the same reason. The entry is
 //! tagged `nonhead(entry)`, which the read-out never pins. The rule's own tag is on the arc that
 //! enters the block. Recursion is repetition inside the zone, bounded only by the word: the
 //! `max_stem_count` count of plan S.2 is a bound on stack variants and belongs to the units layer;

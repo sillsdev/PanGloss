@@ -109,7 +109,9 @@ fn rule_alts(
                     id.0
                 ))
             })?;
-            let lexicon = nh_sets.get(&id).cloned().unwrap_or_default();
+            let lexicon = nh_sets.get(&id).cloned().ok_or_else(|| {
+                BuildError::Accounting(format!("compounding rule {} has no non-head set", id.0))
+            })?;
             let nh = |prefix: bool, before, after| NhBlock {
                 prefix,
                 before,

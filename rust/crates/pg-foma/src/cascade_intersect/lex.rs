@@ -105,7 +105,7 @@ pub type NonHeadSets = HashMap<MRuleId, Arc<Vec<(u32, Vec<u32>)>>>;
 
 type Interned = HashMap<Vec<usize>, Arc<Vec<(u32, Vec<u32>)>>>;
 
-/// `AnalysisCompoundingRule.Apply`'s three tests of a non-head root: own stratum, required features unify, MPR match.
+/// Two of `AnalysisCompoundingRule.Apply`'s three non-head tests: own stratum, and required features unify; the MPR test stays wide.
 fn non_head_admits(
     g: &Grammar,
     rule: &CompoundingRuleDef,
@@ -120,7 +120,6 @@ fn non_head_admits(
             g.fs_interner.get(rule.non_head_required_syn_fs),
             g.fs_interner.get(entry.syn_fs),
         )
-        && crate::emit::compound_rule_licenses_non_head(rule, &entry.mpr)
 }
 
 /// Every stratum holding `id` in its rules or template slots, since HC keeps one of them as `CompoundingRule.Stratum`.

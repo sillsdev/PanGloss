@@ -1126,7 +1126,6 @@ mod follow_refs {
             "rule-required",
             "rule-out",
             "allomorph",
-            "compound",
             "obligatory",
             "nested",
         ] {
@@ -1135,7 +1134,6 @@ mod follow_refs {
             let fs = fs_with(&mut g, f, holder == "nested");
             let e = entry_index(&g, STEM_MSA);
             let i = rule_index(&g, SUFFIX_MSA);
-            let c = rule_index(&g, "endo#Endo");
             let (entries, rules): (&[&str], &[&str]) = match holder {
                 "entry" | "nested" => {
                     g.entries[e].syn_fs = fs;
@@ -1156,13 +1154,7 @@ mod follow_refs {
                     affix_allomorph(&mut g, SUFFIX_MSA).required_syn_fs = fs;
                     (&[], &[SUFFIX_MSA])
                 }
-                _ => {
-                    let MorphRuleDef::Compounding(r) = &mut g.mrules[c] else {
-                        panic!()
-                    };
-                    r.non_head_required_syn_fs = fs;
-                    (&[], &["endo#Endo"])
-                }
+                _ => unreachable!(),
             };
             for id in ["syn-f", "syn-v"] {
                 if holder == "obligatory" && id == "syn-v" {
@@ -1170,6 +1162,25 @@ mod follow_refs {
                 }
                 only(&g, &resolved(&g, "feature", id), entries, rules);
             }
+        }
+    }
+
+    #[test]
+    fn a_syntactic_feature_a_compound_rules_non_head_requirement_names_is_refused() {
+        let mut g = grammar(false);
+        let f = with_syn(&mut g, "syn-n", "syn-nv", false);
+        let fs = fs_with(&mut g, f, false);
+        let c = rule_index(&g, "endo#Endo");
+        let MorphRuleDef::Compounding(r) = &mut g.mrules[c] else {
+            panic!()
+        };
+        r.non_head_required_syn_fs = fs;
+        for id in ["syn-n", "syn-nv"] {
+            let q = resolved(&g, "feature", id);
+            assert_eq!(
+                (q.status, q.code),
+                (MemberStatus::Refused, Some(UNFOLLOWABLE_NON_HEAD))
+            );
         }
     }
 
@@ -1251,29 +1262,24 @@ mod non_head_sets {
     }
 
     #[test]
-    fn a_rules_exception_features_keep_only_the_entries_that_share_one() {
+    fn a_rules_exception_features_leave_the_candidates_wide() {
         let mut g = grammar(true);
         let id = endo(&g);
+        for e in &mut g.entries {
+            e.mpr = MprSet::EMPTY;
+        }
         let stem = g
             .entries
             .iter()
             .position(|e| e.source_guid.as_deref() == Some(STEM_ENTRY))
             .unwrap();
-        for e in &mut g.entries {
-            e.mpr = MprSet::EMPTY;
-        }
         g.entries[stem].mpr.insert(MprId(0));
         let MorphRuleDef::Compounding(c) = &mut g.mrules[id.0 as usize] else {
             unreachable!()
         };
         c.non_head_prod_restrictions_mpr = MprSet::EMPTY;
         c.non_head_prod_restrictions_mpr.insert(MprId(0));
-        let dbg: Vec<_> = g
-            .entries
-            .iter()
-            .map(|e| (e.source_guid.clone(), e.mpr.iter().count()))
-            .collect();
-        assert_eq!(entries_of(&g, id), vec![stem as u32], "{dbg:?}");
+        assert_eq!(entries_of(&g, id), all_entries(&g));
     }
 
     #[test]
