@@ -1161,7 +1161,7 @@ try {
         if ($null -ne $linuxHostProof) { $invokeArgs['HostCgroupProof'] = $linuxHostProof }
         $code = Invoke-ManagedProcess @invokeArgs
         $lines = if (Test-Path $capturePath) { Get-Content $capturePath } else { @() }
-        $lines | ForEach-Object { Write-Host $(if ($script:StableNs) { Convert-FromStablePath -Text $_ -RepoRoot $script:StableNs.RepoRoot -StableRoot $script:StableNs.StableRoot } else { $_ }) }
+        $lines | ForEach-Object { Write-Host $(if ($global:PgStableNs) { Convert-FromStablePath -Text $_ -RepoRoot $global:PgStableNs.RepoRoot -StableRoot $global:PgStableNs.StableRoot } else { $_ }) }
         $caseLines = @($lines | Where-Object { $_ -match '^PANGLOSS_CORPUS_CASES\s+(\S+)\s+(\d+)$' })
         $totalCases = 0
         foreach ($line in $caseLines) {

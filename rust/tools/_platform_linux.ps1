@@ -302,10 +302,21 @@ function global:Invoke-LinuxDirectProcess {
     Write-Host "[pg] host cgroup preflight: $($proof.Detail)" -ForegroundColor DarkGray
     if ($ProcessInvoker) { return (& $ProcessInvoker $Exe @($CmdArgs) $WorkingDirectory) }
     $oldLocation = Get-Location
+    # Set by Initialize-StableNamespace: cargo runs with the worktree mounted at a stable path (docs in AGENTS.md).
+    $ns = $global:PgStableNs
+    $fromStable = $null
+    if ($ns -and $Exe -eq 'cargo') {
+        $wrapped = New-StableNamespaceCommand -Exe $Exe -CmdArgs $CmdArgs -WorkingDirectory $WorkingDirectory `
+            -RepoRoot $ns.RepoRoot -StableRoot $ns.StableRoot -CargoTargetDir "$env:CARGO_TARGET_DIR"
+        $Exe = $wrapped.Exe; $CmdArgs = $wrapped.CmdArgs
+        $fromStable = { param($l) ([string]$l).Replace($ns.StableRoot, $ns.RepoRoot) }
+    }
     try {
         Set-Location -LiteralPath $WorkingDirectory
         if ($CaptureStdoutPath) {
             & $Exe @($CmdArgs) > $CaptureStdoutPath
+        } elseif ($fromStable) {
+            & $Exe @($CmdArgs) | ForEach-Object { [Console]::Out.WriteLine((& $fromStable $_)) }
         } else {
             & $Exe @($CmdArgs) | ForEach-Object { [Console]::Out.WriteLine([string]$_) }
         }

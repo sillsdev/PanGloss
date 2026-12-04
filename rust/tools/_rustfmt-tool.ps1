@@ -2,7 +2,10 @@ $ErrorActionPreference = 'Stop'
 
 function Get-RustFmtInputFiles {
     param([Parameter(Mandatory)][string]$RepoRoot, [Parameter(Mandatory)][string]$RustRoot)
-    $files = @([IO.DirectoryInfo]::new($RustRoot).EnumerateFiles('*', [IO.SearchOption]::AllDirectories) | Where-Object {
+    # Skip the top-level target dir: build output has .rs and Cargo.toml files that change every build and would defeat the cache.
+    $top = [IO.DirectoryInfo]::new($RustRoot)
+    $walk = @($top.EnumerateFiles()) + @($top.EnumerateDirectories() | Where-Object { $_.Name -ne 'target' } | ForEach-Object { $_.EnumerateFiles('*', [IO.SearchOption]::AllDirectories) })
+    $files = @($walk | Where-Object {
         $_.Extension -eq '.rs' -or $_.Name -eq 'Cargo.toml' -or $_.Name -in @('rustfmt.toml', '.rustfmt.toml')
     })
     foreach ($relative in @('rust-toolchain', 'rust-toolchain.toml', 'rustfmt.toml', '.rustfmt.toml', '.cargo/config', '.cargo/config.toml', 'rust/.cargo/config', 'rust/.cargo/config.toml')) {

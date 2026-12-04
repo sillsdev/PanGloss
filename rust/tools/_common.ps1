@@ -741,9 +741,9 @@ function Test-FreshBuildTree {
             foreach ($k in $ProbeEnv.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $ProbeEnv[$k]) }
             Push-Location $WorkingDirectory
             try {
-                if ($script:StableNs) {
+                if ($global:PgStableNs) {
                     $ns = New-StableNamespaceCommand -Exe 'cargo' -CmdArgs $CargoArgs -WorkingDirectory $WorkingDirectory `
-                        -RepoRoot $script:StableNs.RepoRoot -StableRoot $script:StableNs.StableRoot -CargoTargetDir "$env:CARGO_TARGET_DIR"
+                        -RepoRoot $global:PgStableNs.RepoRoot -StableRoot $global:PgStableNs.StableRoot -CargoTargetDir "$env:CARGO_TARGET_DIR"
                     & $ns.Exe @($ns.CmdArgs) *> $null
                 } else { & cargo @CargoArgs *> $null }
                 $LASTEXITCODE
@@ -828,10 +828,10 @@ function Initialize-StableNamespace {
     <#
       .DESCRIPTION
       Enables the stable-path namespace for this process: Linux, bwrap on PATH, PANGLOSS_STABLE_PATH not off and a
-      one-time self-test passing. Returns a reason string either way; $script:StableNs holds the roots when active.
+      one-time self-test passing. Returns a reason string either way; $global:PgStableNs holds the roots when active.
     #>
     param([Parameter(Mandatory)][string]$RepoRoot)
-    $script:StableNs = $null
+    $global:PgStableNs = $null
     if (-not $IsLinux) { return 'off: not Linux' }
     if ($env:PANGLOSS_STABLE_PATH -eq 'off') { return 'off: PANGLOSS_STABLE_PATH=off' }
     if (-not (Get-Command bwrap -ErrorAction SilentlyContinue)) { Write-Host '[pg] note: bwrap not found; building without the stable-path namespace (sccache will not share workspace crates across worktrees)' -ForegroundColor DarkGray; return 'off: bwrap missing' }
@@ -842,8 +842,8 @@ function Initialize-StableNamespace {
         [void][IO.Directory]::CreateDirectory($stable)
         [IO.File]::WriteAllText((Join-Path $stable 'README.txt'), "Mount point. Inside pg.ps1 builds this path IS the worktree being built; outside, it is empty. A path under it in build output means the same path under your worktree.`n")
     }
-    $script:StableNs = [PSCustomObject]@{ RepoRoot = $RepoRoot.TrimEnd('/'); StableRoot = $stable }
-    "on: $($script:StableNs.RepoRoot) mounted at $stable"
+    $global:PgStableNs = [PSCustomObject]@{ RepoRoot = $RepoRoot.TrimEnd('/'); StableRoot = $stable }
+    "on: $($global:PgStableNs.RepoRoot) mounted at $stable"
 }
 
 function Test-IncrementalDiskLow {
@@ -1262,11 +1262,6 @@ function Invoke-ManagedProcess {
         [ValidateSet('Idle', 'BelowNormal', 'Normal')][string]$Priority = 'BelowNormal'
     )
 
-    if ($script:StableNs -and $Exe -eq 'cargo') {
-        $ns = New-StableNamespaceCommand -Exe $Exe -CmdArgs $CmdArgs -WorkingDirectory $WorkingDirectory `
-            -RepoRoot $script:StableNs.RepoRoot -StableRoot $script:StableNs.StableRoot -CargoTargetDir "$env:CARGO_TARGET_DIR"
-        $Exe = $ns.Exe; $CmdArgs = $ns.CmdArgs
-    }
     $psiArgs = @{
         FilePath         = $Exe
         ArgumentList     = @($CmdArgs | ForEach-Object { ConvertTo-NativeArgument $_ })

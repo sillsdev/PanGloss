@@ -84,7 +84,7 @@ Test-Case 'PANGLOSS_STABLE_PATH=off leaves no namespace' {
     try {
         $r = Initialize-StableNamespace -RepoRoot $repo
         Assert-True ($r -match 'PANGLOSS_STABLE_PATH=off')
-        Assert-True ($null -eq $script:StableNs)
+        Assert-True ($null -eq $global:PgStableNs)
     } finally { $env:PANGLOSS_STABLE_PATH = $null }
 }
 
