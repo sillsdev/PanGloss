@@ -169,3 +169,39 @@ fn wide_mpr_browser_payload_round_trips_supplied_generation() {
         .unwrap();
     assert_eq!(generated.words, vec!["palasaaaaaai"]);
 }
+
+fn texts<'a>(pieces: &[Piece<'a>]) -> Vec<(bool, &'a str)> {
+    pieces
+        .iter()
+        .map(|p| match p {
+            Piece::Word(s) => (true, *s),
+            Piece::Other(s) => (false, *s),
+        })
+        .collect()
+}
+
+#[test]
+fn analyze_text_without_profile_is_refused_not_split_at_joiners() {
+    // Issue #577: the silent empty profile split "don't" (and ZWJ/ZWNJ/U+2019 words) into pieces.
+    let err = segment_text("don't", None)
+        .err()
+        .expect("no profile must be an error");
+    assert!(err.contains("requires a segmentation profile"), "{err}");
+}
+
+#[test]
+fn analyze_text_with_profile_keeps_configured_joiners_whole() {
+    let profile = pg_analyzer::SegmentationProfile {
+        version: 1,
+        source_id: "t".into(),
+        source_sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".into(),
+        word_forming: vec!['\'', '\u{2019}', '\u{200d}', '\u{200c}'],
+    };
+    let text = "don't don\u{2019}t a\u{200d}b c\u{200c}d";
+    let words: Vec<&str> = texts(&segment_text(text, Some(&profile)).unwrap())
+        .into_iter()
+        .filter(|(w, _)| *w)
+        .map(|(_, s)| s)
+        .collect();
+    assert_eq!(words, ["don't", "don\u{2019}t", "a\u{200d}b", "c\u{200c}d"]);
+}

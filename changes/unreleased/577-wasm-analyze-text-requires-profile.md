@@ -1,0 +1,1 @@
+- pg-wasm `analyzeText` now requires a segmentation profile and throws without one, as `pangloss analyze-text` requires `--profile`. The silent empty default since #213 split words at apostrophes, U+2019, ZWJ and ZWNJ that the writing system may configure as word-forming (ADR 0011). Callers derive the profile from the writing system; pass it as the third argument (#577).
