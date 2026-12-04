@@ -89,7 +89,7 @@ store-failure-output = true
 # the coverage guard job reads those lines from the shards' JUnit reports and checks the whole-sweep floors
 # (rust/tools/fuzz-part-floors.py), so these tests keep their success output.
 [[profile.ci-fst.overrides]]
-filter = 'test(/^the_cascade_agrees_with_plain_hc_on_the_(w[569]_feature_set_seeds_[0-9]{3}_[0-9]{3}|conformance_grammars_(rest_[0-9]{3}_[0-9]{3}|heavy))$/)'
+filter = 'test(/::the_cascade_agrees_with_plain_hc_on_the_(w[569]_feature_set_seeds_[0-9]{3}_[0-9]{3}|conformance_grammars_(rest_[0-9]{3}_[0-9]{3}|heavy))$/)'
 junit.store-success-output = true
 
 # Real-process containment tests (job objects / cgroups / rlimits) act on process-wide kernel
@@ -130,5 +130,5 @@ store-failure-output = true
 
 # Same as ci-fst: the nightly workflow checks the sweeps' floors from these tests' `FUZZ_PART` lines.
 [[profile.nightly.overrides]]
-filter = 'test(/^the_cascade_agrees_with_plain_hc_on_the_(w[569]_feature_set_seeds_[0-9]{3}_[0-9]{3}|conformance_grammars_(rest_[0-9]{3}_[0-9]{3}|heavy))$/)'
+filter = 'test(/::the_cascade_agrees_with_plain_hc_on_the_(w[569]_feature_set_seeds_[0-9]{3}_[0-9]{3}|conformance_grammars_(rest_[0-9]{3}_[0-9]{3}|heavy))$/)'
 junit.store-success-output = true

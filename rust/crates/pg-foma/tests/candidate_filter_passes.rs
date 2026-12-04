@@ -1179,8 +1179,8 @@ mod structural {
     use pg_foma::tags::Candidate;
     use pg_grammar::model::{AllomorphId, Grammar, MorphemeId};
 
-    use crate::fixture;
-    use crate::sites;
+    use super::fixture;
+    use super::sites;
 
     const NO_ROOT: i32 = -1;
 

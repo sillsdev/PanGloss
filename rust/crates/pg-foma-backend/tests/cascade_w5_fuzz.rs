@@ -896,7 +896,7 @@ fn a_non_head_from_the_same_or_another_stratum_agrees_with_hc() {
 
 /// Reports what the backend says about a real grammar: `PG_CASCADE_XML=<hc xml> --ignored`.
 #[test]
-#[ignore = "reads a local grammar named by PG_CASCADE_XML; runner: PG_CASCADE_XML=<grammar.xml> cargo test -p pg-foma-backend --test cascade_w5_fuzz -- --ignored a_local_grammar_is_admitted_or_refused_by_name"]
+#[ignore = "reads a local grammar named by PG_CASCADE_XML; runner: PG_CASCADE_XML=<grammar.xml> cargo test -p pg-foma-backend --test backend -- --ignored a_local_grammar_is_admitted_or_refused_by_name"]
 fn a_local_grammar_is_admitted_or_refused_by_name() {
     let Ok(path) = std::env::var("PG_CASCADE_XML") else {
         return;
@@ -1227,7 +1227,7 @@ fn the_free_copy_bound_comes_from_the_pattern() {
 
 /// Prints refusals by construct and the build outcome for each grammar in `CASCADE_ADMIT`.
 #[test]
-#[ignore = "reads grammar files named by CASCADE_ADMIT; runner: CASCADE_ADMIT=<files> cargo test -p pg-foma-backend --test cascade_w5_fuzz -- --ignored admission_census_of_named_grammars"]
+#[ignore = "reads grammar files named by CASCADE_ADMIT; runner: CASCADE_ADMIT=<files> cargo test -p pg-foma-backend --test backend -- --ignored admission_census_of_named_grammars"]
 fn admission_census_of_named_grammars() {
     let Ok(list) = std::env::var("CASCADE_ADMIT") else {
         return;
