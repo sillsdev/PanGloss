@@ -104,18 +104,34 @@ jobs:
           cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
           -p pg-foma-backend
           -E 'binary(cascade_fuzz_gate) | binary(cascade_w5_fuzz) | binary(cascade_w6_fuzz) | binary(cascade_w9_fuzz)'
+      # Each nextest run truncates the profile's junit.xml, so keep the sweep's report before the next run.
+      - name: Keep the fuzz sweeps' JUnit report
+        if: ${{ !cancelled() }}
+        run: cp rust/target/nextest/nightly/junit.xml rust/target/fuzz-sweeps-junit.xml
       - name: Phon-rule edit differential over the conformance grammars (ignored in the merge queue)
+        if: ${{ !cancelled() }}
         working-directory: rust
         run: >-
           cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
           --run-ignored only -p pg-foma-backend
           -E 'binary(fst_oracle) & test(cascade_phon_edit_differential)'
+      - name: Preexpand first-rule parts add up to the unsplit exploration (ignored in the merge queue)
+        if: ${{ !cancelled() }}
+        working-directory: rust
+        run: >-
+          cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
+          --run-ignored only -p pg-foma
+          -E 'test(the_four_rule_chain_parts_add_up_to_the_unsplit_exploration)'
+      # The W5/W6/W9 sweeps run as one test per seed range; their coverage floors hold for all the ranges together, and the conformance sweep must have run its heavy part as well as the rest.
+      - name: Fuzz sweep coverage floors (all seed ranges together)
+        if: ${{ !cancelled() }}
+        run: python3 -I rust/tools/fuzz-part-floors.py --expect w5,w6,w9,conformance,conformance:heavy rust/target/fuzz-sweeps-junit.xml
       - name: Upload JUnit report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: nightly-fuzz-junit
-          path: rust/target/nextest/nightly/junit.xml
+          path: rust/target/fuzz-sweeps-junit.xml
           if-no-files-found: ignore
 
   conformance:

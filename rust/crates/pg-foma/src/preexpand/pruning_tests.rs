@@ -144,8 +144,8 @@ fn vacuous_slot0_lets_slot1_be_probed_at_depth0_under_pruning() {
     );
 }
 
-#[test]
-fn ordinary_preexpand_exhausts_a_four_rule_chain() {
+/// The chain grammar (five rules, four of them candidates) with an identity phonological rule, so `should_run` holds.
+fn four_rule_chain_grammar() -> Grammar {
     let phonology = r#"
     <PhonologicalRuleDefinitions>
       <PhonologicalRule id="pr1">
@@ -164,18 +164,109 @@ fn ordinary_preexpand_exhausts_a_four_rule_chain() {
         "<Stratum characterDefinitionTable=\"t1\" phonologicalRules=\"pr1\"",
         1,
     );
-    let g = load(&xml);
+    load(&xml)
+}
+
+/// The exhaustive exploration of the chain grammar, run as independent parts: each part explores the subtrees under its depth-0 rules, and the subtrees under distinct first rules are disjoint. Together the parts cover every first rule exactly once (`the_four_rule_chain_parts_cover_every_first_rule_once`).
+const FOUR_RULE_CHAIN_PARTS: [&[usize]; 4] = [&[0], &[1], &[2], &[3]];
+
+fn explore_four_rule_chain(first_rules: Option<&[usize]>) -> (Vec<CompositeRec>, CompositeReport) {
+    let g = four_rule_chain_grammar();
     let width = tags::tag_width(g.morphemes.len());
     let phon = PhonologyProbe::new(&g);
     let mt = MorphotacticIndex::build(&g);
+    build_composites_with_mode_and_trace(
+        &g,
+        width,
+        phon.as_ref(),
+        &mt,
+        ExploreMode::Pruned,
+        None,
+        None,
+        first_rules,
+    )
+}
 
-    let (_, report) =
-        build_composites_with_mode(&g, width, phon.as_ref(), &mt, ExploreMode::Pruned, None);
-
+fn assert_four_rule_chain_part(part: usize) {
+    let (_, report) = explore_four_rule_chain(Some(FOUR_RULE_CHAIN_PARTS[part]));
     assert_eq!(report.pending_successors, 0);
     assert!(
         report.pairs_probed_by_depth.get(3).copied().unwrap_or(0) > 0,
         "the fourth ordinary rule must be explored rather than hidden behind a depth boundary"
+    );
+}
+
+#[test]
+fn ordinary_preexpand_exhausts_a_four_rule_chain_first_rule_0() {
+    assert_four_rule_chain_part(0);
+}
+
+#[test]
+fn ordinary_preexpand_exhausts_a_four_rule_chain_first_rule_1() {
+    assert_four_rule_chain_part(1);
+}
+
+#[test]
+fn ordinary_preexpand_exhausts_a_four_rule_chain_first_rule_2() {
+    assert_four_rule_chain_part(2);
+}
+
+#[test]
+fn ordinary_preexpand_exhausts_a_four_rule_chain_first_rule_3() {
+    assert_four_rule_chain_part(3);
+}
+
+#[test]
+fn the_four_rule_chain_parts_cover_every_first_rule_once() {
+    let g = four_rule_chain_grammar();
+    let mut covered: Vec<usize> = FOUR_RULE_CHAIN_PARTS
+        .iter()
+        .flat_map(|p| p.iter().copied())
+        .collect();
+    covered.sort_unstable();
+    let all: Vec<usize> = (0..candidate_rules(&g).len()).collect();
+    assert_eq!(
+        covered, all,
+        "every depth-0 rule belongs to exactly one part"
+    );
+}
+
+/// The split explorations add up to the unsplit one: same records, same counters. Slow (it runs the whole exploration once more), so only the nightly workflow runs it.
+#[test]
+#[ignore = "runs the unsplit exhaustive exploration; runner: cargo nextest run -p pg-foma --run-ignored only -E 'test(the_four_rule_chain_parts_add_up_to_the_unsplit_exploration)' (nightly.yml)"]
+fn the_four_rule_chain_parts_add_up_to_the_unsplit_exploration() {
+    let (whole_recs, whole) = explore_four_rule_chain(None);
+    let (mut recs, mut probed_by_depth) = (Vec::new(), Vec::<usize>::new());
+    let (mut probed, mut successes, mut pending) = (0, 0, 0);
+    for part in FOUR_RULE_CHAIN_PARTS {
+        let (r, rep) = explore_four_rule_chain(Some(part));
+        recs.extend(r);
+        probed += rep.pairs_probed;
+        successes += rep.synth_successes;
+        pending += rep.pending_successors;
+        probed_by_depth.resize(
+            probed_by_depth.len().max(rep.pairs_probed_by_depth.len()),
+            0,
+        );
+        for (d, n) in rep.pairs_probed_by_depth.iter().enumerate() {
+            probed_by_depth[d] += n;
+        }
+    }
+    let key = |r: &CompositeRec| (r.tag_lexc.clone(), r.variants.clone());
+    let (mut left, mut right): (Vec<_>, Vec<_>) = (
+        whole_recs.iter().map(key).collect(),
+        recs.iter().map(key).collect(),
+    );
+    left.sort();
+    right.sort();
+    assert_eq!(left, right, "composite records");
+    assert_eq!(whole.pairs_probed, probed);
+    assert_eq!(whole.pairs_probed_by_depth, probed_by_depth);
+    assert_eq!(whole.synth_successes, successes);
+    assert_eq!(whole.pending_successors, pending);
+    println!(
+        "parts add up: {probed} pairs probed, by depth {probed_by_depth:?}, {} records",
+        left.len()
     );
 }
 

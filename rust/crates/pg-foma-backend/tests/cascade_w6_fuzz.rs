@@ -7,9 +7,10 @@ mod whole_rule;
 use std::collections::BTreeSet;
 
 use cascade_fuzz::features::Feature;
-use cascade_fuzz::gate::{run, Admission, Candidate, GateConfig, Report};
+use cascade_fuzz::gate::{run, Admission, Candidate, GateConfig, Report, FULL_SEEDS};
 use cascade_fuzz::gen::Generated;
 use cascade_fuzz::hc::{self, Outcome, ReadoutMode, Status};
+use cascade_fuzz::parts::{self, Floors};
 use pg_foma::cascade_intersect::{
     build_cascade, build_cascade_within, check_all, Accounting, BuildError,
 };
@@ -230,47 +231,46 @@ const PHON_FEATURES: [Feature; 17] = [
     Feature::SelfOpaquingSimultaneous,
 ];
 
-#[test]
-fn the_cascade_agrees_with_plain_hc_on_the_w6_feature_set() {
-    let mut cfg = GateConfig::from_env_scaled();
-    // The coverage floors below hold for the full seed count only; a small run checks agreement alone.
-    let full = cfg.is_full();
+/// What the whole W6 sweep must show; checked over every part together by `rust/tools/fuzz-part-floors.py`, because no one part sees the whole sweep.
+fn floors() -> Floors {
+    Floors {
+        sweep: true,
+        features: PHON_FEATURES
+            .iter()
+            .map(|&f| {
+                // The applied-word floor is waived where a named test drives the rule on chosen words.
+                let applied = match f {
+                    Feature::PhonologyInSeveralStrata | Feature::SelfOpaquingSimultaneous => 0,
+                    // The new shapes took draws from the multi-token deletion seeds; 2 applied words still show the rule runs.
+                    Feature::MultiTokenDelete => 2,
+                    _ => 3,
+                };
+                (f, 2, applied)
+            })
+            .collect(),
+        sums: vec![(vec![Feature::RewriteSubstitute, Feature::RewriteDelete], 20)],
+        ..Floors::default()
+    }
+}
+
+/// One part of the W6 sweep: the seeds of the window in `lo..hi` (of the nominal `0..250`), which must agree with plain HC. The parts tile the window, so together they run what one test over the whole window ran.
+fn run_w6_part(lo: u64, hi: u64) {
+    let whole = GateConfig::from_env_scaled();
+    let mut cfg = parts::part_config(&whole, lo, hi);
     cfg.min_inbound_grammars_per_feature = 0;
     cfg.min_applied_words_per_feature = 0;
-    let (min_inbound, min_applied) = (2, 3);
     let report = run(&cfg, CascadeCandidate::build);
     assert_green(&report);
-    assert!(report.t2_checked > 0 || cfg.seeds < 20, "no T2 word ran");
-    if full {
-        for f in PHON_FEATURES {
-            let c = report.per_feature.get(&f).cloned().unwrap_or_default();
-            // The applied-word floor is waived where a named test drives the rule on chosen words.
-            let applied = if matches!(
-                f,
-                Feature::PhonologyInSeveralStrata | Feature::SelfOpaquingSimultaneous
-            ) {
-                0
-            } else if f == Feature::MultiTokenDelete {
-                // The new shapes took draws from the multi-token deletion seeds; 2 applied words still show the rule runs.
-                2
-            } else {
-                min_applied
-            };
-            assert!(
-                c.inbound_grammars >= min_inbound && c.applied_words >= applied,
-                "{f:?}: {c:?}"
-            );
-        }
-        let rewriting: usize = [Feature::RewriteSubstitute, Feature::RewriteDelete]
-            .iter()
-            .map(|f| report.per_feature.get(f).map_or(0, |c| c.inbound_grammars))
-            .sum();
-        assert!(
-            rewriting >= 20,
-            "{rewriting} in-bound grammars with rewrite rules"
-        );
-        assert!(report.inbound > 0 && report.words_with_analysis > 0);
-    }
+    parts::emit("w6", (lo, hi), &whole, &report, &floors(), None, &[]);
+}
+
+parts::fuzz_part_tests! {
+    run_w6_part, parts::FUZZ_PARTS, "seeds";
+    the_cascade_agrees_with_plain_hc_on_the_w6_feature_set_seeds_000_066: 0..67;
+    the_cascade_agrees_with_plain_hc_on_the_w6_feature_set_seeds_067_084: 67..85;
+    the_cascade_agrees_with_plain_hc_on_the_w6_feature_set_seeds_085_135: 85..136;
+    the_cascade_agrees_with_plain_hc_on_the_w6_feature_set_seeds_136_204: 136..205;
+    the_cascade_agrees_with_plain_hc_on_the_w6_feature_set_seeds_205_249: 205..250;
 }
 
 #[test]
@@ -799,19 +799,54 @@ struct ConformanceTally {
     named_refusals: Vec<String>,
     /// Build failures with no named construct: the bug class.
     build_errors: Vec<String>,
+    /// Labels of the grammars the cascade admitted.
+    admitted_labels: Vec<String>,
     words: usize,
     lost: Vec<String>,
     extra: Vec<String>,
     incomplete: Vec<String>,
 }
 
+/// Grammars the sweep runs in a part of their own, by label so a change of the fixture list cannot move them; `the_heavy_conformance_grammars_are_in_the_suite` fails if one is renamed or removed.
+const HEAVY_CONFORMANCE: [&str; 1] =
+    ["machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl"];
+
+/// Which grammars of the sorted suite a conformance test runs: the heavy ones alone, or a `lo..hi` slice of nominal `0..250` over the rest.
+#[derive(Clone, Copy)]
+enum ConformancePart {
+    Heavy,
+    Rest(u64, u64),
+}
+
+/// The positions in `labels` the part runs; the heavy part and the rest parts together hold every position exactly once.
+fn conformance_part_indices(labels: &[String], part: ConformancePart) -> Vec<usize> {
+    let heavy = |l: &String| HEAVY_CONFORMANCE.contains(&l.as_str());
+    match part {
+        ConformancePart::Heavy => (0..labels.len()).filter(|&i| heavy(&labels[i])).collect(),
+        ConformancePart::Rest(lo, hi) => {
+            let rest: Vec<usize> = (0..labels.len()).filter(|&i| !heavy(&labels[i])).collect();
+            rest[parts::index_range(rest.len() as u64, lo, hi)].to_vec()
+        }
+    }
+}
+
 /// Grammars whose label contains `filter` against HC on the words HC finishes, `word_cap` words each.
-fn conformance_against_hc(filter: Option<&str>, word_cap: Option<usize>) -> ConformanceTally {
+fn conformance_against_hc(
+    filter: Option<&str>,
+    word_cap: Option<usize>,
+    part: Option<ConformancePart>,
+) -> ConformanceTally {
     let mut t = ConformanceTally::default();
-    for f in
-        pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
-    {
+    let fixtures =
+        pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All);
+    let labels: Vec<String> = fixtures.iter().map(|f| f.label()).collect();
+    let owned = part.map(|p| conformance_part_indices(&labels, p));
+    for (index, f) in fixtures.into_iter().enumerate() {
+        if owned.as_ref().is_some_and(|o| !o.contains(&index)) {
+            continue;
+        }
         let label = f.label();
+        let started = std::time::Instant::now();
         if filter.is_some_and(|x| !label.contains(x)) {
             continue;
         }
@@ -840,6 +875,7 @@ fn conformance_against_hc(filter: Option<&str>, word_cap: Option<usize>) -> Conf
             }
         };
         t.admitted += 1;
+        t.admitted_labels.push(label.clone());
         t.with_rules += usize::from(!acct.placed_prules.is_empty());
         let analyzer = CascadeAnalyzer::new(layers);
         let morpher = Morpher::new(grammar, 2_000_000);
@@ -876,6 +912,12 @@ fn conformance_against_hc(filter: Option<&str>, word_cap: Option<usize>) -> Conf
                 }
             }
         }
+        if std::env::var_os("CASCADE_FUZZ_TIMES").is_some() {
+            println!(
+                "GRAMMARTIME {index} {} {label}",
+                started.elapsed().as_millis()
+            );
+        }
     }
     t
 }
@@ -911,7 +953,7 @@ fn without_allowed_incomplete(
             .partition(|line| line.starts_with(&format!("{} ", allowed.label)));
         rest = other;
         // A whole-suite run sees every grammar, so a stale allowance (zero words) fails too.
-        if whole_suite || !mine.is_empty() {
+        if whole_suite || !mine.is_empty() || t.admitted_labels.iter().any(|l| l == allowed.label) {
             assert_eq!(
                 mine.len(),
                 word_cap.map_or(allowed.count, |c| c.min(allowed.count)),
@@ -938,7 +980,7 @@ fn assert_conformance_clean(t: &ConformanceTally, word_cap: Option<usize>, whole
 
 #[test]
 fn a_featureless_literal_target_rule_builds_and_matches_hc() {
-    let t = conformance_against_hc(Some("edge-cases/featureless-target"), None);
+    let t = conformance_against_hc(Some("edge-cases/featureless-target"), None, None);
     assert_eq!(t.admitted + t.refused + t.named_refusals.len(), 1, "{t:?}");
     assert_conformance_clean(&t, None, false);
 }
@@ -946,7 +988,11 @@ fn a_featureless_literal_target_rule_builds_and_matches_hc() {
 /// `check_all` admits it, since the bundle closure is only counted during the build, which then refuses by name.
 #[test]
 fn a_quantified_alpha_rule_whose_closure_is_over_the_bound_is_refused_by_name() {
-    let t = conformance_against_hc(Some("edge-cases/quantified-alpha-bounded-ltr-left"), None);
+    let t = conformance_against_hc(
+        Some("edge-cases/quantified-alpha-bounded-ltr-left"),
+        None,
+        None,
+    );
     assert_eq!(t.admitted, 0, "{t:?}");
     assert!(t.build_errors.is_empty(), "{:#?}", t.build_errors);
     match (t.refused, t.named_refusals.as_slice()) {
@@ -956,18 +1002,104 @@ fn a_quantified_alpha_rule_whose_closure_is_over_the_bound_is_refused_by_name() 
     }
 }
 
-/// Six words per admitted grammar; set `PG_W6_CONFORMANCE_FULL=1` for every word.
-#[test]
-fn the_cascade_agrees_with_plain_hc_on_the_conformance_grammars() {
+/// One part of the conformance grammars, six words per admitted grammar; set `PG_W6_CONFORMANCE_FULL=1` for every word. The suite-wide floors on admitted grammars are checked over all parts by `rust/tools/fuzz-part-floors.py`; the heavy part reports the empty range `0..0`, so the tiling it checks is of the rest.
+fn run_conformance_part(part: ConformancePart, range: (u64, u64)) {
     let full = std::env::var_os("PG_W6_CONFORMANCE_FULL").is_some();
     let word_cap = if full { None } else { Some(6) };
-    let t = conformance_against_hc(None, word_cap);
+    let t = conformance_against_hc(None, word_cap, Some(part));
     println!(
         "admitted={} with_rules={} refused={} named_refusals={:?} words={}",
         t.admitted, t.with_rules, t.refused, t.named_refusals, t.words
     );
-    assert!(t.admitted >= 50 && t.with_rules >= 20, "{t:?}");
-    assert_conformance_clean(&t, word_cap, true);
+    assert_conformance_clean(&t, word_cap, false);
+    let whole = GateConfig {
+        start: 0,
+        seeds: FULL_SEEDS,
+        stride: 1,
+        ..GateConfig::from_env()
+    };
+    let floors = Floors {
+        totals: vec![("admitted", 50), ("with_rules", 20)],
+        ..Floors::default()
+    };
+    let counts = [("admitted", t.admitted), ("with_rules", t.with_rules)];
+    parts::emit(
+        "conformance",
+        range,
+        &whole,
+        &Report::default(),
+        &floors,
+        None,
+        &counts,
+    );
+}
+
+fn run_conformance_rest(lo: u64, hi: u64) {
+    run_conformance_part(ConformancePart::Rest(lo, hi), (lo, hi));
+}
+
+#[test]
+fn the_cascade_agrees_with_plain_hc_on_the_conformance_grammars_heavy() {
+    run_conformance_part(ConformancePart::Heavy, (0, 0));
+}
+
+parts::fuzz_part_tests! {
+    run_conformance_rest, parts::CONFORMANCE_REST_PARTS, "rest";
+    the_cascade_agrees_with_plain_hc_on_the_conformance_grammars_rest_000_249: 0..250;
+}
+
+#[test]
+fn the_heavy_conformance_grammars_are_in_the_suite() {
+    let labels: Vec<String> =
+        pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
+            .iter()
+            .map(|f| f.label())
+            .collect();
+    for name in HEAVY_CONFORMANCE {
+        assert!(
+            labels.iter().any(|l| l == name),
+            "{name} is not in the suite: renamed or removed?"
+        );
+    }
+}
+
+/// The parts run `without_allowed_incomplete` per part, which cannot see a stale entry of a grammar the suite no longer holds (a pin bump); this does.
+#[test]
+fn every_allowed_incomplete_grammar_is_in_the_suite() {
+    let labels: Vec<String> =
+        pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
+            .iter()
+            .map(|f| f.label())
+            .collect();
+    for allowed in &ALLOWED_INCOMPLETE {
+        assert!(
+            labels.iter().any(|l| l == allowed.label),
+            "{} is allowed incomplete but not in the suite: remove the entry",
+            allowed.label
+        );
+    }
+}
+
+#[test]
+fn the_heavy_and_rest_conformance_parts_cover_every_grammar_once() {
+    let labels: Vec<String> =
+        pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
+            .iter()
+            .map(|f| f.label())
+            .collect();
+    let mut seen = vec![0u32; labels.len()];
+    for i in conformance_part_indices(&labels, ConformancePart::Heavy) {
+        seen[i] += 1;
+    }
+    for (lo, hi) in parts::CONFORMANCE_REST_PARTS {
+        for i in conformance_part_indices(&labels, ConformancePart::Rest(lo, hi)) {
+            seen[i] += 1;
+        }
+    }
+    assert!(
+        seen.iter().all(|&n| n == 1),
+        "every grammar runs in exactly one part"
+    );
 }
 
 /// An alpha value written onto a bundle no attested row has still feeds a later rule (a pinned alpha lane is an equivalent mutant).

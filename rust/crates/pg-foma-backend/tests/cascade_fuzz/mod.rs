@@ -8,6 +8,7 @@ pub mod features;
 pub mod gate;
 pub mod gen;
 pub mod hc;
+pub mod parts;
 pub mod rng;
 
 /// `len` seeds: `start`, `start + stride`, and so on.

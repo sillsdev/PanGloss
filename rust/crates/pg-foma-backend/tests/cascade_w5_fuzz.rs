@@ -8,6 +8,7 @@ use cascade_fuzz::features::Feature;
 use cascade_fuzz::gate::{run, Admission, Candidate, GateConfig, Report};
 use cascade_fuzz::gen::Generated;
 use cascade_fuzz::hc::{self, Outcome, ReadoutMode, Status};
+use cascade_fuzz::parts::{self, Floors};
 use pg_foma::cascade_intersect::{build_cascade, check_all, Accounting};
 use pg_foma::differential::multiset;
 use pg_foma_runtime::cascade::analyzer::{CascadeAnalyzer, CascadeStatus};
@@ -169,37 +170,40 @@ const W5_FEATURES: [Feature; 20] = [
     Feature::TwoNullAffixesOneZone,
 ];
 
-#[test]
-fn the_cascade_agrees_with_plain_hc_on_the_w5_feature_set() {
-    let mut cfg = GateConfig::from_env_scaled();
-    // The coverage floors below hold for the full seed count only; a small run checks agreement alone.
-    let full = cfg.is_full();
+/// What the whole W5 sweep must show; checked over every part together by `rust/tools/fuzz-part-floors.py`, because no one part sees the whole sweep.
+fn floors() -> Floors {
+    Floors {
+        sweep: true,
+        features: W5_FEATURES
+            .iter()
+            // Non-final grammars lose most words, so the generator draws them more often; measured 6 grammars and 60 words.
+            .map(|&f| match f {
+                Feature::TemplateNonFinal => (f, 4, 40),
+                _ => (f, 2, 3),
+            })
+            .collect(),
+        ..Floors::default()
+    }
+}
+
+/// One part of the W5 sweep: the seeds of the window in `lo..hi` (of the nominal `0..250`), which must agree with plain HC. The parts tile the window, so together they run what one test over the whole window ran.
+fn run_w5_part(lo: u64, hi: u64) {
+    let whole = GateConfig::from_env_scaled();
+    let mut cfg = parts::part_config(&whole, lo, hi);
     cfg.min_inbound_grammars_per_feature = 0;
     cfg.min_applied_words_per_feature = 0;
-    let (min_inbound, min_applied) = (2, 3);
     let report = run(&cfg, CascadeCandidate::build);
     assert_green(&report);
-    assert!(report.t2_checked > 0 || cfg.seeds < 20, "no T2 word ran");
-    if full {
-        for f in W5_FEATURES {
-            let c = report.per_feature.get(&f).cloned().unwrap_or_default();
-            assert!(
-                c.inbound_grammars >= min_inbound && c.applied_words >= min_applied,
-                "{f:?}: {c:?}"
-            );
-        }
-        // Non-final grammars lose most words, so the generator draws them more often; measured 6 grammars and 60 words.
-        let c = report
-            .per_feature
-            .get(&Feature::TemplateNonFinal)
-            .cloned()
-            .unwrap_or_default();
-        assert!(
-            c.inbound_grammars >= 4 && c.applied_words >= 40,
-            "NonFinal: {c:?}"
-        );
-        assert!(report.inbound > 0 && report.words_with_analysis > 0);
-    }
+    parts::emit("w5", (lo, hi), &whole, &report, &floors(), None, &[]);
+}
+
+parts::fuzz_part_tests! {
+    run_w5_part, parts::FUZZ_PARTS, "seeds";
+    the_cascade_agrees_with_plain_hc_on_the_w5_feature_set_seeds_000_066: 0..67;
+    the_cascade_agrees_with_plain_hc_on_the_w5_feature_set_seeds_067_084: 67..85;
+    the_cascade_agrees_with_plain_hc_on_the_w5_feature_set_seeds_085_135: 85..136;
+    the_cascade_agrees_with_plain_hc_on_the_w5_feature_set_seeds_136_204: 136..205;
+    the_cascade_agrees_with_plain_hc_on_the_w5_feature_set_seeds_205_249: 205..250;
 }
 
 #[test]

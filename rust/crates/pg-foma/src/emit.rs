@@ -3751,6 +3751,7 @@ fn emit_with_budget_profiled_with_strategy_and_trace_limits(
             explore_mode,
             probe_budget,
             closure_trace,
+            None,
         )
     } else {
         (Vec::new(), crate::preexpand::CompositeReport::default())
