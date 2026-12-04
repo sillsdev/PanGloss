@@ -194,8 +194,9 @@ fn check(case: &Case, expect_followed: bool) -> (Run, Run) {
         .collect();
     assert!(
         !changed.is_empty(),
-        "{}: the edit changes no parse, so the case proves nothing",
-        case.name
+        "{}: the edit changes no parse, so the case proves nothing: {:?}",
+        case.name,
+        a.parses
     );
     // the after run may refuse (the edit can leave a dangling reference); a refusal answers `undecided`, never `no`
     let status = a.summary["queries"]["q"]["status"].as_str().unwrap();
@@ -1447,4 +1448,63 @@ fn a_queried_circumfix_pass_is_wide_as_a_circumfix() {
     );
     assert_eq!(gate(&summary)["status"], "wide", "{summary}");
     assert_eq!(gate(&summary)["reason"], "wide.circumfix", "{summary}");
+}
+
+const ENV_SHAPE: u32 = 0x43;
+/// An environment no test word satisfies, so it is a second pass the allomorph keeps without licensing anything.
+const ENV_NEVER: u32 = 0x44;
+
+/// A pass the gate cannot refute stays marked even when the allomorph keeps another environment: a word that parses only through the queried pass must never answer `no`.
+fn stays_marked_beside_an_unqueried_pass(case: Case) {
+    let (a, _) = check(&case, true);
+    assert_eq!(gate(&a.summary)["status"], "wide", "{}", a.summary);
+}
+
+/// A boundary literal cannot be written in an environment (`segment_phonemes_only_load` reads phonemes only), so the gate's boundary-literal shape is unreachable from a FieldWorks project: the environment does not resolve, the query is refused, and no word is narrowed.
+#[test]
+fn an_environment_with_a_boundary_literal_never_resolves_so_no_word_is_narrowed() {
+    let (rows, summary) = screen_objects(
+        &gate_snapshot(|s| {
+            add_environment(s, ENV_NEVER, "/_ddd");
+            add_environment(s, ENV_SHAPE, "/_+d");
+            push_entry(
+                s,
+                entry(
+                    0x500,
+                    "t",
+                    "suffix",
+                    &[ENV_NEVER, ENV_SHAPE],
+                    false,
+                    infl(0x500),
+                ),
+            );
+        }),
+        env_object(ENV_SHAPE),
+        &["dat", "datd", "dtd", "tt"],
+    );
+    assert_eq!(summary["queries"]["q"]["status"], "refused", "{summary}");
+    assert_eq!(
+        summary["queries"]["q"]["code"], "mark.reference-unresolved",
+        "{summary}"
+    );
+    assert!(gate(&summary).is_null(), "{summary}");
+    assert!((0..4).all(|i| cell(&rows, i) != "no"), "{rows:?}");
+}
+
+#[test]
+fn a_queried_infix_pass_beside_an_unqueried_one_stays_marked() {
+    stays_marked_beside_an_unqueried_pass(Case {
+        name: "gate-infix",
+        kind: "environment",
+        id: g(ENV_SHAPE),
+        setup: |s| {
+            add_environment(s, ENV_NEVER, "/d_d");
+            add_environment(s, ENV_SHAPE, "/d_a");
+            let mut e = entry(0x500, "t", "infix", &[ENV_NEVER], false, infl(0x500));
+            e["allomorphs"][0]["positions"] = json!([g(ENV_SHAPE)]);
+            push_entry(s, e);
+        },
+        edit: |s| set_environment(s, ENV_SHAPE, "/a_a"),
+        words: &["da", "dta", "dat", "tda", "dtat"],
+    });
 }

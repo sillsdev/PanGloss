@@ -19,7 +19,9 @@
 use std::collections::HashMap;
 
 use pg_grammar::chardef::{CharDefId, CharDefKind};
-use pg_grammar::model::{EnvironmentDef, Grammar, Pattern, PatternNode, RewriteRuleDef, TableId};
+use pg_grammar::model::{
+    EnvironmentDef, Grammar, NaturalClassKind, Pattern, PatternNode, RewriteRuleDef, TableId,
+};
 use pg_shape::NodeKind;
 
 use crate::cascade_intersect::build::private_row_forms;
@@ -42,6 +44,8 @@ pub enum Mutation {
     NoEmptySpelling,
     /// Closure rows beyond the table are ignored.
     AttestedRowsOnly,
+    /// A class node stands for its authored member list instead of every row its feature structure unifies with.
+    MemberListOnly,
     /// Only the longest written form of a row starting with a letter is tried.
     LongestFormOnly,
     /// A left word-edge anchor matches anywhere.
@@ -171,7 +175,15 @@ impl WitnessIndex {
     fn node(&self, g: &Grammar, node: &PatternNode, out: &mut Vec<Step>) {
         match node {
             PatternNode::Context(_) | PatternNode::CharDef(_) => {
-                let members = self.closure.node_members(g, node).unwrap_or_default();
+                let members = match node {
+                    PatternNode::Context(context) if self.mutation == Mutation::MemberListOnly => {
+                        match &g.natural_classes[context.nat_class.0 as usize].kind {
+                            NaturalClassKind::Segments(listed) => listed.clone(),
+                            NaturalClassKind::Feature(_) => Vec::new(),
+                        }
+                    }
+                    _ => self.closure.node_members(g, node).unwrap_or_default(),
+                };
                 out.push(self.atom(&members));
             }
             PatternNode::Quantifier { min, max, children } => {
@@ -362,7 +374,10 @@ impl WitnessIndex {
 mod tests {
     //! The witness on small grammars built in code: each case holds, and the planted mutation that drops its path fails it.
 
-    use pg_snapshot::feature::FeatureSystems;
+    use pg_snapshot::feature::{
+        ClosedFeature, FeatureStructure, FeatureSystems, FeatureValue, FeatureValueKind,
+        FeatureValueSymbol,
+    };
     use pg_snapshot::lexicon::{Allomorph, LexEntry, Lexicon, Msa, Sense};
     use pg_snapshot::morphology::{AffixSlot, AffixTemplate, MorphType, Morphology, PartOfSpeech};
     use pg_snapshot::phonology::{BoundaryMarker, Environment, NaturalClass, Phoneme, Phonology};
@@ -427,6 +442,10 @@ mod tests {
 
     /// Phonemes `t`, `s`, `a`, the digraph `ts`, a class `[C]` of `t` and `ts`, a boundary `+`, and a suffix `-x` licensed by `representation`.
     fn grammar(representation: &str) -> Grammar {
+        grammar_with(representation, |_| {})
+    }
+
+    fn grammar_with(representation: &str, edit: impl FnOnce(&mut Snapshot)) -> Grammar {
         let noun = PartOfSpeech {
             guid: "pos".to_string(),
             name: "Noun".to_string(),
@@ -478,7 +497,7 @@ mod tests {
             "x",
             &["env"],
         );
-        let snapshot = Snapshot::new(
+        let mut snapshot = Snapshot::new(
             Project {
                 name: "Test".to_string(),
                 vernacular_writing_systems: vec!["sen".to_string()],
@@ -515,6 +534,7 @@ mod tests {
                 entries: vec![stem, suffix],
             },
         );
+        edit(&mut snapshot);
         pg_grammar::compile_project(&snapshot)
             .expect("the fixture compiles")
             .0
@@ -568,5 +588,154 @@ mod tests {
         assert!(witness_of(&g, Mutation::None, "ta"));
         let both = grammar("/[C]_s");
         assert!(witness_of(&both, Mutation::None, "satas"));
+    }
+
+    fn closed(guid: &str, values: &[&str]) -> ClosedFeature {
+        ClosedFeature {
+            guid: guid.to_string(),
+            name: guid.to_string(),
+            abbreviation: guid.to_string(),
+            values: values
+                .iter()
+                .map(|v| FeatureValueSymbol {
+                    guid: format!("{guid}-{v}"),
+                    name: v.to_string(),
+                    abbreviation: v.to_string(),
+                })
+                .collect(),
+        }
+    }
+
+    fn specified(values: &[(&str, &str)]) -> FeatureStructure {
+        FeatureStructure {
+            values: values
+                .iter()
+                .map(|(f, v)| FeatureValue {
+                    feature: f.to_string(),
+                    value: FeatureValueKind::Closed {
+                        value: format!("{f}-{v}"),
+                    },
+                })
+                .collect(),
+        }
+    }
+
+    /// A feature grammar: `t` is [+cons, -voice, -strid], `z` is [+cons, +voice, +strid], `d` is [+cons, +voice, -strid], `a` is [-cons]; the class `[T]` lists `t` and `z`, so its feature structure (+cons, either voice, either strid) also unifies with the row of `d`.
+    fn feature_grammar(representation: &str) -> Grammar {
+        grammar_with(representation, |snapshot| {
+            snapshot.feature_systems.phonological.closed_features = vec![
+                closed("cons", &["pos", "neg"]),
+                closed("voice", &["pos", "neg"]),
+                closed("strid", &["pos", "neg"]),
+            ];
+            let phonemes = &mut snapshot.phonology.phonemes;
+            phonemes.clear();
+            for (rep, features) in [
+                (
+                    "t",
+                    vec![("cons", "pos"), ("voice", "neg"), ("strid", "neg")],
+                ),
+                (
+                    "z",
+                    vec![("cons", "pos"), ("voice", "pos"), ("strid", "pos")],
+                ),
+                (
+                    "d",
+                    vec![("cons", "pos"), ("voice", "pos"), ("strid", "neg")],
+                ),
+                ("a", vec![("cons", "neg")]),
+            ] {
+                let mut p = phoneme(rep);
+                p.features = Some(specified(&features));
+                phonemes.push(p);
+            }
+            snapshot.phonology.natural_classes = vec![NaturalClass::Segments {
+                guid: "nc-t".to_string(),
+                name: "T".to_string(),
+                display_name: None,
+                phonemes: vec!["ph-t".to_string(), "ph-z".to_string()],
+            }];
+        })
+    }
+
+    #[test]
+    fn a_class_stands_for_every_row_it_unifies_with_not_its_member_list() {
+        let g = feature_grammar("/_[T]a");
+        assert!(witness_of(&g, Mutation::None, "ta"));
+        assert!(witness_of(&g, Mutation::MemberListOnly, "ta"));
+        // `d` is not listed, but its features unify with the class's
+        assert!(witness_of(&g, Mutation::None, "da"));
+        assert!(
+            !witness_of(&g, Mutation::MemberListOnly, "da"),
+            "the member list alone drops the row the class unifies with"
+        );
+    }
+
+    #[test]
+    fn a_row_written_as_nothing_stands_between_two_nodes() {
+        let g = grammar("/_ta");
+        let mut index = WitnessIndex::build(&g).unwrap();
+        // a closure row no attested segment spells, as a rule that changes voice can make
+        index.forms.push(vec![Vec::new()]);
+        let unspelled = CharDefId((index.forms.len() - 1) as u32);
+        let t = g.char_tables[0]
+            .iter()
+            .find(|(_, cd)| cd.representations_nfd().iter().any(|r| r == "t"))
+            .map(|(id, _)| id)
+            .unwrap();
+        let a = g.char_tables[0]
+            .iter()
+            .find(|(_, cd)| cd.representations_nfd().iter().any(|r| r == "a"))
+            .map(|(id, _)| id)
+            .unwrap();
+        let env = |index: &WitnessIndex| CompiledEnv {
+            left: None,
+            right: Some(vec![
+                index.atom(&[t]),
+                index.atom(&[unspelled]),
+                index.atom(&[a]),
+            ]),
+        };
+        let word: Vec<char> = "ta".chars().collect();
+        assert!(index.witness(&env(&index), &word));
+        let index = index.with_mutation(Mutation::NoEmptySpelling);
+        assert!(
+            !index.witness(&env(&index), &word),
+            "a row written as nothing must be skippable"
+        );
+    }
+
+    /// The environment as authored, `[C]_s` on both sides, which a root keeps whole: what a gate reading the text instead of the compiled environment would test.
+    fn authored_text_env() -> EnvironmentDef {
+        let g = grammar_with("/[C]_s", |snapshot| {
+            let entries = &mut snapshot.lexicon.entries;
+            entries[0].allomorphs[0].environments = vec!["env".to_string()];
+            entries[1].allomorphs[0].environments = Vec::new();
+        });
+        let env = g
+            .entries
+            .iter()
+            .flat_map(|e| e.allomorphs.iter())
+            .flat_map(|a| a.environments.iter())
+            .next()
+            .expect("the root keeps its environment")
+            .clone();
+        assert!(env.left.is_some() && env.right.is_some());
+        env
+    }
+
+    #[test]
+    fn authored_text_refutes_a_word_the_compiled_environment_admits() {
+        // the suffix's `[C]` is built into its rule, so a word whose stem-side context a rule rewrote shows only `s`
+        let g = grammar("/[C]_s");
+        let index = WitnessIndex::build(&g).unwrap();
+        let word: Vec<char> = "s".chars().collect();
+        let compiled_env = compiled(&g);
+        assert!(index.witness(&index.compile(&g, &compiled_env), &word));
+        // the planted mutation: compile the authored two-sided text instead
+        assert!(
+            !index.witness(&index.compile(&g, &authored_text_env()), &word),
+            "an environment read from the authored text would answer no for an analysis the grammar licenses"
+        );
     }
 }

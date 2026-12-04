@@ -1,0 +1,1 @@
+- The environment gate's witness has new unit tests: class membership by unification (a planted member-list mutation is caught), rows written as nothing, and a fixture contrast showing the authored two-sided text refutes a word the compiled environment admits; the screen tests keep an infix pass of an environment query marked beside an unqueried one (#839).
