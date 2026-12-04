@@ -1035,8 +1035,6 @@ if ($Mode -ne 'run' -and -not $runnerLabel) {
     $runnerLabel = if ($useNextest) { 'nextest' } elseif ($Mode -eq 'lock-refresh') { 'cargo update --workspace --offline' } elseif ($Mode -eq 'check') { 'cargo clippy' } elseif ($Mode -eq 'build' -or $Mode -eq 'release') { 'cargo build' } elseif ($Mode -eq 'doc') { 'rustdoc' } else { 'cargo test' }
 }
 
-# `run` still takes a slot, but its own pool; -Heavy opts a build-sized probe back into the build pool.
-# docs/research/build-resource-governance.md
 # Fresh tree: the clippy and compile-only steps would compile nothing, so skip admission, the build slot and both steps.
 $freshTree = $false
 if ($IsLinux -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootstrap -and (Get-Command stile -ErrorAction SilentlyContinue)) {
@@ -1044,6 +1042,8 @@ if ($IsLinux -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootst
     $freshTree = Test-FreshBuildTree -Commands $probeCommands -WorkingDirectory $rustRoot
     if ($freshTree) { $lintArgs = $null }
 }
+# `run` still takes a slot, but its own pool; -Heavy opts a build-sized probe back into the build pool.
+# docs/research/build-resource-governance.md
 $slotPool = if ($Mode -eq 'run' -and -not $Heavy) { 'run' } else { 'build' }
 $slotLimit = if ($slotPool -eq 'run') { $runSlots } else { $MaxConcurrent }
 $script:CurrentPgMode = $Mode
