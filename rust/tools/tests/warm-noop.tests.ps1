@@ -234,10 +234,33 @@ Test-Case 'the doctest skip refuses line/rs/src, included docs, macro_rules with
         [IO.File]::WriteAllText((Join-Path $d 'src/inc.rs'), "#[doc = include_str!(`"x.md`")]`npub fn included_item() {}`n")
         [IO.File]::WriteAllText((Join-Path $d 'src/mac.rs'), "macro_rules! m { () => {} }`n/// $fence`nfn z() {}`n")
         [IO.File]::WriteAllText((Join-Path $d 'src/plain.rs'), "fn plain_unit_test() {}`n")
-        foreach ($f in 'line', 'rs', 'src', 'lib', 'li') { Assert-False (Test-DoctestsCannotMatch -Filter $f -CrateDir $d) $f }
+        foreach ($f in 'line', 'rs', 'src', 'lib', 'li', 'crates') { Assert-False (Test-DoctestsCannotMatch -Filter $f -CrateDir $d) $f }
+        $named = Join-Path $d 'zzcrate_name'
+        New-Item -ItemType Directory -Force (Join-Path $named 'src') | Out-Null
+        [IO.File]::WriteAllText((Join-Path $named 'src/plain.rs'), "fn q() {}`n")
+        Assert-False (Test-DoctestsCannotMatch -Filter 'zzcrate_name' -CrateDir $named) 'a workspace-relative crates/<package>/ path'
+        Assert-True (Test-DoctestsCannotMatch -Filter 'other_ident' -CrateDir $named) 'control: unrelated identifier in a fence-free crate'
         Assert-False (Test-DoctestsCannotMatch -Filter 'included_item' -CrateDir $d) 'included docs'
         Assert-False (Test-DoctestsCannotMatch -Filter 'plain_unit_test' -CrateDir $d) 'a macro_rules plus fence file anywhere blocks the skip'
     } finally { Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue }
+}
+
+Test-Case 'the newest-input scan sees a touched tracked file outside rust/ and in an initialized submodule' {
+    $sub = New-TempGitRepo
+    $d = New-TempGitRepo
+    try {
+        & git -C $d -c protocol.file.allow=always -c user.name=t -c user.email=t@t submodule add -q $sub machine 2>&1 | Out-Null
+        & git -C $d -c user.name=t -c user.email=t@t commit -q -m sub 2>&1 | Out-Null
+        $old = [DateTime]::UtcNow.AddHours(-3)
+        foreach ($f in 'src/lib.rs', 'machine/src/lib.rs') { [IO.File]::SetLastWriteTimeUtc((Join-Path $d $f), $old) }
+        $base = Get-WarmNewestInputTicks -RepoRoot $d
+        [IO.File]::SetLastWriteTimeUtc((Join-Path $d 'src/lib.rs'), [DateTime]::UtcNow)
+        $afterOuter = Get-WarmNewestInputTicks -RepoRoot $d
+        Assert-True ($afterOuter -gt $base) 'outside rust/'
+        [IO.File]::SetLastWriteTimeUtc((Join-Path $d 'src/lib.rs'), $old)
+        [IO.File]::SetLastWriteTimeUtc((Join-Path $d 'machine/src/lib.rs'), [DateTime]::UtcNow)
+        Assert-True ((Get-WarmNewestInputTicks -RepoRoot $d) -gt $base) 'inside the submodule'
+    } finally { Remove-Item -Recurse -Force $d, $sub -ErrorAction SilentlyContinue }
 }
 
 Write-TestSummary

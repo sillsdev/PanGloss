@@ -103,19 +103,25 @@ function Get-WarmTreeKey {
 function Get-WarmNewestInputTicks {
     <#
       .DESCRIPTION
-      Newest write time (UTC ticks) over the tracked and untracked files under rust/, the tracked files git lists as changed,
-      Cargo.lock and the cargo config files. Cargo decides freshness by mtime, so a rewrite with the same
-      content (a branch switch A to B to A, a touch) is invisible to the content key but newer than the stamp.
-      Tracked files outside rust/ (fixtures that tests include) are covered by the content key only.
+      Newest write time (UTC ticks) over every tracked file of the repository and of each initialized submodule, the
+      untracked files under rust/, Cargo.lock and the cargo config files. Cargo decides freshness by mtime, so a rewrite
+      with the same content (a branch switch A to B to A, a touch) is invisible to the content key but newer than the
+      stamp; include_str! targets and the machine submodule live outside rust/. Measured at 4082 tracked files: about
+      50 to 80 ms more than scanning rust/ alone.
     #>
     param([Parameter(Mandatory)][string]$RepoRoot)
     $newest = 0L
     $base = $RepoRoot.TrimEnd('/') + '/'
     $paths = [Collections.Generic.List[string]]::new()
-    $paths.AddRange([string[]]@(& git -C $RepoRoot -c core.quotePath=false ls-files -- rust 2>$null))
+    $paths.AddRange([string[]]@(& git -C $RepoRoot -c core.quotePath=false ls-files 2>$null))
     $paths.AddRange([string[]]@(& git -C $RepoRoot -c core.quotePath=false ls-files --others --exclude-standard -- rust 2>$null))
-    $paths.AddRange([string[]]@(& git -C $RepoRoot -c core.quotePath=false diff --name-only HEAD 2>$null))
-    $paths.Add('rust/Cargo.lock'); $paths.Add('rust/.cargo/config.toml'); $paths.Add('rust/.cargo/config')
+    foreach ($line in @(& git -C $RepoRoot submodule status --recursive 2>$null)) {
+        $m = [regex]::Match($line, '^[ +U]\S+\s+(\S+)')
+        if (-not $m.Success) { continue }
+        $sub = $m.Groups[1].Value
+        $paths.AddRange([string[]]@(& git -C ($base + $sub) -c core.quotePath=false ls-files 2>$null | ForEach-Object { "$sub/$_" }))
+    }
+    $paths.Add('rust/.cargo/config.toml'); $paths.Add('rust/.cargo/config'); $paths.Add('.cargo/config.toml'); $paths.Add('.cargo/config')
     foreach ($p in $paths) {
         $t = [IO.File]::GetLastWriteTimeUtc($base + $p).Ticks
         if ($t -gt $newest) { $newest = $t }
@@ -188,6 +194,8 @@ function Test-DoctestsCannotMatch {
     if ($env:PANGLOSS_DOCTEST_SKIP -eq 'off' -or -not $Filter -or $Filter -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { return $false }
     if ('src/lib.rs - (line 0123456789)'.IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $false }
     if (-not $CrateDir -or -not [IO.Directory]::Exists($CrateDir)) { return $false }
+    $crateName = Split-Path -Leaf $CrateDir.TrimEnd('/')
+    if ("crates/$crateName/".IndexOf($Filter, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $false }
     $root = [IO.Path]::GetFullPath($CrateDir).TrimEnd('/') + '/'
     $fence = '```'
     $risky = '(?s)include_str!|include!|#\[doc\s*=|#!\[doc\s*=|doc\s*=\s*include|macro_rules!'
