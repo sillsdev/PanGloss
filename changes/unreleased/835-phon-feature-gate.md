@@ -1,1 +1,0 @@
-- The `screen --query` oracle gate now follows an MPR feature whose only holder is a phonological subrule and compares the marks with HermitCrab (#835); the mutation cases for the other holder kinds of #829 were already in (#833).

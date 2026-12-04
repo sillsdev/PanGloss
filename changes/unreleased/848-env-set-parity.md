@@ -1,1 +1,0 @@
-- Allomorph environment lists now compare as sets, as Machine's `HashSet.SetEquals` does: an allomorph that lists a structurally equal environment twice free-fluctuates with a sibling listing it once, so the sibling is no longer blocked (#848).
