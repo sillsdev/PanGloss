@@ -1,0 +1,1 @@
+- A phonological rule that excludes several inflection classes now excludes a stem of any one of them, as FieldWorks means "none of these", instead of only a stem carrying every one (sillsdev/machine#668, divergence 139).
