@@ -474,7 +474,7 @@ pub(crate) fn analyze_cached(
         MorphRuleDef::Compounding(def) => {
             with_mrule_stats!(
                 mstats,
-                ana_compound_cached(g, word, def, mrid, cache, None, mstats)
+                ana_compound_cached(g, word, def, mrid, cache, None, mstats, None)
             )
         }
         MorphRuleDef::Realizational(def) => {
@@ -531,7 +531,7 @@ pub(crate) fn analyze_cached_with_root_filter(
         MorphRuleDef::Compounding(def) => {
             with_mrule_stats!(
                 mstats,
-                ana_compound_cached(g, word, def, mrid, cache, Some(root_filter), mstats)
+                ana_compound_cached(g, word, def, mrid, cache, Some(root_filter), mstats, None)
             )
         }
         MorphRuleDef::Realizational(def) => {
@@ -693,6 +693,21 @@ pub(crate) fn analyze_cached_with_root_filter_traced(
     prune_disagreeing_copies: bool,
     graph: Option<&ShapeGraph>,
 ) -> Vec<Word> {
+    if let (Some(recorder), MorphRuleDef::Compounding(def)) = (trace.mode().recorder(), rule) {
+        return with_mrule_stats!(
+            mstats,
+            ana_compound_cached(
+                g,
+                word,
+                def,
+                mrid,
+                cache,
+                Some(root_filter),
+                mstats,
+                Some(recorder)
+            )
+        );
+    }
     if !trace.is_tracing() {
         return analyze_cached_with_root_filter(
             g,
@@ -988,6 +1003,7 @@ fn ana_compound_cached_traced<const COLLECT_STATS: bool>(
                 walk.as_ref(),
                 mstats,
                 Some(&mut prod_rejected),
+                None,
             )
         };
         // C# `AnalysisCompoundingRule.cs` emits these while it searches the non-head roots, before this subrule's own outcome; `-1` is the rule-level index.
@@ -4682,6 +4698,7 @@ fn ana_compound<const COLLECT_STATS: bool>(
             walk.as_ref(),
             mstats,
             None,
+            None,
         ));
         let n = (output.len() - before) as u64;
         record_analysis_reach(mstats, i as u32, segs.len() as u64, n, &mut reached);
@@ -4700,6 +4717,7 @@ fn ana_compound_cached<const COLLECT_STATS: bool>(
     cache: &crate::cache::RuleCache,
     root_filter: Option<NonHeadRootFilter>,
     mstats: Option<MRuleStatsCtx>,
+    recorder: Option<&dyn Recorder>,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
     let new_syn = ana_syn_fs(g, rule.head_required_syn_fs, rule.out_syn_fs, word, mstats);
@@ -4724,6 +4742,9 @@ fn ana_compound_cached<const COLLECT_STATS: bool>(
         let before = output.len();
         // Tier-1: this subrule's own self time, keyed apart from the rule's `ALLOMORPH_NONE` row (+1 matches `record_mrule_reach`'s convention). Nesting-aware: excludes whatever a non-head lexicon lookup inside `ana_compound_subrule` already claimed for itself when `root_filter` is `Some` and that filter also calls `StatsCollector::time_enter`.
         let _sr_time = mstats.map(|m| m.time_allomorph(i));
+        let observer = recorder
+            .filter(|recorder| recorder.wants_compound_stops())
+            .map(|recorder| CompoundObserver::new(recorder, mrid, i));
         output.extend(ana_compound_subrule(
             g,
             table,
@@ -4739,13 +4760,65 @@ fn ana_compound_cached<const COLLECT_STATS: bool>(
             walk.as_ref(),
             mstats,
             None,
+            observer.as_ref(),
         ));
+        if let Some(observer) = &observer {
+            observer.finish(word, table);
+        }
         drop(_sr_time);
         let n = (output.len() - before) as u64;
         record_analysis_reach(mstats, i as u32, segs.len() as u64, n, &mut reached);
     }
     record_mrule_invocation_end(mstats, reached, output.len() as u64, segs.len() as u64);
     output
+}
+
+/// How many distinct first members a subrule's one stop names.
+const COMPOUND_EXAMPLES: usize = 3;
+
+/// Where a recorder hears that a compounding analysis dropped splits because their first member is no root. A subrule gathers its drops and names them in one stop, so a long word's many cut positions cost the capture one path, not one each.
+struct CompoundObserver<'a> {
+    recorder: &'a dyn Recorder,
+    rule: MRuleId,
+    subrule: usize,
+    dropped: std::cell::RefCell<(usize, Vec<Shape>)>,
+}
+
+impl<'a> CompoundObserver<'a> {
+    fn new(recorder: &'a dyn Recorder, rule: MRuleId, subrule: usize) -> Self {
+        Self {
+            recorder,
+            rule,
+            subrule,
+            dropped: Default::default(),
+        }
+    }
+
+    fn not_root(&self, non_head: &Shape) {
+        let mut dropped = self.dropped.borrow_mut();
+        dropped.0 += 1;
+        if dropped.1.len() < COMPOUND_EXAMPLES && !dropped.1.contains(non_head) {
+            dropped.1.push(non_head.clone());
+        }
+    }
+
+    fn finish(&self, word: &Word, table: TableId) {
+        let dropped = self.dropped.borrow();
+        if dropped.0 == 0 {
+            return;
+        }
+        crate::observations::record_or_cut(
+            self.recorder,
+            word,
+            Decision::CompoundNonHeadNotRoot {
+                rule: self.rule,
+                subrule: self.subrule,
+                table,
+                count: dropped.0,
+                examples: &dropped.1,
+            },
+        );
+    }
 }
 
 /// One subrule's analysis-side match, `GenerateShape`, and dedup (scope resets per subrule); with `root_filter` `Some`, each raw split multiplies into one candidate per surviving root allomorph, and a split matching no root is discarded entirely.
@@ -4765,6 +4838,7 @@ fn ana_compound_subrule(
     prefix: Option<&NonHeadPrefix>,
     mstats: Option<MRuleStatsCtx>,
     prod_rejected_sink: Option<&mut Vec<Word>>,
+    observe: Option<&CompoundObserver<'_>>,
 ) -> Vec<Word> {
     // The prefix answer applies only to a subrule whose non-head is a verbatim copy of a left-edge prefix of the input.
     let prefix = prefix.filter(|_| non_head_is_left_edge_copy(sr, lhs, g, table));
@@ -4772,6 +4846,17 @@ fn ana_compound_subrule(
     let whole_skippable = prefix_ends.is_some_and(|ends| !ends.iter().any(|&eligible| eligible));
     if whole_skippable {
         // No prefix of the input can be a first member the rule would keep, so every split would come back empty from the root search.
+        if let (Some(observe), Some(ends)) = (observe, prefix_ends) {
+            let parts = ana_compound_parts(sr);
+            let nh_parts: Vec<(String, &Pattern)> = parts
+                .iter()
+                .filter(|(n, _)| n.starts_with('n'))
+                .map(|(n, p)| (n.clone(), *p))
+                .collect();
+            record_masked_splits(
+                g, table, word, lhs, fst, segs, node_of, &nh_parts, ends, observe,
+            );
+        }
         return Vec::new();
     }
     let mut prod_rejected: Option<&mut Vec<Word>> = prod_rejected_sink;
@@ -4842,25 +4927,20 @@ fn ana_compound_subrule(
                 let walked = prefix.zip(first_member).and_then(|(p, (start, end))| {
                     p.roots_of_split(start, end, word.stratum, &nh_shape)
                 });
-                let resolved = match walked {
-                    Some(found) => resolve_found_non_head_roots(
-                        g,
-                        rule,
-                        found,
-                        word.stratum,
-                        mstats,
-                        prod_rejected.is_some().then_some(&mut rejected_nh),
-                    ),
-                    None => resolve_non_head_roots(
-                        g,
-                        rule,
-                        filter,
-                        &nh_shape,
-                        word.stratum,
-                        mstats,
-                        prod_rejected.is_some().then_some(&mut rejected_nh),
-                    ),
-                };
+                let found = walked.unwrap_or_else(|| {
+                    filter.search(word.stratum, &nh_shape, mstats.map(|m| m.stats))
+                });
+                if let Some(observe) = observe.filter(|_| found.is_empty()) {
+                    observe.not_root(&nh_shape);
+                }
+                let resolved = resolve_found_non_head_roots(
+                    g,
+                    rule,
+                    found,
+                    word.stratum,
+                    mstats,
+                    prod_rejected.is_some().then_some(&mut rejected_nh),
+                );
                 // A split whose roots all failed discards its head shape unused, so freeze it only once something needs it. `freeze_out` charges no work, so deferring it moves no step.
                 if resolved.is_empty() && rejected_nh.is_empty() {
                     continue;
@@ -4886,7 +4966,53 @@ fn ana_compound_subrule(
             }
         }
     }
+    if let (Some(observe), Some(ends)) = (observe, prefix_ends) {
+        record_masked_splits(
+            g, table, word, lhs, fst, segs, node_of, &nh_parts, ends, observe,
+        );
+    }
     sr_out
+}
+
+/// The splits the prefix mask kept out of the match, which a recorder names: each has a first member that no root the rule would keep matches. They are found by matching again without the mask, with the word's work suspended, so a recorded parse spends what an unrecorded one does.
+#[allow(clippy::too_many_arguments)]
+fn record_masked_splits(
+    g: &Grammar,
+    table: TableId,
+    word: &Word,
+    lhs: &AnalysisLhs,
+    fst: &Fst,
+    segs: &[Segment],
+    node_of: &[usize],
+    nh_parts: &[(String, &Pattern)],
+    ends: &[bool],
+    observe: &CompoundObserver<'_>,
+) {
+    let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
+    let mut group = String::new();
+    for result in Transduce::new(fst, segs).anchored(true, true).all_matches() {
+        let Some((_, end)) = first_member_span(fst, &result, segs, ends.len()) else {
+            continue;
+        };
+        if ends[end] {
+            continue;
+        }
+        let head_captured = lhs
+            .captured
+            .iter()
+            .filter(|(name, _)| name.starts_with('h'))
+            .any(|(name, count)| {
+                (0..*count).any(|idx| {
+                    fst.get_offsets(group_name_into(&mut group, name, idx), &result.registers)
+                        .is_some()
+                })
+            });
+        if !head_captured {
+            continue;
+        }
+        let nh_out = generate_shape(g, table, nh_parts, lhs, fst, &result, node_of, &word.shape);
+        observe.not_root(&freeze_out(g, &nh_out));
+    }
 }
 
 /// Fewest input segments a pattern can match; unknown or boundary-only nodes count as zero, so the answer never exceeds the truth.
@@ -5028,21 +5154,7 @@ fn non_head_prefix_walk<'f>(
     })
 }
 
-/// C#'s root-allomorph search, gates, and pin: builds a resolved non-head `Word` per surviving root allomorph so `attribute_morphs` and `synth_compound`'s non-head gate see real data; an empty result meaningfully discards the whole split.
-fn resolve_non_head_roots(
-    g: &Grammar,
-    rule: &CompoundingRuleDef,
-    filter: NonHeadRootFilter,
-    nh_shape: &Shape,
-    stratum: StratumId,
-    mstats: Option<MRuleStatsCtx>,
-    prod_rejected: Option<&mut Vec<Word>>,
-) -> Vec<Word> {
-    let found = filter.search(stratum, nh_shape, mstats.map(|m| m.stats));
-    resolve_found_non_head_roots(g, rule, found, stratum, mstats, prod_rejected)
-}
-
-/// `resolve_non_head_roots` past the search: the gates, pin and resolved `Word` for each root found, in order.
+/// C#'s root-allomorph gates and pin, past the search: builds a resolved non-head `Word` per surviving root allomorph so `attribute_morphs` and `synth_compound`'s non-head gate see real data; an empty result meaningfully discards the whole split. The gates, pin and resolved `Word` for each root found, in order.
 fn resolve_found_non_head_roots(
     g: &Grammar,
     rule: &CompoundingRuleDef,

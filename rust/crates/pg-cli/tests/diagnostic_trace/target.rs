@@ -610,7 +610,8 @@ fn a_valid_no_seed_row_can_use_the_only_reserved_slot() {
     );
     let end = completion(&data);
     assert_eq!(end["search"]["status"], "complete");
-    assert_eq!(end["capture"]["truncatedBy"], json!([]));
+    // The default compounding rule's stop yields the only slot and is counted as omitted.
+    assert_eq!(end["capture"]["truncatedBy"], json!(["paths", "events"]));
     assert_eq!(end["target"]["status"], "absent");
     event(&data, "lookup_no_seed", "analysis");
 }

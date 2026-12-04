@@ -986,6 +986,13 @@
                   "shape"
                 ],
                 [
+                  "analysis",
+                  "observe",
+                  "morphology",
+                  "compound_nonhead_not_root",
+                  "shape"
+                ],
+                [
                   "synthesis",
                   "observe",
                   "morphology",

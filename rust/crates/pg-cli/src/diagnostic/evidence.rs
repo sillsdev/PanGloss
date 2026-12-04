@@ -222,6 +222,13 @@ const MORPH_SYNTHESIS: Tuple = [
     "pattern_no_match",
     "shape",
 ];
+const COMPOUND_NONHEAD_NOT_ROOT: Tuple = [
+    "analysis",
+    "observe",
+    "morphology",
+    "compound_nonhead_not_root",
+    "shape",
+];
 const MORPH_MPR_REQUIRED: Tuple = [
     "synthesis",
     "observe",
@@ -301,6 +308,7 @@ pub(super) const TUPLES: &[Tuple] = &[
     REWRITE_SYNTHESIS,
     MORPH_ANALYSIS,
     MORPH_SYNTHESIS,
+    COMPOUND_NONHEAD_NOT_ROOT,
     MORPH_MPR_REQUIRED,
     MORPH_MPR_EXCLUDED,
     PHON_MPR_REQUIRED,
@@ -897,7 +905,9 @@ struct Capture {
     uncertain_output: bool,
     ambiguous_output: bool,
     priority_kept: [bool; 4],
-    synthesis_stops_kept: BTreeSet<&'static str>,
+    stops_kept: BTreeSet<&'static str>,
+    analysis_stops_kept: BTreeSet<&'static str>,
+    compound_stops: usize,
     deferred: Vec<DeferredWitness>,
     deferred_bytes: usize,
     deferred_events: usize,
@@ -952,7 +962,9 @@ impl<'a> Recorder<'a> {
                 uncertain_output: false,
                 ambiguous_output: false,
                 priority_kept: [false; 4],
-                synthesis_stops_kept: BTreeSet::new(),
+                stops_kept: BTreeSet::new(),
+                analysis_stops_kept: BTreeSet::new(),
+                compound_stops: 0,
                 cuts: [false; 3],
                 deferred: Vec::new(),
                 deferred_bytes: 0,
@@ -1282,13 +1294,16 @@ struct OutputWitness<'a> {
     output_retained: bool,
 }
 
+/// How many compounding non-head stops a row's capture keeps; a default-compounding grammar would otherwise spend every path on them.
+const COMPOUND_STOP_QUOTA: usize = 4;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Priority {
     Exact,
     Lookup,
     TemplateStop,
-    /// The first synthesis-side rejection of each reason, which a quarter of the budget is held back for so the analysis-side observations that precede synthesis cannot crowd every stop out of a saturated row.
-    SynthesisStop,
+    /// The first rejection of each reason on either side, which a quarter of the budget is held back for so the observations that precede it cannot crowd every stop out of a saturated row.
+    FirstStop,
 }
 
 enum Witness<'a> {
@@ -1321,6 +1336,22 @@ impl Capture {
         } = &witness
         {
             self.cuts[*cause as usize] = true;
+        }
+        let compound_stop = matches!(
+            &witness,
+            Witness::Decision {
+                decision: Decision::CompoundNonHeadNotRoot { .. },
+                ..
+            }
+        );
+        if compound_stop {
+            self.compound_stops += 1;
+            if self.compound_stops > COMPOUND_STOP_QUOTA {
+                self.tally.paths_cut = true;
+                self.tally.events_cut = true;
+                self.omit(event);
+                return;
+            }
         }
         let order = self.seen;
         self.seen = order.saturating_add(1);
@@ -1472,19 +1503,27 @@ impl Capture {
         } else {
             None
         };
-        let synthesis_reason = match &witness {
+        let stop = match &witness {
             Witness::Decision { decision, .. } => {
                 let tuple = decision_tuple(decision);
-                (tuple[0] == "synthesis" && tuple[1] == "reject").then_some(tuple[3])
+                (tuple[0] != "none" && tuple[1] == "reject").then_some((tuple[0], tuple[3]))
             }
             _ => None,
         };
+        let stop_reason = stop.map(|(_, reason)| reason);
+        let analysis_stop = stop.is_some_and(|(side, _)| side == "analysis");
+        let kept_set = if analysis_stop {
+            &self.analysis_stops_kept
+        } else {
+            &self.stops_kept
+        };
         let priority = priority.or_else(|| {
-            synthesis_reason
-                .filter(|reason| !self.synthesis_stops_kept.contains(reason))
-                .map(|_| Priority::SynthesisStop)
+            stop_reason
+                .filter(|reason| !kept_set.contains(reason))
+                .map(|_| Priority::FirstStop)
         });
-        let synthesis_stops_kept = self.synthesis_stops_kept.len();
+        let stops_kept = self.stops_kept.len();
+        let analysis_kept = self.analysis_stops_kept.len();
         let reserve = |limit: usize| {
             [Priority::Exact, Priority::Lookup, Priority::TemplateStop]
                 .into_iter()
@@ -1495,10 +1534,15 @@ impl Capture {
                 .take(if limit >= 4 { 3 } else { 1 })
                 .filter(|kind| priority != Some(*kind) && !self.priority_kept[*kind as usize])
                 .count()
-                + if priority == Some(Priority::SynthesisStop) {
+                + if priority == Some(Priority::FirstStop) && !analysis_stop {
                     0
                 } else {
-                    (limit / 4).saturating_sub(synthesis_stops_kept)
+                    (limit / 4).saturating_sub(stops_kept)
+                }
+                + if priority == Some(Priority::FirstStop) && analysis_stop {
+                    0
+                } else {
+                    (limit / 8).saturating_sub(analysis_kept)
                 }
         };
         let reserved = self.kept >= limits.paths - reserve(limits.paths)
@@ -1656,7 +1700,11 @@ impl Capture {
             (shallow, staged)
         };
         if reserved || capped {
-            if can_defer && staged.bytes.len() <= self.evidence.limit - self.deferred_bytes {
+            // A compounding stop never waits for a reserved slot: those are for the stops it would otherwise push out.
+            if can_defer
+                && !compound_stop
+                && staged.bytes.len() <= self.evidence.limit - self.deferred_bytes
+            {
                 self.deferred_bytes += staged.bytes.len();
                 self.deferred_events += usize::from(event);
                 self.deferred.push(DeferredWitness {
@@ -1668,7 +1716,7 @@ impl Capture {
                     exact_terminal,
                 });
             } else {
-                self.tally.bytes_cut |= can_defer;
+                self.tally.bytes_cut |= can_defer && !compound_stop;
                 self.omit(event);
             }
             return;
@@ -1677,8 +1725,12 @@ impl Capture {
         if let Some(priority) = priority {
             self.priority_kept[priority as usize] = true;
         }
-        if let Some(reason) = synthesis_reason {
-            self.synthesis_stops_kept.insert(reason);
+        if let Some(reason) = stop_reason {
+            if analysis_stop {
+                self.analysis_stops_kept.insert(reason);
+            } else {
+                self.stops_kept.insert(reason);
+            }
         }
     }
 
@@ -1810,6 +1862,10 @@ fn word_parent(word: &Word) -> Parent {
 }
 
 impl pg_rules::observations::Recorder for Recorder<'_> {
+    fn wants_compound_stops(&self) -> bool {
+        self.capture.borrow().compound_stops < COMPOUND_STOP_QUOTA
+    }
+
     fn record(&self, decision: Decision<'_>) {
         let parent = if matches!(decision, Decision::InvalidShape { .. }) {
             Parent::Root
@@ -2074,6 +2130,7 @@ fn decision_tuple(decision: &Decision<'_>) -> Tuple {
         Decision::RewriteNoOutput { .. } => REWRITE_SYNTHESIS,
         Decision::MorphPatternNoMatch { analysis: true, .. } => MORPH_ANALYSIS,
         Decision::MorphPatternNoMatch { .. } => MORPH_SYNTHESIS,
+        Decision::CompoundNonHeadNotRoot { .. } => COMPOUND_NONHEAD_NOT_ROOT,
         Decision::MprGate {
             owner: MprGateOwner::RewriteSubrule { .. },
             excluded: true,
@@ -2344,6 +2401,36 @@ fn record_event(
             )),
             json!({"status": "unavailable", "requested": null, "built": null}),
         ),
+        Decision::CompoundNonHeadNotRoot {
+            rule,
+            subrule,
+            table,
+            count,
+            examples,
+        } => {
+            let rule_ref = group.rule(id, rule);
+            let site = group.subrule(id, "morphology", rule.0, subrule, &rule_ref);
+            let spelled: Vec<String> = examples
+                .iter()
+                .map(|shape| {
+                    pg_parse::surface::to_regex_display(
+                        &id.grammar.char_tables[table.0 as usize],
+                        shape,
+                    )
+                })
+                .collect();
+            if !group.fits(spelled.iter().map(String::len).sum::<usize>()) {
+                group.overflow = true;
+                return None;
+            }
+            (
+                rule_ref,
+                Some(subject(site, "constraint_owner")),
+                json!({"status": "captured", "requested": null,
+                    "built": {"value": spelled.first(), "kind": "pattern"},
+                    "occurrences": count, "examples": spelled}),
+            )
+        }
         Decision::MprGate {
             owner,
             tested,

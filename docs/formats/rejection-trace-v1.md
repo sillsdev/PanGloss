@@ -93,11 +93,12 @@ per 64 bytes of the row's evidence allocation. Target-aligned witnesses have
 capture priority. Lower-priority witnesses can fill unused priority slots at
 row completion.
 A quarter of each row's path and event limits (none below a limit of four) is reserved for the
-first synthesis-side rejection of each reason (`allomorph_blocked`, `environment`, `surface_mismatch`,
-a completion stop, and so on), whatever the request. The analysis-side observations that precede
-synthesis in the search, and a flood of one repeated synthesis reason, cannot fill a row before each
-reason has been kept once; reserved slots no synthesis stop claims go back to the other witnesses
-when the row completes.
+first rejection of each reason on either side (`lookup_no_seed`, `allomorph_blocked`, `environment`,
+`surface_mismatch`, a completion stop, and so on), whatever the request. The observations that precede
+a rejection in the search, and a flood of one repeated reason, cannot fill a row before each
+reason has been kept once; reserved slots no first rejection claims go back to the other witnesses
+when the row completes. `compound_nonhead_not_root` is an observation, not a rejection, and a row keeps
+at most four of them.
 The maximum published size is the evidence budget plus 4096 bytes for run controls and
 3072 bytes per requested row for completion controls.
 
@@ -249,6 +250,7 @@ stage and operand kind). `--describe` lists the tuples the binary emits.
 | `pattern_no_output` | a rule matched but produced no output shape (the end of an application with no output) |
 | `head_pattern` | a compounding rule's head pattern did not match |
 | `nonhead_pattern` | a compounding rule's non-head pattern did not match |
+| `compound_nonhead_not_root` | analysis split first members off the word for a compounding subrule and no root allomorph of the stratum matches them, so HermitCrab drops those splits (`AnalysisCompoundingRule.cs:66`). The event is an `observe`; its `subject` is the compounding rule and its `constraint_owner` is the subrule. `operands` is the `shape` operand with `requested` null and `built` the first dropped non-head's shape as a pattern (`kind: pattern`), for example a derived stem such as `kibes` for root `kib` plus a suffix; the optional `occurrences` is how many splits the subrule dropped for this word and `examples` lists up to three distinct dropped shapes, `built` first. A split whose first member is a root that fails a compounding feature or productivity gate is not this code. One event per subrule per analysis word, and a row keeps at most four of them so they cannot crowd out other stops; the rest are counted in the omitted totals. A reader that does not know a reason code treats the event as an opaque stop of that name, keeps its operands unread and still counts it, because new reason codes are additive within a schema version. |
 | `lexical_family_replacement` | a lexical family member replaced the allomorph |
 | `required_pos` | a phonological subrule's part of speech did not fit the word |
 | `bound_root` | a bound root stands alone |

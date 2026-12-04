@@ -735,11 +735,18 @@
                 "built": "mixed",
                 "clause": "string",
                 "eligibleTemplates": "null",
+                "examples": [
+                  "string"
+                ],
                 "kind": "string",
                 "materializedCount": "integer",
+                "occurrences": "integer",
                 "requested": "null|string",
                 "root": "mixed",
-                "slot": "mixed",
+                "slot": {
+                  "key": "string",
+                  "kind": "string"
+                },
                 "status": "string",
                 "template": {
                   "key": "string",
@@ -772,7 +779,9 @@
                   "accuracy": "string",
                   "value": "integer"
                 },
-                "truncatedBy": []
+                "truncatedBy": [
+                  "string"
+                ]
               },
               "error": "null",
               "processedRows": "integer",
@@ -848,6 +857,8 @@
               "object": {
                 "address": {
                   "compiledSlotIndex": "integer",
+                  "compiledSubruleIndex": "integer",
+                  "ruleKey": "string",
                   "templateKey": "string"
                 },
                 "bindingStatus": "string",
@@ -877,7 +888,7 @@
               "parentPathId": "integer|null",
               "parentStatus": "string",
               "pathId": "integer",
-              "route": "mixed",
+              "route": "mixed|null",
               "row": "integer",
               "target": {
                 "boundOccurrences": [],
@@ -905,7 +916,9 @@
                   "accuracy": "string",
                   "value": "integer"
                 },
-                "truncatedBy": []
+                "truncatedBy": [
+                  "string"
+                ]
               },
               "requestId": "null",
               "row": "integer",

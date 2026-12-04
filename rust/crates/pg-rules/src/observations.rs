@@ -14,6 +14,11 @@ pub trait Recorder {
         parent
     }
 
+    /// Whether a compounding subrule should still gather the splits it drops; a recorder that keeps no more of them says no, so the gathering is skipped.
+    fn wants_compound_stops(&self) -> bool {
+        true
+    }
+
     fn record_at(&self, _word: &Word, decision: Decision<'_>) {
         self.record(decision);
     }
@@ -200,6 +205,14 @@ pub enum Decision<'a> {
         allomorph: AllomorphId,
         table: TableId,
         analysis: bool,
+    },
+    /// A compounding subrule's analysis split first members off the word, and no root allomorph of the stratum matches `count` of them, so HermitCrab (`AnalysisCompoundingRule.cs:66`) drops those splits unseen; `examples` are the first few distinct first members.
+    CompoundNonHeadNotRoot {
+        rule: MRuleId,
+        subrule: usize,
+        table: TableId,
+        count: usize,
+        examples: &'a [pg_shape::Shape],
     },
     MprGate {
         owner: MprGateOwner,

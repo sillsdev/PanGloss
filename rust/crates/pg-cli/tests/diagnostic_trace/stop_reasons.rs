@@ -184,6 +184,65 @@ fn a_final_template_refused_by_policy_is_named_in_analysis() {
     stopped_paths(&records);
 }
 
+/// A noun compounding rule whose first member must be a bare root, and a plural suffix that makes `kibes`, which is not one.
+fn compound_grammar() -> String {
+    include_str!("../../../pg-parse/tests/data/trace-compound-nonhead.xml").to_owned()
+}
+
+/// HermitCrab `AnalysisCompoundingRule.cs:66` drops a split whose first member is not a root; the trace names it.
+#[test]
+fn a_compound_whose_non_head_is_not_a_root_is_named() {
+    let grammar = compound_grammar();
+    let records = parse(&grammar, "kibeszod", FULL);
+    let stop = event(&records, "compound_nonhead_not_root", "analysis");
+    let examples = stop["operands"]["examples"].as_array().unwrap();
+    assert!(!examples.is_empty() && examples.len() <= 3, "{stop}");
+    assert_eq!(stop["operands"]["built"]["value"], examples[0]);
+    assert!(stop["operands"]["occurrences"].as_u64().unwrap() >= examples.len() as u64);
+    assert_eq!(stop["kind"], "observe");
+    assert_eq!(stop["stage"], "morphology");
+    assert_eq!(stop["operands"]["kind"], "shape");
+    assert_eq!(stop["operands"]["status"], "captured");
+    let shapes: Vec<_> = records
+        .iter()
+        .filter(|r| r["reason"] == "compound_nonhead_not_root")
+        .flat_map(|r| r["operands"]["examples"].as_array().unwrap().clone())
+        .map(|shape| shape.as_str().unwrap().to_owned())
+        .collect();
+    assert!(
+        shapes.iter().any(|shape| shape.contains("kibe")),
+        "the dropped first members are named: {shapes:?}"
+    );
+    let owner = stop["objectRefs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|reference| reference["role"] == "subject")
+        .unwrap();
+    assert_eq!(owner["kind"], "rule", "{stop}");
+    stopped_paths(&records);
+}
+
+/// A first member that is a root is no stop, and the word still parses.
+#[test]
+fn a_compound_of_two_roots_records_no_such_stop_for_its_own_split() {
+    let records = parse(&compound_grammar(), "kibzod", FULL);
+    assert!(!records
+        .iter()
+        .any(|r| r["reason"] == "compound_nonhead_not_root"
+            && r["operands"]["built"]["value"] == "kib"));
+}
+
+/// The default 16 paths keep the stop that says no root matched the stem, however many splits a compound drops.
+#[test]
+fn compound_stops_do_not_crowd_the_default_capture() {
+    let records = parse(&compound_grammar(), "kibesbeskibes", &[]);
+    let reasons = |reason: &str| records.iter().filter(|r| r["reason"] == reason).count();
+    assert!(reasons("lookup_no_seed") >= 1, "lookup_no_seed survives");
+    let compound = reasons("compound_nonhead_not_root");
+    assert!((1..=4).contains(&compound), "{compound} compound stops");
+}
+
 fn unattributed(records: &[Value]) -> usize {
     records
         .iter()
@@ -236,6 +295,7 @@ pub(super) fn tuple_fixtures() -> Vec<Vec<Value>> {
         parse(&noun_route_grammar(), "kib", FULL),
         parse(GRAMMAR, "kibuton", FULL),
         parse(&final_policy_grammar(), "mot", FULL),
+        parse(&compound_grammar(), "kibeszod", FULL),
         parse_with_search(GRAMMAR, "kibes", &["--work-cap", "85"], FULL),
         excluded_environment_records(),
         parse(&environment_grammar(&side("Right")), "kib", FULL),

@@ -12,3 +12,5 @@ One line per regeneration: the reason, then the digest of the fixtures it produc
 - parse-analysis id, phonology-examples --out and schemaVersion, facts context schema (fixtures sha256 f11a3928cf3b68801a402e6aab74f46e7c6904d63e1af824ec5dbb98eecd7056)
 - serve 4: ready carries required diagnostics (changes/unreleased/642-serve-ready-diagnostics.md, #642) (fixtures sha256 10f55b822eb61508b1407643f3bb75a67faeda861e8f40d970fd02e53ec4d1bd)
 - trace stop reasons: pangloss.diagnostic schemaVersion 3, route on paths, environment_unmet, cut reasons (changes/unreleased/836-trace-stop-reasons.md, #836) (fixtures sha256 21ea724c59b457a465162c5b97c44471a4acd026adad009d1e6146e856fbb2eb)
+- trace stop compound_nonhead_not_root (changes/unreleased/867-compound-nonhead-not-root.md, #867) (fixtures sha256 8e11a3a523857de0b356ec9398b847c642c3abf838b4254a9bcfbca357bb85b1)
+- trace stop compound_nonhead_not_root aggregated per subrule with a capture quota (changes/unreleased/867-compound-nonhead-not-root.md, #867) (fixtures sha256 30c923b6c0ee83002d4e01abe8b250b2c0ce4b493da8356128e42e4078916562)
