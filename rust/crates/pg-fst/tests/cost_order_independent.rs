@@ -3,7 +3,7 @@
 use pg_fst::{CompileInput, CompileNode, Fst, Segment, Transduce};
 
 #[global_allocator]
-static ALLOC: pg_cost::CountingAllocator = pg_cost::CountingAllocator;
+static ALLOC: pg_cost::CountingAllocator = pg_cost::CountingAllocator::SYSTEM;
 
 const A: u64 = 0b01;
 const B: u64 = 0b10;
