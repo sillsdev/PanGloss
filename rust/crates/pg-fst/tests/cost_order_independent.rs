@@ -38,14 +38,22 @@ fn word(len: usize) -> Vec<Segment> {
         .collect()
 }
 
-/// The cost of one word's `all_matches` on this thread.
-fn cost(fst: &Fst, segs: &[Segment]) -> u64 {
+/// The cost of one word's `all_matches` on this thread, with the first member's end refused where `ends` says so.
+fn cost_masked(fst: &Fst, segs: &[Segment], ends: Option<&[bool]>) -> u64 {
     let budget = pg_fst::work::WorkBudget::new(usize::MAX / 2);
     let _scope = budget.enter();
     let meter = pg_cost::Meter::start().expect("counting is on");
-    let found = Transduce::new(fst, segs).anchored(true, true).all_matches();
+    let mut transduce = Transduce::new(fst, segs).anchored(true, true);
+    if let Some(ends) = ends {
+        transduce = transduce.group_end_mask("n0", ends);
+    }
+    let found = transduce.all_matches();
     assert!(!found.is_empty());
     meter.finish(budget.used()).cost()
+}
+
+fn cost(fst: &Fst, segs: &[Segment]) -> u64 {
+    cost_masked(fst, segs, None)
 }
 
 #[test]
@@ -61,6 +69,32 @@ fn a_word_costs_the_same_alone_as_after_another_word() {
         let fst = compound();
         cost(&fst, &word(9))
     };
+    assert!(
+        compound().has_tail_loop(),
+        "the test must exercise a tail loop"
+    );
     assert_eq!(alone, after);
     assert_eq!(alone, first_of_many);
+}
+
+/// The first member's close arcs are built with the automaton: the first masked word is not charged for them.
+#[test]
+fn a_masked_word_costs_the_same_alone_as_after_another_word() {
+    pg_cost::enable().expect("the counting allocator is installed");
+    let ends = |len: usize| -> Vec<bool> { (0..=len).map(|e| e % 2 == 0).collect() };
+    // Asked on a separate automaton: asking the one measured would build a lazy table before the first word.
+    let probe = compound();
+    assert!(
+        probe.final_group_close_arcs("n0").is_some(),
+        "the mask must apply, or the test is vacuous"
+    );
+    assert!(probe.has_tail_loop());
+    let fresh = compound();
+    let alone = cost_masked(&fresh, &word(9), Some(&ends(9)));
+    let after = {
+        let fst = compound();
+        cost_masked(&fst, &word(5), Some(&ends(5)));
+        cost_masked(&fst, &word(9), Some(&ends(9)))
+    };
+    assert_eq!(alone, after);
 }
