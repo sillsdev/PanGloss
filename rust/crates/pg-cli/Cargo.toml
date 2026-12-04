@@ -83,6 +83,10 @@ tempfile.workspace = true
 # `phonology_examples.rs` compares expectations and observations in the producer's NFD form.
 unicode-normalization.workspace = true
 
+# The pangloss binary's global allocator (src/main.rs). Target-gated so a wasm32 build of this crate stays on the system allocator.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+mimalloc.workspace = true
+
 [dev-dependencies]
 # Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).
 [lints]

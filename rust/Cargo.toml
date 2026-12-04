@@ -133,6 +133,8 @@ sha2 = "0.10"
 # for any crate; added here, pinned once, synced to Cargo.lock by this change.
 ed25519-dalek = "2"
 libc = "0.2"
+# The global allocator of the pangloss binary only (pg-cli); library crates and pg-wasm keep the system allocator.
+mimalloc = { version = "0.1.52", default-features = false }
 # `.fwbackup` is a zip archive holding a `.fwdata` plus per-writing-system LDML; deflate is the
 # only compression method FieldWorks itself writes.
 zip = { version = "2", default-features = false, features = ["deflate"] }
