@@ -26,6 +26,8 @@ pub(crate) use insertion::{compile_fed_insertion, render_branch, replacement_row
 pub(crate) use intermediate::IntermediateBundles;
 #[cfg(feature = "test-support")]
 pub use intermediate::{JointClosure, JointClosureReport};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use intermediate::JointClosure;
 
 /// Resolves exact class membership while leaving alpha-bound feature lanes for tuple binding.
 fn class_members(

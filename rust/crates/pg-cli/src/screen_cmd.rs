@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use pg_foma::cascade_intersect::query::{resolve, MemberStatus, QuerySpec, ResolvedQuery};
 use pg_foma::cascade_intersect::{build_cascade, BuildError};
+use pg_foma::env_witness::WitnessIndex;
 use pg_foma_runtime::cascade::analyzer::CascadeAnalyzer;
 use pg_foma_runtime::cascade::layer::{ReduceCaps, ScreenLayers};
 use pg_foma_runtime::cascade::screen::{Screen, ScreenCaps, ScreenReason, Screened};
@@ -313,6 +314,7 @@ fn run_queries(
         Answerer::Refused(code) => Some(code.clone()),
         Answerer::Screen { .. } => None,
     };
+    let mut witness: Option<Result<WitnessIndex, String>> = None;
     let mut cell_bytes: u64 = 0;
     let row_bytes =
         (entries.len() as u64).saturating_mul(std::mem::size_of::<(Cell, Option<u32>)>() as u64);
@@ -333,6 +335,7 @@ fn run_queries(
                 run_seconds: 0.0,
                 carriers: 0,
                 stats: None,
+                env_gate: None,
             };
             if let Some(code) = query.code {
                 return uniform(query, Some(code), Cell::Undecided, Some(code), reasons);
@@ -357,41 +360,100 @@ fn run_queries(
             }
             cell_bytes += row_bytes;
             let (analyzer, _) = built.expect("a screen answerer has its layers");
-            let started = Instant::now();
-            let (cells, build_seconds, run_seconds, carriers, stats) = with_query_screen(
-                &analyzer.layers().layers,
-                &query.mark,
-                QueryCaps::default(),
-                |screen| {
-                    let build_seconds = started.elapsed().as_secs_f64();
-                    let run_started = Instant::now();
-                    let cells: Vec<(Cell, Option<u32>)> = tokenized
-                        .iter()
-                        .map(|t| match t {
-                            Some(Tokenized::Tokens(tokens)) => {
-                                screen_query::cell_of(screen.answer(tokens), reasons)
+            let Answerer::Screen { grammar, .. } = &*answerer else {
+                unreachable!("a screen answerer has its grammar")
+            };
+            let grammar: &Grammar = grammar;
+            // #839: a word with no witness for any surface environment of an environment query is `no` without the marked screen.
+            let mut env_gate = None;
+            let mut needs = vec![true; tokenized.len()];
+            if let Some(gate) = &query.env_gate {
+                match witness.get_or_insert_with(|| WitnessIndex::build(grammar)) {
+                    Ok(index) if index.informative() => {
+                        let compiled: Vec<_> = gate
+                            .envs
+                            .iter()
+                            .map(|e| index.compile(grammar, e))
+                            .collect();
+                        let mut answered = 0u64;
+                        for (i, t) in tokenized.iter().enumerate() {
+                            if let Some(Tokenized::Tokens(_)) = t {
+                                let word: Vec<char> =
+                                    pg_grammar::nfd::nfd(&entries[i].wordform).chars().collect();
+                                if !compiled.iter().any(|c| index.witness(c, &word)) {
+                                    needs[i] = false;
+                                    answered += 1;
+                                }
                             }
-                            Some(Tokenized::InvalidShape) => (Cell::No, None),
-                            Some(Tokenized::NoLayers) => (
-                                Cell::Undecided,
-                                Some(reasons.id(ScreenReason::NoLayers.code())),
-                            ),
-                            Some(Tokenized::UnknownCharacter) | None => (
-                                Cell::Undecided,
-                                Some(reasons.id(ScreenReason::TokenOutsideAlphabet.code())),
-                            ),
-                        })
-                        .collect();
-                    let stats = screen.stats();
-                    (
-                        cells,
-                        build_seconds,
-                        run_started.elapsed().as_secs_f64(),
-                        screen.carriers(),
-                        Some((stats.dstates, stats.tuples, stats.bytes)),
-                    )
-                },
-            );
+                        }
+                        env_gate = Some(json!({
+                            "status": "applied",
+                            "environments": gate.envs.len(),
+                            "answeredNo": answered,
+                        }));
+                    }
+                    Ok(_) => {
+                        env_gate = Some(json!({
+                            "status": "unavailable",
+                            "reason": "construct.morphology-rows",
+                        }));
+                    }
+                    Err(reason) => {
+                        env_gate = Some(json!({"status": "unavailable", "reason": reason}));
+                    }
+                }
+            } else if let Some(why) = query.env_gate_wide {
+                env_gate = Some(json!({"status": "wide", "reason": why}));
+            }
+            let fixed = |t: &Option<Tokenized>, reasons: &mut Reasons| match t {
+                Some(Tokenized::Tokens(_)) => None,
+                Some(Tokenized::InvalidShape) => Some((Cell::No, None)),
+                Some(Tokenized::NoLayers) => Some((
+                    Cell::Undecided,
+                    Some(reasons.id(ScreenReason::NoLayers.code())),
+                )),
+                Some(Tokenized::UnknownCharacter) | None => Some((
+                    Cell::Undecided,
+                    Some(reasons.id(ScreenReason::TokenOutsideAlphabet.code())),
+                )),
+            };
+            let started = Instant::now();
+            let (cells, build_seconds, run_seconds, carriers, stats) = if needs.iter().any(|n| *n) {
+                with_query_screen(
+                    &analyzer.layers().layers,
+                    &query.mark,
+                    QueryCaps::default(),
+                    |screen| {
+                        let build_seconds = started.elapsed().as_secs_f64();
+                        let run_started = Instant::now();
+                        let cells: Vec<(Cell, Option<u32>)> = tokenized
+                            .iter()
+                            .enumerate()
+                            .map(|(i, t)| match (fixed(t, reasons), t) {
+                                (Some(cell), _) => cell,
+                                (None, Some(Tokenized::Tokens(tokens))) if needs[i] => {
+                                    screen_query::cell_of(screen.answer(tokens), reasons)
+                                }
+                                (None, _) => (Cell::No, None),
+                            })
+                            .collect();
+                        let stats = screen.stats();
+                        (
+                            cells,
+                            build_seconds,
+                            run_started.elapsed().as_secs_f64(),
+                            screen.carriers(),
+                            Some((stats.dstates, stats.tuples, stats.bytes)),
+                        )
+                    },
+                )
+            } else {
+                let cells = tokenized
+                    .iter()
+                    .map(|t| fixed(t, reasons).unwrap_or((Cell::No, None)))
+                    .collect();
+                (cells, 0.0, started.elapsed().as_secs_f64(), 0, None)
+            };
             QueryRun {
                 name: spec.name.clone(),
                 resolved: query,
@@ -401,6 +463,7 @@ fn run_queries(
                 run_seconds,
                 carriers,
                 stats,
+                env_gate,
             }
         })
         .collect()

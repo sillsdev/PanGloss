@@ -157,6 +157,17 @@ fn rewrites_of(g: &Grammar) -> Vec<(usize, usize, &RewriteRuleDef)> {
     out
 }
 
+/// The rewrite rules of every stratum as the cascade's joint closure sees them (iterative deletion environments dropped), in cascade order; the one list [`compile_nets`] and the environment witness both close the rows under.
+pub(crate) fn closure_rules(g: &Grammar) -> Result<Vec<RewriteRuleDef>, BuildError> {
+    let list = rewrites_of(g);
+    for (_, _, r) in &list {
+        if let Some(refusal) = rewrite_refusal(r) {
+            return Err(refusal.into());
+        }
+    }
+    Ok(list.iter().map(|(_, _, r)| widened(r)).collect())
+}
+
 /// Whether an affix or compounding rule writes a `Modify` or `InsertContext`, whose rows only the joint closure holds.
 pub fn has_morphology_rows(g: &Grammar) -> bool {
     let writes = |actions: &[OutputAction]| {
@@ -178,14 +189,9 @@ pub fn compile_nets(g: &Grammar, units: u64) -> Result<Option<PhonNets>, BuildEr
     if list.is_empty() && !has_morphology_rows(g) {
         return Ok(None);
     }
-    for (_, _, r) in &list {
-        if let Some(refusal) = rewrite_refusal(r) {
-            return Err(refusal.into());
-        }
-    }
-    let widened: Vec<PhonRuleDef> = list
-        .iter()
-        .map(|(_, _, r)| PhonRuleDef::Rewrite(widened(r)))
+    let widened: Vec<PhonRuleDef> = closure_rules(g)?
+        .into_iter()
+        .map(PhonRuleDef::Rewrite)
         .collect();
     let refs: Vec<&PhonRuleDef> = widened.iter().collect();
     let meter = Meter::within(units);

@@ -41,6 +41,8 @@ mod candidate_filter_model_check;
 mod candidate_filter_shadow_gate;
 #[path = "../cascade_admission_census.rs"]
 mod cascade_admission_census;
+#[path = "../cascade_env_witness_gate.rs"]
+mod cascade_env_witness_gate;
 #[path = "../cascade_fuzz_gate.rs"]
 mod cascade_fuzz_gate;
 #[path = "../cascade_phon_edit_differential.rs"]

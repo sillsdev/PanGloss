@@ -180,6 +180,23 @@ Rows gain, when `--query` is given:
 - `affected`: `maybe` if any query is `maybe`, else `undecided` if any is, else `no`; a row the screen answers `no` is `no`.
 - `queryReasons`: for each `undecided` query, its reason code (the screen's own codes, `budget.query-build`, `budget.query-carriers`, a refusal code, `construct.phonology-rule-not-modelled`, `construct.phonology-deletion-with-partial-rules`).
 
+#### Environment gate (#839)
+
+A followed query made only of `environment` objects may answer `no` for a word without running the marked screen, when
+the word has no witness for any surface environment the query touches. A witness is a span-free test over the cascade's
+closure rows through their spellings (classes by unification, boundary rows and unspelled rows skippable). The gate holds
+for a query only while every owner it marks satisfies the per-run conditions: each queried pass has a compiled surface
+environment of a gated shape (require, no alpha variable, no boundary literal, bounded iteration) from a FieldWorks
+environment; the allomorph keeps an environment outside the query; the non-queried neighbours of each block of queried
+passes (a root allomorph and each sibling, also with the query removed from both) are not equal, where the query is the whole set of its environment members removed together, never one member at a time; and every member of the
+query was followed. Stem-side-only passes, infixes, reduplication, stem-allomorph affix processes, HC XML allomorphs and a
+mixed query (any non-environment member) stay on the whole marked screen. A grammar whose affixes write `Modify` or
+`InsertContext` rows, or with several character tables, has no informative witness and is not narrowed.
+The summary's query object gains `envGate`: `status` `applied` (with `environments` and `answeredNo`), `wide` (with the
+`reason` the query kept the whole marked screen) or `unavailable` (with the `reason` no witness index exists). It is
+absent for a query that is not an environment query. The screen has no per-word parse budget, so a word that
+HermitCrab would give up on is not told apart here.
+
 #### Phonological rules (#728)
 
 Every derivation passes through every phonological rule, applying it or not, so an edit can change a derivation that did
