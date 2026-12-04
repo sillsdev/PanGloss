@@ -1545,6 +1545,8 @@ $script:ExitCodePrelandFailed = 42
 $script:ExitCodePrelandTimeout = 43
 # Comment hygiene found violations or could not run; CI's release gate would refuse the same tree.
 $script:ExitCodeCommentHygiene = 41
+# A root-level tests/*.rs is missing from rust/tools/_test-inventory.ps1 or its harness; CI's test-harness consolidation gate would fail the same tree.
+$script:ExitCodeTestInventory = 44
 
 function Get-ConformanceReportEvidence {
     param([string[]]$Lines, [int]$ExitCode)
