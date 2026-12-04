@@ -1737,3 +1737,55 @@ fn a_mixed_query_answers_maybe_when_the_non_compound_member_marks_the_word() {
         .collect();
     assert_eq!(q, ["maybe", "no", "no"]);
 }
+
+/// A suffix entry with two allomorphs in order: `t`, whose only environment is `Q` (`/_dd`), and `a`, with none. `q_first` puts the queried allomorph first.
+fn two_allomorph_suffix(s: &mut Value, q_first: bool) {
+    add_environment(s, ENV_Q, "/_dd");
+    let mut e = entry(0x500, "t", "suffix", &[], false, infl(0x500));
+    let queried = json!({"guid": g(0x501), "morphType": "suffix", "isAbstract": false,
+                         "forms": [{"ws": "fx", "form": "t"}], "environments": [g(ENV_Q)]});
+    let plain = json!({"guid": g(0x503), "morphType": "suffix", "isAbstract": false,
+                       "forms": [{"ws": "fx", "form": "a"}]});
+    e["allomorphs"] = if q_first {
+        json!([queried, plain])
+    } else {
+        json!([plain, queried])
+    };
+    push_entry(s, e);
+}
+
+/// S2: a pass mark is the queried allomorph and the ones after it. The allomorph before it is neither blocked by it nor validated by it, so a word only it spells is `no`.
+#[test]
+fn an_allomorph_before_the_queried_one_is_not_marked() {
+    let (rows, _) = screen_objects(
+        &gate_snapshot(|s| two_allomorph_suffix(s, false)),
+        env_object(ENV_Q),
+        &["dat", "daa", "da"],
+    );
+    assert_ne!(cell(&rows, 0), "no", "dat: the queried allomorph");
+    assert_eq!(
+        cell(&rows, 1),
+        "no",
+        "daa: spelled by the allomorph before the queried one"
+    );
+}
+
+/// An earlier allomorph whose environment holds blocks a later one, so the later allomorph stays marked: with `Q` at the word end `t` takes `dat` and blocks `a` in `daa`.
+#[test]
+fn an_allomorph_after_the_queried_one_stays_marked() {
+    let case = Case {
+        name: "pass-after",
+        kind: "environment",
+        id: g(ENV_Q),
+        setup: |s| two_allomorph_suffix(s, true),
+        edit: |s| set_environment(s, ENV_Q, "/_#"),
+        words: &["dat", "daa", "da"],
+    };
+    let (a, b) = check(&case, true);
+    let loses = a.parses[1] != b.parses[1];
+    assert!(
+        loses,
+        "daa must change for the case to prove the later allomorph: {:?} {:?}",
+        a.parses, b.parses
+    );
+}

@@ -16,6 +16,8 @@ pub(super) struct Referrers {
     pub entries: BTreeSet<u32>,
     /// Morphological rules (affix arcs, compounding arcs).
     pub rules: BTreeSet<u32>,
+    /// Affix passes `(rule, allomorph index)`: an allomorph the reference names, and so every allomorph after it in the rule (an earlier allomorph blocks a later one, never the reverse). Only environments fill this; the rule is not in `rules`.
+    pub passes: BTreeSet<(u32, u32)>,
     /// Phonological rules; the marked screen follows them always.
     pub phons: BTreeSet<u32>,
     /// An affix template constrains the reference: a template with every slot optional can accept a bare stem that uses none of its rules, so no referrer set bounds the change.
@@ -157,7 +159,7 @@ fn environment_matches(e: &EnvironmentDef, id: &str) -> bool {
     })
 }
 
-/// The owners of every environment object `id` names, and how many environment objects that is.
+/// The owners of every environment object `id` names (entries, and the affix passes), and how many environment objects that is.
 pub(super) fn environment_referrers(g: &Grammar, id: &str) -> (Referrers, usize) {
     let mut out = Referrers::default();
     let mut matched = 0;
@@ -177,19 +179,17 @@ pub(super) fn environment_referrers(g: &Grammar, id: &str) -> (Referrers, usize)
         let Some(allomorphs) = r.affix_allomorphs() else {
             continue;
         };
-        let n = allomorphs
-            .iter()
-            .map(|a| {
-                a.environments
-                    .iter()
-                    .filter(|env| environment_matches(env, id))
-                    .count()
-                    + a.env_guids.iter().filter(|g| g.as_str() == id).count()
-            })
-            .sum::<usize>();
-        if n > 0 {
-            matched += n;
-            out.rules.insert(i as u32);
+        for (k, a) in allomorphs.iter().enumerate() {
+            let n = a
+                .environments
+                .iter()
+                .filter(|env| environment_matches(env, id))
+                .count()
+                + a.env_guids.iter().filter(|g| g.as_str() == id).count();
+            if n > 0 {
+                matched += n;
+                out.passes.insert((i as u32, k as u32));
+            }
         }
     }
     (out, matched)

@@ -469,6 +469,7 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
         let mut entries: Vec<u32> = Vec::new();
         let mut rules: Vec<u32> = Vec::new();
         let mut phons: Vec<u32> = Vec::new();
+        let mut passes: Vec<(u32, u32)> = Vec::new();
         let mut found: Option<usize> = None;
         match (kind, id) {
             (KIND_NATURAL_CLASS | KIND_ENVIRONMENT | KIND_FEATURE, Some(id)) => {
@@ -481,6 +482,7 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
                         entries = referrers.entries.into_iter().collect();
                         rules = referrers.rules.into_iter().collect();
                         phons = referrers.phons.into_iter().collect();
+                        passes = referrers.passes.into_iter().collect();
                         found = Some(matched);
                     }
                 }
@@ -565,6 +567,12 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
             mark.tags.insert(Tag::rule(i));
             if !rules_marked.contains(&i) {
                 rules_marked.push(i);
+            }
+        }
+        for &(rule, allomorph) in &passes {
+            mark_passes_from(g, &mut mark, rule, allomorph);
+            if !rules_marked.contains(&rule) {
+                rules_marked.push(rule);
             }
         }
         for &i in &phons {
@@ -660,6 +668,24 @@ fn head_split(
             .get_or_init(|| HeadClasses::build(g))
             .cap_fallbacks(),
     })
+}
+
+/// Marks allomorph `from` of affix rule `rule` and every later one: an allomorph's environments decide its own validity and, by disjunctive blocking and the synthesis loop, only that of the allomorphs after it. A rule whose allomorphs do not all fit a pass tag is marked whole.
+fn mark_passes_from(g: &Grammar, mark: &mut MarkSpec, rule: u32, from: u32) {
+    let count = g.mrules[rule as usize]
+        .affix_allomorphs()
+        .map_or(0, |a| a.len() as u32);
+    for k in from..count.max(from + 1) {
+        match Tag::pass(rule, k) {
+            Some(tag) => {
+                mark.tags.insert(tag);
+            }
+            None => {
+                mark.tags.insert(Tag::rule(rule));
+                return;
+            }
+        }
+    }
 }
 
 /// The per-word gate of a followed query made only of environments, or why it has none.
