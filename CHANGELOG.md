@@ -5,6 +5,13 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.8
+
+Released 2026-12-04.
+
+- The `pangloss` binary now allocates with mimalloc, which cuts parse instructions by about 13% to 15% (12.9% to 15.4% measured) on the Swahili, Tamil and North Sami test grammars with byte-identical output. Each worker thread keeps its own heap, so peak memory grows with `--threads`; lower `--threads` if RAM is short (#548).
+- A metathesis rule with a middle node now also lets a context node match an optional segment a deletion restored, so `asa` gets `R0` in `t s t a -> t a t s` with `t -> 0` and `p -> 0` (hc.dll generates it, its parser misses it; divergence 132, sillsdev/machine#649); `PRE+R0` for that word is still a known miss (#786).
+
 ## 0.39.7
 
 Released 2026-12-03.
