@@ -413,7 +413,10 @@ fn read_out_single(
                     meter.charge_bytes(ID_BYTES)?;
                     group.rules.insert(MRuleId(m));
                 }
-                TagKind::Root(_) | TagKind::Rule(_) | TagKind::NonHead(_) => {}
+                TagKind::Root(_)
+                | TagKind::Rule(_)
+                | TagKind::NonHead(_)
+                | TagKind::Pass { .. } => {}
             }
         }
     }
@@ -1120,18 +1123,20 @@ mod tests {
         assert_eq!(groups(&graph), vec![group(&[1, 2], &[7])]);
     }
 
-    /// A tag word that no tag was built as is an error, never an ignored tag.
+    /// A pass tag belongs to the screen query: the readout pins the root and the rule, never a pass.
     #[test]
-    fn unknown_tag_word_is_an_error_not_other() {
+    fn a_pass_tag_pins_nothing() {
         let a = auto(2, &[1], vec![arc(0, 1, Some('a'), &[1], &[])]);
         let mut raw = unroll(&a, "a", None);
-        raw.tag_sets.push(Box::new([Tag(3 << Tag::ID_BITS)]));
+        raw.tag_sets
+            .push(Box::new([Tag::root(1), Tag::pass(5, 2).unwrap()]));
         raw.arcs[0].tags = raw.tag_sets.len() as u32 - 1;
-        let g = trim(raw);
-        assert_eq!(
-            read_out(&g, ReadoutBudget::UNLIMITED, ReadoutMode::Single),
-            Readout::BadTag(BadTag(Tag(3 << Tag::ID_BITS)))
-        );
+        let pinned =
+            |g: &TrimmedGraph| match read_out(g, ReadoutBudget::UNLIMITED, ReadoutMode::Single) {
+                Readout::Complete { groups, .. } => groups,
+                other => panic!("{other:?}"),
+            };
+        assert_eq!(pinned(&trim(raw)), pinned(&trim(unroll(&a, "a", None))));
     }
 
     /// The index is charged to the read-out budget before it is built.

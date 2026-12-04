@@ -22,11 +22,12 @@ pub use reduce::{QuotientLayer, ReduceCaps, ReducedLayer, Reduction, ScreenLayer
 pub type Token = u32;
 pub type StateId = u32;
 
-/// A tag on an arc: `root(entry)`, `nonhead(entry)` or `rule(id)`, packed into one word.
+/// A tag on an arc: `root(entry)`, `nonhead(entry)`, `rule(id)` or `pass(rule, allomorph)`, packed into one word.
 ///
-/// The two high bits are the kind (`00` root, `01` non-head, `10` rule, `11` never built) and the
-/// low 30 bits the id. Use [`Tag::root`], [`Tag::nonhead`] and [`Tag::rule`] to build one and
-/// [`Tag::kind`] to read it back; the decoder is total and an unknown word is an error.
+/// The two high bits are the kind (`00` root, `01` non-head, `10` rule, `11` pass) and the
+/// low 30 bits the id; a pass id is the rule in its high 15 bits and the allomorph index in its low 15.
+/// Use [`Tag::root`], [`Tag::nonhead`], [`Tag::rule`] and [`Tag::pass`] to build one and
+/// [`Tag::kind`] to read it back; the decoder is total.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Tag(pub u32);
 
@@ -38,6 +39,11 @@ pub enum TagKind {
     /// A non-head (compounding) entry: never pinned.
     NonHead(u32),
     Rule(u32),
+    /// One allomorph (one HermitCrab pass) of a rule: only a screen query reads it, the readout ignores it.
+    Pass {
+        rule: u32,
+        allomorph: u32,
+    },
 }
 
 /// A tag word whose kind bits are not any [`TagKind`].
@@ -50,6 +56,9 @@ impl Tag {
     const KIND_ROOT: u32 = 0;
     const KIND_NONHEAD: u32 = 1 << Self::ID_BITS;
     const KIND_RULE: u32 = 2 << Self::ID_BITS;
+    const KIND_PASS: u32 = 3 << Self::ID_BITS;
+    /// A pass tag names its rule and allomorph in 15 bits each.
+    pub const PASS_BITS: u32 = 15;
 
     fn pack(kind: u32, id: u32) -> Tag {
         assert!(id < 1 << Self::ID_BITS, "tag id {id} does not fit 30 bits");
@@ -68,6 +77,12 @@ impl Tag {
         Self::pack(Self::KIND_RULE, id)
     }
 
+    /// The tag of allomorph `allomorph` of rule `rule`, or `None` when either does not fit 15 bits: such a rule has no pass tags and a query marks the whole rule.
+    pub fn pass(rule: u32, allomorph: u32) -> Option<Tag> {
+        (rule < 1 << Self::PASS_BITS && allomorph < 1 << Self::PASS_BITS)
+            .then_some(Tag(Self::KIND_PASS | rule << Self::PASS_BITS | allomorph))
+    }
+
     /// The kind and id this tag was built as, or an error for a word nothing builds.
     pub fn kind(self) -> Result<TagKind, BadTag> {
         let id = self.0 & ((1 << Self::ID_BITS) - 1);
@@ -75,6 +90,10 @@ impl Tag {
             Self::KIND_ROOT => Ok(TagKind::Root(id)),
             Self::KIND_NONHEAD => Ok(TagKind::NonHead(id)),
             Self::KIND_RULE => Ok(TagKind::Rule(id)),
+            Self::KIND_PASS => Ok(TagKind::Pass {
+                rule: id >> Self::PASS_BITS,
+                allomorph: id & ((1 << Self::PASS_BITS) - 1),
+            }),
             _ => Err(BadTag(self)),
         }
     }

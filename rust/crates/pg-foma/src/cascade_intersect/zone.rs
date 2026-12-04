@@ -246,6 +246,13 @@ pub struct Alt {
     pub nonhead: Option<NhBlock>,
 }
 
+/// The tags of one alternative's arcs: its rule, and its allomorph when the rule has pass tags (see [`Tag::pass`]).
+pub fn alt_tags(a: &Alt) -> Vec<Tag> {
+    let mut tags = vec![Tag::rule(a.rule.0)];
+    tags.extend(Tag::pass(a.rule.0, a.allomorph as u32));
+    tags
+}
+
 /// A block `before · NH · after` written on one side of the stem; `NH` is one of `lexicon`, the
 /// entries HermitCrab can take as this rule's non-head (`lex::non_head_sets`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -327,13 +334,13 @@ impl Skel {
     }
 
     /// Emits `tokens` from `from` to `to`, the tag on the first arc.
-    fn path(&mut self, from: usize, to: usize, tokens: &[u32], tag: Tag) {
+    fn path(&mut self, from: usize, to: usize, tokens: &[u32], tags: &[Tag]) {
         let mut cur = from;
         for (k, &t) in tokens.iter().enumerate() {
             let last = k + 1 == tokens.len();
             let next = if last { to } else { self.state(false) };
-            let tags: &[Tag] = if k == 0 { &[tag] } else { &[] };
-            self.arc(cur, Input::Eps, Output::Tok(t), next, tags);
+            let on_arc: &[Tag] = if k == 0 { tags } else { &[] };
+            self.arc(cur, Input::Eps, Output::Tok(t), next, on_arc);
             cur = next;
         }
     }
@@ -344,12 +351,12 @@ impl Skel {
         from: usize,
         to: usize,
         pieces: &[Piece],
-        tag: Tag,
+        tags: &[Tag],
         units: &[u32],
         boundaries: &[u32],
     ) {
         let mut cur = self.state(false);
-        self.arc(from, Input::Eps, Output::Eps, cur, &[tag]);
+        self.arc(from, Input::Eps, Output::Eps, cur, tags);
         for (i, p) in pieces.iter().enumerate() {
             let next = if i + 1 == pieces.len() {
                 to
@@ -558,21 +565,22 @@ pub fn build_zone(
             for p in positions {
                 for a in &p.alts {
                     let tag = Tag::rule(a.rule.0);
+                    let tags = alt_tags(a);
                     if is_null(a) {
-                        sk.arc(start, Input::Eps, Output::Eps, start, &[tag]);
+                        sk.arc(start, Input::Eps, Output::Eps, start, &tags);
                     }
                     if !a.pre.is_empty() {
-                        sk.path(start, start, &a.pre, tag);
+                        sk.path(start, start, &a.pre, &tags);
                     }
                     if !a.suf.is_empty() {
-                        sk.path(suffix, suffix, &a.suf, tag);
+                        sk.path(suffix, suffix, &a.suf, &tags);
                     }
                     if let Some((r, units)) = &a.redup {
                         if !r.pre.is_empty() {
-                            sk.block(start, start, &r.pre, tag, units, boundaries);
+                            sk.block(start, start, &r.pre, &tags, units, boundaries);
                         }
                         if !r.suf.is_empty() {
-                            sk.block(suffix, suffix, &r.suf, tag, units, boundaries);
+                            sk.block(suffix, suffix, &r.suf, &tags, units, boundaries);
                         }
                     }
                     if let Some(nh) = &a.nonhead {
@@ -591,17 +599,18 @@ pub fn build_zone(
                     sk.eps.push((cur, next));
                     for a in &p.alts {
                         let tag = Tag::rule(a.rule.0);
+                        let tags = alt_tags(a);
                         if is_null(a) {
-                            sk.arc(cur, Input::Eps, Output::Eps, cur, &[tag]);
+                            sk.arc(cur, Input::Eps, Output::Eps, cur, &tags);
                         } else if !a.pre.is_empty() {
                             let to = if p.looping { cur } else { next };
-                            sk.path(cur, to, &a.pre, tag);
+                            sk.path(cur, to, &a.pre, &tags);
                         }
                         if let Some((rd, units)) =
                             a.redup.as_ref().filter(|(d, _)| !d.pre.is_empty())
                         {
                             let to = if p.looping { cur } else { next };
-                            sk.block(cur, to, &rd.pre, tag, units, boundaries);
+                            sk.block(cur, to, &rd.pre, &tags, units, boundaries);
                         }
                         if let Some(nh) = a.nonhead.as_ref().filter(|n| n.prefix) {
                             let to = if p.looping { cur } else { next };
@@ -622,14 +631,14 @@ pub fn build_zone(
                     for a in &p.alts {
                         if !a.suf.is_empty() {
                             let to = if p.looping { r } else { next };
-                            sk.path(r, to, &a.suf, Tag::rule(a.rule.0));
+                            sk.path(r, to, &a.suf, &alt_tags(a));
                         }
                         if let Some((rd, units)) =
                             a.redup.as_ref().filter(|(d, _)| !d.suf.is_empty())
                         {
                             let to = if p.looping { r } else { next };
-                            let tag = Tag::rule(a.rule.0);
-                            sk.block(r, to, &rd.suf, tag, units, boundaries);
+                            let tags = alt_tags(a);
+                            sk.block(r, to, &rd.suf, &tags, units, boundaries);
                         }
                         if let Some(nh) = a.nonhead.as_ref().filter(|n| !n.prefix) {
                             let to = if p.looping { r } else { next };
