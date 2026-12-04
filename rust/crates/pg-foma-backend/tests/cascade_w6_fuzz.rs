@@ -929,16 +929,10 @@ struct IncompleteAllowance {
 }
 
 /// The analyzer's product budget is spent on these fixtures, which answer undecided and never wrong (#685).
-const ALLOWED_INCOMPLETE: [IncompleteAllowance; 2] = [
-    IncompleteAllowance {
-        label: "machine:edge-cases/truncate-morphotactic-copy-u",
-        count: 13,
-    },
-    IncompleteAllowance {
-        label: "machine:languages/templatic-root-modification",
-        count: 2,
-    },
-];
+const ALLOWED_INCOMPLETE: [IncompleteAllowance; 1] = [IncompleteAllowance {
+    label: "machine:edge-cases/truncate-morphotactic-copy-u",
+    count: 13,
+}];
 
 /// The tally without the allowlisted grammars' incomplete words, each of which must be exactly as many as allowed.
 fn without_allowed_incomplete(

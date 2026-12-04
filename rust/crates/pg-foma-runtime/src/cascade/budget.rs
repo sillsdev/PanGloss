@@ -49,6 +49,7 @@ pub const ID_LIMIT: u64 = u32::MAX as u64 - 1;
 const MIB: u64 = 1 << 20;
 
 /// Per-word limits of the main pass (S.8 table, one column per edit limit).
+/// A step is one unit a layer call reports plus one per way down combined into a move (#765).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WordBudget {
     pub states: u64,
@@ -117,6 +118,9 @@ pub struct WordMeter {
     pub arcs: u64,
     pub steps: u64,
     pub bytes: u64,
+    /// Bytes held until the next [`WordMeter::release`]; they count against the limit with `bytes`.
+    held: u64,
+    peak: u64,
 }
 
 fn over(used: u64, add: u64, limit: u64) -> bool {
@@ -131,6 +135,8 @@ impl WordMeter {
             arcs: 0,
             steps: 0,
             bytes: 0,
+            held: 0,
+            peak: 0,
         }
     }
 
@@ -147,6 +153,37 @@ impl WordMeter {
         self.limits
     }
 
+    /// The bytes still free: the limit less the charged and the held bytes.
+    pub fn bytes_left(&self) -> u64 {
+        self.limits
+            .bytes
+            .saturating_sub(self.bytes.saturating_add(self.held))
+    }
+
+    /// The most bytes charged and held at once: the least byte limit under which the run so far fits.
+    pub fn peak_bytes(&self) -> u64 {
+        self.peak.max(self.bytes)
+    }
+
+    /// Hold `n` bytes of a structure that is dropped at the next [`WordMeter::release`].
+    pub fn hold_bytes(&mut self, n: u64) -> Result<(), CascadeStop> {
+        if over(self.bytes.saturating_add(self.held), n, self.limits.bytes) {
+            return Err(CascadeStop::ProductBytes);
+        }
+        self.held += n;
+        self.note_peak();
+        Ok(())
+    }
+
+    fn note_peak(&mut self) {
+        self.peak = self.peak.max(self.bytes.saturating_add(self.held));
+    }
+
+    /// Every held byte is free again.
+    pub fn release(&mut self) {
+        self.held = 0;
+    }
+
     pub fn charge_steps(&mut self, n: u64) -> Result<(), CascadeStop> {
         if over(self.steps, n, self.limits.steps) {
             return Err(CascadeStop::ProductSteps);
@@ -157,10 +194,11 @@ impl WordMeter {
 
     /// Charge `bytes` (queue entries, tag sets, buffers) before they are allocated.
     pub fn charge_bytes(&mut self, n: u64) -> Result<(), CascadeStop> {
-        if over(self.bytes, n, self.limits.bytes) {
+        if over(self.bytes.saturating_add(self.held), n, self.limits.bytes) {
             return Err(CascadeStop::ProductBytes);
         }
         self.bytes += n;
+        self.note_peak();
         Ok(())
     }
 
@@ -170,11 +208,16 @@ impl WordMeter {
         if over(self.states, 1, self.limits.states.min(ID_LIMIT)) {
             return Err(CascadeStop::ProductStates);
         }
-        if over(self.bytes, bytes, self.limits.bytes) {
+        if over(
+            self.bytes.saturating_add(self.held),
+            bytes,
+            self.limits.bytes,
+        ) {
             return Err(CascadeStop::ProductBytes);
         }
         self.states += 1;
         self.bytes += bytes;
+        self.note_peak();
         Ok(())
     }
 
@@ -183,11 +226,16 @@ impl WordMeter {
         if over(self.arcs, 1, self.limits.arcs.min(ID_LIMIT)) {
             return Err(CascadeStop::ProductArcs);
         }
-        if over(self.bytes, ARC_BYTES, self.limits.bytes) {
+        if over(
+            self.bytes.saturating_add(self.held),
+            ARC_BYTES,
+            self.limits.bytes,
+        ) {
             return Err(CascadeStop::ProductBytes);
         }
         self.arcs += 1;
         self.bytes += ARC_BYTES;
+        self.note_peak();
         Ok(())
     }
 }
