@@ -195,6 +195,10 @@ fn a_compound_whose_non_head_is_not_a_root_is_named() {
     let grammar = compound_grammar();
     let records = parse(&grammar, "kibeszod", FULL);
     let stop = event(&records, "compound_nonhead_not_root", "analysis");
+    let examples = stop["operands"]["examples"].as_array().unwrap();
+    assert!(!examples.is_empty() && examples.len() <= 3, "{stop}");
+    assert_eq!(stop["operands"]["built"]["value"], examples[0]);
+    assert!(stop["operands"]["occurrences"].as_u64().unwrap() >= examples.len() as u64);
     assert_eq!(stop["kind"], "observe");
     assert_eq!(stop["stage"], "morphology");
     assert_eq!(stop["operands"]["kind"], "shape");
@@ -202,11 +206,12 @@ fn a_compound_whose_non_head_is_not_a_root_is_named() {
     let shapes: Vec<_> = records
         .iter()
         .filter(|r| r["reason"] == "compound_nonhead_not_root")
-        .map(|r| r["operands"]["built"]["value"].as_str().unwrap().to_owned())
+        .flat_map(|r| r["operands"]["examples"].as_array().unwrap().clone())
+        .map(|shape| shape.as_str().unwrap().to_owned())
         .collect();
     assert!(
-        shapes.iter().any(|shape| shape.contains("kibes")),
-        "the derived first member is named: {shapes:?}"
+        shapes.iter().any(|shape| shape.contains("kibe")),
+        "the dropped first members are named: {shapes:?}"
     );
     let owner = stop["objectRefs"]
         .as_array()
@@ -226,6 +231,16 @@ fn a_compound_of_two_roots_records_no_such_stop_for_its_own_split() {
         .iter()
         .any(|r| r["reason"] == "compound_nonhead_not_root"
             && r["operands"]["built"]["value"] == "kib"));
+}
+
+/// The default 16 paths keep the stop that says no root matched the stem, however many splits a compound drops.
+#[test]
+fn compound_stops_do_not_crowd_the_default_capture() {
+    let records = parse(&compound_grammar(), "kibesbeskibes", &[]);
+    let reasons = |reason: &str| records.iter().filter(|r| r["reason"] == reason).count();
+    assert!(reasons("lookup_no_seed") >= 1, "lookup_no_seed survives");
+    let compound = reasons("compound_nonhead_not_root");
+    assert!((1..=4).contains(&compound), "{compound} compound stops");
 }
 
 fn unattributed(records: &[Value]) -> usize {

@@ -4742,6 +4742,9 @@ fn ana_compound_cached<const COLLECT_STATS: bool>(
         let before = output.len();
         // Tier-1: this subrule's own self time, keyed apart from the rule's `ALLOMORPH_NONE` row (+1 matches `record_mrule_reach`'s convention). Nesting-aware: excludes whatever a non-head lexicon lookup inside `ana_compound_subrule` already claimed for itself when `root_filter` is `Some` and that filter also calls `StatsCollector::time_enter`.
         let _sr_time = mstats.map(|m| m.time_allomorph(i));
+        let observer = recorder
+            .filter(|recorder| recorder.wants_compound_stops())
+            .map(|recorder| CompoundObserver::new(recorder, mrid, i));
         output.extend(ana_compound_subrule(
             g,
             table,
@@ -4757,12 +4760,11 @@ fn ana_compound_cached<const COLLECT_STATS: bool>(
             walk.as_ref(),
             mstats,
             None,
-            recorder.map(|recorder| CompoundObserver {
-                recorder,
-                rule: mrid,
-                subrule: i,
-            }),
+            observer.as_ref(),
         ));
+        if let Some(observer) = &observer {
+            observer.finish(word, table);
+        }
         drop(_sr_time);
         let n = (output.len() - before) as u64;
         record_analysis_reach(mstats, i as u32, segs.len() as u64, n, &mut reached);
@@ -4771,16 +4773,40 @@ fn ana_compound_cached<const COLLECT_STATS: bool>(
     output
 }
 
-/// Where a recorder hears that a compounding analysis dropped a split because its first member is no root.
-#[derive(Clone, Copy)]
+/// How many distinct first members a subrule's one stop names.
+const COMPOUND_EXAMPLES: usize = 3;
+
+/// Where a recorder hears that a compounding analysis dropped splits because their first member is no root. A subrule gathers its drops and names them in one stop, so a long word's many cut positions cost the capture one path, not one each.
 struct CompoundObserver<'a> {
     recorder: &'a dyn Recorder,
     rule: MRuleId,
     subrule: usize,
+    dropped: std::cell::RefCell<(usize, Vec<Shape>)>,
 }
 
-impl CompoundObserver<'_> {
-    fn not_root(self, word: &Word, table: TableId, non_head: &Shape) {
+impl<'a> CompoundObserver<'a> {
+    fn new(recorder: &'a dyn Recorder, rule: MRuleId, subrule: usize) -> Self {
+        Self {
+            recorder,
+            rule,
+            subrule,
+            dropped: Default::default(),
+        }
+    }
+
+    fn not_root(&self, non_head: &Shape) {
+        let mut dropped = self.dropped.borrow_mut();
+        dropped.0 += 1;
+        if dropped.1.len() < COMPOUND_EXAMPLES && !dropped.1.contains(non_head) {
+            dropped.1.push(non_head.clone());
+        }
+    }
+
+    fn finish(&self, word: &Word, table: TableId) {
+        let dropped = self.dropped.borrow();
+        if dropped.0 == 0 {
+            return;
+        }
         crate::observations::record_or_cut(
             self.recorder,
             word,
@@ -4788,7 +4814,8 @@ impl CompoundObserver<'_> {
                 rule: self.rule,
                 subrule: self.subrule,
                 table,
-                non_head,
+                count: dropped.0,
+                examples: &dropped.1,
             },
         );
     }
@@ -4811,7 +4838,7 @@ fn ana_compound_subrule(
     prefix: Option<&NonHeadPrefix>,
     mstats: Option<MRuleStatsCtx>,
     prod_rejected_sink: Option<&mut Vec<Word>>,
-    observe: Option<CompoundObserver<'_>>,
+    observe: Option<&CompoundObserver<'_>>,
 ) -> Vec<Word> {
     // The prefix answer applies only to a subrule whose non-head is a verbatim copy of a left-edge prefix of the input.
     let prefix = prefix.filter(|_| non_head_is_left_edge_copy(sr, lhs, g, table));
@@ -4904,7 +4931,7 @@ fn ana_compound_subrule(
                     filter.search(word.stratum, &nh_shape, mstats.map(|m| m.stats))
                 });
                 if let Some(observe) = observe.filter(|_| found.is_empty()) {
-                    observe.not_root(word, table, &nh_shape);
+                    observe.not_root(&nh_shape);
                 }
                 let resolved = resolve_found_non_head_roots(
                     g,
@@ -4959,7 +4986,7 @@ fn record_masked_splits(
     node_of: &[usize],
     nh_parts: &[(String, &Pattern)],
     ends: &[bool],
-    observe: CompoundObserver<'_>,
+    observe: &CompoundObserver<'_>,
 ) {
     let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
     let mut group = String::new();
@@ -4984,7 +5011,7 @@ fn record_masked_splits(
             continue;
         }
         let nh_out = generate_shape(g, table, nh_parts, lhs, fst, &result, node_of, &word.shape);
-        observe.not_root(word, table, &freeze_out(g, &nh_out));
+        observe.not_root(&freeze_out(g, &nh_out));
     }
 }
 

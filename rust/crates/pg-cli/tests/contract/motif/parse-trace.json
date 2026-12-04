@@ -735,10 +735,14 @@
                 "built": "mixed",
                 "clause": "string",
                 "eligibleTemplates": "null",
+                "examples": [
+                  "string"
+                ],
                 "kind": "string",
                 "materializedCount": "integer",
+                "occurrences": "integer",
                 "requested": "null|string",
-                "root": "null",
+                "root": "mixed",
                 "slot": {
                   "key": "string",
                   "kind": "string"

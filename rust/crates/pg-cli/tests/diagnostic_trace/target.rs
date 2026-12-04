@@ -284,9 +284,7 @@ fn ordered_authored_chain_distinguishes_the_same_morphs_in_reverse_order() {
     assert_eq!(end["target"]["matchedOutputIds"], json!([]));
 
     let root_only = json!({"rootIndex": 0, "morphs": [authored(0x40)]});
-    // The compounding rule's dropped first members take paths, so the default capture would not reach the output.
-    let wide = ["--trace-max-paths", "64", "--trace-max-events", "512"];
-    let data = selected(&source, "json", SUFFIXED, &root_only, &wide);
+    let data = selected(&source, "json", SUFFIXED, &root_only, &[]);
     let extra = data
         .iter()
         .find(|row| row["type"] == "path" && row["outcome"] == "accepted")
@@ -601,8 +599,6 @@ fn a_valid_no_seed_row_can_use_the_only_reserved_slot() {
         .unwrap()
         .truncate(1);
     source["morphology"]["parserParameters"]["strata"] = json!("Morphology");
-    // The default compounding rule would name its dropped first members and take the only slot.
-    source["morphology"]["parserParameters"]["noDefaultCompounding"] = json!(true);
     source["phonology"]["rules"] = json!([]);
     let selector = json!({"rootIndex": 0, "morphs": [authored(0x30)]});
     let data = selected(
@@ -614,7 +610,8 @@ fn a_valid_no_seed_row_can_use_the_only_reserved_slot() {
     );
     let end = completion(&data);
     assert_eq!(end["search"]["status"], "complete");
-    assert_eq!(end["capture"]["truncatedBy"], json!([]));
+    // The default compounding rule's stop yields the only slot and is counted as omitted.
+    assert_eq!(end["capture"]["truncatedBy"], json!(["paths", "events"]));
     assert_eq!(end["target"]["status"], "absent");
     event(&data, "lookup_no_seed", "analysis");
 }

@@ -109,8 +109,12 @@ impl Recorder for NotRoot {
     fn record(&self, _decision: Decision<'_>) {}
 
     fn record_at(&self, _word: &Word, decision: Decision<'_>) {
-        if let Decision::CompoundNonHeadNotRoot { non_head, .. } = decision {
-            self.0.borrow_mut().push(format!("{}", non_head.len()));
+        if let Decision::CompoundNonHeadNotRoot {
+            count, examples, ..
+        } = decision
+        {
+            assert!(count >= examples.len() && examples.len() <= 3);
+            self.0.borrow_mut().push(format!("{count}"));
         }
     }
 }

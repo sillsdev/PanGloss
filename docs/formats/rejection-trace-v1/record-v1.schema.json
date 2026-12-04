@@ -1478,6 +1478,17 @@
                   "type": "null"
                 }
               ]
+            },
+            "occurrences": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615
+            },
+            "examples": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "required": [
