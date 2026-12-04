@@ -1,4 +1,3 @@
-#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Production evaluator for backend plans.
 
 use crate::analyzer::FomaProposer;
@@ -1397,15 +1396,7 @@ pub fn evaluate_plans(
     words: &[String],
     budget: RuntimeBudget,
 ) -> Result<Vec<RuntimeEvaluation>, OraclePreparationFault> {
-    eprintln!(
-        "runtime-evaluate: preparing oracle for {} word(s)",
-        words.len()
-    );
     let mut cache = RunEvaluationCache::prepare(grammar, words, budget)?;
-    eprintln!(
-        "runtime-evaluate: oracle prepared; evaluating {} candidate(s)",
-        plans.len()
-    );
     Ok(evaluate_plans_with_cache(
         grammar, plans, words, budget, &mut cache,
     ))

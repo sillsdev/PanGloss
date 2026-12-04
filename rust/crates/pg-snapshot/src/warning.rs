@@ -1,4 +1,3 @@
-#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Import warnings pair stable codes with messages and source subjects.
 use std::fmt;
 use std::ops::Deref;
@@ -247,11 +246,7 @@ impl<'de> serde::Deserialize<'de> for ImportWarningCode {
         D: serde::Deserializer<'de>,
     {
         let wire = <String as serde::Deserialize>::deserialize(deserializer)?;
-        let code = Self::from_wire_or_unregistered(&wire);
-        if matches!(code, Self::Unregistered(_)) {
-            eprintln!("unregistered import warning code '{wire}'");
-        }
-        Ok(code)
+        Ok(Self::from_wire_or_unregistered(&wire))
     }
 }
 

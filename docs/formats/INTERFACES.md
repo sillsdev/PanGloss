@@ -148,5 +148,5 @@ The `--describe` `facts` block is `{format: "pangloss-grammar-facts", schemaVers
 
 About 25 `HC_*`, `PANGLOSS_*` and `PG_*` variables are read, plus `XDG_*`, `LOCALAPPDATA` and `HOME` for cache paths: for example
 `HC_WORD_STATS`, `HC_FRONTIER_STATS`, `HC_ALT_YIELD`, `HC_RSL`, `HC_FST_PROFILE`, `HC_PREEXPAND_*`, `HC_*_BUDGET`,
-`HC_DEBUG_CANDIDATES`, `PG_ROOT_CACHE_STATS`, `PANGLOSS_CORPUS_ROOT`, `PANGLOSS_CGROUP_DELEGATED_ROOT`,
+`PANGLOSS_CORPUS_ROOT`, `PANGLOSS_CGROUP_DELEGATED_ROOT`,
 `PANGLOSS_TRACE_EMIT_STAGES`. All are developer knobs and none is a contract. The ones the `pangloss` binary reads are listed under `environment` in `--describe`, each with `level` and `changesResults`.
