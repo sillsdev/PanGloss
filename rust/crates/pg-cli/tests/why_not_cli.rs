@@ -78,7 +78,7 @@ fn choices_at_a_position_are_echoed() {
 
 #[test]
 fn expect_json_reads_a_file_and_stdin() {
-    let dir = std::env::temp_dir().join(format!("why-not-cli-{}", std::process::id()));
+    let dir = crate::scratch_support::root().join(format!("why-not-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("candidates.json");
     let text = r#"[[[{"morpheme":"le1"},{"morpheme":"le2"}],[{"morpheme":"le2"}]],[[{"morpheme":"le1"}]]]"#;
@@ -153,7 +153,8 @@ fn an_empty_word_and_malformed_json_are_input_errors() {
         r#"[[[{"morpheme":"le1","x":1}]]]"#,
         "{}",
     ] {
-        let dir = std::env::temp_dir().join(format!("why-not-bad-{}", std::process::id()));
+        let dir =
+            crate::scratch_support::root().join(format!("why-not-bad-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("c.json");
         std::fs::write(&f, bad).unwrap();
@@ -467,7 +468,7 @@ fn allomorph_selection_errors_name_the_problem() {
 
 #[test]
 fn the_suite_runner_writes_one_row_per_query_in_the_suite_shape() {
-    let dir = std::env::temp_dir().join(format!("why-not-suite-{}", std::process::id()));
+    let dir = crate::scratch_support::root().join(format!("why-not-suite-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let queries = dir.join("q.jsonl");
     let out = dir.join("o.jsonl");
@@ -522,7 +523,8 @@ fn is_subset(asserted: &Value, got: &Value) -> bool {
 #[test]
 fn the_suite_fixture_adhoc_prohibition_row_matches_by_result_and_asserted_failure_fields() {
     let dir = data("adhoc-prohibition-whynot");
-    let out = std::env::temp_dir().join(format!("why-not-fixture-{}.jsonl", std::process::id()));
+    let out = crate::scratch_support::root()
+        .join(format!("why-not-fixture-{}.jsonl", std::process::id()));
     let o = Command::new(BIN)
         .arg("why-not")
         .arg(dir.join("grammar.xml"))
@@ -559,7 +561,7 @@ fn the_suite_fixture_adhoc_prohibition_row_matches_by_result_and_asserted_failur
 
 #[test]
 fn json_allomorph_pins_and_a_wrong_guid_on_a_unique_id_is_refused() {
-    let dir = std::env::temp_dir().join(format!("why-not-json-{}", std::process::id()));
+    let dir = crate::scratch_support::root().join(format!("why-not-json-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let pinned = dir.join("pinned.json");
     std::fs::write(&pinned, r#"[[[{"morpheme":"eTa","allomorph":"aTaLong"}]]]"#).unwrap();

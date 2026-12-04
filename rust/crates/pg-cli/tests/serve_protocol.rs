@@ -246,7 +246,8 @@ fn staged(name: &str) -> String {
 
 /// Batch's `work_steps` for one word under the given extra batch flags.
 fn batch_work_steps(project: &str, word: &str, extra: &[&str]) -> (String, u64) {
-    let dir = std::env::temp_dir().join(format!("pg-serve-ws-{}-{word}", std::process::id()));
+    let dir =
+        crate::scratch_support::root().join(format!("pg-serve-ws-{}-{word}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let words = dir.join("w.txt");
     let out = dir.join("o.tsv");

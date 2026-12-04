@@ -163,7 +163,7 @@ fn run_template_characterization(root: &Path, search_all_families: bool) -> Valu
 
 #[test]
 fn four_promoted_grammars_have_truthful_recipe_evidence() {
-    let root = std::env::temp_dir().join(format!(
+    let root = crate::scratch_support::root().join(format!(
         "pangloss-four-grammar-recipe-evidence-{}",
         std::process::id()
     ));

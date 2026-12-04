@@ -67,7 +67,7 @@ fn run_stats(directory: &Path) -> String {
 fn stats_persists_the_executable_build_revision_from_outside_its_checkout() {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let base = std::env::temp_dir().join(format!(
+    let base = crate::scratch_support::root().join(format!(
         "pangloss-build-context-test-{}-{id}",
         std::process::id()
     ));

@@ -17,7 +17,8 @@ fn grammar(objects: usize) -> String {
 #[test]
 #[cfg(target_os = "linux")]
 fn batch_stats_memory_is_bounded_across_the_corpus() {
-    let dir = std::env::temp_dir().join(format!("pangloss-stats-memory-{}", std::process::id()));
+    let dir = crate::scratch_support::root()
+        .join(format!("pangloss-stats-memory-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("grammar.xml"), grammar(256)).unwrap();
     let words = (0..2048)

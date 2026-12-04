@@ -339,6 +339,7 @@ function Get-TestSourceCrateSpecs {
             'reserved_word_boundary.rs'
             'result_cache_cli.rs'
             'rule_costs_cli.rs'
+            'scratch_support.rs'
             'screen_affected_mutation.rs'
             'screen_cli.rs'
             'screen_query_cli.rs'

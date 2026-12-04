@@ -95,6 +95,9 @@ mod diagnostics_out;
 mod formats;
 mod retire;
 #[cfg(test)]
+#[path = "../tests/scratch_support.rs"]
+mod test_scratch;
+#[cfg(test)]
 mod test_support;
 mod without;
 

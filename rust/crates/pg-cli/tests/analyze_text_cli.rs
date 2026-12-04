@@ -16,9 +16,7 @@ fn data(name: &str) -> PathBuf {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("analyze-text-cli-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    crate::scratch_support::dir(&format!("analyze-text-cli-{name}"))
 }
 
 fn cli(args: &[&std::ffi::OsStr]) -> std::process::Output {

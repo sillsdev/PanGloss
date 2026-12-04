@@ -30,7 +30,7 @@ const XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 fn scratch_path(tag: &str, ext: &str) -> std::path::PathBuf {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("pangloss-cli-plan-diagram-test-{tag}-{n}.{ext}"))
+    crate::test_scratch::root().join(format!("pangloss-cli-plan-diagram-test-{tag}-{n}.{ext}"))
 }
 
 fn write_fixture_grammar(tag: &str) -> std::path::PathBuf {

@@ -20,6 +20,10 @@ sha2.workspace = true
 # `fieldworks.rs`'s hvo-blind XAMPLE-file comparison (see that module's own doc).
 regex.workspace = true
 
+[dev-dependencies]
+# The comparison tests build throwaway project trees that must not outlive a pass or a failure.
+tempfile.workspace = true
+
 # Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).
 [lints]
 workspace = true

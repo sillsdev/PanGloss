@@ -78,7 +78,7 @@ fn progress_reader_keeps_complete_rows_and_discards_malformed_or_truncated_rows(
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let path = std::env::temp_dir().join(format!("pangloss-recipe-progress-{tag}.jsonl"));
+    let path = crate::test_scratch::root().join(format!("pangloss-recipe-progress-{tag}.jsonl"));
     let complete = serde_json::json!({
         "id": "candidate-1",
         "backend_id": "backend-1",
@@ -120,7 +120,8 @@ fn progress_reader_keeps_a_row_written_by_the_real_writer() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let path = std::env::temp_dir().join(format!("pangloss-recipe-progress-writer-{tag}.jsonl"));
+    let path =
+        crate::test_scratch::root().join(format!("pangloss-recipe-progress-writer-{tag}.jsonl"));
     let row = serde_json::from_value::<CandidateProgressRow>(serde_json::json!({
         "id": "writer-candidate",
         "backend_id": "backend-1",
