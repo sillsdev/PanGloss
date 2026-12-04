@@ -740,7 +740,14 @@ function Test-FreshBuildTree {
             $saved = @{}
             foreach ($k in $ProbeEnv.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $ProbeEnv[$k]) }
             Push-Location $WorkingDirectory
-            try { & cargo @CargoArgs *> $null; $LASTEXITCODE } finally {
+            try {
+                if ($script:StableNs) {
+                    $ns = New-StableNamespaceCommand -Exe 'cargo' -CmdArgs $CargoArgs -WorkingDirectory $WorkingDirectory `
+                        -RepoRoot $script:StableNs.RepoRoot -StableRoot $script:StableNs.StableRoot -CargoTargetDir "$env:CARGO_TARGET_DIR"
+                    & $ns.Exe @($ns.CmdArgs) *> $null
+                } else { & cargo @CargoArgs *> $null }
+                $LASTEXITCODE
+            } finally {
                 Pop-Location
                 foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
             }
@@ -760,6 +767,100 @@ function Test-FreshBuildTree {
     if ($fresh) { Write-Host '[pg] fresh: nothing to compile -- skipping admit and the build slot' -ForegroundColor Green }
     else { Write-Host '[pg] fresh probe: compile needed -- normal admission' }
     return $fresh
+}
+
+$script:LocalProfileModes = @('check', 'quick', 'test', 'corpus-test', 'conformance-test')
+
+function Get-PgTestProfile {
+    <#
+      .DESCRIPTION
+      Pure: the cargo profile the check/test modes build with. pg-test-local (incremental, opt-level 1) only on a
+      local Linux run; CI, Windows, -DebugProfile and other modes keep pg-test-opt. -Override forces a profile name.
+    #>
+    param([string]$Mode, [bool]$IsLinuxHost, [bool]$InCi, [bool]$DebugProfile, [string]$Override = '')
+    if ($Mode -notin $script:LocalProfileModes) { return [PSCustomObject]@{ Profile = 'pg-test-opt'; Local = $false; Reason = 'mode keeps the shared profile' } }
+    if ($Override) { return [PSCustomObject]@{ Profile = $Override; Local = ($Override -eq 'pg-test-local'); Reason = "PANGLOSS_TEST_PROFILE=$Override" } }
+    if (-not $IsLinuxHost) { return [PSCustomObject]@{ Profile = 'pg-test-opt'; Local = $false; Reason = 'not Linux' } }
+    if ($InCi) { return [PSCustomObject]@{ Profile = 'pg-test-opt'; Local = $false; Reason = 'CI' } }
+    if ($DebugProfile) { return [PSCustomObject]@{ Profile = 'pg-test-opt'; Local = $false; Reason = '-DebugProfile' } }
+    [PSCustomObject]@{ Profile = 'pg-test-local'; Local = $true; Reason = 'local Linux: incremental, opt-level 1' }
+}
+
+function Get-StableRoot {
+    param([string]$CacheHome = $(if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME '.cache' }))
+    Join-Path $CacheHome 'pangloss/stable-worktree'
+}
+
+function Convert-ToStablePath {
+    <# .DESCRIPTION Pure: rewrites a leading repo root (at a path boundary) to the stable root; anything else is unchanged. #>
+    param([AllowEmptyString()][string]$Text, [string]$RepoRoot, [string]$StableRoot)
+    $repo = $RepoRoot.TrimEnd('/')
+    if ($Text -eq $repo) { return $StableRoot }
+    if ($Text.StartsWith("$repo/")) { return $StableRoot + $Text.Substring($repo.Length) }
+    $Text
+}
+
+function Convert-FromStablePath {
+    <# .DESCRIPTION Pure: rewrites every stable root in relayed output back to the repo root. #>
+    param([AllowEmptyString()][string]$Text, [string]$RepoRoot, [string]$StableRoot)
+    $Text.Replace($StableRoot.TrimEnd('/'), $RepoRoot.TrimEnd('/'))
+}
+
+function New-StableNamespaceCommand {
+    <#
+      .DESCRIPTION
+      Pure: the bwrap command that runs `Exe CmdArgs` with the worktree bind-mounted at the stable root, so rustc
+      sees one path for every worktree and sccache keys match across them. Args and CARGO_TARGET_DIR under the repo
+      root are rewritten; a target dir outside it is left alone. SCCACHE_CLIENT_SIDE=1 keeps the compile in the
+      client (inside the mount) and SCCACHE_LOG is unset because it forces server-side mode.
+    #>
+    param([string]$Exe, [string[]]$CmdArgs = @(), [string]$WorkingDirectory, [string]$RepoRoot, [string]$StableRoot, [string]$CargoTargetDir = '')
+    $repo = $RepoRoot.TrimEnd('/')
+    $cwd = Convert-ToStablePath -Text $WorkingDirectory -RepoRoot $repo -StableRoot $StableRoot
+    $bw = @('--dev-bind', '/', '/', '--bind', $repo, $StableRoot, '--chdir', $cwd)
+    if ($CargoTargetDir) { $bw += @('--setenv', 'CARGO_TARGET_DIR', (Convert-ToStablePath -Text $CargoTargetDir -RepoRoot $repo -StableRoot $StableRoot)) }
+    $bw += @('--setenv', 'SCCACHE_CLIENT_SIDE', '1', '--unsetenv', 'SCCACHE_LOG', '--', $Exe)
+    $rewritten = @($CmdArgs | ForEach-Object { Convert-ToStablePath -Text $_ -RepoRoot $repo -StableRoot $StableRoot })
+    [PSCustomObject]@{ Exe = 'bwrap'; CmdArgs = @($bw + $rewritten) }
+}
+
+function Initialize-StableNamespace {
+    <#
+      .DESCRIPTION
+      Enables the stable-path namespace for this process: Linux, bwrap on PATH, PANGLOSS_STABLE_PATH not off and a
+      one-time self-test passing. Returns a reason string either way; $script:StableNs holds the roots when active.
+    #>
+    param([Parameter(Mandatory)][string]$RepoRoot)
+    $script:StableNs = $null
+    if (-not $IsLinux) { return 'off: not Linux' }
+    if ($env:PANGLOSS_STABLE_PATH -eq 'off') { return 'off: PANGLOSS_STABLE_PATH=off' }
+    if (-not (Get-Command bwrap -ErrorAction SilentlyContinue)) { Write-Host '[pg] note: bwrap not found; building without the stable-path namespace (sccache will not share workspace crates across worktrees)' -ForegroundColor DarkGray; return 'off: bwrap missing' }
+    & bwrap --dev-bind / / true *> $null
+    if ($LASTEXITCODE -ne 0) { Write-Host '[pg] note: bwrap self-test failed; building without the stable-path namespace' -ForegroundColor DarkGray; return 'off: bwrap self-test failed' }
+    $stable = Get-StableRoot
+    if (-not [IO.Directory]::Exists($stable)) {
+        [void][IO.Directory]::CreateDirectory($stable)
+        [IO.File]::WriteAllText((Join-Path $stable 'README.txt'), "Mount point. Inside pg.ps1 builds this path IS the worktree being built; outside, it is empty. A path under it in build output means the same path under your worktree.`n")
+    }
+    $script:StableNs = [PSCustomObject]@{ RepoRoot = $RepoRoot.TrimEnd('/'); StableRoot = $stable }
+    "on: $($script:StableNs.RepoRoot) mounted at $stable"
+}
+
+function Test-IncrementalDiskLow {
+    <# .DESCRIPTION Pure: true when free space is known and below the floor. #>
+    param($FreeGB, [double]$MinFreeGB = 30)
+    $null -ne $FreeGB -and [double]$FreeGB -lt $MinFreeGB
+}
+
+function Invoke-IncrementalDiskGuard {
+    <# .DESCRIPTION Deletes <target>/pg-test-local/incremental when the target filesystem is low on space; safe because cargo freshness never reads it. #>
+    param([Parameter(Mandatory)][string]$TargetDir, $FreeGB, [double]$MinFreeGB = 30)
+    if (-not (Test-IncrementalDiskLow -FreeGB $FreeGB -MinFreeGB $MinFreeGB)) { return $false }
+    $dir = Join-Path $TargetDir 'pg-test-local/incremental'
+    if (-not (Test-Path -LiteralPath $dir)) { return $false }
+    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Host "[pg] low disk ($FreeGB GB free, floor $MinFreeGB GB): removed $dir (the next build recompiles it)" -ForegroundColor Yellow
+    $true
 }
 
 function Get-ExampleFeaturePackages {
@@ -1161,6 +1262,11 @@ function Invoke-ManagedProcess {
         [ValidateSet('Idle', 'BelowNormal', 'Normal')][string]$Priority = 'BelowNormal'
     )
 
+    if ($script:StableNs -and $Exe -eq 'cargo') {
+        $ns = New-StableNamespaceCommand -Exe $Exe -CmdArgs $CmdArgs -WorkingDirectory $WorkingDirectory `
+            -RepoRoot $script:StableNs.RepoRoot -StableRoot $script:StableNs.StableRoot -CargoTargetDir "$env:CARGO_TARGET_DIR"
+        $Exe = $ns.Exe; $CmdArgs = $ns.CmdArgs
+    }
     $psiArgs = @{
         FilePath         = $Exe
         ArgumentList     = @($CmdArgs | ForEach-Object { ConvertTo-NativeArgument $_ })

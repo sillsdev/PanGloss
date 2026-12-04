@@ -305,6 +305,9 @@ if ($Mode -eq 'preland') {
 
 # The thin-LTO profile rust/Cargo.toml declares as `[profile.pg-test-opt]`; see that file's comment for why.
 $script:TestOptProfile = 'pg-test-opt'
+$inCi = [bool]$env:GITHUB_ACTIONS
+$testProfileChoice = Get-PgTestProfile -Mode $Mode -IsLinuxHost ([bool]$IsLinux) -InCi $inCi -DebugProfile ([bool]$DebugProfile) -Override "$env:PANGLOSS_TEST_PROFILE"
+if ($Mode -in $script:LocalProfileModes) { $script:TestOptProfile = $testProfileChoice.Profile }
 
 $repoRoot = Get-RepoRoot
 $rustRoot = Get-RustRoot
@@ -535,6 +538,12 @@ if ($usedSccache) {
     $null = Set-SccacheServerPriority -Priority $Priority
 }
 
+# Client-side env, so no daemon restart: lets sccache cache incremental crates instead of refusing them.
+if ($usedSccache -and $IsLinux -and -not $inCi -and $testProfileChoice.Local) { $env:SCCACHE_ALLOW_INCREMENTAL = 'cache' }
+# After the daemon is up: a daemon auto-started inside the namespace would pin its mount.
+$stableNsNote = 'off: mode keeps the real worktree path'
+if ($Mode -in $script:LocalProfileModes -and -not $HygieneBootstrap -and -not $inCi) { $stableNsNote = Initialize-StableNamespace -RepoRoot $repoRoot }
+
 $baseCheck = Test-WorktreeBase -Mode $BaseMode -RepoRoot $repoRoot
 
 $freeGB = Get-FreeSpaceGB -Path $(if ($targetDir) { $targetDir } else { $rustRoot })
@@ -676,6 +685,11 @@ Write-Preflight -Mode $Mode -Profile $profileLabel -RepoRoot $repoRoot -TargetDi
     -JobsBudget $jobsBudget -MemoryPerJobGB $perJobMemGB `
     -TestThreads $(if ($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) { $TestThreads } else { 0 }) `
     -TestThreadsBudget $testThreadsBudget -Priority $Priority -HostCgroupProof $linuxHostProof
+
+if ($Mode -in $script:LocalProfileModes) {
+    Write-Host "profile choice: $($testProfileChoice.Profile) ($($testProfileChoice.Reason))"
+    Write-Host "stable-path namespace: $stableNsNote"
+}
 
 if ($BaseMode -ne 'off' -and $baseCheck.Checked -and -not $baseCheck.Ok) {
     Write-Host "[pg] worktree base check FAILED ($BaseMode mode): $($baseCheck.Detail)" -ForegroundColor Red
@@ -1035,6 +1049,13 @@ if ($Mode -ne 'run' -and -not $runnerLabel) {
     $runnerLabel = if ($useNextest) { 'nextest' } elseif ($Mode -eq 'lock-refresh') { 'cargo update --workspace --offline' } elseif ($Mode -eq 'check') { 'cargo clippy' } elseif ($Mode -eq 'build' -or $Mode -eq 'release') { 'cargo build' } elseif ($Mode -eq 'doc') { 'rustdoc' } else { 'cargo test' }
 }
 
+if ($testProfileChoice.Local -and $Mode -in $script:LocalProfileModes) {
+    $minFree = 30.0
+    if ($env:PANGLOSS_INCREMENTAL_MIN_FREE_GB -and [double]::TryParse($env:PANGLOSS_INCREMENTAL_MIN_FREE_GB, [ref]$minFree)) { }
+    $incrTarget = if ($targetDir) { $targetDir } else { Join-Path $rustRoot 'target' }
+    $null = Invoke-IncrementalDiskGuard -TargetDir $incrTarget -FreeGB (Get-FreeSpaceGB -Path $(if (Test-Path $incrTarget) { $incrTarget } else { $rustRoot })) -MinFreeGB $minFree
+}
+
 # Fresh tree: the clippy and compile-only steps would compile nothing, so skip admission, the build slot and both steps.
 $freshTree = $false
 if ($IsLinux -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootstrap -and (Get-Command stile -ErrorAction SilentlyContinue)) {
@@ -1140,7 +1161,7 @@ try {
         if ($null -ne $linuxHostProof) { $invokeArgs['HostCgroupProof'] = $linuxHostProof }
         $code = Invoke-ManagedProcess @invokeArgs
         $lines = if (Test-Path $capturePath) { Get-Content $capturePath } else { @() }
-        $lines | ForEach-Object { Write-Host $_ }
+        $lines | ForEach-Object { Write-Host $(if ($script:StableNs) { Convert-FromStablePath -Text $_ -RepoRoot $script:StableNs.RepoRoot -StableRoot $script:StableNs.StableRoot } else { $_ }) }
         $caseLines = @($lines | Where-Object { $_ -match '^PANGLOSS_CORPUS_CASES\s+(\S+)\s+(\d+)$' })
         $totalCases = 0
         foreach ($line in $caseLines) {
