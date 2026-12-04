@@ -352,6 +352,7 @@ fn follow_reference(
     g: &Grammar,
     kind: &str,
     id: &str,
+    classes: &std::cell::OnceCell<HeadClasses>,
 ) -> Result<(follow::Referrers, usize), &'static str> {
     use follow::FeatureKind;
     if follow::references_may_be_lost(g) {
@@ -392,7 +393,8 @@ fn follow_reference(
                     return Err(UNFOLLOWABLE_NON_HEAD);
                 }
                 // A feature a requirement checks decides which roots head a compound rule; where the head restriction drops roots, deleting it widens the head classes unseen by the Baseline.
-                if follow::gate_names(g, feat) && HeadClasses::build(g).excludes_roots() {
+                if follow::gate_names(g, feat)
+                    && classes.get_or_init(|| HeadClasses::build(g)).excludes_roots() {
                     return Err(UNFOLLOWABLE_CATEGORY_TRACK);
                 }
                 (follow::syntactic_referrers(g, feat), 1)
@@ -429,6 +431,8 @@ fn report(
 
 /// Resolves `spec` against the grammar and the phonology layers its cascade placed.
 pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> ResolvedQuery {
+    // Built at most once per resolve, by whichever of the feature refusal or the head split needs it first.
+    let classes = std::cell::OnceCell::new();
     let mut mark = MarkSpec::default();
     let mut undecided = None;
     let mut members = Vec::new();
@@ -465,7 +469,7 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
         let mut found: Option<usize> = None;
         match (kind, id) {
             (KIND_NATURAL_CLASS | KIND_ENVIRONMENT | KIND_FEATURE, Some(id)) => {
-                match follow_reference(g, kind, id) {
+                match follow_reference(g, kind, id, &classes) {
                     Err(code) => {
                         members.push(report(object, MemberStatus::Refused, Some(code), 0));
                         continue;
@@ -602,7 +606,7 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
         (None, None)
     };
     let head = if status == MemberStatus::Followed {
-        head_split(g, &mark, &rules_marked)
+        head_split(g, &classes, &mark, &rules_marked)
     } else {
         None
     };
@@ -620,7 +624,12 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
 }
 
 /// Splits `mark` into its compounding rules and the rest when some root cannot head them.
-fn head_split(g: &Grammar, mark: &MarkSpec, rules: &[u32]) -> Option<HeadSplit> {
+fn head_split(
+    g: &Grammar,
+    classes: &std::cell::OnceCell<HeadClasses>,
+    mark: &MarkSpec,
+    rules: &[u32],
+) -> Option<HeadSplit> {
     let compounds: Vec<u32> = rules
         .iter()
         .copied()
@@ -629,8 +638,7 @@ fn head_split(g: &Grammar, mark: &MarkSpec, rules: &[u32]) -> Option<HeadSplit> 
     if compounds.is_empty() {
         return None;
     }
-    let classes = HeadClasses::build(g);
-    let keep = classes.keep(&compounds)?;
+    let keep = classes.get_or_init(|| HeadClasses::build(g)).keep(&compounds)?;
     let mut compound = MarkSpec::default();
     let mut other = mark.clone();
     for &r in &compounds {
@@ -643,7 +651,9 @@ fn head_split(g: &Grammar, mark: &MarkSpec, rules: &[u32]) -> Option<HeadSplit> 
         other: rest.then_some(other),
         excluded: keep.iter().filter(|k| !**k).count(),
         keep,
-        cap_fallbacks: classes.cap_fallbacks(),
+        cap_fallbacks: classes
+            .get_or_init(|| HeadClasses::build(g))
+            .cap_fallbacks(),
     })
 }
 

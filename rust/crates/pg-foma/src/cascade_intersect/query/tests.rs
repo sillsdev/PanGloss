@@ -1420,6 +1420,66 @@ mod head_classes {
         assert!(HeadClasses::build(&g).keep(&[c as u32]).is_some());
     }
 
+    /// The first (endocentric) and last (exocentric) compounding rules, by `mrules` index.
+    fn both_compounds(g: &Grammar) -> (usize, usize) {
+        let v: Vec<usize> = g
+            .mrules
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| matches!(r, MorphRuleDef::Compounding(_)))
+            .map(|(i, _)| i)
+            .collect();
+        assert!(v.len() >= 2, "the fixture authors two compounding rules");
+        (v[0], v[v.len() - 1])
+    }
+
+    #[test]
+    fn an_exocentric_out_feeds_a_second_compound_rule() {
+        // Every root holds A=y. The first rule needs A=x of its head, the second needs A=y and writes A=x:
+        // a compound of the second rule can itself head the first.
+        let (mut g, _) = setup(false, false);
+        let a = FeatId((g.syn_features.features.len() - 1) as u16);
+        let (x, y) = (fs_of(&mut g, a, 1), fs_of(&mut g, a, 2));
+        let (first, second) = both_compounds(&g);
+        let MorphRuleDef::Compounding(r) = &mut g.mrules[first] else {
+            panic!()
+        };
+        r.head_required_syn_fs = x;
+        let MorphRuleDef::Compounding(r) = &mut g.mrules[second] else {
+            panic!()
+        };
+        r.head_required_syn_fs = y;
+        r.out_syn_fs = x;
+        let classes = HeadClasses::build(&g);
+        assert_eq!(classes.keep(&[first as u32]), None);
+        assert_eq!(classes.keep(&[second as u32]), None);
+        // Without the bridge no root reaches A=x.
+        let MorphRuleDef::Compounding(r) = &mut g.mrules[second] else {
+            panic!()
+        };
+        r.out_syn_fs = g
+            .fs_interner
+            .intern(pg_featstruct::FeatureStruct::default());
+        let keep = HeadClasses::build(&g)
+            .keep(&[first as u32])
+            .expect("no root reaches A=x");
+        assert!(keep.iter().all(|k| !k));
+    }
+
+    #[test]
+    fn an_entry_with_no_category_heads_every_rule() {
+        let (mut g, c) = setup(false, false);
+        let empty = g
+            .fs_interner
+            .intern(pg_featstruct::FeatureStruct::default());
+        g.entries[0].syn_fs = empty;
+        let keep = HeadClasses::build(&g)
+            .keep(&[c as u32])
+            .expect("the other roots are excluded");
+        assert!(keep[0], "the no-POS entry heads the rule");
+        assert!(keep[1..].iter().all(|k| !k));
+    }
+
     #[test]
     fn a_closure_past_the_cap_admits_every_rule_and_is_counted() {
         let (g, c) = setup(true, false);
