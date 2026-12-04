@@ -784,8 +784,8 @@ if (-not $memCheck.Ok -and $Mode -notin @('gc', 'doctor')) {
     exit $script:ExitCodeLowMemory
 }
 
-# Runs even on a warm hit: a stamp skips gates for an unchanged tree, and this one reads only that tree (under 1 s).
-if ($Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release')) {
+# Skipped on a warm hit: the stamp key hashes every tracked, changed and untracked file, so a hit proves the inventory is unchanged.
+if (-not $warmHit -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release')) {
     $inventoryProblems = @(Get-TestSourceCrateSpecs -RepoRoot $repoRoot | ForEach-Object {
         Get-TestSourceMappingProblems -Spec $_ -InventoryPath 'rust/tools/_test-inventory.ps1'
     })
