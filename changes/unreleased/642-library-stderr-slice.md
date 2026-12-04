@@ -1,1 +1,0 @@
-- Four library crates no longer write to stderr: the root-search cache counters (`PG_ROOT_CACHE_STATS`), the FST candidate debug line (`HC_DEBUG_CANDIDATES`), the oracle-preparation progress lines and the unregistered-warning-code notice are gone (the last is already carried by `ImportWarningCode::Unregistered`); the stderr allow-list shrinks by four files (part of #642).
