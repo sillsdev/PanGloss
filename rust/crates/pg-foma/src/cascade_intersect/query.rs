@@ -394,7 +394,10 @@ fn follow_reference(
                 }
                 // A feature a requirement checks decides which roots head a compound rule; where the head restriction drops roots, deleting it widens the head classes unseen by the Baseline.
                 if follow::gate_names(g, feat)
-                    && classes.get_or_init(|| HeadClasses::build(g)).excludes_roots() {
+                    && classes
+                        .get_or_init(|| HeadClasses::build(g))
+                        .excludes_roots()
+                {
                     return Err(UNFOLLOWABLE_CATEGORY_TRACK);
                 }
                 (follow::syntactic_referrers(g, feat), 1)
@@ -638,7 +641,9 @@ fn head_split(
     if compounds.is_empty() {
         return None;
     }
-    let keep = classes.get_or_init(|| HeadClasses::build(g)).keep(&compounds)?;
+    let keep = classes
+        .get_or_init(|| HeadClasses::build(g))
+        .keep(&compounds)?;
     let mut compound = MarkSpec::default();
     let mut other = mark.clone();
     for &r in &compounds {

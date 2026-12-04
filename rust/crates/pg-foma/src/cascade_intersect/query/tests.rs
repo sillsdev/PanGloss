@@ -1435,8 +1435,7 @@ mod head_classes {
 
     #[test]
     fn an_exocentric_out_feeds_a_second_compound_rule() {
-        // Every root holds A=y. The first rule needs A=x of its head, the second needs A=y and writes A=x:
-        // a compound of the second rule can itself head the first.
+        // Roots hold A=y; the second rule needs A=y and writes A=x, which the first needs.
         let (mut g, _) = setup(false, false);
         let a = FeatId((g.syn_features.features.len() - 1) as u16);
         let (x, y) = (fs_of(&mut g, a, 1), fs_of(&mut g, a, 2));

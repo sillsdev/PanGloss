@@ -1,6 +1,4 @@
-//! #832's soundness sweep: on every conformance grammar with compounding rules, the compound-rule query run on the head-restricted stack answers `no` to no word HermitCrab parses as a compound.
-//!
-//! The summary (marks on the full stack and on the restricted one, per grammar) goes to `PANGLOSS_HEAD_SWEEP_SUMMARY`, else the test tmp dir.
+//! #832 sweep: on conformance grammars with compounds, the head-restricted compound query answers no to no HC compound word.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -123,9 +121,7 @@ fn the_head_restricted_compound_query_loses_no_compound_reading() {
             };
             restricted_grammars += u64::from(restricted.is_some());
             let maybe = |a: &[QueryAnswer]| {
-                a.iter()
-                    .filter(|a| matches!(a, QueryAnswer::Maybe))
-                    .count() as u64
+                a.iter().filter(|a| matches!(a, QueryAnswer::Maybe)).count() as u64
             };
             let compounds = words.iter().filter(|w| w.2).count() as u64;
             for ((word, _, compound), a) in words.iter().zip(&after) {
