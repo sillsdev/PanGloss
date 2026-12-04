@@ -4,7 +4,6 @@ use super::{
 };
 use std::fs;
 use std::process::Command;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 mod partials;
 
@@ -51,14 +50,7 @@ pub(crate) const MINI_GRAMMAR_XML: &str = r#"<?xml version="1.0" encoding="utf-8
 
 /// A fresh, collision-free scratch directory per test, since tests in one binary run concurrently by default.
 fn scratch_dir(tag: &str) -> std::path::PathBuf {
-    static COUNTER: AtomicU32 = AtomicU32::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "pangloss-cli-test-{tag}-{}-{n}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&dir).expect("create scratch dir");
-    dir
+    crate::test_scratch::dir(&format!("pangloss-cli-test-{tag}"))
 }
 
 #[test]

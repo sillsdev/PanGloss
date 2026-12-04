@@ -37,7 +37,29 @@ fn required_capability() -> bool {
     )
 }
 
-fn temporary_directory(label: &str) -> PathBuf {
+/// A test directory removed when it drops, so a failed assertion leaves nothing in the temp dir (#793).
+struct TestDirectory(PathBuf);
+
+impl std::ops::Deref for TestDirectory {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for TestDirectory {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TestDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn temporary_directory(label: &str) -> TestDirectory {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock after epoch")
@@ -47,7 +69,7 @@ fn temporary_directory(label: &str) -> PathBuf {
         std::process::id()
     ));
     fs::create_dir_all(&path).expect("create test directory");
-    path
+    TestDirectory(path)
 }
 
 fn encoded(value: &OsStr) -> String {
@@ -681,7 +703,7 @@ fn launch_options_set_child_current_directory_with_spaces_and_unicode() {
     let directory = temporary_directory("cwd Unicode 漢字");
     let args = [OsString::from("cwd")];
     let Some((exit, stdout, stderr)) =
-        run_clean_child(&args, &LaunchOptions::new().current_dir(&directory))
+        run_clean_child(&args, &LaunchOptions::new().current_dir(&*directory))
     else {
         return;
     };
@@ -707,7 +729,7 @@ fn launch_options_follow_symlinked_current_directory() {
     std::os::unix::fs::symlink(&target, &link).expect("create cwd symlink");
     let _cleanup = SymlinkCwdCleanup {
         link: link.clone(),
-        target: target.clone(),
+        target: target.to_path_buf(),
     };
     let args = [OsString::from("cwd")];
     let Some((exit, stdout, stderr)) =

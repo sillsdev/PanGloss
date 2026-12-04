@@ -72,7 +72,8 @@ fn optimize(tag: &str, extra: &[String]) -> Run {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let root = std::env::temp_dir().join(format!("pangloss-recipe-continuation-{tag}-{stamp}"));
+    let root =
+        crate::scratch_support::root().join(format!("pangloss-recipe-continuation-{tag}-{stamp}"));
     let out = root.join("out");
     let words = root.join("words.txt");
     fs::create_dir_all(&root).unwrap();

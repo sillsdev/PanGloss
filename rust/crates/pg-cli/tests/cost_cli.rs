@@ -3,7 +3,6 @@
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicU32, Ordering};
 
 const BIN: &str = env!("CARGO_BIN_EXE_pangloss");
 const WORDS: &str = "milu\nmilusi\nzzz\n";
@@ -14,14 +13,7 @@ fn grammar() -> PathBuf {
 }
 
 fn scratch(tag: &str) -> PathBuf {
-    static COUNTER: AtomicU32 = AtomicU32::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "pangloss-cost-cli-{tag}-{}-{}",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    crate::scratch_support::dir(&format!("pangloss-cost-cli-{tag}"))
 }
 
 fn pangloss(args: &[&str]) -> Output {
@@ -535,7 +527,7 @@ mod calibrate {
 // `readings-histogram` (#396).
 
 fn readings_tsv(tag: &str) -> std::path::PathBuf {
-    let path = std::env::temp_dir().join(format!("pangloss-rh-{tag}-{}.tsv", std::process::id()));
+    let path = crate::scratch_support::file("pangloss-rh", &format!("{tag}.tsv"));
     std::fs::write(
         &path,
         "0\ta\t1\tok\t-\n1\tb\t1\tok\tm|x\n2\tc\t1\tok\tm|x;n|y\n3\td\t1\tok\tm|x\n4\te\t1\tCAP\tm|x\n",
@@ -589,7 +581,7 @@ fn grammar_reports_kinds_and_how_extra_readings_differ() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let grammar =
         root.join("conformance-staging/edge-cases/unordered-independent-affix-sites/grammar.xml");
-    let tsv = std::env::temp_dir().join(format!("pangloss-rh-obj-{}.tsv", std::process::id()));
+    let tsv = crate::scratch_support::file("pangloss-rh-obj", "readings.tsv");
     std::fs::write(
         &tsv,
         "0\tw\t1\tok\troot+m0|a;root+m0|a\n1\tqa\t1\tok\troot+m0|qa;root+m1|qa\n2\tx\t1\tok\troot|r\n3\ty\t1\tok\tzzzz|zzzz\n",
@@ -656,7 +648,7 @@ fn guessed_rows_name_a_guessed_root_and_the_baseline_is_the_sorted_first() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let grammar =
         root.join("conformance-staging/edge-cases/unordered-independent-affix-sites/grammar.xml");
-    let tsv = std::env::temp_dir().join(format!("pangloss-rh-guess-{}.tsv", std::process::id()));
+    let tsv = crate::scratch_support::file("pangloss-rh-guess", "readings.tsv");
     std::fs::write(
         &tsv,
         "0\tg\t1\tok\tgtext+m0|g;gtext+m1|g\ttrue\n1\th\t1\tok\thtext|h\tfalse\n2\tw\t1\tok\troot+m0|a;root+m0|a\tfalse\n",

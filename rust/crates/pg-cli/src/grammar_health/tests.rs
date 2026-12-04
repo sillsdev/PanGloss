@@ -137,7 +137,7 @@ fn json_is_versioned_by_default() {
 
 #[test]
 fn command_emits_versioned_json_by_default() {
-    let grammar_path = std::env::temp_dir().join(format!(
+    let grammar_path = crate::test_scratch::root().join(format!(
         "pangloss-grammar-health-{}-input.xml",
         std::process::id()
     ));
@@ -189,7 +189,7 @@ fn command_includes_import_warnings_and_infers_fwdata_project() {
         "guid=\"00000000-0000-0000-0000-0000000000ff\"",
         "guid=\"00000000-0000-0000-0000-000000000017\"",
     );
-    let scratch = std::env::temp_dir().join(format!(
+    let scratch = crate::test_scratch::root().join(format!(
         "pangloss-grammar-health-import-{}",
         std::process::id()
     ));
@@ -385,7 +385,7 @@ fn run_stored_analysis_health_at(
     limits: crate::stored_analysis_health::Limits,
     extra_args: &[&str],
 ) -> serde_json::Value {
-    let scratch = std::env::temp_dir().join(format!(
+    let scratch = crate::test_scratch::root().join(format!(
         "pangloss-stored-analysis-{label}-{}-{}",
         std::process::id(),
         STORED_ANALYSIS_TEST_ID.fetch_add(1, Ordering::Relaxed),
@@ -419,7 +419,7 @@ fn run_stored_analysis_health_with_synthesis_cap(
     analyses: &[StoredAnalysisFixture],
     work_cap: usize,
 ) -> Vec<pg_grammar::grammar_health::GrammarHealthDiagnostic> {
-    let scratch = std::env::temp_dir().join(format!(
+    let scratch = crate::test_scratch::root().join(format!(
         "pangloss-stored-analysis-cap-{}-{}",
         std::process::id(),
         STORED_ANALYSIS_TEST_ID.fetch_add(1, Ordering::Relaxed),
@@ -456,7 +456,7 @@ fn compare_stored_analyses_at(
     work_budget: Option<usize>,
     thread_counts: &[usize],
 ) -> Vec<Result<Vec<pg_grammar::grammar_health::GrammarHealthDiagnostic>, String>> {
-    let scratch = std::env::temp_dir().join(format!(
+    let scratch = crate::test_scratch::root().join(format!(
         "pangloss-stored-analysis-threads-{}-{}",
         std::process::id(),
         STORED_ANALYSIS_TEST_ID.fetch_add(1, Ordering::Relaxed),
@@ -1036,7 +1036,7 @@ fn stored_analysis_naming_a_merged_msa_matches_its_representatives_parse() {
         msa: "00000000-0000-0000-0000-000000000042",
         expected_surface: "kat",
     }];
-    let scratch = std::env::temp_dir().join(format!(
+    let scratch = crate::test_scratch::root().join(format!(
         "pangloss-stored-analysis-merged-{}-{}",
         std::process::id(),
         STORED_ANALYSIS_TEST_ID.fetch_add(1, Ordering::Relaxed),

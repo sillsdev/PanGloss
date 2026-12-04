@@ -22,10 +22,11 @@ fn locate_projector_exe_env_override_refuses_a_missing_path() {
 
 #[test]
 fn identical_files_compare_equal_without_any_canonicalization() {
-    let dir = std::env::temp_dir().join(format!(
-        "pg-xample-oracle-cmp-identical-{}",
-        std::process::id()
-    ));
+    let scratch = tempfile::Builder::new()
+        .prefix("pg-xample-oracle-cmp-identical-")
+        .tempdir()
+        .unwrap();
+    let dir = scratch.path().to_path_buf();
     let base = dir.join("base");
     let clone = dir.join("clone");
     std::fs::create_dir_all(&base).unwrap();
@@ -38,7 +39,6 @@ fn identical_files_compare_equal_without_any_canonicalization() {
     std::fs::write(clone.join("MPBaselex.txt"), "\\lx 7\n").unwrap();
     xample_files_equivalent_ignoring_hvo_renumbering(&base, &clone, "MPBase")
         .expect("byte-identical files must compare equal");
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 // Writes a byte-identical adctl/gram/lex triplet into both dirs; the caller overwrites whichever one it means to perturb.
@@ -52,10 +52,11 @@ fn write_matching_triplet(base: &Path, clone: &Path, database: &str) {
 
 #[test]
 fn hvo_renumbered_files_compare_equal_after_canonicalization() {
-    let dir = std::env::temp_dir().join(format!(
-        "pg-xample-oracle-cmp-hvocanon-{}",
-        std::process::id()
-    ));
+    let scratch = tempfile::Builder::new()
+        .prefix("pg-xample-oracle-cmp-hvocanon-")
+        .tempdir()
+        .unwrap();
+    let dir = scratch.path().to_path_buf();
     let base = dir.join("base");
     let clone = dir.join("clone");
     std::fs::create_dir_all(&base).unwrap();
@@ -74,16 +75,16 @@ fn hvo_renumbered_files_compare_equal_after_canonicalization() {
     .unwrap();
     xample_files_equivalent_ignoring_hvo_renumbering(&base, &clone, "MPBase")
         .expect("a file differing only by a consistent hvo renumbering must compare equal after canonicalization");
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
 fn a_corrupted_cap_is_still_caught_after_canonicalization() {
     // Falsification: an over-broad raw-\d+ blind would also erase this real \maxp regression.
-    let dir = std::env::temp_dir().join(format!(
-        "pg-xample-oracle-cmp-corrupt-{}",
-        std::process::id()
-    ));
+    let scratch = tempfile::Builder::new()
+        .prefix("pg-xample-oracle-cmp-corrupt-")
+        .tempdir()
+        .unwrap();
+    let dir = scratch.path().to_path_buf();
     let base = dir.join("base");
     let clone = dir.join("clone");
     std::fs::create_dir_all(&base).unwrap();
@@ -104,10 +105,11 @@ fn a_corrupted_cap_is_still_caught_after_canonicalization() {
 // A wrong-category assignment, not a renumbering: RootPOS/rootCat still resolve to index 0, the corrupted \wc value is a brand-new one.
 #[test]
 fn wc_field_corruption_is_caught() {
-    let dir = std::env::temp_dir().join(format!(
-        "pg-xample-oracle-cmp-wc-corrupt-{}",
-        std::process::id()
-    ));
+    let scratch = tempfile::Builder::new()
+        .prefix("pg-xample-oracle-cmp-wc-corrupt-")
+        .tempdir()
+        .unwrap();
+    let dir = scratch.path().to_path_buf();
     let base = dir.join("base");
     let clone = dir.join("clone");
     std::fs::create_dir_all(&base).unwrap();
@@ -139,10 +141,11 @@ fn wc_field_corruption_is_caught() {
 // A mis-wired reference at the same slot index, not a renumbering.
 #[test]
 fn paren_slot_corruption_is_caught() {
-    let dir = std::env::temp_dir().join(format!(
-        "pg-xample-oracle-cmp-paren-corrupt-{}",
-        std::process::id()
-    ));
+    let scratch = tempfile::Builder::new()
+        .prefix("pg-xample-oracle-cmp-paren-corrupt-")
+        .tempdir()
+        .unwrap();
+    let dir = scratch.path().to_path_buf();
     let base = dir.join("base");
     let clone = dir.join("clone");
     std::fs::create_dir_all(&base).unwrap();
@@ -201,10 +204,11 @@ fn hvo_identifier_prefixes_match_build_ps1_verbatim() {
 
 #[test]
 fn missing_file_is_reported_not_silently_ignored() {
-    let dir = std::env::temp_dir().join(format!(
-        "pg-xample-oracle-cmp-missing-{}",
-        std::process::id()
-    ));
+    let scratch = tempfile::Builder::new()
+        .prefix("pg-xample-oracle-cmp-missing-")
+        .tempdir()
+        .unwrap();
+    let dir = scratch.path().to_path_buf();
     let base = dir.join("base");
     let clone = dir.join("clone");
     std::fs::create_dir_all(&base).unwrap();
@@ -214,5 +218,4 @@ fn missing_file_is_reported_not_silently_ignored() {
     let mismatches = xample_files_equivalent_ignoring_hvo_renumbering(&base, &clone, "MPBase")
         .expect_err("a missing clone file must be reported, never silently skipped");
     assert!(mismatches.iter().any(|m| m.file_name == "MPBaseadctl.txt"));
-    std::fs::remove_dir_all(&dir).ok();
 }

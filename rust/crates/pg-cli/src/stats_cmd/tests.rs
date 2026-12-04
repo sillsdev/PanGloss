@@ -7,7 +7,6 @@ fn render_narrow_self_totals(
 }
 use super::*;
 use std::fs;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
 #[test]
@@ -209,16 +208,7 @@ fn batch_rechecks_search_budget_before_appending() {
 }
 
 fn scratch_dir(tag: &str) -> PathBuf {
-    static COUNTER: AtomicU32 = AtomicU32::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "pangloss-stats-cmd-test-{tag}-{}-{n}",
-        std::process::id()
-    ));
-    // Windows reuses pids, so a previous run's cache can still sit here and reopen with its engine.
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("create scratch dir");
-    dir
+    crate::test_scratch::dir(&format!("pangloss-stats-cmd-test-{tag}"))
 }
 
 /// Drives `run_stats` directly rather than scraping its source for matching literals.

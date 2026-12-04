@@ -300,7 +300,8 @@ mod tests {
     use super::*;
 
     fn temp_file(name: &str, text: &str) -> String {
-        let path = std::env::temp_dir().join(format!("pg-calibrate-{}-{name}", std::process::id()));
+        let path =
+            crate::test_scratch::root().join(format!("pg-calibrate-{}-{name}", std::process::id()));
         fs::write(&path, text).unwrap();
         path.to_string_lossy().into_owned()
     }

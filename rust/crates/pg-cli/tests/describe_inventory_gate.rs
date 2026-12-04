@@ -531,7 +531,7 @@ fn every_json_document_carries_schema_and_schema_version() {
     let kat = kat_snapshot();
     let kat = kat.as_os_str();
     let os = |s: &'static str| std::ffi::OsStr::new(s);
-    let dir = std::env::temp_dir().join(format!("pg-envelope-{}", std::process::id()));
+    let dir = crate::scratch_support::root().join(format!("pg-envelope-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let facts = dir.join("facts.sqlite");
     let context = dir.join("context.json");

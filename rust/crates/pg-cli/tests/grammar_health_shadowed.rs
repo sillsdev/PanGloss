@@ -15,7 +15,7 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn health(project: &PathBuf, extra: &[&str]) -> (Value, std::process::Output) {
-    let out = std::env::temp_dir().join(format!(
+    let out = crate::scratch_support::root().join(format!(
         "pangloss-shadowed-cli-{}-{}.json",
         std::process::id(),
         extra.join("")

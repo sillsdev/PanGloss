@@ -290,7 +290,7 @@ fn serve_reports_a_fatal_with_the_shared_codes() {
 
 /// Every command, with a failure case per class it can produce: `(args, exit, code or "" when no document)`.
 fn observed_failures() -> Vec<(&'static str, Vec<String>, i32, &'static str)> {
-    let dir = tempfile::tempdir().unwrap().keep();
+    let dir = crate::scratch_support::dir("error-documents-observed");
     let rows = dir.join("rows.tsv");
     fs::write(&rows, "0\tkat\tx\tok\tkat\n").unwrap();
     let rows = rows.to_str().unwrap().to_string();

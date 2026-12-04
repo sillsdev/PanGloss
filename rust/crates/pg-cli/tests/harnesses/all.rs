@@ -51,6 +51,8 @@ mod recipe_optimize_continuation;
 mod result_cache_cli;
 #[path = "../rule_costs_cli.rs"]
 mod rule_costs_cli;
+#[path = "../scratch_support.rs"]
+mod scratch_support;
 #[cfg(feature = "foma-tools")]
 #[path = "../screen_affected_mutation.rs"]
 mod screen_affected_mutation;

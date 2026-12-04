@@ -434,15 +434,7 @@ fn cli_reports_successful_inference_without_polluting_parse_stdout() {
     }
     let inferred = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
     assert_eq!(inferred.substrate.inferred_segments.len(), 1);
-    let directory = std::env::temp_dir().join(format!(
-        "pangloss-inference-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = crate::scratch_support::dir("pangloss-inference");
     let path = directory.join("grammar.json");
     std::fs::write(&path, snapshot.to_json()).unwrap();
     let run = || {
@@ -498,15 +490,7 @@ fn cli_reports_provisional_boundary_info_without_polluting_parse_stdout() {
         DiagnosticLevel::Info
     );
     assert_eq!(inferred.substrate.inferred_boundaries.len(), 1);
-    let directory = std::env::temp_dir().join(format!(
-        "pangloss-boundary-inference-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = crate::scratch_support::dir("pangloss-boundary-inference");
     let path = directory.join("grammar.json");
     std::fs::write(&path, snapshot.to_json()).unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_pangloss"))
@@ -534,15 +518,7 @@ fn cli_reports_provisional_boundary_info_without_polluting_parse_stdout() {
 fn cli_plain_and_ordinary_trace_report_owner_completion_status() {
     let snapshot = base_snapshot();
     let grammar = compile(&snapshot);
-    let directory = std::env::temp_dir().join(format!(
-        "pangloss-completion-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = crate::scratch_support::dir("pangloss-completion");
     let grammar_path = directory.join("grammar.json");
     let trace_path = directory.join("trace.json");
     std::fs::write(&grammar_path, snapshot.to_json()).unwrap();

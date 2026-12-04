@@ -1,8 +1,5 @@
 use std::fs;
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static NEXT_CASE: AtomicUsize = AtomicUsize::new(0);
 
 const REQUEST: &str = r#"{
   "schemaVersion": 1,
@@ -87,13 +84,7 @@ const MINI_HC_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 "#;
 
 fn scratch_dir() -> std::path::PathBuf {
-    let case = NEXT_CASE.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "pangloss-authored-generate-{}-{case}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&dir).expect("create temporary fixture directory");
-    dir
+    crate::scratch_support::dir("pangloss-authored-generate")
 }
 
 #[test]
