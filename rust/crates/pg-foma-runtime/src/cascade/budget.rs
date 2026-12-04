@@ -49,6 +49,7 @@ pub const ID_LIMIT: u64 = u32::MAX as u64 - 1;
 const MIB: u64 = 1 << 20;
 
 /// Per-word limits of the main pass (S.8 table, one column per edit limit).
+/// A step is one unit a layer call reports plus one per way down combined into a move (#765).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WordBudget {
     pub states: u64,
@@ -170,8 +171,12 @@ impl WordMeter {
             return Err(CascadeStop::ProductBytes);
         }
         self.held += n;
-        self.peak = self.peak.max(self.bytes.saturating_add(self.held));
+        self.note_peak();
         Ok(())
+    }
+
+    fn note_peak(&mut self) {
+        self.peak = self.peak.max(self.bytes.saturating_add(self.held));
     }
 
     /// Every held byte is free again.
@@ -193,6 +198,7 @@ impl WordMeter {
             return Err(CascadeStop::ProductBytes);
         }
         self.bytes += n;
+        self.note_peak();
         Ok(())
     }
 
@@ -211,6 +217,7 @@ impl WordMeter {
         }
         self.states += 1;
         self.bytes += bytes;
+        self.note_peak();
         Ok(())
     }
 
@@ -228,6 +235,7 @@ impl WordMeter {
         }
         self.arcs += 1;
         self.bytes += ARC_BYTES;
+        self.note_peak();
         Ok(())
     }
 }

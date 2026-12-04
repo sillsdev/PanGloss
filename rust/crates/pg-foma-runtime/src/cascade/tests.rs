@@ -831,6 +831,37 @@ fn chains_through_fanning_layers_are_walked_once_per_layer_and_token() {
         "steps without a pre-pass {}",
         report.steps
     );
+    // reported bytes are the least limit that fits, counting bytes charged while ways are held
+    for none in [false, true] {
+        let plan = |r: &mut Request| {
+            if none {
+                r.prepass = PrepassPlan::none();
+            }
+        };
+        let bytes = f.run(&[0], plan).report().bytes;
+        let fits = f.run(&[0], |r| {
+            plan(r);
+            r.budget.bytes = bytes;
+        });
+        assert!(
+            matches!(fits, Outcome::Complete { .. }),
+            "no pre-pass {none}: {fits:?}"
+        );
+        let short = f.run(&[0], |r| {
+            plan(r);
+            r.budget.bytes = bytes - 1;
+        });
+        assert!(
+            matches!(
+                short,
+                Outcome::Incomplete {
+                    stop: CascadeStop::ProductBytes,
+                    ..
+                }
+            ),
+            "no pre-pass {none}: {short:?}"
+        );
+    }
 }
 
 /// Layer tables also store one arc with the union of the tags of identical arcs.
