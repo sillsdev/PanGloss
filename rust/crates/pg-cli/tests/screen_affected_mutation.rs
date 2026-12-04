@@ -811,17 +811,29 @@ fn class_in_process_output_setup(s: &mut Value) {
     push_entry(s, e);
 }
 
-/// The class a process inserts moves from `a` to `d`: `daa` stops parsing and `dad` starts.
+/// The `rhs` arm of `affix_allomorph_hits` cannot be driven by a mutation: a process that inserts a class member makes the screen refuse every word for the class query (`construct.class-modify-without-feature-lanes`), so no edit reaches the holder mark and the answer stays `undecided` before and after. The test pins that refusal; if the screen learns to model the insertion, this fails and a mutation case replaces it.
 #[test]
-fn a_natural_class_in_an_affix_process_output_is_marked_before_the_edit() {
-    check_marked_before(&Case {
+fn a_natural_class_in_an_affix_process_output_is_refused_so_no_mutation_reaches_its_holder() {
+    let case = Case {
         name: "class-in-process-output",
         kind: "natural-class",
         id: g(CLASS_V),
         setup: class_in_process_output_setup,
         edit: |s| natural_class_phonemes(s, 0x1b),
         words: &["daa", "dad", "da"],
-    });
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut snapshot = base_snapshot(dir.path(), case.kind, case.name);
+    (case.setup)(&mut snapshot);
+    assert_keys_survive(&case, "before", &snapshot);
+    let run = run(dir.path(), "before", &snapshot, &case);
+    for row in &run.rows {
+        assert_eq!(row["queries"]["q"], "undecided", "{row}");
+        assert_eq!(
+            row["queryReasons"]["q"], "construct.class-modify-without-feature-lanes",
+            "{row}"
+        );
+    }
 }
 
 /// The exception feature `F` registered, and nothing yet holding it.
@@ -900,7 +912,7 @@ fn stem_name_setup(s: &mut Value) {
 /// A syntactic feature that only a stem name's region mentions: the entry that carries the stem name and the rule that requires it are its holders.
 #[test]
 fn a_syntactic_feature_a_stem_name_region_names_is_marked_before_the_edit() {
-    check_marked_before(&Case {
+    let (a, _) = check_marked_before(&Case {
         name: "stem-name-region",
         kind: "feature",
         id: g(SINGULAR),
@@ -908,4 +920,8 @@ fn a_syntactic_feature_a_stem_name_region_names_is_marked_before_the_edit() {
         edit: drop_singular,
         words: &["ba", "baa", "da"],
     });
+    // the stem that carries the name always stands beside the rule that requires it, so the rule holder never changes a word's mark; only the expansion shows it
+    let expands = &a.summary["queries"]["q"]["expands"];
+    assert_eq!(expands["rules"], 1, "{expands}");
+    assert_eq!(expands["roots"], 1, "{expands}");
 }
