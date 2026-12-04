@@ -1039,6 +1039,23 @@ function Resolve-TargetDir {
     return $target
 }
 
+function Use-Mold {
+    <#
+      .DESCRIPTION
+        On Linux, link with mold when `mold` is on PATH: points cargo's x86_64-unknown-linux-gnu linker at
+        rust/tools/cc-mold (the same wrapper CI uses). Silent no-op without mold, off Linux, or when a linker was
+        already chosen (CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER). Never touches .cargo/config.toml, so machines
+        without mold build as before. Returns $true when it set the linker.
+    #>
+    if ($global:PanGlossPlatformAdapter.Platform -ne 'Linux') { return $false }
+    if ($env:CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER) { return $false }
+    if (-not (Get-Command mold -ErrorAction SilentlyContinue)) { return $false }
+    $wrapper = Join-Path $PSScriptRoot 'cc-mold'
+    if (-not (Test-Path -LiteralPath $wrapper)) { return $false }
+    $env:CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER = $wrapper
+    return $true
+}
+
 function Use-Sccache {
     param([scriptblock]$CommandResolver, [scriptblock]$DirectoryCreator)
     if ($global:PanGlossPlatformAdapter.Platform -eq 'Linux') {

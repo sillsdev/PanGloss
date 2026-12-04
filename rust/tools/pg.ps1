@@ -507,6 +507,7 @@ $sccacheOff = $NoSccache -or ($env:PANGLOSS_SCCACHE -eq 'off')
 if ($sccacheOff -and -not $NoSccache) {
     Write-Host '[pg] PANGLOSS_SCCACHE=off: building without sccache on purpose.' -ForegroundColor Yellow
 }
+[void](Use-Mold)
 $sccacheOnPath = [bool](Get-Command sccache -ErrorAction SilentlyContinue)
 $sccacheBlocker = if ($sccacheOff) { $null } else { Get-SccacheBlocker -TargetDir $targetDir -Installed $sccacheOnPath }
 if (-not $sccacheBlocker) {
