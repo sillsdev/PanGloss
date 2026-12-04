@@ -20,6 +20,11 @@ $script:Git = @('-c', 'user.email=test@example.com', '-c', 'user.name=test')
 $script:SavedOverride = $env:HC_CONFORMANCE_SUITE
 $env:HC_CONFORMANCE_SUITE = $null
 $script:RealUrl = $script:ConformanceSuiteUrl
+# The per-user mirror lives under the cache home: keep every test's mirror out of the real one.
+$script:SavedCacheHome = $env:XDG_CACHE_HOME
+$script:SavedMirrorSwitch = $env:PANGLOSS_CONFORMANCE_MIRROR
+$env:XDG_CACHE_HOME = New-TestTempDir -Prefix 'pg-suite-cache'
+$env:PANGLOSS_CONFORMANCE_MIRROR = $null
 
 function New-SuiteSourceRepo {
     # A stand-in for the suite: one commit holding constructs.txt; returns the repo and its first commit.
@@ -211,6 +216,82 @@ Test-Case 'a missing pin file and a conformance/ that is not a clone both fail w
     Assert-True ($r2.Detail -match 'not a git clone') $r2.Detail
 }
 
+# --- The per-user mirror ---
+
+Test-Case 'a second worktree is cloned from the mirror without touching the remote, at exactly the pin' {
+    $source = New-SuiteSourceRepo
+    $pin = (git -C $source rev-parse HEAD).Trim()
+    $script:ConformanceSuiteUrl = $source
+    $first = New-PinnedRepoRoot -Pin $pin
+    Assert-True (Sync-ConformanceSuite -RepoRoot $first).Ok
+    Assert-True (Test-Path -LiteralPath (Get-ConformanceMirrorPath)) 'the first clone creates the mirror'
+    Remove-Item -LiteralPath $source -Recurse -Force
+    $second = New-PinnedRepoRoot -Pin $pin
+    $r = Sync-ConformanceSuite -RepoRoot $second
+    Assert-True $r.Ok "mirror clone failed: $($r.Detail)"
+    Assert-True ($r.Detail -match 'mirror') $r.Detail
+    Assert-Equal $pin ((git -C (Join-Path $second 'conformance') rev-parse HEAD).Trim())
+    Assert-Equal $source ((git -C (Join-Path $second 'conformance') remote get-url origin).Trim()) 'origin points at the real remote, not the mirror'
+    Assert-Equal 0 @(Get-ChildItem -Path $second -Filter '.conformance-clone-*' -Force).Count
+}
+
+Test-Case 'a deleted mirror falls back to a plain clone and is rebuilt' {
+    $source = New-SuiteSourceRepo
+    $pin = (git -C $source rev-parse HEAD).Trim()
+    $script:ConformanceSuiteUrl = $source
+    Assert-True (Sync-ConformanceSuite -RepoRoot (New-PinnedRepoRoot -Pin $pin)).Ok
+    Remove-Item -LiteralPath (Get-ConformanceMirrorPath) -Recurse -Force
+    $root = New-PinnedRepoRoot -Pin $pin
+    $r = Sync-ConformanceSuite -RepoRoot $root
+    Assert-True $r.Ok $r.Detail
+    Assert-Equal $pin ((git -C (Join-Path $root 'conformance') rev-parse HEAD).Trim())
+    Assert-True (Test-Path -LiteralPath (Get-ConformanceMirrorPath)) 'the mirror is recreated'
+}
+
+Test-Case 'a corrupt mirror is replaced, and the remote being gone as well still fails closed' {
+    $source = New-SuiteSourceRepo
+    $pin = (git -C $source rev-parse HEAD).Trim()
+    $script:ConformanceSuiteUrl = $source
+    $mirror = Get-ConformanceMirrorPath
+    New-Item -ItemType Directory -Force -Path $mirror | Out-Null
+    Set-Content -Path (Join-Path $mirror 'HEAD') -Value 'garbage'
+    $root = New-PinnedRepoRoot -Pin $pin
+    $r = Sync-ConformanceSuite -RepoRoot $root
+    Assert-True $r.Ok $r.Detail
+    Assert-Equal $pin ((git -C (Join-Path $root 'conformance') rev-parse HEAD).Trim())
+    Remove-Item -LiteralPath $mirror -Recurse -Force
+    Remove-Item -LiteralPath $source -Recurse -Force
+    Assert-False (Sync-ConformanceSuite -RepoRoot (New-PinnedRepoRoot -Pin $pin)).Ok 'no mirror and no remote fails'
+}
+
+Test-Case 'a pin newer than the mirror is fetched into the mirror once' {
+    $source = New-SuiteSourceRepo
+    $pin1 = (git -C $source rev-parse HEAD).Trim()
+    $script:ConformanceSuiteUrl = $source
+    Assert-True (Sync-ConformanceSuite -RepoRoot (New-PinnedRepoRoot -Pin $pin1)).Ok
+    $pin2 = Add-SourceCommit -Source $source -Text two
+    $root = New-PinnedRepoRoot -Pin $pin2
+    $r = Sync-ConformanceSuite -RepoRoot $root
+    Assert-True $r.Ok $r.Detail
+    Assert-Equal $pin2 ((git -C (Join-Path $root 'conformance') rev-parse HEAD).Trim())
+    & git -C (Get-ConformanceMirrorPath) cat-file -e "$pin2^{commit}"
+    Assert-Equal 0 $LASTEXITCODE 'the mirror now holds the new pin'
+}
+
+Test-Case 'PANGLOSS_CONFORMANCE_MIRROR=off neither reads nor creates a mirror' {
+    $source = New-SuiteSourceRepo
+    $pin = (git -C $source rev-parse HEAD).Trim()
+    $script:ConformanceSuiteUrl = $source
+    $env:PANGLOSS_CONFORMANCE_MIRROR = 'off'
+    try {
+        Assert-True ($null -eq (Get-ConformanceMirrorPath))
+        $root = New-PinnedRepoRoot -Pin $pin
+        $r = Sync-ConformanceSuite -RepoRoot $root
+        Assert-True $r.Ok $r.Detail
+        Assert-False ($r.Detail -match 'mirror') $r.Detail
+    } finally { $env:PANGLOSS_CONFORMANCE_MIRROR = $null }
+}
+
 # --- The local-copy override ---
 
 Test-Case 'HC_CONFORMANCE_SUITE uses the directory as is and skips the pin' {
@@ -245,4 +326,6 @@ Test-Case 'conformance.ps1 exits 0 for a good override and 18 for a bad one' {
 
 $script:ConformanceSuiteUrl = $script:RealUrl
 $env:HC_CONFORMANCE_SUITE = $script:SavedOverride
+$env:XDG_CACHE_HOME = $script:SavedCacheHome
+$env:PANGLOSS_CONFORMANCE_MIRROR = $script:SavedMirrorSwitch
 Write-TestSummary
