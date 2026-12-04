@@ -465,23 +465,23 @@ if ($targetDir) { $env:CARGO_TARGET_DIR = $targetDir }
 $repoId = Get-RepoIdentity -RepoRoot $repoRoot
 
 # Warm path (_warm.ps1): a stamp holds gate verdicts only, never a test result; the runner always runs.
-$warmEligible = $IsLinux -and -not $inCi -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootstrap -and -not $Affected -and $env:PANGLOSS_WARM -ne 'off' -and (Get-Command stile -ErrorAction SilentlyContinue)
+$warmEligible = $IsLinux -and -not $inCi -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootstrap -and -not $Affected -and $env:PANGLOSS_WARM -ne 'off' -and $env:PANGLOSS_FRESH_PROBE -ne 'off' -and (Get-Command stile -ErrorAction SilentlyContinue)
 $warmProfile = if ($DebugProfile) { 'debug' } else { $script:TestOptProfile }
 $warmTargetDir = if ($targetDir) { $targetDir } else { Join-Path $rustRoot 'target' }
-function Get-PgWarmKey {
-    $rustcId = (@(& rustc -vV 2>$null) -join '|')
-    Get-WarmTreeKey -RepoRoot $repoRoot -Parts @("mode=$Mode", "profile=$warmProfile", "package=$Package", "target=$TestTarget", "debug=$DebugProfile", "nonextest=$NoNextest",
-        "extra=$($ExtraArgs -join ' ')", "rustc=$rustcId", "rustflags=$env:RUSTFLAGS|$env:CARGO_ENCODED_RUSTFLAGS|$env:PANGLOSS_EXTRA_ARGS", "root=$repoRoot")
-}
 $warmHit = $false
+$warmKey = $null
 if ($warmEligible) {
+    $warmKey = Get-WarmTreeKey -RepoRoot $repoRoot -Parts @("mode=$Mode", "profile=$warmProfile", "package=$Package", "target=$TestTarget", "debug=$DebugProfile", "nonextest=$NoNextest",
+        "extra=$($ExtraArgs -join ' ')", (Get-WarmToolchainId -RustRoot $rustRoot), "root=$repoRoot")
     $warmWitness = Get-WarmWitness -TargetDir $warmTargetDir -Profile $warmProfile
-    if ($warmWitness) { $warmHit = Test-WarmStamp -Key (Get-PgWarmKey) -Witness $warmWitness }
+    if ($warmKey -and $warmWitness) { $warmHit = Test-WarmStamp -Key $warmKey -Witness $warmWitness -NewestInputTicks (Get-WarmNewestInputTicks -RepoRoot $repoRoot) }
 }
+# The key was taken before the gates ran, so an edit made during the run is never stamped.
 function Save-PgWarmStamp {
-    if (-not $warmEligible) { return }
+    param([int[]]$ExitCodes = @(0))
+    if (-not $warmEligible -or -not $warmKey) { return }
     $w = Get-WarmWitness -TargetDir $warmTargetDir -Profile $warmProfile
-    if ($w) { Write-WarmStamp -Key (Get-PgWarmKey) -Witness $w }
+    if ($w) { Write-WarmStampIfPassed -Key $warmKey -Witness $w -ExitCodes $ExitCodes }
 }
 
 function Test-BackendCardRegenerationScope {
@@ -1083,7 +1083,7 @@ if ($warmHit) {
 } elseif ($IsLinux -and -not $inCi -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootstrap -and (Get-Command stile -ErrorAction SilentlyContinue)) {
     $probeCommands = if ($Mode -eq 'check') { @(,$cargoArgs) } else { @(,$lintArgs; ,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) }
     $freshTree = Test-FreshBuildTree -Commands $probeCommands -WorkingDirectory $rustRoot
-    if ($freshTree) { $lintArgs = $null; Save-PgWarmStamp }
+    if ($freshTree) { $lintArgs = $null; Save-PgWarmStamp -ExitCodes @(0) }
 }
 # `run` still takes a slot, but its own pool; -Heavy opts a build-sized probe back into the build pool.
 # docs/research/build-resource-governance.md
@@ -1221,7 +1221,7 @@ try {
             Write-Host "[pg] cargo $($compileInvoke.CmdArgs -join ' ')  (compile only; the build slot is released before the tests run)" -ForegroundColor Cyan
             $code = Invoke-ManagedProcess @compileInvoke
             if ($code -eq 0) {
-                Save-PgWarmStamp
+                Save-PgWarmStamp -ExitCodes @($lintCode, $code)
                 Exit-ResourceSlot -Slot $sem
                 $sem = Enter-ResourceSlot -Pool 'run' -MaxConcurrent $runSlots -TimeoutSeconds $BuildSlotTimeoutSeconds
                 if (-not $sem) {
@@ -1235,7 +1235,7 @@ try {
         } else {
             $code = Invoke-ManagedProcess @invokeArgs
         }
-        if ($code -eq 0 -and $Mode -eq 'check' -and -not $freshTree) { Save-PgWarmStamp }
+        if ($Mode -eq 'check' -and -not $freshTree) { Save-PgWarmStamp -ExitCodes @($lintCode, $code) }
         # nextest does not run doctests; without this step they would silently stop being tested.
         if ($code -eq 0 -and $useNextest -and $Mode -eq 'test' -and -not $TestTarget) {
             $skipDoc = $false
