@@ -65,7 +65,7 @@ fn a_confirmed_sibling_has_its_own_terminal_witness() {
            </Allomorphs></LexicalEntry><LexicalEntry id="eKib" partOfSpeech="posV">"#,
     );
     let records = parse(&grammar, "kib", FULL);
-    let rejected = event(&records, "environment", "synthesis");
+    let rejected = event(&records, "environment_unmet", "synthesis");
     let paths = paths(&records);
     let accepted = paths.values().find(|p| p["outcome"] == "accepted").unwrap();
     assert_eq!(accepted["firstRejectEventId"], Value::Null);
@@ -138,7 +138,7 @@ fn discarded_duplicates_join_to_the_retained_paths() {
             path["mergedIntoPathId"],
             merge["operands"]["retainedPathId"]
         );
-        assert_eq!(path["firstRejectEventId"], Value::Null);
+        assert_eq!(path["firstRejectEventId"], merge["eventId"]);
     }
     assert_eq!(records[records.len() - 2]["search"]["outputCount"], 1);
 }

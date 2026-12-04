@@ -1177,7 +1177,8 @@
                     "applicable",
                     "finality",
                     "realizational",
-                    "pending_rules"
+                    "pending_rules",
+                    "final_policy"
                   ]
                 },
                 {
@@ -1273,6 +1274,83 @@
             "alternatives",
             "span",
             "polarity"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "environment_unmet"
+            },
+            "status": {
+              "enum": [
+                "captured",
+                "partial",
+                "unavailable"
+              ]
+            },
+            "span": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "start": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 18446744073709551615
+                    },
+                    "endExclusive": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 18446744073709551615
+                    },
+                    "unit": {
+                      "const": "interior_segment"
+                    }
+                  },
+                  "required": [
+                    "start",
+                    "endExclusive",
+                    "unit"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "unmet": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "environment": {
+                    "$ref": "#/$defs/objectRef"
+                  },
+                  "side": {
+                    "enum": [
+                      "left",
+                      "right",
+                      "both"
+                    ]
+                  }
+                },
+                "required": [
+                  "environment",
+                  "side"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "status",
+            "unmet",
+            "span"
           ],
           "additionalProperties": false
         },
@@ -2109,7 +2187,7 @@
           "const": "pangloss.diagnostic"
         },
         "schemaVersion": {
-          "const": 2
+          "const": 3
         },
         "operation": {
           "enum": [
@@ -2424,7 +2502,8 @@
             "accepted",
             "rejected",
             "merged",
-            "unresolved"
+            "observed",
+            "cut"
           ]
         },
         "outputId": {
@@ -2511,6 +2590,35 @@
             "projection"
           ],
           "additionalProperties": false
+        },
+        "route": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "names": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/objectRef"
+                  }
+                }
+              },
+              "required": [
+                "names",
+                "values"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -2526,7 +2634,8 @@
         "firstRejectEventId",
         "mergedIntoPathId",
         "mergeStatus",
-        "target"
+        "target",
+        "route"
       ],
       "additionalProperties": false
     },
@@ -2579,7 +2688,8 @@
           "enum": [
             "reject",
             "observe",
-            "apply"
+            "apply",
+            "cut"
           ]
         },
         "stage": {
@@ -2594,7 +2704,8 @@
             "validity",
             "surface",
             "merge",
-            "generation_seed"
+            "generation_seed",
+            "search"
           ]
         },
         "reason": {
@@ -2605,8 +2716,11 @@
             "applicable_templates_not_applied",
             "applied",
             "bound_root",
+            "budget",
+            "cut_unattributed",
             "disjunctive_allomorph",
             "environment",
+            "environment_unmet",
             "equivalent_history",
             "excluded_mpr_features",
             "excluded_stem_name",
@@ -2629,6 +2743,7 @@
             "nonpartial_rule_required_after_nonfinal_template",
             "obligatory_syntactic_features",
             "optional_slot_skipped",
+            "path_cap",
             "pattern_no_match",
             "pattern_no_output",
             "prefilter_rejected",
@@ -2643,7 +2758,8 @@
             "required_syntactic_features",
             "root_not_viable",
             "surface_mismatch",
-            "template_ineligible"
+            "template_ineligible",
+            "validity_rejected"
           ]
         },
         "objectRefs": {
@@ -5055,6 +5171,29 @@
                   "const": "validity"
                 },
                 "reason": {
+                  "const": "environment_unmet"
+                },
+                "operands": {
+                  "properties": {
+                    "kind": {
+                      "const": "environment_unmet"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "properties": {
+                "direction": {
+                  "const": "synthesis"
+                },
+                "kind": {
+                  "const": "reject"
+                },
+                "stage": {
+                  "const": "validity"
+                },
+                "reason": {
                   "const": "allomorph_cooccurrence"
                 },
                 "operands": {
@@ -5176,6 +5315,121 @@
                   "properties": {
                     "kind": {
                       "const": "seed"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "properties": {
+                "direction": {
+                  "const": "none"
+                },
+                "kind": {
+                  "const": "cut"
+                },
+                "stage": {
+                  "const": "search"
+                },
+                "reason": {
+                  "const": "path_cap"
+                },
+                "operands": {
+                  "properties": {
+                    "kind": {
+                      "const": "none"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "properties": {
+                "direction": {
+                  "const": "none"
+                },
+                "kind": {
+                  "const": "cut"
+                },
+                "stage": {
+                  "const": "search"
+                },
+                "reason": {
+                  "const": "budget"
+                },
+                "operands": {
+                  "properties": {
+                    "kind": {
+                      "const": "none"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "properties": {
+                "direction": {
+                  "const": "none"
+                },
+                "kind": {
+                  "const": "cut"
+                },
+                "stage": {
+                  "const": "search"
+                },
+                "reason": {
+                  "const": "cut_unattributed"
+                },
+                "operands": {
+                  "properties": {
+                    "kind": {
+                      "const": "none"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "properties": {
+                "direction": {
+                  "const": "synthesis"
+                },
+                "kind": {
+                  "const": "reject"
+                },
+                "stage": {
+                  "const": "validity"
+                },
+                "reason": {
+                  "const": "validity_rejected"
+                },
+                "operands": {
+                  "properties": {
+                    "kind": {
+                      "const": "none"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "properties": {
+                "direction": {
+                  "const": "analysis"
+                },
+                "kind": {
+                  "const": "observe"
+                },
+                "stage": {
+                  "const": "template"
+                },
+                "reason": {
+                  "const": "template_ineligible"
+                },
+                "operands": {
+                  "properties": {
+                    "kind": {
+                      "const": "template_slot"
                     }
                   }
                 }

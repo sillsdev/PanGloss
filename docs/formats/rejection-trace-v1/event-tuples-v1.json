@@ -1,6 +1,6 @@
 {
   "schema": "pangloss.diagnostic",
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "columns": [
     "direction",
     "kind",
@@ -734,6 +734,13 @@
       "synthesis",
       "reject",
       "validity",
+      "environment_unmet",
+      "environment_unmet"
+    ],
+    [
+      "synthesis",
+      "reject",
+      "validity",
       "allomorph_cooccurrence",
       "cooccurrence"
     ],
@@ -771,6 +778,41 @@
       "generation_seed",
       "no_generation_seed",
       "seed"
+    ],
+    [
+      "none",
+      "cut",
+      "search",
+      "path_cap",
+      "none"
+    ],
+    [
+      "none",
+      "cut",
+      "search",
+      "budget",
+      "none"
+    ],
+    [
+      "none",
+      "cut",
+      "search",
+      "cut_unattributed",
+      "none"
+    ],
+    [
+      "synthesis",
+      "reject",
+      "validity",
+      "validity_rejected",
+      "none"
+    ],
+    [
+      "analysis",
+      "observe",
+      "template",
+      "template_ineligible",
+      "template_slot"
     ]
   ]
 }

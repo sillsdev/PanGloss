@@ -270,7 +270,7 @@
           "const": "pangloss.diagnostic"
         },
         "schemaVersion": {
-          "const": 2
+          "const": 3
         },
         "expectedGrammar": {
           "oneOf": [

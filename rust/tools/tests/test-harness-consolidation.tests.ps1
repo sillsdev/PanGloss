@@ -240,6 +240,7 @@ $crateSpecs = @(
             'trace_gate.rs'
             'trace_phon_gate.rs'
             'trace_rule_sequence_gate.rs'
+            'trace_stop_reasons.rs'
             'trace_template_outcomes.rs'
             'truncate_morphotactic_identity.rs'
             'why_not_fieldworks_guids.rs'

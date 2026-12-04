@@ -71,8 +71,8 @@ use crate::morph::segs_of;
 use crate::rewrite::{compile_env_allomorph, independent_env_ok, EnvFst};
 use crate::stats::{Direction, ObjectKind, StatsCollector};
 use crate::trace::{
-    EnvironmentResult, FailureReason, NoopSink, RejectionEvidence, TraceHandle, TraceObject,
-    TraceSink,
+    EnvironmentResult, EnvironmentSide, FailureReason, NoopSink, RejectionEvidence, TraceHandle,
+    TraceObject, TraceSink,
 };
 use crate::word::{MorphLayout, MorphRecord, Word};
 
@@ -241,10 +241,37 @@ impl EnvCheck<'_> {
                     EnvironmentCapture::Tree => env.source.as_ref(),
                     _ => None,
                 };
+                let unmet = if env.require {
+                    // Naming the failed side re-runs the matchers, which must not spend the parse's work: a traced parse keeps the cost of an untraced one.
+                    let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
+                    {
+                        let sides = |left: &Option<EnvFst>, right: &Option<EnvFst>| {
+                            let left_ok = independent_env_ok(g, left, &segs, start as usize, true);
+                            let right_ok =
+                                independent_env_ok(g, right, &segs, end as usize + 1, false);
+                            match (left_ok, right_ok) {
+                                (false, false) => Some(EnvironmentSide::Both),
+                                (false, true) => Some(EnvironmentSide::Left),
+                                (true, false) => Some(EnvironmentSide::Right),
+                                (true, true) => None,
+                            }
+                        };
+                        match cached {
+                            Some(cache) => sides(&cache[index].0, &cache[index].1),
+                            None => sides(
+                                &compile_env_allomorph(g, TABLE, env.left.as_ref()),
+                                &compile_env_allomorph(g, TABLE, env.right.as_ref()),
+                            ),
+                        }
+                    }
+                } else {
+                    None
+                };
                 results.push(EnvironmentResult {
                     index,
                     require: env.require,
                     accepted,
+                    unmet,
                     source_id: source.and_then(|s| s.id.clone()),
                     authored_text: source.and_then(|s| s.text.clone()),
                 });
@@ -640,7 +667,14 @@ fn fail(
         {
             recorder.record_terminal(w, Decision::BoundRoot { allomorph: object });
         }
-        crate::trace::TraceMode::Observe(recorder) => recorder.unobserved_terminal(w),
+        crate::trace::TraceMode::Observe(recorder) => crate::observations::record_terminal_or_cut(
+            recorder,
+            w,
+            Decision::ValidityRejected {
+                stratum: w.stratum,
+                allomorph: Some(object),
+            },
+        ),
         _ => {}
     }
     false
@@ -656,15 +690,15 @@ fn fail_allomorph_blocked(
     w: &Word,
 ) -> bool {
     if let Some(recorder) = trace.mode().recorder() {
-        if pg_fst::work::active_budget()
-            .is_none_or(|budget| !budget.capped() && !budget.timed_out())
-        {
-            recorder.record_terminal(w, Decision::AllomorphBlocked { blocked, blocker });
-            if w.collect_partials() {
-                record_partial_gate(g, object);
-            }
-            return false;
+        crate::observations::record_terminal_or_cut(
+            recorder,
+            w,
+            Decision::AllomorphBlocked { blocked, blocker },
+        );
+        if w.collect_partials() {
+            record_partial_gate(g, object);
         }
+        return false;
     }
     fail_with_context(
         g,
@@ -706,7 +740,14 @@ fn fail_with_context(
         crate::trace::TraceMode::Observe(recorder)
             if !matches!(reason, FailureReason::Environments) =>
         {
-            recorder.unobserved_terminal(w);
+            crate::observations::record_terminal_or_cut(
+                recorder,
+                w,
+                Decision::ValidityRejected {
+                    stratum: w.stratum,
+                    allomorph: Some(object),
+                },
+            );
         }
         _ => {}
     }
@@ -729,19 +770,16 @@ fn fail_with_environment_context(
     legacy_environment: impl FnOnce() -> String,
 ) -> bool {
     if let Some(recorder) = trace.mode().recorder() {
-        if pg_fst::work::active_budget()
-            .is_none_or(|budget| !budget.capped() && !budget.timed_out())
-        {
-            recorder.record_terminal(
-                w,
-                Decision::Environment {
-                    constraint_owner: rejection.constraint_owner,
-                    allomorph: rejection.object,
-                    span: rejection.span,
-                    alternatives: &rejection.alternatives,
-                },
-            );
-        }
+        crate::observations::record_terminal_or_cut(
+            recorder,
+            w,
+            Decision::Environment {
+                constraint_owner: rejection.constraint_owner,
+                allomorph: rejection.object,
+                span: rejection.span,
+                alternatives: &rejection.alternatives,
+            },
+        );
     }
     fail_with_context(
         g,

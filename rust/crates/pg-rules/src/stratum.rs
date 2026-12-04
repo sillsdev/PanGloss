@@ -9,7 +9,7 @@
 //! matcher calls consume that same allowance inside traversal and candidate expansion.
 //! Exhaustion unwinds the descent and marks the result incomplete.
 
-use crate::observations::{Decision, Recorder};
+use crate::observations::{CutCause, Decision, Recorder, TemplateClause};
 use std::cell::Cell;
 use std::rc::Rc;
 use web_time::Duration;
@@ -503,6 +503,17 @@ impl WordBudget {
 
     pub fn timed_out(&self) -> bool {
         self.work.timed_out()
+    }
+
+    /// The ceiling that stopped this word's search, or `None` while it has allowance.
+    pub fn cut_cause(&self) -> Option<CutCause> {
+        if self.word_capped() || self.capture_capped() {
+            Some(CutCause::PathCap)
+        } else if self.capped() || self.timed_out() {
+            Some(CutCause::Budget)
+        } else {
+            None
+        }
     }
 
     /// Total work reserved, never exceeding the cap plus its reserve.
@@ -1005,6 +1016,20 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         self.budget.over_budget()
     }
 
+    /// Record `w` as abandoned by the ceiling that stopped the search, so a cut path is never silent.
+    fn cut(&self, w: &Word) {
+        if let (Some(recorder), Some(cause)) = (self.trace_mode.recorder(), self.budget.cut_cause())
+        {
+            recorder.record_terminal(
+                w,
+                Decision::Cut {
+                    cause,
+                    stratum: w.stratum,
+                },
+            );
+        }
+    }
+
     fn tick(&self) -> bool {
         self.budget.tick()
     }
@@ -1072,6 +1097,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             return Vec::new();
         }
         if self.over_budget() {
+            self.cut(w);
             return Vec::new();
         }
         let rule = &self.g.mrules[id.0 as usize];
@@ -1134,6 +1160,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             )
         });
         if !self.tick() {
+            self.cut(w);
             return Vec::new();
         }
         // `morph`'s allomorph loops record attempts/work/outputs themselves now; see `crate::stats::MRuleStatsCtx`.
@@ -1189,6 +1216,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         };
         drop(_obj_time);
         if pg_fst::work::stopped() {
+            self.cut(w);
             return Vec::new();
         }
         // PORT-CORRESPONDENCE: `AnalysisAffixProcessRule` leaves `FinalTemplateState` alone for a clitic rule, in a template slot or not.
@@ -1275,7 +1303,11 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
 
     /// Run the mrule cascade, then per stratum order interleave templates, streaming each output into `sink` (see `WordSink`) rather than returning an owned subtree.
     fn apply_mrules(&self, input: &Word, sink: &mut WordSink<'_>) {
-        if self.over_budget() || sink.done() {
+        if self.over_budget() {
+            self.cut(input);
+            return;
+        }
+        if sink.done() {
             return;
         }
         let _depth = frontier_profile::enabled().then(frontier_profile::DepthGuard::enter);
@@ -1284,6 +1316,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         let _memory = cascade.memory;
         for w in cascade.words {
             if self.budget.word_capped() {
+                self.cut(&w);
                 break;
             }
             if sink.done() {
@@ -1301,7 +1334,11 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
 
     /// Run the template battery, then per stratum order interleave mrules and stream the template output when it changed the word, into `sink` (see `WordSink`) rather than returning an owned subtree.
     fn apply_templates(&self, input: &Word, sink: &mut WordSink<'_>) {
-        if self.over_budget() || sink.done() {
+        if self.over_budget() {
+            self.cut(input);
+            return;
+        }
+        if sink.done() {
             return;
         }
         let _depth = frontier_profile::enabled().then(frontier_profile::DepthGuard::enter);
@@ -1316,6 +1353,9 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                     crate::stats::Direction::Analysis,
                 );
             }
+            for &tid in &self.stratum.templates {
+                self.record_template_ineligible(tid, input, TemplateClause::FinalPolicy);
+            }
             return;
         }
         let in_key = input.dedup_key();
@@ -1323,6 +1363,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         let (batch, _memory) = self.run_template_batch(input);
         for t in Releasing::new(batch) {
             if self.budget.word_capped() {
+                self.cut(&t.into_word(input));
                 break;
             }
             if sink.done() {
@@ -1380,6 +1421,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             let (template_words, _template_memory) = template_out.into_stored();
             for w in Releasing::new(template_words) {
                 if self.budget.word_capped() {
+                    self.cut(&w.into_word(input));
                     break;
                 }
                 let key = w.dedup_key(input);
@@ -1431,6 +1473,20 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         out
     }
 
+    /// Name the template this path did not enter, so a route the grammar offers but the word cannot take is never silent.
+    fn record_template_ineligible(&self, tid: TemplateId, input: &Word, clause: TemplateClause) {
+        if let Some(recorder) = self.trace_mode.recorder() {
+            recorder.record_at(
+                input,
+                Decision::TemplateIneligible {
+                    template: tid,
+                    clause,
+                    analysis: true,
+                },
+            );
+        }
+    }
+
     /// The template's admission gates in `AnalysisAffixTemplateRule.Apply` order, recording their stats.
     fn template_admits(&self, tid: TemplateId, input: &Word) -> bool {
         if !self.rule_admitted(RuleRef::Template(tid)) {
@@ -1457,6 +1513,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                     crate::stats::Direction::Analysis,
                 );
             }
+            self.record_template_ineligible(tid, input, TemplateClause::FinalPolicy);
             return false;
         }
         if let Some(stats) = self.stats {
@@ -1464,6 +1521,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         }
         let req = self.g.fs_interner.get(tmpl.required_syn_fs);
         if !is_unifiable(&input.syn_fs, req) {
+            self.record_template_ineligible(tid, input, TemplateClause::Syntactic);
             return false;
         }
         if let Some(stats) = self.stats {
@@ -1509,6 +1567,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         entered: bool,
     ) {
         if entered && self.over_budget() {
+            self.cut(w);
             return;
         }
         let here = &trie.nodes[node];
@@ -1540,6 +1599,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 continue;
             }
             if !pg_fst::work::consume() {
+                self.cut(w);
                 break;
             }
             if served > 1 {
@@ -1582,6 +1642,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
     ) {
         if let Some(recorder) = self.trace_mode.recorder() {
             if self.budget.search_stopped() {
+                self.cut(word);
                 return;
             }
             for &pos in &node.below {
@@ -1646,12 +1707,14 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         fired: Vec<usize>,
     ) {
         if self.over_budget() {
+            self.cut(in_word);
             return;
         }
         let tmpl = &self.g.templates[tid.0 as usize];
         let mut i = index;
         while i >= 0 {
             if !pg_fst::work::consume() {
+                self.cut(in_word);
                 return;
             }
             let slot = &tmpl.slots[i as usize];
@@ -1676,7 +1739,9 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             if !slot_optional(slot) {
                 // This level's `in_word` could not get past a non-optional slot.
                 if let Some(recorder) = self.trace_mode.recorder() {
-                    if !self.budget.search_stopped() {
+                    if self.budget.search_stopped() {
+                        self.cut(in_word);
+                    } else {
                         recorder.record_at(
                             in_word,
                             Decision::RequiredSlotUnfilled {
@@ -1795,6 +1860,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         // A linear cascade over the prules reversed, applied in place with no per-prule cursor advance (a deliberately coarser trace depth).
         for &pid in self.stratum.prules.iter().rev() {
             if !self.budget.analysis_unit() {
+                self.cut(&input);
                 break;
             }
             let prule_stats = self.stats.map(|stats| PRuleStatsCtx {
@@ -1828,14 +1894,18 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                         ),
                     };
                     if let Some(recorder) = self.trace_mode.recorder() {
-                        if rewritten.is_empty() && !self.budget.search_stopped() {
-                            recorder.record_at(
-                                &input,
-                                Decision::RewriteNoOutput {
-                                    rule: pid,
-                                    analysis: true,
-                                },
-                            );
+                        if rewritten.is_empty() {
+                            if self.budget.search_stopped() {
+                                self.cut(&input);
+                            } else {
+                                recorder.record_at(
+                                    &input,
+                                    Decision::RewriteNoOutput {
+                                        rule: pid,
+                                        analysis: true,
+                                    },
+                                );
+                            }
                         }
                     }
                     rewritten
@@ -1921,6 +1991,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             };
         words.push_new(&input.dedup_key(), input.clone());
         if self.budget.word_capped() {
+            self.cut(&input);
             return StoredStratumAnalysis {
                 words,
                 capped: true,
@@ -1933,6 +2004,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         // The stratum's own dedup fold, now also the sink `apply_templates`/`apply_mrules` stream into directly -- the one durable accumulator this stratum call ever holds (`docs/research/live-frontier-memory-bound.md`).
         let mut fold = |mut w: Word| {
             if self.budget.word_capped() {
+                self.cut(&w);
                 return;
             }
             let pre_fold = census.then(|| crate::branch_census::node(&w));
@@ -2301,6 +2373,19 @@ fn end_apply_template(
     }
 }
 
+/// Record `w` as abandoned by the ceiling that stopped the search, so a cut path is never silent.
+fn cut_synthesis(trace: &dyn TraceSink, budget: &WordBudget, w: &Word) {
+    if let (Some(recorder), Some(cause)) = (trace.mode().recorder(), budget.cut_cause()) {
+        recorder.record_terminal(
+            w,
+            Decision::Cut {
+                cause,
+                stratum: w.stratum,
+            },
+        );
+    }
+}
+
 /// Bottom-up template traversal sharing its caller's work allowance.
 #[allow(clippy::too_many_arguments)]
 fn synth_slots_generic<F>(
@@ -2319,11 +2404,13 @@ fn synth_slots_generic<F>(
     F: Fn(&Grammar, MRuleId, &Word) -> Vec<Word>,
 {
     if budget.synthesis_over_budget() {
+        cut_synthesis(trace, budget, input);
         return;
     }
     let mut i = index;
     while i < tmpl.slots.len() {
         if !pg_fst::work::consume() {
+            cut_synthesis(trace, budget, input);
             return;
         }
         let slot = &tmpl.slots[i];
@@ -2333,6 +2420,7 @@ fn synth_slots_generic<F>(
         let mut observed = recorder.map(|recorder| (recorder, HashMap::default()));
         for &rid in &slot.rules {
             if budget.synthesis_over_budget() {
+                cut_synthesis(trace, budget, input);
                 return;
             }
             for mut w in apply(g, rid, input) {
@@ -2383,7 +2471,9 @@ fn synth_slots_generic<F>(
         }
         if !slot_optional(slot) {
             if let Some(recorder) = trace.mode().recorder() {
-                if !budget.search_stopped() {
+                if budget.search_stopped() {
+                    cut_synthesis(trace, budget, input);
+                } else {
                     recorder.record_at(
                         input,
                         Decision::RequiredSlotUnfilled {
@@ -2420,7 +2510,9 @@ fn synth_slots_generic<F>(
             });
         }
         if let Some(recorder) = trace.mode().recorder() {
-            if !budget.search_stopped() {
+            if budget.search_stopped() {
+                cut_synthesis(trace, budget, input);
+            } else {
                 recorder.record_at(
                     input,
                     Decision::OptionalSlotSkipped {
@@ -2520,6 +2612,15 @@ fn guided_synth(
         role,
     );
     if pg_fst::work::stopped() {
+        if let (Some(recorder), Some(cause)) = (trace.mode().recorder(), CutCause::active()) {
+            recorder.record_terminal(
+                w,
+                Decision::Cut {
+                    cause,
+                    stratum: w.stratum,
+                },
+            );
+        }
         return Vec::new();
     }
     for o in &mut outs {
@@ -2855,8 +2956,13 @@ pub fn synthesize_stratum_traced_with_policy(
         rule_filter.is_none_or(|f| f(RuleRef::Stratum(s)))
     });
     let mut out = WordSet::default();
-    for w in candidates {
+    let mut remaining = candidates.into_iter();
+    while let Some(w) = remaining.next() {
         if !pg_fst::work::consume() {
+            cut_synthesis(trace, budget, &w);
+            for abandoned in remaining {
+                cut_synthesis(trace, budget, &abandoned);
+            }
             return Vec::new();
         }
         let w_parent = w.trace.unwrap_or(node_parent);
@@ -2906,6 +3012,7 @@ pub fn synthesize_stratum_traced_with_policy(
             node_parent,
         );
         let Some(mut nw) = outcome.output else {
+            cut_synthesis(trace, budget, &w);
             return Vec::new();
         };
         nw.flags.is_last_applied_rule_final = None;
@@ -2935,6 +3042,7 @@ fn synth_apply_mrules(
     policy: FinalTemplateSynthesisPolicy,
 ) -> Vec<Word> {
     if budget.synthesis_over_budget() {
+        cut_synthesis(trace, budget, input);
         return Vec::new();
     }
     let key = |w: &Word| w.dedup_key();
@@ -2951,6 +3059,7 @@ fn synth_apply_mrules(
         .collect();
     let apply_rule = |i: usize, w: &Word| -> Vec<Word> {
         if budget.synthesis_over_budget() {
+            cut_synthesis(trace, budget, w);
             return Vec::new();
         }
         guided_synth(
@@ -2991,6 +3100,7 @@ fn synth_apply_mrules(
     let _cascade_memory = cascade_out.memory;
     for w in cascade_out.words {
         if !pg_fst::work::consume() {
+            cut_synthesis(trace, budget, &w);
             return Vec::new();
         }
         // A final word yields directly; otherwise run templates on it.
@@ -3082,6 +3192,7 @@ fn synth_apply_templates(
     policy: FinalTemplateSynthesisPolicy,
 ) -> Vec<Word> {
     if budget.synthesis_over_budget() {
+        cut_synthesis(trace, budget, input);
         return Vec::new();
     }
     // The realizational/syntactic unifiability check returns early BEFORE `choose_inflectional_stem` runs, against the word as handed in.
@@ -3100,6 +3211,7 @@ fn synth_apply_templates(
     let mut unique_applicable = None;
     for &tid in &sd.templates {
         if !pg_fst::work::consume() {
+            cut_synthesis(trace, budget, input);
             return Vec::new();
         }
         let tmpl = &g.templates[tid.0 as usize];
@@ -3111,7 +3223,12 @@ fn synth_apply_templates(
                     input,
                     Decision::TemplateIneligible {
                         template: tid,
-                        partial_root: syntactic_eligible,
+                        clause: if syntactic_eligible {
+                            TemplateClause::PartialRoot
+                        } else {
+                            TemplateClause::Syntactic
+                        },
+                        analysis: false,
                     },
                 );
             }
@@ -3157,6 +3274,7 @@ fn synth_apply_templates(
                         },
                     );
                 }
+                crate::trace::TraceMode::Observe(_) => cut_synthesis(trace, budget, input),
                 _ => {}
             }
         }
@@ -3169,6 +3287,7 @@ fn synth_apply_templates(
             let templated: Vec<Word> = out.iter().cloned().collect();
             for t in templated {
                 if !pg_fst::work::consume() {
+                    cut_synthesis(trace, budget, &t);
                     return Vec::new();
                 }
                 if t.dedup_key() != in_key {

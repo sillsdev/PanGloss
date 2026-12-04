@@ -47,7 +47,7 @@ exact and a caller making distinct passes can supply a pass ID for each invocati
 ```json
 {
   "schema": "pangloss.diagnostic",
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "spellingPolicy": "exact",
   "passId": "original",
   "targets": [{"row": 0, "requestId": "example"}]
@@ -171,6 +171,105 @@ terminal, and a target with otherwise exhausted coverage reports `status: reject
 Rows whose target has a structural-zero or unresolved morph, no affix morph, a slot
 holding a compounding rule, or any other history stay as they were. A parser that does
 not list the tuple in `--describe` never emits it.
+
+## Path outcomes, stop events and routes
+
+Every `path` record that is not an `intermediate` ancestor ends in exactly one outcome, and
+every outcome but `accepted` names the event that explains it. Absence of a reason is not a
+state of the format. A recording site that is missing shows up as `cut_unattributed` (below), not
+as a path with no reason, and the tests sweep the work cap to keep that code unreachable. A path
+the capture limits drop (`--trace-max-paths`, `--trace-max-events`) is not in the artifact at all;
+`capture.truncatedBy` says so, and a ceiling's cut recorded after the limit is reached can be
+among the omitted events.
+
+| `outcome` | Meaning | `firstRejectEventId` |
+| --- | --- | --- |
+| `accepted` | The path is an ordinary output. | null; `outputId` names the output |
+| `rejected` | The grammar rejected the path (event kind `reject`). | the rejecting event |
+| `merged` | An equal path already stood, so this one was folded into it (`equivalent_history`). | the merge event; `mergedIntoPathId` names the survivor |
+| `observed` | An alternative failed or was skipped and the word's search continued (event kind `observe`). | the observing event |
+| `cut` | A resource ceiling abandoned the path; the grammar did not reject it (event kind `cut`). | the cut event |
+
+`firstRejectEventId` keeps its name and means "the event that stopped or observed this path"
+for every outcome above. `unresolved` no longer exists: it was the outcome of an observation,
+which is now `observed` and points at its event. A parent of retained paths has outcome
+`intermediate` and no event of its own.
+
+A path's `route` names the part of speech the path was trying, as `{"names": [...], "values":
+[objectRef...]}`, or null while the word is unconstrained. It comes from the template the
+event entered or declined (a noun template declined by a verb-shaped word names `Noun`), from
+the entry a lookup rejected, or from the word's own part of speech. "No derivation applies"
+reads off the `template_ineligible` and `required_slot_unfilled` events that carry the route.
+
+A search a ceiling stopped records, for each cause, at least one `cut` event: at the
+abandoned path when an owner met the ceiling with a word in hand, and otherwise at the row.
+The retained cut events are witnesses, not a count of every abandoned path; their number is
+bounded by the capture limits like any other event, and `search.stops` states why the search
+stopped.
+
+### Reason codes
+
+The `reason` of an event is one of these codes (the registry in
+[event-tuples-v1.json](rejection-trace-v1/event-tuples-v1.json) pairs each with its direction, kind,
+stage and operand kind). `--describe` lists the tuples the binary emits.
+
+| Code | Fires when |
+| --- | --- |
+| `invalid_shape` | the spelling has a character the surface table cannot segment |
+| `prefilter_rejected` | a prefilter refused the word before search (reserved; cold parse runs with prefiltering off) |
+| `lookup_completed` | a lexical lookup finished and materialized roots |
+| `root_not_viable` | no analysed word in the stratum can still reach a root |
+| `lookup_no_seed` | lexical lookup found no candidate root for the analysed word |
+| `lookup_features` | a candidate root's syntactic features do not unify with the word's |
+| `required_mpr_features` | a required MPR feature is absent from the tested object |
+| `excluded_mpr_features` | an excluded MPR feature is present on the tested object |
+| `required_stem_name` | a rule requires a stem name the candidate root does not carry |
+| `excluded_stem_name` | a rule excludes a stem name the candidate root carries |
+| `required_slot_unfilled` | no rule fills a required template slot |
+| `required_slot_uncoverable` | a requested target provably cannot pass a template, because a required slot holds none of its affixes |
+| `optional_slot_skipped` | an optional template slot was passed over |
+| `template_ineligible` | a template was not entered: its part of speech or features do not unify with the word, its root is partial, or final-template ordering forbids it |
+| `realizational_syntactic_clash` | a realizational rule's features clash with the word's |
+| `applied` | a rule or template was applied |
+| `applicable_templates_not_applied` | templates applied to the word but none produced output |
+| `nonfinal_template_last` | the last applied template was not final |
+| `remaining_rules_in_stratum` | rules of the stratum were left unapplied |
+| `remaining_analyzed_rules` | analysed rules were not all confirmed in synthesis |
+| `obligatory_syntactic_features` | an obligatory syntactic feature is missing from the word (reserved) |
+| `nonpartial_rule_prohibited_after_final_template` | a complete-word rule followed a final template |
+| `nonpartial_rule_required_after_nonfinal_template` | a complete-word rule was required after a non-final template |
+| `max_application_count` | a rule reached its maximum application count |
+| `allomorph_not_applicable` | the allomorph's own condition excludes the word |
+| `required_syntactic_features` | the word lacks syntactic features a rule or allomorph requires |
+| `head_required_syntactic_features` | the head lacks the features a compounding rule requires |
+| `nonhead_required_syntactic_features` | the non-head lacks the features a compounding rule requires |
+| `head_productivity_features` | the head fails a compounding rule's productivity restriction |
+| `nonhead_productivity_features` | the non-head fails a compounding rule's productivity restriction |
+| `pattern_no_match` | a rule's input pattern matched nothing in the word's shape |
+| `pattern_no_output` | a rule matched but produced no output shape (the end of an application with no output) |
+| `head_pattern` | a compounding rule's head pattern did not match |
+| `nonhead_pattern` | a compounding rule's non-head pattern did not match |
+| `lexical_family_replacement` | a lexical family member replaced the allomorph |
+| `required_pos` | a phonological subrule's part of speech did not fit the word |
+| `bound_root` | a bound root stands alone |
+| `disjunctive_allomorph` | disjunctive allomorph precedence refused the allomorph without naming a blocker (reserved) |
+| `allomorph_blocked` | an earlier allomorph of the same morpheme was eligible, so the used one is refused |
+| `environment` | no declared environment accepts the morph's span |
+| `environment_unmet` | every environment the allomorph declares is a required one and none matched. The event's owner is the allomorph. `operands.unmet` has one entry per environment, in declared order: `{environment: <objectRef>, side}`, where `side` is `left`, `right` or `both`, the side or sides of that environment the morph's neighbours failed. Excluded environments, or a mix of required and excluded, stay `environment` |
+| `allomorph_cooccurrence` | an allomorph co-occurrence rule refuses the word |
+| `morpheme_cooccurrence` | a morpheme co-occurrence rule refuses the word |
+| `surface_mismatch` | the synthesized surface form differs from the requested spelling |
+| `equivalent_history` | the path equals one already retained, so it was folded into it (the dedup or subsumption by an equal path) |
+| `no_generation_seed` | generation found no seed for the requested root |
+| `validity_rejected` | a validity gate with no dedicated code refused the word (a feature, stem-name, co-occurrence or obligatory-feature check); the subject names the gate's allomorph, or the stratum for a gate of the word itself |
+| `path_cap` | the count or size of retained words or captures reached its ceiling, so the path was abandoned |
+| `budget` | the work-step allowance or the deadline was spent, so the path was abandoned |
+| `cut_unattributed` | a ceiling stopped the row and no site recorded which path it cut; this marks a missing recording site, so file a bug naming the word and the caps |
+
+An exhausted search frontier is `lookup_no_seed` or `root_not_viable`; a stratum or template with
+nothing applicable is `template_ineligible` or `applicable_templates_not_applied`; the end of a
+rule application with no output is `pattern_no_output` or `pattern_no_match`. Each of these was
+already a code; what changed is that their paths now carry them as the stop event.
 
 Request metadata follows the [diagnostic request schema](rejection-trace-v1/request-v1.schema.json).
 Every record follows the [record schema](rejection-trace-v1/record-v1.schema.json) and the

@@ -173,20 +173,15 @@ pub(super) fn tuple_fixtures() -> Vec<Vec<Value>> {
     assert_eq!(phonology[phonology.len() - 2]["search"]["outputCount"], 1);
 
     let environment = parse(&environment_failure(), "kib", LIMITS);
-    let failure = event(&environment, "environment", "synthesis");
+    let failure = event(&environment, "environment_unmet", "synthesis");
     assert_eq!(failure["kind"], "reject");
     assert_eq!(
         failure["operands"]["span"],
         json!({"start": 0, "endExclusive": 3, "unit": "interior_segment"})
     );
-    assert_eq!(failure["operands"]["polarity"], "required");
-    assert_eq!(
-        failure["operands"]["alternatives"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
+    let unmet = failure["operands"]["unmet"].as_array().unwrap();
+    assert_eq!(unmet.len(), 1);
+    assert_eq!(unmet[0]["side"], "left");
     assert_eq!(
         environment[environment.len() - 2]["search"]["outputCount"],
         0

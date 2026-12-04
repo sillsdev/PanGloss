@@ -231,11 +231,21 @@ pub enum TraceObject {
     MorphRule(MRuleId),
 }
 
+/// Which side of an environment the morph's neighbours failed; `Both` when the left and the right each fail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnvironmentSide {
+    Left,
+    Right,
+    Both,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnvironmentResult {
     pub index: usize,
     pub require: bool,
     pub accepted: bool,
+    /// For a required environment the morph did not meet, the side that failed; `None` for an excluded environment, which fails by matching.
+    pub unmet: Option<EnvironmentSide>,
     pub source_id: Option<String>,
     pub authored_text: Option<String>,
 }

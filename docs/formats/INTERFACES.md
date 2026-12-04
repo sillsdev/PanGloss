@@ -84,7 +84,7 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | serve protocol | `pangloss.serve` | 4 | jsonl | [serve-protocol.md](serve-protocol.md) |
 | trace-details | `pangloss.trace-details` | 7 | json | [trace-details.md](trace-details.md) |
 | trace | `pangloss.trace` | 1 | json | [trace-format.md](trace-format.md) |
-| rejection diagnostics | `pangloss.diagnostic` | 2 | jsonl | [rejection-trace-v1.md](rejection-trace-v1.md) |
+| rejection diagnostics | `pangloss.diagnostic` | 3 | jsonl | [rejection-trace-v1.md](rejection-trace-v1.md) |
 | why-not | `pangloss.whynot`, rows `pangloss.whynot-rows` | 2, 1 | json, jsonl | [why-not.md](why-not.md) |
 | generate rows | `pangloss.generate-rows` | 1 | jsonl | `docs/generation.md` |
 | retire | `pangloss.retire` | 2 | jsonl | `docs/retire-format.md` |
