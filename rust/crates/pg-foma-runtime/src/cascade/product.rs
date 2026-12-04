@@ -17,11 +17,18 @@
 //!   iff `u <= E`, `h_{E-u} < inf` and `g + h <= theta`. `h` is exact on the suffix product, so
 //!   best-first order on `f = g + h` pops with non-decreasing `f`.
 //! - **Per-word scratch** lives in [`ProductScratch`] and is reset at the start of every run (C77).
+//! - **Each `(layer, token)` is walked once per expansion** (#765). Below a layer a chain depends
+//!   only on that layer, the token it reads, the tuple and the word position, so its ways down are
+//!   kept for the expansion, two ways with the same states, weight, edits and word read merged into
+//!   one carrying the union of their tags (product arcs union their tags anyway, C39). Re-walking
+//!   them for every chain above cost the product of the layers' fan-outs. One step is charged per
+//!   way combined, and the ways kept are checked against the bytes the meter has left.
 //!
 //! Edit counts: a path's edits `u` are part of the state key. The pre-pass table is keyed by the
 //! suffix tuple and `u`, which equals the edits used so far only if every layer that carries an
 //! edit is inside the suffix; the effective cut is therefore pulled up to the first such layer.
 
+use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::hash::Hasher;
@@ -32,7 +39,7 @@ use super::budget::{
     state_bytes, tagset_bytes, CascadeStop, PrepassBudget, WordBudget, WordMeter, ID_LIMIT,
     QUEUE_ENTRY_BYTES,
 };
-use super::layer::{Arc, Layer, LayerScratch, StateId, Tag, Token};
+use super::layer::{Layer, LayerScratch, StateId, Tag, Token};
 use super::trim::{
     distance_to_accept, trim, trim_bytes, GraphArc, RawGraph, TrimmedGraph, KEY_PREFIX,
 };
@@ -256,26 +263,71 @@ struct Acc {
     i: usize,
 }
 
-/// Charges `(steps, bytes)` for one layer call; the bytes are what a lazy layer interned.
-type Steps<'c> = &'c mut dyn FnMut(u64, u64) -> Result<(), CascadeStop>;
-/// The product bytes still available, handed to a layer's scratch before each call.
-type Left<'c> = &'c dyn Fn() -> u64;
+/// The pass's meter, shared with its `emit`.
+type Meter<'c, 'm> = &'c RefCell<&'m mut WordMeter>;
 type Emit<'c> = &'c mut dyn FnMut(&Acc) -> Result<(), CascadeStop>;
 
-struct Walk<'c, 'a> {
+/// One way down from a layer reading a token: new states, summed weight and edits, tag union, word read.
+struct Down {
+    changed: Vec<(usize, StateId)>,
+    weight: u64,
+    edits: u32,
+    tags: Vec<Tag>,
+    reads: bool,
+}
+
+/// The hash of a [`Down`] without its tags (`head` then `tail` is its `changed`).
+fn down_hash(
+    head: (usize, StateId),
+    tail: &[(usize, StateId)],
+    w: u64,
+    e: u32,
+    reads: bool,
+) -> u64 {
+    let mut h = FxHasher::default();
+    for &(l, s) in std::iter::once(&head).chain(tail) {
+        h.write_usize(l);
+        h.write_u32(s);
+    }
+    h.write_u64(w);
+    h.write_u32(e);
+    h.write_u8(reads as u8);
+    h.finish()
+}
+
+/// Nominal bytes of one stored [`Down`] and its dedup entry.
+fn down_bytes(changed: usize, tags: usize) -> u64 {
+    64 + 16 * changed as u64 + 4 * tags as u64
+}
+
+/// The ways down of one expansion, keyed by `(layer, token)`; cleared before every expansion.
+#[derive(Default)]
+struct Downs {
+    index: FxHashMap<(usize, Token), usize>,
+    lists: Vec<Vec<Down>>,
+}
+
+struct Walk<'c, 'a, 'm> {
     layers: &'a [&'a dyn Layer],
     lscr: &'c mut [LayerScratch],
     q: &'c [u32],
     word: &'c [Token],
-    steps: Steps<'c>,
-    left: Left<'c>,
+    /// The word position of the tuple being expanded.
+    i: usize,
+    meter: Meter<'c, 'm>,
     emit: Emit<'c>,
+    downs: &'c mut Downs,
 }
 
-impl<'a> Walk<'_, 'a> {
+impl<'a> Walk<'_, 'a, '_> {
+    /// Hand a layer's scratch the bytes still free before a call.
     fn begin(&mut self, l: usize) {
-        let left = (self.left)();
+        let left = self.meter.borrow().bytes_left();
         self.lscr[l].begin(left);
+    }
+
+    fn charge_steps(&self, n: u64) -> Result<(), CascadeStop> {
+        self.meter.borrow_mut().charge_steps(n)
     }
 
     /// Charge a layer call's steps and interned bytes; a refused intern ends the word on bytes.
@@ -284,54 +336,130 @@ impl<'a> Walk<'_, 'a> {
             return Err(CascadeStop::ProductBytes);
         }
         let bytes = self.lscr[l].take_charged();
-        (self.steps)(st, bytes)
+        let mut m = self.meter.borrow_mut();
+        m.charge_steps(st)?;
+        m.charge_bytes(bytes)
     }
 
-    fn follow(&mut self, l: usize, arc: Arc<'a>, acc: &mut Acc) -> Result<(), CascadeStop> {
-        let saved = (
-            acc.changed.len(),
-            acc.weight,
-            acc.edits,
-            acc.tags.len(),
-            acc.i,
-        );
-        acc.changed.push((l, arc.to));
-        acc.weight += arc.weight as u64;
-        acc.edits += arc.edits as u32;
-        acc.tags.extend_from_slice(arc.tags);
-        let r = match arc.output {
-            None => (self.emit)(acc),
-            Some(t) if l + 1 == self.layers.len() => {
-                if acc.i < self.word.len() && self.word[acc.i] == t {
-                    acc.i += 1;
-                    (self.emit)(acc)
-                } else {
-                    Ok(())
+    /// The ways down from layer `l` reading `t`, walked on first use: an index into `downs.lists`.
+    fn below(&mut self, l: usize, t: Token) -> Result<usize, CascadeStop> {
+        if let Some(&k) = self.downs.index.get(&(l, t)) {
+            return Ok(k);
+        }
+        let layer: &'a dyn Layer = self.layers[l];
+        let mut arcs = Vec::new();
+        self.begin(l);
+        let st = layer.arcs_from(&mut self.lscr[l], self.q[l], Some(t), &mut |a| arcs.push(a));
+        self.end(l, st)?;
+        let mut list: Vec<Down> = Vec::new();
+        // a way's hash to its first entry in `list`, then `chain` to the next with the same hash
+        let mut heads: FxHashMap<u64, u32> = FxHashMap::default();
+        let mut chain: Vec<u32> = Vec::new();
+        let meter = self.meter;
+        for a in &arcs {
+            let w = a.weight as u64;
+            let e = a.edits as u32;
+            // the ways below first: walking them takes room
+            let sub = match a.output {
+                Some(u) if l + 1 < self.layers.len() => Some(self.below(l + 1, u)?),
+                _ => None,
+            };
+            let head = (l, a.to);
+            let mut add = |tail: &[(usize, StateId)],
+                           weight: u64,
+                           edits: u32,
+                           more: &[Tag],
+                           reads: bool|
+             -> Result<(), CascadeStop> {
+                let h = down_hash(head, tail, weight, edits, reads);
+                let mut at = heads.get(&h).copied();
+                while let Some(i) = at {
+                    let d = &list[i as usize];
+                    if d.weight == weight
+                        && d.edits == edits
+                        && d.reads == reads
+                        && d.changed[0] == head
+                        && d.changed[1..] == *tail
+                    {
+                        break;
+                    }
+                    at = Some(chain[i as usize]).filter(|&n| n != u32::MAX);
+                }
+                let at = match at {
+                    Some(i) => i as usize,
+                    None => {
+                        meter
+                            .borrow_mut()
+                            .hold_bytes(down_bytes(tail.len() + 1, 0))?;
+                        let mut changed = Vec::with_capacity(tail.len() + 1);
+                        changed.push(head);
+                        changed.extend_from_slice(tail);
+                        let i = list.len() as u32;
+                        chain.push(heads.insert(h, i).unwrap_or(u32::MAX));
+                        list.push(Down {
+                            changed,
+                            weight,
+                            edits,
+                            tags: Vec::new(),
+                            reads,
+                        });
+                        i as usize
+                    }
+                };
+                let d = &mut list[at];
+                let missing = a
+                    .tags
+                    .iter()
+                    .chain(more)
+                    .filter(|t| d.tags.binary_search(t).is_err())
+                    .count();
+                if missing > 0 {
+                    meter.borrow_mut().hold_bytes(4 * missing as u64)?;
+                    d.tags.extend(a.tags.iter().chain(more).copied());
+                    d.tags.sort();
+                    d.tags.dedup();
+                }
+                Ok(())
+            };
+            match a.output {
+                None => {
+                    self.charge_steps(1)?;
+                    add(&[], w, e, &[], false)?;
+                }
+                Some(u) if l + 1 == self.layers.len() => {
+                    if self.i < self.word.len() && self.word[self.i] == u {
+                        self.charge_steps(1)?;
+                        add(&[], w, e, &[], true)?;
+                    }
+                }
+                Some(_) => {
+                    let k = sub.expect("walked above for a token written to a lower layer");
+                    self.charge_steps(self.downs.lists[k].len() as u64)?;
+                    for d in &self.downs.lists[k] {
+                        add(&d.changed, w + d.weight, e + d.edits, &d.tags, d.reads)?;
+                    }
                 }
             }
-            Some(t) => {
-                let layer: &'a dyn Layer = self.layers[l + 1];
-                let mut next = Vec::new();
-                self.begin(l + 1);
-                let st = layer.arcs_from(&mut self.lscr[l + 1], self.q[l + 1], Some(t), &mut |a| {
-                    next.push(a)
-                });
-                self.end(l + 1, st).and_then(|()| {
-                    next.into_iter()
-                        .try_for_each(|a| self.follow(l + 1, a, acc))
-                })
-            }
-        };
-        acc.changed.truncate(saved.0);
-        acc.weight = saved.1;
-        acc.edits = saved.2;
-        acc.tags.truncate(saved.3);
-        acc.i = saved.4;
-        r
+        }
+        let k = self.downs.lists.len();
+        self.downs.lists.push(list);
+        self.downs.index.insert((l, t), k);
+        Ok(k)
     }
 
-    /// Every move from the tuple: a chain from any layer `>= lo`, down while a token is written, to an epsilon output or the word.
-    fn all_moves(&mut self, lo: usize, free_top: bool, i: usize) -> Result<(), CascadeStop> {
+    /// Every move from the tuple: a first arc at any layer `>= lo`, then each way down below it.
+    fn all_moves(&mut self, lo: usize, free_top: bool) -> Result<(), CascadeStop> {
+        self.downs.index.clear();
+        self.downs.lists.clear();
+        self.meter.borrow_mut().release();
+        let i = self.i;
+        let mut acc = Acc {
+            changed: Vec::new(),
+            weight: 0,
+            edits: 0,
+            tags: Vec::new(),
+            i,
+        };
         for l in lo..self.layers.len() {
             let layer: &'a dyn Layer = self.layers[l];
             let mut first = Vec::new();
@@ -343,16 +471,44 @@ impl<'a> Walk<'_, 'a> {
             };
             self.end(l, st)?;
             for a in first {
-                let mut acc = Acc {
-                    changed: Vec::new(),
-                    weight: 0,
-                    edits: 0,
-                    tags: Vec::new(),
-                    i,
+                let set = |acc: &mut Acc| {
+                    acc.changed.clear();
+                    acc.changed.push((l, a.to));
+                    acc.weight = a.weight as u64;
+                    acc.edits = a.edits as u32;
+                    acc.tags.clear();
+                    acc.tags.extend_from_slice(a.tags);
+                    acc.i = i;
                 };
-                self.follow(l, a, &mut acc)?;
+                match a.output {
+                    None => {
+                        set(&mut acc);
+                        (self.emit)(&acc)?;
+                    }
+                    Some(t) if l + 1 == self.layers.len() => {
+                        if i < self.word.len() && self.word[i] == t {
+                            set(&mut acc);
+                            acc.i += 1;
+                            (self.emit)(&acc)?;
+                        }
+                    }
+                    Some(t) => {
+                        let k = self.below(l + 1, t)?;
+                        self.charge_steps(self.downs.lists[k].len() as u64)?;
+                        for d in &self.downs.lists[k] {
+                            set(&mut acc);
+                            acc.changed.extend_from_slice(&d.changed);
+                            acc.weight += d.weight;
+                            acc.edits += d.edits;
+                            acc.tags.extend_from_slice(&d.tags);
+                            acc.i += d.reads as usize;
+                            (self.emit)(&acc)?;
+                        }
+                    }
+                }
             }
         }
+        self.meter.borrow_mut().release();
         Ok(())
     }
 }
@@ -454,7 +610,7 @@ impl<'a> Product<'a> {
         let r = self.prepass_inner(cut, req, &mut meter);
         stats.states = meter.states;
         stats.steps = meter.steps;
-        stats.bytes = meter.bytes;
+        stats.bytes = meter.peak_bytes();
         match r {
             Ok(t) => (PrepassResult::Table(t), stats),
             Err(_) => (PrepassResult::Overrun, stats),
@@ -487,6 +643,7 @@ impl<'a> Product<'a> {
         let mut q = vec![0u32; l];
         let mut pend_keys: Vec<u32> = Vec::new();
         let mut pend_w: Vec<u32> = Vec::new();
+        let mut downs = Downs::default();
         while next < index.len() {
             cur.clear();
             cur.extend_from_slice(&keys[next * width..(next + 1) * width]);
@@ -495,16 +652,7 @@ impl<'a> Product<'a> {
             q[cut..].copy_from_slice(&cur[KEY_PREFIX..]);
             pend_keys.clear();
             pend_w.clear();
-            let meter_cell = std::cell::RefCell::new(&mut *meter);
-            let mut steps = |s: u64, b: u64| {
-                let mut m = meter_cell.borrow_mut();
-                m.charge_steps(s)?;
-                m.charge_bytes(b)
-            };
-            let left = || {
-                let m = meter_cell.borrow();
-                m.limits().bytes.saturating_sub(m.bytes)
-            };
+            let meter_cell = RefCell::new(&mut *meter);
             let mut emit = |acc: &Acc| -> Result<(), CascadeStop> {
                 let u2 = cur[1] + acc.edits;
                 if u2 > e_max {
@@ -526,11 +674,12 @@ impl<'a> Product<'a> {
                 lscr: &mut lscr,
                 q: &q,
                 word: req.word,
-                steps: &mut steps,
-                left: &left,
+                i: cur[0] as usize,
+                meter: &meter_cell,
                 emit: &mut emit,
+                downs: &mut downs,
             };
-            walk.all_moves(cut, true, cur[0] as usize)?;
+            walk.all_moves(cut, true)?;
             // transient: the moves of this one state, charged to the pre-pass meter
             meter.charge_bytes(pend_w.len() as u64 * (4 * width as u64 + 8))?;
             for (key, &w) in pend_keys.chunks_exact(width).zip(&pend_w) {
@@ -650,7 +799,7 @@ impl<'a> Product<'a> {
                 report.states = meter.states;
                 report.arcs = meter.arcs;
                 report.steps = meter.steps;
-                report.bytes = meter.bytes;
+                report.bytes = meter.peak_bytes();
                 return Outcome::Incomplete {
                     stop: $stop,
                     report,
@@ -660,7 +809,7 @@ impl<'a> Product<'a> {
 
         let mut start_key = vec![0u32; width];
         for k in 0..l {
-            layer[k].begin(meter.limits().bytes.saturating_sub(meter.bytes));
+            layer[k].begin(meter.bytes_left());
             start_key[KEY_PREFIX + k] = self.layers[k].start(&mut layer[k]);
             if layer[k].refused() {
                 finish_incomplete!(CascadeStop::ProductBytes)
@@ -704,6 +853,7 @@ impl<'a> Product<'a> {
         let mut q: Vec<u32> = Vec::with_capacity(l);
         let mut key: Vec<u32> = Vec::with_capacity(width);
         let mut tags: Vec<Tag> = Vec::new();
+        let mut downs = Downs::default();
         while let Some(Reverse((f, id, g))) = heap.pop() {
             report.peak_queue = report.peak_queue.max(heap.len() + 1);
             let idu = id as usize;
@@ -728,17 +878,8 @@ impl<'a> Product<'a> {
             q.extend_from_slice(&cur[KEY_PREFIX..]);
             let result = {
                 let tables = &mut *tables;
-                let meter_cell = std::cell::RefCell::new(&mut meter);
-                let heap_cell = std::cell::RefCell::new(&mut heap);
-                let mut steps = |s: u64, b: u64| {
-                    let mut m = meter_cell.borrow_mut();
-                    m.charge_steps(s)?;
-                    m.charge_bytes(b)
-                };
-                let left = || {
-                    let m = meter_cell.borrow();
-                    m.limits().bytes.saturating_sub(m.bytes)
-                };
+                let meter_cell = RefCell::new(&mut meter);
+                let heap_cell = RefCell::new(&mut heap);
                 let mut emit = |acc: &Acc| -> Result<(), CascadeStop> {
                     let u2 = cur[1] + acc.edits;
                     if u2 > e_max {
@@ -817,11 +958,12 @@ impl<'a> Product<'a> {
                     lscr: layer,
                     q: &q,
                     word: req.word,
-                    steps: &mut steps,
-                    left: &left,
+                    i: cur[0] as usize,
+                    meter: &meter_cell,
                     emit: &mut emit,
+                    downs: &mut downs,
                 };
-                walk.all_moves(0, true, cur[0] as usize)
+                walk.all_moves(0, true)
             };
             if let Err(stop) = result {
                 finish_incomplete!(stop)
@@ -837,7 +979,7 @@ impl<'a> Product<'a> {
         report.states = meter.states;
         report.arcs = meter.arcs;
         report.steps = meter.steps;
-        report.bytes = meter.bytes;
+        report.bytes = meter.peak_bytes();
         let t = std::mem::take(tables);
         let graph = trim(RawGraph {
             layers: l,

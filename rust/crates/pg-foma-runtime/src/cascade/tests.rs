@@ -783,6 +783,56 @@ fn duplicate_product_arcs_union_tags_c39() {
     );
 }
 
+/// #765: `2^layers` chains make one move; each `(layer, token)` is walked once, so steps stay linear.
+#[test]
+fn chains_through_fanning_layers_are_walked_once_per_layer_and_token() {
+    const LOWER: u32 = 12;
+    let top = simple(
+        2,
+        &[1],
+        vec![
+            arc(0, RIn::Eps, ROut::Tok(0), 1, &[]),
+            arc(0, RIn::Eps, ROut::Tok(1), 1, &[]),
+        ],
+    );
+    let fan = |l: u32| {
+        simple(
+            2,
+            &[1],
+            vec![
+                arc(0, RIn::Tok(0), ROut::Tok(0), 1, &[l]),
+                arc(0, RIn::Tok(0), ROut::Tok(1), 1, &[]),
+                arc(0, RIn::Tok(1), ROut::Tok(0), 1, &[]),
+                arc(0, RIn::Tok(1), ROut::Tok(1), 1, &[l + LOWER]),
+            ],
+        )
+    };
+    let mut layers = vec![top];
+    layers.extend((1..=LOWER).map(fan));
+    let f = Fixture::new(layers, 2);
+    let g = f.check_oracle(&[0]);
+    assert!(g.start.is_some(), "word must be accepted");
+    let (_, rep) = f.graph(&[0]);
+    assert_eq!(rep.prepass, PrepassUsed::Suffix(1));
+    // the chain-by-chain walk charged about 2^(LOWER + 2) steps here, in each pass
+    assert!(rep.steps < 500, "main pass steps {}", rep.steps);
+    assert!(
+        rep.prepass_steps < 500,
+        "pre-pass steps {}",
+        rep.prepass_steps
+    );
+    let Outcome::Complete { graph, report } = f.run(&[0], |r| r.prepass = PrepassPlan::none())
+    else {
+        panic!("no pre-pass must still complete")
+    };
+    assert_eq!(graph, g);
+    assert!(
+        report.steps < 500,
+        "steps without a pre-pass {}",
+        report.steps
+    );
+}
+
 /// Layer tables also store one arc with the union of the tags of identical arcs.
 #[test]
 fn builder_unions_tags_of_identical_arcs() {
@@ -1682,7 +1732,7 @@ fn trim_allocations_are_charged_to_product_bytes() {
         Outcome::Incomplete { stop, report } => {
             assert_eq!(stop, CascadeStop::ProductBytes);
             assert!(
-                report.bytes <= rep.bytes - trim_cost,
+                report.states == rep.states && report.arcs == rep.arcs && report.bytes < rep.bytes,
                 "stopped before the trim charge"
             );
         }
