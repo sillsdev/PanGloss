@@ -35,8 +35,8 @@ $crateSpecs = @(
     @{
         Name = 'pg-foma'
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-foma'
-        MinTargets = 10
-        MaxTargets = 10
+        MinTargets = 2
+        MaxTargets = 2
         ExpectedSourceNames = @(
             'all_fixtures_foma_analyzer_new_no_panic.rs'
             'candidate_filter_passes.rs'
@@ -54,8 +54,8 @@ $crateSpecs = @(
     @{
         Name = 'pg-foma-backend'
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-foma-backend'
-        MinTargets = 14
-        MaxTargets = 14
+        MinTargets = 2
+        MaxTargets = 2
         ExpectedSourceNames = @(
             'admission_single_owner_gate.rs'
             'advice_catalog_contract.rs'
@@ -147,6 +147,23 @@ $crateSpecs = @(
             'typology_speedup.rs'
             'witnessed_strategy_coverage_gate.rs'
             'worker_execution_limits_contract.rs'
+        )
+    }
+    @{
+        Name = 'pg-fst'
+        PackageRoot = Join-Path $repoRoot 'rust\crates\pg-fst'
+        MinTargets = 3
+        MaxTargets = 3
+        ExpectedSourceNames = @(
+            'canonical_tilings.rs'
+            'capture_state_bound.rs'
+            'cost_order_independent.rs'
+            'feasibility_prune.rs'
+            'fst.rs'
+            'group_end_mask.rs'
+            'may_accept.rs'
+            'register_cost.rs'
+            'tail_cutoff.rs'
         )
     }
     @{
@@ -511,7 +528,7 @@ Test-Case 'an absorbed backend test-file stem resolves to its harness and module
     Assert-True (Test-Path (Join-Path $backendTestsRoot "harnesses\$($r.Target).rs")) 'the resolved target must be a harness'
 }
 Test-Case 'a standalone compiler target still resolves to itself' {
-    Assert-Equal $null (Resolve-HarnessTestTarget -TestsDir $fomaTestsRoot -TestTarget 'f0_viability') 'a standalone target stays itself'
+    Assert-Equal $null (Resolve-HarnessTestTarget -TestsDir $backendTestsRoot -TestTarget 'typology_speedup') 'a standalone target stays itself'
 }
 
 Write-TestSummary

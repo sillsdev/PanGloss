@@ -1123,7 +1123,7 @@ fn every_phonological_query_is_undecided_where_a_deleting_rule_meets_partial_rul
 
 /// Lane measurement, run by hand: `CASCADE_QUERY_GRAMMAR`, `CASCADE_QUERY_WORDS` and `CASCADE_QUERY_SPIKE` (a list of `{kind, query}` objects naming grammar indices) select one grammar, its word list and the queries.
 #[test]
-#[ignore = "lane measurement; needs a grammar, a word list and a query list; runner: CASCADE_QUERY_GRAMMAR=<hc.xml> CASCADE_QUERY_WORDS=<words.txt> CASCADE_QUERY_SPIKE=<queries.json> cargo test -p pg-foma-backend --test cascade_query_gate -- --ignored lane_measurement"]
+#[ignore = "lane measurement; needs a grammar, a word list and a query list; runner: CASCADE_QUERY_GRAMMAR=<hc.xml> CASCADE_QUERY_WORDS=<words.txt> CASCADE_QUERY_SPIKE=<queries.json> cargo test -p pg-foma-backend --test backend -- --ignored lane_measurement"]
 fn lane_measurement() {
     let (Ok(grammar_path), Ok(words_path), Ok(spike_path)) = (
         std::env::var("CASCADE_QUERY_GRAMMAR"),

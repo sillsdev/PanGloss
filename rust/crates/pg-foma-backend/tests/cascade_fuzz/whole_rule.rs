@@ -513,7 +513,7 @@ fn whole_rule_shard(shard: usize) {
     }
     let single = filter.is_some();
     // PANGLOSS_FUZZ_SCALE: a small run covers two of the sixteen shards (a neighbouring pair, so the two heavy shards 4 and 12 fall in different runs), the commit rotating which.
-    if !single && !crate::cascade_fuzz::fuzz_scale().runs_item(shard / 2) {
+    if !single && !super::cascade_fuzz::fuzz_scale().runs_item(shard / 2) {
         println!("W6R shard {shard}: skipped at the small fuzz scale");
         return;
     }

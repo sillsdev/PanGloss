@@ -330,13 +330,13 @@ fn binary_round_trip_via_memory() {
 // C-foma fidelity oracle (manual, `--ignored`): dumps lexc source for comparison against the
 // official C foma CLI; see `docs/research/pg-foma-f0-viability-oracle.md`.
 #[test]
-#[ignore = "dumps lexc for the foma oracle (docs/research/pg-foma-f0-viability-oracle.md); runner: cargo test -p pg-foma --test f0_viability -- --ignored --nocapture print_toy_lexc_for_oracle"]
+#[ignore = "dumps lexc for the foma oracle (docs/research/pg-foma-f0-viability-oracle.md); runner: cargo test -p pg-foma --test foma -- --ignored --nocapture print_toy_lexc_for_oracle"]
 fn print_toy_lexc_for_oracle() {
     println!("{}", toy_lexc());
 }
 
 #[test]
-#[ignore = "dumps lexc for the foma oracle (docs/research/pg-foma-f0-viability-oracle.md); runner: cargo test -p pg-foma --test f0_viability -- --ignored --nocapture print_rule_lexc_for_oracle"]
+#[ignore = "dumps lexc for the foma oracle (docs/research/pg-foma-f0-viability-oracle.md); runner: cargo test -p pg-foma --test foma -- --ignored --nocapture print_rule_lexc_for_oracle"]
 fn print_rule_lexc_for_oracle() {
     println!("{}", rule_lexc());
 }

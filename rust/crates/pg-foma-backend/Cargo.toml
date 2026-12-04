@@ -42,60 +42,12 @@ pg-grammar-gen = { workspace = true, features = ["oracle"] }
 pg-fst.workspace = true
 
 [[test]]
-name = "cascade_fuzz_gate"
-path = "tests/cascade_fuzz_gate.rs"
-
-[[test]]
-name = "cascade_w5_fuzz"
-path = "tests/cascade_w5_fuzz.rs"
-
-[[test]]
-name = "cascade_w6_fuzz"
-path = "tests/cascade_w6_fuzz.rs"
-
-[[test]]
-name = "cascade_admission_census"
-path = "tests/cascade_admission_census.rs"
-
-[[test]]
-name = "cascade_w11_templates"
-path = "tests/cascade_w11_templates.rs"
-
-[[test]]
-name = "cascade_w9_fuzz"
-path = "tests/cascade_w9_fuzz.rs"
-
-[[test]]
-name = "backend_strategy"
-path = "tests/harnesses/backend_strategy.rs"
-
-[[test]]
-name = "backend_runtime"
-path = "tests/harnesses/backend_runtime.rs"
-
-[[test]]
-name = "evidence_contracts"
-path = "tests/harnesses/evidence_contracts.rs"
-
-[[test]]
-name = "morphology_cover"
-path = "tests/harnesses/morphology_cover.rs"
-
-[[test]]
-name = "route_template"
-path = "tests/harnesses/route_template.rs"
-
-[[test]]
-name = "fst_oracle"
-path = "tests/harnesses/fst_oracle.rs"
+name = "backend"
+path = "tests/harnesses/backend.rs"
 
 [[test]]
 name = "typology_speedup"
 path = "tests/typology_speedup.rs"
-
-[[test]]
-name = "phase_c_chain_scale"
-path = "tests/phase_c_chain_scale.rs"
 
 [lints]
 workspace = true

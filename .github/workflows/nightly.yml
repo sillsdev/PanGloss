@@ -92,7 +92,7 @@ jobs:
         run: |
           echo "commit:  $GITHUB_SHA"
           echo "window:  CASCADE_FUZZ_START=$CASCADE_FUZZ_START CASCADE_FUZZ_SEEDS=$CASCADE_FUZZ_SEEDS PANGLOSS_FUZZ_SCALE=$PANGLOSS_FUZZ_SCALE"
-          echo "A failing seed prints its own replay line: CASCADE_FUZZ_REPLAY=<seed> cargo test -p pg-foma-backend --test cascade_fuzz_gate -- --nocapture"
+          echo "A failing seed prints its own replay line: CASCADE_FUZZ_REPLAY=<seed> cargo test -p pg-foma-backend --test backend -- cascade_fuzz_gate --nocapture"
           {
             echo '### Fuzz window'
             echo "Commit \`$GITHUB_SHA\`, seeds \`$CASCADE_FUZZ_START\` to \`$((CASCADE_FUZZ_START + CASCADE_FUZZ_SEEDS - 1))\`."
@@ -103,7 +103,7 @@ jobs:
         run: >-
           cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
           -p pg-foma-backend
-          -E 'binary(cascade_fuzz_gate) | binary(cascade_w5_fuzz) | binary(cascade_w6_fuzz) | binary(cascade_w9_fuzz)'
+          -E 'binary(backend) & test(/^(cascade_fuzz_gate|cascade_w5_fuzz|cascade_w6_fuzz|cascade_w9_fuzz)::/)'
       # Each nextest run truncates the profile's junit.xml, so keep the sweep's report before the next run.
       - name: Keep the fuzz sweeps' JUnit report
         if: ${{ !cancelled() }}
@@ -114,7 +114,7 @@ jobs:
         run: >-
           cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
           --run-ignored only -p pg-foma-backend
-          -E 'binary(fst_oracle) & test(cascade_phon_edit_differential)'
+          -E 'binary(backend) & test(cascade_phon_edit_differential)'
       - name: Preexpand first-rule parts add up to the unsplit exploration (ignored in the merge queue)
         if: ${{ !cancelled() }}
         working-directory: rust
