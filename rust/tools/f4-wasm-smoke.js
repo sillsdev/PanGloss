@@ -90,8 +90,9 @@ function checkWasmTokenization() {
   const whitespaceMark = " \u0301";
   const profile = {version: 1, source_id: "smoke", source_sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", word_forming: ["!", "'"]};
   const text = wordTexts.join(" ") + whitespaceMark;
-  const defaults = runtime.analyzeText("b'b !", {});
-  check("WASM default profile splits punctuation", canonical(defaults.tokens.map(t => t.text)) === canonical(["b", "'", "b", " !"]));
+  let missingProfileError = "";
+  try { runtime.analyzeText("b'b !", {}); } catch (e) { missingProfileError = String(e); }
+  check("WASM analyzeText without a profile is refused", missingProfileError.includes("requires a segmentation profile"), missingProfileError);
   const first = runtime.analyzeText(text, {}, profile);
   const wordTokens = first.tokens.filter((token) => token.kind === "word");
   const tokenByText = new Map(wordTokens.map((token) => [token.text, token]));
@@ -239,12 +240,12 @@ try {
   check("WASM/native full normalized JSON transcript", transcriptMatches,
     transcriptMatches ? undefined : JSON.stringify({normalized, expected}));
 
-  const originalCaseText = caseRuntime.analyzeText("B", {});
+  const originalCaseText = caseRuntime.analyzeText("B", {}, profile);
   const staleCaseCache = originalCaseText.newCacheEntries;
   const caseGloss = caseRuntime.setGlossLanguage({glossLanguage: "en", expectedRevision: caseAdded.revision});
   const caseUpdated = caseRuntime.updateSuppliedEntry({id: caseAdded.value.id, stem: "B", gloss: "updated capital bee",
     signatures: [caseSignature], expectedRevision: caseGloss.revision});
-  const refreshedCaseText = caseRuntime.analyzeText("B", staleCaseCache);
+  const refreshedCaseText = caseRuntime.analyzeText("B", staleCaseCache, profile);
   const staleCaseRejected = staleCaseCache.B.overlayRevision === caseAdded.revision
       && refreshedCaseText.tokens[0].fromCache === false
       && refreshedCaseText.newCacheEntries.B.overlayRevision === caseUpdated.revision
@@ -259,7 +260,7 @@ try {
 
   const ind = loadGrammar("indonesian-hc.xml", "indonesian-realize.toml");
   if (ind) {
-    const g = glossesFor(ind.analyzeText("ajar", {}), "ajar");
+    const g = glossesFor(ind.analyzeText("ajar", {}, profile), "ajar");
     console.log("  ajar ->", JSON.stringify(g));
     check("indonesian 'ajar' analyses (expect instruct/teach)",
       g.includes("instruct") && g.includes("teach"), `${g.length} analyses`);
@@ -267,7 +268,7 @@ try {
 
   const sena = loadGrammar("sena-hc.xml", "sena-realize.toml");
   if (sena) {
-    const g = glossesFor(sena.analyzeText("mbali", {}), "mbali");
+    const g = glossesFor(sena.analyzeText("mbali", {}, profile), "mbali");
     console.log("  mbali ->", JSON.stringify(g));
     check("sena 'mbali' produced analyses", g.length > 0, `${g.length} analyses`);
   } else console.log("SKIP  sena (sample data absent)");

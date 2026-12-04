@@ -274,8 +274,8 @@ impl PanGlossGrammar {
     /// construction (it's only ever passed to the same `PanGlossGrammar` instance the caller got
     /// it from), so callers don't need to namespace it themselves.
     ///
-    /// `profile` is a serialized `pg-analyzer` segmentation profile; null or undefined uses
-    /// Unicode defaults with no configured additions. The old grammar-character heuristic is gone.
+    /// `profile` is a serialized `pg-analyzer` segmentation profile and is required: null or undefined
+    /// is an error, because an empty profile would split words at apostrophes, U+2019, ZWJ and ZWNJ.
     ///
     #[wasm_bindgen(js_name = analyzeText)]
     pub fn analyze_text(
@@ -293,38 +293,17 @@ impl PanGlossGrammar {
         let mut new_cache_entries: HashMap<String, CachedWord> = HashMap::new();
 
         let mut tokens: Vec<TokenOut> = Vec::new();
-        let default_profile = pg_analyzer::SegmentationProfile {
-            version: 1,
-            source_id: "default".into(),
-            source_sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-                .into(),
-            word_forming: vec![],
-        };
-        let supplied_profile: pg_analyzer::SegmentationProfile =
+        let supplied_profile: Option<pg_analyzer::SegmentationProfile> =
             if profile.is_null() || profile.is_undefined() {
-                default_profile
+                None
             } else {
-                serde_wasm_bindgen::from_value(profile)
-                    .map_err(|e| JsValue::from_str(&e.to_string()))?
+                Some(
+                    serde_wasm_bindgen::from_value(profile)
+                        .map_err(|e| JsValue::from_str(&e.to_string()))?,
+                )
             };
-        let result = pg_analyzer::analyze(
-            text,
-            pg_analyzer::ProfileInput::Profile(&supplied_profile),
-            &[],
-        )
-        .map_err(|e| JsValue::from_str(&e))?;
-        let mut pieces = Vec::new();
-        let mut previous = 0;
-        for word in &result.occurrences {
-            if previous < word.utf8[0] {
-                pieces.push(Piece::Other(&text[previous..word.utf8[0]]));
-            }
-            pieces.push(Piece::Word(&text[word.utf8[0]..word.utf8[1]]));
-            previous = word.utf8[1];
-        }
-        if previous < text.len() {
-            pieces.push(Piece::Other(&text[previous..]));
-        }
+        let pieces =
+            segment_text(text, supplied_profile.as_ref()).map_err(|e| JsValue::from_str(&e))?;
         for piece in pieces {
             let token = match piece {
                 Piece::Other(s) => TokenOut {
@@ -788,6 +767,33 @@ fn js_err(action: &str, e: &dyn std::fmt::Debug) -> JsValue {
 enum Piece<'a> {
     Word(&'a str),
     Other(&'a str),
+}
+
+/// Split `text` into word and other pieces with `pg_analyzer::analyze`. A missing profile is an error: an empty one would split at apostrophes, U+2019, ZWJ and ZWNJ that the writing system may configure as word-forming (ADR 0011).
+fn segment_text<'a>(
+    text: &'a str,
+    profile: Option<&pg_analyzer::SegmentationProfile>,
+) -> Result<Vec<Piece<'a>>, String> {
+    let Some(profile) = profile else {
+        return Err(
+            "analyzeText requires a segmentation profile derived from the writing system (as `pangloss analyze-text --profile`); there is no default"
+                .into(),
+        );
+    };
+    let result = pg_analyzer::analyze(text, pg_analyzer::ProfileInput::Profile(profile), &[])?;
+    let mut pieces = Vec::new();
+    let mut previous = 0;
+    for word in &result.occurrences {
+        if previous < word.utf8[0] {
+            pieces.push(Piece::Other(&text[previous..word.utf8[0]]));
+        }
+        pieces.push(Piece::Word(&text[word.utf8[0]..word.utf8[1]]));
+        previous = word.utf8[1];
+    }
+    if previous < text.len() {
+        pieces.push(Piece::Other(&text[previous..]));
+    }
+    Ok(pieces)
 }
 
 #[cfg(test)]
