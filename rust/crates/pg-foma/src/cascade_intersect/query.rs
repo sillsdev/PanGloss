@@ -65,6 +65,7 @@ pub const UNEXPECTED_ID: &str = "mark.unexpected-id";
 pub const REFERENCE_UNRESOLVED: &str = "mark.reference-unresolved";
 const UNFOLLOWABLE_ALPHABET: &str = "mark.unfollowable.alphabet";
 const UNFOLLOWABLE_CATEGORY: &str = "mark.unfollowable.category";
+const UNFOLLOWABLE_NON_HEAD: &str = "mark.unfollowable.non-head-restriction";
 const UNFOLLOWABLE_TEMPLATE: &str = "mark.unfollowable.template-structure";
 
 fn unfollowable_code(kind: &str) -> Option<&'static str> {
@@ -360,7 +361,12 @@ fn follow_reference(
             Some(FeatureKind::Category) => return Err(UNFOLLOWABLE_CATEGORY),
             Some(FeatureKind::Defaulted) => return Err(REFERENCE_UNRESOLVED),
             Some(FeatureKind::Mpr(bit)) => (follow::mpr_referrers(g, bit), 1),
-            Some(FeatureKind::Syntactic(feat)) => (follow::syntactic_referrers(g, feat), 1),
+            Some(FeatureKind::Syntactic(feat)) => {
+                if follow::non_head_names(g, feat) {
+                    return Err(UNFOLLOWABLE_NON_HEAD);
+                }
+                (follow::syntactic_referrers(g, feat), 1)
+            }
         },
     };
     if referrers.template {

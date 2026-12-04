@@ -307,6 +307,14 @@ fn affix_mpr(a: &AffixAllomorphDef, feature: MprId) -> bool {
         || a.out_mpr.contains(feature)
 }
 
+/// Whether a compounding rule's non-head requirement names `feat`, so deleting it widens the rule's non-head set unseen by the Baseline.
+pub(super) fn non_head_names(g: &Grammar, feat: FeatId) -> bool {
+    g.mrules.iter().any(|r| {
+        matches!(r, MorphRuleDef::Compounding(c)
+            if mentions(g.fs_interner.get(c.non_head_required_syn_fs), feat))
+    })
+}
+
 /// Every holder of a syntactic feature structure: entries, affix and compounding rules and their allomorphs, stem names (through the entries and rules that name them) and templates.
 pub(super) fn syntactic_referrers(g: &Grammar, feat: FeatId) -> Referrers {
     let in_fs = |fs: FsId| mentions(g.fs_interner.get(fs), feat);

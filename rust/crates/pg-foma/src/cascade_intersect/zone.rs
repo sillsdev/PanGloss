@@ -246,12 +246,14 @@ pub struct Alt {
     pub nonhead: Option<NhBlock>,
 }
 
-/// A block `before · NH · after` written on one side of the stem; `NH` is any lexicon entry.
+/// A block `before · NH · after` written on one side of the stem; `NH` is one of `lexicon`, the
+/// entries HermitCrab can take as this rule's non-head (`lex::non_head_sets`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NhBlock {
     pub prefix: bool,
     pub before: Vec<u32>,
     pub after: Vec<u32>,
+    pub lexicon: std::sync::Arc<NhLexicon>,
 }
 
 /// Every `(entry, token string)` of the lexicon's allomorphs: what a non-head can be.
@@ -466,8 +468,8 @@ impl Skel {
     }
 }
 
-/// Trie copies already placed in a zone, by `(after, to)`; the root of each.
-type TrieCache = std::collections::HashMap<(Vec<u32>, usize), usize>;
+/// Trie copies already placed in a zone, by `(after, to, candidate set)`; the root of each.
+type TrieCache = std::collections::HashMap<(Vec<u32>, usize, usize), usize>;
 
 /// A non-head block from `from` to `to`: tagged entering arc, `before`, a trie, `after`.
 fn nh_block(
@@ -476,9 +478,9 @@ fn nh_block(
     to: usize,
     nh: &NhBlock,
     tag: Tag,
-    lexicon: &NhLexicon,
     cache: &mut TrieCache,
 ) -> Result<(), BuildRefused> {
+    let lexicon: &NhLexicon = &nh.lexicon;
     let trie_states: usize = lexicon.iter().map(|(_, t)| t.len()).sum::<usize>() + 2;
     if sk.finals.len().saturating_add(trie_states) > SKELETON_STATE_LIMIT {
         return Err(BuildRefused {
@@ -486,7 +488,11 @@ fn nh_block(
             what: "compounding non-head trie copies".to_string(),
         });
     }
-    let key = (nh.after.clone(), to);
+    let key = (
+        nh.after.clone(),
+        to,
+        std::sync::Arc::as_ptr(&nh.lexicon) as usize,
+    );
     let root = match cache.get(&key) {
         Some(&r) => r,
         None => {
@@ -521,7 +527,6 @@ pub fn build_zone(
     boundaries: &[u32],
     kind: ZoneKind,
     positions: &[Position],
-    lexicon: &NhLexicon,
     meter: &mut BuildMeter,
 ) -> Result<ZoneBuilt, BuildRefused> {
     let mut b = NfaBuilder::new(name, universe, meter);
@@ -572,7 +577,7 @@ pub fn build_zone(
                     }
                     if let Some(nh) = &a.nonhead {
                         let side = if nh.prefix { start } else { suffix };
-                        nh_block(&mut sk, side, side, nh, tag, lexicon, &mut cache)?;
+                        nh_block(&mut sk, side, side, nh, tag, &mut cache)?;
                     }
                 }
             }
@@ -600,7 +605,7 @@ pub fn build_zone(
                         }
                         if let Some(nh) = a.nonhead.as_ref().filter(|n| n.prefix) {
                             let to = if p.looping { cur } else { next };
-                            nh_block(&mut sk, cur, to, nh, tag, lexicon, &mut cache)?;
+                            nh_block(&mut sk, cur, to, nh, tag, &mut cache)?;
                         }
                     }
                     cur = next;
@@ -629,7 +634,7 @@ pub fn build_zone(
                         if let Some(nh) = a.nonhead.as_ref().filter(|n| !n.prefix) {
                             let to = if p.looping { r } else { next };
                             let tag = Tag::rule(a.rule.0);
-                            nh_block(&mut sk, r, to, nh, tag, lexicon, &mut cache)?;
+                            nh_block(&mut sk, r, to, nh, tag, &mut cache)?;
                         }
                     }
                     r = next;

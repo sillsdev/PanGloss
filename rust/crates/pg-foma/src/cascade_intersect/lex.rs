@@ -9,10 +9,11 @@
 //! does not segment (a root with a class node) is refused before this layer is built.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use pg_foma_runtime::cascade::{BuildMeter, Input, NfaBuilder, NfaLayer, Output, Tag};
 use pg_grammar::chardef::CharDefTable;
-use pg_grammar::model::Grammar;
+use pg_grammar::model::{CompoundingRuleDef, Grammar, MRuleId, MorphRuleDef};
 
 use super::refusal::BuildError;
 
@@ -95,6 +96,78 @@ pub fn non_head_lexicon(g: &Grammar) -> Vec<(u32, Vec<u32>)> {
                 }
             }
         }
+    }
+    out
+}
+
+/// A compounding rule's non-head candidates, shared by every rule whose candidates are the same set.
+pub type NonHeadSets = HashMap<MRuleId, Arc<Vec<(u32, Vec<u32>)>>>;
+
+type Interned = HashMap<Vec<usize>, Arc<Vec<(u32, Vec<u32>)>>>;
+
+/// Two of `AnalysisCompoundingRule.Apply`'s three non-head tests: own stratum, and required features unify; the MPR test stays wide.
+fn non_head_admits(
+    g: &Grammar,
+    rule: &CompoundingRuleDef,
+    strata: &[usize],
+    owners: &[Vec<usize>],
+    ei: usize,
+) -> bool {
+    let entry = &g.entries[ei];
+    let own = g.morphemes[entry.morpheme.0 as usize].stratum.0 as usize;
+    (strata.contains(&own) || owners[ei].iter().any(|s| strata.contains(s)))
+        && pg_featstruct::is_unifiable(
+            g.fs_interner.get(rule.non_head_required_syn_fs),
+            g.fs_interner.get(entry.syn_fs),
+        )
+}
+
+/// Every stratum holding `id` in its rules or template slots, since HC keeps one of them as `CompoundingRule.Stratum`.
+fn strata_listing(g: &Grammar, id: MRuleId) -> Vec<usize> {
+    g.strata
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| {
+            s.mrules.contains(&id)
+                || s.templates.iter().any(|&t| {
+                    g.templates[t.0 as usize]
+                        .slots
+                        .iter()
+                        .any(|slot| slot.rules.contains(&id))
+                })
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Each compounding rule's non-head candidates: the entries of `lexicon` HC would accept as its
+/// non-head. A rule no stratum lists keeps the whole lexicon (nothing to test it against).
+pub fn non_head_sets(g: &Grammar, lexicon: &[(u32, Vec<u32>)]) -> NonHeadSets {
+    let mut interned = Interned::new();
+    let mut out = NonHeadSets::new();
+    // A stratum's `entries` list builds `pg-parse`'s trie and the morpheme's stratum builds Lex; either admits.
+    let mut owners: Vec<Vec<usize>> = vec![Vec::new(); g.entries.len()];
+    for (si, s) in g.strata.iter().enumerate() {
+        for e in &s.entries {
+            owners[e.0 as usize].push(si);
+        }
+    }
+    for (ri, r) in g.mrules.iter().enumerate() {
+        let MorphRuleDef::Compounding(rule) = r else {
+            continue;
+        };
+        let id = MRuleId(ri as u32);
+        let strata = strata_listing(g, id);
+        let kept: Vec<usize> = (0..lexicon.len())
+            .filter(|&k| {
+                strata.is_empty()
+                    || non_head_admits(g, rule, &strata, &owners, lexicon[k].0 as usize)
+            })
+            .collect();
+        let set = interned.entry(kept).or_insert_with_key(|kept| {
+            Arc::new(kept.iter().map(|&k| lexicon[k].clone()).collect())
+        });
+        out.insert(id, Arc::clone(set));
     }
     out
 }
