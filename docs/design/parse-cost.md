@@ -298,7 +298,7 @@ mbugwe, sena; held out: swh.fwdata, ceb.fwdata); the two old-format snapshots of
 (byte x1.60, allocator calls to 0). Measured change of each total (callgrind) against the current weights' prediction: indonesian -14.77% / -13.67%,
 aweti -1.82% / -2.09%, amharic -15.54% / -12.56%, mbugwe -3.86% / -3.34%, sena -11.11% / -8.95%, swh -5.76% / -7.63%, ceb -3.81% / -6.61%.
 The allocation cuts did not move the weights' fit: the fit again prefers dropping allocator calls (as in #588), and the current weights describe the
-After build better. Not adoptable evidence either way (40 words, memory and cache side reports skipped).
+After build better. The measurement predates #808 (merged in v0.39.6; it cuts sme work by about 15%, and work steps are a weight input), so a rerun follows if #808 or the Windows pair changes the picture. Not adoptable evidence either way (40 words, memory and cache side reports skipped).
 
 The weights before this change, with their evidence:
 
