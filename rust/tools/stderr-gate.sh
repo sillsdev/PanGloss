@@ -49,6 +49,11 @@ if git cat-file -e "$base:rust/$list" 2>/dev/null; then
     while IFS=$'\t' read -r path count; do
         [ -n "$path" ] || continue
         prev=$(echo "$old" | awk -F'\t' -v p="$path" '$1==p {print $2}')
+        # A file renamed or split off since the merge base inherits its old entry, so a pure move is not growth.
+        if [ -z "$prev" ]; then
+            from=$(git diff -M -C --name-status --diff-filter=RC "$base" HEAD | awk -F'\t' -v p="rust/$path" '$3==p {print $2}' | sed 's#^rust/##')
+            [ -z "$from" ] || prev=$(echo "$old" | awk -F'\t' -v p="$from" '$1==p {print $2}')
+        fi
         if [ -z "$prev" ] || [ "$count" -gt "$prev" ]; then
             err "$path grew in $list; the list may only shrink"
         fi

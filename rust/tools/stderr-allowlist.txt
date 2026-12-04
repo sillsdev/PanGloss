@@ -17,7 +17,7 @@ crates/pg-cli/src/fst_engine.rs	1	pangloss CLI: output a caller could not otherw
 crates/pg-cli/src/fst_health.rs	1	pangloss CLI: output a caller could not otherwise see; to move onto the diagnostics channel or the single echo module
 crates/pg-cli/src/fst_verify.rs	1	pangloss CLI: output a caller could not otherwise see; to move onto the diagnostics channel or the single echo module
 crates/pg-cli/src/grammar_health.rs	1	pangloss CLI: output a caller could not otherwise see; to move onto the diagnostics channel or the single echo module
-crates/pg-cli/src/main.rs	6	pangloss CLI: grammar warnings, batch status lines, measurement output; to move onto the diagnostics channel or the single echo module
+crates/pg-cli/src/lib.rs	6	pangloss CLI: grammar warnings, batch status lines, measurement output; to move onto the diagnostics channel or the single echo module
 crates/pg-cli/src/make_report.rs	1	pangloss CLI: output a caller could not otherwise see; to move onto the diagnostics channel or the single echo module
 crates/pg-cli/src/plan_diagram.rs	1	pangloss CLI: output a caller could not otherwise see; to move onto the diagnostics channel or the single echo module
 crates/pg-cli/src/recipe_optimize.rs	1	pangloss CLI: output a caller could not otherwise see; to move onto the diagnostics channel or the single echo module
