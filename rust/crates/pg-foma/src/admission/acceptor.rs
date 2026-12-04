@@ -1,7 +1,7 @@
 //! One small deterministic acceptor per rule tag, read out of the final admission net as a plain table.
 
-use super::meter::Meter;
 use super::AdmissionRefusal;
+use crate::meter::Meter;
 use foma::types::{Fsm, EPSILON, IDENTITY};
 use rustc_hash::FxHashMap;
 

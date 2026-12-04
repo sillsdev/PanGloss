@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use crate::admission::meter::Meter;
+use crate::meter::Meter;
 use foma::{options::FomaOptions, types::Fsm};
 use pg_grammar::{
     chardef::{CharDefId, CharDefKind},

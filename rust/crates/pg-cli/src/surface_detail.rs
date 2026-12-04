@@ -428,20 +428,20 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
         ),
         "cost-compare" => row(&[f::COST_COMPARE], OK_FAIL_PREREQUISITE, &["usage", "missing_prerequisite", "internal"], None),
         "readings-histogram" => row(&[f::READINGS_HISTOGRAM, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
-        #[cfg(feature = "foma-tools")]
+        #[cfg(feature = "old-fst")]
         "coverage" => row(&[f::COVERAGE, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
-        #[cfg(feature = "foma-tools")]
+        #[cfg(feature = "old-fst")]
         "plan-diagram" => row(&[f::PLAN_DIAGRAM, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
-        #[cfg(feature = "foma-tools")]
+        #[cfg(feature = "old-fst")]
         "fst-health" => row(&[f::FST_HEALTH, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         "analyze-text" => row(&[f::TEXT_ANALYSIS, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         "phonology-examples" => row(&[f::PHONOLOGY_EXAMPLES, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
-        #[cfg(feature = "foma-tools")]
+        #[cfg(feature = "old-fst")]
         "recipe-optimize" | "__recipe-optimize-child" => row(&[f::BACKEND_REPORT, f::RECIPE_STATUS, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         "generate" => row(&[f::GENERATE_ROWS, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
-        #[cfg(feature = "foma-tools")]
+        #[cfg(feature = "old-fst")]
         "fst-verify" => row(&[f::FST_VERIFY, f::DIAGNOSTICS], OK_OR_FAIL, &[], None),
-        #[cfg(feature = "foma-tools")]
+        #[cfg(feature = "old-fst")]
         "make-report" => row(&[f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         #[cfg(feature = "foma-tools")]
         "screen" => row(

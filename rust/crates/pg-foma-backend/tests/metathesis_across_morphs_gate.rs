@@ -340,7 +340,7 @@ fn fst_differences(
     let (mut compared, mut incomplete) = (0, 0);
     let mut differences = Differences::new();
     for (index, word) in words.iter().enumerate() {
-        let row = pg_foma::differential::measure_word(
+        let row = pg_foma::proposer_differential::measure_word(
             &g,
             &morpher,
             Some(&mut analyzer),

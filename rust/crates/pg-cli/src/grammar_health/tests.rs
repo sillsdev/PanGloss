@@ -92,7 +92,7 @@ fn command_fst_analysis_is_explicit_and_feature_gated() {
         "--stored-analyses=off".to_string(),
     ];
     let result = run_grammar_health(&args);
-    if cfg!(feature = "foma-tools") {
+    if cfg!(feature = "old-fst") {
         result.unwrap();
         let value: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(output).unwrap()).unwrap();
@@ -1375,7 +1375,7 @@ fn invalid_xml_is_reported_before_grammar_health_returns_failure() {
     assert_eq!(wire["diagnostics"][0]["level"], "error");
 }
 
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 #[test]
 fn fst_switch_and_auto_order_are_reachable_from_grammar_health() {
     let scratch = tempfile::tempdir().unwrap();

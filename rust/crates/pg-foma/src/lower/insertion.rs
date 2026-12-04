@@ -9,7 +9,7 @@ use pg_grammar::{
 };
 
 use super::{render_slots, AlphaAssignment, IntermediateBundles, Slot};
-use crate::admission::meter::Meter;
+use crate::meter::Meter;
 use crate::replace::SegAlphabet;
 
 const CLOSE: &str = "\"@PG_INSERTION_CLOSE@\"";

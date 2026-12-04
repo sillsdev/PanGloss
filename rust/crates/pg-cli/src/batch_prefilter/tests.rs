@@ -150,7 +150,7 @@ fn off_writes_what_a_batch_without_the_flag_writes() {
     }
 }
 
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 mod with_foma {
     use super::*;
 
@@ -400,7 +400,7 @@ mod with_foma {
     }
 }
 
-#[cfg(not(feature = "foma-tools"))]
+#[cfg(not(feature = "old-fst"))]
 #[test]
 fn auto_without_the_feature_names_it() {
     let fixture = fixture(8);
@@ -424,7 +424,7 @@ fn the_check_refuses_every_search_dependent_option_by_name() {
         }
     )
     .is_ok());
-    if cfg!(feature = "foma-tools") {
+    if cfg!(feature = "old-fst") {
         assert!(check(PrefilterMode::Auto, &none).is_ok());
         let each = [
             SearchDependent {

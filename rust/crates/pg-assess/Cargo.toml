@@ -12,7 +12,7 @@ name = "all"
 path = "tests/harnesses/all.rs"
 
 [features]
-foma-tools = ["dep:pg-foma", "dep:pg-foma-runtime"]
+old-fst = ["dep:pg-foma", "dep:pg-foma-runtime", "pg-foma/old-fst", "pg-foma-runtime/old-fst"]
 
 [dependencies]
 pg-grammar-model.workspace = true

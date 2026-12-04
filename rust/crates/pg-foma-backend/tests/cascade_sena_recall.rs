@@ -9,7 +9,7 @@ use pg_foma_runtime::cascade::product::{Outcome, Product, ProductScratch, Reques
 use pg_foma_runtime::cascade::readout::{self, ReadoutBudget, ReadoutMode};
 use pg_foma_runtime::cascade::screen::{Screen, ScreenCaps, Screened};
 use pg_foma_runtime::cascade::{BuildMeter, ReduceCaps, Reduction};
-use pg_foma_runtime::confirm::{confirm_pin_groups, PinGroup};
+use pg_foma_runtime::pin_confirm::{confirm_pin_groups, PinGroup};
 use pg_grammar::model::Grammar;
 use pg_parse::{AnalysisIdentity, Morpher, ParseOptions, WordAnalysis};
 use serde_json::{json, Value};

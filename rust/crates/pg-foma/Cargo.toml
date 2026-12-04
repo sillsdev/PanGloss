@@ -9,6 +9,9 @@ autoexamples = false
 
 [features]
 examples = []
+# The compiled foma proposer (propose, then confirm with HC), quarantined by ADR 0019: off by default, so
+# default, CI and release builds do not compile it. The cascade and `pangloss screen` do not need it.
+old-fst = ["pg-foma-runtime/old-fst"]
 developer-tools = []
 test-concurrency-hook = ["pg-foma-runtime/test-concurrency-hook"]
 # `candidate_filter::test_support` hands a caller the authority to construct a filter, and a filter
@@ -116,10 +119,12 @@ pg-fst.workspace = true
 [[test]]
 name = "foma"
 path = "tests/harnesses/foma.rs"
+required-features = ["old-fst"]
 
 [[test]]
 name = "process_global"
 path = "tests/harnesses/process_global.rs"
+required-features = ["old-fst"]
 
 # Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).
 [lints]
@@ -130,12 +135,12 @@ workspace = true
 [[example]]
 name = "admission_conformance"
 path = "examples/admission_conformance.rs"
-required-features = ["examples"]
+required-features = ["examples", "old-fst"]
 
 [[example]]
 name = "admission_measure"
 path = "examples/admission_measure.rs"
-required-features = ["examples"]
+required-features = ["examples", "old-fst"]
 
 [[example]]
 name = "cascade_admission"
@@ -145,17 +150,17 @@ required-features = ["examples"]
 [[example]]
 name = "construction_budget"
 path = "examples/construction_budget.rs"
-required-features = ["examples"]
+required-features = ["examples", "old-fst"]
 
 [[example]]
 name = "filter_ceiling"
 path = "examples/filter_ceiling.rs"
-required-features = ["examples"]
+required-features = ["examples", "old-fst"]
 
 [[example]]
 name = "grammar_pass"
 path = "examples/grammar_pass.rs"
-required-features = ["examples"]
+required-features = ["examples", "old-fst"]
 
 [[example]]
 name = "phonology_probe"
@@ -165,14 +170,14 @@ required-features = ["examples"]
 [[example]]
 name = "rule_oracles"
 path = "examples/rule_oracles.rs"
-required-features = ["examples"]
+required-features = ["examples", "old-fst"]
 
 [[example]]
 name = "strategy_scoreboard"
 path = "examples/strategy_scoreboard.rs"
-required-features = ["examples"]
+required-features = ["examples", "old-fst"]
 
 [[example]]
 name = "propose_parity"
 path = "examples/propose_parity.rs"
-required-features = ["examples"]
+required-features = ["examples", "old-fst"]

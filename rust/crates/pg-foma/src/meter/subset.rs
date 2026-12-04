@@ -5,7 +5,7 @@ mod refine;
 #[cfg(test)]
 mod tests;
 
-use super::meter::Meter;
+use super::Meter;
 use foma::constructions::{fsm_concat, fsm_count, fsm_merge_sigma};
 use foma::options::FomaOptions;
 use foma::sigma::{sigma_add_special, sigma_find_number};

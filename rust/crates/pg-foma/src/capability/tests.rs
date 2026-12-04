@@ -6,6 +6,7 @@ use super::*;
 use crate::enumerate::enumerate_default;
 use crate::junctions::PhonologyProbe;
 use crate::plan::{FragmentSpec, PlanNodeKind, Provenance};
+use crate::simultaneous_admission::simultaneous_rule_admitted_for_compile;
 
 fn load(xml: &str) -> Grammar {
     pg_grammar::load(xml).unwrap_or_else(|e| panic!("fixture failed to load: {e}\n{xml}"))

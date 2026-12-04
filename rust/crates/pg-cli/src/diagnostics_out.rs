@@ -111,7 +111,7 @@ pub(crate) fn fail() {
 }
 
 /// Closes the session without writing; the supervisor of a child process that writes the file uses it.
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 pub(crate) fn hand_over_to_child() {
     session().take();
 }

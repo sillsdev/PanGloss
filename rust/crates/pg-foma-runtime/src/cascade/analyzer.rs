@@ -24,7 +24,7 @@ use pg_parse::{Morpher, WordAnalysis};
 use super::layer::{Layer, NfaLayer, ReduceCaps, ScreenLayers, Token};
 use super::product::{Outcome, Product, ProductScratch, Request};
 use super::readout::{self, ReadoutBudget, ReadoutMode};
-use crate::confirm::{confirm_pin_groups, PinGroup};
+use crate::pin_confirm::{confirm_pin_groups, PinGroup};
 
 /// A layer that is one phonological rule's rewrite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -10,7 +10,7 @@ use foma::types::Fsm;
 
 use std::collections::HashMap;
 
-use crate::admission::meter::Meter;
+use crate::meter::Meter;
 
 use pg_featstruct::flat_unifiable;
 use pg_grammar::chardef::{CharDefId, CharDefTable};
@@ -970,7 +970,7 @@ pub fn is_fully_supported_shape(g: &Grammar, rule: &RewriteRuleDef) -> bool {
     match rule.mode {
         RewriteMode::Iterative => true,
         RewriteMode::Simultaneous => {
-            crate::capability::simultaneous_rule_admitted_for_compile(g, rule).is_ok()
+            crate::simultaneous_admission::simultaneous_rule_admitted_for_compile(g, rule).is_ok()
         }
     }
 }

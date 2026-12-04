@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted (quarantined by ADR 0019: the compiled proposer and propose-then-confirm are no longer the deployable path)
 ---
 
 # FST complexity budget

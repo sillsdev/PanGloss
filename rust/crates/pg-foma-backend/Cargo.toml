@@ -8,6 +8,8 @@ autotests = false
 
 [features]
 default = []
+# The compiled foma proposer (propose, then confirm with HC), quarantined by ADR 0019: off by default.
+old-fst = ["pg-foma/old-fst", "pg-foma-runtime/old-fst"]
 examples = ["test-support"]
 developer-tools = ["pg-foma/developer-tools"]
 test-concurrency-hook = ["pg-foma-runtime/test-concurrency-hook"]
@@ -51,6 +53,7 @@ path = "tests/harnesses/backend.rs"
 [[test]]
 name = "typology_speedup"
 path = "tests/typology_speedup.rs"
+required-features = ["old-fst"]
 
 [lints]
 workspace = true
@@ -59,13 +62,14 @@ workspace = true
 name = "predict_census"
 path = "examples/predict_census.rs"
 test = true
+required-features = ["old-fst"]
 
 [[example]]
 name = "lab"
 path = "examples/lab/main.rs"
-required-features = ["examples"]
+required-features = ["examples", "old-fst"]
 
 [[example]]
 name = "regenerate_backend_cards"
 path = "examples/regenerate_backend_cards.rs"
-required-features = ["examples"]
+required-features = ["examples", "old-fst"]

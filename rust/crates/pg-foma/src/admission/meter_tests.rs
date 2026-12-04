@@ -1,7 +1,7 @@
-use super::meter::Meter;
 use super::tests::{assimilation_spec, load, suffix};
 use super::*;
 use crate::cascade_parts::CascadeParts;
+use crate::meter::Meter;
 
 #[test]
 fn an_operation_that_does_not_fit_is_not_run_and_ends_the_build() {

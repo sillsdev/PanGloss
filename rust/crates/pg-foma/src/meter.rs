@@ -1,6 +1,6 @@
 //! Counts construction units while a net is built, enforces the containment bounds and stops a build that outgrows its budget.
 
-use super::{AdmissionRefusal, Size};
+use crate::replace::PhonologyLoweringError;
 use foma::constructions::{
     fsm_compose, fsm_count, fsm_cross_product, fsm_equivalent, fsm_ignore, fsm_intersect,
     fsm_kleene_plus, fsm_kleene_star, fsm_optionality, fsm_quotient_left, fsm_quotient_right,
@@ -16,6 +16,58 @@ use foma::structures::fsm_empty_set;
 use foma::types::{Fsm, Tern, OP_IGNORE_ALL};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
+#[cfg(test)]
+mod minimize_tests;
+mod subset;
+
+/// States and arcs of one foma network.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Size {
+    pub states: usize,
+    pub arcs: usize,
+}
+
+/// Why no admission net can be built for a grammar; the caller then uses the plain parse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdmissionRefusal {
+    CharacterTables(usize),
+    /// More than one stratum has phonological rules, or a rule after the phonological stratum edits its input.
+    StratumLayout(String),
+    /// A compounding rule cuts or deletes stem material.
+    CompoundingEditsStem(String),
+    Cascade(PhonologyLoweringError),
+    Construction(String),
+    /// Every rule is admitted for every word, so a net would add nothing; carries the affix rule count.
+    NoUsablePiece(usize),
+    Containment {
+        structure: String,
+        size: usize,
+    },
+    /// The build would pass its construction budget; carries the units spent when it stopped.
+    ConstructionBudget {
+        spent: u64,
+        budget: u64,
+    },
+}
+
+impl AdmissionRefusal {
+    /// A short stable reason for reports.
+    pub fn reason(&self) -> String {
+        match self {
+            Self::CharacterTables(n) => format!("character-tables:{n}"),
+            Self::StratumLayout(why) => format!("stratum-layout:{why}"),
+            Self::CompoundingEditsStem(rule) => format!("compounding-edits-stem:{rule}"),
+            Self::Cascade(error) => format!("cascade:{error:?}"),
+            Self::Construction(why) => format!("construction:{why}"),
+            Self::NoUsablePiece(n) => format!("no-usable-piece:{n}"),
+            Self::Containment { structure, size } => format!("containment:{structure}:{size}"),
+            Self::ConstructionBudget { spent, budget } => {
+                format!("construction-budget:{spent} of {budget} units")
+            }
+        }
+    }
+}
+
 const WARN_BOUND: usize = 1_000_000;
 const REFUSE_BOUND: usize = 50_000_000;
 const ITEMS_SHOWN: usize = 12;
@@ -23,16 +75,16 @@ const ITEMS_SHOWN: usize = 12;
 /// A budget no build reaches.
 pub const UNLIMITED_UNITS: u64 = u64::MAX;
 
-/// Instructions per [`RuleAdmission::construction_units`](super::RuleAdmission::construction_units) unit; a callgrind fit on nine grammars, the cascade build and planning included, finds 526 to 1,426 instructions a unit and puts the estimate between 0.77 and 2.1 times the measured cost.
+/// Instructions per `RuleAdmission::construction_units` unit; a callgrind fit on nine grammars, the cascade build and planning included, finds 526 to 1,426 instructions a unit and puts the estimate between 0.77 and 2.1 times the measured cost.
 pub const ADMISSION_UNIT_WEIGHT: u64 = 1100;
 
-/// Instructions per [`Tiled::construction_units`](super::Tiled::construction_units) unit; a callgrind fit on eight grammars, the cascade read from the admission, finds 224 to 973 instructions a unit and puts the estimate between 0.77 and 3.3 times the measured cost.
+/// Instructions per `Tiled::construction_units` unit; a callgrind fit on eight grammars, the cascade read from the admission, finds 224 to 973 instructions a unit and puts the estimate between 0.77 and 3.3 times the measured cost.
 pub const TILED_UNIT_WEIGHT: u64 = 750;
 
-/// Instructions per table transition counted by [`RuleAdmission::admit_counted`](super::RuleAdmission::admit_counted), tokenizing included; per-grammar fits run from 21 to 74.
+/// Instructions per table transition counted by `RuleAdmission::admit_counted`, tokenizing included; per-grammar fits run from 21 to 74.
 pub const ADMIT_STEP_WEIGHT: u64 = 26;
 
-/// Instructions per table transition counted by [`Tiled::rejects_counted`](super::Tiled::rejects_counted) on words it applies to, the fixed tokenizing cost included; per-grammar fits run from 416 to 13,818.
+/// Instructions per table transition counted by `Tiled::rejects_counted` on words it applies to, the fixed tokenizing cost included; per-grammar fits run from 416 to 13,818.
 pub const TILED_STEP_WEIGHT: u64 = 660;
 
 /// Instructions foma's parser spends per replace operator, per byte of text and per distinct symbol of a rule with a replace operator; a callgrind fit on 190 rules of seven grammars, scaled up by a fifth, with every grammar's total within 0.72 to 0.98 of the fit before scaling.
@@ -188,7 +240,7 @@ impl Meter {
 
     /// Concatenation, minimal without foma's determinized net of the two joined.
     pub(crate) fn concat(&self, opts: &FomaOptions, left: Fsm, right: Fsm) -> Fsm {
-        self.binary(left, right, |l, r| super::subset::concat(self, opts, l, r))
+        self.binary(left, right, |l, r| subset::concat(self, opts, l, r))
     }
 
     pub(crate) fn intersect(&self, opts: &FomaOptions, left: Fsm, right: Fsm) -> Fsm {
@@ -238,7 +290,7 @@ impl Meter {
 
     /// Minimization, counting the determinized net it works on, which can be far larger than the net it starts from or ends with.
     ///
-    /// The determinized net is held in the compact tables of [`super::subset`], not as a foma net.
+    /// The determinized net is held in the compact tables of [`subset`], not as a foma net.
     pub(crate) fn minimize(&self, opts: &FomaOptions, net: Fsm) -> Fsm {
         self.unary(net, |mut n| {
             if n.is_deterministic == Tern::Yes {
@@ -257,7 +309,7 @@ impl Meter {
                 return plain(n);
             }
             fsm_count(&mut n);
-            super::subset::minimize(self, n, plain)
+            subset::minimize(self, n, plain)
         })
     }
 

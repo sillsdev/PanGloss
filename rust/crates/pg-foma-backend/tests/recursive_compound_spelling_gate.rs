@@ -6,8 +6,9 @@ use pg_conformance_fixtures::{replay_against_oracle, CaseRef, SuiteCell};
 use pg_foma::analyzer::compile_proposer;
 use pg_foma::compose_budget::{ApplyBudget, ApplyDimension, ApplyOutcome};
 use pg_foma::composite::{compile_analyzer, FomaAnalyzer, FomaApplyOutcome};
-use pg_foma::differential::{measure_word, DifferentialRow, IdentityMultiplicity};
+use pg_foma::differential::IdentityMultiplicity;
 use pg_foma::emit::{emit_tuned_surface, FomaTier};
+use pg_foma::proposer_differential::{measure_word, DifferentialRow};
 use pg_health::capability::{CapabilityRefusal, ProposalRecallGap};
 use pg_parse::Morpher;
 

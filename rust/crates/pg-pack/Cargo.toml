@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-foma-tools = ["dep:foma"]
+old-fst = ["dep:foma"]
 
 [dependencies]
 serde.workspace = true
@@ -32,7 +32,7 @@ pg-health.workspace = true
 # instead of only the plain-ASCII synthetic byte-string fixtures this crate's tests otherwise use
 # -- built directly via `foma::lexcread::fsm_lexc_parse_string` + `foma::io::fsm_write_binary`, the
 # SAME functions `pg_foma::analyzer::FomaProposer::foma_binary_payload` calls in production. Pinned
-# to the identical exact version `pg-foma` compiles against. Optional normal dependency enabled by `foma-tools`; this stays out of `pg-wasm`'s default build graph.
+# to the identical exact version `pg-foma` compiles against. Optional normal dependency enabled by `old-fst`; this stays out of `pg-wasm`'s default build graph.
 # Pinned to =0.5.2, the same exact version pg-foma compiles against (see pg-foma's Cargo.toml comment).
 foma = { version = "=0.5.2", optional = true }
 

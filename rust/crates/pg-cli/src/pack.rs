@@ -1,2 +1,2 @@
-#[cfg(all(test, feature = "foma-tools"))]
+#[cfg(all(test, feature = "old-fst"))]
 mod tests;

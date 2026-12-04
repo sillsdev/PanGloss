@@ -43,7 +43,7 @@ fn table_covers_every_historical_dispatch_literal() {
         );
         assert_eq!(
             find_command(name).is_some(),
-            !foma_only || cfg!(feature = "foma-tools"),
+            !foma_only || cfg!(feature = "old-fst"),
             "unexpected COMMANDS presence for {name}"
         );
     }
@@ -206,7 +206,7 @@ fn every_command_flag_starts_with_double_dash() {
     }
 }
 
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 #[test]
 fn make_report_allow_unproven_flag_is_cfg_gated_the_same_way_as_the_parser() {
     let spec = find_command("make-report").expect("make-report must be in COMMANDS");

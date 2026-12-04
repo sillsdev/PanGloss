@@ -26,9 +26,9 @@ use pg_grammar::model::{
 };
 
 use super::refusal::{construct, BuildError, Refusal};
-use crate::admission::meter::Meter;
 use crate::cascade_parts::{CascadeParts, PrivateRow};
 use crate::lower::is_free_insertion_rule;
+use crate::meter::Meter;
 use crate::replace::PhonologyLoweringError;
 
 const PUA_BASE: u32 = 0xE000;
