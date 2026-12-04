@@ -34,6 +34,7 @@ fn rows(dir: &Path) -> Vec<Vec<String>> {
         .collect()
 }
 
+#[cfg(feature = "old-fst")]
 #[test]
 fn engine_help_exposes_the_fst_containment_limit() {
     let output = Command::new(BIN)
@@ -123,9 +124,10 @@ fn engine_values_and_feature_off_are_explicit_errors() {
     }
     #[cfg(not(feature = "old-fst"))]
     {
+        // The fst engine is quarantined (ADR 0019): a build without it accepts only `hc`.
         let output = batch(dir.path(), &["--engine=fst"]);
-        assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("built without foma-tools"));
+        assert_eq!(output.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("--engine"));
     }
     assert_eq!(
         fs::read_to_string(dir.path().join("out.tsv")).unwrap(),

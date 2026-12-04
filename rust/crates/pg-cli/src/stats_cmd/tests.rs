@@ -4195,8 +4195,6 @@ fn wide_mpr_cache_profiles_preserve_replay_and_attribution() {
                 "1",
                 "--work-cap",
                 "unbounded",
-                "--prefilter",
-                "off",
             ];
             if compact {
                 extra.push("--stats-compact");

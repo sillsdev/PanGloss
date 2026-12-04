@@ -9,7 +9,7 @@ Test-Case 'the local clippy invocation denies warnings over every target and exa
     Assert-Equal 'clippy' $inv[0] 'clippy must be the cargo verb'
     Assert-Contains $inv '--all-targets' 'tests and examples must be linted'
     Assert-False ($inv -contains '--workspace') 'an ordinary run must honor Cargo default-members'
-    Assert-Contains $inv 'pg-foma/examples,pg-cli/examples,pg-cli/cost-calibration,pg-cli/foma-tools' 'every examples feature and the gated cost-calibration feature must be on'
+    Assert-Contains $inv 'pg-foma/examples,pg-cli/examples,pg-cli/foma-tools' 'every examples feature and the gated foma-tools feature must be on'
     $sep = [array]::IndexOf($inv, '--')
     Assert-True ($sep -gt 0) 'clippy flags must follow a -- separator'
     Assert-Equal '-D warnings' (($inv[($sep + 1)..($inv.Count - 1)]) -join ' ') 'warnings must be denied, last'
@@ -17,8 +17,8 @@ Test-Case 'the local clippy invocation denies warnings over every target and exa
 
 Test-Case 'a narrowed clippy run keeps only that package''s examples feature' {
     $inv = @(Get-ClippyInvocation -Package 'pg-cli' -ExamplePackages @('pg-foma', 'pg-cli'))
-    Assert-Contains $inv 'pg-cli/examples,pg-cli/cost-calibration,pg-cli/foma-tools' 'the narrowed package keeps its examples and gated features'
-    Assert-False ($inv -contains 'pg-foma/examples,pg-cli/examples,pg-cli/cost-calibration,pg-cli/foma-tools') 'other packages'' features must be dropped'
+    Assert-Contains $inv 'pg-cli/examples,pg-cli/foma-tools' 'the narrowed package keeps its examples and gated features'
+    Assert-False ($inv -contains 'pg-foma/examples,pg-cli/examples,pg-cli/foma-tools') 'other packages'' features must be dropped'
     Assert-False ($inv -contains '--workspace') 'a narrowed run must not lint the whole workspace'
     Assert-Equal '-D' $inv[-2] 'extra args must not displace -D warnings from the end'
 }
@@ -52,7 +52,7 @@ Test-Case 'the lint gate passes the selected Cargo features and no runner args' 
     $lint = @(Get-ClippyInvocation -Package pg-cli -ExtraArgs $split.CargoArgs -ExamplePackages @())
     $selected = [array]::IndexOf($lint, 'developer-tools')
     Assert-True ($selected -gt 0 -and $lint[$selected - 1] -eq '--features') 'the selected feature list must reach clippy'
-    Assert-Contains $lint 'pg-cli/cost-calibration,pg-cli/foma-tools' 'the gated feature stays on beside the selected list'
+    Assert-Contains $lint 'pg-cli/foma-tools' 'the gated feature stays on beside the selected list'
     foreach ($a in @('-F', '--features=y', '--all-features', '--no-default-features')) { Assert-Contains $lint $a "$a must reach clippy" }
     Assert-False ($lint -contains '--no-capture') 'runner flags cannot reach clippy'
     Assert-False ($lint -contains 'late') 'nothing after the libtest separator reaches clippy'

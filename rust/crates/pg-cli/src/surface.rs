@@ -1077,10 +1077,11 @@ const GRAMMAR_HEALTH_FLAGS: &[FlagSpec] = &[
         takes_value: true,
         summary: "construction compound depth allowance",
     },
+    #[cfg(feature = "old-fst")]
     FlagSpec {
         name: "--fst",
         takes_value: false,
-        summary: "include FST-blocking grammar findings (requires old-fst); finite inspection reports incomplete checks explicitly.",
+        summary: "include FST-blocking grammar findings; finite inspection reports incomplete checks explicitly.",
     },
     FlagSpec {
         name: "--fw-project",

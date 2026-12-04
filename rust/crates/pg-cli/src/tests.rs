@@ -952,7 +952,7 @@ fn word_only_reuse_matches_fresh_cache_after_search_settings_change() {
             capture,
         ];
         if let Some(partials) = partials {
-            args.extend([partials, "--prefilter=off"]);
+            args.push(partials);
         }
         run_batch(&args.into_iter().map(str::to_owned).collect::<Vec<_>>()).unwrap();
         fs::read_to_string(&out).unwrap()
@@ -2159,13 +2159,16 @@ fn batch_without_refuses_unknown_unsupported_and_incompatible_requests() {
     assert!(err.contains("at least one guid"), "{err}");
     let dir = scratch_dir("without-combos");
     fs::write(dir.join("words.txt"), "da").unwrap();
-    for extra in [
+    #[cfg_attr(not(feature = "old-fst"), allow(unused_mut))]
+    let mut combos = vec![
         vec!["--retire", "x", "--retire-out", "r.jsonl"],
         vec!["--stats"],
         vec!["--partials", "1"],
         vec!["--engine", "hc"],
-        vec!["--prefilter", "on"],
-    ] {
+    ];
+    #[cfg(feature = "old-fst")]
+    combos.push(vec!["--prefilter", "on"]);
+    for extra in combos {
         let mut args = vec![
             project.to_str().unwrap().to_string(),
             dir.join("words.txt").to_str().unwrap().to_string(),

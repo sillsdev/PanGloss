@@ -40,7 +40,7 @@ pub(crate) mod simultaneous_admission;
 pub use pg_foma_runtime::candidate_filter;
 #[cfg(feature = "test-support")]
 pub use pg_foma_runtime::compose_budget;
-#[cfg(not(feature = "test-support"))]
+#[cfg(all(not(feature = "test-support"), feature = "old-fst"))]
 pub(crate) use pg_foma_runtime::compose_budget;
 #[cfg(feature = "old-fst")]
 pub mod composite;

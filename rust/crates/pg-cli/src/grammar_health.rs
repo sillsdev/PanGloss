@@ -59,6 +59,7 @@ pub(crate) fn run_grammar_health_with_limits(
     let cli = crate::cli_args::parse("grammar-health", args)?;
     let mut fieldworks_project = None;
     let mut log_guids = false;
+    #[cfg_attr(not(feature = "old-fst"), allow(unused_mut))]
     let mut fst = false;
     let mut shadowed = false;
     let mut include_selectable = false;
@@ -76,14 +77,8 @@ pub(crate) fn run_grammar_health_with_limits(
             continue;
         }
         match flag.name {
-            "--fst" => {
-                if !cfg!(feature = "old-fst") {
-                    return Err(crate::cli_error::usage(
-                        "--fst requires a build with the old-fst feature",
-                    ));
-                }
-                fst = true;
-            }
+            #[cfg(feature = "old-fst")]
+            "--fst" => fst = true,
             "--shadowed" => shadowed = true,
             "--include-selectable" => include_selectable = true,
             "--log-guids" => log_guids = true,
