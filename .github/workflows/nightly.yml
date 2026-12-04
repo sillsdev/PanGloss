@@ -115,13 +115,6 @@ jobs:
           cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
           --run-ignored only --no-tests=fail -p pg-foma-backend
           -E 'binary(backend) & test(cascade_phon_edit_differential)'
-      - name: Preexpand first-rule parts add up to the unsplit exploration (ignored in the merge queue)
-        if: ${{ !cancelled() }}
-        working-directory: rust
-        run: >-
-          cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
-          --run-ignored only -p pg-foma
-          -E 'test(the_four_rule_chain_parts_add_up_to_the_unsplit_exploration)'
       # The W5/W6/W9 sweeps run as one test per seed range; their coverage floors hold for all the ranges together, and the conformance sweep must have run its heavy part as well as the rest.
       - name: Fuzz sweep coverage floors (all seed ranges together)
         if: ${{ !cancelled() }}

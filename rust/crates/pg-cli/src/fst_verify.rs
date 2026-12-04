@@ -6,7 +6,8 @@ use std::io::{BufWriter, Write};
 use std::time::Duration;
 
 use pg_foma::construction::FstCompileConfig;
-use pg_foma::differential::{measure_word, DifferentialRow, IdentityMultiplicity};
+use pg_foma::differential::IdentityMultiplicity;
+use pg_foma::proposer_differential::{measure_word, DifferentialRow};
 use pg_foma_backend::compose_budget::ApplyBudget;
 use pg_parse::identity::AnalysisIdentity;
 use pg_parse::Morpher;

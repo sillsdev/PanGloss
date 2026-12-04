@@ -1,7 +1,7 @@
 #![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Streaming stage-0 differential; every word occurrence survives a compile refusal.
 use pg_foma::construction::FstCompileConfig;
-use pg_foma::differential::measure_word;
+use pg_foma::proposer_differential::measure_word;
 use pg_foma_runtime::compose_budget::ApplyBudget;
 use pg_grammar::model::Grammar;
 use sha2::{Digest, Sha256};
@@ -111,7 +111,7 @@ fn run() -> Result<(), String> {
     manifest["profile"] = serde_json::to_value(&profile).map_err(|e| e.to_string())?;
     manifest["phase"] = "query".into();
     write_manifest(&manifest)?;
-    let mut summary = pg_foma::differential::DifferentialSummary::default();
+    let mut summary = pg_foma::proposer_differential::DifferentialSummary::default();
     let mut analyzer = compiled.ok().map(|proposer| {
         pg_foma::composite::FomaAnalyzer::from_precompiled_proposer(&grammar, proposer)
     });
@@ -140,7 +140,7 @@ fn run() -> Result<(), String> {
                 &budget,
                 refusal.as_deref(),
             )?,
-            None => pg_foma::differential::DifferentialRow::not_implemented(
+            None => pg_foma::proposer_differential::DifferentialRow::not_implemented(
                 word_id,
                 word,
                 refusal

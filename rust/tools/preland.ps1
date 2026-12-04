@@ -9,7 +9,7 @@
 
   Default, in order: fmt, clippy, source-guards, focused-tests (the crates the diff touches), wordmaker-parity
   (CI runs it only at release), tool-tests, and conformance only when the diff touches the analysis crates
-  (below). Queue-owned and so skipped by default, run by -Full: pg-cli-gates, scoreboard, stats-manifest, and
+  (below). Queue-owned and so skipped by default, run by -Full: pg-cli-gates, stats-manifest, and
   conformance for any other trigger. The step-to-CI map is in CLAUDE.md under `-Mode preland`.
 
   Checks, each named in the summary with its duration, or SKIPPED with the reason:
@@ -36,13 +36,10 @@
                   `ci` profile, pg-test-opt, --locked, conformance scope all (#351). Path-gated on the
                   union of those four crates' closures (`cargo metadata`, optional deps included), the
                   non-crate inputs pg-cli tests read, and the shared build inputs.
-    scoreboard    pg-foma-backend's backend_scoreboard_gate. Path-gated on its crate closure
-                  (read from `cargo metadata`), conformance-staging/, and the `machine` pin. Also runs by
-                  default on a conformance pin or fixture input (below).
     conformance-fixtures-gate  pg-parse's conformance_fixtures_gate (graduation duplicates, reference-defect
-                  rows, the known-divergence list). Runs, with the scoreboard, even in the light default, when
+                  rows, the known-divergence list). Runs even in the light default when
                   the diff touches conformance.commit, conformance-staging/, docs/divergences/,
-                  rust/tools/known-conformance-divergences.txt, oracle-conformance-known-divergences.json or admission-outcomes.txt (#796).
+                  rust/tools/known-conformance-divergences.txt, or oracle-conformance-known-divergences.json (#796).
 
   Gating diffs the working tree (plus untracked files) against merge-base(HEAD, -Base). If the base
   cannot be resolved every check runs and the summary says why. -All runs every check regardless (it
@@ -159,8 +156,8 @@ $script:PrelandQueueOwnedCrates = @('pg-foma', 'pg-foma-runtime', 'pg-foma-backe
 $script:PrelandAnalysisCrates = @('pg-parse', 'pg-rules', 'pg-grammar', 'pg-grammar-model', 'pg-featstruct', 'pg-shape', 'pg-fst', 'pg-analyzer', 'pg-cost')
 # Non-crate inputs of the conformance gate that are cheap to trigger on in the default run.
 $script:PrelandConformanceInputs = @('machine', 'conformance', 'rust/tools/run-conformance.sh', 'rust/tools/known-conformance-divergences.txt')
-# Inputs of the cargo-side conformance checks (graduation duplicates, reference-defect rows, the known-divergence list, admission outcomes). A pin bump can fail these while the C# driver passes (#796), so a diff touching one runs pg-parse's conformance_fixtures_gate and pg-foma-backend's backend_scoreboard_gate.
-$script:PrelandConformanceCargoGateInputs = @('conformance.commit', 'conformance-staging/', 'docs/divergences/', 'rust/tools/known-conformance-divergences.txt', 'rust/crates/pg-foma-backend/tests/admission-outcomes.txt', 'rust/tools/oracle-conformance-known-divergences.json')
+# Inputs of the cargo-side conformance checks (graduation duplicates, reference-defect rows, the known-divergence list). A pin bump can fail these while the C# driver passes (#796), so a diff touching one runs pg-parse's conformance_fixtures_gate.
+$script:PrelandConformanceCargoGateInputs = @('conformance.commit', 'conformance-staging/', 'docs/divergences/', 'rust/tools/known-conformance-divergences.txt', 'rust/tools/oracle-conformance-known-divergences.json')
 
 # Paths whose change can alter any crate's tests; the same list rust-ci.yml's windows/fst filters treat as global.
 $script:PrelandGlobalInputs = @('rust/Cargo.toml', 'rust/Cargo.lock', 'rust/rust-toolchain.toml', 'rust/.config/', '.cargo/', 'rust/.cargo/')
@@ -204,23 +201,20 @@ function Get-PrelandSelection {
     #>
     param(
         [string[]]$ChangedPaths, [Parameter(Mandatory)]$Packages, [switch]$Full, [string]$ForceReason = '',
-        [string[]]$PgCliRoots, [string[]]$ScoreboardRoots, [string[]]$ConformanceFullRoots,
-        [string]$PgCliLabel = '', [string]$ScoreboardLabel = ''
+        [string[]]$PgCliRoots, [string[]]$ConformanceFullRoots,
+        [string]$PgCliLabel = ''
     )
     $scope = Get-PrelandFocusedScope -ChangedPaths $ChangedPaths -Packages $Packages
     $analysisRoots = @($script:PrelandAnalysisCrates | ForEach-Object { "rust/crates/$_/" }) + $script:PrelandConformanceInputs + @($script:PrelandFixtureReaders.Keys)
     $queueReason = { param($job) "left to the merge queue ($job reruns it); -Full runs it locally" }
     if ($Full -or $ForceReason) {
         $pgCli = Get-PrelandGateDecision -ChangedPaths $ChangedPaths -Roots $PgCliRoots -ForceReason $ForceReason -RootsLabel $PgCliLabel
-        $scoreboard = Get-PrelandGateDecision -ChangedPaths $ChangedPaths -Roots $ScoreboardRoots -ForceReason $ForceReason -RootsLabel $ScoreboardLabel
         $conformance = Get-PrelandGateDecision -ChangedPaths $ChangedPaths -Roots $ConformanceFullRoots -ForceReason $ForceReason
     } else {
         $pgCli = [PSCustomObject]@{ Run = $false; Reason = (& $queueReason 'the `FST build + test` job') }
-        $scoreboard = [PSCustomObject]@{ Run = $false; Reason = (& $queueReason 'the `FST build + test` job') }
         $conformance = Get-PrelandGateDecision -ChangedPaths $ChangedPaths -Roots $analysisRoots -RootsLabel "the analysis crates ($($script:PrelandAnalysisCrates -join ', ')) and the conformance inputs; the queue's build + test job reruns it for any other change, -Full widens the triggers"
     }
     $cargoTrigger = Get-PrelandGateDecision -ChangedPaths $ChangedPaths -Roots $script:PrelandConformanceCargoGateInputs -ForceReason $ForceReason -RootsLabel ($script:PrelandConformanceCargoGateInputs -join ', ')
-    if ($cargoTrigger.Run -and -not $scoreboard.Run) { $scoreboard = [PSCustomObject]@{ Run = $true; Reason = "$($cargoTrigger.Reason) (conformance pin or fixture input; the C# driver does not run this cargo-side check, #796)" } }
     $conformanceFixtures = if ($cargoTrigger.Run) { [PSCustomObject]@{ Run = $true; Reason = "$($cargoTrigger.Reason) (conformance pin or fixture input; the C# driver does not run this cargo-side check, #796)" } } else { [PSCustomObject]@{ Run = $false; Reason = "no changed path under: $($script:PrelandConformanceCargoGateInputs -join ', ')" } }
     [PSCustomObject]@{
         ConformanceFixtures = $conformanceFixtures
@@ -230,7 +224,6 @@ function Get-PrelandSelection {
         StatsManifest = [bool]($Full -or $ForceReason)
         WordmakerParity = [bool]($Full -or $ForceReason -or (Test-PrelandPathTrigger -ChangedPaths $ChangedPaths -Roots $analysisRoots))
         PgCli       = $pgCli
-        Scoreboard  = $scoreboard
         Conformance = $conformance
     }
 }
@@ -486,16 +479,6 @@ $force = if ($All) { 'forced by -All' } elseif (-not $changes.Ok) { "forced: $($
 Write-Host "[preland] $(if ($changes.Ok) { $changes.Detail } else { $changes.Detail + ' -- running every check' })" -ForegroundColor Cyan
 
 $shared = @('machine', 'conformance', 'rust/Cargo.toml', 'rust/Cargo.lock', 'rust/rust-toolchain.toml', 'rust/tools/preland.ps1')
-$scoreboardRoots = $null
-$scoreboardLabel = ''
-try {
-    $closure = @(Get-WorkspaceCrateClosure -RustRoot $rustRoot -RepoRoot $repoRoot -Package 'pg-foma-backend')
-    $scoreboardRoots = $closure + @('conformance-staging/') + $shared
-    $scoreboardLabel = "pg-foma-backend's $($closure.Count)-crate closure, $((@('conformance-staging/') + $shared) -join ', ')"
-} catch {
-    $scoreboardRoots = @()
-    if (-not $force) { $force = "forced: crate closure unavailable ($($_.Exception.Message))" }
-}
 $pgCliRoots = $null
 $pgCliLabel = ''
 $pgCliForce = $force
@@ -511,10 +494,9 @@ $conformanceFullRoots = @('rust/crates/pg-cli/', 'docs/formats/', 'rust/tools/ru
     'rust/tools/known-conformance-divergences.txt', '.github/workflows/rust-gates.yml') + $shared
 $fullRun = [bool]($Full -or $All)
 $wsPackages = @(Get-WorkspacePackages -RustRoot $rustRoot -RepoRoot $repoRoot)
-$selection = Get-PrelandSelection -ChangedPaths $changes.Paths -Packages $wsPackages -Full:$fullRun -ForceReason $force -PgCliRoots $pgCliRoots -ScoreboardRoots $scoreboardRoots `
-    -ConformanceFullRoots $conformanceFullRoots -PgCliLabel $pgCliLabel -ScoreboardLabel $scoreboardLabel
+$selection = Get-PrelandSelection -ChangedPaths $changes.Paths -Packages $wsPackages -Full:$fullRun -ForceReason $force -PgCliRoots $pgCliRoots `
+    -ConformanceFullRoots $conformanceFullRoots -PgCliLabel $pgCliLabel
 if ($fullRun -and $pgCliForce -and -not $force) { $selection.PgCli = Get-PrelandGateDecision -ChangedPaths $changes.Paths -Roots $pgCliRoots -ForceReason $pgCliForce }
-$scoreboardGate = $selection.Scoreboard
 $conformanceGate = $selection.Conformance
 $conformanceFixturesGate = $selection.ConformanceFixtures
 $pgCliGate = $selection.PgCli
@@ -531,7 +513,6 @@ if ($Plan) {
         [PSCustomObject]@{ Check = 'stats-manifest'; Run = $selection.StatsManifest; Reason = $(if ($selection.StatsManifest) { 'full run' } else { 'left to the merge queue (nextest reruns it); -Full runs it locally' }); PgArgs = @('-Mode', 'test', '-Package', 'pg-cli', '-TestTarget', 'stats_manifest_roundtrip') },
         [PSCustomObject]@{ Check = 'pg-cli-gates'; Run = $pgCliGate.Run; Reason = $pgCliGate.Reason; PgArgs = $script:PgCliGateArgs },
         [PSCustomObject]@{ Check = 'conformance-fixtures-gate'; Run = $conformanceFixturesGate.Run; Reason = $conformanceFixturesGate.Reason; PgArgs = @('-Mode', 'test', '-Package', 'pg-parse', '-TestTarget', 'conformance_fixtures_gate') },
-        [PSCustomObject]@{ Check = 'scoreboard'; Run = $scoreboardGate.Run; Reason = $scoreboardGate.Reason; PgArgs = @('-Mode', 'test', '-Package', 'pg-foma-backend', '-TestTarget', 'backend_scoreboard_gate') },
         [PSCustomObject]@{ Check = 'tool-tests'; Run = $toolGate.Run; Reason = "$($toolGate.Reason) ($($toolGate.Files.Count) of $($toolTestAll.Count) scripts)"; PgArgs = @() },
         [PSCustomObject]@{ Check = 'conformance'; Run = $conformanceGate.Run; Reason = $conformanceGate.Reason; PgArgs = @('-Mode', 'build', '-Package', 'pg-cli', '-TestOptBuild') }
     ) | ForEach-Object { Write-Host "  $_" }
@@ -556,7 +537,7 @@ if ($toolGate.Run) {
 # Both gated checks read conformance/; $pinCommit is the oracle build (the `machine` gitlink), matched to a prebuilt driver.
 $fixtureProblem = $null
 $pinCommit = ((& git -C $repoRoot ls-files -s machine 2>$null) -split '\s+')[1]
-if ($scoreboardGate.Run -or $conformanceGate.Run -or $conformanceFixturesGate.Run) {
+if ($conformanceGate.Run -or $conformanceFixturesGate.Run) {
     $suite = Sync-ConformanceSuite -RepoRoot $repoRoot
     if (-not $suite.Ok) {
         $fixtureProblem = "conformance unavailable: $($suite.Detail)"
@@ -642,20 +623,6 @@ if (-not $selection.WordmakerParity) {
     Add-Result 'wordmaker-parity' $notRunStatus 0 "not attempted: $notRunCause"
 }
 
-# The scoreboard is one long test; once it is past cargo's build lock, the pangloss build overlaps it.
-$scoreboardRun = $null
-if ($scoreboardGate.Run -and $compiles -and -not $fixtureProblem) {
-    $scoreboardSw = [Diagnostics.Stopwatch]::StartNew()
-    $scoreboardRun = Start-PrelandPg -PgArgs @('-Mode', 'test', '-Package', 'pg-foma-backend', '-TestTarget', 'backend_scoreboard_gate')
-    if ($conformanceGate.Run) {
-        while (-not $scoreboardRun.Process.HasExited -and
-            -not (Select-String -LiteralPath $scoreboardRun.Log, "$($scoreboardRun.Log).err" -Pattern '^\s*Starting \d+ tests? across' -Quiet -ErrorAction SilentlyContinue)) {
-            Start-Sleep -Milliseconds 500
-        }
-        Write-Host "[preland] scoreboard test running after $([math]::Round($scoreboardSw.Elapsed.TotalSeconds, 1))s; building pangloss alongside it" -ForegroundColor Cyan
-    }
-}
-
 if (-not $conformanceGate.Run) {
     Add-Result 'conformance' 'SKIPPED' 0 $conformanceGate.Reason
 } elseif ($fixtureProblem) {
@@ -701,22 +668,6 @@ if (-not $conformanceGate.Run) {
     }
     if ($timeoutVerdict) { Add-Result 'conformance' 'TIMEOUT' $sw.Elapsed.TotalSeconds $timeoutVerdict (Get-SlotWaitSeconds $build.Lines) }
     elseif ($verdict) { Add-Result 'conformance' 'FAIL' $sw.Elapsed.TotalSeconds "$($conformanceGate.Reason); $verdict" $(if ($build) { Get-SlotWaitSeconds $build.Lines } else { 0 }) }
-}
-
-if (-not $scoreboardGate.Run) {
-    Add-Result 'scoreboard' 'SKIPPED' 0 $scoreboardGate.Reason
-} elseif ($fixtureProblem) {
-    Add-Result 'scoreboard' 'FAIL' 0 $fixtureProblem
-} elseif (-not $compiles) {
-    Add-Result 'scoreboard' $notRunStatus 0 "not attempted: $notRunCause"
-} else {
-    $run = Complete-PrelandPg -Started $scoreboardRun
-    $seconds = $scoreboardSw.Elapsed.TotalSeconds
-    $ran = @($run.Lines | Where-Object { $_ -match '1 test run: 1 passed' }).Count -gt 0
-    $evidence = @($run.Lines | Where-Object { $_ -match 'but the ratchet says|exclusion set changed|soundness violation|expected `' } | Select-Object -First 3) -join ' | '
-    if (Test-PrelandTimeoutExit $run.ExitCode) { Add-Result 'scoreboard' 'TIMEOUT' $seconds (Get-PrelandTimeoutDetail $run.Lines $run.ExitCode) (Get-SlotWaitSeconds $run.Lines) }
-    elseif ($run.ExitCode -eq 0 -and $ran) { Add-Result 'scoreboard' 'PASS' $seconds $scoreboardGate.Reason (Get-SlotWaitSeconds $run.Lines) }
-    else { Add-Result 'scoreboard' 'FAIL' $seconds "$($scoreboardGate.Reason); pg.ps1 exit $($run.ExitCode); 1 passed seen: $ran; $evidence" (Get-SlotWaitSeconds $run.Lines) }
 }
 
 if (-not $toolGate.Run) {

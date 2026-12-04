@@ -13,7 +13,7 @@ use pg_foma::cascade_intersect::{build_cascade, check_all, Accounting};
 use pg_foma::differential::multiset;
 use pg_foma_runtime::cascade::analyzer::{CascadeAnalyzer, CascadeStatus};
 use pg_foma_runtime::cascade::BuildMeter;
-use pg_foma_runtime::confirm::{confirm_pin_groups, PinGroup};
+use pg_foma_runtime::pin_confirm::{confirm_pin_groups, PinGroup};
 use pg_grammar::model::{Grammar, LexEntryId, MRuleId};
 use pg_parse::Morpher;
 

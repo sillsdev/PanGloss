@@ -19,7 +19,7 @@ mod cost_measurement;
 mod describe_inventory_gate;
 #[path = "../developer_flags_contract.rs"]
 mod developer_flags_contract;
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 #[path = "../four_grammar_recipe_evidence.rs"]
 mod four_grammar_recipe_evidence;
 #[cfg(any(unix, windows))]
@@ -43,7 +43,7 @@ mod guesser_conformance_gate;
 mod inferred_segment_engine_parity_gate;
 #[path = "../motif_contract.rs"]
 mod motif_contract;
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 #[path = "../recipe_optimize_continuation.rs"]
 mod recipe_optimize_continuation;
 #[cfg(any(unix, windows))]

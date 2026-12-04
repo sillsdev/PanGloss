@@ -52,7 +52,7 @@ jobs:
           shared-key: gate-windows
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Clippy, as the Linux gate runs it
-        run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/cost-calibration --locked -- -D warnings
+        run: cargo clippy --all-targets --features pg-cli/examples --locked -- -D warnings
       - name: PowerShell tool tests
         shell: pwsh
         # Each file is its own process with its own temp directories; four at a time.

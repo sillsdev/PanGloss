@@ -22,7 +22,7 @@ fn combined_output(output: &std::process::Output) -> String {
 #[test]
 fn production_help_omits_developer_only_flags() {
     let mut text = combined_output(&pangloss(&["--help"]));
-    if cfg!(feature = "foma-tools") {
+    if cfg!(feature = "old-fst") {
         text.push_str(&combined_output(&pangloss(&["make-report", "--help"])));
     }
 
@@ -54,7 +54,7 @@ fn production_commands_reject_developer_flags_as_unknown_options() {
                 "out.tsv",
                 flag,
             ],
-            #[cfg(feature = "foma-tools")]
+            #[cfg(feature = "old-fst")]
             vec!["make-report", "missing.xml", "--out", "out.md", flag],
         ] {
             let output = pangloss(&args);
@@ -101,7 +101,7 @@ fn developer_build_rejects_removed_flags_on_all_commands() {
                 "out.tsv",
                 flag,
             ],
-            #[cfg(feature = "foma-tools")]
+            #[cfg(feature = "old-fst")]
             vec!["make-report", "missing.xml", "--out", "out.md", flag],
         ] {
             let output = pangloss(&args);
@@ -136,7 +136,7 @@ fn developer_help_mentions_only_the_remaining_developer_flag() {
     }
 }
 
-#[cfg(not(feature = "foma-tools"))]
+#[cfg(not(feature = "old-fst"))]
 #[test]
 fn default_help_omits_optional_commands_and_keeps_generic_health() {
     let output = pangloss(&["--help"]);

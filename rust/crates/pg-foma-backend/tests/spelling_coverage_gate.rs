@@ -475,7 +475,7 @@ fn witnessed_spelling_paths_are_created_consumed_and_recover_every_identity() {
         let mut analyzer = pg_foma::composite::compile_analyzer(&g).unwrap();
         let mut compared = 0;
         for (index, word) in words.iter().enumerate() {
-            let row = pg_foma::differential::measure_word(
+            let row = pg_foma::proposer_differential::measure_word(
                 &g,
                 &morpher,
                 Some(&mut analyzer),
@@ -544,7 +544,7 @@ fn proved_compound_routes_are_created_consumed_and_recover_every_identity() {
         let mut analyzer = pg_foma::composite::compile_analyzer(&g).unwrap();
         let (mut compared, mut compound_words) = (0, 0);
         for (index, word) in words.iter().enumerate() {
-            let row = pg_foma::differential::measure_word(
+            let row = pg_foma::proposer_differential::measure_word(
                 &g,
                 &morpher,
                 Some(&mut analyzer),
@@ -611,7 +611,7 @@ fn the_nine_row_alias_self_compound_replays_with_exact_multiplicities() {
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).unwrap();
     let mut accepted = 0;
     for (index, entry) in yaml.words.iter().enumerate() {
-        let row = pg_foma::differential::measure_word(
+        let row = pg_foma::proposer_differential::measure_word(
             &g,
             &morpher,
             Some(&mut analyzer),
@@ -875,7 +875,7 @@ fn a_self_feeding_compound_is_proved_at_two_and_three_stems() {
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).unwrap();
     let mut compared = 0;
     for (index, word) in words.iter().enumerate() {
-        let row = pg_foma::differential::measure_word(
+        let row = pg_foma::proposer_differential::measure_word(
             &g,
             &morpher,
             Some(&mut analyzer),
@@ -928,7 +928,7 @@ fn assert_complete_compound_identities(g: &pg_grammar::model::Grammar, case: &Ca
     {
         let word = case.word(word);
         let word = word.as_str();
-        let row = pg_foma::differential::measure_word(
+        let row = pg_foma::proposer_differential::measure_word(
             g,
             &morpher,
             Some(&mut analyzer),

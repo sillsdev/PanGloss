@@ -78,8 +78,9 @@ fn grammar(xml: &str) -> Grammar {
     pg_grammar::load(xml).unwrap_or_else(|e| panic!("fixture grammar failed to load: {e}"))
 }
 
+#[cfg(feature = "old-fst")]
 #[test]
-fn command_fst_analysis_is_explicit_and_feature_gated() {
+fn command_fst_analysis_is_explicit() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("grammar.xml");
     let output = dir.path().join("health.json");
@@ -92,16 +93,11 @@ fn command_fst_analysis_is_explicit_and_feature_gated() {
         "--stored-analyses=off".to_string(),
     ];
     let result = run_grammar_health(&args);
-    if cfg!(feature = "foma-tools") {
-        result.unwrap();
-        let value: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(output).unwrap()).unwrap();
-        assert_eq!(value["fst_checked"], true);
-        assert_eq!(value["diagnostics"], serde_json::json!([]));
-    } else {
-        assert!(result.unwrap_err().contains("foma-tools"));
-        assert!(!output.exists());
-    }
+    result.unwrap();
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(output).unwrap()).unwrap();
+    assert_eq!(value["fst_checked"], true);
+    assert_eq!(value["diagnostics"], serde_json::json!([]));
 }
 
 #[test]
@@ -1375,7 +1371,7 @@ fn invalid_xml_is_reported_before_grammar_health_returns_failure() {
     assert_eq!(wire["diagnostics"][0]["level"], "error");
 }
 
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 #[test]
 fn fst_switch_and_auto_order_are_reachable_from_grammar_health() {
     let scratch = tempfile::tempdir().unwrap();

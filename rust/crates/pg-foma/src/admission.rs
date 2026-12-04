@@ -8,14 +8,10 @@ mod floor;
 #[cfg(test)]
 mod floor_tests;
 pub mod gate;
-pub(crate) mod meter;
-#[cfg(test)]
-mod meter_minimize_tests;
 #[cfg(test)]
 mod meter_tests;
 mod piece;
 mod plan;
-mod subset;
 #[cfg(test)]
 mod tests;
 pub mod tiled;
@@ -26,23 +22,26 @@ mod tiled_tests;
 mod tokenizer;
 
 use crate::lower::{pattern_slots, PatternLowerScope, Slot};
-use crate::replace::{PhonologyLoweringError, SegAlphabet};
+#[cfg(test)]
+use crate::meter;
+use crate::meter::size_sum;
+pub use crate::meter::{AdmissionRefusal, Size};
+use crate::replace::SegAlphabet;
 use acceptor::{NetView, RuleOutcome, RuleTable};
 use foma::io::fsm_write_binary;
 use foma::options::FomaOptions;
 use foma::structures::fsm_sort_arcs;
-use meter::size_sum;
 use pg_grammar::model::{Grammar, MRuleId, Pattern, PatternNode};
 use tokenizer::Tokenizer;
 
+pub use crate::meter::{
+    ADMISSION_UNIT_WEIGHT, ADMIT_STEP_WEIGHT, TILED_STEP_WEIGHT, TILED_UNIT_WEIGHT, UNLIMITED_UNITS,
+};
 pub use acceptor::TableSize;
 #[cfg(any(test, feature = "developer-tools"))]
 use foma::apply::apply_init;
 #[cfg(any(test, feature = "developer-tools"))]
 use foma::types::ApplyHandle;
-pub use meter::{
-    ADMISSION_UNIT_WEIGHT, ADMIT_STEP_WEIGHT, TILED_STEP_WEIGHT, TILED_UNIT_WEIGHT, UNLIMITED_UNITS,
-};
 use std::collections::HashMap;
 #[cfg(any(test, feature = "developer-tools"))]
 use std::sync::Mutex;
@@ -70,47 +69,6 @@ pub fn class_of(g: &Grammar) -> impl Fn(&PatternNode) -> Option<Vec<char>> + '_ 
                 Some(members.iter().map(|id| alphabet.token(*id)).collect())
             }
             _ => None,
-        }
-    }
-}
-
-/// Why no admission net can be built for a grammar; the caller then uses the plain parse.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AdmissionRefusal {
-    CharacterTables(usize),
-    /// More than one stratum has phonological rules, or a rule after the phonological stratum edits its input.
-    StratumLayout(String),
-    /// A compounding rule cuts or deletes stem material.
-    CompoundingEditsStem(String),
-    Cascade(PhonologyLoweringError),
-    Construction(String),
-    /// Every rule is admitted for every word, so a net would add nothing; carries the affix rule count.
-    NoUsablePiece(usize),
-    Containment {
-        structure: String,
-        size: usize,
-    },
-    /// The build would pass its construction budget; carries the units spent when it stopped.
-    ConstructionBudget {
-        spent: u64,
-        budget: u64,
-    },
-}
-
-impl AdmissionRefusal {
-    /// A short stable reason for reports.
-    pub fn reason(&self) -> String {
-        match self {
-            Self::CharacterTables(n) => format!("character-tables:{n}"),
-            Self::StratumLayout(why) => format!("stratum-layout:{why}"),
-            Self::CompoundingEditsStem(rule) => format!("compounding-edits-stem:{rule}"),
-            Self::Cascade(error) => format!("cascade:{error:?}"),
-            Self::Construction(why) => format!("construction:{why}"),
-            Self::NoUsablePiece(n) => format!("no-usable-piece:{n}"),
-            Self::Containment { structure, size } => format!("containment:{structure}:{size}"),
-            Self::ConstructionBudget { spent, budget } => {
-                format!("construction-budget:{spent} of {budget} units")
-            }
         }
     }
 }
@@ -149,13 +107,6 @@ pub struct AdmissionPlan {
     /// Pieces of rules in strata after the phonological one; their literals reach the surface unchanged.
     pub outer_pieces: Vec<Piece>,
     pub counts: PlanCounts,
-}
-
-/// States and arcs of one foma network.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
-pub struct Size {
-    pub states: usize,
-    pub arcs: usize,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -264,7 +215,7 @@ fn build_checked(
         plan: plan.counts.clone(),
         ..AdmissionEvidence::default()
     };
-    let mut meter = meter::Meter::within(budget);
+    let mut meter = crate::meter::Meter::within(budget);
     let built = build::build_net(opts, g, &plan, &mut evidence, &mut meter)?;
     let build::Built {
         mut net,
@@ -311,7 +262,7 @@ fn build_tables(
     (tags, free): (&HashMap<String, usize>, Vec<bool>),
     plan: &AdmissionPlan,
     evidence: &mut AdmissionEvidence,
-    meter: &mut meter::Meter,
+    meter: &mut crate::meter::Meter,
 ) -> Result<Tables, AdmissionRefusal> {
     let started = std::time::Instant::now();
     meter.check(size_sum(net))?;

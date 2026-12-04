@@ -905,7 +905,13 @@ fn unsupported_and_publish_errors_leave_existing_destinations_intact() {
         "--trace-rejections",
         artifact.to_str().unwrap(),
     ];
-    for (flag, value) in [("--engine", "fst"), ("--prefilter", "auto")] {
+    // The fst engine and the prefilter exist only in an old-fst build (ADR 0019).
+    let unsupported: &[(&str, &str)] = if cfg!(feature = "old-fst") {
+        &[("--engine", "fst"), ("--prefilter", "auto")]
+    } else {
+        &[]
+    };
+    for &(flag, value) in unsupported {
         let out = run(&[batch.as_slice(), &[flag, value]].concat());
         assert!(!out.status.success());
         let stderr = String::from_utf8(out.stderr).unwrap();

@@ -20,7 +20,8 @@ name = "abort_safety"
 path = "tests/abort_safety.rs"
 
 [features]
-foma-tools = ["dep:pg-foma", "dep:pg-foma-runtime", "pg-foma/test-concurrency-hook", "pg-foma-runtime/test-concurrency-hook"]
+# The FomaProposer path (ADR 0019): off by default. FieldWorks does not use PanGloss, so nothing ships it.
+old-fst = ["dep:pg-foma", "dep:pg-foma-runtime", "pg-foma/old-fst", "pg-foma-runtime/old-fst", "pg-foma/test-concurrency-hook", "pg-foma-runtime/test-concurrency-hook"]
 
 [dependencies]
 pg-parse.workspace = true

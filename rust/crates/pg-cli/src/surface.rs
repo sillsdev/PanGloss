@@ -105,7 +105,7 @@ fn dispatch_export_hc_xml(args: &[String]) -> ExitCode {
 fn dispatch_facts(args: &[String]) -> ExitCode {
     crate::facts_cmd::run_facts(args)
 }
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 fn dispatch_fst_health(args: &[String]) -> ExitCode {
     dispatch("fst-health", args, crate::fst_health::run_fst_health)
 }
@@ -113,7 +113,7 @@ fn dispatch_fst_health(args: &[String]) -> ExitCode {
 fn dispatch_screen(args: &[String]) -> ExitCode {
     dispatch("screen", args, crate::screen_cmd::run_screen)
 }
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 fn dispatch_fst_verify(args: &[String]) -> ExitCode {
     dispatch("fst-verify", args, crate::fst_verify::run_fst_verify)
 }
@@ -124,15 +124,15 @@ fn dispatch_grammar_health(args: &[String]) -> ExitCode {
         crate::grammar_health::run_grammar_health,
     )
 }
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 fn dispatch_coverage(args: &[String]) -> ExitCode {
     dispatch("coverage", args, crate::coverage::run_coverage)
 }
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 fn dispatch_plan_diagram(args: &[String]) -> ExitCode {
     dispatch("plan-diagram", args, crate::plan_diagram::run_plan_diagram)
 }
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 fn dispatch_make_report(args: &[String]) -> ExitCode {
     dispatch("make-report", args, crate::make_report::run_make_report)
 }
@@ -158,19 +158,19 @@ fn dispatch_phonology_examples(args: &[String]) -> ExitCode {
         crate::phonology_examples::run_phonology_examples,
     )
 }
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 fn dispatch_recipe_optimize(args: &[String]) -> ExitCode {
     dispatch("recipe-optimize", args, |args| {
         crate::recipe_optimize::run_recipe_optimize(args).map_err(String::from)
     })
 }
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 fn dispatch_recipe_optimize_child(args: &[String]) -> ExitCode {
     dispatch("__recipe-optimize-child", args, |args| {
         crate::recipe_optimize::run_recipe_optimize(args).map_err(String::from)
     })
 }
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 fn dispatch_compile_worker_child(args: &[String]) -> ExitCode {
     dispatch("__compile-worker-child", args, |args| {
         crate::cli_args::parse("__compile-worker-child", args)?;
@@ -469,10 +469,17 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     crate::diagnostic::FLAGS[4],
     crate::diagnostic::FLAGS[5],
 
+    #[cfg(feature = "old-fst")]
     FlagSpec {
         name: "--engine",
         takes_value: true,
         summary: "hc|fst (default hc); adds JSON completion metadata; fst needs foma-tools, --threads 1, --work-cap unbounded, --word-mem-cap-mib 0 and --capture-cap-mib unbounded; no fallback; FST has no per-word deadline or process RSS bound: use an external watchdog with a deadline and memory ceiling",
+    },
+    #[cfg(not(feature = "old-fst"))]
+    FlagSpec {
+        name: "--engine",
+        takes_value: true,
+        summary: "hc (default hc); adds JSON completion metadata",
     },
     FlagSpec { name: "--word-mem-cap-mib", takes_value: true, summary: "counted MiB of retained per-word parser state (default 100; 0 unbounded); writes MEMCAP when reached" },
     FlagSpec {
@@ -604,6 +611,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
         takes_value: true,
         summary: "enforce template order even where partial-rule rescue would allow interleaving; =false turns it off; overrides the project's <HC><MakePartialsFinal>, which applies when the flag is absent",
     },
+    #[cfg(feature = "old-fst")]
     FlagSpec {
         name: "--prefilter",
         takes_value: true,
@@ -881,7 +889,7 @@ const SCREEN_FLAGS: &[FlagSpec] = &[
         summary: "on failure also print one pangloss.error document on stdout (it is always written to --summary-out once the paths are valid)",
     },
 ];
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 const FST_HEALTH_FLAGS: &[FlagSpec] = &[
     crate::cli_error::FAILURE_JSON_FLAG,
     out("write the health JSON to this path (default stdout)"),
@@ -928,7 +936,7 @@ const FST_HEALTH_FLAGS: &[FlagSpec] = &[
     crate::diagnostics_out::FLAG,
 ];
 
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 const FST_VERIFY_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--out",
@@ -1021,58 +1029,59 @@ const FST_VERIFY_FLAGS: &[FlagSpec] = &[
 const GRAMMAR_HEALTH_FLAGS: &[FlagSpec] = &[
     crate::cli_error::FAILURE_JSON_FLAG,
     out("write the health JSON to this path (default stdout)"),
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     FlagSpec {
         name: "--fst-strategy",
         takes_value: true,
         summary: "surface-enum, factored or auto",
     },
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     FlagSpec {
         name: "--fst-auto-order",
         takes_value: true,
         summary: "ordered comma-separated construction strategies",
     },
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     FlagSpec {
         name: "--fst-closure-work",
         takes_value: true,
         summary: "construction closure work allowance",
     },
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     FlagSpec {
         name: "--fst-structural-work",
         takes_value: true,
         summary: "structural closure work allowance",
     },
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     FlagSpec {
         name: "--fst-structural-bytes",
         takes_value: true,
         summary: "structural closure retained-byte allowance",
     },
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     FlagSpec {
         name: "--fst-closure-depth",
         takes_value: true,
         summary: "construction closure depth allowance",
     },
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     FlagSpec {
         name: "--fst-derivation-depth",
         takes_value: true,
         summary: "construction derivation depth allowance",
     },
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     FlagSpec {
         name: "--fst-compound-depth",
         takes_value: true,
         summary: "construction compound depth allowance",
     },
+    #[cfg(feature = "old-fst")]
     FlagSpec {
         name: "--fst",
         takes_value: false,
-        summary: "include FST-blocking grammar findings (requires foma-tools); finite inspection reports incomplete checks explicitly.",
+        summary: "include FST-blocking grammar findings; finite inspection reports incomplete checks explicitly.",
     },
     FlagSpec {
         name: "--fw-project",
@@ -1121,7 +1130,7 @@ const GRAMMAR_HEALTH_FLAGS: &[FlagSpec] = &[
     },
 ];
 
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 const COVERAGE_FLAGS: &[FlagSpec] = &[
     out("write the canonical JSON to this path (default: the human-readable summary on stdout, or JSON with --json)"),
     FlagSpec {
@@ -1137,7 +1146,7 @@ const COVERAGE_FLAGS: &[FlagSpec] = &[
     crate::diagnostics_out::FLAG,
 ];
 
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 const PLAN_DIAGRAM_FLAGS: &[FlagSpec] = &[
     out("write the diagram or JSON to this path (default stdout)"),
     FlagSpec {
@@ -1159,7 +1168,7 @@ const PLAN_DIAGRAM_FLAGS: &[FlagSpec] = &[
     crate::diagnostics_out::FLAG,
 ];
 
-#[cfg(all(feature = "foma-tools", feature = "developer-tools"))]
+#[cfg(all(feature = "old-fst", feature = "developer-tools"))]
 const MAKE_REPORT_FLAGS: &[FlagSpec] = &[
     crate::cli_error::FAILURE_JSON_FLAG,
     out("write the markdown report to this path (default stdout)"),
@@ -1180,7 +1189,7 @@ const MAKE_REPORT_FLAGS: &[FlagSpec] = &[
     },
     crate::diagnostics_out::FLAG,
 ];
-#[cfg(all(feature = "foma-tools", not(feature = "developer-tools")))]
+#[cfg(all(feature = "old-fst", not(feature = "developer-tools")))]
 const MAKE_REPORT_FLAGS: &[FlagSpec] = &[
     crate::cli_error::FAILURE_JSON_FLAG,
     out("write the markdown report to this path (default stdout)"),
@@ -1289,7 +1298,7 @@ const STATS_FLAGS: &[FlagSpec] = &[
     },
 ];
 
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 const RECIPE_OPTIMIZE_FLAGS: &[FlagSpec] = &[
     crate::cli_error::FAILURE_JSON_FLAG,
     out("the directory the search writes its report and artifacts to (required)"),
@@ -1524,7 +1533,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         flags: FACTS_FLAGS,
         handler: dispatch_facts,
     },
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     CommandSpec {
         name: "fst-health",
         summary: "Run grammar-only FST characterization and write a HealthReport.",
@@ -1542,7 +1551,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         flags: SCREEN_FLAGS,
         handler: dispatch_screen,
     },
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     CommandSpec {
         name: "fst-verify",
         summary: "Compare each word's complete FST and plain HC-Rust analysis sets.",
@@ -1559,7 +1568,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         flags: GRAMMAR_HEALTH_FLAGS,
         handler: dispatch_grammar_health,
     },
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     CommandSpec {
         name: "coverage",
         summary:
@@ -1569,7 +1578,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         flags: COVERAGE_FLAGS,
         handler: dispatch_coverage,
     },
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     CommandSpec {
         name: "plan-diagram",
         summary: "Render a grammar's compiled Plan as JSON or a mermaid diagram.",
@@ -1578,7 +1587,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         flags: PLAN_DIAGRAM_FLAGS,
         handler: dispatch_plan_diagram,
     },
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     CommandSpec {
         name: "make-report",
         summary: "Compose a markdown readiness report from an already-built artifact.",
@@ -1612,7 +1621,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         flags: PHONOLOGY_EXAMPLES_FLAGS,
         handler: dispatch_phonology_examples,
     },
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     CommandSpec {
         name: "recipe-optimize",
         summary: "Search backend recipe candidates for a grammar under a fixed evidence budget.",
@@ -1621,7 +1630,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         flags: RECIPE_OPTIMIZE_FLAGS,
         handler: dispatch_recipe_optimize,
     },
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     CommandSpec {
         name: "__recipe-optimize-child",
         summary: "Internal recipe-optimize worker process; not for direct use.",
@@ -1630,7 +1639,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         flags: RECIPE_OPTIMIZE_FLAGS,
         handler: dispatch_recipe_optimize_child,
     },
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     CommandSpec {
         name: "__compile-worker-child",
         summary: "Internal out-of-process foma compile worker; not for direct use.",

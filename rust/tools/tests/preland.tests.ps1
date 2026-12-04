@@ -1,7 +1,7 @@
 <#
   .DESCRIPTION
   Covers the decisions inside rust/tools/preland.ps1 that decide whether a check runs and whether a
-  conformance driver run passes: path gating, the scoreboard's crate closure, and driver grading.
+  conformance driver run passes: path gating and driver grading.
 #>
 . "$PSScriptRoot\_test-harness.ps1"
 . "$PSScriptRoot\..\preland.ps1"
@@ -180,16 +180,6 @@ $d = Join-Path $repoRoot "rust/tools/$name"
     } finally { Remove-Item -Recurse -Force -LiteralPath $dir -ErrorAction SilentlyContinue }
 }
 
-Test-Case 'the scoreboard closure reaches the crates the gate observes and not unrelated ones' {
-    $rust = (Resolve-Path "$PSScriptRoot\..\..").Path
-    $repo = (Resolve-Path "$rust\..").Path
-    $closure = Get-WorkspaceCrateClosure -RustRoot $rust -RepoRoot $repo -Package 'pg-foma-backend'
-    foreach ($crate in 'pg-foma-backend', 'pg-foma', 'pg-parse', 'pg-grammar', 'pg-conformance-fixtures') {
-        Assert-Contains $closure "rust/crates/$crate/" "closure must contain $crate"
-    }
-    Assert-False ($closure -contains 'rust/crates/pg-cli/') 'pg-cli is not observed by the scoreboard gate'
-}
-
 Test-Case 'a change to any crate pg-cli depends on runs the pg-cli gates; an unrelated change does not (#351)' {
     $rust = (Resolve-Path "$PSScriptRoot\..\..").Path
     $repo = (Resolve-Path "$rust\..").Path
@@ -215,10 +205,9 @@ function Get-TestSelection {
     $rust = (Resolve-Path "$PSScriptRoot\..\..").Path
     $repo = (Resolve-Path "$rust\..").Path
     $closure = @($script:PgCliGatePackages | ForEach-Object { Get-WorkspaceCrateClosure -RustRoot $rust -RepoRoot $repo -Package $_ } | Sort-Object -Unique)
-    $sb = @(Get-WorkspaceCrateClosure -RustRoot $rust -RepoRoot $repo -Package 'pg-foma-backend')
     $shared = @('machine', 'conformance', 'rust/Cargo.toml', 'rust/Cargo.lock')
     Get-PrelandSelection -ChangedPaths $Paths -Packages @(Get-WorkspacePackages -RustRoot $rust -RepoRoot $repo) -Full:$Full -ForceReason $Force -PgCliRoots ($closure + $script:PgCliGateInputs + $shared) `
-        -ScoreboardRoots ($sb + @('conformance-staging/') + $shared) -ConformanceFullRoots (@('rust/crates/pg-cli/', 'docs/formats/') + $shared)
+        -ConformanceFullRoots (@('rust/crates/pg-cli/', 'docs/formats/') + $shared)
 }
 
 Test-Case 'the focused set is the changed crates plus reverse dependencies, with the FST crates left to the queue' {
@@ -259,18 +248,16 @@ Test-Case 'a rust/tools/fixtures change selects every crate whose tests read it'
     foreach ($c in 'pg-cli', 'pg-ffi', 'pg-lexicon', 'pg-rules') { Assert-Contains $sel.Focused $c "$c reads rust/tools/fixtures" }
 }
 
-Test-Case 'a conformance pin or fixture diff runs conformance_fixtures_gate and the scoreboard even in the light default (#796)' {
+Test-Case 'a conformance pin or fixture diff runs conformance_fixtures_gate even in the light default (#796)' {
     foreach ($path in $script:PrelandConformanceCargoGateInputs) {
         $probe = if ($path.EndsWith('/')) { "${path}x" } else { $path }
         $sel = Get-TestSelection -Paths @($probe)
         Assert-True $sel.ConformanceFixtures.Run "$probe must run conformance_fixtures_gate"
-        Assert-True $sel.Scoreboard.Run "$probe must run backend_scoreboard_gate"
     }
     $pin = Get-TestSelection -Paths @('conformance.commit')
     Assert-False ($pin.Focused -contains 'pg-parse') 'focused-tests alone does not select pg-parse for a pin bump, which is why the explicit gate exists'
     $other = Get-TestSelection -Paths @('rust/crates/pg-wasm/src/lib.rs', 'docs/notes.md')
     Assert-False $other.ConformanceFixtures.Run 'an unrelated diff must not run conformance_fixtures_gate'
-    Assert-False $other.Scoreboard.Run 'an unrelated diff must not run the scoreboard by default'
     Assert-True (Get-TestSelection -Paths @('docs/notes.md') -Force 'forced by -All').ConformanceFixtures.Run '-All runs it'
 }
 
@@ -297,7 +284,6 @@ Test-Case 'the default skips the queue-owned gates and runs conformance only for
     $small = Get-TestSelection -Paths @('rust/crates/pg-cli/src/main.rs')
     Assert-Equal 'pg-cli' ($small.Focused -join ',')
     Assert-False $small.PgCli.Run 'pg-cli-gates is the queue FST job'
-    Assert-False $small.Scoreboard.Run 'the scoreboard is in the queue FST job'
     Assert-False $small.StatsManifest 'stats-manifest is in CI nextest'
     Assert-False $small.WordmakerParity 'wordmaker-parity is in CI nextest and only analysis diffs need it here'
     Assert-False $small.Conformance.Run 'a pg-cli-only change leaves conformance to the queue'
@@ -315,13 +301,12 @@ Test-Case 'the default skips the queue-owned gates and runs conformance only for
 Test-Case '-Full and a forced run keep the path-gated behaviour from before the light default' {
     $full = Get-TestSelection -Paths @('rust/crates/pg-foma/src/lib.rs') -Full
     Assert-True $full.PgCli.Run 'full runs the pg-cli gates for a closure change'
-    Assert-True $full.Scoreboard.Run 'full runs the scoreboard for pg-foma'
     Assert-True $full.StatsManifest 'full runs stats-manifest'
     Assert-False $full.Conformance.Run 'pg-foma is not a conformance trigger'
     Assert-True (Get-TestSelection -Paths @('rust/crates/pg-cli/src/main.rs') -Full).Conformance.Run 'full keeps pg-cli as a conformance trigger'
     Assert-False (Get-TestSelection -Paths @('docs/a.md') -Full).PgCli.Run 'full is still path-gated for a docs change'
     $all = Get-TestSelection -Paths @() -Full -Force 'forced by -All'
-    Assert-True ($all.PgCli.Run -and $all.Scoreboard.Run -and $all.Conformance.Run -and $all.StatsManifest) '-All runs every heavy gate'
+    Assert-True ($all.PgCli.Run -and $all.Conformance.Run -and $all.StatsManifest) '-All runs every heavy gate'
     $unknown = Get-TestSelection -Paths @() -Force 'forced: cannot resolve merge-base'
     Assert-True ($unknown.PgCli.Run -and $unknown.Conformance.Run) 'an unresolvable base runs every gate even without -Full'
 }

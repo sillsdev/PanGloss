@@ -3,7 +3,7 @@ use crate::{hc_analyze_word_json, hc_buf_free, hc_lexicon_add_json, HcResultBuf,
 
 const XML: &str = r#"<HermitCrabInput><Language><Name>BackendTest</Name><PartsOfSpeech><PartOfSpeech id="p"><Name>N</Name></PartOfSpeech></PartsOfSpeech><CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions><SegmentDefinition id="a"><Representations><Representation>a</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><Strata><Stratum characterDefinitionTable="t"><Name>S</Name><LexicalEntries><LexicalEntry id="official-a" partOfSpeech="p"><Allomorphs><Allomorph id="aa"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#;
 
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 #[test]
 fn foma_initialization_failure_explicitly_falls_back_to_official_morpher_analysis() {
     let grammar = pg_grammar::load(XML).unwrap();
@@ -20,7 +20,7 @@ fn foma_initialization_failure_explicitly_falls_back_to_official_morpher_analysi
     );
 }
 
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 #[test]
 fn analyzer_panic_is_enveloped_and_the_same_handle_remains_usable() {
     let grammar = pg_grammar::load(XML).unwrap();
@@ -56,7 +56,7 @@ fn analyzer_panic_is_enveloped_and_the_same_handle_remains_usable() {
     };
 }
 
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 #[test]
 fn injected_analyzer_panic_is_scoped_to_one_handle() {
     let first = GrammarHandle::new(pg_grammar::load(XML).unwrap(), XML);
@@ -112,7 +112,7 @@ fn mutation_panic_is_structured_and_same_handle_remains_mutable_and_analyzable()
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 #[test]
 fn batch_confirmation_uses_requested_parallelism_outside_backend_lock() {
     let handle = GrammarHandle::new(pg_grammar::load(XML).unwrap(), XML);
@@ -313,7 +313,7 @@ fn host_generation_rejects_out_of_inventory_mpr_in_every_payload_before_expansio
     unsafe { crate::hc_grammar_free(raw) };
 }
 
-#[cfg(all(feature = "foma-tools", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "old-fst", not(target_arch = "wasm32")))]
 #[test]
 fn a_stopped_official_confirmation_sets_its_flag_on_the_single_word_and_batch_paths() {
     let grammar = pg_grammar::load(XML).unwrap();
@@ -338,7 +338,7 @@ fn a_stopped_official_confirmation_sets_its_flag_on_the_single_word_and_batch_pa
     );
 }
 
-#[cfg(all(feature = "foma-tools", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "old-fst", not(target_arch = "wasm32")))]
 #[test]
 fn the_confirming_parser_carries_the_native_work_cap_not_unbounded() {
     let grammar = pg_grammar::load(XML).unwrap();
@@ -351,7 +351,7 @@ fn the_confirming_parser_carries_the_native_work_cap_not_unbounded() {
     assert_ne!(handle.confirming_morpher().work_cap(), usize::MAX);
 }
 
-#[cfg(all(feature = "foma-tools", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "old-fst", not(target_arch = "wasm32")))]
 #[test]
 fn a_runaway_official_confirmation_stops_at_the_work_cap_on_the_single_word_and_batch_paths() {
     let grammar = pg_grammar::load(XML).unwrap();

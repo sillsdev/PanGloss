@@ -30,7 +30,7 @@ own code.
 ## Crates
 
 Every registry crate reached by a normal (non-dev) dependency edge of `pg-cli --features foma-tools`
-and `pg-ffi --features foma-tools` on `x86_64-pc-windows-msvc` and `x86_64-unknown-linux-gnu`, and of
+and `pg-ffi` (default features) on `x86_64-pc-windows-msvc` and `x86_64-unknown-linux-gnu`, and of
 `pg-wasm` on `wasm32-unknown-unknown`. Compile-time-only crates (proc macros) are listed too.
 
 | Crate | Version | Licence expression |

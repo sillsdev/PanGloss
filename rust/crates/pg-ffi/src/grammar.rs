@@ -12,7 +12,7 @@
 use pg_grammar::model::Grammar;
 use pg_parse::Morpher;
 use std::sync::Arc;
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 use std::sync::Mutex;
 
 use crate::error::{
@@ -41,7 +41,7 @@ fn native_v1_morpher(grammar: &'static Grammar) -> Morpher<'static> {
         .with_generation_cap(DEFAULT_ANALYSIS_POLICY.generation_cap)
 }
 
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 struct FomaState {
     proposer: pg_foma_runtime::analyzer::FomaProposer,
     peeler: pg_foma_runtime::peel::ReduplicationPeeler,
@@ -50,13 +50,13 @@ struct FomaState {
     filter: pg_foma_runtime::candidate_filter::CandidateFilterSettings,
 }
 
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 enum OfficialBackend {
     Foma(Box<FomaState>),
     MorpherFallback { diagnostic: String },
 }
 
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 impl FomaState {
     fn new(grammar: &Grammar) -> Result<Self, String> {
         Ok(Self {
@@ -89,15 +89,15 @@ pub(crate) struct GrammarHandle {
     pub(crate) morpher: Morpher<'static>,
     pub(crate) runtime: pg_lexicon::SuppliedLexiconRuntime,
     /// The foma runtime needs mutable access while proposing, so calls briefly check the pieces out under a lock.
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     official_backend: Mutex<OfficialBackend>,
-    #[cfg(all(test, feature = "foma-tools"))]
+    #[cfg(all(test, feature = "old-fst"))]
     force_next_foma_panic: std::sync::atomic::AtomicBool,
     /// Nonzero arms the confirming parser's per-word memory cap in tests, so a stopped confirmation is reachable on a tiny grammar.
-    #[cfg(all(test, feature = "foma-tools"))]
+    #[cfg(all(test, feature = "old-fst"))]
     test_confirm_word_mem_cap: std::sync::atomic::AtomicUsize,
     /// Nonzero arms the confirming parser's work cap in tests, so a capped confirmation is reachable on a tiny grammar.
-    #[cfg(all(test, feature = "foma-tools"))]
+    #[cfg(all(test, feature = "old-fst"))]
     test_confirm_work_cap: std::sync::atomic::AtomicUsize,
     #[cfg(all(test, not(target_arch = "wasm32")))]
     force_next_pool_build_failure: std::sync::atomic::AtomicBool,
@@ -120,9 +120,9 @@ impl GrammarHandle {
             DEFAULT_ANALYSIS_POLICY,
         )
         .expect("a successfully loaded named grammar initializes its runtime");
-        #[cfg(feature = "foma-tools")]
+        #[cfg(feature = "old-fst")]
         let foma = FomaState::new(&grammar);
-        #[cfg(feature = "foma-tools")]
+        #[cfg(feature = "old-fst")]
         let official_backend = match foma {
             Ok(state) => OfficialBackend::Foma(Box::new(state)),
             Err(diagnostic) => OfficialBackend::MorpherFallback { diagnostic },
@@ -130,13 +130,13 @@ impl GrammarHandle {
         Box::new(GrammarHandle {
             morpher,
             runtime,
-            #[cfg(feature = "foma-tools")]
+            #[cfg(feature = "old-fst")]
             official_backend: Mutex::new(official_backend),
-            #[cfg(all(test, feature = "foma-tools"))]
+            #[cfg(all(test, feature = "old-fst"))]
             force_next_foma_panic: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(all(test, feature = "foma-tools"))]
+            #[cfg(all(test, feature = "old-fst"))]
             test_confirm_word_mem_cap: std::sync::atomic::AtomicUsize::new(0),
-            #[cfg(all(test, feature = "foma-tools"))]
+            #[cfg(all(test, feature = "old-fst"))]
             test_confirm_work_cap: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(all(test, not(target_arch = "wasm32")))]
             force_next_pool_build_failure: std::sync::atomic::AtomicBool::new(false),
@@ -146,7 +146,7 @@ impl GrammarHandle {
         })
     }
 
-    #[cfg(all(test, feature = "foma-tools"))]
+    #[cfg(all(test, feature = "old-fst"))]
     fn new_with_foma_result(
         grammar: Grammar,
         grammar_source: &str,
@@ -165,7 +165,7 @@ impl GrammarHandle {
         Self::new_with_foma_result_inner(grammar, morpher, runtime, foma)
     }
 
-    #[cfg(all(test, feature = "foma-tools"))]
+    #[cfg(all(test, feature = "old-fst"))]
     fn new_with_foma_result_inner(
         grammar: Arc<Grammar>,
         morpher: Morpher<'static>,
@@ -180,11 +180,11 @@ impl GrammarHandle {
             morpher,
             runtime,
             official_backend: Mutex::new(official_backend),
-            #[cfg(all(test, feature = "foma-tools"))]
+            #[cfg(all(test, feature = "old-fst"))]
             force_next_foma_panic: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(all(test, feature = "foma-tools"))]
+            #[cfg(all(test, feature = "old-fst"))]
             test_confirm_word_mem_cap: std::sync::atomic::AtomicUsize::new(0),
-            #[cfg(all(test, feature = "foma-tools"))]
+            #[cfg(all(test, feature = "old-fst"))]
             test_confirm_work_cap: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(all(test, not(target_arch = "wasm32")))]
             force_next_pool_build_failure: std::sync::atomic::AtomicBool::new(false),
@@ -200,7 +200,7 @@ impl GrammarHandle {
     /// `hc_analyze_word_json` (which already carries `guessed` honestly at both word and analysis
     /// level, so it keeps the pre-existing retry-on behavior explicitly rather than losing it as a
     /// side effect of the default flip).
-    #[cfg(not(feature = "foma-tools"))]
+    #[cfg(not(feature = "old-fst"))]
     pub(crate) fn analyze_word(
         &self,
         word: &str,
@@ -209,7 +209,7 @@ impl GrammarHandle {
         self.runtime.analyze_word_opts(word, None, guess_fallback)
     }
 
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     pub(crate) fn analyze_word(
         &self,
         word: &str,
@@ -307,7 +307,7 @@ impl GrammarHandle {
     /// Analyze a batch while holding the mutable foma backend lock only for serialized proposal.
     /// Confirmation (the dominant official cost) and overlay union run outside that lock with the
     /// caller's requested parallelism.
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     pub(crate) fn analyze_words(
         &self,
         words: &[String],
@@ -323,7 +323,7 @@ impl GrammarHandle {
             self.analyze_words_wasm(words, max_threads, guess_fallback)
         }
     }
-    #[cfg(not(feature = "foma-tools"))]
+    #[cfg(not(feature = "old-fst"))]
     pub(crate) fn analyze_words(
         &self,
         words: &[String],
@@ -351,7 +351,7 @@ impl GrammarHandle {
                 .collect())
         }
     }
-    #[cfg(all(feature = "foma-tools", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "old-fst", not(target_arch = "wasm32")))]
     fn analyze_words_native(
         &self,
         words: &[String],
@@ -436,7 +436,7 @@ impl GrammarHandle {
         Ok(self.union_official_batch(words, official, &pool, guess_fallback))
     }
 
-    #[cfg(all(feature = "foma-tools", target_arch = "wasm32"))]
+    #[cfg(all(feature = "old-fst", target_arch = "wasm32"))]
     fn analyze_words_wasm(
         &self,
         words: &[String],
@@ -533,7 +533,7 @@ impl GrammarHandle {
             })
             .collect())
     }
-    #[cfg(all(test, feature = "foma-tools", not(target_arch = "wasm32")))]
+    #[cfg(all(test, feature = "old-fst", not(target_arch = "wasm32")))]
     fn analyze_words_with_confirmation_concurrency_probe(
         &self,
         words: &[String],
@@ -652,7 +652,7 @@ impl GrammarHandle {
         })
     }
 
-    #[cfg(all(feature = "foma-tools", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "old-fst", not(target_arch = "wasm32")))]
     fn union_official_batch(
         &self,
         words: &[String],
@@ -688,7 +688,7 @@ impl GrammarHandle {
         pool.install(|| inputs.par_iter().map(operation).collect())
     }
 
-    #[cfg(all(test, feature = "foma-tools"))]
+    #[cfg(all(test, feature = "old-fst"))]
     fn backend_kind(&self) -> &'static str {
         match &*self
             .official_backend
@@ -703,7 +703,7 @@ impl GrammarHandle {
         }
     }
 
-    #[cfg(all(test, feature = "foma-tools"))]
+    #[cfg(all(test, feature = "old-fst"))]
     fn force_next_foma_panic(&self) {
         self.force_next_foma_panic
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -722,7 +722,7 @@ impl GrammarHandle {
     }
 
     /// The grammar-wide confirming parser every official analysis uses, bounded by the native ABI's work and memory caps; tests may arm tighter ones.
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     fn confirming_morpher(&self) -> Morpher<'_> {
         let policy = DEFAULT_ANALYSIS_POLICY;
         #[allow(unused_mut)]
@@ -747,19 +747,19 @@ impl GrammarHandle {
         Morpher::new(&self.grammar, work_cap).with_word_mem_cap(word_mem_cap)
     }
 
-    #[cfg(all(test, feature = "foma-tools"))]
+    #[cfg(all(test, feature = "old-fst"))]
     fn arm_confirm_work_cap(&self, cap: usize) {
         self.test_confirm_work_cap
             .store(cap, std::sync::atomic::Ordering::SeqCst);
     }
 
-    #[cfg(all(test, feature = "foma-tools"))]
+    #[cfg(all(test, feature = "old-fst"))]
     fn arm_confirm_word_mem_cap(&self, cap: usize) {
         self.test_confirm_word_mem_cap
             .store(cap, std::sync::atomic::Ordering::SeqCst);
     }
 
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     fn test_panic_if_requested(&self) {
         #[cfg(test)]
         if self

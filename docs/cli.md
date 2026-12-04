@@ -86,40 +86,12 @@ The proposing FST is compiled at grammar load when `compile_analyzer` is called 
 emitter turns the grammar's lexicon, morphotactics and pre-expanded phonology into foma lexc source
 and compiles it in-process with a pure-Rust foma, so there are no external binaries and no
 artifacts to manage. Compile time is interactive-scale: milliseconds to a few seconds on the
-reference grammars. A `foma-tools` build can route a batch through the FST with explicit engine
-selection.
-
-**FST mode has no per-word deadline or process RSS bound. Use an external watchdog with a deadline
-and process memory ceiling.** Proposal caps do not contain confirmation, so a word can stall the
-batch or exhaust memory. Supervise each word in a child process when per-word containment is
-required, and report killed words as incomplete.
-
-```text
-pangloss batch grammar.xml words.txt --out out.tsv --engine=fst --threads 1 --work-cap unbounded --word-mem-cap-mib 0 --capture-cap-mib unbounded --guess=false
-```
-
-This path refuses unadmitted grammars without fallback and appends engine and completion metadata.
-The HC controls above must be explicitly disabled because the FST cannot report their stops. FST
-proposal limits remain active. See [the batch contract](formats/batch-tsv.md#engine-selection) for
-supported options and containment limits. Binaries built without `foma-tools` give an explicit
-feature error. Release builds already enable `foma-tools`. `fst-health` and `make-report` write
-grammar characterization and readiness reports.
-
-### Verify the FST against HermitCrab
-
-Compare complete FST analysis sets with plain HC-Rust search on every word (build with
-`foma-tools`):
-
-```
-pangloss fst-verify <grammar> <words.txt> --out parity.tsv --report-out parity.json --word-timeout-ms 10000
-```
-
-The report records `equal`, `missing`, `extra` or `incomparable` per occurrence, both difference
-directions by stable analysis identity, input hashes, engine build identity and effective options.
-Mismatches and FST construction refusals exit nonzero after writing evidence. Caps and timeouts are
-incomparable, so inspect the totals before claiming full parity. This compares the two Rust
-pipelines; C# oracle replay is separate. See
-[the FST verification format](formats/fst-verify.md) for bounds and schemas.
+reference grammars. The compiled FST (`batch --engine=fst`, `batch --prefilter`, `fst-verify`,
+`fst-health`, `make-report`, `recipe-optimize`, `grammar-health --fst`) is quarantined behind the
+off-by-default `old-fst` cargo feature (ADR 0019). Default and release builds do not carry it: the
+flags and commands do not exist, and `--engine` accepts only `hc`. Build with
+`--features pg-cli/old-fst` to use it; it is not built or tested by CI. `pangloss screen` (the lazy
+cascade) is unaffected.
 
 ## Generate a surface form
 

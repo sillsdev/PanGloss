@@ -221,10 +221,6 @@
                   "takes_value": true
                 },
                 {
-                  "name": "--prefilter",
-                  "takes_value": true
-                },
-                {
                   "name": "--diagnostics-out",
                   "takes_value": true
                 }
@@ -569,10 +565,6 @@
                 {
                   "name": "--out",
                   "takes_value": true
-                },
-                {
-                  "name": "--fst",
-                  "takes_value": false
                 },
                 {
                   "name": "--fw-project",

@@ -2,7 +2,7 @@
 
 use super::TileCounts;
 use crate::admission::build;
-use crate::admission::meter::Meter;
+use crate::meter::Meter;
 use crate::replace::SegAlphabet;
 use foma::options::FomaOptions;
 use foma::structures::{fsm_empty_set, fsm_empty_string};

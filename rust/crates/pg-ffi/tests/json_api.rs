@@ -422,7 +422,7 @@ fn shared_binding_fixture_normalizes_native_json_contract() {
             assert!(analysis.insert(field.clone(), value.clone()).is_none());
         }
     }
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     let expected = {
         let mut expected = expected;
         // Proposal work differs by backend; the full identities and completion flags remain shared.

@@ -7,8 +7,8 @@ use foma::types::Fsm;
 use pg_grammar::chardef::CharDefId;
 use pg_grammar::model::{Grammar, PatternNode, PhonRuleDef, RewriteRuleDef, TableId};
 
-use crate::admission::meter::Meter;
 use crate::lower::{is_block_rule, is_free_insertion_rule, IntermediateBundles};
+use crate::meter::Meter;
 use crate::replace::{
     chardef_token, compile_rewrite_rule_subset_inner, owning_table_id, CascadeEvidence,
     CascadeRuleEvidence, PhonologyLoweringError, RuleConstruction, TupleReport,
@@ -81,6 +81,7 @@ pub struct CascadeShare {
 
 impl CascadeParts {
     /// The rule relations, spelling relation and tokens, without the bundle state that only composing and token lookup read.
+    #[cfg(feature = "old-fst")]
     pub(crate) fn into_share(self) -> CascadeShare {
         CascadeShare {
             rules: self.rules,

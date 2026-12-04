@@ -3,7 +3,7 @@
 
 #[path = "../certification_ledger.rs"]
 mod certification_ledger;
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 #[path = "../duplicate_count_determinism.rs"]
 mod duplicate_count_determinism;
 #[path = "../identity_projection.rs"]

@@ -8,6 +8,9 @@ license.workspace = true
 [features]
 default = []
 test-support = []
+# The compiled foma proposer (propose, then confirm with HC), quarantined by ADR 0019: off by default, so
+# default, CI and release builds do not compile it.
+old-fst = []
 test-concurrency-hook = []
 
 [dependencies]

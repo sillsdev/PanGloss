@@ -34,6 +34,7 @@ fn rows(dir: &Path) -> Vec<Vec<String>> {
         .collect()
 }
 
+#[cfg(feature = "old-fst")]
 #[test]
 fn engine_help_exposes_the_fst_containment_limit() {
     let output = Command::new(BIN)
@@ -121,11 +122,12 @@ fn engine_values_and_feature_off_are_explicit_errors() {
         assert_eq!(output.status.code(), Some(2), "{value:?}");
         assert!(String::from_utf8_lossy(&output.stderr).contains("--engine"));
     }
-    #[cfg(not(feature = "foma-tools"))]
+    #[cfg(not(feature = "old-fst"))]
     {
+        // The fst engine is quarantined (ADR 0019): a build without it accepts only `hc`.
         let output = batch(dir.path(), &["--engine=fst"]);
-        assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("built without foma-tools"));
+        assert_eq!(output.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("--engine"));
     }
     assert_eq!(
         fs::read_to_string(dir.path().join("out.tsv")).unwrap(),
@@ -169,7 +171,7 @@ fn hc_completion_flags_follow_actual_stops_and_keep_cost_columns_last() {
     }
 }
 
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 const FST_ARGS: &[&str] = &[
     "--engine=fst",
     "--threads=1",
@@ -179,7 +181,7 @@ const FST_ARGS: &[&str] = &[
     "--guess=false",
 ];
 
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 fn fst_refuses_or_matches_hc(category: &str, name: &str, positive: &str) {
     let fixture = pg_conformance_fixtures::require_fixture(category, name);
     let dir = tempfile::tempdir().unwrap();
@@ -256,7 +258,7 @@ fn fst_refuses_or_matches_hc(category: &str, name: &str, positive: &str) {
 }
 
 #[test]
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 fn fst_admission_final_template_partial_discriminators_refuses_or_matches_hc() {
     fst_refuses_or_matches_hc(
         "edge-cases",
@@ -266,7 +268,7 @@ fn fst_admission_final_template_partial_discriminators_refuses_or_matches_hc() {
 }
 
 #[test]
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 fn fst_admission_metathesis_phase_isolation_refuses_or_matches_hc() {
     fst_refuses_or_matches_hc(
         "languages",
@@ -276,13 +278,13 @@ fn fst_admission_metathesis_phase_isolation_refuses_or_matches_hc() {
 }
 
 #[test]
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 fn fst_admission_backend_ordered_generic_refuses_or_matches_hc() {
     fst_refuses_or_matches_hc("edge-cases", "backend-ordered-generic", "RDP+HASA|haasa");
 }
 
 #[test]
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 fn fst_batch_matches_hc_on_a_conformance_fixture_and_resumes() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("words.txt"), "kat\nsod\ntat\n🦀\n").unwrap();
@@ -341,7 +343,7 @@ fn fst_batch_matches_hc_on_a_conformance_fixture_and_resumes() {
 }
 
 #[test]
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 fn fst_refuses_unhonoured_controls_before_touching_output() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("out.tsv"), "preserve me").unwrap();
@@ -383,7 +385,7 @@ fn fst_refuses_unhonoured_controls_before_touching_output() {
 }
 
 #[test]
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 fn fst_unadmitted_grammar_prints_typed_refusal_without_fallback_or_truncation() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("out.tsv"), "preserve me").unwrap();
@@ -417,7 +419,7 @@ fn fst_unadmitted_grammar_prints_typed_refusal_without_fallback_or_truncation() 
 }
 
 #[test]
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 fn fst_affix_batch_matches_complete_hc_signatures_and_sidecar_availability() {
     let fixture = pg_conformance_fixtures::require_fixture(
         "edge-cases",

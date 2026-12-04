@@ -7,22 +7,37 @@ use serde::Serialize;
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Engine {
     Hc,
+    /// The compiled foma proposer, quarantined by ADR 0019: exists only in an `old-fst` build.
+    #[cfg(feature = "old-fst")]
     Fst,
+}
+
+/// Whether the batch asked for the quarantined FST engine; always false without `old-fst`.
+pub(crate) fn is_fst(engine: Option<Engine>) -> bool {
+    #[cfg(feature = "old-fst")]
+    {
+        engine == Some(Engine::Fst)
+    }
+    #[cfg(not(feature = "old-fst"))]
+    {
+        let _ = engine;
+        false
+    }
 }
 
 impl Engine {
     pub(crate) fn parse(value: &str) -> Result<Self, String> {
         match value {
             "hc" => Ok(Self::Hc),
-            "fst" => {
-                if cfg!(feature = "foma-tools") {
-                    Ok(Self::Fst)
-                } else {
-                    Err(crate::cli_error::usage("--engine=fst requires a binary built with foma-tools (this binary was built without foma-tools)"))
-                }
-            }
+            #[cfg(feature = "old-fst")]
+            "fst" => Ok(Self::Fst),
             _ => Err(crate::cli_error::usage(format!(
-                "invalid --engine: {value} (expected hc|fst)"
+                "invalid --engine: {value} (expected {})",
+                if cfg!(feature = "old-fst") {
+                    "hc|fst"
+                } else {
+                    "hc"
+                }
             ))),
         }
     }

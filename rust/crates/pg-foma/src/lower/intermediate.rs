@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use super::block::{self, BlockPlan};
 use super::Slot;
 use crate::replace::{BundleClosureEvidence, PhonologyLoweringError, SegAlphabet};
-use crate::admission::meter::Meter;
+use crate::meter::Meter;
 use foma::{options::FomaOptions, types::Fsm};
 use pg_grammar::{
     chardef::{CharDefId, CharDefKind, CharDefTable},

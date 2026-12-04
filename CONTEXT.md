@@ -89,12 +89,12 @@ PanGloss is one engine delivered in capability-specific forms:
 
 - **Inference deployment** — browser/WASM, word-processor, and native C hosts load a precompiled
   analysis artifact and perform bounded analysis, spell checking, and glossing. They do not compile
-  grammars or FSTs. In its current form, `pg-ffi` (the C ABI crate) does not yet meet this: it calls
-  `pg_foma::analyzer::FomaProposer::new` directly, so it belongs to the native build deployment
-  below until it is split or given its own precompiled-artifact load path.
-- **Native build deployment** — FieldWorks and AI-framework hosts use the C ABI and native CLI to
-  import grammar sources, compile analysis artifacts, run compiler-health audits, compare grammar
-  versions, and diagnose Rust/FST behavior.
+  grammars or FSTs. `pg-ffi` (the C ABI crate) calls the compiled foma proposer only behind the
+  off-by-default `old-fst` feature (ADR 0019); no host uses it, and FieldWorks does not use PanGloss.
+- **Native build deployment** — AI-framework hosts use the native CLI to import grammar sources, run
+  compiler-health audits, compare grammar versions, and screen words with the lazy cascade
+  (`pangloss screen`). The compiled foma proposer, its prefilter and pack building are quarantined
+  behind `old-fst` (ADR 0019).
 - **Native reference-validation deployment** — an explicit CLI/PowerShell utility may additionally
   run the pinned C# Machine HermitCrab oracle for HC XML. It produces comparison and trace evidence;
   it is neither linked into the runtime library nor available in WASM.

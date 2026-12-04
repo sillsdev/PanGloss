@@ -9,7 +9,7 @@ use pg_foma::candidate_filter::shadow::CandidateFilterSettings;
 use pg_foma::candidate_filter::test_support::filter_of;
 use pg_foma::candidate_filter::{OwnershipPass, StructuralTransitionPass};
 use pg_foma::compose_budget::{ApplyBudget, ApplyDimension, ApplyOutcome};
-use pg_foma::differential::{measure_word, DifferentialRow};
+use pg_foma::proposer_differential::{measure_word, DifferentialRow};
 use pg_foma::tags::{to_candidates, RawPath};
 use pg_grammar::model::{Grammar, MorphemeId};
 use pg_parse::Morpher;

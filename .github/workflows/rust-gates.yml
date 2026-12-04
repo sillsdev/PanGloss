@@ -245,13 +245,14 @@ jobs:
       - name: clippy
         if: ${{ !cancelled() }}
         working-directory: rust
-        run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/cost-calibration,pg-cli/foma-tools --locked -- -D warnings
-      # The FST crates sit outside default-members and pg-cli's tool modules behind features; the stderr lints must see them too.
+        run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/foma-tools --locked -- -D warnings
+      # The foma crates sit outside default-members and pg-cli's screen behind `foma-tools`; the stderr lints must see them too.
+      # The quarantined proposer (`old-fst`, ADR 0019) is not built or linted here.
       # Here, not in fst-build: lint is off the critical path, and fst-build's archive is the head of the FST chain.
-      - name: clippy (FST crates and feature-gated tools)
+      - name: clippy (cascade/screen crates and feature-gated tools)
         if: ${{ !cancelled() }}
         working-directory: rust
-        run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --all-targets --features pg-cli/foma-tools,pg-cli/developer-tools,pg-foma/examples,pg-foma-backend/examples --locked -- -D warnings
+        run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cli --all-targets --features pg-cli/foma-tools,pg-foma/examples --locked -- -D warnings
       # Every PR and every release. Cheap: no test binaries, only a doc build. One script defines it.
       - name: comment hygiene + rustdoc (-D warnings)
         if: ${{ !cancelled() }}

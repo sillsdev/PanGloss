@@ -1,6 +1,6 @@
 //! TEST 18: what `Meter::minimize` stops, and where; synthetic nets only.
 
-use super::meter::Meter;
+use super::Meter;
 use foma::constructions::fsm_count;
 use foma::determinize::fsm_determinize;
 use foma::dynarray::{

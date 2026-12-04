@@ -272,7 +272,7 @@ fn analyze_direct(grammar: &pg_grammar::model::Grammar, word: &str) -> String {
 }
 
 /// The grammar's two default compounds are proved at its two-stem cap, so the multi-character segment spellings are admitted; every word up to four letters over the lexicon's alphabet must come back complete with exactly the HC analyses (no missing identity, no surviving extra).
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 fn assert_fst_matches_hc(grammar: &pg_grammar::model::Grammar) -> (usize, Vec<String>) {
     let mut analyzer = pg_foma::composite::compile_analyzer(grammar)
         .unwrap_or_else(|e| panic!("the proved compound route must be admitted: {e:?}"));
@@ -300,7 +300,7 @@ fn assert_fst_matches_hc(grammar: &pg_grammar::model::Grammar) -> (usize, Vec<St
     let mut compared = 0;
     let mut analysed_compounds = Vec::new();
     for (index, word) in words.iter().enumerate() {
-        let row = pg_foma::differential::measure_word(
+        let row = pg_foma::proposer_differential::measure_word(
             grammar,
             &morpher,
             Some(&mut analyzer),
@@ -362,7 +362,7 @@ fn inferred_q_analyzes_like_an_authored_featureless_q_except_for_letter_unificat
     });
     let valued = compile(&valued_snapshot);
 
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     {
         let mut covered = Vec::new();
         for grammar in [&inferred, &explicit, &valued] {

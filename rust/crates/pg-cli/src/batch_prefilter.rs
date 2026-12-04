@@ -51,9 +51,6 @@ pub(crate) fn check(mode: PrefilterMode, options: &SearchDependent) -> Result<()
     if mode == PrefilterMode::Off {
         return Ok(());
     }
-    if !cfg!(feature = "foma-tools") {
-        return Err(crate::cli_error::usage(format!("--prefilter {} needs a build with the `foma-tools` feature; this build has none (use --prefilter off)", mode.name())));
-    }
     let refused = [
         (options.stats, "--stats", "it records the rules the full search attempts, and a restricted search attempts fewer"),
         (options.word_timeout, "--word-timeout-ms", "a wall-clock deadline makes the plain reference the gate compares against depend on the machine's load"),
@@ -70,12 +67,8 @@ pub(crate) fn check(mode: PrefilterMode, options: &SearchDependent) -> Result<()
     Ok(())
 }
 
-#[cfg(feature = "foma-tools")]
 pub(crate) use with_foma::BatchPrefilter;
-#[cfg(not(feature = "foma-tools"))]
-pub(crate) use without_foma::BatchPrefilter;
 
-#[cfg(feature = "foma-tools")]
 mod with_foma {
     use super::*;
     use pg_foma::admission::gate::{
@@ -273,55 +266,6 @@ mod with_foma {
                     }
                 })
                 .collect()
-        }
-    }
-}
-
-#[cfg(not(feature = "foma-tools"))]
-mod without_foma {
-    use super::*;
-
-    /// No value exists in a build without `foma-tools`.
-    pub(crate) enum BatchPrefilter {}
-
-    impl BatchPrefilter {
-        pub(crate) fn prepare(
-            mode: PrefilterMode,
-            _grammar: &Grammar,
-            _morpher: &Morpher,
-            _options: &ParseOptions,
-            _words: &[String],
-            _start: usize,
-        ) -> Result<Self, String> {
-            Err(crate::cli_error::usage(format!(
-                "--prefilter {} needs a build with the `foma-tools` feature",
-                mode.name()
-            )))
-        }
-
-        pub(crate) fn total_line(&self) -> String {
-            match *self {}
-        }
-
-        pub(crate) fn parse(
-            &mut self,
-            _index: usize,
-            _morpher: &Morpher,
-            _word: &str,
-            _options: &ParseOptions,
-        ) -> ParseOutcome {
-            match *self {}
-        }
-
-        pub(crate) fn parse_batch(
-            &mut self,
-            _morpher: &Morpher,
-            _remaining: &[String],
-            _threads: usize,
-            _options: &ParseOptions,
-            _parse_counter: &BatchParseCounter,
-        ) -> Vec<BatchWordOutcome> {
-            match *self {}
         }
     }
 }

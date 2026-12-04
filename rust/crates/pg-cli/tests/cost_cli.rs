@@ -514,7 +514,7 @@ mod calibrate {
         assert!(rows.is_empty());
     }
 
-    #[cfg(not(feature = "foma-tools"))]
+    #[cfg(not(feature = "old-fst"))]
     #[test]
     fn prefilter_on_needs_the_foma_tools_build() {
         let (output, rows) = counts_rows(&["--prefilter", "on"]);

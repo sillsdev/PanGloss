@@ -7,10 +7,10 @@ mod roots;
 
 use super::acceptor::{check_token_range, NetView, RuleOutcome, RuleTable, TableSize};
 use super::build;
-use super::meter::{self, size_sum, Meter, UNLIMITED_UNITS};
 use super::tokenizer::Tokenizer;
 use super::{AdmissionRefusal, Composition, RuleAdmission, Size};
 use crate::cascade_parts::{CascadeParts, CascadeShare};
+use crate::meter::{self, size_sum, Meter, UNLIMITED_UNITS};
 use crate::replace::SegAlphabet;
 use foma::options::FomaOptions;
 use foma::structures::{fsm_empty_set, fsm_sort_arcs};

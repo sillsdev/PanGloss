@@ -1,4 +1,8 @@
 #![forbid(unsafe_code)]
+//! The old backend workbench: the compiled foma proposer's runtime, scoreboards and gates, quarantined
+//! by ADR 0019. The crate is empty unless `old-fst` is on; its cascade tests need only `pg-foma` and
+//! `pg-foma-runtime`.
+#![cfg(feature = "old-fst")]
 
 macro_rules! workbench_module {
     ($(#[$meta:meta])* pub mod $name:ident $($body:tt)*) => {

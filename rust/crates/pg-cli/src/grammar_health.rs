@@ -53,12 +53,13 @@ pub(crate) fn run_grammar_health_with_limits(
     args: &[String],
     limits: Limits,
 ) -> Result<(), String> {
-    #[cfg(feature = "foma-tools")]
+    #[cfg(feature = "old-fst")]
     let mut fst_config = pg_foma::construction::FstCompileConfig::default();
     let mut fst_report: Option<serde_json::Value> = None;
     let cli = crate::cli_args::parse("grammar-health", args)?;
     let mut fieldworks_project = None;
     let mut log_guids = false;
+    #[cfg_attr(not(feature = "old-fst"), allow(unused_mut))]
     let mut fst = false;
     let mut shadowed = false;
     let mut include_selectable = false;
@@ -69,21 +70,15 @@ pub(crate) fn run_grammar_health_with_limits(
     let mut artifacts = ArtifactArgs::default();
     for flag in cli.flags() {
         let value = flag.value.as_deref().unwrap_or_default();
-        #[cfg(feature = "foma-tools")]
+        #[cfg(feature = "old-fst")]
         if pg_foma::construction::FstCompileConfig::is_option(flag.name) {
             fst_config.apply_option(flag.name, value)?;
             fst = true;
             continue;
         }
         match flag.name {
-            "--fst" => {
-                if !cfg!(feature = "foma-tools") {
-                    return Err(crate::cli_error::usage(
-                        "--fst requires a build with the foma-tools feature",
-                    ));
-                }
-                fst = true;
-            }
+            #[cfg(feature = "old-fst")]
+            "--fst" => fst = true,
             "--shadowed" => shadowed = true,
             "--include-selectable" => include_selectable = true,
             "--log-guids" => log_guids = true,
@@ -131,7 +126,7 @@ pub(crate) fn run_grammar_health_with_limits(
         Ok(loaded) => {
             artifact_error = artifacts.write(&capture, Some(&loaded.grammar));
             crate::grammar_health::echo_substrate_report(&loaded.substrate);
-            #[cfg(feature = "foma-tools")]
+            #[cfg(feature = "old-fst")]
             if fst {
                 fst_report = Some(crate::fst_health::compile_report(
                     &loaded.grammar,
@@ -150,9 +145,12 @@ pub(crate) fn run_grammar_health_with_limits(
                 &loaded.warnings,
                 checks,
                 |diagnostics| {
+                    #[cfg(feature = "old-fst")]
                     if fst {
                         fst_check_error = extend_fst_diagnostics(&loaded.grammar, diagnostics);
                     }
+                    #[cfg(not(feature = "old-fst"))]
+                    let _ = diagnostics;
                 },
             )?;
             shadowed_report = run.shadowed_report;
@@ -501,7 +499,7 @@ impl ArtifactArgs<'_> {
     }
 }
 
-#[cfg(feature = "foma-tools")]
+#[cfg(feature = "old-fst")]
 fn extend_fst_diagnostics(
     grammar: &pg_grammar::model::Grammar,
     diagnostics: &mut Vec<GrammarHealthDiagnostic>,
@@ -510,14 +508,6 @@ fn extend_fst_diagnostics(
         Ok(reason) => reason,
         Err(error) => Some(error.to_string()),
     }
-}
-
-#[cfg(not(feature = "foma-tools"))]
-fn extend_fst_diagnostics(
-    _grammar: &pg_grammar::model::Grammar,
-    _diagnostics: &mut Vec<GrammarHealthDiagnostic>,
-) -> Option<String> {
-    Some("FST inspection requires the foma-tools feature.".to_string())
 }
 
 pub(crate) fn fieldworks_project_for_path(

@@ -100,7 +100,7 @@
     preland       required before landing on main. Light by default: fmt, clippy, source guards, the
                   changed crates' tests, the rust/tools tool tests, and conformance when an analysis
                   crate changed. `-Full` adds the heavy gates the merge queue reruns (FST test set,
-                  scoreboard, stats manifest, wider conformance triggers). See preland.ps1.
+                  stats manifest, wider conformance triggers). See preland.ps1.
                   `-Base <rev>` sets the diff base (default origin/main); `-All` runs every check.
 
   Examples:
