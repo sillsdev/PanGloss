@@ -287,6 +287,19 @@ Windows pair exists on it. The retune tool caps `-Words` at 400 per grammar. To 
 The memory and cache side reports were skipped (they are not in the decision). On Swahili, #585 raised Linux work steps 1.56% (issue #588) while the Windows
 instructions fell 3.98%; the current weights predict -4.91%, so cost already follows the instructions, not the work-step cap.
 
+**Retune after #797 and #791, 2026-12-03 (#548): KEEP 200 / 1.25 / 0 / 150, provisional on 40-word samples and callgrind only.** Pair: v0.39.5
+(ff9bba4fe) against f11325ecb (main with #797, the pattern-traversal scratch reuse, and #791, the borrowed lane rows); both cut bytes and
+allocator calls and leave work steps equal. The pair and the weights' check ran on callgrind (instruction-compare under Valgrind, 2 repeats);
+no Windows counters exist for it, so the Windows instruction-compare is pending. Seven grammars, 40 words each (fit: indonesian, aweti, amharic,
+mbugwe, sena; held out: swh.fwdata, ceb.fwdata); the two old-format snapshots of the #588 manifest were dropped. Refit on 186 fit words: free fit
+238.75 / 2 / 0 / 0, which the tool read as KEEP: held-out scale-free shape error 2.72% (worst 8.47%) with the current weights against 5.50%
+(worst 18.70%) with the refit; the change of grammar totals is predicted with mean / worst error 1.67 / 2.98 points (current) against 2.51 / 6.53
+(refit), sign right on 7 of 7; the stored real-grammar guard reads WORSE for the refit (6.1% to 11.0%). Two weights would move by more than a quarter
+(byte x1.60, allocator calls to 0). Measured change of each total (callgrind) against the current weights' prediction: indonesian -14.77% / -13.67%,
+aweti -1.82% / -2.09%, amharic -15.54% / -12.56%, mbugwe -3.86% / -3.34%, sena -11.11% / -8.95%, swh -5.76% / -7.63%, ceb -3.81% / -6.61%.
+The allocation cuts did not move the weights' fit: the fit again prefers dropping allocator calls (as in #588), and the current weights describe the
+After build better. Not adoptable evidence either way (40 words, memory and cache side reports skipped).
+
 The weights before this change, with their evidence:
 
 113 / 2 / 45 (#233) replaced 676 / 2 / 268. Work and registers keep their ratio, scaled by about a sixth; bytes
