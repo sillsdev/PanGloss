@@ -232,6 +232,7 @@ param(
 )
 
 . "$PSScriptRoot\_common.ps1"
+. "$PSScriptRoot\_warm.ps1"
 
 if (-not $IsWindows -and -not $IsLinux) {
     Write-Host '[pg] unsupported platform: this tool supports Windows and Linux only.' -ForegroundColor Red
@@ -463,6 +464,26 @@ if ($targetDir) { $env:CARGO_TARGET_DIR = $targetDir }
 
 $repoId = Get-RepoIdentity -RepoRoot $repoRoot
 
+# Warm path (_warm.ps1): a stamp holds gate verdicts only, never a test result; the runner always runs.
+$warmEligible = $IsLinux -and -not $inCi -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootstrap -and -not $Affected -and $env:PANGLOSS_WARM -ne 'off' -and (Get-Command stile -ErrorAction SilentlyContinue)
+$warmProfile = if ($DebugProfile) { 'debug' } else { $script:TestOptProfile }
+$warmTargetDir = if ($targetDir) { $targetDir } else { Join-Path $rustRoot 'target' }
+function Get-PgWarmKey {
+    $rustcId = (@(& rustc -vV 2>$null) -join '|')
+    Get-WarmTreeKey -RepoRoot $repoRoot -Parts @("mode=$Mode", "profile=$warmProfile", "package=$Package", "target=$TestTarget", "debug=$DebugProfile", "nonextest=$NoNextest",
+        "extra=$($ExtraArgs -join ' ')", "rustc=$rustcId", "rustflags=$env:RUSTFLAGS|$env:CARGO_ENCODED_RUSTFLAGS|$env:PANGLOSS_EXTRA_ARGS", "root=$repoRoot")
+}
+$warmHit = $false
+if ($warmEligible) {
+    $warmWitness = Get-WarmWitness -TargetDir $warmTargetDir -Profile $warmProfile
+    if ($warmWitness) { $warmHit = Test-WarmStamp -Key (Get-PgWarmKey) -Witness $warmWitness }
+}
+function Save-PgWarmStamp {
+    if (-not $warmEligible) { return }
+    $w = Get-WarmWitness -TargetDir $warmTargetDir -Profile $warmProfile
+    if ($w) { Write-WarmStamp -Key (Get-PgWarmKey) -Witness $w }
+}
+
 function Test-BackendCardRegenerationScope {
     param(
         [string]$BuildMode,
@@ -514,7 +535,9 @@ $sccacheOnPath = [bool](Get-Command sccache -ErrorAction SilentlyContinue)
 $sccacheBlocker = if ($sccacheOff) { $null } else { Get-SccacheBlocker -TargetDir $targetDir -Installed $sccacheOnPath }
 if (-not $sccacheBlocker) {
     $usedSccache = if (-not $sccacheOff) { Use-Sccache } else { $false }
-    $sccacheHealth = if ($usedSccache) {
+    $sccacheHealth = if ($usedSccache -and $warmHit) {
+        [PSCustomObject]@{ State = 'skipped'; Ok = $true; Detail = 'not probed on the warm path (PANGLOSS_WARM=off probes it)' }
+    } elseif ($usedSccache) {
         Test-SccacheHealth
     } elseif ($sccacheOff) {
         [PSCustomObject]@{ State = 'disabled'; Ok = $true; Detail = $(if ($NoSccache) { 'disabled via -NoSccache' } else { 'disabled via PANGLOSS_SCCACHE=off' }) }
@@ -535,7 +558,7 @@ if ($sccacheBlocker) {
 # Must come after the health check (starts the daemon) and before cargo runs (priority is inherited at spawn).
 # Called unconditionally, even for 'Normal' -- see docs/research/build-resource-governance.md.
 if ($usedSccache) {
-    $null = Set-SccacheServerPriority -Priority $Priority
+    if (-not $warmHit) { $null = Set-SccacheServerPriority -Priority $Priority }
 }
 
 # Client-side env, so no daemon restart: lets sccache cache incremental crates instead of refusing them.
@@ -679,14 +702,15 @@ $profileLabel = switch ($Mode) {
     default { if ($DebugProfile) { 'dev' } else { 'release (fat LTO)' } }
 }
 
-Write-Preflight -Mode $Mode -Profile $profileLabel -RepoRoot $repoRoot -TargetDir $targetDir `
+if ($warmHit) { Write-Host "[pg] warm: this tree already passed fmt, hygiene and clippy for these inputs; skipping their re-run and the verbose preflight (PANGLOSS_WARM=off disables)" -ForegroundColor Green }
+else { Write-Preflight -Mode $Mode -Profile $profileLabel -RepoRoot $repoRoot -TargetDir $targetDir `
     -BaseCheck $baseCheck -SccacheHealth $sccacheHealth -FreeGB $freeGB -DiskCheck $diskCheck `
     -MemoryCheck $memCheck -RunSlots $runSlots `
     -CorpusState $corpusState -ConformanceCheck $conformanceCheck `
     -MaxConcurrent $MaxConcurrent -Jobs $Jobs -JobsExplicit:$jobsExplicit `
     -JobsBudget $jobsBudget -MemoryPerJobGB $perJobMemGB `
     -TestThreads $(if ($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) { $TestThreads } else { 0 }) `
-    -TestThreadsBudget $testThreadsBudget -Priority $Priority -HostCgroupProof $linuxHostProof
+    -TestThreadsBudget $testThreadsBudget -Priority $Priority -HostCgroupProof $linuxHostProof }
 
 if ($Mode -in $script:LocalProfileModes) {
     Write-Host "profile choice: $($testProfileChoice.Profile) ($($testProfileChoice.Reason))"
@@ -731,14 +755,14 @@ if (-not $memCheck.Ok -and $Mode -notin @('gc', 'doctor')) {
     exit $script:ExitCodeLowMemory
 }
 
-if ($Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
+if (-not $warmHit -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
     Invoke-RustFmt -RustRoot $rustRoot
 }
 
 # Fatal in every compile mode: CI refuses the same tree. doctor reports it below; a stale native checker may bootstrap a nested build.
 if ($HygieneBootstrap) {
     Write-Host '[pg] hygiene preflight omitted only while compiling the checker itself.'
-} elseif ($Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
+} elseif (-not $warmHit -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
     if (-not (Invoke-CommentHygieneReport -ToolRoot $PSScriptRoot)) {
         Write-Host '[pg] refused BEFORE starting cargo: fix the comment-hygiene violations above (rules: .claude/skills/code-comments/SKILL.md; offenders: rust/tools/comment-hygiene.ps1 -List).' -ForegroundColor Red
         exit $script:ExitCodeCommentHygiene
@@ -1053,10 +1077,13 @@ if ($Mode -ne 'run' -and -not $runnerLabel) {
 
 # Fresh tree: the clippy and compile-only steps would compile nothing, so skip admission, the build slot and both steps.
 $freshTree = $false
-if ($IsLinux -and -not $inCi -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootstrap -and (Get-Command stile -ErrorAction SilentlyContinue)) {
+if ($warmHit) {
+    $freshTree = $true
+    $lintArgs = $null
+} elseif ($IsLinux -and -not $inCi -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootstrap -and (Get-Command stile -ErrorAction SilentlyContinue)) {
     $probeCommands = if ($Mode -eq 'check') { @(,$cargoArgs) } else { @(,$lintArgs; ,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) }
     $freshTree = Test-FreshBuildTree -Commands $probeCommands -WorkingDirectory $rustRoot
-    if ($freshTree) { $lintArgs = $null }
+    if ($freshTree) { $lintArgs = $null; Save-PgWarmStamp }
 }
 # `run` still takes a slot, but its own pool; -Heavy opts a build-sized probe back into the build pool.
 # docs/research/build-resource-governance.md
@@ -1194,6 +1221,7 @@ try {
             Write-Host "[pg] cargo $($compileInvoke.CmdArgs -join ' ')  (compile only; the build slot is released before the tests run)" -ForegroundColor Cyan
             $code = Invoke-ManagedProcess @compileInvoke
             if ($code -eq 0) {
+                Save-PgWarmStamp
                 Exit-ResourceSlot -Slot $sem
                 $sem = Enter-ResourceSlot -Pool 'run' -MaxConcurrent $runSlots -TimeoutSeconds $BuildSlotTimeoutSeconds
                 if (-not $sem) {
@@ -1207,11 +1235,16 @@ try {
         } else {
             $code = Invoke-ManagedProcess @invokeArgs
         }
+        if ($code -eq 0 -and $Mode -eq 'check' -and -not $freshTree) { Save-PgWarmStamp }
         # nextest does not run doctests; without this step they would silently stop being tested.
         if ($code -eq 0 -and $useNextest -and $Mode -eq 'test' -and -not $TestTarget) {
             $skipDoc = $false
             if ($doctestScoped -and $doctestPackages.Count -eq 0) { $skipDoc = $true }
             $docArgs = $null
+            if (-not $skipDoc -and $Package -and $Filter -and -not $doctestScoped -and (Test-DoctestsCannotMatch -Filter $Filter -CrateDir (Join-Path $rustRoot "crates/$Package"))) {
+                $skipDoc = $true
+                Write-Host "[pg] doctests skipped: '$Filter' appears in no file of $Package, so no doctest name can match (PANGLOSS_DOCTEST_SKIP=off runs them)." -ForegroundColor DarkGray
+            }
             if (-not $skipDoc) {
                 $docWs = @(Get-WorkspacePackages -RustRoot $rustRoot -RepoRoot $repoRoot)
                 $docArgs = Get-DoctestInvocation -DebugProfile:$DebugProfile -TestThreads $TestThreads `
