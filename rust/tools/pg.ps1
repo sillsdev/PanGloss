@@ -586,6 +586,8 @@ function Invoke-CommentHygieneReport {
     try {
         . (Join-Path $ToolRoot '_comment-hygiene-tool.ps1')
         $binary = Resolve-HygieneTool
+        # Another worktree's eviction can remove the binary between resolve and exec: resolve again (rebuilds) and retry once.
+        if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { $binary = Resolve-HygieneTool }
         $hygieneOut = & $binary --repo-root (Join-Path $ToolRoot '../..') --list-limit 400 2>&1
         $hygieneExit = $LASTEXITCODE
     } catch {

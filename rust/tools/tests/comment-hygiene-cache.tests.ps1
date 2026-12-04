@@ -6,6 +6,21 @@ Checks content-based freshness of the native hygiene tool cache.
 $helper = Join-Path $PSScriptRoot '../_comment-hygiene-tool.ps1'
 if (Test-Path $helper) { . $helper }
 
+function Use-TempStore {
+    param([scriptblock]$Body)
+    $old = $env:XDG_CACHE_HOME
+    $store = New-TestTempDir -Prefix 'pg-hygiene-store'
+    $env:XDG_CACHE_HOME = $store
+    try { & $Body $store } finally { $env:XDG_CACHE_HOME = $old; Remove-Item -LiteralPath $store -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+function Test-CaseIsolated {
+    param([string]$Name, [scriptblock]$Body)
+    if ($IsWindows) { Write-Host "  SKIP  $Name (Windows: the per-user store ignores XDG_CACHE_HOME, so it cannot be isolated)" -ForegroundColor Yellow; return }
+    $inner = $Body
+    Test-Case $Name { Use-TempStore $inner }.GetNewClosure()
+}
+
 Test-Case 'source content, not timestamps, determines the tool cache key' {
     $root = New-TestTempDir -Prefix 'pg-hygiene-cache'
     try {
@@ -38,13 +53,13 @@ Test-Case 'artifact discovery honors Cargo executable paths, including configure
     Assert-Equal 'D:/configured/triple/debug/pg-comment-hygiene.exe' (Get-HygieneArtifactPath -Lines $lines)
 }
 
-Test-Case 'successful Cargo without a checker executable cannot publish a tool' {
+Test-CaseIsolated 'successful Cargo without a checker executable cannot publish a tool' {
     $refused = $false
     try { Get-HygieneArtifactPath -Lines @('{"reason":"build-finished","success":true}') } catch { $refused = $true }
     Assert-True $refused
 }
 
-Test-Case 'bootstrap refuses test selectors before compiling' {
+Test-CaseIsolated 'bootstrap refuses test selectors before compiling' {
     $pg = Join-Path $PSScriptRoot '../pg.ps1'
     foreach ($selector in @('-TestTarget', '-Filter')) {
         $out = & pwsh -NoProfile -File $pg -Mode build -Package pg-comment-hygiene -DebugProfile -HygieneBootstrap $selector unwanted 2>&1 | Out-String
@@ -52,8 +67,10 @@ Test-Case 'bootstrap refuses test selectors before compiling' {
     }
 }
 
-Test-Case 'an executable with another source stamp is never published' {
-    $binary = Resolve-HygieneTool
+# Resolved in the real store first: a bootstrap inside a temp XDG_CACHE_HOME would also move sccache's directory.
+$script:StampTestBinary = if ($IsWindows) { $null } else { Resolve-HygieneTool }
+Test-CaseIsolated 'an executable with another source stamp is never published' {
+    $binary = $script:StampTestBinary
     $root = New-TestTempDir -Prefix 'pg-hygiene-wrong-stamp'
     try {
         $src = Join-Path $root 'rust/crates/pg-comment-hygiene/src'
@@ -78,7 +95,7 @@ Test-Case 'a locked bootstrap capture cannot overturn a successful build' {
         'temporary capture cleanup must tolerate the Start-Process redirect-handle race'
 }
 
-Test-Case 'native bootstrap isolates outer Cargo arguments and restores caller state' {
+Test-CaseIsolated 'native bootstrap isolates outer Cargo arguments and restores caller state' {
     $fixture = New-TestTempDir -Prefix 'pg-hygiene-env'
     $fixtureBinary = Join-Path $fixture 'isolated-checker.exe'
     $observations = [Collections.Generic.List[object]]::new()
@@ -131,14 +148,6 @@ Test-Case 'native bootstrap isolates outer Cargo arguments and restores caller s
         if (Test-Path -LiteralPath $fixtureBinary) { Remove-Item -LiteralPath $fixtureBinary -Force }
         Remove-Item -LiteralPath $fixture -Force
     }
-}
-
-function Use-TempStore {
-    param([scriptblock]$Body)
-    $old = $env:XDG_CACHE_HOME
-    $store = New-TestTempDir -Prefix 'pg-hygiene-store'
-    $env:XDG_CACHE_HOME = $store
-    try { & $Body $store } finally { $env:XDG_CACHE_HOME = $old; Remove-Item -LiteralPath $store -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
 Test-Case 'the tool store is per-user, not per-worktree' {
