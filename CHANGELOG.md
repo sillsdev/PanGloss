@@ -5,6 +5,15 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.14
+
+Released 2026-12-04.
+
+- pg-wasm `analyzeText` now requires a segmentation profile and throws without one, as `pangloss analyze-text` requires `--profile`. The silent empty default since #213 split words at apostrophes, U+2019, ZWJ and ZWNJ that the writing system may configure as word-forming (ADR 0011). Callers derive the profile from the writing system; pass it as the third argument (#577).
+- The stats cache writer and the FST emitter no longer write to stderr: `pg-stats` returns what a batch write did (stale staging files swept, whether it waited for the cache write lock) as `WriteNotices` and `WriteNotices::waited_for_lock`, which `pangloss` echoes (the lock-wait notice stays live through a caller-supplied notifier); the `PANGLOSS_TRACE_EMIT_STAGES` trace is removed because stage times are already in the compile profile; `pg-foma` census tests skip a missing corpus silently; the allow-list shrinks by two files (part of #642).
+- Rejection trace: a compound analysis dropped because its first member is not a root allomorph now records `compound_nonhead_not_root` (#867). New reason code only; `pangloss.diagnostic` stays at schemaVersion 3. It is an `analysis` `observe` event in stage `morphology`; its `subject` is the compounding rule, its `constraint_owner` the subrule, and the `shape` operand holds the first dropped non-head as a pattern (`requested` null) with optional `occurrences` (splits dropped) and `examples` (up to three distinct shapes). One event per subrule per analysis word, at most four per row, never taking a reserved slot; the first rejection of each analysis-side reason (such as `lookup_no_seed`) now shares a reserve of an eighth of the row's limits. **Motif sees:** path `route` can now be null for these paths, events whose operands carry no `root` or `slot`, and `truncatedBy` can name `paths` when the quota omits compound stops. Parse answers and trace-off work are unchanged. Documented in `docs/formats/rejection-trace-v1.md`.
+- The compiled foma proposer is quarantined behind the off-by-default `old-fst` cargo feature (ADR 0019): `batch --engine fst`, `batch --prefilter`, `grammar-health --fst`, `make-report`, `recipe-optimize`, readiness and health reports, the backend report, pack building and the pg-ffi `FomaProposer` path no longer exist in default or released builds. `pangloss screen` and the lazy cascade are unchanged. Motif sees `--describe` without `--prefilter` and `grammar-health --fst`; `--engine` accepts only `hc` (#869).
+
 ## 0.39.13
 
 Released 2026-12-04.
