@@ -77,6 +77,7 @@ $crateSpecs = @(
             'candidate_filter_model_check.rs'
             'candidate_filter_shadow_gate.rs'
             'cascade_admission_census.rs'
+            'cascade_env_witness_gate.rs'
             'cascade_fuzz_gate.rs'
             'cascade_phon_edit_differential.rs'
             'cascade_query_gate.rs'
