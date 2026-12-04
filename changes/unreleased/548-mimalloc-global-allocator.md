@@ -1,1 +1,0 @@
-- The `pangloss` binary now allocates with mimalloc, which cuts parse instructions by about 13% to 15% (12.9% to 15.4% measured) on the Swahili, Tamil and North Sami test grammars with byte-identical output. Each worker thread keeps its own heap, so peak memory grows with `--threads`; lower `--threads` if RAM is short (#548).
