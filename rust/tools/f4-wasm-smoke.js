@@ -68,6 +68,8 @@ function canonical(value) {
   return JSON.stringify(value);
 }
 
+const profile = {version: 1, source_id: "smoke", source_sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", word_forming: ["!", "'"]};
+
 function checkWasmTokenization() {
   const charsXml = BINDING_FIXTURE.grammarXml.replace(
     "</SegmentDefinitions>",
@@ -88,7 +90,6 @@ function checkWasmTokenization() {
   const runtime = new pkg.PanGlossGrammar(grammarXml, undefined);
   const wordTexts = ["é", "e\u0301", "!", "e\u0300", "b'b"];
   const whitespaceMark = " \u0301";
-  const profile = {version: 1, source_id: "smoke", source_sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", word_forming: ["!", "'"]};
   const text = wordTexts.join(" ") + whitespaceMark;
   let missingProfileError = "";
   try { runtime.analyzeText("b'b !", {}); } catch (e) { missingProfileError = String(e); }
