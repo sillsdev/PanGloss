@@ -215,6 +215,7 @@ impl Fst {
 
     /// Per arc: whether it leaves the states from which an arc can still write the start or end of group `name`, so the registers it carries are the ones a finisher reports. `None` when the automaton uses register copies, finisher chains, initializers on the end register, or accepting states that route the group's registers differently; and when no arc qualifies.
     pub fn final_group_close_arcs(&self, name: &str) -> Option<&GroupClose> {
+        // Linear in the group count, which is small per automaton, and it allocates nothing.
         let i = self.groups.iter().position(|(n, _)| n == name)?;
         self.group_close[i].as_ref()
     }
