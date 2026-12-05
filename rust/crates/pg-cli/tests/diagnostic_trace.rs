@@ -1087,9 +1087,20 @@ fn describe_advertises_exactly_the_tuples_emitted_by_the_cli() {
         "cut_unattributed".into(),
         "none".into(),
     ]]);
+    // A parse never reaches these synthesis failures: analysis has already matched the same member patterns and feature requirements. `pg-rules` `compound_recorder_gate` drives each one directly.
+    let compound_gate = |tuple: &[String; 5]| {
+        tuple[0] == "synthesis"
+            && matches!(
+                tuple[3].as_str(),
+                "head_pattern"
+                    | "nonhead_pattern"
+                    | "head_required_syntactic_features"
+                    | "nonhead_required_syntactic_features"
+            )
+    };
     let missing: Vec<_> = advertised
         .difference(&emitted)
-        .filter(|tuple| !guard.contains(*tuple))
+        .filter(|tuple| !guard.contains(*tuple) && !compound_gate(tuple))
         .collect();
     let unexpected: Vec<_> = emitted.difference(&advertised).collect();
     assert!(

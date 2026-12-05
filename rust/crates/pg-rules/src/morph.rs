@@ -36,7 +36,7 @@ use pg_grammar_model::model::{
 use pg_shape::{CdSet, EffectiveCdSet, NodeKind, Shape, ShapeBuilder, NO_CHAR_DEF};
 
 use crate::bridge::{BridgeError, PatternBridge, StrRepMatcher};
-use crate::observations::{Decision, MprGateOwner, Recorder};
+use crate::observations::{CompoundMember, Decision, MprGateOwner, Recorder};
 use crate::shape_graph::{consult, Consult, ShapeGraph};
 use crate::stats::{MRuleStatsCtx, ObjectKind, OverlayPhase};
 use crate::stratum::{FinalTemplateSynthesisPolicy, NonHeadRootFilter, RuleInvocationRole};
@@ -4345,6 +4345,17 @@ fn synth_compound_cached<const COLLECT_STATS: bool>(
                 word,
                 FailureReason::NonHeadRequiredSyntacticFeatureStruct,
             );
+        } else if let Some(recorder) = mode.recorder() {
+            crate::observations::record_or_cut(
+                recorder,
+                word,
+                Decision::CompoundSyntactic {
+                    rule: mrid,
+                    member: CompoundMember::NonHead,
+                    required: g.fs_interner.get(rule.non_head_required_syn_fs),
+                    actual: &nh.syn_fs,
+                },
+            );
         }
         if word.collect_partials() {
             crate::partials::record(
@@ -4365,6 +4376,17 @@ fn synth_compound_cached<const COLLECT_STATS: bool>(
                 -1,
                 word,
                 FailureReason::HeadRequiredSyntacticFeatureStruct,
+            );
+        } else if let Some(recorder) = mode.recorder() {
+            crate::observations::record_or_cut(
+                recorder,
+                word,
+                Decision::CompoundSyntactic {
+                    rule: mrid,
+                    member: CompoundMember::Head,
+                    required: g.fs_interner.get(rule.head_required_syn_fs),
+                    actual: &word.syn_fs,
+                },
             );
         }
         if word.collect_partials() {
@@ -4419,6 +4441,16 @@ fn synth_compound_cached<const COLLECT_STATS: bool>(
                 &pg_grammar_model::model::MprSet::EMPTY,
                 &word.mpr,
             );
+        } else if let Some(recorder) = mode.recorder() {
+            crate::observations::record_or_cut(
+                recorder,
+                word,
+                Decision::CompoundHeadProductivity {
+                    rule: mrid,
+                    required: &rule.head_prod_restrictions_mpr,
+                    actual: &word.mpr,
+                },
+            );
         }
         if word.collect_partials() {
             crate::partials::record(
@@ -4436,6 +4468,8 @@ fn synth_compound_cached<const COLLECT_STATS: bool>(
     let (nh_segs, nh_node_of) = segs_of(g, table, &nh.shape, true);
     let mut output = Vec::new();
     let mut reached: u32 = 0;
+    // The last subrule whose member pattern failed, which names the rule's stop when no subrule matches.
+    let mut last_pattern_failure: Option<(usize, FailureReason)> = None;
     for (i, sr) in rule.subrules.iter().enumerate() {
         if !pg_fst::work::consume() {
             return Vec::new();
@@ -4515,9 +4549,19 @@ fn synth_compound_cached<const COLLECT_STATS: bool>(
             Err(reason) => {
                 if mode.is_tree() {
                     trace.morphological_rule_not_applied(parent, mrid, i as i32, word, reason);
+                } else if let Some(recorder) = mode.recorder() {
+                    last_pattern_failure = Some((i, reason));
+                    if recorder.wants_compound_stops() {
+                        record_compound_pattern(recorder, word, &nh, mrid, i, table, reason, false);
+                    }
                 }
             }
         }
+    }
+    if let (true, Some((i, reason)), Some(recorder)) =
+        (output.is_empty(), last_pattern_failure, mode.recorder())
+    {
+        record_compound_pattern(recorder, word, &nh, mrid, i, table, reason, true);
     }
     record_mrule_invocation_end(
         mstats,
@@ -4526,6 +4570,37 @@ fn synth_compound_cached<const COLLECT_STATS: bool>(
         (head_segs.len() + nh_segs.len()) as u64,
     );
     output
+}
+
+/// Name a compounding subrule's failed member pattern to a recorder: an observe for the subrule, or the rule's reject once every subrule has failed.
+#[allow(clippy::too_many_arguments)]
+fn record_compound_pattern(
+    recorder: &dyn Recorder,
+    head: &Word,
+    non_head: &Word,
+    rule: MRuleId,
+    subrule: usize,
+    table: TableId,
+    reason: FailureReason,
+    reject: bool,
+) {
+    let (member, shape) = if reason == FailureReason::HeadPattern {
+        (CompoundMember::Head, &head.shape)
+    } else {
+        (CompoundMember::NonHead, &non_head.shape)
+    };
+    crate::observations::record_or_cut(
+        recorder,
+        head,
+        Decision::CompoundPattern {
+            rule,
+            subrule,
+            table,
+            member,
+            shape,
+            reject,
+        },
+    );
 }
 
 /// Returns which side's pattern failed rather than a bare `None`; the head is tried first, so `NonHeadPattern` is only reported once the head has matched.
@@ -4745,6 +4820,7 @@ fn ana_compound_cached<const COLLECT_STATS: bool>(
         let observer = recorder
             .filter(|recorder| recorder.wants_compound_stops())
             .map(|recorder| CompoundObserver::new(recorder, mrid, i));
+        let mut prod_rejected = Vec::new();
         output.extend(ana_compound_subrule(
             g,
             table,
@@ -4759,11 +4835,14 @@ fn ana_compound_cached<const COLLECT_STATS: bool>(
             root_filter,
             walk.as_ref(),
             mstats,
-            None,
+            observer.is_some().then_some(&mut prod_rejected),
             observer.as_ref(),
         ));
         if let Some(observer) = &observer {
-            observer.finish(word, table);
+            if let Some(refused) = prod_rejected.first().and_then(|w| w.non_heads().last()) {
+                observer.prod_refused(&refused.mpr);
+            }
+            observer.finish(word, table, rule);
         }
         drop(_sr_time);
         let n = (output.len() - before) as u64;
@@ -4782,6 +4861,8 @@ struct CompoundObserver<'a> {
     rule: MRuleId,
     subrule: usize,
     dropped: std::cell::RefCell<(usize, Vec<Shape>)>,
+    /// The first root allomorph this subrule's first members matched that the rule's non-head productivity restriction refused.
+    prod_refused: std::cell::RefCell<Option<pg_grammar_model::model::MprSet>>,
 }
 
 impl<'a> CompoundObserver<'a> {
@@ -4791,7 +4872,14 @@ impl<'a> CompoundObserver<'a> {
             rule,
             subrule,
             dropped: Default::default(),
+            prod_refused: Default::default(),
         }
+    }
+
+    fn prod_refused(&self, actual: &pg_grammar_model::model::MprSet) {
+        self.prod_refused
+            .borrow_mut()
+            .get_or_insert_with(|| actual.clone());
     }
 
     fn not_root(&self, non_head: &Shape) {
@@ -4802,7 +4890,19 @@ impl<'a> CompoundObserver<'a> {
         }
     }
 
-    fn finish(&self, word: &Word, table: TableId) {
+    fn finish(&self, word: &Word, table: TableId, rule: &CompoundingRuleDef) {
+        if let Some(actual) = self.prod_refused.borrow().as_ref() {
+            crate::observations::record_or_cut(
+                self.recorder,
+                word,
+                Decision::CompoundNonHeadProductivity {
+                    rule: self.rule,
+                    subrule: self.subrule,
+                    required: &rule.non_head_prod_restrictions_mpr,
+                    actual,
+                },
+            );
+        }
         let dropped = self.dropped.borrow();
         if dropped.0 == 0 {
             return;

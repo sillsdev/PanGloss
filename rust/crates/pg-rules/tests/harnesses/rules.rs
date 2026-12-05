@@ -5,6 +5,8 @@
 mod alpha_gate;
 #[path = "../analysis_syn_fs_gate.rs"]
 mod analysis_syn_fs_gate;
+#[path = "../compound_recorder_gate.rs"]
+mod compound_recorder_gate;
 #[path = "../fst_probe.rs"]
 mod fst_probe;
 #[path = "../guessed_root_validity_gate.rs"]

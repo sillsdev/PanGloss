@@ -34,6 +34,13 @@ pub trait Recorder {
     fn unobserved_terminal(&self, _word: &Word) {}
 }
 
+/// The member of a compounding rule a failure names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompoundMember {
+    Head,
+    NonHead,
+}
+
 /// The clause that kept a path out of a template.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TemplateClause {
@@ -213,6 +220,35 @@ pub enum Decision<'a> {
         table: TableId,
         count: usize,
         examples: &'a [pg_shape::Shape],
+    },
+    /// Synthesis: a compounding subrule's `member` pattern does not match `shape`, the member the rule was given. With `reject` false it is one subrule's failure (an observe); with `reject` true every subrule failed and this is the last pattern failure, the one the rule stops on.
+    CompoundPattern {
+        rule: MRuleId,
+        subrule: usize,
+        table: TableId,
+        member: CompoundMember,
+        shape: &'a pg_shape::Shape,
+        reject: bool,
+    },
+    /// Synthesis: the compounding rule's required syntactic features for one member do not unify with the member's own; the gate belongs to the rule, so this rejects.
+    CompoundSyntactic {
+        rule: MRuleId,
+        member: CompoundMember,
+        required: &'a pg_featstruct::FeatureStruct,
+        actual: &'a pg_featstruct::FeatureStruct,
+    },
+    /// Synthesis: the head's MPR features do not meet the compounding rule's head productivity restriction. A rule-level gate, so it rejects.
+    CompoundHeadProductivity {
+        rule: MRuleId,
+        required: &'a MprSet,
+        actual: &'a MprSet,
+    },
+    /// Analysis: a root allomorph that matched a subrule's first member fails the rule's non-head productivity restriction (`AnalysisCompoundingRule.cs`); `actual` is the first such root's MPR features.
+    CompoundNonHeadProductivity {
+        rule: MRuleId,
+        subrule: usize,
+        required: &'a MprSet,
+        actual: &'a MprSet,
     },
     MprGate {
         owner: MprGateOwner,
