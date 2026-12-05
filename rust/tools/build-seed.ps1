@@ -60,9 +60,14 @@ function Get-SeedToolchain {
     param([string]$Root)
     $rustDir = Join-Path $Root 'rust'
     Push-Location $rustDir
-    try { $v = & rustc -vV 2>&1 } finally { Pop-Location }
-    if ($LASTEXITCODE -ne 0) { throw "rustc -vV failed in ${rustDir}: $(($v | Out-String).Trim()); install the toolchain rustup names, or $script:SeedHint" }
-    return (($v | Where-Object { $_ -match '^(rustc|host|release|commit-hash|LLVM version)' }) -join '; ')
+    try {
+        $v = & rustc -vV 2>&1
+        $vCode = $LASTEXITCODE
+        $sysroot = (& rustc --print sysroot 2>&1 | Out-String).Trim()
+    } finally { Pop-Location }
+    if ($vCode -ne 0) { throw "rustc -vV failed in ${rustDir}: $(($v | Out-String).Trim()); install the toolchain rustup names, or $script:SeedHint" }
+    # The sysroot is part of the identity: cargo rebuilds every workspace crate when clippy-driver comes from another toolchain directory (stable-* versus a pinned 1.99.0-*), though rustc -vV reads the same.
+    return ((($v | Where-Object { $_ -match '^(rustc|host|release|commit-hash|LLVM version)' }) -join '; ') + "; sysroot: $sysroot")
 }
 
 function Copy-SeedTree {
