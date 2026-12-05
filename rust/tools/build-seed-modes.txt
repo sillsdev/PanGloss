@@ -1,0 +1,6 @@
+# The pg.ps1 argument lines the build-seed producer (`stile follow-main PanGloss`) runs, in order, on a clean main
+# checkout before it saves the seed (rust/tools/build-seed.ps1 -Action produce). One line per run; '#' starts a comment.
+# Put what agents run first at the top. A line that exits non-zero stops the producer and nothing is saved.
+-Mode test -CompileOnly
+-Mode check
+-Mode build -DebugProfile
