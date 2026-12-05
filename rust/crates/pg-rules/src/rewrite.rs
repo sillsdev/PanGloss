@@ -51,6 +51,8 @@ pub(crate) struct MutNode {
     pub(crate) generated_full: Vec<u32>,
     pub(crate) unresolved_variables: Vec<u32>,
     pub(crate) optional: bool,
+    /// C# `Annotation.IsIterative`: an optional node a later match may consume repeatedly (a Kleene star).
+    pub(crate) iterative: bool,
     /// C# `Annotation.FeatureStruct[Deletion] == Deleted` (synthesis narrow marks then filters).
     pub(crate) deleted: bool,
     /// C# `Modified == Dirty` — set after a node is (un)rewritten so the iterative matcher, whose
@@ -167,6 +169,7 @@ impl MutShape {
                 generated_full: s.generated_full_features(i).collect(),
                 unresolved_variables: s.unresolved_variable_features(i).collect(),
                 optional: s.flags(i).is_optional(),
+                iterative: s.flags(i).is_iterative(),
                 deleted: false,
                 dirty: false,
                 input_key: Some(2 * i as u32),
@@ -264,22 +267,14 @@ impl MutShape {
             let mut m = ShapeBuilder::from_shape(&shape);
             for idx in optional_positions {
                 let n = interior[idx - 1];
+                let flags = NodeFlags(
+                    NodeFlags::OPTIONAL | if n.iterative { NodeFlags::ITERATIVE } else { 0 },
+                );
                 m.delete(idx);
                 if n.char_def == pg_shape::NO_CHAR_DEF {
-                    m.insert_with_set(
-                        idx,
-                        NodeFlags(NodeFlags::OPTIONAL),
-                        &n.lanes,
-                        n.cd_set.clone(),
-                    );
+                    m.insert_with_set(idx, flags, &n.lanes, n.cd_set.clone());
                 } else {
-                    m.insert(
-                        idx,
-                        NodeKind::Segment,
-                        n.char_def,
-                        NodeFlags(NodeFlags::OPTIONAL),
-                        &n.lanes,
-                    );
+                    m.insert(idx, NodeKind::Segment, n.char_def, flags, &n.lanes);
                 }
                 m.set_generated_full(idx, &n.generated_full);
                 m.set_unresolved_variables(idx, &n.unresolved_variables);
@@ -312,7 +307,7 @@ impl MutShape {
             match n.kind {
                 NodeKind::Segment => {
                     let seg = if n.optional {
-                        Segment::optional(lanes)
+                        Segment::optional(lanes).with_iterative(n.iterative)
                     } else {
                         Segment::new(lanes)
                     };
@@ -2575,6 +2570,20 @@ pub(crate) fn synthesize_with_mpr_cached_traced_stats(
     result
 }
 
+/// The reapplications a deletion subrule gets. With the deletion pruning on, a one-segment deletion re-inserts a Kleene star (any number of copies) in one pass, so it gets none (`docs/divergences/141-deletion-star.md`).
+fn del_reapps(g: &Grammar, rule: &RewriteRuleDef, sr: &RewriteSubruleDef, prune: bool) -> u32 {
+    if star_deletion(rule, sr, prune) {
+        0
+    } else {
+        g.deletion_reapplications
+    }
+}
+
+/// A deletion of exactly one segment, with the deletion pruning (and so the star) on.
+fn star_deletion(rule: &RewriteRuleDef, sr: &RewriteSubruleDef, prune: bool) -> bool {
+    prune && sr.rhs.nodes.is_empty() && rule.lhs.nodes.len() == 1
+}
+
 /// C# `ReapplyType.Deletion`: one pass, then up to `reapplications` more while the previous pass matched.
 fn reapply_deletion(reapplications: u32, mut pass: impl FnMut() -> bool) -> bool {
     let mut applied = false;
@@ -2637,7 +2646,7 @@ pub fn analyze_with(
                     ana_feature(g, table, rule, sr, &mut ms, &target, &names, &left, &right)
                 }
             }
-            Kind::Narrow => reapply_deletion(g.deletion_reapplications, || {
+            Kind::Narrow => reapply_deletion(del_reapps(g, rule, sr, prune), || {
                 let left = compile_env_analysis(g, table_id, sr.left_env.as_ref());
                 let right = compile_env_analysis(g, table_id, sr.right_env.as_ref());
                 if sr.rhs.nodes.is_empty() {
@@ -2771,7 +2780,7 @@ pub(crate) fn analyze_cached(
                     )
                 }
             }
-            Kind::Narrow => reapply_deletion(g.deletion_reapplications, || {
+            Kind::Narrow => reapply_deletion(del_reapps(g, rule, sr, prune), || {
                 if sr.rhs.nodes.is_empty() {
                     ana_narrow_deletion(
                         g,
@@ -2903,7 +2912,7 @@ pub fn analyze_traced(
                     ana_feature(g, table, rule, sr, &mut ms, &target, &names, &left, &right)
                 }
             }
-            Kind::Narrow => reapply_deletion(g.deletion_reapplications, || {
+            Kind::Narrow => reapply_deletion(del_reapps(g, rule, sr, prune), || {
                 let left = compile_env_analysis(g, table_id, sr.left_env.as_ref());
                 let right = compile_env_analysis(g, table_id, sr.right_env.as_ref());
                 if sr.rhs.nodes.is_empty() {
@@ -3049,7 +3058,7 @@ pub fn analyze_cached_traced(
                     )
                 }
             }
-            Kind::Narrow => reapply_deletion(g.deletion_reapplications, || {
+            Kind::Narrow => reapply_deletion(del_reapps(g, rule, sr, prune), || {
                 if sr.rhs.nodes.is_empty() {
                     ana_narrow_deletion(
                         g,
@@ -3458,18 +3467,23 @@ fn ana_narrow_deletion(
         sr.rhs.nodes.is_empty(),
         "ana_narrow_deletion is the IsTargetEmpty branch only"
     );
+    let star = star_deletion(rule, sr, prune);
     let lhs_nodes: Vec<MutNode> = rule
         .lhs
         .nodes
         .iter()
         .map(|n| with_class_identity(g, table, n, new_seg_node(g, table, n, true))) // re-inserted deleted segment is OPTIONAL
+        .map(|mut n| {
+            n.iterative = star; // a one-segment deletion re-inserts any number of copies
+            n
+        })
         .collect();
 
     // Sites: gaps after each segment node where the (deleted) LHS could sit and both environments hold; insertion goes after the site node.
     let lhs_vars = pattern_var_occurrences(&rule.lhs);
     let (mut segs, node_of) = ms.segs(false);
     let mut sites: Vec<(usize, Bindings)> = Vec::new(); // shape node index after which to insert
-    let prune = prune && rule.subrules.len() == 1 && rule.lhs.nodes.len() == 1;
+    let prune = star;
     // Whether a live boundary node lies strictly between shape nodes `a` and `b`.
     let boundary_between = |a: usize, b: usize| {
         ms.nodes[a + 1..b]
@@ -3519,6 +3533,7 @@ fn ana_narrow_deletion(
     }
     // Apply descending so earlier insertions don't shift later site indices.
     count_class_identity(&lhs_nodes, sites.len());
+    let mut changed = false;
     for (site_node, bindings) in sites.iter().rev() {
         let mut inserted = lhs_nodes.clone();
         for (node, vars) in inserted.iter_mut().zip(&lhs_vars) {
@@ -3529,9 +3544,38 @@ fn ana_narrow_deletion(
         let at = (site_node + 1..ms.nodes.len())
             .find(|&j| ms.nodes[j].kind != NodeKind::Boundary)
             .unwrap_or(ms.nodes.len());
+        // "Any number" next to the same "any number" is still that star: a gap already holding an identical star beside the insertion point gains nothing, and a second node would only repeat every match around it.
+        if star
+            && lhs_vars.iter().all(Vec::is_empty)
+            && [at.checked_sub(1), Some(at)]
+                .into_iter()
+                .flatten()
+                .filter_map(|j| ms.nodes.get(j))
+                .any(|n| same_star(n, &inserted[0]))
+        {
+            continue;
+        }
         ms.nodes.splice(at..at, inserted);
+        changed = true;
     }
-    true
+    changed
+}
+
+/// Whether `a` is the same Kleene star as `b`: both optional and iterative segments with the same spelling and features.
+fn same_star(a: &MutNode, b: &MutNode) -> bool {
+    !a.deleted
+        && a.kind == NodeKind::Segment
+        && b.kind == NodeKind::Segment
+        && a.optional
+        && a.iterative
+        && b.optional
+        && b.iterative
+        && a.char_def == b.char_def
+        && a.cd_set == b.cd_set
+        && a.lanes == b.lanes
+        && a.explicit_full == b.explicit_full
+        && a.generated_full == b.generated_full
+        && a.unresolved_variables == b.unresolved_variables
 }
 
 /// The non-empty-RHS branch zips LHS segments into captured RHS nodes, inserts LHS leftovers as Optional, and marks surplus RHS nodes Optional. Matches apply descending because index-based nodes do not survive insertion.
@@ -4046,6 +4090,7 @@ fn new_seg_node_dirty(
         generated_full: generated_full_of(g, table, node),
         unresolved_variables: Vec::new(),
         optional,
+        iterative: false,
         deleted: false,
         dirty,
         input_key: None,

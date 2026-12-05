@@ -115,6 +115,7 @@ fn focus_node(table: &CharDefTable, width: usize, node: &BlockNode) -> MutNode {
         generated_full: Vec::new(),
         unresolved_variables: Vec::new(),
         optional: false,
+        iterative: false,
         deleted: false,
         dirty: false,
         input_key: None,

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput>
+  <Language>
+    <Name>DeletionElsewherePairRootRecovery</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="tbl"><Name>Main</Name><SegmentDefinitions>
+<SegmentDefinition id="sp"><Representations><Representation>p</Representation></Representations></SegmentDefinition><SegmentDefinition id="st"><Representations><Representation>t</Representation></Representations></SegmentDefinition><SegmentDefinition id="si"><Representations><Representation>i</Representation></Representations></SegmentDefinition><SegmentDefinition id="sa"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+    </SegmentDefinitions></CharacterDefinitionTable>
+    <PhonologicalRuleDefinitions>
+      <PhonologicalRule id="prDelT"><Name>delT</Name>
+        <PhoneticInput><PhoneticSequence><Segment segment="st" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules>
+          <PhonologicalSubrule><PhoneticOutput />
+            <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="si" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
+          </PhonologicalSubrule>
+          <PhonologicalSubrule><PhoneticOutput /></PhonologicalSubrule>
+        </PhonologicalSubrules>
+      </PhonologicalRule>
+      <PhonologicalRule id="prDelP"><Name>delP</Name>
+        <PhoneticInput><PhoneticSequence><Segment segment="sp" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules>
+          <PhonologicalSubrule><PhoneticOutput /></PhonologicalSubrule>
+        </PhonologicalSubrules>
+      </PhonologicalRule>
+    </PhonologicalRuleDefinitions>
+    <Strata>
+      <Stratum characterDefinitionTable="tbl" phonologicalRules="prDelT" morphologicalRuleOrder="unordered" isActive="yes"><Name>S1</Name>
+        <LexicalEntries>
+          <LexicalEntry id="e1" partOfSpeech="posN"><Allomorphs><Allomorph id="a1"><PhoneticShape>iptt</PhoneticShape></Allomorph></Allomorphs><MorphemeId>RIPTT</MorphemeId></LexicalEntry>
+          <LexicalEntry id="e2" partOfSpeech="posN"><Allomorphs><Allomorph id="a2"><PhoneticShape>ia</PhoneticShape></Allomorph></Allomorphs><MorphemeId>RIA</MorphemeId></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>

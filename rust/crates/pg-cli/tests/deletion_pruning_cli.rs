@@ -1,4 +1,4 @@
-//! `--remove-redundant-deletion-unapplications` on the shipped `batch`, `parse` and `serve` commands.
+//! `--remove-redundant-deletion-unapplications` on the shipped `batch`, `parse` and `serve` commands: off removes the star and the pruning.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -8,13 +8,13 @@ const BIN: &str = env!("CARGO_BIN_EXE_pangloss");
 
 fn grammar() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../pg-parse/tests/data/deletion-unapplication/ti-with-unrelated-rule.xml")
+        .join("../pg-parse/tests/data/deletion-star/elsewhere-no-delp.xml")
 }
 
 fn batch_tsv(extra: &[&str]) -> (Output, String) {
     let dir = tempfile::tempdir().unwrap();
     let words = dir.path().join("words.txt");
-    std::fs::write(&words, "ti\n").unwrap();
+    std::fs::write(&words, "ip\n").unwrap();
     let out = dir.path().join("out.tsv");
     let output = Command::new(BIN)
         .arg("batch")
@@ -30,12 +30,9 @@ fn batch_tsv(extra: &[&str]) -> (Output, String) {
 }
 
 #[test]
-fn batch_prunes_by_default_and_the_flag_restores_the_unpruned_search() {
+fn batch_uses_the_star_by_default_and_the_flag_restores_hc_dlls_search() {
     let (_, default) = batch_tsv(&[]);
-    assert!(
-        default.contains("RTI") && !default.contains("RTAAI"),
-        "{default}"
-    );
+    assert!(default.contains("RIPTT"), "{default}");
     let (_, on) = batch_tsv(&["--remove-redundant-deletion-unapplications"]);
     let analyses = |tsv: &str| -> Vec<String> {
         tsv.lines()
@@ -50,7 +47,7 @@ fn batch_prunes_by_default_and_the_flag_restores_the_unpruned_search() {
     };
     assert_eq!(analyses(&on), analyses(&default));
     let (_, off) = batch_tsv(&["--remove-redundant-deletion-unapplications=false"]);
-    assert!(off.contains("RTAAI"), "{off}");
+    assert!(!off.contains("RIPTT"), "{off}");
 }
 
 #[test]
@@ -69,7 +66,7 @@ fn parse_honours_the_flag() {
         let output = Command::new(BIN)
             .arg("parse")
             .arg(grammar())
-            .arg("ti")
+            .arg("ip")
             .args(extra)
             .output()
             .unwrap();
@@ -79,11 +76,8 @@ fn parse_honours_the_flag() {
         run(&[]),
         run(&["--remove-redundant-deletion-unapplications=false"]),
     );
-    assert!(
-        default.contains("RTI") && !default.contains("RTAAI"),
-        "{default}"
-    );
-    assert!(off.contains("RTAAI"), "{off}");
+    assert!(default.contains("RIPTT"), "{default}");
+    assert!(!off.contains("RIPTT"), "{off}");
 }
 
 #[test]
@@ -102,7 +96,7 @@ fn serve_honours_the_flag() {
         let mut stdout = BufReader::new(child.stdout.take().unwrap());
         let mut line = String::new();
         stdout.read_line(&mut line).unwrap();
-        writeln!(stdin, r#"{{"op":"parse","id":"w","word":"ti"}}"#).unwrap();
+        writeln!(stdin, r#"{{"op":"parse","id":"w","word":"ip"}}"#).unwrap();
         stdin.flush().unwrap();
         line.clear();
         stdout.read_line(&mut line).unwrap();
@@ -115,9 +109,6 @@ fn serve_honours_the_flag() {
         run(&[]),
         run(&["--remove-redundant-deletion-unapplications=false"]),
     );
-    assert!(
-        default.contains("RTI") && !default.contains("RTAAI"),
-        "{default}"
-    );
-    assert!(off.contains("RTAAI"), "{off}");
+    assert!(default.contains("RIPTT"), "{default}");
+    assert!(!off.contains("RIPTT"), "{off}");
 }

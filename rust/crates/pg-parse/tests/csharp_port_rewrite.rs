@@ -487,7 +487,7 @@ fn deletion_rules_negative_case() {
 }
 
 /// C# reinsertion is a single analysis pass with optional-insert annotations expanded combinatorially downstream at root lookup, not an iterative power-set search; `ana_narrow_deletion` implements the same shape.
-/// Full derivation and citations: docs/research/csharp-port-rewrite-divergences.md.
+/// Full derivation and citations: docs/research/csharp-port-rewrite-divergences.md. Runs with the deletion star off, which is hc.dll's behaviour (divergence 141).
 #[test]
 fn deletion_rules_multi_position_reinsertion() {
     // (1) delete a high-front-unrounded vowel after a high vowel.
@@ -503,7 +503,7 @@ fn deletion_rules_multi_position_reinsertion() {
         "",
         "",
     );
-    let m1 = Morpher::new(&g1, usize::MAX);
+    let m1 = Morpher::new(&g1, usize::MAX).with_remove_redundant_deletion_unapplications(false);
     assert_morphs_eq(&m1.parse_word("bubu"), &["24", "25", "26", "19"]);
 
     // (2) delete before a consonant (RightEnvironment only).
@@ -519,7 +519,7 @@ fn deletion_rules_multi_position_reinsertion() {
         "",
         "",
     );
-    let m2 = Morpher::new(&g2, usize::MAX);
+    let m2 = Morpher::new(&g2, usize::MAX).with_remove_redundant_deletion_unapplications(false);
     assert_morphs_eq(&m2.parse_word("bubu"), &["25", "19"]);
 
     // (3) two-segment deletion target (same RightEnvironment).
@@ -535,7 +535,7 @@ fn deletion_rules_multi_position_reinsertion() {
         "",
         "",
     );
-    let m3 = Morpher::new(&g3, usize::MAX);
+    let m3 = Morpher::new(&g3, usize::MAX).with_remove_redundant_deletion_unapplications(false);
     assert_morphs_eq(&m3.parse_word("bubu"), &["29", "19"]);
 
     // (4) two-segment deletion target gated on a preceding back-round vowel.
@@ -551,7 +551,7 @@ fn deletion_rules_multi_position_reinsertion() {
         "",
         "",
     );
-    let m4 = Morpher::new(&g4, usize::MAX);
+    let m4 = Morpher::new(&g4, usize::MAX).with_remove_redundant_deletion_unapplications(false);
     assert_morphs_eq(&m4.parse_word("bubu"), &["27", "19"]);
 }
 
@@ -570,16 +570,39 @@ fn deletion_rules_deletion_reapplications() {
         "HC XML cannot carry the setting"
     );
     assert_morphs_eq(
-        &Morpher::new(&g, usize::MAX).parse_word("bubu"),
+        &Morpher::new(&g, usize::MAX)
+            .with_remove_redundant_deletion_unapplications(false)
+            .parse_word("bubu"),
         &["24", "25", "26", "19"],
     );
 
     g.deletion_reapplications = 1;
     assert_morphs_eq(
-        &Morpher::new(&g, usize::MAX).parse_word("bubu"),
+        &Morpher::new(&g, usize::MAX)
+            .with_remove_redundant_deletion_unapplications(false)
+            .parse_word("bubu"),
         &["24", "25", "26", "27", "19"],
     );
 }
+/// The same one-segment deletion with the default (deletion star, divergence 141): `bubu` reaches `buiibuii` (entry 27) with no reapplications, and the answer is the same at DelReapps 0 and 1.
+#[test]
+fn deletion_star_reaches_the_repeated_deletion_without_reapplications() {
+    let rule = r#"<PhonologicalRule id="pr4"><Name>rule4</Name>
+             <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncHfuV" /></PhoneticSequence></PhoneticInput>
+             <PhonologicalSubrules><PhonologicalSubrule>
+               <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncHighV" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
+             </PhonologicalSubrule></PhonologicalSubrules>
+           </PhonologicalRule>"#;
+    let mut g = build_grammar(rule, "pr4", "", "", "");
+    for reapplications in 0..=1 {
+        g.deletion_reapplications = reapplications;
+        assert_morphs_eq(
+            &Morpher::new(&g, usize::MAX).parse_word("bubu"),
+            &["24", "25", "26", "27", "19"],
+        );
+    }
+}
+
 /// Ports `RewriteRuleTests.MultipleApplicationRules` (cs:1809-1862): `Simultaneous` vs `Iterative` produce different results over overlapping-match input.
 /// Required real `RewriteMode::Simultaneous` synthesis semantics, not just grammar-load acceptance; see docs/research/csharp-port-rewrite-divergences.md.
 #[test]
