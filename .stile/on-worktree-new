@@ -1,13 +1,29 @@
 #!/bin/sh
-# stile runs this in a new worktree. First the pinned conformance suite goes in place (a local clone from the per-user mirror) so the first test run does not clone it; best effort. Then rust/target is seeded from the build seed for this commit or its nearest ancestor (rust/tools/build-seed.ps1): no seed is a normal miss (exit 0, cold worktree); a seed that is attempted and fails, or a missing pwsh, fails the hook (stile keeps the worktree and says so). PANGLOSS_BUILD_SEED=0 skips the seed.
-command -v pwsh >/dev/null 2>&1 || { echo "build seed: restore FAILED (pwsh is not installed; install PowerShell 7, or set PANGLOSS_BUILD_SEED=0 to skip seeding)"; exit 1; }
-pwsh -NoProfile -File rust/tools/conformance.ps1 2>&1 | tail -n 1
+# stile runs this in a new worktree: put the pinned conformance suite in place (a local clone from the per-user mirror) so the first test run does not clone it, then seed rust/target from the build seed for this commit or its nearest ancestor (rust/tools/build-seed.ps1). Nothing here compiles.
+# It fails loudly: a missing pwsh, a failed sync or a seed restore that was attempted and failed exits non-zero so `stile worktree new` reports it (stile kills the hook after 300 s). No seed is a normal miss (exit 0, cold worktree); PANGLOSS_BUILD_SEED=0 skips the seed. POSIX sh has no pipefail, so the output goes to a file inside the worktree and the status is the script's own.
+if ! command -v pwsh >/dev/null 2>&1; then
+  echo "on-worktree-new: pwsh not found, so the conformance suite was not synced and the build seed was not restored." >&2
+  echo "fix: install PowerShell 7 (pwsh) on PATH, then run: pwsh -NoProfile -File rust/tools/conformance.ps1  (and set PANGLOSS_BUILD_SEED=0 to skip seeding)" >&2
+  exit 1
+fi
+out=.stile-conformance-sync.log
+pwsh -NoProfile -File rust/tools/conformance.ps1 >"$out" 2>&1
+rc=$?
+tail -n 10 "$out"
+rm -f "$out"
+if [ "$rc" -ne 0 ]; then
+  echo "on-worktree-new: conformance sync failed (exit $rc). Per-user mirror: $HOME/.cache/pangloss/conformance-mirror-<key>.git (delete it to have it rebuilt from the remote)." >&2
+  echo "retry: pwsh -NoProfile -File rust/tools/conformance.ps1  (PANGLOSS_CONFORMANCE_MIRROR=off clones from the remote directly)" >&2
+  exit "$rc"
+fi
 if [ "$PANGLOSS_BUILD_SEED" = "0" ]; then echo "build seed: miss (disabled here)"; exit 0; fi
 if [ ! -f rust/tools/build-seed.ps1 ]; then
-    echo "build seed: restore FAILED (rust/tools/build-seed.ps1 is missing from this checkout; set PANGLOSS_BUILD_SEED=0 to skip seeding)"
-    exit 1
+  echo "build seed: restore FAILED (rust/tools/build-seed.ps1 is missing from this checkout; set PANGLOSS_BUILD_SEED=0 to skip seeding)" >&2
+  exit 1
 fi
-out=$(pwsh -NoProfile -File rust/tools/build-seed.ps1 -Action restore 2>&1)
-status=$?
-printf '%s\n' "$out" | tail -n 3
-exit $status
+out=.stile-build-seed.log
+pwsh -NoProfile -File rust/tools/build-seed.ps1 -Action restore >"$out" 2>&1
+rc=$?
+tail -n 3 "$out"
+rm -f "$out"
+exit "$rc"
