@@ -2601,7 +2601,7 @@ pub fn analyze(
     analyze_with(g, rule, input, stats, true)
 }
 
-/// [`analyze`] with Machine's `RemoveRedundantDeletionUnapplications` given: `prune` drops the redundant deletion re-insertions of [`redundant_deletion_gap`].
+/// [`analyze`] with Machine's `RemoveRedundantDeletionUnapplications` given: `prune` drops the redundant deletion re-insertions of `redundant_deletion_gap`.
 pub fn analyze_with(
     g: &Grammar,
     rule: &RewriteRuleDef,
