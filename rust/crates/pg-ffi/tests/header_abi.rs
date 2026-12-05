@@ -141,6 +141,10 @@ fn installed_header_compiles_links_and_runs_as_c_and_cpp() {
         "--lib",
         "--profile",
         &cargo_profile(),
+        // The dev-dependency features the test build unifies in; without them the nested build resolves default
+        // features and recompiles pg-parse, pg-lexicon and everything above them (about a minute).
+        "--features",
+        "pg-parse/test-panic-hook,pg-lexicon/test-hooks",
     ]);
     // Under cargo-llvm-cov the test binary lives in its own target dir; build next to it.
     build.arg("--target-dir").arg(

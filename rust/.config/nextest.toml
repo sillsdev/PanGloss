@@ -57,7 +57,7 @@ store-failure-output = true
 # total test time / CPUs, and `pg-ffi::header_abi` alone is tens of seconds that would otherwise start at t=30 s.
 # `priority` needs nextest 0.9.91 or later (CI pins 0.9.100 for this job).
 [[profile.ci.overrides]]
-filter = 'test(/^(header_abi::installed_header_compiles_links_and_runs_as_c_and_cpp|work_cap_gate::a_word_run_at_a_cap_equal_to_its_work_is_unchanged|early_root_lookup_gate::every_conformance_word_parses_the_same_with_and_without_the_early_lookup|stop_reasons::no_work_cap_leaves_a_cut_unattributed)$/)'
+filter = 'test(/^(header_abi::installed_header_compiles_links_and_runs_as_c_and_cpp|work_cap_gate::a_word_run_at_a_cap_equal_to_its_work_is_unchanged|early_root_lookup_gate::every_conformance_word_parses_the_same_with_and_without_the_early_lookup|diagnostic_trace::stop_reasons::no_work_cap_leaves_a_cut_unattributed)$/)'
 priority = 100
 
 # CI's cascade/screen job (the job id stays `fst`): the `ci` profile minus the pg-cli tests the default job already runs.
