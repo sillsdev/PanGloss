@@ -238,7 +238,9 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--parse-only"
         | "--keep-capped"
         | "--search-all-families" => NONE,
-        "--guess" | "--always-enforce-final-templates" => BOOL,
+        "--guess"
+        | "--always-enforce-final-templates"
+        | "--remove-redundant-deletion-unapplications" => BOOL,
         "--trace" => optional(PATH),
         "--rule-costs" => at(with_default(optional(INT), "8"), Frozen),
         _ => return None,
@@ -246,7 +248,11 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
     // Levels as recorded in docs/formats/INTERFACES.md.
     Some(match flag {
         "--query-fields" | "--include-selectable" => at(d, Frozen),
-        "--engine" | "--prefilter" | "--partials" | "--start" => at(d, Experimental),
+        "--engine"
+        | "--prefilter"
+        | "--partials"
+        | "--start"
+        | "--remove-redundant-deletion-unapplications" => at(d, Experimental),
         "--no-flush" | "--phase-marks" | "--word-phase-marks" | "--cost-column" => {
             at(d, Experimental)
         }

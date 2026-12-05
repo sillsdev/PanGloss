@@ -1021,6 +1021,7 @@ fn run_parse_impl(
     let mut natural_gloss: Option<String> = None;
     let mut realize_map_arg: Option<String> = None;
     let mut guess_arg: Option<bool> = None;
+    let mut redundant_deletions_arg: Option<bool> = None;
     let mut work_cap = DEFAULT_WORK_CAP;
     let mut word_mem_cap = Some(pg_parse::morpher::DEFAULT_WORD_MEM_CAP_BYTES);
     let mut word_timeout = None;
@@ -1050,6 +1051,10 @@ fn run_parse_impl(
             "--natural-gloss" => natural_gloss = Some(flag.arg().to_string()),
             "--realize-map" => realize_map_arg = Some(flag.arg().to_string()),
             "--guess" => guess_arg = parsed.boolean("--guess"),
+            "--remove-redundant-deletion-unapplications" => {
+                redundant_deletions_arg =
+                    parsed.boolean("--remove-redundant-deletion-unapplications");
+            }
             "--work-cap" => work_cap = parse_work_cap(flag.arg())?,
             "--word-mem-cap-mib" => word_mem_cap = parse_word_mem_cap(flag.arg())?,
             "--word-timeout-ms" => {
@@ -1138,9 +1143,12 @@ fn run_parse_impl(
     };
 
     let morpher = with_guess_override(
-        Morpher::new(&grammar, work_cap.as_morpher_cap())
-            .with_word_timeout(word_timeout)
-            .with_word_mem_cap(word_mem_cap),
+        with_redundant_deletions_override(
+            Morpher::new(&grammar, work_cap.as_morpher_cap())
+                .with_word_timeout(word_timeout)
+                .with_word_mem_cap(word_mem_cap),
+            redundant_deletions_arg,
+        ),
         guess_arg,
     );
     let opts = morpher.project_parse_options();
@@ -1287,6 +1295,17 @@ fn print_guessed_line(guess_requested: bool, guessed: bool) {
 
 /// The stderr marker for analyses guessed because the project, not the command line, enabled guessing.
 pub(crate) const GUESSED_NOTE: &str = "note: these analyses were guessed from a lexical pattern, not found in the lexicon; the project's GuessRoots setting enabled guessing, and --guess=false turns it off";
+
+/// Applies an explicit `--remove-redundant-deletion-unapplications[=false]`; without one the morpher keeps Machine's default, on.
+pub(crate) fn with_redundant_deletions_override<'g>(
+    morpher: Morpher<'g>,
+    arg: Option<bool>,
+) -> Morpher<'g> {
+    match arg {
+        Some(on) => morpher.with_remove_redundant_deletion_unapplications(on),
+        None => morpher,
+    }
+}
 
 /// Applies an explicit `--guess`/`--guess=false`; without one the morpher keeps the project's `GuessRoots`.
 pub(crate) fn with_guess_override<'g>(
@@ -1683,6 +1702,7 @@ fn run_batch_impl(
     let mut analyses_path_arg: Option<String> = None;
     // None defers to the project's own `<HC><GuessRoots>`; only an explicit force-on adds the `guessed` column.
     let mut guess_arg: Option<bool> = None;
+    let mut redundant_deletions_arg: Option<bool> = None;
     // Default-off so the 5/6-column contract external adapters require stays byte-identical.
     let mut work_columns = false;
     let mut partials: u8 = 0;
@@ -1732,6 +1752,10 @@ fn run_batch_impl(
             "--start" => start_idx = number("--start")?,
             "--analyses" => analyses_path_arg = Some(value().to_string()),
             "--guess" => guess_arg = parsed.boolean("--guess"),
+            "--remove-redundant-deletion-unapplications" => {
+                redundant_deletions_arg =
+                    parsed.boolean("--remove-redundant-deletion-unapplications");
+            }
             "--morph-spans" => morph_spans = true,
             "--rules-fired" => rules_fired = true,
             "--retire" => {
@@ -1817,6 +1841,16 @@ fn run_batch_impl(
                 .chain(out_path)
                 .chain(analyses_path_arg.as_deref()),
         )?;
+    }
+    if redundant_deletions_arg.is_some() && engine::is_fst(engine) {
+        return Err(crate::cli_error::usage(
+            "--remove-redundant-deletion-unapplications applies to the HC parser only; drop it or use --engine=hc",
+        ));
+    }
+    if redundant_deletions_arg == Some(false) && stats_requested {
+        return Err(crate::cli_error::usage(
+            "--remove-redundant-deletion-unapplications=false cannot be combined with --stats: the stats cache does not record it, so the cache could not be told from a default run",
+        ));
     }
     if engine::is_fst(engine) {
         #[cfg(feature = "old-fst")]
@@ -2080,6 +2114,7 @@ fn run_batch_impl(
             word_timeout: word_timeout_ms.map(Duration::from_millis),
             always_enforce_final_templates,
             guess,
+            redundant_deletions: redundant_deletions_arg,
         };
         let counts = retire::run(grammar_path, &grammar, ids, &settings, retire_out)?;
         eprintln!("RETIRE\t{counts:?}");
@@ -2198,12 +2233,15 @@ fn run_batch_impl(
     let mut timed_out_words = 0u64;
 
     let t_morpher = Instant::now();
-    let morpher = Morpher::new(&grammar, work_cap.as_morpher_cap())
-        .with_capture_cap(capture_cap)
-        .with_word_mem_cap(word_mem_cap)
-        .with_word_timeout(word_timeout_ms.map(Duration::from_millis))
-        .with_always_enforce_final_templates(always_enforce_final_templates)
-        .with_guess_roots(guess);
+    let morpher = with_redundant_deletions_override(
+        Morpher::new(&grammar, work_cap.as_morpher_cap())
+            .with_capture_cap(capture_cap)
+            .with_word_mem_cap(word_mem_cap)
+            .with_word_timeout(word_timeout_ms.map(Duration::from_millis))
+            .with_always_enforce_final_templates(always_enforce_final_templates)
+            .with_guess_roots(guess),
+        redundant_deletions_arg,
+    );
     let morpher_build_ms = t_morpher.elapsed().as_secs_f64() * 1e3;
     let timing_engine = if engine.is_some() { "hc" } else { "default" };
     eprintln!(

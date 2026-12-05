@@ -24,6 +24,7 @@ pub(crate) struct Settings<'a> {
     pub word_timeout: Option<std::time::Duration>,
     pub always_enforce_final_templates: bool,
     pub guess: bool,
+    pub redundant_deletions: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -365,12 +366,15 @@ fn load_retired(
 }
 
 fn parse_all(grammar: &Grammar, s: &Settings<'_>, words: &[&String]) -> Vec<Parsed> {
-    let morpher = Morpher::new(grammar, s.work_cap)
-        .with_capture_cap(s.capture_cap)
-        .with_word_mem_cap(s.word_mem_cap)
-        .with_word_timeout(s.word_timeout)
-        .with_always_enforce_final_templates(s.always_enforce_final_templates)
-        .with_guess_roots(s.guess);
+    let morpher = crate::with_redundant_deletions_override(
+        Morpher::new(grammar, s.work_cap)
+            .with_capture_cap(s.capture_cap)
+            .with_word_mem_cap(s.word_mem_cap)
+            .with_word_timeout(s.word_timeout)
+            .with_always_enforce_final_templates(s.always_enforce_final_templates)
+            .with_guess_roots(s.guess),
+        s.redundant_deletions,
+    );
     let opts = morpher.project_parse_options();
     let owned: Vec<String> = words.iter().map(|w| (*w).clone()).collect();
     crate::parse_batch_in_order(&owned, s.threads, |_, word| {

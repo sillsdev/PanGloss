@@ -48,6 +48,8 @@ mod copy_agreement_featureless;
 mod copy_alignment_optional;
 #[path = "../cross_table_metathesis_surface_match_gate.rs"]
 mod cross_table_metathesis_surface_match_gate;
+#[path = "../deletion_unapplication_pruning.rs"]
+mod deletion_unapplication_pruning;
 #[path = "../disjunctive_recheck_gate.rs"]
 mod disjunctive_recheck_gate;
 #[path = "../do_not_parse.rs"]

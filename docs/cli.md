@@ -118,7 +118,15 @@ are `parse` (with `traceDetails`, `ruleTrace` and `ruleCosts`), `generate` (with
 `inventory`, `match`, `effects` and `shutdown`. `pangloss --describe` lists them under
 `interfaces.serveOps`.
 
-Serve flags: `--work-cap N|unbounded`, `--word-mem-cap-mib N`, `--word-timeout-ms N`, `--guess[=true|false]` and `--timing`.
+Serve flags: `--work-cap N|unbounded`, `--word-mem-cap-mib N`, `--word-timeout-ms N`, `--guess[=true|false]`, `--remove-redundant-deletion-unapplications[=true|false]` and `--timing`.
+
+## Redundant deletion unapplications
+
+`batch`, `parse` and `serve` take `--remove-redundant-deletion-unapplications[=true|false]`, Machine's `RemoveRedundantDeletionUnapplications`. It is **on by default**; `=false` turns it off. It is a parser setting, not an output option: an absent flag gives the pruned search, and the flag has no effect on the TSV columns.
+
+What it does, in one paragraph: HermitCrab undoes a deletion rule once per position, and an unrelated rule's optional node adds a position, so a word like `ti` can also read as the root `taai` only because that other rule exists. With the flag on, a one-subrule rule that deletes one segment skips the re-insertions that only repeat a candidate another gap builds, which drops those accidental readings and, on Mbugwe, cuts parse work by 35% (5.121G to 3.339G steps). The mechanism, a worked example, what is dropped and when to turn it off are in [formats/hc-mechanics.md](formats/hc-mechanics.md#deletion-rules-one-unapplication-per-position-and-the-taai-quirk). To allow a repeated deletion on purpose, give the grammar `DeletionReapplications` (DelReapps) of 1 or more; that works with the flag on or off.
+
+Use `=false` to compare with a Machine build that has not merged sillsdev/machine#655 or to check that a missing reading was not lost to the pruning. It is refused with `--stats` (the stats cache does not record it) and with `--engine=fst`. `batch --retire` and `--result-cache` honour it (the cache keys on the flag). `pangloss --describe` lists it under `batch`, `parse` and `serve`.
 
 ## Import a grammar
 

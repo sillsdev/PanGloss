@@ -32,6 +32,7 @@ pub(crate) struct ServeArgs {
     project: String,
     work_cap: WorkCap,
     word_mem_cap: Option<usize>,
+    redundant_deletions_arg: Option<bool>,
     word_timeout: Option<Duration>,
     guess_arg: Option<bool>,
     timing: bool,
@@ -44,12 +45,16 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
     let mut word_mem_cap = Some(pg_parse::morpher::DEFAULT_WORD_MEM_CAP_BYTES);
     let mut word_timeout = None;
     let mut guess_arg = None;
+    let mut redundant_deletions_arg = None;
     let mut timing = false;
     for flag in cli.flags() {
         let value = flag.value.as_deref().unwrap_or_default();
         match flag.name {
             "--project" => project = Some(value.to_string()),
             "--guess" => guess_arg = cli.boolean("--guess"),
+            "--remove-redundant-deletion-unapplications" => {
+                redundant_deletions_arg = cli.boolean("--remove-redundant-deletion-unapplications");
+            }
             "--timing" => timing = true,
             "--work-cap" => work_cap = crate::parse_work_cap(value)?,
             "--word-mem-cap-mib" => word_mem_cap = crate::parse_word_mem_cap(value)?,
@@ -65,6 +70,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
         project: project.ok_or_else(|| crate::cli_args::usage("--project <path> is required"))?,
         work_cap,
         word_mem_cap,
+        redundant_deletions_arg,
         word_timeout,
         guess_arg,
         timing,
@@ -106,9 +112,12 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
     crate::grammar_health::echo_load_warnings(&warnings);
     let diagnostics = crate::grammar_health::load_diagnostics(&warnings);
     let morpher = crate::with_guess_override(
-        Morpher::new(&grammar, parsed.work_cap.as_morpher_cap())
-            .with_word_mem_cap(parsed.word_mem_cap)
-            .with_word_timeout(parsed.word_timeout),
+        crate::with_redundant_deletions_override(
+            Morpher::new(&grammar, parsed.work_cap.as_morpher_cap())
+                .with_word_mem_cap(parsed.word_mem_cap)
+                .with_word_timeout(parsed.word_timeout),
+            parsed.redundant_deletions_arg,
+        ),
         parsed.guess_arg,
     );
     let opts = morpher.project_parse_options();

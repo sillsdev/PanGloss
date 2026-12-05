@@ -984,16 +984,66 @@ fn replay_local_fixture(name: &str) -> usize {
     replay.checked
 }
 
-/// Guards the deletion-site prune: `kana` keeps both C# readings, R6;R7, when two deleted copies stack beside an optional node.
-#[test]
-fn deletion_analysis_keeps_both_gaps_beside_an_optional_trigger() {
-    assert!(replay_local_fixture("deletion-prune-optional-sites") > 0);
+/// The fixture's oracle rows are `hc.dll` from before machine#655 (`RemoveRedundantDeletionUnapplications` does not exist there), so they replay with the pruning off.
+fn replay_local_fixture_unpruned(name: &str) -> usize {
+    let fixture = local_edge_case_fixture(name);
+    let words = fixture.load_words_yaml();
+    let grammar = fixture.load_grammar();
+    let morpher = pg_parse::Morpher::new(&grammar, usize::MAX)
+        .with_remove_redundant_deletion_unapplications(false);
+    let replay = replay_against_oracle(&words, &morpher);
+    assert!(
+        replay.mismatches.is_empty(),
+        "{name}: {:?}",
+        replay.mismatches
+    );
+    replay.checked
 }
 
-/// Guards the deletion-site prune: a later-analysed insertion tells the two gaps apart, so "t" keeps root `ttti` as in C#.
+/// The readings of `word` in the fixture's grammar under the default (pruned) morpher, sorted.
+fn pruned_readings(name: &str, word: &str) -> Vec<String> {
+    let grammar = local_edge_case_fixture(name).load_grammar();
+    let mut readings: Vec<String> = pg_parse::Morpher::new(&grammar, usize::MAX)
+        .parse_word(word)
+        .analyses
+        .iter()
+        .map(|(ids, surface)| format!("{ids}|{surface}"))
+        .collect();
+    readings.sort();
+    readings
+}
+
+/// Guards the deletion-site prune with the pruning off: `kana` keeps both pre-#655 readings, R6;R7, when two deleted copies stack beside an optional node.
+#[test]
+fn deletion_analysis_keeps_both_gaps_beside_an_optional_trigger() {
+    assert!(replay_local_fixture_unpruned("deletion-prune-optional-sites") > 0);
+}
+
+/// Guards the deletion-site prune with the pruning off: a later-analysed insertion tells the two gaps apart, so "t" keeps root `ttti`.
 #[test]
 fn deletion_analysis_keeps_the_site_a_later_insertion_tells_apart() {
-    assert_eq!(replay_local_fixture("deletion-later-insert-between"), 3);
+    assert_eq!(
+        replay_local_fixture_unpruned("deletion-later-insert-between"),
+        3
+    );
+}
+
+/// With the default pruning (machine#655) `kana` loses exactly R6, root `kaniia`, the reading that exists only through an unrelated optional node (divergence 140); `kania` (R7) stays.
+#[test]
+fn pruning_drops_only_the_stacked_copy_reading_of_kana() {
+    assert_eq!(
+        pruned_readings("deletion-prune-optional-sites", "kana"),
+        ["R7|kana"]
+    );
+}
+
+/// With the default pruning "t" loses exactly R313, root `ttti`, found only beside an optional node of another rule (divergence 140).
+#[test]
+fn pruning_drops_only_the_stacked_copy_reading_of_t() {
+    assert_eq!(
+        pruned_readings("deletion-later-insert-between", "t"),
+        ["R11|t", "R13|t", "R1|t", "R63|t"]
+    );
 }
 
 /// Guards the first-member root walk (#626 D1c): compound first members that start at the edge or after an optional segment, and a root the non-head productivity restriction rejects, keep C#'s readings.
