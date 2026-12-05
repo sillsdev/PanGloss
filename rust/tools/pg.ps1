@@ -32,6 +32,8 @@
                   NOT build the integration targets -- that is the expensive half and what `test`
                   is for. Same profile, so a warm loop stays inside a few minutes.
                   A green `quick` is not a green suite; it is a fast way to be wrong less often.
+                  -CompileOnly (quick and test): compile exactly what the mode would run and run nothing; the
+                  build-seed producer (rust/tools/build-seed.ps1) uses it to fill rust/target with test binaries.
     build        cargo build. --release unless -DebugProfile (matches build.ps1's existing
                   default exactly -- this mode exists for backward compatibility with that
                   script's long-standing behavior, not because "build" is meant to imply a dev
@@ -195,6 +197,8 @@ param(
     # build only: the pg-test-opt profile that check and test use, instead of fat-LTO --release.
     [switch]$TestOptBuild,
     [switch]$HygieneBootstrap,
+    # quick/test only: compile exactly what the mode would run and stop before running anything (the build-seed producer's way to fill target/ with test binaries).
+    [switch]$CompileOnly,
     [switch]$NoNextest,
     # test only: run just the tests of crates changed since -AffectedBase (and the crates depending on them); shared paths fall back to the full suite.
     [switch]$Affected,
@@ -249,6 +253,10 @@ if ($TestOptBuild -and ($Mode -ne 'build' -or $DebugProfile)) {
 }
 if ($Affected -and ($Mode -ne 'test' -or $Package -or $TestTarget -or $Filter)) {
     Write-Host '[pg] -Affected applies to plain -Mode test only (not with -Package, -TestTarget or -Filter).' -ForegroundColor Red
+    exit 2
+}
+if ($CompileOnly -and $Mode -notin @('quick', 'test')) {
+    Write-Host '[pg] -CompileOnly applies to -Mode quick and -Mode test only.' -ForegroundColor Red
     exit 2
 }
 if (($All -or $Full) -and $Mode -ne 'preland') {
@@ -1277,13 +1285,15 @@ try {
             Priority = $Priority
         }
         if ($null -ne $linuxHostProof) { $invokeArgs['HostCgroupProof'] = $linuxHostProof }
-        if ($Mode -in @('quick', 'test', 'conformance-test') -and -not $freshTree) {
+        if ($Mode -in @('quick', 'test', 'conformance-test') -and (-not $freshTree -or $CompileOnly)) {
             # Tests run in the run pool: a long test run is test-thread CPU and must not pin a build slot.
             $compileInvoke = $invokeArgs.Clone()
             $compileInvoke['CmdArgs'] = @(Get-CompileOnlyArgs -CargoArgs $cargoArgs)
             Write-Host "[pg] cargo $($compileInvoke.CmdArgs -join ' ')  (compile only; the build slot is released before the tests run)" -ForegroundColor Cyan
             $code = Invoke-ManagedProcess @compileInvoke
-            if ($code -eq 0) {
+            if ($code -eq 0 -and $CompileOnly) {
+                Write-Host '[pg] -CompileOnly: compiled; nothing was run.' -ForegroundColor Green
+            } elseif ($code -eq 0) {
                 Save-PgWarmStamp -ExitCodes @($lintCode, $code)
                 Exit-ResourceSlot -Slot $sem
                 $sem = Enter-ResourceSlot -Pool 'run' -MaxConcurrent $runSlots -TimeoutSeconds $BuildSlotTimeoutSeconds
@@ -1300,7 +1310,7 @@ try {
         }
         if ($Mode -eq 'check' -and -not $freshTree) { Save-PgWarmStamp -ExitCodes @($lintCode, $code) }
         # nextest does not run doctests; without this step they would silently stop being tested.
-        if ($code -eq 0 -and $useNextest -and $Mode -eq 'test' -and -not $TestTarget) {
+        if ($code -eq 0 -and $useNextest -and $Mode -eq 'test' -and -not $TestTarget -and -not $CompileOnly) {
             $skipDoc = $false
             if ($doctestScoped -and $doctestPackages.Count -eq 0) { $skipDoc = $true }
             $docArgs = $null

@@ -80,7 +80,7 @@ Test-Case 'the probe wrapper passes -vV through and refuses --emit with exit 97,
 Test-Case 'pg.ps1 skips admission, the build slot and the compile-only step only when the tree is fresh' {
     Assert-True ($pgScript -match '(?s)if \(-not \$freshTree -and \(\$Mode -in @\(''check'', ''quick''.{0,500}Wait-StileAdmission') 'admission is gated on a non-fresh tree'
     Assert-True ($pgScript -match '(?s)if \(\$freshTree\) \{ \$slotPool = ''run''') 'a fresh tree takes only the run pool'
-    Assert-True ($pgScript -match "(?s)-and -not \`$freshTree\) \{\s*# Tests run") 'compile-only is skipped when fresh'
+    Assert-True ($pgScript -match "(?s)-and \(-not \`$freshTree -or \`$CompileOnly\)\) \{\s*# Tests run") 'compile-only is skipped when fresh, unless -CompileOnly asks for it (the build-seed producer)'
 }
 
 Test-Case 'end to end: a tiny crate probes fresh after a build, stale after a touch, and builds normally afterwards' -LinuxOnly 'the probe is a /bin/sh script' {
