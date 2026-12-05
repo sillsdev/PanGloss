@@ -135,6 +135,7 @@ jobs:
     uses: ./.github/workflows/rust-gates.yml
     permissions:
       contents: read
+      actions: read
     with:
       nightly: true
       run_gates: true

@@ -227,6 +227,10 @@ jobs:
     # A skipped caller would leave their names pending.
     if: ${{ !cancelled() }}
     uses: ./.github/workflows/rust-gates.yml
+    # actions: read is for the FST coverage guard, which polls the run's artifacts.
+    permissions:
+      contents: read
+      actions: read
     with:
       timeout_minutes: 30
       run_gates: ${{ needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.code == 'true' }}
