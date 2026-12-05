@@ -94,7 +94,6 @@ fn the_surface_form_taai_parses_the_same_with_the_flag_on_and_off() {
 
 const ELSEWHERE_NO_DELP: &str = include_str!("data/deletion-star/elsewhere-no-delp.xml");
 const ELSEWHERE_WITH_DELP: &str = include_str!("data/deletion-star/elsewhere-with-delp.xml");
-const ROOT_AND_AFFIX: &str = include_str!("data/deletion-star/root-and-affix.xml");
 const RESTORED_COPY_NEW_SITE: &str = include_str!("data/deletion-star/restored-copy-new-site.xml");
 const AFFIX_TWO_COPIES: &str = include_str!("data/deletion-star/affix-two-copies.xml");
 
@@ -156,15 +155,6 @@ fn an_allomorph_that_generates_the_word_is_found() {
     let grammar = fixture.load_grammar();
     assert_eq!(root_ids(&grammar, "bu", true), ["BU"]);
     assert!(root_ids(&grammar, "bu", false).is_empty());
-}
-
-/// Every `t` deletes, root `KAT`, suffix `T` is "t": `ka` is `KAT` alone. `KAT+T` (`katt`) would need the stem and the suffix to take deleted copies from one star at the word end, which a morphological rule matches at most once (sillsdev/machine#670, `DeletionStar_RootAndAffixDoNotShareStar`; divergence 141); hc.dll does not find it either.
-#[test]
-fn a_root_and_an_affix_do_not_share_a_deletion_star() {
-    let grammar = pg_grammar::load(ROOT_AND_AFFIX).unwrap();
-    for default in [true, false] {
-        assert_eq!(root_ids(&grammar, "ka", default), ["KAT"], "{default}");
-    }
 }
 
 /// C# review finding F1 (sillsdev/machine#670), behaviour pinned until the C# resolution: `delI` deletes `i` before `t i` or `k i`, all at once, so `aitiki` and `atiki` both surface as `atki`. PanGloss finds `ATIKI` and `ATKI` but not `AITIKI`: the `i` restored before `t` needs a right context `t i` made of a restored copy, and a restored copy does not create a new deletion site. hc.dll, and the off switch, give the same.

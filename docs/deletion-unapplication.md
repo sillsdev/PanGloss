@@ -33,13 +33,10 @@ If every `t` deletes, root `KAT` with the suffix `-t` and root `KAT` alone both 
 
 ## What remains
 
-- **Deletions of two or more segments** (for example "delete `ae`"). Undoing these still puts back one copy per place per pass, so `DelReapps` still decides how many copies come back.
+- **Deletions of two or more segments** (for example "delete `ae`"). Undoing these still puts back one copy per place per pass, so `DelReapps` still decides how many copies come back. They need the same "any number" over a group of segments, which is not built yet.
 - **Narrowing rules** (for example "`ie` becomes `i`"): the lost segment is still put back as zero or one per pass, and `DelReapps` still applies.
-
-- **An affix that is itself two or more deleted copies** (suffix `-tt` when every `t` deletes: `katt` surfaces as `ka`). The affix takes at most one copy of a star, so the parser reads `ka` as `KA` alone. `hc.dll` gives the same. Open with machine#670.
+- **An affix that is itself two or more deleted copies** (suffix `-tt` when every `t` deletes: `katt` surfaces as `ka`). The affix takes at most one copy of a star, so the parser reads `ka` as `KA` alone. `hc.dll` gives the same. This also needs "any number" over a group. Open with machine#670.
 - **A restored copy that creates a new deletion site** (`i` deleted before a consonant and `i`, all at once: `aitiki` and `atiki` both surface as `atki`). The parser finds `ATIKI` and `ATKI` but not `AITIKI`, because a restored `i` is not a context for another deletion. `hc.dll` gives the same. Open with machine#670.
-
-The first two need the same "any number" over a group of segments, which is not built yet.
 
 ## Cost and safety
 

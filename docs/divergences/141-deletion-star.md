@@ -1,6 +1,6 @@
 # 141: PanGloss undoes a one-segment deletion as "any number of copies"; hc.dll puts back at most one per place and pass
 
-Kind: behavioural (finds readings hc.dll misses; never loses one).
+Kind: behavioural (finds readings hc.dll misses; never loses a correct reading; the metathesis `PRE+R0` and `PRE+R2` readings that a shared star gave are dropped, and they were wrong).
 Status: temporary: remove when the sillsdev/machine change that gives `Annotation.Iterative` to deletion unapplication lands and the oracle pin moves past it. Then delete this entry; the flag stays. Owner decision 2026-12-05 (no setting; the existing `--remove-redundant-deletion-unapplications=false` returns hc.dll's behaviour). Machine change: sillsdev/machine#670 (stacked on #655). PanGloss follows it exactly, so both engines give the same readings.
 
 For a reader who wants the rule and the examples without the code, see [../deletion-unapplication.md](../deletion-unapplication.md).
@@ -43,8 +43,7 @@ These are recorded in `rust/tools/oracle-conformance-known-divergences.json` (`p
 
 - `pg-parse/tests/deletion_unapplication_pruning.rs`: `ti`/`taai` probes at DelReapps 0, 1 and 2 on and off; the `delT` pair with and without `delP` (`ip`, `i`); suite `deletion-reapplications` (all four `tuki` roots at every DelReapps; hc.dll counts off); suite `lexical-lookup-sibling-allomorphs` (`bu`).
 - `pg-conformance-fixtures/src/tests.rs`: `kana` (R6, R7), `t` (R313), `deletion-dead-trigger-stack` (RK, RKB, RKBB, RKBBB), each also replayed against hc.dll's rows with the star off.
-- `pg-parse/tests/deletion_unapplication_pruning.rs` `a_root_and_an_affix_do_not_share_a_deletion_star` (C# `DeletionStar_RootAndAffixDoNotShareStar`).
-- `pg-parse/tests/metathesis_match_order.rs`: the `skipped-*` grammars; `asa` and `+asa` lose `PRE+R0`.
+- `pg-parse/tests/metathesis_match_order.rs` `a_context_node_and_a_middle_node_may_both_match_restored_optional_nodes`: `asa` and `+asa` lose `PRE+R0` (the counterpart of C# `DeletionStar_RootAndAffixDoNotShareStar`; red when morphological rules repeat a star); the other `skipped-*` grammars.
 - `pg-parse/tests/csharp_port_rewrite.rs`: the C# `DeletionRules` ports run with the star off (hc.dll's answers); `deletion_star_reaches_the_repeated_deletion_without_reapplications` is the default.
 - `pg-parse/src/root_trie/tests.rs`: the prefix walk equals `search` on random queries with stars.
 - The conformance gate (`conformance_fixtures_gate`) replays the whole suite; its three rows that differ are the `pangloss_expectations` above.

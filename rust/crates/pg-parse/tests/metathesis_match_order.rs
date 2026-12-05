@@ -196,7 +196,7 @@ fn a_middle_context_node_keeps_the_clean_pairing() {
     }
 }
 
-/// `t s t a -> t a t s`, root `tstapa` (PanGloss #786): the context `t` and the middle `t` both match restored optional nodes. hc.dll d492d100 generates `asa` from `R0` and `R0+PRE` but its parser finds nothing (sillsdev/machine#649); PanGloss gives `R0` only. `PRE+R0` would need the prefix and the root to share one deletion star, which a morphological rule no longer allows (sillsdev/machine#670, divergence 141), so `asa` and `+asa` lose that wrong reading in both engines. `sa` also reads `R4` (`stta`, whose two `t` the rule deletes together).
+/// `t s t a -> t a t s`, root `tstapa` (PanGloss #786): the context `t` and the middle `t` both match restored optional nodes. hc.dll d492d100 generates `asa` from `R0` and `R0+PRE` but its parser finds nothing (sillsdev/machine#649); PanGloss gives `R0` only. `PRE+R0` would need the prefix and the root to share one deletion star, which a morphological rule no longer allows (sillsdev/machine#670, divergence 141), so `asa` and `+asa` lose that wrong reading in both engines. This is the PanGloss counterpart of C# `DeletionStar_RootAndAffixDoNotShareStar`: it goes red (`PRE+R0` returns) when `segs_of` lets morphological rules repeat a star. `sa` also reads `R4` (`stta`, whose two `t` the rule deletes together).
 #[test]
 fn a_context_node_and_a_middle_node_may_both_match_restored_optional_nodes() {
     let xml = include_str!("data/metathesis-match-order/skipped-context-and-middle.xml");
