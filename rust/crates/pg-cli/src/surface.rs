@@ -558,6 +558,11 @@ const BATCH_FLAGS: &[FlagSpec] = &[
         summary: "retry an out-of-lexicon empty analysis via the lexical-pattern guesser; =false turns it off; overrides the project's <HC><GuessRoots> (default true), which applies when the flag is absent",
     },
     FlagSpec {
+        name: "--remove-redundant-deletion-unapplications",
+        takes_value: true,
+        summary: "Machine's RemoveRedundantDeletionUnapplications, on by default: a rule that deletes one segment, with one subrule, skips the analysis re-insertions another position already builds; =false restores the unpruned search, which also finds a deletion stacked twice only because an unrelated rule's optional node adds a position (docs/formats/hc-mechanics.md); =false is refused with --stats and the flag is refused with --engine=fst",
+    },
+    FlagSpec {
         name: "--partials",
         takes_value: true,
         summary: "append up to K same-pass rejection summaries as JSON (K=1..3); requires --prefilter off",
@@ -728,6 +733,11 @@ const SERVE_FLAGS: &[FlagSpec] = &[
         summary: "force the root guesser on, or off with =false, as `parse --guess`",
     },
     FlagSpec {
+        name: "--remove-redundant-deletion-unapplications",
+        takes_value: true,
+        summary: "the batch/parse flag of the same name: Machine's RemoveRedundantDeletionUnapplications, on by default, =false for exact pre-pruning behaviour",
+    },
+    FlagSpec {
         name: "--timing",
         takes_value: false,
         summary:
@@ -798,6 +808,11 @@ const PARSE_FLAGS: &[FlagSpec] = &[
         name: "--guess",
         takes_value: true,
         summary: "retry an out-of-lexicon empty analysis via the lexical-pattern guesser; =false turns it off; overrides the project's <HC><GuessRoots> (default true), which applies when the flag is absent",
+    },
+    FlagSpec {
+        name: "--remove-redundant-deletion-unapplications",
+        takes_value: true,
+        summary: "Machine's RemoveRedundantDeletionUnapplications, on by default: a rule that deletes one segment, with one subrule, skips the analysis re-insertions another position already builds; =false restores the unpruned search, which also finds a deletion stacked twice only because an unrelated rule's optional node adds a position (docs/formats/hc-mechanics.md); =false is refused with --stats and the flag is refused with --engine=fst",
     },
     crate::diagnostics_out::FLAG,
 ];

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>Ti</Name>
+<PartsOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+<PhonologicalFeatureSystem>
+<SymbolicFeature id="fC"><Name>cons</Name><Symbols><Symbol id="consP">+</Symbol><Symbol id="consM">-</Symbol></Symbols></SymbolicFeature>
+<SymbolicFeature id="fP"><Name>place</Name><Symbols><Symbol id="plT">t</Symbol><Symbol id="plA">a</Symbol><Symbol id="plI">i</Symbol><Symbol id="plP">p</Symbol></Symbols></SymbolicFeature>
+</PhonologicalFeatureSystem>
+<CharacterDefinitionTable id="t"><Name>Main</Name><SegmentDefinitions><SegmentDefinition id="ct"><Representations><Representation>t</Representation></Representations><FeatureValue feature="fC" symbolValues="consP" /><FeatureValue feature="fP" symbolValues="plT" /></SegmentDefinition><SegmentDefinition id="ca"><Representations><Representation>a</Representation></Representations><FeatureValue feature="fC" symbolValues="consM" /><FeatureValue feature="fP" symbolValues="plA" /></SegmentDefinition><SegmentDefinition id="ci"><Representations><Representation>i</Representation></Representations><FeatureValue feature="fC" symbolValues="consM" /><FeatureValue feature="fP" symbolValues="plI" /></SegmentDefinition><SegmentDefinition id="cp"><Representations><Representation>p</Representation></Representations><FeatureValue feature="fC" symbolValues="consP" /><FeatureValue feature="fP" symbolValues="plP" /></SegmentDefinition></SegmentDefinitions><BoundaryDefinitions><BoundaryDefinition id="bnd"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions></CharacterDefinitionTable>
+<NaturalClasses>
+<FeatureNaturalClass id="ncV"><Name>V</Name><FeatureValue feature="fC" symbolValues="consM" /></FeatureNaturalClass>
+<SegmentNaturalClass id="nc_t"><Name>t</Name><Segment segment="ct" /></SegmentNaturalClass>
+<SegmentNaturalClass id="nc_i"><Name>i</Name><Segment segment="ci" /></SegmentNaturalClass>
+</NaturalClasses>
+<PhonologicalRuleDefinitions><PhonologicalRule id="r0" multipleApplicationOrder="leftToRightIterative"><Name>r0</Name><PhoneticInput><PhoneticSequence><Segment segment="ca" /></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput /><Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="nc_t" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncV" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule></PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" phonologicalRules="r0"><Name>S0</Name><LexicalEntries><LexicalEntry id="e0" partOfSpeech="n"><Allomorphs><Allomorph id="a0"><PhoneticShape>taai</PhoneticShape></Allomorph></Allomorphs><MorphemeId>RTAAI</MorphemeId></LexicalEntry><LexicalEntry id="e1" partOfSpeech="n"><Allomorphs><Allomorph id="a1"><PhoneticShape>ti</PhoneticShape></Allomorph></Allomorphs><MorphemeId>RTI</MorphemeId></LexicalEntry><LexicalEntry id="e2" partOfSpeech="n"><Allomorphs><Allomorph id="a2"><PhoneticShape>tpi</PhoneticShape></Allomorph></Allomorphs><MorphemeId>RTPI</MorphemeId></LexicalEntry></LexicalEntries></Stratum></Strata>
+</Language></HermitCrabInput>

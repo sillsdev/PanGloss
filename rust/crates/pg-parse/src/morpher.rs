@@ -110,6 +110,8 @@ pub struct Morpher<'g> {
     max_stem_count: u32,
     /// C# `Morpher.PruneDisagreeingCopies`; on by default, as in C#.
     prune_disagreeing_copies: bool,
+    /// Machine `Morpher.RemoveRedundantDeletionUnapplications`; on by default, as in Machine's constructors.
+    remove_redundant_deletion_unapplications: bool,
     /// C# `Morpher.RequiredSlotLookahead`; on by default, as in C#. `HC_RSL=off|shadow|on` overrides it for diagnostics.
     required_slot_lookahead: RequiredSlotLookahead,
     /// C# `Morpher.MergeEquivalentAnalyses`, starting from `Grammar::merge_equivalent_analyses`; tracing turns merging off regardless, as C# does.
@@ -741,6 +743,7 @@ impl<'g> Morpher<'g> {
             lookup_replay: Some(crate::lookup_replay::LookupReplay::build(g)),
             max_stem_count: g.max_stem_count,
             prune_disagreeing_copies: true,
+            remove_redundant_deletion_unapplications: true,
             required_slot_lookahead: match std::env::var("HC_RSL").as_deref() {
                 Ok("off") => RequiredSlotLookahead::Off,
                 Ok("shadow") => RequiredSlotLookahead::Shadow,
@@ -944,6 +947,17 @@ impl<'g> Morpher<'g> {
     /// `guessRoot` to `Morpher.ParseWord`: `ParseOptions::guess_root` is `Self::guess_roots`.
     pub fn project_parse_options(&self) -> ParseOptions {
         ParseOptions::default().with_guess_root(self.guess_roots)
+    }
+
+    /// Machine `Morpher.RemoveRedundantDeletionUnapplications` (default `true`): a one-subrule rule that deletes one segment skips the analysis re-insertions another gap already builds, which drops the readings that exist only because an unrelated optional node added a position (`docs/divergences/140-redundant-deletion-unapplications.md`). `false` is exact Machine-before-#655 behaviour.
+    pub fn with_remove_redundant_deletion_unapplications(mut self, on: bool) -> Self {
+        self.remove_redundant_deletion_unapplications = on;
+        self
+    }
+
+    /// Whether this parser prunes redundant deletion unapplications.
+    pub fn remove_redundant_deletion_unapplications(&self) -> bool {
+        self.remove_redundant_deletion_unapplications
     }
 
     /// Enable C# `Morpher.PruneDisagreeingCopies` behavior for repeated affix-process copies.
@@ -1353,6 +1367,7 @@ impl<'g> Morpher<'g> {
             max_unapplications: 0,
             max_stem_count: self.max_stem_count,
             prune_disagreeing_copies: self.prune_disagreeing_copies,
+            remove_redundant_deletion_unapplications: self.remove_redundant_deletion_unapplications,
             required_slot_lookahead: self.required_slot_lookahead,
         };
         // Closure lives here because `pg-parse` owns `RootAllomorphIndex` and `pg-rules` cannot depend on `pg-parse`.

@@ -1524,8 +1524,16 @@ fn traced_analysis_reports_unapplied_and_not_unapplied() {
     // "aa": the deleted t round-trips (analysis re-inserts it optionally) — Unapplied.
     let sink = TreeTraceSink::new();
     let root = sink.generate_words();
-    let out =
-        pg_rules::rewrite::analyze_traced(&g, PRuleId(4), &r, &seg(&g, "aa"), None, &sink, root);
+    let out = pg_rules::rewrite::analyze_traced(
+        &g,
+        PRuleId(4),
+        &r,
+        &seg(&g, "aa"),
+        None,
+        &sink,
+        root,
+        true,
+    );
     assert_eq!(out.len(), 1);
     let children = children_of(&sink, root);
     assert_eq!(children.len(), 1);
@@ -1540,8 +1548,16 @@ fn traced_analysis_reports_unapplied_and_not_unapplied() {
     // "at": no vowel-t-vowel deletion site exists at all -- NotUnapplied.
     let sink2 = TreeTraceSink::new();
     let root2 = sink2.generate_words();
-    let out2 =
-        pg_rules::rewrite::analyze_traced(&g, PRuleId(4), &r, &seg(&g, "at"), None, &sink2, root2);
+    let out2 = pg_rules::rewrite::analyze_traced(
+        &g,
+        PRuleId(4),
+        &r,
+        &seg(&g, "at"),
+        None,
+        &sink2,
+        root2,
+        true,
+    );
     assert!(out2.is_empty());
     let ev2 = sink2.node(children_of(&sink2, root2)[0]);
     assert_eq!(ev2.type_, TraceType::PhonologicalRuleAnalysis);
@@ -1571,6 +1587,7 @@ fn traced_analysis_cached_matches_uncached() {
         None,
         &sink,
         root,
+        true,
     );
     assert_eq!(out.len(), 1);
     let ev = sink.node(children_of(&sink, root)[0]);

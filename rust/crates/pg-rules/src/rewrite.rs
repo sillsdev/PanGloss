@@ -2598,6 +2598,17 @@ pub fn analyze(
     input: &Shape,
     stats: Option<PRuleStatsCtx>,
 ) -> Vec<Shape> {
+    analyze_with(g, rule, input, stats, true)
+}
+
+/// [`analyze`] with Machine's `RemoveRedundantDeletionUnapplications` given: `prune` drops the redundant deletion re-insertions of [`redundant_deletion_gap`].
+pub fn analyze_with(
+    g: &Grammar,
+    rule: &RewriteRuleDef,
+    input: &Shape,
+    stats: Option<PRuleStatsCtx>,
+    prune: bool,
+) -> Vec<Shape> {
     if let Some(ctx) = stats {
         ctx.stats
             .record_prule_attempt(ctx.stratum, ctx.id, ctx.direction, input.len() as u64);
@@ -2630,7 +2641,7 @@ pub fn analyze(
                 let left = compile_env_analysis(g, table_id, sr.left_env.as_ref());
                 let right = compile_env_analysis(g, table_id, sr.right_env.as_ref());
                 if sr.rhs.nodes.is_empty() {
-                    ana_narrow_deletion(g, table, rule, sr, &mut ms, &left, &right)
+                    ana_narrow_deletion(g, table, rule, sr, &mut ms, &left, &right, prune)
                 } else {
                     let lanes = ana_epenthesis_target_lanes(g, table, sr);
                     let (target, names) =
@@ -2701,6 +2712,7 @@ pub(crate) fn analyze_cached(
     input: &Shape,
     cache: &crate::cache::RuleCache,
     stats: Option<PRuleStatsCtx>,
+    prune: bool,
 ) -> Vec<Shape> {
     if let Some(ctx) = stats {
         ctx.stats
@@ -2761,7 +2773,16 @@ pub(crate) fn analyze_cached(
             }
             Kind::Narrow => reapply_deletion(g.deletion_reapplications, || {
                 if sr.rhs.nodes.is_empty() {
-                    ana_narrow_deletion(g, table, rule, sr, &mut ms, &sc.ana_left, &sc.ana_right)
+                    ana_narrow_deletion(
+                        g,
+                        table,
+                        rule,
+                        sr,
+                        &mut ms,
+                        &sc.ana_left,
+                        &sc.ana_right,
+                        prune,
+                    )
                 } else {
                     let names = sc
                         .ana_target_names
@@ -2836,6 +2857,8 @@ pub(crate) fn analyze_cached(
 /// `analyze`'s traced sibling, recompiling per call. `pid` is a nominal trace-tree identity for
 /// fixtures with no grammar-resident prule table. No `&Word` is needed, analysis having no gate to
 /// carry, so the caller's `parent` is used as-is.
+// Bundling these would hide that the list is its untraced sibling's, plus a sink, a parent handle and the pruning switch.
+#[allow(clippy::too_many_arguments)]
 pub fn analyze_traced(
     g: &Grammar,
     pid: PRuleId,
@@ -2844,9 +2867,10 @@ pub fn analyze_traced(
     stats: Option<PRuleStatsCtx>,
     trace: &dyn TraceSink,
     parent: TraceHandle,
+    prune: bool,
 ) -> Vec<Shape> {
     if !trace.is_tracing() {
-        return analyze(g, rule, input, stats);
+        return analyze_with(g, rule, input, stats, prune);
     }
     if let Some(ctx) = stats {
         ctx.stats
@@ -2883,7 +2907,7 @@ pub fn analyze_traced(
                 let left = compile_env_analysis(g, table_id, sr.left_env.as_ref());
                 let right = compile_env_analysis(g, table_id, sr.right_env.as_ref());
                 if sr.rhs.nodes.is_empty() {
-                    ana_narrow_deletion(g, table, rule, sr, &mut ms, &left, &right)
+                    ana_narrow_deletion(g, table, rule, sr, &mut ms, &left, &right, prune)
                 } else {
                     let lanes = ana_epenthesis_target_lanes(g, table, sr);
                     let (target, names) =
@@ -2964,9 +2988,10 @@ pub fn analyze_cached_traced(
     stats: Option<PRuleStatsCtx>,
     trace: &dyn TraceSink,
     parent: TraceHandle,
+    prune: bool,
 ) -> Vec<Shape> {
     if !trace.is_tracing() {
-        return analyze_cached(g, pid, rule, input, cache, stats);
+        return analyze_cached(g, pid, rule, input, cache, stats, prune);
     }
     if let Some(ctx) = stats {
         ctx.stats
@@ -3026,7 +3051,16 @@ pub fn analyze_cached_traced(
             }
             Kind::Narrow => reapply_deletion(g.deletion_reapplications, || {
                 if sr.rhs.nodes.is_empty() {
-                    ana_narrow_deletion(g, table, rule, sr, &mut ms, &sc.ana_left, &sc.ana_right)
+                    ana_narrow_deletion(
+                        g,
+                        table,
+                        rule,
+                        sr,
+                        &mut ms,
+                        &sc.ana_left,
+                        &sc.ana_right,
+                        prune,
+                    )
                 } else {
                     let names = sc
                         .ana_target_names
@@ -3364,7 +3398,52 @@ fn ana_feature(
 
 // Narrow: deletion (RHS empty) / narrowing / expansion.
 
-/// The empty-RHS branch of C#'s narrowing analysis: match a single site node, then re-insert the LHS segments as **optional** after it; sites are collected against the un-mutated shape and applied descending.
+/// C# `RewriteRuleSpec.RedundantMatch` for the re-insertion at `gap`: the match holds only by skipping an optional neighbour, so the gap beyond it builds the same candidate; C# takes the left neighbour as the raw previous node, so a boundary before the gap (never optional) disables the left test.
+fn redundant_deletion_gap(
+    g: &Grammar,
+    segs: &mut [Segment],
+    gap: usize,
+    boundary_before_gap: bool,
+    left: &Option<EnvFst>,
+    right: &Option<EnvFst>,
+) -> bool {
+    // Whether `node` is optional and the environment on one side fails once it is mandatory.
+    let fails_mandatory = |segs: &mut [Segment], node: usize, side_left: bool| -> bool {
+        let env = if side_left { left } else { right };
+        if env.is_none() || !segs[node].optional {
+            return false;
+        }
+        segs[node].optional = false;
+        let holds = if side_left {
+            environment_bindings(
+                g,
+                segs,
+                node + 1,
+                node + 1,
+                left,
+                &None,
+                Bindings::default(),
+            )
+        } else {
+            environment_bindings(g, segs, node, node, &None, right, Bindings::default())
+        };
+        segs[node].optional = true;
+        holds.is_none()
+    };
+    if gap > 0 && !boundary_before_gap && fails_mandatory(segs, gap - 1, true) {
+        return true;
+    }
+    if gap >= segs.len() || right.is_none() || !segs[gap].optional {
+        return false; // the right test needs an optional neighbour and a right environment
+    }
+    // The right test runs after the left environment matched, so left bindings suppress it.
+    let left_binds = environment_bindings(g, segs, gap, gap, left, &None, Bindings::default())
+        .is_none_or(|b| !b.is_empty());
+    !left_binds && fails_mandatory(segs, gap, false) && !fails_mandatory(segs, gap, true)
+}
+
+/// The empty-RHS branch of C#'s narrowing analysis: match a single site node, then re-insert the LHS segments as **optional** after it; sites are collected against the un-mutated shape and applied descending. With `prune` (Machine's `RemoveRedundantDeletionUnapplications`) a one-subrule rule with a one-node LHS skips the sites [`redundant_deletion_gap`] finds redundant.
+#[allow(clippy::too_many_arguments)]
 fn ana_narrow_deletion(
     g: &Grammar,
     table: &CharDefTable,
@@ -3373,6 +3452,7 @@ fn ana_narrow_deletion(
     ms: &mut MutShape,
     left: &Option<EnvFst>,
     right: &Option<EnvFst>,
+    prune: bool,
 ) -> bool {
     debug_assert!(
         sr.rhs.nodes.is_empty(),
@@ -3387,12 +3467,21 @@ fn ana_narrow_deletion(
 
     // Sites: gaps after each segment node where the (deleted) LHS could sit and both environments hold; insertion goes after the site node.
     let lhs_vars = pattern_var_occurrences(&rule.lhs);
-    let (segs, node_of) = ms.segs(false);
+    let (mut segs, node_of) = ms.segs(false);
     let mut sites: Vec<(usize, Bindings)> = Vec::new(); // shape node index after which to insert
+    let prune = prune && rule.subrules.len() == 1 && rule.lhs.nodes.len() == 1;
+    // Whether a live boundary node lies strictly between shape nodes `a` and `b`.
+    let boundary_between = |a: usize, b: usize| {
+        ms.nodes[a + 1..b]
+            .iter()
+            .any(|n| !n.deleted && n.kind == NodeKind::Boundary)
+    };
 
     // The word-initial gap is a real site: C#'s substitute pattern matches the left anchor (node 0, here) and inserts right after it; without this a word-initial deletion can't be re-inserted.
     if let Some(bindings) = environment_bindings(g, &segs, 0, 0, left, right, Bindings::default()) {
-        sites.push((0, bindings));
+        if !(prune && redundant_deletion_gap(g, &mut segs, 0, false, left, right)) {
+            sites.push((0, bindings));
+        }
     }
     for (site, &node) in node_of.iter().enumerate() {
         if !pg_fst::work::consume() {
@@ -3409,6 +3498,19 @@ fn ana_narrow_deletion(
             right,
             Bindings::default(),
         ) {
+            if prune {
+                let next = node_of.get(site + 1).copied().unwrap_or(ms.nodes.len());
+                if redundant_deletion_gap(
+                    g,
+                    &mut segs,
+                    left_end,
+                    boundary_between(node, next),
+                    left,
+                    right,
+                ) {
+                    continue;
+                }
+            }
             sites.push((node, bindings));
         }
     }

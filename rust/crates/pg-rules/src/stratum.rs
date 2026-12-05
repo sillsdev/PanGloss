@@ -573,6 +573,8 @@ pub struct AnalyzerConfig {
     /// When enabled, reject an allomorph analysis match if repeated copies of an input part
     /// disagree in segment count or feature unifiability. Indeterminate captures are retained.
     pub prune_disagreeing_copies: bool,
+    /// Mirrors Machine `Morpher.RemoveRedundantDeletionUnapplications` (default `true`): a one-subrule, one-node pure-deletion rule skips re-insertions that only repeat the candidate another gap builds.
+    pub remove_redundant_deletion_unapplications: bool,
     /// Mirrors C# `Morpher.RequiredSlotLookahead` (default `On`): drop template partials whose required slot can no longer find the segments its affix inserts.
     pub required_slot_lookahead: RequiredSlotLookahead,
 }
@@ -584,6 +586,7 @@ impl Default for AnalyzerConfig {
             max_unapplications: 0,
             max_stem_count: 2,
             prune_disagreeing_copies: true,
+            remove_redundant_deletion_unapplications: true,
             required_slot_lookahead: RequiredSlotLookahead::default(),
         }
     }
@@ -1882,6 +1885,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                             prule_stats,
                             self.trace,
                             self.parent,
+                            self.cfg.remove_redundant_deletion_unapplications,
                         ),
                         None => rewrite::analyze_traced(
                             self.g,
@@ -1891,6 +1895,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                             prule_stats,
                             self.trace,
                             self.parent,
+                            self.cfg.remove_redundant_deletion_unapplications,
                         ),
                     };
                     if let Some(recorder) = self.trace_mode.recorder() {
