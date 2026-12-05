@@ -5,6 +5,12 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.15
+
+Released 2026-12-05.
+
+- The parser now prunes redundant deletion unapplications, as sillsdev/machine#655 does (#874). It is on by default and cuts Mbugwe parse work by 35% and lets 27 words that used to hit the memory cap answer; `--remove-redundant-deletion-unapplications=false` (on `batch`, `parse` and `serve`) restores the unpruned search. The only readings dropped are those that exist because an unrelated rule's optional node adds a position (`ti` reading as the root `taai`); set `DeletionReapplications` to allow a repeated deletion on purpose. See `docs/formats/hc-mechanics.md` and divergence 140.
+
 ## 0.39.14
 
 Released 2026-12-04.
