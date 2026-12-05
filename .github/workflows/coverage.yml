@@ -40,7 +40,7 @@ jobs:
           submodules: true
       - name: Fetch the conformance suite
         uses: ./.github/actions/conformance-suite
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-toolchain
         with:
           components: llvm-tools-preview
       - uses: taiki-e/install-action@cargo-llvm-cov
