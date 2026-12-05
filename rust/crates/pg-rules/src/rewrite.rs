@@ -3398,7 +3398,7 @@ fn ana_feature(
 
 // Narrow: deletion (RHS empty) / narrowing / expansion.
 
-/// C# `RewriteRuleSpec.RedundantMatch` for the re-insertion at `gap`: the match holds only by skipping an optional neighbour, so the gap beyond it builds the same candidate; C# takes the left neighbour as the raw previous node, so a boundary before the gap (never optional) disables the left test.
+/// C# `RewriteRuleSpec.RedundantMatch` for the re-insertion at `gap`: the match holds only by skipping an optional neighbour, so the gap beyond it builds the same candidate; C# takes the left neighbour as the raw previous node; PanGloss cannot test a boundary there, so one before the gap skips the left test and prunes less.
 fn redundant_deletion_gap(
     g: &Grammar,
     segs: &mut [Segment],

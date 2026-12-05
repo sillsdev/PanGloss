@@ -32,22 +32,24 @@ The readings lost are the quirk's: root `taai` for `ti`, `kaniia` for `kana` (R6
 
 ## Boundary nodes
 
-C# takes the neighbours as raw shape nodes. For the analysis, which runs right to left, the left neighbour is the raw previous node, so a boundary node between the optional segment and the gap is the neighbour, and a boundary is not optional: the left test cannot fire. PanGloss matches environments over segments only. `redundant_deletion_gap` takes a `boundary_before_gap` flag from the shape and skips the left test when one lies between the two segments, which is the C# result. The right neighbour is the matched node, always a segment or the right anchor, so the right test needs no such case. Not replayed on `hc.dll` (no probe grammar has a boundary beside an optional re-inserted segment), and an optional boundary (a deletion whose target is a boundary) is treated as a boundary, not as optional.
+C# takes the neighbours as raw shape nodes, and a boundary node in a word shape is optional (`CharacterDefinitionTable`: `Optional = Type == Boundary`). For the analysis, which runs right to left, the left neighbour of the gap is the raw previous node. PanGloss's insertion lands just before the next segment, past any boundary, so a boundary between the last segment and the gap is exactly that raw neighbour. PanGloss matches environments over segments only and cannot give a boundary neighbour the C# test, so `redundant_deletion_gap` takes a `boundary_before_gap` flag from the interval between the site node and the next segment (`boundary_between(node, next)`) and skips the left test there. That can only keep a gap C# might drop: PanGloss prunes less, never more, next to a boundary.
+
+The second-gap check (`!fails_mandatory(segs, gap, true)`) is the C# `!RedundantMatch(Left, rightNode, ...)` on the matched right node itself, which is a segment or the right anchor in both, so it needs no boundary case. The right test needs none either. Pinned by `pg-rules/tests/rewrite_gate.rs`: `pruning_drops_the_gap_after_an_optional_neighbour_that_breaks_the_left_environment` (no boundary: 1 re-inserted `a`) and `pruning_keeps_the_gap_when_a_boundary_sits_between_the_optional_segment_and_the_gap` (boundary: 2; with the exemption removed it gives 1 and fails). Not replayed on `hc.dll` built at a7ee83fd: no probe grammar there has a boundary beside an optional re-inserted segment, and the replay was not built. An optional boundary (a deletion whose target is a boundary) is treated as a boundary.
 
 ## Evidence
 
-Measured on the throwaway prototype (sillsdev/PanGloss `r655-port` report, `batch --threads=1`, `parse_compare.py --multiset --work`), repeated on the PR build (PR body):
+Measured on the PR build against f158cbd3f (`batch --threads=1 --work-columns --word-timeout-ms 120000`, `parse_compare.py --multiset --work`, Linux, provisional; the Windows instruction-compare is not done):
 
 | grammar | words | work steps off | on | analysis differences |
 |---|---|---|---|---|
-| Mbugwe | 1644 | 3.788G (1610 finished in both) | 1.618G (-57.3%) | 0 |
-| Aweti | 206 | 33,377,515 | same | 0 |
+| Mbugwe | 1644 | 5.121G | 3.339G (-34.8%) | 0 on the 1617 that finished in both; 27 were memory-capped off and answer on |
+| Aweti | 206 | 33,377,640 | same | 0 |
 | Indonesian | 70 | 563,778 | 564,074 (+0.05%) | 0 |
-| Amharic | 673 | 8,979,888 | 8,987,463 (+0.08%) | 0 |
-| Swahili | 6346 | 23,978,588 | same | 0 |
+| Amharic | 673 | 8,979,903 | 8,987,478 (+0.08%) | 0 |
+| Swahili | 6346 | 23,990,677 | same | 0 |
 | Tamil | 6959 | 14,442,357 | same | 0 |
 
-Machine #655 on `hc.dll` built at a7ee83fd agrees on both quirk rows (`kana`, `t`).
+Memory-capped Mbugwe words fall from 32 to 5. A review re-ran 6 of the 27 with the flag off at a 16 GB cap: 5 gave the same analyses and `mindeshi` timed out at 300 s, so the other 22 are unverified. Machine #655 on `hc.dll` built at a7ee83fd agrees on both quirk rows (`kana`, `t`). The `edge-cases/truncate-morphotactic` fixture ("a": 2 parses, "ga": 5) gives the same signatures with the flag on, off and on the pre-change build.
 
 ## Regression coverage
 

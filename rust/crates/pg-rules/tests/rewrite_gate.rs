@@ -1831,3 +1831,63 @@ fn expansion_cascade_preserves_symbolic_captured_output() {
     }
     assert_eq!(shape.len(), 12, "C# retains ten segments and two anchors");
 }
+
+// Redundant-deletion pruning (Machine #655 `RedundantMatch`) next to a boundary: a boundary between an optional re-inserted segment and the gap disables the left test.
+
+fn after_t_deletion_rule(g: &Grammar) -> RewriteRuleDef {
+    rule(
+        pat_char(char_def(g, "char_a")),
+        subrule(
+            Pattern::default(),
+            Some(pat_ctx(nat_class(g, "nc_t"))),
+            None,
+        ),
+    )
+}
+
+/// `t`, an optional `d`, and a boundary when `with_boundary`.
+fn t_optional_d_shape(g: &Grammar, with_boundary: bool) -> Shape {
+    let base = seg(g, "td");
+    let mut b = pg_shape::ShapeBuilder::with_features(base.feat_width());
+    b.push_segment_with_lanes(base.char_def(1), base.node_lanes(1));
+    b.push_segment_with_lanes(base.char_def(2), base.node_lanes(2));
+    b.set_last_flags(pg_shape::NodeFlags::OPTIONAL);
+    if with_boundary {
+        let open = vec![u64::MAX; base.feat_width() as usize];
+        b.push_boundary_with_lanes(char_def(g, "char_bnd").0, &open);
+    }
+    b.finish()
+}
+
+fn reinserted_a_count(g: &Grammar, prune: bool, with_boundary: bool) -> usize {
+    let a = char_def(g, "char_a").0;
+    let out = pg_rules::rewrite::analyze_with(
+        g,
+        &after_t_deletion_rule(g),
+        &t_optional_d_shape(g, with_boundary),
+        None,
+        prune,
+    );
+    interior(&out[0])
+        .iter()
+        .filter(|n| n.0 == NodeKind::Segment && n.1 == a && n.3)
+        .count()
+}
+
+#[test]
+fn pruning_drops_the_gap_after_an_optional_neighbour_that_breaks_the_left_environment() {
+    let g = load_probe_grammar();
+    assert_eq!(reinserted_a_count(&g, false, false), 2);
+    assert_eq!(reinserted_a_count(&g, true, false), 1);
+}
+
+#[test]
+fn pruning_keeps_the_gap_when_a_boundary_sits_between_the_optional_segment_and_the_gap() {
+    let g = load_probe_grammar();
+    assert_eq!(reinserted_a_count(&g, false, true), 2);
+    assert_eq!(
+        reinserted_a_count(&g, true, true),
+        2,
+        "C# takes the raw previous node, a boundary, as the left neighbour; PanGloss must not prune more than that"
+    );
+}
