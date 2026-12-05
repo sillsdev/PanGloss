@@ -5,6 +5,12 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.16
+
+Released 2026-12-05.
+
+- Rejection trace: compounding failures now reach `pangloss.diagnostic` (#879). New events for reasons already in the registry; `pangloss.diagnostic` stays at schemaVersion 3 and no tuple is new. Synthesis: `head_pattern` and `nonhead_pattern` (an `observe` per failing subrule, then one `reject` on the rule carrying the last pattern failure once every subrule has failed), `head_required_syntactic_features`, `nonhead_required_syntactic_features` and `head_productivity_features` (rule-level gates, `reject`). Analysis: `nonhead_productivity_features` (`observe`, one per subrule). `subject` is the compounding rule, `constraint_owner` the subrule where one applies; operands are `shape` or `features`. The rule's reject is a rejected path, so it can stand as a word's stop beside `pattern_no_output` at phonology, which stays an observe. **Motif sees:** more paths in the default capture (the observes share the four-per-row compound quota), and `rejected` paths whose stop is a compound reason. Parse answers and trace-off work are unchanged. Documented in `docs/formats/rejection-trace-v1.md`.
+
 ## 0.39.15
 
 Released 2026-12-05.
