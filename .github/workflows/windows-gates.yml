@@ -43,7 +43,7 @@ jobs:
           submodules: true
       - name: Fetch the conformance suite
         uses: ./.github/actions/conformance-suite
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-toolchain
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
@@ -84,7 +84,7 @@ jobs:
           submodules: true
       - name: Fetch the conformance suite
         uses: ./.github/actions/conformance-suite
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust

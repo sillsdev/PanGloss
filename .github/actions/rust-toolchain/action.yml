@@ -1,0 +1,33 @@
+name: Rust toolchain from rust/rust-toolchain.toml
+description: >-
+  Installs the exact Rust version pinned by `channel` in rust/rust-toolchain.toml, the one source of truth for CI and local
+  builds. A floating `stable` changes the compiler hash on every Rust release and invalidates every sccache and rust-cache
+  key, so no workflow names a version itself. Needs the repository checked out first.
+inputs:
+  components:
+    description: Extra components, comma separated (rustfmt, clippy and the like).
+    required: false
+    default: ''
+  targets:
+    description: Extra targets, comma separated.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - id: pin
+      shell: bash
+      run: |
+        set -euo pipefail
+        file="${GITHUB_WORKSPACE}/rust/rust-toolchain.toml"
+        version=$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$file")
+        if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::error::rust/rust-toolchain.toml channel must be an exact x.y.z version, found '${version}'"
+          exit 1
+        fi
+        echo "version=${version}" >> "$GITHUB_OUTPUT"
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: ${{ steps.pin.outputs.version }}
+        components: ${{ inputs.components }}
+        targets: ${{ inputs.targets }}

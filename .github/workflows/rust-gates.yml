@@ -153,7 +153,7 @@ jobs:
             fi
           fi
       - name: Set up Rust for locked metadata verification
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/rust-toolchain
       - name: Refuse a stale or inconsistent Cargo.lock
         working-directory: rust
         run: |
@@ -219,7 +219,7 @@ jobs:
           fetch-depth: 0
       - name: Fetch the conformance suite
         uses: ./.github/actions/conformance-suite
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-toolchain
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
@@ -228,6 +228,9 @@ jobs:
           shared-key: gate-lint
           # Only main's warm run (cache-warm.yml) saves: pull-request and queue refs write entries no other ref can read.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Rust toolchain pin guard
+        working-directory: .
+        run: bash rust/tools/rust-toolchain-guard.sh
       - name: fmt --check
         working-directory: rust
         run: cargo fmt --all -- --check
@@ -315,7 +318,7 @@ jobs:
           fetch-depth: 0
       - name: Fetch the conformance suite
         uses: ./.github/actions/conformance-suite
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
@@ -374,7 +377,7 @@ jobs:
           fetch-depth: 0
       - name: Fetch the conformance suite
         uses: ./.github/actions/conformance-suite
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
@@ -467,7 +470,7 @@ jobs:
           fetch-depth: 0
       - name: Fetch the conformance suite
         uses: ./.github/actions/conformance-suite
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
@@ -540,7 +543,7 @@ jobs:
           fetch-depth: 0
       - name: Fetch the conformance suite
         uses: ./.github/actions/conformance-suite
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-toolchain
       # Newer than the 0.9.100 the other jobs pin: 0.9.100 cannot archive with Rust 1.100's build-script output layout
       # ("No such file ... build/pg-cli/<hash>/output", seen on #743). Build and shards must agree on the version.
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
@@ -642,7 +645,7 @@ jobs:
           fetch-depth: 0
       - name: Fetch the conformance suite
         uses: ./.github/actions/conformance-suite
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust

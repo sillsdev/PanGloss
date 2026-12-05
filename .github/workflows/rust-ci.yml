@@ -252,7 +252,7 @@ jobs:
           submodules: true
       - name: Fetch the conformance suite
         uses: ./.github/actions/conformance-suite
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-toolchain
       - name: Prove delegated cgroup containment
         run: bash tools/linux-containment-ci.sh
         env:
@@ -269,7 +269,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-toolchain
         with:
           targets: wasm32-unknown-unknown
       - uses: actions/setup-node@v4
