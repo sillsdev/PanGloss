@@ -94,6 +94,23 @@ function Assert-SeedStablePath {
     }
 }
 
+function Get-SeedEntryCount {
+    param([string]$Path)
+    $n = & sh -c 'find "$1" -mindepth 1 -printf x | wc -c' sh $Path
+    if ($LASTEXITCODE -ne 0) { throw "cannot count the entries of $Path" }
+    return [long]("$n".Trim())
+}
+
+function Test-SeedInUse {
+    <# A seed is in use while a restore that is still alive has an IN_USE.<pid> marker in it. #>
+    param([string]$SeedDir)
+    foreach ($m in @(Get-ChildItem -LiteralPath $SeedDir -Filter 'IN_USE.*' -Force -ErrorAction SilentlyContinue)) {
+        $procId = $m.Name.Substring('IN_USE.'.Length)
+        if ($procId -match '^\d+$' -and (Get-Process -Id ([int]$procId) -ErrorAction SilentlyContinue)) { return $true }
+    }
+    return $false
+}
+
 function Remove-SeedDirectory {
     param([string]$Path)
     if (Test-Path -LiteralPath $Path) { & rm -rf -- $Path }
@@ -129,9 +146,10 @@ function Save-BuildSeed {
             if ($fi.Exists -and -not $fi.LinkTarget) { $lines.Add("$($fi.LastWriteTimeUtc.Ticks)`t$f") }
         }
         [IO.File]::WriteAllLines((Join-Path $tmp 'mtimes.tsv'), $lines)
+        $entries = Get-SeedEntryCount -Path (Join-Path $tmp 'target')
         $variants = @(Get-ChildItem -Directory (Join-Path $tmp 'target') | ForEach-Object Name | Sort-Object)
         $manifest = [ordered]@{
-            schema = 1; sha = $sha; saved_utc = [DateTime]::UtcNow.ToString('o'); toolchain = $toolchain
+            schema = 2; sha = $sha; target_entries = $entries; saved_utc = [DateTime]::UtcNow.ToString('o'); toolchain = $toolchain
             variants = $variants; modes = @("$env:PANGLOSS_BUILD_SEED_MODES" -split ';' | Where-Object { $_ }); tracked_files = $lines.Count
         }
         ($manifest | ConvertTo-Json -Depth 4) | Set-Content -Path (Join-Path $tmp 'MANIFEST.json') -Encoding utf8
@@ -147,9 +165,17 @@ function Save-BuildSeed {
     $seeds = @(Get-ChildItem -Directory $store | Where-Object { $_.Name -match '^[0-9a-f]{40}$' -and $_.Name -ne $sha } |
         Sort-Object { (Get-Item (Join-Path $_.FullName 'USED') -ErrorAction SilentlyContinue).LastWriteTimeUtc })
     $evicted = 0
-    while (($seeds.Count + 1 - $evicted) -gt $cap -and $evicted -lt $seeds.Count) {
-        Remove-SeedDirectory -Path $seeds[$evicted].FullName
+    $kept = $seeds.Count + 1
+    foreach ($candidate in $seeds) {
+        if ($kept -le $cap) { break }
+        if (Test-SeedInUse -SeedDir $candidate.FullName) { continue }  # a restore is reading it; the cap is soft
+        # Rename first so a restore that starts now fails its completeness check instead of reading a half-deleted seed, then look again for a marker.
+        $gone = Join-Path $store ".del-$($candidate.Name)-$PID"
+        Move-Item -LiteralPath $candidate.FullName -Destination $gone
+        if (Test-SeedInUse -SeedDir $gone) { Move-Item -LiteralPath $gone -Destination $candidate.FullName; continue }
+        Remove-SeedDirectory -Path $gone
         $evicted++
+        $kept--
     }
     return "build seed: saved $($sha.Substring(0, 12)) ($($variants -join ', '); $($lines.Count) tracked files; evicted $evicted)"
 }
@@ -185,10 +211,12 @@ function Restore-BuildSeed {
     if ($back -lt 0) { return (& $miss "no seed for HEAD or its $($script:SeedAncestorLimit) nearest ancestors") }
     $seedSha = $revs[$back]
     $seedDir = Join-Path $store $seedSha
+    $marker = $null
     try {
         try { $manifest = Get-Content -Raw (Join-Path $seedDir 'MANIFEST.json') | ConvertFrom-Json -ErrorAction Stop }
         catch { throw "the manifest $(Join-Path $seedDir 'MANIFEST.json') is corrupt ($($_.Exception.Message)); delete $seedDir" }
         if ($manifest.sha -ne $seedSha) { throw "the manifest in $seedDir names $($manifest.sha); delete $seedDir" }
+        if ($manifest.schema -ne 2) { return (& $miss "seed $($seedSha.Substring(0, 12)) has manifest schema $($manifest.schema), this script reads 2") }
         $toolchain = Get-SeedToolchain -Root $Root
         if ($manifest.toolchain -ne $toolchain) { return (& $miss "toolchain differs from seed $($seedSha.Substring(0, 12))") }
         $changed = [System.Collections.Generic.HashSet[string]]::new()
@@ -199,7 +227,15 @@ function Restore-BuildSeed {
         }
         $tsv = Join-Path $seedDir 'mtimes.tsv'
         if (-not (Test-Path $tsv)) { throw "$tsv is missing; delete $seedDir" }
+        # Mark the seed in use so eviction skips it, then make sure it was not evicted between the lookup and the mark.
+        $marker = Join-Path $seedDir "IN_USE.$PID"
+        Set-Content -Path $marker -Value ([DateTime]::UtcNow.ToString('o'))
+        if (-not (Test-Path (Join-Path $seedDir 'MANIFEST.json'))) { throw "seed $($seedSha.Substring(0, 12)) was evicted while the restore started; retry" }
         Copy-SeedTree -From (Join-Path $seedDir 'target') -To $target
+        $copied = Get-SeedEntryCount -Path $target
+        if ($copied -ne [long]$manifest.target_entries) {
+            throw "the copy has $copied entries but the seed recorded $($manifest.target_entries) (the seed was changed or removed while it was read); delete $seedDir and let the producer save it again"
+        }
         $stamped = 0
         foreach ($line in [IO.File]::ReadLines($tsv)) {
             $tab = $line.IndexOf("`t")
@@ -214,8 +250,10 @@ function Restore-BuildSeed {
         }
         if ($stamped -eq 0) { throw "no tracked file was stamped from $tsv; the mtime restore did nothing" }
         Set-Content -Path (Join-Path $seedDir 'USED') -Value ([DateTime]::UtcNow.ToString('o')) -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
     } catch {
         Remove-SeedDirectory -Path $target
+        if ($marker) { Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue }
         throw "build seed: restore FAILED ($($_.Exception.Message); $script:SeedHint)"
     }
     $result = if ($back -eq 0) { 'exact' } else { "ancestor $back back" }

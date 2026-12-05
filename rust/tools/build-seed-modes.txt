@@ -3,4 +3,3 @@
 # Put what agents run first at the top. A line that exits non-zero stops the producer and nothing is saved.
 -Mode test -CompileOnly
 -Mode check
--Mode build -DebugProfile

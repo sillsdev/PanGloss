@@ -150,11 +150,15 @@ nothing compiled in 18.4 s (see the PR for the end-to-end run).
 
 - Store: `<clone>/.git/pangloss-build-seed/<sha>/` (`target/`, `MANIFEST.json`, `mtimes.tsv`), at most
   `PANGLOSS_BUILD_SEED_CAP` seeds (default 3), least recently used evicted, and only after a new seed is saved.
-- Producer: `stile follow-main PanGloss` keeps a detached `seed-main` worktree at the tip of `origin/main`, runs the
-  `pg.ps1` lines in `rust/tools/build-seed-modes.txt` in order (edit that file to change what is built), then
-  `pwsh -NoProfile -File rust/tools/build-seed.ps1 -Action save`. A seed is saved only from a clean worktree whose
-  HEAD is on `origin/main` and whose target names no worktree path; a failed mode saves nothing.
+- Producer: `stile follow-main PanGloss` keeps a detached `seed-main` worktree at the tip of `origin/main` and runs
+  `pwsh -NoProfile -File rust/tools/build-seed.ps1 -Action produce`: each `pg.ps1` line in
+  `rust/tools/build-seed-modes.txt` in order (edit that file to change what is built; today `-Mode test -CompileOnly`,
+  then `-Mode check`), then the save. A seed is saved only from a clean worktree whose HEAD is on `origin/main` and whose
+  target names no worktree path; a failed mode saves nothing. `-Action save` alone snapshots an existing build.
   `pg.ps1 -Mode test -CompileOnly` builds the test binaries and runs nothing.
+- Concurrency: a restore marks its seed `IN_USE.<pid>` and eviction skips a marked seed whose process is alive (the cap
+  is then exceeded until the next save). The restore checks the copy has the entry count the manifest recorded and
+  fails if not, so a seed removed mid-copy is never used short.
 - Restore results: `build seed: hit exact|ancestor N back <sha> in <s>`, or `miss (<reason>)` with exit 0 (no seed,
   different toolchain, target already present). A restore that was attempted and failed (no reflinks, corrupt manifest,
   git or copy error, mtime restore) removes what it copied, exits non-zero with the cause and fails worktree creation;
