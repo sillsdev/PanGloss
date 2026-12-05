@@ -601,16 +601,32 @@ jobs:
   # their own builds (seconds, no build of its own) and fails when a foma-tools-only test runs in neither job.
   fst-coverage-guard:
     name: FST job coverage guard
-    needs: [test-run, fst-test]
-    if: ${{ !cancelled() && inputs.run_gates && inputs.run_fst && needs.test-run.result == 'success' && needs.fst-test.result == 'success' }}
+    # Needs fst-test only: the `guard-default` artifact is uploaded by test-run right after its test build, minutes before
+    # test-run ends, so waiting for test-run's end put this job on the tail. A failed test-run already fails `build + test`.
+    needs: [fst-test]
+    if: ${{ !cancelled() && inputs.run_gates && inputs.run_fst && inputs.run_test && needs.fst-test.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.source_sha || github.sha }}
+      - name: wait for test-run to publish guard-default
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          for _ in $(seq 1 80); do
+            if [ "$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts?name=guard-default" --jq '.total_count')" -gt 0 ]; then exit 0; fi
+            failed="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" --jq '[.jobs[] | select((.name | contains("build + test (nextest)")) and .conclusion != null and .conclusion != "success")] | length')"
+            if [ "$failed" -gt 0 ]; then echo "::error::test-run ended without publishing guard-default"; exit 1; fi
+            sleep 10
+          done
+          echo "::error::guard-default was not published within 800 s"; exit 1
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: guard-*
