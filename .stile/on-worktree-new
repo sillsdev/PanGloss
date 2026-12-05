@@ -1,5 +1,18 @@
 #!/bin/sh
-# stile runs this in a new worktree: put the pinned conformance suite in place (a local clone from the per-user mirror) so the first test run does not clone it. Best effort; nothing here compiles.
-command -v pwsh >/dev/null 2>&1 || exit 0
-pwsh -NoProfile -File rust/tools/conformance.ps1 2>&1 | tail -n 1
-exit 0
+# stile runs this in a new worktree: put the pinned conformance suite in place (a local clone from the per-user mirror) so the first test run does not clone it. Nothing here compiles.
+# It fails loudly: a missing pwsh or a failed sync exits non-zero so `stile worktree new` reports it (stile kills the hook after 300 s). POSIX sh has no pipefail, so the output goes to a file inside the worktree and the status is conformance.ps1's own.
+if ! command -v pwsh >/dev/null 2>&1; then
+  echo "on-worktree-new: pwsh not found, so the conformance suite was not synced." >&2
+  echo "fix: install PowerShell 7 (pwsh) on PATH, then run: pwsh -NoProfile -File rust/tools/conformance.ps1" >&2
+  exit 1
+fi
+out=.stile-conformance-sync.log
+pwsh -NoProfile -File rust/tools/conformance.ps1 >"$out" 2>&1
+rc=$?
+tail -n 10 "$out"
+rm -f "$out"
+if [ "$rc" -ne 0 ]; then
+  echo "on-worktree-new: conformance sync failed (exit $rc). Per-user mirror: $HOME/.cache/pangloss/conformance-mirror-<key>.git (delete it to have it rebuilt from the remote)." >&2
+  echo "retry: pwsh -NoProfile -File rust/tools/conformance.ps1  (PANGLOSS_CONFORMANCE_MIRROR=off clones from the remote directly)" >&2
+fi
+exit "$rc"
