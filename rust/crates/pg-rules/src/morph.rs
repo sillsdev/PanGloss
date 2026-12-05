@@ -1328,8 +1328,9 @@ pub(crate) fn segs_of(
         match shape.kind(i) {
             NodeKind::Segment => {
                 let lanes = with_id(i, row(i));
+                // A star is matched at most once here, like any optional node (machine#670): affix, realizational and compounding analysis never share one star between the stem and the affix.
                 segs.push(if shape.flags(i).is_optional() {
-                    Segment::optional(lanes).with_iterative(shape.flags(i).is_iterative())
+                    Segment::optional(lanes)
                 } else {
                     Segment::new(lanes)
                 });

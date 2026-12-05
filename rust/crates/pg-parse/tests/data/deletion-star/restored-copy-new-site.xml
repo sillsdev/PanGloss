@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<!-- Synthetic. delI deletes i before a consonant and i, all at once: aitiki surfaces as atki, and the restored copies of i create new sites. -->
+<HermitCrabInput>
+  <Language>
+    <Name>RestoredCopyNewSite</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="tbl"><Name>Main</Name><SegmentDefinitions>
+<SegmentDefinition id="sa"><Representations><Representation>a</Representation></Representations></SegmentDefinition><SegmentDefinition id="si"><Representations><Representation>i</Representation></Representations></SegmentDefinition><SegmentDefinition id="st"><Representations><Representation>t</Representation></Representations></SegmentDefinition><SegmentDefinition id="sk"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+    </SegmentDefinitions></CharacterDefinitionTable>
+    <PhonologicalRuleDefinitions>
+      <PhonologicalRule id="prDelI"><Name>delI</Name>
+        <PhoneticInput><PhoneticSequence><Segment segment="si" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules>
+          <PhonologicalSubrule><PhoneticOutput />
+            <Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="st" /><Segment segment="si" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment>
+          </PhonologicalSubrule>
+          <PhonologicalSubrule><PhoneticOutput />
+            <Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="sk" /><Segment segment="si" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment>
+          </PhonologicalSubrule>
+        </PhonologicalSubrules>
+      </PhonologicalRule>
+    </PhonologicalRuleDefinitions>
+    <Strata>
+      <Stratum characterDefinitionTable="tbl" phonologicalRules="prDelI" morphologicalRuleOrder="unordered" isActive="yes"><Name>S1</Name>
+        <LexicalEntries>
+          <LexicalEntry id="e1" partOfSpeech="posN"><Allomorphs><Allomorph id="a1"><PhoneticShape>aitiki</PhoneticShape></Allomorph></Allomorphs><MorphemeId>AITIKI</MorphemeId></LexicalEntry>
+          <LexicalEntry id="e2" partOfSpeech="posN"><Allomorphs><Allomorph id="a2"><PhoneticShape>atki</PhoneticShape></Allomorph></Allomorphs><MorphemeId>ATKI</MorphemeId></LexicalEntry>
+          <LexicalEntry id="e3" partOfSpeech="posN"><Allomorphs><Allomorph id="a3"><PhoneticShape>atiki</PhoneticShape></Allomorph></Allomorphs><MorphemeId>ATIKI</MorphemeId></LexicalEntry>
+          <LexicalEntry id="e4" partOfSpeech="posN"><Allomorphs><Allomorph id="a4"><PhoneticShape>aitki</PhoneticShape></Allomorph></Allomorphs><MorphemeId>AITKI</MorphemeId></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>
