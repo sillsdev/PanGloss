@@ -82,7 +82,7 @@ function Get-TrackedFiles {
     param([string]$Root)
     $raw = & git -C $Root ls-files -z 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { throw "git ls-files failed: $($raw.Trim())" }
-    return @($raw.Split([char]0, [StringSplitOptions]::RemoveEmptyEntries))
+    return @($raw.TrimEnd("`n").Split([char]0, [StringSplitOptions]::RemoveEmptyEntries))
 }
 
 function Assert-SeedStablePath {
@@ -195,7 +195,7 @@ function Restore-BuildSeed {
         if ($back -gt 0) {
             $raw = & git -C $Root diff --name-only -z $seedSha $head 2>&1 | Out-String
             if ($LASTEXITCODE -ne 0) { throw "git diff $($seedSha.Substring(0, 12)) HEAD failed: $($raw.Trim())" }
-            foreach ($c in $raw.Split([char]0, [StringSplitOptions]::RemoveEmptyEntries)) { $null = $changed.Add($c) }
+            foreach ($c in $raw.TrimEnd("`n").Split([char]0, [StringSplitOptions]::RemoveEmptyEntries)) { $null = $changed.Add($c) }
         }
         $tsv = Join-Path $seedDir 'mtimes.tsv'
         if (-not (Test-Path $tsv)) { throw "$tsv is missing; delete $seedDir" }
