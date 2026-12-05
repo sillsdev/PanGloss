@@ -32,6 +32,8 @@
                   NOT build the integration targets -- that is the expensive half and what `test`
                   is for. Same profile, so a warm loop stays inside a few minutes.
                   A green `quick` is not a green suite; it is a fast way to be wrong less often.
+                  -CompileOnly (quick and test): compile exactly what the mode would run and run nothing; the
+                  build-seed producer (rust/tools/build-seed.ps1) uses it to fill rust/target with test binaries.
     build        cargo build. --release unless -DebugProfile (matches build.ps1's existing
                   default exactly -- this mode exists for backward compatibility with that
                   script's long-standing behavior, not because "build" is meant to imply a dev
