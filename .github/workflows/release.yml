@@ -246,6 +246,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          # A tag ref's cache is readable only by that tag, so a save is ~250 MB nothing restores and it evicts main's sets.
+          save-if: false
 
       - name: Build pg-cli
         working-directory: rust

@@ -141,6 +141,9 @@ fn installed_header_compiles_links_and_runs_as_c_and_cpp() {
         "--lib",
         "--profile",
         &cargo_profile(),
+        // The test build's dev-dependency features, so the nested build reuses its artifacts.
+        "--features",
+        "pg-parse/test-panic-hook,pg-lexicon/test-hooks",
     ]);
     // Under cargo-llvm-cov the test binary lives in its own target dir; build next to it.
     build.arg("--target-dir").arg(
