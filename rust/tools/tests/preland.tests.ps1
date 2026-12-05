@@ -339,6 +339,11 @@ Test-Case 'the pg-cli gate runs with the features and nextest profile of CI FST 
     Assert-True ($plan[0] -match 'RUN' -and $plan[0] -match '--features pg-cli/foma-tools') 'the plan must list the foma-tools gate'
 }
 
+Test-Case 'the pg-cli gate drops the pg-foma packages unless the cascade suites are selected' {
+    Assert-Equal ($script:PgCliGateArgs -join ' ') ((Get-PgCliGateArgs -Cascade $true) -join ' ')
+    Assert-Equal '-Mode test --package=pg-cli --features pg-cli/foma-tools --profile ci' ((Get-PgCliGateArgs -Cascade $false) -join ' ')
+}
+
 $known = @('edge-cases/simultaneous-epenthesis-cascade')
 $passing = @("discovered 2 fixture(s) under 'test'", "[PASS] edge-cases/a (1ms)", "[FAIL] edge-cases/simultaneous-epenthesis-cascade (3ms) expected crash", 'totals: 1 passed, 1 failed, 0 skipped (of 2 attempted)')
 

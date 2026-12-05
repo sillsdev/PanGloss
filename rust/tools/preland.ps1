@@ -35,7 +35,9 @@
                   pg-foma-runtime, pg-foma-backend and pg-cli with `--features pg-cli/foma-tools`, nextest
                   `ci` profile, pg-test-opt, --locked, conformance scope all (#351). Path-gated on the
                   union of those four crates' closures (`cargo metadata`, optional deps included), the
-                  non-crate inputs pg-cli tests read, and the shared build inputs.
+                  non-crate inputs pg-cli tests read, and the shared build inputs. The pg-foma*
+                  suites inside it run only when the closure of the three pg-foma* crates, those inputs or the shared
+                  inputs changed; otherwise pg-cli alone runs (one `[preland] cascade/screen suites` line says which).
     conformance-fixtures-gate  pg-parse's conformance_fixtures_gate (graduation duplicates, reference-defect
                   rows, the known-divergence list). Runs even in the light default when
                   the diff touches conformance.commit, conformance-staging/, docs/divergences/,
@@ -149,6 +151,15 @@ $script:PgCliGatePackages = @('pg-foma', 'pg-foma-runtime', 'pg-foma-backend', '
 $script:PgCliGateArgs = @('-Mode', 'test') + @($script:PgCliGatePackages | ForEach-Object { "--package=$_" }) + @('--features', 'pg-cli/foma-tools', '--profile', 'ci')
 # Files pg-cli's tests read from outside the crate closure.
 $script:PgCliGateInputs = @('samples/data/', 'conformance-staging/underdefined/', 'docs/divergences/', 'docs/formats/', 'rust/tools/fixtures/', 'rust/.config/nextest.toml')
+
+# The cascade/screen suites (pg-foma*) are most of pg-cli-gates' time; they run only when their own closure or inputs changed.
+$script:PgCliGateCascadePackages = @('pg-foma', 'pg-foma-runtime', 'pg-foma-backend')
+function Get-PgCliGateArgs {
+    <# .DESCRIPTION Pure: the pg-cli-gates pg.ps1 arguments; the pg-foma* packages are dropped unless $Cascade. #>
+    param([bool]$Cascade)
+    if ($Cascade) { return $script:PgCliGateArgs }
+    @('-Mode', 'test', '--package=pg-cli', '--features', 'pg-cli/foma-tools', '--profile', 'ci')
+}
 
 # FST crates: the merge queue's FST job owns their tests (cascade fuzz is most of its 950 s); -Full's pg-cli-gates runs them.
 $script:PrelandQueueOwnedCrates = @('pg-foma', 'pg-foma-runtime', 'pg-foma-backend')
@@ -497,6 +508,18 @@ $wsPackages = @(Get-WorkspacePackages -RustRoot $rustRoot -RepoRoot $repoRoot)
 $selection = Get-PrelandSelection -ChangedPaths $changes.Paths -Packages $wsPackages -Full:$fullRun -ForceReason $force -PgCliRoots $pgCliRoots `
     -ConformanceFullRoots $conformanceFullRoots -PgCliLabel $pgCliLabel
 if ($fullRun -and $pgCliForce -and -not $force) { $selection.PgCli = Get-PrelandGateDecision -ChangedPaths $changes.Paths -Roots $pgCliRoots -ForceReason $pgCliForce }
+$cascadeGate = [PSCustomObject]@{ Run = $true; Reason = 'pg-cli-gates not selected' }
+$pgCliGateArgs = $script:PgCliGateArgs
+if ($selection.PgCli.Run) {
+    $cascadeRoots = @()
+    $cascadeForce = $pgCliForce
+    try {
+        $cascadeRoots = @($script:PgCliGateCascadePackages | ForEach-Object { Get-WorkspaceCrateClosure -RustRoot $rustRoot -RepoRoot $repoRoot -Package $_ } | Sort-Object -Unique) + $script:PgCliGateInputs + $shared
+    } catch { if (-not $cascadeForce) { $cascadeForce = "forced: pg-foma closure unavailable ($($_.Exception.Message))" } }
+    $cascadeGate = Get-PrelandGateDecision -ChangedPaths $changes.Paths -Roots $cascadeRoots -ForceReason $cascadeForce -RootsLabel "the closure of $($script:PgCliGateCascadePackages -join ', '), $($script:PgCliGateInputs -join ', '), $($shared -join ', ')"
+    $pgCliGateArgs = Get-PgCliGateArgs -Cascade $cascadeGate.Run
+    Write-Host "[preland] cascade/screen suites (pg-foma*): $(if ($cascadeGate.Run) { 'RUN' } else { 'SKIP' }) -- $($cascadeGate.Reason); pg-cli default set always runs; the merge queue runs everything" -ForegroundColor Cyan
+}
 $conformanceGate = $selection.Conformance
 $conformanceFixturesGate = $selection.ConformanceFixtures
 $pgCliGate = $selection.PgCli
@@ -511,7 +534,7 @@ if ($Plan) {
     Get-PrelandPlan -Gates @(
         [PSCustomObject]@{ Check = 'focused-tests'; Run = (($selection.Focused.Count -gt 0 -or $selection.FocusedAll)); Reason = $(if (($selection.Focused.Count -gt 0 -or $selection.FocusedAll)) { "$(if ($selection.FocusedAll) { 'a global input changed: all default members' } else { 'changed crates and reverse dependencies: ' + ($selection.Focused -join ', ') })" } else { 'no non-FST crate changed' }) + $(if ($selection.QueueOwned.Count -gt 0) { "; queue-owned, not run: $($selection.QueueOwned -join ', ')" } else { '' }); PgArgs = $focusedArgs },
         [PSCustomObject]@{ Check = 'stats-manifest'; Run = $selection.StatsManifest; Reason = $(if ($selection.StatsManifest) { 'full run' } else { 'left to the merge queue (nextest reruns it); -Full runs it locally' }); PgArgs = @('-Mode', 'test', '-Package', 'pg-cli', '-TestTarget', 'stats_manifest_roundtrip') },
-        [PSCustomObject]@{ Check = 'pg-cli-gates'; Run = $pgCliGate.Run; Reason = $pgCliGate.Reason; PgArgs = $script:PgCliGateArgs },
+        [PSCustomObject]@{ Check = 'pg-cli-gates'; Run = $pgCliGate.Run; Reason = $pgCliGate.Reason; PgArgs = $pgCliGateArgs },
         [PSCustomObject]@{ Check = 'conformance-fixtures-gate'; Run = $conformanceFixturesGate.Run; Reason = $conformanceFixturesGate.Reason; PgArgs = @('-Mode', 'test', '-Package', 'pg-parse', '-TestTarget', 'conformance_fixtures_gate') },
         [PSCustomObject]@{ Check = 'tool-tests'; Run = $toolGate.Run; Reason = "$($toolGate.Reason) ($($toolGate.Files.Count) of $($toolTestAll.Count) scripts)"; PgArgs = @() },
         [PSCustomObject]@{ Check = 'conformance'; Run = $conformanceGate.Run; Reason = $conformanceGate.Reason; PgArgs = @('-Mode', 'build', '-Package', 'pg-cli', '-TestOptBuild') }
@@ -595,7 +618,7 @@ $sw = [Diagnostics.Stopwatch]::StartNew()
 if (-not $pgCliGate.Run) {
     Add-Result 'pg-cli-gates' 'SKIPPED' 0 $pgCliGate.Reason
 } elseif ($compiles) {
-    $cliGates = Invoke-PrelandPg -PgArgs $script:PgCliGateArgs
+    $cliGates = Invoke-PrelandPg -PgArgs $pgCliGateArgs
     Add-PgResult 'pg-cli-gates' $cliGates $sw.Elapsed.TotalSeconds "$($pgCliGate.Reason); CI FST features, ci profile exit $($cliGates.ExitCode)"
 } else {
     Add-Result 'pg-cli-gates' $notRunStatus 0 "not attempted: $notRunCause"
