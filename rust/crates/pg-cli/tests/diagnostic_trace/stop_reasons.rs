@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::{
     early_root_grammar, event, lexical_pos_clash_grammar, parse, parse_with_search,
@@ -243,6 +243,111 @@ fn compound_stops_do_not_crowd_the_default_capture() {
     assert!((1..=4).contains(&compound), "{compound} compound stops");
 }
 
+const MPR_DEFS: &str = r#"<MorphologicalPhonologicalRuleFeatures><MorphologicalPhonologicalRuleFeature id="mprNeed">Needed</MorphologicalPhonologicalRuleFeature></MorphologicalPhonologicalRuleFeatures><Strata>"#;
+
+/// The compounding rule asks its head, or its non-head, for an MPR feature that no root carries.
+fn compound_productivity_grammar(side: &str) -> String {
+    compound_grammar().replace("<Strata>", MPR_DEFS).replace(
+        r#"outputPartOfSpeech="p"><Name>nounNoun"#,
+        &format!(
+            r#"outputPartOfSpeech="p" {side}ProdRestrictionsMprFeatures="mprNeed"><Name>nounNoun"#
+        ),
+    )
+}
+
+fn subject_and_owner(event: &Value) -> (Value, Option<Value>) {
+    let role = |role: &str| {
+        event["objectRefs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|reference| reference["role"] == role)
+            .cloned()
+    };
+    (role("subject").unwrap(), role("constraint_owner"))
+}
+
+/// Two roots that each lack the head productivity feature the rule needs: synthesis stops on the rule, and says so.
+#[test]
+fn a_head_without_the_productivity_feature_is_the_rules_stop() {
+    let records = parse(&compound_productivity_grammar("head"), "kibzod", FULL);
+    let stop = event(&records, "head_productivity_features", "synthesis");
+    assert_eq!(stop["kind"], "reject");
+    assert_eq!(stop["stage"], "morphology");
+    assert_eq!(stop["operands"]["kind"], "features");
+    assert_eq!(stop["operands"]["status"], "captured");
+    assert_eq!(stop["operands"]["required"].as_array().unwrap().len(), 1);
+    assert_eq!(stop["operands"]["actual"], json!([]));
+    let (subject, owner) = subject_and_owner(stop);
+    assert_eq!(subject["kind"], "rule");
+    assert!(owner.is_none(), "the gate belongs to the rule: {stop}");
+    let rejected = stopped_paths(&records)
+        .into_iter()
+        .filter(|(path, _)| path["outcome"] == "rejected")
+        .map(|(_, event)| event["reason"].clone())
+        .collect::<Vec<_>>();
+    assert!(
+        rejected.contains(&json!("head_productivity_features")),
+        "{rejected:?}"
+    );
+}
+
+/// A root the rule's non-head productivity restriction refuses is named for its subrule; it is an observe, since the split is only one of several.
+#[test]
+fn a_non_head_without_the_productivity_feature_is_named_for_its_subrule() {
+    let records = parse(&compound_productivity_grammar("nonHead"), "kibzod", FULL);
+    let stop = event(&records, "nonhead_productivity_features", "analysis");
+    assert_eq!(stop["kind"], "observe");
+    assert_eq!(stop["operands"]["kind"], "features");
+    assert_eq!(stop["operands"]["required"].as_array().unwrap().len(), 1);
+    let (subject, owner) = subject_and_owner(stop);
+    assert_eq!(subject["kind"], "rule");
+    assert_eq!(owner.unwrap()["kind"], "subrule");
+    stopped_paths(&records);
+}
+
+/// With a phonological rule that also stops words, the compounding rule's reject is the rejected path's stop, so a reader can tell a feature failure from a missing rewrite output.
+#[test]
+fn the_compound_reject_is_a_stop_beside_the_phonology_observation() {
+    let grammar = compound_productivity_grammar("head")
+        .replace("<Strata>", super::SWAP)
+        .replace(
+            r#"morphologicalRuleOrder="unordered""#,
+            r#"phonologicalRules="prSwap" morphologicalRuleOrder="unordered""#,
+        );
+    let records = parse(&grammar, "kibzod", FULL);
+    let rejected: Vec<_> = stopped_paths(&records)
+        .into_iter()
+        .filter(|(path, _)| path["outcome"] == "rejected")
+        .map(|(_, event)| event["reason"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(
+        rejected
+            .iter()
+            .any(|reason| reason == "head_productivity_features"),
+        "{rejected:?}"
+    );
+    assert!(
+        !rejected.iter().any(|reason| reason == "pattern_no_output"),
+        "pattern_no_output is an observe, never a reject: {rejected:?}"
+    );
+}
+
+/// Naming compounding failures changes no answer: the same words parse the same with the trace on and off, and the grammar with a refusing productivity gate still refuses.
+#[test]
+fn compound_events_leave_the_analyses_unchanged() {
+    for grammar in [
+        compound_grammar(),
+        compound_productivity_grammar("head"),
+        compound_productivity_grammar("nonHead"),
+    ] {
+        for word in ["kibzod", "zodkib", "kibeszod"] {
+            // `parse` checks the traced stdout equals the plain stdout.
+            parse(&grammar, word, FULL);
+        }
+    }
+}
+
 fn unattributed(records: &[Value]) -> usize {
     records
         .iter()
@@ -296,6 +401,8 @@ pub(super) fn tuple_fixtures() -> Vec<Vec<Value>> {
         parse(GRAMMAR, "kibuton", FULL),
         parse(&final_policy_grammar(), "mot", FULL),
         parse(&compound_grammar(), "kibeszod", FULL),
+        parse(&compound_productivity_grammar("head"), "kibzod", FULL),
+        parse(&compound_productivity_grammar("nonHead"), "kibzod", FULL),
         parse_with_search(GRAMMAR, "kibes", &["--work-cap", "85"], FULL),
         excluded_environment_records(),
         parse(&environment_grammar(&side("Right")), "kib", FULL),

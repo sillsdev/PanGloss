@@ -173,6 +173,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--remove-redundant-deletion-unapplications",
+                  "takes_value": true
+                },
+                {
                   "name": "--partials",
                   "takes_value": true
                 },
@@ -397,6 +401,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--remove-redundant-deletion-unapplications",
+                  "takes_value": true
+                },
+                {
                   "name": "--diagnostics-out",
                   "takes_value": true
                 }
@@ -474,6 +482,10 @@
                 },
                 {
                   "name": "--guess",
+                  "takes_value": true
+                },
+                {
+                  "name": "--remove-redundant-deletion-unapplications",
                   "takes_value": true
                 },
                 {
@@ -983,6 +995,62 @@
                   "morphology",
                   "compound_nonhead_not_root",
                   "shape"
+                ],
+                [
+                  "synthesis",
+                  "observe",
+                  "morphology",
+                  "head_pattern",
+                  "shape"
+                ],
+                [
+                  "synthesis",
+                  "reject",
+                  "morphology",
+                  "head_pattern",
+                  "shape"
+                ],
+                [
+                  "synthesis",
+                  "observe",
+                  "morphology",
+                  "nonhead_pattern",
+                  "shape"
+                ],
+                [
+                  "synthesis",
+                  "reject",
+                  "morphology",
+                  "nonhead_pattern",
+                  "shape"
+                ],
+                [
+                  "synthesis",
+                  "reject",
+                  "morphology",
+                  "head_required_syntactic_features",
+                  "features"
+                ],
+                [
+                  "synthesis",
+                  "reject",
+                  "morphology",
+                  "nonhead_required_syntactic_features",
+                  "features"
+                ],
+                [
+                  "synthesis",
+                  "reject",
+                  "morphology",
+                  "head_productivity_features",
+                  "features"
+                ],
+                [
+                  "analysis",
+                  "observe",
+                  "morphology",
+                  "nonhead_productivity_features",
+                  "features"
                 ],
                 [
                   "synthesis",

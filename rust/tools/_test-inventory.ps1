@@ -264,6 +264,7 @@ function Get-TestSourceCrateSpecs {
         ExpectedSourceNames = @(
             'alpha_gate.rs'
             'analysis_syn_fs_gate.rs'
+            'compound_recorder_gate.rs'
             'fst_probe.rs'
             'guessed_root_validity_gate.rs'
             'max_apps_gate.rs'

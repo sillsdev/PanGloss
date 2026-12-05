@@ -6,7 +6,7 @@ use pg_grammar::model::{
     AllomorphId, Grammar, LexEntryId, MRuleId, MprId, MprSet, StemNameId, StratumId, TemplateId,
 };
 use pg_parse::ParseOutcome;
-use pg_rules::observations::{CutCause, Decision, MprGateOwner, TemplateClause};
+use pg_rules::observations::{CompoundMember, CutCause, Decision, MprGateOwner, TemplateClause};
 use pg_rules::trace::TraceHandle;
 use pg_rules::word::Word;
 use serde::Deserialize;
@@ -229,6 +229,56 @@ const COMPOUND_NONHEAD_NOT_ROOT: Tuple = [
     "compound_nonhead_not_root",
     "shape",
 ];
+const HEAD_PATTERN_OBSERVE: Tuple = [
+    "synthesis",
+    "observe",
+    "morphology",
+    "head_pattern",
+    "shape",
+];
+const HEAD_PATTERN_REJECT: Tuple = ["synthesis", "reject", "morphology", "head_pattern", "shape"];
+const NONHEAD_PATTERN_OBSERVE: Tuple = [
+    "synthesis",
+    "observe",
+    "morphology",
+    "nonhead_pattern",
+    "shape",
+];
+const NONHEAD_PATTERN_REJECT: Tuple = [
+    "synthesis",
+    "reject",
+    "morphology",
+    "nonhead_pattern",
+    "shape",
+];
+const HEAD_SYNTACTIC: Tuple = [
+    "synthesis",
+    "reject",
+    "morphology",
+    "head_required_syntactic_features",
+    "features",
+];
+const NONHEAD_SYNTACTIC: Tuple = [
+    "synthesis",
+    "reject",
+    "morphology",
+    "nonhead_required_syntactic_features",
+    "features",
+];
+const HEAD_PRODUCTIVITY: Tuple = [
+    "synthesis",
+    "reject",
+    "morphology",
+    "head_productivity_features",
+    "features",
+];
+const NONHEAD_PRODUCTIVITY: Tuple = [
+    "analysis",
+    "observe",
+    "morphology",
+    "nonhead_productivity_features",
+    "features",
+];
 const MORPH_MPR_REQUIRED: Tuple = [
     "synthesis",
     "observe",
@@ -309,6 +359,14 @@ pub(super) const TUPLES: &[Tuple] = &[
     MORPH_ANALYSIS,
     MORPH_SYNTHESIS,
     COMPOUND_NONHEAD_NOT_ROOT,
+    HEAD_PATTERN_OBSERVE,
+    HEAD_PATTERN_REJECT,
+    NONHEAD_PATTERN_OBSERVE,
+    NONHEAD_PATTERN_REJECT,
+    HEAD_SYNTACTIC,
+    NONHEAD_SYNTACTIC,
+    HEAD_PRODUCTIVITY,
+    NONHEAD_PRODUCTIVITY,
     MORPH_MPR_REQUIRED,
     MORPH_MPR_EXCLUDED,
     PHON_MPR_REQUIRED,
@@ -1340,7 +1398,9 @@ impl Capture {
         let compound_stop = matches!(
             &witness,
             Witness::Decision {
-                decision: Decision::CompoundNonHeadNotRoot { .. },
+                decision: Decision::CompoundNonHeadNotRoot { .. }
+                    | Decision::CompoundPattern { reject: false, .. }
+                    | Decision::CompoundNonHeadProductivity { .. },
                 ..
             }
         );
@@ -2131,6 +2191,28 @@ fn decision_tuple(decision: &Decision<'_>) -> Tuple {
         Decision::MorphPatternNoMatch { analysis: true, .. } => MORPH_ANALYSIS,
         Decision::MorphPatternNoMatch { .. } => MORPH_SYNTHESIS,
         Decision::CompoundNonHeadNotRoot { .. } => COMPOUND_NONHEAD_NOT_ROOT,
+        Decision::CompoundPattern {
+            member: CompoundMember::Head,
+            reject: false,
+            ..
+        } => HEAD_PATTERN_OBSERVE,
+        Decision::CompoundPattern {
+            member: CompoundMember::Head,
+            ..
+        } => HEAD_PATTERN_REJECT,
+        Decision::CompoundPattern {
+            member: CompoundMember::NonHead,
+            reject: false,
+            ..
+        } => NONHEAD_PATTERN_OBSERVE,
+        Decision::CompoundPattern { .. } => NONHEAD_PATTERN_REJECT,
+        Decision::CompoundSyntactic {
+            member: CompoundMember::Head,
+            ..
+        } => HEAD_SYNTACTIC,
+        Decision::CompoundSyntactic { .. } => NONHEAD_SYNTACTIC,
+        Decision::CompoundHeadProductivity { .. } => HEAD_PRODUCTIVITY,
+        Decision::CompoundNonHeadProductivity { .. } => NONHEAD_PRODUCTIVITY,
         Decision::MprGate {
             owner: MprGateOwner::RewriteSubrule { .. },
             excluded: true,
@@ -2429,6 +2511,79 @@ fn record_event(
                 json!({"status": "captured", "requested": null,
                     "built": {"value": spelled.first(), "kind": "pattern"},
                     "occurrences": count, "examples": spelled}),
+            )
+        }
+        Decision::CompoundPattern {
+            rule,
+            subrule,
+            table,
+            shape,
+            ..
+        } => {
+            let rule_ref = group.rule(id, rule);
+            let site = group.subrule(id, "morphology", rule.0, subrule, &rule_ref);
+            let spelled = pg_parse::surface::to_regex_display(
+                &id.grammar.char_tables[table.0 as usize],
+                shape,
+            );
+            if !group.fits(spelled.len()) {
+                group.overflow = true;
+                return None;
+            }
+            (
+                rule_ref,
+                Some(subject(site, "constraint_owner")),
+                json!({"status": "captured", "requested": null,
+                    "built": {"value": spelled, "kind": "pattern"}}),
+            )
+        }
+        Decision::CompoundSyntactic {
+            rule,
+            required,
+            actual,
+            ..
+        } => {
+            let required = syntactic_projection(group, id, required, true)
+                .into_iter()
+                .enumerate()
+                .map(|(order, feature)| {
+                    json!({"feature": feature, "polarity": "required", "order": order, "group": null})
+                })
+                .collect::<Vec<_>>();
+            let actual = syntactic_projection(group, id, actual, true);
+            (
+                group.rule(id, rule),
+                None,
+                json!({"status": "captured", "required": required, "actual": actual}),
+            )
+        }
+        Decision::CompoundHeadProductivity {
+            rule,
+            required,
+            actual,
+        }
+        | Decision::CompoundNonHeadProductivity {
+            rule,
+            required,
+            actual,
+            ..
+        } => {
+            let rule_ref = group.rule(id, rule);
+            let site = match decision {
+                Decision::CompoundNonHeadProductivity { subrule, .. } => Some(subject(
+                    group.subrule(id, "morphology", rule.0, subrule, &rule_ref),
+                    "constraint_owner",
+                )),
+                _ => None,
+            };
+            let required = group.mpr_set(id, required, |order, feature| {
+                json!({"feature": feature, "polarity": "required", "order": order, "group": null})
+            });
+            let actual = group.mpr_set(id, actual, |_, feature| feature);
+            (
+                rule_ref,
+                site,
+                json!({"status": "captured", "required": required, "actual": actual}),
             )
         }
         Decision::MprGate {

@@ -242,14 +242,14 @@ stage and operand kind). `--describe` lists the tuples the binary emits.
 | `max_application_count` | a rule reached its maximum application count |
 | `allomorph_not_applicable` | the allomorph's own condition excludes the word |
 | `required_syntactic_features` | the word lacks syntactic features a rule or allomorph requires |
-| `head_required_syntactic_features` | the head lacks the features a compounding rule requires |
-| `nonhead_required_syntactic_features` | the non-head lacks the features a compounding rule requires |
-| `head_productivity_features` | the head fails a compounding rule's productivity restriction |
-| `nonhead_productivity_features` | the non-head fails a compounding rule's productivity restriction |
+| `head_required_syntactic_features` | the head lacks the features a compounding rule requires. A synthesis `reject`; `subject` is the rule, no `constraint_owner` (the gate is the rule's), `features` operand with `required` and `actual` |
+| `nonhead_required_syntactic_features` | the non-head lacks the features a compounding rule requires. A synthesis `reject`, shaped as `head_required_syntactic_features` |
+| `head_productivity_features` | the head fails a compounding rule's productivity restriction. A synthesis `reject` on the rule, `features` operand with the required and the head's actual MPR features |
+| `nonhead_productivity_features` | a root that matched a subrule's first member fails the rule's non-head productivity restriction. An analysis `observe`; `subject` is the rule and `constraint_owner` the subrule; `features` operand with the required and the first refused root's actual MPR features. One per subrule per analysis word |
 | `pattern_no_match` | a rule's input pattern matched nothing in the word's shape |
 | `pattern_no_output` | a rule matched but produced no output shape (the end of an application with no output) |
-| `head_pattern` | a compounding rule's head pattern did not match |
-| `nonhead_pattern` | a compounding rule's non-head pattern did not match |
+| `head_pattern` | a compounding subrule's head pattern did not match the head. In synthesis an `observe` per failing subrule (`subject` the rule, `constraint_owner` the subrule, `shape` operand with `built` the head's shape); once every subrule has failed, the rule gets one `reject` carrying the last pattern failure's reason, subrule and shape. MPR-gate failures of subrules stay `required_mpr_features`/`excluded_mpr_features` observes and never name the rule's reject. A row keeps at most four of these observes with the `compound_nonhead_not_root` ones; the reject is not capped that way |
+| `nonhead_pattern` | a compounding subrule's non-head pattern did not match the non-head; recorded as `head_pattern` is |
 | `compound_nonhead_not_root` | analysis split first members off the word for a compounding subrule and no root allomorph of the stratum matches them, so HermitCrab drops those splits (`AnalysisCompoundingRule.cs:66`). The event is an `observe`; its `subject` is the compounding rule and its `constraint_owner` is the subrule. `operands` is the `shape` operand with `requested` null and `built` the first dropped non-head's shape as a pattern (`kind: pattern`), for example a derived stem such as `kibes` for root `kib` plus a suffix; the optional `occurrences` is how many splits the subrule dropped for this word and `examples` lists up to three distinct dropped shapes, `built` first. A split whose first member is a root that fails a compounding feature or productivity gate is not this code. One event per subrule per analysis word, and a row keeps at most four of them so they cannot crowd out other stops; the rest are counted in the omitted totals. A reader that does not know a reason code treats the event as an opaque stop of that name, keeps its operands unread and still counts it, because new reason codes are additive within a schema version. |
 | `lexical_family_replacement` | a lexical family member replaced the allomorph |
 | `required_pos` | a phonological subrule's part of speech did not fit the word |
