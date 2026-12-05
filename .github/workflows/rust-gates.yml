@@ -69,7 +69,7 @@ on:
       timeout_minutes:
         description: Maximum time allowed for the test job.
         required: false
-        default: 360
+        default: 30
         type: number
 env:
   CARGO_TERM_COLOR: always

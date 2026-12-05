@@ -228,7 +228,7 @@ jobs:
     if: ${{ !cancelled() }}
     uses: ./.github/workflows/rust-gates.yml
     with:
-      timeout_minutes: 360
+      timeout_minutes: 30
       run_gates: ${{ needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.code == 'true' }}
       run_lint: ${{ needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.lint == 'true' }}
       run_test: ${{ needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.test == 'true' }}
