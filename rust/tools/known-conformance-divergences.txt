@@ -116,3 +116,15 @@ edge-cases/discontinuous-morph-environment
 # classes excludes no word (sillsdev/machine#668); PanGloss excludes when the word carries any one, as FieldWorks means "none of these". Planned difference:
 # docs/divergences/139-excluded-inflection-classes-exclude-on-any.md; the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
 edge-cases/excluded-classes-any-of
+
+# edge-cases/deletion-reapplications -- the word `tuki`: the suite row records hc.dll's answer, which puts back one `i`
+# per place and pass, so it finds one, three or four of TUKI, TUIIKI, TUIIIKI and TUIIIIKI depending on DelReapps.
+# PanGloss undoes a one-segment deletion as "any number of copies" and finds all four at every DelReapps, as the
+# grammar generates them. Planned difference: docs/divergences/141-deletion-star.md; the cargo gate records the rows
+# as `pangloss_expectations`, which the C# driver cannot read, so this fixture ID stays here.
+edge-cases/deletion-reapplications
+
+# edge-cases/lexical-lookup-sibling-allomorphs -- the word `bu`: the allomorph `buii` of BU generates `bu`, but hc.dll
+# puts back one `i` and finds no parse (the row is expect_fail). PanGloss finds BU (divergence 141, same mechanism as
+# edge-cases/deletion-reapplications above; the C# driver cannot read `pangloss_expectations`).
+edge-cases/lexical-lookup-sibling-allomorphs

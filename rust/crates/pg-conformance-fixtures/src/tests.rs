@@ -493,14 +493,25 @@ fn deletion_reapplications_fixture() -> FixtureRef {
     }
 }
 
+/// The deletion star (divergence 141) also finds `TUIIIIKI` at every DelReapps; the verbatim fixture lists hc.dll's three.
+fn with_star_roots(words: &mut WordsYaml) {
+    let tuki = words.words.iter_mut().find(|w| w.word == "tuki").unwrap();
+    let mut extra = tuki.parses[0].clone();
+    extra.signature = "TUIIIIKI|tuki".to_string();
+    tuki.parses.push(extra);
+}
+
 #[test]
 fn hc_rust_matches_the_oracle_on_a_fixture_run_with_its_morpher_block() {
+    // hc.dll's own counts: the deletion star (divergence 141) is off, so DelReapps 1 gives three roots.
     let fixture = deletion_reapplications_fixture();
     let words = fixture.load_words_yaml();
     assert_eq!(words.morpher.del_reapps, Some(1));
     let grammar = fixture.load_grammar();
     assert_eq!(grammar.deletion_reapplications, 1);
-    let replay = replay_against_oracle(&words, &pg_parse::Morpher::new(&grammar, usize::MAX));
+    let morpher = pg_parse::Morpher::new(&grammar, usize::MAX)
+        .with_remove_redundant_deletion_unapplications(false);
+    let replay = replay_against_oracle(&words, &morpher);
     assert!(replay.mismatches.is_empty(), "{:?}", replay.mismatches);
     assert_eq!(replay.checked, 3);
 }
@@ -520,14 +531,16 @@ fn a_morpher_that_ignores_the_block_is_reported_not_silently_run_at_defaults() {
 fn wrong_variant_expectations_fail_under_its_named_independent_settings_run() {
     let fixture = deletion_reapplications_fixture();
     let mut words = fixture.load_words_yaml();
+    // Deliberately retain hc.dll's DelReapps=1 expectations in the variant to prove it is actually replayed.
+    let variant_words = words.words.clone();
+    with_star_roots(&mut words);
     words.variants.push(SettingsVariant {
         name: "del-reapps-zero".to_string(),
         morpher: MorpherSettings {
             del_reapps: Some(0),
             ..MorpherSettings::default()
         },
-        // Deliberately retain DelReapps=1 expectations to prove the variant is actually replayed.
-        words: words.words.clone(),
+        words: variant_words,
     });
 
     let runs = replay_fixture_runs(&fixture, &words, &[]);
@@ -671,6 +684,7 @@ fn incomplete_replay_cannot_pass_as_an_expected_zero_analysis() {
 fn a_variant_with_no_visible_words_is_not_reported_as_exercised() {
     let fixture = deletion_reapplications_fixture();
     let mut words = fixture.load_words_yaml();
+    with_star_roots(&mut words);
     words.words.truncate(1);
     for parse in &mut words.words[0].parses {
         parse.guess = true;
@@ -984,7 +998,7 @@ fn replay_local_fixture(name: &str) -> usize {
     replay.checked
 }
 
-/// The fixture's oracle rows are `hc.dll` from before machine#655 (`RemoveRedundantDeletionUnapplications` does not exist there), so they replay with the pruning off.
+/// The fixture's oracle rows are `hc.dll`'s, which has no deletion star, so they also replay with it off (`RemoveRedundantDeletionUnapplications` false).
 fn replay_local_fixture_unpruned(name: &str) -> usize {
     let fixture = local_edge_case_fixture(name);
     let words = fixture.load_words_yaml();
@@ -1000,7 +1014,7 @@ fn replay_local_fixture_unpruned(name: &str) -> usize {
     replay.checked
 }
 
-/// The readings of `word` in the fixture's grammar under the default (pruned) morpher, sorted.
+/// The readings of `word` in the fixture's grammar under the default morpher (deletion star on), sorted.
 fn pruned_readings(name: &str, word: &str) -> Vec<String> {
     let grammar = local_edge_case_fixture(name).load_grammar();
     let mut readings: Vec<String> = pg_parse::Morpher::new(&grammar, usize::MAX)
@@ -1013,13 +1027,13 @@ fn pruned_readings(name: &str, word: &str) -> Vec<String> {
     readings
 }
 
-/// Guards the deletion-site prune with the pruning off: `kana` keeps both pre-#655 readings, R6;R7, when two deleted copies stack beside an optional node.
+/// Guards the deletion-site prune with the deletion star off: `kana` keeps both hc.dll readings, R6;R7, when two deleted copies stack beside an optional node.
 #[test]
 fn deletion_analysis_keeps_both_gaps_beside_an_optional_trigger() {
     assert!(replay_local_fixture_unpruned("deletion-prune-optional-sites") > 0);
 }
 
-/// Guards the deletion-site prune with the pruning off: a later-analysed insertion tells the two gaps apart, so "t" keeps root `ttti`.
+/// Guards the deletion-site prune with the deletion star off: a later-analysed insertion tells the two gaps apart, so "t" keeps root `ttti`.
 #[test]
 fn deletion_analysis_keeps_the_site_a_later_insertion_tells_apart() {
     assert_eq!(
@@ -1028,22 +1042,24 @@ fn deletion_analysis_keeps_the_site_a_later_insertion_tells_apart() {
     );
 }
 
-/// With the default pruning (machine#655) `kana` loses exactly R6, root `kaniia`, the reading that exists only through an unrelated optional node (divergence 140); `kania` (R7) stays.
+/// With the default (deletion star, divergence 141) `kana` keeps both readings, R6 (root `kaniia`) and R7, with no other rule's optional node to supply the second `i`: the answer hc.dll gives, now for the right reason.
 #[test]
-fn pruning_drops_only_the_stacked_copy_reading_of_kana() {
+fn the_deletion_star_gives_both_readings_of_kana() {
     assert_eq!(
         pruned_readings("deletion-prune-optional-sites", "kana"),
-        ["R7|kana"]
+        ["R6|kana", "R7|kana"]
     );
+    assert!(replay_local_fixture("deletion-prune-optional-sites") > 0);
 }
 
-/// With the default pruning "t" loses exactly R313, root `ttti`, found only beside an optional node of another rule (divergence 140).
+/// With the default "t" keeps root `ttti` (R313), which hc.dll finds only beside an optional node of a later rule and machine#655 alone loses.
 #[test]
-fn pruning_drops_only_the_stacked_copy_reading_of_t() {
+fn the_deletion_star_keeps_the_root_ttti_of_t() {
     assert_eq!(
         pruned_readings("deletion-later-insert-between", "t"),
-        ["R11|t", "R13|t", "R1|t", "R63|t"]
+        ["R11|t", "R13|t", "R1|t", "R313|t", "R63|t"]
     );
+    assert_eq!(replay_local_fixture("deletion-later-insert-between"), 3);
 }
 
 /// Guards the first-member root walk (#626 D1c): compound first members that start at the edge or after an optional segment, and a root the non-head productivity restriction rejects, keep C#'s readings.

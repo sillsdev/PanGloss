@@ -168,13 +168,13 @@ fn two_skipped_optional_nodes_give_every_split() {
     }
 }
 
-/// The same with no phonological features: the widened spellings of the two pairings merge (`generate-two-skipped-featureless.tsv`). Known miss, also on main: `aas` lacks `R0` and `PRE+R0` and `asa` lacks `R1` and `PRE+R1`, which hc.dll generates; the merged spellings of a featureless widened node do not reach them (cause not traced; PanGloss #763 tracks the sibling middle-context miss).
+/// The same with no phonological features: the widened spellings of the two pairings merge (`generate-two-skipped-featureless.tsv`). Known miss, also on main: `aas` lacks `PRE+R0` and `asa` lacks `PRE+R1`, which hc.dll generates (`aas` gained `R0` and `asa` gained `R1` with the deletion star, divergence 141); the merged spellings of a featureless widened node do not reach them (cause not traced; PanGloss #763 tracks the sibling middle-context miss).
 #[test]
 fn featureless_skipped_optional_nodes_merge_their_spellings() {
     let xml = include_str!("data/metathesis-match-order/skipped-two-optional-featureless.xml");
     for (word, expected) in [
-        ("aas", &[][..]),
-        ("asa", &["R2", "R3", "PRE+R2"][..]),
+        ("aas", &["R0"][..]),
+        ("asa", &["R1", "R2", "R3", "PRE+R2"][..]),
         ("+asa", &["PRE+R2"][..]),
     ] {
         assert_eq!(analyses(xml, word), set(expected), "{word}");
@@ -189,22 +189,22 @@ fn a_middle_context_node_keeps_the_clean_pairing() {
         ("asa", &["R0", "PRE+R0"][..]),
         ("+asa", &["PRE+R0"][..]),
         ("aa", &["R1"][..]),
-        ("sa", &["R2", "R3", "R5", "PRE+R2"][..]),
+        ("sa", &["R2", "R3", "R4", "R5", "PRE+R2"][..]),
         ("+sa", &["PRE+R2"][..]),
     ] {
         assert_eq!(analyses(xml, word), set(expected), "{word}");
     }
 }
 
-/// `t s t a -> t a t s`, root `tstapa` (PanGloss #786): the context `t` and the middle `t` both match restored optional nodes. hc.dll d492d100 generates `asa` from `R0` and `R0+PRE` but its parser finds nothing (sillsdev/machine#649); PanGloss gives `R0`. `PRE+R0` stays out of reach in both engines: it needs the deleted `p`, `p` and `t` in a row before the root, and deletion analysis restores one optional node per gap (divergence 132, "Not closed here").
+/// `t s t a -> t a t s`, root `tstapa` (PanGloss #786): the context `t` and the middle `t` both match restored optional nodes. hc.dll d492d100 generates `asa` from `R0` and `R0+PRE` but its parser finds nothing (sillsdev/machine#649); PanGloss gives `R0` and `PRE+R0`: `PRE+R0` needs the deleted `p`, `p` and `t` in a row before the root, which the deletion star restores (divergence 141; fpc status.yaml records `asa` and `+asa` as `PRE+R0` as the intended answers). `sa` also reads `R4` (`stta`, whose two `t` the rule deletes together).
 #[test]
 fn a_context_node_and_a_middle_node_may_both_match_restored_optional_nodes() {
     let xml = include_str!("data/metathesis-match-order/skipped-context-and-middle.xml");
     for (word, expected) in [
-        ("asa", &["R0"][..]),
-        ("+asa", &[][..]),
+        ("asa", &["R0", "PRE+R0"][..]),
+        ("+asa", &["PRE+R0"][..]),
         ("aa", &["R1"][..]),
-        ("sa", &["R2", "R3", "R5", "PRE+R2"][..]),
+        ("sa", &["R2", "R3", "R4", "R5", "PRE+R2"][..]),
     ] {
         assert_eq!(analyses(xml, word), set(expected), "{word}");
     }
@@ -218,7 +218,7 @@ fn a_right_to_left_middle_context_node_matches_a_restored_optional_node() {
         ("asa", &["R0", "PRE+R0"][..]),
         ("+asa", &["PRE+R0"][..]),
         ("aa", &["R1"][..]),
-        ("sa", &["R2", "R3", "R5", "PRE+R2"][..]),
+        ("sa", &["R2", "R3", "R4", "R5", "PRE+R2"][..]),
     ] {
         assert_eq!(analyses(xml, word), set(expected), "{word}");
     }

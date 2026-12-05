@@ -1329,7 +1329,7 @@ pub(crate) fn segs_of(
             NodeKind::Segment => {
                 let lanes = with_id(i, row(i));
                 segs.push(if shape.flags(i).is_optional() {
-                    Segment::optional(lanes)
+                    Segment::optional(lanes).with_iterative(shape.flags(i).is_iterative())
                 } else {
                     Segment::new(lanes)
                 });

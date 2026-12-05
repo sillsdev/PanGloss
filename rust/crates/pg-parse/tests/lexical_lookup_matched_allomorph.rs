@@ -32,14 +32,30 @@ fn reasons_of(word: &str) -> (Vec<String>, Vec<FailureReason>) {
     (analyses, reasons)
 }
 
-/// Analysis matches only `bui`, whose environment fails; the sibling `buii` would synthesize to `bu`, and is not proposed.
+/// With the deletion star off (hc.dll), analysis matches only `bui`, whose environment fails; the sibling `buii` would synthesize to `bu`, and is not proposed.
 #[test]
 fn a_sibling_allomorph_the_search_did_not_match_is_not_synthesized() {
-    let (analyses, _) = reasons_of("bu");
+    let fixture = require_fixture("edge-cases", FIXTURE);
+    let grammar = pg_grammar::load(&fixture.load_grammar_xml()).unwrap();
+    let morpher =
+        Morpher::new(&grammar, usize::MAX).with_remove_redundant_deletion_unapplications(false);
+    let analyses: Vec<_> = morpher
+        .parse_word_traced("bu", &ParseOptions::default(), &TreeTraceSink::new())
+        .analyses
+        .into_iter()
+        .map(|(m, _)| m)
+        .collect();
     assert!(
         analyses.is_empty(),
         "bu parsed as {analyses:?}: a sibling of the matched allomorph was proposed"
     );
+}
+
+/// With the default (deletion star, divergence 141) `i -> 0 / u _` is undone as any number of `i` after `u`, so analysis matches `buii` itself and `bu` reads as `BU`, the entry whose allomorph `buii` the grammar generates as `bu`. This is no sibling proposal: the matched allomorph is the one that gives the word.
+#[test]
+fn the_deletion_star_matches_the_allomorph_that_generates_the_word() {
+    let (analyses, _) = reasons_of("bu");
+    assert_eq!(analyses, ["BU"]);
 }
 
 /// `takt` asks for a noun stem, so the verb homograph `tak` is skipped by its syntactic features before synthesis: lookup proposes one allomorph, not two.

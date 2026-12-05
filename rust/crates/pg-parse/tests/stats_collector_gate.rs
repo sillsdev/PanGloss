@@ -846,7 +846,7 @@ fn fact_work_is_segments_examined_not_the_word_work_steps_total() {
         measured,
         vec![
             ("sumulat", 667, 359),
-            ("keadilan", 966, 429),
+            ("keadilan", 980, 429),
             ("katibɯd", 794, 336),
             ("katibɯt", 558, 238),
             ("pur", 315, 148),

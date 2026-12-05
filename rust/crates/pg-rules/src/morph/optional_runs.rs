@@ -75,6 +75,8 @@ fn run_ends(shape: &Shape, segs: &[Segment], node_of: &[usize]) -> Option<Vec<u3
         let (a, b) = (&segs[i], &segs[i + 1]);
         a.optional
             && b.optional
+            && !a.iterative // a Kleene star is in no run
+            && !b.iterative
             && node_of[i + 1] == node_of[i] + 1
             && a.lanes == b.lanes
             && a.explicit_full == b.explicit_full
