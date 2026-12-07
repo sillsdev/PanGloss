@@ -1,0 +1,2 @@
+- `screen --query` on an environment query marks the queried allomorph of an affix or clitic rule and the allomorphs after it, not the whole rule, so a word only an earlier allomorph can spell answers `no` (#839).
+  - Ledger: n/a (screen precision)

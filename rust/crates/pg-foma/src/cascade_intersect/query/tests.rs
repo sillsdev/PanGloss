@@ -988,10 +988,106 @@ mod follow_refs {
             .environments
             .push(env_with(c, Some("env-2")));
         let q = resolved(&g, "environment", "env-1");
-        only(&g, &q, &[STEM_MSA], &[SUFFIX_MSA]);
+        only(&g, &q, &[STEM_MSA], &[]);
+        assert_eq!(pass_keys(&g, &q), [(SUFFIX_MSA.to_string(), 0)]);
         assert_eq!(q.members[0].matched, 2);
         let q = resolved(&g, "environment", "env-2");
-        only(&g, &q, &[], &[SUFFIX_MSA]);
+        only(&g, &q, &[], &[]);
+        assert_eq!(pass_keys(&g, &q), [(SUFFIX_MSA.to_string(), 0)]);
+    }
+
+    /// The affix passes a query marks, as `(rule key, allomorph index)`.
+    fn pass_keys(g: &Grammar, q: &ResolvedQuery) -> Vec<(String, u32)> {
+        let mut v = Vec::new();
+        for (i, r) in g.mrules.iter().enumerate() {
+            for k in 0..r.affix_allomorphs().map_or(0, |a| a.len() as u32) {
+                if q.mark.tags.contains(&Tag::pass(i as u32, k).unwrap()) {
+                    v.push((
+                        g.morphemes[r.morpheme().unwrap().0 as usize]
+                            .xml_key
+                            .clone(),
+                        k,
+                    ));
+                }
+            }
+        }
+        v
+    }
+
+    /// Gives the suffix rule `n` allomorphs, each with its own environment `env-k`.
+    fn with_passes(g: &mut Grammar, n: usize) {
+        let c = with_class(g, "nc-any");
+        let i = rule_index(g, SUFFIX_MSA);
+        let MorphRuleDef::AffixProcess(a) = &mut g.mrules[i] else {
+            panic!("not an affix process")
+        };
+        let mut first = a.allomorphs.remove(0);
+        first.environments.clear();
+        let mut all = Vec::new();
+        for k in 0..n {
+            let mut copy = pg_grammar::model::AffixAllomorphDef {
+                id: pg_grammar::model::AllomorphId(first.id.0 + k as u32),
+                xml_key: format!("{}-{k}", first.xml_key),
+                environments: vec![env_with(c, Some(&format!("env-{k}")))],
+                env_guids: Vec::new(),
+                co_occurrence: Vec::new(),
+                required_syn_fs: first.required_syn_fs,
+                vars: Default::default(),
+                required_mpr: Default::default(),
+                excluded_mpr: Default::default(),
+                out_mpr: Default::default(),
+                redup_hint: first.redup_hint,
+                lhs: Vec::new(),
+                rhs: Vec::new(),
+                properties: Vec::new(),
+            };
+            copy.lhs = first.lhs.clone();
+            copy.rhs = first.rhs.clone();
+            all.push(copy);
+        }
+        a.allomorphs = all;
+    }
+
+    /// A rule or allomorph index that does not fit a pass tag marks the whole rule, which every arc of the rule carries.
+    #[test]
+    fn a_pass_that_does_not_fit_marks_the_whole_rule() {
+        let limit = 1 << 15;
+        let mut m = MarkSpec::default();
+        mark_pass_range(&mut m, limit, 2, 5);
+        assert_eq!(
+            m.tags.iter().copied().collect::<Vec<_>>(),
+            [Tag::rule(limit)]
+        );
+        let mut m = MarkSpec::default();
+        mark_pass_range(&mut m, 7, limit - 1, limit + 1);
+        assert_eq!(
+            m.tags.len(),
+            2,
+            "the last fitting pass and then the whole rule"
+        );
+        assert!(m.tags.contains(&Tag::pass(7, limit - 1).unwrap()));
+        assert!(m.tags.contains(&Tag::rule(7)));
+        let mut m = MarkSpec::default();
+        mark_pass_range(&mut m, 7, 3, 0);
+        assert_eq!(
+            m.tags.iter().copied().collect::<Vec<_>>(),
+            [Tag::pass(7, 3).unwrap()]
+        );
+    }
+
+    #[test]
+    fn an_environment_marks_its_allomorph_and_the_later_ones_never_an_earlier_one() {
+        let mut g = grammar(false);
+        with_passes(&mut g, 4);
+        let q = resolved(&g, "environment", "env-2");
+        only(&g, &q, &[], &[]);
+        assert_eq!(
+            pass_keys(&g, &q),
+            [(SUFFIX_MSA.to_string(), 2), (SUFFIX_MSA.to_string(), 3)]
+        );
+        assert_eq!(q.expands.rules, 1);
+        let q = resolved(&g, "environment", "env-0");
+        assert_eq!(pass_keys(&g, &q).len(), 4);
     }
 
     #[test]

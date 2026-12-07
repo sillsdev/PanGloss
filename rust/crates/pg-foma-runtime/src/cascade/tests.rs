@@ -1606,10 +1606,18 @@ fn every_packed_tag_decodes_to_the_kind_it_was_built_as() {
             assert!(seen.insert(tag.0), "two kinds packed to one word");
         }
     }
-    // the unused kind and every word of it is an error, never a default kind
-    for w in [3u32 << Tag::ID_BITS, u32::MAX, (3 << Tag::ID_BITS) | 7] {
-        assert_eq!(Tag(w).kind(), Err(BadTag(Tag(w))));
+    // a pass names its rule and allomorph in 15 bits each; a larger pair has no tag, never a wrapped one
+    let top = (1u32 << Tag::PASS_BITS) - 1;
+    for (rule, allomorph) in [(0, 0), (1, 2), (7, top), (top, 0), (top, top)] {
+        let tag = Tag::pass(rule, allomorph).unwrap();
+        assert_eq!(tag.kind(), Ok(TagKind::Pass { rule, allomorph }));
+        assert!(
+            seen.insert(tag.0),
+            "a pass tag packed to another kind's word"
+        );
     }
+    assert_eq!(Tag::pass(top + 1, 0), None);
+    assert_eq!(Tag::pass(0, top + 1), None);
     let mut rng = Rng(77);
     for _ in 0..10_000 {
         let w = rng.next() as u32;
@@ -1617,7 +1625,10 @@ fn every_packed_tag_decodes_to_the_kind_it_was_built_as() {
             Ok(TagKind::Root(i)) => assert_eq!(Tag::root(i), Tag(w)),
             Ok(TagKind::NonHead(i)) => assert_eq!(Tag::nonhead(i), Tag(w)),
             Ok(TagKind::Rule(i)) => assert_eq!(Tag::rule(i), Tag(w)),
-            Err(BadTag(t)) => assert_eq!(t.0 >> Tag::ID_BITS, 3),
+            Ok(TagKind::Pass { rule, allomorph }) => {
+                assert_eq!(Tag::pass(rule, allomorph), Some(Tag(w)))
+            }
+            Err(BadTag(_)) => panic!("every two-bit kind decodes"),
         }
     }
 }

@@ -82,9 +82,17 @@ pub fn build_h(
         let tag = Tag::rule(r.rule.0);
         members.insert(r.rule);
         let mut faithful_only = false;
+        // the rule's tag and the pass tag of each wholly faithful allomorph
+        let mut faithful_tags = vec![tag];
         for (allomorph, m) in &r.machines {
             placed.insert((r.rule, *allomorph));
-            faithful_only |= m.wholly_faithful();
+            let tags: Vec<Tag> = std::iter::once(tag)
+                .chain(Tag::pass(r.rule.0, *allomorph as u32))
+                .collect();
+            if m.wholly_faithful() {
+                faithful_only = true;
+                faithful_tags.extend(Tag::pass(r.rule.0, *allomorph as u32));
+            }
             let states: Vec<u32> = m
                 .finals
                 .iter()
@@ -127,14 +135,14 @@ pub fn build_h(
                         b.add_arc(start, input, output, waiting, &[], 0, 0)?;
                         b.add_arc(waiting, input, output, waiting, &[], 0, 0)?;
                     } else {
-                        b.add_arc(start, input, output, states[a.to], &[tag], 0, 0)?;
-                        b.add_arc(waiting, input, output, states[a.to], &[tag], 0, 0)?;
+                        b.add_arc(start, input, output, states[a.to], &tags, 0, 0)?;
+                        b.add_arc(waiting, input, output, states[a.to], &tags, 0, 0)?;
                     }
                 }
             }
         }
         if faithful_only {
-            b.add_arc(start, Input::Eps, Output::Eps, start, &[tag], 0, 0)?;
+            b.add_arc(start, Input::Eps, Output::Eps, start, &faithful_tags, 0, 0)?;
         }
     }
     Ok(HBuilt {
