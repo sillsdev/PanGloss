@@ -1,1 +1,0 @@
-- `pangloss serve` now answers every request already read when stdin reaches end of input, then exits 0, instead of exiting at once and dropping them. `shutdown` or killing the process still cancels (#896).
