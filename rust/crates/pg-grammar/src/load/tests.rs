@@ -1615,15 +1615,50 @@ fn before_compounding_options_default_to_off() {
 
 #[test]
 fn an_option_the_engine_does_not_honour_is_refused_by_name() {
-    for attrs in [
-        r#"inflectBeforeCompounding="true""#,
-        r#"deriveBeforeCompounding="true""#,
+    for (attrs, own, other) in [
+        (
+            r#"inflectBeforeCompounding="true""#,
+            "inflectBeforeCompounding (FieldWorks LT-22721)",
+            "deriveBeforeCompounding",
+        ),
+        (
+            r#"deriveBeforeCompounding="true""#,
+            "deriveBeforeCompounding (proposal, sillsdev/machine#676)",
+            "inflectBeforeCompounding",
+        ),
     ] {
-        let err = load(&compound_xml(attrs)).expect_err("refused");
-        let text = err.to_string();
+        let text = load(&compound_xml(attrs)).expect_err("refused").to_string();
+        assert!(text.contains("NN"), "names the rule: {text}");
+        assert!(text.contains(own), "names the option set: {text}");
+        assert!(!text.contains(other), "does not name the other: {text}");
         assert!(
-            text.contains("NN") && text.contains("LT-22721"),
-            "refusal must name the rule and the option: {text}"
+            text.contains("#905") && text.contains("divergence 143"),
+            "points at the issue and the divergence: {text}"
         );
     }
+}
+
+#[test]
+fn a_non_boolean_before_compounding_value_is_refused_with_attribute_and_rule() {
+    for raw in ["True", "1", "yes", ""] {
+        for attr in ["inflectBeforeCompounding", "deriveBeforeCompounding"] {
+            let text = load(&compound_xml(&format!(r#"{attr}="{raw}""#)))
+                .expect_err("a value other than true or false is refused")
+                .to_string();
+            assert!(
+                text.contains(attr) && text.contains("cr1") && text.contains("true or false"),
+                "{attr}={raw:?}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn explicit_false_before_compounding_loads_the_same_grammar_as_no_attribute() {
+    let plain = load(&compound_xml("")).expect("loads");
+    let explicit = load(&compound_xml(
+        r#"inflectBeforeCompounding="false" deriveBeforeCompounding="false""#,
+    ))
+    .expect("loads");
+    crate::compile::test_support::assert_grammars_equal(&plain, &explicit);
 }

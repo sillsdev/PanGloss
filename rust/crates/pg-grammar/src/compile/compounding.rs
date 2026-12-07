@@ -139,15 +139,23 @@ fn apply_before_compounding(
     Ok(())
 }
 
-/// Until the engine honours `inflectBeforeCompounding` / `deriveBeforeCompounding` (divergence 143), a grammar that sets one is refused by name rather than parsed as if it were off.
+/// Until the engine honours the options (PanGloss #905, divergence 143), a grammar that sets one is refused by name rather than parsed as if it were off.
 pub(crate) fn refuse_before_compounding(rule: &CompoundingRuleDef) -> Result<(), GrammarError> {
-    if rule.inflect_before_compounding || rule.derive_before_compounding {
-        return Err(GrammarError::Semantic(format!(
-            "compound rule '{}' sets inflectBeforeCompounding/deriveBeforeCompounding (FieldWorks LT-22721), which this build does not honour yet",
-            rule.name.as_deref().unwrap_or(&rule.xml_id)
-        )));
+    let mut set = Vec::new();
+    if rule.inflect_before_compounding {
+        set.push("inflectBeforeCompounding (FieldWorks LT-22721)");
     }
-    Ok(())
+    if rule.derive_before_compounding {
+        set.push("deriveBeforeCompounding (proposal, sillsdev/machine#676)");
+    }
+    if set.is_empty() {
+        return Ok(());
+    }
+    Err(GrammarError::Semantic(format!(
+        "compound rule '{}' sets {}, which this build does not honour yet (#905, divergence 143)",
+        rule.name.as_deref().unwrap_or(&rule.xml_id),
+        set.join(" and ")
+    )))
 }
 
 fn head_nonhead_patterns(ctx: &Ctx) -> (Vec<Pattern>, Vec<Pattern>) {
