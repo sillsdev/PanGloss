@@ -1,1 +1,0 @@
-- A compound non-head root's stem name is now checked against the member's own features, not the inflected word's, so a left member's default allomorph is no longer excluded by the head's case (#884, sillsdev/machine#663).

@@ -5,6 +5,13 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.17
+
+Released 2026-12-07.
+
+- A compound non-head root's stem name is now checked against the member's own features, not the inflected word's, so a left member's default allomorph is no longer excluded by the head's case (#884, sillsdev/machine#663).
+- Parsing undoes a deletion rule that removes one segment as "any number of copies" at each gap, so roots such as `kaniia`, `ttti`, `iptt` (also without the rule that follows), `TUIIIIKI` and an allomorph that generates the word are found whatever other rules exist and at every `DeletionReapplications`; `--remove-redundant-deletion-unapplications=false` turns this and the pruning off (see `docs/deletion-unapplication.md`). A morphological rule matches a deletion star at most once, so a root and an affix do not share deleted copies at one place (sillsdev/machine#670).
+
 ## 0.39.16
 
 Released 2026-12-05.
