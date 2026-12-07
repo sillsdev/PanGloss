@@ -453,12 +453,12 @@ fn a_char_def_less_query_node_with_an_identity_takes_only_member_edges() {
     let query = [(NO_CHAR_DEF, vec![], false)];
     take_identity_refusals();
     assert_eq!(
-        t.search_segs_ident(&query, None, Some(&[Some(CdBits::from_ids([1]))])),
+        t.search_segs_ident(&query, None, Some(&[Some(CdBits::from_ids([1]))]), None),
         vec![(AllomorphId(1), LexEntryId(0))]
     );
     assert_eq!(take_identity_refusals(), 1);
     assert_eq!(
-        t.search_segs_ident(&query, None, Some(&[None])).len(),
+        t.search_segs_ident(&query, None, Some(&[None]), None).len(),
         2,
         "without an identity the node is a wildcard"
     );
@@ -486,7 +486,7 @@ fn prefix_ends_agree_with_searching_each_prefix() {
         assert_eq!(eligible.any(), !set.is_empty());
         for q in &queries {
             let ends = trie
-                .eligible_prefix_ends_segs(q, None, None, &eligible)
+                .eligible_prefix_ends_segs(q, None, None, None, &eligible)
                 .expect("no work cap in a unit test");
             assert_eq!(ends.len(), q.len() + 1);
             for k in 0..=q.len() {
@@ -561,6 +561,8 @@ fn prefix_roots_equal_searching_each_slice() {
                 }
             })
             .collect();
+        // A quarter of the optional segments are Kleene stars.
+        let iterative: Vec<bool> = query.iter().map(|q| q.2 && next(4) == 0).collect();
         // Half the rounds carry a char-def closure, and half carry per-segment identities as a featureless trie's query does.
         let closure: Option<Vec<CdBits>> = (next(2) == 0).then(|| {
             (0..13)
@@ -580,6 +582,7 @@ fn prefix_roots_equal_searching_each_slice() {
                 query.clone().into(),
                 closure.as_deref(),
                 idents.clone().map(Into::into),
+                iterative.clone().into(),
                 start,
             );
             // Ask for the ends out of order, each twice, as splits do.
@@ -593,6 +596,7 @@ fn prefix_roots_equal_searching_each_slice() {
                         &query[start..k],
                         closure.as_deref(),
                         idents.as_ref().map(|ids| &ids[start..k]),
+                        Some(&iterative[start..k]),
                     );
                     let searched_work = budget.used();
                     let (roots, work) = walk

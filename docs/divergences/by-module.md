@@ -11,6 +11,7 @@ See `README.md` for the full status table and the kind definitions.
 | FieldWorks `HCParser.cs` / `HCLoader.cs` / XAmple (never read `DoNotUseForParsing`) | 121 |
 | `AnalysisMorphologicalTransform.cs` (`HasDisagreeingCopies`, `TryGetSegmentCopies`, `CanAlign`) | 049 |
 | `AnalysisRewriteRule.cs`, `RewriteRuleSpec.cs` (`MatchSubrule`, `RedundantMatch`) | 140 |
+| `NarrowAnalysisRewriteRuleSpec.cs` (`Unapply`), `TraversalMethodBase.cs` (`Advance`) | 141 |
 | `AnalysisScope.cs` | 024, 045 |
 | `AnalysisStateKey.cs` | 024, 045 |
 | `FeatureValue.cs` / `SimpleFeatureValue.cs` (shared variable/negation machinery) | 026 |
@@ -51,6 +52,7 @@ See `README.md` for the full status table and the kind definitions.
 | `pg-rules/src/rewrite.rs` (`bind_or_check`, `resolve_bindings`) | 026 |
 | `pg-rules/src/rewrite.rs` (`width_matches`) | 020 |
 | `pg-rules/src/rewrite.rs` (`redundant_deletion_gap`, `ana_narrow_deletion`) | 140 |
+| `pg-rules/src/rewrite.rs` (`star_deletion`, `del_reapps`, `same_star`), `pg-fst/src/traverse.rs`, `pg-parse/src/root_trie.rs`, `overlay.rs` | 141 |
 | `pg-rules/src/rewrite.rs` (`pattern_defaults_ok`, synthesis target and environment matching) | 129 |
 | `pg-rules/src/morph.rs` (`generate_shape`, `ModifyFromInput` undo) | 128 |
 | `pg-rules/src/morph.rs` (`copy_agreement_refuses_match`, `copies_can_align`) | 049 |
@@ -69,7 +71,7 @@ See `README.md` for the full status table and the kind definitions.
 |---|---|
 | `pg-conformance-fixtures/src/tests.rs` (`a_morpher_block_the_harness_cannot_apply_is_refused`, `incomplete_replay_cannot_pass_as_an_expected_zero_analysis`) | 097 |
 | `parity_divergence_census.rs` | 028 |
-| `pg-parse/tests/deletion_unapplication_pruning.rs`; `pg-conformance-fixtures` `deletion-prune-optional-sites`, `deletion-later-insert-between` | 140 |
+| `pg-parse/tests/deletion_unapplication_pruning.rs`; `pg-conformance-fixtures` `deletion-prune-optional-sites`, `deletion-later-insert-between` | 140, 141 |
 | `pg-cli/src/grammar_health/tests.rs` (`grammar_health_reports_a_capped_wordform_and_compares_the_rest`, `stored_analysis_comparison_stops_at_its_work_budget_identically_at_every_thread_count`, `stored_analysis_comparison_reports_every_capped_wordform_at_every_thread_count`, `grammar_health_stored_analyses_flag_selects_the_comparison`) | 089 |
 | `pg-fst/tests/fst.rs`, `pg-fst/src/work/tests.rs`, `pg-rules/tests/stratum_gate.rs`, `pg-rules/src/word/tests.rs`, `pg-parse/src/root_trie/tests.rs`, `pg-parse/tests/work_cap_gate.rs` | 052 |
 | `pg-grammar/src/compile/tests.rs` membership and unconstrained wildcard regressions; `conformance/edge-cases/chained-output-feature-override-loss`; separate-lane `underdefined/07-featureless-phoneme`, `underdefined/12-featureless-rule-class` on `feat/xample-measure` | 076 |

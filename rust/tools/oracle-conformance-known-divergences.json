@@ -45,6 +45,30 @@
       "pangloss": "[\"B|aat\"]",
       "divergence": "134",
       "note": "hc.dll reports B twice for aat: the plain lookup of B and the blocked A+T, whose fresh B seed is not value-equal to the looked-up one. PanGloss deduplicates by WordKey and reports B once. The fixture is staged because the suite retired it at df2b0e7. Delete if PanGloss ever reports both or the staged row changes."
+    },
+    {
+      "fixture": "edge-cases/deletion-reapplications",
+      "word": "tuki",
+      "upstream": "[\"TUIIIKI|tuki\", \"TUIIKI|tuki\", \"TUKI|tuki\"]",
+      "pangloss": "[\"TUIIIIKI|tuki\", \"TUIIIKI|tuki\", \"TUIIKI|tuki\", \"TUKI|tuki\"]",
+      "divergence": "141",
+      "note": "hc.dll undoes `prHiatusI` (delete `i` after a high vowel) by putting back one `i` per place and pass, so the suite row (DelReapps 1) holds the three roots reached with at most three `i`s and lacks TUIIIIKI, which the grammar also generates as `tuki`. PanGloss puts back any number of `i`s, so it also reports TUIIIIKI, at every DelReapps. Delete when the suite row moves to the generation answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-reapplications",
+      "word": "tuki",
+      "upstream": "[\"TUKI|tuki\"]",
+      "pangloss": "[\"TUIIIIKI|tuki\", \"TUIIIKI|tuki\", \"TUIIKI|tuki\", \"TUKI|tuki\"]",
+      "divergence": "141",
+      "note": "The same at DelReapps 0 (variant del-reapps-zero): hc.dll finds only TUKI; PanGloss finds all four roots, which the grammar generates as `tuki`. Delete when the suite row moves to the generation answer."
+    },
+    {
+      "fixture": "edge-cases/lexical-lookup-sibling-allomorphs",
+      "word": "bu",
+      "upstream": "[]",
+      "pangloss": "[\"BU|bu\"]",
+      "divergence": "141",
+      "note": "BU's allomorph `buii` generates `bu` (`i` after `u` deletes), but hc.dll puts back one `i` and matches only `bui`, so the suite row (expect_fail) has no parse. PanGloss puts back any number of `i`s and finds BU. Delete when the suite row moves to the generation answer."
     }
   ]
 }

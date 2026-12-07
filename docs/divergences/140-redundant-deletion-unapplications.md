@@ -1,7 +1,7 @@
 # 140: PanGloss drops the readings that need an accidental second deletion unapplication; Machine has not merged the same pruning yet
 
 Kind: behavioural (a speedup that removes quirk readings; the C# change is sillsdev/machine#655, a draft).
-Status: temporary: remove when sillsdev/machine#655 merges and the oracle pin moves past it. Then delete this entry; the flag stays. Upstream: sillsdev/machine#655 (head a7ee83fd, draft), PanGloss #874. Owner decision 2026-12-04: on by default, with a setting to turn it off.
+Status: superseded in effect by [141](141-deletion-star.md): with the star the pruning is exact and drops no reading (the readings listed below are found again). Kept because the pruning stays and its Machine PR is still open. Original status: temporary: remove when sillsdev/machine#655 merges and the oracle pin moves past it. Then delete this entry; the flag stays. Upstream: sillsdev/machine#655 (head a7ee83fd, draft), PanGloss #874. Owner decision 2026-12-04: on by default, with a setting to turn it off.
 
 ## Decision
 
