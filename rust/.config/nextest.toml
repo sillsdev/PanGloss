@@ -63,7 +63,7 @@ priority = 100
 # CI's cascade/screen job (the job id stays `fst`): the `ci` profile minus the pg-cli tests the default job already runs.
 # The job builds pg-cli with `--features pg-cli/foma-tools`, so every pg-cli test the default job runs (same names)
 # also exists there; each such test runs in exactly one job. What stays is the pg-cli tests that exist only with
-# that feature: `pangloss screen` (screen_cli, screen_query_cli, screen_affected_mutation, screen_cmd, screen_query).
+# that feature: `pangloss screen` (screen_cli, screen_query_cli, screen_queries_schema, screen_affected_mutation, screen_cmd, screen_query).
 #
 # The compiled foma proposer is quarantined (docs/adr/0019-quarantine-the-compiled-foma-proposer.md). Its tests are
 # compiled out by the off-by-default `old-fst` feature, not filtered out here, so this job neither builds nor runs
@@ -80,7 +80,7 @@ fail-fast = false
 failure-output = "immediate-final"
 final-status-level = "skip"
 default-filter = """
-not package(pg-cli) | (package(pg-cli) & test(/^(screen_affected_mutation|screen_cli|screen_query_cli|screen_cmd|screen_query)::/))
+not package(pg-cli) | (package(pg-cli) & test(/^(screen_affected_mutation|screen_cli|screen_query_cli|screen_queries_schema|screen_cmd|screen_query)::/))
 """
 
 [profile.ci-fst.junit]

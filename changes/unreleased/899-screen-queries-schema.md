@@ -1,0 +1,1 @@
+- `docs/pangloss-screen-queries.schema.json` is the JSON Schema of the `pangloss screen --query` file, with `kind` left open, and a test keeps it equal to the parser's accept/reject set (#899).

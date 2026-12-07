@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sil.org/pangloss/schemas/pangloss-screen-queries.schema.json",
+  "title": "PanGloss screen queries file",
+  "description": "Version 1 input of `pangloss screen --query`. See docs/formats/screen.md, \"Queries\". The schema cannot express that query names are unique, which the command still enforces as `bad_request`. `kind` is deliberately open: an unknown kind is answered `mark.unknown-kind`, never refused, so a new kind needs no schema change.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "schemaVersion", "queries"],
+  "properties": {
+    "schema": {
+      "const": "pangloss.screen-queries"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "queries": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Named queries, answered one after another. Names must be unique (not checked by this schema).",
+      "items": {
+        "$ref": "#/$defs/query"
+      }
+    }
+  },
+  "$defs": {
+    "query": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "objects"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Unique, with at least one non-whitespace character."
+        },
+        "objects": {
+          "type": "array",
+          "minItems": 1,
+          "description": "The objects of the query, ORed.",
+          "items": {
+            "$ref": "#/$defs/object"
+          }
+        }
+      }
+    },
+    "object": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Open: `root`, `affix`, `compound-rule`, `compound-default`, `phon-rule`, `natural-class`, `environment`, `feature` and any other string, which is answered `mark.unknown-kind`."
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mayBeAbsent": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "if": {
+        "required": ["kind"],
+        "properties": {
+          "kind": {
+            "enum": ["root", "affix", "compound-rule", "phon-rule", "natural-class", "environment", "feature"]
+          }
+        }
+      },
+      "then": {
+        "required": ["id"]
+      }
+    }
+  }
+}
