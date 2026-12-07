@@ -5,6 +5,20 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.19
+
+Released 2026-12-07.
+
+- A compound rule can now carry two options, `inflectBeforeCompounding` (FieldWorks LT-22721) and `deriveBeforeCompounding` (our proposal, sillsdev/machine#676) (HC XML attributes; snapshot `parserParameters.compoundRuleBeforeCompounding`), both off by default. This release only reads and carries them: a grammar that sets one is refused by name, and every grammar that does not is unchanged. The engine support, so a compound whose non-head carries a class prefix parses as in XAmple, follows (#905, divergence 143). **Motif sees:** a new optional snapshot key; `export-hc-xml` refuses a snapshot that sets it.
+- `pangloss serve` answers `parse` through the new `pg-service` core (#909, slice 1 of #908).
+  - `ready` gains `engine` (`version`, `build`), `capabilities` (the ops this server answers) and `limits` (the per-word ceilings the flags set); a `parse` result gains `op`.
+  - A request may carry `schemaVersion`; a number greater than the server's is `unsupported_version`.
+  - An unknown field in a `parse` request is now `bad_request` and names the field; before, it was ignored. A mistyped field's message now names it by path.
+  - The request and response shapes are published as `docs/formats/pangloss-service.schema.json`, generated from the Rust types, with TypeScript types in `packages/service-types`. `schemaVersion` stays 4.
+  - Every morph span and unattributed run in `morphSpans` (serve and `batch --analyses --morph-spans`) gains `wordRange`: the half-open UTF-16 range of the request's word, `null` when the surface is not its NFD lowercase.
+  - `status` gains `CANCELLED`: the caller cancelled before the word started and nothing was parsed.
+- `explain` no longer panics when a variant's main entry has only abstract stem allomorphs; the variant now parses as FieldWorks' `LoadLexEntryOfVariant` does (#926). The selection-recorder invariant failure is now a grammar error naming the entry, so bad data cannot panic `explain`. **Motif sees:** `explain` succeeds on such projects, and a bookkeeping failure surfaces as an error naming the entry.
+
 ## 0.39.18
 
 Released 2026-12-07.
