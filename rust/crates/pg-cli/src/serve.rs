@@ -366,8 +366,37 @@ fn handle_line(ctx: &Context, line: &str) -> (Value, bool) {
                     )
                 }
             };
+            let analyses = match bool_field(object, "analyses") {
+                Ok(b) => b,
+                Err(response) => return (response(&id), false),
+            };
+            let morph_spans = match bool_field(object, "morphSpans") {
+                Ok(b) => b,
+                Err(response) => return (response(&id), false),
+            };
+            if morph_spans && !analyses {
+                return (
+                    error_response(
+                        &id,
+                        "bad_request",
+                        "\"morphSpans\" requires \"analyses\": true",
+                    ),
+                    false,
+                );
+            }
+            if analyses && (details || rule_trace || rule_costs.is_some()) {
+                return (
+                    error_response(
+                        &id,
+                        "bad_request",
+                        "\"analyses\" cannot be combined with \"traceDetails\", \"ruleTrace\" or \"ruleCosts\"",
+                    ),
+                    false,
+                );
+            }
+            let readings = analyses.then_some(morph_spans);
             let outcome = catch_unwind(AssertUnwindSafe(|| {
-                parse_word(ctx, word, details, rule_trace, rule_costs)
+                parse_word(ctx, word, details, rule_trace, rule_costs, readings)
             }));
             let response = match outcome {
                 Ok(Ok(served)) => {
@@ -382,6 +411,10 @@ fn handle_line(ctx: &Context, line: &str) -> (Value, bool) {
                     });
                     if let Some(costs) = served.rule_costs {
                         r["ruleCosts"] = costs;
+                    }
+                    if let Some((analyses, unavailable)) = served.readings {
+                        r["analyses"] = analyses;
+                        r["unavailable"] = unavailable;
                     }
                     if ctx.timing {
                         r["timing"] =
@@ -442,15 +475,35 @@ struct Served {
     work_steps: usize,
     /// The `ruleCosts` object, present only when the request asked for it.
     rule_costs: Option<Value>,
+    /// The `analyses` and `unavailable` members of a `batch --analyses` row, present only when the request asked for `analyses`.
+    readings: Option<(Value, Value)>,
     parse_ms: u64,
     render_ms: u64,
+}
+
+/// An optional boolean request field: `false` when absent, else the value, or the `bad_request` response builder.
+fn bool_field(
+    object: &Map<String, Value>,
+    name: &'static str,
+) -> Result<bool, impl FnOnce(&Value) -> Value> {
+    match object.get(name) {
+        None => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => Err(move |id: &Value| {
+            error_response(id, "bad_request", &format!("\"{name}\" must be a boolean"))
+        }),
+    }
 }
 
 /// The `interfaces.serveOps.parse` capability object.
 pub(crate) fn describe_parse() -> Value {
     json!({
         // Hand-kept; describe_declares_the_parse_request_fields pins ruleTrace and traceDetails.
-        "request": ["id", "op", "word", "traceDetails", "ruleTrace", "ruleCosts"],
+        "request": ["id", "op", "word", "traceDetails", "ruleTrace", "ruleCosts", "analyses", "morphSpans"],
+        "defaultAnalyses": false,
+        "defaultMorphSpans": false,
+        "analyses": "true adds top-level analyses and unavailable members: the readings of a pangloss.parse-analysis row (docs/parse-analysis-format.md), the same values pangloss batch --analyses writes for the word, with no trace tree built. It cannot be combined with traceDetails, ruleTrace or ruleCosts",
+        "morphSpans": "true, only with analyses, adds each reading's morphSpans exactly as pangloss batch --analyses --morph-spans writes it (null where no sound span exists, with a typed reason per morph)",
         "defaultTraceDetails": false,
         "defaultRuleTrace": false,
         "defaultRuleCosts": false,
@@ -466,6 +519,7 @@ fn parse_word(
     details: bool,
     rule_trace: bool,
     rule_costs: Option<usize>,
+    readings: Option<bool>,
 ) -> Result<Served, (&'static str, String)> {
     let render_err = |e: String| ("render_failed", e);
     if details {
@@ -497,9 +551,13 @@ fn parse_word(
             guessed: outcome.guessed,
             work_steps: outcome.work_steps,
             rule_costs: None,
+            readings: None,
             parse_ms,
             render_ms,
         });
+    }
+    if let Some(morph_spans) = readings {
+        return parse_word_readings(ctx, word, morph_spans);
     }
     let sink = pg_rules::trace::TreeTraceSink::new();
     let started = Instant::now();
@@ -538,6 +596,49 @@ fn parse_word(
         guessed: outcome.guessed,
         work_steps: outcome.work_steps,
         rule_costs,
+        readings: None,
+        parse_ms,
+        render_ms: render_started.elapsed().as_millis() as u64,
+    })
+}
+
+/// An untraced parse that also projects each reading as `batch --analyses` does, through the batch row writer's own `projected_analyses`; `morph_spans` adds the spans `batch --morph-spans` writes. `result` is the plain signature text.
+fn parse_word_readings(
+    ctx: &Context,
+    word: &str,
+    morph_spans: bool,
+) -> Result<Served, (&'static str, String)> {
+    let started = Instant::now();
+    let opts = ctx.opts.with_morph_spans(morph_spans);
+    let (outcome, reports) = ctx.morpher.parse_word_reports(word, &opts);
+    let parse_ms = started.elapsed().as_millis() as u64;
+    let render_started = Instant::now();
+    let row_reports = crate::RowReports {
+        reports: &reports,
+        morph_spans,
+        rules: None,
+    };
+    let (analyses, unavailable) = crate::projected_analyses(
+        &outcome,
+        ctx.grammar,
+        morph_spans.then_some(&row_reports),
+        false,
+    );
+    let render_err = |e: serde_json::Error| ("render_failed", e.to_string());
+    let analyses = serde_json::to_value(analyses).map_err(render_err)?;
+    let unavailable = serde_json::to_value(unavailable).map_err(render_err)?;
+    let mut stdout = format!("{}\t{}\n", word, outcome.signature());
+    if ctx.guess {
+        stdout.push_str(&format!("guessed:\t{}\n", outcome.guessed));
+    }
+    Ok(Served {
+        result: Value::String(stdout),
+        exit_code: 0,
+        status: crate::outcome_status(&outcome),
+        guessed: outcome.guessed,
+        work_steps: outcome.work_steps,
+        rule_costs: None,
+        readings: Some((analyses, unavailable)),
         parse_ms,
         render_ms: render_started.elapsed().as_millis() as u64,
     })

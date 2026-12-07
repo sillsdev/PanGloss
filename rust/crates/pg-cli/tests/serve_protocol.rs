@@ -320,6 +320,8 @@ fn describe_declares_the_parse_request_fields() {
         .filter_map(Value::as_str)
         .collect();
     assert!(fields.contains(&"ruleTrace") && fields.contains(&"traceDetails"));
+    assert!(fields.contains(&"analyses") && fields.contains(&"morphSpans"));
+    assert_eq!(parse["defaultAnalyses"], false, "{parse}");
 }
 
 #[test]
@@ -603,4 +605,112 @@ fn result_status_distinguishes_work_limit_from_timeout_in_both_modes() {
         }
         assert!(server.finish().success());
     }
+}
+
+fn circumfix_project() -> String {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../pg-parse/tests/data/adhoc-prohibition-circumfix-pairings/project.fwdata")
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The `analyses` and `unavailable` members of each `batch --analyses` row for `words`, as JSON text per word.
+fn batch_readings(project: &str, words: &[&str], extra: &[&str]) -> Vec<(String, String)> {
+    let dir = crate::scratch_support::root().join(format!(
+        "pg-serve-readings-{}-{}",
+        std::process::id(),
+        extra.len()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let list = dir.join("w.txt");
+    let tsv = dir.join("o.tsv");
+    let sidecar = dir.join("a.jsonl");
+    std::fs::write(&list, words.join("\n") + "\n").unwrap();
+    let status = Command::new(BIN)
+        .args(["batch", project])
+        .arg(&list)
+        .arg("--out")
+        .arg(&tsv)
+        .arg("--analyses")
+        .arg(&sidecar)
+        .args(extra)
+        .output()
+        .unwrap()
+        .status;
+    assert!(status.success());
+    let rows: Vec<(String, String)> = std::fs::read_to_string(&sidecar)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let row: Value = serde_json::from_str(line).unwrap();
+            (row["analyses"].to_string(), row["unavailable"].to_string())
+        })
+        .collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    rows
+}
+
+/// `analyses:true` (with and without `morphSpans`) gives, per word, the bytes `batch --analyses` (and `--morph-spans`) write; false or absent fields keep the plain response.
+#[test]
+fn analyses_and_morph_spans_equal_the_batch_rows() {
+    let project = circumfix_project();
+    let words = ["tagaka", "togaki", "xqzzkt"];
+    let (mut server, _) = Server::start(&project, &[]);
+    for (spans, extra) in [(false, &[][..]), (true, &["--morph-spans"][..])] {
+        let batch = batch_readings(&project, &words, extra);
+        let mut readings = 0;
+        for (word, (analyses, unavailable)) in words.iter().zip(&batch) {
+            let mut request = json!({"id": "a", "op": "parse", "word": word, "analyses": true});
+            if spans {
+                request["morphSpans"] = json!(true);
+            }
+            let r = server.ask(request);
+            assert_eq!(r["type"], "result", "{word}: {r}");
+            assert_eq!(&r["analyses"].to_string(), analyses, "{word}: {r}");
+            assert_eq!(&r["unavailable"].to_string(), unavailable, "{word}: {r}");
+            readings += r["analyses"].as_array().unwrap().len();
+            for reading in r["analyses"].as_array().unwrap() {
+                assert_eq!(reading.get("morphSpans").is_some(), spans, "{reading}");
+            }
+            let (cold, _) = cold_raw(&project, word, false, &[]);
+            let head = format!("{}\n", cold.lines().next().unwrap());
+            assert_eq!(r["result"], Value::String(head), "{word}: {r}");
+        }
+        assert!(readings > 0, "the words must have readings to compare");
+    }
+    for word in words {
+        let plain = server.parse("p", word, false);
+        for request in [
+            json!({"id": "p", "op": "parse", "word": word, "analyses": false, "morphSpans": false}),
+            json!({"id": "p", "op": "parse", "word": word, "unknownField": true}),
+        ] {
+            let r = server.ask(request);
+            assert_eq!(r, plain, "{word}");
+            assert!(r.get("analyses").is_none() && r.get("unavailable").is_none());
+        }
+    }
+    assert!(server.finish().success());
+}
+
+#[test]
+fn analyses_requests_that_cannot_be_answered_are_refused() {
+    let project = circumfix_project();
+    let (mut server, _) = Server::start(&project, &[]);
+    for extra in [
+        json!({"morphSpans": true}),
+        json!({"analyses": 1}),
+        json!({"analyses": true, "morphSpans": "yes"}),
+        json!({"analyses": true, "traceDetails": true}),
+        json!({"analyses": true, "ruleTrace": true}),
+        json!({"analyses": true, "ruleCosts": true}),
+    ] {
+        let mut request = json!({"id": "x", "op": "parse", "word": "tagaka"});
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let r = server.ask(request);
+        assert_eq!(r["code"], "bad_request", "{extra}: {r}");
+    }
+    assert!(server.finish().success());
 }
