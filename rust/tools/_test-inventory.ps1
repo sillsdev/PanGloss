@@ -77,6 +77,7 @@ function Get-TestSourceCrateSpecs {
             'candidate_filter_fixture_weight.rs'
             'candidate_filter_model_check.rs'
             'candidate_filter_shadow_gate.rs'
+            'before_compounding_refusal.rs'
             'cascade_admission_census.rs'
             'cascade_env_witness_gate.rs'
             'cascade_fuzz_gate.rs'

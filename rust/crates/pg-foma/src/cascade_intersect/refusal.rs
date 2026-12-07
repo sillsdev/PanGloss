@@ -22,6 +22,7 @@ pub mod construct {
     pub const UNBOUNDED_TRUNCATION: &str = "unbounded truncation";
     pub const REORDERED_UNBOUNDED: &str = "reordered unbounded parts";
     pub const ROOT_CLASS_NODE: &str = "root natural-class node";
+    pub const BEFORE_COMPOUNDING: &str = "before-compounding compound-rule option";
     // Outside W5's feature set, not refused for good: later work items build these.
     pub const PHONOLOGY: &str = "phonology rules";
     pub const INTERIOR: &str = "interior affix allomorph";
@@ -127,6 +128,21 @@ pub fn check_all(g: &Grammar, supplied_roots: bool) -> Vec<Refusal> {
     }
     for (i, rule) in g.mrules.iter().enumerate() {
         if let MorphRuleDef::Compounding(c) = rule {
+            // The cascade's non-heads are bare lexical entries, so a rule that lets its non-head carry affixes (#905) would be answered "no" for words HC parses.
+            for (set, option) in [
+                (c.inflect_before_compounding, "inflectBeforeCompounding"),
+                (c.derive_before_compounding, "deriveBeforeCompounding"),
+            ] {
+                if set {
+                    out.push(Refusal::new(
+                        construct::BEFORE_COMPOUNDING,
+                        format!(
+                            "compounding rule {} sets {option}; its non-head may carry affixes, which this backend does not model",
+                            rule_label(rule, i)
+                        ),
+                    ));
+                }
+            }
             for (k, sub) in c.subrules.iter().enumerate() {
                 if let Err(why) = classify_subrule(sub) {
                     out.push(Refusal::new(

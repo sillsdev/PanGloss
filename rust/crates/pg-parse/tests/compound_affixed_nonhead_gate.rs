@@ -125,6 +125,64 @@ fn a_template_whose_required_part_of_speech_the_non_head_lacks_does_not_apply() 
 }
 
 #[test]
+fn the_rules_non_head_productivity_restriction_applies_to_an_affixed_non_head_too() {
+    // Only a non-head with mB may follow: bare `tum` (classA) is refused, so an affixed `tum` is as well; `sop` (classB) passes either way.
+    let xml = grammar_xml(
+        "grammar.xml",
+        &format!(r#"{INFLECT} nonHeadProdRestrictionsMprFeatures="mB""#),
+    );
+    let g = load(&xml).expect("load");
+    let m = Morpher::new(&g, usize::MAX);
+    assert_eq!(parse(&m, "mkal-tum"), "-");
+    assert_eq!(
+        parse(&m, "mkal-mtum"),
+        "-",
+        "an affix must not launder a refused root"
+    );
+    assert_ne!(parse(&m, "mkal-sop"), "-");
+    assert_ne!(parse(&m, "mkal-nsop"), "-");
+}
+
+#[test]
+fn one_template_must_satisfy_both_the_slots_and_the_part_of_speech() {
+    // CmpN (posN) needs slot rq filled; CmpX (posX) has no such slot but needs a posX word. No single template takes `mtum` (posN, rq unfilled), so the candidate is refused although each template passes one of the two tests.
+    let both = load(&grammar_xml("grammar-template-tie.xml", INFLECT)).expect("load");
+    let both = Morpher::new(&both, usize::MAX);
+    assert_eq!(parse(&both, "mkal-mtum"), "-");
+    // With CmpX gone the answer is the same, so CmpX changed nothing.
+    let xml = grammar_xml("grammar-template-tie.xml", INFLECT);
+    let start = xml
+        .find("<AffixTemplate requiredPartsOfSpeech=\"posX\"")
+        .unwrap();
+    let end = start + xml[start..].find("</AffixTemplate>").unwrap() + "</AffixTemplate>".len();
+    let only_n = load(&format!("{}{}", &xml[..start], &xml[end..])).expect("load");
+    let only_n = Morpher::new(&only_n, usize::MAX);
+    assert_eq!(parse(&only_n, "mkal-mtum"), "-");
+    // Filling the required slot satisfies CmpN, so the same grammar does parse a non-head that does.
+    assert_ne!(parse(&both, "mkal-smtum"), "-");
+}
+
+#[test]
+fn a_null_affix_does_not_make_a_fully_parsed_word_report_capped() {
+    let g = load(&grammar_xml("grammar-null-affix.xml", INFLECT)).expect("load");
+    let m = Morpher::new(&g, usize::MAX);
+    let out = m.parse_word_opts("mkal-mtum", &ParseOptions::default());
+    assert!(!out.analyses.is_empty());
+    assert!(
+        !out.capped,
+        "two optional null slots reach the same root, which is no loss"
+    );
+}
+
+#[test]
+fn a_bare_root_of_the_same_shape_does_not_hide_the_affixed_reading() {
+    // Homophone fixture: `mtum` is both a posV root and an affixed posN root; both readings must be reported.
+    let g = load(&grammar_xml("grammar-homophone.xml", INFLECT)).expect("load");
+    let m = Morpher::new(&g, usize::MAX);
+    assert_ne!(parse(&m, "mkal-mtum"), "-");
+}
+
+#[test]
 fn an_option_gates_only_its_own_kind_of_affix() {
     let infl_only = load(&grammar_xml("grammar-derive.xml", INFLECT)).expect("load");
     let derive_only = load(&grammar_xml("grammar-derive.xml", DERIVE)).expect("load");

@@ -20,11 +20,15 @@ use std::cell::Cell;
 
 use pg_grammar_model::model::{
     CompoundingRuleDef, Grammar, LexEntryDef, MRuleId, MorphRuleDef, RootAllomorphDef, StratumId,
+    TemplateId,
 };
 use pg_shape::Shape;
 use rustc_hash::FxHashSet as HashSet;
 
-use super::{analyze_stats, lexicon_non_head_word};
+use super::{
+    analyze_cached, analyze_stats, compound_gate, lexicon_non_head_word, observed_syn_unifiable,
+};
+use crate::cache::RuleCache;
 use crate::stratum::NonHeadRootFilter;
 use crate::word::{ResolvedRoot, Word, WordKey};
 
@@ -45,10 +49,26 @@ pub(crate) fn rule_takes_affixed_non_head(rule: &CompoundingRuleDef) -> bool {
     rule.inflect_before_compounding || rule.derive_before_compounding
 }
 
-/// The rules `rule`'s options let a non-head of `stratum` take, with the non-final templates whose slots hold the inflectional ones.
-struct Allowed {
+/// The rule cache and the compounding rule's id in it: the compiled matchers the pass reuses and the plan built with them.
+#[derive(Clone, Copy)]
+pub(crate) struct Ctx<'a> {
+    pub(crate) cache: &'a RuleCache,
+    pub(crate) mrid: MRuleId,
+}
+
+/// The rules `rule`'s options let a non-head of one stratum take: the derivational rules, and the slot rules of its non-final templates.
+pub(crate) struct Allowed {
     derivational: Vec<MRuleId>,
     inflectional: Vec<MRuleId>,
+}
+
+/// One `Allowed` per stratum, worked out once when the rule cache is built; `None` for a rule that sets neither option.
+pub(crate) fn build_plans(g: &Grammar, rule: &CompoundingRuleDef) -> Option<Vec<Allowed>> {
+    rule_takes_affixed_non_head(rule).then(|| {
+        (0..g.strata.len())
+            .map(|i| allowed(g, rule, StratumId(i as u8)))
+            .collect()
+    })
 }
 
 fn allowed(g: &Grammar, rule: &CompoundingRuleDef, stratum: StratumId) -> Allowed {
@@ -80,63 +100,69 @@ fn allowed(g: &Grammar, rule: &CompoundingRuleDef, stratum: StratumId) -> Allowe
     }
 }
 
-/// One template accepts the inflectional rules of `outer_to_inner` (a trail, outermost first): every one sits in a slot of it, the slots rise in the order synthesis applies them, and no required slot is left empty.
-fn one_template_accepts(g: &Grammar, stratum: StratumId, inflectional: &[MRuleId]) -> bool {
-    if inflectional.is_empty() {
-        return true;
-    }
-    // Synthesis applies the innermost unapplication first, so the slots must rise along the reversed trail.
-    let synthesis_order: Vec<MRuleId> = inflectional.iter().rev().copied().collect();
-    g.strata[stratum.0 as usize].templates.iter().any(|&tid| {
-        let template = &g.templates[tid.0 as usize];
-        if template.is_final {
-            return false;
-        }
-        let slots_of = |id: MRuleId| -> Vec<usize> {
-            template
-                .slots
-                .iter()
-                .enumerate()
-                .filter(|(_, slot)| slot.rules.contains(&id))
-                .map(|(i, _)| i)
-                .collect()
-        };
-        let options: Vec<Vec<usize>> = synthesis_order.iter().map(|&id| slots_of(id)).collect();
-        if options.iter().any(Vec::is_empty) {
-            return false;
-        }
-        // A required slot nothing fills would leave the template unsatisfied in synthesis, so the filled slots must cover them.
-        let mut cover = |chosen: &[usize]| {
-            template
-                .slots
-                .iter()
-                .enumerate()
-                .all(|(i, slot)| slot.optional || chosen.contains(&i))
-        };
-        fn any_cover(
-            options: &[Vec<usize>],
-            at: usize,
-            floor: Option<usize>,
-            chosen: &mut Vec<usize>,
-            cover: &mut dyn FnMut(&[usize]) -> bool,
-        ) -> bool {
-            let Some(slots) = options.get(at) else {
-                return cover(chosen);
-            };
-            for &slot in slots {
-                if floor.is_some_and(|f| slot <= f) {
-                    continue;
-                }
-                chosen.push(slot);
-                if any_cover(options, at + 1, Some(slot), chosen, cover) {
-                    return true;
-                }
-                chosen.pop();
+/// The non-final templates of `stratum` that take `synthesis_order` (the inflectional rules of one reading, innermost first): every rule sits in a slot of the template, the slots rise in the order synthesis applies them, and no required slot is left empty. Empty when no template does; every rule fits "no template" when there are none.
+pub(crate) fn fitting_templates(
+    g: &Grammar,
+    stratum: StratumId,
+    synthesis_order: &[MRuleId],
+) -> Vec<TemplateId> {
+    g.strata[stratum.0 as usize]
+        .templates
+        .iter()
+        .copied()
+        .filter(|&tid| {
+            let template = &g.templates[tid.0 as usize];
+            if template.is_final {
+                return false;
             }
-            false
-        }
-        any_cover(&options, 0, None, &mut Vec::new(), &mut cover)
-    })
+            let options: Vec<Vec<usize>> = synthesis_order
+                .iter()
+                .map(|&id| {
+                    template
+                        .slots
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, slot)| slot.rules.contains(&id))
+                        .map(|(i, _)| i)
+                        .collect()
+                })
+                .collect();
+            if options.iter().any(Vec::is_empty) {
+                return false;
+            }
+            // A required slot nothing fills would leave the template unsatisfied in synthesis, so the filled slots must cover them.
+            let covers = |chosen: &[usize]| {
+                template
+                    .slots
+                    .iter()
+                    .enumerate()
+                    .all(|(i, slot)| slot.optional || chosen.contains(&i))
+            };
+            fn any_cover(
+                options: &[Vec<usize>],
+                at: usize,
+                floor: Option<usize>,
+                chosen: &mut Vec<usize>,
+                covers: &dyn Fn(&[usize]) -> bool,
+            ) -> bool {
+                let Some(slots) = options.get(at) else {
+                    return covers(chosen);
+                };
+                for &slot in slots {
+                    if floor.is_some_and(|f| slot <= f) {
+                        continue;
+                    }
+                    chosen.push(slot);
+                    if any_cover(options, at + 1, Some(slot), chosen, covers) {
+                        return true;
+                    }
+                    chosen.pop();
+                }
+                false
+            }
+            any_cover(&options, 0, None, &mut Vec::new(), &covers)
+        })
+        .collect()
 }
 
 /// Whether the inflectional rules `w` unapplied sit in one non-final template in slot order with its required slots filled.
@@ -148,7 +174,28 @@ fn template_order_holds(g: &Grammar, stratum: StratumId, allowed: &Allowed, w: &
         .flatten()
         .filter(|id| allowed.inflectional.contains(id))
         .collect();
-    one_template_accepts(g, stratum, &inflectional)
+    // Synthesis applies the innermost unapplication first, so the slots must rise along the reversed trail.
+    let synthesis_order: Vec<MRuleId> = inflectional.iter().rev().copied().collect();
+    synthesis_order.is_empty() || !fitting_templates(g, stratum, &synthesis_order).is_empty()
+}
+
+/// Whether ONE non-final template takes everything `member`'s trail holds of inflection: its slots and required slots (`fitting_templates`) and its own required syntactic features (its part of speech) against `member` as it stands where the template begins. Both tests are of the same template, so a part of speech one template needs cannot be satisfied by another's slots.
+pub(crate) fn template_admits(g: &Grammar, stratum: StratumId, member: &Word) -> bool {
+    let synthesis_order: Vec<MRuleId> = (0..=member.mrule_app_index.max(-1))
+        .rev()
+        .filter_map(|i| member.trail.rule(i as usize).flatten())
+        .filter(|id| {
+            matches!(&g.mrules[id.0 as usize], MorphRuleDef::AffixProcess(def) if def.is_template_rule)
+        })
+        .collect();
+    fitting_templates(g, stratum, &synthesis_order)
+        .into_iter()
+        .any(|tid| {
+            let required = g
+                .fs_interner
+                .get(g.templates[tid.0 as usize].required_syn_fs);
+            pg_featstruct::is_unifiable(&member.syn_fs, required)
+        })
 }
 
 /// A non-head word for root allomorph `allo` of `entry`, carrying the unapplied rules of `analysed` as its own trail, ready for `guided_synth` to replay.
@@ -172,6 +219,7 @@ fn non_head_with_trail(
 /// The unapplications of one level: every allowed rule applied to every word of `frontier`.
 fn unapply_level(
     g: &Grammar,
+    ctx: Option<Ctx<'_>>,
     frontier: &[Word],
     allowed: &Allowed,
     seen: &mut HashSet<WordKey>,
@@ -186,7 +234,15 @@ fn unapply_level(
             if w.trail.count_of(id) >= u32::from(def.max_apps()) {
                 continue;
             }
-            for mut o in analyze_stats(g, w, def, None, false) {
+            // The cached path reuses the matchers compiled when the rule cache was built; the uncached one recompiles them per call.
+            let unapplied = match ctx {
+                Some(Ctx { cache, .. }) => analyze_cached(g, id, w, def, cache, None, false, None),
+                None => analyze_stats(g, w, def, None, false),
+            };
+            for mut o in unapplied {
+                if !pg_fst::work::consume() {
+                    return None;
+                }
                 let selected = o.analysis_allomorph.take();
                 o.trail.push(Some(id), selected);
                 o.mrule_app_index = o.trail.len() as i32 - 1;
@@ -199,52 +255,74 @@ fn unapply_level(
     Some(next)
 }
 
-/// Each root `filter` finds for `w`'s shape, as a non-head word carrying `w`'s trail; whether there was one.
+/// Each root `filter` finds for `w`'s shape that the rule keeps (its non-head productivity restriction and required features, as for a bare root), as a non-head word carrying `w`'s trail. Returns the kept roots' allomorphs.
 fn readings_of(
     g: &Grammar,
+    rule: &CompoundingRuleDef,
     stratum: StratumId,
     w: &Word,
     filter: NonHeadRootFilter,
     out: &mut Vec<Word>,
-) -> bool {
-    let mut found_any = false;
+) -> Vec<pg_grammar_model::model::AllomorphId> {
+    let mut kept = Vec::new();
     for root in filter.search(stratum, &w.shape, None) {
         let ResolvedRoot::Grammar(allo_id, le_id) = root else {
             continue;
         };
         let entry = &g.entries[le_id.0 as usize];
+        if !observed_syn_unifiable(
+            g,
+            None,
+            rule.non_head_required_syn_fs,
+            g.fs_interner.get(entry.syn_fs),
+        ) || !compound_gate(None, &rule.non_head_prod_restrictions_mpr, &entry.mpr)
+        {
+            continue;
+        }
         let Some(allo) = entry.allomorphs.iter().find(|a| a.id == allo_id) else {
             continue;
         };
-        found_any = true;
+        kept.push(allo_id);
         out.push(non_head_with_trail(g, entry, allo_id, allo, w));
     }
-    found_any
+    kept
 }
 
-/// The non-head words `rule` lets the split `nh_shape` have beyond a bare root: root readings of shapes reached by 1 to `MAX_AFFIXES` unapplications. Empty when none. Notes the word as capped when a further unapplication would still have found a root.
+/// The non-head words `rule` lets the split `nh_shape` have beyond a bare root: root readings of shapes reached by 1 to `MAX_AFFIXES` unapplications. Empty when none. Notes the word as capped when a further unapplication would still have found a root that the shallower ones had not.
 pub(super) fn resolve_affixed_non_head(
     g: &Grammar,
     rule: &CompoundingRuleDef,
+    ctx: Option<Ctx<'_>>,
     stratum: StratumId,
     nh_shape: &Shape,
     filter: NonHeadRootFilter,
 ) -> Vec<Word> {
     ENTRIES.with(|c| c.set(c.get() + 1));
-    let allowed = allowed(g, rule, stratum);
+    let built;
+    let allowed = match ctx
+        .and_then(|c| c.cache.compound(c.mrid).affixed.as_deref())
+        .and_then(|plans| plans.get(stratum.0 as usize))
+    {
+        Some(plan) => plan,
+        None => {
+            built = allowed(g, rule, stratum);
+            &built
+        }
+    };
     if allowed.derivational.is_empty() && allowed.inflectional.is_empty() {
         return Vec::new();
     }
     let mut out = Vec::new();
+    let mut found_roots = Vec::new();
     let mut seen: HashSet<WordKey> = HashSet::default();
     let mut frontier = vec![Word::new(nh_shape.clone(), stratum)];
     for _level in 0..MAX_AFFIXES {
-        let Some(next) = unapply_level(g, &frontier, &allowed, &mut seen) else {
+        let Some(next) = unapply_level(g, ctx, &frontier, allowed, &mut seen) else {
             return Vec::new();
         };
         for w in &next {
-            if template_order_holds(g, stratum, &allowed, w) {
-                readings_of(g, stratum, w, filter, &mut out);
+            if template_order_holds(g, stratum, allowed, w) {
+                found_roots.extend(readings_of(g, rule, stratum, w, filter, &mut out));
             }
         }
         if next.is_empty() {
@@ -252,14 +330,16 @@ pub(super) fn resolve_affixed_non_head(
         }
         frontier = next;
     }
-    // The bound: would one more application still find a root?
-    let Some(beyond) = unapply_level(g, &frontier, &allowed, &mut seen) else {
+    // The bound: would one more application reach a root the shallower ones did not (a null affix reaches the same root again, which is no loss)?
+    let Some(beyond) = unapply_level(g, ctx, &frontier, allowed, &mut seen) else {
         return out;
     };
     let mut probe = Vec::new();
     if beyond.iter().any(|w| {
-        template_order_holds(g, stratum, &allowed, w)
-            && readings_of(g, stratum, w, filter, &mut probe)
+        template_order_holds(g, stratum, allowed, w)
+            && readings_of(g, rule, stratum, w, filter, &mut probe)
+                .iter()
+                .any(|root| !found_roots.contains(root))
     }) {
         pg_fst::work::note_depth_capped();
     }
