@@ -88,8 +88,8 @@ pub struct Morpher<'g> {
     /// The output size from which the last-analysed stratum drops the alternatives of a word no root matches; `None` never does.
     early_root_check_from: Option<usize>,
     root_index: RootAllomorphIndex,
-    /// Per (stratum, compounding rule's non-head requirement): the trie nodes where a root the rule could keep ends, at or below. Built with the tries; read only by the compound prefix walk.
-    non_head_eligible: std::collections::HashMap<(StratumId, FsId), EligibleNodes>,
+    /// Per (stratum, compounding rule's non-head syntactic requirement and productivity restriction): the trie nodes where a root the rule could keep ends, at or below. Built with the tries; read only by the compound prefix walk.
+    non_head_eligible: std::collections::HashMap<(StratumId, FsId, MprSet), EligibleNodes>,
     overlay: Option<&'g SuppliedRootOverlay>,
     /// Every `IsPattern` root allomorph across every stratum, in document order; read only by guess.
     lexical_patterns: Vec<(AllomorphId, LexEntryId)>,
@@ -124,7 +124,7 @@ pub struct Morpher<'g> {
 fn build_non_head_eligible(
     g: &Grammar,
     index: &RootAllomorphIndex,
-) -> std::collections::HashMap<(StratumId, FsId), EligibleNodes> {
+) -> std::collections::HashMap<(StratumId, FsId, MprSet), EligibleNodes> {
     let mut out = std::collections::HashMap::new();
     for (si, sd) in g.strata.iter().enumerate() {
         let stratum = StratumId(si as u8);
@@ -135,21 +135,24 @@ fn build_non_head_eligible(
                 continue;
             };
             let required = rule.non_head_required_syn_fs;
-            if out.contains_key(&(stratum, required)) {
-                continue;
-            }
             let required_fs = g.fs_interner.get(required);
-            let mut verdict: std::collections::HashMap<LexEntryId, bool> =
-                std::collections::HashMap::new();
-            let nodes = index.trie(stratum).eligible_nodes(&mut |le| {
-                *verdict.entry(le).or_insert_with(|| {
-                    pg_featstruct::is_unifiable(
-                        required_fs,
-                        g.fs_interner.get(g.entries[le.0 as usize].syn_fs),
-                    )
-                })
-            });
-            out.insert((stratum, required), nodes);
+            // The rule's own restriction, and none: the second is what a recorded parse asks for to name the splits the first drops.
+            let restrictions = [rule.non_head_prod_restrictions_mpr.clone(), MprSet::EMPTY];
+            for prod in restrictions {
+                if out.contains_key(&(stratum, required, prod.clone())) {
+                    continue;
+                }
+                let mut verdict: std::collections::HashMap<LexEntryId, bool> =
+                    std::collections::HashMap::new();
+                let nodes = index.trie(stratum).eligible_nodes(&mut |le| {
+                    *verdict.entry(le).or_insert_with(|| {
+                        let entry = &g.entries[le.0 as usize];
+                        pg_featstruct::is_unifiable(required_fs, g.fs_interner.get(entry.syn_fs))
+                            && prod.compound_match(&entry.mpr)
+                    })
+                });
+                out.insert((stratum, required, prod.clone()), nodes);
+            }
         }
     }
     out
@@ -180,16 +183,17 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_, '_> {
         &self,
         st: StratumId,
         non_head_required: FsId,
+        non_head_prod: &MprSet,
         shape: &pg_shape::Shape,
     ) -> Option<Vec<bool>> {
         // Roots the grammar does not own, and the census that counts every lookup, need the search itself.
         if self.morpher.overlay.is_some() || pg_rules::branch_census::enabled() {
             return None;
         }
-        let eligible = self
-            .morpher
-            .non_head_eligible
-            .get(&(st, non_head_required))?;
+        let eligible =
+            self.morpher
+                .non_head_eligible
+                .get(&(st, non_head_required, non_head_prod.clone()))?;
         self.morpher
             .root_index
             .eligible_prefix_ends(self.morpher.g, st, shape, eligible)

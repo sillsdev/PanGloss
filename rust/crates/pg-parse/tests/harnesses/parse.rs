@@ -38,6 +38,8 @@ mod bracket_pattern_affix_form;
 mod cd_set_gate;
 #[path = "../clitic_template_state_gate.rs"]
 mod clitic_template_state_gate;
+#[path = "../compound_nonhead_prod_restriction_gate.rs"]
+mod compound_nonhead_prod_restriction_gate;
 #[path = "../compound_nonhead_stem_name.rs"]
 mod compound_nonhead_stem_name;
 #[path = "../compound_split_skip_gate.rs"]

@@ -407,6 +407,7 @@ impl pg_rules::stratum::NonHeadLookup for CountingLookup {
         &self,
         _stratum: StratumId,
         _non_head_required: FsId,
+        _non_head_prod: &MprSet,
         _shape: &Shape,
     ) -> Option<Vec<bool>> {
         self.prefix.clone()
