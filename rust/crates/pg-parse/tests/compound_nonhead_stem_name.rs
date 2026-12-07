@@ -23,11 +23,17 @@ fn grammar_xml() -> String {
     let path = require_fixture("edge-cases", "compound-nonhead-stem-name").grammar_path();
     let mut xml = std::fs::read_to_string(path).expect("read fixture grammar");
     assert!(xml.contains(FIXTURE_ENTRIES) && xml.contains(FIXTURE_SEGMENTS));
-    let segments: String = [("cu", "u"), ("cv", "v"), ("ct", "t"), ("cp", "p"), ("ce", "e")]
-        .iter()
-        .filter(|(i, _)| !xml.contains(&format!("<SegmentDefinition id=\"{i}\">")))
-        .map(|(i, r)| seg(i, r))
-        .collect();
+    let segments: String = [
+        ("cu", "u"),
+        ("cv", "v"),
+        ("ct", "t"),
+        ("cp", "p"),
+        ("ce", "e"),
+    ]
+    .iter()
+    .filter(|(i, _)| !xml.contains(&format!("<SegmentDefinition id=\"{i}\">")))
+    .map(|(i, r)| seg(i, r))
+    .collect();
     let mut entries = String::new();
     if !xml.contains("<MorphemeId>TAV</MorphemeId>") {
         entries += &[
@@ -40,7 +46,11 @@ fn grammar_xml() -> String {
     if !xml.contains("id=\"ePat\"") {
         entries += "<LexicalEntry id=\"ePat\"><Allomorphs><Allomorph id=\"aPat\" stemName=\"snIll\"><PhoneticShape>p[Any]*</PhoneticShape></Allomorph></Allomorphs><Gloss>pat</Gloss></LexicalEntry>\n          ";
     }
-    xml = xml.replacen(FIXTURE_SEGMENTS, &format!("{segments}{FIXTURE_SEGMENTS}"), 1);
+    xml = xml.replacen(
+        FIXTURE_SEGMENTS,
+        &format!("{segments}{FIXTURE_SEGMENTS}"),
+        1,
+    );
     xml.replacen(FIXTURE_ENTRIES, &format!("{entries}{FIXTURE_ENTRIES}"), 1)
 }
 
