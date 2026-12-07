@@ -280,6 +280,12 @@ function Invoke-BuildSeedProduce {
             Write-Host "[build-seed] pg.ps1 $m"
             $args = @($m -split '\s+')
             & pwsh -NoProfile -File (Join-Path $Root 'rust/tools/pg.ps1') @args
+            if ($LASTEXITCODE -eq 30) {
+                # pg.ps1 exit 30: `stile admit` timed out waiting for capacity. Not a failure; stile follow-main retries later.
+                $deferred = [System.Exception]::new("produce DEFERRED: pg.ps1 $m exited 30 (no capacity yet); no seed was saved")
+                $deferred.Data['ExitCode'] = 30
+                throw $deferred
+            }
             if ($LASTEXITCODE -ne 0) { throw "produce FAILED: pg.ps1 $m exited $LASTEXITCODE; no seed was saved (the list is rust/tools/build-seed-modes.txt)" }
         }
     } finally { Pop-Location }
@@ -307,6 +313,7 @@ try {
     }
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
+    if ($_.Exception.Data['ExitCode'] -eq 30) { exit 30 }
     exit 1
 }
 exit 0
