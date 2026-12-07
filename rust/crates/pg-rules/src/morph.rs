@@ -973,7 +973,7 @@ fn ana_compound_cached_traced<const COLLECT_STATS: bool>(
     let table = crate::cache::owning_table_for_mrule(g, mrid).unwrap_or(TableId(0));
     let (segs, node_of) = segs_of(g, table, &word.shape, false);
     record_analysis_segs_of(mstats);
-    let walk = non_head_prefix_walk(g, word, rule, &node_of, root_filter);
+    let walk = non_head_prefix_walk(g, word, rule, &node_of, root_filter, true);
     let cc = cache.compound(mrid);
     let mut output = Vec::new();
     let mut reached: u32 = 0;
@@ -4748,7 +4748,7 @@ fn ana_compound<const COLLECT_STATS: bool>(
     let table = crate::cache::owning_table_for_compounding_rule(g, rule).unwrap_or(TableId(0));
     let (segs, node_of) = segs_of(g, table, &word.shape, false);
     record_analysis_segs_of(mstats);
-    let walk = non_head_prefix_walk(g, word, rule, &node_of, root_filter);
+    let walk = non_head_prefix_walk(g, word, rule, &node_of, root_filter, false);
     let mut output = Vec::new();
     let mut reached: u32 = 0;
     for (i, sr) in rule.subrules.iter().enumerate() {
@@ -4804,7 +4804,14 @@ fn ana_compound_cached<const COLLECT_STATS: bool>(
     let table = crate::cache::owning_table_for_mrule(g, mrid).unwrap_or(TableId(0));
     let (segs, node_of) = segs_of(g, table, &word.shape, false);
     record_analysis_segs_of(mstats);
-    let walk = non_head_prefix_walk(g, word, rule, &node_of, root_filter);
+    let walk = non_head_prefix_walk(
+        g,
+        word,
+        rule,
+        &node_of,
+        root_filter,
+        recorder.is_some_and(|r| r.wants_compound_stops()),
+    );
     let cc = cache.compound(mrid);
     let mut output = Vec::new();
     let mut reached: u32 = 0;
@@ -4922,9 +4929,89 @@ impl<'a> CompoundObserver<'a> {
     }
 }
 
-/// One subrule's analysis-side match, `GenerateShape`, and dedup (scope resets per subrule); with `root_filter` `Some`, each raw split multiplies into one candidate per surviving root allomorph, and a split matching no root is discarded entirely.
+/// `ana_compound_subrule_pass`, and for a recorded parse (a trace sink or an observer) the replay without the productivity restriction that gives the recorder the splits and refused roots the restricted walk skipped. The replay's work is suspended and its analyses dropped.
 #[allow(clippy::too_many_arguments)]
 fn ana_compound_subrule(
+    g: &Grammar,
+    table: TableId,
+    word: &Word,
+    rule: &CompoundingRuleDef,
+    sr: &CompoundingSubruleDef,
+    lhs: &AnalysisLhs,
+    fst: &Fst,
+    segs: &[Segment],
+    node_of: &[usize],
+    new_syn: &FeatureStruct,
+    root_filter: Option<NonHeadRootFilter>,
+    prefix: Option<&NonHeadPrefix>,
+    mstats: Option<MRuleStatsCtx>,
+    prod_rejected_sink: Option<&mut Vec<Word>>,
+    observe: Option<&CompoundObserver<'_>>,
+) -> Vec<Word> {
+    let replay = prefix.and_then(NonHeadPrefix::report_view);
+    let recorded = prod_rejected_sink.is_some() || observe.is_some();
+    let Some(replay) = replay.filter(|_| recorded) else {
+        return ana_compound_subrule_pass(
+            g,
+            table,
+            word,
+            rule,
+            sr,
+            lhs,
+            fst,
+            segs,
+            node_of,
+            new_syn,
+            root_filter,
+            prefix,
+            mstats,
+            prod_rejected_sink,
+            observe,
+        );
+    };
+    let out = ana_compound_subrule_pass(
+        g,
+        table,
+        word,
+        rule,
+        sr,
+        lhs,
+        fst,
+        segs,
+        node_of,
+        new_syn,
+        root_filter,
+        prefix,
+        mstats,
+        None,
+        None,
+    );
+    {
+        let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
+        let _ = ana_compound_subrule_pass(
+            g,
+            table,
+            word,
+            rule,
+            sr,
+            lhs,
+            fst,
+            segs,
+            node_of,
+            new_syn,
+            root_filter,
+            Some(&replay),
+            None,
+            prod_rejected_sink,
+            observe,
+        );
+    }
+    out
+}
+
+/// One subrule's analysis-side match, `GenerateShape`, and dedup (scope resets per subrule); with `root_filter` `Some`, each raw split multiplies into one candidate per surviving root allomorph, and a split matching no root is discarded entirely.
+#[allow(clippy::too_many_arguments)]
+fn ana_compound_subrule_pass(
     g: &Grammar,
     table: TableId,
     word: &Word,
@@ -5179,14 +5266,31 @@ fn first_member_span(
 struct NonHeadPrefix<'f> {
     /// Element `k`: some root the rule would keep can match a verbatim copy of the first `k` segments (after optional ones skipped).
     ends: Vec<bool>,
+    /// Without the rule's non-head productivity restriction: the ends a recorded parse names its dropped splits from. `None` when the restriction is empty or the parse is not recorded.
+    report_ends: Option<Vec<bool>>,
     filter: NonHeadRootFilter<'f>,
     first_members: std::cell::RefCell<FirstMembers<'f>>,
+    /// The input's segments as the non-head search sees any prefix of them.
+    probe: Shape,
 }
 
 /// The first-member walks of one application: the input's segments as the non-head search sees any copy of them, until a split first asks, then the lookup's answer (`None` when it gave none).
 enum FirstMembers<'f> {
     Probe(Shape),
     Walks(Option<Box<dyn crate::stratum::PrefixRoots + 'f>>),
+}
+
+impl<'f> NonHeadPrefix<'f> {
+    /// The same input answered without the productivity restriction, for the recorded replay.
+    fn report_view(&self) -> Option<NonHeadPrefix<'f>> {
+        Some(NonHeadPrefix {
+            ends: self.report_ends.clone()?,
+            report_ends: None,
+            filter: self.filter,
+            first_members: std::cell::RefCell::new(FirstMembers::Probe(self.probe.clone())),
+            probe: self.probe.clone(),
+        })
+    }
 }
 
 impl NonHeadPrefix<'_> {
@@ -5221,6 +5325,7 @@ fn non_head_prefix_walk<'f>(
     rule: &CompoundingRuleDef,
     node_of: &[usize],
     root_filter: Option<NonHeadRootFilter<'f>>,
+    recorded: bool,
 ) -> Option<NonHeadPrefix<'f>> {
     let filter = root_filter?;
     if !rule.subrules.iter().any(|sr| {
@@ -5247,11 +5352,31 @@ fn non_head_prefix_walk<'f>(
         })
         .collect();
     let probe = freeze_out(g, &nodes);
-    let ends = filter.eligible_prefix_ends(word.stratum, rule.non_head_required_syn_fs, &probe)?;
+    // A first member whose root fails the rule's productivity restriction is dropped after the search, so the walk drops it too.
+    let ends = filter.eligible_prefix_ends(
+        word.stratum,
+        rule.non_head_required_syn_fs,
+        &rule.non_head_prod_restrictions_mpr,
+        &probe,
+    )?;
+    // A recorded parse names those drops, with its work suspended so it spends what an unrecorded one does.
+    let report_ends = if recorded && !rule.non_head_prod_restrictions_mpr.is_empty() {
+        let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
+        filter.eligible_prefix_ends(
+            word.stratum,
+            rule.non_head_required_syn_fs,
+            &pg_grammar_model::model::MprSet::EMPTY,
+            &probe,
+        )
+    } else {
+        None
+    };
     Some(NonHeadPrefix {
         ends,
+        report_ends,
         filter,
-        first_members: std::cell::RefCell::new(FirstMembers::Probe(probe)),
+        first_members: std::cell::RefCell::new(FirstMembers::Probe(probe.clone())),
+        probe,
     })
 }
 

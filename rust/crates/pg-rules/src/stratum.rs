@@ -42,13 +42,14 @@ pub trait NonHeadLookup: Sync {
         stats: Option<&StatsCollector>,
     ) -> Vec<crate::word::ResolvedRoot>;
 
-    /// For a compounding rule whose non-head must unify with `non_head_required`: element `k` says whether some root of `stratum`'s lexicon that unifies with it can match the first `k` segments of `shape`.
+    /// For a compounding rule whose non-head must unify with `non_head_required` and share a feature with `non_head_prod` (or any root, when it is empty): element `k` says whether some root of `stratum`'s lexicon that does both can match the first `k` segments of `shape`.
     /// `None` means no answer, and the caller must search every split as it always did (also when the work budget ran out, or roots the grammar does not own are in play).
     /// A `false` is a promise: `search` on any verbatim copy of that prefix returns no root the rule would keep.
     fn eligible_prefix_ends(
         &self,
         _stratum: StratumId,
         _non_head_required: pg_featstruct::FsId,
+        _non_head_prod: &pg_grammar_model::model::MprSet,
         _shape: &Shape,
     ) -> Option<Vec<bool>> {
         None
