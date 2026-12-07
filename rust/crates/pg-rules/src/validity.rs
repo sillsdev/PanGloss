@@ -74,7 +74,7 @@ use crate::trace::{
     EnvironmentResult, EnvironmentSide, FailureReason, NoopSink, RejectionEvidence, TraceHandle,
     TraceObject, TraceSink,
 };
-use crate::word::{MorphLayout, MorphRecord, Word, NO_APPLICATION};
+use crate::word::{MorphLayout, MorphRecord, Word};
 
 /// Every reference grammar resolves char-defs/patterns against table 0, matching `morph.rs`/`rewrite.rs`.
 const TABLE: TableId = TableId(0);
@@ -318,33 +318,6 @@ fn stem_name_excluded_match(
         .iter()
         .filter(|r| !exempt.contains(r))
         .all(|&r| !pg_featstruct::subsumes(g.fs_interner.get(r), fs))
-}
-
-/// A head root's stem name answers to the whole word's features; a folded compound non-head root's to its own as it entered the compound (machine#663, divergence 142).
-fn stem_name_features<'a>(w: &'a Word, m: &MorphRecord) -> &'a pg_featstruct::FeatureStruct {
-    if m.application == 0 || m.application == NO_APPLICATION {
-        return &w.syn_fs;
-    }
-    nonhead_root_features(w, m.allomorph).unwrap_or(&w.syn_fs)
-}
-
-fn nonhead_root_features(
-    w: &Word,
-    allomorph: AllomorphId,
-) -> Option<&pg_featstruct::FeatureStruct> {
-    for nh in w.extras.non_heads() {
-        if nh
-            .morphs
-            .iter()
-            .any(|r| r.application == 0 && r.allomorph == allomorph)
-        {
-            return Some(&nh.syn_fs);
-        }
-        if let Some(fs) = nonhead_root_features(nh, allomorph) {
-            return Some(fs);
-        }
-    }
-    None
 }
 
 /// The first failing stem-name predicate, shared by normal and disjunctive validation.
@@ -1035,13 +1008,9 @@ fn allomorphs_valid_impl(
                     );
                 }
                 // Stem-name gate sits between the bound-root gate and the co-occurrence gates, matching C#'s order.
-                if let Some(reason) = stem_name_gate_reason(
-                    g,
-                    allos,
-                    idx as usize,
-                    stem_name_features(w, m),
-                    check.stats(),
-                ) {
+                if let Some(reason) =
+                    stem_name_gate_reason(g, allos, idx as usize, &w.syn_fs, check.stats())
+                {
                     return fail(g, owner_id.unwrap_or(m.allomorph), trace, parent, w, reason);
                 }
                 // Allomorph-level rules, then morpheme-level rules, both before the environments check below, matching C#'s order.
@@ -1131,14 +1100,7 @@ fn allomorphs_valid_impl(
                     }
                     if check.envs_ok(g, cand.id, &cand.environments, &w.shape, span.0, span.1)
                         && !(cand.is_bound && distinct_count == 1)
-                        && stem_name_gate_reason(
-                            g,
-                            allos,
-                            ci,
-                            stem_name_features(w, m),
-                            check.stats(),
-                        )
-                        .is_none()
+                        && stem_name_gate_reason(g, allos, ci, &w.syn_fs, check.stats()).is_none()
                         && allomorph_co_occurrence_ok(
                             &cand.co_occurrence,
                             m.allomorph,
