@@ -1546,3 +1546,119 @@ fn an_hc_xml_metathesis_rule_with_an_undefined_switch_node_is_dropped_whole_and_
     assert_eq!(count("grammar.rule.build-failed"), 1, "{warnings:#?}");
     assert_eq!(count("grammar.rule.node-dropped"), 0, "{warnings:#?}");
 }
+
+/// A one-rule compounding grammar; `attrs` lands on the `<CompoundingRule>` element.
+fn compound_xml(attrs: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>BeforeCompounding</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="table1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="ca"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cb"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="table1" morphologicalRuleOrder="unordered" morphologicalRules="cr1">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <CompoundingRule id="cr1" {attrs}>
+            <Name>NN</Name>
+            <CompoundingSubrules>
+              <CompoundingSubrule>
+                <HeadMorphologicalInput><PhoneticSequence id="h0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+                <NonHeadMorphologicalInput><PhoneticSequence id="n0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="h0" /><CopyFromInput index="n0" /></MorphologicalOutput>
+              </CompoundingSubrule>
+            </CompoundingSubrules>
+          </CompoundingRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="e1" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="a1"><PhoneticShape>ab</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>AB</MorphemeId>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#
+    )
+}
+
+fn only_compound(g: &Grammar) -> &crate::model::CompoundingRuleDef {
+    g.mrules
+        .iter()
+        .find_map(|r| match r {
+            crate::model::MorphRuleDef::Compounding(c) => Some(c),
+            _ => None,
+        })
+        .expect("one compounding rule")
+}
+
+#[test]
+fn before_compounding_options_default_to_off() {
+    for attrs in [
+        "",
+        r#"inflectBeforeCompounding="false" deriveBeforeCompounding="false""#,
+    ] {
+        let g = load(&compound_xml(attrs)).expect("loads");
+        let rule = only_compound(&g);
+        assert!(!rule.inflect_before_compounding && !rule.derive_before_compounding);
+    }
+}
+
+#[test]
+fn an_option_the_engine_does_not_honour_is_refused_by_name() {
+    for (attrs, own, other) in [
+        (
+            r#"inflectBeforeCompounding="true""#,
+            "inflectBeforeCompounding (FieldWorks LT-22721)",
+            "deriveBeforeCompounding",
+        ),
+        (
+            r#"deriveBeforeCompounding="true""#,
+            "deriveBeforeCompounding (proposal, sillsdev/machine#676)",
+            "inflectBeforeCompounding",
+        ),
+    ] {
+        let text = load(&compound_xml(attrs)).expect_err("refused").to_string();
+        assert!(text.contains("NN"), "names the rule: {text}");
+        assert!(text.contains(own), "names the option set: {text}");
+        assert!(!text.contains(other), "does not name the other: {text}");
+        assert!(
+            text.contains("#905") && text.contains("divergence 143"),
+            "points at the issue and the divergence: {text}"
+        );
+    }
+}
+
+#[test]
+fn a_non_boolean_before_compounding_value_is_refused_with_attribute_and_rule() {
+    for raw in ["True", "1", "yes", ""] {
+        for attr in ["inflectBeforeCompounding", "deriveBeforeCompounding"] {
+            let text = load(&compound_xml(&format!(r#"{attr}="{raw}""#)))
+                .expect_err("a value other than true or false is refused")
+                .to_string();
+            assert!(
+                text.contains(attr) && text.contains("cr1") && text.contains("true or false"),
+                "{attr}={raw:?}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn explicit_false_before_compounding_loads_the_same_grammar_as_no_attribute() {
+    let plain = load(&compound_xml("")).expect("loads");
+    let explicit = load(&compound_xml(
+        r#"inflectBeforeCompounding="false" deriveBeforeCompounding="false""#,
+    ))
+    .expect("loads");
+    crate::compile::test_support::assert_grammars_equal(&plain, &explicit);
+}

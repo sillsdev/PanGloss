@@ -555,6 +555,25 @@ fn validate_reports_dangling_adhoc_prohibition_reference() {
     assert!(warnings.iter().any(|w| w.contains("also-missing")));
 }
 
+#[test]
+fn validate_reports_dangling_before_compounding_rule() {
+    let mut snap = sample_snapshot();
+    snap.morphology
+        .parser_parameters
+        .compound_rule_before_compounding
+        .push(crate::CompoundRuleBeforeCompounding {
+            compound_rule: "no-such-compound-rule".to_string(),
+            inflect_before_compounding: true,
+            derive_before_compounding: false,
+        });
+    let warnings = snap.validate();
+    let hit = warnings
+        .iter()
+        .find(|w| w.contains("no-such-compound-rule") && w.contains("before-compounding"))
+        .expect("the dangling before-compounding warning must be present");
+    assert_eq!(hit.code, "snapshot.dangling-reference");
+}
+
 // --- warning codes -----------------------------------------------------------------------
 
 #[test]

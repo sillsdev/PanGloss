@@ -147,6 +147,8 @@ fn inverse_grammar(output_compatible: bool, compound: bool, output_only: bool) -
             name: None,
             blockable: false,
             max_apps: 1,
+            inflect_before_compounding: false,
+            derive_before_compounding: false,
             head_required_syn_fs: rule.required_syn_fs,
             non_head_required_syn_fs: pg_featstruct::FsId(0),
             out_syn_fs: rule.out_syn_fs,

@@ -340,6 +340,18 @@ fn parse_bool(v: Option<&str>, default: bool) -> bool {
     }
 }
 
+/// An optional boolean attribute that must be exactly `true` or `false`; absent is `false`, anything else is refused with the attribute and the rule named.
+fn parse_strict_bool(rule: &Node, attr: &str) -> Result<bool, GrammarError> {
+    match rule.attr(attr) {
+        None | Some("false") => Ok(false),
+        Some("true") => Ok(true),
+        Some(raw) => Err(GrammarError::Semantic(format!(
+            "compound rule '{}' has {attr}=\"{raw}\"; expected true or false",
+            rule.attr("id").unwrap_or("")
+        ))),
+    }
+}
+
 /// `isCliticRule` as `XmlConvert.ToBoolean` reads it; pinned by `is_clitic_rule_refuses_a_non_boolean_value`.
 fn parse_is_clitic_rule(rule: &Node) -> Result<Option<bool>, GrammarError> {
     let Some(raw) = rule.attr("isCliticRule") else {
@@ -2271,6 +2283,9 @@ fn try_load_compounding_rule(
         None => 1,
     };
 
+    let inflect_before_compounding = parse_strict_bool(comp, "inflectBeforeCompounding")?;
+    let derive_before_compounding = parse_strict_bool(comp, "deriveBeforeCompounding")?;
+
     let mut subrules = Vec::new();
     for sub in comp
         .elems2("CompoundingSubrules", "CompoundingSubrule")
@@ -2287,22 +2302,25 @@ fn try_load_compounding_rule(
         return Ok(None);
     }
 
-    acc.mrules
-        .push(MorphRuleDef::Compounding(CompoundingRuleDef {
-            xml_id: comp.attr("id").unwrap_or("").to_string(),
-            source_guid: None,
-            name: comp.text_of("Name").map(str::to_string),
-            blockable: parse_bool(comp.attr("blockable"), true),
-            max_apps,
-            head_required_syn_fs,
-            non_head_required_syn_fs,
-            out_syn_fs,
-            head_prod_restrictions_mpr,
-            non_head_prod_restrictions_mpr,
-            output_prod_restrictions_mpr,
-            obligatory_features,
-            subrules,
-        }));
+    let def = CompoundingRuleDef {
+        xml_id: comp.attr("id").unwrap_or("").to_string(),
+        source_guid: None,
+        name: comp.text_of("Name").map(str::to_string),
+        blockable: parse_bool(comp.attr("blockable"), true),
+        max_apps,
+        inflect_before_compounding,
+        derive_before_compounding,
+        head_required_syn_fs,
+        non_head_required_syn_fs,
+        out_syn_fs,
+        head_prod_restrictions_mpr,
+        non_head_prod_restrictions_mpr,
+        output_prod_restrictions_mpr,
+        obligatory_features,
+        subrules,
+    };
+    crate::compile::compounding::refuse_before_compounding(&def)?;
+    acc.mrules.push(MorphRuleDef::Compounding(def));
     Ok(Some(mrule_id))
 }
 

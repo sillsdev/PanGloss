@@ -888,6 +888,33 @@ pub fn validate(snap: &Snapshot) -> Vec<Warning> {
             ));
         }
     }
+    for m in &snap
+        .morphology
+        .parser_parameters
+        .compound_rule_before_compounding
+    {
+        if !snap
+            .morphology
+            .compound_rules
+            .iter()
+            .any(|r| r.guid() == m.compound_rule)
+        {
+            let owner = FwObjectRef::new(FwClass::Project)
+                .name(snap.project.name.clone())
+                .project_settings();
+            warnings.push(reference_warning(
+                DANGLING_REFERENCE,
+                format!(
+                    "parser parameters: inflect/derive-before-compounding compound rule {:?} does not resolve",
+                    m.compound_rule
+                ),
+                &owner,
+                FwClass::MoCompoundRule,
+                &m.compound_rule,
+                "CompoundRules.BeforeCompounding",
+            ));
+        }
+    }
 
     // --- lexicon -------------------------------------------------------------------------
     for entry in &snap.lexicon.entries {

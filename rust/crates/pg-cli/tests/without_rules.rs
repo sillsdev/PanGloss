@@ -280,6 +280,37 @@ fn without_a_compound_rule_equals_deleting_it() {
 }
 
 #[test]
+fn without_a_compound_rule_prunes_its_before_compounding_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut with_option = snapshot();
+    with_option
+        .morphology
+        .parser_parameters
+        .compound_rule_before_compounding
+        .push(pg_snapshot::CompoundRuleBeforeCompounding {
+            compound_rule: "crule-vv".to_string(),
+            inflect_before_compounding: true,
+            derive_before_compounding: false,
+        });
+    let path = dir.path().join("grammar.json");
+    std::fs::write(&path, with_option.to_json()).unwrap();
+    // Left in, the option is refused by name; left out, the rule and its entry go together.
+    let refused = parse(&path, "katko", None);
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("inflectBeforeCompounding"), "{stderr}");
+    let plain_path = dir.path().join("plain.json");
+    std::fs::write(&plain_path, snapshot().to_json()).unwrap();
+    for word in ["katko", "koma"] {
+        assert_eq!(
+            stdout(&parse(&path, word, Some("crule-vv"))),
+            stdout(&parse(&plain_path, word, Some("crule-vv"))),
+            "{word}"
+        );
+    }
+}
+
+#[test]
 fn without_an_affix_template_equals_deleting_it() {
     let dir = tempfile::tempdir().unwrap();
     let snapshot = snapshot();

@@ -8684,3 +8684,120 @@ fn a_rule_naming_a_phoneme_with_no_representation_loses_only_that_node() {
     };
     assert_eq!(rule.lhs.nodes.len(), 1, "the other member survives");
 }
+
+fn before_compounding_entry(
+    guid: &str,
+    inflect: bool,
+    derive: bool,
+) -> pg_snapshot::CompoundRuleBeforeCompounding {
+    pg_snapshot::CompoundRuleBeforeCompounding {
+        compound_rule: guid.to_string(),
+        inflect_before_compounding: inflect,
+        derive_before_compounding: derive,
+    }
+}
+
+#[test]
+fn a_snapshot_that_sets_a_before_compounding_option_is_refused_for_either_rule_shape() {
+    for (inflect, derive, own, other) in [
+        (
+            true,
+            false,
+            "inflectBeforeCompounding",
+            "deriveBeforeCompounding",
+        ),
+        (
+            false,
+            true,
+            "deriveBeforeCompounding",
+            "inflectBeforeCompounding",
+        ),
+    ] {
+        for endo in [true, false] {
+            let (mut snapshot, f) = fixture();
+            snapshot.morphology.compound_rules.push(if endo {
+                endocentric_rule("cr-opt", "Opt")
+            } else {
+                CompoundRule::Exocentric {
+                    guid: "cr-opt".to_string(),
+                    name: "Opt".to_string(),
+                    disabled: false,
+                    left: CompoundConstituentRequirement::default(),
+                    right: CompoundConstituentRequirement::default(),
+                    to: CompoundOutcome {
+                        part_of_speech: Some(f.noun_pos),
+                        ..CompoundOutcome::default()
+                    },
+                }
+            });
+            snapshot
+                .morphology
+                .parser_parameters
+                .compound_rule_before_compounding
+                .push(before_compounding_entry("cr-opt", inflect, derive));
+            let text = compile_project_with(&snapshot, CompileOptions::default())
+                .expect_err("refused")
+                .to_string();
+            assert!(text.contains("Opt") && text.contains(own), "{text}");
+            assert!(!text.contains(other), "{text}");
+            assert!(
+                text.contains("#905") && text.contains("divergence 143"),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn both_before_compounding_options_off_leave_every_output_unchanged() {
+    let build = |entry: Option<pg_snapshot::CompoundRuleBeforeCompounding>| {
+        let (mut snapshot, _f) = fixture();
+        snapshot
+            .morphology
+            .compound_rules
+            .push(endocentric_rule("cr-off", "Off"));
+        if let Some(entry) = entry {
+            snapshot
+                .morphology
+                .parser_parameters
+                .compound_rule_before_compounding
+                .push(entry);
+        }
+        snapshot
+    };
+    let plain = build(None);
+    let explicit = build(Some(before_compounding_entry("cr-off", false, false)));
+    // A default snapshot writes nothing for the new key.
+    assert_eq!(plain.grammar_hash(), build(None).grammar_hash());
+    assert!(!plain.to_json().contains("compoundRuleBeforeCompounding"));
+    // An entry with both options off compiles to the same grammar.
+    let (grammar_plain, ..) = compile_recording_ok(&plain);
+    let (grammar_explicit, ..) = compile_recording_ok(&explicit);
+    assert_grammars_equal(&grammar_plain, &grammar_explicit);
+    // The HC XML export of a snapshot without the key is unchanged by this work. The export refuses compound rules altogether (before this work too), so the check runs on the fixture without the rule and on the refusal the rule gives.
+    let (bare, _f) = fixture();
+    let xml = super::export_hc_xml(&bare).expect("exports");
+    assert_eq!(xml, super::export_hc_xml(&fixture().0).expect("exports"));
+    assert!(!xml.contains("BeforeCompounding"));
+    let refusal = super::export_hc_xml(&plain).expect_err("compound rules are refused");
+    assert_eq!(refusal.refusals.len(), 1, "{refusal}");
+    assert_eq!(refusal.refusals[0].code, "compound_rules_unsupported");
+}
+
+#[test]
+fn a_snapshot_that_sets_an_option_is_not_exported_as_hc_xml() {
+    let (mut snapshot, _f) = fixture();
+    snapshot
+        .morphology
+        .compound_rules
+        .push(endocentric_rule("cr-exp", "Exp"));
+    snapshot
+        .morphology
+        .parser_parameters
+        .compound_rule_before_compounding
+        .push(before_compounding_entry("cr-exp", true, false));
+    let text = super::export_hc_xml(&snapshot)
+        .expect_err("refused")
+        .to_string();
+    assert!(text.contains("compoundRuleBeforeCompounding"), "{text}");
+}
