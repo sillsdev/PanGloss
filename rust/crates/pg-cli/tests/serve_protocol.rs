@@ -425,23 +425,77 @@ fn an_oversized_request_line_is_refused_and_the_server_keeps_running() {
 }
 
 #[test]
-fn closing_stdin_during_a_long_parse_exits_promptly() {
+fn closing_stdin_during_a_parse_still_answers_it() {
     let (mut server, _) =
         Server::start(&data("../../../pg-parse/tests/data/trace-family.xml"), &[]);
-    let word = "zodut".repeat(3000);
-    server.send_raw(
-        &json!({"id": "slow", "op": "parse", "word": word, "traceDetails": true}).to_string(),
-    );
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    let started = std::time::Instant::now();
+    server.send_raw(&json!({"id": "slow", "op": "parse", "word": "vem"}).to_string());
     drop(server.stdin.take());
-    let status = server.child.wait().unwrap();
-    assert!(status.success());
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(3),
-        "{:?}",
-        started.elapsed()
+    let r = server.read_line();
+    assert_eq!(
+        (r["id"].as_str(), r["type"].as_str()),
+        (Some("slow"), Some("result"))
     );
+    assert!(server.finish().success());
+}
+
+#[test]
+fn eof_drains_every_queued_request_in_order() {
+    let (mut server, _) =
+        Server::start(&data("../../../pg-parse/tests/data/trace-family.xml"), &[]);
+    let input = ["a", "b", "c"]
+        .map(|id| json!({"id": id, "op": "parse", "word": "vem"}).to_string() + "\n")
+        .concat();
+    let mut stdin = server.stdin.take().unwrap();
+    stdin.write_all(input.as_bytes()).unwrap();
+    drop(stdin);
+    for id in ["a", "b", "c"] {
+        let r = server.read_line();
+        assert_eq!(
+            (r["id"].as_str(), r["type"].as_str()),
+            (Some(id), Some("result"))
+        );
+    }
+    assert!(server.finish().success());
+}
+
+#[test]
+fn eof_answers_an_unterminated_last_line() {
+    let (mut server, _) =
+        Server::start(&data("../../../pg-parse/tests/data/trace-family.xml"), &[]);
+    let mut stdin = server.stdin.take().unwrap();
+    stdin
+        .write_all(
+            json!({"id": "tail", "op": "parse", "word": "vem"})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+    drop(stdin);
+    let r = server.read_line();
+    assert_eq!(
+        (r["id"].as_str(), r["type"].as_str()),
+        (Some("tail"), Some("result"))
+    );
+    assert!(server.finish().success());
+}
+
+#[test]
+fn shutdown_mid_queue_abandons_what_follows() {
+    let (mut server, _) =
+        Server::start(&data("../../../pg-parse/tests/data/trace-family.xml"), &[]);
+    let input = [
+        json!({"id": "a", "op": "parse", "word": "vem"}),
+        json!({"id": "s", "op": "shutdown"}),
+        json!({"id": "z", "op": "parse", "word": "vem"}),
+    ]
+    .map(|v| v.to_string() + "\n")
+    .concat();
+    let mut stdin = server.stdin.take().unwrap();
+    stdin.write_all(input.as_bytes()).unwrap();
+    drop(stdin);
+    assert_eq!(server.read_line()["id"], "a");
+    assert_eq!(server.read_line(), json!({"id": "s", "type": "bye"}));
+    assert!(server.finish().success());
 }
 
 #[test]

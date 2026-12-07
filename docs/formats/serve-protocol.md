@@ -52,7 +52,7 @@ One JSON object per line. Blank lines are ignored.
 - `id` is required and must be a string; it is echoed in the response.
 - `parse`: `word` is a non-empty string. `traceDetails` is optional (default `false`). `ruleTrace` is optional (default `false`) and only affects `traceDetails: false`: the JSON rule-trace tree is built and appended to `result` only when it is `true`; `traceDetails: true` ignores it. `ruleCosts` is optional (default `false`): `true`, or a positive integer N (`true` is 8), adds a top-level `ruleCosts` object to the `result` response (see below); anything else is `bad_request`.
 - `shutdown`: the process answers `bye`, then exits 0.
-- End of input on stdin exits 0 at once (see Closing stdin). Cancellation is the host killing the process.
+- End of input on stdin drains the queue, then exits 0 (see Closing stdin). Cancellation is `shutdown` or the host killing the process.
 
 ## Responses
 
@@ -245,7 +245,7 @@ Result:
 
 ## Closing stdin
 
-End of input on stdin exits 0 immediately, even in the middle of a parse: the in-flight and any queued requests are abandoned and get no response. Because the exit is immediate, an abrupt EOF can leave a partial last line on stdout; a host must discard an unterminated final line. Send `shutdown` for a graceful exit that answers `bye` after the current request.
+End of input on stdin stops the server reading. It answers every request already read, the in-flight one included, in order, then exits 0, so `pangloss serve < requests.jsonl` prints one response per request. A final request line with no trailing newline counts as read and is answered. `shutdown` answers `bye` and abandons the requests queued behind it. To cancel, send `shutdown` or kill the process; a killed server can leave a partial last line on stdout, which a host must discard.
 
 ## Versioning
 
