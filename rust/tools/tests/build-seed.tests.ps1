@@ -125,6 +125,17 @@ Test-Case 'a failed mode makes produce fail and saves nothing' -LinuxOnly 'seeds
     Assert-False (Test-Path $store) 'no store, so no seed'
 }
 
+Test-Case 'a deferred mode (pg.ps1 exit 30) makes produce exit 30 and saves nothing' -LinuxOnly 'seeds are Linux-only' {
+    $repo = New-BuiltRepo
+    New-Item -ItemType Directory -Force -Path (Join-Path $repo 'rust/tools') | Out-Null
+    Set-Content -Path (Join-Path $repo 'rust/tools/pg.ps1') -Value 'exit 30'
+    $modes = Join-Path $scratch 'modes30.txt'
+    Set-Content -Path $modes -Value @('-Mode check')
+    $null = & pwsh -NoProfile -File (Join-Path $PSScriptRoot '../build-seed.ps1') -Action produce -RepoRoot $repo -ModesFile $modes 2>&1
+    Assert-Equal 30 $LASTEXITCODE 'produce exits 30 unchanged'
+    Assert-False (Test-Path (Get-BuildSeedStore -Root $repo)) 'no store, so no seed'
+}
+
 if ($reflinks) {
     Test-Case 'an exact seed is copied and every tracked file gets the recorded mtime' -LinuxOnly 'seeds are Linux-only' {
         $repo = New-SeedRepo
