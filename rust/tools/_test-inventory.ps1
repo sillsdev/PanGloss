@@ -346,6 +346,7 @@ function Get-TestSourceCrateSpecs {
             'scratch_support.rs'
             'screen_affected_mutation.rs'
             'screen_cli.rs'
+            'screen_queries_schema.rs'
             'screen_query_cli.rs'
             'serve_effects.rs'
             'serve_generate.rs'

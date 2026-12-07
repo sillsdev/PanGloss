@@ -82,6 +82,16 @@ the objects are ORed and never empty. There is no cap on the number of queries; 
 are bounded (1 GiB, twelve bytes per row and query: about 89 followed queries per million wordforms), and a query past that is refused with
 `budget.query-answers`, never answered `no`; at that scale every query beyond the first 89 or so is undecided for every row (whole corpus) until the answers are stored more compactly (#739). The queries are answered one after another, so screen memory is that of one query.
 
+```json
+{"schema": "pangloss.screen-queries", "schemaVersion": 1, "queries": [
+  {"name": "uses-root", "objects": [{"kind": "root", "id": "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"}]},
+  {"name": "added-affix", "objects": [{"kind": "affix", "id": "11111111-2222-3333-4444-555555555555", "mayBeAbsent": true}]},
+  {"name": "compounds", "objects": [{"kind": "compound-default"}, {"kind": "template", "id": "t1"}]}
+]}
+```
+
+The file is checked by [pangloss-screen-queries.schema.json](../pangloss-screen-queries.schema.json) (draft 2020-12). The schema leaves `kind` open and cannot say that query names are unique; the command refuses a repeated name as `bad_request`.
+
 ### Kinds and ids
 
 | `kind` | `id` | Marks (every match, never a subset) |

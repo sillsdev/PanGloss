@@ -36,7 +36,7 @@ fn queries(list: Value) -> String {
     json!({"schema": "pangloss.screen-queries", "schemaVersion": 1, "queries": list}).to_string()
 }
 
-fn run(dir: &Path, queries_text: Option<&str>) -> Output {
+pub(crate) fn run(dir: &Path, queries_text: Option<&str>) -> Output {
     std::fs::write(dir.join("grammar.xml"), GRAMMAR).unwrap();
     std::fs::write(dir.join("words.tsv"), WORDS).unwrap();
     let mut command = Command::new(BIN);

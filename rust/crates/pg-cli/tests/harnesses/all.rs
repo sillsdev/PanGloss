@@ -62,6 +62,9 @@ mod screen_affected_mutation;
 #[path = "../screen_cli.rs"]
 mod screen_cli;
 #[cfg(feature = "foma-tools")]
+#[path = "../screen_queries_schema.rs"]
+mod screen_queries_schema;
+#[cfg(feature = "foma-tools")]
 #[path = "../screen_query_cli.rs"]
 mod screen_query_cli;
 #[path = "../serve_effects.rs"]
