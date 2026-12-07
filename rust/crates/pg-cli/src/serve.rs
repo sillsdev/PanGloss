@@ -187,7 +187,7 @@ enum Request {
     TooLarge,
 }
 
-/// Reads stdin on its own thread so end of input is noticed even while a parse runs: EOF exits the whole process at once, abandoning any in-flight or queued request.
+/// Reads stdin on its own thread so requests queue while a parse runs. At EOF the thread ends and drops the channel; the server answers every request already read, then exits 0.
 fn spawn_reader() -> std::sync::mpsc::Receiver<Request> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
@@ -202,7 +202,7 @@ fn spawn_reader() -> std::sync::mpsc::Receiver<Request> {
                     .take(MAX_REQUEST_BYTES as u64 + 2)
                     .read_until(b'\n', &mut buf);
                 match read {
-                    Ok(0) => std::process::exit(0),
+                    Ok(0) => return,
                     Ok(_) => {}
                     Err(e) => {
                         eprintln!("pangloss serve: read stdin: {e}");
@@ -216,7 +216,7 @@ fn spawn_reader() -> std::sync::mpsc::Receiver<Request> {
                     while !ended {
                         buf.clear();
                         match (&mut input).take(1 << 16).read_until(b'\n', &mut buf) {
-                            Ok(0) | Err(_) => std::process::exit(0),
+                            Ok(0) | Err(_) => return,
                             Ok(_) => ended = buf.last() == Some(&b'\n'),
                         }
                     }
