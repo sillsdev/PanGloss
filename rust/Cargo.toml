@@ -18,6 +18,7 @@ members = [
     "crates/pg-parse",
     "crates/pg-ffi",
     "crates/pg-cli",
+    "crates/pg-service",
     "crates/pg-realize",
     "crates/pg-lexicon",
     "crates/pg-wasm",
@@ -47,6 +48,7 @@ default-members = [
     "crates/pg-parse",
     "crates/pg-ffi",
     "crates/pg-cli",
+    "crates/pg-service",
     "crates/pg-realize",
     "crates/pg-lexicon",
     "crates/pg-wasm",
@@ -115,6 +117,9 @@ rayon = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# `pg-service`: the request/response contract derives its JSON Schema (and, from it, the TypeScript types).
+schemars = { version = "1", default-features = false, features = ["derive"] }
+serde_path_to_error = "0.1"
 # Only used by pg-conformance-fixtures to parse `words.yaml` (conformance fixture ground truth) —
 # block-scalar-heavy hand-authored YAML that a hand-rolled parser would mishandle.
 serde_yaml = "0.9"
@@ -168,6 +173,7 @@ pg-fst = { path = "crates/pg-fst" }
 pg-rules = { path = "crates/pg-rules" }
 pg-parse = { path = "crates/pg-parse" }
 pg-realize = { path = "crates/pg-realize" }
+pg-service = { path = "crates/pg-service" }
 pg-lexicon = { path = "crates/pg-lexicon" }
 pg-snapshot = { path = "crates/pg-snapshot" }
 pg-fwdata = { path = "crates/pg-fwdata" }

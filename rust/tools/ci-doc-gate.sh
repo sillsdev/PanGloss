@@ -14,3 +14,6 @@ RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --locked
 # `tools/stderr-allowlist.txt`, and the list may shrink but not grow. Tests, examples and benches
 # are exempt and not scanned.
 bash tools/stderr-gate.sh
+
+# The TypeScript types are generated from the checked-in service schema (a Rust test pins the schema to the types).
+bash tools/gen-service-types.sh --check

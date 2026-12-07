@@ -1,0 +1,92 @@
+//! The service transcripts replayed against `pangloss serve`.
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+#[path = "../../pg-service/tests/support/transcript.rs"]
+mod transcript;
+
+const BIN: &str = env!("CARGO_BIN_EXE_pangloss");
+
+struct Serve {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    stdout: BufReader<ChildStdout>,
+    ready: Option<String>,
+}
+
+impl Serve {
+    fn start(project: &str) -> Self {
+        let mut child = Command::new(BIN)
+            .args(["serve", "--project", project])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("pangloss serve must start");
+        let stdin = child.stdin.take();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut serve = Serve {
+            child,
+            stdin,
+            stdout,
+            ready: None,
+        };
+        serve.ready = Some(serve.read_line());
+        serve
+    }
+
+    fn read_line(&mut self) -> String {
+        let mut line = String::new();
+        let n = self.stdout.read_line(&mut line).expect("read stdout");
+        assert!(n > 0, "server closed stdout before the expected line");
+        line.trim_end().to_string()
+    }
+}
+
+impl transcript::Adapter for Serve {
+    fn ready(&mut self) -> String {
+        self.ready.take().expect("ready is read once")
+    }
+
+    fn send(&mut self, line: &str) -> String {
+        let stdin = self.stdin.as_mut().expect("stdin open");
+        stdin.write_all(line.as_bytes()).unwrap();
+        stdin.write_all(b"\n").unwrap();
+        stdin.flush().unwrap();
+        self.read_line()
+    }
+}
+
+impl Drop for Serve {
+    fn drop(&mut self) {
+        drop(self.stdin.take());
+        let _ = self.child.wait();
+    }
+}
+
+fn replay(name: &str, text: &str) {
+    let project =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-parse/tests/data/trace-family.xml");
+    let mut serve = Serve::start(&project.to_string_lossy());
+    if let Err(failure) = transcript::run_transcript(&mut serve, name, text) {
+        panic!("{failure}");
+    }
+}
+
+#[test]
+fn every_service_transcript_replays_against_serve() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service/transcripts");
+    let mut names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "transcript"))
+        .collect();
+    names.sort();
+    assert!(!names.is_empty(), "no transcripts in {}", dir.display());
+    for path in names {
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        replay(&name, &std::fs::read_to_string(&path).unwrap());
+    }
+}

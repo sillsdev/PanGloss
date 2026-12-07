@@ -423,7 +423,7 @@ impl SlotBindings {
 
 pub(crate) struct Identity<'a> {
     pub(super) grammar: &'a Grammar,
-    pub(super) metadata: &'a crate::rich_trace::TraceMetadata,
+    pub(super) metadata: &'a pg_service::rich_trace::TraceMetadata,
     pub(super) hash: &'a str,
     pub(super) semantics: &'a str,
     slots: &'a SlotBindings,
@@ -434,7 +434,7 @@ pub(crate) struct Identity<'a> {
 impl<'a> Identity<'a> {
     pub(super) fn new(
         grammar: &'a Grammar,
-        metadata: &'a crate::rich_trace::TraceMetadata,
+        metadata: &'a pg_service::rich_trace::TraceMetadata,
         slots: &'a SlotBindings,
     ) -> Result<Self, String> {
         let hash = metadata

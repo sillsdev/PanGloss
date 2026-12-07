@@ -1,0 +1,166 @@
+//! A parse's readings as the wire writes them: `batch --analyses` rows and the service's `analyses` share this code.
+
+use pg_grammar::model::Grammar;
+use pg_parse::morpher::{ParseSpans, ReadingReports, SegmentSpan, SpanReason, StepRule};
+use pg_parse::{project_parse_analysis, ParseAnalysis, ParseOutcome};
+use serde::Serialize;
+use serde_json::{json, Value};
+use unicode_normalization::UnicodeNormalization;
+
+/// One reading; `morphSpans` is present only when spans were asked for, and the flattened `morphs` keep their own key order.
+#[derive(Serialize)]
+pub struct ReadingRow {
+    #[serde(flatten)]
+    pub analysis: ParseAnalysis,
+    #[serde(rename = "morphSpans", skip_serializing_if = "Option::is_none")]
+    pub morph_spans: Option<Value>,
+    #[serde(rename = "rulesFired", skip_serializing_if = "Option::is_none")]
+    pub rules_fired: Option<Value>,
+}
+
+/// The readings of a finished parse and the reasons the rest could not be projected. `morph_spans` adds each reading's
+/// spans from `reports`, which the parse must have been asked for.
+pub fn project_readings(
+    word: &str,
+    outcome: &ParseOutcome,
+    grammar: &Grammar,
+    reports: &ReadingReports,
+    morph_spans: bool,
+) -> (Vec<ReadingRow>, Vec<String>) {
+    if outcome.invalid_shape {
+        return (Vec::new(), Vec::new());
+    }
+    let mut analyses = Vec::with_capacity(outcome.structured.len());
+    let mut unavailable = Vec::new();
+    for (index, analysis) in outcome.structured.iter().enumerate() {
+        let spans = morph_spans
+            .then(|| render_morph_spans(word, reports.spans.get(index).and_then(Option::as_ref)));
+        match project_parse_analysis(analysis, grammar) {
+            Ok(projected) => analyses.push(reading(projected, spans, None)),
+            Err(error) => unavailable.push(error.to_string()),
+        }
+    }
+    (analyses, unavailable)
+}
+
+/// One projected reading with the optional reports a row asked for.
+pub fn reading(
+    analysis: ParseAnalysis,
+    morph_spans: Option<Value>,
+    rules_fired: Option<Value>,
+) -> ReadingRow {
+    ReadingRow {
+        analysis,
+        morph_spans,
+        rules_fired,
+    }
+}
+
+/// The `morphSpans` object for one reading, or `null` when no sound span answer exists for it. Each span also carries
+/// `wordRange`, UTF-16 `[start, end)` into the request's `word`, or `null` when the surface is not that word's NFD lowercase.
+pub fn render_morph_spans(word: &str, spans: Option<&ParseSpans>) -> Value {
+    let Some(parsed) = spans else {
+        return Value::Null;
+    };
+    let mut value = render_surface_spans(&parsed.spans);
+    value["surface"] = json!(parsed.surface);
+    let map = WordMap::new(word, &parsed.surface);
+    let text = |span: &mut Value| {
+        let offsets = span["offsets"]
+            .as_array()
+            .and_then(|o| Some((o.first()?.as_u64()? as usize, o.get(1)?.as_u64()? as usize)));
+        span["text"] = json!(offsets.and_then(|(start, end)| parsed.surface.get(start..end)));
+        span["wordRange"] = json!(offsets.and_then(|(start, end)| map.as_ref()?.range(start, end)));
+    };
+    for morpheme in value["morphemes"].as_array_mut().into_iter().flatten() {
+        for span in morpheme["spans"].as_array_mut().into_iter().flatten() {
+            text(span);
+        }
+    }
+    for span in value["unattributed"].as_array_mut().into_iter().flatten() {
+        text(span);
+    }
+    value
+}
+
+/// Where each char of the host's word starts in the NFD lowercase surface and in UTF-16.
+struct WordMap(Vec<(usize, usize)>, (usize, usize));
+
+impl WordMap {
+    /// `None` unless the surface is the word's NFD lowercase, char by char.
+    fn new(word: &str, surface: &str) -> Option<Self> {
+        let mut starts = Vec::with_capacity(word.len());
+        let mut built = String::with_capacity(surface.len());
+        let mut units = 0;
+        for c in word.chars() {
+            starts.push((built.len(), units));
+            built.extend(
+                c.to_lowercase()
+                    .flat_map(|l| l.to_string().nfd().collect::<Vec<_>>()),
+            );
+            units += c.len_utf16();
+        }
+        (built == surface).then_some(Self(starts, (built.len(), units)))
+    }
+
+    /// The UTF-16 range of the chars a surface byte range touches.
+    fn range(&self, start: usize, end: usize) -> Option<[usize; 2]> {
+        let first = self.0.iter().rev().find(|(b, _)| *b <= start)?.1;
+        let last = self
+            .0
+            .iter()
+            .find(|(b, _)| *b >= end)
+            .map_or(self.1 .1, |(_, u)| *u);
+        Some([first, last])
+    }
+}
+
+/// One rule as the wire names it.
+pub fn render_rule(rule: &StepRule) -> Value {
+    json!({"kind": rule.kind, "id": rule.id, "name": rule.name, "guid": rule.guid})
+}
+
+/// One surface's spans as the wire object, without `derivations`.
+pub fn render_surface_spans(spans: &pg_parse::morpher::SurfaceSpans) -> Value {
+    json!({
+        "segmentCount": spans.segment_count,
+        "morphemes": spans.morphemes.iter().map(|m| json!({
+            "item": m.item,
+            "spans": m.spans.as_ref().map(|list| list.iter().map(render_span).collect::<Vec<_>>()),
+            "reason": m.reason.as_ref().map(|r| r.code),
+            "rule": m.reason.as_ref().and_then(|r| r.rule.as_ref()).map(render_rule),
+        })).collect::<Vec<_>>(),
+        "unattributed": spans.unattributed.iter().map(|u| {
+            let mut value = render_span(&u.span);
+            let SpanReason { code, rule } = &u.reason;
+            value["reason"] = json!(code);
+            value["rule"] = json!(rule.as_ref().map(render_rule));
+            value
+        }).collect::<Vec<_>>(),
+    })
+}
+
+/// One span's segment indexes and surface offsets.
+pub fn render_span(span: &SegmentSpan) -> Value {
+    json!({
+        "segments": [span.segments.0, span.segments.1],
+        "offsets": span.offsets.map(|(start, end)| [start, end]),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WordMap;
+
+    fn range(word: &str, surface: &str, start: usize, end: usize) -> Option<[usize; 2]> {
+        WordMap::new(word, surface)?.range(start, end)
+    }
+
+    #[test]
+    fn word_ranges_count_utf16_units_of_the_word_as_sent() {
+        assert_eq!(range("Ab", "ab", 1, 2), Some([1, 2]));
+        assert_eq!(range("\u{e9}t", "e\u{301}t", 0, 3), Some([0, 1]));
+        assert_eq!(range("\u{1d11e}x", "\u{1d11e}x", 4, 5), Some([2, 3]));
+        assert_eq!(range("ab", "ba", 0, 1), None);
+    }
+}

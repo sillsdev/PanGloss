@@ -70,3 +70,4 @@
 *.fwbackup
 __pycache__/
 *.pyc
+/packages/service-types/node_modules/

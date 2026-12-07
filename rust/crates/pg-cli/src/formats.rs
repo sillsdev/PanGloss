@@ -41,9 +41,14 @@ const fn lines(schema: &'static str, schema_version: u32) -> Format {
 }
 
 pub(crate) const DESCRIBE: Format = doc("pangloss.describe", 2);
-pub(crate) const TRACE_DETAILS: Format =
-    doc(crate::rich_trace::SCHEMA, crate::rich_trace::SCHEMA_VERSION);
-pub(crate) const TRACE: Format = doc("pangloss.trace", 1);
+pub(crate) const TRACE_DETAILS: Format = doc(
+    pg_service::rich_trace::SCHEMA,
+    pg_service::rich_trace::SCHEMA_VERSION,
+);
+pub(crate) const TRACE: Format = doc(
+    pg_service::trace_render::SCHEMA,
+    pg_service::trace_render::SCHEMA_VERSION,
+);
 pub(crate) const WHY_NOT: Format =
     doc(pg_parse::why_not::SCHEMA, pg_parse::why_not::SCHEMA_VERSION);
 pub(crate) const WHY_NOT_ROWS: Format = lines("pangloss.whynot-rows", 1);
@@ -96,7 +101,7 @@ pub(crate) const BACKEND_REPORT: Format = doc(
 #[cfg(feature = "old-fst")]
 pub(crate) const RECIPE_STATUS: Format = doc("pangloss.recipe-optimize-status", 2);
 
-pub(crate) const SERVE: Format = lines("pangloss.serve", crate::serve::SERVE_PROTOCOL_VERSION);
+pub(crate) const SERVE: Format = lines(pg_service::SCHEMA, pg_service::SCHEMA_VERSION);
 pub(crate) const DIAGNOSTIC: Format =
     lines(crate::diagnostic::SCHEMA, crate::diagnostic::SCHEMA_VERSION);
 pub(crate) const RETIRE: Format =

@@ -1,0 +1,41 @@
+[package]
+name = "pg-service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+autotests = false
+
+[[test]]
+name = "all"
+path = "tests/harnesses/all.rs"
+
+[[example]]
+name = "gen_schema"
+path = "examples/gen_schema.rs"
+required-features = ["schema"]
+
+[features]
+# The JSON Schema of the contract (`docs/formats/pangloss-service.schema.json`). Off for the wasm build, which carries no derive code for it.
+schema = ["dep:schemars"]
+
+[dependencies]
+pg-grammar.workspace = true
+pg-parse.workspace = true
+pg-rules.workspace = true
+pg-snapshot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error.workspace = true
+unicode-normalization.workspace = true
+schemars = { workspace = true, optional = true }
+
+[dev-dependencies]
+# The tests read the schema, so they build the crate with its `schema` feature on.
+pg-service = { path = ".", features = ["schema"] }
+# The moved trace-details tests read FieldWorks fixtures and the conformance suite.
+pg-fwdata.workspace = true
+pg-conformance-fixtures.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,10 @@
+{
+  "name": "@pangloss/service-types",
+  "version": "0.0.0",
+  "private": true,
+  "description": "TypeScript types for the pangloss service contract, generated from docs/formats/pangloss-service.schema.json by rust/tools/gen-service-types.sh.",
+  "types": "index.d.ts",
+  "devDependencies": {
+    "json-schema-to-typescript": "16.0.0"
+  }
+}

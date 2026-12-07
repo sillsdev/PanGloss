@@ -1,0 +1,7 @@
+- `pangloss serve` answers `parse` through the new `pg-service` core (#909, slice 1 of #908).
+  - `ready` gains `engine` (`version`, `build`), `capabilities` (the ops this server answers) and `limits` (the per-word ceilings the flags set); a `parse` result gains `op`.
+  - A request may carry `schemaVersion`; a number greater than the server's is `unsupported_version`.
+  - An unknown field in a `parse` request is now `bad_request` and names the field; before, it was ignored. A mistyped field's message now names it by path.
+  - The request and response shapes are published as `docs/formats/pangloss-service.schema.json`, generated from the Rust types, with TypeScript types in `packages/service-types`. `schemaVersion` stays 4.
+  - Every morph span and unattributed run in `morphSpans` (serve and `batch --analyses --morph-spans`) gains `wordRange`: the half-open UTF-16 range of the request's word, `null` when the surface is not its NFD lowercase.
+  - `status` gains `CANCELLED`: the caller cancelled before the word started and nothing was parsed.

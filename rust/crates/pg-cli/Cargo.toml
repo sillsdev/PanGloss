@@ -49,6 +49,7 @@ required-features = ["examples"]
 
 [dependencies]
 pg-cost.workspace = true
+pg-service.workspace = true
 pg-analyzer.workspace = true
 pg-parse.workspace = true
 pg-grammar.workspace = true

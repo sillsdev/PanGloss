@@ -12,6 +12,8 @@ Version 2 removes the `steps` field from every `result` response and from the tr
 
 Root guessing follows the project: a FieldWorks project guesses unless its `<HC><GuessRoots>` is false, and a HermitCrab XML grammar never guesses. `--guess` (or `--guess=true`) forces it on and `--guess=false` forces it off.
 
+The request and response shapes below are defined once, in the `pg-service` crate, and its JSON Schema is [pangloss-service.schema.json](pangloss-service.schema.json); TypeScript types generated from that file are in `packages/service-types`. `serve` only frames lines, loads the project and owns the process; `parse` is parsed, refused and answered by `pg_service::handle`. `generate`, `inventory`, `match` and `effects` still run in `serve` itself and move into the same crate one at a time.
+
 A host can gate on this mode: `pangloss --describe` carries `"interfaces": {"serve": {"schema": "pangloss.serve", "schemaVersion": 4, "form": "jsonl"}}` and lists a `serve` command.
 
 ## Streams
@@ -25,10 +27,10 @@ A host can gate on this mode: `pangloss --describe` carries `"interfaces": {"ser
 After loading and compiling, one line:
 
 ```json
-{"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":8421,"diagnostics":[]}
+{"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":8421,"diagnostics":[],"engine":{"version":"0.39.18","build":"..."},"capabilities":["parse","generate","inventory","match","effects"],"limits":{"workSteps":5000000000,"memMib":100}}
 ```
 
-`loadMs` is wall-clock load plus compile. With `--timing` the line also carries `"timing":{"importMs":N,"compileMs":N}` (`importMs` is the fwdata import, or the snapshot read for `.json`).
+`capabilities` lists the ops this server answers; gate on it rather than on a version. `engine` is the release and build that answers. `limits` are the per-word ceilings the server's flags set (`--work-cap`, `--word-timeout-ms`, `--word-mem-cap-mib`); a bound that is off is absent. `loadMs` is wall-clock load plus compile. With `--timing` the line also carries `"timing":{"importMs":N,"compileMs":N}` (`importMs` is the fwdata import, or the snapshot read for `.json`).
 
 `diagnostics` is required and is an array of the `GrammarHealthDiagnostic` records that `pangloss grammar-health` (`pangloss.grammar-health` 6) lists for import and compile warnings, in load order: `level`, `code`, `description`, `subjects` and the rest of that record. It includes a boundary marker or phoneme skipped for a duplicate representation (`grammar.boundary.nfd-collision`, `grammar.phoneme.nfd-collision`). A grammar that loads clean has `"diagnostics":[]`. The substrate findings (inferred segments and boundaries, unresolved and ambiguous uses) are not in it yet.
 
@@ -50,6 +52,8 @@ One JSON object per line. Blank lines are ignored.
 ```
 
 - `id` is required and must be a string; it is echoed in the response.
+- `schemaVersion` is optional: the contract version the caller was written against. Absent means current. A number greater than the server's is `unsupported_version`.
+- An unknown field is `bad_request`, and the message names it. A field that is present and mistyped is `bad_request` too, named by path.
 - `parse`: `word` is a non-empty string. `traceDetails` is optional (default `false`). `ruleTrace` is optional (default `false`) and only affects `traceDetails: false`: the JSON rule-trace tree is built and appended to `result` only when it is `true`; `traceDetails: true` ignores it. `ruleCosts` is optional (default `false`): `true`, or a positive integer N (`true` is 8), adds a top-level `ruleCosts` object to the `result` response (see below); anything else is `bad_request`.
 - `shutdown`: the process answers `bye`, then exits 0.
 - End of input on stdin drains the queue, then exits 0 (see Closing stdin). Cancellation is `shutdown` or the host killing the process.
@@ -57,7 +61,7 @@ One JSON object per line. Blank lines are ignored.
 ## Responses
 
 ```json
-{"id":"1","type":"result","exitCode":0,"status":"ok","workSteps":901,"guessed":false,"result":{...}}
+{"id":"1","type":"result","op":"parse","exitCode":0,"status":"ok","workSteps":901,"guessed":false,"result":{...}}
 {"id":"1","type":"error","code":"bad_request","message":"..."}
 {"id":"2","type":"bye"}
 ```
@@ -75,8 +79,8 @@ For `traceDetails: true`, every field is identical to the cold document except t
 
 Every `result` response, in both modes, also carries the word's search counts beside `result`, outside the cold stdout:
 
-- `status`: `ok`, `CAP` when the work cap stopped the parse, `MEMCAP` when the per-word parser-state ceiling (100 MiB by default) or the affix-matching capture-state ceiling (256 MiB by default) stopped it, `TIMEOUT` when the
-  time limit stopped it, or `SKIPPED` for an invalid shape. This optional field is absent from
+- `status` (one of `ok`, `CAP`, `MEMCAP`, `TIMEOUT`, `SKIPPED`, `CANCELLED`): `ok`, `CAP` when the work cap stopped the parse, `MEMCAP` when the per-word parser-state ceiling (100 MiB by default) or the affix-matching capture-state ceiling (256 MiB by default) stopped it, `TIMEOUT` when the
+  time limit stopped it, or `SKIPPED` for an invalid shape. `CANCELLED` means the caller's cancel token was set before the word started and nothing was parsed; only an in-process caller of `pg_service::handle` can cause it, `pangloss serve` never sends it. This optional field is absent from
   older servers.
 - `workSteps`: the word's work (with `traceDetails: false` and no `ruleTrace` the parse is untraced, so the count equals batch's `work_steps` and a cold untraced `parse`; this is the reference count. A traced parse, `ruleTrace: true` or `traceDetails: true`, can count differently in either direction, so a word near `--work-cap` can differ in either direction: `niyidtan` in `prefixal-discontinuous-slot-dependency` at `--work-cap 300` is `CAP` plain and a full analysis with `ruleTrace: true`), meaning the total of work steps the parse reserved. This is the quantity `--work-cap` bounds.
 
@@ -86,7 +90,7 @@ Every `result` response also carries `guessed`: `true` when the analyses were gu
 
 When the request has `ruleCosts` and `traceDetails` is false, the `result` response also carries `ruleCosts`; with `traceDetails: true` the document itself carries it (the response does not repeat it), and without `ruleCosts` the document has no `ruleCosts` key. The object lists the N objects that reserved the most work steps for this word, `{topN, objectCount, workSteps, attributedWorkSteps, unattributedWorkSteps, stopped, reproducible, objects}`, with each object `{kind, key, label, stratum, direction, work_steps, attempts, outputs, selfElapsedNs}`. It is the same object the trace-details document carries (`trace-details.md`, "Rule costs") and `pangloss parse --rule-costs=N` prints on a `ruleCosts:` line. It works on a word the parser stops on (`status` `CAP`, `MEMCAP` or `TIMEOUT`), where it shows which rule spent the budget. The parse runs with a stats collector, which does not change `workSteps`; with `traceDetails` false and no `ruleTrace` it stays untraced. The request costs one collector per word and builds the grammar's identity catalog on first use, so leave it off for bulk parsing. Without the field the response is unchanged.
 
-When the request has `analyses: true`, the `result` response also carries `analyses` and `unavailable`: the two members of a `pangloss.parse-analysis` row (`docs/parse-analysis-format.md`), with the same values `pangloss batch <project> <words> --out <tsv> --analyses <jsonl>` writes for the word (one projection function serves both). `analyses` is each projected reading's ordered `morphs`; `unavailable` is one diagnostic string per reading that could not be projected; a word with no reading, or an invalid shape, gives two empty arrays. The parse is untraced (no trace tree is built), `result` is the plain `<word>\t<signature>` text and `workSteps` is the untraced count. `morphSpans: true`, which needs `analyses: true`, adds `morphSpans` to every reading exactly as `batch --analyses --morph-spans` does (the object in "Morph spans" of `parse-analysis-format.md`; `null` for a reading with no sound span answer, and per morph a null `spans` with a typed `reason`). `analyses` is refused (`bad_request`) together with `traceDetails: true`, `ruleTrace: true` or `ruleCosts`, and `morphSpans` is refused without `analyses`. On a word the parser stopped on (`status` `CAP`, `MEMCAP` or `TIMEOUT`) `analyses` holds only the readings found before the stop, so read `status` before treating it as complete; batch writes the same list beside its `capped` and `timedOut` flags. As in every serve response, object keys are written in sorted order, so compare the values with a batch row, not its bytes. Without the fields, or with `false`, the response is unchanged. Both fields are optional additions: `schemaVersion` stays 4.
+When the request has `analyses: true`, the `result` response also carries `analyses` and `unavailable`: the two members of a `pangloss.parse-analysis` row (`docs/parse-analysis-format.md`), with the same values `pangloss batch <project> <words> --out <tsv> --analyses <jsonl>` writes for the word (one projection function serves both). `analyses` is each projected reading's ordered `morphs`; `unavailable` is one diagnostic string per reading that could not be projected; a word with no reading, or an invalid shape, gives two empty arrays. The parse is untraced (no trace tree is built), `result` is the plain `<word>\t<signature>` text and `workSteps` is the untraced count. `morphSpans: true`, which needs `analyses: true`, adds `morphSpans` to every reading exactly as `batch --analyses --morph-spans` does (the object in "Morph spans" of `parse-analysis-format.md`; `null` for a reading with no sound span answer, and per morph a null `spans` with a typed `reason`). Every span also carries `wordRange`, `[start, end)` in UTF-16 units of the request's `word` as sent (a span that touches part of a character covers the whole character), or `null` when the surface is not that word's NFD lowercase (a capitalised word still gets a range). Optional fields are absent, never null; `wordRange: null` and `morphSpans: null` are the nulls that mean something, so fall back to `surface` and its offsets. `analyses` is refused (`bad_request`) together with `traceDetails: true`, `ruleTrace: true` or `ruleCosts`, and `morphSpans` is refused without `analyses`. On a word the parser stopped on (`status` `CAP`, `MEMCAP` or `TIMEOUT`) `analyses` holds only the readings found before the stop, so read `status` before treating it as complete; batch writes the same list beside its `capped` and `timedOut` flags. As in every serve response, object keys are written in sorted order, so compare the values with a batch row, not its bytes. Without the fields, or with `false`, the response is unchanged. Both fields are optional additions: `schemaVersion` stays 4. At the version 5 cleanup `exitCode` and the cold `result` string are removed and a typed `signature` field comes first, so read `status` and `analyses` and do not build on either.
 
 With `--timing`, a `result` response also carries `"timing":{"parseMs":N,"renderMs":N}`.
 
@@ -97,8 +101,9 @@ The process keeps running after every `error`.
 | code | meaning |
 |---|---|
 | `malformed_json` | the line is not valid JSON, or not valid UTF-8; `id` is `null` |
-| `bad_request` | not an object, or `id`, `op`, `word` (empty counts) or `traceDetails` missing or of the wrong type, `ruleTrace`, `analyses` or `morphSpans` present and not a boolean, `morphSpans` without `analyses`, `analyses` with `traceDetails`, `ruleTrace` or `ruleCosts`, or `ruleCosts` present and not a boolean or positive integer; `id` is `null` when it could not be read |
+| `bad_request` | not an object, or `id`, `op` or `word` (empty counts) missing or of the wrong type, `schemaVersion` not a non-negative integer, any field of the op present and mistyped, an unknown field, `morphSpans` without `analyses`, `analyses` with `traceDetails`, `ruleTrace` or `ruleCosts`, or `ruleCosts` present and not a boolean or positive integer; the message names the field; `id` is `null` when it could not be read |
 | `unknown_op` | `op` is a string other than `parse`, `generate`, `inventory`, `match`, `effects` or `shutdown` |
+| `unsupported_version` | the request's `schemaVersion` is greater than the server's |
 | `request_too_large` | the line exceeds 1,048,576 bytes (newline excluded); the line is discarded, `id` is `null` |
 | `render_failed` | the trace document could not be built (the cold command would exit 1 with no output) |
 | `internal` | the parser panicked on this word; the details are on stderr |
@@ -249,4 +254,4 @@ End of input on stdin stops the server reading. It answers every request already
 
 ## Versioning
 
-`schemaVersion` in the ready line and `interfaces.serve` in `--describe` change only for an incompatible wire change. Adding optional fields or error codes does not bump it (the optional `parse` fields `analyses` and `morphSpans` did not). Version 4 adds the required `ready.diagnostics` member, so a client reads `schemaVersion` instead of treating a missing `diagnostics` as a clean grammar.
+`schemaVersion` in the ready line and `interfaces.serve` in `--describe` change only for an incompatible wire change. Adding optional fields, ops or error codes does not bump it (the optional `parse` fields `analyses` and `morphSpans` did not, nor did `ready.capabilities`, `ready.engine` and `ready.limits`, the `op` member of a `result`, or the `unsupported_version` code). Version 4 adds the required `ready.diagnostics` member, so a client reads `schemaVersion` instead of treating a missing `diagnostics` as a clean grammar.

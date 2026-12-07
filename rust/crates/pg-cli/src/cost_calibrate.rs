@@ -1,10 +1,11 @@
 //! `pangloss cost-calibrate`, built only with the `cost-calibration` feature: suggests new fixed weights.
 
 use crate::batch_prefilter::{BatchPrefilter, PrefilterMode};
-use crate::{load_grammar, outcome_status, parse_work_cap, DEFAULT_WORK_CAP};
+use crate::{load_grammar, parse_work_cap, DEFAULT_WORK_CAP};
 use pg_cost::calibrate::{current_weights, fit, solve, Fit, Sample, Solution, Weights};
 use pg_cost::Counts;
 use pg_parse::{Morpher, ParseOptions, ParseOutcome};
+use pg_service::ops::parse::ParseStatus;
 use std::collections::HashMap;
 use std::fs;
 use std::time::Instant;
@@ -244,7 +245,7 @@ pub(crate) fn run_cost_calibrate(args: &[String]) -> Result<(), String> {
         for (idx, word) in words.iter().enumerate() {
             println!(
                 "{idx}\t{}",
-                outcome_status(&parse_one(&morpher, word, &opts, (idx, &mut gate)))
+                ParseStatus::of(&parse_one(&morpher, word, &opts, (idx, &mut gate))).as_str()
             );
         }
         return Ok(());

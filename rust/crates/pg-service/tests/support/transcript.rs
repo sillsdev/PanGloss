@@ -1,0 +1,98 @@
+//! The transcript runner: one script replayed against any adapter (format in `transcripts/README.md`).
+
+use serde_json::Value;
+
+/// What a transcript needs of an adapter.
+pub trait Adapter {
+    /// The `ready` line the adapter started with.
+    fn ready(&mut self) -> String;
+    /// Sends one request line and returns the next line the adapter wrote.
+    fn send(&mut self, line: &str) -> String;
+}
+
+/// Replays `text` against `adapter`. `Err` names the file line and both sides of the first mismatch.
+pub fn run_transcript(adapter: &mut dyn Adapter, name: &str, text: &str) -> Result<(), String> {
+    let ready_line = adapter.ready();
+    let ready: Value = serde_json::from_str(&ready_line)
+        .map_err(|e| format!("{name}: ready is not JSON ({e}): {ready_line}"))?;
+    let capabilities: Vec<&str> = ready["capabilities"]
+        .as_array()
+        .map(|list| list.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let mut skipping = false;
+    let mut sent_any = false;
+    let mut last: Option<Value> = None;
+    for (index, raw) in text.lines().enumerate() {
+        let at = format!("{name}:{}", index + 1);
+        let line = raw.trim();
+        if let Some(tag) = line.strip_prefix("# requires:") {
+            skipping = !capabilities.contains(&tag.trim());
+            continue;
+        }
+        if line == "# end" {
+            skipping = false;
+            continue;
+        }
+        if line.is_empty() || line.starts_with('#') || skipping {
+            continue;
+        }
+        if let Some(request) = line.strip_prefix('>') {
+            sent_any = true;
+            let answer = adapter.send(request.trim());
+            last = Some(
+                serde_json::from_str(&answer)
+                    .map_err(|e| format!("{at}: answer is not JSON ({e}): {answer}"))?,
+            );
+        } else if let Some(expected) = line.strip_prefix('<') {
+            let expected: Value = serde_json::from_str(expected.trim())
+                .map_err(|e| format!("{at}: expected value is not JSON ({e})"))?;
+            let actual = if sent_any {
+                last.take()
+                    .ok_or_else(|| format!("{at}: a `<` line with no request before it"))?
+            } else {
+                ready.clone()
+            };
+            if let Some(difference) = first_difference(&expected, &actual, "$") {
+                return Err(format!(
+                    "{at}: {difference}\n  expected: {expected}\n  actual:   {actual}"
+                ));
+            }
+        } else {
+            return Err(format!(
+                "{at}: a transcript line starts with `>`, `<` or `#`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn first_difference(expected: &Value, actual: &Value, path: &str) -> Option<String> {
+    if expected == "$any" {
+        return None;
+    }
+    match (expected, actual) {
+        (Value::Object(e), Value::Object(a)) => {
+            for (key, want) in e {
+                match a.get(key) {
+                    Some(got) => {
+                        if let Some(d) = first_difference(want, got, &format!("{path}.{key}")) {
+                            return Some(d);
+                        }
+                    }
+                    None if want == "$any" => {}
+                    None => return Some(format!("{path}.{key} is missing")),
+                }
+            }
+            a.keys()
+                .find(|key| !e.contains_key(*key))
+                .map(|key| format!("{path}.{key} is not expected"))
+        }
+        (Value::Array(e), Value::Array(a)) if e.len() == a.len() => e
+            .iter()
+            .zip(a)
+            .enumerate()
+            .find_map(|(i, (want, got))| first_difference(want, got, &format!("{path}[{i}]"))),
+        _ if expected == actual => None,
+        _ => Some(format!("{path} differs")),
+    }
+}

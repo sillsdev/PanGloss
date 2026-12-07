@@ -354,6 +354,7 @@ function Get-TestSourceCrateSpecs {
             'serve_match.rs'
             'serve_protocol.rs'
             'serve_ready_diagnostics.rs'
+            'serve_transcripts.rs'
             'skills_never_instruct_bare_cargo.rs'
             'slotted_suffix_left_environment.rs'
             'stats_manifest_roundtrip.rs'
@@ -449,6 +450,17 @@ function Get-TestSourceCrateSpecs {
             'n0_gloss_gate.rs'
             'n1_ir_gate.rs'
             'n2_realize_gate.rs'
+        )
+    }
+    @{
+        Name = 'pg-service'
+        PackageRoot = Join-Path $repoRoot 'rust\crates\pg-service'
+        MinTargets = 1
+        MaxTargets = 1
+        ExpectedSourceNames = @(
+            'dependency_graph.rs'
+            'handle.rs'
+            'schema_drift.rs'
         )
     }
 )

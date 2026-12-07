@@ -117,6 +117,7 @@ and `pg-ffi` (default features) on `x86_64-pc-windows-msvc` and `x86_64-unknown-
 | serde_core | 1.0.228 | MIT OR Apache-2.0 |
 | serde_derive | 1.0.228 | MIT OR Apache-2.0 |
 | serde_json | 1.0.150 | MIT OR Apache-2.0 |
+| serde_path_to_error | 0.1.20 | MIT OR Apache-2.0 |
 | serde_yaml | 0.9.34+deprecated | MIT OR Apache-2.0 |
 | sha2 | 0.10.9 | MIT OR Apache-2.0 |
 | sharded-slab | 0.1.7 | MIT |
@@ -395,7 +396,7 @@ AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
 OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ~~~~
 
-### adler2 2.0.1, allocator-api2 0.2.21, curve25519-dalek-derive 0.1.1, displaydoc 0.2.7, fastrand 2.5.0, itoa 1.0.18, linux-raw-sys 0.12.1, once_cell 1.21.4, pin-project-lite 0.2.17, proc-macro2 1.0.106, quote 1.0.46, rustc-hash 2.1.3, rustix 1.1.4, serde 1.0.228, serde_core 1.0.228, serde_derive 1.0.228, serde_json 1.0.150, serde_yaml 0.9.34+deprecated, smol_str 0.3.6, syn 2.0.119, syn 3.0.4, thiserror 2.0.18, thiserror-impl 2.0.18, unicode-ident 1.0.24, unsafe-libyaml 0.2.11, zmij 1.0.23
+### adler2 2.0.1, allocator-api2 0.2.21, curve25519-dalek-derive 0.1.1, displaydoc 0.2.7, fastrand 2.5.0, itoa 1.0.18, linux-raw-sys 0.12.1, once_cell 1.21.4, pin-project-lite 0.2.17, proc-macro2 1.0.106, quote 1.0.46, rustc-hash 2.1.3, rustix 1.1.4, serde 1.0.228, serde_core 1.0.228, serde_derive 1.0.228, serde_json 1.0.150, serde_path_to_error 0.1.20, serde_yaml 0.9.34+deprecated, smol_str 0.3.6, syn 2.0.119, syn 3.0.4, thiserror 2.0.18, thiserror-impl 2.0.18, unicode-ident 1.0.24, unsafe-libyaml 0.2.11, zmij 1.0.23
 
 ~~~~text
 Permission is hereby granted, free of charge, to any
@@ -659,7 +660,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ~~~~
 
-### allocator-api2 0.2.21, itoa 1.0.18, libc 0.2.186, proc-macro2 1.0.106, quote 1.0.46, rustc-hash 2.1.3, ryu 1.0.23, serde 1.0.228, serde_core 1.0.228, serde_derive 1.0.228, serde_json 1.0.150, serde_yaml 0.9.34+deprecated, syn 2.0.119, syn 3.0.4, thiserror 2.0.18, thiserror-impl 2.0.18, unicode-ident 1.0.24
+### allocator-api2 0.2.21, itoa 1.0.18, libc 0.2.186, proc-macro2 1.0.106, quote 1.0.46, rustc-hash 2.1.3, ryu 1.0.23, serde 1.0.228, serde_core 1.0.228, serde_derive 1.0.228, serde_json 1.0.150, serde_path_to_error 0.1.20, serde_yaml 0.9.34+deprecated, syn 2.0.119, syn 3.0.4, thiserror 2.0.18, thiserror-impl 2.0.18, unicode-ident 1.0.24
 
 ~~~~text
                               Apache License

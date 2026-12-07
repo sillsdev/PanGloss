@@ -151,7 +151,7 @@ pub(crate) fn run(args: Args<'_>) -> Result<(), String> {
             index,
             word,
             elapsed_ms,
-            crate::outcome_status(&outcome),
+            pg_service::ops::parse::ParseStatus::of(&outcome).as_str(),
             &outcome.signature(),
             BatchRowTail::new(flags, &outcome),
         )

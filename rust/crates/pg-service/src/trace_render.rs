@@ -1,5 +1,10 @@
 //! Rendering a `TreeTraceSink` for `pangloss parse --trace`: an indented, diffable text tree and a nested-object JSON tree. Lives here, not in `pg-parse`/`pg-rules`, since both need `Grammar` to resolve names and render a `Word`'s shape as text -- display-only, grammar-aware work `pg-cli` already does elsewhere.
 
+/// The `pangloss.trace` document's `schema` id.
+pub const SCHEMA: &str = "pangloss.trace";
+/// The `pangloss.trace` document's `schemaVersion`.
+pub const SCHEMA_VERSION: u32 = 1;
+
 use pg_grammar::model::{Grammar, MorphRuleDef, PhonRuleDef};
 use pg_rules::trace::{TraceHandle, TraceNode, TraceSource, TreeTraceSink};
 use pg_rules::word::Word;
@@ -121,8 +126,7 @@ fn json_escape(s: &str) -> String {
 pub fn render_json(g: &Grammar, sink: &TreeTraceSink, root: TraceHandle) -> String {
     let mut out = format!(
         "{{\"schema\":\"{}\",\"schemaVersion\":{},",
-        crate::formats::TRACE.schema,
-        crate::formats::TRACE.schema_version
+        SCHEMA, SCHEMA_VERSION
     );
     let mut root_node = String::new();
     render_json_node(g, sink, root, &mut root_node);

@@ -1,0 +1,43 @@
+//! The PanGloss service contract: one `Request` enum, one `Response` enum and one [`handle`].
+//!
+//! Adapters (`pangloss serve` today; wasm and the C ABI later) own bytes and processes: framing, threads, process
+//! lifetime. Everything else, from request field checks to refusal rules to the `ready` content, lives here, so a
+//! host sees one behaviour whichever adapter it talks to. The core never loads a grammar: the adapter hands it a
+//! [`Session`] built from an already compiled `Grammar`.
+//!
+//! Adding a capability means a new [`Op`] variant or a new field on an existing one, named for what it folds into;
+//! nothing is registered anywhere else. The JSON Schema in `docs/formats/pangloss-service.schema.json` is generated
+//! from these types (`examples/gen_schema.rs`), so schema and code cannot disagree.
+
+pub mod envelope;
+pub mod ops;
+pub mod readings;
+pub mod rich_trace;
+#[cfg(feature = "schema")]
+pub mod schema;
+pub mod session;
+pub mod trace_render;
+
+pub use envelope::{
+    Answer, AnswerBody, Bye, CallCtx, CancelToken, ErrorBody, ErrorCode, Limits, Op, Request,
+    Response, SCHEMA, SCHEMA_VERSION,
+};
+pub use session::{Engine, LoadInfo, LoadTiming, Ready, Session};
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+/// Answers one request. Every refusal, error and non-answer is a [`Response`]; nothing here panics out, because a
+/// panic in an op is caught once, here, and becomes an `internal` error.
+pub fn handle(session: &Session<'_>, request: Request, ctx: &CallCtx<'_>) -> Response {
+    let id = request.id;
+    let outcome = catch_unwind(AssertUnwindSafe(|| match request.op {
+        Op::Parse(parse) => ops::parse::run(session, parse, ctx).map(AnswerBody::Parse),
+    }));
+    match outcome {
+        Ok(Ok(body)) => Response::Result(Answer { id, body }),
+        Ok(Err(error)) => Response::Error(error.with_id(id)),
+        Err(_) => Response::Error(
+            ErrorBody::new(ErrorCode::Internal, "parser panicked; see stderr").with_id(id),
+        ),
+    }
+}
