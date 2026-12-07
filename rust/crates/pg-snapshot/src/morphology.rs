@@ -454,6 +454,9 @@ pub struct ParserParameters {
     /// (HCLoader.cs:1894, `int maxApps = 1;`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub compound_rule_max_applications: Vec<CompoundRuleMaxApplications>,
+    /// Per compound rule, keyed by the `MoCompoundRule` guid: FieldWorks LT-22721's proposed "Inflect before compounding" and "Derive before compounding" options, both off for a rule with no entry. Omitted when empty. FieldWorks does not store them yet, so an import leaves this empty; divergence 143.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compound_rule_before_compounding: Vec<CompoundRuleBeforeCompounding>,
     /// ← `<HC><AffixRules><AffixRule guid maxApps>`, keyed by the affix MSA guid; loaded into HC `multipleApplication`, clamped to 1..=10 like FieldWorks' `HCLoader`. Only counts above 1 are stored: absent means 1.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub affix_rule_max_applications: Vec<AffixRuleMaxApplications>,
@@ -494,6 +497,7 @@ impl Default for ParserParameters {
             guess_roots: true,
             strata: None,
             compound_rule_max_applications: Vec::new(),
+            compound_rule_before_compounding: Vec::new(),
             affix_rule_max_applications: Vec::new(),
             active_parser: ActiveParser::XAmple,
             xample: XAmpleParameters::default(),
@@ -506,6 +510,17 @@ impl Default for ParserParameters {
 pub struct CompoundRuleMaxApplications {
     pub compound_rule: Guid,
     pub max_applications: u32,
+}
+
+/// One compound rule's LT-22721 options: whether its non-head may carry a non-final inflectional template and/or derivational affixes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompoundRuleBeforeCompounding {
+    pub compound_rule: Guid,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub inflect_before_compounding: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub derive_before_compounding: bool,
 }
 
 /// One affix MSA's maximum application count (2..=10).

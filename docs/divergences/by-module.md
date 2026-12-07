@@ -33,6 +33,7 @@ See `README.md` for the full status table and the kind definitions.
 | `Word.cs` (`CheckBlocking`, `ValueEquals`); `Morpher.cs` (`SynthesizeSequential`) | 134 |
 | `HCLoader.cs` (no read of `HC/AffixRules`); `AffixProcessRule.cs` (`MaxApplicationCount`); `XmlLanguageLoader.cs` (`multipleApplication`) | 135 |
 | `CharacterDefinitionTable.cs` (`Add`) | 136 |
+| `AnalysisCompoundingRule.cs` (`Apply`, lines 61-66); `SynthesisCompoundingRule.cs` (`Apply`) | 143 |
 
 ## By Rust module
 
@@ -40,7 +41,8 @@ See `README.md` for the full status table and the kind definitions.
 |---|---|
 | _(was `pg-memo/src/lib.rs`, deleted)_ | 045 |
 | `pg-grammar/src/compile/reduplication.rs` | 124 |
-| `pg-grammar/src/compile/compounding.rs` | 125 |
+| `pg-grammar/src/compile/compounding.rs` | 125, 143 |
+| `pg-grammar/src/load.rs` (`try_load_compounding_rule`), `pg-snapshot/src/morphology.rs` (`CompoundRuleBeforeCompounding`) | 143 |
 | `pg-grammar/src/compile/affixes.rs`, `pg-grammar/src/compile/rules.rs` (pattern member refusal) | 126 |
 | `pg-cli/src/stored_analysis_health.rs`, `pg-cli/src/grammar_health.rs` | 086, 089 |
 | `pg-featstruct/src/tree.rs`, `pg-featstruct/src/ops.rs` | 026 |

@@ -164,6 +164,11 @@ pub(crate) fn remove_rule_objects(
         .parser_parameters
         .compound_rule_max_applications
         .retain(|c| !gone(&c.compound_rule));
+    snapshot
+        .morphology
+        .parser_parameters
+        .compound_rule_before_compounding
+        .retain(|c| !gone(&c.compound_rule));
     walk_pos_mut(&mut snapshot.morphology.parts_of_speech, &mut |p| {
         p.affix_templates.retain(|t| !gone(&t.guid));
     });

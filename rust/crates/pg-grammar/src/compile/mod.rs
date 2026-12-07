@@ -31,7 +31,7 @@
 
 mod affixes;
 mod chardef;
-mod compounding;
+pub(crate) mod compounding;
 mod environment;
 mod features;
 mod gates;

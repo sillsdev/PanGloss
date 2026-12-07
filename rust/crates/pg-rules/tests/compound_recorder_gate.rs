@@ -140,6 +140,8 @@ fn heard(case: Case) -> Vec<String> {
         name: None,
         blockable: false,
         max_apps: 1,
+        inflect_before_compounding: false,
+        derive_before_compounding: false,
         head_required_syn_fs,
         non_head_required_syn_fs,
         out_syn_fs: pg_featstruct::FsId(0),

@@ -86,3 +86,23 @@ fn merge_msas_defaults_true_is_omitted_at_true_and_round_trips_false() {
     let back: ParserParameters = serde_json::from_value(json).unwrap();
     assert_eq!(back, p);
 }
+
+#[test]
+fn compound_rule_before_compounding_is_omitted_when_empty_and_round_trips() {
+    let default_json = serde_json::to_value(ParserParameters::default()).unwrap();
+    assert!(default_json.get("compoundRuleBeforeCompounding").is_none());
+    let p = ParserParameters {
+        compound_rule_before_compounding: vec![super::CompoundRuleBeforeCompounding {
+            compound_rule: "rule-1".to_string(),
+            inflect_before_compounding: true,
+            derive_before_compounding: false,
+        }],
+        ..Default::default()
+    };
+    let json = serde_json::to_value(&p).unwrap();
+    let entry = &json["compoundRuleBeforeCompounding"][0];
+    assert_eq!(entry["compoundRule"], "rule-1");
+    assert_eq!(entry["inflectBeforeCompounding"], true);
+    assert!(entry.get("deriveBeforeCompounding").is_none());
+    assert_eq!(serde_json::from_value::<ParserParameters>(json).unwrap(), p);
+}

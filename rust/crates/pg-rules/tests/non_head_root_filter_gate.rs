@@ -103,6 +103,8 @@ fn compound_rule_with(
         name: None,
         blockable: false,
         max_apps: 1,
+        inflect_before_compounding: false,
+        derive_before_compounding: false,
         head_required_syn_fs: FsId(0), // EMPTY (interned first by the loader)
         non_head_required_syn_fs,
         out_syn_fs: FsId(0),

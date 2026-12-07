@@ -2271,6 +2271,9 @@ fn try_load_compounding_rule(
         None => 1,
     };
 
+    let inflect_before_compounding = parse_bool(comp.attr("inflectBeforeCompounding"), false);
+    let derive_before_compounding = parse_bool(comp.attr("deriveBeforeCompounding"), false);
+
     let mut subrules = Vec::new();
     for sub in comp
         .elems2("CompoundingSubrules", "CompoundingSubrule")
@@ -2287,22 +2290,25 @@ fn try_load_compounding_rule(
         return Ok(None);
     }
 
-    acc.mrules
-        .push(MorphRuleDef::Compounding(CompoundingRuleDef {
-            xml_id: comp.attr("id").unwrap_or("").to_string(),
-            source_guid: None,
-            name: comp.text_of("Name").map(str::to_string),
-            blockable: parse_bool(comp.attr("blockable"), true),
-            max_apps,
-            head_required_syn_fs,
-            non_head_required_syn_fs,
-            out_syn_fs,
-            head_prod_restrictions_mpr,
-            non_head_prod_restrictions_mpr,
-            output_prod_restrictions_mpr,
-            obligatory_features,
-            subrules,
-        }));
+    let def = CompoundingRuleDef {
+        xml_id: comp.attr("id").unwrap_or("").to_string(),
+        source_guid: None,
+        name: comp.text_of("Name").map(str::to_string),
+        blockable: parse_bool(comp.attr("blockable"), true),
+        max_apps,
+        inflect_before_compounding,
+        derive_before_compounding,
+        head_required_syn_fs,
+        non_head_required_syn_fs,
+        out_syn_fs,
+        head_prod_restrictions_mpr,
+        non_head_prod_restrictions_mpr,
+        output_prod_restrictions_mpr,
+        obligatory_features,
+        subrules,
+    };
+    crate::compile::compounding::refuse_before_compounding(&def)?;
+    acc.mrules.push(MorphRuleDef::Compounding(def));
     Ok(Some(mrule_id))
 }
 

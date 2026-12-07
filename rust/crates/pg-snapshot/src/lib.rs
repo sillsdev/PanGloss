@@ -74,8 +74,9 @@ pub use lexicon::{
 pub use morphology::{
     ActiveParser, AdhocProhibition, AdhocProhibitionGroup, Adjacency, AffixRuleMaxApplications,
     AffixSlot, AffixTemplate, CompoundConstituentRequirement, CompoundOutcome, CompoundRule,
-    CompoundRuleMaxApplications, ExceptionFeature, InflectionClass, LexEntryInflType, MorphType,
-    Morphology, ParserParameters, PartOfSpeech, StemName, XAmpleParameters,
+    CompoundRuleBeforeCompounding, CompoundRuleMaxApplications, ExceptionFeature, InflectionClass,
+    LexEntryInflType, MorphType, Morphology, ParserParameters, PartOfSpeech, StemName,
+    XAmpleParameters,
 };
 pub use phonology::{
     BoundaryMarker, Environment, FeatureConstraint, MetathesisRule, NaturalClass, PhonContext,

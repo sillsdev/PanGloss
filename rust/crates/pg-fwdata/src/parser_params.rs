@@ -224,6 +224,7 @@ pub fn parse_with_issues(
             guess_roots,
             strata,
             compound_rule_max_applications,
+            compound_rule_before_compounding: Vec::new(),
             affix_rule_max_applications,
             active_parser,
             xample,

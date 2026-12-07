@@ -824,6 +824,10 @@ pub struct CompoundingRuleDef {
     pub name: Option<String>,
     pub blockable: bool,
     pub max_apps: u16,
+    /// FieldWorks LT-22721 "Inflect before compounding" (docs/divergences/143): the non-head may carry a non-final inflectional template. Default `false`; a `true` is refused at load until the engine honours it.
+    pub inflect_before_compounding: bool,
+    /// "Derive before compounding", our proposal (sillsdev/machine#676; docs/divergences/143): the non-head may carry derivational affixes. Default `false`; refused like `inflect_before_compounding`.
+    pub derive_before_compounding: bool,
     pub head_required_syn_fs: FsId,
     pub non_head_required_syn_fs: FsId,
     pub out_syn_fs: FsId,
