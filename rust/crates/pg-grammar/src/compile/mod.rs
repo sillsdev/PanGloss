@@ -200,6 +200,32 @@ pub fn compile_project_grammar_only_with_import_warnings(
     compile_project_inner(snapshot, options, import_warnings, true)
 }
 
+/// Turns a selection-recorder invariant failure into a [`GrammarError::Semantic`] that names the lexical entry (headword and guid) owning the offending key, so a bookkeeping gap in one entry never panics the whole compile.
+pub(crate) fn check_recorder_invariants(
+    snapshot: &Snapshot,
+    recorder: &SelectionRecorder,
+) -> Result<(), GrammarError> {
+    let Err(violation) = recorder.check_invariants() else {
+        return Ok(());
+    };
+    let owner = snapshot
+        .lexicon
+        .entries
+        .iter()
+        .find(|entry| {
+            violation.contains(entry.guid.as_str())
+                || entry.msas.iter().any(|msa| violation.contains(msa.guid()))
+        })
+        .map(|entry| {
+            let name = entry_headword(entry, None).unwrap_or("unnamed entry");
+            format!("lexical entry '{name}' ({})", entry.guid)
+        })
+        .unwrap_or_else(|| "an unidentified source object".to_string());
+    Err(GrammarError::Semantic(format!(
+        "selection recorder invariant violated for {owner}: {violation}"
+    )))
+}
+
 fn compile_project_inner(
     snapshot: &Snapshot,
     options: CompileOptions,
@@ -236,9 +262,7 @@ fn compile_project_inner(
         environment_resolutions,
         allomorph_gates,
     ) = compile_project_recording_with(snapshot, lean)?;
-    if let Err(violation) = recorder.check_invariants() {
-        panic!("compile_project_with: selection recorder invariant violated: {violation}");
-    }
+    check_recorder_invariants(snapshot, &recorder)?;
     let (recorded_inventory, recorded_issues, load_decisions) =
         recorder.finish_with_load_decisions();
     let (compiled_outputs, allomorph_output_ids, compiled_mappings, compiled_allomorph_order) =
