@@ -57,9 +57,9 @@ The spans come from the synthesized word that verified the reading, through the 
 | `surface` | The surface in NFD and lower case, which can differ from `word`; `offsets` index it. Read `text` and do not slice `word`. |
 | `segmentCount` | Segments of the surface, as `match` counts them. |
 | `morphemes` | One entry per element of the reading's `morphs`, in order; `item` is that index. |
-| `morphemes[].spans` | Runs `{segments, offsets, text}`: half-open segment indexes, half-open UTF-8 byte offsets into `surface`, and `surface[offsets]`. An infix or circumfix gives several runs; an empty list means no segment is left. `null` when no sound span exists. |
+| `morphemes[].spans` | Runs `{segments, offsets, text, wordRange}`: half-open segment indexes, half-open UTF-8 byte offsets into `surface`, `surface[offsets]`, and `wordRange`, the half-open UTF-16 range of the request's `word` as sent (`null` when `surface` is not its NFD lowercase). An infix or circumfix gives several runs; an empty list means no segment is left. `null` when no sound span exists. |
 | `morphemes[].reason`, `rule` | Set exactly when `spans` is `null`: `span_lost_by_rule` (with `rule`), `span_unknown_truncation`, `span_ambiguous_copy`, `nested_morph`, `compound_unsupported`, `repeated_morpheme`, `morph_not_recorded`, `segments_not_aligned`. |
-| `unattributed` | Runs `{segments, offsets, text, reason, rule}` no morph claims (`inserted_by_rule` for epenthesis, `no_morph_owner`, `unrequested_morpheme`, or the reason of a null morph whose segments are in doubt). With the morph runs they tile `[0, segmentCount)`. |
+| `unattributed` | Runs `{segments, offsets, text, wordRange, reason, rule}` no morph claims (`inserted_by_rule` for epenthesis, `no_morph_owner`, `unrequested_morpheme`, or the reason of a null morph whose segments are in doubt). With the morph runs they tile `[0, segmentCount)`. |
 | `text` | `null` when `offsets` is `null`. |
 
 `morphSpans` is `null` for a reading with no span answer. A wrong span is worse than none, so a null is always preferred to a guess:

@@ -1,6 +1,5 @@
 #![allow(clippy::print_stderr, clippy::disallowed_methods)]
-//! `pangloss serve`: loads a project once, then answers line-delimited JSON parse requests on stdin/stdout.
-//! Protocol: `docs/formats/serve-protocol.md`.
+//! `pangloss serve`: the adapter for `pg-service`; protocol in `docs/formats/serve-protocol.md`.
 
 use std::io::{BufRead, Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -10,13 +9,15 @@ use std::time::{Duration, Instant};
 
 use pg_grammar::model::Grammar;
 use pg_parse::Morpher;
+use pg_service::{
+    CallCtx, CancelToken, Engine, ErrorBody, ErrorCode, Limits, LoadInfo, LoadTiming, Request,
+    Response, Session,
+};
 use pg_stats::WorkCap;
 use serde_json::{json, Map, Value};
 
-use crate::rich_trace;
-
-/// The serve protocol version; bump only for an incompatible wire change.
-pub(crate) const SERVE_PROTOCOL_VERSION: u32 = 4;
+/// The ops still answered in this file, until each moves into `pg-service`. The list only shrinks: a test pins it.
+pub(crate) const LEGACY_OPS: &[&str] = &["generate", "inventory", "match", "effects"];
 
 /// Wall-clock milliseconds of the snapshot read (json) or fwdata import, recorded by the grammar loader for `--timing`.
 pub(crate) static IMPORT_MS: AtomicU64 = AtomicU64::new(0);
@@ -78,7 +79,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
 }
 
 /// Writes one protocol line and flushes; an `Err` means the host closed stdout.
-fn emit(value: &Value) -> std::io::Result<()> {
+fn emit<T: serde::Serialize>(value: &T) -> std::io::Result<()> {
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
     serde_json::to_writer(&mut out, value)?;
@@ -120,16 +121,39 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         ),
         parsed.guess_arg,
     );
-    let opts = morpher.project_parse_options();
     let load_ms = load_started.elapsed().as_millis() as u64;
 
-    let mut ready = json!({"type": "ready", "schema": crate::formats::SERVE.schema, "schemaVersion": SERVE_PROTOCOL_VERSION, "loadMs": load_ms, "diagnostics": diagnostics});
-    if parsed.timing {
-        ready["timing"] = json!({
-            "importMs": IMPORT_MS.load(Ordering::Relaxed),
-            "compileMs": COMPILE_MS.load(Ordering::Relaxed),
-        });
-    }
+    let ceilings = Limits {
+        work_steps: (parsed.work_cap.as_morpher_cap() != usize::MAX)
+            .then(|| parsed.work_cap.as_morpher_cap() as u64),
+        time_ms: parsed.word_timeout.map(|t| t.as_millis() as u64),
+        mem_mib: parsed
+            .word_mem_cap
+            .map(|bytes| (bytes / (1024 * 1024)) as u64),
+    };
+    let session = Session::new(
+        &grammar,
+        &morpher,
+        LoadInfo {
+            load_ms,
+            diagnostics: serde_json::to_value(&diagnostics).expect("diagnostics serialize"),
+            timing: parsed.timing.then(|| LoadTiming {
+                import_ms: IMPORT_MS.load(Ordering::Relaxed),
+                compile_ms: COMPILE_MS.load(Ordering::Relaxed),
+            }),
+            engine: Engine {
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                build: crate::build_info::embedded_build_info().to_string(),
+            },
+            metadata,
+            guess: parsed.guess_arg == Some(true),
+            ceilings,
+        },
+    );
+    let mut ready = session.ready();
+    ready
+        .capabilities
+        .extend(LEGACY_OPS.iter().map(|op| (*op).to_string()));
     if emit(&ready).is_err() {
         return ExitCode::FAILURE;
     }
@@ -137,11 +161,6 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
     let ctx = Context {
         grammar: &grammar,
         morpher: &morpher,
-        opts: &opts,
-        metadata: &metadata,
-        timing: parsed.timing,
-        guess: parsed.guess_arg == Some(true),
-        identities: std::sync::OnceLock::new(),
     };
     let requests = spawn_reader();
     loop {
@@ -149,22 +168,17 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             return ExitCode::SUCCESS;
         };
         let (response, stop) = match item {
-            Request::Line(buf) => match std::str::from_utf8(&buf) {
+            Framed::Line(buf) => match std::str::from_utf8(&buf) {
                 Ok(line) if line.trim().is_empty() => continue,
-                Ok(line) => handle_line(&ctx, line.trim()),
+                Ok(line) => handle_line(&ctx, &session, line.trim()),
                 Err(_) => (
-                    error_response(
-                        &Value::Null,
-                        "malformed_json",
-                        "request line is not valid UTF-8",
-                    ),
+                    refusal(ErrorCode::MalformedJson, "request line is not valid UTF-8"),
                     false,
                 ),
             },
-            Request::TooLarge => (
-                error_response(
-                    &Value::Null,
-                    "request_too_large",
+            Framed::TooLarge => (
+                refusal(
+                    ErrorCode::RequestTooLarge,
                     &format!("request line exceeds {MAX_REQUEST_BYTES} bytes"),
                 ),
                 false,
@@ -182,13 +196,13 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
 /// The longest accepted request line, newline excluded.
 pub(crate) const MAX_REQUEST_BYTES: usize = 1 << 20;
 
-enum Request {
+enum Framed {
     Line(Vec<u8>),
     TooLarge,
 }
 
 /// Reads stdin on its own thread so requests queue while a parse runs. At EOF the thread ends and drops the channel; the server answers every request already read, then exits 0.
-fn spawn_reader() -> std::sync::mpsc::Receiver<Request> {
+fn spawn_reader() -> std::sync::mpsc::Receiver<Framed> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("serve-stdin".into())
@@ -220,9 +234,9 @@ fn spawn_reader() -> std::sync::mpsc::Receiver<Request> {
                             Ok(_) => ended = buf.last() == Some(&b'\n'),
                         }
                     }
-                    Request::TooLarge
+                    Framed::TooLarge
                 } else {
-                    Request::Line(std::mem::take(&mut buf))
+                    Framed::Line(std::mem::take(&mut buf))
                 };
                 if tx.send(item).is_err() {
                     return;
@@ -233,15 +247,16 @@ fn spawn_reader() -> std::sync::mpsc::Receiver<Request> {
     rx
 }
 
+/// What the ops still answered here need: the grammar and its parser.
 struct Context<'a> {
     grammar: &'a Grammar,
     morpher: &'a Morpher<'a>,
-    opts: &'a pg_parse::ParseOptions,
-    metadata: &'a rich_trace::TraceMetadata,
-    timing: bool,
-    guess: bool,
-    /// Built on the first `ruleCosts` request, then kept for the life of the server.
-    identities: std::sync::OnceLock<pg_grammar::stats_identity::StatsIdentityCatalog>,
+}
+
+/// An `error` line for a failure of the framing, which has no request to answer.
+fn refusal(code: ErrorCode, message: &str) -> Value {
+    serde_json::to_value(Response::Error(ErrorBody::new(code, message)))
+        .expect("an error body serializes")
 }
 
 pub(crate) fn error_response(id: &Value, code: &str, message: &str) -> Value {
@@ -297,8 +312,36 @@ pub(crate) fn generate_response(
     }
 }
 
+/// The `op` of a request line, when the line is JSON with a string `op`; anything else is the core's to refuse.
+fn peek_op(line: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Peek {
+        op: Option<Value>,
+    }
+    let peek: Peek = serde_json::from_str(line).ok()?;
+    peek.op?.as_str().map(str::to_string)
+}
+
 /// Returns the response line and whether the process should exit after writing it.
-fn handle_line(ctx: &Context, line: &str) -> (Value, bool) {
+fn handle_line(ctx: &Context, session: &Session, line: &str) -> (Value, bool) {
+    match peek_op(line).as_deref() {
+        Some(op) if op == "shutdown" || LEGACY_OPS.contains(&op) => handle_legacy(ctx, line),
+        _ => {
+            let cancel = CancelToken::new();
+            let response = match Request::from_line(line) {
+                Ok(request) => pg_service::handle(session, request, &CallCtx { cancel: &cancel }),
+                Err(refused) => *refused,
+            };
+            (
+                serde_json::to_value(response).expect("a response serializes"),
+                false,
+            )
+        }
+    }
+}
+
+/// `shutdown` and the ops not yet in `pg-service`.
+fn handle_legacy(ctx: &Context, line: &str) -> (Value, bool) {
     let (id, object) = match request_envelope(line) {
         Ok(envelope) => envelope,
         Err(response) => return (response, false),
@@ -306,127 +349,6 @@ fn handle_line(ctx: &Context, line: &str) -> (Value, bool) {
     let object = &object;
     match object.get("op").and_then(Value::as_str) {
         Some("shutdown") => (json!({"id": id, "type": "bye"}), true),
-        Some("parse") => {
-            let Some(word) = object.get("word").and_then(Value::as_str) else {
-                return (
-                    error_response(&id, "bad_request", "\"word\" must be a string"),
-                    false,
-                );
-            };
-            if word.is_empty() {
-                return (
-                    error_response(&id, "bad_request", "\"word\" must not be empty"),
-                    false,
-                );
-            }
-            let details = match object.get("traceDetails") {
-                None => false,
-                Some(Value::Bool(b)) => *b,
-                Some(_) => {
-                    return (
-                        error_response(&id, "bad_request", "\"traceDetails\" must be a boolean"),
-                        false,
-                    )
-                }
-            };
-            let rule_trace = match object.get("ruleTrace") {
-                None => false,
-                Some(Value::Bool(b)) => *b,
-                Some(_) => {
-                    return (
-                        error_response(&id, "bad_request", "\"ruleTrace\" must be a boolean"),
-                        false,
-                    )
-                }
-            };
-            let rule_costs = match object.get("ruleCosts") {
-                None | Some(Value::Bool(false)) => None,
-                Some(Value::Bool(true)) => Some(rich_trace::DEFAULT_RULE_COSTS),
-                Some(Value::Number(n)) => match n.as_u64().filter(|n| *n >= 1) {
-                    Some(n) => Some(usize::try_from(n).unwrap_or(usize::MAX)),
-                    None => {
-                        return (
-                            error_response(
-                                &id,
-                                "bad_request",
-                                "\"ruleCosts\" must be a boolean or a positive integer",
-                            ),
-                            false,
-                        )
-                    }
-                },
-                Some(_) => {
-                    return (
-                        error_response(
-                            &id,
-                            "bad_request",
-                            "\"ruleCosts\" must be a boolean or a positive integer",
-                        ),
-                        false,
-                    )
-                }
-            };
-            let analyses = match bool_field(object, "analyses") {
-                Ok(b) => b,
-                Err(response) => return (response(&id), false),
-            };
-            let morph_spans = match bool_field(object, "morphSpans") {
-                Ok(b) => b,
-                Err(response) => return (response(&id), false),
-            };
-            if morph_spans && !analyses {
-                return (
-                    error_response(
-                        &id,
-                        "bad_request",
-                        "\"morphSpans\" requires \"analyses\": true",
-                    ),
-                    false,
-                );
-            }
-            if analyses && (details || rule_trace || rule_costs.is_some()) {
-                return (
-                    error_response(
-                        &id,
-                        "bad_request",
-                        "\"analyses\" cannot be combined with \"traceDetails\", \"ruleTrace\" or \"ruleCosts\"",
-                    ),
-                    false,
-                );
-            }
-            let readings = analyses.then_some(morph_spans);
-            let outcome = catch_unwind(AssertUnwindSafe(|| {
-                parse_word(ctx, word, details, rule_trace, rule_costs, readings)
-            }));
-            let response = match outcome {
-                Ok(Ok(served)) => {
-                    let mut r = json!({
-                        "id": id,
-                        "type": "result",
-                        "exitCode": served.exit_code,
-                        "status": served.status,
-                        "workSteps": served.work_steps,
-                        "guessed": served.guessed,
-                        "result": served.result,
-                    });
-                    if let Some(costs) = served.rule_costs {
-                        r["ruleCosts"] = costs;
-                    }
-                    if let Some((analyses, unavailable)) = served.readings {
-                        r["analyses"] = analyses;
-                        r["unavailable"] = unavailable;
-                    }
-                    if ctx.timing {
-                        r["timing"] =
-                            json!({"parseMs": served.parse_ms, "renderMs": served.render_ms});
-                    }
-                    r
-                }
-                Ok(Err((code, message))) => error_response(&id, code, &message),
-                Err(_) => error_response(&id, "internal", "parser panicked; see stderr"),
-            };
-            (response, false)
-        }
         Some("generate") => (
             generate_response(ctx.grammar, ctx.morpher, id, object, None),
             false,
@@ -454,44 +376,7 @@ fn handle_line(ctx: &Context, line: &str) -> (Value, bool) {
             }),
             false,
         ),
-        Some(other) => (
-            error_response(&id, "unknown_op", &format!("unknown op: {other}")),
-            false,
-        ),
-        None => (
-            error_response(&id, "bad_request", "\"op\" must be a string"),
-            false,
-        ),
-    }
-}
-
-/// One answered parse: the cold command's stdout and exit code, the word's search counts, and the phase timings.
-struct Served {
-    result: Value,
-    exit_code: i32,
-    status: &'static str,
-    /// Whether the guesser found the analyses, whatever the `--guess` flag.
-    guessed: bool,
-    work_steps: usize,
-    /// The `ruleCosts` object, present only when the request asked for it.
-    rule_costs: Option<Value>,
-    /// The `analyses` and `unavailable` members of a `batch --analyses` row, present only when the request asked for `analyses`.
-    readings: Option<(Value, Value)>,
-    parse_ms: u64,
-    render_ms: u64,
-}
-
-/// An optional boolean request field: `false` when absent, else the value, or the `bad_request` response builder.
-fn bool_field(
-    object: &Map<String, Value>,
-    name: &'static str,
-) -> Result<bool, impl FnOnce(&Value) -> Value> {
-    match object.get(name) {
-        None => Ok(false),
-        Some(Value::Bool(b)) => Ok(*b),
-        Some(_) => Err(move |id: &Value| {
-            error_response(id, "bad_request", &format!("\"{name}\" must be a boolean"))
-        }),
+        _ => unreachable!("handle_legacy is called only for shutdown and LEGACY_OPS"),
     }
 }
 
@@ -510,152 +395,4 @@ pub(crate) fn describe_parse() -> Value {
         "ruleCosts": "true or a positive integer N (true is 8): the response gains a top-level ruleCosts object listing the N objects that reserved the most work steps for this word, with the unattributed remainder; it works on a word the parser stops on. It runs the parse with a stats collector, which does not change workSteps; with traceDetails false and no ruleTrace the parse stays untraced",
         "ruleTrace": "with traceDetails false, the JSON rule-trace tree is appended to result only when ruleTrace is true; it is neither built nor sent otherwise. traceDetails true ignores ruleTrace",
     })
-}
-
-/// The same work `pangloss parse` does after loading. `traceDetails: true` is `parse <p> <w> --trace --json --trace-details`; `false` is `parse <p> <w> --trace --json`, minus the rule-trace tree unless `rule_trace`. `result` is the cold stdout: a JSON document, or the verbatim text for `false`.
-fn parse_word(
-    ctx: &Context,
-    word: &str,
-    details: bool,
-    rule_trace: bool,
-    rule_costs: Option<usize>,
-    readings: Option<bool>,
-) -> Result<Served, (&'static str, String)> {
-    let render_err = |e: String| ("render_failed", e);
-    if details {
-        let sink = pg_rules::trace::TreeTraceSink::with_failure_context();
-        let started = Instant::now();
-        let (outcome, rows) = ctx
-            .morpher
-            .parse_word_traced_with_stats(word, ctx.opts, &sink);
-        let parse_ms = started.elapsed().as_millis() as u64;
-        let rendered = rich_trace::render(
-            ctx.grammar,
-            &sink,
-            sink.root(),
-            word,
-            &outcome,
-            &rows,
-            started.elapsed(),
-            ctx.metadata,
-            rule_costs,
-        )
-        .map_err(render_err)?;
-        let render_ms = (started.elapsed().as_millis() as u64).saturating_sub(parse_ms);
-        let value = serde_json::from_str(&rendered).map_err(|e| render_err(e.to_string()))?;
-        // The document carries ruleCosts itself (v6), so the response does not repeat it.
-        return Ok(Served {
-            result: value,
-            exit_code: 0,
-            status: crate::outcome_status(&outcome),
-            guessed: outcome.guessed,
-            work_steps: outcome.work_steps,
-            rule_costs: None,
-            readings: None,
-            parse_ms,
-            render_ms,
-        });
-    }
-    if let Some(morph_spans) = readings {
-        return parse_word_readings(ctx, word, morph_spans);
-    }
-    let sink = pg_rules::trace::TreeTraceSink::new();
-    let started = Instant::now();
-    // The tree sink is the cost; without ruleTrace the parse runs on the no-op sink.
-    let mut rows = Vec::new();
-    let outcome = match (rule_trace, rule_costs.is_some()) {
-        (true, true) => {
-            let (outcome, collected) = ctx
-                .morpher
-                .parse_word_traced_with_stats(word, ctx.opts, &sink);
-            rows = collected;
-            outcome
-        }
-        (true, false) => ctx.morpher.parse_word_traced(word, ctx.opts, &sink),
-        (false, true) => {
-            let (outcome, collected) = ctx.morpher.parse_word_with_stats(word, ctx.opts);
-            rows = collected;
-            outcome
-        }
-        (false, false) => ctx.morpher.parse_word_opts(word, ctx.opts),
-    };
-    let rule_costs = rule_costs_for(ctx, &rows, &outcome, rule_costs).map_err(render_err)?;
-    let parse_ms = started.elapsed().as_millis() as u64;
-    let render_started = Instant::now();
-    let mut stdout = format!("{}\t{}\n", word, outcome.signature());
-    if ctx.guess {
-        stdout.push_str(&format!("guessed:\t{}\n", outcome.guessed));
-    }
-    if let Some(root) = sink.root().filter(|_| rule_trace) {
-        stdout.push_str(&crate::trace_render::render_json(ctx.grammar, &sink, root));
-    }
-    Ok(Served {
-        result: Value::String(stdout),
-        exit_code: 0,
-        status: crate::outcome_status(&outcome),
-        guessed: outcome.guessed,
-        work_steps: outcome.work_steps,
-        rule_costs,
-        readings: None,
-        parse_ms,
-        render_ms: render_started.elapsed().as_millis() as u64,
-    })
-}
-
-/// An untraced parse that also projects each reading as `batch --analyses` does, through the batch row writer's own `projected_analyses`; `morph_spans` adds the spans `batch --morph-spans` writes. `result` is the plain signature text.
-fn parse_word_readings(
-    ctx: &Context,
-    word: &str,
-    morph_spans: bool,
-) -> Result<Served, (&'static str, String)> {
-    let started = Instant::now();
-    let opts = ctx.opts.with_morph_spans(morph_spans);
-    let (outcome, reports) = ctx.morpher.parse_word_reports(word, &opts);
-    let parse_ms = started.elapsed().as_millis() as u64;
-    let render_started = Instant::now();
-    let row_reports = crate::RowReports {
-        reports: &reports,
-        morph_spans,
-        rules: None,
-    };
-    let (analyses, unavailable) = crate::projected_analyses(
-        &outcome,
-        ctx.grammar,
-        morph_spans.then_some(&row_reports),
-        false,
-    );
-    let render_err = |e: serde_json::Error| ("render_failed", e.to_string());
-    let analyses = serde_json::to_value(analyses).map_err(render_err)?;
-    let unavailable = serde_json::to_value(unavailable).map_err(render_err)?;
-    let mut stdout = format!("{}\t{}\n", word, outcome.signature());
-    if ctx.guess {
-        stdout.push_str(&format!("guessed:\t{}\n", outcome.guessed));
-    }
-    Ok(Served {
-        result: Value::String(stdout),
-        exit_code: 0,
-        status: crate::outcome_status(&outcome),
-        guessed: outcome.guessed,
-        work_steps: outcome.work_steps,
-        rule_costs: None,
-        readings: Some((analyses, unavailable)),
-        parse_ms,
-        render_ms: render_started.elapsed().as_millis() as u64,
-    })
-}
-
-/// The `ruleCosts` object for a request that asked for one.
-fn rule_costs_for(
-    ctx: &Context,
-    rows: &[pg_rules::stats::StatsRow],
-    outcome: &pg_parse::ParseOutcome,
-    top_n: Option<usize>,
-) -> Result<Option<Value>, String> {
-    let Some(top_n) = top_n else {
-        return Ok(None);
-    };
-    let identities = ctx
-        .identities
-        .get_or_init(|| pg_grammar::stats_identity::StatsIdentityCatalog::new(ctx.grammar));
-    rich_trace::rule_costs_json(ctx.grammar, identities, rows, outcome, top_n).map(Some)
 }

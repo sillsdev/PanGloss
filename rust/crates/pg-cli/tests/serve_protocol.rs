@@ -380,7 +380,7 @@ fn results_carry_the_words_search_counts_in_both_modes() {
 
 #[test]
 fn guessed_words_match_cold_in_both_modes() {
-    let project = data("trace-guess.xml");
+    let project = data("../../../pg-service/tests/data/trace-guess.xml");
     let (mut server, _) = Server::start(&project, &["--guess"]);
     assert_warm_equals_cold(&mut server, &project, "gag", true, &["--guess"]);
     assert_warm_equals_cold(&mut server, &project, "gag", false, &["--guess"]);
@@ -734,14 +734,18 @@ fn analyses_and_morph_spans_equal_the_batch_rows() {
     }
     for word in words {
         let plain = server.parse("p", word, false);
-        for request in [
+        let r = server.ask(
             json!({"id": "p", "op": "parse", "word": word, "analyses": false, "morphSpans": false}),
-            json!({"id": "p", "op": "parse", "word": word, "unknownField": true}),
-        ] {
-            let r = server.ask(request);
-            assert_eq!(r, plain, "{word}");
-            assert!(r.get("analyses").is_none() && r.get("unavailable").is_none());
-        }
+        );
+        assert_eq!(r, plain, "{word}");
+        assert!(r.get("analyses").is_none() && r.get("unavailable").is_none());
+        // The unknown field this case once sent and ignored is now a refusal naming it (#909: one closed request shape).
+        let r = server.ask(json!({"id": "p", "op": "parse", "word": word, "unknownField": true}));
+        assert_eq!(r["code"], "bad_request", "{r}");
+        assert!(
+            r["message"].as_str().unwrap().contains("unknownField"),
+            "{r}"
+        );
     }
     assert!(server.finish().success());
 }

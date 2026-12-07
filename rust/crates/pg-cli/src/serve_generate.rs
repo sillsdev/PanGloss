@@ -6,11 +6,13 @@ use std::time::Duration;
 
 use pg_grammar::model::Grammar;
 use pg_parse::morpher::{
-    GenerateStep, GeneratedSeed, Morpher, SeedItem, SeedSurface, SegmentSpan, SpanAnalysis,
-    SpanReason, StepRule, TracedGenerateLimits, TracedGenerateOutcome, TracedStopReason,
+    GenerateStep, GeneratedSeed, Morpher, SeedItem, SeedSurface, SpanAnalysis,
+    TracedGenerateLimits, TracedGenerateOutcome, TracedStopReason,
 };
 use serde_json::{json, Map, Value};
 use unicode_normalization::UnicodeNormalization;
+
+use pg_service::readings::{render_rule, render_surface_spans};
 
 use crate::generate_request::{self, GenerateRequestError};
 
@@ -374,10 +376,6 @@ pub(crate) fn render_item(item: &SeedItem) -> Value {
     })
 }
 
-fn render_rule(rule: &StepRule) -> Value {
-    json!({"kind": rule.kind, "id": rule.id, "name": rule.name, "guid": rule.guid})
-}
-
 fn render_surface(options: &Options, surface: &SeedSurface) -> Value {
     let mut value = json!({"surface": surface.surface, "derivations": surface.derivations});
     if let Some(attested) = &options.attested {
@@ -407,33 +405,6 @@ fn render_analysis(analysis: &SpanAnalysis) -> Value {
     value
 }
 
-/// One surface's spans as the wire object, without `derivations`.
-pub(crate) fn render_surface_spans(spans: &pg_parse::morpher::SurfaceSpans) -> Value {
-    json!({
-        "segmentCount": spans.segment_count,
-        "morphemes": spans.morphemes.iter().map(|m| json!({
-            "item": m.item,
-            "spans": m.spans.as_ref().map(|list| list.iter().map(render_span).collect::<Vec<_>>()),
-            "reason": m.reason.as_ref().map(|r| r.code),
-            "rule": m.reason.as_ref().and_then(|r| r.rule.as_ref()).map(render_rule),
-        })).collect::<Vec<_>>(),
-        "unattributed": spans.unattributed.iter().map(|u| {
-            let mut value = render_span(&u.span);
-            let SpanReason { code, rule } = &u.reason;
-            value["reason"] = json!(code);
-            value["rule"] = json!(rule.as_ref().map(render_rule));
-            value
-        }).collect::<Vec<_>>(),
-    })
-}
-
-pub(crate) fn render_span(span: &SegmentSpan) -> Value {
-    json!({
-        "segments": [span.segments.0, span.segments.1],
-        "offsets": span.offsets.map(|(start, end)| [start, end]),
-    })
-}
-
 fn render_steps(steps: &[GenerateStep]) -> Value {
     Value::Array(
         steps
@@ -454,7 +425,10 @@ fn render_steps(steps: &[GenerateStep]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pg_parse::morpher::{ItemSpans, SurfaceSpans, UnattributedSpan};
+    use pg_parse::morpher::{
+        ItemSpans, SegmentSpan, SpanReason, StepRule, SurfaceSpans, UnattributedSpan,
+    };
+    use pg_service::readings::render_span;
 
     fn keys(value: &Value) -> Vec<String> {
         let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();

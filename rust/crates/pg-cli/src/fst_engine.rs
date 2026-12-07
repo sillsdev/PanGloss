@@ -141,7 +141,10 @@ mod tests {
             assert!(!outcome.timed_out);
             assert!(outcome.analyses.is_empty());
             assert!(outcome.structured.is_empty());
-            assert_eq!(crate::outcome_status(&outcome), "CAP");
+            assert_eq!(
+                pg_service::ops::parse::ParseStatus::of(&outcome).as_str(),
+                "CAP"
+            );
         }
     }
 }

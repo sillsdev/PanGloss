@@ -814,7 +814,7 @@ impl<'a> Run<'a> {
 
 pub(crate) fn identity<'a>(
     grammar: &'a Grammar,
-    metadata: &'a crate::rich_trace::TraceMetadata,
+    metadata: &'a pg_service::rich_trace::TraceMetadata,
     slots: &'a evidence::SlotBindings,
 ) -> Result<Identity<'a>, String> {
     Identity::new(grammar, metadata, slots)

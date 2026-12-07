@@ -1,18 +1,10 @@
 use std::time::Duration;
 
-use super::{render_envelope_v2, validate_details, TraceMetadata};
+use super::{render_envelope_v2, TraceMetadata};
 use pg_grammar::model::StratumId;
 use pg_parse::ParseOutcome;
 use pg_rules::stats::{Counters, Direction, ObjectKind, OverlayPhase, StatsRow};
 use serde_json::json;
-
-#[test]
-fn details_requires_trace_and_json() {
-    assert!(validate_details(true, true, true, false).is_ok());
-    assert!(validate_details(false, true, true, false).is_err());
-    assert!(validate_details(true, false, true, false).is_err());
-    assert!(validate_details(true, true, true, true).is_err());
-}
 
 #[test]
 fn envelope_keeps_tree_result_and_unmeasured_timing_explicit() {

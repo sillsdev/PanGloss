@@ -1,9 +1,9 @@
 //! Renders opt-in rich trace-details envelopes; `ruleCosts` is present only when requested.
 
 /// The document's `schema` id.
-pub(crate) const SCHEMA: &str = "pangloss.trace-details";
+pub const SCHEMA: &str = "pangloss.trace-details";
 /// The document's `schemaVersion`: 7 carries every v5 field, and `ruleCosts` when requested.
-pub(crate) const SCHEMA_VERSION: u32 = 7;
+pub const SCHEMA_VERSION: u32 = 7;
 
 use std::time::Duration;
 
@@ -213,7 +213,7 @@ impl Default for TraceMetadata {
     }
 }
 impl TraceMetadata {
-    pub(crate) fn diagnostic_senses<'a>(
+    pub fn diagnostic_senses<'a>(
         &'a self,
         grammar: &'a Grammar,
     ) -> std::collections::HashMap<(&'a str, &'a str), Vec<&'a str>> {
@@ -255,24 +255,38 @@ pub fn metadata_from_xml(grammar: &Grammar, hash: String) -> TraceMetadata {
         ..TraceMetadata::default()
     }
 }
-pub fn validate_details(
-    trace_requested: bool,
-    json: bool,
-    details: bool,
-    has_text_output_flags: bool,
-) -> Result<(), String> {
-    if details && !trace_requested {
-        return Err(crate::cli_error::usage("--trace-details requires --trace"));
-    }
-    if details && !json {
-        return Err(crate::cli_error::usage("--trace-details requires --json"));
-    }
-    if details && has_text_output_flags {
-        return Err(crate::cli_error::usage(
-            "--trace-details cannot be combined with --gloss or --natural-gloss",
-        ));
-    }
-    Ok(())
+/// The durable identity of the object a collector row counts; shared by the facts cache and the per-word rule-cost rows so both name an object the same way.
+pub fn stats_row_object_identity(
+    grammar: &Grammar,
+    identities: &StatsIdentityCatalog,
+    row: &pg_rules::stats::StatsRow,
+) -> Result<pg_grammar::stats_identity::ObjectIdentity, String> {
+    Ok(match row.kind {
+        pg_rules::stats::ObjectKind::MorphRule => identities
+            .morph_rule(pg_grammar::model::MRuleId(row.object_index))
+            .clone(),
+        pg_rules::stats::ObjectKind::PhonRule => identities
+            .phon_rule(pg_grammar::model::PRuleId(row.object_index))
+            .clone(),
+        pg_rules::stats::ObjectKind::LexEntry => identities
+            .lex_entry(pg_grammar::model::LexEntryId(row.object_index))
+            .clone(),
+        pg_rules::stats::ObjectKind::RootIndex => {
+            pg_grammar::stats_identity::root_index_identity(grammar, row.stratum)
+        }
+        pg_rules::stats::ObjectKind::Guesser => {
+            pg_grammar::stats_identity::guesser_identity(grammar)
+        }
+        pg_rules::stats::ObjectKind::Overlay => pg_grammar::stats_identity::overlay_identity(
+            grammar,
+            pg_grammar::stats_identity::OverlayPhase::from_index(row.object_index),
+        ),
+        pg_rules::stats::ObjectKind::Parser => {
+            let phase = pg_rules::stats::ParserWork::from_index(row.object_index)
+                .ok_or_else(|| format!("stats: invalid parser work index {}", row.object_index))?;
+            pg_grammar::stats_identity::parser_identity(phase.name())
+        }
+    })
 }
 
 fn kind_name(kind: ObjectKind) -> &'static str {
@@ -387,7 +401,7 @@ pub fn rule_costs_json(
         .into_iter()
         .take(top_n)
         .map(|(_, (row, c))| {
-            let identity = crate::stats_cmd::stats_row_object_identity(grammar, identities, row)?;
+            let identity = stats_row_object_identity(grammar, identities, row)?;
             let stratum = pg_grammar::stats_identity::stratum_identity(grammar, row.stratum);
             let timed = stats::self_time_supported(row.kind);
             Ok(json!({

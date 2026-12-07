@@ -192,8 +192,8 @@ fn the_predicates_catch_the_real_shapes_and_spare_the_legitimate_ones() {
 fn prerelease_fixture_guard_scans_nested_unit_tests() {
     let found = test_files();
     for relative in [
-        "rust/crates/pg-cli/src/rich_trace/tests.rs",
-        "rust/crates/pg-cli/src/rich_trace/tests/prerelease_evidence_tests.rs",
+        "rust/crates/pg-service/src/rich_trace/tests.rs",
+        "rust/crates/pg-service/src/rich_trace/tests/prerelease_evidence_tests.rs",
         "rust/crates/pg-cli/tests/fixture_pins_never_self_skip.rs",
     ] {
         let path = repo_root().join(relative);

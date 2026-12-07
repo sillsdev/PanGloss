@@ -1,6 +1,7 @@
 //! Tests the CLI parser and batch command integration.
 use super::{
-    load_grammar, run_batch, run_batch_counted, write_parse_analysis_row, WorkCap, DEFAULT_WORK_CAP,
+    load_grammar, run_batch, run_batch_counted, validate_details, write_parse_analysis_row,
+    WorkCap, DEFAULT_WORK_CAP,
 };
 use std::fs;
 use std::process::Command;
@@ -51,6 +52,27 @@ pub(crate) const MINI_GRAMMAR_XML: &str = r#"<?xml version="1.0" encoding="utf-8
 /// A fresh, collision-free scratch directory per test, since tests in one binary run concurrently by default.
 fn scratch_dir(tag: &str) -> std::path::PathBuf {
     crate::test_scratch::dir(&format!("pangloss-cli-test-{tag}"))
+}
+
+#[test]
+fn serve_lists_only_ops_it_has_not_yet_moved_into_the_service_core() {
+    // The list only shrinks: an op is removed here in the PR that moves it into pg-service, and never added.
+    let allowed = ["generate", "inventory", "match", "effects"];
+    for op in super::serve::LEGACY_OPS {
+        assert!(allowed.contains(op), "{op} is not a temporary serve op");
+        assert!(
+            !pg_service::Op::NAMES.contains(op),
+            "{op} is answered by pg-service, so serve must not list it"
+        );
+    }
+}
+
+#[test]
+fn details_requires_trace_and_json() {
+    assert!(validate_details(true, true, true, false).is_ok());
+    assert!(validate_details(false, true, true, false).is_err());
+    assert!(validate_details(true, false, true, false).is_err());
+    assert!(validate_details(true, true, true, true).is_err());
 }
 
 #[test]
@@ -346,7 +368,7 @@ fn morph_spans_are_opt_in_and_place_each_morph_on_the_surface() {
         assert_eq!(spans["morphemes"][0]["reason"], serde_json::Value::Null);
         assert_eq!(
             spans["morphemes"][0]["spans"],
-            serde_json::json!([{"segments": [0, 3], "offsets": [0, 3], "text": "kad"}])
+            serde_json::json!([{"segments": [0, 3], "offsets": [0, 3], "text": "kad", "wordRange": [0, 3]}])
         );
         assert_eq!(spans["unattributed"], serde_json::json!([]));
         assert_eq!(

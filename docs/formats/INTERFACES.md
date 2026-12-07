@@ -68,7 +68,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 
 | Op | Added | CLI twin | Callers | Level |
 |---|---|---|---|---|
-| `parse` (`traceDetails`, `ruleTrace`, `ruleCosts`, `analyses` and `morphSpans` unreleased) | 0.3.1 | `parse` | M | stable |
+| `parse` (`traceDetails`, `ruleTrace`, `ruleCosts`, `analyses` and `morphSpans` unreleased; answered by `pg-service`, which refuses an unknown field) | 0.3.1 | `parse` | M | stable |
 | `generate` | 0.29.0 | `generate --request(s)` | M | stable; `--out`, `target`/`cell`, `--trace-all` experimental |
 | `inventory` | 0.3.0 | none | M | stable |
 | `match` (`boundaryMarkers` 0.35.3) | 0.29.0 | none | M | stable |
@@ -83,6 +83,7 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 |---|---|---|---|---|
 | batch TSV | `pangloss.batch-tsv` | 5 | tsv | [batch-tsv.md](batch-tsv.md) |
 | serve protocol | `pangloss.serve` | 4 | jsonl | [serve-protocol.md](serve-protocol.md) |
+| serve protocol JSON Schema | generated from `pg-service`; TypeScript types in `packages/service-types` | same as the serve protocol | json | [pangloss-service.schema.json](pangloss-service.schema.json) |
 | trace-details | `pangloss.trace-details` | 7 | json | [trace-details.md](trace-details.md) |
 | trace | `pangloss.trace` | 1 | json | [trace-format.md](trace-format.md) |
 | rejection diagnostics | `pangloss.diagnostic` | 3 | jsonl | [rejection-trace-v1.md](rejection-trace-v1.md) |

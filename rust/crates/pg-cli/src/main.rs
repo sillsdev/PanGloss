@@ -91,7 +91,6 @@ mod batch_prefilter;
 mod batch_query;
 mod batch_result_cache;
 mod batch_rules;
-mod batch_spans;
 mod diagnostics_out;
 mod formats;
 mod retire;
@@ -116,12 +115,11 @@ use std::sync::{
 use pg_grammar::model::{Grammar, LexEntryId, MRuleId, MorphRuleDef};
 use pg_parse::{
     hc_parse_batch,
-    parse_morph::{
-        project_parse_analysis, ParseAnalysis, PARSE_ANALYSIS_PROFILE,
-        PARSE_ANALYSIS_SCHEMA_VERSION,
-    },
+    parse_morph::{project_parse_analysis, PARSE_ANALYSIS_PROFILE, PARSE_ANALYSIS_SCHEMA_VERSION},
     GenMorpheme, Morpher, WordAnalysis,
 };
+use pg_service::ops::parse::ParseStatus;
+use pg_service::{rich_trace, trace_render};
 use pg_stats::{StatsProfile, WorkCap};
 
 #[derive(Clone, Default)]
@@ -188,7 +186,6 @@ pub mod readiness_policy;
 pub mod readiness_verdict;
 #[cfg(feature = "old-fst")]
 mod recipe_optimize;
-mod rich_trace;
 mod serve;
 mod serve_effects;
 mod serve_generate;
@@ -200,23 +197,27 @@ mod stats_manifest;
 mod stored_analysis_health;
 mod surface;
 mod surface_detail;
-mod trace_render;
 mod why_not_cmd;
 mod why_not_suite;
 
-/// The result status shared by batch and serve; timeout counts are wall-clock dependent.
-fn outcome_status(outcome: &pg_parse::ParseOutcome) -> &'static str {
-    if outcome.invalid_shape {
-        "SKIPPED"
-    } else if outcome.timed_out {
-        "TIMEOUT"
-    } else if outcome.capture_capped || outcome.word_mem_capped {
-        "MEMCAP"
-    } else if outcome.capped {
-        "CAP"
-    } else {
-        "ok"
+pub(crate) fn validate_details(
+    trace_requested: bool,
+    json: bool,
+    details: bool,
+    has_text_output_flags: bool,
+) -> Result<(), String> {
+    if details && !trace_requested {
+        return Err(crate::cli_error::usage("--trace-details requires --trace"));
     }
+    if details && !json {
+        return Err(crate::cli_error::usage("--trace-details requires --json"));
+    }
+    if details && has_text_output_flags {
+        return Err(crate::cli_error::usage(
+            "--trace-details cannot be combined with --gloss or --natural-gloss",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(serde::Serialize)]
@@ -241,22 +242,11 @@ struct ParseAnalysisBatchRow {
     query: Option<batch_query::RowFields>,
 }
 
-/// One reading; `morphSpans` is present only under `--morph-spans`, and the flattened `morphs` keep their own key order.
-#[derive(serde::Serialize)]
-struct ReadingRow {
-    #[serde(flatten)]
-    analysis: ParseAnalysis,
-    #[serde(rename = "morphSpans", skip_serializing_if = "Option::is_none")]
-    morph_spans: Option<serde_json::Value>,
-    #[serde(rename = "rulesFired", skip_serializing_if = "Option::is_none")]
-    rules_fired: Option<serde_json::Value>,
-}
-
 /// A reading as written: the plain v1 shape, or the `--query-fields` shape with entry and signature members.
 #[derive(serde::Serialize)]
 #[serde(untagged)]
 enum ReadingOut {
-    Plain(ReadingRow),
+    Plain(pg_service::readings::ReadingRow),
     Query(batch_query::QueryReading),
 }
 
@@ -269,6 +259,7 @@ struct RowReports<'a> {
 }
 
 fn projected_analyses(
+    word: &str,
     outcome: &pg_parse::ParseOutcome,
     grammar: &Grammar,
     reports: Option<&RowReports<'_>>,
@@ -280,9 +271,12 @@ fn projected_analyses(
     let mut analyses = Vec::with_capacity(outcome.structured.len());
     let mut unavailable = Vec::new();
     for (index, analysis) in outcome.structured.iter().enumerate() {
-        let spans = reports
-            .filter(|r| r.morph_spans)
-            .map(|r| batch_spans::render(r.reports.spans.get(index).and_then(Option::as_ref)));
+        let spans = reports.filter(|r| r.morph_spans).map(|r| {
+            pg_service::readings::render_morph_spans(
+                word,
+                r.reports.spans.get(index).and_then(Option::as_ref),
+            )
+        });
         let rules = reports.and_then(|r| {
             r.rules.map(|rules| {
                 rules.render(
@@ -303,11 +297,9 @@ fn projected_analyses(
             continue;
         }
         match project_parse_analysis(analysis, grammar) {
-            Ok(projected) => analyses.push(ReadingOut::Plain(ReadingRow {
-                analysis: projected,
-                morph_spans: spans,
-                rules_fired: rules,
-            })),
+            Ok(projected) => analyses.push(ReadingOut::Plain(pg_service::readings::reading(
+                projected, spans, rules,
+            ))),
             Err(error) => unavailable.push(error.to_string()),
         }
     }
@@ -342,7 +334,8 @@ fn write_parse_analysis_row_spans<W: Write>(
     reports: Option<&RowReports<'_>>,
     query: Option<batch_query::QueryFields>,
 ) -> std::io::Result<()> {
-    let (analyses, unavailable) = projected_analyses(outcome, grammar, reports, query.is_some());
+    let (analyses, unavailable) =
+        projected_analyses(word, outcome, grammar, reports, query.is_some());
     let query =
         query.map(|fields| batch_query::row_fields(fields, outcome, &analyses, &unavailable));
     let row = ParseAnalysisBatchRow {
@@ -1091,7 +1084,7 @@ fn run_parse_impl(
             "--json writes the trace as JSON, so it needs --trace",
         ));
     }
-    rich_trace::validate_details(
+    validate_details(
         trace_dest.is_some(),
         json_trace,
         trace_details,
@@ -2379,7 +2372,7 @@ fn run_batch_impl(
             }
             let outcome = result.outcome;
             let elapsed_ms = result.elapsed.as_millis();
-            let status = outcome_status(&outcome);
+            let status = ParseStatus::of(&outcome).as_str();
             let signature = match status {
                 "SKIPPED" => {
                     skipped += 1;
@@ -2711,7 +2704,7 @@ fn run_batch_impl(
             }
             let word = &words[i];
             let elapsed_ms = r.elapsed.as_millis();
-            let status = outcome_status(&r.outcome);
+            let status = ParseStatus::of(&r.outcome).as_str();
             let signature = match status {
                 "SKIPPED" => {
                     skipped += 1;
