@@ -21,7 +21,7 @@ defect. A row is confirmed when a `sillsdev/machine` issue names the defect and 
 suite's `status.yaml` carries a `reference-defect` row for the word. Every such difference is a
 **temporary** entry here (status "remove when machine#N lands and the oracle pin moves"), its fixture
 pins the intended answer, and the harness grades those words against the intended answer instead of
-`hc.dll`'s row. Entries 127, 132, 137, 138 and 139 are of this kind.
+`hc.dll`'s row. Entries 127, 132, 137, 138, 139 and 142 are of this kind.
 
 ## What counts as an entry
 
@@ -93,6 +93,7 @@ hc.dll was built for the fully featured end. Where its behaviour on a featureles
 | 139 | [hc.dll excludes from a group of inflection classes only a word carrying every excluded class; PanGloss excludes a word carrying any one](139-excluded-inflection-classes-exclude-on-any.md) | behavioural (C# defect, machine#668) | temporary: remove when machine#668 lands and the oracle pin moves | `MprFeatureSet.IsMatchExcluded` (`MprFeatureSet.cs` 72-96) | `pg-grammar-model/src/model.rs` (`mpr_match`) | suite `edge-cases/excluded-classes-any-of`; `conformance_fixtures_gate.rs`; `mpr_group_tests.rs` |
 | 140 | [PanGloss drops the readings that need an accidental second deletion unapplication; Machine has not merged the same pruning yet](140-redundant-deletion-unapplications.md) | behavioural (speedup that removes quirk readings) | temporary: remove when machine#655 merges and the oracle pin moves | `RewriteRuleSpec.MatchSubrule`, `RedundantMatch`; `AnalysisRewriteRule` | `pg-rules/src/rewrite.rs` (`redundant_deletion_gap`, `ana_narrow_deletion`) | `pg-parse/tests/deletion_unapplication_pruning.rs`; `pg-conformance-fixtures` `deletion-prune-optional-sites`, `deletion-later-insert-between` |
 | 141 | [PanGloss undoes a one-segment deletion as "any number of copies"; hc.dll puts back at most one per place and pass](141-deletion-star.md) | behavioural (finds readings hc.dll misses) | temporary: remove when the Machine change giving deletion unapplication `Annotation.Iterative` lands and the oracle pin moves | `NarrowAnalysisRewriteRuleSpec.Unapply`, `AnalysisRewriteRule`, `TraversalMethodBase.Advance` | `pg-rules/src/rewrite.rs` (`star_deletion`, `del_reapps`, `same_star`), `pg-fst/src/traverse.rs`, `pg-parse/src/root_trie.rs`, `overlay.rs` | `pg-parse/tests/deletion_unapplication_pruning.rs`; `pg-conformance-fixtures` `kana`, `t`, `deletion-dead-trigger-stack` |
+| 142 | [hc.dll checks a compound non-head root's stem name against the whole word's features; PanGloss checks it against the non-head's own](142-compound-nonhead-stem-name-own-features.md) | behavioural (C# defect, machine#663) | temporary: remove when machine#663 lands and the oracle pin moves | `RootAllomorph.CheckAllomorphConstraints` (`RootAllomorph.cs`) | `pg-rules/src/validity.rs` (`stem_name_features`) | suite `edge-cases/compound-nonhead-stem-name`; `compound_nonhead_stem_name.rs` |
 
 ## Retired entries
 
