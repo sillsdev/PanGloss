@@ -326,6 +326,7 @@ struct StemNameScope<'a> {
     require: bool,
 }
 
+/// A non-head found by allomorph id takes the first matching member's features; a record that is in no non-head (or has no application) falls back to the head rule, which is hc.dll's.
 fn stem_name_scope<'a>(w: &'a Word, m: &MorphRecord) -> StemNameScope<'a> {
     if m.application != 0 && m.application != NO_APPLICATION {
         if let Some(fs) = nonhead_root_features(w, m.allomorph) {
@@ -934,14 +935,15 @@ fn allomorphs_valid_impl(
                     FailureReason::BoundRoot,
                 );
             }
-            // Primary stem-name clause only; the fabricated entry has exactly one allomorph, so the sibling-exclusion loop is a no-op here.
-            if let Some(sn) = def.stem_name {
+            // Primary stem-name clause only; the fabricated entry has exactly one allomorph, so the sibling-exclusion loop is a no-op here. The scope is the one real roots use, so a guessed non-head would not be required-matched either.
+            let scope = stem_name_scope(w, m);
+            if let Some(sn) = def.stem_name.filter(|_| scope.require) {
                 if !observe_allomorph(
                     g,
                     check.stats(),
                     def.id,
                     crate::stats::GateFeature::StemName(sn.0, false),
-                    stem_name_required_match(g, sn, &w.syn_fs),
+                    stem_name_required_match(g, sn, scope.fs),
                 ) {
                     return fail(
                         g,

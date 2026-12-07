@@ -3,6 +3,8 @@
 Kind: behavioural (C# defect, sillsdev/machine#663, owner ruling).
 Status: temporary: remove when machine#663 lands and the oracle pin moves. Then delete this entry. Upstream: sillsdev/machine#663 (open) and the suite case `edge-cases/compound-nonhead-stem-name` in sillsdev/fieldworks-parser-conformance, whose `words.yaml` records today's C# rows. Owner decision 2026-12-07 (option E, #884): machine#663 is a defect; PanGloss gives the answer a fixed Machine will give.
 
+History: the first version of 142 (#888, the non-head's own features for both directions) shipped in v0.39.17 and was reverted in v0.39.18 (#904) because it lost North Sami genitive-stem first members; this entry replaces it and keeps the number.
+
 Reference-defect rows: none yet.
 
 The suite has no `reference-defect` rows for this fixture. Until the conformance lead adds them, the cargo gate excuses `dangilii` and `dagilma` through `pangloss_expectations` in `rust/tools/oracle-conformance-known-divergences.json`, and `rust/tools/known-conformance-divergences.txt` keeps the fixture ID.
@@ -25,7 +27,7 @@ Head roots and words with no compound are unchanged: the whole word's features, 
 
 ## Why
 
-- XAmple precedent. FieldWorks' own XAmple generator (`FxtM3ParserToXAmpleLex.xsl` lines 864-883) gives a stem-named allomorph a requirement for a stem-name affix, but waives it ("allow possibility of derivational affix or root compounding") when another root is on either side. Compound percolation (`FxtM3ParserToToXAmpleGrammar.xsl` lines 515-535) carries only the head's stem name to the word node. XAmple never asks a compound non-head's stem name to match the word's case.
+- XAmple precedent, for the required half only, and for endocentric compounds. FieldWorks' own XAmple generator (`FxtM3ParserToXAmpleLex.xsl` lines 864-883, FieldWorks 936ae91fe7) gives a stem-named allomorph a requirement for a stem-name affix, but waives it ("allow possibility of derivational affix or root compounding") when another root is on either side. Endocentric compound percolation (`FxtM3ParserToToXAmpleGrammar.xsl` lines 512-533) carries only the head's stem name to the word node. XAmple therefore checks nothing on a compound non-head, neither required nor excluded. Checking excluded stem names against the non-head's own features is PanGloss's own rule (owner ruling), not XAmple's. Exocentric compounds (lines 550-575) percolate no stem name from either member; PanGloss keeps the whole-word check on whichever member HC treats as the head.
 - The first attempt (PanGloss #888) required-matched the non-head against its own features. A bare non-head carries no case, so every stem-named allomorph was dead as a left member and 60 North Sami types were lost. Compound rules give the non-head part of speech only (`HCLoader.cs` 1899-1917), so there is no feature that could satisfy a region.
 - Owner ruling on machine#663 (2026-12-07): option E.
 
@@ -39,13 +41,16 @@ Cost: the grammar cannot say which allomorph is the compound form, so every allo
 | `dagilii` (stem-named allomorph, illative head) | parses | parses (unchanged) |
 | `dagilma` (stem-named allomorph, head outside the region) | no parse | `LST+GIL+PX` |
 | `dangilma`, `korgilii` | parse | parse (unchanged) |
+| `tavllupemrama` (oblique first member, head outside the region) | no parse | parses |
+| `tavlupemraii` (default first member, illative head) | no parse | parses |
+| `tavllupemraii`, `tavlupemrama`, and head-root controls `kormonii` (no parse), `kormoii`, `kormoma` (no parse), `kormonma` | as PanGloss | unchanged |
 
 ## C# site
 
-`RootAllomorph.CheckAllomorphConstraints` (`RootAllomorph.cs`), called for every allomorph of the final word from `Morpher.IsWordValid`.
+`RootAllomorph.CheckAllomorphConstraints` (`RootAllomorph.cs` lines 56-93), called for every allomorph of the final word from `Morpher.IsWordValid`.
 
 ## Rust site
 
-`pg-rules/src/validity.rs`, `stem_name_scope` (picks the features and whether the required match applies by morph record: application 0 is the head root, every folded non-head record sits above it) and `stem_name_gate_reason`. A non-head not found in `non_heads()` falls back to the head rule.
+`pg-rules/src/validity.rs`, `stem_name_scope` (picks the features and whether the required match applies by morph record: application 0 is the head root, every folded non-head record sits above it) and `stem_name_gate_reason`. A non-head not found in `non_heads()` falls back to the head rule. A guessed root uses the same scope (a guessed root is always a head today, so nothing changes for it).
 
 Pinning test: `pg-parse/tests/compound_nonhead_stem_name.rs` (the fixture, an sme-shaped oblique first member, and a head entry whose stem names stay enforced).
