@@ -18,9 +18,8 @@
 > {"id":["x"],"op":"parse","word":"vem"}
 < {"type":"error","id":null,"code":"bad_request","message":"$any"}
 
-# SURPRISING (matches the spec, which says only that id is a required string): an empty id is accepted and echoed.
-> {"id":"","op":"parse","word":"vem"}
-< {"type":"result","id":"","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"vem\tVEM|vem\n"}
+# An empty id is not covered by the spec (it says only that id is a required string), so it is not asserted.
+# The server accepts and echoes it today; an issue will be filed.
 
 # word missing, empty or mistyped: bad_request, with the id echoed
 > {"id":"w1","op":"parse"}

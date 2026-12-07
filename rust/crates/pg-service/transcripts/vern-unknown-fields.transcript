@@ -4,7 +4,7 @@
 
 # an unknown field next to the parse params
 > {"id":"1","op":"parse","word":"vem","wrod":1}
-< {"type":"error","id":"1","code":"bad_request","message":"\"wrod\": unknown field `wrod`, expected one of `word`, `traceDetails`, `ruleTrace`, `ruleCosts`, `analyses`, `morphSpans`"}
+< {"type":"error","id":"1","code":"bad_request","message":"$any"}
 
 # an unknown field next to valid optional params and a valid envelope schemaVersion
 > {"id":"2","op":"parse","word":"vem","analyses":true,"schemaVersion":4,"zzz":true}

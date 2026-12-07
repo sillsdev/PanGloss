@@ -1,6 +1,6 @@
 # Vern acceptance transcript, replayed against the trace-family grammar (rust/crates/pg-parse/tests/data/trace-family.xml).
 # schemaVersion is optional; a number greater than the server's (4) is unsupported_version; a non-negative integer is otherwise accepted.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":"$any","loadMs":"$any","diagnostics":"$any","engine":"$any","limits":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","limits":"$any","capabilities":"$any"}
 
 > {"id":"1","op":"parse","word":"vem","schemaVersion":5}
 < {"type":"error","id":"1","code":"unsupported_version","message":"$any"}
