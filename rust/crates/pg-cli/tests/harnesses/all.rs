@@ -79,6 +79,8 @@ mod serve_match;
 mod serve_protocol;
 #[path = "../serve_ready_diagnostics.rs"]
 mod serve_ready_diagnostics;
+#[path = "../serve_transcripts.rs"]
+mod serve_transcripts;
 #[cfg(target_os = "linux")]
 #[path = "../stats_memory.rs"]
 mod stats_memory;

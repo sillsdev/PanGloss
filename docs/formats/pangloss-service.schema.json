@@ -1,0 +1,522 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema",
+  "additionalProperties": false,
+  "definitions": {
+    "Answer": {
+      "description": "A finished answer: the request's `id`, then the op's own fields tagged by `op`.",
+      "oneOf": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ParseAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "parse",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Bye": {
+      "description": "The transport's goodbye.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Engine": {
+      "description": "The engine that answers: its release and the build it came from.",
+      "properties": {
+        "build": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "build"
+      ],
+      "type": "object"
+    },
+    "ErrorBody": {
+      "description": "A refusal or a failure. A stopped but honest run is a `result`, never this.",
+      "properties": {
+        "code": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ErrorCode"
+            }
+          ],
+          "description": "Branch on this, never on `message`."
+        },
+        "detail": true,
+        "hint": {
+          "description": "What to do about it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "The request's `id`; `null` when the line carried no usable one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "ErrorCode": {
+      "description": "The closed set of error codes; one table with `docs/formats/error.md`. Adding a code is additive.",
+      "oneOf": [
+        {
+          "const": "malformed_json",
+          "description": "The line is not JSON.",
+          "type": "string"
+        },
+        {
+          "const": "request_too_large",
+          "description": "The line is longer than the transport accepts.",
+          "type": "string"
+        },
+        {
+          "const": "bad_request",
+          "description": "Valid JSON that is not a valid request: a missing or mistyped field, an unknown field, conflicting fields.",
+          "type": "string"
+        },
+        {
+          "const": "unknown_op",
+          "description": "The `op` names nothing this server answers.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported_version",
+          "description": "`schemaVersion` is newer than the server's.",
+          "type": "string"
+        },
+        {
+          "const": "render_failed",
+          "description": "An answer could not be rendered.",
+          "type": "string"
+        },
+        {
+          "const": "internal",
+          "description": "The op failed; the server keeps running.",
+          "type": "string"
+        }
+      ]
+    },
+    "Limits": {
+      "description": "Per-word bounds. On a [`Session`](crate::Session) they are the ceilings the adapter's flags set; every field is\noptional and absent means that bound is off.",
+      "properties": {
+        "memMib": {
+          "description": "Retained memory per word, in MiB.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timeMs": {
+          "description": "Wall-clock milliseconds per word.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "workSteps": {
+          "description": "Parser work steps per word.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "LoadTiming": {
+      "description": "Wall-clock milliseconds the loader spent, shown in `ready` and per answer only under `--timing`.",
+      "properties": {
+        "compileMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "importMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "importMs",
+        "compileMs"
+      ],
+      "type": "object"
+    },
+    "ParseAnswer": {
+      "description": "A `parse` answer.",
+      "properties": {
+        "analyses": {
+          "description": "The readings of the word, when `analyses` was asked for."
+        },
+        "exitCode": {
+          "description": "The cold command's exit code; always 0, a stopped word is a result.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "guessed": {
+          "description": "Whether the guesser found the analyses, whatever the `--guess` flag.",
+          "type": "boolean"
+        },
+        "result": {
+          "description": "The cold command's stdout: the `pangloss.trace-details` document under `traceDetails`, else the text\n`<word>\\t<signature>\\n` (plus the rule-trace tree under `ruleTrace`)."
+        },
+        "ruleCosts": {
+          "description": "The `ruleCosts` object, when asked for and not already inside the trace-details document."
+        },
+        "status": {
+          "$ref": "#/definitions/ParseStatus"
+        },
+        "timing": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ParseTiming"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Phase timings, present only when the server was started with `--timing`."
+        },
+        "unavailable": {
+          "description": "Why a reading could not be projected, parallel to `analyses`."
+        },
+        "workSteps": {
+          "description": "The word's parser work steps.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "exitCode",
+        "status",
+        "workSteps",
+        "guessed",
+        "result"
+      ],
+      "type": "object"
+    },
+    "ParseStatus": {
+      "description": "The `status` of a parse. Timeout counts are wall-clock dependent, so a `TIMEOUT` word is not reproducible.",
+      "oneOf": [
+        {
+          "const": "ok",
+          "description": "The search finished.",
+          "type": "string"
+        },
+        {
+          "const": "CAP",
+          "description": "The work cap stopped the search.",
+          "type": "string"
+        },
+        {
+          "const": "MEMCAP",
+          "description": "A memory cap stopped the search.",
+          "type": "string"
+        },
+        {
+          "const": "TIMEOUT",
+          "description": "The per-word deadline stopped the search.",
+          "type": "string"
+        },
+        {
+          "const": "SKIPPED",
+          "description": "The word cannot be segmented in this grammar, so it was not searched.",
+          "type": "string"
+        },
+        {
+          "const": "CANCELLED",
+          "description": "The caller cancelled before the word started; nothing was parsed.",
+          "type": "string"
+        }
+      ]
+    },
+    "ParseTiming": {
+      "description": "Wall-clock milliseconds, so never compared across runs.",
+      "properties": {
+        "parseMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "renderMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "parseMs",
+        "renderMs"
+      ],
+      "type": "object"
+    },
+    "Ready": {
+      "description": "The first line of a session. Hosts gate on `capabilities`, and check `schema` and `schemaVersion` before anything else.",
+      "properties": {
+        "capabilities": {
+          "description": "The ops this server answers. One entry per `op` the contract defines and this adapter serves.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "diagnostics": {
+          "description": "The load's diagnostics, `pangloss.diagnostics`."
+        },
+        "engine": {
+          "$ref": "#/definitions/Engine"
+        },
+        "limits": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Limits"
+            }
+          ],
+          "description": "The per-word ceilings every request runs under."
+        },
+        "loadMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema": {
+          "type": "string"
+        },
+        "schemaVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timing": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LoadTiming"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "$ref": "#/definitions/ReadyType"
+        }
+      },
+      "required": [
+        "type",
+        "schema",
+        "schemaVersion",
+        "loadMs",
+        "diagnostics",
+        "engine",
+        "capabilities",
+        "limits"
+      ],
+      "type": "object"
+    },
+    "ReadyType": {
+      "enum": [
+        "ready"
+      ],
+      "type": "string"
+    },
+    "Request": {
+      "description": "One request: an `id` the answer echoes, then exactly one op with its own fields. An unknown field is a `bad_request`.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A `parse` request. `traceDetails: true` is `parse <project> <word> --trace --json --trace-details`; `false` is\n`--trace --json`, minus the rule-trace tree unless `ruleTrace`.",
+          "properties": {
+            "analyses": {
+              "default": false,
+              "description": "Add `analyses` and `unavailable`: the readings of a `pangloss.parse-analysis` row, with no trace tree built.\nCannot be combined with `traceDetails`, `ruleTrace` or `ruleCosts`.",
+              "type": "boolean"
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel.",
+              "type": "string"
+            },
+            "morphSpans": {
+              "default": false,
+              "description": "With `analyses`, add each reading's `morphSpans` (null where no sound span exists, with a typed reason per morph).",
+              "type": "boolean"
+            },
+            "op": {
+              "const": "parse",
+              "type": "string"
+            },
+            "ruleCosts": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              ],
+              "default": false,
+              "description": "`true` or a positive integer N (`true` is 8): add a top-level `ruleCosts` object listing the N objects that\nreserved the most work steps for this word, with the unattributed remainder. It runs the parse with a stats\ncollector, which does not change `workSteps`."
+            },
+            "ruleTrace": {
+              "default": false,
+              "description": "With `traceDetails` false, append the JSON rule-trace tree to `result`. `traceDetails` true ignores it.",
+              "type": "boolean"
+            },
+            "schemaVersion": {
+              "default": null,
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "traceDetails": {
+              "default": false,
+              "description": "Answer with the `pangloss.trace-details` document as `result`.",
+              "type": "boolean"
+            },
+            "word": {
+              "description": "The word to parse; not empty.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "word",
+            "id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Response": {
+      "description": "One line the server writes after `ready`, tagged by `type`.",
+      "oneOf": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Answer"
+            }
+          ],
+          "description": "The op ran, to a finished answer or an honest non-answer.",
+          "properties": {
+            "type": {
+              "const": "result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ErrorBody"
+            }
+          ],
+          "description": "The request was refused or the op failed.",
+          "properties": {
+            "type": {
+              "const": "error",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Bye"
+            }
+          ],
+          "description": "The answer to the transport's `shutdown`; the process exits after it.",
+          "properties": {
+            "type": {
+              "const": "bye",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "description": "The pangloss service contract: the request lines a host writes, the `ready` line a server writes first, and the response lines that follow.",
+  "properties": {
+    "ready": {
+      "$ref": "#/definitions/Ready"
+    },
+    "request": {
+      "$ref": "#/definitions/Request"
+    },
+    "response": {
+      "$ref": "#/definitions/Response"
+    }
+  },
+  "required": [
+    "request",
+    "ready",
+    "response"
+  ],
+  "title": "PanglossService",
+  "type": "object"
+}

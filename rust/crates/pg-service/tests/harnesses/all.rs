@@ -1,0 +1,7 @@
+// One test binary for the crate: each file below is a module.
+#[path = "../dependency_graph.rs"]
+mod dependency_graph;
+#[path = "../handle.rs"]
+mod handle;
+#[path = "../schema_drift.rs"]
+mod schema_drift;
