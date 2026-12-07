@@ -600,6 +600,8 @@ enum Exclusion {
     OrderedCompounds,
     /// A realizational rule fires only for a seed carrying its realizational features, and this gate seeds none.
     Realizational,
+    /// A compound whose head and non-head are the same root: the seed names that root once, so it cannot say which of the two carries a non-head affix.
+    RepeatedRoot,
 }
 
 impl Exclusion {
@@ -607,6 +609,7 @@ impl Exclusion {
         match self {
             Exclusion::OrderedCompounds => 75,
             Exclusion::Realizational => 3,
+            Exclusion::RepeatedRoot => 2,
         }
     }
 }
@@ -615,6 +618,10 @@ impl Exclusion {
 fn exclusion(g: &Grammar, r: &Reading) -> Option<Exclusion> {
     if compounding_steps(g, r) >= 2 {
         return Some(Exclusion::OrderedCompounds);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    if compounding_steps(g, r) >= 1 && !r.morphemes.iter().all(|m| seen.insert(*m)) {
+        return Some(Exclusion::RepeatedRoot);
     }
     let realizational = r.morphemes.iter().any(|&m| {
         rule_of_morpheme(g, m)
