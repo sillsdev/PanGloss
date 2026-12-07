@@ -1,0 +1,1 @@
+- Reverted: a compound non-head root's stem name is checked against the whole word's features again, as hc.dll does; the 0.39.17 change lost North Sámi compounds whose first part takes its genitive stem (#884).

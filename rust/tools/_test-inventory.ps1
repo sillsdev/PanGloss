@@ -189,7 +189,6 @@ function Get-TestSourceCrateSpecs {
             'clitic_template_state_gate.rs'
             'compound_nonhead_prod_restriction_gate.rs'
             'compound_split_skip_gate.rs'
-            'compound_nonhead_stem_name.rs'
             'conformance_fixtures_gate.rs'
             'copy_agreement_featureless.rs'
             'copy_alignment_optional.rs'

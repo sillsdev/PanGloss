@@ -33,7 +33,6 @@ See `README.md` for the full status table and the kind definitions.
 | `Word.cs` (`CheckBlocking`, `ValueEquals`); `Morpher.cs` (`SynthesizeSequential`) | 134 |
 | `HCLoader.cs` (no read of `HC/AffixRules`); `AffixProcessRule.cs` (`MaxApplicationCount`); `XmlLanguageLoader.cs` (`multipleApplication`) | 135 |
 | `CharacterDefinitionTable.cs` (`Add`) | 136 |
-| `RootAllomorph.cs` (`CheckAllomorphConstraints`) | 142 |
 
 ## By Rust module
 
@@ -52,7 +51,6 @@ See `README.md` for the full status table and the kind definitions.
 | `pg-rules/src/analysis_state_key.rs` | 024, 045 |
 | `pg-rules/src/rewrite.rs` (`bind_or_check`, `resolve_bindings`) | 026 |
 | `pg-rules/src/rewrite.rs` (`width_matches`) | 020 |
-| `pg-rules/src/validity.rs` (`stem_name_features`) | 142 |
 | `pg-rules/src/rewrite.rs` (`redundant_deletion_gap`, `ana_narrow_deletion`) | 140 |
 | `pg-rules/src/rewrite.rs` (`star_deletion`, `del_reapps`, `same_star`), `pg-fst/src/traverse.rs`, `pg-parse/src/root_trie.rs`, `overlay.rs` | 141 |
 | `pg-rules/src/rewrite.rs` (`pattern_defaults_ok`, synthesis target and environment matching) | 129 |
@@ -87,7 +85,6 @@ See `README.md` for the full status table and the kind definitions.
 | `pg-parse/tests/optional_run_tilings.rs`; `pg-fst/tests/canonical_tilings.rs`; `pg-fst/tests/feasibility_prune.rs`; `pg-rules/src/morph/optional_runs.rs` (unit tests) | 130 |
 | `pg-grammar/tests/affix_max_applications.rs`; suite `affix-multiple-application` | 135 |
 | `pg-grammar/src/compile/tests.rs` (`duplicate_phoneme_and_boundary_representations_*`) | 136 |
-| `pg-parse/tests/compound_nonhead_stem_name.rs`; suite `edge-cases/compound-nonhead-stem-name` | 142 |
 
 ## Provisional-definition seams
 

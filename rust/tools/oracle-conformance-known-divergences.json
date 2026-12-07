@@ -69,22 +69,6 @@
       "pangloss": "[\"BU|bu\"]",
       "divergence": "141",
       "note": "BU's allomorph `buii` generates `bu` (`i` after `u` deletes), but hc.dll puts back one `i` and matches only `bui`, so the suite row (expect_fail) has no parse. PanGloss puts back any number of `i`s and finds BU. Delete when the suite row moves to the generation answer."
-    },
-    {
-      "fixture": "edge-cases/compound-nonhead-stem-name",
-      "word": "dangilii",
-      "upstream": "[]",
-      "pangloss": "[\"LST+GIL+ILL|dangilii\", \"LST+GIL+ILL|dangilii\"]",
-      "divergence": "142",
-      "note": "hc.dll checks the non-head LST's default allomorph against the whole word's case=ill and gives no parse (machine#663); PanGloss checks the non-head's own features and parses it. Delete when the suite carries reference-defect rows for the case or machine#663 lands."
-    },
-    {
-      "fixture": "edge-cases/compound-nonhead-stem-name",
-      "word": "dagilii",
-      "upstream": "[\"LST+GIL+ILL|dagilii\", \"LST+GIL+ILL|dagilii\"]",
-      "pangloss": "[]",
-      "divergence": "142",
-      "note": "hc.dll required-matches the non-head LST's stem-named allomorph da against the whole word's case=ill and parses it; PanGloss required-matches it against LST's own features, which carry no case, and gives no parse (machine#663). Delete when the suite carries reference-defect rows for the case or machine#663 lands."
     }
   ]
 }
