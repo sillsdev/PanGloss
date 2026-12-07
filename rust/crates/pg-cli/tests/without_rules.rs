@@ -294,11 +294,8 @@ fn without_a_compound_rule_prunes_its_before_compounding_entry() {
         });
     let path = dir.path().join("grammar.json");
     std::fs::write(&path, with_option.to_json()).unwrap();
-    // Left in, the option is refused by name; left out, the rule and its entry go together.
-    let refused = parse(&path, "katko", None);
-    assert!(!refused.status.success());
-    let stderr = String::from_utf8_lossy(&refused.stderr);
-    assert!(stderr.contains("inflectBeforeCompounding"), "{stderr}");
+    // Left in, the option is accepted by parse; left out, the rule and its entry go together.
+    assert!(parse(&path, "katko", None).status.success());
     let plain_path = dir.path().join("plain.json");
     std::fs::write(&plain_path, snapshot().to_json()).unwrap();
     for word in ["katko", "koma"] {

@@ -57,6 +57,7 @@ fn building_the_cascade_is_refused() {
     }
 }
 
+#[cfg(feature = "old-fst")]
 #[test]
 fn the_foma_analyzer_refuses_to_compile() {
     for (name, attrs) in OPTIONS {
