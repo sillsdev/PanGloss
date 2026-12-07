@@ -1,1 +1,0 @@
-- `serve` `parse` takes the opt-in fields `analyses` (each reading's morphs in the `pangloss.parse-analysis` shape `batch --analyses` writes, with no trace tree) and `morphSpans` (per-morph surface spans as `batch --morph-spans`); `schemaVersion` stays 4 (#895, #897)

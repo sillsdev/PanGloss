@@ -5,6 +5,15 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.18
+
+Released 2026-12-07.
+
+- Reverted: a compound non-head root's stem name is checked against the whole word's features again, as hc.dll does; the 0.39.17 change lost North Sámi compounds whose first part takes its genitive stem (#884).
+- `serve` `parse` takes the opt-in fields `analyses` (each reading's morphs in the `pangloss.parse-analysis` shape `batch --analyses` writes, with no trace tree) and `morphSpans` (per-morph surface spans as `batch --morph-spans`); `schemaVersion` stays 4 (#895, #897)
+- `pangloss serve` now answers every request already read when stdin reaches end of input, then exits 0, instead of exiting at once and dropping them. `shutdown` or killing the process still cancels (#896).
+- `docs/pangloss-screen-queries.schema.json` is the JSON Schema of the `pangloss screen --query` file, with `kind` left open, and a test keeps it equal to the parser's accept/reject set (#899).
+
 ## 0.39.17
 
 Released 2026-12-07.
