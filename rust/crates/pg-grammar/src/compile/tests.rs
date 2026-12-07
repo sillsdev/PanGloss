@@ -8698,21 +8698,8 @@ fn before_compounding_entry(
 }
 
 #[test]
-fn a_snapshot_that_sets_a_before_compounding_option_is_refused_for_either_rule_shape() {
-    for (inflect, derive, own, other) in [
-        (
-            true,
-            false,
-            "inflectBeforeCompounding",
-            "deriveBeforeCompounding",
-        ),
-        (
-            false,
-            true,
-            "deriveBeforeCompounding",
-            "inflectBeforeCompounding",
-        ),
-    ] {
+fn a_snapshot_option_is_carried_onto_every_compiled_rule_of_either_rule_shape() {
+    for (inflect, derive) in [(true, false), (false, true), (true, true)] {
         for endo in [true, false] {
             let (mut snapshot, f) = fixture();
             snapshot.morphology.compound_rules.push(if endo {
@@ -8735,14 +8722,23 @@ fn a_snapshot_that_sets_a_before_compounding_option_is_refused_for_either_rule_s
                 .parser_parameters
                 .compound_rule_before_compounding
                 .push(before_compounding_entry("cr-opt", inflect, derive));
-            let text = compile_project_with(&snapshot, CompileOptions::default())
-                .expect_err("refused")
-                .to_string();
-            assert!(text.contains("Opt") && text.contains(own), "{text}");
-            assert!(!text.contains(other), "{text}");
+            let (grammar, ..) = compile_recording_ok(&snapshot);
+            let compiled: Vec<_> = grammar
+                .mrules
+                .iter()
+                .filter_map(|r| match r {
+                    crate::model::MorphRuleDef::Compounding(c)
+                        if c.name.as_deref() == Some("Opt") =>
+                    {
+                        Some((c.inflect_before_compounding, c.derive_before_compounding))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(compiled.len(), if endo { 1 } else { 2 });
             assert!(
-                text.contains("#905") && text.contains("divergence 143"),
-                "{text}"
+                compiled.iter().all(|&c| c == (inflect, derive)),
+                "endo={endo}: {compiled:?}"
             );
         }
     }

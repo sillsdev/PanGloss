@@ -2319,7 +2319,6 @@ fn try_load_compounding_rule(
         obligatory_features,
         subrules,
     };
-    crate::compile::compounding::refuse_before_compounding(&def)?;
     acc.mrules.push(MorphRuleDef::Compounding(def));
     Ok(Some(mrule_id))
 }

@@ -62,7 +62,8 @@ pub fn extend_diagnostics(
                     ));
                     continue;
                 }
-                CapabilityRefusal::ProposalRecall(_) => {
+                CapabilityRefusal::ProposalRecall(_)
+                | CapabilityRefusal::BeforeCompounding { .. } => {
                     errors.push(message);
                     continue;
                 }

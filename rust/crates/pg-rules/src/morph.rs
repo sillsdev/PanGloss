@@ -44,6 +44,7 @@ use crate::trace::{FailureReason, TraceHandle, TraceMode, TraceSink};
 use crate::word::{MorphGroup, MorphLayout, MorphRecord, MorphStatus, Word};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
+pub mod affixed_non_head;
 pub(crate) mod edge_index;
 mod edge_prefilter;
 #[cfg(test)]
@@ -5118,7 +5119,20 @@ fn ana_compound_subrule_pass(
                 let found = walked.unwrap_or_else(|| {
                     filter.search(word.stratum, &nh_shape, mstats.map(|m| m.stats))
                 });
-                if let Some(observe) = observe.filter(|_| found.is_empty()) {
+                // A rule that sets `inflectBeforeCompounding` or `deriveBeforeCompounding` gives a split whose non-head is no bare root one bounded pass for an affixed non-head (#905, divergence 143).
+                let affixed =
+                    if found.is_empty() && affixed_non_head::rule_takes_affixed_non_head(rule) {
+                        affixed_non_head::resolve_affixed_non_head(
+                            g,
+                            rule,
+                            word.stratum,
+                            &nh_shape,
+                            filter,
+                        )
+                    } else {
+                        Vec::new()
+                    };
+                if let Some(observe) = observe.filter(|_| found.is_empty() && affixed.is_empty()) {
                     observe.not_root(&nh_shape);
                 }
                 let resolved = resolve_found_non_head_roots(
@@ -5130,7 +5144,7 @@ fn ana_compound_subrule_pass(
                     prod_rejected.is_some().then_some(&mut rejected_nh),
                 );
                 // A split whose roots all failed discards its head shape unused, so freeze it only once something needs it. `freeze_out` charges no work, so deferring it moves no step.
-                if resolved.is_empty() && rejected_nh.is_empty() {
+                if resolved.is_empty() && rejected_nh.is_empty() && affixed.is_empty() {
                     continue;
                 }
                 let head_shape = freeze_out(g, &head_out);
@@ -5150,6 +5164,13 @@ fn ana_compound_subrule_pass(
                     w.syn_fs = new_syn.clone();
                     w.non_head_unapplied(resolved_nh);
                     push_remove_duplicates_compound_pinned(&mut sr_out, w);
+                }
+                for affixed_nh in affixed {
+                    let mut w = word.clone();
+                    w.shape = head_shape.clone();
+                    w.syn_fs = new_syn.clone();
+                    w.non_head_unapplied(affixed_nh);
+                    push_remove_duplicates_compound_affixed(&mut sr_out, w);
                 }
             }
         }
@@ -5328,6 +5349,10 @@ fn non_head_prefix_walk<'f>(
     recorded: bool,
 ) -> Option<NonHeadPrefix<'f>> {
     let filter = root_filter?;
+    // The walk answers only "is a bare root here"; an affixed first member is no bare root, so the rule gets the per-split search.
+    if affixed_non_head::rule_takes_affixed_non_head(rule) {
+        return None;
+    }
     if !rule.subrules.iter().any(|sr| {
         sr.non_head_lhs.len() == 1
             && matches!(
@@ -5518,6 +5543,19 @@ fn push_remove_duplicates_compound_pinned(out: &mut Vec<Word>, w: Word) {
     push_keep_longer(out, w, |a, b| {
         shape_duplicates(&a.shape, &b.shape)
             && b.current_non_head().and_then(|nh| nh.root_allomorph) == allo
+    });
+}
+
+/// `push_remove_duplicates_compound_pinned` for an affixed non-head: the same root allomorph reached by different unapplied rules is a different reading.
+fn push_remove_duplicates_compound_affixed(out: &mut Vec<Word>, w: Word) {
+    push_keep_longer(out, w, |a, b| {
+        shape_duplicates(&a.shape, &b.shape)
+            && match (a.current_non_head(), b.current_non_head()) {
+                (Some(x), Some(y)) => {
+                    x.root_allomorph == y.root_allomorph && x.trail.same_slots(&y.trail)
+                }
+                _ => false,
+            }
     });
 }
 

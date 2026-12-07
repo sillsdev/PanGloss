@@ -187,6 +187,7 @@ function Get-TestSourceCrateSpecs {
             'cascade_hc_characterisation.rs'
             'cd_set_gate.rs'
             'clitic_template_state_gate.rs'
+            'compound_affixed_nonhead_gate.rs'
             'compound_nonhead_prod_restriction_gate.rs'
             'compound_split_skip_gate.rs'
             'conformance_fixtures_gate.rs'

@@ -1816,7 +1816,7 @@ impl<'g> Morpher<'g> {
             partials: Vec::new(),
             analyses,
             structured,
-            capped: budget.capped(),
+            capped: budget.capped() || budget.depth_capped(),
             capture_capped: budget.capture_capped(),
             word_mem_capped: budget.word_capped(),
             invalid_shape: false,

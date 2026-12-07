@@ -1614,26 +1614,25 @@ fn before_compounding_options_default_to_off() {
 }
 
 #[test]
-fn an_option_the_engine_does_not_honour_is_refused_by_name() {
-    for (attrs, own, other) in [
+fn a_rule_that_sets_an_option_loads_with_it_set() {
+    for (attrs, inflect, derive) in [
+        (r#"inflectBeforeCompounding="true""#, true, false),
+        (r#"deriveBeforeCompounding="true""#, false, true),
         (
-            r#"inflectBeforeCompounding="true""#,
-            "inflectBeforeCompounding (FieldWorks LT-22721)",
-            "deriveBeforeCompounding",
-        ),
-        (
-            r#"deriveBeforeCompounding="true""#,
-            "deriveBeforeCompounding (proposal, sillsdev/machine#676)",
-            "inflectBeforeCompounding",
+            r#"inflectBeforeCompounding="true" deriveBeforeCompounding="true""#,
+            true,
+            true,
         ),
     ] {
-        let text = load(&compound_xml(attrs)).expect_err("refused").to_string();
-        assert!(text.contains("NN"), "names the rule: {text}");
-        assert!(text.contains(own), "names the option set: {text}");
-        assert!(!text.contains(other), "does not name the other: {text}");
-        assert!(
-            text.contains("#905") && text.contains("divergence 143"),
-            "points at the issue and the divergence: {text}"
+        let g = load(&compound_xml(attrs)).expect("loads");
+        let rule = only_compound(&g);
+        assert_eq!(
+            (
+                rule.inflect_before_compounding,
+                rule.derive_before_compounding
+            ),
+            (inflect, derive),
+            "{attrs}"
         );
     }
 }

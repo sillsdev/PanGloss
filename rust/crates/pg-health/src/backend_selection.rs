@@ -179,6 +179,7 @@ impl BackendReport {
                     diagnostic.refusal,
                     crate::capability::CapabilityRefusal::RootSpellingBudget { .. }
                         | crate::capability::CapabilityRefusal::AlphaEnvironment
+                        | crate::capability::CapabilityRefusal::BeforeCompounding { .. }
                         | crate::capability::CapabilityRefusal::ProposalRecall(_)
                 )
             })
@@ -186,7 +187,11 @@ impl BackendReport {
         let budget_findings: Vec<_> = diagnostics
             .iter()
             .filter_map(|diagnostic| {
-                if matches!(diagnostic.refusal, crate::capability::CapabilityRefusal::ProposalRecall(_)) {
+                if matches!(
+                    diagnostic.refusal,
+                    crate::capability::CapabilityRefusal::ProposalRecall(_)
+                        | crate::capability::CapabilityRefusal::BeforeCompounding { .. }
+                ) {
                     return Some(HealthFinding::new(
                         FindingCode::BackendCoverageIncomplete,
                         Severity::CannotRepresent,

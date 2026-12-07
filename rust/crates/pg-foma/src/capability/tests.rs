@@ -2846,3 +2846,54 @@ fn global_refuses_only_when_every_strategy_refuses() {
         "the envelope must name which verdicts declined, which a scalar decision cannot"
     );
 }
+
+/// A compound rule that sets an affixed-non-head option (#905) is refused by every FST backend by name; with the options off the same grammar is admitted.
+#[test]
+fn a_compound_rule_with_a_before_compounding_option_is_refused_by_name() {
+    let xml = |attrs: &str| {
+        format!(
+            r#"<HermitCrabInput><Language><Name>X</Name>
+          <PartsOfSpeech><PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech></PartsOfSpeech>
+          <CharacterDefinitionTable id="t1"><Name>Main</Name>
+            <SegmentDefinitions><SegmentDefinition id="ca"><Representations><Representation>a</Representation></Representations></SegmentDefinition></SegmentDefinitions>
+          </CharacterDefinitionTable>
+          <NaturalClasses><SegmentNaturalClass id="ncAll"><Name>All</Name><Segment segment="ca" /></SegmentNaturalClass></NaturalClasses>
+          <Strata>
+            <Stratum characterDefinitionTable="t1" morphologicalRules="cr1">
+              <Name>S</Name>
+              <MorphologicalRuleDefinitions>
+                <CompoundingRule id="cr1" {attrs}>
+                  <Name>Compound</Name>
+                  <CompoundingSubrules>
+                    <CompoundingSubrule>
+                      <HeadMorphologicalInput><PhoneticSequence id="h0"><SimpleContext naturalClass="ncAll" /></PhoneticSequence></HeadMorphologicalInput>
+                      <NonHeadMorphologicalInput><PhoneticSequence id="n0"><SimpleContext naturalClass="ncAll" /></PhoneticSequence></NonHeadMorphologicalInput>
+                      <MorphologicalOutput><CopyFromInput index="n0" /><CopyFromInput index="h0" /></MorphologicalOutput>
+                    </CompoundingSubrule>
+                  </CompoundingSubrules>
+                </CompoundingRule>
+              </MorphologicalRuleDefinitions>
+            </Stratum>
+          </Strata>
+        </Language></HermitCrabInput>"#
+        )
+    };
+    let strategy = crate::enumerate::EmissionStrategy::TunedSurfaceProbed;
+    assert!(
+        crate::capability_gate::refuse_unless_admitted(&load(&xml("")), strategy).is_ok(),
+        "off: admitted"
+    );
+    for attrs in [
+        r#"inflectBeforeCompounding="true""#,
+        r#"deriveBeforeCompounding="true""#,
+    ] {
+        let refused = crate::capability_gate::refuse_unless_admitted(&load(&xml(attrs)), strategy)
+            .expect_err("an option the FST cannot honour is refused");
+        let text = crate::capability_gate::render_refusal(&refused);
+        let name = attrs.split('=').next().unwrap();
+        assert!(
+            text.contains("Compound") && text.contains(name) && text.contains("#905"),
+            "{text}"
+        );
+    }
+}

@@ -43,6 +43,10 @@ pub enum ProposalRecallGap {
 pub enum CapabilityRefusal {
     /// Temporary compiler refusal pending #177; never an author label.
     AlphaEnvironment,
+    /// A compound rule sets `inflectBeforeCompounding` or `deriveBeforeCompounding` (#905); the FST proposes only bare-root non-heads and is not extended.
+    BeforeCompounding {
+        rule: u32,
+    },
     ProposalRecall(ProposalRecallGap),
     CircumfixNoRoute {
         rule: Option<u32>,
