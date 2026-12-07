@@ -1592,16 +1592,22 @@
                 "zeroWidth": "reported: a pattern that can match the empty string reports an empty match at every position its anchors allow"
               },
               "parse": {
+                "analyses": "true adds top-level analyses and unavailable members: the readings of a pangloss.parse-analysis row (docs/parse-analysis-format.md), the same values pangloss batch --analyses writes for the word, with no trace tree built. It cannot be combined with traceDetails, ruleTrace or ruleCosts",
+                "defaultAnalyses": false,
+                "defaultMorphSpans": false,
                 "defaultRuleCosts": false,
                 "defaultRuleTrace": false,
                 "defaultTraceDetails": false,
+                "morphSpans": "true, only with analyses, adds each reading's morphSpans exactly as pangloss batch --analyses --morph-spans writes it (null where no sound span exists, with a typed reason per morph)",
                 "request": [
                   "id",
                   "op",
                   "word",
                   "traceDetails",
                   "ruleTrace",
-                  "ruleCosts"
+                  "ruleCosts",
+                  "analyses",
+                  "morphSpans"
                 ],
                 "ruleCosts": "true or a positive integer N (true is 8): the response gains a top-level ruleCosts object listing the N objects that reserved the most work steps for this word, with the unattributed remainder; it works on a word the parser stops on. It runs the parse with a stats collector, which does not change workSteps; with traceDetails false and no ruleTrace the parse stays untraced",
                 "ruleTrace": "with traceDetails false, the JSON rule-trace tree is appended to result only when ruleTrace is true; it is neither built nor sent otherwise. traceDetails true ignores ruleTrace"

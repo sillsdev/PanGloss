@@ -615,7 +615,7 @@ fn circumfix_project() -> String {
 }
 
 /// The `analyses` and `unavailable` members of each `batch --analyses` row for `words`, as JSON text per word.
-fn batch_readings(project: &str, words: &[&str], extra: &[&str]) -> Vec<(String, String)> {
+fn batch_readings(project: &str, words: &[&str], extra: &[&str]) -> Vec<(Value, Value)> {
     let dir = crate::scratch_support::root().join(format!(
         "pg-serve-readings-{}-{}",
         std::process::id(),
@@ -638,19 +638,19 @@ fn batch_readings(project: &str, words: &[&str], extra: &[&str]) -> Vec<(String,
         .unwrap()
         .status;
     assert!(status.success());
-    let rows: Vec<(String, String)> = std::fs::read_to_string(&sidecar)
+    let rows: Vec<(Value, Value)> = std::fs::read_to_string(&sidecar)
         .unwrap()
         .lines()
         .map(|line| {
             let row: Value = serde_json::from_str(line).unwrap();
-            (row["analyses"].to_string(), row["unavailable"].to_string())
+            (row["analyses"].clone(), row["unavailable"].clone())
         })
         .collect();
     let _ = std::fs::remove_dir_all(&dir);
     rows
 }
 
-/// `analyses:true` (with and without `morphSpans`) gives, per word, the bytes `batch --analyses` (and `--morph-spans`) write; false or absent fields keep the plain response.
+/// `analyses:true` (with and without `morphSpans`) gives, per word, the values `batch --analyses` (and `--morph-spans`) write (serve writes keys sorted, batch in struct order); false or absent fields keep the plain response.
 #[test]
 fn analyses_and_morph_spans_equal_the_batch_rows() {
     let project = circumfix_project();
@@ -666,8 +666,8 @@ fn analyses_and_morph_spans_equal_the_batch_rows() {
             }
             let r = server.ask(request);
             assert_eq!(r["type"], "result", "{word}: {r}");
-            assert_eq!(&r["analyses"].to_string(), analyses, "{word}: {r}");
-            assert_eq!(&r["unavailable"].to_string(), unavailable, "{word}: {r}");
+            assert_eq!(&r["analyses"], analyses, "{word}: {r}");
+            assert_eq!(&r["unavailable"], unavailable, "{word}: {r}");
             readings += r["analyses"].as_array().unwrap().len();
             for reading in r["analyses"].as_array().unwrap() {
                 assert_eq!(reading.get("morphSpans").is_some(), spans, "{reading}");
@@ -690,6 +690,25 @@ fn analyses_and_morph_spans_equal_the_batch_rows() {
         }
     }
     assert!(server.finish().success());
+}
+
+/// A word stopped by the work cap is a `result` whose `status` says so, and its `analyses` are batch's for the same cap.
+#[test]
+fn a_capped_word_returns_the_partial_readings_batch_returns() {
+    let project = circumfix_project();
+    let (mut server, _) = Server::start(&project, &["--work-cap", "120"]);
+    let batch = batch_readings(&project, &["tagaka"], &["--work-cap", "120"]);
+    let r = server.ask(json!({"id": "c", "op": "parse", "word": "tagaka", "analyses": true}));
+    assert_eq!(r["type"], "result", "{r}");
+    assert_eq!(r["status"], "CAP", "{r}");
+    assert_eq!(r["analyses"], batch[0].0, "{r}");
+    assert_eq!(r["unavailable"], batch[0].1, "{r}");
+    assert!(server.finish().success());
+    let (mut whole, _) = Server::start(&project, &[]);
+    let r = whole.ask(json!({"id": "c", "op": "parse", "word": "tagaka", "analyses": true}));
+    assert_eq!(r["status"], "ok", "{r}");
+    assert!(!r["analyses"].as_array().unwrap().is_empty(), "{r}");
+    assert!(whole.finish().success());
 }
 
 #[test]
