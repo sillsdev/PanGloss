@@ -128,3 +128,8 @@ edge-cases/deletion-reapplications
 # puts back one `i` and finds no parse (the row is expect_fail). PanGloss finds BU (divergence 141, same mechanism as
 # edge-cases/deletion-reapplications above; the C# driver cannot read `pangloss_expectations`).
 edge-cases/lexical-lookup-sibling-allomorphs
+
+# edge-cases/compound-nonhead-stem-name -- the words `dangilii` and `dagilma` (no parse in hc.dll, parsed in PanGloss): hc.dll checks a compound non-head root's stem name against the whole
+# word's features; PanGloss does not enforce its required stem name and checks its excluded ones against the non-head's own (sillsdev/machine#663, PanGloss #884). Planned difference:
+# docs/divergences/142-compound-nonhead-stem-name.md; the suite carries no `reference-defect` rows for it yet, so the cargo gate excuses the two words through `pangloss_expectations`.
+edge-cases/compound-nonhead-stem-name
