@@ -197,6 +197,8 @@ pub struct TraceMetadata {
     pub analysis_writing_systems: Vec<String>,
     /// `Snapshot::writing_system_digest()`; `None` for a grammar with no snapshot.
     pub writing_system_digest: Option<String>,
+    /// LDML display settings for the tags above that have an LDML (see `pg_snapshot::WritingSystem`).
+    pub writing_systems: Vec<pg_snapshot::WritingSystem>,
     pub snapshot: Option<TraceSnapshot>,
 }
 
@@ -211,6 +213,7 @@ impl Default for TraceMetadata {
             vernacular_writing_systems: Vec::new(),
             analysis_writing_systems: Vec::new(),
             writing_system_digest: None,
+            writing_systems: Vec::new(),
             snapshot: None,
         }
     }
@@ -247,6 +250,7 @@ pub fn metadata_from_snapshot(snapshot: Snapshot, source_kind: &str) -> TraceMet
         vernacular_writing_systems: snapshot.project.vernacular_writing_systems.clone(),
         analysis_writing_systems: snapshot.project.analysis_writing_systems.clone(),
         writing_system_digest: Some(snapshot.writing_system_digest()),
+        writing_systems: snapshot.project.writing_systems.clone(),
         snapshot: Some(snapshot.into()),
     }
 }

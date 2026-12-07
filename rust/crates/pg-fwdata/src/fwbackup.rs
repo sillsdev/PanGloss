@@ -55,6 +55,25 @@ fn read_backup(path: &Path) -> Result<BackupContents, ImportError> {
 
 /// Applies the default vernacular writing system's LDML exemplar characters onto `snapshot`, if present -- also called for a plain `.fwdata` import against its sibling `WritingSystemStore/` (`lib.rs::read_sibling_writing_system_store`), not only from an embedded backup copy.
 pub(crate) fn apply_exemplars(snapshot: &mut Snapshot, ldml: &[(String, String)]) {
+    snapshot.project.writing_systems = snapshot
+        .project
+        .vernacular_writing_systems
+        .iter()
+        .chain(&snapshot.project.analysis_writing_systems)
+        .filter_map(|tag| {
+            ldml.iter()
+                .find(|(ldml_tag, _)| ldml_tag == tag)
+                .map(|(_, text)| crate::writing_system::from_ldml(tag, text))
+        })
+        .fold(Vec::new(), |mut all, ws| {
+            if !all
+                .iter()
+                .any(|seen: &pg_snapshot::WritingSystem| seen.tag == ws.tag)
+            {
+                all.push(ws);
+            }
+            all
+        });
     if let Some(default_ws) = snapshot.project.vernacular_writing_systems.first().cloned() {
         if let Some((_, text)) = ldml.iter().find(|(tag, _)| *tag == default_ws) {
             snapshot.project.exemplar_characters = exemplar_characters_from_ldml(text);

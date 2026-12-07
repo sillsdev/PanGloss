@@ -27,6 +27,7 @@ mod fwbackup;
 mod morphtype;
 mod node;
 mod parser_params;
+mod writing_system;
 mod xml;
 
 use std::path::Path;

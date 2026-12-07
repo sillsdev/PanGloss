@@ -149,6 +149,7 @@ fn snapshot(process: bool, derivational: bool) -> Snapshot {
             vernacular_writing_systems: vec!["sen".to_string()],
             analysis_writing_systems: vec!["en".to_string()],
             exemplar_characters: Vec::new(),
+            writing_systems: Vec::new(),
         },
         FeatureSystems::default(),
         phonology,

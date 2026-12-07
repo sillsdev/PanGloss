@@ -7,7 +7,7 @@ use pg_snapshot::lexicon::{Allomorph, LexEntry, Lexicon, Msa};
 use pg_snapshot::morphology::{MorphType, Morphology, PartOfSpeech};
 use pg_snapshot::phonology::{BoundaryMarker, Phoneme, Phonology};
 use pg_snapshot::project::Project;
-use pg_snapshot::{FeatureSystems, Snapshot, WsForm};
+use pg_snapshot::{Direction, FeatureSystems, Snapshot, WritingSystem, WsForm};
 use serde_json::Value;
 
 const BIN: &str = env!("CARGO_BIN_EXE_pangloss");
@@ -83,6 +83,7 @@ fn snapshot(markers: Vec<BoundaryMarker>) -> Snapshot {
             vernacular_writing_systems: vec!["sen".to_string()],
             analysis_writing_systems: vec!["en".to_string()],
             exemplar_characters: Vec::new(),
+            writing_systems: Vec::new(),
         },
         FeatureSystems::default(),
         Phonology {
@@ -464,4 +465,66 @@ fn an_unsegmentable_allomorph_is_dropped_with_a_warning_not_a_fatal_load() {
     assert!(output.status.success(), "{output:?}");
     let document = document.expect("wrote a file");
     assert_eq!(document["items"], ready["diagnostics"], "{document}");
+}
+
+/// The ready line of a grammar whose project has vernacular `fx`, analysis `en fr` and the given LDML-derived settings.
+fn ready_with_writing_systems(details: Vec<WritingSystem>) -> Value {
+    let mut grammar = snapshot(vec![marker("bd-plus")]);
+    grammar.project.vernacular_writing_systems = vec!["fx".to_string()];
+    grammar.project.analysis_writing_systems = vec!["en".to_string(), "fr".to_string()];
+    grammar.project.writing_systems = details;
+    ready_of(&grammar).0
+}
+
+#[test]
+fn ready_lists_writing_systems_with_ldml_direction_font_and_name() {
+    let ready = ready_with_writing_systems(vec![
+        WritingSystem {
+            tag: "fx".into(),
+            name: Some("Fixture".into()),
+            direction: Some(Direction::Rtl),
+            default_font: Some("Scheherazade New".into()),
+        },
+        WritingSystem {
+            tag: "en".into(),
+            name: Some("English".into()),
+            direction: Some(Direction::Ltr),
+            default_font: None,
+        },
+        WritingSystem {
+            tag: "fr".into(),
+            default_font: Some("Charis".into()),
+            ..WritingSystem::default()
+        },
+    ]);
+    assert_eq!(
+        ready["schemaVersion"], 4,
+        "an optional member needs no bump"
+    );
+    assert_eq!(
+        ready["writingSystems"],
+        serde_json::json!({
+            "vernacular": [
+                {"tag": "fx", "name": "Fixture", "direction": "rtl", "defaultFont": "Scheherazade New", "default": true}
+            ],
+            "analysis": [
+                {"tag": "en", "name": "English", "direction": "ltr", "default": true},
+                {"tag": "fr", "defaultFont": "Charis"}
+            ]
+        }),
+        "{ready}"
+    );
+}
+
+#[test]
+fn ready_lists_writing_system_tags_alone_when_the_project_has_no_ldml() {
+    let ready = ready_with_writing_systems(Vec::new());
+    assert_eq!(
+        ready["writingSystems"],
+        serde_json::json!({
+            "vernacular": [{"tag": "fx", "default": true}],
+            "analysis": [{"tag": "en", "default": true}, {"tag": "fr"}]
+        }),
+        "{ready}"
+    );
 }

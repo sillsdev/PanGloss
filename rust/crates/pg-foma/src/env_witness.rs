@@ -503,6 +503,7 @@ mod tests {
                 vernacular_writing_systems: vec!["sen".to_string()],
                 analysis_writing_systems: vec!["en".to_string()],
                 exemplar_characters: Vec::new(),
+                writing_systems: Vec::new(),
             },
             FeatureSystems::default(),
             Phonology {

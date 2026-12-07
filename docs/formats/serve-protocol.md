@@ -47,6 +47,14 @@ After loading and compiling, one line:
 - `writingSystems` is a diagnostic part: it is a projection of the data `semantic` already hashes, so it never changes alone.
 - Stability: stable, additive within `schemaVersion` 4.
 
+`writingSystems` is optional and display-only: it is not part of `grammarId` or `configHash`, and a change to a writing system's LDML direction, font or name leaves `grammarId` unchanged. The project's current vernacular and analysis writing systems (`LangProject.CurVernWss`, `CurAnalysisWss`) in project order, so a host can set direction, font and the gloss language without a parse.
+
+```json
+"writingSystems":{"vernacular":[{"tag":"ar","name":"العربية","direction":"rtl","defaultFont":"Scheherazade New","default":true}],"analysis":[{"tag":"en","name":"English","direction":"ltr","default":true},{"tag":"fr"}]}
+```
+
+Both arrays are always present when the member is, and the first entry of each carries `"default":true` (no other entry has `default`). Each entry has `tag`; `name`, `direction` (`ltr` or `rtl`) and `defaultFont` appear only when the writing system's LDML (`WritingSystemStore/<tag>.ldml` beside a `.fwdata`, or inside a `.fwbackup`) states them, read as LibPalaso's `LdmlDataMapper` does for FieldWorks: `layout/orientation/characterOrder` for direction, the first `sil:font` in `special/sil:external-resources` whose `types` include `default` for the font, and the language's own entry in `localeDisplayNames/languages` for the name. A writing system with no LDML is listed by tag alone. The member is absent for a grammar with no project writing systems (a HermitCrab XML grammar).
+
 `diagnostics` is required and is an array of the `GrammarHealthDiagnostic` records that `pangloss grammar-health` (`pangloss.grammar-health` 6) lists for import and compile warnings, in load order: `level`, `code`, `description`, `subjects` and the rest of that record. It includes a boundary marker or phoneme skipped for a duplicate representation (`grammar.boundary.nfd-collision`, `grammar.phoneme.nfd-collision`). A grammar that loads clean has `"diagnostics":[]`. The substrate findings (inferred segments and boundaries, unresolved and ambiguous uses) are not in it yet.
 
 If startup fails, one line and a non-zero exit:
@@ -270,7 +278,7 @@ End of input on stdin stops the server reading. It answers every request already
 
 ## Versioning
 
-`schemaVersion` in the ready line and `interfaces.serve` in `--describe` change only for an incompatible wire change. Adding optional fields, ops or error codes does not bump it (the optional `parse` fields `analyses` and `morphSpans` did not, nor did `ready.capabilities`, `ready.engine` and `ready.limits`, the `op` member of a `result`, or the `unsupported_version` code). Version 4 adds the required `ready.diagnostics` member, so a client reads `schemaVersion` instead of treating a missing `diagnostics` as a clean grammar.
+`schemaVersion` in the ready line and `interfaces.serve` in `--describe` change only for an incompatible wire change. Adding optional fields, ops or error codes does not bump it (the optional `parse` fields `analyses` and `morphSpans` did not, nor did `ready.capabilities`, `ready.engine`, `ready.limits` and `ready.writingSystems`, the `op` member of a `result`, or the `unsupported_version` code). Version 4 adds the required `ready.diagnostics` member, so a client reads `schemaVersion` instead of treating a missing `diagnostics` as a clean grammar.
 
 ## The C ABI
 

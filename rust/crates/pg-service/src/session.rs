@@ -175,6 +175,7 @@ impl<'a> Session<'a> {
             config_hash: self.config_hash.clone(),
             capabilities: Op::NAMES.iter().map(|name| (*name).to_string()).collect(),
             limits: self.load.ceilings,
+            writing_systems: WritingSystems::from_metadata(&self.load.metadata),
             timing: self.load.timing,
         }
     }
@@ -242,6 +243,63 @@ pub struct Ready {
     pub capabilities: Vec<String>,
     /// The per-word ceilings every request runs under.
     pub limits: Limits,
+    /// The project's current vernacular and analysis writing systems, for display. Not part of `grammarId`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub writing_systems: Option<WritingSystems>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timing: Option<LoadTiming>,
+}
+
+/// The project's writing systems in project order, the first of each list marked `default`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct WritingSystems {
+    pub vernacular: Vec<WritingSystemEntry>,
+    pub analysis: Vec<WritingSystemEntry>,
+}
+
+/// One writing system; every field but `tag` is absent when the project's LDML does not state it.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct WritingSystemEntry {
+    pub tag: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direction: Option<pg_snapshot::Direction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_font: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<bool>,
+}
+
+impl WritingSystems {
+    /// `None` when the grammar has no project writing systems (a HermitCrab XML grammar).
+    fn from_metadata(metadata: &TraceMetadata) -> Option<Self> {
+        if metadata.vernacular_writing_systems.is_empty()
+            && metadata.analysis_writing_systems.is_empty()
+        {
+            return None;
+        }
+        let list = |tags: &[String]| -> Vec<WritingSystemEntry> {
+            tags.iter()
+                .enumerate()
+                .map(|(index, tag)| {
+                    let ldml = metadata.writing_systems.iter().find(|ws| ws.tag == *tag);
+                    WritingSystemEntry {
+                        tag: tag.clone(),
+                        name: ldml.and_then(|ws| ws.name.clone()),
+                        direction: ldml.and_then(|ws| ws.direction),
+                        default_font: ldml.and_then(|ws| ws.default_font.clone()),
+                        default: (index == 0).then_some(true),
+                    }
+                })
+                .collect()
+        };
+        Some(Self {
+            vernacular: list(&metadata.vernacular_writing_systems),
+            analysis: list(&metadata.analysis_writing_systems),
+        })
+    }
 }
