@@ -2729,6 +2729,31 @@ fn affixed_non_head_variants(
                 }
                 _ => RuleInvocationRole::Ordinary,
             };
+            // Entering a template: as on a word, the template's own required syntactic features (its part of speech) must unify with the word as it stands, or the template does not apply.
+            if role == RuleInvocationRole::TemplateSlot {
+                let after_template = |idx: i32| -> bool {
+                    usize::try_from(idx)
+                        .ok()
+                        .and_then(|i| member.trail.rule(i))
+                        .flatten()
+                        .is_some_and(|prev| {
+                            matches!(
+                                &g.mrules[prev.0 as usize],
+                                MorphRuleDef::AffixProcess(def) if def.is_template_rule
+                            )
+                        })
+                };
+                if !after_template(member.mrule_app_index + 1)
+                    && !g.strata[stratum.0 as usize].templates.iter().any(|&tid| {
+                        let tmpl = &g.templates[tid.0 as usize];
+                        !tmpl.is_final
+                            && tmpl.slots.iter().any(|slot| slot.rules.contains(&rid))
+                            && is_unifiable(&member.syn_fs, g.fs_interner.get(tmpl.required_syn_fs))
+                    })
+                {
+                    continue;
+                }
+            }
             next.extend(guided_synth(
                 g, stratum, rid, &member, cache, stats, trace, parent, policy, role,
             ));

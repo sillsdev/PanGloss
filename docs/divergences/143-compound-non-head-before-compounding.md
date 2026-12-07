@@ -3,7 +3,7 @@
 Kind: behavioural (opt-in extension; PanGloss finds readings hc.dll cannot, only where a rule asks for them).
 Status: permanent unless Machine adds the option. Upstream: FieldWorks LT-22721 (open, "Allow inflection/derivation before compounding in Hermit Crab"), LT-22151 (open, interfix on a non-head) and sillsdev/machine#676 (the HC option proposal); PanGloss #905.
 
-Plumbing landed first (this entry's first PR): the two options are read and carried, and a grammar that sets either is refused by name. The engine change follows; until it lands the refusal is the whole behaviour, and with both options off (the default) nothing differs from today.
+Landed in two PRs: the first read and carried the two options and refused a grammar that set either; the second (this state) adds the engine. With both options off (the default) nothing differs from before, and the off path never enters the new pass (pinned by a call counter and identical analyses, work steps and capped flag).
 
 ## Decision
 
@@ -24,6 +24,12 @@ Both default to false. Neither allows a final template or a nested compound, and
 
 ## Rust site
 
-`pg-grammar-model/src/model.rs` (`CompoundingRuleDef::inflect_before_compounding`, `derive_before_compounding`), `pg-grammar/src/load.rs` (`try_load_compounding_rule`), `pg-grammar/src/compile/compounding.rs` (`apply_before_compounding`, `refuse_before_compounding`), `pg-snapshot/src/morphology.rs`. The engine site (`pg-rules/src/morph.rs`, `stratum.rs`) follows in the next PR.
+`pg-grammar-model/src/model.rs` (`CompoundingRuleDef::inflect_before_compounding`, `derive_before_compounding`), `pg-grammar/src/load.rs` (`try_load_compounding_rule`), `pg-grammar/src/compile/compounding.rs` (`apply_before_compounding`, `refuse_before_compounding`), `pg-snapshot/src/morphology.rs`. Engine: `pg-rules/src/morph/affixed_non_head.rs` (the bounded non-head pass: `resolve_affixed_non_head`), its call at the found step of `ana_compound_subrule_pass` in `pg-rules/src/morph.rs`, and `guided_synth` / `affixed_non_head_variants` in `pg-rules/src/stratum.rs`; the soft depth signal is `pg-fst/src/work.rs` (`note_depth_capped`), reported as `ParseOutcome.capped`. Backends: `pg-foma/src/capability.rs` (`BeforeCompoundingCheck`) refuses the grammar by rule and option name; the FST is not extended.
 
-Pinning tests: `pg-grammar` `load::tests::an_option_the_engine_does_not_honour_is_refused_by_name`, `before_compounding_options_default_to_off`; `pg-snapshot` `compound_rule_before_compounding_is_omitted_when_empty_and_round_trips`.
+## Engine behaviour
+
+At the found step, when the rule sets an option and the split's non-head is not a bare root, one bounded pass runs on the non-head: at most two affix applications, one level at a time, each unapplied by the ordinary analysis of that rule. The allowed rules are the slot rules of the non-final templates (`inflectBeforeCompounding`) and the stratum's derivational affix-process rules (`deriveBeforeCompounding`); never a final template, never a nested compound. The inflectional rules of one reading must sit in one non-final template, slots in synthesis order, required slots covered. Each candidate is confirmed by forward synthesis: `guided_synth` replays the non-head's trail (template-slot or ordinary role) and the compound is synthesised per finished non-head, so only a candidate that regenerates the surface survives. The word keeps the non-head's unapplications in its trail, so a trace names them. A third application is not tried; if a root would still be found there the pass reports the soft "search capped" flag (it stops nothing). The non-head prefix walk is switched off for a flagged rule, since it only knows bare roots.
+
+Limits, accepted: the template's own `required_syn_fs` and part-of-speech are not checked on the non-head; the generation API still takes only bare non-head roots (`GenMorpheme::NonHead`), so round trips are the parse's own forward-synthesis confirmation; the flag-on rows of the conformance fixture are PanGloss's own (hc.dll cannot produce them), the flag-off rows match hc.dll.
+
+Pinning tests: `pg-grammar` `load::tests::a_rule_that_sets_an_option_loads_with_it_set`, `before_compounding_options_default_to_off`; `pg-grammar` `compile::tests::a_snapshot_option_is_carried_onto_every_compiled_rule_of_either_rule_shape`; `pg-snapshot` `compound_rule_before_compounding_is_omitted_when_empty_and_round_trips`; `pg-parse` `tests/compound_affixed_nonhead_gate.rs` (six of six on, none off, controls, cap, off-path inertness, trace); `pg-foma` `capability::tests::a_compound_rule_with_a_before_compounding_option_is_refused_by_name`.

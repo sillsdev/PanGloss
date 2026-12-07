@@ -103,6 +103,28 @@ fn a_final_template_alone_does_not_admit_an_affixed_non_head() {
 }
 
 #[test]
+fn a_template_whose_required_part_of_speech_the_non_head_lacks_does_not_apply() {
+    // The non-final template now requires a part of speech no root has: as on a word, the template does not apply, so no affixed non-head is confirmed. The head's own template is untouched.
+    let xml = grammar_xml("grammar.xml", INFLECT)
+        .replace(
+            r#"<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>"#,
+            r#"<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech><PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech></PartsOfSpeech>"#,
+        )
+        .replace(
+            r#"<AffixTemplate requiredPartsOfSpeech="posN" final="false">"#,
+            r#"<AffixTemplate requiredPartsOfSpeech="posV" final="false">"#,
+        );
+    let g = load(&xml).expect("load");
+    let m = Morpher::new(&g, usize::MAX);
+    for word in SIX {
+        assert_eq!(parse(&m, word), "-", "{word}");
+    }
+    for word in ["mtum", "nsop", "mkal-tum", "nsop-tum"] {
+        assert_ne!(parse(&m, word), "-", "{word}");
+    }
+}
+
+#[test]
 fn an_option_gates_only_its_own_kind_of_affix() {
     let infl_only = load(&grammar_xml("grammar-derive.xml", INFLECT)).expect("load");
     let derive_only = load(&grammar_xml("grammar-derive.xml", DERIVE)).expect("load");
