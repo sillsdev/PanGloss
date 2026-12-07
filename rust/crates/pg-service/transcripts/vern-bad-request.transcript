@@ -1,0 +1,38 @@
+# Vern acceptance transcript, replayed against the trace-family grammar (rust/crates/pg-parse/tests/data/trace-family.xml).
+# bad_request for id and word that are missing, empty or mistyped. id is null in the error when it could not be read.
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":"$any","loadMs":"$any","diagnostics":"$any","engine":"$any","limits":"$any","capabilities":"$any"}
+
+# a request that is not an object
+> [1]
+< {"type":"error","id":null,"code":"bad_request","message":"$any"}
+> "x"
+< {"type":"error","id":null,"code":"bad_request","message":"$any"}
+
+# id missing or not a string: the error carries id null
+> {"op":"parse","word":"vem"}
+< {"type":"error","id":null,"code":"bad_request","message":"$any"}
+> {"id":7,"op":"parse","word":"vem"}
+< {"type":"error","id":null,"code":"bad_request","message":"$any"}
+> {"id":null,"op":"parse","word":"vem"}
+< {"type":"error","id":null,"code":"bad_request","message":"$any"}
+> {"id":["x"],"op":"parse","word":"vem"}
+< {"type":"error","id":null,"code":"bad_request","message":"$any"}
+
+# An empty id is not covered by the spec (it says only that id is a required string), so it is not asserted.
+# The server accepts and echoes it today; an issue will be filed.
+
+# word missing, empty or mistyped: bad_request, with the id echoed
+> {"id":"w1","op":"parse"}
+< {"type":"error","id":"w1","code":"bad_request","message":"$any"}
+> {"id":"w2","op":"parse","word":""}
+< {"type":"error","id":"w2","code":"bad_request","message":"$any"}
+> {"id":"w3","op":"parse","word":5}
+< {"type":"error","id":"w3","code":"bad_request","message":"$any"}
+> {"id":"w4","op":"parse","word":null}
+< {"type":"error","id":"w4","code":"bad_request","message":"$any"}
+> {"id":"w5","op":"parse","word":["vem"]}
+< {"type":"error","id":"w5","code":"bad_request","message":"$any"}
+
+# SURPRISING (not an error): a whitespace-only word is a valid request and answers SKIPPED
+> {"id":"w6","op":"parse","word":" "}
+< {"type":"result","id":"w6","op":"parse","exitCode":0,"status":"SKIPPED","guessed":false,"workSteps":"$any","result":"$any"}
