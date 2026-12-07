@@ -21,7 +21,7 @@ use pg_snapshot::phonology::{
 use pg_snapshot::project::Project;
 use pg_snapshot::{
     ActiveParser, ConversionIssue, FeatureSystems, InventoryKey, InventoryKind, IssueClass,
-    Snapshot, SourceInventoryStatus, WsForm,
+    SelectionRecorder, Snapshot, SourceInventoryStatus, WsForm,
 };
 
 use crate::model::{
@@ -8800,4 +8800,102 @@ fn a_snapshot_that_sets_an_option_is_not_exported_as_hc_xml() {
         .expect_err("refused")
         .to_string();
     assert!(text.contains("compoundRuleBeforeCompounding"), "{text}");
+}
+
+// --- variant of a main entry whose stem allomorphs are all abstract (#926) --------------------
+
+/// `f.stem_entry` with its only stem allomorph made abstract, plus a variant of it with its own concrete allomorph, mirroring FieldWorks' `LoadLexEntryOfVariant`, which builds the variant on the main MSA regardless.
+fn abstract_main_with_variant() -> (Snapshot, Fixture) {
+    let (mut snapshot, f) = fixture();
+    let infl_type_guid = "infl-plural".to_string();
+    snapshot
+        .morphology
+        .lex_entry_infl_types
+        .push(LexEntryInflType {
+            guid: infl_type_guid.clone(),
+            name: "Irregular Plural".to_string(),
+            abbreviation: "irr.pl".to_string(),
+            gloss_prepend: String::new(),
+            gloss_append: ".IRR".to_string(),
+            slots: Vec::new(),
+            inflection_features: None,
+        });
+    for entry in snapshot
+        .lexicon
+        .entries
+        .iter_mut()
+        .filter(|entry| entry.guid == f.stem_entry)
+    {
+        for allomorph in &mut entry.allomorphs {
+            allomorph.is_abstract = true;
+        }
+    }
+    snapshot.lexicon.entries.push(LexEntry {
+        guid: "entry-variant".to_string(),
+        citation_form: vec![ws("sen", "kumi")],
+        lexeme_morph_type: MorphType::Stem,
+        allomorphs: vec![simple_allomorph("allo-variant", MorphType::Stem, "kumi")],
+        msas: Vec::new(),
+        senses: Vec::new(),
+        entry_refs: vec![EntryRef::Variant {
+            ref_type: RefType::Variant,
+            guid: "entryref-variant".to_string(),
+            component_lexemes: vec![f.stem_entry.clone()],
+            variant_entry_types: vec![infl_type_guid],
+        }],
+    });
+    (snapshot, f)
+}
+
+#[test]
+fn variant_of_abstract_only_main_entry_selects_the_main_msa_and_builds_the_variant() {
+    let (snapshot, f) = abstract_main_with_variant();
+    // The full recorder (what `explain` uses) must not violate represented ⊆ selected.
+    let output = compile_project_with(&snapshot, CompileOptions::default())
+        .expect("full recorder must compile a variant of an abstract-only main entry");
+    let grammar = &output.grammar;
+    let variant = grammar
+        .entries
+        .iter()
+        .find(|entry| entry.authored_id == "entry-variant")
+        .expect("the variant still builds a stem entry");
+    assert_eq!(
+        grammar.morphemes[variant.morpheme.0 as usize]
+            .source_msa_guid
+            .as_deref(),
+        Some(f.stem_msa.as_str()),
+        "the variant sits on the main entry's MSA"
+    );
+    assert!(
+        !grammar
+            .entries
+            .iter()
+            .any(|entry| entry.authored_id == f.stem_entry),
+        "the abstract-only main entry builds no stem of its own"
+    );
+    // The lean recorder (what `parse` uses) builds the same grammar.
+    let lean = super::compile_project_grammar_only_with_import_warnings(
+        &snapshot,
+        CompileOptions::default(),
+        std::iter::empty(),
+    )
+    .expect("lean recorder compiles");
+    assert_eq!(lean.grammar.entries.len(), grammar.entries.len());
+}
+
+#[test]
+fn recorder_invariant_failure_is_a_grammar_error_naming_the_entry() {
+    let (snapshot, f) = fixture();
+    let mut recorder = SelectionRecorder::default();
+    let key = InventoryKey::object(InventoryKind::Msa, f.stem_msa.clone());
+    recorder.authored(key.clone());
+    recorder.considered(key.clone());
+    recorder.represented(key);
+    let error = super::check_recorder_invariants(&snapshot, &recorder)
+        .expect_err("represented-but-not-selected must be an error, not a panic");
+    let text = error.to_string();
+    assert!(
+        text.contains(&f.stem_entry) && text.contains("represented but not selected"),
+        "error must name the owning entry: {text}"
+    );
 }

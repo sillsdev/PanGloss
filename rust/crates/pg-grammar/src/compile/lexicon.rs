@@ -1031,7 +1031,10 @@ fn build_variant_stem_entry(
         return None;
     }
     ctx.represented(variant_key);
-    ctx.represented(InventoryKey::object(InventoryKind::Msa, guid.clone()));
+    // FieldWorks' `LoadLexEntryOfVariant` builds the variant on the main entry's MSA whether or not the main entry has a loadable stem allomorph, so the MSA is selected here: `build_stem_entry` (which normally selects it) is skipped for a main entry whose stem allomorphs are all abstract.
+    let main_msa_key = InventoryKey::object(InventoryKind::Msa, guid.clone());
+    ctx.selected(main_msa_key.clone());
+    ctx.represented(main_msa_key);
 
     // Gloss: `inflType.GlossPrepend` (unless the literal "***" sentinel) + base gloss + `GlossAppend`.
     let base_gloss = sense_gloss(main_entry, guid, ctx).unwrap_or("");
