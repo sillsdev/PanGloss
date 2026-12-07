@@ -9,6 +9,7 @@ use crate::{Ready, Request, Response};
 /// definition. `docs/formats/pangloss-service.schema.json` is this value, and the TypeScript types are generated from
 /// that file.
 pub fn service_schema() -> Value {
+    // Draft-07, not 2020-12: the pinned json-schema-to-typescript cannot resolve `$defs`.
     let mut generator = SchemaSettings::draft07().into_generator();
     generator.subschema_for::<Request>();
     generator.subschema_for::<Response>();

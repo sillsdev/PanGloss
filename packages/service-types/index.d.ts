@@ -158,9 +158,42 @@ export interface ParseAnswer {
   /**
    * The readings of the word, when `analyses` was asked for.
    */
-  analyses?: {
-    [k: string]: unknown;
-  };
+  analyses: {
+    morphSpans?: null | {
+      morphemes: {
+        item: number;
+        reason: string | null;
+        rule: {} | null;
+        spans:
+          | {
+              offsets: [number, number] | null;
+              /**
+               * @minItems 2
+               * @maxItems 2
+               */
+              segments: [number, number];
+              text: string | null;
+              wordRange: [number, number] | null;
+            }[]
+          | null;
+      }[];
+      segmentCount: number;
+      surface: string;
+      unattributed: {
+        offsets: [number, number] | null;
+        reason: string;
+        rule: {} | null;
+        /**
+         * @minItems 2
+         * @maxItems 2
+         */
+        segments: [number, number];
+        text: string | null;
+        wordRange: [number, number] | null;
+      }[];
+    };
+    morphs: {}[];
+  }[];
   /**
    * The cold command's exit code; always 0, a stopped word is a result.
    */
@@ -173,14 +206,19 @@ export interface ParseAnswer {
    * The cold command's stdout: the `pangloss.trace-details` document under `traceDetails`, else the text
    * `<word>\t<signature>\n` (plus the rule-trace tree under `ruleTrace`).
    */
-  result: {
-    [k: string]: unknown;
-  };
+  result: string | {};
   /**
    * The `ruleCosts` object, when asked for and not already inside the trace-details document.
    */
-  ruleCosts?: {
-    [k: string]: unknown;
+  ruleCosts: {
+    attributedWorkSteps: number;
+    objectCount: number;
+    objects: {}[];
+    reproducible: boolean;
+    stopped: boolean;
+    topN: number;
+    unattributedWorkSteps: number;
+    workSteps: number;
   };
   status: ParseStatus;
   /**
@@ -188,11 +226,9 @@ export interface ParseAnswer {
    */
   timing?: ParseTiming | null;
   /**
-   * Why a reading could not be projected, parallel to `analyses`.
+   * One diagnostic per reading that could not be projected, when `analyses` was asked for.
    */
-  unavailable?: {
-    [k: string]: unknown;
-  };
+  unavailable?: string[] | null;
   /**
    * The word's parser work steps.
    */

@@ -235,3 +235,11 @@ fn an_older_or_current_schema_version_is_accepted() {
         }
     });
 }
+
+#[test]
+fn status_text_is_the_serde_name() {
+    use pg_service::ops::parse::ParseStatus::*;
+    for status in [Ok, Cap, MemCap, Timeout, Skipped, Cancelled] {
+        assert_eq!(serde_json::to_value(status).unwrap(), status.as_str());
+    }
+}

@@ -3,6 +3,8 @@
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "schema")]
+use serde_json::json;
 use serde_json::Value;
 
 use crate::envelope::{CallCtx, ErrorBody, ErrorCode};
@@ -183,16 +185,19 @@ pub struct ParseAnswer {
     pub guessed: bool,
     /// The cold command's stdout: the `pangloss.trace-details` document under `traceDetails`, else the text
     /// `<word>\t<signature>\n` (plus the rule-trace tree under `ruleTrace`).
+    #[cfg_attr(feature = "schema", schemars(schema_with = "result_schema"))]
     pub result: Value,
     /// The `ruleCosts` object, when asked for and not already inside the trace-details document.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "rule_costs_answer_schema"))]
     pub rule_costs: Option<Value>,
     /// The readings of the word, when `analyses` was asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "analyses_schema"))]
     pub analyses: Option<Value>,
-    /// Why a reading could not be projected, parallel to `analyses`.
+    /// One diagnostic per reading that could not be projected, when `analyses` was asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub unavailable: Option<Value>,
+    pub unavailable: Option<Vec<String>>,
     /// Phase timings, present only when the server was started with `--timing`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timing: Option<ParseTiming>,
@@ -363,7 +368,76 @@ fn parse_readings(
         result: Value::String(signature_text(session, word, &outcome)),
         rule_costs: None,
         analyses: Some(serde_json::to_value(analyses).map_err(render_err)?),
-        unavailable: Some(serde_json::to_value(unavailable).map_err(render_err)?),
+        unavailable: Some(unavailable),
         timing: timing(parse_ms, render_started.elapsed().as_millis() as u64),
+    })
+}
+
+#[cfg(feature = "schema")]
+fn result_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"anyOf": [{"type": "string"}, {"type": "object"}]})
+}
+
+#[cfg(feature = "schema")]
+fn rule_costs_answer_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "object",
+        "properties": {
+            "attributedWorkSteps": {"type": "integer"},
+            "objectCount": {"type": "integer"},
+            "objects": {"type": "array", "items": {"type": "object"}},
+            "reproducible": {"type": "boolean"},
+            "stopped": {"type": "boolean"},
+            "topN": {"type": "integer"},
+            "unattributedWorkSteps": {"type": "integer"},
+            "workSteps": {"type": "integer"}
+        },
+        "required": ["attributedWorkSteps", "objectCount", "objects", "reproducible", "stopped", "topN", "unattributedWorkSteps", "workSteps"]
+    })
+}
+
+#[cfg(feature = "schema")]
+fn analyses_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let pair = json!({"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2});
+    let span = json!({
+        "type": "object",
+        "properties": {
+            "segments": pair,
+            "offsets": {"anyOf": [pair, {"type": "null"}]},
+            "text": {"type": ["string", "null"]},
+            "wordRange": {"anyOf": [pair, {"type": "null"}]}
+        },
+        "required": ["segments", "offsets", "text", "wordRange"]
+    });
+    let spans = json!({"type": "array", "items": span});
+    let rule = json!({"anyOf": [{"type": "object"}, {"type": "null"}]});
+    schemars::json_schema!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "morphs": {"type": "array", "items": {"type": "object"}},
+                "morphSpans": {"anyOf": [{"type": "null"}, {
+                    "type": "object",
+                    "properties": {
+                        "surface": {"type": "string"},
+                        "segmentCount": {"type": "integer"},
+                        "morphemes": {"type": "array", "items": {"type": "object", "properties": {
+                            "item": {"type": "integer"},
+                            "spans": {"anyOf": [spans, {"type": "null"}]},
+                            "reason": {"type": ["string", "null"]},
+                            "rule": rule
+                        }, "required": ["item", "spans", "reason", "rule"]}},
+                        "unattributed": {"type": "array", "items": {"type": "object", "properties": {
+                            "segments": pair, "offsets": {"anyOf": [pair, {"type": "null"}]},
+                            "text": {"type": ["string", "null"]}, "wordRange": {"anyOf": [pair, {"type": "null"}]},
+                            "reason": {"type": "string"}, "rule": rule
+                        }, "required": ["segments", "offsets", "text", "wordRange", "reason", "rule"]}}
+                    },
+                    "required": ["surface", "segmentCount", "morphemes", "unattributed"]
+                }]}
+            },
+            "required": ["morphs"]
+        }
     })
 }

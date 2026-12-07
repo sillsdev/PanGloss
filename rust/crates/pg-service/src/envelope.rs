@@ -120,12 +120,17 @@ impl Request {
 /// The op's own field error, with the field named: a flattened tagged enum loses the path, the op's struct alone keeps it.
 fn op_field_message(value: &Value) -> Option<String> {
     let mut fields = value.as_object()?.clone();
+    let op = fields.get("op")?.as_str()?.to_string();
     for key in ["id", "schemaVersion", "op"] {
         fields.remove(key);
     }
-    serde_path_to_error::deserialize::<_, ParseRequest>(Value::Object(fields))
-        .err()
-        .map(|e| field_message(&e))
+    let fields = Value::Object(fields);
+    match op.as_str() {
+        "parse" => serde_path_to_error::deserialize::<_, ParseRequest>(fields)
+            .err()
+            .map(|e| field_message(&e)),
+        _ => None,
+    }
 }
 
 /// `"field": what is wrong`, or just what is wrong when the path is the whole request.

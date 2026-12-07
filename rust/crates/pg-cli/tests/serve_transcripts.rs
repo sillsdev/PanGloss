@@ -66,18 +66,27 @@ impl Drop for Serve {
     }
 }
 
-fn replay(name: &str) {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service");
-    let project = root.join("../pg-parse/tests/data/trace-family.xml");
-    let text = std::fs::read_to_string(root.join("transcripts").join(format!("{name}.transcript")))
-        .unwrap_or_else(|e| panic!("transcript {name}: {e}"));
+fn replay(name: &str, text: &str) {
+    let project =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-parse/tests/data/trace-family.xml");
     let mut serve = Serve::start(&project.to_string_lossy());
-    if let Err(failure) = transcript::run_transcript(&mut serve, name, &text) {
+    if let Err(failure) = transcript::run_transcript(&mut serve, name, text) {
         panic!("{failure}");
     }
 }
 
 #[test]
-fn the_parse_transcript_replays_against_serve() {
-    replay("parse");
+fn every_service_transcript_replays_against_serve() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service/transcripts");
+    let mut names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "transcript"))
+        .collect();
+    names.sort();
+    assert!(!names.is_empty(), "no transcripts in {}", dir.display());
+    for path in names {
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        replay(&name, &std::fs::read_to_string(&path).unwrap());
+    }
 }

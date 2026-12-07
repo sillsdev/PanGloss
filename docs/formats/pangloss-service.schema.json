@@ -194,7 +194,217 @@
       "description": "A `parse` answer.",
       "properties": {
         "analyses": {
-          "description": "The readings of the word, when `analyses` was asked for."
+          "description": "The readings of the word, when `analyses` was asked for.",
+          "items": {
+            "properties": {
+              "morphSpans": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "properties": {
+                      "morphemes": {
+                        "items": {
+                          "properties": {
+                            "item": {
+                              "type": "integer"
+                            },
+                            "reason": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "rule": {
+                              "anyOf": [
+                                {
+                                  "type": "object"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "spans": {
+                              "anyOf": [
+                                {
+                                  "items": {
+                                    "properties": {
+                                      "offsets": {
+                                        "anyOf": [
+                                          {
+                                            "items": {
+                                              "type": "integer"
+                                            },
+                                            "maxItems": 2,
+                                            "minItems": 2,
+                                            "type": "array"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "segments": {
+                                        "items": {
+                                          "type": "integer"
+                                        },
+                                        "maxItems": 2,
+                                        "minItems": 2,
+                                        "type": "array"
+                                      },
+                                      "text": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "wordRange": {
+                                        "anyOf": [
+                                          {
+                                            "items": {
+                                              "type": "integer"
+                                            },
+                                            "maxItems": 2,
+                                            "minItems": 2,
+                                            "type": "array"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "segments",
+                                      "offsets",
+                                      "text",
+                                      "wordRange"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "item",
+                            "spans",
+                            "reason",
+                            "rule"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "segmentCount": {
+                        "type": "integer"
+                      },
+                      "surface": {
+                        "type": "string"
+                      },
+                      "unattributed": {
+                        "items": {
+                          "properties": {
+                            "offsets": {
+                              "anyOf": [
+                                {
+                                  "items": {
+                                    "type": "integer"
+                                  },
+                                  "maxItems": 2,
+                                  "minItems": 2,
+                                  "type": "array"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "rule": {
+                              "anyOf": [
+                                {
+                                  "type": "object"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "segments": {
+                              "items": {
+                                "type": "integer"
+                              },
+                              "maxItems": 2,
+                              "minItems": 2,
+                              "type": "array"
+                            },
+                            "text": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "wordRange": {
+                              "anyOf": [
+                                {
+                                  "items": {
+                                    "type": "integer"
+                                  },
+                                  "maxItems": 2,
+                                  "minItems": 2,
+                                  "type": "array"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "segments",
+                            "offsets",
+                            "text",
+                            "wordRange",
+                            "reason",
+                            "rule"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "surface",
+                      "segmentCount",
+                      "morphemes",
+                      "unattributed"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "morphs": {
+                "items": {
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "morphs"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "exitCode": {
           "description": "The cold command's exit code; always 0, a stopped word is a result.",
@@ -206,10 +416,58 @@
           "type": "boolean"
         },
         "result": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object"
+            }
+          ],
           "description": "The cold command's stdout: the `pangloss.trace-details` document under `traceDetails`, else the text\n`<word>\\t<signature>\\n` (plus the rule-trace tree under `ruleTrace`)."
         },
         "ruleCosts": {
-          "description": "The `ruleCosts` object, when asked for and not already inside the trace-details document."
+          "description": "The `ruleCosts` object, when asked for and not already inside the trace-details document.",
+          "properties": {
+            "attributedWorkSteps": {
+              "type": "integer"
+            },
+            "objectCount": {
+              "type": "integer"
+            },
+            "objects": {
+              "items": {
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "reproducible": {
+              "type": "boolean"
+            },
+            "stopped": {
+              "type": "boolean"
+            },
+            "topN": {
+              "type": "integer"
+            },
+            "unattributedWorkSteps": {
+              "type": "integer"
+            },
+            "workSteps": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "attributedWorkSteps",
+            "objectCount",
+            "objects",
+            "reproducible",
+            "stopped",
+            "topN",
+            "unattributedWorkSteps",
+            "workSteps"
+          ],
+          "type": "object"
         },
         "status": {
           "$ref": "#/definitions/ParseStatus"
@@ -226,7 +484,14 @@
           "description": "Phase timings, present only when the server was started with `--timing`."
         },
         "unavailable": {
-          "description": "Why a reading could not be projected, parallel to `analyses`."
+          "description": "One diagnostic per reading that could not be projected, when `analyses` was asked for.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "workSteps": {
           "description": "The word's parser work steps.",
@@ -240,7 +505,9 @@
         "status",
         "workSteps",
         "guessed",
-        "result"
+        "result",
+        "ruleCosts",
+        "analyses"
       ],
       "type": "object"
     },
