@@ -477,24 +477,22 @@ fn ready_with_writing_systems(details: Vec<WritingSystem>) -> Value {
 }
 
 #[test]
-fn ready_lists_writing_systems_with_ldml_direction_font_and_name() {
+fn ready_lists_writing_systems_with_ldml_direction_and_font() {
     let ready = ready_with_writing_systems(vec![
         WritingSystem {
             tag: "fx".into(),
-            name: Some("Fixture".into()),
             direction: Some(Direction::Rtl),
             default_font: Some("Scheherazade New".into()),
         },
         WritingSystem {
             tag: "en".into(),
-            name: Some("English".into()),
             direction: Some(Direction::Ltr),
             default_font: None,
         },
         WritingSystem {
             tag: "fr".into(),
+            direction: Some(Direction::Ltr),
             default_font: Some("Charis".into()),
-            ..WritingSystem::default()
         },
     ]);
     assert_eq!(
@@ -505,15 +503,38 @@ fn ready_lists_writing_systems_with_ldml_direction_font_and_name() {
         ready["writingSystems"],
         serde_json::json!({
             "vernacular": [
-                {"tag": "fx", "name": "Fixture", "direction": "rtl", "defaultFont": "Scheherazade New", "default": true}
+                {"tag": "fx", "direction": "rtl", "defaultFont": "Scheherazade New", "default": true}
             ],
             "analysis": [
-                {"tag": "en", "name": "English", "direction": "ltr", "default": true},
-                {"tag": "fr", "defaultFont": "Charis"}
+                {"tag": "en", "direction": "ltr", "default": true},
+                {"tag": "fr", "direction": "ltr", "defaultFont": "Charis"}
             ]
         }),
         "{ready}"
     );
+}
+
+#[test]
+fn ready_has_no_writing_systems_for_a_hermitcrab_xml_grammar() {
+    let grammar = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/screen_guess_roots_grammar.xml");
+    let mut child = Command::new(BIN)
+        .args(["serve", "--project"])
+        .arg(&grammar)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("pangloss serve must start");
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    drop(child.stdin.take());
+    child.wait_with_output().unwrap();
+    let ready: Value = serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line:?}"));
+    assert_eq!(ready["type"], "ready", "{ready}");
+    assert!(ready.get("writingSystems").is_none(), "{ready}");
 }
 
 #[test]

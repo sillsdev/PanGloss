@@ -31,6 +31,28 @@ fn streaming_grammar_hash_matches_pretty_json_digest() {
     }
 }
 
+#[test]
+fn grammar_hash_ignores_writing_systems_but_not_exemplars() {
+    let mut snapshot = sample_snapshot();
+    snapshot.project.exemplar_characters = vec!["a".into(), "ch".into()];
+    let before = snapshot.grammar_hash();
+    snapshot.project.writing_systems = vec![crate::WritingSystem {
+        tag: "sen".into(),
+        direction: Some(crate::Direction::Rtl),
+        default_font: Some("Charis".into()),
+    }];
+    assert_eq!(snapshot.grammar_hash(), before);
+    let mut hashed = serde_json::to_value(&snapshot.project).unwrap();
+    hashed.as_object_mut().unwrap().remove("writingSystems");
+    assert_eq!(
+        serde_json::to_value(ProjectHashInput::from(&snapshot.project)).unwrap(),
+        hashed,
+        "the hash input is the project as it serialized before writing systems existed"
+    );
+    snapshot.project.exemplar_characters.clear();
+    assert_ne!(snapshot.grammar_hash(), before);
+}
+
 /// A small but structurally rich snapshot: one closed feature, one phoneme, one POS, one lex entry with a stem MSA and a sense referencing it.
 fn sample_snapshot() -> Snapshot {
     let noun_pos_guid = "11111111-1111-1111-1111-111111111111".to_string();

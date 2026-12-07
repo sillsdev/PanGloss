@@ -1,1 +1,1 @@
-- `serve` reports the project's vernacular and analysis writing systems on its `ready` line (optional `writingSystems`: tag, name, direction, default font, `default` on the first of each), read from the project's current writing systems and their LDML; `schemaVersion` stays 4 (#898)
+- `serve` reports the project's vernacular and analysis writing systems on its `ready` line (optional `writingSystems`: tag, direction, default font, `default` on the first of each), read from the project's current writing systems and their LDML; `schemaVersion` stays 4 (#898)

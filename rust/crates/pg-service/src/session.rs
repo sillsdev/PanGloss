@@ -258,14 +258,12 @@ pub struct WritingSystems {
     pub analysis: Vec<WritingSystemEntry>,
 }
 
-/// One writing system; every field but `tag` is absent when the project's LDML does not state it.
+/// One writing system; `direction` and `defaultFont` are absent for a tag with no LDML.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WritingSystemEntry {
     pub tag: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub direction: Option<pg_snapshot::Direction>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -289,7 +287,6 @@ impl WritingSystems {
                     let ldml = metadata.writing_systems.iter().find(|ws| ws.tag == *tag);
                     WritingSystemEntry {
                         tag: tag.clone(),
-                        name: ldml.and_then(|ws| ws.name.clone()),
                         direction: ldml.and_then(|ws| ws.direction),
                         default_font: ldml.and_then(|ws| ws.default_font.clone()),
                         default: (index == 0).then_some(true),

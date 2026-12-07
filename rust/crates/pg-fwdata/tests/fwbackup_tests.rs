@@ -129,7 +129,6 @@ fn fwdata_reads_writing_system_display_settings_from_the_sibling_store() {
     std::fs::write(
         store.join("fx.ldml"),
         r#"<ldml xmlns:sil="urn://www.sil.org/ldml/0.1"><identity><language type="fx"/></identity>
-<localeDisplayNames><languages><language type="fx">Fixture</language></languages></localeDisplayNames>
 <layout><orientation><characterOrder>right-to-left</characterOrder></orientation></layout>
 <special><sil:external-resources><sil:font name="Scheherazade New" types="default"/></sil:external-resources></special></ldml>"#,
     )
@@ -151,13 +150,9 @@ fn fwdata_reads_writing_system_display_settings_from_the_sibling_store() {
     let fx = by_tag("fx").expect("fx has an LDML");
     assert_eq!(fx.direction, Some(pg_snapshot::Direction::Rtl));
     assert_eq!(fx.default_font.as_deref(), Some("Scheherazade New"));
-    assert_eq!(fx.name.as_deref(), Some("Fixture"));
     let en = by_tag("en").expect("en has an LDML");
     assert_eq!(en.direction, Some(pg_snapshot::Direction::Ltr));
-    assert_eq!(
-        (en.default_font.as_deref(), en.name.as_deref()),
-        (None, None)
-    );
+    assert_eq!(en.default_font, None);
     assert!(
         by_tag("fr").is_none(),
         "fr has no LDML: no entry, nothing guessed"
