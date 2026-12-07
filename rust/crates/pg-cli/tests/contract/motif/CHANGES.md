@@ -16,3 +16,4 @@ One line per regeneration: the reason, then the digest of the fixtures it produc
 - trace stop compound_nonhead_not_root aggregated per subrule with a capture quota (changes/unreleased/867-compound-nonhead-not-root.md, #867) (fixtures sha256 30c923b6c0ee83002d4e01abe8b250b2c0ce4b493da8356128e42e4078916562)
 - quarantine the old FST backend (rebased past #870): describe loses --prefilter and grammar-health --fst, --engine accepts only hc (changes/unreleased/869-quarantine-old-fst.md, #869) (fixtures sha256 9e9a8ac55989663bd1fd4cb06693d12ab31415397b4a346262a3034239aaa984)
 - trace compounding failures reach the recorder (changes/unreleased/879-compound-recorder-events.md, #879) (fixtures sha256 2a7baa2a175420f3f0cbc5bcd310c9fe20de188da9ff99ffea5597fd070a4f0b)
+- serve parse gains analyses and morphSpans request fields (changes/unreleased/895-serve-parse-analyses.md) (fixtures sha256 8a08da8d059c82e515f5d39be45d908f0d60ed274903d16263c1265dc81f658a)
