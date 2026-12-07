@@ -13,8 +13,8 @@ The suite has no `reference-defect` rows for this fixture. Until the conformance
 
 `RootAllomorph.CheckAllomorphConstraints` tests every root allomorph's stem name against `word.SyntacticFeatureStruct`, the finished word's features, for head roots and compound non-head roots alike. For a non-head member that is the head's inflection, not anything the member carries. Two effects:
 
-- Excluded: a lexeme with stem-named allomorphs loses its default allomorph whenever the head's cell lies inside the stem name's region (`dangilii`; in North Sami `sajusdola`, `ávnnasgillii`, 157 word types in one project).
-- Required: a stem-named allomorph parses only when the head's cell happens to lie inside the region. North Sami genitive first members (`guovllu-`) parse under Gen/Acc/Loc/Com/Ill/Pl heads and fail under a Sg Nom or Sg Ill head (`guovllustivra`, 146 tokens), though the first member is a Cmp/SgGen form whatever the head's cell.
+- Excluded: a lexeme with stem-named allomorphs loses its default allomorph whenever the head's cell lies inside the stem name's region (`dangilii`, `tavlupemraii`; 157 word types in one real project).
+- Required: a stem-named allomorph parses only when the head's cell happens to lie inside the region. A genitive-stem first member (`tavllu-`) parses under Gen/Acc/Loc/Com/Ill/Pl heads and fails under a Sg Nom or Sg Ill head (`tavllupemrama`), though the first member is a Cmp/SgGen form whatever the head's cell.
 
 ## What PanGloss does
 
@@ -54,3 +54,5 @@ Cost: the grammar cannot say which allomorph is the compound form, so every allo
 `pg-rules/src/validity.rs`, `stem_name_scope` (picks the features and whether the required match applies by morph record: application 0 is the head root, every folded non-head record sits above it) and `stem_name_gate_reason`. A non-head not found in `non_heads()` falls back to the head rule. A guessed root uses the same scope (a guessed root is always a head today, so nothing changes for it).
 
 Pinning test: `pg-parse/tests/compound_nonhead_stem_name.rs` (the fixture, an sme-shaped oblique first member, and a head entry whose stem names stay enforced).
+
+At the next fpc pin bump (the suite then carries the `reference-defect` rows): drop the entry injection from `compound_nonhead_stem_name.rs`, delete the two `pangloss_expectations` rows for `dangilii` and `dagilma` in `oracle-conformance-known-divergences.json`, and replace the "Reference-defect rows: none yet" line above.
