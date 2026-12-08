@@ -1,6 +1,6 @@
-use super::{
-    decode_wait_status, parse_cgroup_event_value, parse_memory_events, select_cgroup2_mount,
-};
+use super::cgroup_hierarchy::select_cgroup2_mount;
+use super::decode_wait_status;
+use super::memory_events::{parse_cgroup_event_value, parse_memory_events};
 use std::path::Path;
 
 #[test]
