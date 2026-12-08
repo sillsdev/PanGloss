@@ -258,7 +258,7 @@ fn handle_line(session: &Session, line: &str) -> (Value, bool) {
     if peek_op(line).as_deref() == Some(SHUTDOWN) {
         return match Request::id_of_line(line) {
             Ok(id) => (to_json(&Response::Bye(Bye { id })), true),
-            Err(refused) => (to_json(&*refused), false),
+            Err(refused) => (to_json(&refused), false),
         };
     }
     let cancel = CancelToken::new();
