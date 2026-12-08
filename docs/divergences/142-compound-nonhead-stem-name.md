@@ -5,7 +5,7 @@ Status: temporary: remove when machine#663 lands (a member's stem name answers t
 
 History: the first version of 142 (#888, the non-head's own features for both directions) shipped in v0.39.17 and was reverted in v0.39.18 (#904) because it lost North Sami genitive-stem first members; this entry replaces it and keeps the number.
 
-Reference-defect rows: none yet.
+Reference-defect rows: `edge-cases/compound-nonhead-stem-name` (`dangilii`, `dagilma`, `tavllupemrama`, `tavlupemraii`), `edge-cases/compound-member-stated-plural`, `edge-cases/compound-member-stated-singular`, `edge-cases/compound-member-stated-gen-sg`, `edge-cases/compound-member-stated-gen-only`, `edge-cases/compound-member-stated-plural-head-first` (sillsdev/machine#663, #677; LT-22942). Each row is a temporary divergence from hc.dll; delete a case from this line when its row closes.
 
 The suite has no `reference-defect` rows for this fixture. Until the conformance lead adds them (fpc#138 lists the cases), the cargo gate excuses `dangilii` and `dagilma` through `pangloss_expectations` in `rust/tools/oracle-conformance-known-divergences.json`, and `rust/tools/known-conformance-divergences.txt` keeps the fixture ID.
 
@@ -73,4 +73,4 @@ The fixture states nothing about its members, so these rows are the nothing-know
 
 Pinning tests: `pg-parse/tests/compound_nonhead_stem_name.rs` (the fixture, an sme-shaped oblique first member, and a head entry whose stem names stay enforced) and `pg-parse/tests/compound_member_features.rs` (the five rows, several regions, underspecified and partly overlapping features, two stem names, three members, left- and right-headed, an sme-like per-cell stem set, generation, controls; rows 4 and 5 are ignored until #929).
 
-At the next fpc pin bump (the suite then carries the `reference-defect` rows): drop the entry injection from `compound_nonhead_stem_name.rs`, delete the two `pangloss_expectations` rows for `dangilii` and `dagilma` in `oracle-conformance-known-divergences.json`, and replace the "Reference-defect rows: none yet" line above.
+The fpc pin carries these rows (ce3e1c9), so no test injects fixture entries any more.
