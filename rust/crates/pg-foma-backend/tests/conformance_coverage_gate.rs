@@ -178,9 +178,8 @@ fn assert_hc_xml_permanent_refusal_fixture(
     loader_citation: &str,
 ) {
     use pg_conformance_fixtures::{assert_matches_oracle, require_fixture};
-    use pg_foma::capability::{
-        compose_envelope, default_registry, observed_variants, CompileDecision,
-    };
+    use pg_foma::capability::envelope::compose_envelope;
+    use pg_foma::capability::{default_registry, observed_variants, CompileDecision};
     use pg_foma::enumerate::{enumerate_default, prules_in_order};
     use pg_foma::junctions::PhonologyProbe;
     use pg_foma_backend::coverage_ledger::{build_ledger, obligation_met};

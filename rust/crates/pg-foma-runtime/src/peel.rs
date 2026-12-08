@@ -84,7 +84,7 @@
 //!   just "doesn't crash") is genuinely unproven — no in-repo conformance fixture exercises a real
 //!   TWO-rule reduplication chain (or one rule at `max_apps >= 2`) today, so there is no oracle
 //!   witness to check the new recursive candidates against at all. The capability disposition
-//!   reflects this honestly: `crate::capability::ReduplicationPeelSupportedPredicate` verdicts
+//!   reflects this honestly: `crate::capability::construct_predicates::ReduplicationPeelSupportedPredicate` verdicts
 //!   ConfirmOnly for the depth-1-eligible case (never Admit), which already
 //!   means confirm is trusted to prune whatever this module over-generates, nested candidates
 //!   included; a wrong/spurious nested candidate is therefore safe by construction (confirm drops

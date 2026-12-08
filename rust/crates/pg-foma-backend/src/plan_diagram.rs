@@ -30,13 +30,13 @@
 //!
 //! # Capability verdicts, read from the real evaluation
 //! `PlanDocumentNode::verdict` is **not** inferred from a node merely existing in the plan (a node
-//! exists whether or not it was admitted — `crate::capability::compose_envelope`'s own module doc).
+//! exists whether or not it was admitted — `crate::capability::envelope::compose_envelope`'s own module doc).
 //! `per_node_verdicts` computes each node's real, bottom-up `crate::capability::CompileDecision`
 //! by mirroring `crate::capability`'s own private `node_decision` walk — same registry, same
-//! `crate::capability::CharacteristicsProfile`, same `crate::capability::meet` — over ONLY that
+//! `crate::capability::CharacteristicsProfile`, same `crate::capability::envelope::meet` — over ONLY that
 //! module's own public API (this file never modifies
 //! `capability.rs`). `PlanDocument::overall_verdict` is, separately, the whole-grammar JOIN across
-//! compilers (`crate::capability::StrategyEnvelope::global`, via `compose_envelope_with_semantics`):
+//! compilers (`crate::capability::envelope::StrategyEnvelope::global`, via `compose_envelope_with_semantics`):
 //! the BEST verdict any compiler offers, so it can read Admit or ConfirmOnly while per-node
 //! verdicts, which mirror the fully constrained (compiler-blind) walk, show refusals. The two are two
 //! models, not one answer; which compilers decline is `StrategyEnvelope::declining`'s report, not
@@ -76,9 +76,11 @@ use pg_grammar::model::{Grammar, LexEntryId, PRuleId, PhonRuleDef};
 use serde::{Deserialize, Serialize};
 
 use crate::capability::{
-    compose_envelope_with_semantics, default_registry, CapabilityDiagnostic, CharacteristicKind,
-    CharacteristicsProfile, CompileDecision, Disposition, PredicateRegistry, PredicateVerdict,
+    default_registry, CapabilityDiagnostic, CharacteristicKind, CharacteristicsProfile,
+    CompileDecision, Disposition, PredicateRegistry, PredicateVerdict,
 };
+
+use crate::capability::envelope::compose_envelope_with_semantics;
 use crate::grammar_semantics::GrammarSemantics;
 use crate::plan::{
     ComposeStrategy, FragmentSpec, GatedSubruleRef, NodeId, Plan, PlanNodeKind, Provenance,
@@ -171,13 +173,13 @@ fn node_decision_mirror(
         return cached.clone();
     }
     let Some(kind) = plan.get(node_id) else {
-        // Dangling id: not a capability judgment, vacuously Admit (same defensive choice as `capability::node_decision`).
+        // Dangling id: not a capability judgment, vacuously Admit (same defensive choice as `capability::envelope::node_decision`).
         return CompileDecision::Admit;
     };
 
     let mut decision = CompileDecision::Admit;
     for &child in kind.children() {
-        decision = crate::capability::meet(
+        decision = crate::capability::envelope::meet(
             decision,
             node_decision_mirror(
                 grammar,
@@ -196,7 +198,7 @@ fn node_decision_mirror(
             .iter()
             .any(|k| relevant_kinds.contains(k))
         {
-            decision = crate::capability::meet(
+            decision = crate::capability::envelope::meet(
                 decision,
                 predicate_verdict_to_decision(predicate.evaluate(grammar, profile, kind)),
             );
@@ -473,7 +475,7 @@ pub struct PlanDocument {
     pub schema_version: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
-    /// The real, unmodified `crate::capability::compose_envelope` verdict for the whole grammar —
+    /// The real, unmodified `crate::capability::envelope::compose_envelope` verdict for the whole grammar —
     /// see this module's top-doc for why this is kept alongside (not instead of) per-node verdicts.
     pub overall_verdict: NodeVerdict,
     /// Every node, in `Plan::iter`'s own content-address order (deterministic — `Plan`'s own doc)
@@ -598,7 +600,7 @@ fn build_node(
 
 /// Builds `g`'s `PlanDocument`: `plan_for_semantics` assembles the real `Plan`/
 /// `CharacteristicsProfile` the way `crate::backend_selection::best_case_across_backends` does; [`crate::
-/// capability::compose_envelope`] supplies the real whole-grammar verdict; `per_node_verdicts`
+/// capability::envelope::compose_envelope`] supplies the real whole-grammar verdict; `per_node_verdicts`
 /// supplies the real per-node verdicts (mirroring the same algorithm, see its own doc). Every label
 /// is derived from each node's own payload plus `g` — see this module's top-doc.
 ///

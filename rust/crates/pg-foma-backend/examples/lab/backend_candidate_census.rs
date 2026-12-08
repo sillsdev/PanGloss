@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use pg_foma::capability::rhs_has_true_reduplication;
+use pg_foma::capability::characterizer::rhs_has_true_reduplication;
 use pg_foma::enumerate::{enumerate_default, prules_in_order};
 use pg_foma::gate::find_gated_subrules;
 use pg_foma::junctions::PhonologyProbe;

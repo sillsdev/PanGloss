@@ -1,7 +1,7 @@
 use pg_grammar::model::MorphRuleDef;
 
 use super::*;
-use crate::capability::rhs_has_true_reduplication;
+use crate::capability::characterizer::rhs_has_true_reduplication;
 use crate::plan::{FragmentSpec, PlanNodeKind, Provenance as PlanProvenance};
 
 fn family(id: &str) -> BackendFamily {

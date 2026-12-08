@@ -413,7 +413,7 @@ impl MechanismKind {
 /// Which mechanism owns a given construct.
 ///
 /// Exhaustively matched with no catch-all, the same discipline
-/// `crate::strategy_coverage::representation_of` and `crate::capability::characterize` hold
+/// `crate::strategy_coverage::representation_of` and `crate::capability::characterizer::characterize` hold
 /// themselves to: adding a `CharacteristicKind` breaks this build until a reviewer assigns it to
 /// a mechanism. That compile break is the mechanism -- a new construct cannot silently land in
 /// whichever node happens to be nearest.

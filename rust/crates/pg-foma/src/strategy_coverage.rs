@@ -21,7 +21,7 @@
 //! It is NOT a second disposition table. `CharacteristicKind::default_disposition` remains the
 //! single source of truth for what a construct costs IN GENERAL; this table says only whether a
 //! particular compiler's proposer can represent it at all. The two are combined -- never merged --
-//! by `crate::capability::compose_envelope_for_strategy`.
+//! by `crate::capability::envelope::compose_envelope_for_strategy`.
 //!
 //! # Why this is a separate table and NOT a strategy-keyed `characterize` memo
 //! `crate::grammar_semantics::GrammarSemantics` memoizes `characterize()` keyed on the grammar
@@ -98,7 +98,7 @@ pub struct StrategyCoverageRow {
 pub const ALL_STRATEGIES: &[EmissionStrategy] = &[EmissionStrategy::TunedSurfaceProbed];
 
 /// The curated table (module doc). Exhaustively matched on BOTH axes with no catch-all arm, the
-/// same discipline `crate::capability::characterize` and
+/// same discipline `crate::capability::characterizer::characterize` and
 /// `crate::coverage_ledger::containment_evidence_for` hold themselves to: adding an
 /// `EmissionStrategy` variant or a `CharacteristicKind` variant breaks this build until a
 /// reviewer gives the new pair an explicit verdict. That compile break IS the mechanism -- a new
@@ -177,7 +177,7 @@ pub fn unrepresentable_kinds(strategy: EmissionStrategy) -> Vec<CharacteristicKi
 /// Every `EmissionStrategy` whose row is `StrategyRepresentation::Represents` for EVERY
 /// `CharacteristicKind` -- a compiler this account records no gap of any size against.
 ///
-/// This is a structural premise of `crate::capability::StrategyEnvelope::global`, not a report. That
+/// This is a structural premise of `crate::capability::envelope::StrategyEnvelope::global`, not a report. That
 /// function derives the whole-grammar verdict as the best any compiler offers, and it equals the
 /// verdict a single compiler-blind pass would produce exactly when some compiler contributes a
 /// coverage floor of `Admit` for every construct -- i.e. when this list is non-empty. Empty it, and

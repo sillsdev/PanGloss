@@ -88,7 +88,7 @@ pub fn main(_args: &[String]) {
         println!("  {p}");
     }
 
-    // Emitted by `capability::strategy_floor`, not by a registered predicate, so `inert_predicates` cannot see it and the two counts above do not sum to the ids that fired.
+    // Emitted by `capability::envelope::strategy_floor`, not by a registered predicate, so `inert_predicates` cannot see it and the two counts above do not sum to the ids that fired.
     let unregistered: Vec<&&'static str> = fired
         .keys()
         .filter(|p| !all_registered.contains(*p))

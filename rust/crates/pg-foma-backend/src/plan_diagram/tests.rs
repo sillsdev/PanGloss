@@ -378,7 +378,7 @@ fn plan_diagram_root_verdict_matches_the_fully_constrained_strategys_envelope() 
         let doc = build_plan_document(&g);
         let root_id = doc.root.clone().expect("root must be set");
         let root_verdict = doc.node(&root_id).unwrap().verdict.clone();
-        let fully_constrained = crate::capability::compose_envelope_for_strategy(
+        let fully_constrained = crate::capability::envelope::compose_envelope_for_strategy(
             &semantics, &plan, strategy, &registry,
         );
         assert_eq!(

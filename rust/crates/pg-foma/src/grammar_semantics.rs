@@ -6,8 +6,8 @@
 //! `crate::characterization`), registry applicability (`crate::backend_registry::Applicability`),
 //! backend-space accounting (`crate::backend_space::GrammarFacts`) and the phonology/morphotactics
 //! existence gates -- each independently re-walked `Grammar` for the SAME handful of facts. Nothing
-//! memoized anything: `crate::capability::compose_envelope` recomputed
-//! `crate::capability::characterize` unconditionally on every call, and
+//! memoized anything: `crate::capability::envelope::compose_envelope` recomputed
+//! `crate::capability::characterizer::characterize` unconditionally on every call, and
 //! `crate::selection::select_plan` called it ONCE PER CANDIDATE PLAN -- re-running the whole
 //! grammar walk, including the real `foma::types::Fsm` construction `characterize`'s
 //! `lower_subrule_span` performs for every `Simultaneous`-mode subrule. `pangloss make-report`
@@ -78,7 +78,9 @@ use pg_grammar::model::{
     Grammar, LexEntryId, MorphRuleDef, PRuleId, PhonRuleDef, TableId, TemplateId,
 };
 
-use crate::capability::{characterize, rhs_has_true_reduplication, CharacteristicsProfile};
+use crate::capability::CharacteristicsProfile;
+
+use crate::capability::characterizer::{characterize, rhs_has_true_reduplication};
 use crate::enumerate::prules_in_order;
 use crate::gate::{find_gated_subrules, partition_entries, GatedSubrule};
 
@@ -104,7 +106,7 @@ pub struct SemanticEntryGroup {
 /// strata + entries) scans over already-loaded vectors. The two expensive lazy facts are not:
 /// `crate::gate::partition_entries` is O(entries x gated subrules) and evaluates the engine's own
 /// `pg_rules::rewrite::gating::subrule_applicable` predicate for each pair, and
-/// `crate::capability::characterize` builds real `foma` networks for `Simultaneous`-mode subrules.
+/// `crate::capability::characterizer::characterize` builds real `foma` networks for `Simultaneous`-mode subrules.
 /// A registry applicability check that only needs "does this grammar have templates" must not pay
 /// for either. The proposal-recall report is also memoized so admission and reporting share its scan.
 pub struct GrammarSemantics<'g> {
@@ -345,7 +347,7 @@ impl<'g> GrammarSemantics<'g> {
     }
 
     /// `true` iff any morphological-rule allomorph genuinely reduplicates, per
-    /// `crate::capability::rhs_has_true_reduplication` -- the single authority for that fact.
+    /// `crate::capability::characterizer::rhs_has_true_reduplication` -- the single authority for that fact.
     pub fn has_reduplication(&self) -> bool {
         self.reduplicative_allomorph_count > 0
     }
@@ -408,7 +410,7 @@ impl<'g> GrammarSemantics<'g> {
         &self.primary_table_boundary_symbols
     }
 
-    /// `crate::capability::characterize`'s exhaustive construct profile, computed AT MOST ONCE per
+    /// `crate::capability::characterizer::characterize`'s exhaustive construct profile, computed AT MOST ONCE per
     /// `GrammarSemantics` (see the module doc: this is the memoization this type exists to provide).
     pub fn characteristics(&self) -> &CharacteristicsProfile {
         self.characteristics
@@ -416,7 +418,7 @@ impl<'g> GrammarSemantics<'g> {
     }
 }
 
-/// How many of `rule`'s allomorphs genuinely reduplicate, per `crate::capability::rhs_has_true_reduplication`, the single authority for this fact.
+/// How many of `rule`'s allomorphs genuinely reduplicate, per `crate::capability::characterizer::rhs_has_true_reduplication`, the single authority for this fact.
 fn reduplicative_allomorphs_in(rule: &MorphRuleDef) -> u64 {
     let allomorphs = match rule {
         MorphRuleDef::AffixProcess(def) => &def.allomorphs,

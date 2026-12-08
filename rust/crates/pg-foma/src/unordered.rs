@@ -81,7 +81,7 @@ pub(crate) struct UnorderedStratumMetrics {
 }
 
 /// One stratum's own `UnorderedStratumMetrics`, computed directly from its rule list. Called for
-/// every stratum by `crate::capability::characterize`'s per-stratum walk; callers that only want
+/// every stratum by `crate::capability::characterizer::characterize`'s per-stratum walk; callers that only want
 /// `Unordered` strata should filter on `unordered_stratum_metrics` instead.
 pub(crate) fn stratum_metrics(
     stratum: StratumId,

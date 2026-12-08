@@ -142,7 +142,7 @@ const GATED_PARTITION_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
   </Strata>
 </Language></HermitCrabInput>"#;
 
-/// A grammar declaring one table and one otherwise-empty stratum. NOT an observation-free grammar: `capability::characterize` raises one `OrderedMorphRuleApplication` per stratum unconditionally, so a truly-empty graph never occurs for a loadable fixture.
+/// A grammar declaring one table and one otherwise-empty stratum. NOT an observation-free grammar: `capability::characterizer::characterize` raises one `OrderedMorphRuleApplication` per stratum unconditionally, so a truly-empty graph never occurs for a loadable fixture.
 const MINIMAL_XML: &str = r#"<HermitCrabInput><Language><Name>Minimal</Name>
   <PartsOfSpeech><PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech></PartsOfSpeech>
   <CharacterDefinitionTable id="t1"><Name>Main</Name>

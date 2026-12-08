@@ -2,6 +2,14 @@
 
 use pg_grammar::model::{MorphRuleDef, MprGroupOutput, PRuleId, PhonRuleDef};
 
+use super::characterizer::{
+    characterize, compounding_max_depth, compounding_recursive, rule_has_quantifier,
+};
+use super::envelope::{
+    compose_envelope, compose_envelope_across_strategies, compose_envelope_for_strategy,
+    compose_envelope_with_semantics, compose_over_predicates, constraining_predicate_indices,
+    fold_grammar_wide_checks, meet, with_strategy_coverage, StrategyEnvelope, StrategyVerdict,
+};
 use super::*;
 use crate::enumerate::enumerate_default;
 use crate::junctions::PhonologyProbe;

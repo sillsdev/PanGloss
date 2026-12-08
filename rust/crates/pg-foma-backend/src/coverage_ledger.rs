@@ -106,7 +106,7 @@ fn ev(
 /// containment witness, if this crate's test suite
 /// has one — `None` only where no witness exists at all (a genuine, honestly-reported gap, never
 /// silently invented; see `CharacteristicKind::NaturalClassDefinition`'s own arm below).
-/// Exhaustively matched (no catch-all) — same discipline `crate::capability::characterize`/
+/// Exhaustively matched (no catch-all) — same discipline `crate::capability::characterizer::characterize`/
 /// `crate::conformance_coverage::construct_ids_for` already hold themselves to: adding a
 /// `CharacteristicKind` variant breaks this file's build until it is given an explicit arm here.
 pub fn containment_evidence_for(kind: CharacteristicKind) -> Option<ContainmentEvidence> {
