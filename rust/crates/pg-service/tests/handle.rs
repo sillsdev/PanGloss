@@ -240,6 +240,19 @@ fn an_older_or_current_schema_version_is_accepted() {
 }
 
 #[test]
+fn a_null_optional_field_counts_as_absent() {
+    with_session(false, |session| {
+        let answer = ask(
+            session,
+            r#"{"id":"n","op":"inventory","maxWork":null,"wordTimeoutMs":null}"#,
+        );
+        assert_eq!(answer["type"], "result", "{answer}");
+        let wrong = ask(session, r#"{"id":"n","op":"inventory","maxWork":"7"}"#);
+        assert_eq!(wrong["code"], "bad_request", "{wrong}");
+    });
+}
+
+#[test]
 fn status_text_is_the_serde_name() {
     use pg_service::ops::parse::ParseStatus::*;
     for status in [Ok, Cap, MemCap, Timeout, Skipped, Cancelled] {

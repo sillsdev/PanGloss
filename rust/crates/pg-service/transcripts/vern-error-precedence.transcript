@@ -19,3 +19,9 @@
 < {"type":"error","id":"4","code":"unsupported_version","message":"$any"}
 > {"id":"5","op":"effects","bogus":true,"schemaVersion":"x"}
 < {"type":"error","id":"5","code":"bad_request","message":"$any"}
+
+# an unusable id is refused with a null id; the id check comes before the op check, a too-new schemaVersion before both
+> {"id":"","op":"parse","word":"vem","schemaVersion":5}
+< {"type":"error","id":null,"code":"unsupported_version","message":"$any"}
+> {"op":"frob"}
+< {"type":"error","id":null,"code":"bad_request","message":"$any"}

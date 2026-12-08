@@ -255,7 +255,7 @@ pub struct ErrorBody {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
     /// The members only this `code` carries (a pattern error's `offset`, a request's `words`), written beside `code`.
-    /// The table in `docs/formats/error.md` names them per code.
+    /// The table in `docs/formats/serve-protocol.md` names them per code.
     #[serde(flatten, skip_serializing_if = "serde_json::Map::is_empty")]
     pub fields: serde_json::Map<String, Value>,
 }
