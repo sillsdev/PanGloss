@@ -62,10 +62,9 @@ def main() -> int:
         f"`Write` would overwrite {path}, an existing file of {lines} lines (limit {MAX_LINES}). "
         f"Rewriting a large file in one call re-emits every line and silently drops code you did "
         f"not mean to touch (#975).\n\n"
-        f"Use `Edit` for a surgical replacement, or split the file by concept and write the new, "
-        f"smaller files.\n\n"
-        f"If a whole-file rewrite is genuinely required, set PANGLOSS_ALLOW_LARGE_WRITE=1 "
-        f"deliberately and say why."
+        f"Use Edit or split the file; only the person running the session can set "
+        f"PANGLOSS_ALLOW_LARGE_WRITE=1 before starting it (the hook reads the harness environment, "
+        f"so an agent cannot set it mid-session)."
     )
     print(
         json.dumps(

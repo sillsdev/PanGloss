@@ -15,6 +15,8 @@ function New-Fixture {
         New-Item -ItemType Directory -Force -Path (Split-Path $full) | Out-Null
         [System.IO.File]::WriteAllText($full, ("x`n" * $Files[$name]))
     }
+    & git -C $dir init -q
+    & git -C $dir add -A
     $listPath = Join-Path $dir 'list.txt'
     [System.IO.File]::WriteAllText($listPath, $List)
     return [PSCustomObject]@{ Root = $dir; List = $listPath }
@@ -93,8 +95,12 @@ Test-Case 'refuses a malformed allowlist line' {
     Assert-True ($r.Out.Contains('malformed')) "missing 'malformed' in: $($r.Out)"
 }
 
-Test-Case 'ignores a target directory' {
-    $r = Invoke-Gate (New-Fixture @{ 'rust/target/debug/gen.rs' = 5000 } '')
+Test-Case 'ignores an untracked file and an ignored target directory' {
+    $fx = New-Fixture @{ 'rust/crates/a/src/lib.rs' = 5 } ''
+    [System.IO.File]::WriteAllText((Join-Path $fx.Root 'rust/crates/a/src/scratch.rs'), ("x`n" * 5000))
+    New-Item -ItemType Directory -Force -Path (Join-Path $fx.Root 'rust/target/debug') | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $fx.Root 'rust/target/debug/gen.rs'), ("x`n" * 5000))
+    $r = Invoke-Gate $fx
     Assert-Equal 0 $r.Exit $r.Out
 }
 

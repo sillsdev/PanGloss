@@ -31,7 +31,7 @@ function Invoke-WriteHook {
 Test-Case 'refuses overwriting an existing 501-line file and names Edit, the split and the escape hatch' {
     $out = Invoke-WriteHook -FilePath (New-LinesFile 'big.rs' 501)
     Assert-True ($out -match '"permissionDecision":\s*"deny"') "expected a deny (got: $out)"
-    Assert-True ($out.Contains('Edit')) 'the refusal must point at Edit'
+    Assert-True ($out.Contains('only the person running the session')) 'the refusal must say an agent cannot set the hatch'
     Assert-True ($out.Contains('split')) 'the refusal must point at splitting'
     Assert-True ($out.Contains('PANGLOSS_ALLOW_LARGE_WRITE=1')) 'the refusal must name the escape hatch'
 }

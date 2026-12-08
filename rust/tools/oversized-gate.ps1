@@ -8,7 +8,7 @@
     (c) a listed file is no longer oversized, or was deleted: remove its line,
     (d) a listed file shrank but is still oversized: lower the recorded count.
   So the list only shrinks. A test file is one under a tests/, benches/, examples/ or test-support/ directory,
-  or named tests.rs, *_test.rs or *_tests.rs; every other .rs under rust/ is product.
+  or named tests.rs, *_test.rs or *_tests.rs; every other tracked .rs under rust/ is product. Only git-tracked files count, so build output and scratch never do.
   Exit 0 clean, 1 violations.
 #>
 param(
@@ -46,12 +46,13 @@ foreach ($line in (Get-Content -LiteralPath $ListPath)) {
 }
 
 $counts = @{}
-$rustDir = Join-Path $root 'rust'
-foreach ($f in (Get-ChildItem -LiteralPath $rustDir -Recurse -File -Filter '*.rs')) {
-    $rel = $f.FullName.Substring($root.Length).TrimStart('\', '/').Replace('\', '/')
-    if ($rel -match '(^|/)(target|node_modules)/') { continue }
+$tracked = @(& git -C $root ls-files -z -- 'rust/*.rs') -join '' -split "`0" | Where-Object { $_ }
+if ($LASTEXITCODE -ne 0) { Write-Host 'oversized gate: git ls-files failed; the gate counts tracked files only.' -ForegroundColor Red; exit 1 }
+foreach ($rel in $tracked) {
+    $full = Join-Path $root $rel
+    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }
     $limit = Get-OversizeLimit $rel
-    $n = Get-LineCount $f.FullName
+    $n = Get-LineCount $full
     if ($n -gt $limit -or $listed.ContainsKey($rel)) { $counts[$rel] = $n }
 }
 
