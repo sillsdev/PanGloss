@@ -342,12 +342,10 @@ struct StemNameScope<'a> {
     member: bool,
 }
 
-/// A non-head found by allomorph id takes the first matching member's features (the compound step left them on the member: entry plus rule-stated plus own affixes); a record that is in no non-head (or has no application) falls back to the head rule, which is hc.dll's.
+/// A non-head is found by the application number its root record carries, never by allomorph id alone, and takes that member's features (the compound step left them on the member: entry plus rule-stated plus own affixes); a record that is in no non-head (or has no application) falls back to the head rule, which is hc.dll's.
 fn stem_name_scope<'a>(w: &'a Word, m: &MorphRecord) -> StemNameScope<'a> {
     if m.application != 0 && m.application != NO_APPLICATION {
-        if let Some(fs) = stamped_member_features(w, m.application, m.allomorph)
-            .or_else(|| nonhead_root_features(w, m.allomorph))
-        {
+        if let Some(fs) = stamped_member_features(w, m.application, m.allomorph) {
             return StemNameScope { fs, member: true };
         }
     }
@@ -372,25 +370,6 @@ fn stamped_member_features(
                 .any(|r| r.application == application && r.allomorph == allomorph)
         })
         .map(|nh| &nh.syn_fs)
-}
-
-fn nonhead_root_features(
-    w: &Word,
-    allomorph: AllomorphId,
-) -> Option<&pg_featstruct::FeatureStruct> {
-    for nh in w.extras.non_heads() {
-        if nh
-            .morphs
-            .iter()
-            .any(|r| r.application == 0 && r.allomorph == allomorph)
-        {
-            return Some(&nh.syn_fs);
-        }
-        if let Some(fs) = nonhead_root_features(nh, allomorph) {
-            return Some(fs);
-        }
-    }
-    None
 }
 
 /// The first failing stem-name predicate, shared by normal and disjunctive validation.
@@ -970,7 +949,7 @@ fn allomorphs_valid_impl(
                     FailureReason::BoundRoot,
                 );
             }
-            // Primary stem-name clause only; the fabricated entry has exactly one allomorph, so the sibling-exclusion loop is a no-op here. The scope is the one real roots use, so a guessed non-head would not be required-matched either.
+            // Primary stem-name clause only; the fabricated entry has exactly one allomorph, so the sibling-exclusion loop is a no-op here. A guess is always the head root (Machine `Morpher.LexicalGuess` sets the guessed root on the head word), so the scope is the whole word's.
             let scope = stem_name_scope(w, m);
             if let Some(sn) = def.stem_name {
                 if !observe_allomorph(
