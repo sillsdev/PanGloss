@@ -144,8 +144,8 @@ impl Session {
         }
         drop(cache);
         let budget = morpher.bounded_word_budget(&Bounds::unbounded(ctx.cancel).run_bounds());
-        let normal =
-            morpher.parse_word_in_budget(word, &ParseOptions::default(), None, None, &budget);
+        let run = pg_parse::ParseRun::default().budget(&budget);
+        let (normal, _) = morpher.parse_word_run(word, &ParseOptions::default(), &run);
         let mut verdict = self.union(normal, None, &overridden, key.revision.clone());
         if budget.cancelled() {
             verdict.cancelled = true;
