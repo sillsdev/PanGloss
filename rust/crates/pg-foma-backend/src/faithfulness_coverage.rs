@@ -166,7 +166,7 @@ impl FixtureContainmentObservation {
 /// oracle is prepared once, never once per backend.
 pub fn observe_fixture_containment(
     label: &str,
-    grammar: &Grammar,
+    grammar: &std::sync::Arc<Grammar>,
     words: &[String],
 ) -> FixtureContainmentObservation {
     let semantics = GrammarSemantics::derive(grammar);

@@ -12,7 +12,7 @@ use crate::enumerate::EmissionStrategy;
 /// Adds FST findings without repeating an existing undeclared-segment or identical finding.
 /// Returns the reason if the finite inspection could not complete; existing findings survive.
 pub fn extend_diagnostics(
-    grammar: &Grammar,
+    grammar: &std::sync::Arc<Grammar>,
     diagnostics: &mut Vec<GrammarHealthDiagnostic>,
 ) -> Result<Option<String>, GrammarError> {
     let selection = crate::backend_selection::select_backends_for_grammar(grammar);
@@ -117,7 +117,7 @@ pub(crate) fn extend_emission_diagnostics(
 
 /// Returns only additional FST findings, failing explicitly if inspection was incomplete.
 pub fn check_fst_diagnostics(
-    grammar: &Grammar,
+    grammar: &std::sync::Arc<Grammar>,
 ) -> Result<Vec<GrammarHealthDiagnostic>, GrammarError> {
     let mut diagnostics = pg_grammar::grammar_health::check_grammar_health_diagnostics(grammar)?;
     let existing_count = diagnostics.len();

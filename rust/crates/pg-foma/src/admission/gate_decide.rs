@@ -58,7 +58,7 @@ impl fmt::Display for GateError {
 
 impl std::error::Error for GateError {}
 
-pub(super) struct Ctx<'a, 'g> {
+pub(super) struct Ctx<'a> {
     pub(super) grammar: &'a Grammar,
     pub(super) morpher: &'a Morpher,
     pub(super) options: &'a ParseOptions,
@@ -184,7 +184,7 @@ fn off(outcomes: Vec<(usize, ParseOutcome)>, report: GateReport) -> Decided {
 }
 
 /// Why the gate is off before any work, if it is: a short batch, a guess-only parse or supplied roots.
-fn precondition(n: usize, ctx: &Ctx<'_, '_>) -> Option<String> {
+fn precondition(n: usize, ctx: &Ctx<'_>) -> Option<String> {
     if n < MIN_BATCH {
         return Some(format!("batch of {n} words is shorter than {MIN_BATCH}"));
     }
@@ -211,7 +211,7 @@ pub(super) struct Calibration {
 
 /// Parses calibration words both ways until the saving settles the question; the plain outcome is each word's result.
 pub(super) fn calibrate(
-    ctx: &Ctx<'_, '_>,
+    ctx: &Ctx<'_>,
     admission: &RuleAdmission,
     (words, candidates): (&[String], &[usize]),
     outcomes: &mut Vec<(usize, ParseOutcome)>,

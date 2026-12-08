@@ -148,7 +148,7 @@ pub fn unmeasurable(label: &str, reason: &str) -> ScoredFixture {
 /// Measures one already-loaded `(grammar, words)` pair against every strategy in
 /// [`ALL_STRATEGIES`]. `words` is exactly what gets run -- a caller that needs to subsample a
 /// larger declared corpus does so before calling this (see [`MAX_WORDS_PER_FIXTURE`]).
-pub fn measure(label: &str, grammar: &Grammar, words: &[String]) -> ScoredFixture {
+pub fn measure(label: &str, grammar: &std::sync::Arc<Grammar>, words: &[String]) -> ScoredFixture {
     if grammar.char_tables.is_empty() {
         return unmeasurable(label, "grammar has no character table");
     }

@@ -201,7 +201,7 @@ pub fn negative_witness_index<'a>(
 }
 
 pub fn measure_fixture_exact(
-    grammar: &Grammar,
+    grammar: &std::sync::Arc<Grammar>,
     words: &[String],
     strategy: EmissionStrategy,
 ) -> bool {

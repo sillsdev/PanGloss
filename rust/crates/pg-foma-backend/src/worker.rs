@@ -318,7 +318,7 @@ fn load_grammar_for_worker(
 /// Loads `request`'s grammar and runs it through `FomaProposer::new_proposer_with_profile` -- the same production path, wrapped in `catch_unwind` as best-effort panic containment only (does not protect against stack overflow or allocator OOM).
 fn compile_grammar_from_request(request: &CompileWorkerRequest) -> CompileWorkerOutcome {
     let grammar = match load_grammar_for_worker(&request.grammar_path, request.grammar_format) {
-        Ok(g) => g,
+        Ok(g) => std::sync::Arc::new(g),
         Err(detail) => return CompileWorkerOutcome::GrammarLoadFailed { detail },
     };
 
@@ -447,7 +447,7 @@ fn compile_selected_from_request(
             }
         };
         let grammar = match load_grammar_for_worker(&request.grammar_path, request.grammar_format) {
-            Ok(grammar) => grammar,
+            Ok(grammar) => std::sync::Arc::new(grammar),
             Err(detail) => {
                 return WorkerChildOutput {
                     outcome: CompileWorkerOutcome::SelectedCompileFailed { detail },

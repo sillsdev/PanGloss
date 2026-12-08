@@ -12,6 +12,7 @@
 //! themselves, already gated elsewhere.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 use std::time::Duration;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -612,7 +613,7 @@ pub(crate) fn filter_then_confirm(
 /// and redup peeler, owned together — the propose→confirm composite. `'g` ties this to the
 /// same `&Grammar` borrow the verify `Morpher` itself needs.
 pub struct FomaAnalyzer<'g> {
-    g: &'g Grammar,
+    g: &'g Arc<Grammar>,
     proposer: FomaProposer,
     peeler: ReduplicationPeeler,
     morpher: Morpher,
@@ -627,7 +628,7 @@ pub struct FomaAnalyzer<'g> {
 impl<'g> FomaAnalyzer<'g> {
     /// Build the ordinary propose→peel→confirm analyzer around an already-compiled proposer.
     /// Every non-proposer field is initialized identically to `Self::new`.
-    pub fn from_precompiled_proposer(g: &'g Grammar, proposer: FomaProposer) -> Self {
+    pub fn from_precompiled_proposer(g: &'g Arc<Grammar>, proposer: FomaProposer) -> Self {
         Self::from_cached(
             g,
             proposer,
@@ -1175,7 +1176,7 @@ impl<'g> FomaAnalyzer<'g> {
     /// an owned `&Grammar`. Pair with `Self::into_parts` to hand the (unchanged) owned pieces
     /// back to long-term storage once the call is done.
     pub fn from_cached(
-        g: &'g Grammar,
+        g: &'g Arc<Grammar>,
         proposer: FomaProposer,
         peeler: ReduplicationPeeler,
         owners: Vec<Option<MorphemeOwner>>,
@@ -1186,7 +1187,7 @@ impl<'g> FomaAnalyzer<'g> {
             proposer,
             peeler,
             owners,
-            Morpher::new(g, usize::MAX),
+            Morpher::new(Arc::clone(g), usize::MAX),
             filter,
         )
     }
@@ -1211,7 +1212,7 @@ impl<'g> FomaAnalyzer<'g> {
     /// lets a caller set them once for a whole batch of analyzers. Pair with
     /// `Self::into_parts_with_morpher` to hand it back for the next one.
     pub fn from_cached_with_morpher(
-        g: &'g Grammar,
+        g: &'g Arc<Grammar>,
         proposer: FomaProposer,
         peeler: ReduplicationPeeler,
         owners: Vec<Option<MorphemeOwner>>,
@@ -1277,7 +1278,7 @@ impl<'g> FomaAnalyzer<'g> {
 
 /// Confirm detached proposals using at most `max_threads` workers (`0` = available cores).
 pub fn confirm_proposed_words(
-    g: &Grammar,
+    g: &Arc<Grammar>,
     owners: &[Option<MorphemeOwner>],
     words: &[String],
     proposed: Vec<ProposedWord>,
@@ -1329,7 +1330,7 @@ pub fn confirm_proposed_words(
 /// same requested-size pool for its later overlay-union phase.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn confirm_proposed_words_in_pool(
-    g: &Grammar,
+    g: &Arc<Grammar>,
     owners: &[Option<MorphemeOwner>],
     words: &[String],
     proposed: Vec<ProposedWord>,
@@ -1341,14 +1342,14 @@ pub fn confirm_proposed_words_in_pool(
         words,
         proposed,
         pool,
-        &Morpher::new(g, usize::MAX),
+        &Morpher::new(Arc::clone(g), usize::MAX),
     )
 }
 
 /// `confirm_proposed_words_in_pool` with the caller's confirming `Morpher`, so its limits apply to every word.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn confirm_proposed_words_in_pool_with_morpher(
-    g: &Grammar,
+    g: &Arc<Grammar>,
     owners: &[Option<MorphemeOwner>],
     words: &[String],
     proposed: Vec<ProposedWord>,
@@ -1383,7 +1384,7 @@ pub fn confirm_proposed_words_in_pool_with_morpher(
 
 #[cfg(all(feature = "test-concurrency-hook", not(target_arch = "wasm32")))]
 fn confirm_proposed_words_with_probe(
-    g: &Grammar,
+    g: &Arc<Grammar>,
     owners: &[Option<MorphemeOwner>],
     words: &[String],
     proposed: Vec<ProposedWord>,
@@ -1409,7 +1410,7 @@ fn confirm_proposed_words_with_probe(
 /// through an analyzer-owned probe.
 #[doc(hidden)]
 pub fn confirm_proposed_words_in_pool_with_probe(
-    g: &Grammar,
+    g: &Arc<Grammar>,
     owners: &[Option<MorphemeOwner>],
     words: &[String],
     proposed: Vec<ProposedWord>,
@@ -1423,7 +1424,7 @@ pub fn confirm_proposed_words_in_pool_with_probe(
         return Vec::new();
     }
     assert_eq!(words.len(), proposed.len(), "one proposal record per word");
-    let morpher = Morpher::new(g, usize::MAX);
+    let morpher = Morpher::new(Arc::clone(g), usize::MAX);
     let buckets_per_word: Vec<TimedConfirmedBuckets> = pool.install(|| {
         words
             .par_iter()

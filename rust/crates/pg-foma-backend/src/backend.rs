@@ -15,7 +15,7 @@ pub trait Backend: Send + Sync {
     /// The full, evidenced completed build `crate::completed_build::compile_completed_backend` hands to production selection: digests, completion proofs, closure validation.
     fn compile_for_measurement(
         &self,
-        grammar: &Grammar,
+        grammar: &std::sync::Arc<Grammar>,
         selection: &BackendSelection,
         request: &CompileAttempt,
     ) -> Result<CompletedBackendBuild, CompletedBuildError>;
@@ -23,7 +23,7 @@ pub trait Backend: Send + Sync {
     fn realize_accuracy_proposer(
         &self,
         candidate: &LoweredCandidate,
-        grammar: &Grammar,
+        grammar: &std::sync::Arc<Grammar>,
     ) -> Result<FomaProposer, String>;
     /// Realizes one candidate for CORPUS evaluation (propose+confirm scored over a word list) --
     /// `crate::backend_runtime::evaluate_plans_with_cache_mode`'s own per-candidate step, a third job
@@ -46,7 +46,7 @@ impl Backend for LexcMainline {
 
     fn compile_for_measurement(
         &self,
-        grammar: &Grammar,
+        grammar: &std::sync::Arc<Grammar>,
         _selection: &BackendSelection,
         request: &CompileAttempt,
     ) -> Result<CompletedBackendBuild, CompletedBuildError> {
@@ -56,7 +56,7 @@ impl Backend for LexcMainline {
     fn realize_accuracy_proposer(
         &self,
         _candidate: &LoweredCandidate,
-        grammar: &Grammar,
+        grammar: &std::sync::Arc<Grammar>,
     ) -> Result<FomaProposer, String> {
         crate::backend_runtime::realize_tuned_surface_proposer(grammar)
     }
