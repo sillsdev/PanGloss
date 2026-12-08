@@ -22,7 +22,7 @@ const ALLO_ROOT_EMPTY: &str = "00000000-0000-0000-0000-000000000035";
 
 fn t2_parse_signatures(snapshot: &Snapshot) -> BTreeMap<String, String> {
     let (grammar, _) = pg_grammar::compile_project(snapshot).expect("T2 snapshot compiles");
-    let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
+    let morpher = pg_parse::Morpher::new(std::sync::Arc::new(grammar), usize::MAX);
     [
         "kuma",
         "kumana",
