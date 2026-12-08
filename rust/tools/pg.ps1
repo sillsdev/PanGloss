@@ -555,7 +555,7 @@ function Invoke-BackendCardRegeneration {
         [ValidateSet('Idle', 'BelowNormal', 'Normal')][string]$BuildPriority,
         $HostCgroupProof = $null
     )
-    $generatorArgs = @('run', '-p', 'pg-foma-backend', '--example', 'regenerate_backend_cards', '--features', 'examples')
+    $generatorArgs = @('run', '-p', 'pg-foma-backend', '--example', 'regenerate_backend_cards', '--features', 'examples,old-fst')
     if ($ReleaseBuild) { $generatorArgs += '--release' }
     Write-Host "[pg] regenerating backend capability cards ($($generatorArgs -join ' '))" -ForegroundColor Cyan
     $invokeArgs = @{
