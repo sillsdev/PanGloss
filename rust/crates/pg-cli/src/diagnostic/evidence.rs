@@ -451,7 +451,7 @@ impl<'a> Identity<'a> {
             hash,
             semantics,
             slots,
-            scope: format!("{}:{semantics}:{hash}", env!("PANGLOSS_BUILD_REVISION")),
+            scope: format!("{}:{semantics}:{hash}", pg_service::BUILD_REVISION),
             senses: metadata.diagnostic_senses(grammar),
         })
     }
