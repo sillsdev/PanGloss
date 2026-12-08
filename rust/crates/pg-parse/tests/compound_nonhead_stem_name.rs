@@ -4,7 +4,7 @@ use pg_conformance_fixtures::require_fixture;
 use pg_grammar::load;
 use pg_parse::{Morpher, ParseOptions};
 
-/// The suite's own grammar: it carries the head MON, TAV with its oblique stem and the head PEM.
+/// The suite's own grammar (it carries MON, TAV and PEM) plus a pattern entry for the guessing test, which the suite lacks.
 fn grammar_xml() -> String {
     let path = require_fixture("edge-cases", "compound-nonhead-stem-name").grammar_path();
     let xml = std::fs::read_to_string(path).expect("read fixture grammar");
@@ -12,7 +12,13 @@ fn grammar_xml() -> String {
         xml.contains("tavllu"),
         "the pinned suite must carry the TAV entry"
     );
-    xml
+    if xml.contains("id=\"ePat\"") {
+        return xml;
+    }
+    let pattern = "<LexicalEntry id=\"ePat\"><Allomorphs><Allomorph id=\"aPat\" stemName=\"snIll\"><PhoneticShape>p[Any]*</PhoneticShape></Allomorph></Allomorphs><Gloss>pat</Gloss></LexicalEntry>\n          ";
+    let at = "<LexicalEntry id=\"eK\"";
+    assert!(xml.contains(at));
+    xml.replacen(at, &format!("{pattern}{at}"), 1)
 }
 
 fn readings(morpher: &Morpher, word: &str) -> usize {
