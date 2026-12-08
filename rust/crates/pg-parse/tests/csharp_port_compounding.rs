@@ -284,7 +284,13 @@ fn prod_restrict_rule_traces_non_head_rejections_as_csharp_does() {
     let opts = pg_parse::ParseOptions::default();
     let rejections = |m: &Morpher| {
         let sink = TreeTraceSink::new();
-        let outcome = m.parse_word_traced("pʰutdat", &opts, &sink);
+        let outcome = m
+            .parse_word_run(
+                "pʰutdat",
+                &opts,
+                &pg_parse::ParseRun::default().trace(&sink),
+            )
+            .0;
         let hits: Vec<_> = all_trace_nodes(&sink)
             .into_iter()
             .filter(|n| n.failure_reason == Some(FailureReason::NonHeadProdRestrictMprFeatures))

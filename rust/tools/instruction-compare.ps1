@@ -6,7 +6,7 @@
   The standard check for an algorithm improvement: wall time and work_steps do not decide it.
   For each grammar/word-list pair, runs `pangloss batch --threads 1` with both binaries, -Repeats rounds each,
   alternating which side goes first. Each round gives one parse count per side, counted directly where the backend can:
-    callgrind  collects only inside `Morpher::parse_word_core_spans` (--toggle-collect), so the grammar load is never counted.
+    callgrind  collects only inside `Morpher::parse_word_run` (--toggle-collect), so the grammar load is never counted.
     PMC        when both binaries list `batch --phase-marks`, the run passes it: the process starts and joins a spinning thread
                at each edge of the parse loop, and the trace reader totals what the process runs between them.
   Otherwise (PMC, a binary without the flag) each round also runs each side on an empty word list; that run is the
@@ -199,7 +199,7 @@ try {
                 $launch = { param($Job) Start-BatchRun $Job.Exe $Grammars[$Job.Grammar] $Job.Words $Job.Tsv $Job.Err $Job.Out 'valgrind' (@('--tool=callgrind') + (Get-CallgrindParseArguments) + @("--callgrind-out-file=$cg")) }
                 & $runJobs $job $launch
                 $job.Instructions = Get-CallgrindTotal -Lines (Get-Content -LiteralPath $cg)
-                if ($job.Instructions -le 0) { throw "callgrind collected no instructions inside Morpher::parse_word_core_spans for $($job.Tag); the binary is stripped of that symbol or never parsed" }
+                if ($job.Instructions -le 0) { throw "callgrind collected no instructions inside Morpher::parse_word_run for $($job.Tag); the binary is stripped of that symbol or never parsed" }
             }
         } finally { Remove-Item Env:LD_PRELOAD -ErrorAction SilentlyContinue }
         foreach ($g in 0..($Grammars.Count - 1)) {
@@ -208,7 +208,7 @@ try {
                 if (-not (Test-RepeatsIdentical $vals -RelativeTolerance 5e-5)) { throw "callgrind repeats of the $s side of grammar #$($g + 1) differ by more than 0.005% although hash keys are pinned; the pinning did not act" }
             }
         }
-        $backendNote = 'valgrind callgrind, collecting only inside Morpher::parse_word_core_spans (callees included), std HashMap keys pinned by shim. repeats within 0.005%; counts only the parse function, whereas PMC counts all per-word batch work between the markers, and the cebuano.json HC_RSL pair disagrees between them (#294)'
+        $backendNote = 'valgrind callgrind, collecting only inside Morpher::parse_word_run (callees included), std HashMap keys pinned by shim. repeats within 0.005%; counts only the parse function, whereas PMC counts all per-word batch work between the markers, and the cebuano.json HC_RSL pair disagrees between them (#294)'
     }
 
     Write-Host "instruction-compare: before=$([IO.Path]::GetFileName($Before)) after=$([IO.Path]::GetFileName($After)) repeats=$Repeats backend=$Backend"

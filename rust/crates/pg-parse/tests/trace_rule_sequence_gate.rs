@@ -50,7 +50,13 @@ fn real_indonesian_word_renders_a_followable_multi_rule_sequence() {
     // "menziarahi": men- (nasal prefix) + ziarah (root) + -i (suffix) -- a genuine 2-rule synthesis derivation.
     let word = "menziarahi";
     let sink = TreeTraceSink::new();
-    let outcome = morpher.parse_word_traced(word, &ParseOptions::default(), &sink);
+    let outcome = morpher
+        .parse_word_run(
+            word,
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     assert!(
         !outcome.analyses.is_empty(),
         "sanity: {word:?} must still parse"

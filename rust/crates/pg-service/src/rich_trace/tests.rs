@@ -213,8 +213,17 @@ fn rich_tree_preserves_nodes_beyond_default_json_parse_depth() {
     let grammar = std::sync::Arc::new(pg_grammar::load(&filter_pass_xml("exact-span")).unwrap());
     let sink = pg_rules::trace::TreeTraceSink::with_failure_context();
     let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
-    let (outcome, rows) =
-        morpher.parse_word_traced_with_stats("matinlu", &pg_parse::ParseOptions::default(), &sink);
+    let (outcome, rows) = {
+        let stats = morpher.stats_collector();
+        let out = morpher
+            .parse_word_run(
+                "matinlu",
+                &pg_parse::ParseOptions::default(),
+                &pg_parse::ParseRun::default().trace(&sink).stats(&stats),
+            )
+            .0;
+        (out, stats.rows())
+    };
     let root = sink.root().unwrap();
     let input = sink.node(root).input.unwrap();
     let mut cursor = root;
@@ -289,7 +298,17 @@ fn trace_details_for_grammar(
 ) -> serde_json::Value {
     let sink = pg_rules::trace::TreeTraceSink::with_failure_context();
     let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
-    let (outcome, rows) = morpher.parse_word_traced_with_stats(word, opts, &sink);
+    let (outcome, rows) = {
+        let stats = morpher.stats_collector();
+        let out = morpher
+            .parse_word_run(
+                word,
+                opts,
+                &pg_parse::ParseRun::default().trace(&sink).stats(&stats),
+            )
+            .0;
+        (out, stats.rows())
+    };
     let plain = morpher.parse_word_opts(word, opts);
     assert_eq!(
         parse_identity_multiset(&outcome),
@@ -298,7 +317,13 @@ fn trace_details_for_grammar(
     );
     assert_eq!(outcome.signature(), plain.signature());
     let comparison_sink = pg_rules::trace::TreeTraceSink::with_failure_context();
-    let traced_without_stats = morpher.parse_word_traced(word, opts, &comparison_sink);
+    let traced_without_stats = morpher
+        .parse_word_run(
+            word,
+            opts,
+            &pg_parse::ParseRun::default().trace(&comparison_sink),
+        )
+        .0;
     assert_eq!(outcome.work_steps, traced_without_stats.work_steps);
     assert!(!outcome.capped && !outcome.timed_out && !outcome.invalid_shape);
     assert!(!plain.capped && !plain.timed_out && !plain.invalid_shape);
@@ -540,7 +565,13 @@ fn ordinary_trace_omits_rich_lookup_results() {
     );
     let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
     let sink = TreeTraceSink::new();
-    let outcome = morpher.parse_word_traced("matinlu", &pg_parse::ParseOptions::default(), &sink);
+    let outcome = morpher
+        .parse_word_run(
+            "matinlu",
+            &pg_parse::ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     assert_eq!(
         parse_identity_multiset(&outcome),
         parse_identity_multiset(&morpher.parse_word("matinlu"))

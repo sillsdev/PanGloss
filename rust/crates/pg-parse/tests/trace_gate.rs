@@ -1,4 +1,4 @@
-//! The smallest end-to-end tracing slice: `Morpher::parse_word_traced` mints the root `WordAnalysis` node and wires the three morpher-level `Failed(...)` reasons plus `Successful`, proving the handle threads correctly from `parse_word`'s entry to its exit without touching `pg_rules` internals. `PartialParse` needs a scenario this crate's grammar helper can't cheaply support; see `pg-parse/src/morpher.rs`'s `#[cfg(test)]` module for a direct unit test of that gate instead.
+//! The smallest end-to-end tracing slice: `ParseRun::trace` mints the root `WordAnalysis` node and wires the three morpher-level `Failed(...)` reasons plus `Successful`, proving the handle threads correctly from `parse_word`'s entry to its exit without touching `pg_rules` internals. `PartialParse` needs a scenario this crate's grammar helper can't cheaply support; see `pg-parse/src/morpher.rs`'s `#[cfg(test)]` module for a direct unit test of that gate instead.
 
 #[path = "csharp_port_common/mod.rs"]
 mod csharp_port_common;
@@ -69,7 +69,13 @@ fn traced_and_untraced_parse_agree_on_the_signature() {
     let m = Morpher::new(g.clone(), usize::MAX);
     let plain = m.parse_word("sagd");
     let sink = TreeTraceSink::new();
-    let traced = m.parse_word_traced("sagd", &ParseOptions::default(), &sink);
+    let traced = m
+        .parse_word_run(
+            "sagd",
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     assert_eq!(
         plain.signature(),
         traced.signature(),
@@ -82,7 +88,13 @@ fn trivially_valid_word_produces_a_successful_node_under_the_root() {
     let g = std::sync::Arc::new(valid_grammar());
     let m = Morpher::new(g.clone(), usize::MAX);
     let sink = TreeTraceSink::new();
-    let outcome = m.parse_word_traced("sagd", &ParseOptions::default(), &sink);
+    let outcome = m
+        .parse_word_run(
+            "sagd",
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     assert!(
         !outcome.analyses.is_empty(),
         "sanity: the grammar still parses \"sagd\""
@@ -105,7 +117,13 @@ fn obligatory_syntactic_feature_never_satisfied_is_reported() {
     let g = std::sync::Arc::new(obligatory_feature_never_satisfied_grammar());
     let m = Morpher::new(g.clone(), usize::MAX);
     let sink = TreeTraceSink::new();
-    let outcome = m.parse_word_traced("sagz", &ParseOptions::default(), &sink);
+    let outcome = m
+        .parse_word_run(
+            "sagz",
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     // The rule's own obligatory feature is never satisfiable, so this word must never validate.
     assert!(
         outcome.analyses.is_empty(),
@@ -183,7 +201,13 @@ fn g4_unapply_stratum_and_template_bookends_nest_correctly() {
     let g = std::sync::Arc::new(template_grammar());
     let m = Morpher::new(g.clone(), usize::MAX);
     let sink = TreeTraceSink::new();
-    let outcome = m.parse_word_traced("sagd", &ParseOptions::default(), &sink);
+    let outcome = m
+        .parse_word_run(
+            "sagd",
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     assert!(
         !outcome.analyses.is_empty(),
         "sanity: \"sagd\" must parse (root \"sag\" + template suffix \"+d\")"
@@ -319,7 +343,13 @@ fn g4_events_do_not_fire_when_tracing_is_off() {
     );
 
     let sink = TreeTraceSink::new();
-    let traced = m.parse_word_traced("sagd", &ParseOptions::default(), &sink);
+    let traced = m
+        .parse_word_run(
+            "sagd",
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     assert_eq!(
         untraced.signature(),
         traced.signature(),
@@ -371,7 +401,9 @@ fn g4_lexical_lookup_fires_on_the_guess_path_too() {
     let opts = ParseOptions::default()
         .with_guess_root(true)
         .with_guess_only(true);
-    let outcome = m.parse_word_traced("gag", &opts, &sink);
+    let outcome = m
+        .parse_word_run("gag", &opts, &pg_parse::ParseRun::default().trace(&sink))
+        .0;
     assert!(
         outcome.guessed && !outcome.analyses.is_empty(),
         "sanity: \"gag\" must only be reachable via the guesser (no real lexicon entry matches it)"
@@ -402,7 +434,13 @@ fn real_indonesian_word_exercises_surface_form_mismatch() {
     let m = Morpher::new(grammar.clone(), usize::MAX);
 
     let sink = TreeTraceSink::new();
-    let _outcome = m.parse_word_traced("memaca", &ParseOptions::default(), &sink);
+    let _outcome = m
+        .parse_word_run(
+            "memaca",
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     let root = sink.root().expect("analyze_word must mint a root");
     let mut reasons = Vec::new();
     let mut has_success = false;
@@ -437,8 +475,20 @@ fn rich_failure_context_preserves_parse_results_and_exact_surface_inputs() {
     let m = Morpher::new(g.clone(), usize::MAX);
     let plain = TreeTraceSink::new();
     let rich = TreeTraceSink::with_failure_context();
-    let before = m.parse_word_traced("bu", &ParseOptions::default(), &plain);
-    let after = m.parse_word_traced("bu", &ParseOptions::default(), &rich);
+    let before = m
+        .parse_word_run(
+            "bu",
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&plain),
+        )
+        .0;
+    let after = m
+        .parse_word_run(
+            "bu",
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&rich),
+        )
+        .0;
     assert!(!after.analyses.is_empty());
     assert_eq!(before.analyses, after.analyses);
     assert_eq!(before.work_steps, after.work_steps);
@@ -478,7 +528,13 @@ fn rich_obligatory_feature_failure_retains_gate_inputs() {
     let g = std::sync::Arc::new(obligatory_feature_never_satisfied_grammar());
     let m = Morpher::new(g.clone(), usize::MAX);
     let sink = TreeTraceSink::with_failure_context();
-    let outcome = m.parse_word_traced("sagz", &ParseOptions::default(), &sink);
+    let outcome = m
+        .parse_word_run(
+            "sagz",
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     assert!(outcome.analyses.is_empty());
     let mut failures = Vec::new();
     find_all_by_type(

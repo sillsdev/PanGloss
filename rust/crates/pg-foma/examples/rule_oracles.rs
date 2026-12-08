@@ -67,7 +67,13 @@ fn restricted(morpher: &Morpher, word: &str, set: &[bool]) -> ParseOutcome {
         RuleRef::Stratum(_) | RuleRef::Template(_) => true,
         RuleRef::MRule(id) => set[id.0 as usize],
     };
-    morpher.parse_word_selected(word, &ParseOptions::default(), None, Some(&filter))
+    morpher
+        .parse_word_run(
+            word,
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().select(None, Some(&filter)),
+        )
+        .0
 }
 
 /// Why the plan leaves a rule free, as far as the grammar shows it.
@@ -158,7 +164,13 @@ fn main() -> Result<(), String> {
         .filter(|word| !word.is_empty())
         .take(limit)
     {
-        let plain = morpher.parse_word_selected(word, &ParseOptions::default(), None, None);
+        let plain = morpher
+            .parse_word_run(
+                word,
+                &ParseOptions::default(),
+                &pg_parse::ParseRun::default().select(None, None),
+            )
+            .0;
         let truth = signature(&plain);
         let used: BTreeSet<u32> = plain
             .structured

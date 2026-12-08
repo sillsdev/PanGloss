@@ -202,7 +202,10 @@ fn test_33_a_shared_word_budget_carries_only_work_and_latches_between_strings() 
     let key = |o: &pg_parse::ParseOutcome| sorted(o);
     let fresh: Vec<_> = words
         .iter()
-        .map(|w| m.parse_word_selected(w, &opts, None, None))
+        .map(|w| {
+            m.parse_word_run(w, &opts, &pg_parse::ParseRun::default().select(None, None))
+                .0
+        })
         .collect();
     // One budget over every word, in order and reversed.
     for order in [
@@ -213,7 +216,15 @@ fn test_33_a_shared_word_budget_carries_only_work_and_latches_between_strings() 
         let mut total = 0usize;
         let mut done = 0usize;
         for w in &order {
-            let shared = m.parse_word_selected_with_budget(w, &opts, None, None, &budget);
+            let shared = m
+                .parse_word_run(
+                    w,
+                    &opts,
+                    &pg_parse::ParseRun::default()
+                        .select(None, None)
+                        .budget(&budget),
+                )
+                .0;
             let alone = &fresh[words.iter().position(|x| x == w).unwrap()];
             assert_eq!(
                 key(&shared),
@@ -232,8 +243,24 @@ fn test_33_a_shared_word_budget_carries_only_work_and_latches_between_strings() 
     // A budget that latches stays latched for the next string.
     let m_tight = pg_parse::Morpher::new(g.clone(), 40);
     let budget = m_tight.word_budget();
-    let first = m_tight.parse_word_selected_with_budget("kabab", &opts, None, None, &budget);
-    let second = m_tight.parse_word_selected_with_budget("kab", &opts, None, None, &budget);
+    let first = m_tight
+        .parse_word_run(
+            "kabab",
+            &opts,
+            &pg_parse::ParseRun::default()
+                .select(None, None)
+                .budget(&budget),
+        )
+        .0;
+    let second = m_tight
+        .parse_word_run(
+            "kab",
+            &opts,
+            &pg_parse::ParseRun::default()
+                .select(None, None)
+                .budget(&budget),
+        )
+        .0;
     assert!(first.capped, "the tight budget latches on the first string");
     assert!(
         second.capped && second.analyses.is_empty(),

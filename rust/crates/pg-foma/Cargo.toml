@@ -73,7 +73,7 @@ sha2.workspace = true
 # a rayon pool needs to build) aborts at runtime; that path stays the original sequential loop
 # (`#[cfg(target_arch = "wasm32")]`), mirroring `pg-parse/src/batch.rs`'s own scoped-pool pattern.
 rayon.workspace = true
-# P2 (docs/fst-plan/foma-fst-plan.md): confirm (`src/confirm.rs`) pins `Morpher::parse_word_selected`
+# P2 (docs/fst-plan/foma-fst-plan.md): confirm (`src/confirm.rs`) pins `Morpher::parse_word_run`
 # to a proposed candidate's root(s)/rules — this crate's whole propose->CONFIRM point — so pg-parse
 # is now a normal (not dev-only) dependency. Not a new wasm32 risk: pg-wasm already links pg-parse
 # directly (it IS the verifier engine pg-wasm's demo runs today), so pg-foma depending on it too adds

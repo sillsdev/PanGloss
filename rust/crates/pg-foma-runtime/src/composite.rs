@@ -679,7 +679,7 @@ impl<'g> FomaAnalyzer<'g> {
     /// first-seen order) → `confirm_all` on every surviving candidate → concatenate every match.
     /// Empty (never panics) for a word neither the proposer nor the peel can reach at all, and for
     /// a word the engine itself would only reach via `guess_root` (this crate never sets it —
-    /// `confirm_all` always calls `parse_word_selected` with `ParseOptions::default()` — so the
+    /// `confirm_all` always calls `parse_word_run` with `ParseOptions::default()` — so the
     /// result here is consistent with `Morpher::parse_word_opts(word, &ParseOptions::default())`
     /// under the SAME options).
     pub fn analyze_word(&mut self, word: &str) -> FomaOutcome {
@@ -1082,14 +1082,14 @@ impl<'g> FomaAnalyzer<'g> {
     /// **Why confirm parallelizes across words:** a tracer measured `pg_foma::confirm::confirm_batch`
     /// as the dominant cost of `analyze_word` on real corpora, and it is safe to run concurrently,
     /// one word per task: `Morpher` is `Sync` (its only interior-mutable state, an
-    /// `AnalysisScope` behind a `RefCell`, is created fresh inside `parse_word_core_selected` per
+    /// `AnalysisScope` behind a `RefCell`, is created fresh inside `parse_word_run` per
     /// call — never a shared field), `RuleCache` and `pg_fst::Fst` hold no interior mutability at
     /// all, and `pg-parse`/`pg-rules`/`pg-fst` are all `#![forbid(unsafe_code)]` — so two words'
     /// confirm calls touch no shared mutable state. This runs on a DEDICATED rayon pool (not the
     /// global default pool) with large worker stacks
     /// (`crate::emission_support::PROBE_STACK_BYTES` — same size `crate::preexpand::build_composites` and
     /// `crate::junctions::PhonologyProbe` already use, and for the same reason: the analysis
-    /// cascade `confirm_batch`'s pinned `parse_word_selected` recurses through can overflow
+    /// cascade `confirm_batch`'s pinned `parse_word_run` recurses through can overflow
     /// rayon's default 2-8MB stacks on heavy words). `wasm32-unknown-unknown` cannot spawn OS
     /// threads (a rayon pool ctor would panic there), so that target keeps the plain sequential
     /// loop instead — matching this crate's existing convention

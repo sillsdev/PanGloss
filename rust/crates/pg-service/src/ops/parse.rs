@@ -291,13 +291,13 @@ pub(crate) fn run(
         let sink = pg_rules::trace::TreeTraceSink::with_failure_context();
         let started = Instant::now();
         let stats = pg_rules::stats::StatsCollector::new(session.grammar());
-        let outcome = session.morpher().parse_word_in_budget(
-            word,
-            session.parse_options(),
-            Some(&sink),
-            Some(&stats),
-            &budget,
-        );
+        let run = pg_parse::ParseRun::default()
+            .trace(&sink)
+            .stats(&stats)
+            .budget(&budget);
+        let (outcome, _) = session
+            .morpher()
+            .parse_word_run(word, session.parse_options(), &run);
         let rows = stats.rows();
         let parse_ms = started.elapsed().as_millis() as u64;
         let rendered = rich_trace::render(
@@ -342,10 +342,14 @@ pub(crate) fn run(
     let trace = request
         .rule_trace
         .then_some(&sink as &dyn pg_rules::trace::TraceSink);
-    let outcome =
-        session
-            .morpher()
-            .parse_word_in_budget(word, opts, trace, stats.as_ref(), &budget);
+    let mut run = pg_parse::ParseRun::default().budget(&budget);
+    if let Some(trace) = trace {
+        run = run.trace(trace);
+    }
+    if let Some(stats) = stats.as_ref() {
+        run = run.stats(stats);
+    }
+    let (outcome, _) = session.morpher().parse_word_run(word, opts, &run);
     let rows = stats.as_ref().map(|s| s.rows()).unwrap_or_default();
     let rule_costs = match rule_costs {
         Some(top_n) => Some(
@@ -404,9 +408,8 @@ fn parse_readings(
 ) -> Result<ParseAnswer, ErrorBody> {
     let started = Instant::now();
     let opts = session.parse_options().with_morph_spans(morph_spans);
-    let (outcome, reports) = session
-        .morpher()
-        .parse_word_reports_in_budget(word, &opts, budget);
+    let run = pg_parse::ParseRun::default().budget(budget);
+    let (outcome, reports) = session.morpher().parse_word_run(word, &opts, &run);
     let parse_ms = started.elapsed().as_millis() as u64;
     let render_started = Instant::now();
     let (analyses, unavailable) =

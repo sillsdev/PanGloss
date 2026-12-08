@@ -1,6 +1,7 @@
 //! Tests word-validity tracing with a minimal grammar and word.
 
 use super::*;
+use pg_rules::observations::Recorder;
 use pg_rules::trace::{FailureReason, TraceType, TreeTraceSink};
 use pg_shape::ShapeBuilder;
 

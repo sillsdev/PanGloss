@@ -213,7 +213,17 @@ fn suffix_rule(grammar: &pg_grammar::model::Grammar) -> u32 {
 
 /// Words the suffix rule produces while unapplying from `word`, which parse results alone do not reveal.
 fn analysis_outputs(morpher: &Morpher, rule: u32, word: &str) -> u64 {
-    let (_, rows) = morpher.parse_word_with_stats(word, &pg_parse::ParseOptions::default());
+    let (_, rows) = {
+        let stats = morpher.stats_collector();
+        let out = morpher
+            .parse_word_run(
+                word,
+                &pg_parse::ParseOptions::default(),
+                &pg_parse::ParseRun::default().stats(&stats),
+            )
+            .0;
+        (out, stats.rows())
+    };
     rows.iter()
         .filter(|r| {
             r.kind == pg_rules::stats::ObjectKind::MorphRule

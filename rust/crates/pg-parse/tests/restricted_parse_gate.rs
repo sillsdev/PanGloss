@@ -52,13 +52,25 @@ fn a_random_selector_returns_a_subset_of_the_plain_analyses_at_no_greater_cost()
         for entry in spec.words.iter().take(WORDS_PER_FIXTURE) {
             let word = entry.word.as_str();
             let opts = ParseOptions::default();
-            let plain = morpher.parse_word_selected(word, &opts, None, None);
+            let plain = morpher
+                .parse_word_run(
+                    word,
+                    &opts,
+                    &pg_parse::ParseRun::default().select(None, None),
+                )
+                .0;
             if plain.capped {
                 continue;
             }
             words += 1;
             let all = |_: RuleRef| true;
-            let everything = morpher.parse_word_selected(word, &opts, None, Some(&all));
+            let everything = morpher
+                .parse_word_run(
+                    word,
+                    &opts,
+                    &pg_parse::ParseRun::default().select(None, Some(&all)),
+                )
+                .0;
             assert_eq!(
                 signature(&everything),
                 signature(&plain),
@@ -85,7 +97,13 @@ fn a_random_selector_returns_a_subset_of_the_plain_analyses_at_no_greater_cost()
                     RuleRef::MRule(id) => keeps(seed, id.0),
                     _ => true,
                 };
-                let narrowed = morpher.parse_word_selected(word, &opts, None, Some(&filter));
+                let narrowed = morpher
+                    .parse_word_run(
+                        word,
+                        &opts,
+                        &pg_parse::ParseRun::default().select(None, Some(&filter)),
+                    )
+                    .0;
                 if let Some(file) = dump.as_mut() {
                     writeln!(
                         file,
@@ -152,7 +170,13 @@ fn excluding_unused_rules_returns_the_plain_analyses_with_the_same_multiplicity(
         for entry in spec.words.iter().take(WORDS_PER_FIXTURE) {
             let word = entry.word.as_str();
             let opts = ParseOptions::default();
-            let plain = morpher.parse_word_selected(word, &opts, None, None);
+            let plain = morpher
+                .parse_word_run(
+                    word,
+                    &opts,
+                    &pg_parse::ParseRun::default().select(None, None),
+                )
+                .0;
             if plain.capped {
                 continue;
             }
@@ -164,7 +188,13 @@ fn excluding_unused_rules_returns_the_plain_analyses_with_the_same_multiplicity(
                 RuleRef::MRule(id) => admitted[id.0 as usize],
                 _ => true,
             };
-            let restricted = morpher.parse_word_selected(word, &opts, None, Some(&filter));
+            let restricted = morpher
+                .parse_word_run(
+                    word,
+                    &opts,
+                    &pg_parse::ParseRun::default().select(None, Some(&filter)),
+                )
+                .0;
             assert!(
                 !restricted.capped,
                 "{} {word}: restricted parse capped",

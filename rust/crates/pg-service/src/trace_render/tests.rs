@@ -61,7 +61,13 @@ fn text_render_matches_golden_string() {
     let g = std::sync::Arc::new(golden_grammar());
     let m = Morpher::new(g.clone(), usize::MAX);
     let sink = TreeTraceSink::new();
-    let outcome = m.parse_word_traced("sagd", &ParseOptions::default(), &sink);
+    let outcome = m
+        .parse_word_run(
+            "sagd",
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     assert!(
         !outcome.analyses.is_empty(),
         "sanity: \"sagd\" must still parse"
@@ -94,7 +100,13 @@ fn json_render_is_well_formed_and_carries_the_same_shape() {
     let g = std::sync::Arc::new(golden_grammar());
     let m = Morpher::new(g.clone(), usize::MAX);
     let sink = TreeTraceSink::new();
-    let _outcome = m.parse_word_traced("sagd", &ParseOptions::default(), &sink);
+    let _outcome = m
+        .parse_word_run(
+            "sagd",
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     let root = sink.root().expect("analyze_word must mint a root");
     let rendered = render_json(&g, &sink, root);
 

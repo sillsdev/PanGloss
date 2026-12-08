@@ -1,6 +1,6 @@
 use pg_featstruct::FeatureStruct;
 use pg_grammar_model::model::{MprSet, StratumId};
-use pg_parse::morpher::ParseOptions;
+use pg_parse::ParseOptions;
 use pg_parse::{AnalysisProvenance, Morpher, RootAuthority, SuppliedRoot, SuppliedRootOverlay};
 use pg_rules::stats::{ObjectKind, OverlayPhase};
 #[path = "csharp_port_common/mod.rs"]
@@ -244,7 +244,17 @@ fn supplied_roots_participate_as_compound_heads_and_non_heads() {
     // With ordinary lookup disabled, RootIndex rows come from non-head resolution.
     let mut guess_only = ParseOptions::default();
     guess_only.guess_only = true;
-    let (_, non_head_rows) = m.parse_word_with_stats("papdas", &guess_only);
+    let (_, non_head_rows) = {
+        let stats = m.stats_collector();
+        let out = m
+            .parse_word_run(
+                "papdas",
+                &guess_only,
+                &pg_parse::ParseRun::default().stats(&stats),
+            )
+            .0;
+        (out, stats.rows())
+    };
     assert!(
         non_head_rows
             .iter()

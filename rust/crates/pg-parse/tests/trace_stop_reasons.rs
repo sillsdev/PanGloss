@@ -40,7 +40,19 @@ impl Recorder for Cuts {
 
 fn observe(morpher: &Morpher, word: &str) -> (Cuts, bool) {
     let cuts = Cuts::default();
-    let (_, stopped) = morpher.parse_word_observed(word, &ParseOptions::default(), &cuts);
+    let (_, stopped) = {
+        let budget = morpher.word_budget();
+        let out = morpher
+            .parse_word_run(
+                word,
+                &ParseOptions::default(),
+                &pg_parse::ParseRun::default()
+                    .observer(&cuts)
+                    .budget(&budget),
+            )
+            .0;
+        (out, budget.work_limit_reached())
+    };
     (cuts, stopped)
 }
 
@@ -95,7 +107,19 @@ fn naming_the_failed_environment_side_costs_no_work() {
     for word in ["kib", "kibes", "kibuton"] {
         let options = ParseOptions::default();
         let ordinary = morpher.parse_word_opts(word, &options);
-        let (observed, _) = morpher.parse_word_observed(word, &options, &Cuts::default());
+        let (observed, _) = {
+            let budget = morpher.word_budget();
+            let out = morpher
+                .parse_word_run(
+                    word,
+                    &options,
+                    &pg_parse::ParseRun::default()
+                        .observer(&Cuts::default())
+                        .budget(&budget),
+                )
+                .0;
+            (out, budget.work_limit_reached())
+        };
         assert_eq!(observed.work_steps, ordinary.work_steps, "{word}");
     }
 }
@@ -129,7 +153,19 @@ fn naming_a_non_head_that_is_not_a_root_costs_no_work_and_moves_no_answer() {
         let options = ParseOptions::default();
         let ordinary = morpher.parse_word_opts(word, &options);
         let seen = NotRoot::default();
-        let (observed, _) = morpher.parse_word_observed(word, &options, &seen);
+        let (observed, _) = {
+            let budget = morpher.word_budget();
+            let out = morpher
+                .parse_word_run(
+                    word,
+                    &options,
+                    &pg_parse::ParseRun::default()
+                        .observer(&seen)
+                        .budget(&budget),
+                )
+                .0;
+            (out, budget.work_limit_reached())
+        };
         assert_eq!(observed.work_steps, ordinary.work_steps, "{word}");
         assert_eq!(observed.analyses, ordinary.analyses, "{word}");
         named += seen.0.borrow().len();

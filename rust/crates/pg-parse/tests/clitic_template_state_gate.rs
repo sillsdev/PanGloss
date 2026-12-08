@@ -6,7 +6,17 @@ use pg_grammar::model::StratumId;
 use pg_parse::{Morpher, ParseOptions};
 
 fn final_templates_skipped_in(morpher: &Morpher, word: &str, stratum: StratumId) -> u64 {
-    let (_, _, prunes) = morpher.parse_word_with_stats_and_prunes(word, &ParseOptions::default());
+    let (_, _, prunes) = {
+        let stats = morpher.stats_collector();
+        let out = morpher
+            .parse_word_run(
+                word,
+                &ParseOptions::default(),
+                &pg_parse::ParseRun::default().stats(&stats),
+            )
+            .0;
+        (out, stats.rows(), stats.prune_rows())
+    };
     prunes
         .iter()
         .filter(|row| row.stratum == stratum)

@@ -50,8 +50,17 @@ fn run(morpher: &Morpher) -> Run {
         skipped: 0,
     };
     for word in WORDS {
-        let (outcome, _, prunes) =
-            morpher.parse_word_with_stats_and_prunes(word, &ParseOptions::default());
+        let (outcome, _, prunes) = {
+            let stats = morpher.stats_collector();
+            let out = morpher
+                .parse_word_run(
+                    word,
+                    &ParseOptions::default(),
+                    &pg_parse::ParseRun::default().stats(&stats),
+                )
+                .0;
+            (out, stats.rows(), stats.prune_rows())
+        };
         let mut analyses = outcome.analyses.clone();
         analyses.sort();
         run.analyses.push(analyses);
@@ -156,9 +165,28 @@ fn a_lower_stratum_state_prunes_the_upper_strata_template_and_no_parse_changes()
     for word in ["sagdt", "sagds"] {
         let default = Morpher::new(g.clone(), usize::MAX);
         let unpruned = Morpher::new(g.clone(), usize::MAX).with_final_template_pruning(false);
-        let (a, _, prunes) =
-            default.parse_word_with_stats_and_prunes(word, &ParseOptions::default());
-        let (b, _, _) = unpruned.parse_word_with_stats_and_prunes(word, &ParseOptions::default());
+        let (a, _, prunes) = {
+            let stats = default.stats_collector();
+            let out = default
+                .parse_word_run(
+                    word,
+                    &ParseOptions::default(),
+                    &pg_parse::ParseRun::default().stats(&stats),
+                )
+                .0;
+            (out, stats.rows(), stats.prune_rows())
+        };
+        let (b, _, _) = {
+            let stats = unpruned.stats_collector();
+            let out = unpruned
+                .parse_word_run(
+                    word,
+                    &ParseOptions::default(),
+                    &pg_parse::ParseRun::default().stats(&stats),
+                )
+                .0;
+            (out, stats.rows(), stats.prune_rows())
+        };
         assert_eq!(a.analyses, b.analyses, "{word}");
         on += a.work_steps;
         off += b.work_steps;

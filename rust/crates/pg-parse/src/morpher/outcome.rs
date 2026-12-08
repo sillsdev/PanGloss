@@ -1,0 +1,249 @@
+//! What one parse returns: `ParseOutcome`, why it stopped, and the surface and signature of each reading.
+
+use super::*;
+
+/// Why a parse stopped before exhausting its search; each flag mirrors the `ParseOutcome` field of the same name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StopReasons {
+    pub capped: bool,
+    pub capture_capped: bool,
+    pub word_mem_capped: bool,
+    pub invalid_shape: bool,
+    pub timed_out: bool,
+}
+
+impl StopReasons {
+    pub const fn any(self) -> bool {
+        self.capped
+            || self.capture_capped
+            || self.word_mem_capped
+            || self.invalid_shape
+            || self.timed_out
+    }
+
+    pub const fn union(self, other: Self) -> Self {
+        Self {
+            capped: self.capped || other.capped,
+            capture_capped: self.capture_capped || other.capture_capped,
+            word_mem_capped: self.word_mem_capped || other.word_mem_capped,
+            invalid_shape: self.invalid_shape || other.invalid_shape,
+            timed_out: self.timed_out || other.timed_out,
+        }
+    }
+}
+
+impl ParseOutcome {
+    pub const fn stop_reasons(&self) -> StopReasons {
+        StopReasons {
+            capped: self.capped,
+            capture_capped: self.capture_capped,
+            word_mem_capped: self.word_mem_capped,
+            invalid_shape: self.invalid_shape,
+            timed_out: self.timed_out,
+        }
+    }
+}
+
+/// The outcome of parsing one word.
+pub struct ParseOutcome {
+    /// Best observed rejection summaries, only for words without any analysis.
+    pub partials: Vec<crate::PartialAnalysis>,
+    /// The `(morpheme-id-join, surface)` pairs, one per surviving analysis, ready for
+    /// `result_signature`. Empty = no analyses (signature `-`).
+    pub analyses: Vec<(String, String)>,
+    /// The numeric-id mirror of `analyses`: same length, same index correspondence, built from the
+    /// same `Morpher::allomorphs_in_morph_order` traversal, so the two views of the morpheme
+    /// sequence cannot drift. `pg-ffi` re-sorts both views together before encoding.
+    pub structured: Vec<WordAnalysis>,
+    /// Whether any search phase exhausted the shared work budget (partial results possible).
+    pub capped: bool,
+    /// Whether the capture-state ceiling (not the step cap) stopped the search; `capped` is also true then.
+    pub capture_capped: bool,
+    /// The per-word parser-state memory ceiling stopped the search.
+    pub word_mem_capped: bool,
+    /// The surface word did not segment (C# `InvalidShapeException` → batch status `SKIPPED`).
+    pub invalid_shape: bool,
+    /// Total work steps consumed by all search phases under the one work cap.
+    pub work_steps: usize,
+    /// Whether the independent `--word-timeout-ms` deadline fired for this word.
+    pub timed_out: bool,
+    /// True iff the guesser found these analyses: false whenever there are none, even if the guess
+    /// branch ran. That branch runs only on a total normal-lexicon miss, so one flag describes
+    /// every returned analysis and each `structured[i].guessed` mirrors it.
+    pub guessed: bool,
+    /// Diagnostic only, not part of any C# contract: synthesis candidates yielded before the
+    /// validity/match gate, across both the normal loop and the guess branch. `structured.len()`
+    /// is the accepted counterpart; 0 on both early returns, which synthesize nothing.
+    pub candidates_generated: usize,
+    /// This parse's cost counts, or `None` when the host did not turn cost measurement on.
+    pub cost: Option<pg_cost::Counts>,
+}
+
+/// Forward surfaces produced for one stored analysis, with an explicit signal when tracing could
+/// not finish every synthesis step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TracedSynthesisOutcome {
+    pub surfaces: Vec<String>,
+    pub incomplete_reason: Option<&'static str>,
+    /// Explains when normal rendering lost spelling identity or remained ambiguous.
+    pub renderer_notes: Vec<String>,
+}
+
+impl ParseOutcome {
+    /// The batch signature (`BatchCommand.BuildSignature`): sorted, `;`-joined, `-` when empty.
+    pub fn signature(&self) -> String {
+        result_signature(&self.analyses)
+    }
+}
+
+/// The no-analyses outcome: every counter/flag except `invalid_shape` is zero/false.
+pub(super) fn empty_outcome(invalid_shape: bool) -> ParseOutcome {
+    ParseOutcome {
+        partials: Vec::new(),
+        analyses: Vec::new(),
+        structured: Vec::new(),
+        capped: false,
+        capture_capped: false,
+        word_mem_capped: false,
+        invalid_shape,
+        work_steps: 0,
+        timed_out: false,
+        guessed: false,
+        candidates_generated: 0,
+        cost: None,
+    }
+}
+
+impl Morpher {
+    /// The signature's surface half, rendered against `w.stratum`'s table (never reassigned during synthesis).
+    pub(super) fn surface_of(&self, w: &Word) -> String {
+        let g = self.g.as_ref();
+        let table = &g.char_tables[g.strata[w.stratum.0 as usize].table.0 as usize];
+        surface::to_regex_display(table, &w.shape)
+    }
+
+    /// `Word.AllomorphsInMorphOrder`: distinct allomorphs in first-occurrence order; both the display string and the FFI ids project from this one traversal so they cannot disagree.
+    pub(crate) fn allomorphs_in_morph_order(&self, w: &Word) -> Vec<MorphRecord> {
+        let mut ms = w.morphs.clone();
+        ms.sort_by_key(|m| m.order);
+        let mut seen: Vec<(AllomorphId, Option<String>)> = Vec::new();
+        ms.into_iter()
+            .filter(|m| {
+                let key = (
+                    m.allomorph,
+                    pg_rules::word::runtime_id(m.runtime_root.as_deref()).map(str::to_owned),
+                );
+                if seen.contains(&key) {
+                    false
+                } else {
+                    seen.push(key);
+                    true
+                }
+            })
+            .collect()
+    }
+
+    /// The signature's morpheme half, `+`-joined; `MorphemeId::GUESSED` has no `Grammar::morphemes` row, so it resolves from the runtime root's own text instead.
+    pub(super) fn morpheme_join(&self, w: &Word) -> String {
+        let g = self.g.as_ref();
+        self.allomorphs_in_morph_order(w)
+            .into_iter()
+            .map(|m| {
+                if m.morpheme == MorphemeId::GUESSED {
+                    m.runtime_root
+                        .as_deref()
+                        .map(|root| match root {
+                            RuntimeRoot::Guessed(gr) => gr.text.clone(),
+                            RuntimeRoot::Supplied(root) => root.lexical_spelling.clone(),
+                        })
+                        .unwrap_or_default()
+                } else {
+                    g.morphemes[m.morpheme.0 as usize]
+                        .morph_id
+                        .clone()
+                        .unwrap_or_default()
+                }
+            })
+            .collect::<Vec<String>>()
+            .join("+")
+    }
+
+    /// The FFI's numeric mirror: `Self::allomorphs_in_morph_order` projected to dense ordinals rather than the `<MorphemeId>` strings `morpheme_join` prints.
+    pub(super) fn structured_analysis(&self, w: &Word, guessed: bool) -> WordAnalysis {
+        let seq = self.allomorphs_in_morph_order(w);
+        let mut morph_occurrences: Vec<crate::MorphOccurrence> = w
+            .morphs
+            .iter()
+            .map(|m| crate::MorphOccurrence {
+                allomorph_id: m.allomorph.0,
+                morpheme_id: m.morpheme.0,
+                order: m.order,
+            })
+            .collect();
+        morph_occurrences.sort_by_key(|m| m.order);
+        let morpheme_ids: Vec<u32> = seq.iter().map(|m| m.morpheme.0).collect();
+        let root_morpheme_index = seq
+            .iter()
+            .position(|m| {
+                Some(m.allomorph) == w.root_allomorph
+                    && pg_rules::word::runtime_id(m.runtime_root.as_deref()) == w.root_runtime_id()
+            })
+            .map(|i| i as i32)
+            .unwrap_or(-1);
+        let pos_id = match w.syn_fs.get(self.g.syn_features.pos) {
+            Some(FeatureValue::Symbolic(bits)) => bits.first(),
+            _ => None,
+        };
+        let supplied_root = w.root_runtime().and_then(|root| match root {
+            RuntimeRoot::Supplied(root) => Some(crate::SuppliedRoot::from_data(root)),
+            RuntimeRoot::Guessed(_) => None,
+        });
+        WordAnalysis {
+            morpheme_ids,
+            morph_occurrences,
+            root_morpheme_index,
+            pos_id,
+            syn_fs: w.syn_fs.clone(),
+            mpr: w.mpr.clone(),
+            guessed,
+            guessed_string: w
+                .morphs
+                .iter()
+                .find_map(|m| {
+                    (m.morpheme == MorphemeId::GUESSED).then(|| match m.runtime_root.as_deref() {
+                        Some(RuntimeRoot::Guessed(root)) => root.text.clone(),
+                        _ => String::new(),
+                    })
+                })
+                .filter(|text| !text.is_empty()),
+            guessed_pattern: w
+                .morphs
+                .iter()
+                .find_map(|m| match m.runtime_root.as_deref() {
+                    Some(RuntimeRoot::Guessed(root)) if m.morpheme == MorphemeId::GUESSED => {
+                        Some(crate::GuessedPattern {
+                            allomorph_id: root.pattern_allo.0,
+                            morpheme_id: self.g.entries[root.pattern_entry.0 as usize].morpheme.0,
+                        })
+                    }
+                    _ => None,
+                }),
+            provenance: match w.root_runtime() {
+                Some(RuntimeRoot::Guessed(_)) => AnalysisProvenance::Guessed,
+                Some(RuntimeRoot::Supplied(_)) => supplied_root
+                    .as_ref()
+                    .expect("supplied root was projected from the same runtime root")
+                    .provenance(),
+                None => AnalysisProvenance::Grammar,
+            },
+            supplied_root,
+            morpheme_roots: seq
+                .iter()
+                .map(|m| match m.runtime_root.as_deref() {
+                    Some(RuntimeRoot::Supplied(root)) => Some(crate::SuppliedRoot::from_data(root)),
+                    _ => None,
+                })
+                .collect(),
+        }
+    }
+}

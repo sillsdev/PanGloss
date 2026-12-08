@@ -89,7 +89,13 @@ fn run(
     let options = ParseOptions::default();
     for entry in words {
         let word = entry.word.as_str();
-        let plain = morpher.parse_word_selected(word, &options, None, None);
+        let plain = morpher
+            .parse_word_run(
+                word,
+                &options,
+                &pg_parse::ParseRun::default().select(None, None),
+            )
+            .0;
         tally.words += 1;
         tally.plain_steps += plain.work_steps as u64;
         let admitted = admission.admit(word);
@@ -98,7 +104,13 @@ fn run(
             RuleRef::Stratum(_) | RuleRef::Template(_) => true,
             RuleRef::MRule(id) => admitted[id.0 as usize],
         };
-        let narrowed = morpher.parse_word_selected(word, &options, None, Some(&filter));
+        let narrowed = morpher
+            .parse_word_run(
+                word,
+                &options,
+                &pg_parse::ParseRun::default().select(None, Some(&filter)),
+            )
+            .0;
         tally.confirm_steps += narrowed.work_steps as u64;
         if let Some(tiled) = &tiled {
             let applies = tiled.applies(&admitted, &options);

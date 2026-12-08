@@ -239,7 +239,7 @@ pub fn admission_key(analysis: &WordAnalysis) -> AdmissionKey {
 ///
 /// A confirmation-free accuracy verdict rests on one direction of the parity relation being free:
 /// the candidate's confirmed set cannot contain an identity the oracle's set lacks. The argument
-/// for that is strong — the candidate's confirm is a RESTRICTED `parse_word_selected` and the
+/// for that is strong — the candidate's confirm is a RESTRICTED `parse_word_run` and the
 /// oracle is the same engine unrestricted, so the candidate explores a subset — but it is not
 /// airtight. `pg_rules::word::WordKey`, the analysis-search dedup key, deliberately EXCLUDES the
 /// syntactic feature struct, while `AnalysisIdentity::category` is projected from it (via

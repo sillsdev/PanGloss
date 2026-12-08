@@ -26,7 +26,13 @@ fn reasons_of(word: &str) -> (Vec<String>, Vec<FailureReason>) {
     );
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let sink = TreeTraceSink::new();
-    let outcome = morpher.parse_word_traced(word, &ParseOptions::default(), &sink);
+    let outcome = morpher
+        .parse_word_run(
+            word,
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     let root = sink.root().expect("analyze_word must mint a root");
     let mut reasons = Vec::new();
     collect_reasons(&sink, root, &mut reasons);
@@ -42,7 +48,12 @@ fn a_sibling_allomorph_the_search_did_not_match_is_not_synthesized() {
     let morpher = Morpher::new(grammar.clone(), usize::MAX)
         .with_remove_redundant_deletion_unapplications(false);
     let analyses: Vec<_> = morpher
-        .parse_word_traced("bu", &ParseOptions::default(), &TreeTraceSink::new())
+        .parse_word_run(
+            "bu",
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&TreeTraceSink::new()),
+        )
+        .0
         .analyses
         .into_iter()
         .map(|(m, _)| m)
@@ -69,7 +80,17 @@ fn a_matched_allomorph_with_non_unifying_syntactic_features_is_skipped_by_lookup
             .unwrap_or_else(|e| panic!("{}: grammar failed to load: {e}", fixture.label())),
     );
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
-    let (outcome, rows) = morpher.parse_word_with_stats("takt", &ParseOptions::default());
+    let (outcome, rows) = {
+        let stats = morpher.stats_collector();
+        let out = morpher
+            .parse_word_run(
+                "takt",
+                &ParseOptions::default(),
+                &pg_parse::ParseRun::default().stats(&stats),
+            )
+            .0;
+        (out, stats.rows())
+    };
     let analyses: Vec<_> = outcome.analyses.into_iter().map(|(m, _)| m).collect();
     assert_eq!(analyses, ["TAKN+NSUF"]);
     let proposed: u64 = rows
@@ -129,7 +150,19 @@ fn rejection_observer_uses_the_same_lookup_as_the_ordinary_parser() {
     let parser = Morpher::new(grammar.clone(), usize::MAX);
     let options = ParseOptions::default();
     let witness = RejectedRoot(std::cell::Cell::new(0));
-    let (observed, stopped) = parser.parse_word_observed("takt", &options, &witness);
+    let (observed, stopped) = {
+        let budget = parser.word_budget();
+        let out = parser
+            .parse_word_run(
+                "takt",
+                &options,
+                &pg_parse::ParseRun::default()
+                    .observer(&witness)
+                    .budget(&budget),
+            )
+            .0;
+        (out, budget.work_limit_reached())
+    };
     let ordinary = parser.parse_word_opts("takt", &options);
     assert!(!stopped);
     assert_eq!(witness.0.get(), 1);

@@ -1,4 +1,4 @@
-//! `parse_word_morph_spans`: each parse reading's per-morph surface spans, on conformance fixtures and against `generate`'s.
+//! `ParseOptions::morph_spans` through `parse_word_run`: each parse reading's per-morph surface spans, on conformance fixtures and against `generate`'s.
 
 use std::collections::HashSet;
 
@@ -209,7 +209,7 @@ fn readings_with(
 ) -> Vec<Reading> {
     let morpher = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default().with_morph_spans(true);
-    let (outcome, reports) = morpher.parse_word_reports(word, &opts);
+    let (outcome, reports) = morpher.parse_word_run(word, &opts, &pg_parse::ParseRun::default());
     let spans = reports.spans;
     assert_eq!(
         spans.len(),
@@ -391,7 +391,8 @@ fn a_fieldworks_circumfix_gives_each_half_its_own_run() {
     let opts = ParseOptions::default().with_morph_spans(true);
     let mut halves = 0;
     for word in ["tagaka", "tagaki", "togaka", "togaki"] {
-        let (outcome, reports) = morpher.parse_word_reports(word, &opts);
+        let (outcome, reports) =
+            morpher.parse_word_run(word, &opts, &pg_parse::ParseRun::default());
         let spans = reports.spans;
         assert!(!outcome.structured.is_empty(), "{word} parses");
         for (analysis, spans) in outcome.structured.iter().zip(spans) {
@@ -428,7 +429,7 @@ fn a_guessed_root_gets_the_surface_it_guessed() {
     let opts = ParseOptions::default()
         .with_guess_root(true)
         .with_morph_spans(true);
-    let (outcome, reports) = morpher.parse_word_reports("gag", &opts);
+    let (outcome, reports) = morpher.parse_word_run("gag", &opts, &pg_parse::ParseRun::default());
     let spans = reports.spans;
     assert!(outcome.guessed && !outcome.structured.is_empty());
     assert_eq!(spans.len(), outcome.structured.len());
@@ -445,7 +446,11 @@ fn a_guessed_root_gets_the_surface_it_guessed() {
 fn spans_are_not_tracked_unless_asked() {
     let g = load(("edge-cases", "mpr-gated-exception"));
     let morpher = Morpher::new(g.clone(), usize::MAX);
-    let (outcome, reports) = morpher.parse_word_reports("mentanukam", &ParseOptions::default());
+    let (outcome, reports) = morpher.parse_word_run(
+        "mentanukam",
+        &ParseOptions::default(),
+        &pg_parse::ParseRun::default(),
+    );
     let spans = reports.spans;
     assert!(!outcome.structured.is_empty());
     assert!(spans.is_empty());

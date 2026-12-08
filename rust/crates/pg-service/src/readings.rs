@@ -1,7 +1,8 @@
 //! A parse's readings as the wire writes them: `batch --analyses` rows and the service's `analyses` share this code.
 
 use pg_grammar::model::Grammar;
-use pg_parse::morpher::{ParseSpans, ReadingReports, SegmentSpan, SpanReason, StepRule};
+use pg_parse::morpher::options::ReadingReports;
+use pg_parse::morpher::{ParseSpans, SegmentSpan, SpanReason, StepRule};
 use pg_parse::{project_parse_analysis, ParseAnalysis, ParseOutcome};
 use serde::Serialize;
 use serde_json::{json, Value};

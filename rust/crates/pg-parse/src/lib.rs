@@ -31,9 +31,10 @@ pub mod why_not;
 pub use batch::{hc_parse_batch, BatchWordOutcome};
 pub use engine_config::EngineConfig;
 pub use identity::{AnalysisIdentity, IdentityError, MorphemeKey, IDENTITY_PROFILE};
+pub use morpher::options::{ParseOptions, ParseRun};
+pub use morpher::outcome::{ParseOutcome, StopReasons, TracedSynthesisOutcome};
 pub use morpher::{
-    GenMorpheme, GenerateWordsOutcome, GenerateWordsStopReason, Morpher, ParseOptions,
-    ParseOutcome, StopReasons, SynthesisBudget, TracedSynthesisOutcome,
+    GenMorpheme, GenerateWordsOutcome, GenerateWordsStopReason, Morpher, SynthesisBudget,
 };
 pub use overlay::{RootAuthority, SuppliedRoot, SuppliedRootOverlay};
 pub use parse_morph::{

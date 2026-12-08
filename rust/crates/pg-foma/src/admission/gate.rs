@@ -279,13 +279,25 @@ pub fn restricted_parse(
         RuleRef::Stratum(_) | RuleRef::Template(_) => true,
         RuleRef::MRule(id) => admitted[id.0 as usize],
     };
-    morpher.parse_word_selected(word, options, None, Some(&filter))
+    morpher
+        .parse_word_run(
+            word,
+            options,
+            &pg_parse::ParseRun::default().select(None, Some(&filter)),
+        )
+        .0
 }
 
 /// The outcome of a word known to have no analysis: segmentation runs, no stratum does.
 fn no_analysis(morpher: &Morpher, word: &str, options: &ParseOptions) -> ParseOutcome {
     let none = |rule: RuleRef| !matches!(rule, RuleRef::Stratum(_));
-    morpher.parse_word_selected(word, options, None, Some(&none))
+    morpher
+        .parse_word_run(
+            word,
+            options,
+            &pg_parse::ParseRun::default().select(None, Some(&none)),
+        )
+        .0
 }
 
 /// A parse's cost in parser work: the measured cost (work, bytes and allocator calls) when the pg-cost meter ran.

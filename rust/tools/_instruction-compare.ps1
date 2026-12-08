@@ -193,8 +193,8 @@ function Get-LoadRatioProblem {
 }
 
 function Get-CallgrindParseArguments {
-    # parse_word_core_spans is the body every parse path runs and is too large to inline; the thin parse_word_opts wrapper is inlined by fat LTO, so toggling on it collects nothing.
-    return @('--collect-atstart=no', '--toggle-collect=*parse_word_core_spans*')
+    # parse_word_run is the body every parse path runs and is too large to inline; the thin parse_word_opts wrapper is inlined by fat LTO, so toggling on it collects nothing.
+    return @('--collect-atstart=no', '--toggle-collect=*parse_word_run*')
 }
 
 function Get-CallgrindTotal {

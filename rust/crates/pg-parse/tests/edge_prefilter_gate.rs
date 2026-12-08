@@ -83,8 +83,16 @@ fn the_prefilter_keeps_every_analysis_and_trace_and_saves_matcher_work() {
         steps_off += b.work_steps;
 
         let (sink_on, sink_off) = (TreeTraceSink::new(), TreeTraceSink::new());
-        on.parse_word_traced(word, &ParseOptions::default(), &sink_on);
-        off.parse_word_traced(word, &ParseOptions::default(), &sink_off);
+        let _ = on.parse_word_run(
+            word,
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink_on),
+        );
+        let _ = off.parse_word_run(
+            word,
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink_off),
+        );
         assert_eq!(
             events(&sink_on),
             events(&sink_off),
