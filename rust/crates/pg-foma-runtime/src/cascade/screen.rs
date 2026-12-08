@@ -25,8 +25,8 @@
 //!
 //! # Identical layers
 //!
-//! The copies of an unordered stratum are adjacent layers with equal tables. Over such a block the
-//! pre-image step is a deterministic function of the automaton, so the first automaton that repeats
+//! The copies of an unordered stratum are adjacent layers with equal tables, or a short unit of
+//! layers that repeats. Over such a block the unit's pre-image is a deterministic function of the automaton, so the first automaton that repeats
 //! (a fixpoint, or a cycle of period `p`) fixes every later one: the remaining copies are skipped and
 //! the block's result is the stored automaton at the right phase. The automata seen in the block are
 //! compared by full equality (a hash only finds candidates), are kept for one word and dropped at its
@@ -46,6 +46,9 @@ use super::layer::{Layer, LayerScratch, ReduceMutation, Token, TokenNfa};
 mod tests;
 
 const EPS: u32 = u32::MAX;
+
+/// The longest run of layers tried as one repeating unit.
+const MAX_UNIT: usize = 4;
 
 /// Why the screen could not decide a word. [`ScreenReason::code`] is the stable code for
 /// `undecided(reason)`.
@@ -448,18 +451,49 @@ impl Screen {
         let mut a = TokenNfa::word(word);
         let mut k = self.ids.len() - 1;
         while k >= 1 {
-            let id = self.ids[k];
-            let mut len = 1;
-            while k > len && self.ids[k - len] == id {
-                len += 1;
-            }
-            a = self.block(id, a, len, steps)?;
+            let (unit, reps) = self.repeat_at(k);
+            let from = k - unit * reps;
+            let layers: Vec<usize> = (from + 1..=k)
+                .rev()
+                .take(unit)
+                .map(|j| self.ids[j])
+                .collect();
+            a = self.block(&layers, a, reps, steps)?;
             if a.is_empty() {
                 return Ok(false);
             }
-            k -= len;
+            k = from;
         }
         Ok(top_writes_into(&self.tables[self.ids[0]], &a))
+    }
+
+    fn unit_step(
+        &mut self,
+        unit: &[usize],
+        mut a: TokenNfa,
+        steps: &mut u64,
+    ) -> Result<TokenNfa, Stop> {
+        for &id in unit {
+            a = self.step(id, &a, steps)?;
+        }
+        Ok(a)
+    }
+
+    /// The repeating unit (at most `MAX_UNIT` layers) that ends at layer `k` and covers the most layers.
+    fn repeat_at(&self, k: usize) -> (usize, usize) {
+        let mut best = (1, 1);
+        for unit in 1..=MAX_UNIT.min(k) {
+            let mut reps = 1;
+            while k >= (reps + 1) * unit
+                && (0..unit).all(|j| self.ids[k - j] == self.ids[k - j - reps * unit])
+            {
+                reps += 1;
+            }
+            if reps > 1 && unit * reps > best.0 * best.1 {
+                best = (unit, reps);
+            }
+        }
+        best
     }
 
     fn step(&mut self, id: usize, a: &TokenNfa, steps: &mut u64) -> Result<TokenNfa, Stop> {
@@ -479,16 +513,16 @@ impl Screen {
         Ok(next)
     }
 
-    /// `len` layers of table `id` applied to `a`, cut short at the first repeated automaton.
+    /// The layers `unit` (bottom to top) applied `len` times to `a`, cut short at the first repeated automaton.
     fn block(
         &mut self,
-        id: usize,
+        unit: &[usize],
         a: TokenNfa,
         len: usize,
         steps: &mut u64,
     ) -> Result<TokenNfa, Stop> {
         if len == 1 {
-            return self.step(id, &a, steps);
+            return self.unit_step(unit, a, steps);
         }
         let mut bytes = self.stats.table_bytes + a.bytes();
         let mut index: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
@@ -496,7 +530,7 @@ impl Screen {
         let mut seen: Vec<TokenNfa> = vec![a];
         loop {
             let t = seen.len();
-            let next = self.step(id, &seen[t - 1], steps)?;
+            let next = self.unit_step(unit, seen[t - 1].clone(), steps)?;
             if next.is_empty() || t == len {
                 return Ok(next);
             }
