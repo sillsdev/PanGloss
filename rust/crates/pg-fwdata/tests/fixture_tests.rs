@@ -101,6 +101,78 @@ fn compound_side_attachment_does_not_claim_an_unselected_msa_object() {
         .any(|rule| { rule.guid() == "00000000-0000-0000-0000-000000000071" }));
 }
 
+/// A compound rule's member MSA carrying inflection features (`MsFeatures`): the form the rule states for the member (#939). `HCLoader` ignores the field; PanGloss reads it into the member requirement.
+#[test]
+fn compound_member_msa_inflection_features_are_imported() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut source = fixture_source();
+    let morph_data_header = r#"<rt class="MoMorphData" guid="00000000-0000-0000-0000-000000000003" ownerguid="00000000-0000-0000-0000-000000000001">"#;
+    let start = source.find(morph_data_header).expect("MoMorphData record");
+    let end = start + source[start..].find("</rt>").unwrap() + "</rt>".len();
+    source.insert_str(
+        end - "</rt>".len(),
+        "\n<CompoundRules>\n<objsur guid=\"00000000-0000-0000-0000-000000000071\" t=\"o\" />\n</CompoundRules>",
+    );
+    let compound_records = r#"
+<rt class="MoEndoCompound" guid="00000000-0000-0000-0000-000000000071" ownerguid="00000000-0000-0000-0000-000000000003">
+<Disabled val="False" />
+<HeadLast val="True" />
+<LeftMsa>
+<objsur guid="00000000-0000-0000-0000-000000000072" t="o" />
+</LeftMsa>
+</rt>
+<rt class="MoStemMsa" guid="00000000-0000-0000-0000-000000000072" ownerguid="00000000-0000-0000-0000-000000000071">
+<MsFeatures>
+<objsur guid="00000000-0000-0000-0000-000000000073" t="o" />
+</MsFeatures>
+<PartOfSpeech>
+<objsur guid="00000000-0000-0000-0000-00000000000b" t="r" />
+</PartOfSpeech>
+</rt>
+<rt class="FsFeatStruc" guid="00000000-0000-0000-0000-000000000073" ownerguid="00000000-0000-0000-0000-000000000072">
+<FeatureSpecs>
+<objsur guid="00000000-0000-0000-0000-000000000074" t="o" />
+</FeatureSpecs>
+</rt>
+<rt class="FsClosedValue" guid="00000000-0000-0000-0000-000000000074" ownerguid="00000000-0000-0000-0000-000000000073">
+<Feature>
+<objsur guid="00000000-0000-0000-0000-000000000007" t="r" />
+</Feature>
+<Value>
+<objsur guid="00000000-0000-0000-0000-000000000009" t="r" />
+</Value>
+</rt>
+"#;
+    source = source.replacen(
+        "</languageproject>",
+        &format!("{compound_records}</languageproject>"),
+        1,
+    );
+    let path = dir.path().join("compound-member-features.fwdata");
+    std::fs::write(&path, source).unwrap();
+
+    let (snapshot, _) = pg_fwdata::import_file(&path).expect("imports");
+    let rule = snapshot
+        .morphology
+        .compound_rules
+        .iter()
+        .find(|r| r.guid() == "00000000-0000-0000-0000-000000000071")
+        .expect("the compound rule");
+    let pg_snapshot::morphology::CompoundRule::Endocentric { left, right, .. } = rule else {
+        panic!("endocentric");
+    };
+    let features = left
+        .features
+        .as_ref()
+        .expect("the member's stated features");
+    assert_eq!(features.values.len(), 1);
+    assert_eq!(
+        features.values[0].feature,
+        "00000000-0000-0000-0000-000000000007"
+    );
+    assert!(right.features.is_none(), "an absent MSA states nothing");
+}
+
 fn parser_parameters_variant(dir: &Path, replacement: &str) -> PathBuf {
     let source = fixture_source();
     let opening = "<ParserParameters>";

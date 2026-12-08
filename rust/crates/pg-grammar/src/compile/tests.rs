@@ -7300,6 +7300,124 @@ fn endocentric_rule(guid: &str, name: &str) -> CompoundRule {
     }
 }
 
+// --- a compound rule states the form of a member (#939, divergence 142) ---------------------------
+
+/// The fixture with a morphosyntactic number feature and an endocentric rule whose left member states `sg` (or nothing).
+fn rule_stating_member_number(stated: bool) -> (Snapshot, String) {
+    let (mut snapshot, _f) = fixture();
+    snapshot.morphology.parser_parameters.no_default_compounding = true;
+    let number_guid = "feat-number".to_string();
+    let sg_guid = "val-sg".to_string();
+    snapshot.feature_systems.morphosyntactic = FeatureSystem {
+        closed_features: vec![ClosedFeature {
+            guid: number_guid.clone(),
+            name: "Number".to_string(),
+            abbreviation: "num".to_string(),
+            values: vec![FeatureValueSymbol {
+                guid: sg_guid.clone(),
+                name: "singular".to_string(),
+                abbreviation: "sg".to_string(),
+            }],
+        }],
+        complex_features: Vec::new(),
+    };
+    let mut rule = endocentric_rule("cr-stated", "Stated");
+    if let CompoundRule::Endocentric {
+        left, head_last, ..
+    } = &mut rule
+    {
+        *head_last = true;
+        left.features = stated.then(|| FeatureStructure {
+            values: vec![FeatureValue {
+                feature: number_guid.clone(),
+                value: FeatureValueKind::Closed { value: sg_guid },
+            }],
+        });
+    }
+    snapshot.morphology.compound_rules.push(rule);
+    (snapshot, number_guid)
+}
+
+fn compound_non_head_required(grammar: &crate::model::Grammar) -> pg_featstruct::FeatureStruct {
+    grammar
+        .mrules
+        .iter()
+        .find_map(|r| match r {
+            MorphRuleDef::Compounding(def) => Some(def),
+            _ => None,
+        })
+        .map(|def| {
+            grammar
+                .fs_interner
+                .get(def.non_head_required_syn_fs)
+                .clone()
+        })
+        .expect("the compound rule compiles")
+}
+
+/// The member's stated features reach the rule's required structure (the one a non-head's stem name answers to); a member that states nothing leaves it as it was.
+#[test]
+fn a_member_that_states_features_carries_them_into_the_required_structure() {
+    let (stated, _) = rule_stating_member_number(true);
+    let (silent, _) = rule_stating_member_number(false);
+    let (grammar_stated, warnings) = compile_project(&stated).expect("compiles");
+    assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+    let (grammar_silent, _) = compile_project(&silent).expect("compiles");
+    assert_ne!(
+        compound_non_head_required(&grammar_stated),
+        compound_non_head_required(&grammar_silent),
+        "the stated number must show in the left member's required structure"
+    );
+}
+
+/// The member features survive the snapshot's JSON, are omitted when empty, and an unknown feature guid is reported.
+#[test]
+fn member_features_round_trip_and_are_validated() {
+    let (stated, number_guid) = rule_stating_member_number(true);
+    let json = stated.to_json();
+    assert!(json.contains(&number_guid));
+    let back = Snapshot::from_json(&json).expect("round trips");
+    assert_eq!(
+        back.morphology.compound_rules,
+        stated.morphology.compound_rules
+    );
+    let (silent, _) = rule_stating_member_number(false);
+    assert!(!silent.to_json().contains("\"features\":null"));
+    assert!(pg_snapshot::validate::validate(&stated).is_empty());
+
+    let (mut broken, _) = rule_stating_member_number(true);
+    if let CompoundRule::Endocentric { left, .. } = &mut broken.morphology.compound_rules[0] {
+        left.features.as_mut().unwrap().values[0].feature = "feat-unknown".to_string();
+    }
+    let warnings = pg_snapshot::validate::validate(&broken);
+    assert!(
+        warnings
+            .iter()
+            .any(|w| format!("{w:?}").contains("MsFeatures")),
+        "{warnings:?}"
+    );
+}
+
+/// hc.dll carries a stated member form only as `NonHeadRequiredHeadFeatures`, which gates the rule and does not pick the stem, so the export would parse differently; it refuses by name.
+#[test]
+fn a_rule_stating_member_features_is_refused_by_the_hc_xml_export() {
+    let (stated, _) = rule_stating_member_number(true);
+    let refusal = super::export_hc_xml(&stated).expect_err("refused");
+    assert!(
+        refusal
+            .refusals
+            .iter()
+            .any(|r| r.code == "compound_member_features_unsupported"),
+        "{refusal}"
+    );
+    let (silent, _) = rule_stating_member_number(false);
+    let refusal = super::export_hc_xml(&silent).expect_err("compound rules are refused");
+    assert!(refusal
+        .refusals
+        .iter()
+        .all(|r| r.code != "compound_member_features_unsupported"));
+}
+
 fn compound_keys_for(output: &CompileOutput, rule_guid: &str) -> Vec<String> {
     let prefix = format!("compound_rule:endo#{rule_guid}@");
     output

@@ -36,6 +36,7 @@ pub const REFUSAL_CODES: &[&str] = &[
     "alpha_variables_unsupported",
     "boundary_without_grapheme",
     "complex_features_unsupported",
+    "compound_member_features_unsupported",
     "compound_rules_unsupported",
     "context_boundary_unknown",
     "context_class_unknown",
