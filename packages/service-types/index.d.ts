@@ -25,6 +25,11 @@ export type Request =
        */
       id: string;
       /**
+       * Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except
+       * `cancel` takes them.
+       */
+      limits?: Limits | null;
+      /**
        * With `analyses`, add each reading's `morphSpans` (null where no sound span exists, with a typed reason per morph).
        */
       morphSpans?: boolean;
@@ -67,6 +72,11 @@ export type Request =
        */
       id: string;
       /**
+       * Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except
+       * `cancel` takes them.
+       */
+      limits?: Limits | null;
+      /**
        * Most allomorph choices tried, 1 to 1000000; default 10000.
        */
       maxSeeds?: number | null;
@@ -74,10 +84,6 @@ export type Request =
        * Most trace nodes kept across every seed, 1 to 5000000; default 50000.
        */
       maxTraceSteps?: number | null;
-      /**
-       * Lowers the generation cap for this request, 1 to the server's.
-       */
-      maxWork?: number | null;
       op: "generate";
       /**
        * The `generate --request` v1 object (`docs/generation.md`); a root or stem morpheme may carry `formGuid` to run
@@ -95,10 +101,6 @@ export type Request =
        * Record each surface's rule steps. Default false.
        */
       trace?: boolean;
-      /**
-       * Wall-clock deadline for this request in milliseconds.
-       */
-      wordTimeoutMs?: number | null;
     }
   | {
       /**
@@ -106,19 +108,16 @@ export type Request =
        */
       id: string;
       /**
-       * Matcher work units, one per class and per feature value listed; lowers the server's cap for this request.
+       * Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except
+       * `cancel` takes them.
        */
-      maxWork?: number | null;
+      limits?: Limits | null;
       op: "inventory";
       /**
        * The contract version the caller was written against. Absent means current; greater than the server's is
        * `unsupported_version`.
        */
       schemaVersion?: number | null;
-      /**
-       * Wall-clock deadline in milliseconds; 0 takes the server's.
-       */
-      wordTimeoutMs?: number | null;
     }
   | {
       /**
@@ -134,6 +133,11 @@ export type Request =
        */
       id: string;
       /**
+       * Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except
+       * `cancel` takes them.
+       */
+      limits?: Limits | null;
+      /**
        * Most spans kept for one word, 1 to 100000; default 1000.
        */
       maxMatchesPerWord?: number | null;
@@ -141,10 +145,6 @@ export type Request =
        * Most words one request may carry, 1 to 1000000; default 100000.
        */
       maxWords?: number | null;
-      /**
-       * Matcher work units per word; lowers the server's cap for this request.
-       */
-      maxWork?: number | null;
       op: "match";
       /**
        * HermitCrab pattern text, at most 4096 bytes, with natural classes in brackets.
@@ -159,10 +159,6 @@ export type Request =
        * `engine` (default) or `identity`.
        */
       segmentTest?: SegmentTest | null;
-      /**
-       * Wall-clock deadline per word in milliseconds; 0 takes the server's.
-       */
-      wordTimeoutMs?: number | null;
       /**
        * The words, in the order the answer returns them.
        */
@@ -182,9 +178,10 @@ export type Request =
        */
       id: string;
       /**
-       * Work units (one allomorph against one subrule each); lowers the server's cap for this request.
+       * Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except
+       * `cancel` takes them.
        */
-      maxWork?: number | null;
+      limits?: Limits | null;
       morpheme: MorphemeRef;
       op: "effects";
       /**
@@ -196,10 +193,6 @@ export type Request =
        * `unsupported_version`.
        */
       schemaVersion?: number | null;
-      /**
-       * Wall-clock deadline for the scan in milliseconds; 0 takes the server's.
-       */
-      wordTimeoutMs?: number | null;
     }
   | {
       /**
@@ -214,6 +207,11 @@ export type Request =
        * A writing system tag of the project; absent means the default vernacular one. Not with `words`, whose spans carry theirs.
        */
       lang?: string | null;
+      /**
+       * Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except
+       * `cancel` takes them.
+       */
+      limits?: Limits | null;
       mode: SegmentMode;
       /**
        * Sorted `[decodedIndex, rawOffset]` or `[decodedIndex, rawOffset, skippedBefore]` checkpoints; with it the answer's offsets are raw, without it decoded.
@@ -233,6 +231,27 @@ export type Request =
        * The decoded text, at most 1,048,576 UTF-8 bytes.
        */
       text?: string | null;
+    }
+  | {
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except
+       * `cancel` takes them.
+       */
+      limits?: Limits | null;
+      op: "cancel";
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * The `id` of the request to stop. A request that has not started yet is stopped as it starts.
+       */
+      target: string;
     };
 /**
  * How a segment is tested against a pattern.
@@ -291,23 +310,33 @@ export type Answer1 =
     })
   | (SegmentAnswer & {
       op: "segment";
+    })
+  | (CancelAnswer & {
+      op: "cancel";
     });
 /**
  * The `status` of a parse. Timeout counts are wall-clock dependent, so a `TIMEOUT` word is not reproducible.
  */
 export type ParseStatus = "ok" | "CAP" | "MEMCAP" | "TIMEOUT" | "SKIPPED" | "CANCELLED";
 /**
+ * Why an op returned before it finished. An answer that carries one is a `result` with `complete: false`
+ * (a parse says it as `status`), never an `error`. The wire codes are stable: a code is never renamed or re-meant,
+ * and `docs/formats/serve-protocol.md` lists them.
+ */
+export type StopReason =
+  | "work_limit"
+  | "deadline"
+  | "memory_limit"
+  | "cancelled"
+  | "match_cap"
+  | "total_match_cap"
+  | "seed_product_exceeds_budget"
+  | "trace_limit"
+  | "seed_limit";
+/**
  * What a natural class lists.
  */
 export type ClassKind = "segment" | "feature";
-/**
- * Why a listing stopped early.
- */
-export type InventoryStop = "work_limit" | "deadline";
-/**
- * Why a word or the request stopped before every match was listed.
- */
-export type MatchStop = ("work_limit" | "deadline") | "match_cap" | "total_match_cap";
 /**
  * Why a word has no segmentation.
  */
@@ -321,9 +350,9 @@ export type WordStatus = "ok" | "unsegmentable" | "incomplete";
  */
 export type MayApply = "unknown" | "notOnForm";
 /**
- * Why a scan stopped early.
+ * What became of a `cancel`.
  */
-export type EffectsStop = "work_limit" | "deadline";
+export type CancelState = "running" | "pending" | "finished";
 /**
  * The closed set of error codes; one table with `docs/formats/error.md`. Adding a code is additive.
  */
@@ -433,8 +462,9 @@ export interface GrammarIdParts {
   writingSystems: string;
 }
 /**
- * Per-word bounds. On a [`Session`](crate::Session) they are the ceilings the adapter's flags set; every field is
- * optional and absent means that bound is off.
+ * Per-word bounds. On a [`Session`](crate::Session) they are the ceilings the adapter's flags set; on a request they
+ * narrow those ceilings for that request. Every field is optional; absent means that bound is off (a session) or
+ * unchanged (a request).
  */
 export interface Limits {
   /**
@@ -446,7 +476,7 @@ export interface Limits {
    */
   timeMs?: number | null;
   /**
-   * Parser work steps per word.
+   * Work steps per word.
    */
   workSteps?: number | null;
 }
@@ -578,6 +608,11 @@ export interface ParseAnswer {
   };
   status: ParseStatus;
   /**
+   * Why the search stopped early; absent for a word that finished or was not searched. The code of a `status`
+   * other than `ok` and `SKIPPED`.
+   */
+  stopReason?: StopReason | null;
+  /**
    * Phase timings, present only when the server was started with `--timing`.
    */
   timing?: ParseTiming | null;
@@ -611,7 +646,7 @@ export interface GenerateAnswer {
   /**
    * One of `stopReasons` in the capability document, when `complete` is false.
    */
-  stopReason?: string | null;
+  stopReason?: StopReason | null;
   traceSteps: number;
   workUnits: number;
 }
@@ -703,7 +738,7 @@ export interface InventoryAnswer {
   classes: ClassEntry[];
   complete: boolean;
   features: FeatureEntry[];
-  stopReason?: InventoryStop | null;
+  stopReason?: StopReason | null;
 }
 /**
  * One natural class.
@@ -734,7 +769,7 @@ export interface MatchAnswer {
   boundaryMarker?: string | null;
   boundaryMarkers: string[];
   complete: boolean;
-  stopReason?: MatchStop | null;
+  stopReason?: StopReason | null;
   words: WordMatches[];
 }
 /**
@@ -752,7 +787,7 @@ export interface WordMatches {
   /**
    * Why an `incomplete` word stopped.
    */
-  stop?: MatchStop | null;
+  stop?: StopReason | null;
   word: string;
 }
 /**
@@ -814,7 +849,7 @@ export interface EffectsAnswer {
    * True when the scan stopped, so `effects` lists only the rules reached.
    */
   partial: boolean;
-  stopReason?: EffectsStop | null;
+  stopReason?: StopReason | null;
 }
 /**
  * One allomorph of the morpheme.
@@ -950,6 +985,16 @@ export interface Word {
    * The word as it is in the decoded text, not normalized.
    */
   text: string;
+}
+/**
+ * The answer to `cancel`.
+ */
+export interface CancelAnswer {
+  /**
+   * Whether the target was running, not started or already answered.
+   */
+  state: CancelState;
+  target: string;
 }
 /**
  * A refusal or a failure. A stopped but honest run is a `result`, never this.

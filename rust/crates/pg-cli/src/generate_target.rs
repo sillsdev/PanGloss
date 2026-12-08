@@ -42,11 +42,19 @@ fn row_options(
     for key in ["id", "op"].into_iter().chain(BATCH_ONLY_FIELDS) {
         shared.remove(key);
     }
+    let limits: Option<pg_service::Limits> = match shared.remove("limits") {
+        None => None,
+        Some(value) => {
+            Some(serde_json::from_value(value).map_err(|e| bad(format!("\"limits\": {e}")))?)
+        }
+    };
+    let bounds = pg_service::ops::generate::batch_bounds(limits.as_ref())
+        .map_err(|e| (e.code.wire(), e.message))?;
     let request: GenerateRequest =
         serde_json::from_value(Value::Object(shared)).map_err(|e| bad(e.to_string()))?;
     request.validate().map_err(bad)?;
     let mut options = request
-        .options(default_attested)
+        .options(default_attested, &bounds)
         .map_err(|e| (e.code.wire(), e.message))?;
     options.max_work_per_combo = match object.get("maxWorkPerCombo") {
         None => None,
@@ -460,12 +468,17 @@ fn run(
                     max_seeds: options.max_seeds,
                     max_trace_nodes: options.trace.then_some(options.max_trace_steps),
                 };
-                morpher.generate_words_traced_filtered(
+                morpher.generate_words_traced_bounded(
                     resolved.root,
                     &resolved.others,
                     pg_featstruct::FeatureStruct::EMPTY,
                     &limits,
                     &resolved.filter,
+                    &pg_parse::bounded::RunBounds {
+                        word_mem_cap: options.word_mem_cap,
+                        cancel: options.cancel.clone(),
+                        ..Default::default()
+                    },
                 )
             };
             remaining = remaining.saturating_sub(outcome.work_units);

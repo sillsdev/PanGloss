@@ -24,23 +24,16 @@ use pg_rules::shape_feat::segment_with_features_load as segment_with_features;
 use pg_snapshot::FwClass;
 use serde_json::{json, Value};
 
+use crate::bounds::{Bounds, DEFAULT_MAX_WORK, DEFAULT_WORD_TIMEOUT_MS, MAX_WORD_TIMEOUT_MS};
 use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
-use crate::ops::budget::{
-    request_budget, DEFAULT_MAX_WORK, DEFAULT_WORD_TIMEOUT_MS, MAX_WORD_TIMEOUT_MS,
-};
 use crate::ops::generate;
 use crate::session::Session;
+use crate::stop::StopReason;
 
 const VERSION: u32 = 1;
 const ROOTS_PER_ENVIRONMENT_MAX: usize = 50;
 const DEFAULT_ROOTS_PER_ENVIRONMENT: usize = 3;
-const REQUEST_FIELDS: [&str; 5] = [
-    "morpheme",
-    "edges",
-    "rootsPerEnvironment",
-    "maxWork",
-    "wordTimeoutMs",
-];
+const REQUEST_FIELDS: [&str; 3] = ["morpheme", "edges", "rootsPerEnvironment"];
 const ERROR_CODES: [&str; 6] = [
     "bad_request",
     "form_not_segmentable",
@@ -49,7 +42,11 @@ const ERROR_CODES: [&str; 6] = [
     "authored_identity_unavailable",
     "internal",
 ];
-const STOP_REASONS: [&str; 2] = ["work_limit", "deadline"];
+const STOP_REASONS: [StopReason; 3] = [
+    StopReason::WorkLimit,
+    StopReason::Deadline,
+    StopReason::Cancelled,
+];
 const MAY_APPLY: [&str; 2] = ["unknown", "notOnForm"];
 /// The `reason` of a `notOnForm` verdict. It is a code, and `notOnForm` is never a claim that the rule cannot change the form.
 const NO_LHS_MATCH: &str = "no_lhs_match";
@@ -135,7 +132,7 @@ pub fn describe() -> Value {
         "request": REQUEST_FIELDS,
         "edges": EDGES,
         "errors": ERROR_CODES,
-        "stopReasons": STOP_REASONS,
+        "stopReasons": StopReason::codes(&STOP_REASONS),
         "mayApply": MAY_APPLY,
         "reasons": REASONS,
         "listedRuleReasons": "the loader's own text for a rule that is not compiled or disabled",
@@ -186,12 +183,6 @@ pub struct EffectsRequest {
     /// Echoed in `limits` and used for nothing else yet; 1 to 50, default 3.
     #[serde(default)]
     pub roots_per_environment: Option<u64>,
-    /// Work units (one allomorph against one subrule each); lowers the server's cap for this request.
-    #[serde(default)]
-    pub max_work: Option<u64>,
-    /// Wall-clock deadline for the scan in milliseconds; 0 takes the server's.
-    #[serde(default)]
-    pub word_timeout_ms: Option<u64>,
 }
 
 impl OpRequest for EffectsRequest {
@@ -209,15 +200,6 @@ impl OpRequest for EffectsRequest {
             _ => Ok(()),
         }
     }
-}
-
-/// Why a scan stopped early.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum EffectsStop {
-    WorkLimit,
-    Deadline,
 }
 
 /// Whether a rule can apply to the morpheme's form; never a claim that it cannot change it.
@@ -330,7 +312,7 @@ pub struct EffectsLimits {
 #[serde(rename_all = "camelCase")]
 pub struct EffectsAnswer {
     pub complete: bool,
-    pub stop_reason: Option<EffectsStop>,
+    pub stop_reason: Option<StopReason>,
     /// True when the scan stopped, so `effects` lists only the rules reached.
     pub partial: bool,
     pub morpheme: MorphemeEcho,
@@ -640,6 +622,8 @@ enum LhsVerdict {
     Listed(String),
     /// The matcher stopped on its deadline.
     Deadline,
+    /// The request was cancelled while the matcher ran.
+    Cancelled,
 }
 
 /// A rule's left-hand side compiled once for its stratum's table.
@@ -670,67 +654,6 @@ fn compile_lhs(g: &Grammar, table: TableId, pattern: &Pattern) -> Option<Compile
     })
 }
 
-/// Matches one rule's left-hand side against every run of `form`, under a matcher budget.
-fn scan_form(
-    g: &Grammar,
-    compiled: &CompiledLhs,
-    form: &AllomorphForm,
-    deadline: Instant,
-    work: usize,
-) -> LhsVerdict {
-    let table = &g.char_tables[compiled.table.0 as usize];
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    let budget = WorkBudget::new(work).with_timeout(Some(remaining));
-    let mut spans = Vec::new();
-    let mut straddles = false;
-    let mut offset = 0usize;
-    let mut underspecified = false;
-    {
-        let _scope = budget.enter();
-        for run in &form.runs {
-            let Ok(shape) = segment_with_features(g, table, run) else {
-                return LhsVerdict::Unknown("form_not_segmentable_in_stratum");
-            };
-            let count = segment_count(&shape);
-            underspecified |= has_underspecified_segment(g, compiled.table, &shape);
-            spans.extend(
-                compiled
-                    .full
-                    .matches(g, &shape)
-                    .into_iter()
-                    .map(|m| (m.start + offset, m.end + offset)),
-            );
-            if let (false, Ok(probes)) = (straddles, &compiled.straddle) {
-                straddles = probes.may_straddle(g, &shape);
-            }
-            offset += count;
-        }
-    }
-    if budget.stopped() || budget.retained_capped() {
-        return if budget.timed_out() {
-            LhsVerdict::Deadline
-        } else {
-            LhsVerdict::Unknown("lhs_match_budget")
-        };
-    }
-    spans.retain(|(start, end)| start < end);
-    if !spans.is_empty() {
-        spans.sort_unstable();
-        spans.dedup();
-        LhsVerdict::Inside(spans)
-    } else if straddles {
-        LhsVerdict::Straddles
-    } else if let Err(reason) = compiled.straddle {
-        LhsVerdict::Unknown(reason)
-    } else if form.opaque {
-        LhsVerdict::Unknown("form_partly_unmodelled")
-    } else if underspecified {
-        LhsVerdict::Unknown("underspecified_segments")
-    } else {
-        LhsVerdict::NotOnForm
-    }
-}
-
 /// The verdicts of every rule against every allomorph, computed on demand and remembered.
 struct LhsScan<'a> {
     g: &'a Grammar,
@@ -738,6 +661,7 @@ struct LhsScan<'a> {
     verdicts: HashMap<(usize, usize, usize), LhsVerdict>,
     morpheme_stratum: usize,
     deadline: Instant,
+    cancel: pg_fst::work::CancelFlag,
 }
 
 impl LhsScan<'_> {
@@ -764,7 +688,14 @@ impl LhsScan<'_> {
                 .or_insert_with(|| compile_lhs(g, stratum_table, pattern));
             match compiled {
                 None => LhsVerdict::Unknown("lhs_not_modelable"),
-                Some(compiled) => scan_form(g, compiled, form, self.deadline, MATCH_WORK_PER_UNIT),
+                Some(compiled) => scan_form_with(
+                    g,
+                    compiled,
+                    form,
+                    self.deadline,
+                    MATCH_WORK_PER_UNIT,
+                    Some(self.cancel.clone()),
+                ),
             }
         };
         self.verdicts
@@ -810,7 +741,11 @@ fn looks_like_guid(text: &str) -> bool {
 }
 
 /// Runs one `effects` request; `Err` means it never ran, a limit is an `Ok` answer with `complete: false`.
-pub(crate) fn run(session: &Session, request: &EffectsRequest) -> Result<EffectsAnswer, ErrorBody> {
+pub(crate) fn run(
+    session: &Session,
+    request: &EffectsRequest,
+    bounds: &Bounds,
+) -> Result<EffectsAnswer, ErrorBody> {
     let g = session.grammar();
     let entry_guid = request.morpheme.entry_guid.as_str();
     let msa_guid = request.morpheme.msa_guid.as_str();
@@ -826,8 +761,8 @@ pub(crate) fn run(session: &Session, request: &EffectsRequest) -> Result<Effects
     let roots_per_environment = request
         .roots_per_environment
         .map_or(DEFAULT_ROOTS_PER_ENVIRONMENT, |n| n as usize);
-    let (max_work, timeout) =
-        request_budget(request.max_work, request.word_timeout_ms, session.morpher())?;
+    let max_work = bounds.work_or(DEFAULT_MAX_WORK);
+    let timeout = bounds.time_or(DEFAULT_WORD_TIMEOUT_MS);
 
     let resolved = resolve(g, entry_guid, msa_guid)?;
     let forms = match resolved.owner {
@@ -865,9 +800,10 @@ pub(crate) fn run(session: &Session, request: &EffectsRequest) -> Result<Effects
         verdicts: HashMap::new(),
         morpheme_stratum,
         deadline,
+        cancel: bounds.cancel_flag(),
     };
     let mut units = 0usize;
-    let mut stop: Option<EffectsStop> = None;
+    let mut stop: Option<StopReason> = None;
     let mut effects = Vec::new();
     // An affix process that modifies stem material can create what a rule's target needs before the phonology runs.
     let modifies_stem = g.mrules.iter().enumerate().any(|(index, _)| {
@@ -883,16 +819,24 @@ pub(crate) fn run(session: &Session, request: &EffectsRequest) -> Result<Effects
         let mut feeding = Feeding::new(modifies_stem);
         for item in &items {
             if units >= max_work {
-                stop = Some(EffectsStop::WorkLimit);
+                stop = Some(StopReason::WorkLimit);
+                break 'scan;
+            }
+            if bounds.is_cancelled() {
+                stop = Some(StopReason::Cancelled);
                 break 'scan;
             }
             if Instant::now() >= deadline {
-                stop = Some(EffectsStop::Deadline);
+                stop = Some(StopReason::Deadline);
                 break 'scan;
             }
             let verdict = scan.verdict(form_index, form, item);
-            if matches!(verdict, LhsVerdict::Deadline) {
-                stop = Some(EffectsStop::Deadline);
+            if matches!(verdict, LhsVerdict::Deadline | LhsVerdict::Cancelled) {
+                stop = Some(if matches!(verdict, LhsVerdict::Cancelled) {
+                    StopReason::Cancelled
+                } else {
+                    StopReason::Deadline
+                });
                 break 'scan;
             }
             let verdict = feeding.apply(
@@ -909,7 +853,7 @@ pub(crate) fn run(session: &Session, request: &EffectsRequest) -> Result<Effects
                     LhsVerdict::NotOnForm => (MayApply::NotOnForm, NO_LHS_MATCH, None),
                     LhsVerdict::Unknown(reason) => (MayApply::Unknown, reason, None),
                     LhsVerdict::Listed(reason) => (MayApply::Unknown, reason, None),
-                    LhsVerdict::Deadline => unreachable!("handled above"),
+                    LhsVerdict::Deadline | LhsVerdict::Cancelled => unreachable!("handled above"),
                 };
             for edge in &edges {
                 let mut effect = Effect {
@@ -966,6 +910,11 @@ pub(crate) fn run(session: &Session, request: &EffectsRequest) -> Result<Effects
         },
     })
 }
+
+mod scan;
+#[cfg(test)]
+use scan::scan_form;
+use scan::scan_form_with;
 
 #[cfg(test)]
 mod output_pattern_tests;
@@ -1085,6 +1034,7 @@ mod tests {
             LhsVerdict::Unknown(r) => format!("unknown {r}"),
             LhsVerdict::Listed(r) => format!("listed {r}"),
             LhsVerdict::Deadline => "deadline".into(),
+            LhsVerdict::Cancelled => "cancelled".into(),
         }
     }
 

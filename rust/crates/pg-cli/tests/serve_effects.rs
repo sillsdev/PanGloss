@@ -192,7 +192,7 @@ fn an_affix_form_is_its_inserted_segments() {
 #[test]
 fn a_work_limit_returns_the_effects_so_far_flagged_partial() {
     let mut s = Server::start_with(&two_allomorph_fwdata());
-    let r = s.effects(root(), json!({"maxWork": 1}));
+    let r = s.effects(root(), json!({"limits": {"workSteps": 1}}));
     assert_eq!(r["type"], "result", "{r}");
     assert_eq!(r["complete"], false, "{r}");
     assert_eq!(r["stopReason"], "work_limit");
@@ -230,7 +230,7 @@ fn typed_errors_for_requests_that_never_ran() {
         json!({"edges": []}),
         json!({"rootsPerEnvironment": 0}),
         json!({"rootsPerEnvironment": 51}),
-        json!({"maxWork": 0}),
+        json!({"limits": {"workSteps": 0}}),
         json!({"bogus": 1}),
     ] {
         assert_eq!(
@@ -316,7 +316,10 @@ fn describe_declares_what_the_op_emits() {
     ] {
         assert!(codes.contains(&code.to_string()), "{code}");
     }
-    assert_eq!(declared("stopReasons"), ["work_limit", "deadline"]);
+    assert_eq!(
+        declared("stopReasons"),
+        ["work_limit", "deadline", "cancelled"]
+    );
 }
 
 #[test]
@@ -493,14 +496,15 @@ fn max_work_above_the_server_cap_is_refused() {
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();
     stdout.read_line(&mut line).unwrap();
-    let request = json!({"id": "c", "op": "effects", "morpheme": root(), "maxWork": 1_000_000});
+    let request =
+        json!({"id": "c", "op": "effects", "morpheme": root(), "limits": {"workSteps": 1_000_000}});
     writeln!(stdin, "{request}").unwrap();
     line.clear();
     stdout.read_line(&mut line).unwrap();
     let r: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(
         r["type"], "error",
-        "maxWork above --work-cap is refused: {r}"
+        "limits.workSteps above --work-cap is refused: {r}"
     );
     assert_eq!(error_code(&r), "bad_request");
     drop(stdin);

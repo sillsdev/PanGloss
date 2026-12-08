@@ -233,7 +233,7 @@ fn match_takes_the_name_then_the_xml_id_and_the_first_of_equal_names_wins() {
 #[test]
 fn a_work_limit_returns_a_typed_partial_list_never_a_silent_one() {
     let mut s = Server::start();
-    let r = s.ask(json!({"id": "i", "op": "inventory", "maxWork": 3}));
+    let r = s.ask(json!({"id": "i", "op": "inventory", "limits": {"workSteps": 3}}));
     assert_eq!(r["type"], "result", "{r}");
     assert_eq!(r["complete"], false, "{r}");
     assert_eq!(r["stopReason"], "work_limit");
@@ -245,14 +245,16 @@ fn a_work_limit_returns_a_typed_partial_list_never_a_silent_one() {
 fn request_keys_are_checked() {
     let mut s = Server::start();
     for bad in [
-        json!({"id": "i", "op": "inventory", "maxWork": 0}),
-        json!({"id": "i", "op": "inventory", "wordTimeoutMs": "x"}),
+        json!({"id": "i", "op": "inventory", "limits": {"workSteps": 0}}),
+        json!({"id": "i", "op": "inventory", "limits": {"timeMs": "x"}}),
         json!({"id": "i", "op": "inventory", "scope": "all"}),
     ] {
         let r = s.ask(bad.clone());
         assert_eq!(r["code"], "bad_request", "{bad}: {r}");
     }
-    let r = s.ask(json!({"id": "i", "op": "inventory", "maxWork": 100000, "wordTimeoutMs": 5000}));
+    let r = s.ask(
+        json!({"id": "i", "op": "inventory", "limits": {"workSteps": 100000, "timeMs": 5000}}),
+    );
     assert_eq!(r["complete"], true, "{r}");
 }
 
@@ -297,11 +299,15 @@ fn describe_declares_exactly_what_is_emitted() {
     }
 
     // `work_limit` is elicited by a limit; `deadline` is wall-clock, so a test cannot force it on a listing this small.
-    let w = s.ask(json!({"id": "i", "op": "inventory", "maxWork": 1}));
+    let w = s.ask(json!({"id": "i", "op": "inventory", "limits": {"workSteps": 1}}));
     assert_eq!(w["stopReason"], "work_limit");
     assert_eq!(
         strings(&decl["stopReasons"]),
-        BTreeSet::from(["work_limit".to_string(), "deadline".to_string()])
+        BTreeSet::from([
+            "work_limit".to_string(),
+            "deadline".to_string(),
+            "cancelled".to_string()
+        ])
     );
 
     let mut errors = BTreeSet::new();
@@ -310,10 +316,7 @@ fn describe_declares_exactly_what_is_emitted() {
     // `internal` guards a panic a request cannot reach.
     errors.insert("internal".into());
     assert_eq!(strings(&decl["errors"]), errors);
-    assert_eq!(
-        strings(&decl["request"]),
-        BTreeSet::from(["maxWork".to_string(), "wordTimeoutMs".to_string()])
-    );
+    assert_eq!(strings(&decl["request"]), BTreeSet::new());
 }
 
 #[test]

@@ -9,15 +9,17 @@ use std::time::Duration;
 use pg_grammar::model::Grammar;
 use pg_parse::morpher::{
     GenerateStep, GeneratedSeed, Morpher, SeedItem, SeedSurface, SpanAnalysis,
-    TracedGenerateLimits, TracedGenerateOutcome, TracedStopReason,
+    TracedGenerateLimits, TracedGenerateOutcome,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
 
+use crate::bounds::Bounds;
 use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
 use crate::readings::{render_rule, render_surface_spans};
 use crate::session::Session;
+use crate::stop::StopReason;
 use request::GenerateRequestError;
 
 /// The generation work units one request may spend, and the default when it names none.
@@ -56,12 +58,14 @@ pub fn load_attested_file(path: &str) -> Result<AttestedSet, String> {
 }
 
 /// Every `stopReason` the op can emit, in the order `--describe` lists them.
-pub const STOP_REASONS: [&str; 5] = [
-    "seed_product_exceeds_budget",
-    "work_limit",
-    "deadline",
-    "trace_limit",
-    "seed_limit",
+pub const STOP_REASONS: [StopReason; 7] = [
+    StopReason::SeedProductExceedsBudget,
+    StopReason::WorkLimit,
+    StopReason::Deadline,
+    StopReason::TraceLimit,
+    StopReason::SeedLimit,
+    StopReason::MemoryLimit,
+    StopReason::Cancelled,
 ];
 
 /// Every `reason` a morpheme's null spans or an unattributed run can carry, in the order `--describe` lists them.
@@ -102,13 +106,11 @@ pub const TARGET_ERROR_CODES: [&str; 2] = ["unknown_sense", "sense_not_owned_by_
 
 /// The request fields the op takes.
 #[cfg(test)]
-const REQUEST_FIELDS: [&str; 8] = [
+const REQUEST_FIELDS: [&str; 6] = [
     "request",
     "trace",
     "maxSeeds",
     "maxTraceSteps",
-    "maxWork",
-    "wordTimeoutMs",
     "attestedWords",
     "attestedWordsFile",
 ];
@@ -126,8 +128,6 @@ pub fn describe() -> Value {
             "trace": "boolean, default false; true records each surface's rule steps",
             "maxSeeds": "integer >= 1",
             "maxTraceSteps": "integer >= 1; counts retained trace nodes across every seed",
-            "maxWork": "integer >= 1; lowers the generation cap for this request",
-            "wordTimeoutMs": "integer >= 0; wall-clock deadline for this request",
         },
         "limits": {
             "generationCap": DEFAULT_GENERATION_WORK_CAP,
@@ -152,7 +152,7 @@ pub fn describe() -> Value {
             "requestFields": {
                 "target": "{entryGuid (required), senseGuid?, msaGuid?}; without an msaGuid every stem MSA of the entry is generated, each row naming the msaGuid used; exclusive with request",
                 "cell": "{msas: [ref, ...] | [[ref, ...], ...]}; ref is {entryGuid, msaGuid, msaClass} of an inflectional, derivational or unclassified affix MSA (or stem); an array of refs is one combination, an array of arrays one each",
-                "maxWorkPerCombo": "integer >= 1; most work one combination may use; maxWork is the total for the whole row, shared by every combination",
+                "maxWorkPerCombo": "integer >= 1; most work one combination may use; limits.workSteps is the total for the whole row, shared by every combination",
             },
             "rowFields": ["status", "cause", "target", "cellIndex", "comboKey", "trace"],
             "statuses": ["ok", "none", "error"],
@@ -180,12 +180,6 @@ pub struct GenerateRequest {
     /// Most trace nodes kept across every seed, 1 to 5000000; default 50000.
     #[serde(default)]
     pub max_trace_steps: Option<u64>,
-    /// Lowers the generation cap for this request, 1 to the server's.
-    #[serde(default)]
-    pub max_work: Option<u64>,
-    /// Wall-clock deadline for this request in milliseconds.
-    #[serde(default)]
-    pub word_timeout_ms: Option<u64>,
     /// Each surface then carries `attested`, true when its NFD form is in the list. At most one of the two lists.
     #[serde(default)]
     pub attested_words: Option<Vec<String>>,
@@ -234,8 +228,8 @@ impl OpRequest for GenerateRequest {
 }
 
 impl GenerateRequest {
-    /// The three count fields, each inside its bounds: `(maxSeeds, maxTraceSteps, maxWork)`.
-    fn bounds(&self) -> Result<(usize, usize, usize), ErrorBody> {
+    /// The two count fields, each inside its bounds: `(maxSeeds, maxTraceSteps)`.
+    fn bounds(&self) -> Result<(usize, usize), ErrorBody> {
         Ok((
             bounded_count(
                 "maxSeeds",
@@ -251,20 +245,18 @@ impl GenerateRequest {
                 MAX_MAX_TRACE_STEPS,
                 1,
             )?,
-            bounded_count(
-                "maxWork",
-                self.max_work,
-                DEFAULT_GENERATION_WORK_CAP,
-                DEFAULT_GENERATION_WORK_CAP,
-                1,
-            )?,
         ))
     }
 
-    /// The limits, trace and attested fields as the op uses them; `default_attested` marks surfaces when the request
-    /// names no list of its own. Reads the word list file when one is named.
-    pub fn options(&self, default_attested: Option<&AttestedSet>) -> Result<Options, ErrorBody> {
-        let (max_seeds, max_trace_steps, max_work) = self.bounds()?;
+    /// The limits, trace and attested fields as the op uses them, with the work, time, memory and cancel `bounds`
+    /// the envelope resolved; `default_attested` marks surfaces when the request names no list of its own. Reads the
+    /// word list file when one is named.
+    pub fn options(
+        &self,
+        default_attested: Option<&AttestedSet>,
+        bounds: &Bounds,
+    ) -> Result<Options, ErrorBody> {
+        let (max_seeds, max_trace_steps) = self.bounds()?;
         let attested = match (&self.attested_words, &self.attested_words_file) {
             (Some(words), None) => Some(words.iter().map(|w| w.nfd().collect()).collect()),
             (None, Some(path)) => Some(load_attested_file(path).map_err(bad)?),
@@ -274,9 +266,13 @@ impl GenerateRequest {
             trace: self.trace,
             max_seeds,
             max_trace_steps,
-            max_work,
+            max_work: bounds
+                .requested_work()
+                .unwrap_or(DEFAULT_GENERATION_WORK_CAP),
             max_work_per_combo: None,
-            timeout: self.word_timeout_ms.map(Duration::from_millis),
+            timeout: bounds.requested_time(),
+            word_mem_cap: bounds.mem_bytes(),
+            cancel: Some(bounds.cancel_flag()),
             attested,
         })
     }
@@ -292,8 +288,24 @@ pub struct Options {
     /// Batch `target` rows only: the most work one combination may use, inside the row's total `max_work`.
     pub max_work_per_combo: Option<usize>,
     pub timeout: Option<Duration>,
+    /// Retained per-word parser state, in bytes.
+    pub word_mem_cap: Option<usize>,
+    /// Set from elsewhere to stop the run.
+    pub cancel: Option<pg_fst::work::CancelFlag>,
     /// The list each surface is marked against; `None` adds no `attested` field.
     pub attested: Option<AttestedSet>,
+}
+
+/// The bounds of a `generate --requests` row, which has no session: the request's `limits` under the op's own ceiling.
+pub fn batch_bounds(limits: Option<&crate::envelope::Limits>) -> Result<Bounds, ErrorBody> {
+    let ceiling = Some(DEFAULT_GENERATION_WORK_CAP as u64);
+    let cancel = crate::bounds::CancelToken::new();
+    Bounds::new(
+        limits,
+        &crate::envelope::Limits::default(),
+        ceiling,
+        &cancel,
+    )
 }
 
 /// The `stopReason` of an op error for a failed nested `request` document.
@@ -327,7 +339,7 @@ pub struct GenerateAnswer {
     /// True when every seed was examined.
     pub complete: bool,
     /// One of `stopReasons` in the capability document, when `complete` is false.
-    pub stop_reason: Option<&'static str>,
+    pub stop_reason: Option<StopReason>,
     pub work_units: usize,
     pub seed_choices: usize,
     pub trace_steps: usize,
@@ -420,8 +432,9 @@ pub struct Step {
 pub(crate) fn run(
     session: &Session,
     request: &GenerateRequest,
+    bounds: &Bounds,
 ) -> Result<GenerateAnswer, ErrorBody> {
-    answer(session.grammar(), session.morpher(), request, None)
+    answer(session.grammar(), session.morpher(), request, None, bounds)
 }
 
 /// The `generate` answer on a grammar and parser without a session, with the attested list a request without its own falls back to.
@@ -431,8 +444,9 @@ pub fn answer(
     morpher: &Morpher,
     request: &GenerateRequest,
     default_attested: Option<&AttestedSet>,
+    bounds: &Bounds,
 ) -> Result<GenerateAnswer, ErrorBody> {
-    let options = request.options(default_attested)?;
+    let options = request.options(default_attested, bounds)?;
     let document = request
         .request
         .as_ref()
@@ -450,12 +464,17 @@ pub fn answer(
         max_seeds: options.max_seeds,
         max_trace_nodes: options.trace.then_some(options.max_trace_steps),
     };
-    let outcome = morpher.generate_words_traced_filtered(
+    let outcome = morpher.generate_words_traced_bounded(
         root,
         &others,
         pg_featstruct::FeatureStruct::EMPTY,
         &limits,
         &filter,
+        &pg_parse::bounded::RunBounds {
+            word_mem_cap: options.word_mem_cap,
+            cancel: options.cancel.clone(),
+            ..Default::default()
+        },
     );
     Ok(render(&options, &outcome))
 }
@@ -464,7 +483,7 @@ pub fn answer(
 pub fn render(options: &Options, outcome: &TracedGenerateOutcome) -> GenerateAnswer {
     GenerateAnswer {
         complete: outcome.stop_reason.is_none(),
-        stop_reason: outcome.stop_reason.map(TracedStopReason::code),
+        stop_reason: outcome.stop_reason.map(StopReason::from),
         work_units: outcome.work_units,
         seed_choices: outcome.seed_choices,
         trace_steps: outcome.trace_nodes,
@@ -593,7 +612,9 @@ mod tests {
     fn attested_compares_composed_and_decomposed_spellings_as_one_word() {
         let request: GenerateRequest =
             serde_json::from_value(json!({"attestedWords": ["cafe\u{301}"]})).unwrap();
-        let options = request.options(None).unwrap();
+        let options = request
+            .options(None, &Bounds::unbounded(&crate::bounds::CancelToken::new()))
+            .unwrap();
         let surface = |text: &str| SeedSurface {
             surface: text.into(),
             steps: Vec::new(),

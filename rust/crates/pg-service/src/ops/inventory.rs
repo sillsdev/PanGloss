@@ -7,42 +7,31 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Instant;
 
+use crate::bounds::{Bounds, DEFAULT_MAX_WORK, DEFAULT_WORD_TIMEOUT_MS};
 use crate::envelope::{ErrorBody, OpRequest};
-use crate::ops::budget::request_budget;
 use crate::session::Session;
+use crate::stop::StopReason;
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 2] = ["maxWork", "wordTimeoutMs"];
+const REQUEST_FIELDS: [&str; 0] = [];
 const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
-const STOP_REASONS: [&str; 2] = ["work_limit", "deadline"];
+const STOP_REASONS: [StopReason; 3] = [
+    StopReason::WorkLimit,
+    StopReason::Deadline,
+    StopReason::Cancelled,
+];
 const CLASS_KINDS: [&str; 2] = ["segment", "feature"];
 
-/// An `inventory` request: the work bounds, nothing else.
+/// An `inventory` request: it takes no fields of its own; the envelope's `limits` bound it.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct InventoryRequest {
-    /// Matcher work units, one per class and per feature value listed; lowers the server's cap for this request.
-    #[serde(default)]
-    pub max_work: Option<u64>,
-    /// Wall-clock deadline in milliseconds; 0 takes the server's.
-    #[serde(default)]
-    pub word_timeout_ms: Option<u64>,
-}
+#[serde(deny_unknown_fields)]
+pub struct InventoryRequest {}
 
 impl OpRequest for InventoryRequest {
     fn validate(&self) -> Result<(), String> {
         Ok(())
     }
-}
-
-/// Why a listing stopped early.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum InventoryStop {
-    WorkLimit,
-    Deadline,
 }
 
 /// What a natural class lists.
@@ -83,7 +72,7 @@ pub struct FeatureEntry {
 #[serde(rename_all = "camelCase")]
 pub struct InventoryAnswer {
     pub complete: bool,
-    pub stop_reason: Option<InventoryStop>,
+    pub stop_reason: Option<StopReason>,
     pub classes: Vec<ClassEntry>,
     pub features: Vec<FeatureEntry>,
 }
@@ -95,7 +84,7 @@ pub fn describe() -> Value {
         "readOnly": true,
         "request": REQUEST_FIELDS,
         "errors": ERROR_CODES,
-        "stopReasons": STOP_REASONS,
+        "stopReasons": StopReason::codes(&STOP_REASONS),
         "classKinds": CLASS_KINDS,
         "classFields": ["token", "name", "fullName", "id", "kind"],
         "featureFields": ["name", "id", "values"],
@@ -105,24 +94,29 @@ pub fn describe() -> Value {
 }
 
 /// Counts work units and checks the deadline; the op's own stand-in for the matcher's `WorkBudget`, since listing a table runs no matcher.
-struct Meter {
+struct Meter<'a> {
     left: usize,
     deadline: Instant,
-    stop: Option<InventoryStop>,
+    bounds: &'a Bounds,
+    stop: Option<StopReason>,
 }
 
-impl Meter {
+impl Meter<'_> {
     /// Spends `units`; false once a limit is hit, with the reason recorded.
     fn spend(&mut self, units: usize) -> bool {
         if self.stop.is_some() {
             return false;
         }
+        if self.bounds.is_cancelled() {
+            self.stop = Some(StopReason::Cancelled);
+            return false;
+        }
         if Instant::now() >= self.deadline {
-            self.stop = Some(InventoryStop::Deadline);
+            self.stop = Some(StopReason::Deadline);
             return false;
         }
         if units > self.left {
-            self.stop = Some(InventoryStop::WorkLimit);
+            self.stop = Some(StopReason::WorkLimit);
             return false;
         }
         self.left -= units;
@@ -133,14 +127,14 @@ impl Meter {
 /// Answers one `inventory` request.
 pub(crate) fn run(
     session: &Session,
-    request: &InventoryRequest,
+    _request: &InventoryRequest,
+    bounds: &Bounds,
 ) -> Result<InventoryAnswer, ErrorBody> {
     let g = session.grammar();
-    let (max_work, timeout) =
-        request_budget(request.max_work, request.word_timeout_ms, session.morpher())?;
     let mut meter = Meter {
-        left: max_work,
-        deadline: Instant::now() + timeout,
+        left: bounds.work_or(DEFAULT_MAX_WORK),
+        deadline: Instant::now() + bounds.time_or(DEFAULT_WORD_TIMEOUT_MS),
+        bounds,
         stop: None,
     };
 

@@ -81,7 +81,8 @@ fn ready_names_the_contract_the_engine_and_what_it_answers() {
                 "inventory",
                 "match",
                 "effects",
-                "segment"
+                "segment",
+                "cancel"
             ])
         );
         assert_eq!(
@@ -268,10 +269,13 @@ fn a_null_optional_field_counts_as_absent() {
     with_session(false, |session| {
         let answer = ask(
             session,
-            r#"{"id":"n","op":"inventory","maxWork":null,"wordTimeoutMs":null}"#,
+            r#"{"id":"n","op":"inventory","limits":{"workSteps":null,"timeMs":null}}"#,
         );
         assert_eq!(answer["type"], "result", "{answer}");
-        let wrong = ask(session, r#"{"id":"n","op":"inventory","maxWork":"7"}"#);
+        let wrong = ask(
+            session,
+            r#"{"id":"n","op":"inventory","limits":{"workSteps":"7"}}"#,
+        );
         assert_eq!(wrong["code"], "bad_request", "{wrong}");
     });
 }

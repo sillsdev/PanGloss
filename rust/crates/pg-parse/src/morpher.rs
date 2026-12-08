@@ -95,14 +95,14 @@ pub struct Morpher {
     /// Every `IsPattern` root allomorph across every stratum, in document order; read only by guess.
     lexical_patterns: Vec<(AllomorphId, LexEntryId)>,
     /// Per-word work cap; `usize::MAX` means uncapped.
-    work_cap: usize,
+    pub(crate) work_cap: usize,
     /// Limit on one bounded generation run, work steps and seed choices alike; parsing never reads it.
     generation_cap: usize,
     /// `--word-timeout-ms`: independent wall-clock deadline alongside `work_cap`, needed because per-unit cost is not uniform.
-    word_timeout: Option<Duration>,
+    pub(crate) word_timeout: Option<Duration>,
     /// Ceiling on matcher capture state per word, in estimated bytes; `None` is unbounded.
-    capture_cap: Option<usize>,
-    word_mem_cap: Option<usize>,
+    pub(crate) capture_cap: Option<usize>,
+    pub(crate) word_mem_cap: Option<usize>,
     /// Every matcher this grammar's rules need, compiled once and shared read-only across `--threads=N` workers.
     cache: RuleCache,
     /// Drops lexical-lookup alternatives whose trail cannot pass a stem-name or MPR gate; `None` runs every alternative through synthesis.
@@ -1099,7 +1099,7 @@ impl Morpher {
         self.parse_word_core_spans(word, opts, &NoopSink, (None, None), None, None)
     }
 
-    fn parse_word_core_budgeted(
+    pub(crate) fn parse_word_core_budgeted(
         &self,
         word: &str,
         opts: &ParseOptions,
@@ -1112,7 +1112,7 @@ impl Morpher {
             .0
     }
 
-    fn parse_word_core_spans(
+    pub(crate) fn parse_word_core_spans(
         &self,
         word: &str,
         opts: &ParseOptions,

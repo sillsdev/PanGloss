@@ -7,8 +7,6 @@ pub mod match_;
 pub mod parse;
 pub mod segment;
 
-mod budget;
-
 #[cfg(test)]
 mod tests_support {
     /// The described request fields are the struct's own, so a field added to one is added to both.

@@ -2,6 +2,8 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use web_time::{Duration, Instant};
 
 /// Shared cap state; clones spend the same allowance and observe the same stop reason.
@@ -26,7 +28,13 @@ struct State {
     word_optional: Cell<usize>,
     /// Units a reservation adds to `used`: one, or zero while work is suspended.
     step: Cell<usize>,
+    /// A flag another thread (or the host) sets to stop this search; read where the deadline is.
+    cancel: RefCell<Option<CancelFlag>>,
+    cancelled: Cell<bool>,
 }
+
+/// The flag a host trips to say a search is no longer wanted; clones share it.
+pub type CancelFlag = Arc<AtomicBool>;
 
 // The parser-work meter excludes the size of its own per-word memory instrumentation.
 #[allow(dead_code)]
@@ -71,6 +79,8 @@ impl WorkBudget {
             word_capped: Cell::new(false),
             word_optional: Cell::new(0),
             step: Cell::new(1),
+            cancel: RefCell::new(None),
+            cancelled: Cell::new(false),
         }));
         pg_cost::discount_bytes(
             std::mem::size_of::<State>() - std::mem::size_of::<WorkStateBeforeWordMeter>(),
@@ -206,6 +216,17 @@ impl WorkBudget {
         self
     }
 
+    /// Stop the search when `flag` is set. The flag is read where the deadline is, so a cancel is seen within one poll interval of reservations; a stop it causes latches `capped` as well, so every caller that ends on a cap ends on it.
+    pub fn with_cancel(self, flag: Option<CancelFlag>) -> Self {
+        *self.0.cancel.borrow_mut() = flag;
+        self
+    }
+
+    /// Whether the cancel flag, rather than a cap or the deadline, stopped the search.
+    pub fn cancelled(&self) -> bool {
+        self.0.cancelled.get()
+    }
+
     /// The instant after which this budget stops, if it has a timeout.
     pub fn deadline(&self) -> Option<Instant> {
         self.0.deadline.get()
@@ -249,6 +270,17 @@ impl WorkBudget {
         }
         if self.0.deadline.get().is_some_and(|d| Instant::now() >= d) {
             self.0.timed_out.set(true);
+            return true;
+        }
+        let tripped = self
+            .0
+            .cancel
+            .borrow()
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed));
+        if tripped {
+            self.0.cancelled.set(true);
+            self.0.capped.set(true);
             return true;
         }
         false

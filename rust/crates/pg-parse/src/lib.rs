@@ -9,6 +9,7 @@
 
 pub mod alt_yield;
 pub mod batch;
+pub mod bounded;
 pub mod engine_config;
 pub mod guess;
 pub mod identity;

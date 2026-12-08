@@ -1,11 +1,9 @@
 //! The request and response envelope: ids, the `op` tag, refusals, limits and the cancel token.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::bounds::CancelState;
 use crate::ops::effects::{EffectsAnswer, EffectsRequest};
 use crate::ops::generate::{GenerateAnswer, GenerateRequest};
 use crate::ops::inventory::{InventoryAnswer, InventoryRequest};
@@ -29,6 +27,9 @@ pub struct Request {
     /// The contract version the caller was written against. Absent means current; greater than the server's is
     /// `unsupported_version`.
     pub schema_version: Option<u32>,
+    /// Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except
+    /// `cancel` takes them.
+    pub limits: Option<Limits>,
     #[cfg_attr(feature = "schema", serde(flatten))]
     pub op: Op,
 }
@@ -44,6 +45,35 @@ pub enum Op {
     Match(MatchRequest),
     Effects(EffectsRequest),
     Segment(SegmentRequest),
+    Cancel(CancelRequest),
+}
+
+/// `cancel`: stop the request named `target`. A cancel is answered at once and the stop is the target's own answer.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct CancelRequest {
+    /// The `id` of the request to stop. A request that has not started yet is stopped as it starts.
+    pub target: String,
+}
+
+impl OpRequest for CancelRequest {
+    fn validate(&self) -> Result<(), String> {
+        if self.target.is_empty() {
+            return Err("\"target\" must not be empty".to_string());
+        }
+        Ok(())
+    }
+}
+
+/// The answer to `cancel`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CancelAnswer {
+    pub target: String,
+    /// Whether the target was running, not started or already answered.
+    pub state: CancelState,
 }
 
 /// A request struct: serde reads it, then `validate` runs.
@@ -66,6 +96,7 @@ impl Op {
         "match",
         "effects",
         "segment",
+        "cancel",
     ];
 
     /// What an `internal` error says when this op panics.
@@ -77,6 +108,15 @@ impl Op {
             Self::Match(_) => "matcher panicked; see stderr",
             Self::Effects(_) => "effects scan panicked; see stderr",
             Self::Segment(_) => "segmenter panicked; see stderr",
+            Self::Cancel(_) => "cancel panicked; see stderr",
+        }
+    }
+
+    /// The most work steps a request's `limits.workSteps` may name for this op; `None` is no ceiling beyond the session's.
+    pub(crate) fn work_ceiling(&self) -> Option<u64> {
+        match self {
+            Self::Generate(_) => Some(crate::ops::generate::DEFAULT_GENERATION_WORK_CAP as u64),
+            _ => None,
         }
     }
 
@@ -89,6 +129,7 @@ impl Op {
             "match" => Self::Match(read(fields)?),
             "effects" => Self::Effects(read(fields)?),
             "segment" => Self::Segment(read(fields)?),
+            "cancel" => Self::Cancel(read(fields)?),
             other => unreachable!("{other} is not in Op::NAMES"),
         })
     }
@@ -171,11 +212,16 @@ impl Request {
         for key in ["id", "schemaVersion", "op"] {
             object.remove(key);
         }
+        let limits = match object.remove("limits") {
+            None => None,
+            Some(value) => Some(limits_of(value).map_err(|m| with_id(ErrorCode::BadRequest, m))?),
+        };
         let op = Op::from_fields(&name, Value::Object(object))
             .map_err(|message| with_id(ErrorCode::BadRequest, message))?;
         Ok(Request {
             id,
             schema_version,
+            limits,
             op,
         })
     }
@@ -189,6 +235,20 @@ fn id_of(object: &serde_json::Map<String, Value>) -> Result<String, &'static str
         Some(_) => Err("\"id\" must be a string"),
         None => Err("\"id\" is required"),
     }
+}
+
+/// The request's `limits` object, or the `bad_request` message for it.
+fn limits_of(value: Value) -> Result<Limits, String> {
+    serde_path_to_error::deserialize(value).map_err(|e: serde_path_to_error::Error<_>| {
+        let path = e.path().to_string();
+        let inner = e.inner().to_string();
+        let inner = inner.split(" at line ").next().unwrap_or(&inner);
+        if path == "." {
+            format!("\"limits\": {inner}")
+        } else {
+            format!("\"limits.{path}\": {inner}")
+        }
+    })
 }
 
 /// `"field": what is wrong`, or just what is wrong when the path is the whole request.
@@ -251,6 +311,7 @@ pub enum AnswerBody {
     Match(MatchAnswer),
     Effects(EffectsAnswer),
     Segment(SegmentAnswer),
+    Cancel(CancelAnswer),
 }
 
 /// The transport's goodbye.
@@ -372,20 +433,21 @@ pub enum ErrorCode {
     Internal,
 }
 
-/// Per-word bounds. On a [`Session`](crate::Session) they are the ceilings the adapter's flags set; every field is
-/// optional and absent means that bound is off.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+/// Per-word bounds. On a [`Session`](crate::Session) they are the ceilings the adapter's flags set; on a request they
+/// narrow those ceilings for that request. Every field is optional; absent means that bound is off (a session) or
+/// unchanged (a request).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Limits {
-    /// Parser work steps per word.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Work steps per word.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_steps: Option<u64>,
     /// Wall-clock milliseconds per word.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_ms: Option<u64>,
     /// Retained memory per word, in MiB.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mem_mib: Option<u64>,
 }
 
@@ -400,28 +462,4 @@ impl Limits {
                 .map(|bytes| (bytes / (1024 * 1024)) as u64),
         }
     }
-}
-
-/// A flag the host trips to say the work behind a request is no longer wanted. Clones share the flag.
-#[derive(Debug, Clone, Default)]
-pub struct CancelToken(Arc<AtomicBool>);
-
-impl CancelToken {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn cancel(&self) {
-        self.0.store(true, Ordering::Relaxed);
-    }
-
-    pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
-    }
-}
-
-/// What the caller supplies per call besides the request.
-#[derive(Debug, Clone, Copy)]
-pub struct CallCtx<'a> {
-    pub cancel: &'a CancelToken,
 }

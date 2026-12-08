@@ -4,6 +4,7 @@
 use std::io::{BufRead, Read, Write};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pg_service::{
@@ -116,7 +117,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             .expect("serve captures the grammar hash with the trace metadata"),
         writing_system_digest: metadata.writing_system_digest.clone(),
     };
-    let session = Session::open(
+    let session = Arc::new(Session::open(
         grammar,
         source,
         config,
@@ -129,7 +130,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             }),
             metadata,
         },
-    );
+    ));
     if let Err(message) = session.check_loadable() {
         eprintln!("pangloss serve: {message}");
         return fatal(crate::cli_error::GRAMMAR_LOAD_FAILED, &message);
@@ -138,7 +139,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let requests = spawn_reader();
+    let requests = spawn_reader(Arc::clone(&session));
     loop {
         let Ok(item) = requests.recv() else {
             return ExitCode::SUCCESS;
@@ -177,8 +178,8 @@ enum Framed {
     TooLarge,
 }
 
-/// Reads stdin on its own thread so requests queue while a parse runs. At EOF the thread ends and drops the channel; the server answers every request already read, then exits 0.
-fn spawn_reader() -> std::sync::mpsc::Receiver<Framed> {
+/// Reads stdin on its own thread so requests queue while a parse runs, and answers `cancel` lines itself (see `pg_service::bounds`).
+fn spawn_reader(session: Arc<Session>) -> std::sync::mpsc::Receiver<Framed> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("serve-stdin".into())
@@ -211,6 +212,11 @@ fn spawn_reader() -> std::sync::mpsc::Receiver<Framed> {
                         }
                     }
                     Framed::TooLarge
+                } else if let Some(answered) = answer_cancel(&session, &buf) {
+                    if emit(&answered).is_err() {
+                        std::process::exit(1);
+                    }
+                    continue;
                 } else {
                     Framed::Line(std::mem::take(&mut buf))
                 };
@@ -221,6 +227,18 @@ fn spawn_reader() -> std::sync::mpsc::Receiver<Framed> {
         })
         .expect("spawn serve stdin reader");
     rx
+}
+
+/// The answer to `line` when it is a well-formed `cancel` request; any other line is the main thread's.
+fn answer_cancel(session: &Session, line: &[u8]) -> Option<Value> {
+    let text = std::str::from_utf8(line).ok()?.trim();
+    if peek_op(text).as_deref() != Some("cancel") {
+        return None;
+    }
+    let request = Request::from_line(text).ok()?;
+    let token = CancelToken::new();
+    let response = pg_service::handle(session, request, &CallCtx { cancel: &token });
+    Some(to_json(&response))
 }
 
 /// An `error` line for a failure of the framing, which has no request to answer.

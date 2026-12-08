@@ -1,6 +1,6 @@
 # project: ../pg-parse/tests/data/adhoc-prohibition-circumfix-pairings/project.fwdata
 # the moved ops against a second grammar, named by the header line above.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","writingSystems":"$any","capabilities":["parse","generate","inventory","match","effects","segment"]}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","writingSystems":"$any","capabilities":["parse","generate","inventory","match","effects","segment","cancel"]}
 
 > {"id":"1","op":"inventory"}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"inventory","classes":[{"id":"__any__","kind":"feature","name":"Any","fullName":null,"token":"Any"}],"features":[],"complete":true,"stopReason":null}

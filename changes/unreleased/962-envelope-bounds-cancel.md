@@ -1,0 +1,5 @@
+- Every service op takes one `limits` object (`workSteps`, `timeMs`, `memMib`) and one `cancel` request stops an in-flight request by id; a stopped run answers a result with one stable `stopReason` (#962)
+  - Breaking: the per-op `maxWork` and `wordTimeoutMs` request fields are gone; send `limits.workSteps` and `limits.timeMs`. `generate` now honours the request's bounds
+  - New stop reasons `memory_limit` and `cancelled`; every existing code is unchanged
+  - `cancel` is answered on serve's stdin-reader thread and on the calling thread over the C ABI; the browser build takes only a cancel that arrives before its target
+  - Motif contract: `--describe` no longer lists `maxWork` or `wordTimeoutMs` (op request lists and `generate.requestFields`); Motif sends neither, so its pin needs no change (fixtures regenerated, #962)

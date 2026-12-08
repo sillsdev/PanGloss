@@ -259,8 +259,12 @@ fn answer(
             "generate --requests accepts only op \"generate\"",
         )];
     };
+    let bounds = match pg_service::ops::generate::batch_bounds(request.limits.as_ref()) {
+        Ok(bounds) => bounds,
+        Err(refused) => return vec![row(Response::Error(refused.with_id(id)))],
+    };
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        generate_answer(grammar, morpher, generate, config.attested)
+        generate_answer(grammar, morpher, generate, config.attested, &bounds)
     }));
     vec![row(match outcome {
         Ok(Ok(body)) => Response::Result(Answer {

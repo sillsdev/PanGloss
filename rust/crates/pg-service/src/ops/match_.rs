@@ -1,6 +1,5 @@
 //! `match`: applies HermitCrab pattern text over a word list with Rust HC's own pattern matcher. Wire shape and limits: `docs/formats/serve-protocol.md`.
 
-use pg_fst::work::WorkBudget;
 use pg_grammar::chardef::CharDefId;
 use pg_grammar::model::TableId;
 use pg_rules::pattern_match::{
@@ -11,11 +10,10 @@ use pg_rules::shape_feat::segment_with_features_load as segment_with_features;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::bounds::{Bounds, DEFAULT_MAX_WORK, DEFAULT_WORD_TIMEOUT_MS, MAX_WORD_TIMEOUT_MS};
 use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
-use crate::ops::budget::{
-    request_budget, DEFAULT_MAX_WORK, DEFAULT_WORD_TIMEOUT_MS, MAX_WORD_TIMEOUT_MS,
-};
 use crate::session::Session;
+use crate::stop::StopReason;
 
 const VERSION: u32 = 1;
 const MAX_PATTERN_BYTES: usize = 4096;
@@ -58,11 +56,18 @@ const WORD_REASONS: [&str; 3] = [
     "unexpected_boundary",
 ];
 const STATUSES: [&str; 3] = ["ok", "unsegmentable", "incomplete"];
-const STOP_REASONS: [&str; 4] = ["match_cap", "total_match_cap", "work_limit", "deadline"];
+const STOP_REASONS: [StopReason; 6] = [
+    StopReason::MatchCap,
+    StopReason::TotalMatchCap,
+    StopReason::WorkLimit,
+    StopReason::Deadline,
+    StopReason::MemoryLimit,
+    StopReason::Cancelled,
+];
 /// What a segment is tested by: `engine` as rule application does (features), `identity` by exact segment and class membership.
 const SEGMENT_TESTS: [&str; 2] = ["engine", "identity"];
 const DEFAULT_SEGMENT_TEST: &str = "engine";
-const REQUEST_FIELDS: [&str; 10] = [
+const REQUEST_FIELDS: [&str; 8] = [
     "pattern",
     "words",
     "wordsFile",
@@ -70,8 +75,6 @@ const REQUEST_FIELDS: [&str; 10] = [
     "boundaryMarkers",
     "maxWords",
     "maxMatchesPerWord",
-    "maxWork",
-    "wordTimeoutMs",
     "segmentTest",
 ];
 
@@ -82,7 +85,7 @@ pub fn describe() -> Value {
         "constructs": {"supported": SUPPORTED_CONSTRUCTS, "gated": GATED_CONSTRUCTS},
         "errors": ERROR_CODES,
         "statuses": STATUSES,
-        "stopReasons": STOP_REASONS,
+        "stopReasons": StopReason::codes(&STOP_REASONS),
         "request": REQUEST_FIELDS,
         "wordReasons": WORD_REASONS,
         "segmentTests": SEGMENT_TESTS,
@@ -139,12 +142,6 @@ pub struct MatchRequest {
     /// Most spans kept for one word, 1 to 100000; default 1000.
     #[serde(default)]
     pub max_matches_per_word: Option<u64>,
-    /// Matcher work units per word; lowers the server's cap for this request.
-    #[serde(default)]
-    pub max_work: Option<u64>,
-    /// Wall-clock deadline per word in milliseconds; 0 takes the server's.
-    #[serde(default)]
-    pub word_timeout_ms: Option<u64>,
     /// `engine` (default) or `identity`.
     #[serde(default)]
     pub segment_test: Option<SegmentTest>,
@@ -188,19 +185,6 @@ impl OpRequest for MatchRequest {
             _ => Ok(()),
         }
     }
-}
-
-/// Why a word or the request stopped before every match was listed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum MatchStop {
-    /// The word has more matches than `maxMatchesPerWord`.
-    MatchCap,
-    /// The request reached its total of 1000000 matches.
-    TotalMatchCap,
-    WorkLimit,
-    Deadline,
 }
 
 /// What became of one word.
@@ -256,7 +240,7 @@ pub struct WordMatches {
     pub status: WordStatus,
     /// Why an `incomplete` word stopped.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stop: Option<MatchStop>,
+    pub stop: Option<StopReason>,
     pub matches: Vec<MatchSpan>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<UnsegmentableAt>,
@@ -287,7 +271,7 @@ impl WordMatches {
 #[serde(rename_all = "camelCase")]
 pub struct MatchAnswer {
     pub complete: bool,
-    pub stop_reason: Option<MatchStop>,
+    pub stop_reason: Option<StopReason>,
     pub words: Vec<WordMatches>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub boundary_marker: Option<String>,
@@ -357,7 +341,11 @@ fn unknown_marker(marker: &str) -> ErrorBody {
 }
 
 /// Runs one `match` request; `Err` means it never ran, a limit is an `Ok` answer with `complete: false`.
-pub(crate) fn run(session: &Session, request: &MatchRequest) -> Result<MatchAnswer, ErrorBody> {
+pub(crate) fn run(
+    session: &Session,
+    request: &MatchRequest,
+    bounds: &Bounds,
+) -> Result<MatchAnswer, ErrorBody> {
     let g = session.grammar();
     let marker = request.boundary_marker.as_deref();
     let extra_markers = &request.boundary_markers;
@@ -376,8 +364,8 @@ pub(crate) fn run(session: &Session, request: &MatchRequest) -> Result<MatchAnsw
     )
     .map_err(|m| ErrorBody::new(ErrorCode::BadRequest, m))?;
     let identity = request.segment_test == Some(SegmentTest::Identity);
-    let (max_work, word_timeout) =
-        request_budget(request.max_work, request.word_timeout_ms, session.morpher())?;
+    let max_work = bounds.work_or(DEFAULT_MAX_WORK);
+    let word_timeout = bounds.time_or(DEFAULT_WORD_TIMEOUT_MS);
     let words: Vec<String> = match (&request.words, &request.words_file) {
         (Some(items), None) => {
             if items.len() > max_words {
@@ -429,14 +417,14 @@ pub(crate) fn run(session: &Session, request: &MatchRequest) -> Result<MatchAnsw
     let compiled = compile(g, table_id, &parsed)
         .map_err(|e| ErrorBody::new(ErrorCode::PatternCompileFailed, e.0))?;
 
-    let mut stop_reason: Option<MatchStop> = None;
+    let mut stop_reason: Option<StopReason> = None;
     let mut total = 0usize;
     let mut out_words = Vec::with_capacity(words.len());
     for word in &words {
         if total >= MAX_MATCHES_TOTAL {
-            stop_reason.get_or_insert(MatchStop::TotalMatchCap);
+            stop_reason.get_or_insert(StopReason::TotalMatchCap);
             let mut entry = WordMatches::new(word, WordStatus::Incomplete);
-            entry.stop = Some(MatchStop::TotalMatchCap);
+            entry.stop = Some(StopReason::TotalMatchCap);
             out_words.push(entry);
             continue;
         }
@@ -476,17 +464,17 @@ pub(crate) fn run(session: &Session, request: &MatchRequest) -> Result<MatchAnsw
         };
         let n = seg_spans.len();
         let pos = |i: usize| seg_spans.get(i).map_or(nfd.len(), |s| s.0);
-        let budget = WorkBudget::new(max_work).with_timeout(Some(word_timeout));
+        let budget = bounds.matcher_budget(max_work, word_timeout);
         let mut matches = {
             let _scope = budget.enter();
             compiled.matches(g, &shape)
         };
         if budget.stopped() || budget.retained_capped() {
-            let stop = if budget.timed_out() {
-                MatchStop::Deadline
-            } else {
-                MatchStop::WorkLimit
-            };
+            let stop = StopReason::of_budget(
+                budget.cancelled(),
+                budget.timed_out(),
+                budget.retained_capped(),
+            );
             stop_reason.get_or_insert(stop);
             let mut entry = WordMatches::new(word, WordStatus::Incomplete);
             entry.stop = Some(stop);
@@ -496,9 +484,9 @@ pub(crate) fn run(session: &Session, request: &MatchRequest) -> Result<MatchAnsw
         let room = MAX_MATCHES_TOTAL - total;
         let all = matches.len();
         let stop = if all > room && room <= per_word {
-            Some(MatchStop::TotalMatchCap)
+            Some(StopReason::TotalMatchCap)
         } else if all > per_word {
-            Some(MatchStop::MatchCap)
+            Some(StopReason::MatchCap)
         } else {
             None
         };

@@ -30,6 +30,7 @@ void hc_buf_free(HcResultBuf *buf);
 
 /* The one way to parse. A service shares the session of the grammar it was opened on, so the grammar
  * may be freed before the service; do not free a service while a call on it is in flight. Calls from many threads on one service are fine.
+ * To stop a call, send {"op":"cancel","target":<its id>} from another thread; it is answered at once and the target returns stopReason "cancelled".
  * hc_service_open writes the UTF-8 `ready` JSON record to `ready` (free it with hc_buf_free; may be NULL);
  * read `capabilities` and `schemaVersion` from it. hc_service_call takes one request JSON object (the same
  * object `pangloss serve` reads per line, see docs/formats/service-protocol.md) and writes one response JSON

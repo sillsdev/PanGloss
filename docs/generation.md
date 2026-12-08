@@ -74,7 +74,7 @@ pangloss generate <snapshot.json|project.fwdata|project.fwbackup> --requests <re
 `--requests` reads one request per line (`-` reads stdin) and writes one response per line to
 stdout, in input order. A line is a `pangloss serve` `generate` request object, so the same
 fields apply (`id`, `op: "generate"`, `request`, and the optional `trace`, `maxSeeds`,
-`maxTraceSteps`, `maxWork`, `wordTimeoutMs`), and a response is the row `serve` returns for it,
+`maxTraceSteps`, `limits`), and a response is the row `serve` returns for it,
 produced by the same code, plus a batch-only `line` field: the 1-based input line number. Correlate rows to requests by `line`, or by `id` when it is present (an error row for an unreadable line has `id` null). Details are in
 [serve-protocol.md](formats/serve-protocol.md#the-generate-op). The project loads once.
 
@@ -111,7 +111,7 @@ A row may name its root by `target` instead of `request` (not both):
 - Every `target` row has `status` (`ok`, `none`, `error`) and `cause` (null when `ok`). An empty result is `none`, never an error: cause `generated_empty` (every seed ran, none produced a surface), `cap` (a cap or deadline stopped it first; carries `stopReason`) or `no_stem_msa` (the entry has no stem MSA). `error` rows are for bad input only (`bad_request`, `unknown_entry`, `unknown_msa`, `msa_not_owned_by_entry`, `ambiguous_identity`, `unknown_sense`, `sense_not_owned_by_entry`, `unsupported_msa_class`, `unknown_form`, `unsupported_form_selection`) and keep `line` and `id`; their `cause` is `{code, message}`. `request` rows keep their old shape; the summary derives their status.
 - `cell.msas` lists affix MSAs: inflectional, derivational or unclassified (`msaClass` as in a request). An array of references is one combination in generation order; an array of arrays is one combination each (at most 10,000). Each (root MSA, combination) gives one row with `comboKey` (the combination's MSA GUIDs joined by `+`, `-` for none) and a `cellIndex` shared by every row of one cell: the ordinal of the cell among the batch's rows that carry `cell`, counted over the whole input even with `--start-line`. A reference that does not resolve makes the whole row one `error` row before anything is generated. Feature cells (`cell.features`) are not supported yet.
 - Every form comes back: the seeds of a row are one per allomorph choice, each with its `allomorphs` provenance, and a surface two seeds both produce appears in both (`derivations` counts within a seed). Nothing is merged across rows or seeds.
-- `maxWork` is one budget for the whole row, spent combination by combination in order; `maxWorkPerCombo` also caps each combination. A combination that finds nothing once the budget is gone is a `none` row with cause `cap`. `wordTimeoutMs` is likewise a deadline for the whole row.
+- `limits.workSteps` is one budget for the whole row, spent combination by combination in order; `maxWorkPerCombo` also caps each combination. A combination that finds nothing once the budget is gone is a `none` row with cause `cap`. `limits.timeMs` is likewise a deadline for the whole row.
 - `trace` object (`seedChoices`, `workUnits`, `traceSteps`, `seedsTried` with each tried seed's allomorphs and surface count) is on every `none` row. `--trace-all` (or `"trace": true` on the row) puts it on every `target` row and gives surfaces their rule steps as `serve` does.
 
 `target` and `cell` are batch-only; `serve` refuses them as unknown fields.

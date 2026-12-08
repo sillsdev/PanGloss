@@ -1266,9 +1266,7 @@
                 "request": [
                   "morpheme",
                   "edges",
-                  "rootsPerEnvironment",
-                  "maxWork",
-                  "wordTimeoutMs"
+                  "rootsPerEnvironment"
                 ],
                 "resultFields": [
                   "complete",
@@ -1282,7 +1280,8 @@
                 "ruleText": "lhs, environment (left _ right) and rhs are pattern text in the syntax serve match reads, printed exactly or null with an unprintable entry; matchPattern is lhs / environment, to hand match with boundaryMarker when set. A subrule is one rhs alternative; nonLocal is null for a rule that is not compiled",
                 "stopReasons": [
                   "work_limit",
-                  "deadline"
+                  "deadline",
+                  "cancelled"
                 ],
                 "unprintableParts": [
                   "lhs",
@@ -1342,7 +1341,7 @@
                   "note": "generate --requests only; serve refuses these fields. One input row gives one output row per root MSA and combination",
                   "requestFields": {
                     "cell": "{msas: [ref, ...] | [[ref, ...], ...]}; ref is {entryGuid, msaGuid, msaClass} of an inflectional, derivational or unclassified affix MSA (or stem); an array of refs is one combination, an array of arrays one each",
-                    "maxWorkPerCombo": "integer >= 1; most work one combination may use; maxWork is the total for the whole row, shared by every combination",
+                    "maxWorkPerCombo": "integer >= 1; most work one combination may use; limits.workSteps is the total for the whole row, shared by every combination",
                     "target": "{entryGuid (required), senseGuid?, msaGuid?}; without an msaGuid every stem MSA of the entry is generated, each row naming the msaGuid used; exclusive with request"
                   },
                   "rowFields": [
@@ -1401,10 +1400,8 @@
                   "attestedWordsFile": "path to a word list, one word per line; as attestedWords. At most one of the two",
                   "maxSeeds": "integer >= 1",
                   "maxTraceSteps": "integer >= 1; counts retained trace nodes across every seed",
-                  "maxWork": "integer >= 1; lowers the generation cap for this request",
                   "request": "the generate --request v1 object; a root or stem morpheme may carry formGuid to run only the seeds that use that form (an affix may not)",
-                  "trace": "boolean, default false; true records each surface's rule steps",
-                  "wordTimeoutMs": "integer >= 0; wall-clock deadline for this request"
+                  "trace": "boolean, default false; true records each surface's rule steps"
                 },
                 "requestSchema": 1,
                 "resultFields": [
@@ -1457,7 +1454,9 @@
                   "work_limit",
                   "deadline",
                   "trace_limit",
-                  "seed_limit"
+                  "seed_limit",
+                  "memory_limit",
+                  "cancelled"
                 ],
                 "surfaceFields": [
                   "surface",
@@ -1501,13 +1500,11 @@
                   "values"
                 ],
                 "readOnly": true,
-                "request": [
-                  "maxWork",
-                  "wordTimeoutMs"
-                ],
+                "request": [],
                 "stopReasons": [
                   "work_limit",
-                  "deadline"
+                  "deadline",
+                  "cancelled"
                 ],
                 "version": 1,
                 "work": "one unit per class and per feature value listed"
@@ -1564,8 +1561,6 @@
                   "boundaryMarkers",
                   "maxWords",
                   "maxMatchesPerWord",
-                  "maxWork",
-                  "wordTimeoutMs",
                   "segmentTest"
                 ],
                 "segmentTests": [
@@ -1581,7 +1576,9 @@
                   "match_cap",
                   "total_match_cap",
                   "work_limit",
-                  "deadline"
+                  "deadline",
+                  "memory_limit",
+                  "cancelled"
                 ],
                 "version": 1,
                 "wordReasons": [
@@ -1611,6 +1608,40 @@
                 ],
                 "ruleCosts": "true or a positive integer N (true is 8): the response gains a top-level ruleCosts object listing the N objects that reserved the most work steps for this word, with the unattributed remainder; it works on a word the parser stops on. It runs the parse with a stats collector, which does not change workSteps; with traceDetails false and no ruleTrace the parse stays untraced",
                 "ruleTrace": "with traceDetails false, the JSON rule-trace tree is appended to result only when ruleTrace is true; it is neither built nor sent otherwise. traceDetails true ignores ruleTrace"
+              },
+              "segment": {
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "joiners": [
+                  "U+0027",
+                  "U+2019",
+                  "U+200D",
+                  "U+200C"
+                ],
+                "limits": {
+                  "chars": 4096,
+                  "spans": 65536,
+                  "textBytes": 1048576
+                },
+                "modes": [
+                  "isWordForming",
+                  "joinsWords",
+                  "words"
+                ],
+                "profile": "the project's writing system, never the request: the default vernacular writing system's LDML exemplar characters plus the Unicode letters, marks and numbers; any other writing system gets the Unicode set alone",
+                "readOnly": true,
+                "request": [
+                  "mode",
+                  "lang",
+                  "chars",
+                  "text",
+                  "spans",
+                  "offsetMap"
+                ],
+                "units": "UTF-16 code units, half-open; spans and offsetMap indexes are into the decoded text, answers are raw when offsetMap is sent",
+                "version": 1
               }
             },
             "whyNot": {

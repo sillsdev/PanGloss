@@ -34,11 +34,23 @@ pub struct TracedGenerateLimits {
 /// Why a traced generation returned before every seed was examined.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TracedStopReason {
-    SeedProductExceedsBudget { limit: usize },
-    WorkLimit { limit: usize },
+    SeedProductExceedsBudget {
+        limit: usize,
+    },
+    WorkLimit {
+        limit: usize,
+    },
     Deadline,
-    TraceLimit { limit: usize },
-    SeedLimit { limit: usize },
+    TraceLimit {
+        limit: usize,
+    },
+    SeedLimit {
+        limit: usize,
+    },
+    /// A word-memory cap stopped the run.
+    MemoryLimit,
+    /// The caller's cancel flag stopped the run.
+    Cancelled,
 }
 
 impl TracedStopReason {
@@ -50,6 +62,8 @@ impl TracedStopReason {
             Self::Deadline => "deadline",
             Self::TraceLimit { .. } => "trace_limit",
             Self::SeedLimit { .. } => "seed_limit",
+            Self::MemoryLimit => "memory_limit",
+            Self::Cancelled => "cancelled",
         }
     }
 }
@@ -238,6 +252,20 @@ impl Morpher {
         limits: &TracedGenerateLimits,
         filter: &AllomorphFilter,
     ) -> TracedGenerateOutcome {
+        let bounds = crate::bounded::RunBounds::default();
+        self.generate_words_traced_bounded(root, others, real_fs, limits, filter, &bounds)
+    }
+
+    /// [`Morpher::generate_words_traced_filtered`] under a word-memory cap and cancel flag; `bounds`' work and time are `limits`' own.
+    pub fn generate_words_traced_bounded(
+        &self,
+        root: LexEntryId,
+        others: &[GenMorpheme],
+        real_fs: FeatureStruct,
+        limits: &TracedGenerateLimits,
+        filter: &AllomorphFilter,
+        bounds: &crate::bounded::RunBounds,
+    ) -> TracedGenerateOutcome {
         let g = self.g.as_ref();
         let work_limit = limits.work_limit;
         let mut outcome = TracedGenerateOutcome {
@@ -259,8 +287,10 @@ impl Morpher {
             return outcome;
         }
 
-        let budget =
-            pg_rules::stratum::WordBudget::without_reserve(work_limit).with_timeout(limits.timeout);
+        let budget = pg_rules::stratum::WordBudget::without_reserve(work_limit)
+            .with_timeout(limits.timeout)
+            .with_word_cap(bounds.word_mem_cap)
+            .with_cancel(bounds.cancel.clone());
         let _work_scope = budget.enter();
         let mut trace_left = limits.max_trace_nodes;
         let mut selected = Vec::with_capacity(others.len());
@@ -371,8 +401,12 @@ impl Morpher {
                 break;
             }
         }
-        outcome.stop_reason = stop.or(if budget.timed_out() {
+        outcome.stop_reason = stop.or(if budget.cancelled() {
+            Some(TracedStopReason::Cancelled)
+        } else if budget.timed_out() {
             Some(TracedStopReason::Deadline)
+        } else if budget.word_capped() || budget.capture_capped() {
+            Some(TracedStopReason::MemoryLimit)
         } else if budget.capped() {
             Some(TracedStopReason::WorkLimit { limit: work_limit })
         } else {

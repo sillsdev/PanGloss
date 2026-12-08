@@ -157,7 +157,7 @@ Header: `rust/crates/pg-ffi/include/pangloss.h`. Callers: none confirmed (FieldW
 |---|---|
 | `hc_abi_version` | the ABI version probe |
 | `hc_grammar_load`, `hc_grammar_free` | load an HC XML grammar into an owned session, free it; the grammar handle may be freed before a service opened on it, because the service shares the session |
-| `hc_service_open`, `hc_service_call`, `hc_service_free` | the one way to parse: open a service on a grammar (it returns the `ready` record), send it request JSON, read response JSON; every request goes through `pg_service::handle`, so it is the `pangloss.service` contract of [serve-protocol.md](serve-protocol.md) |
+| `hc_service_open`, `hc_service_call`, `hc_service_free` | the one way to parse (a `cancel` request sent from a second thread stops an in-flight call by id; per-request `limits` bound every op): open a service on a grammar (it returns the `ready` record), send it request JSON, read response JSON; every request goes through `pg_service::handle`, so it is the `pangloss.service` contract of [serve-protocol.md](serve-protocol.md) |
 | `hc_buf_free` | free any buffer the library returned |
 | `hc_lexicon_*_json`, `hc_classification_*_json`, `hc_analyze_word_json`, `hc_generate_words_json` | the supplied-lexicon JSON calls; `hc_analyze_word_json` and `hc_generate_words_json` answer through the supplied-lexicon runtime, which the service's `parse` and `generate` do not use yet, so they stay until #915 gives those ops that overlay, then are deleted |
 

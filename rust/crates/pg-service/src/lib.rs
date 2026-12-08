@@ -15,6 +15,7 @@ pub const ENGINE_BUILD: &str = env!("PANGLOSS_BUILD_INFO");
 /// The git revision of that build, or `unknown`.
 pub const BUILD_REVISION: &str = env!("PANGLOSS_BUILD_REVISION");
 
+pub mod bounds;
 pub mod envelope;
 pub mod ops;
 pub mod readings;
@@ -22,17 +23,20 @@ pub mod rich_trace;
 #[cfg(feature = "schema")]
 pub mod schema;
 pub mod session;
+pub mod stop;
 pub mod trace_render;
 mod wire;
 
+pub use bounds::{Bounds, CallCtx, CancelState, CancelToken, Inflight};
 pub use envelope::{
-    Answer, AnswerBody, Bye, CallCtx, CancelToken, ErrorBody, ErrorCode, Limits, Op, OpRequest,
-    Request, Response, SCHEMA, SCHEMA_VERSION,
+    Answer, AnswerBody, Bye, CancelAnswer, CancelRequest, ErrorBody, ErrorCode, Limits, Op,
+    OpRequest, Request, Response, SCHEMA, SCHEMA_VERSION,
 };
 pub use session::{
     Direction, Engine, GrammarIdParts, GrammarSource, LoadReport, LoadTiming, Ready, Session,
     WritingSystemEntry, WritingSystems,
 };
+pub use stop::StopReason;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -46,27 +50,68 @@ pub fn handle_line(session: &Session, line: &str, ctx: &CallCtx<'_>) -> Response
 
 /// Answers one request. Every refusal, error and non-answer is a [`Response`]; nothing here panics out, because a
 /// panic in an op is caught once, here, and becomes an `internal` error.
+///
+/// Bounds and cancel are applied here, to every op alike: the request's `limits` are checked against the session's
+/// ceilings, the request is registered under its `id` so a `cancel` can name it, and the op runs under both. An op
+/// that stops early says why with a [`StopReason`].
 pub fn handle(session: &Session, request: Request, ctx: &CallCtx<'_>) -> Response {
     let id = request.id;
     let panicked = request.op.panic_message();
-    let outcome = catch_unwind(AssertUnwindSafe(|| match request.op {
-        Op::Parse(parse) => ops::parse::run(session, parse, ctx).map(AnswerBody::Parse),
-        Op::Generate(generate) => ops::generate::run(session, &generate).map(AnswerBody::Generate),
-        Op::Inventory(inventory) => {
-            ops::inventory::run(session, &inventory).map(AnswerBody::Inventory)
+    if let Op::Cancel(cancel) = request.op {
+        if request.limits.is_some() {
+            let refusal = ErrorBody::new(ErrorCode::BadRequest, "\"cancel\" takes no \"limits\"");
+            return Response::Error(refusal.with_id(id));
         }
-        Op::Match(matching) => ops::match_::run(session, &matching).map(AnswerBody::Match),
-        Op::Effects(effects) => ops::effects::run(session, &effects).map(AnswerBody::Effects),
+        let state = session.inflight().cancel(&cancel.target);
+        return answer(
+            session,
+            id,
+            AnswerBody::Cancel(CancelAnswer {
+                target: cancel.target,
+                state,
+            }),
+        );
+    }
+    let Some(_flight) = session.inflight().begin(&id, ctx.cancel) else {
+        let refusal = ErrorBody::new(
+            ErrorCode::BadRequest,
+            format!("a request with id {id:?} is already running"),
+        );
+        return Response::Error(refusal.with_id(id));
+    };
+    let work_ceiling = request.op.work_ceiling();
+    let bounds =
+        match Bounds::of_session(session, request.limits.as_ref(), work_ceiling, ctx.cancel) {
+            Ok(bounds) => bounds,
+            Err(refusal) => return Response::Error(refusal.with_id(id)),
+        };
+    let outcome = catch_unwind(AssertUnwindSafe(|| match request.op {
+        Op::Parse(parse) => ops::parse::run(session, parse, &bounds).map(AnswerBody::Parse),
+        Op::Generate(generate) => {
+            ops::generate::run(session, &generate, &bounds).map(AnswerBody::Generate)
+        }
+        Op::Inventory(inventory) => {
+            ops::inventory::run(session, &inventory, &bounds).map(AnswerBody::Inventory)
+        }
+        Op::Match(matching) => ops::match_::run(session, &matching, &bounds).map(AnswerBody::Match),
+        Op::Effects(effects) => {
+            ops::effects::run(session, &effects, &bounds).map(AnswerBody::Effects)
+        }
         Op::Segment(segment) => ops::segment::run(session, &segment).map(AnswerBody::Segment),
+        Op::Cancel(_) => unreachable!("answered above"),
     }));
     match outcome {
-        Ok(Ok(body)) => Response::Result(Answer {
-            id,
-            grammar_id: Some(session.grammar_id().to_string()),
-            config_hash: Some(session.config_hash().to_string()),
-            body,
-        }),
+        Ok(Ok(body)) => answer(session, id, body),
         Ok(Err(error)) => Response::Error(error.with_id(id)),
         Err(_) => Response::Error(ErrorBody::new(ErrorCode::Internal, panicked).with_id(id)),
     }
+}
+
+fn answer(session: &Session, id: String, body: AnswerBody) -> Response {
+    Response::Result(Answer {
+        id,
+        grammar_id: Some(session.grammar_id().to_string()),
+        config_hash: Some(session.config_hash().to_string()),
+        body,
+    })
 }

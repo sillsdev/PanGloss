@@ -116,6 +116,7 @@ pub struct Session {
     report: LoadReport,
     engine: Engine,
     ceilings: Limits,
+    inflight: crate::bounds::Inflight,
     /// Built on the first `ruleCosts` request, then kept for the life of the session.
     identities: OnceLock<StatsIdentityCatalog>,
     grammar_id_parts: GrammarIdParts,
@@ -201,6 +202,7 @@ impl Session {
             report,
             engine,
             ceilings,
+            inflight: crate::bounds::Inflight::default(),
             identities: OnceLock::new(),
             grammar_id: grammar_id_parts.id(),
             grammar_id_parts,
@@ -260,6 +262,16 @@ impl Session {
             config,
             LoadReport::default(),
         ))
+    }
+
+    /// The requests this session is running, which a `cancel` names.
+    pub fn inflight(&self) -> &crate::bounds::Inflight {
+        &self.inflight
+    }
+
+    /// The per-word ceilings every request runs under, as `ready.limits` shows them.
+    pub fn ceilings(&self) -> &Limits {
+        &self.ceilings
     }
 
     pub fn config(&self) -> &EngineConfig {
