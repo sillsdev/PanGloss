@@ -9,7 +9,7 @@ use std::ffi::c_void;
 
 use std::sync::Arc;
 
-use pg_service::{CallCtx, CancelToken, Request, Response, Session};
+use pg_service::{CallCtx, CancelToken, Response, Session};
 
 use crate::error::{
     clear_error, panic_message, set_error, write_buf, write_empty_buf, HcError, HcResultBuf,
@@ -122,13 +122,9 @@ pub unsafe extern "C" fn hc_service_call(
         let text = std::str::from_utf8(bytes_of(request, len)).map_err(|_| HC_ERR_UTF8)?;
         // SAFETY: `handle` is a live service (documented precondition).
         let service = unsafe { &*(handle as *const ServiceHandle) };
-        let response = match Request::from_line(text) {
-            Ok(request) => {
-                let cancel = CancelToken::new();
-                pg_service::handle(&service.session, request, &CallCtx { cancel: &cancel })
-            }
-            Err(refused) => *refused,
-        };
+        let cancel = CancelToken::new();
+        let response =
+            pg_service::handle_line(&service.session, text, &CallCtx { cancel: &cancel });
         Ok(response_bytes(&response))
     });
     match result {

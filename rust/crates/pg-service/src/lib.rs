@@ -36,6 +36,14 @@ pub use session::{
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+/// Answers one request line; a line that is not a valid request is the refusal `Request::from_line` names.
+pub fn handle_line(session: &Session, line: &str, ctx: &CallCtx<'_>) -> Response {
+    match Request::from_line(line) {
+        Ok(request) => handle(session, request, ctx),
+        Err(refused) => *refused,
+    }
+}
+
 /// Answers one request. Every refusal, error and non-answer is a [`Response`]; nothing here panics out, because a
 /// panic in an op is caught once, here, and becomes an `internal` error.
 pub fn handle(session: &Session, request: Request, ctx: &CallCtx<'_>) -> Response {

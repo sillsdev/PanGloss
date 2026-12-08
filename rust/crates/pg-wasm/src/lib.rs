@@ -515,6 +515,11 @@ impl PanGlossGrammar {
 }
 
 impl PanGlossGrammar {
+    /// The owned session every service op runs on, for the Rust tests that replay the shared transcripts below the bindgen shim.
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
+
     /// `guess_fallback: true` keeps every guess this crate returns marked in `UnifiedAnalysisOut`.
     fn analyze_unified(&mut self, word: &str) -> pg_lexicon::UnifiedAnalysis {
         self.runtime.analyze_word_opts(word, None, true)

@@ -84,7 +84,10 @@ fn ready_names_the_contract_the_engine_and_what_it_answers() {
                 "segment"
             ])
         );
-        assert_eq!(ready["limits"], json!({"workSteps": 5_000_000}));
+        assert_eq!(
+            ready["limits"],
+            json!({"workSteps": 5_000_000, "memMib": 100})
+        );
         assert!(ready.get("timing").is_none(), "{ready}");
     });
     with_session(true, |session| {
