@@ -421,7 +421,7 @@ fn controls_head_and_unnamed_roots_are_unchanged() {
 
 /// Rows 4 and 5 need the member's own affixes (#905/#929, not merged): the member's own prefix marks plural or singular and decides the stem. The data path is ready (`nh.syn_fs` is the member's own features when the compound step unifies the rule's stated ones), so these turn on with #929.
 #[test]
-#[ignore = "needs #929: member affixes"]
+#[ignore = "needs #929: member affixes; tracked by sillsdev/PanGloss#929"]
 fn row4_own_prefix_marks_plural_picks_the_plural_stem() {
     unimplemented!(
         "needs #929: m-tim parses and m-tum does not when the non-head's own prefix marks plural"
@@ -429,7 +429,7 @@ fn row4_own_prefix_marks_plural_picks_the_plural_stem() {
 }
 
 #[test]
-#[ignore = "needs #929: member affixes"]
+#[ignore = "needs #929: member affixes; tracked by sillsdev/PanGloss#929"]
 fn row5_own_prefix_marks_singular_picks_the_default_stem() {
     unimplemented!(
         "needs #929: n-tum parses and n-tim does not when the non-head's own prefix marks singular"
