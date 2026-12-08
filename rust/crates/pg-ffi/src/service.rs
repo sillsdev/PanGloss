@@ -85,7 +85,7 @@ pub unsafe extern "C" fn hc_service_open(
                     timing: None,
                     engine: Engine {
                         version: env!("CARGO_PKG_VERSION").to_string(),
-                        build: format!("pangloss/{}", env!("CARGO_PKG_VERSION")),
+                        build: env!("PANGLOSS_BUILD_INFO").to_string(),
                     },
                     source: GrammarSource {
                         semantic_hash: handle.source_hash.clone(),
