@@ -133,7 +133,7 @@ pub fn handle_parse(
         limits.as_ref(),
         None,
         ctx,
-        "parser panicked; see stderr",
+        ops::parse::PANICKED,
         |bounds| ops::parse::run(session, request, bounds),
     )
     .map_err(|error| error.with_id(id.to_string()))

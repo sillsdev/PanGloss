@@ -256,6 +256,9 @@ fn status_of(
     }
 }
 
+/// The `internal` error text when a parse panics, for the dispatcher and the in-process call alike.
+pub(crate) const PANICKED: &str = "parser panicked; see stderr";
+
 /// The document a parse writes after its head.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Document {

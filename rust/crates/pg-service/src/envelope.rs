@@ -114,7 +114,7 @@ impl Op {
     /// What an `internal` error says when this op panics.
     pub(crate) fn panic_message(&self) -> &'static str {
         match self {
-            Self::Parse(_) => "parser panicked; see stderr",
+            Self::Parse(_) => crate::ops::parse::PANICKED,
             Self::Generate(_) => "generator panicked; see stderr",
             Self::Inventory(_) => "inventory panicked; see stderr",
             Self::Match(_) => "matcher panicked; see stderr",
