@@ -19,10 +19,22 @@ fn guid_grammar(fixture: &pg_conformance_fixtures::FixtureRef, words: &[String])
     let one_form = with_guids(fixture.load_grammar(), &HashSet::new());
     let morpher = Morpher::new(&one_form, usize::MAX);
     let mut two_form = HashSet::new();
+    let takes_affixed_non_head = one_form.mrules.iter().any(|m| {
+        matches!(m, MorphRuleDef::Compounding(c) if c.inflect_before_compounding || c.derive_before_compounding)
+    });
     for word in words {
         for analysis in morpher.parse_word(word).structured {
             let mut seen = HashSet::new();
             for o in &analysis.morph_occurrences {
+                // In a grammar whose compound rules take affixed non-heads, a root repeated in a compound is no circumfix; elsewhere the guess stands, since every fixture's ratchets are pinned with it.
+                if takes_affixed_non_head
+                    && !matches!(
+                        one_form.allomorph_owners[o.allomorph_id as usize],
+                        AllomorphOwner::Affix(..)
+                    )
+                {
+                    continue;
+                }
                 if !seen.insert((o.allomorph_id, o.morpheme_id)) {
                     two_form.insert(o.allomorph_id as usize);
                 }
@@ -600,8 +612,8 @@ enum Exclusion {
     OrderedCompounds,
     /// A realizational rule fires only for a seed carrying its realizational features, and this gate seeds none.
     Realizational,
-    /// A compound whose head and non-head are the same root: the seed names that root once, so it cannot say which of the two carries a non-head affix.
-    RepeatedRoot,
+    /// A compound rule that lets its non-head carry affixes (#905, divergence 143): the reading's spans omit the non-head's own rules and `generate` takes only a bare non-head root, so no seed reproduces it.
+    AffixedNonHead,
 }
 
 impl Exclusion {
@@ -609,7 +621,7 @@ impl Exclusion {
         match self {
             Exclusion::OrderedCompounds => 75,
             Exclusion::Realizational => 3,
-            Exclusion::RepeatedRoot => 2,
+            Exclusion::AffixedNonHead => 6,
         }
     }
 }
@@ -619,9 +631,12 @@ fn exclusion(g: &Grammar, r: &Reading) -> Option<Exclusion> {
     if compounding_steps(g, r) >= 2 {
         return Some(Exclusion::OrderedCompounds);
     }
-    let mut seen = std::collections::BTreeSet::new();
-    if compounding_steps(g, r) >= 1 && !r.morphemes.iter().all(|m| seen.insert(*m)) {
-        return Some(Exclusion::RepeatedRoot);
+    if compounding_steps(g, r) >= 1
+        && g.mrules.iter().any(|m| {
+            matches!(m, MorphRuleDef::Compounding(c) if c.inflect_before_compounding || c.derive_before_compounding)
+        })
+    {
+        return Some(Exclusion::AffixedNonHead);
     }
     let realizational = r.morphemes.iter().any(|&m| {
         rule_of_morpheme(g, m)

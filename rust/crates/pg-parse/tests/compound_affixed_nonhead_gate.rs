@@ -292,3 +292,28 @@ fn a_traced_run_names_the_non_head_affix() {
     assert!(applied.contains(&"rcA".to_string()), "{applied:?}");
     assert!(applied.contains(&"rA".to_string()), "{applied:?}");
 }
+
+#[test]
+fn a_derivation_that_adds_the_required_part_of_speech_is_accepted_and_one_that_leaves_a_forbidden_one_is_refused(
+) {
+    let g = load(&grammar_xml("grammar-derive-pos.xml", DERIVE)).expect("load");
+    let m = Morpher::new(&g, usize::MAX);
+    // A verb nominalised by a prefix is a noun by the time the noun-noun rule sees it.
+    assert_ne!(parse(&m, "mkal-ptos"), "-");
+    assert_ne!(parse(&m, "mptos"), "-");
+    // A noun derived into a verb is not.
+    assert_eq!(parse(&m, "mkal-qtum"), "-");
+    // A bare verb root still cannot be a non-head.
+    assert_eq!(parse(&m, "mkal-tos"), "-");
+}
+
+#[test]
+fn a_derivation_is_judged_on_its_output_productivity_restriction_not_the_roots() {
+    let g = load(&grammar_xml("grammar-derive-mpr.xml", DERIVE)).expect("load");
+    let m = Morpher::new(&g, usize::MAX);
+    // The rule needs `mB` on its non-head: `tum` has only `mA`, and the derivation adds `mB`.
+    assert_ne!(parse(&m, "mkal-ptum"), "-");
+    // A derivation that adds no `mB` leaves it refused.
+    assert_eq!(parse(&m, "mkal-otum"), "-");
+    assert_eq!(parse(&m, "mkal-tum"), "-");
+}

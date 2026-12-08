@@ -5665,7 +5665,7 @@ fn record_real_subsumption_gate(
     }
 }
 
-fn compound_gate(
+pub(crate) fn compound_gate(
     ctx: Option<MRuleStatsCtx>,
     test: &pg_grammar_model::model::MprSet,
     have: &pg_grammar_model::model::MprSet,

@@ -264,18 +264,26 @@ fn readings_of(
     filter: NonHeadRootFilter,
     out: &mut Vec<Word>,
 ) -> Vec<pg_grammar_model::model::AllomorphId> {
+    let derived = w
+        .trail
+        .rules()
+        .into_iter()
+        .flatten()
+        .any(|id| !matches!(&g.mrules[id.0 as usize], MorphRuleDef::AffixProcess(def) if def.is_template_rule));
     let mut kept = Vec::new();
     for root in filter.search(stratum, &w.shape, None) {
         let ResolvedRoot::Grammar(allo_id, le_id) = root else {
             continue;
         };
         let entry = &g.entries[le_id.0 as usize];
-        if !observed_syn_unifiable(
-            g,
-            None,
-            rule.non_head_required_syn_fs,
-            g.fs_interner.get(entry.syn_fs),
-        ) || !compound_gate(None, &rule.non_head_prod_restrictions_mpr, &entry.mpr)
+        // A derivational rule can change the part of speech or the productivity restriction, so for a derived non-head the rule's tests are made on the finished member in synthesis (`affixed_non_head_variants`); the root's own values are a sound filter only when inflection alone applied.
+        if !derived
+            && (!observed_syn_unifiable(
+                g,
+                None,
+                rule.non_head_required_syn_fs,
+                g.fs_interner.get(entry.syn_fs),
+            ) || !compound_gate(None, &rule.non_head_prod_restrictions_mpr, &entry.mpr))
         {
             continue;
         }

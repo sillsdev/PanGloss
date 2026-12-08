@@ -2710,6 +2710,10 @@ fn affixed_non_head_variants(
         let mut next = Vec::new();
         for member in current {
             if member.mrule_app_index < 0 {
+                // The rule's non-head productivity restriction is tested on the finished member, as its required part of speech is in synthesis.
+                if !morph::compound_gate(None, &rule.non_head_prod_restrictions_mpr, &member.mpr) {
+                    continue;
+                }
                 if seen.insert(member.dedup_key()) {
                     let mut with = w.clone();
                     with.non_heads_mut()[at] = member;
