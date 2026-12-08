@@ -460,15 +460,29 @@ enum SeedOrder {
     Position,
 }
 
-/// The seed `generate` takes for `r`: the head root, then its morphemes in the reading's own unapplication order, outermost first.
+/// The most assignments of non-head roots to compounding steps one reading may try; a reading with more is unseedable and counted.
+const MAX_ASSIGNMENTS: usize = 120;
+
+/// The seeds `generate` may take for `r`: head root, then morphemes in the reading's unapplication order, one seed per non-head assignment.
 /// docs/generation.md:37 says only that the order is not surface order; the positional fallback is a heuristic and is counted.
-fn seed_of(
+fn seeds_of(
+    g: &std::sync::Arc<Grammar>,
+    r: &Reading,
+) -> Vec<(LexEntryId, Vec<GenMorpheme>, SeedOrder)> {
+    let derived = derivation_seeds(g, r);
+    if !derived.is_empty() {
+        return derived
+            .into_iter()
+            .map(|(root, seed)| (root, seed, SeedOrder::Derivation))
+            .collect();
+    }
+    seed_by_position(g, r).into_iter().collect()
+}
+
+fn seed_by_position(
     g: &std::sync::Arc<Grammar>,
     r: &Reading,
 ) -> Option<(LexEntryId, Vec<GenMorpheme>, SeedOrder)> {
-    if let Some((root, seed)) = derivation_seed(g, r) {
-        return Some((root, seed, SeedOrder::Derivation));
-    }
     // The positional order knows no compounding step, so its seed would generate the uncompounded word and read as a missing surface.
     if compounding_steps(g, r) > 0 {
         return None;
@@ -514,7 +528,7 @@ fn compounding_steps(g: &std::sync::Arc<Grammar>, r: &Reading) -> usize {
         .count()
 }
 
-/// The `steps` non-head roots, when all one entry so the trail can say which compounding step took which; an infixed head is one root in two runs.
+/// The `steps` non-head roots, in no particular order; an infixed head is one root in two runs.
 fn non_head_roots(
     g: &std::sync::Arc<Grammar>,
     r: &Reading,
@@ -531,20 +545,57 @@ fn non_head_roots(
     while roots.len() > steps {
         roots.remove(roots.iter().position(|&e| e == head)?);
     }
-    (roots.len() == steps && roots.windows(2).all(|w| w[0] == w[1])).then_some(roots)
+    (roots.len() == steps).then_some(roots)
 }
 
-/// The head root and the reading's own unapplied steps, when together they account for exactly the reading's morphemes.
+/// Every distinct order of `roots`, or none when there are more than `MAX_ASSIGNMENTS`.
+fn assignments(mut roots: Vec<LexEntryId>) -> Vec<Vec<LexEntryId>> {
+    roots.sort();
+    let mut all = vec![roots.clone()];
+    loop {
+        let Some(i) = (1..roots.len()).rev().find(|&i| roots[i - 1] < roots[i]) else {
+            return all;
+        };
+        let j = (i..roots.len())
+            .rev()
+            .find(|&j| roots[j] > roots[i - 1])
+            .unwrap();
+        roots.swap(i - 1, j);
+        roots[i..].reverse();
+        if all.len() == MAX_ASSIGNMENTS {
+            return Vec::new();
+        }
+        all.push(roots.clone());
+    }
+}
+
+/// The head root and, for each assignment of non-heads to compounding steps, the reading's own unapplied steps, when together they account for exactly the reading's morphemes.
+fn derivation_seeds(
+    g: &std::sync::Arc<Grammar>,
+    r: &Reading,
+) -> Vec<(LexEntryId, Vec<GenMorpheme>)> {
+    let Some(head) = r.spans.head else {
+        return Vec::new();
+    };
+    let AllomorphOwner::Root(root, _) = g.allomorph_owners[head.0 as usize] else {
+        return Vec::new();
+    };
+    let Some(roots) = non_head_roots(g, r, root, compounding_steps(g, r)) else {
+        return Vec::new();
+    };
+    assignments(roots)
+        .into_iter()
+        .filter_map(|non_heads| derivation_seed(g, r, root, non_heads))
+        .collect()
+}
+
 fn derivation_seed(
     g: &std::sync::Arc<Grammar>,
     r: &Reading,
+    root: LexEntryId,
+    mut non_heads: Vec<LexEntryId>,
 ) -> Option<(LexEntryId, Vec<GenMorpheme>)> {
-    let AllomorphOwner::Root(root, _) = g.allomorph_owners[r.spans.head?.0 as usize] else {
-        return None;
-    };
     let mut covered = vec![g.entries[root.0 as usize].morpheme.0];
-    let compounding = compounding_steps(g, r);
-    let mut non_heads = non_head_roots(g, r, root, compounding)?;
     let mut seed = Vec::new();
     for &(rule, _) in &r.spans.unapplied {
         let affix = rule.and_then(|rule| Some((rule, g.mrules[rule.0 as usize].morpheme()?)));
@@ -581,12 +632,16 @@ fn derivation_seed(
 }
 
 /// Every answer `generate` gives from `r`'s seed. It renders each segment's first spelling, so the word it makes is matched to the surface the reading's own spans index, not to the input spelling.
-fn generate_answers(g: &std::sync::Arc<Grammar>, r: &Reading) -> Option<GenerateAnswers> {
-    let (root, others, order) = seed_of(g, r)?;
+fn generate_answers(
+    g: &std::sync::Arc<Grammar>,
+    r: &Reading,
+    (root, others, order): &(LexEntryId, Vec<GenMorpheme>, SeedOrder),
+) -> GenerateAnswers {
+    let (root, order) = (*root, *order);
     let morpher = Morpher::new(g.clone(), usize::MAX);
     let outcome = morpher.generate_words_traced(
         root,
-        &others,
+        others,
         FeatureStruct::EMPTY,
         &TracedGenerateLimits {
             work_limit: 200_000,
@@ -641,7 +696,7 @@ fn generate_answers(g: &std::sync::Arc<Grammar>, r: &Reading) -> Option<Generate
             }
         }
     }
-    Some(found)
+    found
 }
 
 /// What `generate` gave for one reading's seed.
@@ -658,8 +713,8 @@ struct GenerateAnswers {
 /// Why the gate cannot compare a reading, each with a ratchet pinned to the suite at `conformance.commit`: a new one fails the gate.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Exclusion {
-    /// The trail names the non-head roots of two or more compounding steps in no order, so a reading whose non-head roots are not all one entry has no seed. Every one of the 246 is unseedable, in the `depth*`, `depth-limit` and `junction-mark` fixtures; 75 of them showed before the circumfix guess stopped dropping readings (#937), 171 were dropped unseen.
-    OrderedCompounds,
+    /// More than one assignment of non-head roots to compounding steps generates the reading's surface, and the assignments give the morphs different spans, so none is the reading's own.
+    AmbiguousCompounds,
     /// A realizational rule fires only for a seed carrying its realizational features, and this gate seeds none.
     Realizational,
 }
@@ -667,7 +722,7 @@ enum Exclusion {
 impl Exclusion {
     const fn bound(self) -> usize {
         match self {
-            Exclusion::OrderedCompounds => 246,
+            Exclusion::AmbiguousCompounds => 0,
             Exclusion::Realizational => 3,
         }
     }
@@ -675,9 +730,6 @@ impl Exclusion {
 
 /// The named predicate that explains a reading the gate did not compare, or `None` when nothing does.
 fn exclusion(g: &std::sync::Arc<Grammar>, r: &Reading) -> Option<Exclusion> {
-    if compounding_steps(g, r) >= 2 {
-        return Some(Exclusion::OrderedCompounds);
-    }
     let realizational = r.morphemes.iter().any(|&m| {
         rule_of_morpheme(g, m)
             .is_some_and(|rule| matches!(g.mrules[rule.0 as usize], MorphRuleDef::Realizational(_)))
@@ -701,6 +753,14 @@ struct Sweep {
     excluded: std::collections::BTreeMap<Exclusion, usize>,
     /// A reading whose projection failed, so it was never compared.
     projection_failures: Vec<String>,
+    /// A compound whose every assignment of non-heads to steps misses the reading: batch and `generate` disagree.
+    no_assignment: Vec<String>,
+    /// Compared by seeding each assignment of non-heads to steps, and exactly one matched.
+    permuted: usize,
+    /// Compared though several assignments matched, because every one gave the same spans.
+    agreeing: usize,
+    /// The most assignments tried for one reading.
+    max_assignments: usize,
 }
 
 /// Compares every reading of `word` with `generate`'s answers; a reading it cannot reproduce is counted, not dropped.
@@ -711,34 +771,83 @@ fn compare_word(label: &str, g: &std::sync::Arc<Grammar>, word: &str, sweep: &mu
         .extend(failures.into_iter().map(|f| format!("{label}: {f}")));
     for r in found {
         r.assert_invariants(&format!("{label}: {word}"));
-        let found = generate_answers(g, &r);
+        let seeds = seeds_of(g, &r);
+        sweep.max_assignments = sweep.max_assignments.max(seeds.len());
+        let found: Vec<GenerateAnswers> = seeds
+            .iter()
+            .map(|seed| generate_answers(g, &r, seed))
+            .collect();
         let line = format!(
             "{label}: {word}: {} generated {:?}",
             r.morph_ids.join("+"),
-            found.as_ref().map(|f| &f.generated)
+            found.iter().map(|f| &f.generated).collect::<Vec<_>>()
         );
-        let bucket = match &found {
-            None => &mut sweep.unseedable,
-            Some(f) if !f.surface => &mut sweep.no_surface,
-            Some(f) if f.answers.is_empty() => &mut sweep.surface_without_spans,
-            Some(f) => {
-                if f.order == SeedOrder::Position {
+        if let [only] = &found[..] {
+            let bucket = if !only.surface {
+                &mut sweep.no_surface
+            } else if only.answers.is_empty() {
+                &mut sweep.surface_without_spans
+            } else {
+                if only.order == SeedOrder::Position {
                     sweep.position_seeds.push(line);
                 }
                 check(
                     label,
                     word,
                     &r,
-                    &f.answers,
+                    &only.answers,
                     &mut sweep.compared,
                     &mut sweep.nulls,
                 );
                 continue;
+            };
+            match exclusion(g, &r) {
+                Some(reason) => *sweep.excluded.entry(reason).or_default() += 1,
+                None => bucket.push(line),
             }
-        };
-        match exclusion(g, &r) {
-            Some(reason) => *sweep.excluded.entry(reason).or_default() += 1,
-            None => bucket.push(line),
+        } else if found.is_empty() {
+            sweep.unseedable.push(line);
+        } else {
+            let matching: Vec<&GenerateAnswers> = found
+                .iter()
+                .filter(|f| f.surface && answers_match(&r, &f.answers))
+                .collect();
+            // Every matching assignment's matching derivations, with morph identity per span; one distinct answer means all agree.
+            let agreed = distinct_matches(
+                &mine_of(&r),
+                &matching.iter().map(|f| &f.answers[..]).collect::<Vec<_>>(),
+            );
+            match (matching.len(), agreed.len()) {
+                (0, _) => sweep.no_assignment.push(line),
+                (1, _) => {
+                    sweep.permuted += 1;
+                    check(
+                        label,
+                        word,
+                        &r,
+                        &matching[0].answers,
+                        &mut sweep.compared,
+                        &mut sweep.nulls,
+                    );
+                }
+                (_, 1) => {
+                    sweep.agreeing += 1;
+                    check(
+                        label,
+                        word,
+                        &r,
+                        &matching[0].answers,
+                        &mut sweep.compared,
+                        &mut sweep.nulls,
+                    );
+                }
+                _ => {
+                    *sweep
+                        .excluded
+                        .entry(Exclusion::AmbiguousCompounds)
+                        .or_default() += 1
+                }
+            }
         }
     }
 }
@@ -762,12 +871,16 @@ fn batch_spans_equal_generate_spans_on_every_fixture_parse() {
         }
     }
     eprintln!(
-        "compared {} ({} with a typed null, {} positional seeds); excluded {:?}; unexplained: {} unseedable, {} no surface, {} surface without spans, {} projection failures",
+        "compared {} ({} with a typed null, {} by assignment seeding, {} agreeing assignments, at most {} assignments, {} positional seeds); excluded {:?}; unexplained: {} unseedable, {} no assignment, {} no surface, {} surface without spans, {} projection failures",
         sweep.compared,
         sweep.nulls,
+        sweep.permuted,
+        sweep.agreeing,
+        sweep.max_assignments,
         sweep.position_seeds.len(),
         sweep.excluded,
         sweep.unseedable.len(),
+        sweep.no_assignment.len(),
         sweep.no_surface.len(),
         sweep.surface_without_spans.len(),
         sweep.projection_failures.len()
@@ -785,6 +898,7 @@ fn batch_spans_equal_generate_spans_on_every_fixture_parse() {
         &sweep.position_seeds,
     );
     unexplained("unseedable", &sweep.unseedable);
+    unexplained("no assignment of non-heads matched", &sweep.no_assignment);
     unexplained("generate made no such surface", &sweep.no_surface);
     unexplained("surface without spans", &sweep.surface_without_spans);
     unexplained("projection failures", &sweep.projection_failures);
@@ -903,6 +1017,23 @@ fn a_root_repeated_in_a_compound_is_compared_not_dropped() {
     assert_eq!(sweep.compared, 3);
 }
 
+/// Head `y` with non-heads `x` and `y` reaches `x+y+y` by either order of the two non-heads, so the reading is compared once its assignments give the same spans.
+#[test]
+fn non_heads_that_commute_are_compared_when_their_spans_agree() {
+    let g = load(("edge-cases", "spelling-coverage-compound-depth-limit"));
+    let mut sweep = Sweep::default();
+    compare_word("depth-limit", &g, "a-p-p", &mut sweep);
+    assert!(sweep.unseedable.is_empty() && sweep.no_assignment.is_empty());
+    assert!(sweep.no_surface.is_empty() && sweep.projection_failures.is_empty());
+    assert_eq!(sweep.excluded.get(&Exclusion::AmbiguousCompounds), None);
+    assert_eq!(sweep.agreeing, 2, "both assignments give the same spans");
+    assert_eq!(
+        sweep.compared, 3,
+        "the one-step reading and the two agreeing"
+    );
+    assert_eq!(sweep.max_assignments, 2);
+}
+
 fn check(
     label: &str,
     word: &str,
@@ -911,28 +1042,85 @@ fn check(
     compared: &mut usize,
     nulls: &mut usize,
 ) {
-    let mine: Vec<(String, Got)> = r
-        .unique_ids()
-        .iter()
-        .map(|id| (id.clone(), r.merged(id)))
-        .collect();
-    let matches = answers.iter().any(|answer| {
-        mine.iter().all(|(id, got)| {
-            answer
-                .iter()
-                .find(|(other, _)| other == id)
-                .is_some_and(|(_, theirs)| {
-                    // `generate` does not attribute a morpheme applied twice, and says so; batch gives each application its run.
-                    theirs == got || *theirs == Got::Null("repeated_morpheme")
-                })
-        })
-    });
+    let mine = mine_of(r);
     assert!(
-        matches,
+        answers_match(r, answers),
         "{label}: {word}: batch {mine:?} is not among generate's {answers:?}"
     );
     *compared += 1;
     if mine.iter().any(|(_, got)| matches!(got, Got::Null(_))) {
         *nulls += 1;
     }
+}
+
+/// One entry per morph id, as `generate` is compared.
+fn mine_of(r: &Reading) -> Vec<(String, Got)> {
+    r.unique_ids()
+        .iter()
+        .map(|id| (id.clone(), r.merged(id)))
+        .collect()
+}
+
+/// Whether one of `generate`'s derivations gives every morph of `r` the same spans.
+fn answers_match(r: &Reading, answers: &[Vec<(String, Got)>]) -> bool {
+    !matching_answers(&mine_of(r), answers).is_empty()
+}
+
+/// The derivations among `answers` that give every morph of `r` the same spans.
+fn matching_answers<'a>(
+    mine: &[(String, Got)],
+    answers: &'a [Vec<(String, Got)>],
+) -> Vec<&'a Vec<(String, Got)>> {
+    answers
+        .iter()
+        .filter(|answer| {
+            mine.iter().all(|(id, got)| {
+                answer
+                    .iter()
+                    .find(|(other, _)| other == id)
+                    .is_some_and(|(_, theirs)| {
+                        // `generate` does not attribute a morpheme applied twice, and says so; batch gives each application its run.
+                        theirs == got || *theirs == Got::Null("repeated_morpheme")
+                    })
+            })
+        })
+        .collect()
+}
+
+/// The distinct derivations, over every assignment's `answers`, that give `mine`'s spans; the order a derivation lists its morphs in is no difference.
+fn distinct_matches(
+    mine: &[(String, Got)],
+    assignments: &[&[Vec<(String, Got)>]],
+) -> Vec<Vec<(String, Got)>> {
+    let mut distinct: Vec<Vec<(String, Got)>> = Vec::new();
+    for answers in assignments {
+        for answer in matching_answers(mine, answers) {
+            let mut by_id = answer.clone();
+            by_id.sort_by(|a, b| a.0.cmp(&b.0));
+            if !distinct.contains(&by_id) {
+                distinct.push(by_id);
+            }
+        }
+    }
+    distinct
+}
+
+/// Assignments that match one reading with different spans for a morph are distinct answers, so the reading stays ambiguous; the same spans listed in another morph order are one.
+#[test]
+fn assignments_with_different_spans_are_distinct_answers() {
+    let run = |a, b| vec![("X".to_string(), Got::Runs(vec![(a, b)]))];
+    let mine = run(0, 1);
+    let same = [run(0, 1)];
+    assert_eq!(distinct_matches(&mine, &[&same[..], &same[..]]).len(), 1);
+    // The null stands for any runs, so it matches beside the exact answer and the two disagree.
+    let lenient = [vec![("X".to_string(), Got::Null("repeated_morpheme"))]];
+    assert_eq!(distinct_matches(&mine, &[&same[..], &lenient[..]]).len(), 2);
+    let elsewhere = [run(1, 2)];
+    assert_eq!(distinct_matches(&mine, &[&elsewhere[..]]).len(), 0);
+    let xy = vec![
+        ("X".to_string(), Got::Null("n")),
+        ("Y".to_string(), Got::Null("n")),
+    ];
+    let both = [xy.clone(), vec![xy[1].clone(), xy[0].clone()]];
+    assert_eq!(distinct_matches(&xy, &[&both[..]]).len(), 1);
 }
