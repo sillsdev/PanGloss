@@ -1,3 +1,6 @@
+use super::visited::{
+    Seen, Visited, VisitedRecord, FIRST_CHUNK_BYTES, SMALL_ENTRY_BYTES, SNAPSHOT_HOPS,
+};
 use super::*;
 
 /// Continuation storage is reused across arcs without truncating optional fanout or changing skip-first order.

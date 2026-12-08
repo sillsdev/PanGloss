@@ -10,7 +10,6 @@ rust/crates/pg-facts/src/stats.rs	2267
 rust/crates/pg-foma-backend/src/backend_runtime.rs	1704
 rust/crates/pg-foma/src/capability.rs	3577
 rust/crates/pg-foma/src/emit.rs	4616
-rust/crates/pg-fst/src/traverse.rs	1642
 rust/crates/pg-grammar-model/src/model.rs	2069
 rust/crates/pg-grammar/src/compile/affixes.rs	1766
 rust/crates/pg-grammar/src/compile/mod.rs	1658

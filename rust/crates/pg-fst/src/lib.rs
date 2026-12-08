@@ -31,7 +31,8 @@ pub mod work;
 
 pub use compile::{CompileInput, CompileNode, ENTIRE_MATCH};
 pub use fst::{Arc, Fst, GroupClose, StateMeta};
-pub use traverse::{profile, FstResult, Segment, Transduce};
+pub use traverse::result::{FstResult, Segment};
+pub use traverse::{profile, Transduce};
 
 /// Dense FST state id (CSR index).
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
