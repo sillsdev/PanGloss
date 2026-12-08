@@ -91,6 +91,8 @@ Each is enforced. The enforcement explains itself when it fires, so this is a ta
 | Heavy modes wait for host admission (`stile admit`) before any slot or cargo; stile absent or `PANGLOSS_SKIP_ADMIT=1` skips visibly | `pg.ps1` `Wait-StileAdmission`: exit 29 (stile failed), exit 30 (wait timed out); `rust/tools/tests/admit-gate.tests.ps1` |
 | A managed build runs in the foreground, never `run_in_background` | `.claude/hooks/block-backgrounded-build.py` |
 | Never scan from a filesystem root | `.claude/hooks/block-root-find.py` |
+| A `Write` never overwrites an existing file over 500 lines; use `Edit` or split the file (#975) | `.claude/hooks/block-large-write.py` (escape hatch `PANGLOSS_ALLOW_LARGE_WRITE=1`); `rust/tools/tests/block-large-write.tests.ps1` |
+| Product Rust source over 1,500 lines and test Rust files over 3,000 may not grow, and the list of them only shrinks (#975) | `pg.ps1` exit 45 and the CI lint job (`ci-doc-gate.sh`): `rust/tools/oversized-gate.ps1`, allowlist `rust/tools/oversized-files.txt`; `rust/tools/tests/oversized-gate.tests.ps1` |
 | `-Mode conformance-test` must claim `-Scope local\|all`; no default | exit 20, and `pg_conformance_fixtures::discover` panics on an unset `PANGLOSS_CONFORMANCE_SCOPE` |
 | Divergence entry ids are unique and indexed | `pg-cli --test divergence_catalogue_gate` |
 | Skills never instruct a command the hooks refuse | `pg-cli --test skills_never_instruct_bare_cargo` |

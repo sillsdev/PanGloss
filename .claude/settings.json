@@ -23,6 +23,17 @@
             "statusMessage": "checking build backgrounding"
           }
         ]
+      },
+      {
+        "matcher": "Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/block-large-write.py\"",
+            "timeout": 15,
+            "statusMessage": "checking write size"
+          }
+        ]
       }
     ]
   }

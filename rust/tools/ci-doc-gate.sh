@@ -15,5 +15,9 @@ RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --locked
 # are exempt and not scanned.
 bash tools/stderr-gate.sh
 
+# Line-count ratchet (#975): product source over 1,500 lines and test files over 3,000 may only be listed in
+# `tools/oversized-files.txt`, and the list only shrinks.
+pwsh -NoProfile -File tools/oversized-gate.ps1
+
 # The TypeScript types are generated from the checked-in service schema (a Rust test pins the schema to the types).
 bash tools/gen-service-types.sh --check

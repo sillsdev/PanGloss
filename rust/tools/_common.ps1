@@ -1586,6 +1586,8 @@ $script:ExitCodePrelandTimeout = 43
 $script:ExitCodeCommentHygiene = 41
 # A root-level tests/*.rs is missing from rust/tools/_test-inventory.ps1 or its harness; CI's test-harness consolidation gate would fail the same tree.
 $script:ExitCodeTestInventory = 44
+# A Rust file is over its line limit without an allowlist entry, or an entry did not shrink with it (#975); CI's lint job fails the same tree.
+$script:ExitCodeOversizedFile = 45
 
 function Get-ConformanceReportEvidence {
     param([string[]]$Lines, [int]$ExitCode)

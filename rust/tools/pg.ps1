@@ -855,6 +855,15 @@ if ($HygieneBootstrap) {
     }
 }
 
+# Fatal in every compile mode: CI's lint job runs the same line-count ratchet (#975). In-process and cheap, so no verdict cache.
+if (-not $HygieneBootstrap -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
+    & (Join-Path $PSScriptRoot 'oversized-gate.ps1') -RepoRoot $repoRoot
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host '[pg] refused BEFORE starting cargo: fix the oversized-file violations above (rust/tools/oversized-gate.ps1, allowlist rust/tools/oversized-files.txt).' -ForegroundColor Red
+        exit $script:ExitCodeOversizedFile
+    }
+}
+
 if ($HygieneBootstrap) {
     . (Join-Path $PSScriptRoot '_comment-hygiene-tool.ps1')
     $hygieneFingerprint = Get-HygieneInputFingerprint -RepoRoot $repoRoot
