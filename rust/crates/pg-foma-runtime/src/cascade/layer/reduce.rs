@@ -509,22 +509,42 @@ fn refine(
         .len();
     let mut rounds = 0usize;
     loop {
-        let mut ids: HashMap<(u32, Vec<Pair>), u32> = HashMap::new();
-        let mut next = vec![u32::MAX; n];
+        let mut keys: Vec<(u32, Vec<Pair>)> = Vec::new();
+        let mut of = vec![usize::MAX; n];
         for q in 0..n {
             if !live[q] {
                 continue;
             }
             *work += arcs[q].len() as u64 + 1;
-            let sig: Vec<Pair> = arcs[q]
+            let mut sig: Vec<Pair> = arcs[q]
                 .iter()
                 .filter(|&&(_, _, t)| live[t as usize])
                 .map(|&(a, b, t)| (a, b, block[t as usize]))
                 .collect();
-            let fresh = ids.len() as u32;
-            next[q] = *ids.entry((block[q], sig)).or_insert(fresh);
+            sig.sort_unstable();
+            sig.dedup();
+            of[q] = keys.len();
+            keys.push((block[q], sig));
         }
-        let c = ids.len();
+        // ids are ranks of the sorted keys, so isomorphic automata get identical block ids
+        let mut sorted: Vec<usize> = (0..keys.len()).collect();
+        sorted.sort_unstable_by(|&x, &y| keys[x].cmp(&keys[y]));
+        let mut rank = vec![0u32; keys.len()];
+        let mut distinct = 0u32;
+        for (i, &k) in sorted.iter().enumerate() {
+            if i > 0 && keys[k] != keys[sorted[i - 1]] {
+                distinct += 1;
+            }
+            rank[k] = distinct;
+        }
+        let mut next = vec![u32::MAX; n];
+        for q in 0..n {
+            if of[q] != usize::MAX {
+                next[q] = rank[of[q]];
+            }
+        }
+        let ids = rank.iter().copied().max().map_or(0, |m| m as usize + 1);
+        let c = ids;
         block = next;
         rounds += 1;
         if c == count || rounds >= max_rounds {

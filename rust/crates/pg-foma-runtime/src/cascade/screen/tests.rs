@@ -285,6 +285,36 @@ fn a_cycle_of_period_two_lands_on_the_right_phase() {
 }
 
 #[test]
+fn an_interleaved_unit_of_two_layers_skips_and_agrees_with_the_probe() {
+    let mut rng = Rng(0x949);
+    for copies in [2usize, 5, 8] {
+        let (a, b) = (relabel_layer(&mut rng, 3), relabel_layer(&mut rng, 3));
+        let mut layers = vec![nfa(
+            3,
+            &[true],
+            &[(0, Some(0), Some(0), 0), (0, Some(1), Some(1), 0)],
+        )];
+        for _ in 0..copies {
+            layers.extend([a.clone(), b.clone()]);
+        }
+        let refs: Vec<&dyn Layer> = layers.iter().map(|l| l as &dyn Layer).collect();
+        let mut screen = Screen::new(&refs, ScreenCaps::default());
+        for w in [vec![0, 1], vec![1, 1, 0], vec![2], vec![]] {
+            let want = if probe(&refs, &w) {
+                Screened::Yes
+            } else {
+                Screened::No
+            };
+            assert_eq!(screen.screen(&w), want, "{copies} copies, word {w:?}");
+        }
+        assert!(
+            copies < 5 || screen.stats().cycle_skips > 0,
+            "{copies} copies never skipped"
+        );
+    }
+}
+
+#[test]
 fn a_fixpoint_block_skips_the_remaining_copies() {
     let mut layers = vec![lex_ab()];
     let identity = nfa(
