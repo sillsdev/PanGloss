@@ -2,7 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use pg_grammar::grammar_health::{GrammarHealthCode, GrammarHealthDiagnostic};
+use pg_grammar::grammar_health::code::GrammarHealthCode;
+use pg_grammar::grammar_health::diagnostic::GrammarHealthDiagnostic;
 use pg_grammar::model::{AllomorphId, AllomorphOwner, Grammar, MorphemeId};
 use pg_rules::dead::{dead_continuations, Continuation, SOURCE_ELSEWHERE as DEAD_ELSEWHERE};
 use pg_rules::shadow::{shadowed_allomorphs, Owner, Verdict, SOURCE_ELSEWHERE as SHADOW_ELSEWHERE};

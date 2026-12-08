@@ -1,6 +1,7 @@
 //! Compound rules: authored, or — when the snapshot declares none and `NoDefaultCompounding` is not set — the two synthesized `DefaultCompoundingRules` defaults.
 
 use pg_snapshot::morphology::{CompoundConstituentRequirement, CompoundRule, CompoundSide};
+use pg_snapshot::ImportWarningCode;
 use pg_snapshot::{FwClass, InventoryKey, InventoryKind, IssueClass, Snapshot, SourceRef};
 
 use crate::model::{
@@ -10,7 +11,7 @@ use crate::model::{
 use crate::GrammarError;
 
 use super::inventory::LineageTarget;
-use super::{environment, issue_codes, roles, Acc, Ctx};
+use super::{environment, roles, Acc, Ctx};
 
 pub(crate) fn build(
     snapshot: &Snapshot,
@@ -146,7 +147,7 @@ fn without_stated_features(
     let mut side = side.clone();
     if side.features.take().is_some() {
         ctx.note(
-            issue_codes::COMPOUND_SIDE_FEATURES_IGNORED,
+            ImportWarningCode::CompoundSideFeaturesIgnored,
             IssueClass::AmbiguousSource,
             SourceRef {
                 kind: FwClass::MoCompoundRule,
@@ -287,7 +288,7 @@ fn build_endo(
         ctx.record_attachment(
             attachment,
             bits.is_some(),
-            issue_codes::COMPOUND_SIDE_POS_UNRESOLVED,
+            ImportWarningCode::CompoundSidePosUnresolved,
             IssueClass::InvalidSource,
             "compound rule output: part of speech does not resolve",
         );
@@ -298,7 +299,7 @@ fn build_endo(
         Err(_) => {
             ctx.reject(
                 InventoryKey::object(InventoryKind::CompoundRule, rule_guid.to_string()),
-                issue_codes::COMPOUND_RULE_BUILD_FAILED,
+                ImportWarningCode::CompoundRuleBuildFailed,
                 IssueClass::UnrepresentableForHc,
                 format!(
                     "Compound rule '{name}' could not be built; check its constituent categories."
@@ -375,7 +376,7 @@ fn build_exo(
         ctx.record_attachment(
             attachment,
             bits.is_some(),
-            issue_codes::COMPOUND_SIDE_POS_UNRESOLVED,
+            ImportWarningCode::CompoundSidePosUnresolved,
             IssueClass::InvalidSource,
             "compound rule output: part of speech does not resolve",
         );
@@ -386,7 +387,7 @@ fn build_exo(
         Err(_) => {
             ctx.reject(
                 InventoryKey::object(InventoryKind::CompoundRule, rule_guid.to_string()),
-                issue_codes::COMPOUND_RULE_BUILD_FAILED,
+                ImportWarningCode::CompoundRuleBuildFailed,
                 IssueClass::UnrepresentableForHc,
                 format!(
                     "Compound rule '{name}' could not be built; check its constituent categories."
@@ -492,7 +493,7 @@ fn side_required_fs(
         ctx.record_attachment(
             attachment,
             resolved.is_some(),
-            issue_codes::COMPOUND_SIDE_POS_UNRESOLVED,
+            ImportWarningCode::CompoundSidePosUnresolved,
             IssueClass::InvalidSource,
             "compound rule side: part of speech does not resolve",
         );
@@ -504,7 +505,7 @@ fn side_required_fs(
         Err(_) => {
             ctx.reject(
                 InventoryKey::object(InventoryKind::CompoundRule, rule_guid.to_string()),
-                issue_codes::COMPOUND_RULE_BUILD_FAILED,
+                ImportWarningCode::CompoundRuleBuildFailed,
                 IssueClass::UnrepresentableForHc,
                 format!("Compound rule '{rule_name}' could not be built; check its constituent categories."),
             );
@@ -531,7 +532,7 @@ fn side_mpr(
         ctx.record_attachment(
             attachment,
             resolved.is_some(),
-            issue_codes::COMPOUND_SIDE_EXCEPTION_FEATURE_UNRESOLVED,
+            ImportWarningCode::CompoundSideExceptionFeatureUnresolved,
             IssueClass::InvalidSource,
             format!("compound rule: exception feature {f:?} does not resolve"),
         );

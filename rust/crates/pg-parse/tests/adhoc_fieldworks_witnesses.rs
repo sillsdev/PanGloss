@@ -253,7 +253,10 @@ fn fieldworks_witness_of_empty_required_template_slot_parses_like_the_oracle() {
     let title = pg_snapshot::ImportWarningCode::ALL
         .iter()
         .find(|code| code.wire() == incomplete_slot.code)
-        .map(|code| pg_snapshot::import_warning_metadata((*code).clone()).group_name);
+        .map(|code| {
+            pg_grammar::grammar_health::import_catalog::import_warning_metadata((*code).clone())
+                .group_name
+        });
     assert_eq!(title, Some("Incomplete affix slot"));
     println!(
         "{case} warning: title={}, full={incomplete_slot:#?}",

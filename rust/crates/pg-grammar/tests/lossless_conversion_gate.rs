@@ -274,8 +274,10 @@ fn provisional_letter_keeps_the_stem_and_control_preserves_the_owner_drop() {
         .find(|warning| warning.code == "provisional.letter" && warning.message.contains("'q'"))
         .expect("the provisional q has a finding");
     assert_eq!(
-        pg_snapshot::import_warning_metadata(pg_snapshot::ImportWarningCode::ProvisionalLetter)
-            .level,
+        pg_grammar::grammar_health::import_catalog::import_warning_metadata(
+            pg_snapshot::ImportWarningCode::ProvisionalLetter
+        )
+        .level,
         pg_snapshot::DiagnosticLevel::Info
     );
     assert!(finding.message.contains("FieldWorks"));

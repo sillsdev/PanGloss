@@ -3,6 +3,7 @@
 use pg_snapshot::lexicon::{Allomorph, LexEntry, Msa, RuleMapping};
 use pg_snapshot::morphology::MorphType;
 use pg_snapshot::phonology::PhonContext;
+use pg_snapshot::ImportWarningCode;
 use pg_snapshot::{
     ConversionIssue, InventoryKey, InventoryKind, IssueClass, SelectionRecorder, Snapshot,
     SourceRef,
@@ -20,7 +21,6 @@ use super::gates::{
     AllomorphGateEffect as Effect, AllomorphGateKind as Kind, AllomorphGateOutcome,
 };
 use super::inventory::LineageTarget;
-use super::issue_codes;
 use super::reduplication;
 use super::roles;
 use super::{Acc, Ctx};
@@ -99,7 +99,7 @@ pub(crate) fn build_affix_rule(
                 Err(_) => {
                     ctx.reject(
                         msa_key.clone(),
-                        issue_codes::MSA_BUILD_FAILED,
+                        ImportWarningCode::MsaBuildFailed,
                         IssueClass::UnrepresentableForHc,
                         "Grammatical analysis could not be imported; check its part of speech and features.",
                     );
@@ -114,7 +114,7 @@ pub(crate) fn build_affix_rule(
                 Err(_) => {
                     ctx.reject(
                         msa_key.clone(),
-                        issue_codes::MSA_BUILD_FAILED,
+                        ImportWarningCode::MsaBuildFailed,
                         IssueClass::UnrepresentableForHc,
                         "Grammatical analysis could not be imported; check its part of speech and features.",
                     );
@@ -138,7 +138,7 @@ pub(crate) fn build_affix_rule(
                 Err(_) => {
                     ctx.reject(
                         msa_key.clone(),
-                        issue_codes::MSA_BUILD_FAILED,
+                        ImportWarningCode::MsaBuildFailed,
                         IssueClass::UnrepresentableForHc,
                         "Grammatical analysis could not be imported; check its part of speech and features.",
                     );
@@ -167,7 +167,7 @@ pub(crate) fn build_affix_rule(
                 Err(_) => {
                     ctx.reject(
                         msa_key.clone(),
-                        issue_codes::MSA_BUILD_FAILED,
+                        ImportWarningCode::MsaBuildFailed,
                         IssueClass::UnrepresentableForHc,
                         "Grammatical analysis could not be imported; check its part of speech and features.",
                     );
@@ -201,7 +201,7 @@ pub(crate) fn build_affix_rule(
                 Err(_) => {
                     ctx.reject(
                         msa_key.clone(),
-                        issue_codes::MSA_BUILD_FAILED,
+                        ImportWarningCode::MsaBuildFailed,
                         IssueClass::UnrepresentableForHc,
                         "Grammatical analysis could not be imported; check its part of speech and features.",
                     );
@@ -232,7 +232,7 @@ pub(crate) fn build_affix_rule(
                 ctx.record_attachment(
                     attachment,
                     resolved.is_some(),
-                    issue_codes::MSA_EXCEPTION_FEATURE_UNRESOLVED,
+                    ImportWarningCode::MsaExceptionFeatureUnresolved,
                     IssueClass::InvalidSource,
                     format!("MSA {msa_guid:?}: exception feature {f:?} does not resolve"),
                 );
@@ -251,7 +251,7 @@ pub(crate) fn build_affix_rule(
                 ctx.record_attachment(
                     attachment,
                     resolved.is_some(),
-                    issue_codes::MSA_INFLECTION_CLASS_UNRESOLVED,
+                    ImportWarningCode::MsaInflectionClassUnresolved,
                     IssueClass::InvalidSource,
                     format!("MSA {msa_guid:?}: inflection class {ic:?} does not resolve"),
                 );
@@ -276,7 +276,7 @@ pub(crate) fn build_affix_rule(
                 ctx.record_attachment(
                     attachment,
                     resolved.is_some(),
-                    issue_codes::MSA_EXCEPTION_FEATURE_UNRESOLVED,
+                    ImportWarningCode::MsaExceptionFeatureUnresolved,
                     IssueClass::InvalidSource,
                     format!("MSA {msa_guid:?}: exception feature {f:?} does not resolve"),
                 );
@@ -306,7 +306,7 @@ pub(crate) fn build_affix_rule(
                 ctx.record_attachment(
                     attachment,
                     resolved.is_some(),
-                    issue_codes::MSA_EXCEPTION_FEATURE_UNRESOLVED,
+                    ImportWarningCode::MsaExceptionFeatureUnresolved,
                     IssueClass::InvalidSource,
                     format!("MSA {msa_guid:?}: exception feature {f:?} does not resolve"),
                 );
@@ -325,7 +325,7 @@ pub(crate) fn build_affix_rule(
                 ctx.record_attachment(
                     attachment,
                     resolved.is_some(),
-                    issue_codes::MSA_INFLECTION_CLASS_UNRESOLVED,
+                    ImportWarningCode::MsaInflectionClassUnresolved,
                     IssueClass::InvalidSource,
                     format!("MSA {msa_guid:?}: inflection class {ic:?} does not resolve"),
                 );
@@ -353,7 +353,7 @@ pub(crate) fn build_affix_rule(
             ctx.record_attachment(
                 attachment,
                 id.is_some(),
-                issue_codes::MSA_STEM_NAME_UNRESOLVED,
+                ImportWarningCode::MsaStemNameUnresolved,
                 IssueClass::InvalidSource,
                 format!("MSA {msa_guid:?}: stem name {sn:?} does not resolve"),
             );
@@ -462,7 +462,7 @@ pub(crate) fn build_affix_rule(
         );
         ctx.reject(
             msa_key,
-            issue_codes::MSA_NO_RULE_FORM_ALLOMORPHS,
+            ImportWarningCode::MsaNoRuleFormAllomorphs,
             IssueClass::UnrepresentableForHc,
             "affix rule has zero loadable allomorphs",
         );
@@ -563,7 +563,7 @@ fn build_circumfix_allomorphs(
     if prefixes.is_empty() || suffixes.is_empty() {
         let entry_name = super::entry_headword(entry, ctx.default_vernacular_ws.as_deref())
             .unwrap_or_else(|| {
-                pg_snapshot::warning_metadata::fieldworks_missing_name_fallback(
+                crate::grammar_health::import_catalog::fieldworks_missing_name_fallback(
                     pg_snapshot::FwClass::LexEntry,
                 )
             });
@@ -578,7 +578,7 @@ fn build_circumfix_allomorphs(
             if index == 0 {
                 ctx.reject_with_source(
                     key,
-                    issue_codes::CIRCUMFIX_MISSING_HALF,
+                    ImportWarningCode::CircumfixMissingHalf,
                     IssueClass::UnrepresentableForHc,
                     Some(SourceRef {
                         kind: pg_snapshot::FwClass::LexEntry,
@@ -589,7 +589,7 @@ fn build_circumfix_allomorphs(
             } else {
                 ctx.reject(
                     key,
-                    issue_codes::CIRCUMFIX_MISSING_HALF,
+                    ImportWarningCode::CircumfixMissingHalf,
                     IssueClass::UnrepresentableForHc,
                     message.clone(),
                 );
@@ -630,7 +630,7 @@ fn build_circumfix_allomorphs(
                 Err(_) => {
                     ctx.reject_with_source(
                         expansion,
-                        issue_codes::ALLOMORPH_UNSEGMENTABLE,
+                        ImportWarningCode::AllomorphUnsegmentable,
                         IssueClass::UnrepresentableForHc,
                         Some(SourceRef {
                             kind: pg_snapshot::FwClass::MoForm,
@@ -648,7 +648,7 @@ fn build_circumfix_allomorphs(
                 Err(_) => {
                     ctx.reject_with_source(
                         expansion,
-                        issue_codes::ALLOMORPH_UNSEGMENTABLE,
+                        ImportWarningCode::AllomorphUnsegmentable,
                         IssueClass::UnrepresentableForHc,
                         Some(SourceRef {
                             kind: pg_snapshot::FwClass::MoForm,
@@ -696,7 +696,7 @@ fn build_circumfix_allomorphs(
                         Ok(v) => v,
                         Err(_) => {
                             ctx.note(
-                                issue_codes::CIRCUMFIX_ENVIRONMENT_COMBINATION_SKIPPED,
+                                ImportWarningCode::CircumfixEnvironmentCombinationSkipped,
                                 IssueClass::UnrepresentableForHc,
                                 SourceRef {
                                     kind: pg_snapshot::FwClass::MoForm,
@@ -940,7 +940,7 @@ fn is_valid_rule_form(allo: &Allomorph, ctx: &Ctx) -> bool {
                 ctx.selected(key.clone());
                 ctx.reject(
                     key,
-                    issue_codes::ALLOMORPH_NOT_RULE_FORM,
+                    ImportWarningCode::AllomorphNotRuleForm,
                     IssueClass::UnrepresentableForHc,
                     "infix allomorph has no valid position environment",
                 );
@@ -971,7 +971,7 @@ fn is_valid_rule_form(allo: &Allomorph, ctx: &Ctx) -> bool {
                 ctx.selected(key.clone());
                 ctx.reject(
                     key,
-                    issue_codes::ALLOMORPH_NOT_RULE_FORM,
+                    ImportWarningCode::AllomorphNotRuleForm,
                     IssueClass::UnrepresentableForHc,
                     format!("reduplication pattern {form:?} has no valid phonological environment"),
                 );
@@ -981,7 +981,7 @@ fn is_valid_rule_form(allo: &Allomorph, ctx: &Ctx) -> bool {
                 ctx.selected(key.clone());
                 ctx.reject(
                     key,
-                    issue_codes::ALLOMORPH_NOT_RULE_FORM,
+                    ImportWarningCode::AllomorphNotRuleForm,
                     IssueClass::UnrepresentableForHc,
                     "affix allomorph has no non-empty form",
                 );
@@ -995,7 +995,7 @@ fn is_valid_rule_form(allo: &Allomorph, ctx: &Ctx) -> bool {
             ctx.selected(key.clone());
             ctx.reject(
                 key,
-                issue_codes::ALLOMORPH_MORPH_TYPE_UNSUPPORTED_AS_RULE_FORM,
+                ImportWarningCode::AllomorphMorphTypeUnsupportedAsRuleForm,
                 IssueClass::UnrepresentableForHc,
                 "allomorph morph type is not a valid rule form on its own",
             );
@@ -1006,7 +1006,7 @@ fn is_valid_rule_form(allo: &Allomorph, ctx: &Ctx) -> bool {
             ctx.selected(key.clone());
             ctx.reject(
                 key,
-                issue_codes::ALLOMORPH_MORPH_TYPE_UNSUPPORTED,
+                ImportWarningCode::AllomorphMorphTypeUnsupported,
                 IssueClass::UnrepresentableForHc,
                 format!(
                     "unsupported: {:?} allomorph {:?} is literal text; HermitCrab loads this morph type only as an affix process; skipped",
@@ -1049,7 +1049,7 @@ fn read_inflection_classes(
                 }
                 None => {
                     ctx.note(
-                        issue_codes::ALLOMORPH_INFLECTION_CLASS_UNRESOLVED,
+                        ImportWarningCode::AllomorphInflectionClassUnresolved,
                         IssueClass::InvalidSource,
                         SourceRef {
                             kind: pg_snapshot::FwClass::MoForm,
@@ -1158,7 +1158,7 @@ fn build_affix_allomorphs_for(
             Err(_) => {
                 ctx.reject(
                     InventoryKey::object(InventoryKind::Allomorph, allo.guid.clone()),
-                    issue_codes::ALLOMORPH_PROCESS_BUILD_FAILED,
+                    ImportWarningCode::AllomorphProcessBuildFailed,
                     IssueClass::UnrepresentableForHc,
                     "Affix allomorph could not be imported; check its input and output mappings.",
                 );
@@ -1170,7 +1170,7 @@ fn build_affix_allomorphs_for(
     let Some(shape) = shape_of(allo.morph_type) else {
         ctx.reject(
             InventoryKey::object(InventoryKind::Allomorph, allo.guid.clone()),
-            issue_codes::ALLOMORPH_MORPH_TYPE_UNSUPPORTED,
+            ImportWarningCode::AllomorphMorphTypeUnsupported,
             IssueClass::UnrepresentableForHc,
             format!(
                 "unsupported: morph type of allomorph {:?} not implemented as an affix rule; skipped",
@@ -1217,7 +1217,7 @@ fn build_affix_allomorphs_for(
                 )?;
                 for note in notes {
                     ctx.note(
-                        issue_codes::ALLOMORPH_REDUPLICATION_INVALID,
+                        ImportWarningCode::AllomorphReduplicationInvalid,
                         IssueClass::UnrepresentableForHc,
                         SourceRef {
                             kind: pg_snapshot::FwClass::MoForm,
@@ -1254,7 +1254,7 @@ fn build_affix_allomorphs_for(
                                 reason_code: None,
                             });
                             ctx.note(
-                                issue_codes::ALLOMORPH_FEATURE_BUILD_FAILED,
+                                ImportWarningCode::AllomorphFeatureBuildFailed,
                                 IssueClass::UnrepresentableForHc,
                                 SourceRef {
                                     kind: pg_snapshot::FwClass::MoForm,
@@ -1300,7 +1300,7 @@ fn build_affix_allomorphs_for(
                 });
             }
             Err(error) if bracket_form => ctx.note(
-                issue_codes::ALLOMORPH_REDUPLICATION_INVALID,
+                ImportWarningCode::AllomorphReduplicationInvalid,
                 IssueClass::UnrepresentableForHc,
                 SourceRef {
                     kind: pg_snapshot::FwClass::MoForm,
@@ -1309,7 +1309,7 @@ fn build_affix_allomorphs_for(
                 format!("Allomorph '{raw_form}' has an invalid reduplication pattern ({error}); skipped."),
             ),
             Err(_) => ctx.note(
-                issue_codes::ALLOMORPH_ENVIRONMENT_BUILD_FAILED,
+                ImportWarningCode::AllomorphEnvironmentBuildFailed,
                 IssueClass::UnrepresentableForHc,
                 SourceRef {
                     kind: pg_snapshot::FwClass::MoForm,
@@ -1332,7 +1332,7 @@ fn build_affix_allomorphs_for(
         );
         ctx.reject(
             InventoryKey::object(InventoryKind::Allomorph, allo.guid.clone()),
-            issue_codes::ALLOMORPH_UNSEGMENTABLE,
+            ImportWarningCode::AllomorphUnsegmentable,
             IssueClass::UnrepresentableForHc,
             format!(
                 "Allomorph '{form}' could not be loaded in any of its phonological environments."
@@ -1504,7 +1504,7 @@ fn defer_environment_issue(
     source: Option<SourceRef>,
     message: impl Into<String>,
 ) {
-    let fatal = code != issue_codes::ENVIRONMENT_INVALID;
+    let fatal = code != ImportWarningCode::EnvironmentInvalid;
     ctx.defer_rule_refusal(
         key,
         ConversionIssue {
@@ -1541,7 +1541,7 @@ fn resolve_environments(
                 ctx,
                 mrule_id,
                 attachment,
-                issue_codes::ENVIRONMENT_INVALID,
+                ImportWarningCode::EnvironmentInvalid,
                 IssueClass::InvalidSource,
                 Some(SourceRef {
                     kind: pg_snapshot::FwClass::MoForm,
@@ -1570,7 +1570,7 @@ fn resolve_environments(
                 ctx,
                 mrule_id,
                 attachment,
-                issue_codes::ENVIRONMENT_INVALID,
+                ImportWarningCode::EnvironmentInvalid,
                 IssueClass::InvalidSource,
                 source.clone(),
                 format!("environment validation failed: {cause}"),
@@ -1579,7 +1579,7 @@ fn resolve_environments(
                 ctx,
                 mrule_id,
                 env_object,
-                issue_codes::ENVIRONMENT_INVALID,
+                ImportWarningCode::EnvironmentInvalid,
                 IssueClass::InvalidSource,
                 source,
                 "environment representation failed validation",

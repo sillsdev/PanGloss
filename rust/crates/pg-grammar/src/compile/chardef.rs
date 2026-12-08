@@ -1,6 +1,7 @@
 //! Character-definition table synthesis from the snapshot's phoneme/boundary inventory (`HCLoader.LoadCharacterDefinitionTable`); beyond the phonemes/boundary markers themselves, HCLoader always appends the "null" boundary and a standalone `.` boundary, with the user-authored morpheme-boundary marker looked up by representation afterward; dotted-circle stripping and space->`.` replacement both happen elsewhere and are not repeated here.
 
 use hashbrown::HashMap;
+use pg_snapshot::ImportWarningCode;
 
 use pg_snapshot::phonology::{BoundaryMarker, Phoneme};
 use pg_snapshot::{
@@ -12,7 +13,7 @@ use crate::featsys::PhonFeatureSystem;
 use crate::nfd::nfd;
 use crate::GrammarError;
 
-use super::{default_ws_forms, inventory, issue_codes, ws_forms};
+use super::{default_ws_forms, inventory, ws_forms};
 
 pub(crate) struct CharDefBuild {
     pub table: CharDefTable,
@@ -78,7 +79,7 @@ pub(crate) fn build_raw(
                 recorder,
                 snapshot,
                 key,
-                issue_codes::PHONEME_NO_REPRESENTATION,
+                ImportWarningCode::PhonemeNoRepresentation,
                 IssueClass::InvalidSource,
                 format!(
                     "phoneme {:?} has no grapheme representation; skipped",
@@ -97,7 +98,7 @@ pub(crate) fn build_raw(
                 recorder,
                 snapshot,
                 key,
-                issue_codes::PHONEME_NFD_COLLISION,
+                ImportWarningCode::PhonemeNfdCollision,
                 IssueClass::AmbiguousSource,
                 format!(
                     "phoneme {:?}: representation collides with an earlier phoneme/boundary; skipped",
@@ -134,7 +135,7 @@ pub(crate) fn build_raw(
                 recorder,
                 snapshot,
                 key,
-                issue_codes::BOUNDARY_NO_REPRESENTATION,
+                ImportWarningCode::BoundaryNoRepresentation,
                 IssueClass::InvalidSource,
                 "boundary marker has no grapheme representation",
             );
@@ -151,7 +152,7 @@ pub(crate) fn build_raw(
                 recorder,
                 snapshot,
                 key,
-                issue_codes::BOUNDARY_NFD_COLLISION,
+                ImportWarningCode::BoundaryNfdCollision,
                 IssueClass::AmbiguousSource,
                 format!(
                     "boundary marker {:?}: representation collides with an earlier phoneme/boundary; \
@@ -240,7 +241,7 @@ pub(crate) fn finalize(
                 recorder,
                 snapshot,
                 morph_bdry_key,
-                issue_codes::BOUNDARY_MORPH_MARKER_UNRESOLVED,
+                ImportWarningCode::BoundaryMorphMarkerUnresolved,
                 IssueClass::InvalidSource,
                 "no boundary marker representation '+' found; morpheme-boundary matching will \
                  fall back to the null boundary",
@@ -289,7 +290,7 @@ fn push_synthetic_boundary(
             recorder,
             snapshot,
             key,
-            issue_codes::BOUNDARY_NFD_COLLISION,
+            ImportWarningCode::BoundaryNfdCollision,
             IssueClass::AmbiguousSource,
             format!(
                 "synthetic boundary {xml_id:?} ({reps:?}) fully collides with authored phonemes/\
@@ -336,7 +337,7 @@ fn phoneme_feature_values(
         let Some(flat) = phon.flat_index(&v.feature) else {
             inventory::note(
                 recorder,
-                issue_codes::PHONEME_FEATURE_UNRESOLVED,
+                ImportWarningCode::PhonemeFeatureUnresolved,
                 IssueClass::InvalidSource,
                 SourceRef {
                     kind: pg_snapshot::FwClass::PhPhoneme,
@@ -354,7 +355,7 @@ fn phoneme_feature_values(
                 if phon.symbol_index(flat, value).is_none() {
                     inventory::note(
                         recorder,
-                        issue_codes::PHONEME_FEATURE_UNRESOLVED,
+                        ImportWarningCode::PhonemeFeatureUnresolved,
                         IssueClass::InvalidSource,
                         SourceRef {
                             kind: pg_snapshot::FwClass::PhPhoneme,
@@ -375,7 +376,7 @@ fn phoneme_feature_values(
             pg_snapshot::feature::FeatureValueKind::Complex { .. } => {
                 inventory::note(
                     recorder,
-                    issue_codes::PHONEME_COMPLEX_FEATURE_UNSUPPORTED,
+                    ImportWarningCode::PhonemeComplexFeatureUnsupported,
                     IssueClass::UnrepresentableForHc,
                     SourceRef {
                         kind: pg_snapshot::FwClass::PhPhoneme,

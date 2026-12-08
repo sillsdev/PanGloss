@@ -1,5 +1,6 @@
 //! Selected environment patterns, literal substrate inputs, and conversion issues for active restrictions.
 
+use pg_snapshot::ImportWarningCode;
 use pg_snapshot::{InventoryKey, InventoryKind, IssueClass, SourceRef};
 
 use crate::chardef::CharDefId;
@@ -8,7 +9,7 @@ use crate::model::{
     TableId,
 };
 
-use super::{issue_codes, roles, Ctx};
+use super::{roles, Ctx};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnvironmentResolutionStatus {
@@ -211,7 +212,7 @@ pub(crate) fn resolve_environment_defs<'a>(
             ctx.selected(attachment.clone());
             ctx.reject_with_source(
                 attachment,
-                issue_codes::ENVIRONMENT_INVALID,
+                ImportWarningCode::EnvironmentInvalid,
                 IssueClass::InvalidSource,
                 Some(SourceRef {
                     kind: pg_snapshot::FwClass::MoForm,
@@ -247,14 +248,14 @@ pub(crate) fn resolve_environment_defs<'a>(
                 });
                 ctx.reject_with_source(
                     attachment,
-                    issue_codes::ENVIRONMENT_INVALID,
+                    ImportWarningCode::EnvironmentInvalid,
                     IssueClass::InvalidSource,
                     source.clone(),
                     format!("environment validation failed: {cause}"),
                 );
                 ctx.reject_with_source(
                     env_object,
-                    issue_codes::ENVIRONMENT_INVALID,
+                    ImportWarningCode::EnvironmentInvalid,
                     IssueClass::InvalidSource,
                     source,
                     "environment representation failed to parse",

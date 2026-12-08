@@ -1,6 +1,7 @@
 //! Natural classes, plus the synthetic "Any" class HCLoader always creates; `compact_to_referenced` keeps every named class, the synthetic "Any" class, the last-declared unnamed class, and every other class actually referenced structurally, matching HCLoader's own mixed eager/lazy population rather than `pg-fwdata`'s eager extraction of every declared class.
 //! See docs/research/pg-grammar-natclass-compaction-design-notes.md for HCLoader's two-mechanism population rule, the confirmed Amharic divergence, and the one known gap in the reference sweep.
 
+use pg_snapshot::ImportWarningCode;
 use std::collections::HashMap as StdHashMap;
 
 use hashbrown::HashMap;
@@ -20,7 +21,6 @@ use crate::model::{
 };
 
 use super::inventory::{self, Lineage, LineageTarget};
-use super::issue_codes;
 
 pub(crate) struct NatClassBuild {
     pub defs: Vec<NaturalClass>,
@@ -75,7 +75,7 @@ pub(crate) fn build(
                                 recorder,
                                 snapshot,
                                 key.clone(),
-                                issue_codes::NATCLASS_SEGMENTS_MEMBER_UNRESOLVED,
+                                ImportWarningCode::NatclassSegmentsMemberUnresolved,
                                 IssueClass::InvalidSource,
                                 format!(
                                     "natural class {guid:?} ({name:?}): member phoneme {p:?} {why}; the whole class is dropped"
@@ -177,7 +177,7 @@ fn feature_constraint_pairs(
         let Some(flat) = phon.flat_index(&v.feature) else {
             inventory::note(
                 recorder,
-                issue_codes::NATCLASS_FEATURE_CONSTRAINT_UNRESOLVED,
+                ImportWarningCode::NatclassFeatureConstraintUnresolved,
                 IssueClass::InvalidSource,
                 SourceRef {
                     kind: pg_snapshot::FwClass::PhNaturalClass,
@@ -195,7 +195,7 @@ fn feature_constraint_pairs(
                 let Some(idx) = phon.symbol_index(flat, value) else {
                     inventory::note(
                         recorder,
-                        issue_codes::NATCLASS_FEATURE_CONSTRAINT_UNRESOLVED,
+                        ImportWarningCode::NatclassFeatureConstraintUnresolved,
                         IssueClass::InvalidSource,
                         SourceRef {
                             kind: pg_snapshot::FwClass::PhNaturalClass,
@@ -213,7 +213,7 @@ fn feature_constraint_pairs(
             pg_snapshot::feature::FeatureValueKind::Complex { .. } => {
                 inventory::note(
                     recorder,
-                    issue_codes::NATCLASS_COMPLEX_FEATURE_UNSUPPORTED,
+                    ImportWarningCode::NatclassComplexFeatureUnsupported,
                     IssueClass::UnrepresentableForHc,
                     SourceRef {
                         kind: pg_snapshot::FwClass::PhNaturalClass,

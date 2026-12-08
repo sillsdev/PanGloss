@@ -53,8 +53,8 @@ pub(crate) const WHY_NOT: Format =
     doc(pg_parse::why_not::SCHEMA, pg_parse::why_not::SCHEMA_VERSION);
 pub(crate) const WHY_NOT_ROWS: Format = lines("pangloss.whynot-rows", 1);
 pub(crate) const GRAMMAR_HEALTH: Format = doc(
-    pg_grammar::grammar_health::GRAMMAR_HEALTH_SCHEMA,
-    pg_grammar::grammar_health::GRAMMAR_HEALTH_SCHEMA_VERSION,
+    pg_grammar::grammar_health::report::GRAMMAR_HEALTH_SCHEMA,
+    pg_grammar::grammar_health::report::GRAMMAR_HEALTH_SCHEMA_VERSION,
 );
 pub(crate) const DIAGNOSTICS: Format = doc("pangloss.diagnostics", 1);
 pub(crate) const COMPILE_ERROR: Format = doc(

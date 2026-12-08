@@ -365,8 +365,8 @@ pangloss grammar-health <project.fwdata> --out <report.json> --snapshot-out <sna
 
 ## Changing a level
 
-- Import codes: `rust/crates/pg-snapshot/src/warning_metadata.rs`, in the exhaustive `import_warning_level` match. Every error must carry guidance.
-- Check codes: `check_diagnostic_metadata` in `rust/crates/pg-grammar/src/grammar_health.rs`. This
+- Import codes: the code's entry in `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs`, whose exhaustive match holds its level and advice. Every error must carry guidance. A new code is its variant and wire string in `ImportWarningCode` (`pg-snapshot`) plus one entry here; `render_diagnostics_reference` and the per-code pages are generated from the entry and checked by `diagnostics_reference_is_current`.
+- Check codes: `check_diagnostic_metadata` in `rust/crates/pg-grammar/src/grammar_health/code.rs`. This
   is the only place a check code's level is set.
 
 Then run the managed `pg-grammar` checks and unit tests (`rust/tools/pg.ps1 -Mode check -Package pg-grammar`, then `-Mode quick -Package pg-grammar`). The

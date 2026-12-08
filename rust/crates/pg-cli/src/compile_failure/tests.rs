@@ -71,7 +71,8 @@ fn early_compiler_failures_form_valid_error_findings() {
         assert_eq!(report.issues.len(), 1);
         assert!(report.issues[0].fatal);
         let health =
-            pg_grammar::grammar_health::GrammarHealthReport::new(report.diagnostics).unwrap();
+            pg_grammar::grammar_health::report::GrammarHealthReport::new(report.diagnostics)
+                .unwrap();
         assert_eq!(health.diagnostics()[0].level, DiagnosticLevel::Error);
         assert_eq!(
             health.diagnostics()[0].code.wire(),
@@ -93,7 +94,8 @@ fn limit_errors_keep_their_own_grammar_limit_code() {
     let wire = serde_json::to_value(&report).unwrap();
     assert_eq!(wire["issues"][0]["code"], "grammar.limit.parts-of-speech");
     assert_eq!(wire["issues"][0]["kind"], "limit");
-    let health = pg_grammar::grammar_health::GrammarHealthReport::new(report.diagnostics).unwrap();
+    let health =
+        pg_grammar::grammar_health::report::GrammarHealthReport::new(report.diagnostics).unwrap();
     assert_eq!(health.diagnostics()[0].level, DiagnosticLevel::Error);
     assert_eq!(
         health.diagnostics()[0].code.wire(),

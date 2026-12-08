@@ -256,7 +256,7 @@ fn an_environment_naming_a_dropped_class_is_dropped_whole() {
     assert!(out
         .issues
         .iter()
-        .any(|i| i.code == super::super::issue_codes::ENVIRONMENT_INVALID && !i.fatal));
+        .any(|i| i.code == pg_snapshot::ImportWarningCode::EnvironmentInvalid && !i.fatal));
     let affix = out
         .grammar
         .mrules

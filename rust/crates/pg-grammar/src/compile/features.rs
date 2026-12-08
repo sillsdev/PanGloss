@@ -1,6 +1,7 @@
 //! Syntactic (POS + head) and phonological feature systems, plus the part-of-speech tree, ported from `HCLoader`'s `LoadLanguage`/`LoadFeatureSystem`/`GetInflClass`.
 
 use hashbrown::HashMap;
+use pg_snapshot::ImportWarningCode;
 
 use pg_featstruct::{
     FeatId, FeatureStruct, FeatureStructBuilder, FeatureValue, Interner, SymbolBits,
@@ -15,8 +16,6 @@ use pg_snapshot::{InventoryKey, InventoryKind, IssueClass, SelectionRecorder, Sn
 use crate::featsys::{PhonFeatureSystem, RawFeature};
 use crate::model::{StemNameDef, StemNameId, SynFeature, SynFeatureKind, SynFeatureSystem};
 use crate::GrammarError;
-
-use super::issue_codes;
 
 /// The part-of-speech tree, flattened three ways: a dense POS symbol bit, the descendant closure used by every required-side POS reference, and an ownership-chain walk for inflection-class defaulting.
 pub(crate) struct PosTable {
@@ -316,7 +315,7 @@ pub(crate) fn build_phon_features(
                 recorder,
                 snapshot,
                 key,
-                issue_codes::PHON_COMPLEX_FEATURE_UNSUPPORTED,
+                ImportWarningCode::PhonComplexFeatureUnsupported,
                 IssueClass::UnrepresentableForHc,
                 format!(
                     "Complex phonological feature '{}' is not supported and was ignored.",
@@ -440,7 +439,7 @@ pub(crate) fn build_stem_names(
                         recorder,
                         snapshot,
                         key,
-                        issue_codes::STEM_NAME_EMPTY_REGIONS,
+                        ImportWarningCode::StemNameEmptyRegions,
                         IssueClass::UnrepresentableForHc,
                         "stem name has zero non-empty regions",
                     );
@@ -458,7 +457,7 @@ pub(crate) fn build_stem_names(
                                 recorder,
                                 snapshot,
                                 key.clone(),
-                                issue_codes::STEM_NAME_BUILD_FAILED,
+                                ImportWarningCode::StemNameBuildFailed,
                                 IssueClass::UnrepresentableForHc,
                                 format!("stem name {:?}: {e}; skipped", sn.guid),
                             );

@@ -19,11 +19,13 @@ use pg_snapshot::phonology::{
     PhonologicalRule, Phonology, RuleDirection,
 };
 use pg_snapshot::project::Project;
+use pg_snapshot::ImportWarningCode;
 use pg_snapshot::{
     ActiveParser, ConversionIssue, FeatureSystems, InventoryKey, InventoryKind, IssueClass,
     SelectionRecorder, Snapshot, SourceInventoryStatus, WsForm,
 };
 
+use crate::grammar_health::import_catalog::{import_warning_metadata, ImportWarningMetadata};
 use crate::model::{
     AnchorSide, Dir, MorphRuleDef, PartialMorphemeReason, PatternNode, PhonRuleDef,
     TemplateSlotZone,
@@ -34,6 +36,7 @@ use super::test_support::assert_grammars_equal;
 use super::{CompiledAllomorphOrder, CompiledMapping};
 
 mod dropped_class_tests;
+mod unsegmentable_allomorph_tests;
 
 /// Parses `word` against a compiled grammar with a fresh parser at `work_cap`.
 fn parse_word_of(
@@ -70,9 +73,9 @@ use super::{
     environment, CompileOptions, CompileOutput, SemanticLossPolicy,
 };
 
-fn warning_metadata(warning: &pg_snapshot::Warning) -> pg_snapshot::ImportWarningMetadata {
-    let code = pg_snapshot::ImportWarningCode::from_wire_or_unregistered(&warning.code);
-    pg_snapshot::import_warning_metadata(code)
+fn warning_metadata(warning: &pg_snapshot::Warning) -> ImportWarningMetadata {
+    let code = ImportWarningCode::from_wire_or_unregistered(&warning.code);
+    import_warning_metadata(code)
 }
 
 #[test]
@@ -117,7 +120,9 @@ fn missing_natural_class_reports_info_and_drops_the_entire_environment() {
         "one cached owner result must produce one Info finding"
     );
     let diagnostic =
-        crate::grammar_health::GrammarHealthDiagnostic::from_import_warning(findings[0]);
+        crate::grammar_health::diagnostic::GrammarHealthDiagnostic::from_import_warning(
+            findings[0],
+        );
     assert_eq!(diagnostic.level, pg_snapshot::DiagnosticLevel::Info);
     assert!(diagnostic.message.contains("[Absent]"));
     assert!(diagnostic.message.contains("entire environment"));
@@ -191,7 +196,8 @@ fn featureless_phoneme_info_requires_a_feature_condition() {
                 .all(|finding| finding.level == pg_snapshot::DiagnosticLevel::Info));
         }
         let encoded = serde_json::to_string(&report).unwrap();
-        let decoded = crate::grammar_health::GrammarHealthReport::from_json(&encoded).unwrap();
+        let decoded =
+            crate::grammar_health::report::GrammarHealthReport::from_json(&encoded).unwrap();
         assert_eq!(decoded, report);
     }
 }
@@ -266,7 +272,9 @@ fn provisional_letters_are_enabled_for_every_project_without_parser_policy() {
                 .find(|warning| warning.code == "provisional.letter")
                 .unwrap();
             let finding =
-                crate::grammar_health::GrammarHealthDiagnostic::from_import_warning(warning);
+                crate::grammar_health::diagnostic::GrammarHealthDiagnostic::from_import_warning(
+                    warning,
+                );
             assert_eq!(finding.level, pg_snapshot::DiagnosticLevel::Info);
             assert!(finding.message.contains("'q'"));
             assert!(finding.message.contains("no natural class"));
@@ -340,14 +348,14 @@ fn provisional_letter_control_drop_names_the_owners_allomorph() {
         .expect("an unsegmentable form is dropped and warned, never a refusal (ADR 0018)");
     assert!(error.issues.iter().all(|issue| !issue.fatal));
     assert!(error.issues.iter().any(|issue| issue.code
-        == super::issue_codes::ALLOMORPH_UNSEGMENTABLE
+        == ImportWarningCode::AllomorphUnsegmentable
         && !issue.fatal
         && issue
             .source
             .as_ref()
             .is_some_and(|source| source.id == "allo-stem")));
     assert!(error.issues.iter().any(|issue| issue.code
-        == super::issue_codes::ALLOMORPH_UNSEGMENTABLE
+        == ImportWarningCode::AllomorphUnsegmentable
         && issue
             .source
             .as_ref()
@@ -363,7 +371,7 @@ fn provisional_letter_overlap_with_an_authored_multigraph_drops_the_allomorph_by
         .expect("an unsegmentable form is dropped and warned, never a refusal (ADR 0018)");
     assert!(error.issues.iter().all(|issue| !issue.fatal));
     assert!(error.issues.iter().any(|issue| issue.code
-        == super::issue_codes::ALLOMORPH_UNSEGMENTABLE
+        == ImportWarningCode::AllomorphUnsegmentable
         && !issue.fatal
         && issue
             .source
@@ -589,12 +597,12 @@ fn warning_deduplication_keeps_the_first_linguist_wording_for_a_fact() {
             .guid("00000000-0000-0000-0000-000000000042")
     };
     let preferred = pg_snapshot::Warning::new(
-        pg_snapshot::ImportWarningCode::AllomorphUnsegmentable,
+        ImportWarningCode::AllomorphUnsegmentable,
         "Allomorph 'xyz' could not be segmented with this project's phonemes.",
     )
     .with_subject(subject());
     let engine_detail = pg_snapshot::Warning::new(
-        pg_snapshot::ImportWarningCode::AllomorphUnsegmentable,
+        ImportWarningCode::AllomorphUnsegmentable,
         "cannot segment \"xyz\": no character definition matches 'x' at position 0",
     )
     .with_subject(subject());
@@ -608,7 +616,7 @@ fn warning_deduplication_keeps_the_first_linguist_wording_for_a_fact() {
 fn import_and_compile_warnings_deduplicate_at_the_compile_boundary() {
     let (mut snapshot, _) = fixture();
     let guid = "00000000-0000-0000-0000-000000000044";
-    let code = pg_snapshot::ImportWarningCode::FwdataUnknownMorphTypeGuid;
+    let code = ImportWarningCode::FwdataUnknownMorphTypeGuid;
     snapshot
         .conversion_provenance
         .import_issues
@@ -645,7 +653,7 @@ fn import_and_compile_warnings_deduplicate_at_the_compile_boundary() {
 fn import_issue_projection_keeps_each_rich_owner_and_field() {
     let (snapshot, _) = fixture();
     let guid = "00000000-0000-0000-0000-0000000000ff";
-    let code = pg_snapshot::ImportWarningCode::FwdataDanglingReference;
+    let code = ImportWarningCode::FwdataDanglingReference;
     let first = pg_snapshot::Warning::new(code.clone(), "Missing environment.")
         .with_subject(
             pg_snapshot::FwObjectRef::new(pg_snapshot::FwClass::MoForm)
@@ -715,10 +723,10 @@ fn compacted_natural_class_and_msa_without_usable_allomorphs_reach_grammar_healt
         warning_metadata(provisional).level,
         pg_snapshot::DiagnosticLevel::Info
     );
-    let report = crate::grammar_health::GrammarHealthReport::new(
+    let report = crate::grammar_health::report::GrammarHealthReport::new(
         warnings
             .iter()
-            .map(crate::grammar_health::GrammarHealthDiagnostic::from_import_warning)
+            .map(crate::grammar_health::diagnostic::GrammarHealthDiagnostic::from_import_warning)
             .collect(),
     )
     .expect("compiler warnings form a grammar-health report");
@@ -751,7 +759,7 @@ fn compacted_natural_class_and_msa_without_usable_allomorphs_reach_grammar_healt
     assert!(refused
         .issues
         .iter()
-        .any(|issue| issue.code == super::issue_codes::ALLOMORPH_UNSEGMENTABLE && !issue.fatal));
+        .any(|issue| issue.code == ImportWarningCode::AllomorphUnsegmentable && !issue.fatal));
     let msa_without_allomorphs = refused
         .warnings
         .iter()
@@ -806,9 +814,8 @@ fn linguist_warnings(warnings: &[pg_snapshot::Warning]) -> Vec<&pg_snapshot::War
     warnings
         .iter()
         .filter(|warning| {
-            let code = pg_snapshot::ImportWarningCode::from_wire_or_unregistered(&warning.code);
-            pg_snapshot::warning_metadata::import_warning_metadata(code).level
-                != pg_snapshot::DiagnosticLevel::Info
+            let code = ImportWarningCode::from_wire_or_unregistered(&warning.code);
+            import_warning_metadata(code).level != pg_snapshot::DiagnosticLevel::Info
         })
         .collect()
 }
@@ -840,7 +847,7 @@ fn subjects_without_a_tool_of_their_own_open_where_fieldworks_edits_them() {
         .closed_features
         .push(feature(inflection));
     let subject = |source: FwObjectRef| {
-        Warning::new(super::issue_codes::STRATA_UNKNOWN_RULE, "m").with_subject(source)
+        Warning::new(ImportWarningCode::StrataUnknownRule, "m").with_subject(source)
     };
     let mut warnings = vec![
         subject(FwObjectRef::new(FwClass::PhBdryMarker).guid(marker)),
@@ -893,7 +900,7 @@ fn entry_headword_falls_back_to_the_lexeme_form_like_fieldworks() {
 fn import_warning_describes_failed_msa_without_internal_error_text() {
     let (snapshot, f) = fixture();
     let issues = [pg_snapshot::ConversionIssue {
-        code: super::issue_codes::MSA_BUILD_FAILED,
+        code: ImportWarningCode::MsaBuildFailed,
         class: IssueClass::UnrepresentableForHc,
         source: Some(pg_snapshot::SourceRef {
             kind: pg_snapshot::FwClass::MoStemMsa,
@@ -918,31 +925,31 @@ fn diagnostic_adapter_keeps_distinct_affix_and_template_causes() {
     let (snapshot, _) = fixture();
     for (code, class, id, cause) in [
         (
-            pg_snapshot::ImportWarningCode::AllomorphNotRuleForm,
+            ImportWarningCode::AllomorphNotRuleForm,
             pg_snapshot::FwClass::MoForm,
             snapshot.lexicon.entries[0].allomorphs[0].guid.clone(),
             "infix allomorph has no position environment",
         ),
         (
-            pg_snapshot::ImportWarningCode::AllomorphNotRuleForm,
+            ImportWarningCode::AllomorphNotRuleForm,
             pg_snapshot::FwClass::MoForm,
             snapshot.lexicon.entries[0].allomorphs[0].guid.clone(),
             "allomorph form is empty",
         ),
         (
-            pg_snapshot::ImportWarningCode::TemplateNoSlots,
+            ImportWarningCode::TemplateNoSlots,
             pg_snapshot::FwClass::MoInflAffixTemplate,
             "10000000-0000-0000-0000-000000000003".to_string(),
             "affix template has no slots with any loaded affix rule",
         ),
         (
-            pg_snapshot::ImportWarningCode::NullAffixSegmentFailed,
+            ImportWarningCode::NullAffixSegmentFailed,
             pg_snapshot::FwClass::LexEntryInflType,
             "10000000-0000-0000-0000-000000000004".to_string(),
             "generated marker ^0+ could not be segmented",
         ),
         (
-            pg_snapshot::ImportWarningCode::AllomorphUnsegmentable,
+            ImportWarningCode::AllomorphUnsegmentable,
             pg_snapshot::FwClass::MoForm,
             snapshot.lexicon.entries[0].allomorphs[0].guid.clone(),
             "no character definition matches 'x' at position 0",
@@ -976,7 +983,7 @@ fn import_warning_names_a_phonological_rule_without_internal_error_text() {
         },
     ));
     let issues = [ConversionIssue {
-        code: super::issue_codes::RULE_BUILD_FAILED,
+        code: ImportWarningCode::RuleBuildFailed,
         class: IssueClass::UnrepresentableForHc,
         source: Some(pg_snapshot::SourceRef {
             kind: pg_snapshot::FwClass::PhRegularRule,
@@ -1004,7 +1011,7 @@ fn import_warning_sanitizes_rule_form_failure_when_analysis_has_no_name() {
     let (snapshot, _) = fixture();
     let msa_guid = "10000000-0000-0000-0000-000000000002";
     let issues = [ConversionIssue {
-        code: super::issue_codes::MSA_NO_RULE_FORM_ALLOMORPHS,
+        code: ImportWarningCode::MsaNoRuleFormAllomorphs,
         class: IssueClass::UnrepresentableForHc,
         source: Some(pg_snapshot::SourceRef {
             kind: pg_snapshot::FwClass::MoDerivAffMsa,
@@ -1330,7 +1337,7 @@ fn sample_invalid_environments_compile_with_warnings_and_preserve_parses() {
             assert!(out
                 .issues
                 .iter()
-                .any(|issue| issue.code == super::issue_codes::ENVIRONMENT_INVALID));
+                .any(|issue| issue.code == ImportWarningCode::EnvironmentInvalid));
             assert!(out.issues.iter().all(|issue| !issue.fatal));
             let warning = out
                 .warnings
@@ -1463,7 +1470,7 @@ fn unresolved_affix_environment_keeps_identifier_out_of_linguist_warning() {
         .issues
         .iter()
         .find(|issue| {
-            issue.code == super::issue_codes::ENVIRONMENT_INVALID
+            issue.code == ImportWarningCode::EnvironmentInvalid
                 && issue.message.contains(dangling_guid)
         })
         .expect("the structured issue must retain the unresolved environment id");
@@ -1473,7 +1480,7 @@ fn unresolved_affix_environment_keeps_identifier_out_of_linguist_warning() {
     let warnings: Vec<_> = output
         .warnings
         .iter()
-        .filter(|warning| warning.code == super::issue_codes::ENVIRONMENT_INVALID.wire())
+        .filter(|warning| warning.code == ImportWarningCode::EnvironmentInvalid.wire())
         .collect();
     assert!(!warnings.is_empty(), "the linguist warning must be emitted");
     assert!(
@@ -1530,7 +1537,7 @@ fn compile_project_returns_structured_warnings() {
     let warnings = output.warnings;
     let environment_warnings: Vec<_> = warnings
         .iter()
-        .filter(|warning| warning.code == super::issue_codes::ENVIRONMENT_INVALID.wire())
+        .filter(|warning| warning.code == ImportWarningCode::EnvironmentInvalid.wire())
         .collect();
     assert!(
         std::any::type_name_of_val(&warnings[0]).ends_with("pg_snapshot::warning::Warning"),
@@ -1833,7 +1840,7 @@ fn word_boundary_affix_process_input_is_rejected_not_erased() {
         assert_eq!(
             warnings
                 .iter()
-                .any(|w| w.code == super::issue_codes::ALLOMORPH_PROCESS_BUILD_FAILED.wire()),
+                .any(|w| w.code == ImportWarningCode::AllomorphProcessBuildFailed.wire()),
             !loads,
             "{input:?}: {warnings:?}"
         );
@@ -1898,7 +1905,7 @@ fn simulfix_and_suprafix_literal_forms_are_selected_then_rejected() {
         assert!(inventory.rejected.contains(&key));
         assert!(issues
             .iter()
-            .any(|i| i.code == super::issue_codes::ALLOMORPH_MORPH_TYPE_UNSUPPORTED));
+            .any(|i| i.code == ImportWarningCode::AllomorphMorphTypeUnsupported));
     }
 }
 
@@ -2242,7 +2249,7 @@ fn empty_template_slot_reaches_one_linguist_warning() {
     let warnings = output.warnings;
     let slot_warnings: Vec<_> = warnings
         .iter()
-        .filter(|warning| warning.code == super::issue_codes::TEMPLATE_SLOT_NO_RULES.wire())
+        .filter(|warning| warning.code == ImportWarningCode::TemplateSlotNoRules.wire())
         .collect();
     assert_eq!(
         slot_warnings.len(),
@@ -2252,7 +2259,7 @@ fn empty_template_slot_reaches_one_linguist_warning() {
     let slot_issues: Vec<_> = output
         .issues
         .iter()
-        .filter(|issue| issue.code == super::issue_codes::TEMPLATE_SLOT_NO_RULES)
+        .filter(|issue| issue.code == ImportWarningCode::TemplateSlotNoRules)
         .collect();
     assert_eq!(
         slot_issues.len(),
@@ -2330,7 +2337,7 @@ fn empty_required_template_slot_is_skipped_and_warned_once() {
     let warnings = output.warnings;
     let slot_warnings: Vec<_> = warnings
         .iter()
-        .filter(|warning| warning.code == super::issue_codes::TEMPLATE_SLOT_NO_RULES.wire())
+        .filter(|warning| warning.code == ImportWarningCode::TemplateSlotNoRules.wire())
         .collect();
     assert_eq!(
         slot_warnings.len(),
@@ -2342,7 +2349,8 @@ fn empty_required_template_slot_is_skipped_and_warned_once() {
         warning.message,
         "Incomplete affix slot 'SG' in affix templates 'NounTemplate' and 'SharedTemplate': it has no loaded inflectional affixes, so parsing skips it."
     );
-    let diagnostic = crate::grammar_health::GrammarHealthDiagnostic::from_import_warning(warning);
+    let diagnostic =
+        crate::grammar_health::diagnostic::GrammarHealthDiagnostic::from_import_warning(warning);
     assert_eq!(diagnostic.group_name, "Incomplete affix slot");
     assert!(diagnostic
         .explanation
@@ -2351,7 +2359,7 @@ fn empty_required_template_slot_is_skipped_and_warned_once() {
     let slot_issues: Vec<_> = output
         .issues
         .iter()
-        .filter(|issue| issue.code == super::issue_codes::TEMPLATE_SLOT_NO_RULES)
+        .filter(|issue| issue.code == ImportWarningCode::TemplateSlotNoRules)
         .collect();
     assert_eq!(
         slot_issues.len(),
@@ -2397,13 +2405,13 @@ fn missing_morph_boundary_marker_is_recorded_with_its_structured_warning() {
 
     let (_grammar, warnings, inventory, issues) = compile_recording_ok(&snapshot);
     assert!(warnings.iter().any(|warning| {
-        warning.code == super::issue_codes::BOUNDARY_MORPH_MARKER_UNRESOLVED.wire()
+        warning.code == ImportWarningCode::BoundaryMorphMarkerUnresolved.wire()
     }));
     let key = InventoryKey::setting(InventoryKind::BoundaryMarker, "morph-boundary".to_string());
     assert!(inventory.rejected.contains(&key));
     assert!(issues
         .iter()
-        .any(|i| i.code == super::issue_codes::BOUNDARY_MORPH_MARKER_UNRESOLVED));
+        .any(|i| i.code == ImportWarningCode::BoundaryMorphMarkerUnresolved));
 }
 
 // --- 6. parser-parameter handling ---------------------------------------------------------------
@@ -2760,7 +2768,7 @@ fn malformed_metathesis_switches_refuse_and_remain_measurable() {
         assert!(refused
             .issues
             .iter()
-            .any(|i| i.code == super::issue_codes::RULE_BUILD_FAILED && i.fatal));
+            .any(|i| i.code == ImportWarningCode::RuleBuildFailed && i.fatal));
         let out = compile_project_with(
             &snapshot,
             CompileOptions {
@@ -2819,8 +2827,8 @@ fn an_unconditioned_circumfix_entry_builds_the_half_cross_product() {
         compile_project(&snapshot).expect("circumfix must not be a hard error");
     assert!(
         warnings.iter().all(|warning| {
-            warning.code != super::issue_codes::CIRCUMFIX_ENVIRONMENT_COMBINATION_SKIPPED.wire()
-                && warning.code != super::issue_codes::CIRCUMFIX_MISSING_HALF.wire()
+            warning.code != ImportWarningCode::CircumfixEnvironmentCombinationSkipped.wire()
+                && warning.code != ImportWarningCode::CircumfixMissingHalf.wire()
         }),
         "an unconditioned circumfix is representable, so nothing about it should be warned: {warnings:?}"
     );
@@ -2890,7 +2898,7 @@ fn circumfix_missing_half_names_the_entry_and_the_missing_side_once() {
     let (_, warnings) = compile_project(&snapshot).expect("a missing half is reported");
     let findings: Vec<_> = warnings
         .iter()
-        .filter(|warning| warning.code == super::issue_codes::CIRCUMFIX_MISSING_HALF.wire())
+        .filter(|warning| warning.code == ImportWarningCode::CircumfixMissingHalf.wire())
         .collect();
 
     assert_eq!(findings.len(), 1, "one entry-level finding: {findings:?}");
@@ -2947,7 +2955,7 @@ fn a_circumfix_half_carrying_an_environment_builds_with_it_unioned_in() {
     let (grammar, warnings) = compile_project(&snapshot).expect("must not be a hard error");
     assert!(
         warnings.iter().all(|warning| {
-            warning.code != super::issue_codes::CIRCUMFIX_ENVIRONMENT_COMBINATION_SKIPPED.wire()
+            warning.code != ImportWarningCode::CircumfixEnvironmentCombinationSkipped.wire()
         }),
         "a conditioned circumfix half is representable, so nothing about it should be refused: {warnings:?}"
     );
@@ -2988,7 +2996,7 @@ fn a_circumfix_with_environments_on_both_halves_combines_the_outer_contexts_into
 
     let (grammar, warnings) = compile_project(&snapshot).expect("must not be a hard error");
     assert!(warnings.iter().all(|warning| {
-        warning.code != super::issue_codes::CIRCUMFIX_ENVIRONMENT_COMBINATION_SKIPPED.wire()
+        warning.code != ImportWarningCode::CircumfixEnvironmentCombinationSkipped.wire()
     }));
     let built = circumfix_rule_allomorphs(&grammar);
     assert_eq!(built.len(), 1);
@@ -3025,7 +3033,7 @@ fn a_circumfix_half_carrying_a_position_builds_with_it_unioned_in() {
 
     let (grammar, warnings) = compile_project(&snapshot).expect("must not be a hard error");
     assert!(warnings.iter().all(|warning| {
-        warning.code != super::issue_codes::CIRCUMFIX_ENVIRONMENT_COMBINATION_SKIPPED.wire()
+        warning.code != ImportWarningCode::CircumfixEnvironmentCombinationSkipped.wire()
     }));
     let built = circumfix_rule_allomorphs(&grammar);
     assert_eq!(built.len(), 1);
@@ -3106,8 +3114,8 @@ fn circumfix_cross_product_embeds_each_halfs_context_in_lhs_not_environment_unio
     let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
     assert!(
         warnings.iter().all(|warning| {
-            warning.code != super::issue_codes::CIRCUMFIX_ENVIRONMENT_COMBINATION_SKIPPED.wire()
-                && warning.code != super::issue_codes::CIRCUMFIX_MISSING_HALF.wire()
+            warning.code != ImportWarningCode::CircumfixEnvironmentCombinationSkipped.wire()
+                && warning.code != ImportWarningCode::CircumfixMissingHalf.wire()
         }),
         "unexpected circumfix warnings: {warnings:?}"
     );
@@ -3340,7 +3348,7 @@ fn unreachable_affix_before_live_rule_is_compacted_without_a_linguist_warning() 
     assert_eq!(
         issues
             .iter()
-            .filter(|issue| issue.code == super::issue_codes::MRULE_UNREACHABLE_COMPACTED)
+            .filter(|issue| issue.code == ImportWarningCode::MruleUnreachableCompacted)
             .count(),
         2,
         "the two inventory keys retain their compaction issues"
@@ -3423,7 +3431,7 @@ fn enclitic_entry_compiles_to_clitic_stratum_lex_entry_and_affix_rule() {
     let grammar = &output.grammar;
     assert!(
         output.warnings.iter().all(|warning| {
-            warning.code != super::issue_codes::ALLOMORPH_MORPH_TYPE_UNSUPPORTED_AS_RULE_FORM.wire()
+            warning.code != ImportWarningCode::AllomorphMorphTypeUnsupportedAsRuleForm.wire()
         }),
         "clitics are implemented; no clitic warning expected, got {:?}",
         output.warnings
@@ -3878,108 +3886,6 @@ fn compile_project_delegates_to_compile_project_recording_and_discards_the_recor
 }
 
 #[test]
-fn unsegmentable_allomorph_is_rejected_with_a_structured_warning() {
-    let (mut snapshot, _f) = fixture();
-    snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "xyz")];
-
-    let (grammar, warnings, inventory, _) = compile_recording_ok(&snapshot);
-    assert_eq!(grammar.entries[0].allomorphs.len(), 1);
-    let key = InventoryKey::object(InventoryKind::Allomorph, "allo-stem");
-    assert!(inventory.represented.contains(&key));
-    assert!(!inventory.rejected.contains(&key));
-    for letter in ["x", "y", "z"] {
-        let warning = warnings
-            .iter()
-            .find(|warning| {
-                warning.code == "provisional.letter"
-                    && warning.message.contains(&format!("'{letter}'"))
-            })
-            .unwrap();
-        assert_eq!(
-            warning_metadata(warning).level,
-            pg_snapshot::DiagnosticLevel::Info
-        );
-    }
-    snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "xy\u{0001}z")];
-    let error = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("an unsegmentable form is dropped and warned, never a refusal (ADR 0018)");
-    assert!(error.issues.iter().all(|issue| !issue.fatal));
-    assert!(error.issues.iter().any(|issue| issue.code
-        == super::issue_codes::ALLOMORPH_UNSEGMENTABLE
-        && !issue.fatal
-        && issue
-            .source
-            .as_ref()
-            .is_some_and(|source| source.id == "allo-stem")));
-    let (grammar, warnings, inventory, issues) = compile_recording_ok(&snapshot);
-    assert!(warnings.iter().any(|warning| {
-        warning.code == super::issue_codes::ALLOMORPH_UNSEGMENTABLE.wire()
-            && warning
-                .subjects
-                .iter()
-                .any(|subject| subject.guid.as_deref() == Some("allo-stem"))
-    }));
-    assert_eq!(
-        grammar.entries.len(),
-        0,
-        "the unsegmentable stem entry must be dropped"
-    );
-
-    let key = InventoryKey::object(InventoryKind::Allomorph, "allo-stem".to_string());
-    assert!(
-        inventory.rejected.contains(&key),
-        "the unsegmentable allomorph must be recorded rejected"
-    );
-    assert!(
-        issues
-            .iter()
-            .any(|i| i.code == super::issue_codes::ALLOMORPH_UNSEGMENTABLE),
-        "expected an issue carrying the unsegmentable code; got {issues:?}"
-    );
-}
-
-#[test]
-fn unsegmentable_warning_names_the_fieldworks_form_and_action() {
-    let (mut snapshot, _f) = fixture();
-    snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "xyz")];
-
-    let (grammar, warnings) = compile_project(&snapshot).unwrap();
-    assert_eq!(grammar.entries[0].allomorphs.len(), 1);
-    assert!(warnings
-        .iter()
-        .any(|warning| warning.code == "provisional.letter"
-            && warning_metadata(warning).level == pg_snapshot::DiagnosticLevel::Info));
-    let form = "xy\u{0001}z";
-    snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", form)];
-    let (_, warnings, _, _) = compile_recording_ok(&snapshot);
-    let warning = warnings
-        .iter()
-        .find(|warning| warning.code == super::issue_codes::ALLOMORPH_UNSEGMENTABLE.wire())
-        .expect("the unsegmentable allomorph must produce a warning");
-
-    assert!(warning.message.starts_with(&format!(
-        "Allomorph '{form}' could not be segmented with this project's phonemes:"
-    )));
-    assert!(warning.message.contains("skipped"));
-    assert_eq!(
-        warnings
-            .iter()
-            .filter(|warning| warning.code == super::issue_codes::ALLOMORPH_UNSEGMENTABLE.wire())
-            .count(),
-        1,
-        "the substrate and allomorph compiler reports describe the same fact"
-    );
-    assert_eq!(warning.subjects.len(), 1);
-    assert_eq!(warning.subjects[0].class, pg_snapshot::FwClass::MoForm);
-    assert_eq!(warning.subjects[0].guid.as_deref(), Some("allo-stem"));
-    assert_eq!(warning.subjects[0].name.as_deref(), Some(form));
-    let advice = warning_guidance(warning).expect("owned advice");
-    assert!(advice.contains(pg_snapshot::fieldworks_paths::LEXICON_EDIT));
-    assert!(advice.contains("named in the finding"));
-    assert!(advice.contains("unintended spelling"));
-}
-
-#[test]
 fn a_disabled_compound_rule_is_considered_but_not_selected_with_no_issue() {
     let (mut snapshot, _f) = fixture();
     snapshot
@@ -4023,7 +3929,7 @@ fn an_unresolved_environment_guid_on_a_root_allomorph_names_its_allomorph() {
     let environment_warnings: Vec<_> = warnings
         .iter()
         .filter(|w| {
-            w.code == super::issue_codes::ENVIRONMENT_INVALID.wire()
+            w.code == ImportWarningCode::EnvironmentInvalid.wire()
                 && w.subjects
                     .iter()
                     .any(|s| s.class == pg_snapshot::FwClass::MoForm)
@@ -4052,7 +3958,7 @@ fn an_unresolved_environment_guid_on_a_root_allomorph_names_its_allomorph() {
     assert!(
         issues
             .iter()
-            .any(|i| i.code == super::issue_codes::ENVIRONMENT_INVALID && !i.fatal),
+            .any(|i| i.code == ImportWarningCode::EnvironmentInvalid && !i.fatal),
         "expected a non-fatal ENVIRONMENT_INVALID issue; got {issues:?}"
     );
 }
@@ -4088,13 +3994,13 @@ fn an_unsegmentable_environment_form_drops_the_environment_and_keeps_the_allomor
     let dropped: Vec<_> = out
         .warnings
         .iter()
-        .filter(|w| w.code == super::issue_codes::ENVIRONMENT_INVALID.wire())
+        .filter(|w| w.code == ImportWarningCode::EnvironmentInvalid.wire())
         .collect();
     assert!(!dropped.is_empty(), "{:?}", out.warnings);
     assert!(out
         .warnings
         .iter()
-        .all(|w| w.code != super::issue_codes::ALLOMORPH_UNSEGMENTABLE.wire()));
+        .all(|w| w.code != ImportWarningCode::AllomorphUnsegmentable.wire()));
 }
 
 /// An affix-process allomorph whose insert text cannot be segmented is dropped by the process build, so it carries `grammar.allomorph.process-build-failed` (one warning), not the unsegmentable code; the load proceeds (ADR 0018 row e).
@@ -4119,8 +4025,8 @@ fn an_unsegmentable_insert_text_drops_the_process_allomorph_with_one_process_bui
             .filter(|w| w.code == code.wire())
             .count()
     };
-    assert_eq!(count(super::issue_codes::ALLOMORPH_PROCESS_BUILD_FAILED), 1);
-    assert_eq!(count(super::issue_codes::ALLOMORPH_UNSEGMENTABLE), 0);
+    assert_eq!(count(ImportWarningCode::AllomorphProcessBuildFailed), 1);
+    assert_eq!(count(ImportWarningCode::AllomorphUnsegmentable), 0);
 }
 
 /// A form-based affix allomorph is built once per environment. When its own form cannot be segmented every pass fails: one `environment-build-failed` note per environment, then one `unsegmentable` warning for the allomorph (ADR 0018 row e).
@@ -4152,14 +4058,14 @@ fn an_unsegmentable_affix_form_with_two_environments_notes_each_and_warns_once()
     let notes = out
         .issues
         .iter()
-        .filter(|i| i.code == super::issue_codes::ALLOMORPH_ENVIRONMENT_BUILD_FAILED)
+        .filter(|i| i.code == ImportWarningCode::AllomorphEnvironmentBuildFailed)
         .count();
     assert_eq!(
         notes, 2,
         "one note per failing environment: {:?}",
         out.issues
     );
-    assert_eq!(count(super::issue_codes::ALLOMORPH_UNSEGMENTABLE), 1);
+    assert_eq!(count(ImportWarningCode::AllomorphUnsegmentable), 1);
 }
 
 #[test]
@@ -4167,8 +4073,8 @@ fn circumfix_cross_product_expansion_is_synthesized_and_represented() {
     let (snapshot, _f) = circumfix_snapshot(&[], &[]);
     let (_grammar, warnings, inventory, _issues) = compile_recording_ok(&snapshot);
     assert!(warnings.iter().all(|warning| {
-        warning.code != super::issue_codes::CIRCUMFIX_ENVIRONMENT_COMBINATION_SKIPPED.wire()
-            && warning.code != super::issue_codes::CIRCUMFIX_MISSING_HALF.wire()
+        warning.code != ImportWarningCode::CircumfixEnvironmentCombinationSkipped.wire()
+            && warning.code != ImportWarningCode::CircumfixMissingHalf.wire()
     }));
 
     let expansion = InventoryKey::expansion(
@@ -4392,7 +4298,7 @@ fn custom_strata_unknown_name_warns_and_a_valid_string_is_represented() {
     let (_grammar, warnings, inventory, issues) = compile_recording_ok(&snapshot);
     assert!(warnings
         .iter()
-        .any(|warning| { warning.code == super::issue_codes::STRATA_UNKNOWN_RULE.wire() }));
+        .any(|warning| { warning.code == ImportWarningCode::StrataUnknownRule.wire() }));
     let key = InventoryKey::setting(InventoryKind::StrataConfiguration, "Strata");
     assert!(inventory.rejected.contains(&key));
     let (mut valid, _f) = fixture();
@@ -4401,7 +4307,7 @@ fn custom_strata_unknown_name_warns_and_a_valid_string_is_represented() {
     assert!(inventory.represented.contains(&key) && !inventory.rejected.contains(&key));
     assert!(issues
         .iter()
-        .any(|i| i.code == super::issue_codes::STRATA_UNKNOWN_RULE && !i.fatal));
+        .any(|i| i.code == ImportWarningCode::StrataUnknownRule && !i.fatal));
 }
 
 /// C# `HCLoader.LoadUnclassifiedAffixProcessRule` (HCLoader.cs:1013) always sets `IsPartial = true`.
@@ -4466,7 +4372,7 @@ fn is_valid_rule_form_rejections_are_recorded_selected_before_rejected() {
 
     assert!(
         warnings.iter().any(|warning| {
-            warning.code == super::issue_codes::ALLOMORPH_NOT_RULE_FORM.wire()
+            warning.code == ImportWarningCode::AllomorphNotRuleForm.wire()
                 && warning
                     .subjects
                     .iter()
@@ -4483,7 +4389,7 @@ fn is_valid_rule_form_rejections_are_recorded_selected_before_rejected() {
     assert!(inventory.rejected.contains(&infix_key));
     assert!(issues
         .iter()
-        .any(|i| i.code == super::issue_codes::ALLOMORPH_NOT_RULE_FORM));
+        .any(|i| i.code == ImportWarningCode::AllomorphNotRuleForm));
 
     let bracket_key =
         InventoryKey::object(InventoryKind::Allomorph, "allo-bracket-form".to_string());
@@ -4494,7 +4400,7 @@ fn is_valid_rule_form_rejections_are_recorded_selected_before_rejected() {
     assert!(inventory.rejected.contains(&bracket_key));
     assert!(!issues
         .iter()
-        .any(|i| i.code == super::issue_codes::ALLOMORPH_REDUPLICATION_INVALID));
+        .any(|i| i.code == ImportWarningCode::AllomorphReduplicationInvalid));
 }
 
 /// A bare `Circumfix`/`DiscontigPhrase`-typed allomorph must be selected then rejected, not left dangling.
@@ -4532,7 +4438,7 @@ fn circumfix_typed_allomorph_outside_a_cross_product_is_selected_before_rejectio
     assert!(inventory.rejected.contains(&key));
     assert!(issues
         .iter()
-        .any(|i| i.code == super::issue_codes::ALLOMORPH_MORPH_TYPE_UNSUPPORTED_AS_RULE_FORM));
+        .any(|i| i.code == ImportWarningCode::AllomorphMorphTypeUnsupportedAsRuleForm));
 }
 
 /// `build_phon_features`'s complex-feature drop must select the feature before rejecting it (`rejected ⊆ selected`).
@@ -4553,7 +4459,7 @@ fn complex_phonological_feature_is_recorded_selected_before_rejected() {
     let (_grammar, warnings, inventory, issues) = compile_recording_ok(&snapshot);
     assert!(
         warnings.iter().any(|warning| {
-            warning.code == super::issue_codes::PHON_COMPLEX_FEATURE_UNSUPPORTED.wire()
+            warning.code == ImportWarningCode::PhonComplexFeatureUnsupported.wire()
         }),
         "expected a named complex-feature warning; got {warnings:?}"
     );
@@ -4565,7 +4471,7 @@ fn complex_phonological_feature_is_recorded_selected_before_rejected() {
     assert!(inventory.rejected.contains(&key));
     assert!(issues
         .iter()
-        .any(|i| i.code == super::issue_codes::PHON_COMPLEX_FEATURE_UNSUPPORTED));
+        .any(|i| i.code == ImportWarningCode::PhonComplexFeatureUnsupported));
 }
 
 #[test]
@@ -4587,11 +4493,11 @@ fn complex_phonological_feature_warning_is_registered_and_names_the_feature() {
     assert!(out
         .issues
         .iter()
-        .all(|issue| !matches!(&issue.code, pg_snapshot::ImportWarningCode::Unregistered(_))));
+        .all(|issue| !matches!(&issue.code, ImportWarningCode::Unregistered(_))));
     let warning = out
         .warnings
         .iter()
-        .find(|warning| warning.code == super::issue_codes::PHON_COMPLEX_FEATURE_UNSUPPORTED.wire())
+        .find(|warning| warning.code == ImportWarningCode::PhonComplexFeatureUnsupported.wire())
         .expect("complex feature warning");
     assert_eq!(
         warning.subjects[0].class,
@@ -4634,7 +4540,7 @@ fn template_only_mrule_orphaned_by_no_template_is_revoked_unreachable_after_comp
     assert!(!inventory.represented.contains(&msa_key));
     assert!(issues
         .iter()
-        .any(|i| i.code == super::issue_codes::MRULE_UNREACHABLE_COMPACTED));
+        .any(|i| i.code == ImportWarningCode::MruleUnreachableCompacted));
 
     let allo_key = InventoryKey::object(InventoryKind::Allomorph, "allo-orphan".to_string());
     assert!(inventory.rejected.contains(&allo_key));
@@ -4693,7 +4599,7 @@ fn affix_allomorph_unsegmentable_text_is_a_recall_gap_not_a_project_refusal() {
         .expect("an unsegmentable form is dropped and warned, never a refusal (ADR 0018)");
     assert!(error.issues.iter().all(|issue| !issue.fatal));
     assert!(error.issues.iter().any(|issue| issue.code
-        == super::issue_codes::ALLOMORPH_UNSEGMENTABLE
+        == ImportWarningCode::AllomorphUnsegmentable
         && !issue.fatal
         && issue
             .source
@@ -4709,7 +4615,7 @@ fn affix_allomorph_unsegmentable_text_is_a_recall_gap_not_a_project_refusal() {
     assert!(out
         .issues
         .iter()
-        .any(|i| i.code == super::issue_codes::ALLOMORPH_UNSEGMENTABLE && !i.fatal));
+        .any(|i| i.code == ImportWarningCode::AllomorphUnsegmentable && !i.fatal));
     assert!(
         out.grammar.mrules.iter().all(|r| match r {
             MorphRuleDef::AffixProcess(d) => d.allomorphs.is_empty(),
@@ -4738,7 +4644,7 @@ fn natclass_segments_member_unresolved_is_non_fatal() {
     assert!(
         out.issues
             .iter()
-            .any(|i| i.code == super::issue_codes::NATCLASS_SEGMENTS_MEMBER_UNRESOLVED && !i.fatal),
+            .any(|i| i.code == ImportWarningCode::NatclassSegmentsMemberUnresolved && !i.fatal),
         "expected a non-fatal NATCLASS_SEGMENTS_MEMBER_UNRESOLVED issue; got {:?}",
         out.issues
     );
@@ -4771,7 +4677,7 @@ fn compound_rule_side_pos_unresolved_is_non_fatal() {
     assert!(
         out.issues
             .iter()
-            .any(|i| i.code == super::issue_codes::COMPOUND_SIDE_POS_UNRESOLVED && !i.fatal),
+            .any(|i| i.code == ImportWarningCode::CompoundSidePosUnresolved && !i.fatal),
         "expected a non-fatal COMPOUND_SIDE_POS_UNRESOLVED issue; got {:?}",
         out.issues
     );
@@ -4812,14 +4718,14 @@ fn a_rule_naming_an_undefined_item_loses_only_that_node_and_warns_per_drop() {
     assert!(
         out.issues
             .iter()
-            .all(|i| i.code != super::issue_codes::RULE_BUILD_FAILED && !i.fatal),
+            .all(|i| i.code != ImportWarningCode::RuleBuildFailed && !i.fatal),
         "{:?}",
         out.issues
     );
     let dropped = out
         .warnings
         .iter()
-        .filter(|w| w.code == super::issue_codes::RULE_NODE_DROPPED.wire())
+        .filter(|w| w.code == ImportWarningCode::RuleNodeDropped.wire())
         .count();
     assert_eq!(
         dropped, 3,
@@ -4852,8 +4758,8 @@ fn a_metathesis_rule_with_an_undefined_switch_node_is_dropped_whole_and_warns_on
             .filter(|w| w.code == code.wire())
             .count()
     };
-    assert_eq!(count(super::issue_codes::RULE_BUILD_FAILED), 1);
-    assert_eq!(count(super::issue_codes::RULE_NODE_DROPPED), 0);
+    assert_eq!(count(ImportWarningCode::RuleBuildFailed), 1);
+    assert_eq!(count(ImportWarningCode::RuleNodeDropped), 0);
 }
 
 /// HCLoader.cs 1437-1452, 1153: an insert-phones step whose terminal unit has no representation drops the allomorph, never the load; PanGloss's extractor leaves an empty text for it.
@@ -4872,14 +4778,14 @@ fn an_insert_phones_step_with_no_representation_drops_the_allomorph() {
     let out = compile_project_with(&snapshot, CompileOptions::default())
         .expect("an empty insert-phones representation never refuses the load");
     assert!(out.issues.iter().any(|i| {
-        i.code == super::issue_codes::ALLOMORPH_PROCESS_BUILD_FAILED
+        i.code == ImportWarningCode::AllomorphProcessBuildFailed
             && i.source.as_ref().is_some_and(|s| s.id == "allo-suffix")
             && !i.fatal
     }));
     assert!(out
         .warnings
         .iter()
-        .any(|w| w.code == super::issue_codes::ALLOMORPH_PROCESS_BUILD_FAILED.wire()));
+        .any(|w| w.code == ImportWarningCode::AllomorphProcessBuildFailed.wire()));
 }
 
 /// A co-occurrence prohibition whose PRIMARY is affix-owned and whose owning mrule reachability compaction later prunes as dead code (never referenced by any template slot) must not refuse the project: it would have been dropped regardless, so refusing it here is a false positive over code that was never going to survive anyway.
@@ -4920,7 +4826,7 @@ fn cooccurrence_refusal_on_a_primary_whose_own_mrule_is_pruned_by_reachability_i
         .inventory
         .issues
         .iter()
-        .any(|i| i.code == pg_snapshot::ImportWarningCode::AdhocProhibitionUnresolved && !i.fatal));
+        .any(|i| i.code == ImportWarningCode::AdhocProhibitionUnresolved && !i.fatal));
 }
 
 /// Paired control for the test above, same owner code path: a primary that STAYS reachable (the fixture's own template-filling suffix) still refuses over the identical dangling-others shape -- the deferral in `resolve_pending_cooccurrence_refusals` only changes the dead-code case, never the live one.
@@ -4944,7 +4850,7 @@ fn cooccurrence_refusal_on_a_reachable_affix_owned_primary_still_refuses() {
     assert!(err
         .issues()
         .iter()
-        .any(|i| i.code == pg_snapshot::ImportWarningCode::AdhocProhibitionUnresolved && i.fatal));
+        .any(|i| i.code == ImportWarningCode::AdhocProhibitionUnresolved && i.fatal));
 }
 
 /// An unnamed, unreferenced, non-last natural class is revoked; a referenced one and `__any__` stay represented.
@@ -5001,7 +4907,7 @@ fn unreferenced_unnamed_natural_class_is_revoked_but_referenced_and_any_survive(
     assert!(!inventory.represented.contains(&orphan_key));
     let compacted_issue = issues
         .iter()
-        .find(|i| i.code == super::issue_codes::NATURAL_CLASS_UNREFERENCED_COMPACTED)
+        .find(|i| i.code == ImportWarningCode::NaturalClassUnreferencedCompacted)
         .expect("compaction issue");
     assert_eq!(
         compacted_issue.source.as_ref().map(|source| source.kind),
@@ -5097,7 +5003,7 @@ fn morpheme_coocurrence_rule_targeting_a_compacted_away_morpheme_is_revoked_but_
     assert!(!inventory.represented.contains(&dropped_key));
     assert!(issues
         .iter()
-        .any(|i| i.code == super::issue_codes::COOCCURRENCE_TARGET_UNREACHABLE));
+        .any(|i| i.code == ImportWarningCode::CooccurrenceTargetUnreachable));
 
     let survives_key = InventoryKey::object(
         InventoryKind::MorphemeCoOccurrence,
@@ -5264,7 +5170,7 @@ fn allomorph_cooccurrence_rule_whose_owner_is_compacted_away_is_revoked() {
     assert!(!inventory.represented.contains(&key));
     assert!(issues
         .iter()
-        .any(|i| i.code == super::issue_codes::COOCCURRENCE_TARGET_UNREACHABLE));
+        .any(|i| i.code == ImportWarningCode::CooccurrenceTargetUnreachable));
 
     for e in &grammar.entries {
         for a in &e.allomorphs {
@@ -5327,7 +5233,7 @@ fn allomorph_cooccurrence_rule_whose_only_target_is_compacted_away_is_revoked() 
     assert!(!inventory.represented.contains(&key));
     assert!(issues
         .iter()
-        .any(|i| i.code == super::issue_codes::COOCCURRENCE_TARGET_UNREACHABLE));
+        .any(|i| i.code == ImportWarningCode::CooccurrenceTargetUnreachable));
 
     for e in &grammar.entries {
         for a in &e.allomorphs {
@@ -5620,7 +5526,7 @@ fn owner_with_two_cooccurrence_rules_revokes_only_the_one_whose_target_is_compac
     );
     assert!(issues
         .iter()
-        .any(|i| i.code == super::issue_codes::COOCCURRENCE_TARGET_UNREACHABLE));
+        .any(|i| i.code == ImportWarningCode::CooccurrenceTargetUnreachable));
 
     let mut surviving_coocc_count = 0usize;
     for r in &grammar.mrules {
@@ -5792,7 +5698,7 @@ fn every_compile_stage_warning_becomes_a_non_fatal_conversion_issue() {
     assert!(
         warnings
             .iter()
-            .any(|warning| { warning.code == super::issue_codes::STRATA_UNKNOWN_RULE.wire() }),
+            .any(|warning| { warning.code == ImportWarningCode::StrataUnknownRule.wire() }),
         "fixture must still produce the legacy Strata warning; got {warnings:?}"
     );
 
@@ -5823,7 +5729,7 @@ fn refuse_rejects_a_fatal_imported_issue_but_measure_only_retains_it() {
         .conversion_provenance
         .import_issues
         .push(ConversionIssue {
-            code: pg_snapshot::ImportWarningCode::FwdataDanglingReference,
+            code: ImportWarningCode::FwdataDanglingReference,
             class: IssueClass::InvalidSource,
             source: None,
             fatal: true,
@@ -5836,12 +5742,12 @@ fn refuse_rejects_a_fatal_imported_issue_but_measure_only_retains_it() {
     assert!(err
         .issues()
         .iter()
-        .any(|i| { i.code == pg_snapshot::ImportWarningCode::FwdataDanglingReference }));
+        .any(|i| { i.code == ImportWarningCode::FwdataDanglingReference }));
 
     let (_, warnings, _) = compile_project_measured(&snapshot)
         .expect("inventory measurement must preserve the fatal issue without refusing");
     assert!(warnings.iter().any(|warning| {
-        warning.code == pg_snapshot::ImportWarningCode::FwdataDanglingReference.wire()
+        warning.code == ImportWarningCode::FwdataDanglingReference.wire()
             && warning_metadata(warning).level == pg_snapshot::DiagnosticLevel::Warning
     }));
 
@@ -5855,7 +5761,7 @@ fn refuse_rejects_a_fatal_imported_issue_but_measure_only_retains_it() {
     assert!(measured
         .issues
         .iter()
-        .any(|i| { i.code == pg_snapshot::ImportWarningCode::FwdataDanglingReference && i.fatal }));
+        .any(|i| { i.code == ImportWarningCode::FwdataDanglingReference && i.fatal }));
 }
 
 /// Unknown source provenance is fatal under `Refuse` too; `MeasureOnly` retains it instead.
@@ -5869,7 +5775,7 @@ fn refuse_rejects_unknown_source_provenance_but_measure_only_retains_it() {
     assert!(err
         .issues()
         .iter()
-        .any(|i| i.code == pg_snapshot::ImportWarningCode::SourceProvenanceUnknown && i.fatal));
+        .any(|i| i.code == ImportWarningCode::SourceProvenanceUnknown && i.fatal));
 
     let measured = compile_project_with(
         &snapshot,
@@ -5881,7 +5787,7 @@ fn refuse_rejects_unknown_source_provenance_but_measure_only_retains_it() {
     assert!(measured
         .issues
         .iter()
-        .any(|i| i.code == pg_snapshot::ImportWarningCode::SourceProvenanceUnknown && i.fatal));
+        .any(|i| i.code == ImportWarningCode::SourceProvenanceUnknown && i.fatal));
 }
 
 /// `GrammarError::issues()` returns `&[]` for every non-`Conversion` variant.
@@ -5953,14 +5859,14 @@ fn provisional_letter_keeps_the_allomorph_and_control_refusal_agrees_with_owner(
         .expect("an unsegmentable form is dropped and warned, never a refusal (ADR 0018)");
     assert!(error.issues.iter().all(|issue| !issue.fatal));
     assert!(error.issues.iter().any(|issue| issue.code
-        == super::issue_codes::ALLOMORPH_UNSEGMENTABLE
+        == ImportWarningCode::AllomorphUnsegmentable
         && !issue.fatal
         && issue
             .source
             .as_ref()
             .is_some_and(|source| source.id == "allo-stem")));
     assert!(error.issues.iter().any(|issue| issue.code
-        == super::issue_codes::ALLOMORPH_UNSEGMENTABLE
+        == ImportWarningCode::AllomorphUnsegmentable
         && issue
             .source
             .as_ref()
@@ -5977,9 +5883,10 @@ fn a_literal_authored_boundary_marker_inside_a_root_form_is_not_a_false_substrat
     let out = compile_project_with(&snapshot, CompileOptions::default())
         .expect("a literal authored boundary marker must segment, not misfire a substrate refusal");
     assert!(
-        out.issues.iter().all(|i| i.code
-            != pg_snapshot::ImportWarningCode::SubstratePositionUnmapped
-            && i.code != pg_snapshot::ImportWarningCode::SubstrateUnsegmentableForm),
+        out.issues
+            .iter()
+            .all(|i| i.code != ImportWarningCode::SubstratePositionUnmapped
+                && i.code != ImportWarningCode::SubstrateUnsegmentableForm),
         "expected no substrate issue at all; got {:?}",
         out.issues
     );
@@ -6111,7 +6018,7 @@ fn provisional_and_authored_featureless_segments_keep_unspecified_phonological_l
     assert!(inferred
         .issues
         .iter()
-        .any(|i| i.code == pg_snapshot::ImportWarningCode::ProvisionalLetter));
+        .any(|i| i.code == ImportWarningCode::ProvisionalLetter));
 
     let q_id = inferred.grammar.char_tables[0]
         .lookup_nfd("q")
@@ -6160,7 +6067,8 @@ fn provisional_letter_finding_names_the_letter_and_has_guidance() {
         .iter()
         .find(|warning| warning.code == "provisional.letter")
         .expect("the provisional definition is reported");
-    let finding = crate::grammar_health::GrammarHealthDiagnostic::from_import_warning(warning);
+    let finding =
+        crate::grammar_health::diagnostic::GrammarHealthDiagnostic::from_import_warning(warning);
     assert_eq!(finding.level, pg_snapshot::DiagnosticLevel::Info);
     assert!(finding.message.contains("'q'"), "{}", finding.message);
     assert!(
@@ -6198,7 +6106,7 @@ fn phoneme_collision_warning_names_the_other_phoneme() {
     let warning = output
         .warnings
         .iter()
-        .find(|warning| warning.code == pg_snapshot::ImportWarningCode::PhonemeNfdCollision.wire())
+        .find(|warning| warning.code == ImportWarningCode::PhonemeNfdCollision.wire())
         .expect("the duplicate phoneme is reported");
 
     assert!(warning.message.contains("second phoneme"), "{warning:?}");
@@ -6223,8 +6131,8 @@ fn duplicate_phoneme_and_boundary_representations_load_with_a_warning_and_the_fi
         .expect("a duplicate representation must not fail the load");
 
     for code in [
-        pg_snapshot::ImportWarningCode::PhonemeNfdCollision,
-        pg_snapshot::ImportWarningCode::BoundaryNfdCollision,
+        ImportWarningCode::PhonemeNfdCollision,
+        ImportWarningCode::BoundaryNfdCollision,
     ] {
         assert_eq!(
             output
@@ -6239,11 +6147,11 @@ fn duplicate_phoneme_and_boundary_representations_load_with_a_warning_and_the_fi
     assert!(output
         .issues
         .iter()
-        .any(|i| i.code == super::issue_codes::PHONEME_NFD_COLLISION));
+        .any(|i| i.code == ImportWarningCode::PhonemeNfdCollision));
     assert!(output
         .issues
         .iter()
-        .any(|i| i.code == super::issue_codes::BOUNDARY_NFD_COLLISION));
+        .any(|i| i.code == ImportWarningCode::BoundaryNfdCollision));
 
     let table = &output.grammar.char_tables[0];
     let base_table = &baseline.grammar.char_tables[0];
@@ -6340,7 +6248,7 @@ fn a_rule_or_class_naming_a_skipped_phoneme_is_reported_not_resolved_to_the_firs
         output
             .issues
             .iter()
-            .any(|i| i.code == super::issue_codes::NATCLASS_SEGMENTS_MEMBER_UNRESOLVED),
+            .any(|i| i.code == ImportWarningCode::NatclassSegmentsMemberUnresolved),
         "{text}"
     );
 }
@@ -6366,12 +6274,12 @@ fn the_standard_morpheme_boundary_wins_a_shared_spelling_in_either_order() {
         let boundary_skips = output
             .warnings
             .iter()
-            .filter(|w| w.code == pg_snapshot::ImportWarningCode::BoundaryNfdCollision.wire())
+            .filter(|w| w.code == ImportWarningCode::BoundaryNfdCollision.wire())
             .count();
         let phoneme_skips = output
             .warnings
             .iter()
-            .filter(|w| w.code == pg_snapshot::ImportWarningCode::PhonemeNfdCollision.wire())
+            .filter(|w| w.code == ImportWarningCode::PhonemeNfdCollision.wire())
             .count();
         assert_eq!(
             (boundary_skips, phoneme_skips),
@@ -6415,14 +6323,8 @@ fn the_built_in_null_and_syllable_boundaries_win_their_spellings_in_either_order
                 .filter(|w| w.code == code.wire())
                 .count()
         };
-        assert_eq!(
-            count(pg_snapshot::ImportWarningCode::PhonemeNfdCollision),
-            2
-        );
-        assert_eq!(
-            count(pg_snapshot::ImportWarningCode::BoundaryNfdCollision),
-            2
-        );
+        assert_eq!(count(ImportWarningCode::PhonemeNfdCollision), 2);
+        assert_eq!(count(ImportWarningCode::BoundaryNfdCollision), 2);
     }
 }
 
@@ -6442,11 +6344,11 @@ fn empty_stem_bucket_is_reported_with_a_linguist_warning() {
     assert!(output
         .warnings
         .iter()
-        .any(|warning| warning.code == super::issue_codes::MSA_NO_ALLOMORPHS.wire()));
+        .any(|warning| warning.code == ImportWarningCode::MsaNoAllomorphs.wire()));
     assert!(output
         .issues
         .iter()
-        .any(|issue| issue.code == super::issue_codes::MSA_NO_ALLOMORPHS));
+        .any(|issue| issue.code == ImportWarningCode::MsaNoAllomorphs));
 }
 
 #[test]
@@ -6459,11 +6361,11 @@ fn empty_affix_form_reaches_a_linguist_warning() {
     assert!(output
         .warnings
         .iter()
-        .any(|warning| warning.code == super::issue_codes::ALLOMORPH_NOT_RULE_FORM.wire()));
+        .any(|warning| warning.code == ImportWarningCode::AllomorphNotRuleForm.wire()));
     assert!(output
         .issues
         .iter()
-        .any(|issue| issue.code == super::issue_codes::ALLOMORPH_NOT_RULE_FORM));
+        .any(|issue| issue.code == ImportWarningCode::AllomorphNotRuleForm));
 }
 
 /// A root form carrying `[C]`-style pattern syntax must compile exactly as it does without substrate completion -- `[`/`]` must never be checked as an undeclared literal.
@@ -6730,7 +6632,7 @@ fn unreferenced_invalid_environment_does_not_refuse_production() {
     assert!(!out
         .issues
         .iter()
-        .any(|issue| issue.code == super::issue_codes::ENVIRONMENT_INVALID));
+        .any(|issue| issue.code == ImportWarningCode::EnvironmentInvalid));
 }
 
 #[test]
@@ -6754,11 +6656,12 @@ fn unreachable_affix_environment_is_nonfatal_and_root_positions_are_not_inferred
     }
     snapshot.lexicon.entries.push(orphan);
     let out = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
-    assert!(out.issues.iter().any(
-        |issue| issue.code == super::issue_codes::ENVIRONMENT_INVALID
+    assert!(out
+        .issues
+        .iter()
+        .any(|issue| issue.code == ImportWarningCode::EnvironmentInvalid
             && !issue.fatal
-            && issue.class == IssueClass::UnreachableInGrammar
-    ));
+            && issue.class == IssueClass::UnreachableInGrammar));
     snapshot.morphology.parser_parameters.active_parser = ActiveParser::XAmple;
     snapshot.project.exemplar_characters.push("q".into());
     snapshot
@@ -6796,11 +6699,12 @@ fn discarded_affix_environment_does_not_refuse_a_surviving_sibling() {
     discarded.environments = vec!["discarded-env".into()];
     snapshot.lexicon.entries[1].allomorphs.push(discarded);
     let out = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
-    assert!(out.issues.iter().any(
-        |issue| issue.code == super::issue_codes::ENVIRONMENT_INVALID
+    assert!(out
+        .issues
+        .iter()
+        .any(|issue| issue.code == ImportWarningCode::EnvironmentInvalid
             && !issue.fatal
-            && issue.class == IssueClass::InvalidSource
-    ));
+            && issue.class == IssueClass::InvalidSource));
     let warning = out
         .warnings
         .iter()
@@ -6837,12 +6741,14 @@ fn discarded_affix_environment_does_not_refuse_a_surviving_sibling() {
         },
     )
     .unwrap();
+    assert!(refused
+        .issues
+        .iter()
+        .any(|issue| issue.code == ImportWarningCode::EnvironmentInvalid
+            && !issue.fatal
+            && issue.class == IssueClass::UnreachableInGrammar));
     assert!(refused.issues.iter().any(|issue| issue.code
-        == super::issue_codes::ENVIRONMENT_INVALID
-        && !issue.fatal
-        && issue.class == IssueClass::UnreachableInGrammar));
-    assert!(refused.issues.iter().any(|issue| issue.code
-        == super::issue_codes::ALLOMORPH_UNSEGMENTABLE
+        == ImportWarningCode::AllomorphUnsegmentable
         && !issue.fatal
         && issue
             .source
@@ -6894,20 +6800,21 @@ fn imported_validated_and_compiled_fixture_warnings_have_reportable_subjects() {
             }
         }
     }
-    let report = crate::grammar_health::GrammarHealthReport::new(
+    let report = crate::grammar_health::report::GrammarHealthReport::new(
         output
             .warnings
             .iter()
-            .map(crate::grammar_health::GrammarHealthDiagnostic::from_import_warning)
+            .map(crate::grammar_health::diagnostic::GrammarHealthDiagnostic::from_import_warning)
             .collect(),
     )
     .expect("all producer warnings are reportable")
-    .with_fieldworks_project(crate::grammar_health::FieldWorksProject {
+    .with_fieldworks_project(crate::grammar_health::link::FieldWorksProject {
         name: Some(snapshot.project.name.clone()),
-        source: Some(crate::grammar_health::FieldWorksProjectSource::Argument),
+        source: Some(crate::grammar_health::link::FieldWorksProjectSource::Argument),
     });
     assert_eq!(
-        crate::grammar_health::GrammarHealthReport::from_json(&report.to_json().unwrap()).unwrap(),
+        crate::grammar_health::report::GrammarHealthReport::from_json(&report.to_json().unwrap())
+            .unwrap(),
         report
     );
 }
@@ -6915,7 +6822,7 @@ fn imported_validated_and_compiled_fixture_warnings_have_reportable_subjects() {
 #[test]
 fn parser_setting_projection_preserves_distinct_named_settings() {
     let (snapshot, _) = fixture();
-    let code = pg_snapshot::ImportWarningCode::FwdataInvalidParserParameter;
+    let code = ImportWarningCode::FwdataInvalidParserParameter;
     let imported: Vec<_> = ["XAmple.MaxNulls", "XAmple.MaxPrefixes"]
         .into_iter()
         .map(|field| {
@@ -6970,7 +6877,7 @@ fn rejected_compound_attachment_names_its_owner_and_is_reportable() {
     let (_grammar, warnings, _inventory, _issues) = compile_recording_ok(&snapshot);
     let warning = warnings
         .iter()
-        .find(|warning| warning.code == super::issue_codes::COMPOUND_SIDE_POS_UNRESOLVED.wire())
+        .find(|warning| warning.code == ImportWarningCode::CompoundSidePosUnresolved.wire())
         .expect("the unresolved compound output POS must be diagnosed");
     let owner = warning
         .subjects
@@ -6980,8 +6887,8 @@ fn rejected_compound_attachment_names_its_owner_and_is_reportable() {
     assert_eq!(owner.guid.as_deref(), Some(rule_guid));
     assert_eq!(owner.name.as_deref(), Some("Owner title"));
 
-    let report = crate::grammar_health::GrammarHealthReport::new(vec![
-        crate::grammar_health::GrammarHealthDiagnostic::from_import_warning(warning),
+    let report = crate::grammar_health::report::GrammarHealthReport::new(vec![
+        crate::grammar_health::diagnostic::GrammarHealthDiagnostic::from_import_warning(warning),
     ])
     .expect("owner-backed attachment warning is reportable");
     assert_eq!(
@@ -7001,15 +6908,15 @@ fn unresolved_feature_constraint_retains_its_guid_in_a_reportable_subject() {
     assert_eq!(source.id, guid);
 
     let issue = ConversionIssue {
-        code: pg_snapshot::ImportWarningCode::FeatureConstraintUnresolved,
+        code: ImportWarningCode::FeatureConstraintUnresolved,
         class: IssueClass::InvalidSource,
         source: Some(source),
         fatal: true,
         message: "feature constraint does not resolve".to_string(),
     };
     let warning = super::warnings::from_issue(&snapshot, &issue);
-    let report = crate::grammar_health::GrammarHealthReport::new(vec![
-        crate::grammar_health::GrammarHealthDiagnostic::from_import_warning(&warning),
+    let report = crate::grammar_health::report::GrammarHealthReport::new(vec![
+        crate::grammar_health::diagnostic::GrammarHealthDiagnostic::from_import_warning(&warning),
     ])
     .expect("unresolved-reference subject with the original GUID is reportable");
     let subject = &report.diagnostics()[0].subjects[0];
@@ -7024,7 +6931,7 @@ fn unresolved_feature_constraint_retains_its_guid_in_a_reportable_subject() {
 fn feature_constraint_feature_failure_names_the_live_constraint_and_field() {
     let (snapshot, _) = fixture();
     let issue = ConversionIssue {
-        code: pg_snapshot::ImportWarningCode::FeatureConstraintPhonFeatureUnresolved,
+        code: ImportWarningCode::FeatureConstraintPhonFeatureUnresolved,
         class: IssueClass::InvalidSource,
         source: Some(pg_snapshot::SourceRef {
             kind: pg_snapshot::FwClass::Unknown,
@@ -7038,17 +6945,21 @@ fn feature_constraint_feature_failure_names_the_live_constraint_and_field() {
     assert_eq!(subject.status, pg_snapshot::FwSubjectStatus::Object);
     assert_eq!(subject.source_class.as_deref(), Some("PhFeatureConstraint"));
     assert_eq!(subject.field.as_deref(), Some("Feature"));
-    assert!(crate::grammar_health::GrammarHealthReport::new(vec![
-        crate::grammar_health::GrammarHealthDiagnostic::from_import_warning(&warning),
-    ])
-    .is_ok());
+    assert!(
+        crate::grammar_health::report::GrammarHealthReport::new(vec![
+            crate::grammar_health::diagnostic::GrammarHealthDiagnostic::from_import_warning(
+                &warning
+            ),
+        ])
+        .is_ok()
+    );
 }
 
 #[test]
 fn missing_source_guid_does_not_publish_the_importers_synthetic_id() {
     let (snapshot, _) = fixture();
     let issue = ConversionIssue {
-        code: pg_snapshot::ImportWarningCode::InvalidSourceMissingGuid,
+        code: ImportWarningCode::InvalidSourceMissingGuid,
         class: IssueClass::InvalidSource,
         source: Some(pg_snapshot::SourceRef {
             kind: pg_snapshot::FwClass::LexEntry,
@@ -7060,8 +6971,8 @@ fn missing_source_guid_does_not_publish_the_importers_synthetic_id() {
     let warning = super::warnings::from_issue(&snapshot, &issue);
     assert_eq!(warning.subjects[0].guid, None);
     assert!(warning.message.contains("rt#7"));
-    let report = crate::grammar_health::GrammarHealthReport::new(vec![
-        crate::grammar_health::GrammarHealthDiagnostic::from_import_warning(&warning),
+    let report = crate::grammar_health::report::GrammarHealthReport::new(vec![
+        crate::grammar_health::diagnostic::GrammarHealthDiagnostic::from_import_warning(&warning),
     ])
     .unwrap();
     let value = serde_json::to_value(report).unwrap();
@@ -7085,15 +6996,15 @@ fn rejected_entry_expansion_retains_its_owner_in_a_reportable_subject() {
     assert_eq!(source.kind, pg_snapshot::FwClass::LexEntry);
     assert_eq!(source.id, entry.guid);
     let issue = ConversionIssue {
-        code: pg_snapshot::ImportWarningCode::MsaBuildFailed,
+        code: ImportWarningCode::MsaBuildFailed,
         class: IssueClass::InvalidSource,
         source: Some(source),
         fatal: false,
         message: "variant feature structure failed".to_string(),
     };
     let warning = super::warnings::from_issue(&snapshot, &issue);
-    let report = crate::grammar_health::GrammarHealthReport::new(vec![
-        crate::grammar_health::GrammarHealthDiagnostic::from_import_warning(&warning),
+    let report = crate::grammar_health::report::GrammarHealthReport::new(vec![
+        crate::grammar_health::diagnostic::GrammarHealthDiagnostic::from_import_warning(&warning),
     ])
     .expect("expanded objects retain their source owner");
     assert_eq!(
@@ -7135,20 +7046,24 @@ fn prerelease_missing_template_slots_have_owner_fields_and_unavailable_targets()
         let warnings: Vec<_> = output
             .warnings
             .iter()
-            .filter(|w| w.code == super::issue_codes::TEMPLATE_SLOT_UNRESOLVED.wire())
+            .filter(|w| w.code == ImportWarningCode::TemplateSlotUnresolved.wire())
             .collect();
         assert_eq!(warnings.len(), 1);
         assert_eq!(warnings[0].subjects.len(), 2);
-        let report = crate::grammar_health::GrammarHealthReport::new(
+        let report = crate::grammar_health::report::GrammarHealthReport::new(
             warnings
                 .iter()
-                .map(|w| crate::grammar_health::GrammarHealthDiagnostic::from_import_warning(w))
+                .map(|w| {
+                    crate::grammar_health::diagnostic::GrammarHealthDiagnostic::from_import_warning(
+                        w,
+                    )
+                })
                 .collect(),
         )
         .unwrap()
-        .with_fieldworks_project(crate::grammar_health::FieldWorksProject {
+        .with_fieldworks_project(crate::grammar_health::link::FieldWorksProject {
             name: Some("Demo".into()),
-            source: Some(crate::grammar_health::FieldWorksProjectSource::Argument),
+            source: Some(crate::grammar_health::link::FieldWorksProjectSource::Argument),
         });
         let subjects: Vec<_> = report
             .diagnostics()
@@ -7194,7 +7109,7 @@ fn prerelease_missing_template_slot_in_both_fields_keeps_distinct_facts() {
     let warnings: Vec<_> = output
         .warnings
         .iter()
-        .filter(|w| w.code == super::issue_codes::TEMPLATE_SLOT_UNRESOLVED.wire())
+        .filter(|w| w.code == ImportWarningCode::TemplateSlotUnresolved.wire())
         .collect();
     assert_eq!(warnings.len(), 2);
     let mut fields: Vec<_> = warnings
@@ -8002,7 +7917,7 @@ fn cooccurrence_refusal_on_a_multi_copy_affix_primary_is_fatal_while_any_copy_su
     assert!(err
         .issues()
         .iter()
-        .any(|i| i.code == pg_snapshot::ImportWarningCode::AdhocProhibitionUnresolved && i.fatal));
+        .any(|i| i.code == ImportWarningCode::AdhocProhibitionUnresolved && i.fatal));
 
     let out = build(&["slot-never-templated", "slot-never-templated-2"])
         .expect("every copy dead: the refusal is non-fatal");
@@ -8010,7 +7925,7 @@ fn cooccurrence_refusal_on_a_multi_copy_affix_primary_is_fatal_while_any_copy_su
         .inventory
         .issues
         .iter()
-        .any(|i| i.code == pg_snapshot::ImportWarningCode::AdhocProhibitionUnresolved && !i.fatal));
+        .any(|i| i.code == ImportWarningCode::AdhocProhibitionUnresolved && !i.fatal));
 }
 
 fn adhoc_morpheme(guid: &str, primary: &str, others: &[&str]) -> AdhocProhibition {
@@ -8167,7 +8082,7 @@ fn adhoc_morpheme_refusal_on_a_variant_stem_primary_is_fatal() {
     assert!(err
         .issues()
         .iter()
-        .any(|i| i.code == pg_snapshot::ImportWarningCode::AdhocProhibitionUnresolved && i.fatal));
+        .any(|i| i.code == ImportWarningCode::AdhocProhibitionUnresolved && i.fatal));
 }
 
 /// An affix allomorph naming two environments builds one allomorph per environment pass, and HCLoader registers each in `m_allomorphs` (HCLoader.cs:1167-1178), so an ad-hoc allomorph prohibition must reach every pass in both directions.
@@ -8455,7 +8370,7 @@ fn reduplication_pattern_without_a_valid_environment_is_not_a_rule_form() {
     let (_grammar, warnings, _inventory, _issues) = compile_recording_ok(&snapshot);
     assert!(warnings
         .iter()
-        .any(|w| w.code == super::issue_codes::ALLOMORPH_NOT_RULE_FORM.wire()));
+        .any(|w| w.code == ImportWarningCode::AllomorphNotRuleForm.wire()));
 }
 
 /// A pattern that is not a valid environment (here an unknown class) is skipped with the reduplication warning, as C# logs `InvalidReduplicationFormException`.
@@ -8465,7 +8380,7 @@ fn malformed_reduplication_pattern_is_skipped_with_a_warning() {
     let (grammar, warnings, _inventory, _issues) = compile_recording_ok(&snapshot);
     assert!(warnings
         .iter()
-        .any(|w| w.code == super::issue_codes::ALLOMORPH_REDUPLICATION_INVALID.wire()));
+        .any(|w| w.code == ImportWarningCode::AllomorphReduplicationInvalid.wire()));
     assert!(only_affix_allomorphs(&grammar).is_empty());
 }
 
@@ -8476,7 +8391,7 @@ fn unmatched_reduplication_index_drops_the_copy_and_warns() {
     let (grammar, warnings, _inventory, _issues) = compile_recording_ok(&snapshot);
     assert!(warnings
         .iter()
-        .any(|w| w.code == super::issue_codes::ALLOMORPH_REDUPLICATION_INVALID.wire()));
+        .any(|w| w.code == ImportWarningCode::AllomorphReduplicationInvalid.wire()));
     assert_eq!(only_affix_allomorphs(&grammar).len(), 1);
 }
 
@@ -8503,7 +8418,7 @@ fn form_token_without_an_index_is_skipped_with_a_warning() {
     let (grammar, warnings, _inventory, _issues) = compile_recording_ok(&snapshot);
     assert!(warnings
         .iter()
-        .any(|w| w.code == super::issue_codes::ALLOMORPH_REDUPLICATION_INVALID.wire()));
+        .any(|w| w.code == ImportWarningCode::AllomorphReduplicationInvalid.wire()));
     assert!(only_affix_allomorphs(&grammar).is_empty());
 }
 

@@ -4,7 +4,8 @@ use std::sync::{
     Arc,
 };
 
-use pg_grammar::grammar_health::{GrammarHealthCode, GrammarHealthDiagnostic};
+use pg_grammar::grammar_health::code::GrammarHealthCode;
+use pg_grammar::grammar_health::diagnostic::GrammarHealthDiagnostic;
 use pg_grammar::model::{AllomorphOwner, Grammar, MorphRuleDef, PhonRuleDef};
 use pg_parse::{AnalysisProvenance, Morpher, WordAnalysis};
 use pg_rules::trace::{TraceSource, TraceType, TreeTraceSink};

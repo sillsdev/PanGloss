@@ -33,10 +33,11 @@
 use std::fs;
 use std::path::Path;
 
-use pg_grammar::grammar_health::{
-    check_grammar_health_diagnostics, render_json, render_log, FieldWorksProject,
-    FieldWorksProjectSource, GrammarHealthDiagnostic, GrammarHealthReport,
-};
+use pg_grammar::grammar_health::check_grammar_health_diagnostics;
+use pg_grammar::grammar_health::diagnostic::GrammarHealthDiagnostic;
+use pg_grammar::grammar_health::link::{FieldWorksProject, FieldWorksProjectSource};
+use pg_grammar::grammar_health::render::{render_json, render_log};
+use pg_grammar::grammar_health::report::GrammarHealthReport;
 use pg_snapshot::DiagnosticLevel;
 
 use crate::stored_analysis_health::{Coverage, Limits};

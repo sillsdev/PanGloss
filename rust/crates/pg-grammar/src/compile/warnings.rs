@@ -1,7 +1,5 @@
 use pg_snapshot::{ConversionIssue, ImportWarningCode, Snapshot, Warning};
 
-use super::issue_codes;
-
 pub(super) fn from_issues(snapshot: &Snapshot, issues: &[ConversionIssue]) -> Vec<Warning> {
     issues
         .iter()
@@ -56,7 +54,7 @@ pub(super) fn deduplicate(warnings: impl IntoIterator<Item = Warning>) -> Vec<Wa
 }
 
 pub(super) fn from_issue(snapshot: &Snapshot, issue: &ConversionIssue) -> Warning {
-    if issue.code == issue_codes::ENVIRONMENT_INVALID {
+    if issue.code == ImportWarningCode::EnvironmentInvalid {
         if let Some(source) = issue
             .source
             .as_ref()
@@ -190,7 +188,7 @@ pub(super) fn from_issue(snapshot: &Snapshot, issue: &ConversionIssue) -> Warnin
                 .filter(|name| !name.trim().is_empty())
                 .or_else(|| {
                     Some(
-                        pg_snapshot::warning_metadata::fieldworks_missing_name_fallback(
+                        crate::grammar_health::import_catalog::fieldworks_missing_name_fallback(
                             source.kind,
                         )
                         .to_string(),
@@ -294,7 +292,7 @@ pub(super) fn from_issue(snapshot: &Snapshot, issue: &ConversionIssue) -> Warnin
                 }
                 ImportWarningCode::AllomorphNotRuleForm => {
                     let allomorph_name = if name.trim().is_empty() {
-                        pg_snapshot::warning_metadata::fieldworks_missing_name_fallback(
+                        crate::grammar_health::import_catalog::fieldworks_missing_name_fallback(
                             pg_snapshot::FwClass::MoForm,
                         )
                     } else {
@@ -315,7 +313,7 @@ pub(super) fn from_issue(snapshot: &Snapshot, issue: &ConversionIssue) -> Warnin
                         let entry_name = name_for_source(snapshot, &entry_source)
                             .filter(|entry_name| !entry_name.trim().is_empty())
                             .unwrap_or_else(|| {
-                                pg_snapshot::warning_metadata::fieldworks_missing_name_fallback(
+                                crate::grammar_health::import_catalog::fieldworks_missing_name_fallback(
                                     pg_snapshot::FwClass::LexEntry,
                                 )
                                 .to_string()
@@ -415,7 +413,9 @@ pub(super) fn from_issue(snapshot: &Snapshot, issue: &ConversionIssue) -> Warnin
                         );
                     }
                 }
-                issue_codes::ENVIRONMENT_INVALID if source.kind == pg_snapshot::FwClass::MoForm => {
+                ImportWarningCode::EnvironmentInvalid
+                    if source.kind == pg_snapshot::FwClass::MoForm =>
+                {
                     warning.message = format!(
                         "Allomorph '{name}' refers to a phonological environment that is not defined."
                     );
@@ -752,7 +752,7 @@ fn name_for_source(snapshot: &Snapshot, source: &pg_snapshot::SourceRef) -> Opti
                             .map(String::as_str),
                     )
                     .unwrap_or_else(|| {
-                        pg_snapshot::warning_metadata::fieldworks_missing_name_fallback(
+                        crate::grammar_health::import_catalog::fieldworks_missing_name_fallback(
                             pg_snapshot::FwClass::PhPhoneme,
                         )
                     })
@@ -777,7 +777,7 @@ fn name_for_source(snapshot: &Snapshot, source: &pg_snapshot::SourceRef) -> Opti
                             .map(String::as_str),
                     )
                     .unwrap_or_else(|| {
-                        pg_snapshot::warning_metadata::fieldworks_missing_name_fallback(
+                        crate::grammar_health::import_catalog::fieldworks_missing_name_fallback(
                             pg_snapshot::FwClass::PhBdryMarker,
                         )
                     })
@@ -806,7 +806,7 @@ fn name_for_source(snapshot: &Snapshot, source: &pg_snapshot::SourceRef) -> Opti
                             .clone()
                             .or_else(|| Some(name.clone()).filter(|name| !name.is_empty()))
                             .unwrap_or_else(|| {
-                                pg_snapshot::warning_metadata::fieldworks_missing_name_fallback(
+                                crate::grammar_health::import_catalog::fieldworks_missing_name_fallback(
                                     pg_snapshot::FwClass::PhNaturalClass,
                                 )
                                 .to_string()
@@ -922,7 +922,7 @@ fn other_phoneme_name_for_collision(
             if previous.name.trim().is_empty() {
                 super::best_ws(&previous.representations, preferred_ws)
                     .unwrap_or_else(|| {
-                        pg_snapshot::warning_metadata::fieldworks_missing_name_fallback(
+                        crate::grammar_health::import_catalog::fieldworks_missing_name_fallback(
                             pg_snapshot::FwClass::PhPhoneme,
                         )
                     })
@@ -999,7 +999,7 @@ fn template_name(snapshot: &Snapshot, guid: &str, want_template: bool) -> Option
         for template in &pos.affix_templates {
             if want_template && template.guid == guid {
                 return Some(if template.name.trim().is_empty() {
-                    pg_snapshot::warning_metadata::fieldworks_missing_name_fallback(
+                    crate::grammar_health::import_catalog::fieldworks_missing_name_fallback(
                         pg_snapshot::FwClass::MoInflAffixTemplate,
                     )
                     .to_string()

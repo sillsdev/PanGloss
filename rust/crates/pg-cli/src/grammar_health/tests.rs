@@ -109,7 +109,7 @@ fn clean_grammar_serializes_to_an_empty_versioned_report() {
     let report_value: serde_json::Value = serde_json::from_str(&json).expect("versioned report");
     assert_eq!(
         report_value["schemaVersion"],
-        pg_grammar::grammar_health::GRAMMAR_HEALTH_SCHEMA_VERSION
+        pg_grammar::grammar_health::report::GRAMMAR_HEALTH_SCHEMA_VERSION
     );
     assert!(report_value["diagnostics"].is_array());
     assert_eq!(
@@ -126,7 +126,7 @@ fn json_is_versioned_by_default() {
     let value: serde_json::Value = serde_json::from_str(&json).expect("structured JSON");
     assert_eq!(
         value["schemaVersion"],
-        pg_grammar::grammar_health::GRAMMAR_HEALTH_SCHEMA_VERSION
+        pg_grammar::grammar_health::report::GRAMMAR_HEALTH_SCHEMA_VERSION
     );
     assert!(value["diagnostics"].is_array());
 }
@@ -152,7 +152,7 @@ fn command_emits_versioned_json_by_default() {
             .expect("the report is still written");
     assert_eq!(
         report["schemaVersion"],
-        pg_grammar::grammar_health::GRAMMAR_HEALTH_SCHEMA_VERSION
+        pg_grammar::grammar_health::report::GRAMMAR_HEALTH_SCHEMA_VERSION
     );
     assert!(report["diagnostics"].is_array());
     assert_eq!(report["diagnostics"][0]["level"], "error");
@@ -206,7 +206,7 @@ fn command_includes_import_warnings_and_infers_fwdata_project() {
 
     assert_eq!(
         report["schemaVersion"],
-        pg_grammar::grammar_health::GRAMMAR_HEALTH_SCHEMA_VERSION
+        pg_grammar::grammar_health::report::GRAMMAR_HEALTH_SCHEMA_VERSION
     );
     let error_count = report["diagnostics"]
         .as_array()
@@ -252,7 +252,7 @@ fn command_includes_import_warnings_and_infers_fwdata_project() {
     assert!(description.contains("skipped"));
     assert_eq!(
         warning["guidance"],
-        pg_snapshot::import_warning_metadata(
+        pg_grammar::grammar_health::import_catalog::import_warning_metadata(
             pg_snapshot::ImportWarningCode::FwdataUnknownMorphTypeGuid
         )
         .guidance
@@ -414,7 +414,7 @@ fn run_stored_analysis_health_with_synthesis_cap(
     writing_system: &str,
     analyses: &[StoredAnalysisFixture],
     work_cap: usize,
-) -> Vec<pg_grammar::grammar_health::GrammarHealthDiagnostic> {
+) -> Vec<pg_grammar::grammar_health::diagnostic::GrammarHealthDiagnostic> {
     let scratch = crate::test_scratch::root().join(format!(
         "pangloss-stored-analysis-cap-{}-{}",
         std::process::id(),
@@ -451,7 +451,7 @@ fn compare_stored_analyses_at(
     work_cap: usize,
     work_budget: Option<usize>,
     thread_counts: &[usize],
-) -> Vec<Result<Vec<pg_grammar::grammar_health::GrammarHealthDiagnostic>, String>> {
+) -> Vec<Result<Vec<pg_grammar::grammar_health::diagnostic::GrammarHealthDiagnostic>, String>> {
     let scratch = crate::test_scratch::root().join(format!(
         "pangloss-stored-analysis-threads-{}-{}",
         std::process::id(),
