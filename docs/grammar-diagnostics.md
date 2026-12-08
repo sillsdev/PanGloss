@@ -167,7 +167,7 @@ analysis with that key give no extra, and against none give one.
 Guessed roots are never extras, and a Reading with no complete key is not compared. An extra is a
 fact, not an error: the approved set may be incomplete, the grammar may overgenerate, or a recorded
 Rust-versus-C# parser divergence may let PanGloss parse a word hc.dll does not (for example the
-metathesis entries 127, 132 and 133 in `docs/divergences`). It is reported anyway; nothing here
+metathesis entries 132 and 133 in `docs/divergences`). It is reported anyway; nothing here
 matches a finding to the divergence ledger. A wordform whose comparison is `incomplete` reports no
 extras.
 
