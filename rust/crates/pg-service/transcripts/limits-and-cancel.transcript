@@ -1,0 +1,58 @@
+# per-request limits and cancel, against the trace-family grammar (rust/crates/pg-parse/tests/data/trace-family.xml)
+# A limit stops any op the same way: a result with a stable stopReason. A cancel names a request by id; one that
+# arrives before its request is held and stops it as it starts, so every adapter replays this without a second thread.
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":"$any","loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
+
+# the work bound stops a parse with the work_limit reason
+> {"id":"l1","op":"parse","word":"vem","maxWork":5}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"l1","op":"parse","exitCode":0,"status":"CAP","stopReason":"work_limit","guessed":false,"workSteps":"$any","result":"$any"}
+
+# wordTimeoutMs 0 means the server's default, so this parse is not stopped
+> {"id":"l2","op":"parse","word":"vem","wordTimeoutMs":0}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"l2","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"vem\tVEM|vem\n"}
+> {"id":"l3","op":"inventory","wordTimeoutMs":0}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"l3","op":"inventory","classes":"$any","features":"$any","complete":true,"stopReason":null}
+
+# an op's own ceiling still holds: generate refuses a work bound above its cap
+> {"id":"l5","op":"generate","request":{"schemaVersion":1},"maxWork":999999999999}
+< {"type":"error","id":"l5","code":"bad_request","message":"$any"}
+
+# a bound that is zero, unknown or mistyped is a refusal that names it
+> {"id":"l6","op":"parse","word":"vem","maxWork":0}
+< {"type":"error","id":"l6","code":"bad_request","message":"$any"}
+> {"id":"l7","op":"parse","word":"vem","maxMemMib":"big"}
+< {"type":"error","id":"l7","code":"bad_request","message":"$any"}
+
+# a cancel before its request is held, and the request then stops as it starts
+> {"id":"c1","op":"cancel","target":"p1"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"c1","op":"cancel","target":"p1","state":"pending"}
+> {"id":"p1","op":"parse","word":"vem"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"p1","op":"parse","exitCode":0,"status":"CANCELLED","stopReason":"cancelled","guessed":false,"workSteps":0,"result":""}
+
+# the cancel is spent: the same id answers normally the next time, and cancelling an answered request changes nothing
+> {"id":"p1","op":"parse","word":"vem"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"p1","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"vem\tVEM|vem\n"}
+> {"id":"c2","op":"cancel","target":"p1"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"c2","op":"cancel","target":"p1","state":"finished"}
+
+# a cancel takes a target and no limits
+> {"id":"c3","op":"cancel"}
+< {"type":"error","id":"c3","code":"bad_request","message":"$any"}
+> {"id":"c4","op":"cancel","target":"p1","maxWork":1}
+< {"type":"error","id":"c4","code":"bad_request","message":"$any"}
+
+# the request shapes Motif sends keep working: its bounds are the same two fields, on inventory, match and generate rows
+> {"id":"m1","op":"inventory","maxWork":5000000,"wordTimeoutMs":30000}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"m1","op":"inventory","classes":"$any","features":"$any","complete":true,"stopReason":null}
+> {"id":"m2","op":"match","pattern":"[Any]","words":["vem"],"maxWork":5000000,"wordTimeoutMs":30000}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"m2","op":"match","complete":"$any","stopReason":"$any","words":"$any","wordsTotal":"$any","maxMatchesPerWord":"$any","status":"$any"}
+> {"id":"m3","op":"inventory","maxWork":"1","wordTimeoutMs":30000}
+< {"type":"error","id":"m3","code":"bad_request","message":"$any"}
+
+# segment takes the same bounds and the same cancel
+> {"id":"s1","op":"segment","mode":"words","text":"vem tagaka","wordTimeoutMs":0}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"s1","op":"segment","mode":"words","words":"$any"}
+> {"id":"c5","op":"cancel","target":"s2"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"c5","op":"cancel","target":"s2","state":"pending"}
+> {"id":"s2","op":"segment","mode":"isWordForming","chars":["a","b"]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"s2","op":"segment","mode":"isWordForming","results":[],"stopReason":"cancelled"}

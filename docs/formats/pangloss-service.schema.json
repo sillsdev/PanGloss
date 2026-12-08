@@ -154,6 +154,23 @@
             "op"
           ],
           "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/CancelAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "cancel",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -191,6 +208,47 @@
         "id"
       ],
       "type": "object"
+    },
+    "CancelAnswer": {
+      "description": "The answer to `cancel`.",
+      "properties": {
+        "state": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/CancelState"
+            }
+          ],
+          "description": "Whether the target was running, not started or already answered."
+        },
+        "target": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "state"
+      ],
+      "type": "object"
+    },
+    "CancelState": {
+      "description": "What became of a `cancel`.",
+      "oneOf": [
+        {
+          "const": "running",
+          "description": "The request is running; its flag is set and it stops at its next poll.",
+          "type": "string"
+        },
+        {
+          "const": "pending",
+          "description": "No request with that `id` has started. It will answer cancelled the moment it does.",
+          "type": "string"
+        },
+        {
+          "const": "finished",
+          "description": "The request already answered; nothing changed.",
+          "type": "string"
+        }
+      ]
     },
     "ClassEntry": {
       "description": "One natural class.",
@@ -416,7 +474,7 @@
         "stopReason": {
           "anyOf": [
             {
-              "$ref": "#/definitions/EffectsStop"
+              "$ref": "#/definitions/StopReason"
             },
             {
               "type": "null"
@@ -459,14 +517,6 @@
         "rootsPerEnvironment"
       ],
       "type": "object"
-    },
-    "EffectsStop": {
-      "description": "Why a scan stopped early.",
-      "enum": [
-        "work_limit",
-        "deadline"
-      ],
-      "type": "string"
     },
     "Engine": {
       "description": "The engine that answers: its release and the build it came from.",
@@ -705,11 +755,15 @@
           "type": "array"
         },
         "stopReason": {
-          "description": "One of `stopReasons` in the capability document, when `complete` is false.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "One of `stopReasons` in the capability document, when `complete` is false."
         },
         "traceSteps": {
           "format": "uint",
@@ -802,7 +856,7 @@
         "stopReason": {
           "anyOf": [
             {
-              "$ref": "#/definitions/InventoryStop"
+              "$ref": "#/definitions/StopReason"
             },
             {
               "type": "null"
@@ -817,16 +871,9 @@
       ],
       "type": "object"
     },
-    "InventoryStop": {
-      "description": "Why a listing stopped early.",
-      "enum": [
-        "work_limit",
-        "deadline"
-      ],
-      "type": "string"
-    },
     "Limits": {
-      "description": "Per-word bounds. On a [`Session`](crate::Session) they are the ceilings the adapter's flags set; every field is\noptional and absent means that bound is off.",
+      "additionalProperties": false,
+      "description": "Per-word bounds. On a [`Session`](crate::Session) they are the ceilings the adapter's flags set; on a request they\nnarrow those ceilings for that request. Every field is optional; absent means that bound is off (a session) or\nunchanged (a request).",
       "properties": {
         "memMib": {
           "description": "Retained memory per word, in MiB.",
@@ -847,7 +894,7 @@
           ]
         },
         "workSteps": {
-          "description": "Parser work steps per word.",
+          "description": "Work steps per word.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -899,7 +946,7 @@
         "stopReason": {
           "anyOf": [
             {
-              "$ref": "#/definitions/MatchStop"
+              "$ref": "#/definitions/StopReason"
             },
             {
               "type": "null"
@@ -975,28 +1022,6 @@
         "right"
       ],
       "type": "object"
-    },
-    "MatchStop": {
-      "description": "Why a word or the request stopped before every match was listed.",
-      "oneOf": [
-        {
-          "enum": [
-            "work_limit",
-            "deadline"
-          ],
-          "type": "string"
-        },
-        {
-          "const": "match_cap",
-          "description": "The word has more matches than `maxMatchesPerWord`.",
-          "type": "string"
-        },
-        {
-          "const": "total_match_cap",
-          "description": "The request reached its total of 1000000 matches.",
-          "type": "string"
-        }
-      ]
     },
     "MayApply": {
       "description": "Whether a rule can apply to the morpheme's form; never a claim that it cannot change it.",
@@ -1338,6 +1363,17 @@
         "status": {
           "$ref": "#/definitions/ParseStatus"
         },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the search stopped early; absent for a word that finished or was not searched. The code of a `status`\nother than `ok` and `SKIPPED`."
+        },
         "timing": {
           "anyOf": [
             {
@@ -1547,6 +1583,24 @@
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
             },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "morphSpans": {
               "default": false,
               "description": "With `analyses`, add each reading's `morphSpans` (null where no sound span exists, with a typed reason per morph).",
@@ -1591,6 +1645,15 @@
             "word": {
               "description": "The word to parse; not empty.",
               "type": "string"
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -1627,6 +1690,15 @@
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
             },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "maxSeeds": {
               "default": null,
               "description": "Most allomorph choices tried, 1 to 1000000; default 10000.",
@@ -1648,8 +1720,7 @@
               ]
             },
             "maxWork": {
-              "default": null,
-              "description": "Lowers the generation cap for this request, 1 to the server's.",
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -1680,8 +1751,7 @@
               "type": "boolean"
             },
             "wordTimeoutMs": {
-              "default": null,
-              "description": "Wall-clock deadline for this request in milliseconds.",
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -1698,15 +1768,23 @@
         },
         {
           "additionalProperties": false,
-          "description": "An `inventory` request: the work bounds, nothing else.",
+          "description": "An `inventory` request: it takes no fields of its own; the envelope's `limits` bound it.",
           "properties": {
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
             },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "maxWork": {
-              "default": null,
-              "description": "Matcher work units, one per class and per feature value listed; lowers the server's cap for this request.",
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -1728,8 +1806,7 @@
               ]
             },
             "wordTimeoutMs": {
-              "default": null,
-              "description": "Wall-clock deadline in milliseconds; 0 takes the server's.",
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -1778,6 +1855,15 @@
                 "null"
               ]
             },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "maxWords": {
               "default": null,
               "description": "Most words one request may carry, 1 to 1000000; default 100000.",
@@ -1789,8 +1875,7 @@
               ]
             },
             "maxWork": {
-              "default": null,
-              "description": "Matcher work units per word; lowers the server's cap for this request.",
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -1827,8 +1912,7 @@
               "description": "`engine` (default) or `identity`."
             },
             "wordTimeoutMs": {
-              "default": null,
-              "description": "Wall-clock deadline per word in milliseconds; 0 takes the server's.",
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -1882,9 +1966,17 @@
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
             },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "maxWork": {
-              "default": null,
-              "description": "Work units (one allomorph against one subrule each); lowers the server's cap for this request.",
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -1919,8 +2011,7 @@
               ]
             },
             "wordTimeoutMs": {
-              "default": null,
-              "description": "Wall-clock deadline for the scan in milliseconds; 0 takes the server's.",
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -1960,6 +2051,24 @@
               "description": "A writing system tag of the project; absent means the default vernacular one. Not with `words`, whose spans carry theirs.",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
                 "null"
               ]
             },
@@ -2012,11 +2121,80 @@
                 "string",
                 "null"
               ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
             "op",
             "mode",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`cancel`: stop the request named `target`. A cancel is answered at once and the stop is the target's own answer.",
+          "properties": {
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "cancel",
+              "type": "string"
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "target": {
+              "description": "The `id` of the request to stop. A request that has not started yet is stopped as it starts.",
+              "type": "string"
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "target",
             "id"
           ],
           "type": "object"
@@ -2241,6 +2419,17 @@
             "null"
           ]
         },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the answer is partial: the words (or results) finished so far are kept. Absent when it ran to the end."
+        },
         "words": {
           "description": "The words of the spans, in text order.",
           "items": {
@@ -2353,6 +2542,56 @@
         "output"
       ],
       "type": "object"
+    },
+    "StopReason": {
+      "description": "Why an op returned before it finished. An answer that carries one is a `result` with `complete: false`\n(a parse says it as `status`), never an `error`. The wire codes are stable: a code is never renamed or re-meant,\nand `docs/formats/serve-protocol.md` lists them.",
+      "oneOf": [
+        {
+          "const": "work_limit",
+          "description": "The work-step bound was spent.",
+          "type": "string"
+        },
+        {
+          "const": "deadline",
+          "description": "The wall-clock bound passed.",
+          "type": "string"
+        },
+        {
+          "const": "memory_limit",
+          "description": "The memory bound was spent.",
+          "type": "string"
+        },
+        {
+          "const": "cancelled",
+          "description": "A `cancel` request, or the host's cancel flag, stopped it.",
+          "type": "string"
+        },
+        {
+          "const": "match_cap",
+          "description": "`match`: one word has more matches than `maxMatchesPerWord`.",
+          "type": "string"
+        },
+        {
+          "const": "total_match_cap",
+          "description": "`match`: the request reached its total match cap.",
+          "type": "string"
+        },
+        {
+          "const": "seed_product_exceeds_budget",
+          "description": "`generate`: the allomorph choices alone exceed the work bound.",
+          "type": "string"
+        },
+        {
+          "const": "trace_limit",
+          "description": "`generate`: the trace-node budget is spent.",
+          "type": "string"
+        },
+        {
+          "const": "seed_limit",
+          "description": "`generate`: `maxSeeds` seeds were tried.",
+          "type": "string"
+        }
+      ]
     },
     "Surface": {
       "description": "One generated surface.",
@@ -2525,7 +2764,7 @@
         "stop": {
           "anyOf": [
             {
-              "$ref": "#/definitions/MatchStop"
+              "$ref": "#/definitions/StopReason"
             },
             {
               "type": "null"

@@ -166,7 +166,7 @@ pub(crate) enum RuleInvocationRole {
 /// (the reserve; none under 16), so a word whose total work is within the cap never stops, and a word's total never
 /// exceeds `cap + cap / 16`. Once analysis reaches the cap it stops for good and `capped()` reports it.
 pub struct WordBudget {
-    work: pg_fst::work::WorkBudget,
+    pub(crate) work: pg_fst::work::WorkBudget,
     work_cap: usize,
     analysis_capped: Cell<bool>,
     /// This word's unapplication graph over shapes; see `crate::shape_graph`.

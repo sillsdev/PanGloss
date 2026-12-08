@@ -316,14 +316,21 @@ fn describe_declares_what_the_op_emits() {
     ] {
         assert!(codes.contains(&code.to_string()), "{code}");
     }
-    assert_eq!(declared("stopReasons"), ["work_limit", "deadline"]);
+    assert_eq!(
+        declared("stopReasons"),
+        ["work_limit", "deadline", "cancelled"]
+    );
 }
 
 #[test]
 fn a_grammar_without_authored_identity_is_a_typed_error() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("grammar.xml");
-    std::fs::write(&path, include_str!("data/match-fixture.xml")).unwrap();
+    std::fs::write(
+        &path,
+        include_str!("../../pg-service/tests/data/match-fixture.xml"),
+    )
+    .unwrap();
     let mut child = Command::new(BIN)
         .args(["serve", "--project"])
         .arg(&path)

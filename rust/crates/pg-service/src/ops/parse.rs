@@ -5,10 +5,12 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::envelope::{CallCtx, ErrorBody, ErrorCode, OpRequest};
+use crate::bounds::Bounds;
+use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
 use crate::readings;
 use crate::rich_trace;
 use crate::session::Session;
+use crate::stop::StopReason;
 
 /// A `parse` request. `traceDetails: true` is `parse <project> <word> --trace --json --trace-details`; `false` is
 /// `--trace --json`, minus the rule-trace tree unless `ruleTrace`.
@@ -157,6 +159,17 @@ impl ParseStatus {
         }
     }
 
+    /// The reason a stopped parse stopped; `None` for a parse that finished or was not searched.
+    pub fn stop_reason(self) -> Option<StopReason> {
+        match self {
+            Self::Ok | Self::Skipped => None,
+            Self::Cap => Some(StopReason::WorkLimit),
+            Self::MemCap => Some(StopReason::MemoryLimit),
+            Self::Timeout => Some(StopReason::Deadline),
+            Self::Cancelled => Some(StopReason::Cancelled),
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Ok => "ok",
@@ -179,6 +192,10 @@ pub struct ParseAnswer {
     pub status: ParseStatus,
     /// The word's parser work steps.
     pub work_steps: usize,
+    /// Why the search stopped early; absent for a word that finished or was not searched. The code of a `status`
+    /// other than `ok` and `SKIPPED`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_reason: Option<StopReason>,
     /// Whether the guesser found the analyses, whatever the `--guess` flag.
     pub guessed: bool,
     /// The cold command's stdout: the `pangloss.trace-details` document under `traceDetails`, else the text
@@ -227,17 +244,30 @@ pub fn describe() -> Value {
     })
 }
 
-/// Runs one parse. A cancel seen before the word starts answers `CANCELLED` and parses nothing; the parser does not poll
-/// the token while it runs.
+/// What a finished search says about itself: a cancel outranks the engine's own stops, which are the budget's.
+fn status_of(
+    outcome: &pg_parse::ParseOutcome,
+    budget: &pg_rules::stratum::WordBudget,
+) -> ParseStatus {
+    if budget.cancelled() {
+        ParseStatus::Cancelled
+    } else {
+        ParseStatus::of(outcome)
+    }
+}
+
+/// Runs one parse under `bounds`: the request's work, time and memory limits replace the session's, and a cancel,
+/// asked for before the word starts or while it runs, stops it with `CANCELLED`.
 pub(crate) fn run(
     session: &Session,
     request: ParseRequest,
-    ctx: &CallCtx<'_>,
+    bounds: &Bounds,
 ) -> Result<ParseAnswer, ErrorBody> {
-    if ctx.cancel.is_cancelled() {
+    if bounds.is_cancelled() {
         return Ok(ParseAnswer {
             exit_code: 0,
             status: ParseStatus::Cancelled,
+            stop_reason: Some(StopReason::Cancelled),
             work_steps: 0,
             guessed: false,
             result: Value::String(String::new()),
@@ -247,6 +277,7 @@ pub(crate) fn run(
             timing: None,
         });
     }
+    let budget = session.morpher().bounded_word_budget(&bounds.run_bounds());
     let render_err = |e: String| ErrorBody::new(ErrorCode::RenderFailed, e);
     let word = request.word.as_str();
     let rule_costs = request.rule_costs.top();
@@ -259,10 +290,15 @@ pub(crate) fn run(
     if request.trace_details {
         let sink = pg_rules::trace::TreeTraceSink::with_failure_context();
         let started = Instant::now();
-        let (outcome, rows) =
-            session
-                .morpher()
-                .parse_word_traced_with_stats(word, session.parse_options(), &sink);
+        let stats = pg_rules::stats::StatsCollector::new(session.grammar());
+        let outcome = session.morpher().parse_word_in_budget(
+            word,
+            session.parse_options(),
+            Some(&sink),
+            Some(&stats),
+            &budget,
+        );
+        let rows = stats.rows();
         let parse_ms = started.elapsed().as_millis() as u64;
         let rendered = rich_trace::render(
             session.grammar(),
@@ -279,9 +315,11 @@ pub(crate) fn run(
         let render_ms = (started.elapsed().as_millis() as u64).saturating_sub(parse_ms);
         let value = serde_json::from_str(&rendered).map_err(|e| render_err(e.to_string()))?;
         // The document carries ruleCosts itself (v6), so the answer does not repeat it.
+        let status = status_of(&outcome, &budget);
         return Ok(ParseAnswer {
             exit_code: 0,
-            status: ParseStatus::of(&outcome),
+            status,
+            stop_reason: status.stop_reason(),
             work_steps: outcome.work_steps,
             guessed: outcome.guessed,
             result: value,
@@ -292,29 +330,23 @@ pub(crate) fn run(
         });
     }
     if request.analyses {
-        return parse_readings(session, word, request.morph_spans, timing);
+        return parse_readings(session, word, request.morph_spans, &budget, timing);
     }
     let sink = pg_rules::trace::TreeTraceSink::new();
     let started = Instant::now();
     // The tree sink is the cost; without ruleTrace the parse runs on the no-op sink.
     let opts = session.parse_options();
-    let mut rows = Vec::new();
-    let outcome = match (request.rule_trace, rule_costs.is_some()) {
-        (true, true) => {
-            let (outcome, collected) = session
-                .morpher()
-                .parse_word_traced_with_stats(word, opts, &sink);
-            rows = collected;
-            outcome
-        }
-        (true, false) => session.morpher().parse_word_traced(word, opts, &sink),
-        (false, true) => {
-            let (outcome, collected) = session.morpher().parse_word_with_stats(word, opts);
-            rows = collected;
-            outcome
-        }
-        (false, false) => session.morpher().parse_word_opts(word, opts),
-    };
+    let stats = rule_costs
+        .is_some()
+        .then(|| pg_rules::stats::StatsCollector::new(session.grammar()));
+    let trace = request
+        .rule_trace
+        .then_some(&sink as &dyn pg_rules::trace::TraceSink);
+    let outcome =
+        session
+            .morpher()
+            .parse_word_in_budget(word, opts, trace, stats.as_ref(), &budget);
+    let rows = stats.as_ref().map(|s| s.rows()).unwrap_or_default();
     let rule_costs = match rule_costs {
         Some(top_n) => Some(
             rich_trace::rule_costs_json(
@@ -338,9 +370,11 @@ pub(crate) fn run(
             root,
         ));
     }
+    let status = status_of(&outcome, &budget);
     Ok(ParseAnswer {
         exit_code: 0,
-        status: ParseStatus::of(&outcome),
+        status,
+        stop_reason: status.stop_reason(),
         work_steps: outcome.work_steps,
         guessed: outcome.guessed,
         result: Value::String(stdout),
@@ -365,19 +399,24 @@ fn parse_readings(
     session: &Session,
     word: &str,
     morph_spans: bool,
+    budget: &pg_rules::stratum::WordBudget,
     timing: impl Fn(u64, u64) -> Option<ParseTiming>,
 ) -> Result<ParseAnswer, ErrorBody> {
     let started = Instant::now();
     let opts = session.parse_options().with_morph_spans(morph_spans);
-    let (outcome, reports) = session.morpher().parse_word_reports(word, &opts);
+    let (outcome, reports) = session
+        .morpher()
+        .parse_word_reports_in_budget(word, &opts, budget);
     let parse_ms = started.elapsed().as_millis() as u64;
     let render_started = Instant::now();
     let (analyses, unavailable) =
         readings::project_readings(word, &outcome, session.grammar(), &reports, morph_spans);
     let render_err = |e: serde_json::Error| ErrorBody::new(ErrorCode::RenderFailed, e.to_string());
+    let status = status_of(&outcome, budget);
     Ok(ParseAnswer {
         exit_code: 0,
-        status: ParseStatus::of(&outcome),
+        status,
+        stop_reason: status.stop_reason(),
         work_steps: outcome.work_steps,
         guessed: outcome.guessed,
         result: Value::String(signature_text(session, word, &outcome)),

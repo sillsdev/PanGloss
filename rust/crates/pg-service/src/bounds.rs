@@ -1,0 +1,367 @@
+//! The bounds every request runs under, resolved once by the dispatcher, and the register of requests in flight.
+//!
+//! Threading model. A request is answered on one thread; what crosses threads is one flag per request, an
+//! `Arc<AtomicBool>` inside [`CancelToken`]. [`Inflight`] maps a request `id` to that flag, behind a mutex held only to
+//! look an id up. A `cancel` request, which may be answered on any thread, sets the flag; the running search reads it
+//! where it reads its clock (every few dozen work steps), so it stops within one poll and answers with
+//! [`StopReason::Cancelled`](crate::StopReason::Cancelled). `serve` answers `cancel` lines on its stdin-reader
+//! thread while the main thread works; the C ABI answers it on whatever thread calls `hc_service_call`; WASM hands
+//! the call a token whose flag the host sets from outside the call.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use serde::Serialize;
+
+use crate::envelope::{ErrorBody, ErrorCode, Limits};
+use crate::session::Session;
+
+/// Per-word matcher work units when the request names none; the server's own work cap is the ceiling.
+pub const DEFAULT_MAX_WORK: usize = 50_000_000;
+/// Per-word wall clock when neither the request nor `--word-timeout-ms` names one.
+pub const DEFAULT_WORD_TIMEOUT_MS: u64 = 10_000;
+/// The longest wall clock a request may name when the server sets no ceiling.
+pub const MAX_WORD_TIMEOUT_MS: u64 = 600_000;
+
+/// A flag the host trips to say the work behind a request is no longer wanted. Clones share the flag.
+#[derive(Debug, Clone, Default)]
+pub struct CancelToken(Arc<AtomicBool>);
+
+impl CancelToken {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// The shared flag, for a search that reads it.
+    pub(crate) fn flag(&self) -> pg_fst::work::CancelFlag {
+        Arc::clone(&self.0)
+    }
+}
+
+/// What the caller supplies per call besides the request.
+#[derive(Debug, Clone, Copy)]
+pub struct CallCtx<'a> {
+    pub cancel: &'a CancelToken,
+}
+
+/// What became of a `cancel`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CancelState {
+    /// The request is running; its flag is set and it stops at its next poll.
+    Running,
+    /// No request with that `id` has started. It will answer cancelled the moment it does.
+    Pending,
+    /// The request already answered; nothing changed.
+    Finished,
+}
+
+/// How many ids the register remembers on each side.
+const REMEMBERED: usize = 1024;
+
+/// The requests of one session that are running, plus the cancels that arrived before their request.
+#[derive(Default)]
+pub struct Inflight(Mutex<Register>);
+
+#[derive(Default)]
+struct Register {
+    running: Vec<(String, CancelToken)>,
+    pending: VecDeque<String>,
+    finished: VecDeque<String>,
+}
+
+/// Holds an `id` in the register until the request answers.
+pub(crate) struct Flight<'a> {
+    owner: &'a Inflight,
+    id: String,
+}
+
+fn remember(list: &mut VecDeque<String>, id: String) {
+    if list.len() == REMEMBERED {
+        list.pop_front();
+    }
+    list.push_back(id);
+}
+
+impl Inflight {
+    fn lock(&self) -> MutexGuard<'_, Register> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Registers a request as running. `None` when that `id` is already running. A cancel that arrived first trips
+    /// `token` before this returns.
+    pub(crate) fn begin(&self, id: &str, token: &CancelToken) -> Option<Flight<'_>> {
+        let mut register = self.lock();
+        if register.running.iter().any(|(running, _)| running == id) {
+            return None;
+        }
+        if let Some(at) = register.pending.iter().position(|p| p == id) {
+            register.pending.remove(at);
+            token.cancel();
+        }
+        register.finished.retain(|f| f != id);
+        register.running.push((id.to_string(), token.clone()));
+        Some(Flight {
+            owner: self,
+            id: id.to_string(),
+        })
+    }
+
+    /// Sets the flag of the running request named `target`; otherwise remembers the cancel for a request that has
+    /// not started yet, unless `target` already answered.
+    pub fn cancel(&self, target: &str) -> CancelState {
+        let mut register = self.lock();
+        if let Some((_, token)) = register.running.iter().find(|(id, _)| id == target) {
+            token.cancel();
+            return CancelState::Running;
+        }
+        if register.finished.iter().any(|f| f == target) {
+            return CancelState::Finished;
+        }
+        if !register.pending.iter().any(|p| p == target) {
+            remember(&mut register.pending, target.to_string());
+        }
+        CancelState::Pending
+    }
+}
+
+impl Drop for Flight<'_> {
+    fn drop(&mut self) {
+        let mut register = self.owner.lock();
+        register.running.retain(|(id, _)| *id != self.id);
+        remember(&mut register.finished, std::mem::take(&mut self.id));
+    }
+}
+
+/// One request's bounds, validated against the session's ceilings and the op's own work ceiling.
+#[derive(Debug, Clone)]
+pub struct Bounds {
+    work_steps: Option<usize>,
+    time: Option<Duration>,
+    mem_bytes: Option<usize>,
+    /// What the server's ceilings are, for an op whose default sits below them.
+    server_work: Option<usize>,
+    server_time: Option<Duration>,
+    cancel: CancelToken,
+    started: std::time::Instant,
+}
+
+fn out_of_range(field: &str, least: u64, hard: Option<u64>) -> ErrorBody {
+    let range = match hard {
+        Some(hard) => format!("from {least} to {hard}"),
+        None => format!("of at least {least}"),
+    };
+    ErrorBody::new(
+        ErrorCode::BadRequest,
+        format!("\"{field}\" must be an integer {range}"),
+    )
+}
+
+impl Bounds {
+    /// Checks `requested` against `ceilings` (the session's, from `ready.limits`) and `work_ceiling` (the most work
+    /// steps this op may be given; `None` means no ceiling). `workSteps` and `memMib` below 1, and any value above its
+    /// ceiling, are `bad_request`; `wordTimeoutMs` 0 means the server's default, as it always has.
+    pub fn new(
+        requested: Option<&Limits>,
+        ceilings: &Limits,
+        work_ceiling: Option<u64>,
+        cancel: &CancelToken,
+    ) -> Result<Self, ErrorBody> {
+        let requested = requested.copied().unwrap_or_default();
+        let check = |field: &str, value: Option<u64>, least: u64, hard: Option<u64>| match value {
+            None => Ok(None),
+            Some(n) if n >= least && hard.is_none_or(|hard| n <= hard) => Ok(Some(n)),
+            Some(_) => Err(out_of_range(field, least, hard)),
+        };
+        let work_steps = check("maxWork", requested.work_steps, 1, work_ceiling)?;
+        let time_ms = check(
+            "wordTimeoutMs",
+            requested.time_ms,
+            0,
+            Some(MAX_WORD_TIMEOUT_MS),
+        )?;
+        let mem_mib = check("maxMemMib", requested.mem_mib, 1, ceilings.mem_mib)?;
+        Ok(Self {
+            work_steps: work_steps.map(|n| n as usize),
+            time: time_ms.filter(|ms| *ms != 0).map(Duration::from_millis),
+            mem_bytes: mem_mib.map(|n| (n as usize).saturating_mul(1024 * 1024)),
+            server_work: ceilings.work_steps.map(|n| n as usize),
+            server_time: ceilings.time_ms.map(Duration::from_millis),
+            cancel: cancel.clone(),
+            started: std::time::Instant::now(),
+        })
+    }
+
+    /// The bounds of a request that names none, under no ceilings.
+    pub fn unbounded(cancel: &CancelToken) -> Self {
+        Self::new(None, &Limits::default(), None, cancel).expect("no limits is always valid")
+    }
+
+    /// `ceilings` for a session: what `ready.limits` shows.
+    pub(crate) fn of_session(
+        session: &Session,
+        requested: Option<&Limits>,
+        work_ceiling: Option<u64>,
+        cancel: &CancelToken,
+    ) -> Result<Self, ErrorBody> {
+        let ceilings = session.ceilings();
+        Self::new(
+            requested,
+            ceilings,
+            work_ceiling.or(ceilings.work_steps),
+            cancel,
+        )
+    }
+
+    /// Why an op that does its own counting should stop now, given `steps` it has used: a cancel, the request's
+    /// deadline or its work bound. For ops whose work the engine does not meter.
+    pub fn stop_now(&self, steps: usize) -> Option<crate::StopReason> {
+        if self.cancel.is_cancelled() {
+            Some(crate::StopReason::Cancelled)
+        } else if self.time.is_some_and(|t| self.started.elapsed() >= t) {
+            Some(crate::StopReason::Deadline)
+        } else if self.work_steps.is_some_and(|w| steps > w) {
+            Some(crate::StopReason::WorkLimit)
+        } else {
+            None
+        }
+    }
+
+    /// Whether a cancel has been asked for, before or while the op runs.
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.is_cancelled()
+    }
+
+    /// The bounds as a parse takes them: what the request named replaces the parser's own, the rest stays.
+    pub fn run_bounds(&self) -> pg_parse::bounded::RunBounds {
+        pg_parse::bounded::RunBounds {
+            work_steps: self.work_steps,
+            timeout: self.time,
+            word_mem_cap: self.mem_bytes,
+            cancel: Some(self.cancel.flag()),
+        }
+    }
+
+    /// The work steps a matcher scan may use: the request's, else `default` under the server's cap.
+    pub fn work_or(&self, default: usize) -> usize {
+        self.work_steps
+            .unwrap_or_else(|| default.min(self.server_work.unwrap_or(usize::MAX).max(1)))
+    }
+
+    /// The wall clock a scan may use: the request's, else the server's, else `default_ms`.
+    pub fn time_or(&self, default_ms: u64) -> Duration {
+        self.time
+            .or(self.server_time)
+            .unwrap_or(Duration::from_millis(default_ms))
+    }
+
+    /// The shared cancel flag, for a scan that reads it itself.
+    pub fn cancel_flag(&self) -> pg_fst::work::CancelFlag {
+        self.cancel.flag()
+    }
+
+    /// The memory bound the request named, in bytes.
+    pub fn mem_bytes(&self) -> Option<usize> {
+        self.mem_bytes
+    }
+
+    /// The work steps the request named, if it named any.
+    pub fn requested_work(&self) -> Option<usize> {
+        self.work_steps
+    }
+
+    /// The wall clock the request named, if it named any.
+    pub fn requested_time(&self) -> Option<Duration> {
+        self.time
+    }
+
+    /// A matcher budget under these bounds: `work` steps, `time`, the memory bound if one was named, and the cancel flag.
+    pub fn matcher_budget(&self, work: usize, time: Duration) -> pg_fst::work::WorkBudget {
+        let budget = pg_fst::work::WorkBudget::new(work)
+            .with_timeout(Some(time))
+            .with_cancel(Some(self.cancel.flag()));
+        match self.mem_bytes {
+            Some(bytes) => budget.with_retained_cap(Some(bytes)),
+            None => budget,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cancel_before_its_request_trips_it_at_start_once() {
+        let register = Inflight::default();
+        assert_eq!(register.cancel("p1"), CancelState::Pending);
+        let token = CancelToken::new();
+        let flight = register.begin("p1", &token).unwrap();
+        assert!(token.is_cancelled());
+        assert_eq!(register.cancel("p1"), CancelState::Running);
+        drop(flight);
+        assert_eq!(register.cancel("p1"), CancelState::Finished);
+        let again = CancelToken::new();
+        let _flight = register.begin("p1", &again).unwrap();
+        assert!(
+            !again.is_cancelled(),
+            "a finished id is not cancelled again"
+        );
+    }
+
+    #[test]
+    fn an_id_already_running_is_refused() {
+        let register = Inflight::default();
+        let token = CancelToken::new();
+        let _first = register.begin("p1", &token).unwrap();
+        assert!(register.begin("p1", &CancelToken::new()).is_none());
+    }
+
+    #[test]
+    fn limits_above_a_ceiling_or_below_one_are_bad_requests() {
+        let ceilings = Limits {
+            work_steps: Some(100),
+            time_ms: Some(50),
+            mem_mib: Some(8),
+        };
+        let cancel = CancelToken::new();
+        let ask = |limits: Limits| Bounds::new(Some(&limits), &ceilings, Some(100), &cancel);
+        assert!(ask(Limits {
+            work_steps: Some(100),
+            time_ms: Some(50),
+            mem_mib: Some(8)
+        })
+        .is_ok());
+        for bad in [
+            Limits {
+                work_steps: Some(0),
+                ..Limits::default()
+            },
+            Limits {
+                work_steps: Some(101),
+                ..Limits::default()
+            },
+            Limits {
+                time_ms: Some(MAX_WORD_TIMEOUT_MS + 1),
+                ..Limits::default()
+            },
+            Limits {
+                mem_mib: Some(9),
+                ..Limits::default()
+            },
+        ] {
+            assert_eq!(ask(bad).unwrap_err().code, ErrorCode::BadRequest);
+        }
+    }
+}

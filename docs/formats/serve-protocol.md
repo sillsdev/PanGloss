@@ -104,7 +104,7 @@ For `traceDetails: true`, every field is identical to the cold document except t
 Every `result` response, in both modes, also carries the word's search counts beside `result`, outside the cold stdout:
 
 - `status` (one of `ok`, `CAP`, `MEMCAP`, `TIMEOUT`, `SKIPPED`, `CANCELLED`): `ok`, `CAP` when the work cap stopped the parse, `MEMCAP` when the per-word parser-state ceiling (100 MiB by default) or the affix-matching capture-state ceiling (256 MiB by default) stopped it, `TIMEOUT` when the
-  time limit stopped it, or `SKIPPED` for an invalid shape. `CANCELLED` means the caller's cancel token was set before the word started and nothing was parsed; only an in-process caller of `pg_service::handle` can cause it, `pangloss serve` never sends it. This optional field is absent from
+  time limit stopped it, or `SKIPPED` for an invalid shape. `CANCELLED` means a `cancel` request (or the caller's cancel token) stopped the word; see Bounds and cancel. This optional field is absent from
   older servers.
 - `workSteps`: the word's work (with `traceDetails: false` and no `ruleTrace` the parse is untraced, so the count equals batch's `work_steps` and a cold untraced `parse`; this is the reference count. A traced parse, `ruleTrace: true` or `traceDetails: true`, can count differently in either direction, so a word near `--work-cap` can differ in either direction: `niyidtan` in `prefixal-discontinuous-slot-dependency` at `--work-cap 300` is `CAP` plain and a full analysis with `ruleTrace: true`), meaning the total of work steps the parse reserved. This is the quantity `--work-cap` bounds.
 
@@ -295,9 +295,27 @@ Result:
 - **Normalization.** None: the text is read as sent, ranges index it as sent and `words[].text` is a slice of it. Normalize a word before spell checking it (NFC for Motif, NFD for a parse).
 - Refusals, not truncation: more than 4096 `chars`, a larger `text`, more than 65,536 `spans`, an unknown field, a bad span or checkpoint are `bad_request` and the message names the field. No new error code.
 
+## Bounds and cancel
+
+Every op takes the same three optional bounds, as top-level request fields: `maxWork` (work steps; at least 1, at most the op's ceiling, which is the server's `--work-cap` and for `generate` its own 50,000,000 cap), `wordTimeoutMs` (wall clock in milliseconds, at most 600000; 0 means the server's default, on every op) and `maxMemMib` (retained memory in MiB, at least 1, at most `--word-mem-cap-mib`). `maxWork` 0 and `maxMemMib` 0 are `bad_request`; only `wordTimeoutMs` takes 0. `null` counts as absent. A value outside its range or of the wrong type is `bad_request` naming the field. An op that already took `maxWork` and `wordTimeoutMs` (`generate`, `inventory`, `match`, `effects`, and the `generate --requests` rows) keeps their meaning; `parse` and `segment` gain them. A bound can only tighten the server's ceilings, never lift them. A stopped run is a `result`, never an `error`, and names why with one `stopReason`. `segment` keeps the words or results finished so far and adds `stopReason` when a bound or a cancel ended it.
+
+| `stopReason` | meaning |
+|---|---|
+| `work_limit` | the work bound ran out |
+| `deadline` | the time bound ran out |
+| `memory_limit` | the memory bound ran out |
+| `cancelled` | a `cancel` stopped it |
+| `seed_product_exceeds_budget`, `trace_limit`, `seed_limit`, `match_cap`, `total_match_cap` | the op's own caps, unchanged |
+
+The codes are stable: a code is never renamed, reused or removed. They are plain snake_case nouns like `work_limit` and `deadline`, so a `generate` or `match` client that already reads those two reads the new ones the same way. They are not the dotted `budget.*` reasons ADR 0017 gives screen's `undecided` verdicts, which are a separate vocabulary.
+
+`{"id":"c1","op":"cancel","target":"<request id>"}` stops the in-flight request with that id. It answers at once `{"op":"cancel","target":..,"state":"running"|"pending"|"finished"}`: `running` means the target's flag was set and it will answer with `stopReason` `cancelled` and the work done so far; `pending` means no request with that id has started, so the cancel is remembered (the most recent 1024) and stops that id as it starts; `finished` means the target already answered. Use a fresh id for every request: a remembered cancel also stops a later request that reuses the id, and a request refused before it starts (`bad_request`) leaves its cancel remembered. A cancel takes `target` and no bounds, and two in-flight requests may not share an id (`bad_request`).
+
+Threading: one request is answered on one thread and the only state shared across threads is one atomic flag per request. `pangloss serve` answers `cancel` on its stdin-reader thread, so a cancel is read while a parse runs and its answer may precede the target's. The C ABI answers `cancel` on whichever thread calls `hc_service_call`, so a host cancels from a second thread. The WASM build honours the bounds but has no cancel entry point yet: only a cancel sent before its target (`pending`) works there, and a mid-flight cancel needs a worker host, which is not built.
+
 ## Closing stdin
 
-End of input on stdin stops the server reading. It answers every request already read, the in-flight one included, in order, then exits 0, so `pangloss serve < requests.jsonl` prints one response per request. A final request line with no trailing newline counts as read and is answered. `shutdown` answers `bye` and abandons the requests queued behind it. To cancel, send `shutdown` or kill the process; a killed server can leave a partial last line on stdout, which a host must discard.
+End of input on stdin stops the server reading. It answers every request already read, the in-flight one included, in order, then exits 0, so `pangloss serve < requests.jsonl` prints one response per request. A final request line with no trailing newline counts as read and is answered. `shutdown` answers `bye` and abandons the requests queued behind it. To stop one request, send `cancel`; to stop the server, send `shutdown` or kill the process; a killed server can leave a partial last line on stdout, which a host must discard.
 
 ## Versioning
 

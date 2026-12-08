@@ -18,7 +18,10 @@ struct Server {
 
 impl Server {
     fn start() -> Server {
-        Server::start_with("match-fixture.xml")
+        Server::start_with(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../pg-service/tests/data/match-fixture.xml"
+        ))
     }
 
     fn start_with(fixture: &str) -> Server {
@@ -642,6 +645,40 @@ fn very_long_word() -> String {
     format!("{}b", "a".repeat(20000))
 }
 
+/// Writes one request line without waiting for its answer.
+fn send(s: &mut Server, request: Value) {
+    let stdin = s.stdin.as_mut().expect("stdin open");
+    writeln!(stdin, "{request}").unwrap();
+    stdin.flush().unwrap();
+}
+
+#[test]
+fn a_cancel_line_stops_a_running_match_with_the_cancelled_reason() {
+    let mut s = Server::start();
+    let started = std::time::Instant::now();
+    send(
+        &mut s,
+        json!({"id": "slow", "op": "match", "pattern": PATHOLOGICAL, "words": [very_long_word()],
+            "maxWork": 4_000_000_000u64, "wordTimeoutMs": 60_000}),
+    );
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    send(
+        &mut s,
+        json!({"id": "stop", "op": "cancel", "target": "slow"}),
+    );
+    let mut answers = [s.read_line(), s.read_line()];
+    answers.sort_by_key(|a| a["id"].as_str().unwrap().to_string());
+    let [slow, stop] = answers;
+    assert_eq!(stop["state"], "running", "{stop}");
+    assert_eq!(slow["type"], "result", "{slow}");
+    assert_eq!(slow["stopReason"], "cancelled", "{slow}");
+    assert_eq!(slow["complete"], false, "{slow}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(30),
+        "the cancel, not the 60 s deadline, ended it"
+    );
+}
+
 #[test]
 fn a_pathological_pattern_gets_a_typed_work_stop_and_the_other_words_still_run() {
     let started = std::time::Instant::now();
@@ -886,6 +923,9 @@ fn describe_declares_exactly_what_is_emitted() {
     ));
     // `total_match_cap` needs a million matches, which a test cannot afford.
     stops.insert("total_match_cap".into());
+    // The envelope's memory and cancel stops need a state this grammar cannot reach.
+    stops.insert("memory_limit".into());
+    stops.insert("cancelled".into());
     assert_eq!(strings(&decl["statuses"]), statuses);
     assert_eq!(strings(&decl["stopReasons"]), stops);
     let reasons: BTreeSet<String> = [

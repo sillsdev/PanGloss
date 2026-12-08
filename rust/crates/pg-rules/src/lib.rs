@@ -36,6 +36,7 @@ pub mod trace;
 pub mod trail;
 pub mod validity;
 pub mod word;
+mod word_budget_cancel;
 pub mod word_set;
 pub mod word_stats;
 

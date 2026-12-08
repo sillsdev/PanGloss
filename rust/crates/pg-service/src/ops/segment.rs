@@ -5,9 +5,11 @@ use pg_analyzer::{is_word_forming, joins_words, segment_words};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::bounds::Bounds;
 use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
 use crate::session::Session;
 use crate::wire::{OffsetMap, Utf16Index};
+use crate::StopReason;
 
 const VERSION: u32 = 1;
 const REQUEST_FIELDS: [&str; 6] = ["mode", "lang", "chars", "text", "spans", "offsetMap"];
@@ -150,6 +152,9 @@ pub struct SegmentAnswer {
     /// The words of the spans, in text order.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub words: Option<Vec<Word>>,
+    /// Why the answer is partial: the words (or results) finished so far are kept. Absent when it ran to the end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_reason: Option<StopReason>,
 }
 
 /// The `interfaces.serveOps.segment` capability object.
@@ -160,6 +165,7 @@ pub fn describe() -> Value {
         "request": REQUEST_FIELDS,
         "modes": MODES,
         "errors": ERROR_CODES,
+        "stopReasons": StopReason::codes(&[StopReason::WorkLimit, StopReason::Deadline, StopReason::Cancelled]),
         "units": "UTF-16 code units, half-open; spans and offsetMap indexes are into the decoded text, answers are raw when offsetMap is sent",
         "limits": {"chars": MAX_CHARS, "textBytes": MAX_TEXT_BYTES, "spans": MAX_SPANS},
         "joiners": ["U+0027", "U+2019", "U+200D", "U+200C"],
@@ -172,33 +178,45 @@ fn bad(message: impl Into<String>) -> ErrorBody {
 }
 
 /// Answers one `segment` request.
-pub(crate) fn run(session: &Session, request: &SegmentRequest) -> Result<SegmentAnswer, ErrorBody> {
+pub(crate) fn run(
+    session: &Session,
+    request: &SegmentRequest,
+    bounds: &Bounds,
+) -> Result<SegmentAnswer, ErrorBody> {
     match request.mode {
-        SegmentMode::Words => words(session, request),
+        SegmentMode::Words => words(session, request, bounds),
         mode => {
             let (lang, profile) = session.segmentation_profile(request.lang.as_deref())?;
             let chars = request.chars.as_deref().unwrap_or_default();
-            let results = chars
-                .iter()
-                .map(|c| {
-                    let ch = c.chars().next().expect("validated to be one scalar value");
-                    match mode {
-                        SegmentMode::IsWordForming => is_word_forming(profile, ch),
-                        _ => joins_words(ch),
-                    }
-                })
-                .collect();
+            let mut results = Vec::new();
+            let mut stop_reason = None;
+            for c in chars {
+                stop_reason = bounds.stop_now(results.len());
+                if stop_reason.is_some() {
+                    break;
+                }
+                let ch = c.chars().next().expect("validated to be one scalar value");
+                results.push(match mode {
+                    SegmentMode::IsWordForming => is_word_forming(profile, ch),
+                    _ => joins_words(ch),
+                });
+            }
             Ok(SegmentAnswer {
                 mode,
                 lang: lang.map(str::to_string),
                 results: Some(results),
                 words: None,
+                stop_reason,
             })
         }
     }
 }
 
-fn words(session: &Session, request: &SegmentRequest) -> Result<SegmentAnswer, ErrorBody> {
+fn words(
+    session: &Session,
+    request: &SegmentRequest,
+    bounds: &Bounds,
+) -> Result<SegmentAnswer, ErrorBody> {
     let text = request.text.as_deref().unwrap_or_default();
     let index = Utf16Index::new(text);
     let map = match &request.offset_map {
@@ -216,7 +234,12 @@ fn words(session: &Session, request: &SegmentRequest) -> Result<SegmentAnswer, E
         .unwrap_or(if index.len() == 0 { &[] } else { &whole });
     let mut out = Vec::new();
     let mut floor = 0usize;
-    for (i, span) in spans.iter().enumerate() {
+    let mut stop_reason = None;
+    'spans: for (i, span) in spans.iter().enumerate() {
+        stop_reason = bounds.stop_now(out.len());
+        if stop_reason.is_some() {
+            break;
+        }
         let (start, end) = (
             usize::try_from(span.start).unwrap_or(usize::MAX),
             usize::try_from(span.end).unwrap_or(usize::MAX),
@@ -235,6 +258,12 @@ fn words(session: &Session, request: &SegmentRequest) -> Result<SegmentAnswer, E
         floor = end;
         let (lang, profile) = session.segmentation_profile(span.lang.as_deref())?;
         for word in segment_words(&text[from..to], profile) {
+            if out.len() % 1024 == 1023 {
+                stop_reason = bounds.stop_now(out.len());
+                if stop_reason.is_some() {
+                    break 'spans;
+                }
+            }
             out.push(Word {
                 start: map.raw(start + word.utf16[0]),
                 end: map.raw_end(start + word.utf16[1]),
@@ -248,6 +277,7 @@ fn words(session: &Session, request: &SegmentRequest) -> Result<SegmentAnswer, E
         lang: None,
         results: None,
         words: Some(out),
+        stop_reason,
     })
 }
 
