@@ -166,3 +166,8 @@ nothing compiled in 18.4 s (see the PR for the end-to-end run).
 - `PANGLOSS_BUILD_SEED=0` skips save and restore. The store and `rust/target` must be on one reflink filesystem (btrfs,
   XFS). A toolchain change (`channel = "stable"` floats) makes old seeds a miss until the producer saves a new one.
 
+## Admit leases and run receipts
+
+`pg.ps1` asks `stile admit` for a lease (`--lease --hold-pid <its pid>`) sized to the cargo job count it will use, so other callers' admits count its reservation for as long as the run lasts. It releases the lease when the run ends.
+
+Each run also appends one JSON line (mode, worktree, HEAD, build-seed result, admit wait, slot wait, build, test and total seconds, exit code) to `~/.cache/pangloss/timings/pg-runs.jsonl`. `pwsh -NoProfile -File rust/tools/pg-timings.ps1 [-Mode test]` prints the median and p90 per mode. `PANGLOSS_TIMINGS_LOG=off` disables the log.
