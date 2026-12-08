@@ -156,7 +156,7 @@ Header: `rust/crates/pg-ffi/include/pangloss.h`. Callers: none confirmed (FieldW
 | `hc_grammar_load`, `hc_grammar_free` | load an HC XML grammar, free it |
 | `hc_service_open`, `hc_service_call`, `hc_service_free` | the one way to parse: open a service on a grammar (it returns the `ready` record), send it request JSON, read response JSON; every request goes through `pg_service::handle`, so it is the `pangloss.service` contract of [serve-protocol.md](serve-protocol.md) |
 | `hc_buf_free` | free any buffer the library returned |
-| `hc_lexicon_*_json`, `hc_classification_*_json`, `hc_analyze_word_json`, `hc_generate_words_json` | the supplied-lexicon JSON calls; they become ops of the service (#915, #909 slice 2) and are then deleted |
+| `hc_lexicon_*_json`, `hc_classification_*_json`, `hc_analyze_word_json`, `hc_generate_words_json` | the supplied-lexicon JSON calls; `hc_analyze_word_json` and `hc_generate_words_json` answer through the supplied-lexicon runtime, which the service's `parse` and `generate` do not use yet, so they stay until #915 gives those ops that overlay, then are deleted |
 
 ABI 5 removed `hc_parse_word`, `hc_parse_batch`, `hc_parse_word_opts`, `hc_parse_batch_opts` and `hc_generate_words`, and with them the binary result format and `HcStr`.
 

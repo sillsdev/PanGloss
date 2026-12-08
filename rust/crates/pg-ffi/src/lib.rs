@@ -10,7 +10,8 @@
 //!   `pg_service::handle`, so it is the same contract `pangloss serve` speaks (`docs/formats/serve-protocol.md`).
 //! - `error::hc_buf_free` — free a result/error-message buffer.
 //! - `json::hc_*_json` — the supplied-lexicon, classification and `hc_generate_words_json` calls. They are the
-//!   remaining non-dispatcher surface; they move into the service as ops (#915, #909 slice 2) and are then deleted.
+//!   remaining non-dispatcher surface: they answer through the supplied-lexicon runtime, which the service does not
+//!   see yet, so they become lexicon-aware `parse` and `generate` (#915) and are then deleted.
 //!
 //! ## No panic crosses the boundary (plan §8 layer 7)
 //! **Every** entry point's entire body is wrapped in `std::panic::catch_unwind`, converting any

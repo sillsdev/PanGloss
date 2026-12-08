@@ -54,6 +54,10 @@ pub unsafe extern "C" fn hc_service_open(
     err: *mut HcError,
 ) -> i32 {
     write_empty_buf(ready);
+    if !out.is_null() {
+        // SAFETY: `out` is writable storage (documented precondition).
+        unsafe { *out = std::ptr::null_mut() };
+    }
     let result =
         std::panic::catch_unwind(|| -> Result<(Box<ServiceHandle>, Vec<u8>), (i32, String)> {
             if out.is_null() {

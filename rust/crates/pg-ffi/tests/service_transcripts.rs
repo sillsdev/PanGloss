@@ -64,10 +64,15 @@ impl Drop for Ffi {
     }
 }
 
-fn trace_family() -> String {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-parse/tests/data/trace-family.xml");
-    std::fs::read_to_string(path).expect("the trace-family grammar")
+/// The HC XML a transcript names, or `None` for a project `hc_grammar_load` cannot read (a FieldWorks one).
+fn grammar_xml(text: &str) -> Option<String> {
+    let service = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service");
+    let path = match transcript::project_of(text) {
+        Some(named) if !named.ends_with(".xml") => return None,
+        Some(named) => service.join(named),
+        None => service.join("../pg-parse/tests/data/trace-family.xml"),
+    };
+    Some(std::fs::read_to_string(path).expect("the transcript's grammar"))
 }
 
 #[test]
@@ -80,22 +85,25 @@ fn every_service_transcript_replays_through_the_c_abi() {
         .collect();
     names.sort();
     assert!(!names.is_empty(), "no transcripts in {}", dir.display());
-    let xml = trace_family();
+    let mut replayed = 0;
     for path in names {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let Some(xml) = grammar_xml(&text) else {
+            continue;
+        };
         let mut ffi = Ffi::open(&xml);
-        if let Err(failure) =
-            transcript::run_transcript(&mut ffi, &name, &std::fs::read_to_string(&path).unwrap())
-        {
+        if let Err(failure) = transcript::run_transcript(&mut ffi, &name, &text) {
             panic!("{failure}");
         }
+        replayed += 1;
     }
+    assert!(replayed >= 8, "only {replayed} transcripts replayed");
 }
 
 #[test]
 fn a_call_that_cannot_be_read_is_a_code_not_a_response() {
-    let xml = trace_family();
-    let ffi = Ffi::open(&xml);
+    let ffi = Ffi::open(&grammar_xml("").unwrap());
     let mut out = HcResultBuf::EMPTY;
     let invalid = [0xffu8];
     assert_eq!(
