@@ -188,8 +188,7 @@
 //!   accepted it once).
 
 use std::collections::{BTreeSet, HashSet, VecDeque};
-use std::sync::Arc;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use foma::utf8::is_combining;
@@ -3430,16 +3429,13 @@ pub(crate) fn emit_with_budget(g: &Arc<Grammar>, precision: PrecisionConfig) -> 
 }
 
 /// Uses explicit structural containment limits instead of the environment defaults.
-pub fn emit_with_structural_limits(
-    g: &Arc<Grammar>,
-    limits: StructuralClosureLimits,
-) -> EmitResult {
+pub fn emit_with_structural_limits(g: &Arc<Grammar>, lim: StructuralClosureLimits) -> EmitResult {
     emit_with_budget_profiled_with_strategy(
         g,
         PrecisionConfig::Strip,
         None,
         SurfaceEmitStrategy {
-            structural_limits: Some(limits),
+            structural_limits: Some(lim),
             ..Default::default()
         },
     )
