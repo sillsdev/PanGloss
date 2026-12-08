@@ -27,9 +27,12 @@ function loadGrammar(xmlName, realizeName) {
   const realize = realizeName ? readMaybe(path.join(DATA, realizeName)) : null;
   return new pkg.PanGlossGrammar(fs.readFileSync(xmlPath, "utf8"), realize || undefined);
 }
+function analysesOf(token) {
+  return (token.glosses || []).map((g, i) => ({...g, guessed: token.structured[i].guessed, provenance: token.structured[i].provenance}));
+}
 function glossesFor(result, word) {
   const tok = result.tokens.find((t) => (t.text || "").toLowerCase() === word.toLowerCase());
-  return tok ? (tok.analyses || []).map((a) => a.gloss || a.leipzig).filter(Boolean) : [];
+  return tok ? analysesOf(tok).map((a) => a.gloss || a.leipzig).filter(Boolean) : [];
 }
 
 let failures = 0;
@@ -92,9 +95,9 @@ function checkWasmTokenization() {
   const whitespaceMark = " \u0301";
   const text = wordTexts.join(" ") + whitespaceMark;
   let missingProfileError = "";
-  try { runtime.analyzeText("b'b !", {}); } catch (e) { missingProfileError = String(e); }
+  try { runtime.analyzeText("b'b !"); } catch (e) { missingProfileError = String(e); }
   check("WASM analyzeText without a profile is refused", missingProfileError.includes("requires a segmentation profile"), missingProfileError);
-  const first = runtime.analyzeText(text, {}, profile);
+  const first = runtime.analyzeText(text, profile);
   const wordTokens = first.tokens.filter((token) => token.kind === "word");
   const tokenByText = new Map(wordTokens.map((token) => [token.text, token]));
   const owner = new Map(wordTexts.map((word) => [word, runtime.analyzeWord(word)]));
@@ -113,21 +116,21 @@ function checkWasmTokenization() {
     synFs: analysis.synFs,
   });
   const ownerStructured = (outcome) => (outcome.structured || []).map(identity);
-  const tokenStructured = (token) => (token.analyses || []).map(({guessed, provenance}) => ({guessed, provenance}));
+  const tokenStructured = (token) => analysesOf(token).map(({guessed, provenance}) => ({guessed, provenance}));
   const tokenMatchesOwner = (token, outcome) => !!token &&
-    token.analyses.length === outcome.structured.length &&
+    token.structured.length === outcome.structured.length &&
     canonical(tokenStructured(token)) === canonical(outcome.structured.map(({guessed, provenance}) => ({guessed, provenance}))) &&
     token.invalidShape === outcome.invalidShape &&
     token.capped === outcome.capped &&
     token.candidatesGenerated === outcome.candidatesGenerated &&
-    token.candidatesAccepted === outcome.structured.length;
+    token.status === outcome.status;
 
   check("WASM authored NFC/NFD roots and punctuation parse through real bindings",
     wordTokens.length === wordTexts.length + 1 &&
       wordTexts.every((word, index) => wordTokens[index].text === word) &&
       ["é", "e\u0301", "!"].every((word) => owner.get(word).structured.length > 0 &&
-        !owner.get(word).invalidShape && tokenByText.get(word)?.analyses.length > 0),
-    JSON.stringify(wordTokens.map(({text, analyses, invalidShape}) => ({text, analyses: analyses.length, invalidShape}))));
+        !owner.get(word).invalidShape && tokenByText.get(word)?.structured.length > 0),
+    JSON.stringify(wordTokens.map(({text, structured, invalidShape}) => ({text, analyses: structured.length, invalidShape}))));
 
   check("WASM NFC/NFD owner identities and token analyses agree",
     !!nfcOwner && !!nfdOwner &&
@@ -136,9 +139,9 @@ function checkWasmTokenization() {
       tokenMatchesOwner(nfdToken, nfdOwner),
     JSON.stringify({nfcOwner, nfdOwner, nfcToken, nfdToken}));
 
-  const nfcDisplay = nfcToken?.analyses.map(({gloss, complete, residue, guessed, provenance, morphemeIds}) =>
+  const nfcDisplay = analysesOf(nfcToken).map(({gloss, complete, residue, guessed, provenance, morphemeIds}) =>
     ({gloss, complete, residue, guessed, provenance, morphemeIds}));
-  const nfdDisplay = nfdToken?.analyses.map(({gloss, complete, residue, guessed, provenance, morphemeIds}) =>
+  const nfdDisplay = analysesOf(nfdToken).map(({gloss, complete, residue, guessed, provenance, morphemeIds}) =>
     ({gloss, complete, residue, guessed, provenance, morphemeIds}));
   check("WASM NFC/NFD displayed analyses preserve multiplicity and completion",
     !!nfcDisplay && canonical(nfcDisplay) === canonical(nfdDisplay) &&
@@ -148,13 +151,13 @@ function checkWasmTokenization() {
   const unknownCombining = tokenByText.get("e\u0300");
   check("WASM unknown combining mark stays attached and rejects the whole word",
     !!unknownCombining && unknownCombining.invalidShape === true &&
-      unknownCombining.analyses.length === 0 && owner.get("e\u0300").invalidShape === true &&
+      unknownCombining.structured.length === 0 && owner.get("e\u0300").invalidShape === true &&
       owner.get("e\u0300").structured.length === 0,
     JSON.stringify({token: unknownCombining, owner: owner.get("e\u0300")}));
 
   check("WASM legacy ASCII apostrophe remains word material",
     tokenByText.has("b'b") && tokenByText.get("b'b").invalidShape === true &&
-      tokenByText.get("b'b").analyses.length === 0,
+      tokenByText.get("b'b").structured.length === 0,
     JSON.stringify(wordTokens.map(({text, kind, invalidShape}) => ({text, kind, invalidShape}))));
 
   check("WASM standalone combining mark remains word material",
@@ -162,17 +165,13 @@ function checkWasmTokenization() {
     JSON.stringify(first.tokens.map(({kind, text}) => ({kind, text}))));
 
   const rebuiltText = first.tokens.map((token) => token.text).join("");
-  const exactCacheKeys = Object.keys(first.newCacheEntries).sort();
-  const expectedCacheKeys = [...wordTexts, "\u0301"].sort();
-  const replay = runtime.analyzeText(text, first.newCacheEntries, profile);
+  const replay = runtime.analyzeText(text, profile);
   const replayWords = replay.tokens.filter((token) => token.kind === "word");
-  check("WASM authored text and exact surface cache identity are preserved",
+  check("WASM authored text and exact surface identity are preserved",
     rebuiltText === text &&
-      canonical(exactCacheKeys) === canonical(expectedCacheKeys) &&
       replayWords.length === wordTexts.length + 1 &&
-      replayWords.every((token, index) => token.text === [...wordTexts, "\u0301"][index] && token.fromCache) &&
-      Object.keys(replay.newCacheEntries).length === 0,
-    JSON.stringify({rebuiltText, exactCacheKeys, replayWords: replayWords.map(({text, fromCache}) => ({text, fromCache}))}));
+      replayWords.every((token, index) => token.text === [...wordTexts, "\u0301"][index]),
+    JSON.stringify({rebuiltText, replayWords: replayWords.map(({text}) => text)}));
 }
 
 try {
@@ -241,27 +240,22 @@ try {
   check("WASM/native full normalized JSON transcript", transcriptMatches,
     transcriptMatches ? undefined : JSON.stringify({normalized, expected}));
 
-  const originalCaseText = caseRuntime.analyzeText("B", {}, profile);
-  const staleCaseCache = originalCaseText.newCacheEntries;
+  const originalCaseText = caseRuntime.analyzeText("B", profile);
   const caseGloss = caseRuntime.setGlossLanguage({glossLanguage: "en", expectedRevision: caseAdded.revision});
   const caseUpdated = caseRuntime.updateSuppliedEntry({id: caseAdded.value.id, stem: "B", gloss: "updated capital bee",
     signatures: [caseSignature], expectedRevision: caseGloss.revision});
-  const refreshedCaseText = caseRuntime.analyzeText("B", staleCaseCache, profile);
-  const staleCaseRejected = staleCaseCache.B.overlayRevision === caseAdded.revision
-      && refreshedCaseText.tokens[0].fromCache === false
-      && refreshedCaseText.newCacheEntries.B.overlayRevision === caseUpdated.revision
-      && refreshedCaseText.tokens[0].analyses.some(a => a.provenance.kind === "supplied" && a.provenance.entryId === caseAdded.value.id);
-  check("WASM stale caller cache rejected after gloss-only edit", staleCaseRejected,
-    staleCaseRejected ? undefined : JSON.stringify({staleCaseCache, refreshedCaseText, caseUpdated}));
-  check("WASM authored-case cache identity is exact",
-    Object.hasOwn(staleCaseCache, "B") && !Object.hasOwn(staleCaseCache, "b")
-      && Object.hasOwn(refreshedCaseText.newCacheEntries, "B")
-      && !Object.hasOwn(refreshedCaseText.newCacheEntries, "b")
-      && refreshedCaseText.tokens[0].text === "B");
+  const refreshedCaseText = caseRuntime.analyzeText("B", profile);
+  const refreshed = refreshedCaseText.tokens[0];
+  const refreshedAfterEdit = originalCaseText.tokens[0].revision === caseAdded.revision
+      && refreshed.revision === caseUpdated.revision
+      && refreshed.structured.some(a => a.provenance.kind === "supplied" && a.provenance.entryId === caseAdded.value.id);
+  check("WASM verdict follows the lexicon revision after a gloss-only edit", refreshedAfterEdit,
+    refreshedAfterEdit ? undefined : JSON.stringify({originalCaseText, refreshedCaseText, caseUpdated}));
+  check("WASM authored-case identity is exact", refreshed.text === "B" && refreshed.analyses.every(([surface]) => surface === "B"));
 
   const ind = loadGrammar("indonesian-hc.xml", "indonesian-realize.toml");
   if (ind) {
-    const g = glossesFor(ind.analyzeText("ajar", {}, profile), "ajar");
+    const g = glossesFor(ind.analyzeText("ajar", profile), "ajar");
     console.log("  ajar ->", JSON.stringify(g));
     check("indonesian 'ajar' analyses (expect instruct/teach)",
       g.includes("instruct") && g.includes("teach"), `${g.length} analyses`);
@@ -269,7 +263,7 @@ try {
 
   const sena = loadGrammar("sena-hc.xml", "sena-realize.toml");
   if (sena) {
-    const g = glossesFor(sena.analyzeText("mbali", {}, profile), "mbali");
+    const g = glossesFor(sena.analyzeText("mbali", profile), "mbali");
     console.log("  mbali ->", JSON.stringify(g));
     check("sena 'mbali' produced analyses", g.length > 0, `${g.length} analyses`);
   } else console.log("SKIP  sena (sample data absent)");

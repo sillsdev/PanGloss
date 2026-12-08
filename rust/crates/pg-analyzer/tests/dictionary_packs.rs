@@ -5,7 +5,9 @@ use pg_analyzer::{
     LanguagePack, LimitReason, OccurrenceOutcome, ProfileInput, ResourceKind, SplitSupport,
     SuggestionMethod, TextAnalysis, TextInput, TextRequest,
 };
-use pg_parse::Morpher;
+#[path = "support/direct.rs"]
+mod direct;
+use direct::Direct;
 
 const GRAMMAR: &str = include_str!("../../pg-parse/tests/data/trace-family.xml");
 const LDML: &str =
@@ -50,14 +52,14 @@ fn run_with(
         "<SegmentDefinitions><SegmentDefinition id=\"cDash\"><Representations><Representation>-</Representation></Representations></SegmentDefinition>",
     );
     let grammar = std::sync::Arc::new(pg_grammar::load(&grammar).unwrap());
-    let morpher = Morpher::new(grammar.clone(), work_cap);
+    let morpher = Direct::new(grammar.clone(), work_cap);
     let packs: Vec<LanguagePack<'_>> = grammars
         .iter()
         .map(|language| LanguagePack {
             language: (*language).into(),
             source_id: format!("{language}.xml"),
             source_sha256: "ab".repeat(32),
-            morpher: &morpher,
+            checker: &morpher,
         })
         .collect();
     let texts = [TextInput {

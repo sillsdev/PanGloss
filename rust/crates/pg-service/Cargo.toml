@@ -28,6 +28,7 @@ pg-foma = { workspace = true, optional = true }
 pg-cascade = { workspace = true, optional = true }
 pg-fst.workspace = true
 pg-grammar.workspace = true
+pg-lexicon.workspace = true
 pg-parse.workspace = true
 pg-rules.workspace = true
 pg-snapshot.workspace = true

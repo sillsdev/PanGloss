@@ -13,7 +13,7 @@ use pg_grammar::model::Grammar;
 use pg_parse::EngineConfig;
 #[cfg(feature = "old-fst")]
 use pg_parse::Morpher;
-use pg_service::Session;
+use pg_service::{Session, WordVerdict};
 use std::sync::Arc;
 #[cfg(feature = "old-fst")]
 use std::sync::Mutex;
@@ -60,13 +60,12 @@ impl FomaState {
     }
 }
 
-/// The boxed handle: one shared session (grammar, parser, identity) and the supplied-lexicon runtime over the same grammar.
+/// The boxed handle: one shared session (grammar, parser, identity and supplied lexicon).
 ///
 /// The handle is immutable and `Send + Sync`; a service opened on it holds its own `Arc` of the session, so the grammar
 /// may be freed while a service is still open.
 pub(crate) struct GrammarHandle {
     pub(crate) session: Arc<Session>,
-    pub(crate) runtime: pg_lexicon::SuppliedLexiconRuntime,
     /// The foma runtime needs mutable access while proposing, so calls briefly check the pieces out under a lock.
     #[cfg(feature = "old-fst")]
     official_backend: Mutex<OfficialBackend>,
@@ -85,12 +84,9 @@ impl GrammarHandle {
         let session =
             Arc::new(Session::open_hc_xml(xml, ENGINE_CONFIG).map_err(|e| e.to_string())?);
         session.check_loadable()?;
-        let runtime = pg_lexicon::SuppliedLexiconRuntime::with_policy(
-            Arc::clone(session.grammar_arc()),
-            xml,
-            *session.config(),
-        )
-        .expect("a successfully loaded named grammar initializes its runtime");
+        session
+            .lexicon()
+            .map_err(|e| format!("initialize supplied lexicon: {}", e.message))?;
         #[cfg(feature = "old-fst")]
         let official_backend = match FomaState::new(session.grammar_arc()) {
             Ok(state) => OfficialBackend::Foma(Box::new(state)),
@@ -98,7 +94,6 @@ impl GrammarHandle {
         };
         Ok(Box::new(GrammarHandle {
             session,
-            runtime,
             #[cfg(feature = "old-fst")]
             official_backend: Mutex::new(official_backend),
             #[cfg(all(test, feature = "old-fst"))]
@@ -125,27 +120,14 @@ impl GrammarHandle {
         handle
     }
 
-    /// `guess_fallback` is forwarded verbatim to `pg_lexicon::SuppliedLexiconRuntime::analyze_word_opts`
-    /// — `false` for `hc_parse_word`/`hc_parse_batch` (their wire format has no `guessed` bit, so a
-    /// guess must never come back unmarked, see `pg-lexicon::analysis`'s own doc), `true` for
-    /// `hc_analyze_word_json` (which already carries `guessed` honestly at both word and analysis
-    /// level, so it keeps the pre-existing retry-on behavior explicitly rather than losing it as a
-    /// side effect of the default flip).
+    /// The session's verdict on `word`; with a proposer in front of the parser, the proposer answers for the grammar's own roots.
     #[cfg(not(feature = "old-fst"))]
-    pub(crate) fn analyze_word(
-        &self,
-        word: &str,
-        guess_fallback: bool,
-    ) -> pg_lexicon::UnifiedAnalysis {
-        self.runtime.analyze_word_opts(word, None, guess_fallback)
+    pub(crate) fn analyze_word(&self, word: &str) -> Arc<WordVerdict> {
+        self.session.check_word(word)
     }
 
     #[cfg(feature = "old-fst")]
-    pub(crate) fn analyze_word(
-        &self,
-        word: &str,
-        guess_fallback: bool,
-    ) -> pg_lexicon::UnifiedAnalysis {
+    pub(crate) fn analyze_word(&self, word: &str) -> Arc<WordVerdict> {
         let mut backend = self
             .official_backend
             .lock()
@@ -161,8 +143,8 @@ impl GrammarHandle {
             OfficialBackend::MorpherFallback { diagnostic } => {
                 *backend = OfficialBackend::MorpherFallback { diagnostic };
                 drop(backend);
-                // `None` deliberately selects the unified runtime's authoritative grammar Morpher, not an overlay-only path.
-                return self.runtime.analyze_word_opts(word, None, guess_fallback);
+                // The session's own parser answers for the grammar's roots when no proposer is available.
+                return self.session.check_word(word);
             }
         };
         let attempted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -182,7 +164,7 @@ impl GrammarHandle {
             let (proposer, peeler, owners, filter) = analyzer.into_parts();
             let official = match outcome {
                 pg_foma_runtime::composite::FomaApplyOutcome::Complete(outcome) => {
-                    pg_lexicon::OfficialOutcome {
+                    pg_service::OfficialOutcome {
                         analyses: outcome.analyses,
                         structured: outcome.structured,
                         candidates_generated: outcome.candidates_generated,
@@ -190,7 +172,7 @@ impl GrammarHandle {
                     }
                 }
                 pg_foma_runtime::composite::FomaApplyOutcome::Incomplete { dimension, .. } => {
-                    pg_lexicon::OfficialOutcome {
+                    pg_service::OfficialOutcome {
                         analyses: Vec::new(),
                         structured: Vec::new(),
                         candidates_generated: 0,
@@ -221,8 +203,7 @@ impl GrammarHandle {
             Ok((official, state)) => {
                 *backend = OfficialBackend::Foma(Box::new(state));
                 drop(backend);
-                self.runtime
-                    .analyze_word_opts(word, Some(official), guess_fallback)
+                Arc::new(self.session.check_word_proposed(word, official))
             }
             Err(payload) => {
                 *backend = match FomaState::new(self.grammar()) {

@@ -4,24 +4,22 @@ use pg_analyzer::{
     analyze_text, AnalyzeOptions, CheckStatus, LanguagePack, LimitReason, OccurrenceOutcome,
     ProfileInput, ReadingKind, ResourceKind, TextAnalysis, TextInput, TextRequest,
 };
-use pg_parse::Morpher;
+#[path = "support/direct.rs"]
+mod direct;
+use direct::Direct;
 
 const GRAMMAR: &str = include_str!("../../pg-parse/tests/data/trace-family.xml");
 const LDML: &str =
     "<ldml><characters><exemplarCharacters>[a-z]</exemplarCharacters></characters></ldml>";
 
-fn run(
-    packs: &[(&str, &Morpher)],
-    texts: &[(&str, &str)],
-    options: AnalyzeOptions,
-) -> TextAnalysis {
+fn run(packs: &[(&str, &Direct)], texts: &[(&str, &str)], options: AnalyzeOptions) -> TextAnalysis {
     let packs: Vec<LanguagePack<'_>> = packs
         .iter()
         .map(|(language, morpher)| LanguagePack {
             language: (*language).into(),
             source_id: format!("{language}.xml"),
             source_sha256: "ab".repeat(32),
-            morpher,
+            checker: *morpher,
         })
         .collect();
     let texts: Vec<TextInput<'_>> = texts
@@ -48,7 +46,7 @@ fn run(
 #[test]
 fn occurrences_carry_wordform_span_evidence_and_resource_identities() {
     let grammar = std::sync::Arc::new(pg_grammar::load(GRAMMAR).unwrap());
-    let morpher = Morpher::new(grammar.clone(), 5_000_000);
+    let morpher = Direct::new(grammar.clone(), 5_000_000);
     let result = run(
         &[("xx", &morpher)],
         &[("t1", "kibes, qqqq 16th")],
@@ -74,8 +72,8 @@ fn occurrences_carry_wordform_span_evidence_and_resource_identities() {
 #[test]
 fn a_finished_miss_is_no_analysis_but_an_interrupted_search_is_incomplete() {
     let grammar = std::sync::Arc::new(pg_grammar::load(GRAMMAR).unwrap());
-    let roomy = Morpher::new(grammar.clone(), 5_000_000);
-    let starved = Morpher::new(grammar.clone(), 1);
+    let roomy = Direct::new(grammar.clone(), 5_000_000);
+    let starved = Direct::new(grammar.clone(), 1);
     let miss = run(
         &[("xx", &roomy)],
         &[("t", "zozozo")],
@@ -100,7 +98,7 @@ fn a_finished_miss_is_no_analysis_but_an_interrupted_search_is_incomplete() {
 #[test]
 fn occurrences_and_wordforms_are_counted_apart_per_text_and_per_corpus() {
     let grammar = std::sync::Arc::new(pg_grammar::load(GRAMMAR).unwrap());
-    let morpher = Morpher::new(grammar.clone(), 5_000_000);
+    let morpher = Direct::new(grammar.clone(), 5_000_000);
     let result = run(
         &[("xx", &morpher)],
         &[("a", "kibes kibes vem zozozo"), ("b", "kibes zozozo kib")],
@@ -124,7 +122,7 @@ fn occurrences_and_wordforms_are_counted_apart_per_text_and_per_corpus() {
 #[test]
 fn a_form_valid_in_two_packs_is_ambiguous_and_counted_once_per_language() {
     let grammar = std::sync::Arc::new(pg_grammar::load(GRAMMAR).unwrap());
-    let morpher = Morpher::new(grammar.clone(), 5_000_000);
+    let morpher = Direct::new(grammar.clone(), 5_000_000);
     let result = run(
         &[("xx", &morpher), ("yy", &morpher)],
         &[("t", "kibes")],
@@ -152,7 +150,7 @@ fn no_packs_and_request_limits_are_unattempted_not_failed() {
     assert_eq!(none.corpus.no_analysis.occurrences, 0);
 
     let grammar = std::sync::Arc::new(pg_grammar::load(GRAMMAR).unwrap());
-    let morpher = Morpher::new(grammar.clone(), 5_000_000);
+    let morpher = Direct::new(grammar.clone(), 5_000_000);
     let limited = run(
         &[("xx", &morpher)],
         &[("t", "kibes vem kib")],
@@ -186,7 +184,7 @@ fn no_packs_and_request_limits_are_unattempted_not_failed() {
 #[test]
 fn result_round_trips_through_json_and_rejects_bad_requests() {
     let grammar = std::sync::Arc::new(pg_grammar::load(GRAMMAR).unwrap());
-    let morpher = Morpher::new(grammar.clone(), 5_000_000);
+    let morpher = Direct::new(grammar.clone(), 5_000_000);
     let result = run(
         &[("xx", &morpher)],
         &[("t", "kibes zozozo")],
@@ -201,7 +199,7 @@ fn result_round_trips_through_json_and_rejects_bad_requests() {
         language: language.into(),
         source_id: "g.xml".into(),
         source_sha256: "ab".repeat(32),
-        morpher: &morpher,
+        checker: &morpher,
     };
     let packs = [pack("xx"), pack("xx")];
     let error = analyze_text(&TextRequest {
@@ -222,12 +220,12 @@ const LDML_JOINING: &str = "<ldml><characters><exemplarCharacters>[a-z \\u0027 \
 
 fn run_joining(texts: &[(&str, &str)], options: AnalyzeOptions) -> TextAnalysis {
     let grammar = std::sync::Arc::new(pg_grammar::load(GRAMMAR).unwrap());
-    let morpher = Morpher::new(grammar.clone(), 5_000_000);
+    let morpher = Direct::new(grammar.clone(), 5_000_000);
     let packs = [LanguagePack {
         language: "xx".into(),
         source_id: "xx.xml".into(),
         source_sha256: "ab".repeat(32),
-        morpher: &morpher,
+        checker: &morpher,
     }];
     let texts: Vec<TextInput<'_>> = texts
         .iter()
@@ -390,7 +388,7 @@ fn run_grammars(
         .collect();
     let morphers: Vec<_> = loaded
         .iter()
-        .map(|g| Morpher::new(std::sync::Arc::clone(g), 5_000_000))
+        .map(|g| Direct::new(std::sync::Arc::clone(g), 5_000_000))
         .collect();
     let packs: Vec<LanguagePack<'_>> = grammars
         .iter()
@@ -399,7 +397,7 @@ fn run_grammars(
             language: (*language).into(),
             source_id: format!("{language}.xml"),
             source_sha256: "ab".repeat(32),
-            morpher,
+            checker: morpher,
         })
         .collect();
     let texts = [TextInput {

@@ -4,7 +4,6 @@ use std::process::Command;
 use pg_analyzer::{
     AnalyzeOptions, LanguagePack, ProfileInput, TextAnalysis, TextInput, TextRequest,
 };
-use pg_parse::Morpher;
 
 const LDML: &str =
     "<ldml><characters><exemplarCharacters>[a-z]</exemplarCharacters></characters></ldml>";
@@ -56,16 +55,24 @@ fn cli_json_equals_the_serialised_library_result() {
 
     let xml = std::fs::read_to_string(&grammar).unwrap();
     let loaded = std::sync::Arc::new(pg_grammar::load(&xml).unwrap());
-    let morpher = Morpher::new(loaded.clone(), 5_000_000_000).with_guess_roots(false);
     let sha = {
         use sha2::{Digest, Sha256};
         format!("{:x}", Sha256::digest(xml.as_bytes()))
     };
+    let session = pg_service::Session::open(
+        loaded.clone(),
+        pg_service::GrammarSource {
+            semantic_hash: sha.clone(),
+            writing_system_digest: None,
+        },
+        pg_parse::EngineConfig::cli(),
+        pg_service::LoadReport::default(),
+    );
     let packs = [LanguagePack {
         language: "xx".into(),
         source_id: grammar.display().to_string(),
         source_sha256: sha,
-        morpher: &morpher,
+        checker: &session,
     }];
     let ldml_text = std::fs::read_to_string(&ldml).unwrap();
     let texts = [

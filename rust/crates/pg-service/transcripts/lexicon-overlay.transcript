@@ -1,0 +1,14 @@
+# a root added to the session's lexicon is seen by parse, then gone when removed (supplied-lexicon smoke grammar)
+# project: ../../tools/fixtures/supplied-lexicon-host-smoke.xml
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
+
+> {"id":"1","op":"parse","word":"pani"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"pani\t-\n"}
+
+# requires: lexicon
+@lexicon.add {"stem":"pani","gloss":"","signatures":["$signature"],"expectedRevision":null}
+< "$any"
+
+> {"id":"2","op":"parse","word":"pani"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"pani\tpani|pani\n"}
+# end

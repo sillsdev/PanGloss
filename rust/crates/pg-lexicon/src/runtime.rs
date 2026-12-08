@@ -61,6 +61,10 @@ impl LexiconSnapshot {
     pub fn entries(&self) -> &[SuppliedEntry] {
         &self.entries
     }
+    /// Whether the overlay adds or hides a root; an empty one parses exactly as the grammar alone.
+    pub fn has_roots(&self) -> bool {
+        !self.overlay.is_empty()
+    }
     pub fn overlay(&self) -> &Arc<SuppliedRootOverlay> {
         &self.overlay
     }
@@ -82,6 +86,8 @@ pub struct SuppliedLexiconRuntime {
     ids: Mutex<Box<dyn IdSource + Send>>,
     clock: Mutex<Box<dyn Clock + Send>>,
     state: RwLock<Arc<LexiconSnapshot>>,
+    /// The parser over the overlay of one revision, built on first use and replaced when the revision moves.
+    engine: Mutex<Option<(Revision, Arc<Morpher>)>>,
     #[cfg(any(test, feature = "test-hooks"))]
     force_next_mutation_panic: AtomicBool,
 }
@@ -157,6 +163,7 @@ impl SuppliedLexiconRuntime {
             ids: Mutex::new(Box::new(ids)),
             clock: Mutex::new(Box::new(clock)),
             state: RwLock::new(Arc::new(snapshot)),
+            engine: Mutex::new(None),
             #[cfg(any(test, feature = "test-hooks"))]
             force_next_mutation_panic: AtomicBool::new(false),
         })
@@ -174,9 +181,23 @@ impl SuppliedLexiconRuntime {
         self.engine_config
     }
 
-    pub(crate) fn morpher(&self, snapshot: &LexiconSnapshot) -> Morpher {
-        self.engine_config
-            .build_with_overlay(Arc::clone(&self.grammar), Arc::clone(snapshot.overlay()))
+    /// The parser that sees `snapshot`'s overlay. One is built per revision, so a run of lookups pays for the build once.
+    pub fn morpher(&self, snapshot: &LexiconSnapshot) -> Arc<Morpher> {
+        let mut engine = self
+            .engine
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((revision, morpher)) = engine.as_ref() {
+            if revision == snapshot.revision() {
+                return Arc::clone(morpher);
+            }
+        }
+        let morpher = Arc::new(
+            self.engine_config
+                .build_with_overlay(Arc::clone(&self.grammar), Arc::clone(snapshot.overlay())),
+        );
+        *engine = Some((snapshot.revision().clone(), Arc::clone(&morpher)));
+        morpher
     }
 
     pub fn snapshot(&self) -> Arc<LexiconSnapshot> {

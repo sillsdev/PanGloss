@@ -2,7 +2,7 @@
 
 use std::ffi::c_void;
 
-use pangloss_ffi::{hc_buf_free, hc_grammar_load, HcError, HC_ERR_PANIC};
+use pangloss_ffi::{hc_buf_free, hc_grammar_load, HcError, HC_ERR_GRAMMAR_LOAD};
 
 const MINIMAL_XML: &str = r#"<HermitCrabInput><Language><Name>LoadBoundary</Name><PartsOfSpeech><PartOfSpeech id="posN"><Name>Noun</Name></PartOfSpeech></PartsOfSpeech><CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions/></CharacterDefinitionTable><Strata><Stratum characterDefinitionTable="t"><Name>S</Name><LexicalEntries/></Stratum></Strata></Language></HermitCrabInput>"#;
 
@@ -12,8 +12,8 @@ fn assert_load_returns_error(xml: &str) {
     let code = unsafe { hc_grammar_load(xml.as_ptr(), xml.len(), &mut handle, &mut error) };
 
     assert_eq!(
-        code, HC_ERR_PANIC,
-        "construction failure must be caught at the ABI boundary"
+        code, HC_ERR_GRAMMAR_LOAD,
+        "construction failure must come back as a load error, not unwind"
     );
     assert!(handle.is_null(), "failed load published a handle");
     unsafe { hc_buf_free(&mut error.message) };

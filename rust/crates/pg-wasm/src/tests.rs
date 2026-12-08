@@ -115,12 +115,9 @@ fn build_realize_map_treats_blank_sidecar_the_same_as_none() {
 fn without_work_limits_removes_the_cap_that_new_keeps() {
     let limited = PanGlossGrammar::new(TEST_XML, None).expect("loads");
     let unlimited = PanGlossGrammar::without_work_limits(TEST_XML, None).expect("loads");
+    assert_eq!(*limited.session.config(), pg_parse::EngineConfig::browser());
     assert_eq!(
-        limited.runtime.engine_config(),
-        pg_parse::EngineConfig::browser()
-    );
-    assert_eq!(
-        unlimited.runtime.engine_config(),
+        *unlimited.session.config(),
         pg_parse::EngineConfig::without_limits()
     );
 }
@@ -132,7 +129,9 @@ fn wide_mpr_browser_payload_round_trips_supplied_generation() {
     let xml = fixture.load_grammar_xml();
     let host = PanGlossGrammar::without_work_limits(&xml, None).unwrap();
     let signature = host
-        .runtime
+        .session
+        .lexicon()
+        .unwrap()
         .catalog()
         .signatures()
         .iter()
@@ -140,7 +139,9 @@ fn wide_mpr_browser_payload_round_trips_supplied_generation() {
         .unwrap()
         .id
         .clone();
-    host.runtime
+    host.session
+        .lexicon()
+        .unwrap()
         .add(pg_lexicon::AddRequest {
             stem: "pala".into(),
             gloss: String::new(),
@@ -148,7 +149,7 @@ fn wide_mpr_browser_payload_round_trips_supplied_generation() {
             expected_revision: None,
         })
         .unwrap();
-    let parsed = host.runtime.analyze_word("palasaaaaaai", None);
+    let parsed = host.session.check_word("palasaaaaaai");
     let analysis = parsed
         .structured
         .iter()
@@ -161,9 +162,11 @@ fn wide_mpr_browser_payload_round_trips_supplied_generation() {
     );
     let decoded = serde_json::from_value(json).unwrap();
     let generated = host
-        .runtime
+        .session
+        .lexicon()
+        .unwrap()
         .generate_host_analysis(pg_lexicon::GenerationRequest {
-            revision: parsed.revision,
+            revision: parsed.revision.clone(),
             analysis: decoded,
         })
         .unwrap();
@@ -224,4 +227,40 @@ fn the_wasm_entry_analyze_and_the_segment_scanner_differ_only_in_the_joiner_poli
     assert_eq!(wasm, ["don", "t", "zup", "lim", "tis", "ka", "b"]);
     let joined = pg_analyzer::segment_words(text, &profile);
     assert_eq!(of(&joined), ["don't", "zup", "lim", "tis", "ka\u{2019}b"]);
+}
+
+#[path = "../../pg-service/tests/support/in_process.rs"]
+mod in_process;
+#[path = "../../pg-service/tests/support/transcript.rs"]
+mod transcript;
+
+/// The binding's session answers every service transcript, a root added to it included, as serve and the C ABI do.
+#[test]
+fn every_service_transcript_replays_on_the_browser_session() {
+    let service = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service");
+    let mut paths: Vec<_> = std::fs::read_dir(service.join("transcripts"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "transcript"))
+        .collect();
+    paths.sort();
+    let mut replayed = 0;
+    for path in paths {
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let project = match transcript::project_of(&text) {
+            Some(named) if !named.ends_with(".xml") => continue,
+            Some(named) => service.join(named),
+            None => service.join("../pg-parse/tests/data/trace-family.xml"),
+        };
+        let xml = std::fs::read_to_string(project).unwrap();
+        let host = PanGlossGrammar::new(&xml, None).expect("the transcript's grammar loads");
+        if let Err(failure) =
+            transcript::run_transcript(&mut in_process::InProcess(host.session()), &name, &text)
+        {
+            panic!("{failure}");
+        }
+        replayed += 1;
+    }
+    assert!(replayed >= 8, "only {replayed} transcripts replayed");
 }

@@ -27,6 +27,7 @@ pub mod screen;
 pub mod session;
 pub mod stop;
 pub mod trace_render;
+pub mod verdict;
 mod wire;
 
 pub use bounds::{Bounds, CallCtx, CancelState, CancelToken, Inflight};
@@ -39,6 +40,7 @@ pub use session::{
     WritingSystemEntry, WritingSystems,
 };
 pub use stop::StopReason;
+pub use verdict::{OfficialOutcome, Status, WordVerdict};
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
