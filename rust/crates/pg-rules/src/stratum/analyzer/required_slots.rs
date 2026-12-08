@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::required_slots::{self, SlotWalk};
+use crate::stratum::slot_trie::SlotTrieNode;
 use pg_fst::Segment;
 
 impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
@@ -116,3 +117,10 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
         (marked, fired_here)
     }
 }
+
+#[cfg(test)]
+mod required_slot_lookahead_tests;
+#[cfg(test)]
+mod required_slot_order_tests;
+#[cfg(test)]
+mod required_slot_review_tests;

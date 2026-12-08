@@ -1,0 +1,402 @@
+//! Synthesis of a template's slots: the guided and generic slot walks and the word set they fill.
+
+use crate::cache::RuleCache;
+use crate::morph;
+use crate::observations::{CutCause, Decision, Recorder};
+use crate::stats::StatsCollector;
+use crate::stratum::slot_optional;
+use crate::stratum::{FinalTemplateSynthesisPolicy, RuleInvocationRole, WordBudget};
+use crate::trace::{TemplateSlotOutcome, TemplateSlotStatus, TraceHandle, TraceSink};
+use crate::word::{Word, WordKey};
+use crate::word_set::WordSet;
+use pg_grammar_model::model::{Grammar, MRuleId, MorphRuleDef, StratumId, TemplateId};
+use rustc_hash::FxHashMap as HashMap;
+
+/// Mirrors C#'s `SynthesisAffixTemplateRule.Apply` + `ApplySlots`: slots applied bottom-up, a
+/// non-optional slot that produced nothing terminating the path. The **ungated** walk — every slot
+/// rule applies unconditionally, unlike production's `guided_template_apply`, which confirms the
+/// analysis first. Independent of lexicon state, so usable standalone; `cap` is its work cap.
+pub fn synthesize_template(g: &Grammar, tid: TemplateId, input: &Word, cap: usize) -> Vec<Word> {
+    let tmpl = &g.templates[tid.0 as usize];
+    let mut out = WordSet::default();
+    let apply = |g: &Grammar, rid: MRuleId, w: &Word| {
+        morph::synthesize_with_policy_and_role(
+            g,
+            w,
+            &g.mrules[rid.0 as usize],
+            FinalTemplateSynthesisPolicy::default(),
+            RuleInvocationRole::TemplateSlot,
+        )
+    };
+    // Builds its own budget with none armed, so this entry point stays cap-only.
+    let budget = WordBudget::without_reserve(cap);
+    let _work_scope = budget.enter();
+    synth_slots_generic(
+        g,
+        tmpl,
+        input,
+        0,
+        &mut out,
+        &apply,
+        &crate::trace::NoopSink,
+        tid,
+        TraceHandle::DUMMY,
+        &budget,
+        None,
+    );
+    out.into_vec()
+}
+
+/// `synthesize_template`'s structure, but each rule goes through `guided_synth` and the caller's work budget is shared.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn guided_template_apply(
+    g: &Grammar,
+    stratum: StratumId,
+    tid: TemplateId,
+    input: &Word,
+    cache: &RuleCache,
+    stats: Option<&StatsCollector>,
+    trace: &dyn TraceSink,
+    parent: TraceHandle,
+    budget: &WordBudget,
+    policy: FinalTemplateSynthesisPolicy,
+) -> Vec<Word> {
+    let tmpl = &g.templates[tid.0 as usize];
+    let mut out = WordSet::default();
+    let mut observed_input;
+    let input = if let Some(recorder) = trace.mode().recorder() {
+        observed_input = input.clone();
+        observed_input.trace = recorder.advance(input.trace);
+        &observed_input
+    } else {
+        input
+    };
+    let apply = |g: &Grammar, rid: MRuleId, w: &Word| {
+        guided_synth(
+            g,
+            stratum,
+            rid,
+            w,
+            cache,
+            stats,
+            trace,
+            parent,
+            policy,
+            RuleInvocationRole::TemplateSlot,
+        )
+    };
+    if trace.is_tracing() {
+        let node_parent = input.trace.unwrap_or(parent);
+        trace.begin_apply_template(node_parent, tid, input);
+    }
+    synth_slots_generic(
+        g,
+        tmpl,
+        input,
+        0,
+        &mut out,
+        &apply,
+        trace,
+        tid,
+        parent,
+        budget,
+        (trace.is_tracing() && trace.captures_details()).then(Vec::new),
+    );
+    out.into_vec()
+}
+
+/// Fires `EndApplyTemplate` against `w`'s own resolved cursor, if tracing is on at all.
+pub(super) fn end_apply_template(
+    trace: &dyn TraceSink,
+    tid: TemplateId,
+    w: &Word,
+    parent: TraceHandle,
+    applied: bool,
+    slot_outcomes: Option<&[TemplateSlotOutcome]>,
+) {
+    if trace.is_tracing() {
+        let node_parent = w.trace.unwrap_or(parent);
+        if let Some(slot_outcomes) = slot_outcomes.filter(|_| trace.captures_details()) {
+            trace.end_apply_template_with_slots(node_parent, tid, w, applied, slot_outcomes);
+        } else {
+            trace.end_apply_template(node_parent, tid, w, applied);
+        }
+    }
+}
+
+/// Record `w` as abandoned by the ceiling that stopped the search, so a cut path is never silent.
+pub(super) fn cut_synthesis(trace: &dyn TraceSink, budget: &WordBudget, w: &Word) {
+    if let (Some(recorder), Some(cause)) = (trace.mode().recorder(), budget.cut_cause()) {
+        recorder.record_terminal(
+            w,
+            Decision::Cut {
+                cause,
+                stratum: w.stratum,
+            },
+        );
+    }
+}
+
+/// Bottom-up template traversal sharing its caller's work allowance.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn synth_slots_generic<F>(
+    g: &Grammar,
+    tmpl: &pg_grammar_model::model::AffixTemplateDef,
+    input: &Word,
+    index: usize,
+    out: &mut WordSet,
+    apply: &F,
+    trace: &dyn TraceSink,
+    tid: TemplateId,
+    parent: TraceHandle,
+    budget: &WordBudget,
+    mut slot_outcomes: Option<Vec<TemplateSlotOutcome>>,
+) where
+    F: Fn(&Grammar, MRuleId, &Word) -> Vec<Word>,
+{
+    if budget.synthesis_over_budget() {
+        cut_synthesis(trace, budget, input);
+        return;
+    }
+    let mut i = index;
+    while i < tmpl.slots.len() {
+        if !pg_fst::work::consume() {
+            cut_synthesis(trace, budget, input);
+            return;
+        }
+        let slot = &tmpl.slots[i];
+        // The slot's non-disjunctive `RuleBatch`, in the synthesis direction.
+        let recorder = trace.mode().recorder();
+        let mut seen: HashMap<WordKey, ()> = HashMap::default();
+        let mut observed = recorder.map(|recorder| (recorder, HashMap::default()));
+        for &rid in &slot.rules {
+            if budget.synthesis_over_budget() {
+                cut_synthesis(trace, budget, input);
+                return;
+            }
+            for mut w in apply(g, rid, input) {
+                if w.track_rules() {
+                    if let Some(crate::extras::FiredRule::Morphological { slot, .. }) =
+                        w.extras.fired_rules_mut().last_mut()
+                    {
+                        *slot = Some((tid, i as u16));
+                    }
+                }
+                let key = w.dedup_key();
+                if let Some((recorder, seen)) = &mut observed {
+                    use std::collections::hash_map::Entry;
+                    match seen.entry(key) {
+                        Entry::Occupied(retained) => {
+                            recorder.merged(&w, *retained.get(), false);
+                            continue;
+                        }
+                        Entry::Vacant(vacant) => {
+                            vacant.insert(w.trace);
+                        }
+                    }
+                } else if seen.insert(key, ()).is_some() {
+                    continue;
+                }
+                let mut applied_outcomes = slot_outcomes.clone();
+                if let Some(outcomes) = &mut applied_outcomes {
+                    outcomes.push(TemplateSlotOutcome {
+                        slot_index: i,
+                        status: TemplateSlotStatus::Applied,
+                        selected_rule: Some(rid),
+                    });
+                }
+                synth_slots_generic(
+                    g,
+                    tmpl,
+                    &w,
+                    i + 1,
+                    out,
+                    apply,
+                    trace,
+                    tid,
+                    parent,
+                    budget,
+                    applied_outcomes,
+                );
+            }
+        }
+        if !slot_optional(slot) {
+            if let Some(recorder) = trace.mode().recorder() {
+                if budget.search_stopped() {
+                    cut_synthesis(trace, budget, input);
+                } else {
+                    recorder.record_at(
+                        input,
+                        Decision::RequiredSlotUnfilled {
+                            template: tid,
+                            slot: i,
+                            analysis: false,
+                        },
+                    );
+                }
+            }
+            if let Some(outcomes) = &mut slot_outcomes {
+                outcomes.push(TemplateSlotOutcome {
+                    slot_index: i,
+                    status: TemplateSlotStatus::RequiredUnfilled,
+                    selected_rule: None,
+                });
+                outcomes.extend(
+                    (i + 1..tmpl.slots.len()).map(|not_reached| TemplateSlotOutcome {
+                        slot_index: not_reached,
+                        status: TemplateSlotStatus::NotReached,
+                        selected_rule: None,
+                    }),
+                );
+                outcomes.sort_by_key(|outcome| outcome.slot_index);
+            }
+            end_apply_template(trace, tid, input, parent, false, slot_outcomes.as_deref());
+            return;
+        }
+        if let Some(outcomes) = &mut slot_outcomes {
+            outcomes.push(TemplateSlotOutcome {
+                slot_index: i,
+                status: TemplateSlotStatus::OptionalSkipped,
+                selected_rule: None,
+            });
+        }
+        if let Some(recorder) = trace.mode().recorder() {
+            if budget.search_stopped() {
+                cut_synthesis(trace, budget, input);
+            } else {
+                recorder.record_at(
+                    input,
+                    Decision::OptionalSlotSkipped {
+                        template: tid,
+                        slot: i,
+                        analysis: false,
+                    },
+                );
+            }
+        }
+        i += 1;
+    }
+    if let Some(outcomes) = &mut slot_outcomes {
+        outcomes.sort_by_key(|outcome| outcome.slot_index);
+    }
+    end_apply_template(trace, tid, input, parent, true, slot_outcomes.as_deref());
+    let (at, inserted) = out.insert_with(input.dedup_key(), || input.clone());
+    if !inserted {
+        if let Some(recorder) = trace.mode().recorder() {
+            recorder.merged(input, out.get(at).trace, false);
+        }
+    }
+}
+
+pub(super) fn insert_synthesis_word(
+    out: &mut WordSet,
+    word: Word,
+    recorder: Option<&dyn Recorder>,
+) {
+    if let Some(recorder) = recorder {
+        let key = word.dedup_key();
+        let mut pending = Some(word);
+        let (at, _) = out.insert_with(key, || pending.take().expect("word awaiting insertion"));
+        if let Some(discarded) = pending {
+            recorder.merged(&discarded, out.get(at).trace, false);
+        }
+    } else {
+        out.insert(word);
+    }
+}
+
+// Synthesis stratum rule.
+
+/// Guided single-rule synthesis confirms the analysis: a rule re-applies only as the word's current expected unapplication; `MaxApplicationCount` is not enforced (needs a per-word count this port lacks).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn guided_synth(
+    g: &Grammar,
+    stratum: StratumId,
+    id: MRuleId,
+    w: &Word,
+    cache: &RuleCache,
+    stats: Option<&StatsCollector>,
+    trace: &dyn TraceSink,
+    parent: TraceHandle,
+    policy: FinalTemplateSynthesisPolicy,
+    role: RuleInvocationRole,
+) -> Vec<Word> {
+    if w.mrule_app_index < 0 {
+        return Vec::new();
+    }
+    let idx = w.mrule_app_index as usize;
+    let Some(pending) = w.trail.rule(idx) else {
+        return Vec::new();
+    };
+    let is_compound = matches!(&g.mrules[id.0 as usize], MorphRuleDef::Compounding(_));
+    let applicable = match pending {
+        Some(cur) => cur == id,
+        None => is_compound,
+    };
+    if !applicable {
+        return Vec::new();
+    }
+    let _morph_time = stats.map(|stats| {
+        stats.time_enter(
+            crate::stats::ObjectKind::MorphRule,
+            stratum,
+            id.0,
+            crate::stats::ALLOMORPH_NONE,
+            crate::stats::Direction::Synthesis,
+        )
+    });
+    // The synthesis-direction counterpart of `Analyzer::apply_one_mrule`'s ctx: this invocation is the confirm-pass reapplication of `id`.
+    let mstats = stats.map(|stats| crate::stats::MRuleStatsCtx {
+        stats,
+        stratum,
+        id,
+        direction: crate::stats::Direction::Synthesis,
+    });
+    // Threaded INTO `synthesize_cached_traced` rather than applied after: it fires applied/not-applied events at its own internal gates and sets each output's `.trace`.
+    let node_parent = w.trace.unwrap_or(parent);
+    let mut outs = morph::synthesize_cached_traced_with_policy_and_role(
+        g,
+        id,
+        w,
+        &g.mrules[id.0 as usize],
+        cache,
+        mstats,
+        trace,
+        node_parent,
+        policy,
+        role,
+    );
+    if pg_fst::work::stopped() {
+        if let (Some(recorder), Some(cause)) = (trace.mode().recorder(), CutCause::active()) {
+            recorder.record_terminal(
+                w,
+                Decision::Cut {
+                    cause,
+                    stratum: w.stratum,
+                },
+            );
+        }
+        return Vec::new();
+    }
+    for o in &mut outs {
+        // C# `Word.MorphologicalRuleApplied` steps the index only while a rule is pending. A blocking output is a fresh seed already at -1, and stepping it to -2 made `is_word_valid` drop it (sillsdev/PanGloss#423). The non-head index steps for every compounding rule, as in C#.
+        if o.mrule_app_index >= 0 {
+            o.mrule_app_index -= 1;
+        }
+        if is_compound {
+            o.non_head_app_index -= 1;
+        }
+        if let Some(recorder) = trace.mode().recorder() {
+            o.trace = recorder.advance(w.trace);
+        }
+        if o.track_rules() {
+            o.extras
+                .fired_rules_mut()
+                .push(crate::extras::FiredRule::Morphological {
+                    rule: id,
+                    slot: None,
+                });
+        }
+    }
+    outs
+}

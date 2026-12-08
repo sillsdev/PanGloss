@@ -2,6 +2,8 @@
 
 #[path = "common/mod.rs"]
 mod common;
+#[path = "common/stratum_helpers.rs"]
+mod stratum_helpers;
 
 use common::load_alpha_grammar;
 use pg_featstruct::{FeatureStructBuilder, FeatureValue, SymbolBits};
@@ -14,15 +16,19 @@ use pg_grammar_model::model::{
     SimpleContext, SlotDef, StratumDef, StratumId, TableId, TemplateId, TemplateSlotZone, VarTable,
 };
 use pg_rules::cache::RuleCache;
+use pg_rules::stratum::phonological_stratum::{
+    synthesize_phonological_stratum_traced, PhonologyCascadeOutcome,
+};
+use pg_rules::stratum::synthesis_slots::synthesize_template;
 use pg_rules::stratum::{
-    analyze_last_stratum, analyze_stratum, analyze_stratum_filtered_ruled_traced_with_policy,
-    synthesize_phonological_stratum_traced, synthesize_stratum_traced, synthesize_template,
-    AnalyzerConfig, FinalTemplateAnalysisPolicy, PhonologyCascadeOutcome, WordBudget,
+    analyze_last_stratum, synthesize_stratum_traced_with_policy, AnalyzerConfig,
+    FinalTemplateAnalysisPolicy, FinalTemplateSynthesisPolicy, WordBudget,
 };
 use pg_rules::trace::{NoopSink, TraceHandle, TraceSink, TreeTraceSink};
 use pg_rules::{MorphRecord, Word};
 use pg_shape::{NodeKind, Shape, ShapeBuilder};
 use std::time::Duration;
+use stratum_helpers::{analysis_of, analysis_with, AnalysisOpts};
 
 // ---- shape / word builders (mirrors morph_gate.rs) -----------------------------------------
 
@@ -123,7 +129,7 @@ fn suffix_rule(g: &Grammar, morpheme: u32, seg: &str) -> MorphRuleDef {
     })
 }
 
-/// A suffix rule that also registers its allomorph in `g.allomorph_owners`, required for the cached `synthesize_stratum_traced` path (unlike `suffix_rule`, used only by the uncached entry points).
+/// A suffix rule that also registers its allomorph in `g.allomorph_owners`, required for the cached `synthesize_stratum_traced_with_policy` path (unlike `suffix_rule`, used only by the uncached entry points).
 fn push_cache_suffix_rule(g: &mut Grammar, morpheme: u32, seg: &str) -> MRuleId {
     let mrule_id = MRuleId(g.mrules.len() as u32);
     let allo_id = AllomorphId(g.allomorph_owners.len() as u32);
@@ -301,12 +307,14 @@ fn expected_surface(g: &Grammar, text: &str) -> Vec<Vec<Vec<u64>>> {
 fn ordinary_phonology_shapes(g: &Grammar, stratum: StratumId, input: Word) -> Vec<Vec<Vec<u64>>> {
     let cache = RuleCache::build(g);
     let budget = WordBudget::new(10_000);
-    let words = synthesize_stratum_traced(
+    let words = synthesize_stratum_traced_with_policy(
         g,
         stratum,
         input,
         &cache,
         &budget,
+        FinalTemplateSynthesisPolicy::default(),
+        None,
         None,
         &NoopSink,
         TraceHandle::DUMMY,
@@ -465,7 +473,7 @@ fn linear_stratum_unapplies_suffixes_in_reversed_order() {
     let s = push_stratum(&mut g, MorphRuleOrder::Linear, vec![a, b], vec![]);
 
     let input = word(&g, "apk", s);
-    let out = analyze_stratum(
+    let out = analysis_of(
         &g,
         s,
         input,
@@ -503,7 +511,7 @@ fn unordered_combination_reaches_root_linear_permutation_misses() {
 
     // UNORDERED: reaches the root "a".
     let (gu, su) = build(MorphRuleOrder::Unordered);
-    let out_u = analyze_stratum(
+    let out_u = analysis_of(
         &gu,
         su,
         word(&gu, "akp", su),
@@ -530,7 +538,7 @@ fn unordered_combination_reaches_root_linear_permutation_misses() {
 
     // LINEAR: same rules, but permutation-over-reversed cannot reach the root.
     let (gl, sl) = build(MorphRuleOrder::Linear);
-    let out_l = analyze_stratum(
+    let out_l = analysis_of(
         &gl,
         sl,
         word(&gl, "akp", sl),
@@ -600,7 +608,7 @@ fn template_stratum(slot0_optional: bool) -> (Grammar, StratumId) {
 fn optional_template_slot_yields_both_filled_and_skipped() {
     // ApplySlots descends from the last slot: mandatory slot 1 drops "k", then optional slot 0 both drops "p" (filled) and falls through unchanged (skipped).
     let (g, s) = template_stratum(true);
-    let out = analyze_stratum(
+    let out = analysis_of(
         &g,
         s,
         word(&g, "apk", s),
@@ -633,7 +641,7 @@ fn optional_template_slot_yields_both_filled_and_skipped() {
 #[test]
 fn all_optional_final_template_does_not_duplicate_the_unapplied_seed() {
     let (g, s) = template_stratum_with_optionality(true, true);
-    let out = analyze_stratum(
+    let out = analysis_of(
         &g,
         s,
         word(&g, "apk", s),
@@ -661,7 +669,7 @@ fn all_optional_final_template_does_not_duplicate_the_unapplied_seed() {
 fn mandatory_slot_suppresses_the_skipped_analysis() {
     // Same template with slot 0 made mandatory: the skip-fall-through is gone, so only the fully-unapplied "a" survives.
     let (g, s) = template_stratum(false);
-    let out = analyze_stratum(
+    let out = analysis_of(
         &g,
         s,
         word(&g, "apk", s),
@@ -746,7 +754,7 @@ fn final_template_after_ordinary_rule_is_pruned_only_when_policy_enforced() {
         }],
     });
     let s = push_stratum(&mut g, MorphRuleOrder::Unordered, vec![ordinary], vec![tid]);
-    let baseline = analyze_stratum(
+    let baseline = analysis_of(
         &g,
         s,
         word(&g, "pak", s),
@@ -768,7 +776,7 @@ fn final_template_after_ordinary_rule_is_pruned_only_when_policy_enforced() {
     assert!(baseline_histories.contains(&vec![template_rule, ordinary]));
 
     let disabled_stats = pg_rules::stats::StatsCollector::new(&g);
-    let disabled = analyze_stratum_filtered_ruled_traced_with_policy(
+    let disabled = analysis_with(
         &g,
         s,
         word(&g, "pak", s),
@@ -776,15 +784,13 @@ fn final_template_after_ordinary_rule_is_pruned_only_when_policy_enforced() {
             merge_equivalent: false,
             ..AnalyzerConfig::default()
         },
-        None,
-        None,
-        None,
         &WordBudget::new(usize::MAX),
-        &pg_rules::shared_values::SharedValues::default(),
-        FinalTemplateAnalysisPolicy::default(),
-        Some(&disabled_stats),
-        &NoopSink,
-        TraceHandle::DUMMY,
+        AnalysisOpts {
+            values: Some(&pg_rules::shared_values::SharedValues::default()),
+            policy: FinalTemplateAnalysisPolicy::default(),
+            stats: Some(&disabled_stats),
+            ..Default::default()
+        },
     );
     assert_eq!(
         disabled
@@ -830,7 +836,7 @@ fn final_template_after_ordinary_rule_is_pruned_only_when_policy_enforced() {
     }
 
     let stats = pg_rules::stats::StatsCollector::new(&g);
-    let enforced = analyze_stratum_filtered_ruled_traced_with_policy(
+    let enforced = analysis_with(
         &g,
         s,
         word(&g, "pak", s),
@@ -838,18 +844,16 @@ fn final_template_after_ordinary_rule_is_pruned_only_when_policy_enforced() {
             merge_equivalent: false,
             ..AnalyzerConfig::default()
         },
-        None,
-        None,
-        None,
         &WordBudget::new(usize::MAX),
-        &pg_rules::shared_values::SharedValues::default(),
-        FinalTemplateAnalysisPolicy {
-            enforce: true,
-            all_templates_final: true,
+        AnalysisOpts {
+            values: Some(&pg_rules::shared_values::SharedValues::default()),
+            policy: FinalTemplateAnalysisPolicy {
+                enforce: true,
+                all_templates_final: true,
+            },
+            stats: Some(&stats),
+            ..Default::default()
         },
-        Some(&stats),
-        &NoopSink,
-        TraceHandle::DUMMY,
     );
     let enforced_histories: Vec<Vec<MRuleId>> = enforced
         .words
@@ -861,7 +865,7 @@ fn final_template_after_ordinary_rule_is_pruned_only_when_policy_enforced() {
     let mut trace_input = word(&g, "pak", s);
     let trace_root = trace_sink.analyze_word(&trace_input);
     trace_input.trace = Some(trace_root);
-    let traced = analyze_stratum_filtered_ruled_traced_with_policy(
+    let traced = analysis_with(
         &g,
         s,
         trace_input,
@@ -869,18 +873,17 @@ fn final_template_after_ordinary_rule_is_pruned_only_when_policy_enforced() {
             merge_equivalent: false,
             ..AnalyzerConfig::default()
         },
-        None,
-        None,
-        None,
         &WordBudget::new(usize::MAX),
-        &pg_rules::shared_values::SharedValues::default(),
-        FinalTemplateAnalysisPolicy {
-            enforce: true,
-            all_templates_final: true,
+        AnalysisOpts {
+            values: Some(&pg_rules::shared_values::SharedValues::default()),
+            policy: FinalTemplateAnalysisPolicy {
+                enforce: true,
+                all_templates_final: true,
+            },
+            trace: Some(&trace_sink),
+            parent: Some(trace_root),
+            ..Default::default()
         },
-        None,
-        &trace_sink,
-        trace_root,
     );
     let traced_histories = traced
         .words
@@ -923,23 +926,20 @@ fn stratum_outputs_carry_the_final_template_state_out() {
     let ordinary_rule = suffix_rule(&g, 200, "p");
     let ordinary = push_mrule(&mut g, ordinary_rule);
     let s = push_stratum(&mut g, MorphRuleOrder::Linear, vec![ordinary], vec![]);
-    let out = analyze_stratum_filtered_ruled_traced_with_policy(
+    let out = analysis_with(
         &g,
         s,
         word(&g, "ap", s),
         &AnalyzerConfig::default(),
-        None,
-        None,
-        None,
         &WordBudget::new(usize::MAX),
-        &pg_rules::shared_values::SharedValues::default(),
-        FinalTemplateAnalysisPolicy {
-            enforce: true,
-            all_templates_final: false,
+        AnalysisOpts {
+            values: Some(&pg_rules::shared_values::SharedValues::default()),
+            policy: FinalTemplateAnalysisPolicy {
+                enforce: true,
+                all_templates_final: false,
+            },
+            ..Default::default()
         },
-        None,
-        &NoopSink,
-        TraceHandle::DUMMY,
     );
     // PORT-CORRESPONDENCE: `AnalysisStratumRule.Apply` no longer clears the state on its outputs; only a blocking stratum's entry does.
     for w in &out.words {
@@ -984,23 +984,20 @@ fn final_template_state_resets_only_on_entry_to_a_blocking_stratum() {
         merge_equivalent: false,
         ..AnalyzerConfig::default()
     };
-    let outer_result = analyze_stratum_filtered_ruled_traced_with_policy(
+    let outer_result = analysis_with(
         &g,
         outer,
         word(&g, "pak", outer),
         &cfg,
-        None,
-        None,
-        None,
         &WordBudget::new(usize::MAX),
-        &pg_rules::shared_values::SharedValues::default(),
-        FinalTemplateAnalysisPolicy {
-            enforce: true,
-            all_templates_final: false,
+        AnalysisOpts {
+            values: Some(&pg_rules::shared_values::SharedValues::default()),
+            policy: FinalTemplateAnalysisPolicy {
+                enforce: true,
+                all_templates_final: false,
+            },
+            ..Default::default()
         },
-        None,
-        &NoopSink,
-        TraceHandle::DUMMY,
     );
     let mut after_outer = outer_result
         .words
@@ -1018,23 +1015,20 @@ fn final_template_state_resets_only_on_entry_to_a_blocking_stratum() {
 
     // `inner` has no phonology and is not last, so it does not block: the outer rule's state prunes its final template.
     assert!(!g.is_blocking_stratum(inner, |_| true));
-    let non_blocking = analyze_stratum_filtered_ruled_traced_with_policy(
+    let non_blocking = analysis_with(
         &g,
         inner,
         after_outer.clone(),
         &cfg,
-        None,
-        None,
-        None,
         &WordBudget::new(usize::MAX),
-        &pg_rules::shared_values::SharedValues::default(),
-        FinalTemplateAnalysisPolicy {
-            enforce: true,
-            all_templates_final: true,
+        AnalysisOpts {
+            values: Some(&pg_rules::shared_values::SharedValues::default()),
+            policy: FinalTemplateAnalysisPolicy {
+                enforce: true,
+                all_templates_final: true,
+            },
+            ..Default::default()
         },
-        None,
-        &NoopSink,
-        TraceHandle::DUMMY,
     );
     assert!(!non_blocking.words.iter().any(|w| w
         .trail
@@ -1048,23 +1042,20 @@ fn final_template_state_resets_only_on_entry_to_a_blocking_stratum() {
     let noop = push_prule(&mut g, phonological_rewrite(p, p, None, &MprSet::EMPTY));
     g.strata[inner.0 as usize].prules = vec![noop];
     assert!(g.is_blocking_stratum(inner, |_| true));
-    let inner_result = analyze_stratum_filtered_ruled_traced_with_policy(
+    let inner_result = analysis_with(
         &g,
         inner,
         after_outer,
         &cfg,
-        None,
-        None,
-        None,
         &WordBudget::new(usize::MAX),
-        &pg_rules::shared_values::SharedValues::default(),
-        FinalTemplateAnalysisPolicy {
-            enforce: true,
-            all_templates_final: true,
+        AnalysisOpts {
+            values: Some(&pg_rules::shared_values::SharedValues::default()),
+            policy: FinalTemplateAnalysisPolicy {
+                enforce: true,
+                all_templates_final: true,
+            },
+            ..Default::default()
         },
-        None,
-        &NoopSink,
-        TraceHandle::DUMMY,
     );
     assert!(inner_result.words.iter().any(|w| {
         char_defs(&w.shape) == vec![cd(&g, "char_a")]
@@ -1124,20 +1115,17 @@ fn compounding_analysis_marks_non_template_before_final_template_selection() {
             })
             .collect::<Vec<_>>()
     };
-    let off = analyze_stratum_filtered_ruled_traced_with_policy(
+    let off = analysis_with(
         &g,
         s,
         word(&g, "pak", s),
         &cfg,
-        None,
-        None,
-        None,
         &WordBudget::new(usize::MAX),
-        &pg_rules::shared_values::SharedValues::default(),
-        FinalTemplateAnalysisPolicy::default(),
-        None,
-        &NoopSink,
-        TraceHandle::DUMMY,
+        AnalysisOpts {
+            values: Some(&pg_rules::shared_values::SharedValues::default()),
+            policy: FinalTemplateAnalysisPolicy::default(),
+            ..Default::default()
+        },
     );
     assert!(
         histories(&off.words).contains(&vec![compound, final_rule]),
@@ -1145,23 +1133,21 @@ fn compounding_analysis_marks_non_template_before_final_template_selection() {
     );
 
     let stats = pg_rules::stats::StatsCollector::new(&g);
-    let on = analyze_stratum_filtered_ruled_traced_with_policy(
+    let on = analysis_with(
         &g,
         s,
         word(&g, "pak", s),
         &cfg,
-        None,
-        None,
-        None,
         &WordBudget::new(usize::MAX),
-        &pg_rules::shared_values::SharedValues::default(),
-        FinalTemplateAnalysisPolicy {
-            enforce: true,
-            all_templates_final: true,
+        AnalysisOpts {
+            values: Some(&pg_rules::shared_values::SharedValues::default()),
+            policy: FinalTemplateAnalysisPolicy {
+                enforce: true,
+                all_templates_final: true,
+            },
+            stats: Some(&stats),
+            ..Default::default()
         },
-        Some(&stats),
-        &NoopSink,
-        TraceHandle::DUMMY,
     );
     assert!(!histories(&on.words).contains(&vec![compound, final_rule]));
     assert!(histories(&on.words).contains(&vec![final_rule, compound]));
@@ -1273,7 +1259,7 @@ fn sena_analysis_stratum_terminates_on_short_words() {
         }
         // Build with per-node lanes so feature matching is real.
         let input = word(&g, text, stratum);
-        let out = analyze_stratum(&g, stratum, input, &cfg, &WordBudget::new(1_200_000));
+        let out = analysis_of(&g, stratum, input, &cfg, &WordBudget::new(1_200_000));
         assert!(
             !out.words.is_empty(),
             "{text}: candidate set always contains at least the seed"
@@ -1311,7 +1297,7 @@ fn merge_equivalent_analyses_keeps_distinct_rule_histories_as_siblings() {
     };
 
     let input0 = word(&g, "agn", s0);
-    let out0 = analyze_stratum(&g, s0, input0, &cfg, &WordBudget::new(1_000_000));
+    let out0 = analysis_of(&g, s0, input0, &cfg, &WordBudget::new(1_000_000));
     assert!(!out0.capped);
     let ag_shape = vec![cd(&g, "char_a"), cd(&g, "char_g")];
     let ag_candidates: Vec<&Word> = out0
@@ -1369,7 +1355,7 @@ fn merge_equivalent_analyses_folds_same_rule_multiset_in_either_order_and_expand
 
     // Stratum 0: "pagn" -- unapplying P then S ("agn" -> "ag") and S then P ("pag" -> "ag") both reach "ag".
     let input0 = word(&g, "pagn", s0);
-    let out0 = analyze_stratum(&g, s0, input0, &cfg, &WordBudget::new(1_000_000));
+    let out0 = analysis_of(&g, s0, input0, &cfg, &WordBudget::new(1_000_000));
     assert!(!out0.capped);
     let ag_shape = vec![cd(&g, "char_a"), cd(&g, "char_g")];
     let ag_candidates: Vec<&Word> = out0
@@ -1419,7 +1405,7 @@ fn merge_equivalent_analyses_folds_same_rule_multiset_in_either_order_and_expand
     );
 
     // Stratum 1: feed the single canonical word in; the alternative rides along without descending as its own candidate.
-    let out1 = analyze_stratum(&g, s1, canonical, &cfg, &WordBudget::new(1_000_000));
+    let out1 = analysis_of(&g, s1, canonical, &cfg, &WordBudget::new(1_000_000));
     assert!(!out1.capped);
     let a_shape = vec![cd(&g, "char_a")];
     let final_word = out1
@@ -1482,7 +1468,7 @@ fn cascade_diamond_never_holds_more_live_words_than_distinct_outputs_plus_depth(
         ..AnalyzerConfig::default()
     };
     let input = word(&g, "pkagn", s0);
-    let out = analyze_stratum(&g, s0, input, &cfg, &WordBudget::new(10_000_000));
+    let out = analysis_of(&g, s0, input, &cfg, &WordBudget::new(10_000_000));
     assert!(!out.capped);
     let root_shape = vec![cd(&g, "char_a")];
     assert!(
@@ -1521,7 +1507,7 @@ fn merge_generalizes_canonical_syntactic_fs_over_folded_alternative() {
         ..AnalyzerConfig::default()
     };
     let input = word(&g, "pagn", s0);
-    let out = analyze_stratum(&g, s0, input, &cfg, &WordBudget::new(1_000_000));
+    let out = analysis_of(&g, s0, input, &cfg, &WordBudget::new(1_000_000));
     assert!(!out.capped);
     let ag_shape = vec![cd(&g, "char_a"), cd(&g, "char_g")];
     let canonical = out
@@ -1578,12 +1564,14 @@ fn synth_stratum_traced_pre_expired_deadline_times_out_and_cuts_the_walk_short()
 
     // Baseline: no deadline armed; establishes that this trail genuinely drives synthesis and records the uninterrupted output count N.
     let full_budget = WordBudget::new(usize::MAX);
-    let full = synthesize_stratum_traced(
+    let full = synthesize_stratum_traced_with_policy(
         &g,
         s,
         root.clone(),
         &cache,
         &full_budget,
+        FinalTemplateSynthesisPolicy::default(),
+        None,
         None,
         &NoopSink,
         TraceHandle::DUMMY,
@@ -1610,12 +1598,14 @@ fn synth_stratum_traced_pre_expired_deadline_times_out_and_cuts_the_walk_short()
 
     // Guard: an otherwise-identical call with an already-elapsed deadline; timed_out() == true proves synthesis itself consults the deadline.
     let expired_budget = WordBudget::new(usize::MAX).with_timeout(Some(Duration::ZERO));
-    let capped = synthesize_stratum_traced(
+    let capped = synthesize_stratum_traced_with_policy(
         &g,
         s,
         root,
         &cache,
         &expired_budget,
+        FinalTemplateSynthesisPolicy::default(),
+        None,
         None,
         &NoopSink,
         TraceHandle::DUMMY,
@@ -1624,7 +1614,7 @@ fn synth_stratum_traced_pre_expired_deadline_times_out_and_cuts_the_walk_short()
         expired_budget.timed_out(),
         "a pre-expired --word-timeout-ms deadline must be caught by synthesis's own \
          `budget.deadline_expired()` checks (synth_apply_mrules/synth_apply_templates/\
-         guided_template_apply/synth_slots_generic) -- pre-fix, `synthesize_stratum_traced` took no \
+         guided_template_apply/synth_slots_generic) -- pre-fix, `synthesize_stratum_traced_with_policy` took no \
          `&WordBudget` parameter at all and could not observe any deadline during synthesis"
     );
     assert!(
@@ -1666,12 +1656,14 @@ fn synthesis_optional_stem_paths_share_the_per_word_allowance() {
     stem.morphological_rule_unapplied(false, Some(rid));
 
     let budget = WordBudget::without_reserve(64);
-    let output = synthesize_stratum_traced(
+    let output = synthesize_stratum_traced_with_policy(
         &g,
         stratum,
         stem,
         &cache,
         &budget,
+        FinalTemplateSynthesisPolicy::default(),
+        None,
         None,
         &NoopSink,
         TraceHandle::DUMMY,

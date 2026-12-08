@@ -1,6 +1,14 @@
 use super::*;
+use crate::required_slots::RequiredSlotLookahead;
 use crate::stats::{PruneCounters, StatsCollector};
+use crate::stratum::AnalyzerConfig;
+use crate::stratum::FinalTemplateAnalysisPolicy;
+use crate::stratum::WordBudget;
+use crate::trace::TraceHandle;
+use crate::word::WordKey;
 use pg_featstruct::FeatureStruct;
+use pg_grammar_model::model::Grammar;
+use pg_grammar_model::model::StratumId;
 
 #[test]
 fn work_attribution_excludes_nested_scopes_and_failed_reservations() {

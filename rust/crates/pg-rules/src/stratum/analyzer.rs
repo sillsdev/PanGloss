@@ -1,0 +1,795 @@
+//! The stratum analysis walk: `StratumAnalyzer` and the stored analysis it builds.
+
+use super::alt_index::{dedup_alternative, AltKeys};
+use super::slot_trie::{fired_of, SlotTrie, TrieWalk};
+use crate::analysis_state_key::AnalysisStateKey;
+use crate::cache::RuleCache;
+use crate::canonical::Canonicals;
+use crate::cascade::Cascade;
+use crate::observations::Decision;
+use crate::required_slots::{RequiredSlotLookahead, RequiredSlotMaterial};
+use crate::shared_values::SharedValues;
+use crate::stats::{PRuleStatsCtx, StatsCollector};
+use crate::stratum::{admitted_mrule_flags, frontier_profile, slot_optional};
+use crate::stratum::{
+    AnalyzerConfig, FinalTemplateAnalysisPolicy, NonHeadRootFilter, RootGate, RuleFilter,
+    RuleInvocationRole, RuleRef, StoredStratumAnalysis, WordBudget,
+};
+use crate::trace::{TraceHandle, TraceSink};
+use crate::word::{estimate_word_bytes, Word};
+use crate::word_set::{fold_hash, PositionIndex};
+use crate::{metathesis, morph, rewrite};
+use pg_grammar_model::model::{
+    Grammar, MRuleId, MorphRuleDef, MorphRuleOrder, SlotDef, StratumId, TemplateId,
+};
+use rustc_hash::FxHashMap as HashMap;
+use std::cell::Cell;
+use std::rc::Rc;
+
+mod final_template_policy;
+mod required_slots;
+#[cfg(test)]
+mod shape_graph_tests;
+mod templates;
+
+use final_template_policy::analysis_state_after_mrule;
+
+/// Where `apply_mrules`/`apply_templates` push each produced word instead of returning an owned `Vec<Word>` for the caller to concatenate -- the fix for the multiplicative re-flattening `docs/research/live-frontier-memory-bound.md` measured (`push` is the stratum's own dedup fold; `remaining`, when set, is `AnalyzerConfig::max_unapplications`'s live budget).
+struct WordSink<'x> {
+    push: &'x mut dyn FnMut(Word),
+    remaining: Option<&'x Cell<usize>>,
+}
+
+impl WordSink<'_> {
+    /// Once the output cap is reached, further pushes are refused; the descent keeps recursing but stops growing the output.
+    fn done(&self) -> bool {
+        self.remaining.is_some_and(|r| r.get() == 0)
+    }
+
+    fn push(&mut self, w: Word) {
+        if !self.done() {
+            (self.push)(w);
+        }
+    }
+}
+
+/// The stratum orchestrator. Borrows the caller's `WordBudget` rather than owning its own work counter.
+pub(super) struct StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
+    g: &'g Grammar,
+    stratum_id: StratumId,
+    stratum: &'g pg_grammar_model::model::StratumDef,
+    order: MorphRuleOrder,
+    /// The stratum's morphological rules reversed; the cascade indexes this list, so the closure maps `i -> reversed[i]` to record the correct `MRuleId`.
+    reversed_mrules: Vec<MRuleId>,
+    cfg: AnalyzerConfig,
+    budget: &'b WordBudget,
+    /// The parse's shared shapes and syntactic feature structures; every word this stratum produces points into it.
+    values: &'b SharedValues,
+    /// The non-head lexicon filter, or `None` for unfiltered. See `NonHeadRootFilter`.
+    non_head_root_filter: Option<NonHeadRootFilter<'f>>,
+    /// The mrule/template selector, or `None` to admit every rule. See `RuleFilter`.
+    rule_filter: Option<RuleFilter<'r>>,
+    /// Per `MRuleId`, whether the selector admits it, decided once at construction; `None` when no selector restricts the parse.
+    admitted_mrules: Option<Vec<bool>>,
+    /// The compile-once FST cache; `None` recompiles per call. See `analyze_last_stratum` for why the fallback is still needed.
+    cache: Option<&'c RuleCache>,
+    /// The gated `--stats` collector, or `None` when stats collection is off; see `crate::stats`.
+    stats: Option<&'b StatsCollector>,
+    /// Caller-decided final-template prune policy for this stratum.
+    policy: FinalTemplateAnalysisPolicy,
+    /// The analysis-side trace sink; the analysis entry point passes whatever sink its caller holds.
+    trace: &'t dyn TraceSink,
+    trace_mode: crate::trace::TraceMode<'t>,
+    /// The ambient trace cursor; call sites resolve `word.trace.unwrap_or(parent)` so successful (un)applications nest under the deepest event on that branch.
+    parent: TraceHandle,
+    /// The stratum's templates' reversed slot sequences, built on the first untraced battery.
+    slot_trie: std::cell::OnceCell<SlotTrie>,
+    /// The look-ahead tables when there is no `RuleCache` to hold them.
+    fallback_material: std::cell::OnceCell<Vec<RequiredSlotMaterial>>,
+}
+
+impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(
+        g: &'g Grammar,
+        stratum_id: StratumId,
+        cfg: AnalyzerConfig,
+        non_head_root_filter: Option<NonHeadRootFilter<'f>>,
+        rule_filter: Option<RuleFilter<'r>>,
+        cache: Option<&'c RuleCache>,
+        budget: &'b WordBudget,
+        values: &'b SharedValues,
+        policy: FinalTemplateAnalysisPolicy,
+        stats: Option<&'b StatsCollector>,
+        trace: &'t dyn TraceSink,
+        parent: TraceHandle,
+    ) -> Self {
+        let stratum = &g.strata[stratum_id.0 as usize];
+        let admitted_mrules = admitted_mrule_flags(g, rule_filter);
+        // A selector-excluded rule is neither attempted nor charged by the cascade.
+        let reversed_mrules: Vec<MRuleId> = stratum
+            .mrules
+            .iter()
+            .rev()
+            .copied()
+            .filter(|id| admitted_mrules.as_ref().is_none_or(|a| a[id.0 as usize]))
+            .collect();
+        StratumAnalyzer {
+            g,
+            stratum_id,
+            stratum,
+            order: stratum.mrule_order,
+            reversed_mrules,
+            cfg,
+            budget,
+            values,
+            non_head_root_filter,
+            rule_filter,
+            admitted_mrules,
+            cache,
+            stats,
+            policy,
+            trace,
+            trace_mode: trace.mode(),
+            parent,
+            slot_trie: std::cell::OnceCell::new(),
+            fallback_material: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// Rule admission — `true` when no filter was supplied, matching C#'s `rule => true` default.
+    #[inline]
+    fn rule_admitted(&self, r: RuleRef) -> bool {
+        match (r, &self.admitted_mrules) {
+            (RuleRef::MRule(id), Some(admitted)) => admitted[id.0 as usize],
+            _ => self.rule_filter.is_none_or(|f| f(r)),
+        }
+    }
+
+    /// True when the selector excludes every rule of a non-empty `slot`, so its batch can produce nothing.
+    fn slot_fully_excluded(&self, slot: &SlotDef) -> bool {
+        !slot.rules.is_empty()
+            && self
+                .admitted_mrules
+                .as_ref()
+                .is_some_and(|a| !slot.rules.iter().any(|id| a[id.0 as usize]))
+    }
+
+    /// The order-independent state key for `w` (`AnalyzerConfig::merge_equivalent`'s fold key), with each rule's count saturated at its `max_apps` -- the only reader compares `count >= max_apps`, so counts above it are behaviorally identical (C# does not saturate, `AnalysisStateKey.cs:14-34` -- deliberate divergence).
+    fn state_key(&self, w: &Word) -> AnalysisStateKey {
+        crate::analysis_state_key::key_of(w, &|id| self.max_apps(id))
+    }
+
+    fn max_apps(&self, id: MRuleId) -> u32 {
+        u32::from(self.g.mrules[id.0 as usize].max_apps())
+    }
+
+    /// True once the shared budget is exhausted; delegates to the shared `WordBudget`.
+    fn over_budget(&self) -> bool {
+        self.budget.over_budget()
+    }
+
+    /// Record `w` as abandoned by the ceiling that stopped the search, so a cut path is never silent.
+    fn cut(&self, w: &Word) {
+        if let (Some(recorder), Some(cause)) = (self.trace_mode.recorder(), self.budget.cut_cause())
+        {
+            recorder.record_terminal(
+                w,
+                Decision::Cut {
+                    cause,
+                    stratum: w.stratum,
+                },
+            );
+        }
+    }
+
+    fn tick(&self) -> bool {
+        self.budget.tick()
+    }
+
+    fn edge_candidates<'a>(
+        &'a self,
+        w: &Word,
+        mut rules: impl Iterator<Item = MRuleId>,
+    ) -> Option<crate::morph::edge_index::EdgeCandidates<'a>> {
+        if self.trace_mode.is_tree() || self.over_budget() {
+            return None;
+        }
+        let candidates = self
+            .cache?
+            .edge_candidates(self.g, self.stratum.table, &w.shape)?;
+        rules.any(|id| candidates.rejects(id)).then_some(candidates)
+    }
+
+    /// Unapply a single morphological rule and record the bookkeeping on every output; `morph::analyze` stays semantics-pure.
+    fn apply_one_mrule(
+        &self,
+        id: MRuleId,
+        w: &Word,
+        role: RuleInvocationRole,
+        candidates: Option<&crate::morph::edge_index::EdgeCandidates<'_>>,
+    ) -> Vec<Word> {
+        if !crate::branch_census::enabled() {
+            return self.apply_one_mrule_uncounted(id, w, role, candidates);
+        }
+        let parent = crate::branch_census::node(w);
+        let may_compound = (w.non_heads().len() as u32 + 1) < self.cfg.max_stem_count
+            && self.g.strata[..=self.stratum_id.0 as usize]
+                .iter()
+                .any(|st| {
+                    st.mrules.iter().any(|m| {
+                        matches!(self.g.mrules[m.0 as usize], MorphRuleDef::Compounding(_))
+                    })
+                });
+        if may_compound {
+            crate::branch_census::mark_may_compound(parent);
+        }
+        let work0 = self.budget.work_steps();
+        let t0 = web_time::Instant::now();
+        let outs = self.apply_one_mrule_uncounted(id, w, role, candidates);
+        crate::branch_census::charge_analysis(
+            parent,
+            (self.budget.work_steps() - work0) as u64,
+            t0.elapsed().as_nanos() as u64,
+        );
+        for o in &outs {
+            crate::branch_census::edge(parent, crate::branch_census::node(o));
+        }
+        outs
+    }
+
+    fn apply_one_mrule_uncounted(
+        &self,
+        id: MRuleId,
+        w: &Word,
+        role: RuleInvocationRole,
+        candidates: Option<&crate::morph::edge_index::EdgeCandidates<'_>>,
+    ) -> Vec<Word> {
+        // Checked before the budget tick: a rejected-by-gate rule was never attempted.
+        if !self.rule_admitted(RuleRef::MRule(id)) {
+            return Vec::new();
+        }
+        if self.over_budget() {
+            self.cut(w);
+            return Vec::new();
+        }
+        let rule = &self.g.mrules[id.0 as usize];
+        // Depth gate; see `AnalyzerConfig::max_stem_count`. Outside `tick()`, same reason as the gate above.
+        if matches!(rule, MorphRuleDef::Compounding(_))
+            && w.non_heads().len() as u32 + 1 >= self.cfg.max_stem_count
+        {
+            return Vec::new();
+        }
+        // Once unapplied on `w`'s trail `max_apps` times, skipped for this candidate; outside `tick()`.
+        if w.trail.count_of(id) >= u32::from(rule.max_apps()) {
+            return Vec::new();
+        }
+        // Synthesis rejects this pair at the outer rule's feature gate for every root (pair_gate.rs).
+        if let (Some(cache), MorphRuleDef::AffixProcess(_)) = (self.cache, rule) {
+            if let Some(dead) = cache.mpr_dead_pairs() {
+                if let Some((Some(outer), _)) = w.trail.slots_rev().next() {
+                    if dead.is_dead(outer, id) {
+                        return Vec::new();
+                    }
+                }
+            }
+        }
+        if let (Some(candidates), MorphRuleDef::AffixProcess(affix)) = (candidates, rule) {
+            let syn_admitted = morph::ana_syn_gate(
+                self.g,
+                affix.required_syn_fs,
+                affix.out_syn_fs,
+                w,
+                self.stats.map(|stats| crate::stats::MRuleStatsCtx {
+                    stats,
+                    stratum: self.stratum_id,
+                    id,
+                    direction: crate::stats::Direction::Analysis,
+                }),
+            );
+            if syn_admitted && candidates.rejects(id) {
+                if candidates.charge_needed() {
+                    let _owner = self.stats.map(|stats| {
+                        stats.time_enter(
+                            crate::stats::ObjectKind::MorphRule,
+                            self.stratum_id,
+                            id.0,
+                            crate::stats::ALLOMORPH_NONE,
+                            crate::stats::Direction::Analysis,
+                        )
+                    });
+                    pg_fst::work::consume();
+                }
+                return Vec::new();
+            }
+        }
+        let _obj_time = self.stats.map(|stats| {
+            stats.time_enter(
+                crate::stats::ObjectKind::MorphRule,
+                self.stratum_id,
+                id.0,
+                crate::stats::ALLOMORPH_NONE,
+                crate::stats::Direction::Analysis,
+            )
+        });
+        if !self.tick() {
+            self.cut(w);
+            return Vec::new();
+        }
+        // `morph`'s allomorph loops record attempts/work/outputs themselves now; see `crate::stats::MRuleStatsCtx`.
+        let mstats = self.stats.map(|stats| crate::stats::MRuleStatsCtx {
+            stats,
+            stratum: self.stratum_id,
+            id,
+            direction: crate::stats::Direction::Analysis,
+        });
+        // Threaded into `morph::ana_compound` rather than post-filtering: root-allomorph resolution must join `ana_compound_subrule`'s own per-subrule dedup scope.
+        let node_parent = w.trace.unwrap_or(self.parent);
+        let mut outs = match (rule, self.non_head_root_filter) {
+            (MorphRuleDef::Compounding(_), Some(filter)) => match self.cache {
+                Some(cache) => morph::analyze_cached_with_root_filter_traced(
+                    self.g,
+                    id,
+                    w,
+                    rule,
+                    cache,
+                    filter,
+                    mstats,
+                    self.trace,
+                    node_parent,
+                    self.cfg.prune_disagreeing_copies,
+                    Some(self.budget.shape_graph()),
+                ),
+                None => morph::analyze_with_root_filter_stats(
+                    self.g,
+                    w,
+                    rule,
+                    filter,
+                    mstats,
+                    self.cfg.prune_disagreeing_copies,
+                ),
+            },
+            _ => match self.cache {
+                Some(cache) => morph::analyze_cached_traced(
+                    self.g,
+                    id,
+                    w,
+                    rule,
+                    cache,
+                    mstats,
+                    self.trace,
+                    node_parent,
+                    self.cfg.prune_disagreeing_copies,
+                    Some(self.budget.shape_graph()),
+                ),
+                None => {
+                    morph::analyze_stats(self.g, w, rule, mstats, self.cfg.prune_disagreeing_copies)
+                }
+            },
+        };
+        drop(_obj_time);
+        if pg_fst::work::stopped() {
+            self.cut(w);
+            return Vec::new();
+        }
+        // PORT-CORRESPONDENCE: `AnalysisAffixProcessRule` leaves `FinalTemplateState` alone for a clitic rule, in a template slot or not.
+        let keeps_template_state =
+            matches!(rule, MorphRuleDef::AffixProcess(def) if self.g.affix_rule_is_clitic(def));
+        for o in &mut outs {
+            let selected = if matches!(rule, MorphRuleDef::AffixProcess(_)) {
+                Some(
+                    o.analysis_allomorph
+                        .take()
+                        .expect("affix analysis did not record its allomorph"),
+                )
+            } else {
+                o.analysis_allomorph = None;
+                None
+            };
+            self.values.share(o);
+            // Analysis always records the known rule; the null case only arises from generation seeding a bare non-head directly.
+            o.trail.push(Some(id), selected);
+            o.mrule_app_index = o.trail.len() as i32 - 1;
+            // `morph::ana_compound` already pushed the split-off non-head; this pairs that push with the index bump.
+            o.non_head_app_index = o.non_heads().len() as i32 - 1;
+            if self.policy.enforce && !keeps_template_state {
+                o.flags.final_template_state = analysis_state_after_mrule(
+                    role,
+                    matches!(rule, MorphRuleDef::Realizational(_)),
+                );
+            }
+            if let Some(recorder) = self.trace_mode.recorder() {
+                o.trace = recorder.advance(w.trace);
+            }
+        }
+        outs
+    }
+
+    /// The mrule cascade over the reversed rule list: permutation for `Linear`, combination for `Unordered`, deduped by full word key.
+    fn run_mrule_cascade(&self, input: &Word) -> crate::cascade::CascadeOutput<Word> {
+        let prepare = |w: &Word, start: usize, applied: Option<&[bool]>| {
+            self.edge_candidates(
+                w,
+                self.reversed_mrules
+                    .iter()
+                    .enumerate()
+                    .skip(start)
+                    .filter(|(i, _)| applied.is_none_or(|a| !a[*i]))
+                    .map(|(_, &id)| id),
+            )
+        };
+        let apply_rule =
+            |i: usize,
+             w: &Word,
+             candidates: &Option<crate::morph::edge_index::EdgeCandidates<'_>>| {
+                self.apply_one_mrule(
+                    self.reversed_mrules[i],
+                    w,
+                    RuleInvocationRole::Ordinary,
+                    candidates.as_ref(),
+                )
+            };
+        let key = |w: &Word| w.dedup_key();
+        let casc = Cascade::new(true, usize::MAX).with_rule_work_owner(
+            self.stats,
+            self.stratum_id,
+            &self.reversed_mrules,
+            crate::stats::Direction::Analysis,
+        );
+        let n = self.reversed_mrules.len();
+        let out = match self.order {
+            MorphRuleOrder::Linear => {
+                casc.permutation_prepared(n, input.clone(), &prepare, &apply_rule, &key)
+            }
+            MorphRuleOrder::Unordered => {
+                casc.combination_prepared(n, input.clone(), &prepare, &apply_rule, &key)
+            }
+        };
+        if frontier_profile::enabled() {
+            frontier_profile::record_raw_cascade(
+                out.words.len(),
+                crate::word::estimate_words_bytes(&out.words),
+            );
+        }
+        out
+    }
+
+    /// Run the mrule cascade, then per stratum order interleave templates, streaming each output into `sink` (see `WordSink`) rather than returning an owned subtree.
+    fn apply_mrules(&self, input: &Word, sink: &mut WordSink<'_>) {
+        if self.over_budget() {
+            self.cut(input);
+            return;
+        }
+        if sink.done() {
+            return;
+        }
+        let _depth = frontier_profile::enabled().then(frontier_profile::DepthGuard::enter);
+        // `.Distinct(...)` in C# is redundant here — the cascade already deduped by key.
+        let cascade = self.run_mrule_cascade(input);
+        let _memory = cascade.memory;
+        for w in cascade.words {
+            if self.budget.word_capped() {
+                self.cut(&w);
+                break;
+            }
+            if sink.done() {
+                break;
+            }
+            match self.order {
+                MorphRuleOrder::Linear => sink.push(w),
+                MorphRuleOrder::Unordered => {
+                    self.apply_templates(&w, &mut *sink);
+                    sink.push(w);
+                }
+            }
+        }
+    }
+
+    /// Port of `AnalysisStratumRule.Apply`.
+    // map_entry: saving one hash here would restructure the dedup block this port mirrors statement for statement.
+    #[allow(clippy::map_entry)]
+    pub(super) fn analyze(
+        &self,
+        mut input: Word,
+        root_gate: Option<RootGate>,
+    ) -> StoredStratumAnalysis {
+        let census = crate::branch_census::enabled();
+        let received = census.then(|| crate::branch_census::node(&input));
+        // Fires against the word exactly as received, before the clone below; the resolved parent is reused for the matching end-event calls.
+        let node_parent = input.trace.unwrap_or(self.parent);
+        if self.trace_mode.is_tree() {
+            self.trace
+                .begin_unapply_stratum(node_parent, self.stratum_id, &input);
+        }
+
+        // Records the incoming word as `Source` so `expand_alternatives` can later walk the per-stratum spine.
+        let source = Rc::new(input.clone());
+        input.stratum = self.stratum_id;
+        // PORT-CORRESPONDENCE: `AnalysisStratumRule.Apply` clears the template state only on a blocking stratum; it crosses any other.
+        if self
+            .g
+            .is_blocking_stratum(self.stratum_id, |s| self.rule_admitted(RuleRef::Stratum(s)))
+        {
+            input.flags.final_template_state = crate::word::FinalTemplateState::None;
+        }
+        input.source = Some(source.clone());
+        input.alternatives.clear();
+
+        // A linear cascade over the prules reversed, applied in place with no per-prule cursor advance (a deliberately coarser trace depth).
+        for &pid in self.stratum.prules.iter().rev() {
+            if !self.budget.analysis_unit() {
+                self.cut(&input);
+                break;
+            }
+            let prule_stats = self.stats.map(|stats| PRuleStatsCtx {
+                stats,
+                stratum: self.stratum_id,
+                id: pid,
+                direction: crate::stats::Direction::Analysis,
+            });
+            let _phon_time = prule_stats.map(PRuleStatsCtx::time);
+            let result = match &self.g.prules[pid.0 as usize] {
+                pg_grammar_model::model::PhonRuleDef::Rewrite(r) => {
+                    let rewritten = match self.cache {
+                        Some(cache) => rewrite::analyze_cached_traced(
+                            self.g,
+                            pid,
+                            r,
+                            &input.shape,
+                            cache,
+                            prule_stats,
+                            self.trace,
+                            self.parent,
+                            self.cfg.remove_redundant_deletion_unapplications,
+                        ),
+                        None => rewrite::analyze_traced(
+                            self.g,
+                            pid,
+                            r,
+                            &input.shape,
+                            prule_stats,
+                            self.trace,
+                            self.parent,
+                            self.cfg.remove_redundant_deletion_unapplications,
+                        ),
+                    };
+                    if let Some(recorder) = self.trace_mode.recorder() {
+                        if rewritten.is_empty() {
+                            if self.budget.search_stopped() {
+                                self.cut(&input);
+                            } else {
+                                recorder.record_at(
+                                    &input,
+                                    Decision::RewriteNoOutput {
+                                        rule: pid,
+                                        analysis: true,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    rewritten
+                }
+                pg_grammar_model::model::PhonRuleDef::Metathesis(r) => {
+                    // `rewrite` records its own counters; `metathesis` takes no stats context.
+                    if let Some(ctx) = prule_stats {
+                        ctx.record_attempt(input.shape.len() as u64);
+                    }
+                    let out = match self.cache {
+                        Some(cache) => metathesis::analyze_cached_traced(
+                            pid,
+                            r,
+                            &input.shape,
+                            cache.prule_metathesis(pid),
+                            self.trace,
+                            self.parent,
+                        ),
+                        None => metathesis::analyze_traced(
+                            self.g,
+                            pid,
+                            r,
+                            &input.shape,
+                            self.trace,
+                            self.parent,
+                        ),
+                    };
+                    if let Some(ctx) = prule_stats {
+                        ctx.record_outcome(out.len() as u64);
+                    }
+                    out
+                }
+            };
+            let applied = !result.is_empty();
+            drop(_phon_time);
+            if applied && self.stats.is_some() {
+                input
+                    .applied_phonological_rules_mut()
+                    .push((self.stratum_id, pid));
+            }
+            if let Some(s) = result.into_iter().next() {
+                input.shape = s;
+                if let Some(recorder) = self.trace_mode.recorder() {
+                    input.trace = recorder.advance(input.trace);
+                }
+            }
+        }
+        self.values.share(&mut input);
+
+        // The first end-event, for `input` itself, placed before any nested template/mrule event since C#'s lazy evaluation reaches it first there and this port is eager.
+        if self.trace_mode.is_tree() {
+            self.trace
+                .end_unapply_stratum(node_parent, self.stratum_id, &input);
+        }
+
+        // The visited set: analysis state -> canonical word index, held as positions in `words` and compared exactly against the canonical itself (`AnalysisStateKey::matches_word`), so no canonical's key is stored. The seed's state is deliberately not registered (AnalysisStratumRule.cs never seeds `wordCache` from `input`).
+        let mut state_words = PositionIndex::default();
+        // The output words, each stored as its difference from `input`, with the `WordKey` index an identity-fallback fold (below) finds its canonical by.
+        let mut words = Canonicals::of_base(input.clone());
+        // This call's own running byte total, the `record_live_bytes` companion to `words.len()`.
+        let live_bytes = Cell::new(estimate_word_bytes(&input) as u64);
+        // Per-canonical dedup state for `dedup_alternative`, below.
+        let mut alt_keys: AltKeys = HashMap::default();
+        if let Some(received) = received {
+            crate::branch_census::edge(received, crate::branch_census::node(&input));
+        }
+        // Only the merge keeps alternatives, so without it there is nothing to drop.
+        let root_gate = root_gate.filter(|_| self.cfg.merge_equivalent);
+        // What the gate said of each word it was asked about, by the word's position; grown only when the gate is asked.
+        let mut rooted: Vec<Option<bool>> = Vec::new();
+        // An arrival that folds into canonical `idx` is kept as an alternative unless the gate, once the output is large enough to ask it, finds the canonical rootless.
+        let keeps_alternatives =
+            |rooted: &mut Vec<Option<bool>>, words: &Canonicals, idx: usize| {
+                root_gate.is_none_or(|gate| {
+                    if words.len() < gate.from_words {
+                        return true;
+                    }
+                    if rooted.len() < words.len() {
+                        rooted.resize(words.len(), None);
+                    }
+                    *rooted[idx].get_or_insert_with(|| (gate.has_root)(&words.word(idx)))
+                })
+            };
+        words.push_new(&input.dedup_key(), input.clone());
+        if self.budget.word_capped() {
+            self.cut(&input);
+            return StoredStratumAnalysis {
+                words,
+                capped: true,
+            };
+        }
+
+        // A live count-down on candidates beyond the seed, unset by default -- a plain stop past the cap, no exception.
+        let remaining =
+            (self.cfg.max_unapplications > 0).then(|| Cell::new(self.cfg.max_unapplications));
+        // The stratum's own dedup fold, now also the sink `apply_templates`/`apply_mrules` stream into directly -- the one durable accumulator this stratum call ever holds (`docs/research/live-frontier-memory-bound.md`).
+        let mut fold = |mut w: Word| {
+            if self.budget.word_capped() {
+                self.cut(&w);
+                return;
+            }
+            let pre_fold = census.then(|| crate::branch_census::node(&w));
+            w.source = Some(source.clone());
+            let dedup_key = w.dedup_key();
+            if let Some(pre_fold) = pre_fold {
+                crate::branch_census::edge(pre_fold, crate::branch_census::node(&w));
+            }
+            let state_key = self.cfg.merge_equivalent.then(|| {
+                use std::hash::BuildHasher;
+                let key = self.state_key(&w);
+                let hash = fold_hash(rustc_hash::FxBuildHasher.hash_one(&key));
+                (key, hash)
+            });
+            if let Some((state_key, state_hash)) = &state_key {
+                let state_canonical = state_words.find(*state_hash, |at| {
+                    // A canonical's own syntactic features are widened once alternatives arrive; the features its key was taken with are the ones `alt_keys` froze at the first arrival.
+                    let keyed_syn_fs = alt_keys
+                        .get(&at)
+                        .map_or(words.syn_fs(at), |seen| &seen.canonical_syn_fs);
+                    state_key.matches_fields(&words.key_fields(at), keyed_syn_fs, &|id| {
+                        self.max_apps(id)
+                    })
+                });
+                let canonical = state_canonical.or_else(|| words.position(&dedup_key));
+                if let (true, Some(idx)) = (census, canonical) {
+                    crate::branch_census::alias(
+                        crate::branch_census::node(&words.word(idx)),
+                        crate::branch_census::node(&w),
+                    );
+                }
+                if let Some(idx) = state_canonical {
+                    if !keeps_alternatives(&mut rooted, &words, idx) {
+                        if let Some(recorder) = self.trace_mode.recorder() {
+                            recorder.record_at(&w, Decision::RootNotViable { stratum: w.stratum });
+                        }
+                        return;
+                    }
+                    if let Some(w) = dedup_alternative(
+                        &mut words,
+                        &mut alt_keys,
+                        idx,
+                        &dedup_key,
+                        w,
+                        &|f| self.g.syn_features.mask(f),
+                        self.trace_mode.recorder(),
+                    ) {
+                        words.fold_alternative(idx, w);
+                        let stored = words.alternatives(idx).iter().next_back();
+                        live_bytes.set(
+                            live_bytes.get() + stored.map_or(0, |alt| alt.estimated_bytes()) as u64,
+                        );
+                    }
+                    return;
+                }
+                // `WordKey` ignores syntactic FS, so a distinct state key can still collide here; fold rather than let output dedup drop it silently.
+                if let Some(idx) = words.position(&dedup_key) {
+                    if !keeps_alternatives(&mut rooted, &words, idx) {
+                        if let Some(recorder) = self.trace_mode.recorder() {
+                            recorder.record_at(&w, Decision::RootNotViable { stratum: w.stratum });
+                        }
+                        return;
+                    }
+                    if let Some(w) = dedup_alternative(
+                        &mut words,
+                        &mut alt_keys,
+                        idx,
+                        &dedup_key,
+                        w,
+                        &|f| self.g.syn_features.mask(f),
+                        self.trace_mode.recorder(),
+                    ) {
+                        words.fold_alternative(idx, w);
+                        let stored = words.alternatives(idx).iter().next_back();
+                        live_bytes.set(
+                            live_bytes.get() + stored.map_or(0, |alt| alt.estimated_bytes()) as u64,
+                        );
+                    }
+                    return;
+                }
+            }
+            // The second end-event, once per surviving candidate; must NOT be gated on the `output_keys` insert below, since a key-duplicate still fires it.
+            if self.trace_mode.is_tree() {
+                let w_parent = w.trace.unwrap_or(node_parent);
+                self.trace
+                    .end_unapply_stratum(w_parent, self.stratum_id, &w);
+            }
+            if let Some(idx) = words.position(&dedup_key) {
+                if let Some(recorder) = self.trace_mode.recorder() {
+                    recorder.merged(&w, words.trace_at(idx), true);
+                }
+            } else {
+                // Registered only once the word is certain to reach the output, so a rejected word never becomes a canonical.
+                if let Some((_, state_hash)) = state_key {
+                    state_words.insert(state_hash, words.len());
+                }
+                live_bytes.set(live_bytes.get() + estimate_word_bytes(&w) as u64);
+                words.push_new(&dedup_key, w);
+                if let Some(r) = &remaining {
+                    r.set(r.get().saturating_sub(1));
+                }
+            }
+            // The durable accumulator's size plus the live recursion depth: everything this stratum call can hold at once, now that no level returns an owned subtree (`docs/research/live-frontier-memory-bound.md`).
+            if frontier_profile::enabled() {
+                frontier_profile::record_live_words(
+                    words.len() as u64 + frontier_profile::current_depth(),
+                );
+                frontier_profile::record_live_bytes(live_bytes.get());
+            }
+        };
+        let mut sink = WordSink {
+            push: &mut fold,
+            remaining: remaining.as_ref(),
+        };
+        self.apply_templates(&input, &mut sink);
+        self.apply_mrules(&input, &mut sink);
+
+        // `HC_WORD_STATS=1`: attribute this stratum pass's `words` to their own fields (docs/research/word-memory-trace.md).
+        if crate::word_stats::enabled() {
+            crate::word_stats::record_live_words(&words.words().collect::<Vec<_>>());
+        }
+
+        StoredStratumAnalysis {
+            words,
+            capped: self.budget.capped(),
+        }
+    }
+}

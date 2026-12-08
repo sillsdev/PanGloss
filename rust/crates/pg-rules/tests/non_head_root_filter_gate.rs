@@ -2,6 +2,8 @@
 
 #[path = "common/mod.rs"]
 mod common;
+#[path = "common/stratum_helpers.rs"]
+mod stratum_helpers;
 
 use common::load_alpha_grammar;
 use pg_featstruct::{FeatId, FeatureStructBuilder, FeatureValue, FsId, SymbolBits};
@@ -12,11 +14,10 @@ use pg_grammar_model::model::{
     PartRef, Pattern, PatternNode, RootAllomorphDef, SegmentedText, SimpleContext, StratumDef,
     StratumId, TableId, VarTable,
 };
-use pg_rules::stratum::{
-    analyze_stratum, analyze_stratum_filtered, AnalyzerConfig, NonHeadRootFilter, WordBudget,
-};
+use pg_rules::stratum::{AnalyzerConfig, NonHeadRootFilter, WordBudget};
 use pg_rules::Word;
 use pg_shape::{NodeKind, Shape, ShapeBuilder};
+use stratum_helpers::{analysis_of, analysis_with, AnalysisOpts};
 
 // ---- shape / grammar plumbing (mirrors morph_gate.rs / stratum_gate.rs) -------------------------
 
@@ -214,14 +215,17 @@ fn split_survives_when_non_head_is_a_lexicon_root() {
     let filter: NonHeadRootFilter = &filter_lookup;
 
     let cache = pg_rules::cache::RuleCache::build(&g);
-    let out = analyze_stratum_filtered(
+    let out = analysis_with(
         &g,
         s,
         word(&g, "apaka", s),
         &AnalyzerConfig::default(),
-        Some(filter),
-        Some(&cache),
         &WordBudget::new(usize::MAX),
+        AnalysisOpts {
+            non_head_root_filter: Some(filter),
+            cache: Some(&cache),
+            ..Default::default()
+        },
     );
     assert!(!out.capped);
     assert!(
@@ -243,14 +247,17 @@ fn split_dropped_when_non_head_is_not_a_root() {
     let filter: NonHeadRootFilter = &filter_lookup;
 
     let cache = pg_rules::cache::RuleCache::build(&g);
-    let out = analyze_stratum_filtered(
+    let out = analysis_with(
         &g,
         s,
         word(&g, "apaka", s),
         &AnalyzerConfig::default(),
-        Some(filter),
-        Some(&cache),
         &WordBudget::new(usize::MAX),
+        AnalysisOpts {
+            non_head_root_filter: Some(filter),
+            cache: Some(&cache),
+            ..Default::default()
+        },
     );
     assert!(!out.capped);
     assert!(
@@ -286,14 +293,17 @@ fn split_dropped_when_root_found_but_mpr_restriction_unsatisfied() {
     let filter: NonHeadRootFilter = &filter_lookup;
 
     let cache = pg_rules::cache::RuleCache::build(&g);
-    let out = analyze_stratum_filtered(
+    let out = analysis_with(
         &g,
         s,
         word(&g, "apaka", s),
         &AnalyzerConfig::default(),
-        Some(filter),
-        Some(&cache),
         &WordBudget::new(usize::MAX),
+        AnalysisOpts {
+            non_head_root_filter: Some(filter),
+            cache: Some(&cache),
+            ..Default::default()
+        },
     );
     assert!(
         !has_apa_ka_split(&g, &out.words),
@@ -322,14 +332,17 @@ fn split_dropped_when_root_found_but_syntactic_fs_conflicts() {
     let filter: NonHeadRootFilter = &filter_lookup;
 
     let cache = pg_rules::cache::RuleCache::build(&g);
-    let out = analyze_stratum_filtered(
+    let out = analysis_with(
         &g,
         s,
         word(&g, "apaka", s),
         &AnalyzerConfig::default(),
-        Some(filter),
-        Some(&cache),
         &WordBudget::new(usize::MAX),
+        AnalysisOpts {
+            non_head_root_filter: Some(filter),
+            cache: Some(&cache),
+            ..Default::default()
+        },
     );
     assert!(
         !has_apa_ka_split(&g, &out.words),
@@ -350,7 +363,7 @@ fn unfiltered_backward_compat_ignores_the_gate_entirely() {
     let r = push_mrule(&mut g, rule);
     let s = push_stratum(&mut g, vec![r]);
 
-    let out = analyze_stratum(
+    let out = analysis_of(
         &g,
         s,
         word(&g, "apaka", s),
@@ -440,14 +453,17 @@ fn run_with_prefix_shape(
     };
     let filter: NonHeadRootFilter = &lookup;
     let cache = pg_rules::cache::RuleCache::build(&g);
-    let out = analyze_stratum_filtered(
+    let out = analysis_with(
         &g,
         s,
         Word::new(shape_with_optional_first(&g, text, first_optional), s),
         &AnalyzerConfig::default(),
-        Some(filter),
-        Some(&cache),
         &WordBudget::new(usize::MAX),
+        AnalysisOpts {
+            non_head_root_filter: Some(filter),
+            cache: Some(&cache),
+            ..Default::default()
+        },
     );
     assert!(!out.capped);
     let mut shapes: Vec<Vec<u32>> = out.words.iter().map(|w| char_defs(&w.shape)).collect();

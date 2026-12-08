@@ -3,6 +3,8 @@
 
 #[path = "common/mod.rs"]
 mod common;
+#[path = "common/stratum_helpers.rs"]
+mod stratum_helpers;
 
 use common::load_alpha_grammar;
 use pg_grammar_model::chardef::CharDefId;
@@ -15,9 +17,10 @@ use pg_grammar_model::model::{
 };
 use pg_rules::cache::RuleCache;
 use pg_rules::morph::synthesize_with_policy;
-use pg_rules::stratum::{synthesize_stratum, FinalTemplateSynthesisPolicy};
+use pg_rules::stratum::FinalTemplateSynthesisPolicy;
 use pg_rules::Word;
 use pg_shape::{NodeKind, Shape, ShapeBuilder};
+use stratum_helpers::synthesis_of;
 
 // ---- shared harness (mirrors morph_gate.rs / stratum_gate.rs) -----------------------------------
 
@@ -219,13 +222,13 @@ fn gate1_partial_word_with_applicable_template_passes_through() {
                                       // root_allomorph stays None => root_is_partial(g, input) == false => the template IS applicable.
 
     let cache = RuleCache::build(&g);
-    let out = synthesize_stratum(&g, s, input, 10_000, &cache);
+    let out = synthesis_of(&g, s, input, 10_000, &cache);
     assert_eq!(
         out.len(),
         1,
         "a partial word with an applicable-but-unapplied template must pass through, not be dropped"
     );
-    // `synthesize_stratum` clears `is_last_applied_rule_final` on every surviving candidate (cs:82).
+    // `synthesize_stratum_traced_with_policy` clears `is_last_applied_rule_final` on every surviving candidate (cs:82).
     assert_eq!(
         char_defs(&out[0].shape),
         char_defs(&shape_with_lanes(&g, "a"))
@@ -249,7 +252,7 @@ fn gate2_partial_root_morpheme_blocks_template_application() {
     // input.flags.is_partial() stays false — isolates gate 2 from gate 1.
 
     let cache = RuleCache::build(&g);
-    let out = synthesize_stratum(&g, s, input, 10_000, &cache);
+    let out = synthesis_of(&g, s, input, 10_000, &cache);
     assert_eq!(
         out.len(),
         1,
@@ -277,7 +280,7 @@ fn gate3_partial_rule_prohibited_after_nonfinal_template_unless_input_partial() 
     input_a.flags.is_last_applied_rule_final = Some(false);
     input_a.trail = pg_rules::trail::Trail::from_slots([(Some(r), None)]);
     input_a.mrule_app_index = 0;
-    let out_a = synthesize_stratum(&g, s, input_a, 10_000, &cache);
+    let out_a = synthesis_of(&g, s, input_a, 10_000, &cache);
     assert!(
         out_a.is_empty(),
         "a partial rule must be prohibited right after a non-final template on a non-partial word; got {:?}",
@@ -326,7 +329,7 @@ fn gate4_template_rule_is_exempt_from_the_post_template_gates() {
     // is_partial stays false -- IsTemplateRule must exempt this rule regardless.
     input.trail = pg_rules::trail::Trail::from_slots([(Some(r), None)]);
     input.mrule_app_index = 0;
-    let out = synthesize_stratum(&g, s, input, 10_000, &cache);
+    let out = synthesis_of(&g, s, input, 10_000, &cache);
     assert_eq!(
         out.len(),
         1,

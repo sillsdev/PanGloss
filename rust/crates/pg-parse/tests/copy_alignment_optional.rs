@@ -27,6 +27,33 @@ fn grammar() -> Grammar {
     load(&xml).unwrap_or_else(|e| panic!("grammar failed to load: {e}"))
 }
 
+/// The analysis of `input` through `stratum` with no filter, no cache and the default final-template policy.
+fn analyze_stratum(
+    g: &pg_grammar_model::model::Grammar,
+    stratum: pg_grammar_model::model::StratumId,
+    input: pg_rules::Word,
+    cfg: &pg_rules::stratum::AnalyzerConfig,
+    budget: &pg_rules::stratum::WordBudget,
+) -> pg_rules::stratum::StratumAnalysis {
+    pg_rules::stratum::analyze_last_stratum(
+        g,
+        stratum,
+        input,
+        cfg,
+        None,
+        None,
+        None,
+        budget,
+        &pg_rules::shared_values::SharedValues::default(),
+        pg_rules::stratum::FinalTemplateAnalysisPolicy::default(),
+        None,
+        &pg_rules::trace::NoopSink,
+        pg_rules::trace::TraceHandle::DUMMY,
+        None,
+    )
+    .into_analysis()
+}
+
 fn redup_outputs(g: &Grammar, word: &str, prune: bool) -> usize {
     let shape = pg_rules::shape_feat::segment_with_features(g, &g.char_tables[0], word)
         .unwrap_or_else(|_| panic!("{word:?} should segment"));
@@ -35,7 +62,7 @@ fn redup_outputs(g: &Grammar, word: &str, prune: bool) -> usize {
         ..AnalyzerConfig::default()
     };
     let stratum = StratumId(0);
-    pg_rules::stratum::analyze_stratum(
+    analyze_stratum(
         g,
         stratum,
         Word::new(shape, stratum),
