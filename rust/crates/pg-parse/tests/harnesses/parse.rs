@@ -38,6 +38,8 @@ mod bracket_pattern_affix_form;
 mod cd_set_gate;
 #[path = "../clitic_template_state_gate.rs"]
 mod clitic_template_state_gate;
+#[path = "../compile_load_differential.rs"]
+mod compile_load_differential;
 #[path = "../compound_member_features.rs"]
 mod compound_member_features;
 #[path = "../compound_nonhead_prod_restriction_gate.rs"]

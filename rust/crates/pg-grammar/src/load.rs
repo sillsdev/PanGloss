@@ -19,7 +19,7 @@
 //! `GrammarError::Unsupported` → managed fallback. The three reference grammars contain none
 //! of these, so a correct loader loads all three without an `Unsupported` error.
 
-use hashbrown::{HashMap, HashSet};
+use hashbrown::HashMap;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::Reader;
 use std::rc::Rc;
@@ -29,8 +29,8 @@ use pg_featstruct::{
 };
 use pg_shape::NodeKind;
 
-use crate::chardef::{CharDefId, CharDefTable};
-use crate::featsys::{FlatIndex, PhonFeatureSystem};
+use crate::chardef::CharDefId;
+use crate::featsys::FlatIndex;
 use crate::model::*;
 use crate::segment::{segment_load as segment, segment_with_patterns};
 use crate::{load_char_def_table_from_xml, GrammarError, GrammarPhonology};
@@ -1544,9 +1544,10 @@ fn load_rewrite_subrule(
         }
     };
 
-    let self_opaquing = compute_self_opaquing(
-        ro,
-        default_table,
+    let self_opaquing = pg_grammar_model::self_opaquing::compute_self_opaquing(
+        ro.phon.feature_system(),
+        &ro.phon.tables()[default_table.0 as usize],
+        ro.natural_class_defs,
         mode,
         lhs,
         &rhs,
@@ -1563,114 +1564,6 @@ fn load_rewrite_subrule(
         right_env,
         self_opaquing,
     })
-}
-
-// `RewriteSubruleDef::self_opaquing` -- computed once at load time from the rule's own already-loaded patterns; see that field's doc for the exact per-kind formula.
-
-/// C# `AnalysisRewriteRule`'s self-opaquing precheck. See `RewriteSubruleDef::self_opaquing`'s doc for the per-kind dispatch this implements.
-fn compute_self_opaquing(
-    ro: &Ro,
-    table_id: TableId,
-    mode: RewriteMode,
-    lhs: &Pattern,
-    rhs: &Pattern,
-    left_env: Option<&Pattern>,
-    right_env: Option<&Pattern>,
-) -> bool {
-    if mode != RewriteMode::Simultaneous {
-        return false;
-    }
-    if lhs.nodes.is_empty() {
-        // Epenthesis: unconditional whenever Simultaneous, no unifiability precheck.
-        return true;
-    }
-    if lhs.nodes.len() != rhs.nodes.len() {
-        // Narrow/Expansion: irrelevant field, this kind's analysis is always unconditionally Simultaneous+Deletion regardless of rule.mode.
-        return false;
-    }
-    // Feature: self-opaquing iff some RHS constraint is not feature-unifiable with every Segment-typed node of either environment.
-    let phon = ro.phon.feature_system();
-    let table = &ro.phon.tables()[table_id.0 as usize];
-    rhs.nodes.iter().any(|rhs_node| {
-        let rhs_pins = pattern_node_pin_bits(phon, table, ro.natural_class_defs, rhs_node);
-        !env_unifiable(phon, table, ro.natural_class_defs, &rhs_pins, left_env)
-            || !env_unifiable(phon, table, ro.natural_class_defs, &rhs_pins, right_env)
-    })
-}
-
-/// `IsUnifiable(rhsConstraint, environment)`: every Segment-typed node inside `environment`'s pattern (recursing into quantifiers) must be feature-unifiable with `rhs_pins`, i.e. for every phonological feature both sides pin, their symbol-bit sets must overlap. No environment, or one with no Segment-typed nodes, is vacuously unifiable.
-fn env_unifiable(
-    phon: &PhonFeatureSystem,
-    table: &CharDefTable,
-    natural_classes: &[NaturalClass],
-    rhs_pins: &[(usize, u64)],
-    env: Option<&Pattern>,
-) -> bool {
-    let Some(env) = env else { return true };
-    env_nodes_unifiable(phon, table, natural_classes, rhs_pins, &env.nodes)
-}
-
-fn env_nodes_unifiable(
-    phon: &PhonFeatureSystem,
-    table: &CharDefTable,
-    natural_classes: &[NaturalClass],
-    rhs_pins: &[(usize, u64)],
-    nodes: &[PatternNode],
-) -> bool {
-    nodes.iter().all(|n| match n {
-        PatternNode::Quantifier { children, .. } => {
-            env_nodes_unifiable(phon, table, natural_classes, rhs_pins, children)
-        }
-        PatternNode::Context(_) | PatternNode::CharDef(_) => {
-            let node_pins = pattern_node_pin_bits(phon, table, natural_classes, n);
-            rhs_pins.iter().all(
-                |&(f, bits)| match node_pins.iter().find(|&&(nf, _)| nf == f) {
-                    Some(&(_, nbits)) => bits & nbits != 0,
-                    None => true,
-                },
-            )
-        }
-        // Anchor/Segments: no phonological feature pin to violate.
-        _ => true,
-    })
-}
-
-/// Local mirror of `pg_rules::rewrite::node_pins`, kept as a duplicate since `pg-grammar` cannot depend on `pg-rules` (the dependency runs the other way). Must stay semantically identical; see `self_opaquing_pin_semantics_match_node_pins` below for the pinned parity check.
-fn pattern_node_pin_bits(
-    phon: &PhonFeatureSystem,
-    table: &CharDefTable,
-    natural_classes: &[NaturalClass],
-    node: &PatternNode,
-) -> Vec<(usize, u64)> {
-    let w = phon.len();
-    match node {
-        PatternNode::Context(sc) => {
-            let alpha: HashSet<usize> = sc.vars.iter().map(|v| v.feature.0 as usize).collect();
-            match &natural_classes[sc.nat_class.0 as usize].kind {
-                NaturalClassKind::Feature(pairs) => pairs
-                    .iter()
-                    .filter(|(f, _)| !alpha.contains(&(f.0 as usize)))
-                    .map(|(f, b)| (f.0 as usize, b.0))
-                    .collect(),
-                NaturalClassKind::Segments(segs) => (0..w)
-                    .filter_map(|f| {
-                        let bits = segs
-                            .iter()
-                            .fold(0u64, |acc, cd| acc | table.get(*cd).feature_lanes()[f]);
-                        (bits != phon.mask(FlatIndex(f as u32))).then_some((f, bits))
-                    })
-                    .collect(),
-            }
-        }
-        PatternNode::CharDef(cd) => {
-            let lanes = table.get(*cd).feature_lanes();
-            (0..w)
-                .filter(|&f| lanes[f] != phon.mask(FlatIndex(f as u32)))
-                .map(|f| (f, lanes[f]))
-                .collect()
-        }
-        _ => Vec::new(),
-    }
 }
 
 /// `LoadMetathesisRule`: no `VariableFeatures` scope and no default char-def table context; each switch is recorded as a plain index into `pattern.nodes` rather than minting a `Group` pattern-node kind.

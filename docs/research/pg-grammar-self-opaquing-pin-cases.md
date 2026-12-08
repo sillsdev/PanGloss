@@ -1,9 +1,9 @@
-# pg-grammar load.rs: `self_opaquing_pin_semantics_match_node_pins`'s five cases
+# `compute_self_opaquing`'s five rule shapes
 
-Moved out of an implementation comment in `rust/crates/pg-grammar/src/load.rs` so the source can
-carry a one-line pointer instead of the full case list.
+The five shapes are pinned in `rust/crates/pg-grammar-model/src/self_opaquing/tests.rs`, in the order
+below, on an invented feature system (the load-level XML probe they came from was folded into those tests).
 
-This test pins `RewriteSubruleDef::self_opaquing`'s per-kind formula directly, mirroring C#'s own
+These tests pin `RewriteSubruleDef::self_opaquing`'s per-kind formula directly, mirroring C#'s own
 dispatch (`AnalysisRewriteRule.cs:26-104`) rather than just eyeballing agreement. Five rules, one
 subrule each:
 
