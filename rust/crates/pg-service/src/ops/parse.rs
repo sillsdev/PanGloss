@@ -297,9 +297,10 @@ pub(crate) fn run(
             .trace(&sink)
             .stats(&stats)
             .budget(&budget);
-        let (outcome, _) = session
-            .parse_morpher()
-            .parse_word_run(word, session.parse_options(), &run);
+        let (outcome, _) =
+            session
+                .parse_morpher()
+                .parse_word_run(word, session.parse_options(), &run);
         let rows = stats.rows();
         let parse_ms = started.elapsed().as_millis() as u64;
         let rendered = rich_trace::render(
