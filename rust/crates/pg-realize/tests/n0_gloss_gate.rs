@@ -13,15 +13,17 @@ fn sample_path(name: &str) -> Option<PathBuf> {
     path.exists().then_some(path)
 }
 
-fn load_grammar(xml_name: &str) -> Option<Grammar> {
+fn load_grammar(xml_name: &str) -> Option<std::sync::Arc<Grammar>> {
     let path = sample_path(xml_name)?;
     let xml = std::fs::read_to_string(&path).expect("read sample grammar");
-    Some(pg_grammar::load(&xml).unwrap_or_else(|e| panic!("failed to load {xml_name}: {e}")))
+    Some(std::sync::Arc::new(pg_grammar::load(&xml).unwrap_or_else(
+        |e| panic!("failed to load {xml_name}: {e}"),
+    )))
 }
 
 /// Parse `word`, assert it produced exactly one analysis, and return its Leipzig rendering.
-fn single_analysis_leipzig(g: &Grammar, word: &str) -> String {
-    let m = Morpher::new(g, usize::MAX);
+fn single_analysis_leipzig(g: &std::sync::Arc<Grammar>, word: &str) -> String {
+    let m = Morpher::new(std::sync::Arc::clone(g), usize::MAX);
     let outcome = m.parse_word(word);
     assert_eq!(
         outcome.structured.len(),
@@ -94,7 +96,7 @@ fn sena_multi_analysis_gloss_lines_match_analyses_count_and_order() {
         eprintln!("skipping: sena-hc.xml not present on disk");
         return;
     };
-    let m = Morpher::new(&g, usize::MAX);
+    let m = Morpher::new(g.clone(), usize::MAX);
     let outcome = m.parse_word("mbali");
     assert!(
         outcome.analyses.len() > 1,
@@ -131,7 +133,7 @@ fn gloss_path_never_perturbs_parity_signature() {
             eprintln!("skipping {xml_name}: not present on disk");
             continue;
         };
-        let m = Morpher::new(&g, usize::MAX);
+        let m = Morpher::new(g.clone(), usize::MAX);
         for &word in words {
             let outcome = m.parse_word(word);
             let sig_before = outcome.signature();
@@ -212,8 +214,8 @@ fn guess_grammar() -> Grammar {
 /// A bare guessed root ("gag"): `gloss_bundle` must produce a single `is_root: true`, gloss-less token, rendered by `leipzig` as `*gag*`.
 #[test]
 fn guessed_root_only_word_renders_starred_surface() {
-    let g = guess_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(guess_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default().with_guess_root(true);
     let outcome = m.parse_word_opts("gag", &opts);
 
@@ -235,8 +237,8 @@ fn guessed_root_only_word_renders_starred_surface() {
 /// A guessed root plus a real affix that is itself gloss-less (`ed_suffix` has a `MorphemeId` but no `Gloss`): two tokens, root starred, affix rendered `[?]`.
 #[test]
 fn guessed_root_plus_real_affix_word_renders_starred_plus_bracket() {
-    let g = guess_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(guess_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default().with_guess_root(true);
     let outcome = m.parse_word_opts("gagd", &opts);
 

@@ -70,8 +70,9 @@ fn observe(flag: Option<bool>) -> (usize, usize, Vec<usize>) {
         .filter(|d| d.reason_code.as_str() == "doNotUseForParsing")
         .count();
     let (grammar, warnings) = pg_grammar::compile_project(&snapshot).unwrap();
+    let grammar = std::sync::Arc::new(grammar);
     assert!(!format!("{warnings:?}").contains("does not resolve to an entry or sense"));
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let counts = ["ranna", "ran", "ar", "an", "nana", "rann"]
         .iter()
         .map(|word| {

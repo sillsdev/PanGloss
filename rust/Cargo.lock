@@ -1218,6 +1218,7 @@ dependencies = [
  "pg-pack",
  "pg-parse",
  "pg-realize",
+ "pg-service",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",

@@ -225,7 +225,7 @@ fn circumfix_cross_product_with_conditioned_halves_parses_all_four_cells() {
         "2 prefix halves x 2 suffix halves is a 2x2 cross-product"
     );
 
-    let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
+    let morpher = pg_parse::Morpher::new(std::sync::Arc::new(grammar), usize::MAX);
     for word in ["puaamo", "puabzo", "kibamo", "kibbzo"] {
         let outcome = morpher.parse_word(word);
         assert!(

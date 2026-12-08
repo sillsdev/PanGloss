@@ -60,7 +60,7 @@ impl std::error::Error for GateError {}
 
 pub(super) struct Ctx<'a, 'g> {
     pub(super) grammar: &'a Grammar,
-    pub(super) morpher: &'a Morpher<'g>,
+    pub(super) morpher: &'a Morpher,
     pub(super) options: &'a ParseOptions,
     /// The caller's options with root guessing off, for the filters.
     pub(super) stage: ParseOptions,

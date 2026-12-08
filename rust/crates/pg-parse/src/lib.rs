@@ -9,6 +9,7 @@
 
 pub mod alt_yield;
 pub mod batch;
+pub mod engine_config;
 pub mod guess;
 pub mod identity;
 mod lookup_replay;
@@ -27,6 +28,7 @@ pub mod surface;
 pub mod why_not;
 
 pub use batch::{hc_parse_batch, BatchWordOutcome};
+pub use engine_config::EngineConfig;
 pub use identity::{AnalysisIdentity, IdentityError, MorphemeKey, IDENTITY_PROFILE};
 pub use morpher::{
     GenMorpheme, GenerateWordsOutcome, GenerateWordsStopReason, Morpher, ParseOptions,

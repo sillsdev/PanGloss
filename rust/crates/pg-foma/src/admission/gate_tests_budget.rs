@@ -34,9 +34,9 @@ fn report_of(g: &Grammar, words: &[String]) -> (GateReport, Vec<String>) {
 
 #[test]
 fn a_build_over_its_budget_stays_off_reports_its_units_and_returns_the_plain_outcomes() {
-    let g = affix_grammar();
+    let g = std::sync::Arc::new(affix_grammar());
     let words = batch(3000);
-    let morpher = Morpher::new(&g, 2_000_000);
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let (report, gated) = report_of(&g, &words);
     let line = report.to_string();
     assert!(
@@ -57,9 +57,9 @@ fn a_build_over_its_budget_stays_off_reports_its_units_and_returns_the_plain_out
 
 #[test]
 fn a_tiled_build_over_its_budget_keeps_the_admission_and_reports_the_units_it_spent() {
-    let g = affix_grammar();
+    let g = std::sync::Arc::new(affix_grammar());
     let words = words_with_one_miss(ON / 4);
-    let morpher = Morpher::new(&g, 2_000_000);
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let (report, gated) = report_of(&g, &words);
     let line = report.to_string();
     assert!(report.admission.is_on(), "{line}");
@@ -101,9 +101,9 @@ fn free_rule_grammar() -> Grammar {
 
 #[test]
 fn a_prospect_that_cannot_be_active_builds_nothing() {
-    let g = free_rule_grammar();
+    let g = std::sync::Arc::new(free_rule_grammar());
     let words = batch(ON);
-    let morpher = Morpher::new(&g, 2_000_000);
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let (report, gated) = report_of(&g, &words);
     let line = report.to_string();
     assert!(report.admission.is_on(), "{line}");
@@ -120,9 +120,9 @@ fn a_prospect_that_cannot_be_active_builds_nothing() {
 
 #[test]
 fn the_total_line_states_the_whole_cost_and_does_not_depend_on_the_threads() {
-    let g = affix_grammar();
+    let g = std::sync::Arc::new(affix_grammar());
     let words = batch(ON);
-    let morpher = Morpher::new(&g, 2_000_000);
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let opts = ParseOptions::default();
     let lines: Vec<String> = [1, 4]
         .iter()
@@ -183,9 +183,9 @@ fn the_total_line_states_the_whole_cost_and_does_not_depend_on_the_threads() {
 
 #[test]
 fn a_gate_that_is_off_still_states_its_total_with_zero_filter_fields() {
-    let g = affix_grammar();
+    let g = std::sync::Arc::new(affix_grammar());
     let words = batch(150);
-    let morpher = Morpher::new(&g, 2_000_000);
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let decided = decide(&g, &morpher, &ParseOptions::default(), &words).expect("sound");
     let mut tally = Tally::default();
     for w in &words {

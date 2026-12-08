@@ -117,9 +117,9 @@ fn sorted(mut v: Vec<(String, String)>) -> Vec<(String, String)> {
 }
 
 /// Parses every word with the gate on and off: analyses must agree, and the gate must not add work. Returns `(on, off)` work totals and the number of words that have an analysis.
-fn identical(g: &Grammar, letters: &[&str], depth: usize) -> (u64, u64, usize) {
-    let on = Morpher::new(g, usize::MAX).with_mpr_pair_gate(true);
-    let off = Morpher::new(g, usize::MAX).with_mpr_pair_gate(false);
+fn identical(g: &std::sync::Arc<Grammar>, letters: &[&str], depth: usize) -> (u64, u64, usize) {
+    let on = Morpher::new(std::sync::Arc::clone(g), usize::MAX).with_mpr_pair_gate(true);
+    let off = Morpher::new(std::sync::Arc::clone(g), usize::MAX).with_mpr_pair_gate(false);
     let (mut son, mut soff, mut parsed) = (0, 0, 0);
     for w in words(letters, depth) {
         let a = on.parse_word(&w);
@@ -139,11 +139,11 @@ fn identical(g: &Grammar, letters: &[&str], depth: usize) -> (u64, u64, usize) {
 
 #[test]
 fn an_inner_rule_that_overwrites_the_class_out_of_the_required_set_is_dead() {
-    let g = grammar(&[
+    let g = std::sync::Arc::new(grammar(&[
         rule("outA", "s", "clsA", "clsB"),
         rule("inB", "z", "clsA", "clsB"),
         rule("inA", "d", "clsA", "clsA"),
-    ]);
+    ]));
     assert!(
         dead(&g, "outA", "inB"),
         "B cannot satisfy a requirement of A"
@@ -156,12 +156,12 @@ fn an_inner_rule_that_overwrites_the_class_out_of_the_required_set_is_dead() {
 
 #[test]
 fn an_inner_rule_without_class_output_is_never_dead() {
-    let g = grammar(&[
+    let g = std::sync::Arc::new(grammar(&[
         rule("outA", "s", "clsA", ""),
         rule("inNone", "z", "", ""),
         rule("inUngrouped", "d", "", "ungrouped"),
         rule("inExcept", "f", "", "exX"),
-    ]);
+    ]));
     for inner in ["inNone", "inUngrouped", "inExcept"] {
         assert!(!dead(&g, "outA", inner), "{inner} leaves the root's class");
     }
@@ -170,13 +170,13 @@ fn an_inner_rule_without_class_output_is_never_dead() {
 
 #[test]
 fn an_inner_rule_adding_several_classes_satisfies_any_of_them() {
-    let g = grammar(&[
+    let g = std::sync::Arc::new(grammar(&[
         rule("needC", "s", "clsC", ""),
         rule("needA", "v", "clsA", ""),
         rule("needBorC", "g", "clsB clsC", ""),
         rule("both", "z", "", "clsB clsC"),
         rule("onlyA", "d", "", "clsA"),
-    ]);
+    ]));
     assert!(!dead(&g, "needC", "both"));
     assert!(dead(&g, "needA", "both"));
     assert!(
@@ -191,13 +191,13 @@ fn an_inner_rule_adding_several_classes_satisfies_any_of_them() {
 
 #[test]
 fn all_of_exception_features_are_checked_against_what_the_inner_rule_writes() {
-    let g = grammar(&[
+    let g = std::sync::Arc::new(grammar(&[
         rule("needXY", "s", "exX exY", ""),
         rule("needX", "v", "exX", ""),
         rule("writesX", "z", "", "exX"),
         rule("writesXY", "d", "", "exX exY"),
         rule("writesClass", "f", "", "clsB"),
-    ]);
+    ]));
     assert!(
         dead(&g, "needXY", "writesX"),
         "Y is missing after the overwrite"
@@ -213,10 +213,10 @@ fn all_of_exception_features_are_checked_against_what_the_inner_rule_writes() {
 
 #[test]
 fn an_ungrouped_requirement_is_not_decided() {
-    let g = grammar(&[
+    let g = std::sync::Arc::new(grammar(&[
         rule("needU", "s", "ungrouped", ""),
         rule("inB", "z", "", "clsB"),
-    ]);
+    ]));
     assert!(!dead(&g, "needU", "inB"));
     identical(&g, &["s", "z"], 3);
 }
@@ -236,11 +236,11 @@ fn the_pair_needs_every_allomorph_of_the_outer_rule_to_fail() {
         </MorphologicalSubrule>
         </MorphologicalSubrules></MorphologicalRule>"#
         .to_string();
-    let g = grammar(&[
+    let g = std::sync::Arc::new(grammar(&[
         two,
         rule("inB", "z", "", "clsB"),
         rule("inC", "d", "", "clsC"),
-    ]);
+    ]));
     assert!(!dead(&g, "outTwo", "inB"), "the second allomorph accepts B");
     assert!(dead(&g, "outTwo", "inC"));
     identical(&g, &["s", "z", "d"], 3);
@@ -261,10 +261,10 @@ fn a_group_that_appends_keeps_the_root_class_so_nothing_is_decided() {
         <LexicalEntries>{lexicon}</LexicalEntries></Stratum></Strata>"#,
         rules.concat()
     );
-    let g = build_grammar_mpr(&append, &strata);
+    let g = std::sync::Arc::new(build_grammar_mpr(&append, &strata));
     assert!(!dead(&g, "outA", "inB"));
     // The root keeps class A beneath, so the pair is a real analysis.
-    let found = Morpher::new(&g, usize::MAX).parse_word("patzs");
+    let found = Morpher::new(g.clone(), usize::MAX).parse_word("patzs");
     assert!(!found.analyses.is_empty());
 }
 
@@ -282,9 +282,9 @@ fn a_second_stratum_does_not_hide_a_class_written_in_between() {
           <MorphologicalRuleDefinitions>{outer}</MorphologicalRuleDefinitions></Stratum>
         </Strata>"#
     );
-    let g = build_grammar_mpr(MPR, &strata);
-    let on = Morpher::new(&g, usize::MAX).with_mpr_pair_gate(true);
-    let off = Morpher::new(&g, usize::MAX).with_mpr_pair_gate(false);
+    let g = std::sync::Arc::new(build_grammar_mpr(MPR, &strata));
+    let on = Morpher::new(g.clone(), usize::MAX).with_mpr_pair_gate(true);
+    let off = Morpher::new(g.clone(), usize::MAX).with_mpr_pair_gate(false);
     for (_, shape, _) in ROOTS {
         for suffix in ["", "z", "s", "zs", "sz", "zz", "ss", "zss", "szs"] {
             let w = format!("{shape}{suffix}");
@@ -313,9 +313,9 @@ fn blowup_rules() -> Vec<String> {
 
 #[test]
 fn several_msas_per_affix_do_not_multiply_the_search() {
-    let g = grammar(&blowup_rules());
-    let on = Morpher::new(&g, usize::MAX).with_mpr_pair_gate(true);
-    let off = Morpher::new(&g, usize::MAX).with_mpr_pair_gate(false);
+    let g = std::sync::Arc::new(grammar(&blowup_rules()));
+    let on = Morpher::new(g.clone(), usize::MAX).with_mpr_pair_gate(true);
+    let off = Morpher::new(g.clone(), usize::MAX).with_mpr_pair_gate(false);
     let word = "patszdf";
     let a = on.parse_word(word);
     let b = off.parse_word(word);
@@ -334,9 +334,9 @@ fn several_msas_per_affix_do_not_multiply_the_search() {
 }
 
 /// Parses each word with the gate on and off and asserts equal analyses; returns the number of words that have one.
-fn same(g: &Grammar, words: &[String]) -> usize {
-    let on = Morpher::new(g, usize::MAX).with_mpr_pair_gate(true);
-    let off = Morpher::new(g, usize::MAX).with_mpr_pair_gate(false);
+fn same(g: &std::sync::Arc<Grammar>, words: &[String]) -> usize {
+    let on = Morpher::new(std::sync::Arc::clone(g), usize::MAX).with_mpr_pair_gate(true);
+    let off = Morpher::new(std::sync::Arc::clone(g), usize::MAX).with_mpr_pair_gate(false);
     let mut parsed = 0;
     for w in words {
         let (a, b) = (on.parse_word(w), off.parse_word(w));
@@ -376,7 +376,7 @@ fn a_clitic_rule_is_never_a_pair_and_its_parses_are_unchanged() {
         "requiredPartsOfSpeech=\"posV\"",
         "requiredPartsOfSpeech=\"posV\" isCliticRule=\"true\"",
     );
-    let g = grammar(&[clitic, rule("inB", "z", "", "clsB")]);
+    let g = std::sync::Arc::new(grammar(&[clitic, rule("inB", "z", "", "clsB")]));
     assert!(
         !dead(&g, "outA", "inB"),
         "a clitic outer rule is not decided"
@@ -397,11 +397,11 @@ fn a_compounding_rule_between_the_pair_changes_no_parse() {
         <NonHeadMorphologicalInput><PhoneticSequence id="n"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
         <MorphologicalOutput><CopyFromInput index="h" /><InsertSegments><PhoneticShape>+</PhoneticShape></InsertSegments><CopyFromInput index="n" /></MorphologicalOutput>
       </CompoundingSubrule></CompoundingSubrules></CompoundingRule>"#;
-    let g = grammar(&[
+    let g = std::sync::Arc::new(grammar(&[
         rule("outA", "s", "clsA", ""),
         rule("inB", "z", "", "clsB"),
         compound.to_string(),
-    ]);
+    ]));
     // The pair is still decided between the two affix rules; compounding is only a trail slot that breaks adjacency.
     assert!(dead(&g, "outA", "inB"));
     let mut words = all_words(&[], &["s", "z"], &["pat", "kat", "tat"]);
@@ -423,12 +423,12 @@ fn a_compounding_rule_between_the_pair_changes_no_parse() {
 
 #[test]
 fn a_prefix_and_suffix_in_an_unordered_stratum_fold_the_same_with_the_gate() {
-    let g = grammar(&[
+    let g = std::sync::Arc::new(grammar(&[
         rule("outA", "s", "clsA", ""),
         rule("inB", "z", "", "clsB"),
         prefix_rule("preB", "m", "", "clsB"),
         prefix_rule("preA", "n", "clsA", ""),
-    ]);
+    ]));
     assert!(dead(&g, "outA", "inB"));
     assert!(dead(&g, "outA", "preB"));
     let words = all_words(
@@ -456,19 +456,19 @@ fn a_realizational_rule_between_the_pair_changes_no_parse() {
     };
     let words = all_words(&[], &["s", "z", "f"], &["pat", "kat", "tat", "dat", "bat"]);
     // A realizational rule that writes no class leaves the pair decided.
-    let quiet = grammar(&[
+    let quiet = std::sync::Arc::new(grammar(&[
         rule("outA", "s", "clsA", ""),
         rule("inB", "z", "", "clsB"),
         realizational("rr", "f", ""),
-    ]);
+    ]));
     assert!(dead(&quiet, "outA", "inB"));
     same(&quiet, &words);
     // One that writes the group makes the group undecidable, so nothing is pruned.
-    let writes = grammar(&[
+    let writes = std::sync::Arc::new(grammar(&[
         rule("outA", "s", "clsA", ""),
         rule("inB", "z", "", "clsB"),
         realizational("rr", "f", "clsA"),
-    ]);
+    ]));
     assert!(!dead(&writes, "outA", "inB"));
     same(&writes, &words);
 }

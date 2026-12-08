@@ -13,10 +13,12 @@ fn sample_path(name: &str) -> Option<PathBuf> {
     path.exists().then_some(path)
 }
 
-fn load_grammar(xml_name: &str) -> Option<Grammar> {
+fn load_grammar(xml_name: &str) -> Option<std::sync::Arc<Grammar>> {
     let path = sample_path(xml_name)?;
     let xml = std::fs::read_to_string(&path).expect("read sample grammar");
-    Some(pg_grammar::load(&xml).unwrap_or_else(|e| panic!("failed to load {xml_name}: {e}")))
+    Some(std::sync::Arc::new(pg_grammar::load(&xml).unwrap_or_else(
+        |e| panic!("failed to load {xml_name}: {e}"),
+    )))
 }
 
 /// Loads a sidecar map; callers are expected to have already self-skipped via `sample_path`/`load_grammar` when the fixture is absent, so a missing file here still panics.
@@ -29,8 +31,8 @@ fn load_map(toml_name: &str) -> RealizeMap {
 }
 
 /// Parse `word`, assert exactly one analysis, and return its `GlossIr` built through `map`.
-fn single_analysis_ir(g: &Grammar, map: &RealizeMap, word: &str) -> GlossIr {
-    let m = Morpher::new(g, usize::MAX);
+fn single_analysis_ir(g: &std::sync::Arc<Grammar>, map: &RealizeMap, word: &str) -> GlossIr {
+    let m = Morpher::new(std::sync::Arc::clone(g), usize::MAX);
     let outcome = m.parse_word(word);
     assert_eq!(
         outcome.structured.len(),
@@ -134,8 +136,7 @@ fn amharic_pluralized_possessed_noun_maps_both_num_and_poss() {
     };
     let map = load_map("amharic-realize.toml");
     // "ልጆቹ" is genuinely ambiguous (two analyses): [0] "child-pl-poss.3m", [1] "child-pl-def.m" (a definite-marker affix with no sidecar entry, so it lands in extras).
-    let g_ref = &g;
-    let m = Morpher::new(g_ref, usize::MAX);
+    let m = Morpher::new(g.clone(), usize::MAX);
     let outcome = m.parse_word("ልጆቹ");
     assert_eq!(
         outcome.structured.len(),
@@ -144,7 +145,7 @@ fn amharic_pluralized_possessed_noun_maps_both_num_and_poss() {
         outcome.analyses
     );
 
-    let bundle0 = pg_realize::gloss_bundle(g_ref, &outcome.structured[0]);
+    let bundle0 = pg_realize::gloss_bundle(&g, &outcome.structured[0]);
     let ir0 = pg_realize::to_ir(&bundle0, &map, "ልጆቹ");
     assert_eq!(ir0.concept, Concept::Lex("child".to_string()));
     assert_eq!(ir0.num, Num::Pl);
@@ -152,7 +153,7 @@ fn amharic_pluralized_possessed_noun_maps_both_num_and_poss() {
     assert_eq!(ir0.case, CaseRole::None);
     assert!(ir0.extras.is_empty());
 
-    let bundle1 = pg_realize::gloss_bundle(g_ref, &outcome.structured[1]);
+    let bundle1 = pg_realize::gloss_bundle(&g, &outcome.structured[1]);
     let ir1 = pg_realize::to_ir(&bundle1, &map, "ልጆቹ");
     assert_eq!(ir1.concept, Concept::Lex("child".to_string()));
     assert_eq!(ir1.num, Num::Pl);
@@ -308,9 +309,11 @@ const GUESS_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 
 #[test]
 fn guessed_root_becomes_guessed_concept_and_never_panics() {
-    let g = pg_grammar::load(GUESS_XML)
-        .unwrap_or_else(|e| panic!("guess-gate fixture grammar failed to load: {e}"));
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(
+        pg_grammar::load(GUESS_XML)
+            .unwrap_or_else(|e| panic!("guess-gate fixture grammar failed to load: {e}")),
+    );
+    let m = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default().with_guess_root(true);
     let outcome = m.parse_word_opts("gag", &opts);
 
@@ -355,8 +358,8 @@ fn to_ir_never_panics_on_a_bounded_corpus_sample() {
         };
         let words = std::fs::read_to_string(&words_path).expect("read word list");
         let map = toml_name.map(load_map).unwrap_or_else(RealizeMap::empty);
-        let m =
-            Morpher::new(&g, 2_000).with_word_timeout(Some(std::time::Duration::from_millis(500)));
+        let m = Morpher::new(g.clone(), 2_000)
+            .with_word_timeout(Some(std::time::Duration::from_millis(500)));
         for word in words.lines().filter(|l| !l.trim().is_empty()).take(100) {
             let outcome = m.parse_word(word);
             for wa in &outcome.structured {

@@ -36,8 +36,11 @@ fn pending_violations(pending: &[PendingRow], graded: &[GradedRow]) -> Vec<Strin
 }
 
 /// Lexical entries looked up while analysing `word`, by authored id.
-fn looked_up_entries(grammar: &pg_grammar_model::model::Grammar, word: &str) -> Vec<String> {
-    let morpher = Morpher::new(grammar, usize::MAX);
+fn looked_up_entries(
+    grammar: &std::sync::Arc<pg_grammar_model::model::Grammar>,
+    word: &str,
+) -> Vec<String> {
+    let morpher = Morpher::new(std::sync::Arc::clone(grammar), usize::MAX);
     let (outcome, rows) = morpher.parse_word_with_stats(word, &pg_parse::ParseOptions::default());
     assert!(!outcome.capped, "{word} must finish uncapped");
     let mut ids: Vec<String> = rows
@@ -57,7 +60,7 @@ fn looked_up_entries(grammar: &pg_grammar_model::model::Grammar, word: &str) -> 
 #[test]
 fn a_reinserted_class_node_looks_up_only_class_members_on_a_featureless_grammar() {
     let fixture = require_fixture("edge-cases", "class-deletion-reinsertion-strrep");
-    let grammar = pg_grammar::load(&fixture.load_grammar_xml()).unwrap();
+    let grammar = std::sync::Arc::new(pg_grammar::load(&fixture.load_grammar_xml()).unwrap());
     pg_parse::root_trie::take_identity_refusals();
     pg_rules::rewrite::take_class_identity_nodes();
     assert!(
@@ -89,7 +92,7 @@ fn a_reinserted_class_node_looks_up_only_class_members_on_a_featureless_grammar(
 #[test]
 fn two_reinserted_class_nodes_retain_members_and_exclude_other_roots() {
     let fixture = require_fixture("edge-cases", "class-deletion-reinsertion-strrep");
-    let grammar = pg_grammar::load(&fixture.load_grammar_xml()).unwrap();
+    let grammar = std::sync::Arc::new(pg_grammar::load(&fixture.load_grammar_xml()).unwrap());
     assert_eq!(
         looked_up_entries(&grammar, "amuma"),
         ["ePuma", "eUma", "eUmpa"]
@@ -225,12 +228,13 @@ fn strrep_rewrite_preserves_literal_identity_and_rejects_vacuous_unapplication()
                 }
                 assert!(rewrite::analyze(&grammar, rule, &widened[0], None).is_empty());
                 assert!(rewrite::analyze(&grammar, rule, &segment("puma"), None).is_empty());
-                assert_eq!(
-                    Morpher::new(&grammar, usize::MAX)
-                        .parse_word("xpuma")
-                        .signature(),
-                    "XMUMA|xpuma"
-                );
+                let shared = std::sync::Arc::new(grammar);
+                let signature = Morpher::new(shared.clone(), usize::MAX)
+                    .parse_word("xpuma")
+                    .signature();
+                grammar = std::sync::Arc::try_unwrap(shared)
+                    .unwrap_or_else(|_| panic!("the parser is dropped"));
+                assert_eq!(signature, "XMUMA|xpuma");
             }
         }
     }
@@ -241,8 +245,9 @@ macro_rules! quantified_alpha_fixture {
         #[test]
         fn $test() {
             let fixture = require_fixture("edge-cases", $fixture);
-            let grammar = pg_grammar::load(&fixture.load_grammar_xml()).unwrap();
-            let morpher = Morpher::new(&grammar, usize::MAX);
+            let grammar =
+                std::sync::Arc::new(pg_grammar::load(&fixture.load_grammar_xml()).unwrap());
+            let morpher = Morpher::new(grammar.clone(), usize::MAX);
             assert_eq!(
                 assert_matches_oracle(&fixture.label(), &fixture.load_words_yaml(), &morpher),
                 $rows
@@ -650,8 +655,8 @@ fn recorded_pangloss_expectations() -> Vec<pg_conformance_fixtures::PanglossExpe
 #[test]
 fn a_right_to_left_suffix_swap_keeps_the_boundary_between_the_switches() {
     let f = require_fixture("edge-cases", "metathesis-boundary-right-to-left-prefix");
-    let grammar = f.load_grammar();
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(f.load_grammar());
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let words = WordsYaml::from_yaml_str(
         "language: X\nwords:\n  - word: g+f\n    parses:\n      - signature: PRE_suffix+Z_suffix|g+?f\n        rules: []\n",
     )
@@ -668,8 +673,8 @@ fn a_right_to_left_boundary_before_the_context_stays_out_of_the_switch_group() {
         "edge-cases",
         "metathesis-boundary-context-left-right-to-left",
     );
-    let grammar = f.load_grammar();
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(f.load_grammar());
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let sig = "PRE_left-right-to-left+Z_left-right-to-left|a+?ts";
     let yaml = format!(
         "language: X\nwords:\n  - word: ats\n    parses:\n      - signature: {sig}\n        rules: []\n  - word: a+ts\n    parses:\n      - signature: {sig}\n        rules: []\n  - word: at+s\n    expect_fail: true\n"
@@ -685,8 +690,8 @@ fn a_right_to_left_boundary_after_the_middle_node_stays_out_of_the_later_switch_
         "edge-cases",
         "metathesis-middle-context-boundary-right-to-left",
     );
-    let grammar = f.load_grammar();
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(f.load_grammar());
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let yaml = "language: X\nwords:\n  - word: tps\n    parses:\n      - signature: R0+PRE|tp+?s\n        rules: [PRE, pr1]\n  - word: tp+s\n    parses:\n      - signature: R0+PRE|tp+?s\n        rules: [PRE, pr1]\n  - word: pts\n    expect_fail: true\n  - word: p+ts\n    expect_fail: true\n";
     let replay = replay_against_oracle(&WordsYaml::from_yaml_str(yaml).unwrap(), &morpher);
     assert!(replay.mismatches.is_empty(), "{:?}", replay.mismatches);
@@ -700,8 +705,8 @@ fn w91_affix_shapes_covered_by_upstream_fixtures() {
     let austronesian = require_fixture("languages", "metathesis-phase-isolation");
     let truncate = require_fixture("edge-cases", "truncate-morphotactic");
 
-    let g = pg_grammar::load(&austronesian.load_grammar_xml()).unwrap();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(pg_grammar::load(&austronesian.load_grammar_xml()).unwrap());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     // infix: sumulat = SULAT + AV (-um- infixed after the first consonant).
     assert_eq!(
         morpher.parse_word("sumulat").signature(),
@@ -721,8 +726,8 @@ fn w91_affix_shapes_covered_by_upstream_fixtures() {
     // truncate (also present in metathesis-phase-isolation itself): pur = PURE + INCP.
     assert_eq!(morpher.parse_word("pur").signature(), "PURE+INCP|pur");
 
-    let g2 = pg_grammar::load(&truncate.load_grammar_xml()).unwrap();
-    let morpher2 = Morpher::new(&g2, usize::MAX);
+    let g2 = std::sync::Arc::new(pg_grammar::load(&truncate.load_grammar_xml()).unwrap());
+    let morpher2 = Morpher::new(g2.clone(), usize::MAX);
     // "gas" has two distinct analyses (direct + chained), per that fixture's words.yaml note.
     let gas = morpher2.parse_word("gas").signature();
     assert_eq!(
@@ -784,8 +789,10 @@ fn rust_only_oracle_backlog_does_not_grow() {
 
 #[test]
 fn generated_full_material_is_not_an_absent_feature() {
-    let g = require_fixture("edge-cases", "generated-full-intermediate").load_grammar();
-    let m = Morpher::new(&g, 10_000_000);
+    let g = std::sync::Arc::new(
+        require_fixture("edge-cases", "generated-full-intermediate").load_grammar(),
+    );
+    let m = Morpher::new(g.clone(), 10_000_000);
     let rejected = m.parse_word("iuy");
     assert!(!rejected.capped && !rejected.timed_out && !rejected.invalid_shape);
     assert_eq!(rejected.signature(), "-", "pinned C# rejects iuy from auua");
@@ -804,8 +811,8 @@ fn alpha_bindings_subsume_both_environment_sides_and_targets() {
         ("intermediate-alpha-left", "aui", "aua"),
         ("intermediate-alpha-target", "iia", "aii"),
     ] {
-        let g = require_fixture("edge-cases", name).load_grammar();
-        let m = Morpher::new(&g, 10_000_000);
+        let g = std::sync::Arc::new(require_fixture("edge-cases", name).load_grammar());
+        let m = Morpher::new(g.clone(), 10_000_000);
         let rejected = m.parse_word(negative);
         assert!(!rejected.capped && !rejected.timed_out && !rejected.invalid_shape);
         if rejected.signature() != "-" {
@@ -829,8 +836,8 @@ fn mpr_wide_inventory_replays_all_csharp_statuses_and_signatures() {
     let words = fixture.load_words_yaml();
     assert_eq!(words.words.len(), 74);
     assert!(words.skip_in_generic_replay().is_none());
-    let grammar = fixture.load_grammar_with_settings(&words.morpher);
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(fixture.load_grammar_with_settings(&words.morpher));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     assert_eq!(
         assert_matches_oracle(&fixture.label(), &words, &morpher),
         74
@@ -842,8 +849,8 @@ fn mpr_wide_generation_matches_csharp_boundary_cross_product() {
     use pg_featstruct::FeatureStruct;
     use pg_parse::GenMorpheme;
     let fixture = require_fixture("edge-cases", "mpr-wide-inflection-classes");
-    let grammar = pg_grammar::load(&fixture.load_grammar_xml()).unwrap();
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(pg_grammar::load(&fixture.load_grammar_xml()).unwrap());
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let ids = [63, 64, 127, 128, 255, 256, 299];
     for (j, root) in ids.iter().enumerate() {
         let entry = grammar
@@ -900,8 +907,8 @@ fn family_blocked_generation_returns_the_relative_word() {
     use pg_grammar_model::model::{LexEntryId, MRuleId};
     use pg_parse::GenMorpheme;
     let fixture = require_fixture("edge-cases", "family-blocked-generation");
-    let grammar = pg_grammar::load(&fixture.load_grammar_xml()).unwrap();
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(pg_grammar::load(&fixture.load_grammar_xml()).unwrap());
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let entry = |id: &str| {
         LexEntryId(
             grammar

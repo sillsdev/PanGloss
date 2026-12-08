@@ -343,7 +343,7 @@ fn sena_diagnostics_preserve_results_and_report_real_confirmation_topology() {
     );
 }
 
-fn stopping_morpher<'g>(g: &'g pg_grammar::model::Grammar, stop: &str) -> Morpher<'g> {
+fn stopping_morpher<'g>(g: &'g pg_grammar::model::Grammar, stop: &str) -> Morpher {
     Morpher::new(g, if stop == "work" { 1 } else { usize::MAX })
         .with_word_timeout((stop == "time").then_some(std::time::Duration::ZERO))
         .with_word_mem_cap((stop == "memory").then_some(1))

@@ -11,7 +11,7 @@ fn untrusted_mpr_ids_do_not_expand_before_host_validation() {
     let runtime = pg_lexicon::SuppliedLexiconRuntime::with_policy(
         grammar,
         &xml,
-        pg_lexicon::AnalysisPolicy::without_limits(),
+        pg_parse::EngineConfig::without_limits(),
     )
     .unwrap();
     for id in [0, 67_108_863, 268_435_455] {

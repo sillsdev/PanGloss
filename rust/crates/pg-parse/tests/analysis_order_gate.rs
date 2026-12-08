@@ -27,8 +27,10 @@ fn xml(glosses: &[&str]) -> String {
 }
 
 fn analyses(glosses: &[&str]) -> Vec<String> {
-    let g = load(&xml(glosses)).unwrap_or_else(|e| panic!("fixture failed to load: {e}"));
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(
+        load(&xml(glosses)).unwrap_or_else(|e| panic!("fixture failed to load: {e}")),
+    );
+    let m = Morpher::new(g.clone(), usize::MAX);
     m.parse_word("ga")
         .analyses
         .into_iter()

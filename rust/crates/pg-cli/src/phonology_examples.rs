@@ -102,7 +102,7 @@ struct GrammarDependency {
 }
 
 struct GrammarSnapshot {
-    grammar: crate::Grammar,
+    grammar: std::sync::Arc<crate::Grammar>,
     dependencies: Vec<GrammarDependency>,
     source_paths: Vec<std::path::PathBuf>,
 }
@@ -388,7 +388,7 @@ fn classify(
     }
 }
 
-fn row_for(example: &Example, limits: RowLimits, morpher: &Morpher<'_>) -> Result<Row, String> {
+fn row_for(example: &Example, limits: RowLimits, morpher: &Morpher) -> Result<Row, String> {
     let normalized_expected: Vec<String> = example
         .expected
         .iter()
@@ -622,7 +622,7 @@ fn build_response(
     let grammar_dependencies = snapshot.dependencies;
     let grammar = snapshot.grammar;
     // One Morpher serves every row: it builds the whole rule cache and root tries once.
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let row_count = u64::try_from(request.examples.len())
         .map_err(|_| "example count does not fit the result format".to_string())?;
     let measurement_deadline = Instant::now() + Duration::from_millis(request.limits.timeout_ms);

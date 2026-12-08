@@ -158,12 +158,12 @@ fn recursive_routes_recover_every_pinned_identity_at_each_level() {
         (4, include_str!("fixtures/recursive-compound-depth4.json")),
     ] {
         let fixture = fixture(&format!("depth{stems}"));
-        let g = fixture.load_grammar();
+        let g = std::sync::Arc::new(fixture.load_grammar());
         let oracle = fixture.load_words_yaml();
         let mut identities: BTreeMap<String, Vec<IdentityMultiplicity>> =
             serde_json::from_str(receipt).unwrap();
         assert_eq!(identities.len(), oracle.words.len());
-        let morpher = Morpher::new(&g, usize::MAX);
+        let morpher = Morpher::new(g.clone(), usize::MAX);
         let replay = replay_against_oracle(&oracle, &morpher);
         assert_eq!(replay.checked, oracle.words.len(), "S={stems}");
         assert!(
@@ -346,9 +346,14 @@ fn two_stem_compounds_refuse_marks_that_reorder_across_a_junction() {
 #[test]
 fn singleton_compounds_refuse_linker_segments() {
     let boundary = fixture("singleton-boundary");
-    let g = singleton_compound_with_linker(&boundary, &boundary.load_grammar_xml());
+    let g = std::sync::Arc::new(singleton_compound_with_linker(
+        &boundary,
+        &boundary.load_grammar_xml(),
+    ));
     assert_eq!(
-        Morpher::new(&g, usize::MAX).parse_word("atp").signature(),
+        Morpher::new(g.clone(), usize::MAX)
+            .parse_word("atp")
+            .signature(),
         format!("{}+{}|atp", boundary.id("X"), boundary.id("Y")),
     );
     assert_refusal(
@@ -519,8 +524,8 @@ fn assert_pinned_compound_route(
     witnesses: &[&str],
 ) {
     let fixture = fixture(name);
-    let g = fixture.load_grammar();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(fixture.load_grammar());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let mut analyzer = compile_analyzer(&g).unwrap();
     let mut identities: BTreeMap<String, Vec<IdentityMultiplicity>> =
         serde_json::from_str(receipt).unwrap();
@@ -620,7 +625,8 @@ fn a_parser_cap_past_four_stems_trips_the_proposer_guard() {
     let analyzer = compile_analyzer(&g).unwrap();
     assert_eq!(analyzer.stem_bound_trip(), None);
     let (proposer, peeler, owners, _, filter) = analyzer.into_parts_with_morpher();
-    let raised = Morpher::new(&g, usize::MAX).with_max_stem_count(5);
+    let g = std::sync::Arc::new(g);
+    let raised = Morpher::new(g.clone(), usize::MAX).with_max_stem_count(5);
     assert!(!raised.parse_word("aaaaa").analyses.is_empty());
     let mut analyzer =
         FomaAnalyzer::from_cached_with_morpher(&g, proposer, peeler, owners, raised, filter);
@@ -647,7 +653,8 @@ fn a_cached_singleton_artifact_trips_at_three_stems() {
     let analyzer = compile_analyzer(&g).unwrap();
     assert_eq!(analyzer.stem_bound_trip(), None);
     let (proposer, peeler, owners, _, filter) = analyzer.into_parts_with_morpher();
-    let raised = Morpher::new(&g, usize::MAX).with_max_stem_count(3);
+    let g = std::sync::Arc::new(g);
+    let raised = Morpher::new(g.clone(), usize::MAX).with_max_stem_count(3);
     assert_eq!(
         proposer
             .report
@@ -763,14 +770,14 @@ fn recursive_compound_refusals_identify_the_unproved_condition() {
 
 fn assert_pinned_refusal(name: &str, witness: &str, gap: ProposalRecallGap) {
     let fixture = fixture(name);
-    let g = fixture.load_grammar();
+    let g = std::sync::Arc::new(fixture.load_grammar());
     let oracle = fixture.load_words_yaml();
     let witness = fixture.word(witness);
     assert!(oracle
         .words
         .iter()
         .any(|entry| entry.word == witness && !entry.parses.is_empty()));
-    let replay = replay_against_oracle(&oracle, &Morpher::new(&g, usize::MAX));
+    let replay = replay_against_oracle(&oracle, &Morpher::new(g.clone(), usize::MAX));
     assert_eq!(replay.checked, oracle.words.len(), "{name}");
     assert!(
         replay.mismatches.is_empty(),

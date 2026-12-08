@@ -273,11 +273,11 @@ fn output_collisions_and_bad_options_are_rejected_before_writes() {
 
 #[test]
 fn fst_confirmation_stop_cannot_be_reported_as_a_missing_analysis() {
-    let grammar = pg_grammar::load(crate::tests::MINI_GRAMMAR_XML).unwrap();
+    let grammar = std::sync::Arc::new(pg_grammar::load(crate::tests::MINI_GRAMMAR_XML).unwrap());
     for stop in ["work", "time", "memory"] {
         let analyzer = pg_foma::composite::compile_analyzer(&grammar).unwrap();
         let (proposer, peeler, owners, _, filter) = analyzer.into_parts_with_morpher();
-        let morpher = Morpher::new(&grammar, if stop == "work" { 1 } else { usize::MAX })
+        let morpher = Morpher::new(grammar.clone(), if stop == "work" { 1 } else { usize::MAX })
             .with_word_timeout((stop == "time").then_some(Duration::ZERO))
             .with_word_mem_cap((stop == "memory").then_some(1));
         let mut analyzer = pg_foma::composite::FomaAnalyzer::from_cached_with_morpher(
@@ -285,7 +285,7 @@ fn fst_confirmation_stop_cannot_be_reported_as_a_missing_analysis() {
         );
         let row = measure_word(
             &grammar,
-            &Morpher::new(&grammar, usize::MAX),
+            &Morpher::new(grammar.clone(), usize::MAX),
             Some(&mut analyzer),
             0,
             "kat",
@@ -301,9 +301,9 @@ fn fst_confirmation_stop_cannot_be_reported_as_a_missing_analysis() {
 
 #[test]
 fn hc_memory_stop_is_incomparable_even_when_fst_completes() {
-    let grammar = pg_grammar::load(crate::tests::MINI_GRAMMAR_XML).unwrap();
+    let grammar = std::sync::Arc::new(pg_grammar::load(crate::tests::MINI_GRAMMAR_XML).unwrap());
     let mut analyzer = pg_foma::composite::compile_analyzer(&grammar).unwrap();
-    let morpher = Morpher::new(&grammar, usize::MAX).with_word_mem_cap(Some(1));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX).with_word_mem_cap(Some(1));
     let row = measure_word(
         &grammar,
         &morpher,
@@ -321,8 +321,8 @@ fn hc_memory_stop_is_incomparable_even_when_fst_completes() {
 
 #[test]
 fn restricted_confirmation_groups_spend_one_shared_word_budget() {
-    let grammar = pg_grammar::load(crate::tests::MINI_GRAMMAR_XML).unwrap();
-    let morpher = Morpher::new(&grammar, 10_000);
+    let grammar = std::sync::Arc::new(pg_grammar::load(crate::tests::MINI_GRAMMAR_XML).unwrap());
+    let morpher = Morpher::new(grammar.clone(), 10_000);
     let budget = morpher.word_budget();
     let first =
         morpher.parse_word_selected_with_budget("kat", &Default::default(), None, None, &budget);

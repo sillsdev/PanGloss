@@ -61,16 +61,16 @@ fn syncope_reduplication_keeps_only_the_true_split() {
 /// The true word still parses to its single reading, pruned or not.
 #[test]
 fn syncope_reduplication_reading_is_unchanged() {
-    let g = grammar();
+    let g = std::sync::Arc::new(grammar());
     for word in ["salumsalm", "salumsalum", "salum", "salsal"] {
-        let on = Morpher::new(&g, usize::MAX).with_prune_disagreeing_copies(true);
-        let off = Morpher::new(&g, usize::MAX).with_prune_disagreeing_copies(false);
+        let on = Morpher::new(g.clone(), usize::MAX).with_prune_disagreeing_copies(true);
+        let off = Morpher::new(g.clone(), usize::MAX).with_prune_disagreeing_copies(false);
         assert_eq!(
             on.parse_word(word).signature(),
             off.parse_word(word).signature(),
             "{word}"
         );
     }
-    let m = Morpher::new(&g, usize::MAX);
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert!(!m.parse_word("salumsalm").signature().is_empty());
 }

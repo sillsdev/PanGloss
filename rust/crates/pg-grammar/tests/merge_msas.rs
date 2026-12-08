@@ -246,15 +246,18 @@ fn snapshot_with_tap_equality(candidate: &str, lookup: &str) -> Snapshot {
     project
 }
 
-fn compile(merge: bool) -> pg_grammar::model::Grammar {
-    pg_grammar::compile_project(&snapshot(merge, true))
-        .expect("must compile")
-        .0
+fn compile(merge: bool) -> std::sync::Arc<pg_grammar::model::Grammar> {
+    std::sync::Arc::new(
+        pg_grammar::compile_project(&snapshot(merge, true))
+            .expect("must compile")
+            .0,
+    )
 }
 
 /// Each analysis of `word` as its morphemes' source MSA guids, sorted for comparison.
-fn analyses(grammar: &pg_grammar::model::Grammar, word: &str) -> Vec<Vec<String>> {
-    let outcome = pg_parse::Morpher::new(grammar, usize::MAX).parse_word(word);
+fn analyses(grammar: &std::sync::Arc<pg_grammar::model::Grammar>, word: &str) -> Vec<Vec<String>> {
+    let outcome =
+        pg_parse::Morpher::new(std::sync::Arc::clone(grammar), usize::MAX).parse_word(word);
     let mut out: Vec<Vec<String>> = outcome
         .structured
         .iter()
@@ -286,8 +289,8 @@ fn ids(rows: &[&[&str]]) -> Vec<Vec<String>> {
 
 #[test]
 fn own_stems_load_once_as_the_first_sense_bearing_equal_msa() {
-    let merged = compile(true);
-    let unmerged = compile(false);
+    let merged = std::sync::Arc::new(compile(true));
+    let unmerged = std::sync::Arc::new(compile(false));
     assert_eq!(analyses(&merged, "kat"), ids(&[&["k2"]]), "k1 has no sense");
     assert_eq!(analyses(&unmerged, "kat"), ids(&[&["k1"], &["k2"]]));
     assert_eq!(
@@ -315,8 +318,8 @@ fn own_affix_rules_load_once() {
 
 #[test]
 fn variants_of_an_entry_and_of_a_sense_take_the_representative() {
-    let merged = compile(true);
-    let unmerged = compile(false);
+    let merged = std::sync::Arc::new(compile(true));
+    let unmerged = std::sync::Arc::new(compile(false));
     assert_eq!(analyses(&merged, "kot"), ids(&[&["k2"]]));
     assert_eq!(analyses(&unmerged, "kot"), ids(&[&["k1"], &["k2"]]));
     assert_eq!(
@@ -370,16 +373,20 @@ fn the_grammar_maps_every_merged_msa_to_its_representative() {
 #[test]
 fn representative_selection_uses_the_candidate_equals_lookup_direction() {
     // The extracted row means t1.EqualsMsa(t2), so t2 resolves to the earlier, sense-bearing t1.
-    let t1_equals_t2 = pg_grammar::compile_project(&snapshot_with_tap_equality("t1", "t2"))
-        .expect("must compile")
-        .0;
+    let t1_equals_t2 = std::sync::Arc::new(
+        pg_grammar::compile_project(&snapshot_with_tap_equality("t1", "t2"))
+            .expect("must compile")
+            .0,
+    );
     assert_eq!(t1_equals_t2.representative_msa("t2"), "t1");
     assert_eq!(analyses(&t1_equals_t2, "tap"), ids(&[&["t1"]]));
 
     // Reversing only that one-way fact means t2 is not equal to the candidate t1 when t2 is looked up.
-    let t2_equals_t1 = pg_grammar::compile_project(&snapshot_with_tap_equality("t2", "t1"))
-        .expect("must compile")
-        .0;
+    let t2_equals_t1 = std::sync::Arc::new(
+        pg_grammar::compile_project(&snapshot_with_tap_equality("t2", "t1"))
+            .expect("must compile")
+            .0,
+    );
     assert_eq!(t2_equals_t1.representative_msa("t2"), "t2");
     assert_eq!(analyses(&t2_equals_t1, "tap"), ids(&[&["t1"], &["t2"]]));
 }

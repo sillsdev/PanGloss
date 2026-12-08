@@ -8,8 +8,8 @@ use pg_parse::Morpher;
 /// Ports `LexEntryTests.DisjunctiveAllomorphs`'s positive half: the "disj" root's 4 environment-disjunctive allomorphs round-trip correctly for the un-suffixed and "baz"-suffixed forms.
 #[test]
 fn disjunctive_allomorphs() {
-    let g = build_grammar("", "", ED_UD_SUFFIX_MRULE, "mrEd", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar("", "", ED_UD_SUFFIX_MRULE, "mrEd", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("bazɯd"), &["disj PAST"]);
     assert_morphs_eq(&m.parse_word("bas"), &["disj"]);
 }
@@ -28,8 +28,8 @@ const ED_UD_SUFFIX_MRULE: &str = r#"
 /// Ports `LexEntryTests.DisjunctiveAllomorphs`'s negative half: a later-indexed disjunctive allomorph is rejected whenever an earlier-indexed alternative's environment is also satisfied at the same position (first-listed-wins), so only `bazɯd` succeeds among `batɯd`/`badɯd`/`basɯd`/`bazɯd`.
 #[test]
 fn disjunctive_allomorphs_environment_across_boundary_diverges() {
-    let g = build_grammar("", "", ED_UD_SUFFIX_MRULE, "mrEd", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar("", "", ED_UD_SUFFIX_MRULE, "mrEd", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_empty(&m.parse_word("batɯd"));
     assert_empty(&m.parse_word("badɯd"));
     assert_empty(&m.parse_word("basɯd"));
@@ -52,8 +52,8 @@ fn free_fluctuation() {
         </MorphologicalSubrules>
       </MorphologicalRule>
     "#;
-    let g = build_grammar("", "", mrules, "mrEd", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrEd", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("tazd"), &["free PAST"]);
     assert_morphs_eq(&m.parse_word("tast"), &["free PAST"]);
     assert_morphs_eq(&m.parse_word("tazt"), &["free PAST"]);
@@ -73,8 +73,8 @@ fn partial_entry() {
         </MorphologicalSubrules>
       </MorphologicalRule>
     "#;
-    let g1 = build_grammar("", "", mrules_nominalizer, "mrNom", "");
-    let m1 = Morpher::new(&g1, usize::MAX);
+    let g1 = std::sync::Arc::new(build_grammar("", "", mrules_nominalizer, "mrNom", ""));
+    let m1 = Morpher::new(g1.clone(), usize::MAX);
     assert_morphs_eq(&m1.parse_word("pi"), &["54"]);
     assert_morphs_eq(&m1.parse_word("piv"), &["54 NOM"]);
 
@@ -91,8 +91,8 @@ fn partial_entry() {
     let templates = r#"
       <AffixTemplate requiredPartsOfSpeech="posV"><Name>verb</Name><Slot morphologicalRules="mrS" optional="true"><Name>Sl1</Name></Slot></AffixTemplate>
     "#;
-    let g2 = build_grammar("", "", mrules_template, "", templates);
-    let m2 = Morpher::new(&g2, usize::MAX);
+    let g2 = std::sync::Arc::new(build_grammar("", "", mrules_template, "", templates));
+    let m2 = Morpher::new(g2.clone(), usize::MAX);
     assert_morphs_eq(&m2.parse_word("pi"), &["54"]);
     assert_empty(&m2.parse_word("pis"));
 }
@@ -161,15 +161,15 @@ fn stem_names() {
         <MorphemeId>stemname</MorphemeId>
       </LexicalEntry>
     "#;
-    let g = csharp_port_common::build_grammar_w5(
+    let g = std::sync::Arc::new(csharp_port_common::build_grammar_w5(
         stem_names,
         "",
         mrules,
         "mrSnEd mrSnT mrSnS",
         "",
         extra_lexicon,
-    );
-    let m = Morpher::new(&g, usize::MAX);
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
 
     // The unrestricted `san` allomorph is excluded wherever a named stem's region claims the suffixed word's pers value; the bare form parses.
     assert_empty(&m.parse_word("sanɯd"));

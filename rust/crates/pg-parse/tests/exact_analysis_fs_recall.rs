@@ -93,7 +93,7 @@ fn build_grammar() -> pg_grammar_model::model::Grammar {
 
 #[test]
 fn root_plus_inner_plus_outer_plus_outermost_parses_under_exact() {
-    let g = build_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("zudaui"), &["root inner outer outermost"]);
 }

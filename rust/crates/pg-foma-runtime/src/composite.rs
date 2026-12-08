@@ -493,7 +493,7 @@ impl FilterTraceSink for ShadowSink {
 pub(crate) fn filter_then_confirm(
     g: &Grammar,
     owners: &[Option<MorphemeOwner>],
-    morpher: &Morpher<'_>,
+    morpher: &Morpher,
     settings: &CandidateFilterSettings,
     candidates: &[Candidate],
     word: &str,
@@ -615,7 +615,7 @@ pub struct FomaAnalyzer<'g> {
     g: &'g Grammar,
     proposer: FomaProposer,
     peeler: ReduplicationPeeler,
-    morpher: Morpher<'g>,
+    morpher: Morpher,
     owners: Vec<Option<MorphemeOwner>>,
     /// The budget `Self::propose_candidates` threads into every `peel_candidates` call; read once from `HC_COMPOSE_*` env vars here rather than per word, since `ComposeBudget` is `Copy`.
     peel_budget: ComposeBudget,
@@ -1152,11 +1152,11 @@ impl<'g> FomaAnalyzer<'g> {
     /// implicit default) is a complete no-op — behavior stays byte-identical to before this
     /// existed. NOTE: this only threads through the `Morpher` `Self::new`/`Self::from_cached`
     /// just built for THIS instance — `Self::into_parts`/`Self::from_cached`'s cached-pieces
-    /// round trip does not persist the timeout (the `Morpher<'g>` it rebuilds is never one of the
+    /// round trip does not persist the timeout (the `Morpher` it rebuilds is never one of the
     /// cached pieces, per that method's own doc), so a caller using that path must call this again
     /// after every `from_cached`. The `Self::into_parts_with_morpher`/
     /// `Self::from_cached_with_morpher` round trip DOES persist it, precisely because it carries
-    /// the same `Morpher<'g>` across instead of rebuilding one.
+    /// the same `Morpher` across instead of rebuilding one.
     pub fn with_word_timeout(self, timeout: Option<Duration>) -> Self {
         FomaAnalyzer {
             morpher: self.morpher.with_word_timeout(timeout),
@@ -1171,7 +1171,7 @@ impl<'g> FomaAnalyzer<'g> {
     /// `FomaAnalyzer<'g>` as a sibling field of that same `Grammar` (that would be a
     /// self-referential struct) — but it CAN store the three owned pieces here and reconstruct a
     /// short-lived `FomaAnalyzer` from them plus `&self.grammar` for the duration of one call,
-    /// exactly the way `Morpher<'g>` itself is never stored, only ever built fresh per call from
+    /// exactly the way `Morpher` itself is never stored, only ever built fresh per call from
     /// an owned `&Grammar`. Pair with `Self::into_parts` to hand the (unchanged) owned pieces
     /// back to long-term storage once the call is done.
     pub fn from_cached(
@@ -1215,7 +1215,7 @@ impl<'g> FomaAnalyzer<'g> {
         proposer: FomaProposer,
         peeler: ReduplicationPeeler,
         owners: Vec<Option<MorphemeOwner>>,
-        morpher: Morpher<'g>,
+        morpher: Morpher,
         filter: CandidateFilterSettings,
     ) -> Self {
         FomaAnalyzer {
@@ -1232,7 +1232,7 @@ impl<'g> FomaAnalyzer<'g> {
     }
 
     /// The inverse of `Self::from_cached`: reclaim the three owned pieces this analyzer was
-    /// built from (or built fresh in `Self::new`), DROPPING its `Morpher<'g>`.
+    /// built from (or built fresh in `Self::new`), DROPPING its `Morpher`.
     ///
     /// Dropping the morpher is a real cost, not a free discard — the next `Self::from_cached`
     /// rebuilds it with `Morpher::new`, which compiles every matcher FST in the grammar
@@ -1262,7 +1262,7 @@ impl<'g> FomaAnalyzer<'g> {
         FomaProposer,
         ReduplicationPeeler,
         Vec<Option<MorphemeOwner>>,
-        Morpher<'g>,
+        Morpher,
         CandidateFilterSettings,
     ) {
         (
@@ -1353,7 +1353,7 @@ pub fn confirm_proposed_words_in_pool_with_morpher(
     words: &[String],
     proposed: Vec<ProposedWord>,
     pool: &rayon::ThreadPool,
-    morpher: &Morpher<'_>,
+    morpher: &Morpher,
 ) -> Vec<(FomaOutcome, Duration)> {
     if words.is_empty() {
         return Vec::new();

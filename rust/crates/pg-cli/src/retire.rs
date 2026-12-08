@@ -2,9 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
+use std::sync::Arc;
 
 use pg_grammar::model::Grammar;
-use pg_parse::morpher::Morpher;
 use pg_parse::{project_parse_analysis_with_morphemes, ParseMorph};
 use serde::Serialize;
 
@@ -299,7 +299,7 @@ pub(crate) fn load_without(
     path: &str,
     ids: &[String],
     flag: &str,
-) -> Result<(Grammar, Vec<pg_snapshot::Warning>), String> {
+) -> Result<(Arc<Grammar>, Vec<pg_snapshot::Warning>), String> {
     let ext_json = std::path::Path::new(path)
         .extension()
         .is_some_and(|e| e == "json");
@@ -315,7 +315,7 @@ pub(crate) fn load_without(
         warnings.clone(),
     )
     .map_err(|e| format!("compile {path} without the {flag} ids: {e}"))?;
-    Ok((output.grammar, warnings))
+    Ok((Arc::new(output.grammar), warnings))
 }
 
 /// The retired grammar, whether every word must be re-parsed, and the owning entry of every allomorph and MSA guid of the original.
@@ -365,16 +365,16 @@ fn load_retired(
     Ok((output.grammar, reparse_all, form_owner))
 }
 
-fn parse_all(grammar: &Grammar, s: &Settings<'_>, words: &[&String]) -> Vec<Parsed> {
-    let morpher = crate::with_redundant_deletions_override(
-        Morpher::new(grammar, s.work_cap)
-            .with_capture_cap(s.capture_cap)
-            .with_word_mem_cap(s.word_mem_cap)
-            .with_word_timeout(s.word_timeout)
-            .with_always_enforce_final_templates(s.always_enforce_final_templates)
-            .with_guess_roots(s.guess),
-        s.redundant_deletions,
-    );
+fn parse_all(grammar: &Arc<Grammar>, s: &Settings<'_>, words: &[&String]) -> Vec<Parsed> {
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(s.work_cap)
+        .with_word_mem_cap(s.word_mem_cap)
+        .with_word_timeout(s.word_timeout)
+        .with_redundant_deletions(s.redundant_deletions)
+        .with_guess(Some(s.guess))
+        .build(Arc::clone(grammar))
+        .with_capture_cap(s.capture_cap)
+        .with_always_enforce_final_templates(s.always_enforce_final_templates);
     let opts = morpher.project_parse_options();
     let owned: Vec<String> = words.iter().map(|w| (*w).clone()).collect();
     crate::parse_batch_in_order(&owned, s.threads, |_, word| {
@@ -440,12 +440,13 @@ fn key(reading: &Reading) -> String {
 /// Parses the baseline, parses the retired grammar over the words that can change, and writes the report; returns the status counts.
 pub(crate) fn run(
     grammar_path: &str,
-    baseline: &Grammar,
+    baseline: &Arc<Grammar>,
     ids: &[String],
     settings: &Settings<'_>,
     out_path: &str,
 ) -> Result<BTreeMap<&'static str, usize>, String> {
     let (retired, reparse_all, form_owner) = load_retired(grammar_path, ids)?;
+    let retired = std::sync::Arc::new(retired);
     let all: Vec<&String> = settings.words.iter().collect();
     let mut base = parse_all(baseline, settings, &all);
     base.iter_mut()

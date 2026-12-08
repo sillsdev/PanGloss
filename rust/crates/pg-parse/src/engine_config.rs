@@ -1,0 +1,173 @@
+//! The named engine configurations: the one place a host's caps and parser switches are chosen.
+//!
+//! A host picks a constructor ([`EngineConfig::cli`], [`EngineConfig::native_abi`], [`EngineConfig::browser`]) and
+//! overrides only what its own flags say; [`EngineConfig::build`] is then the one chain that makes a [`Morpher`].
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use pg_grammar_model::model::Grammar;
+
+use crate::morpher::{Morpher, DEFAULT_WORD_MEM_CAP_BYTES};
+
+/// The per-word bounds and parser switches that change an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EngineConfig {
+    /// Work steps one word may spend; `usize::MAX` is unbounded.
+    pub work_cap: usize,
+    /// Limit on one bounded generation run, in work steps and seed choices.
+    pub generation_cap: usize,
+    /// Retained parser-state ceiling per word in bytes; `None` is unbounded.
+    pub word_mem_cap: Option<usize>,
+    /// Wall-clock ceiling per word; `None` is off.
+    pub word_timeout: Option<Duration>,
+    /// An explicit guess switch; `None` keeps the grammar's `GuessRoots`.
+    pub guess: Option<bool>,
+    /// An explicit redundant-deletion-unapplication switch; `None` keeps Machine's default, on.
+    pub redundant_deletions: Option<bool>,
+}
+
+impl EngineConfig {
+    /// The command line and `serve`: a runaway guard of 5,000,000,000 work steps, the cap a 50,000,000-attempt limit implied at 100 work steps per attempt.
+    pub const fn cli() -> Self {
+        let work_cap = if usize::BITS >= 64 {
+            5_000_000_000_u64 as usize
+        } else {
+            usize::MAX
+        };
+        Self {
+            work_cap,
+            generation_cap: work_cap,
+            word_mem_cap: Some(DEFAULT_WORD_MEM_CAP_BYTES),
+            word_timeout: None,
+            guess: None,
+            redundant_deletions: None,
+        }
+    }
+
+    /// The C ABI v1: bounded so a native host cannot trigger an unbounded-memory runaway by loading a grammar and parsing; `hc_grammar_load` takes no cap, so another budget needs a new ABI version.
+    pub const fn native_abi() -> Self {
+        Self {
+            work_cap: 50_000_000,
+            generation_cap: 500_000,
+            ..Self::cli()
+        }
+    }
+
+    /// WebAssembly: a 32-bit `usize` and bounded linear memory.
+    pub const fn browser() -> Self {
+        Self {
+            work_cap: 10_000_000,
+            generation_cap: 100_000,
+            ..Self::cli()
+        }
+    }
+
+    /// No work, memory or generation limit: a pathological word runs until it finishes.
+    pub const fn without_limits() -> Self {
+        Self {
+            work_cap: usize::MAX,
+            generation_cap: usize::MAX,
+            word_mem_cap: None,
+            ..Self::cli()
+        }
+    }
+
+    /// The configuration the generate op runs under: one bound, 50,000,000, for work and generation alike.
+    pub const fn for_generation(self) -> Self {
+        Self {
+            work_cap: GENERATION_WORK_CAP,
+            generation_cap: GENERATION_WORK_CAP,
+            ..self
+        }
+    }
+
+    pub const fn with_work_cap(mut self, work_cap: usize) -> Self {
+        self.work_cap = work_cap;
+        self.generation_cap = work_cap;
+        self
+    }
+
+    pub const fn with_word_mem_cap(mut self, cap: Option<usize>) -> Self {
+        self.word_mem_cap = cap;
+        self
+    }
+
+    pub const fn with_word_timeout(mut self, timeout: Option<Duration>) -> Self {
+        self.word_timeout = timeout;
+        self
+    }
+
+    pub const fn with_guess(mut self, guess: Option<bool>) -> Self {
+        self.guess = guess;
+        self
+    }
+
+    pub const fn with_redundant_deletions(mut self, on: Option<bool>) -> Self {
+        self.redundant_deletions = on;
+        self
+    }
+
+    /// The one chain that makes a parser from a grammar under this configuration.
+    pub fn build(&self, grammar: Arc<Grammar>) -> Morpher {
+        self.configure(Morpher::new(grammar, self.work_cap))
+    }
+
+    /// [`build`](Self::build) for a parser that also sees a supplied-root overlay.
+    pub fn build_with_overlay(
+        &self,
+        grammar: Arc<Grammar>,
+        overlay: Arc<crate::SuppliedRootOverlay>,
+    ) -> Morpher {
+        self.configure(Morpher::new_with_overlay(grammar, self.work_cap, overlay))
+    }
+
+    fn configure(&self, morpher: Morpher) -> Morpher {
+        let mut morpher = morpher
+            .with_generation_cap(self.generation_cap)
+            .with_word_mem_cap(self.word_mem_cap)
+            .with_word_timeout(self.word_timeout);
+        if let Some(guess) = self.guess {
+            morpher = morpher.with_guess_roots(guess);
+        }
+        if let Some(on) = self.redundant_deletions {
+            morpher = morpher.with_remove_redundant_deletion_unapplications(on);
+        }
+        morpher
+    }
+}
+
+/// The work and generation bound of the service's `generate` op.
+pub const GENERATION_WORK_CAP: usize = 50_000_000;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_named_configuration_keeps_its_numbers() {
+        let cli = EngineConfig::cli();
+        assert_eq!(
+            (cli.work_cap, cli.generation_cap),
+            (5_000_000_000, 5_000_000_000)
+        );
+        let abi = EngineConfig::native_abi();
+        assert_eq!((abi.work_cap, abi.generation_cap), (50_000_000, 500_000));
+        let web = EngineConfig::browser();
+        assert_eq!((web.work_cap, web.generation_cap), (10_000_000, 100_000));
+        for config in [cli, abi, web] {
+            assert_eq!(config.word_mem_cap, Some(DEFAULT_WORD_MEM_CAP_BYTES));
+            assert_eq!(config.word_timeout, None);
+        }
+    }
+
+    #[test]
+    fn generation_bound_replaces_both_caps_and_keeps_the_rest() {
+        let config = EngineConfig::cli().with_guess(Some(true)).for_generation();
+        assert_eq!(
+            (config.work_cap, config.generation_cap),
+            (50_000_000, 50_000_000)
+        );
+        assert_eq!(config.guess, Some(true));
+    }
+}

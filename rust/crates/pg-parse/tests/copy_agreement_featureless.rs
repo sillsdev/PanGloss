@@ -325,19 +325,19 @@ fn an_optional_node_that_cannot_stand_for_its_partner_refuses_the_split() {
 /// Parses are the same with pruning on and off; only wasted analysis candidates go.
 #[test]
 fn parses_do_not_change() {
-    let g = featureless_grammar();
+    let g = std::sync::Arc::new(featureless_grammar());
     for word in [
         "tatasi", "pasa", "tasi", "tutúka", "tutuka", "pasapa", "tatika", "pasasa",
     ] {
-        let on = Morpher::new(&g, usize::MAX).with_prune_disagreeing_copies(true);
-        let off = Morpher::new(&g, usize::MAX).with_prune_disagreeing_copies(false);
+        let on = Morpher::new(g.clone(), usize::MAX).with_prune_disagreeing_copies(true);
+        let off = Morpher::new(g.clone(), usize::MAX).with_prune_disagreeing_copies(false);
         assert_eq!(
             on.parse_word(word).signature(),
             off.parse_word(word).signature(),
             "{word}"
         );
     }
-    let m = Morpher::new(&g, usize::MAX);
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert!(!m.parse_word("tatasi").signature().is_empty());
     assert!(!m.parse_word("tutúka").signature().is_empty());
 }

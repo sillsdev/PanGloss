@@ -911,7 +911,7 @@ fn answer(
 /// cap and word timeout bound every reparse.
 pub fn why_not(
     g: &Grammar,
-    morpher: &Morpher<'_>,
+    morpher: &Morpher,
     req: &WhyNotRequest<'_>,
 ) -> Result<WhyNotReport, WhyNotError> {
     validate(g, req)?;

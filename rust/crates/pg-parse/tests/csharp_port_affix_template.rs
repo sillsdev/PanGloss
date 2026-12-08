@@ -73,14 +73,14 @@ fn non_final_template() {
       <AffixTemplate requiredPartsOfSpeech="posV"><Name>verb</Name><Slot morphologicalRules="mrEd"><Name>Sl1</Name></Slot></AffixTemplate>
       <AffixTemplate requiredPartsOfSpeech="posN"><Name>noun</Name><Slot morphologicalRules="mrS" optional="true"><Name>Sl2</Name></Slot></AffixTemplate>
     "#;
-    let g = csharp_port_common::build_grammar(
+    let g = std::sync::Arc::new(csharp_port_common::build_grammar(
         "",
         "",
         mrules_final,
         "mrNom mrCompound",
         templates_final,
-    );
-    let m = Morpher::new(&g, usize::MAX);
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("sagd"), &["32 PAST"]);
     assert_empty(&m.parse_word("sagdv"));
     assert_empty(&m.parse_word("sagdvs"));
@@ -91,14 +91,14 @@ fn non_final_template() {
       <AffixTemplate requiredPartsOfSpeech="posV" final="false"><Name>verb</Name><Slot morphologicalRules="mrEd"><Name>Sl1</Name></Slot></AffixTemplate>
       <AffixTemplate requiredPartsOfSpeech="posN"><Name>noun</Name><Slot morphologicalRules="mrS" optional="true"><Name>Sl2</Name></Slot></AffixTemplate>
     "#;
-    let g2 = csharp_port_common::build_grammar(
+    let g2 = std::sync::Arc::new(csharp_port_common::build_grammar(
         "",
         "",
         mrules_final,
         "mrNom mrCompound",
         templates_nonfinal,
-    );
-    let m2 = Morpher::new(&g2, usize::MAX);
+    ));
+    let m2 = Morpher::new(g2.clone(), usize::MAX);
     assert_empty(&m2.parse_word("sagd"));
     assert_morphs_eq(&m2.parse_word("sagdv"), &["32 PAST NOM"]);
     assert_morphs_eq(&m2.parse_word("sagdvs"), &["32 PAST NOM PL"]);
@@ -130,8 +130,10 @@ fn affix_template_applied_after_morphological_rule() {
     let templates = r#"
       <AffixTemplate requiredPartsOfSpeech="posN"><Name>noun</Name><Slot morphologicalRules="mrS" optional="true"><Name>Sl1</Name></Slot></AffixTemplate>
     "#;
-    let g = csharp_port_common::build_grammar("", "", mrules, "mrNom", templates);
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(csharp_port_common::build_grammar(
+        "", "", mrules, "mrNom", templates,
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("sagv"), &["32 NOM"]);
     assert_morphs_eq(&m.parse_word("sagvs"), &["32 NOM PL"]);
 }
@@ -162,8 +164,8 @@ fn same_rule_used_in_multiple_templates() {
       <AffixTemplate requiredPartsOfSpeech="posIv"><Name>Intransitive Verb</Name><Slot morphologicalRules="mrEd"><Name>Sl2</Name></Slot></AffixTemplate>
     "#;
     // posTv/posIv are declared locally (the shared fixture only declares N/V/A).
-    let g = build_grammar_with_tv_iv(mrules, templates);
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar_with_tv_iv(mrules, templates));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("mivd"), &["53 IVERB PAST"]);
 }
 
@@ -233,8 +235,8 @@ fn two_templates_share_a_slot_rule_with_different_required_pos_both_roots_parse(
       <AffixTemplate requiredPartsOfSpeech="posN"><Name>Noun Template</Name><Slot morphologicalRules="mrR"><Name>Sl1</Name></Slot></AffixTemplate>
       <AffixTemplate requiredPartsOfSpeech="posV"><Name>Verb Template</Name><Slot morphologicalRules="mrR"><Name>Sl2</Name></Slot></AffixTemplate>
     "#;
-    let g = build_grammar_two_roots_n_and_v(mrules, templates);
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar_two_roots_n_and_v(mrules, templates));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("mid"), &["rootN R"]);
     assert_morphs_eq(&m.parse_word("vid"), &["rootV R"]);
 }
@@ -428,15 +430,15 @@ fn realizational_rule() {
 
     let mrules1 =
         realizational_rule_mrules(r#"<FeatureValue feature="featEvid" symbolValues="symWit" />"#);
-    let g1 = csharp_port_common::build_grammar_w5(
+    let g1 = std::sync::Arc::new(csharp_port_common::build_grammar_w5(
         "",
         r#"<Families><Family id="famSee">SEE</Family></Families>"#,
         &mrules1,
         "",
         templates,
         SEE_FAMILY_LEXICON,
-    );
-    let m1 = Morpher::new(&g1, usize::MAX);
+    ));
+    let m1 = Morpher::new(g1.clone(), usize::MAX);
     assert_morphs_eq(&m1.parse_word("sagd"), &["32 PAST"]);
     assert_morphs_eq(&m1.parse_word("sagdv"), &["32 PAST WIT"]);
     assert_empty(&m1.parse_word("sid"));
@@ -446,14 +448,14 @@ fn realizational_rule() {
     let mrules2 = realizational_rule_mrules(
         r#"<FeatureValue feature="featEvid" symbolValues="symWit" /><FeatureValue feature="featTense" symbolValues="symPres" />"#,
     );
-    let g2 = csharp_port_common::build_grammar_w5(
+    let g2 = std::sync::Arc::new(csharp_port_common::build_grammar_w5(
         "",
         r#"<Families><Family id="famSee">SEE</Family></Families>"#,
         &mrules2,
         "",
         templates,
         SEE_FAMILY_LEXICON,
-    );
-    let m2 = Morpher::new(&g2, usize::MAX);
+    ));
+    let m2 = Morpher::new(g2.clone(), usize::MAX);
     assert_morphs_eq(&m2.parse_word("sagzv"), &["32 3SG WIT"]);
 }

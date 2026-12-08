@@ -76,9 +76,9 @@ fn a_overgeneration_pruned_mbali() {
         eprintln!("skipping: sena-hc.xml not present on disk");
         return;
     }
-    let g = load_sena();
+    let g = std::sync::Arc::new(load_sena());
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("sena compiles");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default();
 
     let engine = morpher.parse_word_opts("mbali", &opts);
@@ -121,9 +121,9 @@ fn b_mbali_multiplicity_matches_full_engine() {
         eprintln!("skipping: sena-hc.xml not present on disk");
         return;
     }
-    let g = load_sena();
+    let g = std::sync::Arc::new(load_sena());
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("sena compiles");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default();
 
     let engine = morpher.parse_word_opts("mbali", &opts);
@@ -160,9 +160,9 @@ fn c_indonesian_redup_words_round_trip() {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
         return;
     }
-    let g = load_indonesian();
+    let g = std::sync::Arc::new(load_indonesian());
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("indonesian compiles");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default();
 
     for word in REDUP_WORDS {
@@ -208,9 +208,9 @@ fn d_no_analysis_word_returns_empty_consistent_with_engine() {
         eprintln!("skipping: sena-hc.xml not present on disk");
         return;
     }
-    let g = load_sena();
+    let g = std::sync::Arc::new(load_sena());
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("sena compiles");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default();
 
     // A plain nonsense word: never panics, empty outcome.
@@ -255,9 +255,9 @@ fn e_mini_parity_sena_40_and_indonesian_non_redup() {
     let mut mismatches: Vec<String> = Vec::new();
 
     // --- Sena: first 40 corpus words -----------------------------------------------------------
-    let g_sena = load_sena();
+    let g_sena = std::sync::Arc::new(load_sena());
     let mut analyzer_sena = pg_foma::composite::compile_analyzer(&g_sena).expect("sena compiles");
-    let morpher_sena = Morpher::new(&g_sena, usize::MAX);
+    let morpher_sena = Morpher::new(g_sena.clone(), usize::MAX);
     let sena_words: Vec<String> = read_words("sena-words.txt").into_iter().take(40).collect();
     assert_eq!(
         sena_words.len(),
@@ -311,10 +311,10 @@ fn e_mini_parity_sena_40_and_indonesian_non_redup() {
     );
 
     // --- Indonesian: every non-redup corpus word ------------------------------------------------
-    let g_indo = load_indonesian();
+    let g_indo = std::sync::Arc::new(load_indonesian());
     let mut analyzer_indo =
         pg_foma::composite::compile_analyzer(&g_indo).expect("indonesian compiles");
-    let morpher_indo = Morpher::new(&g_indo, usize::MAX);
+    let morpher_indo = Morpher::new(g_indo.clone(), usize::MAX);
     let indo_words: Vec<String> = read_words("indonesian-words.txt")
         .into_iter()
         .filter(|w| !REDUP_WORDS.contains(&w.as_str()))

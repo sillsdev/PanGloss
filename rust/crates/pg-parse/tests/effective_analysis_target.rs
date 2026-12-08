@@ -18,9 +18,10 @@ fn effective_analysis_target_parses_match_recorded_csharp_sweep() {
     let mut checked = 0;
     for record in records() {
         let name = record["name"].as_str().unwrap();
-        let grammar = pg_grammar::load(record["xml"].as_str().unwrap()).unwrap();
+        let grammar =
+            std::sync::Arc::new(pg_grammar::load(record["xml"].as_str().unwrap()).unwrap());
         let expected = serde_json::from_value(record["expected"].clone()).unwrap();
-        let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
+        let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
         checked += pg_conformance_fixtures::assert_matches_oracle(name, &expected, &morpher);
     }
     assert_eq!(checked, 2304);

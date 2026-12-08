@@ -571,13 +571,13 @@ fn bare_root_phonology_prefers_the_pos_correct_generate_words_surface() {
 /// The full parser handles the harmony cascade while the FST backend refuses its alpha environment.
 #[test]
 fn suffixing_vowel_harmony_uses_the_full_parser() {
-    let g = load("languages/suffixing-vowel-harmony/grammar.xml");
+    let g = std::sync::Arc::new(load("languages/suffixing-vowel-harmony/grammar.xml"));
     let past = (0..g.mrules.len() as u32)
         .map(MRuleId)
         .find(|&mid| g.morphemes[owning_morpheme(&g, mid).0 as usize].xml_key == "mrPast")
         .expect("fixture contains mrPast");
     assert!(candidate_requires_structural_route(&g, past));
-    let generated = Morpher::new(&g, usize::MAX).generate_words(
+    let generated = Morpher::new(g.clone(), usize::MAX).generate_words(
         entry_id_of(&g, "eKutak"),
         &[GenMorpheme::Rule(past)],
         FeatureStruct::EMPTY,

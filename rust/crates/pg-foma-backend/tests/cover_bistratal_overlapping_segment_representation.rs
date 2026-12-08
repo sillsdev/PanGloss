@@ -41,8 +41,8 @@ fn capability_gate_confirm_only_for_shared_representation_across_tables() {
 /// The Outer stratum's roots (table t2, the surface table) parse correctly via the oracle despite the shared "s" spelling: `Morpher` resolves each table's segment identity explicitly, unlike the FST's per-table-index token scheme.
 #[test]
 fn outer_stratum_roots_parse_correctly_despite_shared_representation() {
-    let g = load();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(load());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     for (word, expected) in [("des", "ROOT3|des"), ("sed", "ROOT4|sed")] {
         let outcome = morpher.parse_word_opts(word, &ParseOptions::default());
@@ -59,8 +59,8 @@ fn outer_stratum_roots_parse_correctly_despite_shared_representation() {
 /// The Inner stratum's roots (table t1, non-final) are skipped (invalid shape) by the oracle: surface tokenization uses only the grammar's last stratum's table, a fact worth pinning explicitly.
 #[test]
 fn inner_stratum_roots_are_unreachable_at_the_surface() {
-    let g = load();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(load());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     for word in ["basi", "abis"] {
         let outcome = morpher.parse_word_opts(word, &ParseOptions::default());

@@ -342,8 +342,8 @@ fn filter_settings(g: &Grammar, mode: FilterMode) -> CandidateFilterSettings {
 #[test]
 fn off_shadow_and_enforce_filtering_keep_the_same_exact_multisets() {
     for name in ALL {
-        let g = fixture(name).load_grammar();
-        let morpher = Morpher::new(&g, usize::MAX);
+        let g = std::sync::Arc::new(fixture(name).load_grammar());
+        let morpher = Morpher::new(g.clone(), usize::MAX);
         let mut baseline: Vec<(String, Vec<Shape>)> = Vec::new();
         for mode in [FilterMode::Off, FilterMode::Shadow, FilterMode::Enforce] {
             let mut analyzer = pg_foma::composite::compile_analyzer(&g).unwrap();
@@ -446,8 +446,8 @@ fn the_normalization_allowance_trips_exactly_one_past_its_cap_in_both_loops() {
 
 #[test]
 fn a_tripped_normalization_allowance_is_an_incomplete_row_never_a_verdict() {
-    let g = fixture(SEPARATED).load_grammar();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(fixture(SEPARATED).load_grammar());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).unwrap();
     let row = measure_word(
         &g,
@@ -471,16 +471,16 @@ fn a_tripped_normalization_allowance_is_an_incomplete_row_never_a_verdict() {
 
 #[test]
 fn a_stopped_confirmation_is_incomplete_not_a_missing_identity() {
-    let g = fixture(TWO).load_grammar();
+    let g = std::sync::Arc::new(fixture(TWO).load_grammar());
     let analyzer = pg_foma::composite::compile_analyzer(&g).unwrap();
     let (proposer, peeler, owners, _, filter) = analyzer.into_parts_with_morpher();
-    let stopped = Morpher::new(&g, 1);
+    let stopped = Morpher::new(g.clone(), 1);
     let mut analyzer = pg_foma::composite::FomaAnalyzer::from_cached_with_morpher(
         &g, proposer, peeler, owners, stopped, filter,
     );
     let row = measure_word(
         &g,
-        &Morpher::new(&g, usize::MAX),
+        &Morpher::new(g.clone(), usize::MAX),
         Some(&mut analyzer),
         0,
         &local(TWO, "ap"),

@@ -138,10 +138,12 @@ fn snapshot(counts: &[(&str, u32)]) -> Snapshot {
 }
 
 fn parse_count(counts: &[(&str, u32)], word: &str) -> usize {
-    let grammar = pg_grammar::compile_project(&snapshot(counts))
-        .expect("must compile")
-        .0;
-    pg_parse::Morpher::new(&grammar, usize::MAX)
+    let grammar = std::sync::Arc::new(
+        pg_grammar::compile_project(&snapshot(counts))
+            .expect("must compile")
+            .0,
+    );
+    pg_parse::Morpher::new(grammar.clone(), usize::MAX)
         .parse_word(word)
         .structured
         .len()
@@ -178,10 +180,12 @@ fn a_count_applies_only_to_its_own_msa() {
 }
 
 fn parse_snapshot(snapshot: &Snapshot, word: &str) -> usize {
-    let grammar = pg_grammar::compile_project(snapshot)
-        .expect("must compile")
-        .0;
-    pg_parse::Morpher::new(&grammar, usize::MAX)
+    let grammar = std::sync::Arc::new(
+        pg_grammar::compile_project(snapshot)
+            .expect("must compile")
+            .0,
+    );
+    pg_parse::Morpher::new(grammar.clone(), usize::MAX)
         .parse_word(word)
         .structured
         .len()
@@ -397,7 +401,7 @@ mod duplicate_skip_never_refuses {
             CharDefKind::Segment
         );
         assert_eq!(
-            pg_parse::Morpher::new(&grammar, usize::MAX)
+            pg_parse::Morpher::new(std::sync::Arc::new(grammar), usize::MAX)
                 .parse_word("katish")
                 .structured
                 .len(),

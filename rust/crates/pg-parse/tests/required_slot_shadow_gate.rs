@@ -21,8 +21,8 @@ fn shadow_replay_of_every_conformance_fixture_has_no_violation() {
             .map(|v| words_yaml.for_variant(v))
             .collect::<Vec<_>>();
         for words in std::iter::once(&words_yaml).chain(variants.iter()) {
-            let grammar = f.load_grammar_with_settings(&words.morpher);
-            let morpher = Morpher::new(&grammar, usize::MAX)
+            let grammar = std::sync::Arc::new(f.load_grammar_with_settings(&words.morpher));
+            let morpher = Morpher::new(grammar.clone(), usize::MAX)
                 .with_required_slot_lookahead(RequiredSlotLookahead::Shadow);
             let replay = replay_against_oracle(words, &morpher);
             let shadow = take_shadow();

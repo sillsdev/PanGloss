@@ -34,9 +34,10 @@ fn mbugwe_grammar_compiles_and_oracle_parses_a_sample() {
         eprintln!("skipping: mbugwe.fwdata not present");
         return;
     }
-    let g = load_grammar();
+    let g = std::sync::Arc::new(load_grammar());
     // A bare `Morpher` with no timeout can run long enough on a slow Mbugwe word to attempt a multi-gigabyte allocation and abort the whole process.
-    let morpher = Morpher::new(&g, usize::MAX).with_word_timeout(Some(Duration::from_secs(5)));
+    let morpher =
+        Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(Duration::from_secs(5)));
     let words = read_words(20);
     assert!(!words.is_empty(), "mbugwe-words.txt has at least one word");
 

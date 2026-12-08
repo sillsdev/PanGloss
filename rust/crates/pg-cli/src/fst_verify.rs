@@ -47,7 +47,7 @@ impl Default for Options {
 }
 
 impl Options {
-    fn morpher<'g>(&self, grammar: &'g pg_grammar::model::Grammar) -> Morpher<'g> {
+    fn morpher<'g>(&self, grammar: &'g pg_grammar::model::Grammar) -> Morpher {
         Morpher::new(grammar, self.work_cap.as_morpher_cap())
             .with_word_timeout(self.word_timeout_ms.map(Duration::from_millis))
             .with_word_mem_cap(self.word_mem_cap_bytes)

@@ -39,7 +39,7 @@ pub trait Candidate {
 /// Plain HC behind the candidate interface: the harness self-check.
 pub struct PlainHc {
     grammar: &'static Grammar,
-    morpher: Morpher<'static>,
+    morpher: Morpher,
 }
 
 impl PlainHc {

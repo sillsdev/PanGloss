@@ -272,11 +272,12 @@ fn render_text(report: &WhyNotReport) -> String {
 
 /// The morpher both modes use: the caller's work cap and word timeout bound every reparse.
 pub(crate) fn why_not_morpher(
-    grammar: &pg_grammar::model::Grammar,
+    grammar: &std::sync::Arc<pg_grammar::model::Grammar>,
     work_cap: WorkCap,
     word_timeout: Option<Duration>,
-) -> Morpher<'_> {
-    Morpher::new(grammar, work_cap.as_morpher_cap()).with_word_timeout(word_timeout)
+) -> Morpher {
+    Morpher::new(std::sync::Arc::clone(grammar), work_cap.as_morpher_cap())
+        .with_word_timeout(word_timeout)
 }
 
 pub(crate) fn run_why_not(args: &[String]) -> Result<(), String> {

@@ -27,8 +27,8 @@ fn parse(morpher: &Morpher, word: &str) -> (String, usize) {
 #[test]
 fn restricted_first_members_cost_less_and_answers_stay() {
     let xml = std::fs::read_to_string(format!("{DATA}/grammar.xml")).expect("grammar");
-    let grammar = load(&xml).expect("load");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(load(&xml).expect("load"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let expected = std::fs::read_to_string(format!("{DATA}/expected.tsv")).expect("expected");
     let mut checked = 0;
     for line in expected.lines() {
@@ -51,8 +51,8 @@ fn restricted_first_members_cost_less_and_answers_stay() {
 #[test]
 fn traced_run_still_names_each_refused_root() {
     let xml = std::fs::read_to_string(format!("{DATA}/grammar.xml")).expect("grammar");
-    let grammar = load(&xml).expect("load");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(load(&xml).expect("load"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let refused = |word: &str| {
         let sink = TreeTraceSink::new();
         let outcome = morpher.parse_word_traced(word, &ParseOptions::default(), &sink);

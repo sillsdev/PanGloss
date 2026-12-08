@@ -31,7 +31,7 @@ const NAMED: [&str; 9] = [
 
 struct CascadeCandidate {
     grammar: &'static Grammar,
-    morpher: Morpher<'static>,
+    morpher: Morpher,
     admission: Admission,
     analyzer: Option<CascadeAnalyzer>,
     accounting: Option<Accounting>,
@@ -569,7 +569,7 @@ fn a_root_with_a_natural_class_node_is_refused_by_name() {
 fn a_morpher_with_supplied_roots_is_refused_when_the_cascade_was_built_without() {
     let strata = [linear(vec![rule(&[("", "s")], 1)], &["ta"])];
     let x = xml(&[&["a"], &["t"], &["s"]], None, &strata);
-    let grammar = pg_grammar::load(&x).unwrap();
+    let grammar = std::sync::Arc::new(pg_grammar::load(&x).unwrap());
     let root = pg_parse::SuppliedRoot {
         entry_id: "pgl_x".into(),
         realization_id: "pgl_x:sig0".into(),
@@ -581,8 +581,8 @@ fn a_morpher_with_supplied_roots_is_refused_when_the_cascade_was_built_without()
         authority: pg_parse::RootAuthority::Supplied,
     };
     let overlay = pg_parse::SuppliedRootOverlay::build(&grammar, vec![root]).unwrap();
-    let with = Morpher::new_with_overlay(&grammar, 2_000_000, &overlay);
-    let without = Morpher::new(&grammar, 2_000_000);
+    let with = Morpher::new_with_overlay(grammar.clone(), 2_000_000, &overlay);
+    let without = Morpher::new(grammar.clone(), 2_000_000);
     assert!(with.has_supplied_roots() && !without.has_supplied_roots());
     let mut meter = BuildMeter::default_limits();
     let (layers, _) = build_cascade(&grammar, false, &mut meter).unwrap();
@@ -602,8 +602,8 @@ fn a_morpher_with_supplied_roots_is_refused_when_the_cascade_was_built_without()
 fn a_word_character_missing_from_the_alphabet_is_refused_not_answered_empty() {
     let strata = [linear(vec![rule(&[("", "s")], 1)], &["ta"])];
     let x = xml(&[&["a"], &["t"], &["s"]], None, &strata);
-    let grammar = pg_grammar::load(&x).unwrap();
-    let morpher = Morpher::new(&grammar, 2_000_000);
+    let grammar = std::sync::Arc::new(pg_grammar::load(&x).unwrap());
+    let morpher = Morpher::new(grammar.clone(), 2_000_000);
     let mut meter = BuildMeter::default_limits();
     let (mut layers, _) = build_cascade(&grammar, false, &mut meter).unwrap();
     layers.char_ids.remove(&'s');
@@ -1329,8 +1329,9 @@ fn a_bounded_copy_writes_a_typed_boundary_like_hc() {
         [pool(vec![red()], &["t+ak", "ka+t"])],
     ] {
         let x = xml(&SEGS, Some("+"), &strata);
-        let grammar = pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}"));
-        let morpher = Morpher::new(&grammar, 2_000_000);
+        let grammar =
+            std::sync::Arc::new(pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}")));
+        let morpher = Morpher::new(grammar.clone(), 2_000_000);
         let hc_one = hc::parse(&morpher, &grammar, "t+at+ak");
         assert_eq!(hc_one.analysis_count(), 1, "HC must parse t+at+ak once");
         let analysed = agree(&x, &words);

@@ -121,10 +121,7 @@ impl PhonologyMeasurement {
 }
 
 /// Resolve the context, segment the shape, and run only the ordered phonology under the limits.
-pub fn measure_phonology(
-    morpher: &Morpher<'_>,
-    request: &PhonologyRequest,
-) -> PhonologyMeasurement {
+pub fn measure_phonology(morpher: &Morpher, request: &PhonologyRequest) -> PhonologyMeasurement {
     let g = morpher.grammar();
     let budget = WordBudget::without_reserve(request.work_cap).with_timeout(Some(request.timeout));
     let entry = match resolve_entry(g, &request.context) {

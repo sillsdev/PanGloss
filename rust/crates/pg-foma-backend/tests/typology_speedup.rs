@@ -385,8 +385,10 @@ fn time_compiled_engine(
 fn process_fixture(f: &FixtureRef, floor_ns: u64, n: u32) -> Vec<Row> {
     let words_yaml = f.load_words_yaml();
     let xml = f.load_grammar_xml();
-    let g = pg_grammar::load(&xml)
-        .unwrap_or_else(|e| panic!("{}: grammar failed to load: {e}", f.label()));
+    let g = std::sync::Arc::new(
+        pg_grammar::load(&xml)
+            .unwrap_or_else(|e| panic!("{}: grammar failed to load: {e}", f.label())),
+    );
     let words: Vec<String> = words_yaml.words.iter().map(|w| w.word.clone()).collect();
     let root = f.root.label();
     let category = f.category.as_str();
@@ -395,7 +397,7 @@ fn process_fixture(f: &FixtureRef, floor_ns: u64, n: u32) -> Vec<Row> {
     let mut rows = Vec::new();
 
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let morpher = Morpher::new(&g, usize::MAX);
+        let morpher = Morpher::new(g.clone(), usize::MAX);
         time_complete_engine(&morpher, &words, root, category, fixture, floor_ns, n)
     })) {
         Ok(r) => rows.extend(r),

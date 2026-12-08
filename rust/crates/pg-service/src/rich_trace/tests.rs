@@ -210,9 +210,9 @@ fn v2_retains_analysis_when_projection_is_unavailable() {
 #[test]
 fn rich_tree_preserves_nodes_beyond_default_json_parse_depth() {
     use pg_rules::trace::TraceSink;
-    let grammar = pg_grammar::load(&filter_pass_xml("exact-span")).unwrap();
+    let grammar = std::sync::Arc::new(pg_grammar::load(&filter_pass_xml("exact-span")).unwrap());
     let sink = pg_rules::trace::TreeTraceSink::with_failure_context();
-    let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
+    let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
     let (outcome, rows) =
         morpher.parse_word_traced_with_stats("matinlu", &pg_parse::ParseOptions::default(), &sink);
     let root = sink.root().unwrap();
@@ -278,17 +278,17 @@ fn trace_details_with_options(
     word: &str,
     opts: &pg_parse::ParseOptions,
 ) -> serde_json::Value {
-    let grammar = pg_grammar::load(xml).unwrap();
+    let grammar = std::sync::Arc::new(pg_grammar::load(xml).unwrap());
     trace_details_for_grammar(&grammar, word, opts)
 }
 
 fn trace_details_for_grammar(
-    grammar: &pg_grammar::model::Grammar,
+    grammar: &std::sync::Arc<pg_grammar::model::Grammar>,
     word: &str,
     opts: &pg_parse::ParseOptions,
 ) -> serde_json::Value {
     let sink = pg_rules::trace::TreeTraceSink::with_failure_context();
-    let morpher = pg_parse::Morpher::new(grammar, usize::MAX);
+    let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
     let (outcome, rows) = morpher.parse_word_traced_with_stats(word, opts, &sink);
     let plain = morpher.parse_word_opts(word, opts);
     assert_eq!(
@@ -342,6 +342,7 @@ fn alpha_allomorph_environment_preserves_work_category_total() {
         .environments
         .push(EnvironmentDef::new(false, None, Some(pattern)));
     // The helper asserts that every category, including unattributed work, sums to workSteps.
+    let grammar = std::sync::Arc::new(grammar);
     let details = trace_details_for_grammar(&grammar, "bg", &pg_parse::ParseOptions::default());
     assert!(
         details["categories"]["lexEntry"]["work_steps"]
@@ -371,6 +372,7 @@ fn snapshot_environment_guid_text_and_form_identity_reach_json() {
     let form_guid = root.guid.clone();
     root.environments.push(env_guid.into());
     let (grammar, _) = pg_grammar::compile_project(&snapshot).unwrap();
+    let grammar = std::sync::Arc::new(grammar);
     let details = trace_details_for_grammar(&grammar, "kumata", &pg_parse::ParseOptions::default());
     let mut failed = Vec::new();
     nodes_of_type(&details["trace"], "Failed", &mut failed);
@@ -533,9 +535,10 @@ fn guesser_lookup_records_mode_and_positive_match_count() {
 fn ordinary_trace_omits_rich_lookup_results() {
     use pg_rules::trace::{TraceType, TreeTraceSink};
 
-    let grammar =
-        pg_grammar::load(&filter_pass_xml("exact-span")).expect("exact-span grammar loads");
-    let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(
+        pg_grammar::load(&filter_pass_xml("exact-span")).expect("exact-span grammar loads"),
+    );
+    let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
     let sink = TreeTraceSink::new();
     let outcome = morpher.parse_word_traced("matinlu", &pg_parse::ParseOptions::default(), &sink);
     assert_eq!(

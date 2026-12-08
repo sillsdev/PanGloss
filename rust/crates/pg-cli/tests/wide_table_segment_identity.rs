@@ -329,7 +329,7 @@ fn compile(
 
 fn check(scenario: Scenario, featured: bool, target: Option<usize>) {
     let (grammar, len) = compile(scenario, featured, target);
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let morpher = Morpher::new(std::sync::Arc::new(grammar), usize::MAX);
     let ctx = format!("{scenario:?} featured={featured} char-defs={len}");
     match scenario {
         Scenario::SuffixAfterA => {

@@ -8,7 +8,7 @@ use pg_parse::Morpher;
 /// Ports `MetathesisRuleTests.SimpleRule`: adjacent i/u swap; after synthesis u ends up first, i second, matching entry `51` = "miu"'s underlying order reversed.
 #[test]
 fn simple_rule() {
-    let g = build_grammar(
+    let g = std::sync::Arc::new(build_grammar(
         r#"<MetathesisRule id="mr1" leftSwitch="segU" rightSwitch="segI">
              <Name>metathesis1</Name>
              <StructuralDescription><PhoneticTemplate><PhoneticSequence>
@@ -20,15 +20,15 @@ fn simple_rule() {
         "",
         "",
         "",
-    );
-    let m = Morpher::new(&g, usize::MAX);
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("mui"), &["51"]);
 }
 
 /// Ports `MetathesisRuleTests.ComplexRule`: a non-switch "middle" boundary node between the two switch groups, plus a trailing anchor, interacting with a real suffix rule; this fixture's confirmed surface is "mu+i", asserted here only as the morph-gloss set.
 #[test]
 fn complex_rule() {
-    let g = build_grammar(
+    let g = std::sync::Arc::new(build_grammar(
         r#"<MetathesisRule id="mr1" leftSwitch="segU" rightSwitch="segI">
              <Name>metathesis1</Name>
              <StructuralDescription><PhoneticTemplate finalBoundaryCondition="true"><PhoneticSequence>
@@ -53,15 +53,15 @@ fn complex_rule() {
            </MorphologicalRule>"#,
         "uSuffix",
         "",
-    );
-    let m = Morpher::new(&g, usize::MAX);
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("mui"), &["53 3SG"]);
 }
 
 /// Ports `MetathesisRuleTests.SimpleRuleNotUnapplied`: same pattern/switch roles as `simple_rule`, but the suffixed word presents u-then-i, never i-then-u, so the rule must not fire in either direction.
 #[test]
 fn simple_rule_not_unapplied() {
-    let g = build_grammar(
+    let g = std::sync::Arc::new(build_grammar(
         r#"<MetathesisRule id="mr1" leftSwitch="segU" rightSwitch="segI">
              <Name>metathesis1</Name>
              <StructuralDescription><PhoneticTemplate><PhoneticSequence>
@@ -85,7 +85,7 @@ fn simple_rule_not_unapplied() {
            </MorphologicalRule>"#,
         "iSuffix",
         "",
-    );
-    let m = Morpher::new(&g, usize::MAX);
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("pui"), &["52 3SG"]);
 }

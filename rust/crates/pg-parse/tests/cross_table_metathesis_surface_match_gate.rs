@@ -107,7 +107,7 @@ fn load() -> pg_grammar_model::model::Grammar {
 /// A root on a different (inner) stratum's table than the metathesis rule's (outer) stratum must still analyze once correctly metathesized.
 #[test]
 fn cross_table_metathesized_root_matches_its_own_surface() {
-    let g = load();
+    let g = std::sync::Arc::new(load());
     assert_eq!(
         g.char_tables.len(),
         2,
@@ -115,7 +115,7 @@ fn cross_table_metathesized_root_matches_its_own_surface() {
     );
     assert_eq!(g.strata.len(), 2, "fixture must declare exactly 2 strata");
 
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     assert_eq!(
         morpher.parse_word("xm").signature(),
         "ROOT1|xm",
@@ -128,8 +128,8 @@ fn cross_table_metathesized_root_matches_its_own_surface() {
 /// ROOT1's raw, un-metathesized spelling must never be a valid surface form; metathesis is obligatory.
 #[test]
 fn cross_table_root_raw_spelling_still_rejected() {
-    let g = load();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(load());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     assert_eq!(
         morpher.parse_word("mx").signature(),
         "-",
@@ -140,8 +140,8 @@ fn cross_table_root_raw_spelling_still_rejected() {
 /// ROOT2 (same-table control) correctly metathesized to "xw" must keep matching, so ordinary same-table metathesis recall is unaffected.
 #[test]
 fn same_table_metathesis_recall_is_unaffected() {
-    let g = load();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(load());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     assert_eq!(morpher.parse_word("xw").signature(), "ROOT2|xw");
     assert_eq!(
         morpher.parse_word("wx").signature(),

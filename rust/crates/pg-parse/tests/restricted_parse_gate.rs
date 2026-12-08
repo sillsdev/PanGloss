@@ -42,11 +42,13 @@ fn a_random_selector_returns_a_subset_of_the_plain_analyses_at_no_greater_cost()
         if spec.expect_crash {
             continue;
         }
-        let Ok(mut g) = pg_grammar::load(&fixture.load_grammar_xml()) else {
+        let Ok(g) = pg_grammar::load(&fixture.load_grammar_xml()) else {
             continue;
         };
-        spec.morpher.apply_to(&mut g);
-        let morpher = Morpher::new(&g, WORK_CAP);
+        let mut g = std::sync::Arc::new(g);
+        spec.morpher
+            .apply_to(std::sync::Arc::get_mut(&mut g).expect("sole owner"));
+        let morpher = Morpher::new(g.clone(), WORK_CAP);
         for entry in spec.words.iter().take(WORDS_PER_FIXTURE) {
             let word = entry.word.as_str();
             let opts = ParseOptions::default();
@@ -145,7 +147,8 @@ fn excluding_unused_rules_returns_the_plain_analyses_with_the_same_multiplicity(
             continue;
         };
         spec.morpher.apply_to(&mut g);
-        let morpher = Morpher::new(&g, WORK_CAP);
+        let g = std::sync::Arc::new(g);
+        let morpher = Morpher::new(g.clone(), WORK_CAP);
         for entry in spec.words.iter().take(WORDS_PER_FIXTURE) {
             let word = entry.word.as_str();
             let opts = ParseOptions::default();

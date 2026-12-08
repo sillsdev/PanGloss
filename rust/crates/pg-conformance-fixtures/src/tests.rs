@@ -507,9 +507,9 @@ fn hc_rust_matches_the_oracle_on_a_fixture_run_with_its_morpher_block() {
     let fixture = deletion_reapplications_fixture();
     let words = fixture.load_words_yaml();
     assert_eq!(words.morpher.del_reapps, Some(1));
-    let grammar = fixture.load_grammar();
+    let grammar = std::sync::Arc::new(fixture.load_grammar());
     assert_eq!(grammar.deletion_reapplications, 1);
-    let morpher = pg_parse::Morpher::new(&grammar, usize::MAX)
+    let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX)
         .with_remove_redundant_deletion_unapplications(false);
     let replay = replay_against_oracle(&words, &morpher);
     assert!(replay.mismatches.is_empty(), "{:?}", replay.mismatches);
@@ -520,8 +520,11 @@ fn hc_rust_matches_the_oracle_on_a_fixture_run_with_its_morpher_block() {
 fn a_morpher_that_ignores_the_block_is_reported_not_silently_run_at_defaults() {
     let fixture = deletion_reapplications_fixture();
     let words = fixture.load_words_yaml();
-    let defaults = pg_grammar::load(&fixture.load_grammar_xml()).unwrap();
-    let replay = replay_against_oracle(&words, &pg_parse::Morpher::new(&defaults, usize::MAX));
+    let defaults = std::sync::Arc::new(pg_grammar::load(&fixture.load_grammar_xml()).unwrap());
+    let replay = replay_against_oracle(
+        &words,
+        &pg_parse::Morpher::new(defaults.clone(), usize::MAX),
+    );
     let flagged: Vec<&str> = replay.mismatches.iter().map(|m| m.word.as_str()).collect();
     assert!(flagged.contains(&"<morpher:>"), "{:?}", replay.mismatches);
     assert!(flagged.contains(&"tuki"), "{:?}", replay.mismatches);
@@ -585,8 +588,11 @@ fn guess_roots_matches_the_four_polysynthetic_analyses_and_unapplied_is_reported
         ..MorpherSettings::default()
     };
 
-    let defaults = pg_grammar::load(&fixture.load_grammar_xml()).unwrap();
-    let ignored = replay_against_oracle(&words, &pg_parse::Morpher::new(&defaults, usize::MAX));
+    let defaults = std::sync::Arc::new(pg_grammar::load(&fixture.load_grammar_xml()).unwrap());
+    let ignored = replay_against_oracle(
+        &words,
+        &pg_parse::Morpher::new(defaults.clone(), usize::MAX),
+    );
     assert!(
         ignored
             .mismatches
@@ -596,8 +602,8 @@ fn guess_roots_matches_the_four_polysynthetic_analyses_and_unapplied_is_reported
         ignored.mismatches
     );
 
-    let grammar = fixture.load_grammar_with_settings(&words.morpher);
-    let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(fixture.load_grammar_with_settings(&words.morpher));
+    let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
     let guessed = morpher.parse_word_opts(
         "takuvuq",
         &pg_parse::ParseOptions::default().with_guess_root(true),
@@ -664,8 +670,8 @@ fn incomplete_replay_cannot_pass_as_an_expected_zero_analysis() {
     words.words.truncate(1);
     words.words[0].expect_fail = true;
     words.words[0].parses.clear();
-    let grammar = fixture.load_grammar();
-    let morpher = pg_parse::Morpher::new(&grammar, 0);
+    let grammar = std::sync::Arc::new(fixture.load_grammar());
+    let morpher = pg_parse::Morpher::new(grammar.clone(), 0);
     let outcome = morpher.parse_word(&words.words[0].word);
     assert!(
         outcome.capped,
@@ -720,8 +726,9 @@ fn loader_pattern_shapes_fixture() -> FixtureRef {
 fn replay_treats_bracketed_class_members_as_a_set() {
     let fixture = loader_pattern_shapes_fixture();
     let words = fixture.load_words_yaml();
-    let grammar = fixture.load_grammar();
-    let replay = replay_against_oracle(&words, &pg_parse::Morpher::new(&grammar, usize::MAX));
+    let grammar = std::sync::Arc::new(fixture.load_grammar());
+    let replay =
+        replay_against_oracle(&words, &pg_parse::Morpher::new(grammar.clone(), usize::MAX));
     assert!(replay.mismatches.is_empty(), "{:?}", replay.mismatches);
     assert!(replay.checked > 0);
 }
@@ -988,8 +995,9 @@ fn local_edge_case_fixture(name: &str) -> FixtureRef {
 fn replay_local_fixture(name: &str) -> usize {
     let fixture = local_edge_case_fixture(name);
     let words = fixture.load_words_yaml();
-    let grammar = fixture.load_grammar();
-    let replay = replay_against_oracle(&words, &pg_parse::Morpher::new(&grammar, usize::MAX));
+    let grammar = std::sync::Arc::new(fixture.load_grammar());
+    let replay =
+        replay_against_oracle(&words, &pg_parse::Morpher::new(grammar.clone(), usize::MAX));
     assert!(
         replay.mismatches.is_empty(),
         "{name}: {:?}",
@@ -1002,8 +1010,8 @@ fn replay_local_fixture(name: &str) -> usize {
 fn replay_local_fixture_unpruned(name: &str) -> usize {
     let fixture = local_edge_case_fixture(name);
     let words = fixture.load_words_yaml();
-    let grammar = fixture.load_grammar();
-    let morpher = pg_parse::Morpher::new(&grammar, usize::MAX)
+    let grammar = std::sync::Arc::new(fixture.load_grammar());
+    let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX)
         .with_remove_redundant_deletion_unapplications(false);
     let replay = replay_against_oracle(&words, &morpher);
     assert!(
@@ -1016,8 +1024,8 @@ fn replay_local_fixture_unpruned(name: &str) -> usize {
 
 /// The readings of `word` in the fixture's grammar under the default morpher (deletion star on), sorted.
 fn pruned_readings(name: &str, word: &str) -> Vec<String> {
-    let grammar = local_edge_case_fixture(name).load_grammar();
-    let mut readings: Vec<String> = pg_parse::Morpher::new(&grammar, usize::MAX)
+    let grammar = std::sync::Arc::new(local_edge_case_fixture(name).load_grammar());
+    let mut readings: Vec<String> = pg_parse::Morpher::new(grammar.clone(), usize::MAX)
         .parse_word(word)
         .analyses
         .iter()

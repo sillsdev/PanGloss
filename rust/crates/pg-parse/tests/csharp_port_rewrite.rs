@@ -11,7 +11,7 @@ use pg_parse::Morpher;
 #[test]
 fn anchor_rules() {
     // (1) RightEnvironment = [RightSideAnchor] only (absolute word-final devoicing/deaspiration).
-    let g1 = build_grammar(
+    let g1 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr3"><Name>rule3</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncC" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -23,12 +23,12 @@ fn anchor_rules() {
         "",
         "",
         "",
-    );
-    let m1 = Morpher::new(&g1, usize::MAX);
+    ));
+    let m1 = Morpher::new(g1.clone(), usize::MAX);
     assert_morphs_eq(&m1.parse_word("gap"), &["10", "11", "12"]);
 
     // (2) RightEnvironment = [vowel, cons, RightSideAnchor].
-    let g2 = build_grammar(
+    let g2 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr3"><Name>rule3</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncC" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -42,12 +42,12 @@ fn anchor_rules() {
         "",
         "",
         "",
-    );
-    let m2 = Morpher::new(&g2, usize::MAX);
+    ));
+    let m2 = Morpher::new(g2.clone(), usize::MAX);
     assert_morphs_eq(&m2.parse_word("kab"), &["11", "12"]);
 
     // (3) LeftEnvironment = [LeftSideAnchor] only.
-    let g3 = build_grammar(
+    let g3 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr3"><Name>rule3</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncC" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -59,12 +59,12 @@ fn anchor_rules() {
         "",
         "",
         "",
-    );
-    let m3 = Morpher::new(&g3, usize::MAX);
+    ));
+    let m3 = Morpher::new(g3.clone(), usize::MAX);
     assert_morphs_eq(&m3.parse_word("kab"), &["11", "12"]);
 
     // (4) LeftEnvironment = [LeftSideAnchor, cons, vowel].
-    let g4 = build_grammar(
+    let g4 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr3"><Name>rule3</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncC" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -78,15 +78,15 @@ fn anchor_rules() {
         "",
         "",
         "",
-    );
-    let m4 = Morpher::new(&g4, usize::MAX);
+    ));
+    let m4 = Morpher::new(g4.clone(), usize::MAX);
     assert_morphs_eq(&m4.parse_word("gap"), &["10", "11", "12"]);
 }
 
 /// Ports `RewriteRuleTests.MultipleDeletionRules` (cs:412-442): a two-segment deletion gated on a preceding back-round vowel.
 #[test]
 fn multiple_deletion_rules() {
-    let g = build_grammar(
+    let g = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr1"><Name>rule1</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncHighV" /><SimpleContext naturalClass="ncHighV" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -97,8 +97,8 @@ fn multiple_deletion_rules() {
         "",
         "",
         "",
-    );
-    let m = Morpher::new(&g, usize::MAX);
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("bubu"), &["27", "19"]);
 }
 
@@ -107,7 +107,7 @@ fn multiple_deletion_rules() {
 #[test]
 fn boundary_rules() {
     // (1) Epenthesis of a back-round vowel after a back-round-vowel-then-boundary context.
-    let g1 = build_grammar(
+    let g1 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr1"><Name>rule1</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncHighV" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -121,12 +121,12 @@ fn boundary_rules() {
         "",
         "",
         "",
-    );
-    let m1 = Morpher::new(&g1, usize::MAX);
+    ));
+    let m1 = Morpher::new(g1.clone(), usize::MAX);
     assert_morphs_eq(&m1.parse_word("buub"), &["30"]);
 
     // (2) RightEnvironment = ["+", unbackUnrndVowel].
-    let g2 = build_grammar(
+    let g2 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr1"><Name>rule1</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncHighV" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -140,12 +140,12 @@ fn boundary_rules() {
         "",
         "",
         "",
-    );
-    let m2 = Morpher::new(&g2, usize::MAX);
+    ));
+    let m2 = Morpher::new(g2.clone(), usize::MAX);
     assert_morphs_eq(&m2.parse_word("biib"), &["30"]);
 
     // (3) LeftEnvironment = [backRndVowel] (no boundary) -- both "30" (bu+ib) and "31" (buib) survive.
-    let g3 = build_grammar(
+    let g3 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr1"><Name>rule1</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncHighV" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -157,12 +157,12 @@ fn boundary_rules() {
         "",
         "",
         "",
-    );
-    let m3 = Morpher::new(&g3, usize::MAX);
+    ));
+    let m3 = Morpher::new(g3.clone(), usize::MAX);
     assert_morphs_eq(&m3.parse_word("buub"), &["30", "31"]);
 
     // (4) RightEnvironment = [unbackUnrndVowel] (no boundary).
-    let g4 = build_grammar(
+    let g4 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr1"><Name>rule1</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncHighV" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -174,12 +174,12 @@ fn boundary_rules() {
         "",
         "",
         "",
-    );
-    let m4 = Morpher::new(&g4, usize::MAX);
+    ));
+    let m4 = Morpher::new(g4.clone(), usize::MAX);
     assert_morphs_eq(&m4.parse_word("biib"), &["30", "31"]);
 
     // (5)+(6): disjunctive epenthesis of "ta" gated by MPR feature on the subrule.
-    let g5 = build_grammar(
+    let g5 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr1"><Name>rule1</Name>
              <PhonologicalSubrules><PhonologicalSubrule requiredMPRFeatures="mprLatinate">
                <PhoneticOutput><PhoneticSequence>
@@ -197,11 +197,11 @@ fn boundary_rules() {
         "",
         "",
         "",
-    );
-    let m5 = Morpher::new(&g5, usize::MAX);
+    ));
+    let m5 = Morpher::new(g5.clone(), usize::MAX);
     assert_morphs_eq(&m5.parse_word("taba"), &["pos1"]);
 
-    let g6 = build_grammar(
+    let g6 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr1"><Name>rule1</Name>
              <PhonologicalSubrules><PhonologicalSubrule excludedMPRFeatures="mprLatinate">
                <PhoneticOutput><PhoneticSequence>
@@ -219,8 +219,8 @@ fn boundary_rules() {
         "",
         "",
         "",
-    );
-    let m6 = Morpher::new(&g6, usize::MAX);
+    ));
+    let m6 = Morpher::new(g6.clone(), usize::MAX);
     assert_morphs_eq(&m6.parse_word("taba"), &["pos2"]);
 }
 
@@ -228,7 +228,7 @@ fn boundary_rules() {
 /// Full trace: docs/research/csharp-port-rewrite-divergences.md.
 #[test]
 fn boundary_rules_required_pos_on_subrule_finding() {
-    let g = build_grammar(
+    let g = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr1"><Name>rule1</Name>
              <PhonologicalSubrules><PhonologicalSubrule requiredPartsOfSpeech="posN">
                <PhoneticOutput><PhoneticSequence>
@@ -246,8 +246,8 @@ fn boundary_rules_required_pos_on_subrule_finding() {
         "",
         "",
         "",
-    );
-    let m = Morpher::new(&g, usize::MAX);
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("taba"), &["pos2"]);
     assert_morphs_eq(&m.parse_word("ba"), &["pos1"]);
 }
@@ -256,7 +256,7 @@ fn boundary_rules_required_pos_on_subrule_finding() {
 /// Exercises the char_def-staleness fix; see docs/research/csharp-port-rewrite-divergences.md.
 #[test]
 fn common_feature_rules() {
-    let g1 = build_grammar(
+    let g1 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr1"><Name>rule1</Name>
              <PhoneticInput><PhoneticSequence><Segment segment="cP" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -271,11 +271,11 @@ fn common_feature_rules() {
         "",
         "",
         "",
-    );
-    let m1 = Morpher::new(&g1, usize::MAX);
+    ));
+    let m1 = Morpher::new(g1.clone(), usize::MAX);
     assert_morphs_eq(&m1.parse_word("buvu"), &["46"]);
 
-    let g2 = build_grammar(
+    let g2 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr1"><Name>rule1</Name>
              <PhoneticInput><PhoneticSequence><Segment segment="cP" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -290,8 +290,8 @@ fn common_feature_rules() {
         "",
         "",
         "",
-    );
-    let m2 = Morpher::new(&g2, usize::MAX);
+    ));
+    let m2 = Morpher::new(g2.clone(), usize::MAX);
     assert_morphs_eq(&m2.parse_word("buvu"), &["46"]);
 }
 
@@ -300,7 +300,7 @@ fn common_feature_rules() {
 #[test]
 fn epenthesis_rules() {
     // (1) Simultaneous epenthesis: insert a high-front-unrounded vowel after any high vowel.
-    let g1 = build_grammar(
+    let g1 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr4" multipleApplicationOrder="simultaneous"><Name>rule4</Name>
              <PhonologicalSubrules><PhonologicalSubrule>
                <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncHfuV" /></PhoneticSequence></PhoneticOutput>
@@ -311,12 +311,12 @@ fn epenthesis_rules() {
         "",
         "",
         "",
-    );
-    let m1 = Morpher::new(&g1, usize::MAX);
+    ));
+    let m1 = Morpher::new(g1.clone(), usize::MAX);
     assert_morphs_eq(&m1.parse_word("buibui"), &["19"]);
 
     // (2) Insert literal "i" before any high vowel.
-    let g2 = build_grammar(
+    let g2 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr4" multipleApplicationOrder="simultaneous"><Name>rule4</Name>
              <PhonologicalSubrules><PhonologicalSubrule>
                <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncISeg" /></PhoneticSequence></PhoneticOutput>
@@ -327,12 +327,12 @@ fn epenthesis_rules() {
         "",
         "",
         "",
-    );
-    let m2 = Morpher::new(&g2, usize::MAX);
+    ));
+    let m2 = Morpher::new(g2.clone(), usize::MAX);
     assert_morphs_eq(&m2.parse_word("biubiu"), &["19"]);
 
     // (3) Iterative, word-initial epenthesis: LeftSideAnchor + cons on the right.
-    let g3 = build_grammar(
+    let g3 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr4"><Name>rule4</Name>
              <PhonologicalSubrules><PhonologicalSubrule>
                <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncHfuV" /></PhoneticSequence></PhoneticOutput>
@@ -346,12 +346,12 @@ fn epenthesis_rules() {
         "",
         "",
         "",
-    );
-    let m3 = Morpher::new(&g3, usize::MAX);
+    ));
+    let m3 = Morpher::new(g3.clone(), usize::MAX);
     assert_morphs_eq(&m3.parse_word("ipʰit"), &["1"]);
 
     // (4) Iterative, word-final epenthesis: cons on the left + RightSideAnchor.
-    let g4 = build_grammar(
+    let g4 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr4"><Name>rule4</Name>
              <PhonologicalSubrules><PhonologicalSubrule>
                <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncHfuV" /></PhoneticSequence></PhoneticOutput>
@@ -365,12 +365,12 @@ fn epenthesis_rules() {
         "",
         "",
         "",
-    );
-    let m4 = Morpher::new(&g4, usize::MAX);
+    ));
+    let m4 = Morpher::new(g4.clone(), usize::MAX);
     assert_morphs_eq(&m4.parse_word("pʰiti"), &["1"]);
 
     // (5) cons on the left + a high-back-round vowel on the right.
-    let g5 = build_grammar(
+    let g5 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr4"><Name>rule4</Name>
              <PhonologicalSubrules><PhonologicalSubrule>
                <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncHfuV" /></PhoneticSequence></PhoneticOutput>
@@ -384,12 +384,12 @@ fn epenthesis_rules() {
         "",
         "",
         "",
-    );
-    let m5 = Morpher::new(&g5, usize::MAX);
+    ));
+    let m5 = Morpher::new(g5.clone(), usize::MAX);
     assert_morphs_eq(&m5.parse_word("biubiu"), &["19"]);
 
     // (7, skipping the alpha-variable (6)): double-epenthesis after a high vowel, two segments at once.
-    let g7 = build_grammar(
+    let g7 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr4" multipleApplicationOrder="simultaneous"><Name>rule4</Name>
              <PhonologicalSubrules><PhonologicalSubrule>
                <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncHfuV" /><SimpleContext naturalClass="ncHfuV" /></PhoneticSequence></PhoneticOutput>
@@ -400,15 +400,15 @@ fn epenthesis_rules() {
         "",
         "",
         "",
-    );
-    let m7 = Morpher::new(&g7, usize::MAX);
+    ));
+    let m7 = Morpher::new(g7.clone(), usize::MAX);
     assert_morphs_eq(&m7.parse_word("biiibuii"), &["18"]);
 }
 
 /// Keeps the C# last reconfiguration live after restoring its dropped feature-rule LHS; this is not the cursor regression pin.
 #[test]
 fn epenthesis_rules_iterative_cascade_finding() {
-    let g9 = build_grammar(
+    let g9 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr4"><Name>rule4</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncV" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -429,15 +429,15 @@ fn epenthesis_rules_iterative_cascade_finding() {
         "",
         "",
         "",
-    );
-    let m9 = Morpher::new(&g9, usize::MAX);
+    ));
+    let m9 = Morpher::new(g9.clone(), usize::MAX);
     assert_morphs_eq(&m9.parse_word("butubu"), &["25"]);
 }
 
 /// Pins C#'s right-to-left Iterative epenthesis self-feed (cs: `Throws.TypeOf<InfiniteLoopException>()`): the word gets no parse here rather than a crash, and a collect-all engine wrongly parses it.
 #[test]
 fn epenthesis_rules_iterative_rtl_self_feed_declines_the_word() {
-    let g = build_grammar(
+    let g = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr4" multipleApplicationOrder="rightToLeftIterative"><Name>rule4</Name>
              <PhonologicalSubrules><PhonologicalSubrule>
                <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncHfuV" /></PhoneticSequence></PhoneticOutput>
@@ -448,15 +448,15 @@ fn epenthesis_rules_iterative_rtl_self_feed_declines_the_word() {
         "",
         "",
         "",
-    );
-    let m = Morpher::new(&g, usize::MAX);
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_empty(&m.parse_word("ipʰit"));
 }
 
 /// Ports `RewriteRuleTests.DeletionRules` (cs:1345-1559) reconfigurations 5-7 (the two-rules negative case); reconfigurations 1-4 are `deletion_rules_multi_position_reinsertion`.
 #[test]
 fn deletion_rules_negative_case() {
-    let g5 = build_grammar(
+    let g5 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr4"><Name>rule4</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncBSeg" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -481,8 +481,8 @@ fn deletion_rules_negative_case() {
         "",
         "",
         "",
-    );
-    let m5 = Morpher::new(&g5, usize::MAX);
+    ));
+    let m5 = Morpher::new(g5.clone(), usize::MAX);
     assert_empty(&m5.parse_word("b"));
 }
 
@@ -491,7 +491,7 @@ fn deletion_rules_negative_case() {
 #[test]
 fn deletion_rules_multi_position_reinsertion() {
     // (1) delete a high-front-unrounded vowel after a high vowel.
-    let g1 = build_grammar(
+    let g1 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr4"><Name>rule4</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncHfuV" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -502,12 +502,13 @@ fn deletion_rules_multi_position_reinsertion() {
         "",
         "",
         "",
-    );
-    let m1 = Morpher::new(&g1, usize::MAX).with_remove_redundant_deletion_unapplications(false);
+    ));
+    let m1 =
+        Morpher::new(g1.clone(), usize::MAX).with_remove_redundant_deletion_unapplications(false);
     assert_morphs_eq(&m1.parse_word("bubu"), &["24", "25", "26", "19"]);
 
     // (2) delete before a consonant (RightEnvironment only).
-    let g2 = build_grammar(
+    let g2 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr4"><Name>rule4</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncHfuV" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -518,12 +519,13 @@ fn deletion_rules_multi_position_reinsertion() {
         "",
         "",
         "",
-    );
-    let m2 = Morpher::new(&g2, usize::MAX).with_remove_redundant_deletion_unapplications(false);
+    ));
+    let m2 =
+        Morpher::new(g2.clone(), usize::MAX).with_remove_redundant_deletion_unapplications(false);
     assert_morphs_eq(&m2.parse_word("bubu"), &["25", "19"]);
 
     // (3) two-segment deletion target (same RightEnvironment).
-    let g3 = build_grammar(
+    let g3 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr4"><Name>rule4</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncHfuV" /><SimpleContext naturalClass="ncHfuV" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -534,12 +536,13 @@ fn deletion_rules_multi_position_reinsertion() {
         "",
         "",
         "",
-    );
-    let m3 = Morpher::new(&g3, usize::MAX).with_remove_redundant_deletion_unapplications(false);
+    ));
+    let m3 =
+        Morpher::new(g3.clone(), usize::MAX).with_remove_redundant_deletion_unapplications(false);
     assert_morphs_eq(&m3.parse_word("bubu"), &["29", "19"]);
 
     // (4) two-segment deletion target gated on a preceding back-round vowel.
-    let g4 = build_grammar(
+    let g4 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr4"><Name>rule4</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncHfuV" /><SimpleContext naturalClass="ncHfuV" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -550,8 +553,9 @@ fn deletion_rules_multi_position_reinsertion() {
         "",
         "",
         "",
-    );
-    let m4 = Morpher::new(&g4, usize::MAX).with_remove_redundant_deletion_unapplications(false);
+    ));
+    let m4 =
+        Morpher::new(g4.clone(), usize::MAX).with_remove_redundant_deletion_unapplications(false);
     assert_morphs_eq(&m4.parse_word("bubu"), &["27", "19"]);
 }
 
@@ -564,21 +568,23 @@ fn deletion_rules_deletion_reapplications() {
                <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncHighV" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
              </PhonologicalSubrule></PhonologicalSubrules>
            </PhonologicalRule>"#;
-    let mut g = build_grammar(rule, "pr4", "", "", "");
+    let mut g = std::sync::Arc::new(build_grammar(rule, "pr4", "", "", ""));
     assert_eq!(
         g.deletion_reapplications, 0,
         "HC XML cannot carry the setting"
     );
     assert_morphs_eq(
-        &Morpher::new(&g, usize::MAX)
+        &Morpher::new(g.clone(), usize::MAX)
             .with_remove_redundant_deletion_unapplications(false)
             .parse_word("bubu"),
         &["24", "25", "26", "19"],
     );
 
-    g.deletion_reapplications = 1;
+    std::sync::Arc::get_mut(&mut g)
+        .expect("no parser holds the grammar")
+        .deletion_reapplications = 1;
     assert_morphs_eq(
-        &Morpher::new(&g, usize::MAX)
+        &Morpher::new(g.clone(), usize::MAX)
             .with_remove_redundant_deletion_unapplications(false)
             .parse_word("bubu"),
         &["24", "25", "26", "27", "19"],
@@ -593,11 +599,13 @@ fn deletion_star_reaches_the_repeated_deletion_without_reapplications() {
                <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncHighV" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
              </PhonologicalSubrule></PhonologicalSubrules>
            </PhonologicalRule>"#;
-    let mut g = build_grammar(rule, "pr4", "", "", "");
+    let mut g = std::sync::Arc::new(build_grammar(rule, "pr4", "", "", ""));
     for reapplications in 0..=1 {
-        g.deletion_reapplications = reapplications;
+        std::sync::Arc::get_mut(&mut g)
+            .expect("no parser holds the grammar")
+            .deletion_reapplications = reapplications;
         assert_morphs_eq(
-            &Morpher::new(&g, usize::MAX).parse_word("bubu"),
+            &Morpher::new(g.clone(), usize::MAX).parse_word("bubu"),
             &["24", "25", "26", "27", "19"],
         );
     }
@@ -618,13 +626,13 @@ fn multiple_application_rules() {
         </PhonologicalSubrule></PhonologicalSubrules>
       </PhonologicalRule>
     "#;
-    let g1 = build_grammar(mrules, "pr1", "", "", "");
-    let m1 = Morpher::new(&g1, usize::MAX);
+    let g1 = std::sync::Arc::new(build_grammar(mrules, "pr1", "", "", ""));
+    let m1 = Morpher::new(g1.clone(), usize::MAX);
     assert_morphs_eq(&m1.parse_word("gigugu"), &["44"]);
 
     let mrules_iter = mrules.replace(r#" multipleApplicationOrder="simultaneous""#, "");
-    let g2 = build_grammar(&mrules_iter, "pr1", "", "", "");
-    let m2 = Morpher::new(&g2, usize::MAX);
+    let g2 = std::sync::Arc::new(build_grammar(&mrules_iter, "pr1", "", "", ""));
+    let m2 = Morpher::new(g2.clone(), usize::MAX);
     assert_morphs_eq(&m2.parse_word("gigugi"), &["44"]);
 }
 
@@ -632,7 +640,7 @@ fn multiple_application_rules() {
 #[test]
 fn long_distance_rules() {
     // (1) LeftEnvironment = rndVowel, cons, lowVowel, cons (4 mandatory segments).
-    let g1 = build_grammar(
+    let g1 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr3"><Name>rule3</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncHighV" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -647,14 +655,14 @@ fn long_distance_rules() {
         "",
         "",
         "",
-    );
+    ));
     assert_morphs_eq(
-        &Morpher::new(&g1, usize::MAX).parse_word("bubabu"),
+        &Morpher::new(g1.clone(), usize::MAX).parse_word("bubabu"),
         &["13", "14"],
     );
 
     // (2) RightEnvironment = cons, lowVowel, cons, rndVowel (the mirror image of (1)).
-    let g2 = build_grammar(
+    let g2 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr3"><Name>rule3</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncHighV" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -669,14 +677,14 @@ fn long_distance_rules() {
         "",
         "",
         "",
-    );
+    ));
     assert_morphs_eq(
-        &Morpher::new(&g2, usize::MAX).parse_word("bubabu"),
+        &Morpher::new(g2.clone(), usize::MAX).parse_word("bubabu"),
         &["13", "15"],
     );
 
     // (3) Mandatory highVowel+boundary with optional cons/cons/vowel around them.
-    let g3 = build_grammar(
+    let g3 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr3"><Name>rule3</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncHighV" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -694,8 +702,11 @@ fn long_distance_rules() {
         "",
         "",
         "",
+    ));
+    assert_morphs_eq(
+        &Morpher::new(g3.clone(), usize::MAX).parse_word("mimuu"),
+        &["55"],
     );
-    assert_morphs_eq(&Morpher::new(&g3, usize::MAX).parse_word("mimuu"), &["55"]);
 }
 
 /// Ports `RewriteRuleTests.QuantifierRules` (cs:247-347): `<OptionalSegmentSequence min max>` as a repeated group of multiple children, matching C#'s `.Group(g => ...).LazyRange(lo,hi)`.
@@ -724,15 +735,15 @@ fn quantifier_rules() {
         </PhonologicalSubrule></PhonologicalSubrules>
       </PhonologicalRule>
     "#;
-    let g34 = build_grammar(mrules_rule3_4, "pr3 pr4", "", "", "");
-    let m34 = Morpher::new(&g34, usize::MAX);
+    let g34 = std::sync::Arc::new(build_grammar(mrules_rule3_4, "pr3 pr4", "", "", ""));
+    let m34 = Morpher::new(g34.clone(), usize::MAX);
     assert_morphs_eq(&m34.parse_word("bubu"), &["19"]);
     assert_morphs_eq(&m34.parse_word("bubabu"), &["13", "14", "15"]);
     assert_morphs_eq(&m34.parse_word("bubababu"), &["20", "21"]);
     assert_empty(&m34.parse_word("bubabababu"));
 
     // rule1: no trailing anchor segment after the repeated group.
-    let g1 = build_grammar(
+    let g1 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr1"><Name>rule1</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncHighV" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules><PhonologicalSubrule>
@@ -747,9 +758,9 @@ fn quantifier_rules() {
         "",
         "",
         "",
-    );
+    ));
     assert_morphs_eq(
-        &Morpher::new(&g1, usize::MAX).parse_word("buuubuuu"),
+        &Morpher::new(g1.clone(), usize::MAX).parse_word("buuubuuu"),
         &["27"],
     );
 }
@@ -766,8 +777,8 @@ fn multiple_segment_rules() {
         </PhonologicalSubrule></PhonologicalSubrules>
       </PhonologicalRule>
     "#;
-    let g = build_grammar(mrules, "pr1", "", "", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar(mrules, "pr1", "", "", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("buuubuuu"), &["27"]);
 }
 
@@ -790,8 +801,8 @@ fn multiple_segment_rules_deletion_composition_finding() {
         </PhonologicalSubrule></PhonologicalSubrules>
       </PhonologicalRule>
     "#;
-    let g = build_grammar(mrules, "pr1 pr2", "", "", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar(mrules, "pr1 pr2", "", "", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("buuubuuu"), &["27"]);
 }
 
@@ -799,7 +810,7 @@ fn multiple_segment_rules_deletion_composition_finding() {
 #[test]
 fn disjunctive_rules() {
     // (1) `stop` target; subrule(a) word-initial -> asp; subrule(b) (else) -> unasp.
-    let g1 = build_grammar(
+    let g1 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr1"><Name>disrule1</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncStop" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules>
@@ -816,11 +827,14 @@ fn disjunctive_rules() {
         "",
         "",
         "",
+    ));
+    assert_morphs_eq(
+        &Morpher::new(g1.clone(), usize::MAX).parse_word("pʰip"),
+        &["41"],
     );
-    assert_morphs_eq(&Morpher::new(&g1, usize::MAX).parse_word("pʰip"), &["41"]);
 
     // (2) Unbounded stretch; 4 disjunctive subrules, one per backness/roundness combination.
-    let g2 = build_grammar(
+    let g2 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr1"><Name>disrule1</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncHighV" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules>
@@ -862,14 +876,14 @@ fn disjunctive_rules() {
         "",
         "",
         "",
-    );
+    ));
     assert_morphs_eq(
-        &Morpher::new(&g2, usize::MAX).parse_word("bububu"),
+        &Morpher::new(g2.clone(), usize::MAX).parse_word("bububu"),
         &["42", "43"],
     );
 
     // (3) Anchors instead of a bare environment-less "else" fallback.
-    let g3 = build_grammar(
+    let g3 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr1"><Name>disrule1</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncStop" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules>
@@ -887,11 +901,14 @@ fn disjunctive_rules() {
         "",
         "",
         "",
+    ));
+    assert_morphs_eq(
+        &Morpher::new(g3.clone(), usize::MAX).parse_word("pʰip"),
+        &["41"],
     );
-    assert_morphs_eq(&Morpher::new(&g3, usize::MAX).parse_word("pʰip"), &["41"]);
 
     // (4) Literal target; subrule(a) intervocalic voices it, subrule(b) word-final aspirates it.
-    let g4 = build_grammar(
+    let g4 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr1"><Name>disrule1</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncPSeg" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules>
@@ -909,14 +926,14 @@ fn disjunctive_rules() {
         "",
         "",
         "",
-    );
+    ));
     assert_morphs_eq(
-        &Morpher::new(&g4, usize::MAX).parse_word("bubu"),
+        &Morpher::new(g4.clone(), usize::MAX).parse_word("bubu"),
         &["46", "19"],
     );
 
     // (5) subrule(a) fires after another voiceless stop; subrule(b) is the else fallback.
-    let g5 = build_grammar(
+    let g5 = std::sync::Arc::new(build_grammar(
         r#"<PhonologicalRule id="pr1"><Name>disrule1</Name>
              <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncVlStop" /></PhoneticSequence></PhoneticInput>
              <PhonologicalSubrules>
@@ -933,15 +950,20 @@ fn disjunctive_rules() {
         "",
         "",
         "",
+    ));
+    assert_morphs_eq(
+        &Morpher::new(g5.clone(), usize::MAX).parse_word("ktʰb"),
+        &["49"],
     );
-    assert_morphs_eq(&Morpher::new(&g5, usize::MAX).parse_word("ktʰb"), &["49"]);
 }
 
 #[test]
 fn alpha_environment_recovers_the_optional_deletion_candidate() {
-    let grammar = pg_grammar::load(include_str!("data/alpha-optional-environment.xml"))
-        .expect("alpha grammar loads");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(
+        pg_grammar::load(include_str!("data/alpha-optional-environment.xml"))
+            .expect("alpha grammar loads"),
+    );
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     assert_morphs_eq(&morpher.parse_word("bg"), &["1"]);
 }
 
@@ -953,8 +975,8 @@ fn unspecified_feature_satisfies_a_minus_environment() {
         "unspecified-feature-minus-environment",
     );
     let xml = std::fs::read_to_string(fixture.dir.join("grammar.xml")).expect("grammar reads");
-    let grammar = pg_grammar::load(&xml).expect("grammar loads");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(pg_grammar::load(&xml).expect("grammar loads"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let count = |word: &str| morpher.parse_word(word).analyses.len();
     assert_eq!(count("mata"), 1, "unspecified nasal satisfies nasal:-");
     assert_eq!(count("Nata"), 0, "the rule is obligatory before a");
@@ -968,8 +990,8 @@ fn unspecified_feature_satisfies_a_minus_target() {
     let fixture =
         pg_conformance_fixtures::require_fixture("edge-cases", "unspecified-feature-minus-target");
     let xml = std::fs::read_to_string(fixture.dir.join("grammar.xml")).expect("grammar reads");
-    let grammar = pg_grammar::load(&xml).expect("grammar loads");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(pg_grammar::load(&xml).expect("grammar loads"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let count = |word: &str| morpher.parse_word(word).analyses.len();
     assert_eq!(count("aa"), 0, "a is deleted too");
     assert_eq!(count("a"), 0, "a is deleted too");
@@ -985,8 +1007,8 @@ fn allomorph_environment_rejects_a_segment_lacking_the_pinned_feature() {
         "archiphoneme-environment-surface-input",
     );
     let xml = std::fs::read_to_string(fixture.dir.join("grammar.xml")).expect("grammar reads");
-    let grammar = pg_grammar::load(&xml).expect("grammar loads");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(pg_grammar::load(&xml).expect("grammar loads"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let count = |word: &str| morpher.parse_word(word).analyses.len();
     assert_eq!(count("Nka"), 0, "N has no place, so [place:lab] fails");
     assert_eq!(count("mpa"), 1, "m is labial");
@@ -1007,8 +1029,8 @@ fn archiphoneme_probe_count(env_context: &str, prefix: &str, word: &str) -> usiz
         "<PhoneticShape>N</PhoneticShape></InsertSegments>",
         &format!("<PhoneticShape>{prefix}</PhoneticShape></InsertSegments>"),
     );
-    let grammar = pg_grammar::load(&xml).expect("grammar loads");
-    Morpher::new(&grammar, usize::MAX)
+    let grammar = std::sync::Arc::new(pg_grammar::load(&xml).expect("grammar loads"));
+    Morpher::new(grammar.clone(), usize::MAX)
         .parse_word(word)
         .analyses
         .len()
@@ -1054,8 +1076,8 @@ fn multi_valued_prefix_count(place: &str) -> usize {
         "<PhoneticShape>N</PhoneticShape></InsertSegments>",
         "<PhoneticShape>X</PhoneticShape></InsertSegments>",
     );
-    let grammar = pg_grammar::load(&xml).expect("grammar loads");
-    Morpher::new(&grammar, usize::MAX)
+    let grammar = std::sync::Arc::new(pg_grammar::load(&xml).expect("grammar loads"));
+    Morpher::new(grammar.clone(), usize::MAX)
         .parse_word("Xka")
         .analyses
         .len()

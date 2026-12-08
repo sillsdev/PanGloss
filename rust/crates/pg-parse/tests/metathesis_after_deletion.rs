@@ -4,8 +4,8 @@ use pg_parse::Morpher;
 use std::collections::BTreeSet;
 
 fn analyses(xml: &str, word: &str) -> BTreeSet<String> {
-    let g = pg_grammar::load(xml).expect("the grammar loads");
-    Morpher::new(&g, usize::MAX)
+    let g = std::sync::Arc::new(pg_grammar::load(xml).expect("the grammar loads"));
+    Morpher::new(g.clone(), usize::MAX)
         .parse_word(word)
         .analyses
         .iter()

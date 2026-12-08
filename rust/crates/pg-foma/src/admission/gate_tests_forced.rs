@@ -23,8 +23,8 @@ fn tally_of(decided: &super::Decided, morpher: &Morpher, words: &[String]) -> (V
 
 #[test]
 fn forcing_the_stages_equals_plain_on_a_short_batch_and_counts_restricted_and_rejected_words() {
-    let g = affix_grammar();
-    let morpher = Morpher::new(&g, 2_000_000);
+    let g = std::sync::Arc::new(affix_grammar());
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let words = batch(SHORT);
     let decided = decide_forced(&g, &morpher, &ParseOptions::default(), words.len());
     let report = &decided.report;
@@ -50,9 +50,9 @@ fn forcing_the_stages_equals_plain_on_a_short_batch_and_counts_restricted_and_re
 
 #[test]
 fn forcing_with_a_supplied_root_leaves_both_stages_off_with_the_reason() {
-    let g = affix_grammar();
+    let g = std::sync::Arc::new(affix_grammar());
     let overlay = supplied_root(&g);
-    let morpher = Morpher::new_with_overlay(&g, 2_000_000, &overlay);
+    let morpher = Morpher::new_with_overlay(g.clone(), 2_000_000, &overlay);
     let words = batch(SHORT);
     let decided = decide_forced(&g, &morpher, &ParseOptions::default(), words.len());
     for state in [&decided.report.admission, &decided.report.tiled] {
@@ -71,12 +71,12 @@ fn forcing_with_a_supplied_root_leaves_both_stages_off_with_the_reason() {
 
 #[test]
 fn a_refused_admission_build_leaves_the_batch_plain_with_the_reason() {
-    let g = load(&spec(
+    let g = std::sync::Arc::new(load(&spec(
         LETTERS,
         vec![rule(0, &[ANY_ONE], &[copy(0), copy(0)])],
         &["pat", "lit"],
-    ));
-    let morpher = Morpher::new(&g, 2_000_000);
+    )));
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let words = batch(SHORT);
     let decided = decide_forced(&g, &morpher, &ParseOptions::default(), words.len());
     assert!(!decided.prefilter.admission_on());

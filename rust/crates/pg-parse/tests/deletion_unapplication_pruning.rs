@@ -9,8 +9,9 @@ const WITH_UNRELATED: &str = include_str!("data/deletion-unapplication/ti-with-u
 fn roots_of(xml: &str, word: &str, delreapps: u32, prune: bool) -> Vec<String> {
     let mut grammar = pg_grammar::load(xml).expect("probe grammar loads");
     grammar.deletion_reapplications = delreapps;
-    let morpher =
-        Morpher::new(&grammar, usize::MAX).with_remove_redundant_deletion_unapplications(prune);
+    let grammar = std::sync::Arc::new(grammar);
+    let morpher = Morpher::new(grammar.clone(), usize::MAX)
+        .with_remove_redundant_deletion_unapplications(prune);
     let mut roots: Vec<String> = morpher
         .parse_word(word)
         .analyses
@@ -31,8 +32,8 @@ fn ids(xml: &str, word: &str, delreapps: u32, prune: bool) -> Vec<&'static str> 
 
 #[test]
 fn the_default_prunes() {
-    let grammar = pg_grammar::load(WITH_UNRELATED).unwrap();
-    assert!(Morpher::new(&grammar, usize::MAX).remove_redundant_deletion_unapplications());
+    let grammar = std::sync::Arc::new(pg_grammar::load(WITH_UNRELATED).unwrap());
+    assert!(Morpher::new(grammar.clone(), usize::MAX).remove_redundant_deletion_unapplications());
 }
 
 /// With the default on, `a -> 0 / t _ V` is undone as "any number of `a`", so `ti` reads as `taai` at every DelReapps with or without another rule. With it off (hc.dll's behaviour) one copy is put back per place and pass.
@@ -98,9 +99,13 @@ const RESTORED_COPY_NEW_SITE: &str = include_str!("data/deletion-star/restored-c
 const AFFIX_TWO_COPIES: &str = include_str!("data/deletion-star/affix-two-copies.xml");
 
 /// The root morpheme ids of `word`'s analyses, sorted and without repeats.
-fn root_ids(grammar: &pg_grammar_model::model::Grammar, word: &str, default: bool) -> Vec<String> {
-    let morpher =
-        Morpher::new(grammar, usize::MAX).with_remove_redundant_deletion_unapplications(default);
+fn root_ids(
+    grammar: &std::sync::Arc<pg_grammar_model::model::Grammar>,
+    word: &str,
+    default: bool,
+) -> Vec<String> {
+    let morpher = Morpher::new(std::sync::Arc::clone(grammar), usize::MAX)
+        .with_remove_redundant_deletion_unapplications(default);
     let mut ids: Vec<String> = morpher
         .parse_word(word)
         .analyses
@@ -115,13 +120,13 @@ fn root_ids(grammar: &pg_grammar_model::model::Grammar, word: &str, default: boo
 /// `delT` deletes `t` after `i`, and `t` anywhere else, all at once; `iptt` surfaces as `ip` when no `delP` follows. hc.dll puts back one `t` per place per pass, so it finds nothing for `ip` although the `t` deletion is exactly the one it finds in the `delP` grammar; the deletion star gives `RIPTT` for both.
 #[test]
 fn a_pair_of_deleted_segments_is_found_with_or_without_the_rule_that_follows() {
-    let no_delp = pg_grammar::load(ELSEWHERE_NO_DELP).unwrap();
+    let no_delp = std::sync::Arc::new(pg_grammar::load(ELSEWHERE_NO_DELP).unwrap());
     assert_eq!(root_ids(&no_delp, "ip", true), ["RIPTT"]);
     assert!(
         root_ids(&no_delp, "ip", false).is_empty(),
         "hc.dll: no parse"
     );
-    let with_delp = pg_grammar::load(ELSEWHERE_WITH_DELP).unwrap();
+    let with_delp = std::sync::Arc::new(pg_grammar::load(ELSEWHERE_WITH_DELP).unwrap());
     for default in [true, false] {
         assert_eq!(root_ids(&with_delp, "i", default), ["RIPTT"]);
     }
@@ -131,9 +136,11 @@ fn a_pair_of_deleted_segments_is_found_with_or_without_the_rule_that_follows() {
 #[test]
 fn a_run_of_deleted_vowels_is_found_whole_at_every_delreapps() {
     let fixture = pg_conformance_fixtures::require_fixture("edge-cases", "deletion-reapplications");
-    let mut grammar = fixture.load_grammar();
+    let mut grammar = std::sync::Arc::new(fixture.load_grammar());
     for (delreapps, hc_dll) in [(0, 1), (1, 3), (2, 4)] {
-        grammar.deletion_reapplications = delreapps;
+        std::sync::Arc::get_mut(&mut grammar)
+            .expect("sole owner")
+            .deletion_reapplications = delreapps;
         assert_eq!(
             root_ids(&grammar, "tuki", true),
             ["TUIIIIKI", "TUIIIKI", "TUIIKI", "TUKI"],
@@ -152,7 +159,7 @@ fn a_run_of_deleted_vowels_is_found_whole_at_every_delreapps() {
 fn an_allomorph_that_generates_the_word_is_found() {
     let fixture =
         pg_conformance_fixtures::require_fixture("edge-cases", "lexical-lookup-sibling-allomorphs");
-    let grammar = fixture.load_grammar();
+    let grammar = std::sync::Arc::new(fixture.load_grammar());
     assert_eq!(root_ids(&grammar, "bu", true), ["BU"]);
     assert!(root_ids(&grammar, "bu", false).is_empty());
 }
@@ -160,7 +167,7 @@ fn an_allomorph_that_generates_the_word_is_found() {
 /// C# review finding F1 (sillsdev/machine#670), behaviour pinned until the C# resolution: `delI` deletes `i` before `t i` or `k i`, all at once, so `aitiki` and `atiki` both surface as `atki`. PanGloss finds `ATIKI` and `ATKI` but not `AITIKI`: the `i` restored before `t` needs a right context `t i` made of a restored copy, and a restored copy does not create a new deletion site. hc.dll, and the off switch, give the same.
 #[test]
 fn restored_copies_do_not_create_new_deletion_sites() {
-    let grammar = pg_grammar::load(RESTORED_COPY_NEW_SITE).unwrap();
+    let grammar = std::sync::Arc::new(pg_grammar::load(RESTORED_COPY_NEW_SITE).unwrap());
     for default in [true, false] {
         assert_eq!(
             root_ids(&grammar, "atki", default),
@@ -173,7 +180,7 @@ fn restored_copies_do_not_create_new_deletion_sites() {
 /// C# review finding F2 (sillsdev/machine#670), behaviour pinned until the C# resolution: every `t` deletes and the suffix `TT` is "tt", so `KA+TT` (`katt`) surfaces as `ka` like `KA`. PanGloss finds `KA` only: a morphological rule takes at most one copy of a star, and the affix here is two deleted copies. hc.dll, and the off switch, give the same.
 #[test]
 fn an_affix_of_two_deleted_copies_is_not_read_from_the_stem_alone() {
-    let grammar = pg_grammar::load(AFFIX_TWO_COPIES).unwrap();
+    let grammar = std::sync::Arc::new(pg_grammar::load(AFFIX_TWO_COPIES).unwrap());
     for default in [true, false] {
         assert_eq!(root_ids(&grammar, "ka", default), ["KA"], "{default}");
     }

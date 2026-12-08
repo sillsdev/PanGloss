@@ -1,5 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 
 use pg_grammar::grammar_health::{GrammarHealthCode, GrammarHealthDiagnostic};
 use pg_grammar::model::{AllomorphOwner, Grammar, MorphRuleDef, PhonRuleDef};
@@ -116,7 +119,7 @@ pub(crate) struct Comparison {
 
 /// Never fails: a comparison that cannot run is itself an incomplete finding beside the others.
 pub(crate) fn check(
-    grammar: &Grammar,
+    grammar: &Arc<Grammar>,
     stored_analyses: &[pg_fwdata::StoredAnalysis],
     work_cap: usize,
     coverage: Coverage,
@@ -156,7 +159,7 @@ fn default_threads() -> usize {
 /// The findings of `compare_with_options`, without the per-wordform rows.
 #[cfg(test)]
 pub(crate) fn check_with_options(
-    grammar: &Grammar,
+    grammar: &Arc<Grammar>,
     stored_analyses: &[pg_fwdata::StoredAnalysis],
     work_cap: usize,
     synthesis_work_cap: usize,
@@ -176,7 +179,7 @@ pub(crate) fn check_with_options(
 
 /// Parallel per wordform, folded in wordform order: caps and the budget count work, never a clock.
 pub(crate) fn compare_with_options(
-    grammar: &Grammar,
+    grammar: &Arc<Grammar>,
     stored_analyses: &[pg_fwdata::StoredAnalysis],
     work_cap: usize,
     synthesis_work_cap: usize,
@@ -188,8 +191,8 @@ pub(crate) fn compare_with_options(
     }
 
     let (parser, synthesizer) = std::thread::scope(|scope| {
-        let synthesizer = scope.spawn(|| Morpher::new(grammar, synthesis_work_cap));
-        let parser = Morpher::new(grammar, work_cap);
+        let synthesizer = scope.spawn(|| Morpher::new(Arc::clone(grammar), synthesis_work_cap));
+        let parser = Morpher::new(Arc::clone(grammar), work_cap);
         let synthesizer = synthesizer
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
@@ -354,8 +357,8 @@ where
 
 fn compare_word(
     grammar: &Grammar,
-    parser: &Morpher<'_>,
-    synthesizer: &Morpher<'_>,
+    parser: &Morpher,
+    synthesizer: &Morpher,
     work_cap: usize,
     wordform: &str,
     analyses: &[&pg_fwdata::StoredAnalysis],
@@ -610,7 +613,7 @@ fn stored_key(grammar: &Grammar, analysis: &pg_fwdata::StoredAnalysis) -> Option
 
 fn finding_for_missing(
     grammar: &Grammar,
-    morpher: &Morpher<'_>,
+    morpher: &Morpher,
     analysis: &pg_fwdata::StoredAnalysis,
     wordform: &str,
 ) -> GrammarHealthDiagnostic {

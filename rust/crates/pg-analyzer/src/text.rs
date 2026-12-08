@@ -20,7 +20,7 @@ pub struct LanguagePack<'a> {
     pub language: String,
     pub source_id: String,
     pub source_sha256: String,
-    pub morpher: &'a Morpher<'a>,
+    pub morpher: &'a Morpher,
 }
 
 /// One text of a corpus. Spans are relative to this text.

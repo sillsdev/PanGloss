@@ -18,8 +18,8 @@ impl Recorder for Silent {
 /// `word -> analyses` with the plain parser and again with an observation trace, which must agree.
 fn analyses(grammar: &str, word: &str) -> String {
     let xml = std::fs::read_to_string(format!("{DATA}/{grammar}.xml")).expect("grammar");
-    let grammar = load(&xml).expect("load");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(load(&xml).expect("load"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let render = |analyses: &[(String, String)]| {
         if analyses.is_empty() {
             "-".to_string()

@@ -1142,7 +1142,8 @@ fn every_measured_underdefined_case_preserves_xample_stored_keys() {
             report.warnings,
         )
         .expect("saved underdefined project must compile without a semantic-loss override");
-        let morpher = pg_parse::Morpher::new(&compiled.grammar, 100_000_000);
+        let grammar = std::sync::Arc::new(compiled.grammar);
+        let morpher = pg_parse::Morpher::new(grammar.clone(), 100_000_000);
         let mut observed_differences = Vec::new();
         let mut observed_losses = Vec::new();
         assert_eq!(case.words.len(), off_capture.words.len());
@@ -1171,9 +1172,9 @@ fn every_measured_underdefined_case_preserves_xample_stored_keys() {
                 "{name}/{} incomplete",
                 row.word
             );
-            let actual_keys = projected_keys(&outcome, &compiled.grammar);
+            let actual_keys = projected_keys(&outcome, &grammar);
             let csharp = csharp_identities(csharp_word);
-            let actual = projected_identities(&outcome, &compiled.grammar);
+            let actual = projected_identities(&outcome, &grammar);
             let minimum = multiset(row.xample.stored_analysis_keys);
             observed_differences.extend(differences(
                 &row.word,

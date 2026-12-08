@@ -10,8 +10,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use pg_grammar::model::{Grammar, MorphRuleDef};
+use pg_parse::EngineConfig;
 use pg_parse::WordAnalysis;
 use pg_realize::{gloss_bundle, leipzig, to_ir, RealizeMap, Realizer, TableRealizer};
+use pg_service::Session;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 use web_time::Instant;
@@ -160,7 +162,7 @@ fn build_cached_word(
 /// JS makes one object per grammar and calls `PanGlossGrammar::analyze_text` on it repeatedly.
 #[wasm_bindgen]
 pub struct PanGlossGrammar {
-    grammar: Arc<Grammar>,
+    session: Session,
     runtime: pg_lexicon::SuppliedLexiconRuntime,
     realize_map: RealizeMap,
     realizer: TableRealizer,
@@ -203,7 +205,7 @@ impl PanGlossGrammar {
     /// gracefully to Leipzig-only glosses in that case (e.g. today's Sena sample).
     #[wasm_bindgen(constructor)]
     pub fn new(xml: &str, realize_toml: Option<String>) -> Result<PanGlossGrammar, JsValue> {
-        Self::with_policy(xml, realize_toml, pg_lexicon::AnalysisPolicy::default())
+        Self::with_policy(xml, realize_toml, EngineConfig::browser())
     }
 
     /// `new` with no attempt or work limit, for a deployed grammar the host trusts: a pathological
@@ -213,11 +215,7 @@ impl PanGlossGrammar {
         xml: &str,
         realize_toml: Option<String>,
     ) -> Result<PanGlossGrammar, JsValue> {
-        Self::with_policy(
-            xml,
-            realize_toml,
-            pg_lexicon::AnalysisPolicy::without_limits(),
-        )
+        Self::with_policy(xml, realize_toml, EngineConfig::without_limits())
     }
 
     /// Construct with a counted per-word memory ceiling in MiB; zero is unbounded.
@@ -227,33 +225,36 @@ impl PanGlossGrammar {
         realize_toml: Option<String>,
         mib: u32,
     ) -> Result<PanGlossGrammar, JsValue> {
-        let policy =
-            pg_lexicon::AnalysisPolicy {
-                word_mem_cap: if mib == 0 {
-                    None
-                } else {
-                    Some((mib as usize).checked_mul(1024 * 1024).ok_or_else(|| {
-                        JsValue::from_str("word memory cap exceeds address space")
-                    })?)
-                },
-                ..pg_lexicon::AnalysisPolicy::default()
-            };
+        let word_mem_cap = if mib == 0 {
+            None
+        } else {
+            Some(
+                (mib as usize)
+                    .checked_mul(1024 * 1024)
+                    .ok_or_else(|| JsValue::from_str("word memory cap exceeds address space"))?,
+            )
+        };
+        let policy = EngineConfig::browser().with_word_mem_cap(word_mem_cap);
         Self::with_policy(xml, realize_toml, policy)
     }
 
     fn with_policy(
         xml: &str,
         realize_toml: Option<String>,
-        policy: pg_lexicon::AnalysisPolicy,
+        config: EngineConfig,
     ) -> Result<PanGlossGrammar, JsValue> {
-        let grammar = Arc::new(pg_grammar::load(xml).map_err(|e| js_err("load grammar", &e))?);
+        let session = Session::open_hc_xml(xml, config).map_err(|e| js_err("load grammar", &e))?;
         let realizer =
             TableRealizer::new().map_err(|e| js_err("load embedded English table", &e))?;
-        let realize_map = build_realize_map(&grammar, realize_toml.as_deref())?;
-        let runtime = pg_lexicon::SuppliedLexiconRuntime::with_policy(grammar.clone(), xml, policy)
-            .map_err(|e| js_err("initialize supplied lexicon", &e))?;
+        let realize_map = build_realize_map(session.grammar(), realize_toml.as_deref())?;
+        let runtime = pg_lexicon::SuppliedLexiconRuntime::with_policy(
+            Arc::clone(session.grammar_arc()),
+            xml,
+            config,
+        )
+        .map_err(|e| js_err("initialize supplied lexicon", &e))?;
         Ok(PanGlossGrammar {
-            grammar,
+            session,
             runtime,
             realize_map,
             realizer,
@@ -340,7 +341,7 @@ impl PanGlossGrammar {
                         let overlay_revision = outcome.revision;
                         let elapsed = start.elapsed().as_secs_f64() * 1000.0;
                         let fresh = build_cached_word(
-                            &self.grammar,
+                            self.session.grammar(),
                             &self.realize_map,
                             &self.realizer,
                             &lexical,
@@ -485,11 +486,24 @@ impl PanGlossGrammar {
         )
     }
 
+    /// The loaded grammar's identity, `pg1:<semantic>:<writing systems>:<engine build>`: the same text `ready.grammarId` carries on `pangloss serve` and the C ABI. Key caches on it.
+    #[wasm_bindgen(getter, js_name = grammarId)]
+    pub fn grammar_id(&self) -> String {
+        self.session.grammar_id().to_string()
+    }
+
+    /// A hash of the effective engine options that change an answer, the `ready.configHash` of the other adapters.
+    #[wasm_bindgen(getter, js_name = configHash)]
+    pub fn config_hash(&self) -> String {
+        self.session.config_hash().to_string()
+    }
+
     #[wasm_bindgen(js_name = classificationMatrix)]
     pub fn classification_matrix(&self, request: JsValue) -> Result<JsValue, JsValue> {
         let request = from_js(request)?;
-        let matrix = pg_lexicon::classify(&self.grammar, self.runtime.catalog(), request)
-            .map_err(structured_js)?;
+        let matrix =
+            pg_lexicon::classify(self.session.grammar_arc(), self.runtime.catalog(), request)
+                .map_err(structured_js)?;
         to_js(&matrix)
     }
 

@@ -49,8 +49,8 @@ fn run() -> Result<(), String> {
             continue;
         }
         let xml = fixture.load_grammar_xml();
-        let grammar = fixture.load_grammar();
-        let morpher = pg_parse::Morpher::new(&grammar, 5_000_000_000);
+        let grammar = std::sync::Arc::new(fixture.load_grammar());
+        let morpher = pg_parse::Morpher::new(grammar.clone(), 5_000_000_000);
         print!("| {} | {} |", fixture.label(), words_yaml.words.len());
         for strategy in ConstructionStrategy::ALL {
             let (result, profile) = pg_foma::analyzer::compile_proposer_with_config(

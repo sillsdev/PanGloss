@@ -12,9 +12,9 @@ fn every_conformance_word_parses_the_same_with_and_without_the_early_lookup() {
         if yaml.skip_in_generic_replay().is_some() {
             continue;
         }
-        let grammar = fixture.load_grammar_with_settings(&yaml.morpher);
-        let early = Morpher::new(&grammar, usize::MAX).with_early_root_check_from(0);
-        let late = Morpher::new(&grammar, usize::MAX).with_early_root_lookup(false);
+        let grammar = std::sync::Arc::new(fixture.load_grammar_with_settings(&yaml.morpher));
+        let early = Morpher::new(grammar.clone(), usize::MAX).with_early_root_check_from(0);
+        let late = Morpher::new(grammar.clone(), usize::MAX).with_early_root_lookup(false);
         fixtures += 1;
         for entry in &yaml.words {
             for guess_root in [false, true] {
@@ -69,18 +69,18 @@ fn a_capped_word_gives_the_same_partial_result_either_way() {
         if yaml.skip_in_generic_replay().is_some() {
             continue;
         }
-        let grammar = fixture.load_grammar_with_settings(&yaml.morpher);
+        let grammar = std::sync::Arc::new(fixture.load_grammar_with_settings(&yaml.morpher));
         for entry in yaml.words.iter().take(3) {
-            let full = Morpher::new(&grammar, usize::MAX)
+            let full = Morpher::new(grammar.clone(), usize::MAX)
                 .parse_word(&entry.word)
                 .work_steps;
             let near =
                 (full.saturating_sub(3)..full + 2).chain([1, 8, 40, 200, full / 2, full * 3 / 4]);
             for cap in near.filter(|&cap| cap > 0) {
-                let a = Morpher::new(&grammar, cap)
+                let a = Morpher::new(grammar.clone(), cap)
                     .with_early_root_check_from(0)
                     .parse_word(&entry.word);
-                let b = Morpher::new(&grammar, cap)
+                let b = Morpher::new(grammar.clone(), cap)
                     .with_early_root_lookup(false)
                     .parse_word(&entry.word);
                 let at = format!("{} `{}` cap {cap}", fixture.label(), entry.word);
@@ -106,11 +106,11 @@ fn a_trace_keeps_every_node_whatever_the_setting() {
         if yaml.skip_in_generic_replay().is_some() {
             continue;
         }
-        let grammar = fixture.load_grammar_with_settings(&yaml.morpher);
+        let grammar = std::sync::Arc::new(fixture.load_grammar_with_settings(&yaml.morpher));
         for entry in yaml.words.iter().take(2) {
             let run = |early: bool| {
                 let sink = TreeTraceSink::new();
-                let morpher = Morpher::new(&grammar, usize::MAX);
+                let morpher = Morpher::new(grammar.clone(), usize::MAX);
                 let morpher = if early {
                     morpher.with_early_root_check_from(0)
                 } else {
@@ -148,8 +148,8 @@ fn rejection_observer_keeps_the_early_root_gate_and_ordinary_cost() {
         if cases.skip_in_generic_replay().is_some() {
             continue;
         }
-        let grammar = fixture.load_grammar_with_settings(&cases.morpher);
-        let morpher = Morpher::new(&grammar, usize::MAX).with_early_root_check_from(0);
+        let grammar = std::sync::Arc::new(fixture.load_grammar_with_settings(&cases.morpher));
+        let morpher = Morpher::new(grammar.clone(), usize::MAX).with_early_root_check_from(0);
         for case in &cases.words {
             let ordinary = morpher.parse_word_opts(&case.word, &options);
             let (observed, stopped) = morpher.parse_word_observed(&case.word, &options, &witness);

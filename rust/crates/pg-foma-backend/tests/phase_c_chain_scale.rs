@@ -70,8 +70,10 @@ fn ordinary_affix_depth_five_and_ten_are_not_health_violations() {
 fn chain_recall_parity_via_generator_and_oracle() {
     let recipe = recipe(5);
     let rendered = pg_grammar_gen::render_indexed(&recipe);
-    let g = pg_grammar::load(&rendered.xml)
-        .unwrap_or_else(|e| panic!("generated chain XML failed to load: {e}\n{}", rendered.xml));
+    let g =
+        std::sync::Arc::new(pg_grammar::load(&rendered.xml).unwrap_or_else(|e| {
+            panic!("generated chain XML failed to load: {e}\n{}", rendered.xml)
+        }));
 
     let chain = rendered.chain.as_ref().expect("chain_rule_count > 0");
     assert_eq!(chain.rule_xml_ids.len(), 5);
@@ -124,7 +126,7 @@ fn chain_recall_parity_via_generator_and_oracle() {
     assert_net_size_within(&net, 500, 2_000);
 
     let morpher =
-        Morpher::new(&g, oracle_opts.work_cap).with_word_timeout(oracle_opts.word_timeout);
+        Morpher::new(g.clone(), oracle_opts.work_cap).with_word_timeout(oracle_opts.word_timeout);
     let popts = ParseOptions::default();
     let width = pg_foma::tags::tag_width(g.morphemes.len());
     let tag_sequences_for = |surface: &str| -> Vec<Vec<String>> {

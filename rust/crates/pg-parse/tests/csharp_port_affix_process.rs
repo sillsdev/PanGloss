@@ -372,8 +372,8 @@ fn suffix_rules() {
         </PhonologicalSubrules>
       </PhonologicalRule>
     "#;
-    let g = build_grammar(prules, "pr1", mrules, "mrS mrEd", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar(prules, "pr1", mrules, "mrS mrEd", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("sagz"), &["32 3SG"]);
     assert_morphs_eq(&m.parse_word("sagd"), &["32 PAST"]);
     assert_morphs_eq(&m.parse_word("sasɯz"), &["33 3SG"]);
@@ -462,8 +462,14 @@ const RECORDED_ALLOMORPH_RULES: &str = r#"
 /// Machine #560: confirmation need not try allomorphs after the one analysis unapplied.
 #[test]
 fn synthesis_stops_after_the_analysis_allomorph() {
-    let g = build_grammar("", "", RECORDED_ALLOMORPH_RULES, "mrS mrEd", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar(
+        "",
+        "",
+        RECORDED_ALLOMORPH_RULES,
+        "mrS mrEd",
+        "",
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
     let sink = TreeTraceSink::new();
     let outcome = m.parse_word_traced("sagsɯd", &ParseOptions::default(), &sink);
     assert_morphs_eq(&outcome, &["32 3SG PAST"]);
@@ -506,8 +512,14 @@ fn synthesis_stops_after_the_analysis_allomorph() {
 #[test]
 fn earlier_allomorph_is_checked_but_not_emitted() {
     use pg_rules::trace::FailureReason;
-    let g = build_grammar("", "", RECORDED_ALLOMORPH_RULES, "mrS mrEd", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar(
+        "",
+        "",
+        RECORDED_ALLOMORPH_RULES,
+        "mrS mrEd",
+        "",
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
     let sink = TreeTraceSink::new();
     let outcome = m.parse_word_traced("sagzɯd", &ParseOptions::default(), &sink);
     assert_morphs_eq(&outcome, &["32 3SG PAST"]);
@@ -538,8 +550,8 @@ fn earlier_allomorph_is_checked_but_not_emitted() {
 fn earlier_unconstrained_allomorph_blocks_the_recorded_allomorph() {
     let env = "<RequiredEnvironments><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass=\"ncV\" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></RequiredEnvironments>";
     let rules = RECORDED_ALLOMORPH_RULES.replacen(env, "", 1);
-    let g = build_grammar("", "", &rules, "mrS mrEd", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar("", "", &rules, "mrS mrEd", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_empty(&m.parse_word("sagzɯd"));
     assert_morphs_eq(&m.parse_word("sagsɯd"), &["32 3SG PAST"]);
 }
@@ -591,8 +603,8 @@ fn prefix_rules() {
         </PhonologicalSubrules>
       </PhonologicalRule>
     "#;
-    let g = build_grammar(prules, "pr_asp", mrules, "mrS mrEd", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar(prules, "pr_asp", mrules, "mrS mrEd", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("zisag"), &["3SG 32"]);
     assert_morphs_eq(&m.parse_word("stag"), &["3SG 47"]);
     assert_morphs_eq(&m.parse_word("zabba"), &["3SG 39", "3SG 40"]);
@@ -623,8 +635,8 @@ fn simulfix_rules() {
           <MorphologicalOutput><CopyFromInput index="1" /><ModifyFromInput index="2"><SimpleContext naturalClass="ncVoiced" /></ModifyFromInput></MorphologicalOutput>
         </MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>
     "#;
-    let g1 = build_grammar("", "", mrules1, "mrSim", "");
-    let m1 = Morpher::new(&g1, usize::MAX);
+    let g1 = std::sync::Arc::new(build_grammar("", "", mrules1, "mrSim", ""));
+    let m1 = Morpher::new(g1.clone(), usize::MAX);
     assert_morphs_eq(&m1.parse_word("pib"), &["41 SIMUL"]);
 
     // (2) prefix simulfix: modify(2) + copy(any+). "bip" -> "SIMUL 41".
@@ -638,8 +650,8 @@ fn simulfix_rules() {
           <MorphologicalOutput><ModifyFromInput index="1"><SimpleContext naturalClass="ncVoiced" /></ModifyFromInput><CopyFromInput index="2" /></MorphologicalOutput>
         </MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>
     "#;
-    let g2 = build_grammar("", "", mrules2, "mrSim", "");
-    let m2 = Morpher::new(&g2, usize::MAX);
+    let g2 = std::sync::Arc::new(build_grammar("", "", mrules2, "mrSim", ""));
+    let m2 = Morpher::new(g2.clone(), usize::MAX);
     assert_morphs_eq(&m2.parse_word("bip"), &["SIMUL 41"]);
 
     // (3) optional leading consonant + modify a vowel to nonround. "bɯpu" -> "46 SIMUL".
@@ -654,8 +666,8 @@ fn simulfix_rules() {
           <MorphologicalOutput><CopyFromInput index="1" /><ModifyFromInput index="2"><SimpleContext naturalClass="ncNonround" /></ModifyFromInput><CopyFromInput index="3" /></MorphologicalOutput>
         </MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>
     "#;
-    let g3 = build_grammar("", "", mrules3, "mrSim", "");
-    let m3 = Morpher::new(&g3, usize::MAX);
+    let g3 = std::sync::Arc::new(build_grammar("", "", mrules3, "mrSim", ""));
+    let m3 = Morpher::new(g3.clone(), usize::MAX);
     assert_morphs_eq(&m3.parse_word("bɯpu"), &["46 SIMUL"]);
 
     // (4) same, but the vowel part is a Range(1,2) quantifier. "sɯɯpu" -> "50 SIMUL".
@@ -670,8 +682,8 @@ fn simulfix_rules() {
           <MorphologicalOutput><CopyFromInput index="1" /><ModifyFromInput index="2"><SimpleContext naturalClass="ncNonround" /></ModifyFromInput><CopyFromInput index="3" /></MorphologicalOutput>
         </MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>
     "#;
-    let g4 = build_grammar("", "", mrules4, "mrSim", "");
-    let m4 = Morpher::new(&g4, usize::MAX);
+    let g4 = std::sync::Arc::new(build_grammar("", "", mrules4, "mrSim", ""));
+    let m4 = Morpher::new(g4.clone(), usize::MAX);
     assert_morphs_eq(&m4.parse_word("sɯɯpu"), &["50 SIMUL"]);
 }
 
@@ -717,9 +729,9 @@ fn reduplication_rules() {
           <MorphologicalOutput><CopyFromInput index="1" /><CopyFromInput index="1" /><CopyFromInput index="2" /></MorphologicalOutput>
         </MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>
     "#;
-    let g1 = build_grammar("", "", mrules, "mrRed", "");
+    let g1 = std::sync::Arc::new(build_grammar("", "", mrules, "mrRed", ""));
     for prune in [false, true] {
-        let m1 = Morpher::new(&g1, usize::MAX).with_prune_disagreeing_copies(prune);
+        let m1 = Morpher::new(g1.clone(), usize::MAX).with_prune_disagreeing_copies(prune);
         assert_morphs_eq(&m1.parse_word("sasag"), &["RED 32"]);
     }
 
@@ -737,9 +749,9 @@ fn reduplication_rules() {
         </PhonologicalSubrules>
       </PhonologicalRule>
     "#;
-    let g2 = build_grammar(prules, "pr_voi", mrules, "mrRed", "");
+    let g2 = std::sync::Arc::new(build_grammar(prules, "pr_voi", mrules, "mrRed", ""));
     for prune in [false, true] {
-        let m2 = Morpher::new(&g2, usize::MAX).with_prune_disagreeing_copies(prune);
+        let m2 = Morpher::new(g2.clone(), usize::MAX).with_prune_disagreeing_copies(prune);
         assert_morphs_eq(&m2.parse_word("sazag"), &["RED 32"]);
     }
 }
@@ -758,8 +770,8 @@ fn boundary_rules() {
           <MorphologicalOutput><CopyFromInput index="1" /><CopyFromInput index="2" /><InsertSegments><PhoneticShape>s</PhoneticShape></InsertSegments></MorphologicalOutput>
         </MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>
     "#;
-    let g = build_grammar("", "", mrules, "mrS", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrS", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("abbas"), &["39 3SG"]);
 }
 
@@ -788,8 +800,8 @@ fn word_synthesis_with_boundary_at_beginning() {
           <MorphologicalOutput><CopyFromInput index="1" /><InsertSegments><PhoneticShape>+ɯd</PhoneticShape></InsertSegments></MorphologicalOutput>
         </MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>
     "#;
-    let g = build_grammar("", "", mrules, "mrHt mrEd", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrHt mrEd", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
     let out = m.parse_word("pastagɯd");
     assert_morphs_eq(&out, &["prefix 32 PST"]);
     assert_eq!(out.structured.len(), 1);
@@ -847,8 +859,14 @@ fn partial_rule() {
       <AffixTemplate requiredPartsOfSpeech="posV"><Name>verb</Name><Slot morphologicalRules="mrEd" optional="true"><Name>Sl1</Name></Slot></AffixTemplate>
       <AffixTemplate requiredPartsOfSpeech="posN"><Name>noun</Name><Slot morphologicalRules="mrP" optional="true"><Name>Sl2</Name></Slot></AffixTemplate>
     "#;
-    let g = build_grammar("", "", mrules, "mrS mrNom mrU", templates_final);
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar(
+        "",
+        "",
+        mrules,
+        "mrS mrNom mrU",
+        templates_final,
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("sagd"), &["32 TEMP_VERB"]);
     assert_morphs_eq(&m.parse_word("sagds"), &["32 TEMP_VERB PART_VERB"]);
     assert_morphs_eq(&m.parse_word("sagst"), &["32 PART_VERB TEMP_VERB"]);
@@ -860,7 +878,7 @@ fn partial_rule() {
     assert_morphs_eq(&m.parse_word("sagvup"), &["32 DERIV PART_NOUN TEMP_NOUN"]);
 
     // The explicit policy bypasses the default path's inner partial-rule rescue.
-    let enforced = Morpher::new(&g, usize::MAX).with_always_enforce_final_templates(true);
+    let enforced = Morpher::new(g.clone(), usize::MAX).with_always_enforce_final_templates(true);
     assert_empty(&enforced.parse_word("sagds"));
 
     // Identity multisets pin the actual difference: enforced suppresses both final-slot rescues (sagds, sagstv) but agrees with default where no rescue is ever reached (sagst, sags).
@@ -950,7 +968,8 @@ fn partial_rule() {
     assert!(!g.always_enforce_final_templates, "HC XML cannot carry it");
     let mut project_enforced = build_grammar("", "", mrules, "mrS mrNom mrU", templates_final);
     project_enforced.always_enforce_final_templates = true;
-    let from_grammar = Morpher::new(&project_enforced, usize::MAX);
+    let project_enforced = std::sync::Arc::new(project_enforced);
+    let from_grammar = Morpher::new(project_enforced.clone(), usize::MAX);
     for (word, expected, what) in [
         ("sagds", &[][..], "grammar-enforced sagds"),
         ("sagstv", &[][..], "grammar-enforced sagstv"),
@@ -963,8 +982,8 @@ fn partial_rule() {
             what,
         );
     }
-    let flag_off =
-        Morpher::new(&project_enforced, usize::MAX).with_always_enforce_final_templates(false);
+    let flag_off = Morpher::new(project_enforced.clone(), usize::MAX)
+        .with_always_enforce_final_templates(false);
     assert_identity_multiset_eq(
         &project_enforced,
         &flag_off.parse_word("sagds"),
@@ -979,7 +998,8 @@ fn partial_rule() {
         entry.partial_reason =
             Some(pg_grammar_model::model::PartialMorphemeReason::StemWithoutCategory);
     }
-    let nonpartial_morpher = Morpher::new(&nonpartial, usize::MAX);
+    let nonpartial = std::sync::Arc::new(nonpartial);
+    let nonpartial_morpher = Morpher::new(nonpartial.clone(), usize::MAX);
     let parsed = nonpartial_morpher.parse_word("sagds");
     assert_empty(&parsed);
     assert_identity_multiset_eq(
@@ -1034,8 +1054,14 @@ fn partial_rule() {
       <AffixTemplate requiredPartsOfSpeech="posV" final="false"><Name>verb</Name><Slot morphologicalRules="mrEd" optional="true"><Name>Sl1</Name></Slot></AffixTemplate>
       <AffixTemplate requiredPartsOfSpeech="posN"><Name>noun</Name><Slot morphologicalRules="mrP" optional="true"><Name>Sl2</Name></Slot></AffixTemplate>
     "#;
-    let g2 = build_grammar("", "", mrules, "mrS mrNom mrU", templates_nonfinal);
-    let m2 = Morpher::new(&g2, usize::MAX);
+    let g2 = std::sync::Arc::new(build_grammar(
+        "",
+        "",
+        mrules,
+        "mrS mrNom mrU",
+        templates_nonfinal,
+    ));
+    let m2 = Morpher::new(g2.clone(), usize::MAX);
     assert_empty(&m2.parse_word("sagds"));
 }
 
@@ -1069,8 +1095,8 @@ fn disjunctive_allomorphs() {
         </MorphologicalSubrules>
       </MorphologicalRule>
     "#;
-    let g = build_grammar("", "", mrules, "mrEs mrGu", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrEs mrGu", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("pugunɯs"), &["52 3SG PL"]);
     assert_morphs_eq(&m.parse_word("pugus"), &["52 3SG PL"]);
     assert_empty(&m.parse_word("puguɯs"));
@@ -1114,8 +1140,14 @@ const SUBSUMED_AFFIX_MRULES: &str = r#"
 
 #[test]
 fn subsumed_affix() {
-    let g = build_grammar("", "", SUBSUMED_AFFIX_MRULES, "mrU mrS mrNom mrDel", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar(
+        "",
+        "",
+        SUBSUMED_AFFIX_MRULES,
+        "mrU mrS mrNom mrDel",
+        "",
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
     // The one single-rule, non-zero-material analysis: live.
     assert_morphs_eq(&m.parse_word("tagu"), &["47 3SG"]);
 }
@@ -1123,8 +1155,14 @@ fn subsumed_affix() {
 /// Two morph-attribution drops surfaced downstream of `subsumed_affix`'s allomorph selection; see `docs/research/csharp-port-affix-process-divergences.md` for the root cause and fix in `pg_rules::morph::attribute_morphs`.
 #[test]
 fn subsumed_affix_findings() {
-    let g = build_grammar("", "", SUBSUMED_AFFIX_MRULES, "mrU mrS mrNom mrDel", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar(
+        "",
+        "",
+        SUBSUMED_AFFIX_MRULES,
+        "mrU mrS mrNom mrDel",
+        "",
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("tags"), &["47 3SG PAST"]);
     assert_morphs_eq(&m.parse_word("tagsv"), &["47 3SG PAST NOM"]);
     assert_morphs_eq(&m.parse_word("tag"), &["47 3SG PRES", "47"]);
@@ -1148,9 +1186,9 @@ fn modify_from_input_rules() {
         </MorphologicalSubrule></MorphologicalSubrules>
       </MorphologicalRule>
     "#;
-    let g = build_grammar("", "", mrules, "mrS", "");
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrS", ""));
     for prune in [false, true] {
-        let m = Morpher::new(&g, usize::MAX).with_prune_disagreeing_copies(prune);
+        let m = Morpher::new(g.clone(), usize::MAX).with_prune_disagreeing_copies(prune);
         assert_morphs_eq(&m.parse_word("puso"), &["52 PL"]);
     }
 }
@@ -1235,14 +1273,14 @@ fn infix_rules() {
         </PhonologicalSubrules>
       </PhonologicalRule>
     "#;
-    let g = build_grammar(
+    let g = std::sync::Arc::new(build_grammar(
         prules,
         "pr_asp",
         mrules,
         "mrPerfAct mrPerfPass mrImperfAct mrImperfPass",
         "",
-    );
-    let m = Morpher::new(&g, usize::MAX);
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("katab"), &["49 PER.ACT"]);
     assert_morphs_eq(&m.parse_word("kutib"), &["49 PER.PSV"]);
     assert_morphs_eq(&m.parse_word("aktub"), &["IMPF.ACT 49"]);
@@ -1266,8 +1304,8 @@ fn circumfix_rules() {
         </MorphologicalSubrule></MorphologicalSubrules>
       </MorphologicalRule>
     "#;
-    let g = build_grammar("", "", mrules, "mrCircum mrS", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrCircum mrS", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("tasagods"), &["OBJ 32 3SG"]);
 }
 
@@ -1275,7 +1313,7 @@ fn circumfix_rules() {
 #[test]
 fn truncate_rules() {
     // (1) drop a trailing literal "g": "sa" (root "32"="sag" minus "g") -> "32 3SG".
-    let g1 = build_grammar(
+    let g1 = std::sync::Arc::new(build_grammar(
         "",
         "",
         r#"<MorphologicalRule id="mrT" requiredPartsOfSpeech="posV"><Name>truncate</Name><MorphemeId>3SG</MorphemeId>
@@ -1289,11 +1327,14 @@ fn truncate_rules() {
         </MorphologicalRule>"#,
         "mrT",
         "",
+    ));
+    assert_morphs_eq(
+        &Morpher::new(g1.clone(), usize::MAX).parse_word("sa"),
+        &["32 3SG"],
     );
-    assert_morphs_eq(&Morpher::new(&g1, usize::MAX).parse_word("sa"), &["32 3SG"]);
 
     // (2) drop a leading literal "s": "ag" (root "32"="sag" minus leading "s") -> "32 3SG".
-    let g2 = build_grammar(
+    let g2 = std::sync::Arc::new(build_grammar(
         "",
         "",
         r#"<MorphologicalRule id="mrT" requiredPartsOfSpeech="posV"><Name>truncate</Name><MorphemeId>3SG</MorphemeId>
@@ -1307,11 +1348,14 @@ fn truncate_rules() {
         </MorphologicalRule>"#,
         "mrT",
         "",
+    ));
+    assert_morphs_eq(
+        &Morpher::new(g2.clone(), usize::MAX).parse_word("ag"),
+        &["32 3SG"],
     );
-    assert_morphs_eq(&Morpher::new(&g2, usize::MAX).parse_word("ag"), &["32 3SG"]);
 
     // (3) drop a leading FRICATIVE (natural class): same "ag" result, now via `ncFric` matching "s" rather than the segment-literal `ncSSeg` above.
-    let g3 = build_grammar(
+    let g3 = std::sync::Arc::new(build_grammar(
         "",
         "",
         r#"<MorphologicalRule id="mrT" requiredPartsOfSpeech="posV"><Name>truncate</Name><MorphemeId>3SG</MorphemeId>
@@ -1325,11 +1369,14 @@ fn truncate_rules() {
         </MorphologicalRule>"#,
         "mrT",
         "",
+    ));
+    assert_morphs_eq(
+        &Morpher::new(g3.clone(), usize::MAX).parse_word("ag"),
+        &["32 3SG"],
     );
-    assert_morphs_eq(&Morpher::new(&g3, usize::MAX).parse_word("ag"), &["32 3SG"]);
 
     // (4) drop a trailing VELAR STOP (natural class): "sa" again, now via `ncVelarC` matching "g" rather than the segment-literal `ncGSeg` in (1).
-    let g4 = build_grammar(
+    let g4 = std::sync::Arc::new(build_grammar(
         "",
         "",
         r#"<MorphologicalRule id="mrT" requiredPartsOfSpeech="posV"><Name>truncate</Name><MorphemeId>3SG</MorphemeId>
@@ -1343,11 +1390,14 @@ fn truncate_rules() {
         </MorphologicalRule>"#,
         "mrT",
         "",
+    ));
+    assert_morphs_eq(
+        &Morpher::new(g4.clone(), usize::MAX).parse_word("sa"),
+        &["32 3SG"],
     );
-    assert_morphs_eq(&Morpher::new(&g4, usize::MAX).parse_word("sa"), &["32 3SG"]);
 
     // (5) OPTIONAL leading "s" truncated, "g" always prepended: unapplying "gas"/"gbubibi" tries both restoring and not restoring the "s", and only the reconstruction with a real matching root survives.
-    let g5 = build_grammar(
+    let g5 = std::sync::Arc::new(build_grammar(
         "",
         "",
         r#"<MorphologicalRule id="mrT" requiredPartsOfSpeech="posV"><Name>truncate</Name><MorphemeId>3SG</MorphemeId>
@@ -1361,8 +1411,8 @@ fn truncate_rules() {
         </MorphologicalRule>"#,
         "mrT",
         "",
-    );
-    let m5 = Morpher::new(&g5, usize::MAX);
+    ));
+    let m5 = Morpher::new(g5.clone(), usize::MAX);
     assert_morphs_eq(&m5.parse_word("gas"), &["3SG 33"]);
     assert_morphs_eq(&m5.parse_word("gbubibi"), &["3SG 42"]);
 }
@@ -1400,7 +1450,7 @@ fn non_contiguous_rules() {
         </PhonologicalSubrules>
       </PhonologicalRule>
     "#;
-    let g = build_grammar(prules, "pr1", mrules, "mrPerfAct", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar(prules, "pr1", mrules, "mrPerfAct", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("katibɯd"), &["49 PER.ACT"]);
 }

@@ -8,9 +8,13 @@ fn fixture() -> pg_conformance_fixtures::FixtureRef {
 fn fixture_loads_replays_and_exercises_required_grammar_facts() {
     let f = fixture();
     let xml = f.load_grammar_xml();
-    let g = pg_grammar::load(&xml).expect("fixture grammar must load");
+    let g = std::sync::Arc::new(pg_grammar::load(&xml).expect("fixture grammar must load"));
     let yaml = f.load_words_yaml();
-    assert_matches_oracle(&f.label(), &yaml, &pg_parse::Morpher::new(&g, usize::MAX));
+    assert_matches_oracle(
+        &f.label(),
+        &yaml,
+        &pg_parse::Morpher::new(g.clone(), usize::MAX),
+    );
     assert!(
         g.mrules.iter().any(
             |r| r.affix_allomorphs().is_some_and(|as_| as_.iter().any(|a| a

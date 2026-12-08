@@ -131,11 +131,11 @@ fn fixture_is_chain_depth_bounded_and_confirm_only() {
 /// The positive witness: `"kqp"` (`mrQ` before `mrP`, reverse of document order) is genuinely oracle-confirmed and proposed under `Unordered`; `"kpq"` still works too, so ordinary recall is unaffected.
 #[test]
 fn non_document_order_analysis_is_proposed_and_confirmed() {
-    let g = load(&fixture_xml("unordered"));
+    let g = std::sync::Arc::new(load(&fixture_xml("unordered")));
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect(
         "fixture must compile: a chain-depth-bounded Unordered stratum, no phonology, no templates",
     );
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     let document_order = assert_confirm_matches_oracle(&mut analyzer, &morpher, "kpq", true);
     assert!(
@@ -158,8 +158,8 @@ fn non_document_order_analysis_is_proposed_and_confirmed() {
 /// The identical grammar, differing only in `mrule_order="linear"`, must not confirm `"kqp"` at all: firing `mrQ` before `mrP` is out of scope for `Cascade::permutation`'s non-decreasing-index restriction.
 #[test]
 fn linear_variant_of_the_same_grammar_does_not_confirm_the_reverse_order() {
-    let g = load(&fixture_xml("linear"));
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(load(&fixture_xml("linear")));
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     let kpq = morpher.parse_word_opts("kpq", &ParseOptions::default());
     assert!(
@@ -191,9 +191,9 @@ fn linear_variant_of_the_same_grammar_does_not_confirm_the_reverse_order() {
 /// The negative witness: `"kpp"`/`"kqq"` (the same rule applied twice, over `multipleApplication = 1`) are over-proposed by `build_deriv_chain` but confirm's `MaxApplicationCount` gate prunes both to zero.
 #[test]
 fn same_rule_reapplication_is_over_proposed_and_confirm_pruned() {
-    let g = load(&fixture_xml("unordered"));
+    let g = std::sync::Arc::new(load(&fixture_xml("unordered")));
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("fixture must compile");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     for word in ["kpp", "kqq"] {
         let outcome = assert_confirm_matches_oracle(&mut analyzer, &morpher, word, false);

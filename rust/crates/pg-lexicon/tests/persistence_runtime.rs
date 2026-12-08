@@ -264,9 +264,12 @@ fn concurrent_readers_observe_complete_old_or_new_snapshots() {
             std::thread::spawn(move || {
                 for _ in 0..100 {
                     let snapshot = reader_rt.snapshot();
-                    let parsed =
-                        pg_parse::Morpher::new_with_overlay(&grammar, 100_000, snapshot.overlay())
-                            .parse_word("b");
+                    let parsed = pg_parse::Morpher::new_with_overlay(
+                        grammar.clone(),
+                        100_000,
+                        snapshot.overlay().clone(),
+                    )
+                    .parse_word("b");
                     assert_eq!(parsed.structured.is_empty(), snapshot.entries().is_empty());
                 }
             })

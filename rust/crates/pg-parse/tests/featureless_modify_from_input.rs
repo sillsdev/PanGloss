@@ -36,15 +36,15 @@ fn featured() -> String {
     xml
 }
 
-fn parses(g: &Grammar, word: &str) -> usize {
-    let outcome = Morpher::new(g, usize::MAX).parse_word(word);
+fn parses(g: &std::sync::Arc<Grammar>, word: &str) -> usize {
+    let outcome = Morpher::new(std::sync::Arc::clone(g), usize::MAX).parse_word(word);
     assert!(!outcome.capped && !outcome.invalid_shape, "{word}");
     outcome.analyses.len()
 }
 
 #[test]
 fn featureless_undo_recovers_every_root_as_a_featured_grammar_does() {
-    let g = load(&featureless()).expect("fixture grammar loads");
+    let g = std::sync::Arc::new(load(&featureless()).expect("fixture grammar loads"));
     assert!(
         g.phon_features.is_empty(),
         "the grammar must be featureless"
@@ -71,7 +71,7 @@ fn featureless_undo_recovers_every_root_as_a_featured_grammar_does() {
 
 #[test]
 fn a_feature_system_recovers_every_root_and_agrees_with_the_featureless_grammar() {
-    let g = load(&featured()).expect("featured grammar loads");
+    let g = std::sync::Arc::new(load(&featured()).expect("featured grammar loads"));
     assert!(
         !g.phon_features.is_empty(),
         "the grammar must have features"

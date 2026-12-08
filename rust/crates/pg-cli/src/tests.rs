@@ -67,7 +67,12 @@ fn the_authored_generation_refusal_explains_xml_identity_recovery() {
         guid(2)
     );
     let request = parse_request_json(request.as_bytes()).expect("valid DTO");
-    let error = generate_request_words(&grammar, &request).unwrap_err();
+    let error = generate_request_words(
+        &std::sync::Arc::new(grammar),
+        &pg_parse::EngineConfig::cli(),
+        &request,
+    )
+    .unwrap_err();
     assert_eq!(error, GenerateRequestError::AuthoredIdentityUnavailable);
     assert!(error.to_string().contains("positional <MorphemeId>"));
 }
@@ -789,8 +794,8 @@ fn work_columns_append_the_words_work_steps() {
     let grammar_path = dir.join("grammar.xml");
     fs::write(&grammar_path, &grammar_xml).unwrap();
     let (grammar, _) = load_grammar(&grammar_path.to_string_lossy()).unwrap();
-    let expected =
-        pg_parse::Morpher::new(&grammar, DEFAULT_WORK_CAP.as_morpher_cap()).parse_word("kadd");
+    let expected = pg_parse::Morpher::new(grammar.clone(), DEFAULT_WORK_CAP.as_morpher_cap())
+        .parse_word("kadd");
     assert!(expected.work_steps > 0);
     let counts = [expected.work_steps.to_string()];
     for (tag, args) in [

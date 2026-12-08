@@ -706,7 +706,7 @@ impl<'a> Run<'a> {
 
     pub(crate) fn parse(
         &self,
-        morpher: &Morpher<'_>,
+        morpher: &Morpher,
         opts: &ParseOptions,
         ordinal: usize,
         word: &str,

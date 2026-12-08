@@ -18,12 +18,14 @@ fn final_templates_skipped_in(morpher: &Morpher, word: &str, stratum: StratumId)
 #[test]
 fn non_clitic_state_crosses_a_non_blocking_stratum_and_prunes_its_final_template() {
     let fixture = require_fixture("edge-cases", "clitic-rule-designation-iscliticrule");
-    let grammar = pg_grammar::load(&fixture.load_grammar_xml())
-        .unwrap_or_else(|e| panic!("{}: grammar failed to load: {e}", fixture.label()));
+    let grammar = std::sync::Arc::new(
+        pg_grammar::load(&fixture.load_grammar_xml())
+            .unwrap_or_else(|e| panic!("{}: grammar failed to load: {e}", fixture.label())),
+    );
     let main = StratumId(0);
     assert!(!grammar.is_blocking_stratum(main, |_| true));
     assert!(grammar.is_blocking_stratum(StratumId(1), |_| true));
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
 
     assert!(
         final_templates_skipped_in(&morpher, "sagdt", main) > 0,

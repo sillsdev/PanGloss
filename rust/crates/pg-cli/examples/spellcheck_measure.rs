@@ -84,6 +84,7 @@ fn main() {
     eprintln!("loading grammar from {fwdata_path} ...");
     let t0 = std::time::Instant::now();
     let (grammar, warnings) = load_grammar(fwdata_path);
+    let grammar = std::sync::Arc::new(grammar);
     for w in &warnings {
         eprintln!("load/compile warning: {w}");
     }
@@ -148,7 +149,7 @@ fn main() {
         .collect();
     eprintln!("\nloaded {} wordforms from {words_path}", words.len());
 
-    let morpher = Morpher::new(&grammar, work_cap)
+    let morpher = Morpher::new(grammar.clone(), work_cap)
         .with_word_timeout(Some(Duration::from_millis(word_timeout_ms)));
 
     eprintln!(

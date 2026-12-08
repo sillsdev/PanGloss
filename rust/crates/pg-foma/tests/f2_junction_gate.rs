@@ -134,9 +134,9 @@ fn b_recall_full_corpus_minus_redup() {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
         return;
     }
-    let g = load_grammar();
+    let g = std::sync::Arc::new(load_grammar());
     let mut proposer = pg_foma::analyzer::compile_proposer(&g).expect("Indonesian compiles");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default();
 
     let words_path = sample_path("indonesian-words.txt");
@@ -236,9 +236,9 @@ fn c_junction_spot_checks() {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
         return;
     }
-    let g = load_grammar();
+    let g = std::sync::Arc::new(load_grammar());
     let mut proposer = pg_foma::analyzer::compile_proposer(&g).expect("Indonesian compiles");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default();
 
     // (word, description)

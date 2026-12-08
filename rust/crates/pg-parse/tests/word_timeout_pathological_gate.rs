@@ -35,9 +35,9 @@ const UNBOUNDED_WORK_STEPS: usize = 3_032_258;
 /// Control (no `--word-timeout-ms`): a small bounded `--work-cap` alone must fire, proving this fixture is genuinely heavy without ever running the full unbounded case in the test suite.
 #[test]
 fn homophonous_suffix_fixture_is_genuinely_heavy_under_a_small_work_cap() {
-    let g = homophonous_suffix_grammar(7);
+    let g = std::sync::Arc::new(homophonous_suffix_grammar(7));
     let word = format!("sag{}", "n".repeat(7));
-    let m = Morpher::new(&g, 50_000);
+    let m = Morpher::new(g.clone(), 50_000);
     let outcome = m.parse_word(&word);
     assert!(
         outcome.capped,
@@ -49,9 +49,9 @@ fn homophonous_suffix_fixture_is_genuinely_heavy_under_a_small_work_cap() {
 /// The actual regression guard: `--work-cap` uncapped (must never fire, proving the timeout is independent of it), `--word-timeout-ms` armed at 50ms, on the real pathological `parse_word` call from the control test above.
 #[test]
 fn fifty_ms_word_timeout_fires_promptly_on_a_genuinely_slow_parse() {
-    let g = homophonous_suffix_grammar(7);
+    let g = std::sync::Arc::new(homophonous_suffix_grammar(7));
     let word = format!("sag{}", "n".repeat(7));
-    let m = Morpher::new(&g, usize::MAX).with_word_timeout(Some(Duration::from_millis(50)));
+    let m = Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(Duration::from_millis(50)));
 
     let start = Instant::now();
     let outcome = m.parse_word(&word);
@@ -83,8 +83,8 @@ fn fifty_ms_word_timeout_fires_promptly_on_a_genuinely_slow_parse() {
 #[test]
 #[ignore = "slow: runs the pathological word to completion; runner: cargo nextest run -p pg-parse --run-ignored ignored-only -E 'test(the_unbounded_work_constant_is_what_an_unbounded_run_takes)'"]
 fn the_unbounded_work_constant_is_what_an_unbounded_run_takes() {
-    let g = homophonous_suffix_grammar(7);
+    let g = std::sync::Arc::new(homophonous_suffix_grammar(7));
     let word = format!("sag{}", "n".repeat(7));
-    let outcome = Morpher::new(&g, usize::MAX).parse_word(&word);
+    let outcome = Morpher::new(g.clone(), usize::MAX).parse_word(&word);
     assert_eq!(outcome.work_steps, UNBOUNDED_WORK_STEPS);
 }

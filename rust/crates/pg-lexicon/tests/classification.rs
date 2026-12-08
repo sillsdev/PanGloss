@@ -7,13 +7,13 @@ use pg_lexicon::{
 };
 use std::time::Duration;
 
-fn setup() -> (pg_grammar::model::Grammar, ClassCatalog) {
-    let grammar = pg_grammar::load(fixture::TOY_XML).unwrap();
+fn setup() -> (std::sync::Arc<pg_grammar::model::Grammar>, ClassCatalog) {
+    let grammar = std::sync::Arc::new(pg_grammar::load(fixture::TOY_XML).unwrap());
     let catalog = ClassCatalog::from_grammar(&grammar).unwrap();
     (grammar, catalog)
 }
 
-fn two_rule_setup() -> (pg_grammar::model::Grammar, ClassCatalog) {
+fn two_rule_setup() -> (std::sync::Arc<pg_grammar::model::Grammar>, ClassCatalog) {
     let mut xml = fixture::TOY_XML
         .replace("<MorphologicalPhonologicalRuleFeature id=\"mprC2\">C2</MorphologicalPhonologicalRuleFeature>", "<MorphologicalPhonologicalRuleFeature id=\"mprC2\">C2</MorphologicalPhonologicalRuleFeature><MorphologicalPhonologicalRuleFeature id=\"mprStage\">Stage</MorphologicalPhonologicalRuleFeature>")
         .replace("morphologicalRules=\"mrPl\"", "morphologicalRules=\"mrPrep mrChoice\"");
@@ -33,7 +33,7 @@ fn two_rule_setup() -> (pg_grammar::model::Grammar, ClassCatalog) {
         </MorphologicalSubrules>
       </MorphologicalRule>"#;
     xml.replace_range(start..end, rules);
-    let grammar = pg_grammar::load(&xml).unwrap();
+    let grammar = std::sync::Arc::new(pg_grammar::load(&xml).unwrap());
     let catalog = ClassCatalog::from_grammar(&grammar).unwrap();
     (grammar, catalog)
 }
@@ -221,7 +221,7 @@ fn precise_budgets_never_claim_truncated_work_is_exhaustive() {
 fn parser_budget_instrumentation_is_shared_and_ordinary_synthesis_stays_unbounded() {
     let (grammar, catalog) = setup();
     let resolved = catalog.resolved(&catalog.signatures()[0].id).unwrap();
-    let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
+    let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
     let ordinary = morpher.synthesize_resolved_stem(
         "sato",
         resolved.syn_fs,

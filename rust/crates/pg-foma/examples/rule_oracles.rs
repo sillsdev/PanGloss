@@ -118,7 +118,7 @@ fn main() -> Result<(), String> {
         return Err("usage: rule_oracles <grammar> <words.txt> <out.jsonl> <max-words> [--work-cap N] [--capture-cap-mib N|unbounded] [--per-rule]".into());
     };
     let limit: usize = limit.parse().map_err(|_| "max-words must be a number")?;
-    let g = load(source)?;
+    let g = std::sync::Arc::new(load(source)?);
     let admission = build_rule_admission(&FomaOptions::default(), &g)
         .map_err(|refusal| format!("admission refused: {}", refusal.reason()))?;
     let free = admission.free();
@@ -145,7 +145,7 @@ fn main() -> Result<(), String> {
             "work_cap": work_cap,
         })
     );
-    let mut morpher = Morpher::new(&g, work_cap);
+    let mut morpher = Morpher::new(g.clone(), work_cap);
     if let Some(cap) = capture_cap {
         morpher = morpher.with_capture_cap(cap);
     }

@@ -37,8 +37,8 @@ fn capability_gate_admits_subrule_gated_grammar() {
 /// The oracle disambiguates the same phonological environment reached via two different derivation states: `pat` (no derivation, gate blocked) vs. `bat` (derived via `mrDerive`, gate licensed).
 #[test]
 fn oracle_correctly_gates_the_alternation_by_derivation_state() {
-    let g = load();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(load());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     let bare = morpher.parse_word_opts("pat", &ParseOptions::default());
     assert!(!bare.invalid_shape);

@@ -190,7 +190,7 @@ fn error_row(id: Option<String>, code: ErrorCode, message: impl Into<String>) ->
 /// The response rows for one non-blank line: the serve `generate` answer, an error row, or, for a `target` row, one row per root MSA and combination.
 fn answer(
     grammar: &Grammar,
-    morpher: &Morpher<'_>,
+    morpher: &Morpher,
     config: &BatchConfig<'_>,
     cell_index: &mut usize,
     line: Line,
@@ -279,7 +279,7 @@ fn answer(
 /// Answers every non-blank line of `input` from `config.start_line` in order, writing one JSON row per answered row, each with `line`, its 1-based input line number (batch only; `serve` rows have none). A bad line is an error row and the batch goes on; only an I/O failure stops it, or `config.max_rows` once reached with input left (`next_line` then says where to resume). `cell_index` of a `cell` row is its ordinal among the cell rows of the whole input, including skipped lines, so a resumed run numbers cells as the full run does.
 pub(crate) fn run_requests(
     grammar: &Grammar,
-    morpher: &Morpher<'_>,
+    morpher: &Morpher,
     config: &BatchConfig<'_>,
     mut input: impl BufRead,
     mut out: impl Write,

@@ -313,7 +313,9 @@ fn fst_differences(
     words: &[String],
     refused: &mut BTreeMap<String, usize>,
 ) -> Option<(usize, usize, Differences)> {
-    let g = pg_grammar::load(xml).unwrap_or_else(|e| panic!("grammar loads: {e:?}"));
+    let g = std::sync::Arc::new(
+        pg_grammar::load(xml).unwrap_or_else(|e| panic!("grammar loads: {e:?}")),
+    );
     let proposer = match pg_foma::analyzer::compile_proposer(&g) {
         Ok(proposer) => proposer,
         Err(FomaError::CapabilityRefused(refusals)) => {
@@ -327,13 +329,13 @@ fn fst_differences(
             return None;
         }
     };
-    let morpher = pg_parse::Morpher::new(&g, fuzz::WORK_CAP);
+    let morpher = pg_parse::Morpher::new(g.clone(), fuzz::WORK_CAP);
     let mut analyzer = pg_foma::composite::FomaAnalyzer::from_cached_with_morpher(
         &g,
         proposer,
         pg_foma::peel::ReduplicationPeeler::new(&g),
         pg_foma::confirm::build_morpheme_owners(&g),
-        pg_parse::Morpher::new(&g, fuzz::WORK_CAP),
+        pg_parse::Morpher::new(g.clone(), fuzz::WORK_CAP),
         pg_foma::candidate_filter::shadow::CandidateFilterSettings::off(),
     );
     let budget = pg_foma::compose_budget::ApplyBudget::unbounded();

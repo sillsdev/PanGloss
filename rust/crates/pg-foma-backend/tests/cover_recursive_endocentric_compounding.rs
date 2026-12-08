@@ -32,8 +32,8 @@ fn capability_gate_is_confirm_only_for_recursive_compounding_shape() {
 /// Bare roots and depth-1 compounds parse normally: the self-feeding-capable PoS shape does not itself break the ordinary non-recursive case.
 #[test]
 fn bare_roots_and_depth_one_compounds_parse_normally() {
-    let g = load();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(load());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     for (word, expected) in [
         ("tevi", "ROOT1|tevi"),
@@ -51,8 +51,8 @@ fn bare_roots_and_depth_one_compounds_parse_normally() {
 /// The load-bearing witness: (ROOT1+ROOT2)+ROOT3, the exact self-feeding shape `multipleApplication` is meant to allow, currently produces zero analyses — not the FST capability gate's doing, but `AnalyzerConfig::max_stem_count`'s hardcoded default of 2, which permits at most one non-head split during analysis.
 #[test]
 fn genuinely_recursive_three_stem_compound_currently_confirms_zero_analyses() {
-    let g = load();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(load());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     let outcome = morpher.parse_word_opts("tevimaflisra", &ParseOptions::default());
     assert!(

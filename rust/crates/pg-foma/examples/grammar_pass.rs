@@ -94,7 +94,7 @@ fn run() -> Result<(), String> {
         fs::rename(&pending_path, &manifest_path).map_err(|e| e.to_string())
     };
     write_manifest(&manifest)?;
-    let grammar = load(source)?;
+    let grammar = std::sync::Arc::new(load(source)?);
     manifest["language_bounds"] = serde_json::json!({
         "max_stem_count": grammar.max_stem_count, "deletion_reapplications": grammar.deletion_reapplications,
         "rule_max_applications": grammar.mrules.iter().map(|rule| rule.max_apps()).collect::<Vec<_>>(),
@@ -126,7 +126,7 @@ fn run() -> Result<(), String> {
         && profile.construction.attempts.iter().all(|attempt| {
             attempt.refusal == Some(pg_foma::construction::StrategyRefusal::NotImplemented)
         });
-    let morpher = (!unimplemented).then(|| pg_parse::Morpher::new(&grammar, 5_000_000_000));
+    let morpher = (!unimplemented).then(|| pg_parse::Morpher::new(grammar.clone(), 5_000_000_000));
     let budget = ApplyBudget::with_caps(Some(1_000_000), Some(1_000_000));
     let mut writer = std::io::BufWriter::new(fs::File::create(output).map_err(|e| e.to_string())?);
     for (word_id, word) in words.iter().enumerate() {

@@ -195,8 +195,8 @@ fn readings(morpher: &Morpher, word: &str) -> usize {
 /// Parses `words` as (word, expected readings) under one head-last rule stating `stated`.
 fn check(stated: &str, words: &[(&str, usize)]) {
     let xml = grammar_xml(&[rule("r", true, stated, "", 1)], "r");
-    let grammar = load(&xml).expect("load grammar");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(load(&xml).expect("load grammar"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     for (w, n) in words {
         assert_eq!(readings(&morpher, w), *n, "{w} (rule states {stated:?})");
     }
@@ -205,8 +205,8 @@ fn check(stated: &str, words: &[(&str, usize)]) {
 /// Parses `words` as (word, parses at all) under one head-last rule stating `stated`; a suffix can sit on the head or on the whole compound, so those words can have more than one derivation.
 fn check_parses(stated: &str, words: &[(&str, bool)]) {
     let xml = grammar_xml(&[rule("r", true, stated, "", 1)], "r");
-    let grammar = load(&xml).expect("load grammar");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(load(&xml).expect("load grammar"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     for (w, ok) in words {
         assert_eq!(
             readings(&morpher, w) > 0,
@@ -288,8 +288,8 @@ fn the_excluded_check_with_two_stem_names() {
 #[test]
 fn left_headed_rule_gives_the_same_choices() {
     let xml = grammar_xml(&[rule("r", false, pl(), "", 1)], "r");
-    let grammar = load(&xml).expect("load grammar");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(load(&xml).expect("load grammar"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     assert_eq!(readings(&morpher, "pettim"), 1);
     assert_eq!(readings(&morpher, "pettum"), 0);
     // A suffix on the head before the member does not change the member's answer.
@@ -301,8 +301,8 @@ fn left_headed_rule_gives_the_same_choices() {
 #[test]
 fn three_member_compounds_check_every_non_head() {
     let xml = grammar_xml(&[rule("r", true, pl(), "", 2)], "r");
-    let grammar = load(&xml).expect("load grammar");
-    let morpher = Morpher::new(&grammar, usize::MAX).with_max_stem_count(3);
+    let grammar = std::sync::Arc::new(load(&xml).expect("load grammar"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX).with_max_stem_count(3);
     assert_eq!(readings(&morpher, "kiltimpet"), 1, "both plural stems");
     assert_eq!(
         readings(&morpher, "kaltimpet"),
@@ -333,8 +333,8 @@ fn sme_like_per_cell_stems_give_one_reading_per_surface() {
         ],
         "rGen rNom",
     );
-    let grammar = load(&xml).expect("load grammar");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(load(&xml).expect("load grammar"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     assert_eq!(
         readings(&morpher, "guvpet"),
         1,
@@ -382,8 +382,8 @@ fn the_same_root_twice_gives_each_member_its_own_stated_form() {
         &[linking_rule("rA", sg(), "a"), linking_rule("rB", pl(), "o")],
         "rA rB",
     );
-    let grammar = load(&xml).expect("load grammar");
-    let morpher = Morpher::new(&grammar, usize::MAX).with_max_stem_count(3);
+    let grammar = std::sync::Arc::new(load(&xml).expect("load grammar"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX).with_max_stem_count(3);
     for word in ["tumatumapet", "tumatimopet", "timotumapet", "timotimopet"] {
         assert!(
             readings(&morpher, word) > 0,
@@ -442,8 +442,8 @@ fn generation_follows_the_stated_form() {
     };
     let generate = |stated: &str| {
         let xml = grammar_xml(&[rule("r", true, stated, "", 1)], "r");
-        let grammar = load(&xml).expect("load grammar");
-        let morpher = Morpher::new(&grammar, usize::MAX);
+        let grammar = std::sync::Arc::new(load(&xml).expect("load grammar"));
+        let morpher = Morpher::new(grammar.clone(), usize::MAX);
         morpher.generate_words(
             pet(&grammar),
             &[GenMorpheme::NonHead(tum(&grammar))],
@@ -464,8 +464,8 @@ fn generation_follows_the_stated_form() {
 fn controls_head_and_unnamed_roots_are_unchanged() {
     check(pl(), &[("petmon", 1), ("sup", 0)]);
     let xml = grammar_xml(&[rule("r", true, sg(), "", 1)], "r");
-    let grammar = load(&xml).expect("load grammar");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(load(&xml).expect("load grammar"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     // As a head TUM is whole-word checked: `tim` needs plural (suffix -ee), `tum` is ruled out by it.
     assert_eq!(readings(&morpher, "tum"), 1);
     assert_eq!(readings(&morpher, "tim"), 0);

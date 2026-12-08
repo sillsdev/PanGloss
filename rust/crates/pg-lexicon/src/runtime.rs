@@ -50,7 +50,7 @@ pub struct LexiconSnapshot {
     entries: Vec<SuppliedEntry>,
     mappings: BTreeMap<crate::SignatureId, ClassSignature>,
     gloss_language: Option<String>,
-    overlay: SuppliedRootOverlay,
+    overlay: Arc<SuppliedRootOverlay>,
     roots: BTreeMap<String, SuppliedRoot>,
 }
 
@@ -61,7 +61,7 @@ impl LexiconSnapshot {
     pub fn entries(&self) -> &[SuppliedEntry] {
         &self.entries
     }
-    pub fn overlay(&self) -> &SuppliedRootOverlay {
+    pub fn overlay(&self) -> &Arc<SuppliedRootOverlay> {
         &self.overlay
     }
 
@@ -77,7 +77,7 @@ pub struct SuppliedLexiconRuntime {
     catalog: ClassCatalog,
     grammar_name: String,
     source_fingerprint: String,
-    analysis_policy: crate::AnalysisPolicy,
+    engine_config: pg_parse::EngineConfig,
     mutation: Mutex<()>,
     ids: Mutex<Box<dyn IdSource + Send>>,
     clock: Mutex<Box<dyn Clock + Send>>,
@@ -88,21 +88,15 @@ pub struct SuppliedLexiconRuntime {
 
 impl SuppliedLexiconRuntime {
     pub fn new(grammar: Arc<Grammar>, grammar_source: &str) -> Result<Self, StructuredError> {
-        Self::with_policy(grammar, grammar_source, crate::AnalysisPolicy::default())
+        Self::with_policy(grammar, grammar_source, pg_parse::EngineConfig::browser())
     }
 
     pub fn with_policy(
         grammar: Arc<Grammar>,
         grammar_source: &str,
-        analysis_policy: crate::AnalysisPolicy,
+        engine_config: pg_parse::EngineConfig,
     ) -> Result<Self, StructuredError> {
-        Self::with_sources_and_policy(
-            grammar,
-            grammar_source,
-            OsIdSource,
-            UtcClock,
-            analysis_policy,
-        )
+        Self::with_sources_and_policy(grammar, grammar_source, OsIdSource, UtcClock, engine_config)
     }
 
     pub fn with_sources<I, C>(
@@ -120,7 +114,7 @@ impl SuppliedLexiconRuntime {
             grammar_source,
             ids,
             clock,
-            crate::AnalysisPolicy::default(),
+            pg_parse::EngineConfig::browser(),
         )
     }
 
@@ -129,7 +123,7 @@ impl SuppliedLexiconRuntime {
         grammar_source: &str,
         ids: I,
         clock: C,
-        analysis_policy: crate::AnalysisPolicy,
+        engine_config: pg_parse::EngineConfig,
     ) -> Result<Self, StructuredError>
     where
         I: IdSource + Send + 'static,
@@ -150,7 +144,7 @@ impl SuppliedLexiconRuntime {
             entries: Vec::new(),
             mappings: BTreeMap::new(),
             gloss_language: None,
-            overlay: SuppliedRootOverlay::empty(&grammar),
+            overlay: Arc::new(SuppliedRootOverlay::empty(&grammar)),
             roots: BTreeMap::new(),
         };
         Ok(Self {
@@ -158,7 +152,7 @@ impl SuppliedLexiconRuntime {
             catalog,
             grammar_name,
             source_fingerprint: grammar_source_fingerprint(grammar_source),
-            analysis_policy,
+            engine_config,
             mutation: Mutex::new(()),
             ids: Mutex::new(Box::new(ids)),
             clock: Mutex::new(Box::new(clock)),
@@ -176,18 +170,13 @@ impl SuppliedLexiconRuntime {
         &self.source_fingerprint
     }
 
-    pub fn analysis_policy(&self) -> crate::AnalysisPolicy {
-        self.analysis_policy
+    pub fn engine_config(&self) -> pg_parse::EngineConfig {
+        self.engine_config
     }
 
-    pub(crate) fn morpher<'a>(&'a self, snapshot: &'a LexiconSnapshot) -> Morpher<'a> {
-        Morpher::new_with_overlay(
-            &self.grammar,
-            self.analysis_policy.work_cap,
-            snapshot.overlay(),
-        )
-        .with_word_mem_cap(self.analysis_policy.word_mem_cap)
-        .with_generation_cap(self.analysis_policy.generation_cap)
+    pub(crate) fn morpher(&self, snapshot: &LexiconSnapshot) -> Morpher {
+        self.engine_config
+            .build_with_overlay(Arc::clone(&self.grammar), Arc::clone(snapshot.overlay()))
     }
 
     pub fn snapshot(&self) -> Arc<LexiconSnapshot> {
@@ -796,7 +785,7 @@ impl SuppliedLexiconRuntime {
             entries,
             mappings,
             gloss_language: document.gloss_language,
-            overlay,
+            overlay: Arc::new(overlay),
             roots: canonical_roots,
         });
         let revision = snapshot.revision().clone();

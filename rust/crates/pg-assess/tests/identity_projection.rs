@@ -87,8 +87,8 @@ fn load(xml: &str) -> Grammar {
 }
 
 /// Parse `word` and project every analysis to a stable-key identity.
-fn identities(grammar: &Grammar, word: &str) -> AnalysisSet {
-    let morpher = Morpher::new(grammar, usize::MAX);
+fn identities(grammar: &std::sync::Arc<Grammar>, word: &str) -> AnalysisSet {
+    let morpher = Morpher::new(std::sync::Arc::clone(grammar), usize::MAX);
     let outcome = morpher.parse_word_opts(word, &ParseOptions::default());
     AnalysisSet::from_observed(
         outcome
@@ -99,8 +99,8 @@ fn identities(grammar: &Grammar, word: &str) -> AnalysisSet {
 }
 
 /// The raw dense ordinals the projection exists to replace.
-fn raw_ordinals(grammar: &Grammar, word: &str) -> Vec<(Vec<u32>, Option<u32>)> {
-    let morpher = Morpher::new(grammar, usize::MAX);
+fn raw_ordinals(grammar: &std::sync::Arc<Grammar>, word: &str) -> Vec<(Vec<u32>, Option<u32>)> {
+    let morpher = Morpher::new(std::sync::Arc::clone(grammar), usize::MAX);
     let outcome = morpher.parse_word_opts(word, &ParseOptions::default());
     let mut out: Vec<_> = outcome
         .structured
@@ -113,7 +113,7 @@ fn raw_ordinals(grammar: &Grammar, word: &str) -> Vec<(Vec<u32>, Option<u32>)> {
 
 #[test]
 fn identities_carry_authored_keys_not_ordinals() {
-    let grammar = load(BASELINE_XML);
+    let grammar = std::sync::Arc::new(load(BASELINE_XML));
     let set = identities(&grammar, "ab");
 
     assert_eq!(set.len(), 2, "both entries should analyze `ab`");
@@ -138,8 +138,8 @@ fn identities_carry_authored_keys_not_ordinals() {
 #[test]
 fn dense_ordinals_shift_but_identities_do_not() {
     // The document-order tables behind `MorphemeId` and `pos_id` both shift on insertion; `ab`'s analyses must come out identical anyway.
-    let baseline = load(BASELINE_XML);
-    let candidate = load(AFTER_INSERTION_XML);
+    let baseline = std::sync::Arc::new(load(BASELINE_XML));
+    let candidate = std::sync::Arc::new(load(AFTER_INSERTION_XML));
 
     assert_ne!(
         raw_ordinals(&baseline, "ab"),
@@ -157,15 +157,15 @@ fn dense_ordinals_shift_but_identities_do_not() {
 #[test]
 fn a_deleted_entry_is_ordinary_removed_evidence() {
     // The candidate no longer defines `entryB`, so its analysis is simply absent; a baseline identity holds its own keys and never consults the candidate model.
-    let baseline = load(BASELINE_XML);
-    let candidate = load(&BASELINE_XML.replace(
+    let baseline = std::sync::Arc::new(load(BASELINE_XML));
+    let candidate = std::sync::Arc::new(load(&BASELINE_XML.replace(
         r#"          <LexicalEntry id="entryB" partOfSpeech="posV">
             <Allomorphs><Allomorph id="alloB"><PhoneticShape>ab</PhoneticShape></Allomorph></Allomorphs>
             <Gloss>verb-root</Gloss>
           </LexicalEntry>
 "#,
         "",
-    ));
+    )));
 
     let before = identities(&baseline, "ab");
     let after = identities(&candidate, "ab");
@@ -189,7 +189,7 @@ fn a_deleted_entry_is_ordinary_removed_evidence() {
 fn identities_survive_the_model_that_produced_them() {
     // A report outlives its grammar: once projected, an identity is a plain value comparable long after the `Grammar` is dropped.
     let retained = {
-        let grammar = load(BASELINE_XML);
+        let grammar = std::sync::Arc::new(load(BASELINE_XML));
         identities(&grammar, "ab")
     };
     assert_eq!(retained.len(), 2);

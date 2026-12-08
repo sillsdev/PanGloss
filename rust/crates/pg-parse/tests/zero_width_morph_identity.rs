@@ -18,9 +18,11 @@ fn assert_multiset(m: &Morpher, word: &str, expected: &[&str]) {
 fn sagui_pins_the_forward_synthesized_multiset_with_third_outermost() {
     let fixture = require_fixture("edge-cases", "zero-width-morpheme-identity-stability");
     let xml = fixture.load_grammar_xml();
-    let g = pg_grammar::load(&xml)
-        .unwrap_or_else(|e| panic!("{}: grammar failed to load: {e}", fixture.label()));
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(
+        pg_grammar::load(&xml)
+            .unwrap_or_else(|e| panic!("{}: grammar failed to load: {e}", fixture.label())),
+    );
+    let m = Morpher::new(g.clone(), usize::MAX);
 
     // Controls, per fixture STAGING.md.
     assert_multiset(&m, "sag", &["ROOT|sag", "ROOT+THIRD|sag"]);
@@ -40,12 +42,14 @@ fn sagui_pins_the_forward_synthesized_multiset_with_third_outermost() {
 fn sagui_is_deterministic_across_fresh_morphers_in_process() {
     let fixture = require_fixture("edge-cases", "zero-width-morpheme-identity-stability");
     let xml = fixture.load_grammar_xml();
-    let g = pg_grammar::load(&xml)
-        .unwrap_or_else(|e| panic!("{}: grammar failed to load: {e}", fixture.label()));
+    let g = std::sync::Arc::new(
+        pg_grammar::load(&xml)
+            .unwrap_or_else(|e| panic!("{}: grammar failed to load: {e}", fixture.label())),
+    );
 
     let mut sigs = Vec::new();
     for _ in 0..50 {
-        let m = Morpher::new(&g, usize::MAX);
+        let m = Morpher::new(g.clone(), usize::MAX);
         sigs.push(m.parse_word("sagui").signature());
     }
     let first = &sigs[0];

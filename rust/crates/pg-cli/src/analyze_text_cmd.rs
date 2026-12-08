@@ -5,6 +5,7 @@ use pg_analyzer::{
     TextRequest,
 };
 use pg_parse::Morpher;
+use std::sync::Arc;
 use std::time::Duration;
 
 pub(crate) fn run_analyze_text(args: &[String]) -> Result<(), String> {
@@ -85,13 +86,12 @@ pub(crate) fn run_analyze_text(args: &[String]) -> Result<(), String> {
             grammar,
         ));
     }
-    let morphers: Vec<Morpher<'_>> = grammars
+    let morphers: Vec<Morpher> = grammars
         .iter()
         .map(|(.., grammar)| {
-            Morpher::new(grammar, work_cap.as_morpher_cap())
-                .with_word_mem_cap(word_mem_cap)
-                .with_word_timeout(timeout)
-                .with_guess_roots(false)
+            crate::engine_config(work_cap, word_mem_cap, timeout)
+                .with_guess(Some(false))
+                .build(Arc::clone(grammar))
         })
         .collect();
     let packs: Vec<LanguagePack<'_>> = grammars

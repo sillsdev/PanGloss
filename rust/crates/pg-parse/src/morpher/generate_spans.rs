@@ -34,7 +34,7 @@ pub struct ParseSpans {
     pub head: Option<pg_grammar_model::model::AllomorphId>,
 }
 
-impl Morpher<'_> {
+impl Morpher {
     /// The synthesized `word`'s spans for each morph `analysis` projects to, or `None` when the analysis does not project.
     pub(super) fn parse_spans(
         &self,
@@ -42,7 +42,7 @@ impl Morpher<'_> {
         analysis: &crate::WordAnalysis,
     ) -> Option<ParseSpans> {
         let projected =
-            crate::parse_morph::project_parse_analysis_with_morphemes(analysis, self.g).ok()?;
+            crate::parse_morph::project_parse_analysis_with_morphemes(analysis, &self.g).ok()?;
         let items: Vec<SeedItem> = projected
             .morphemes
             .iter()
@@ -102,7 +102,7 @@ impl Morpher<'_> {
         items: &[SeedItem],
         record_sets: Option<&[Vec<usize>]>,
     ) -> SurfaceSpans {
-        let g = self.g;
+        let g = self.g.as_ref();
         let table = &g.char_tables[g.strata[word.stratum.0 as usize].table.0 as usize];
         let interior = word.shape.len().saturating_sub(2);
         // Each segment's interior node and rendering, as `generated_surface_of` makes them.

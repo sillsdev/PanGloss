@@ -21,7 +21,7 @@ fn sena_cold_vs_warm() {
     let xml = std::fs::read_to_string(&gpath).expect("read grammar");
 
     let load_start = Instant::now();
-    let g = pg_grammar::load(&xml).expect("load sena grammar");
+    let g = std::sync::Arc::new(pg_grammar::load(&xml).expect("load sena grammar"));
     eprintln!(
         "grammar load: {:.1}ms",
         load_start.elapsed().as_secs_f64() * 1000.0
@@ -37,8 +37,8 @@ fn sena_cold_vs_warm() {
     ];
 
     // A generous but finite deadline, so a pathological word cannot hang the probe.
-    let morpher =
-        Morpher::new(&g, usize::MAX).with_word_timeout(Some(std::time::Duration::from_secs(20)));
+    let morpher = Morpher::new(g.clone(), usize::MAX)
+        .with_word_timeout(Some(std::time::Duration::from_secs(20)));
 
     for word in words {
         eprintln!("\n=== word {word:?} ===");

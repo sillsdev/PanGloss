@@ -69,8 +69,8 @@ fn slots(node: &TraceNode) -> &[TemplateSlotOutcome] {
 #[test]
 fn sipu_reports_retained_template_slot_outcomes_without_changing_parse_identities() {
     let fixture_xml = optional_template_xml();
-    let grammar = load(&fixture_xml).expect("optional-template fixture loads");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(load(&fixture_xml).expect("optional-template fixture loads"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let options = ParseOptions::default();
 
     let plain = morpher.parse_word_opts("sipu", &options);
@@ -175,8 +175,9 @@ fn nonfinal_template_mutation_reports_a_typed_partial_parse_cause() {
         "<AffixTemplate requiredPartsOfSpeech=\"posAweti\" final=\"false\">",
     );
     assert_ne!(mutated, fixture_xml, "fixture mutation must take effect");
-    let grammar = load(&mutated).expect("mutated optional-template fixture loads");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar =
+        std::sync::Arc::new(load(&mutated).expect("mutated optional-template fixture loads"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let sink = TreeTraceSink::with_failure_context();
     let outcome = morpher.parse_word_traced("kasiputa", &ParseOptions::default(), &sink);
     assert_search_completed(&outcome);
@@ -197,8 +198,8 @@ fn nonfinal_template_mutation_reports_a_typed_partial_parse_cause() {
 #[test]
 fn exact_span_parse_records_remaining_stratum_rules_without_changing_parse_identities() {
     let fixture_xml = exact_span_xml();
-    let grammar = load(&fixture_xml).expect("exact-span fixture loads");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(load(&fixture_xml).expect("exact-span fixture loads"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let plain = morpher.parse_word("matinlu");
     let sink = TreeTraceSink::with_failure_context();
     let traced = morpher.parse_word_traced("matinlu", &ParseOptions::default(), &sink);
@@ -251,8 +252,9 @@ fn assert_applicable_but_unapplied_template_cause(fixture_xml: &str) {
         "each intended template failure must be represented in the mutated XML"
     );
 
-    let grammar = load(&mutated).expect("mutated optional-template fixture loads");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar =
+        std::sync::Arc::new(load(&mutated).expect("mutated optional-template fixture loads"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let plain = morpher.parse_word("toʼa");
     let sink = TreeTraceSink::with_failure_context();
     let traced = morpher.parse_word_traced("toʼa", &ParseOptions::default(), &sink);

@@ -243,7 +243,7 @@ pub(crate) struct CheckRun {
 
 /// Runs the grammar checks on a compiled grammar; `extend` adds the FST findings after the base checks, where the command puts them.
 pub(crate) fn run_checks(
-    grammar: &pg_grammar::model::Grammar,
+    grammar: &std::sync::Arc<pg_grammar::model::Grammar>,
     stored_analyses: &[pg_fwdata::StoredAnalysis],
     warnings: &[pg_snapshot::Warning],
     checks: Checks,

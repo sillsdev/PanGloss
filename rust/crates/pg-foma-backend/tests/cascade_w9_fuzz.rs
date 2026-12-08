@@ -36,7 +36,7 @@ static PRIVATE_ROW_GRAMMARS: AtomicUsize = AtomicUsize::new(0);
 
 struct CascadeCandidate {
     grammar: &'static Grammar,
-    morpher: Morpher<'static>,
+    morpher: Morpher,
     admission: Admission,
     analyzer: Option<CascadeAnalyzer>,
     accounting: Option<Accounting>,

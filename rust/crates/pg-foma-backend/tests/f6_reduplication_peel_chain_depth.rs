@@ -21,9 +21,11 @@ fn load(path: &str) -> Grammar {
 /// Requires the peeler to propose every oracle analysis for "kimbiakimbia".
 #[test]
 fn kimbiakimbia_reduplication_is_recovered_with_oracle_containment() {
-    let g = load("languages/suffixing-extension-slot-ordering/grammar.xml");
+    let g = std::sync::Arc::new(load(
+        "languages/suffixing-extension-slot-ordering/grammar.xml",
+    ));
 
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let oracle = morpher.parse_word_opts("kimbiakimbia", &ParseOptions::default());
     assert!(
         !oracle.structured.is_empty(),

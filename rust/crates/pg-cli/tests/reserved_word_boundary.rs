@@ -241,7 +241,7 @@ fn reserved_word_boundary_record_is_a_word_anchor_and_literal_hash_remains_liter
         ));
 
         let (grammar, _) = pg_grammar::compile_project(&snapshot).expect("fixture compiles");
-        let outcome = Morpher::new(&grammar, usize::MAX).parse_word("ta");
+        let outcome = Morpher::new(std::sync::Arc::new(grammar), usize::MAX).parse_word("ta");
         if literal_hash_context {
             assert!(
                 outcome.analyses.is_empty(),

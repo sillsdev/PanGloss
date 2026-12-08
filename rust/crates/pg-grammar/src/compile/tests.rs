@@ -114,7 +114,8 @@ fn missing_natural_class_reports_info_and_drops_the_entire_environment() {
         diagnostic.subjects[0].guid.as_deref(),
         Some("missing-class-environment")
     );
-    let outcome = pg_parse::Morpher::new(&compiled.grammar, 10_000_000).parse_word("kumata");
+    let outcome = pg_parse::Morpher::new(std::sync::Arc::new(compiled.grammar), 10_000_000)
+        .parse_word("kumata");
     assert!(!outcome.capped && !outcome.timed_out && !outcome.invalid_shape);
     assert!(
         !outcome.analyses.is_empty(),
@@ -127,7 +128,7 @@ fn missing_natural_class_reports_info_and_drops_the_entire_environment() {
         .iter()
         .any(|warning| warning.code == "grammar.environment.missing-natural-class"));
     assert!(
-        pg_parse::Morpher::new(&repaired.grammar, 10_000_000)
+        pg_parse::Morpher::new(std::sync::Arc::new(repaired.grammar), 10_000_000)
             .parse_word("kumata")
             .analyses
             .is_empty(),
@@ -227,7 +228,7 @@ fn unconstrained_feature_classes_match_provisional_and_featureless_stems() {
             pg_shape::CdSet::Unrestricted
         );
         assert!(
-            !pg_parse::Morpher::new(&output.grammar, usize::MAX)
+            !pg_parse::Morpher::new(std::sync::Arc::new(output.grammar), usize::MAX)
                 .parse_word("kumaqta")
                 .analyses
                 .is_empty(),
@@ -288,11 +289,12 @@ fn provisional_multigraph_exemplars_preserve_root_and_prefix_analyses() {
     noun.affix_templates[0].suffix_slots.clear();
     noun.affix_templates[0].prefix_slots = vec![fixture.slot];
     let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
-    let result = pg_parse::Morpher::new(&output.grammar, usize::MAX).parse_word("chuma");
+    let output_grammar_arc = std::sync::Arc::new(output.grammar);
+    let result = pg_parse::Morpher::new(output_grammar_arc.clone(), usize::MAX).parse_word("chuma");
     assert_eq!(result.structured.len(), 2, "{}", result.signature());
-    assert!(output.grammar.char_tables[0].lookup_nfd("ch").is_none());
-    assert!(output.grammar.char_tables[0].lookup_nfd("c").is_some());
-    assert!(output.grammar.char_tables[0].lookup_nfd("h").is_some());
+    assert!(output_grammar_arc.char_tables[0].lookup_nfd("ch").is_none());
+    assert!(output_grammar_arc.char_tables[0].lookup_nfd("c").is_some());
+    assert!(output_grammar_arc.char_tables[0].lookup_nfd("h").is_some());
 }
 
 #[test]
@@ -457,7 +459,7 @@ fn provisional_and_featureless_letters_do_not_match_a_runtime_feature_environmen
             .environments
             .push("env-front-final".into());
         let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
-        let parser = pg_parse::Morpher::new(&output.grammar, usize::MAX);
+        let parser = pg_parse::Morpher::new(std::sync::Arc::new(output.grammar), usize::MAX);
         assert!(
             !parser.parse_word("kumaq").analyses.is_empty(),
             "bare stem: authored={authored}, extra={extra}"
@@ -487,10 +489,12 @@ fn provisional_and_featureless_letters_do_not_match_a_runtime_feature_environmen
             value: "val-front".into(),
         };
         let valued = compile_project_with(&valued, CompileOptions::default()).unwrap();
-        assert!(!pg_parse::Morpher::new(&valued.grammar, usize::MAX)
-            .parse_word("kumaqta")
-            .analyses
-            .is_empty());
+        assert!(
+            !pg_parse::Morpher::new(std::sync::Arc::new(valued.grammar), usize::MAX)
+                .parse_word("kumaqta")
+                .analyses
+                .is_empty()
+        );
     }
 }
 
@@ -1337,8 +1341,11 @@ fn sample_invalid_environments_compile_with_warnings_and_preserve_parses() {
                 pg_snapshot::DiagnosticLevel::Warning
             );
             let expected =
-                pg_parse::Morpher::new(&baseline.grammar, 10_000_000).parse_word("kumata");
-            let actual = pg_parse::Morpher::new(&out.grammar, 10_000_000).parse_word("kumata");
+                pg_parse::Morpher::new(std::sync::Arc::new(baseline.grammar), 10_000_000)
+                    .parse_word("kumata");
+            let out_grammar_arc = std::sync::Arc::new(out.grammar);
+            let actual =
+                pg_parse::Morpher::new(out_grammar_arc.clone(), 10_000_000).parse_word("kumata");
             assert!(
                 !actual.analyses.is_empty(),
                 "seeded allomorph must remain usable: {text}"
@@ -1346,7 +1353,7 @@ fn sample_invalid_environments_compile_with_warnings_and_preserve_parses() {
             assert!(!actual.capped && !actual.timed_out && !actual.invalid_shape);
             assert!(!expected.capped && !expected.timed_out && !expected.invalid_shape);
             assert_eq!(actual.signature(), expected.signature());
-            assert!(pg_parse::Morpher::new(&out.grammar, 10_000_000)
+            assert!(pg_parse::Morpher::new(out_grammar_arc.clone(), 10_000_000)
                 .parse_word("takuma")
                 .analyses
                 .is_empty());
@@ -1372,15 +1379,18 @@ fn invalid_environment_does_not_widen_valid_root_restrictions() {
         ]);
         snapshot.lexicon.entries[entry_index].allomorphs[0].environments = vec!["valid-env".into()];
         let valid = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
-        assert!(pg_parse::Morpher::new(&valid.grammar, 10_000_000)
-            .parse_word("kumata")
-            .analyses
-            .is_empty());
+        assert!(
+            pg_parse::Morpher::new(std::sync::Arc::new(valid.grammar), 10_000_000)
+                .parse_word("kumata")
+                .analyses
+                .is_empty()
+        );
         snapshot.lexicon.entries[entry_index].allomorphs[0]
             .environments
             .push("bad-env".into());
         let mixed = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
-        let parses = pg_parse::Morpher::new(&mixed.grammar, 10_000_000).parse_word("kumata");
+        let parses = pg_parse::Morpher::new(std::sync::Arc::new(mixed.grammar), 10_000_000)
+            .parse_word("kumata");
         assert_eq!(
             parses.analyses.is_empty(),
             entry_index == 0,
@@ -1418,7 +1428,7 @@ fn invalid_infix_positions_skip_the_allomorph_without_refusing_the_grammar() {
             .warnings
             .iter()
             .any(|w| w.code == "grammar.environment.invalid"));
-        let morpher = pg_parse::Morpher::new(&out.grammar, 10_000_000);
+        let morpher = pg_parse::Morpher::new(std::sync::Arc::new(out.grammar), 10_000_000);
         assert!(!morpher.parse_word("kumata").analyses.is_empty());
         assert!(
             morpher.parse_word("kutama").analyses.is_empty(),
@@ -1426,7 +1436,8 @@ fn invalid_infix_positions_skip_the_allomorph_without_refusing_the_grammar() {
         );
         snapshot.phonology.environments[0].representation = "/ku_m".into();
         let repaired = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
-        let repaired = pg_parse::Morpher::new(&repaired.grammar, 10_000_000).parse_word("kutama");
+        let repaired = pg_parse::Morpher::new(std::sync::Arc::new(repaired.grammar), 10_000_000)
+            .parse_word("kutama");
         assert!(
             !repaired.analyses.is_empty(),
             "a repaired infix must become usable"
@@ -2303,7 +2314,8 @@ fn empty_required_template_slot_is_skipped_and_warned_once() {
 
     let required =
         super::compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
-    let control = pg_parse::Morpher::new(&required.grammar, 10_000_000).parse_word("kuma");
+    let control = pg_parse::Morpher::new(std::sync::Arc::new(required.grammar), 10_000_000)
+        .parse_word("kuma");
     assert!(!control.capped && !control.timed_out && !control.invalid_shape);
     assert!(
         control.analyses.is_empty(),
@@ -2313,7 +2325,7 @@ fn empty_required_template_slot_is_skipped_and_warned_once() {
     snapshot.morphology.parts_of_speech[0].affix_slots[0].optional = true;
     let output =
         super::compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
-    let grammar = output.grammar;
+    let grammar = std::sync::Arc::new(output.grammar);
     let warnings = output.warnings;
     let slot_warnings: Vec<_> = warnings
         .iter()
@@ -2359,7 +2371,7 @@ fn empty_required_template_slot_is_skipped_and_warned_once() {
         .iter()
         .all(|template| template.slots.len() == 1 && template.slots[0].rules.len() == 1));
 
-    let morpher = pg_parse::Morpher::new(&grammar, 10_000_000);
+    let morpher = pg_parse::Morpher::new(grammar.clone(), 10_000_000);
     for word in ["kuma", "kumata"] {
         let outcome = morpher.parse_word(word);
         assert!(!outcome.capped, "{word}: unexpected cap");
@@ -6652,7 +6664,8 @@ fn environment_only_undeclared_exemplar_is_completed_from_usage() {
         "an exemplar character used only inside an environment must still be inferred"
     );
     assert_eq!(out.substrate.inferred_segments[0].representation, "q");
-    let constrained = pg_parse::Morpher::new(&out.grammar, 1_000_000).parse_word("kumata");
+    let constrained =
+        pg_parse::Morpher::new(std::sync::Arc::new(out.grammar), 1_000_000).parse_word("kumata");
     assert!(
         constrained.analyses.is_empty(),
         "a suffix requiring q must not apply after a"
@@ -6662,7 +6675,8 @@ fn environment_only_undeclared_exemplar_is_completed_from_usage() {
         .environments
         .clear();
     let control = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
-    let unconstrained = pg_parse::Morpher::new(&control.grammar, 1_000_000).parse_word("kumata");
+    let unconstrained = pg_parse::Morpher::new(std::sync::Arc::new(control.grammar), 1_000_000)
+        .parse_word("kumata");
     assert!(
         !unconstrained.analyses.is_empty(),
         "removing the restriction must change the parse effect"
@@ -6811,7 +6825,8 @@ fn discarded_affix_environment_does_not_refuse_a_surviving_sibling() {
         .allomorphs
         .iter()
         .all(|allomorph| allomorph.environments.is_empty()));
-    let parsed = pg_parse::Morpher::new(&out.grammar, 10_000_000).parse_word("kumata");
+    let parsed =
+        pg_parse::Morpher::new(std::sync::Arc::new(out.grammar), 10_000_000).parse_word("kumata");
     assert!(
         !parsed.analyses.is_empty(),
         "valid sibling must remain executable"

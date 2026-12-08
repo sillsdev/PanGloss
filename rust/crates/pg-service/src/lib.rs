@@ -2,8 +2,8 @@
 //!
 //! Adapters (`pangloss serve` today; wasm and the C ABI later) own bytes and processes: framing, threads, process
 //! lifetime. Everything else, from request field checks to refusal rules to the `ready` content, lives here, so a
-//! host sees one behaviour whichever adapter it talks to. The core never loads a grammar: the adapter hands it a
-//! [`Session`] built from an already compiled `Grammar`.
+//! host sees one behaviour whichever adapter it talks to. The core never reads a file: the adapter hands it text or
+//! an already compiled `Grammar`, and the [`Session`] it opens owns the grammar, the parser and the identity.
 //!
 //! Adding a capability means a new [`Op`] variant or a new field on an existing one, named for what it folds into;
 //! nothing is registered anywhere else. The JSON Schema in `docs/formats/pangloss-service.schema.json` is generated
@@ -30,7 +30,7 @@ pub use envelope::{
     Request, Response, SCHEMA, SCHEMA_VERSION,
 };
 pub use session::{
-    Direction, Engine, GrammarIdParts, GrammarSource, LoadInfo, LoadTiming, Ready, Session,
+    Direction, Engine, GrammarIdParts, GrammarSource, LoadReport, LoadTiming, Ready, Session,
     WritingSystemEntry, WritingSystems,
 };
 
@@ -38,7 +38,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 /// Answers one request. Every refusal, error and non-answer is a [`Response`]; nothing here panics out, because a
 /// panic in an op is caught once, here, and becomes an `internal` error.
-pub fn handle(session: &Session<'_>, request: Request, ctx: &CallCtx<'_>) -> Response {
+pub fn handle(session: &Session, request: Request, ctx: &CallCtx<'_>) -> Response {
     let id = request.id;
     let panicked = request.op.panic_message();
     let outcome = catch_unwind(AssertUnwindSafe(|| match request.op {

@@ -21,9 +21,11 @@ fn collect_reasons(sink: &TreeTraceSink, h: TraceHandle, out: &mut Vec<FailureRe
 #[test]
 fn disjunctive_recheck_rejects_for_the_disjunctive_reason() {
     let fixture = require_fixture("edge-cases", "disjunctive-recheck");
-    let grammar = pg_grammar::load(&fixture.load_grammar_xml())
-        .unwrap_or_else(|e| panic!("{}: grammar failed to load: {e}", fixture.label()));
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(
+        pg_grammar::load(&fixture.load_grammar_xml())
+            .unwrap_or_else(|e| panic!("{}: grammar failed to load: {e}", fixture.label())),
+    );
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
 
     for word in ["wakta", "pakdeta"] {
         let sink = TreeTraceSink::new();

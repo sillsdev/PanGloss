@@ -169,13 +169,14 @@ fn snapshot() -> Snapshot {
 #[test]
 fn bracket_pattern_affix_forms_load_and_copy_the_matched_segments() {
     let (grammar, warnings) = pg_grammar::compile_project(&snapshot()).expect("fixture compiles");
+    let grammar = std::sync::Arc::new(grammar);
     assert!(
         !warnings
             .iter()
             .any(|w| w.code.contains("reduplication") || w.code.contains("unsupported")),
         "no reduplication warning: {warnings:?}"
     );
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let analyses = |word: &str| morpher.parse_word(word).analyses.len();
     for word in ["kuma", "kukuma", "kumama", "timas", "titimas"] {
         assert_eq!(analyses(word), 1, "{word}");

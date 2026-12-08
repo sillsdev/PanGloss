@@ -31,8 +31,8 @@ const SIMPLE_RULES_MRULES_1: &str = r#"
 /// Ports `SimpleRules` reconfiguration 1 (cs:13-29), head+"+"+nonHead order, negative cases only; positive case is `simple_rules_1_homophone_disjunction_finding`.
 #[test]
 fn simple_rules_1_negative_cases() {
-    let g1 = build_grammar("", "", SIMPLE_RULES_MRULES_1, "mrC", "");
-    let m1 = Morpher::new(&g1, usize::MAX);
+    let g1 = std::sync::Arc::new(build_grammar("", "", SIMPLE_RULES_MRULES_1, "mrC", ""));
+    let m1 = Morpher::new(g1.clone(), usize::MAX);
     assert_empty(&m1.parse_word("pʰutdas"));
     assert_empty(&m1.parse_word("pʰusdat"));
 }
@@ -41,8 +41,8 @@ fn simple_rules_1_negative_cases() {
 /// Full root-cause trace: docs/research/csharp-port-compounding-divergences.md.
 #[test]
 fn simple_rules_1_homophone_disjunction_finding() {
-    let g1 = build_grammar("", "", SIMPLE_RULES_MRULES_1, "mrC", "");
-    let m1 = Morpher::new(&g1, usize::MAX);
+    let g1 = std::sync::Arc::new(build_grammar("", "", SIMPLE_RULES_MRULES_1, "mrC", ""));
+    let m1 = Morpher::new(g1.clone(), usize::MAX);
     let out1 = m1.parse_word("pʰutdat");
     assert_morphs_eq(&out1, &["5 8", "5 9"]);
     assert_eq!(root_gloss_set(&out1), BTreeSet::from(["5".to_string()]));
@@ -61,8 +61,8 @@ fn simple_rules_2_negative_cases() {
         </CompoundingSubrule></CompoundingSubrules>
       </CompoundingRule>
     "#;
-    let g2 = build_grammar("", "", mrules2, "mrC", "");
-    let m2 = Morpher::new(&g2, usize::MAX);
+    let g2 = std::sync::Arc::new(build_grammar("", "", mrules2, "mrC", ""));
+    let m2 = Morpher::new(g2.clone(), usize::MAX);
     assert_empty(&m2.parse_word("pʰutdas"));
     assert_empty(&m2.parse_word("pʰusdat"));
 }
@@ -89,8 +89,8 @@ fn simple_rules_3_prefix_commutes_with_compounding() {
       </MorphologicalRule>
     "#;
     // C# rule order: prefix inserted at index 0 (cs:59), rule1 already present -> "mrPrefix mrC".
-    let g3 = build_grammar("", "", mrules3, "mrPrefix mrC", "");
-    let m3 = Morpher::new(&g3, usize::MAX);
+    let g3 = std::sync::Arc::new(build_grammar("", "", mrules3, "mrPrefix mrC", ""));
+    let m3 = Morpher::new(g3.clone(), usize::MAX);
     let out3 = m3.parse_word("pʰutdidat");
     assert_morphs_eq(&out3, &["5 PAST 9"]);
     // AssertRootAllomorphsEquals(output, "9"): every analysis' root morpheme is entry "9" (dat, V).
@@ -120,8 +120,14 @@ fn simple_rules_3_prefix_commutes_with_compounding() {
         </MorphologicalSubrule></MorphologicalSubrules>
       </MorphologicalRule>
     "#;
-    let g_head_first = build_grammar("", "", mrules3_head_first, "mrPrefix mrC", "");
-    let m_head_first = Morpher::new(&g_head_first, usize::MAX);
+    let g_head_first = std::sync::Arc::new(build_grammar(
+        "",
+        "",
+        mrules3_head_first,
+        "mrPrefix mrC",
+        "",
+    ));
+    let m_head_first = Morpher::new(g_head_first.clone(), usize::MAX);
     assert_empty(&m_head_first.parse_word("pʰutdidat"));
 }
 
@@ -138,14 +144,14 @@ fn morphosyntactic_rules() {
         </CompoundingSubrule></CompoundingSubrules>
       </CompoundingRule>
     "#;
-    let g1 = build_grammar("", "", mrules1, "mrC", "");
-    let m1 = Morpher::new(&g1, usize::MAX);
+    let g1 = std::sync::Arc::new(build_grammar("", "", mrules1, "mrC", ""));
+    let m1 = Morpher::new(g1.clone(), usize::MAX);
     let out1 = m1.parse_word("pʰutdat");
     assert_morphs_eq(&out1, &["5 9"]); // only entry "9" (dat, V) satisfies nonHead=V; "8" (dat, N) doesn't
     assert_eq!(root_gloss_set(&out1), BTreeSet::from(["5".to_string()]));
     assert_empty(&m1.parse_word("pʰutbupu")); // "bupu" (46, N) is not a V nonhead
 
-    let g3 = build_grammar(
+    let g3 = std::sync::Arc::new(build_grammar(
         "",
         "",
         r#"<CompoundingRule id="mrC" headPartsOfSpeech="posV">
@@ -159,8 +165,8 @@ fn morphosyntactic_rules() {
            </CompoundingRule>"#,
         "mrC",
         "",
-    );
-    let m3 = Morpher::new(&g3, usize::MAX);
+    ));
+    let m3 = Morpher::new(g3.clone(), usize::MAX);
     // "ssagabba": head V+pers=2 unifies with both Perc0 (unspecified) and Perc3 ({2,3}); non-head unrestricted admits both dat/V homophones.
     let out3 = m3.parse_word("ssagabba");
     assert_morphs_eq(&out3, &["Perc0 39", "Perc0 40", "Perc3 39", "Perc3 40"]);
@@ -173,7 +179,7 @@ fn morphosyntactic_rules() {
 // CompoundingRuleTests.ProdRestrictRule: its productivity-restriction MPR gates were already implemented (pg-rules/src/morph.rs), so this port is pure test-writing.
 
 /// One `ProdRestrictRule` configuration: C#'s per-step `MprFeatures` mutations become per-configuration attributes on a fresh grammar over the same three entries (`5`/`8`/`9`), since `mprLatinate`'s identity is never asserted, only its presence per gate.
-fn prod_restrict_grammar(rule_mpr_attrs: &str, e5_attrs: &str, e8_attrs: &str) -> Morpher<'static> {
+fn prod_restrict_grammar(rule_mpr_attrs: &str, e5_attrs: &str, e8_attrs: &str) -> Morpher {
     let mrule = format!(
         r#"<CompoundingRule id="mrC1" {rule_mpr_attrs}><Name>rule1</Name>
              <CompoundingSubrules><CompoundingSubrule>
@@ -196,10 +202,9 @@ fn prod_restrict_grammar(rule_mpr_attrs: &str, e5_attrs: &str, e8_attrs: &str) -
       </LexicalEntry>
     "#
     );
-    // Leaked because `Morpher` borrows it; bounded (six configurations per run) and irrelevant for a test binary.
-    let g = Box::leak(Box::new(csharp_port_common::build_grammar_custom_lexicon(
+    let g = std::sync::Arc::new(csharp_port_common::build_grammar_custom_lexicon(
         &mrule, "mrC1", &lexicon,
-    )));
+    ));
     Morpher::new(g, usize::MAX)
 }
 
@@ -277,7 +282,7 @@ fn all_trace_nodes(sink: &TreeTraceSink) -> Vec<pg_rules::trace::TraceNode> {
 #[test]
 fn prod_restrict_rule_traces_non_head_rejections_as_csharp_does() {
     let opts = pg_parse::ParseOptions::default();
-    let rejections = |m: &Morpher<'_>| {
+    let rejections = |m: &Morpher| {
         let sink = TreeTraceSink::new();
         let outcome = m.parse_word_traced("pʰutdat", &opts, &sink);
         let hits: Vec<_> = all_trace_nodes(&sink)
@@ -336,9 +341,15 @@ const RULE1_HEAD_NONHEAD_MAX_APP_2: &str = r#"
 /// Ports `SimpleRules` cs:76-90: a self-recursive rule (`MaxApplicationCount = 2`) over a 3-root word, exercising the `MaxStemCount(3)` depth gate that lets a second unapplication through.
 #[test]
 fn simple_rules_4_three_root_compound_single_rule() {
-    let g = build_grammar("", "", RULE1_HEAD_NONHEAD_MAX_APP_2, "mrC", "");
-    let m = Morpher::new(&g, usize::MAX).with_max_stem_count(3);
-    assert_empty(&Morpher::new(&g, usize::MAX).parse_word("pʰutdatpip")); // default (2) still refuses -- unaffected
+    let g = std::sync::Arc::new(build_grammar(
+        "",
+        "",
+        RULE1_HEAD_NONHEAD_MAX_APP_2,
+        "mrC",
+        "",
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX).with_max_stem_count(3);
+    assert_empty(&Morpher::new(g.clone(), usize::MAX).parse_word("pʰutdatpip")); // default (2) still refuses -- unaffected
     let out = m.parse_word("pʰutdatpip");
     assert_morphs_eq(&out, &["5 8 41", "5 9 41"]);
     assert_eq!(root_gloss_set(&out), BTreeSet::from(["5".to_string()]));
@@ -353,9 +364,10 @@ fn simple_rules_4_three_root_compound_from_grammar_max_stem_count() {
         "HC XML carries C#'s constructor default"
     );
     g.max_stem_count = 3;
-    let out = Morpher::new(&g, usize::MAX).parse_word("pʰutdatpip");
+    let g = std::sync::Arc::new(g);
+    let out = Morpher::new(g.clone(), usize::MAX).parse_word("pʰutdatpip");
     assert_morphs_eq(&out, &["5 8 41", "5 9 41"]);
-    let overridden = Morpher::new(&g, usize::MAX).with_max_stem_count(2);
+    let overridden = Morpher::new(g.clone(), usize::MAX).with_max_stem_count(2);
     assert_empty(&overridden.parse_word("pʰutdatpip"));
 }
 
@@ -382,14 +394,14 @@ const TWO_RULES_HEAD_NONHEAD_AND_NONHEAD_HEAD: &str = r#"
 /// Assertion semantics (set-membership, not count): docs/research/csharp-port-compounding-divergences.md.
 #[test]
 fn simple_rules_5_three_root_compound_two_rules() {
-    let g = build_grammar(
+    let g = std::sync::Arc::new(build_grammar(
         "",
         "",
         TWO_RULES_HEAD_NONHEAD_AND_NONHEAD_HEAD,
         "mrC mrC2",
         "",
-    );
-    let m = Morpher::new(&g, usize::MAX).with_max_stem_count(3);
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX).with_max_stem_count(3);
     let out = m.parse_word("pʰutdatpip");
     assert_morphs_eq(&out, &["5 8 41", "5 9 41"]);
 

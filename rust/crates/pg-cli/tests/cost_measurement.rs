@@ -10,8 +10,8 @@ const WORDS: [&str; 4] = ["milu", "milusi", "kolota", "zzz"];
 
 #[test]
 fn parses_and_work_steps_are_identical_with_measurement_on_and_off() {
-    let grammar = pg_grammar::load(GRAMMAR).unwrap();
-    let morpher = Morpher::new(&grammar, 10_000_000);
+    let grammar = std::sync::Arc::new(pg_grammar::load(GRAMMAR).unwrap());
+    let morpher = Morpher::new(grammar.clone(), 10_000_000);
 
     let off: Vec<_> = WORDS.iter().map(|word| morpher.parse_word(word)).collect();
     assert!(off.iter().all(|outcome| outcome.cost.is_none()));

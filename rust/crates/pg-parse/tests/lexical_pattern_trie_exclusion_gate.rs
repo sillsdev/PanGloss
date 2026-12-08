@@ -40,7 +40,8 @@ const XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 /// A one-segment word can only match `[Any]*` if the trie (wrongly) indexed it; ordinary (guess-off) lookup must return `-` for both "a" and "b" since there is no other one-segment entry.
 #[test]
 fn pattern_only_word_does_not_spuriously_match() {
-    let g = load(XML).unwrap_or_else(|e| panic!("grammar failed to load: {e}"));
+    let g =
+        std::sync::Arc::new(load(XML).unwrap_or_else(|e| panic!("grammar failed to load: {e}")));
     assert!(
         g.entries[0].allomorphs[0].is_pattern,
         "sanity: [Any]* must classify as a pattern"
@@ -50,7 +51,7 @@ fn pattern_only_word_does_not_spuriously_match() {
         "sanity: 'ab' is an ordinary root, not a pattern"
     );
 
-    let m = Morpher::new(&g, usize::MAX);
+    let m = Morpher::new(g.clone(), usize::MAX);
     for word in ["a", "b"] {
         let got = m.parse_word(word).signature();
         assert_eq!(got, "-", "word {word:?}: a lexical-pattern allomorph must never surface in guess-off lookup, got {got:?}");
@@ -60,8 +61,9 @@ fn pattern_only_word_does_not_spuriously_match() {
 /// Positive control: the ordinary (non-pattern) root "ab" must still be found via the trie, confirming the fix excludes only pattern allomorphs, not indexing wholesale.
 #[test]
 fn ordinary_root_still_matches_through_the_trie() {
-    let g = load(XML).unwrap_or_else(|e| panic!("grammar failed to load: {e}"));
-    let m = Morpher::new(&g, usize::MAX);
+    let g =
+        std::sync::Arc::new(load(XML).unwrap_or_else(|e| panic!("grammar failed to load: {e}")));
+    let m = Morpher::new(g.clone(), usize::MAX);
     let got = m.parse_word("ab").signature();
     assert_ne!(got, "-", "the ordinary root 'ab' must still parse");
 }
@@ -69,8 +71,9 @@ fn ordinary_root_still_matches_through_the_trie() {
 /// Structural confirmation of the partition itself: the trie's `allomorph_count` excludes the pattern allomorph, and `Morpher::lexical_patterns` carries exactly it.
 #[test]
 fn trie_excludes_pattern_allomorph_and_morpher_carries_it_in_lexical_patterns() {
-    let g = load(XML).unwrap_or_else(|e| panic!("grammar failed to load: {e}"));
-    let m = Morpher::new(&g, usize::MAX);
+    let g =
+        std::sync::Arc::new(load(XML).unwrap_or_else(|e| panic!("grammar failed to load: {e}")));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_eq!(
         m.lexical_patterns().len(),
         1,

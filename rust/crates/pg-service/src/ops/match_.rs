@@ -357,7 +357,7 @@ fn unknown_marker(marker: &str) -> ErrorBody {
 }
 
 /// Runs one `match` request; `Err` means it never ran, a limit is an `Ok` answer with `complete: false`.
-pub(crate) fn run(session: &Session<'_>, request: &MatchRequest) -> Result<MatchAnswer, ErrorBody> {
+pub(crate) fn run(session: &Session, request: &MatchRequest) -> Result<MatchAnswer, ErrorBody> {
     let g = session.grammar();
     let marker = request.boundary_marker.as_deref();
     let extra_markers = &request.boundary_markers;

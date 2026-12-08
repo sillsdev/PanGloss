@@ -169,7 +169,8 @@ fn observe(setting: MergeSetting) -> RunExpectation {
     );
     let (grammar, _warnings) = pg_grammar::compile_project(&snapshot)
         .unwrap_or_else(|e| panic!("{} compile failed: {e}", setting.name()));
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(grammar);
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let opts = ParseOptions::default();
     let mut words = BTreeMap::new();
     for word in ["ranna", "rann", "?"] {

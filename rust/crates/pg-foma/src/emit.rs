@@ -2660,7 +2660,7 @@ struct StructCtx<'a> {
     rules: &'a [MRuleId],
     rule_variants: &'a [Vec<crate::preexpand::AllomorphVariants>],
     cache: &'a RuleCache,
-    morpher: &'a Morpher<'a>,
+    morpher: &'a Morpher,
     /// For `with_boundary_insertions` on `generate_words`-fallback surfaces; empty if the grammar defines no boundaries.
     boundary_reps: &'a [String],
     /// The morphotactic-pruning automaton `struct_extend` consults, its flat/pruned escape hatch, and the shared probe-cap budget.

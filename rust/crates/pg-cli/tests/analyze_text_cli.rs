@@ -55,8 +55,8 @@ fn cli_json_equals_the_serialised_library_result() {
     let from_cli: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
 
     let xml = std::fs::read_to_string(&grammar).unwrap();
-    let loaded = pg_grammar::load(&xml).unwrap();
-    let morpher = Morpher::new(&loaded, 5_000_000_000).with_guess_roots(false);
+    let loaded = std::sync::Arc::new(pg_grammar::load(&xml).unwrap());
+    let morpher = Morpher::new(loaded.clone(), 5_000_000_000).with_guess_roots(false);
     let sha = {
         use sha2::{Digest, Sha256};
         format!("{:x}", Sha256::digest(xml.as_bytes()))

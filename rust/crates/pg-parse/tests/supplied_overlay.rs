@@ -25,13 +25,13 @@ fn supplied(id: &str, spelling: &str, gloss: &str, authority: RootAuthority) -> 
 
 #[test]
 fn one_entry_with_multiple_signature_realizations_survives_dedup() {
-    let g = grammar();
+    let g = std::sync::Arc::new(grammar());
     let mut first = supplied("pgl_multi", "b", "multi", RootAuthority::Supplied);
     let mut second = first.clone();
     first.realization_id = "pgl_multi:sig-n".into();
     second.realization_id = "pgl_multi:sig-v".into();
-    let overlay = SuppliedRootOverlay::build(&g, vec![first, second]).unwrap();
-    let parsed = Morpher::new_with_overlay(&g, 10_000, &overlay).parse_word("b");
+    let overlay = std::sync::Arc::new(SuppliedRootOverlay::build(&g, vec![first, second]).unwrap());
+    let parsed = Morpher::new_with_overlay(g.clone(), 10_000, overlay.clone()).parse_word("b");
     assert_eq!(
         parsed
             .structured
@@ -44,14 +44,14 @@ fn one_entry_with_multiple_signature_realizations_survives_dedup() {
 
 #[test]
 fn overlay_trie_shares_prefixes_at_scale() {
-    let g = grammar();
+    let g = std::sync::Arc::new(grammar());
     let roots = (0..1_000)
         .map(|i| supplied(&format!("pgl_{i}"), "b", "", RootAuthority::Supplied))
         .collect();
-    let overlay = SuppliedRootOverlay::build(&g, roots).unwrap();
+    let overlay = std::sync::Arc::new(SuppliedRootOverlay::build(&g, roots).unwrap());
     assert_eq!(overlay.node_count(StratumId(0)), 2);
     assert_eq!(
-        Morpher::new_with_overlay(&g, 100_000, &overlay)
+        Morpher::new_with_overlay(g.clone(), 100_000, overlay.clone())
             .parse_word("b")
             .structured
             .iter()
@@ -64,13 +64,15 @@ fn overlay_trie_shares_prefixes_at_scale() {
 #[test]
 fn overlay_trie_uses_char_def_closure_on_identity_miss() {
     let xml = r#"<HermitCrabInput><Language><Name>F</Name><PartsOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech></PartsOfSpeech><PhonologicalFeatureSystem><SymbolicFeature id="voice"><Name>voice</Name><Symbols><Symbol id="plus">+</Symbol></Symbols></SymbolicFeature></PhonologicalFeatureSystem><CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions><SegmentDefinition id="b"><Representations><Representation>b</Representation></Representations><FeatureValue feature="voice" symbolValues="plus" /></SegmentDefinition><SegmentDefinition id="d"><Representations><Representation>d</Representation></Representations><FeatureValue feature="voice" symbolValues="plus" /></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><Strata><Stratum characterDefinitionTable="t"><Name>S</Name><LexicalEntries /></Stratum></Strata></Language></HermitCrabInput>"#;
-    let g = pg_grammar::load(xml).unwrap();
-    let overlay = SuppliedRootOverlay::build(
-        &g,
-        vec![supplied("pgl_closure", "b", "", RootAuthority::Supplied)],
-    )
-    .unwrap();
-    let parsed = Morpher::new_with_overlay(&g, 10_000, &overlay).parse_word("d");
+    let g = std::sync::Arc::new(pg_grammar::load(xml).unwrap());
+    let overlay = std::sync::Arc::new(
+        SuppliedRootOverlay::build(
+            &g,
+            vec![supplied("pgl_closure", "b", "", RootAuthority::Supplied)],
+        )
+        .unwrap(),
+    );
+    let parsed = Morpher::new_with_overlay(g.clone(), 10_000, overlay.clone()).parse_word("d");
     assert!(parsed.structured.iter().any(|a| matches!(
         a.provenance,
         AnalysisProvenance::Supplied { ref entry_id } if entry_id == "pgl_closure"
@@ -108,16 +110,18 @@ fn overlay_and_provenance_have_canonical_tagged_wire_shapes() {
 
 #[test]
 fn supplied_homographs_survive_and_alternate_representations_are_equivalent() {
-    let g = grammar();
-    let overlay = SuppliedRootOverlay::build(
-        &g,
-        vec![
-            supplied("pgl_one", "á", "one", RootAuthority::Supplied),
-            supplied("pgl_two", "á", "two", RootAuthority::Supplied),
-        ],
-    )
-    .unwrap();
-    let parsed = Morpher::new_with_overlay(&g, 10_000, &overlay).parse_word("a");
+    let g = std::sync::Arc::new(grammar());
+    let overlay = std::sync::Arc::new(
+        SuppliedRootOverlay::build(
+            &g,
+            vec![
+                supplied("pgl_one", "á", "one", RootAuthority::Supplied),
+                supplied("pgl_two", "á", "two", RootAuthority::Supplied),
+            ],
+        )
+        .unwrap(),
+    );
+    let parsed = Morpher::new_with_overlay(g.clone(), 10_000, overlay.clone()).parse_word("a");
     let mut ids: Vec<_> = parsed
         .structured
         .iter()
@@ -128,7 +132,8 @@ fn supplied_homographs_survive_and_alternate_representations_are_equivalent() {
         .collect();
     ids.sort();
     assert_eq!(ids, ["pgl_one", "pgl_two"]);
-    let decomposed = Morpher::new_with_overlay(&g, 10_000, &overlay).parse_word("a\u{301}");
+    let decomposed =
+        Morpher::new_with_overlay(g.clone(), 10_000, overlay.clone()).parse_word("a\u{301}");
     assert_eq!(
         decomposed
             .structured
@@ -142,23 +147,25 @@ fn supplied_homographs_survive_and_alternate_representations_are_equivalent() {
 #[test]
 fn supplied_root_participates_in_ordinary_inflection() {
     let rule = r#"<MorphologicalRule id="mrS" requiredPartsOfSpeech="posV"><Name>s_suffix</Name><MorphemeId>3SG</MorphemeId><MorphologicalSubrules><MorphologicalSubrule id="subS"><MorphologicalInput><PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="1" /><InsertSegments><PhoneticShape>s</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>"#;
-    let g = csharp_port_common::build_morph_grammar(rule, "mrS");
+    let g = std::sync::Arc::new(csharp_port_common::build_morph_grammar(rule, "mrS"));
     let exemplar = &g.entries[csharp_port_common::lex_entry_id(&g, "32").0 as usize];
-    let overlay = SuppliedRootOverlay::build(
-        &g,
-        vec![SuppliedRoot {
-            entry_id: "pgl_inflect".into(),
-            realization_id: "pgl_inflect:sig-v".into(),
-            lexical_spelling: "pap".into(),
-            gloss: "new verb".into(),
-            syn_fs: g.fs_interner.get(exemplar.syn_fs).clone(),
-            mpr: exemplar.mpr.clone(),
-            stratum: StratumId(0),
-            authority: RootAuthority::Supplied,
-        }],
-    )
-    .unwrap();
-    let parsed = Morpher::new_with_overlay(&g, 100_000, &overlay).parse_word("paps");
+    let overlay = std::sync::Arc::new(
+        SuppliedRootOverlay::build(
+            &g,
+            vec![SuppliedRoot {
+                entry_id: "pgl_inflect".into(),
+                realization_id: "pgl_inflect:sig-v".into(),
+                lexical_spelling: "pap".into(),
+                gloss: "new verb".into(),
+                syn_fs: g.fs_interner.get(exemplar.syn_fs).clone(),
+                mpr: exemplar.mpr.clone(),
+                stratum: StratumId(0),
+                authority: RootAuthority::Supplied,
+            }],
+        )
+        .unwrap(),
+    );
+    let parsed = Morpher::new_with_overlay(g.clone(), 100_000, overlay.clone()).parse_word("paps");
     let analysis = parsed
         .structured
         .iter()
@@ -169,16 +176,18 @@ fn supplied_root_participates_in_ordinary_inflection() {
             )
         })
         .expect("supplied inflection analysis");
-    assert!(Morpher::new_with_overlay(&g, 100_000, &overlay)
-        .generate_words_from_analysis(analysis)
-        .contains(&"paps".to_string()));
+    assert!(
+        Morpher::new_with_overlay(g.clone(), 100_000, overlay.clone())
+            .generate_words_from_analysis(analysis)
+            .contains(&"paps".to_string())
+    );
 
-    let compiled = csharp_port_common::build_grammar_custom_lexicon(
+    let compiled = std::sync::Arc::new(csharp_port_common::build_grammar_custom_lexicon(
         rule,
         "mrS",
         r#"<LexicalEntry id="compiled-pap" partOfSpeech="posV"><MorphemeId>ROOT</MorphemeId><Allomorphs><Allomorph id="compiled-pap-a"><PhoneticShape>pap</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#,
-    );
-    let compiled_out = Morpher::new(&compiled, 10_000_000).parse_word("paps");
+    ));
+    let compiled_out = Morpher::new(compiled.clone(), 10_000_000).parse_word("paps");
     let compiled_analysis = &compiled_out.structured[0];
     assert_eq!(
         analysis.root_morpheme_index,
@@ -192,7 +201,7 @@ fn supplied_root_participates_in_ordinary_inflection() {
     assert_eq!(analysis.syn_fs, compiled_analysis.syn_fs);
     assert_eq!(analysis.mpr, compiled_analysis.mpr);
     assert_eq!(parsed.analyses[0].1, compiled_out.analyses[0].1);
-    assert!(Morpher::new(&compiled, 10_000_000)
+    assert!(Morpher::new(compiled.clone(), 10_000_000)
         .generate_words_from_analysis(compiled_analysis)
         .contains(&"paps".to_string()));
 }
@@ -200,36 +209,38 @@ fn supplied_root_participates_in_ordinary_inflection() {
 #[test]
 fn supplied_roots_participate_as_compound_heads_and_non_heads() {
     let rule = r#"<CompoundingRule id="mrC"><Name>rule1</Name><CompoundingSubrules><CompoundingSubrule><HeadMorphologicalInput><PhoneticSequence id="head"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput><NonHeadMorphologicalInput><PhoneticSequence id="nonHead"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput><MorphologicalOutput><CopyFromInput index="head" /><InsertSegments><PhoneticShape>+</PhoneticShape></InsertSegments><CopyFromInput index="nonHead" /></MorphologicalOutput></CompoundingSubrule></CompoundingSubrules></CompoundingRule>"#;
-    let g = csharp_port_common::build_morph_grammar(rule, "mrC");
+    let g = std::sync::Arc::new(csharp_port_common::build_morph_grammar(rule, "mrC"));
     let head = &g.entries[csharp_port_common::lex_entry_id(&g, "5").0 as usize];
     let non_head = &g.entries[csharp_port_common::lex_entry_id(&g, "8").0 as usize];
-    let overlay = SuppliedRootOverlay::build(
-        &g,
-        vec![
-            SuppliedRoot {
-                entry_id: "pgl_head".into(),
-                realization_id: "pgl_head:sig-n".into(),
-                lexical_spelling: "pap".into(),
-                gloss: "head".into(),
-                syn_fs: g.fs_interner.get(head.syn_fs).clone(),
-                mpr: head.mpr.clone(),
-                stratum: StratumId(0),
-                authority: RootAuthority::Supplied,
-            },
-            SuppliedRoot {
-                entry_id: "pgl_nonhead".into(),
-                realization_id: "pgl_nonhead:sig-n".into(),
-                lexical_spelling: "das".into(),
-                gloss: "non-head".into(),
-                syn_fs: g.fs_interner.get(non_head.syn_fs).clone(),
-                mpr: non_head.mpr.clone(),
-                stratum: StratumId(0),
-                authority: RootAuthority::Supplied,
-            },
-        ],
-    )
-    .unwrap();
-    let m = Morpher::new_with_overlay(&g, 100_000, &overlay);
+    let overlay = std::sync::Arc::new(
+        SuppliedRootOverlay::build(
+            &g,
+            vec![
+                SuppliedRoot {
+                    entry_id: "pgl_head".into(),
+                    realization_id: "pgl_head:sig-n".into(),
+                    lexical_spelling: "pap".into(),
+                    gloss: "head".into(),
+                    syn_fs: g.fs_interner.get(head.syn_fs).clone(),
+                    mpr: head.mpr.clone(),
+                    stratum: StratumId(0),
+                    authority: RootAuthority::Supplied,
+                },
+                SuppliedRoot {
+                    entry_id: "pgl_nonhead".into(),
+                    realization_id: "pgl_nonhead:sig-n".into(),
+                    lexical_spelling: "das".into(),
+                    gloss: "non-head".into(),
+                    syn_fs: g.fs_interner.get(non_head.syn_fs).clone(),
+                    mpr: non_head.mpr.clone(),
+                    stratum: StratumId(0),
+                    authority: RootAuthority::Supplied,
+                },
+            ],
+        )
+        .unwrap(),
+    );
+    let m = Morpher::new_with_overlay(g.clone(), 100_000, overlay.clone());
     // With ordinary lookup disabled, RootIndex rows come from non-head resolution.
     let mut guess_only = ParseOptions::default();
     guess_only.guess_only = true;
@@ -278,12 +289,12 @@ fn supplied_roots_participate_as_compound_heads_and_non_heads() {
         .generate_words_from_analysis(compound)
         .contains(&"papdas".to_string()));
 
-    let compiled = csharp_port_common::build_grammar_custom_lexicon(
+    let compiled = std::sync::Arc::new(csharp_port_common::build_grammar_custom_lexicon(
         rule,
         "mrC",
         r#"<LexicalEntry id="compiled-pap" partOfSpeech="posN"><MorphemeId>HEAD</MorphemeId><Allomorphs><Allomorph id="compiled-pap-a"><PhoneticShape>pap</PhoneticShape></Allomorph></Allomorphs></LexicalEntry><LexicalEntry id="compiled-das" partOfSpeech="posN"><MorphemeId>NONHEAD</MorphemeId><Allomorphs><Allomorph id="compiled-das-a"><PhoneticShape>das</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#,
-    );
-    let compiled_m = Morpher::new(&compiled, 10_000_000);
+    ));
+    let compiled_m = Morpher::new(compiled.clone(), 10_000_000);
     let compiled_out = compiled_m.parse_word("papdas");
     let compiled_analysis = &compiled_out.structured[0];
     assert_eq!(
@@ -306,24 +317,26 @@ fn supplied_roots_participate_as_compound_heads_and_non_heads() {
 #[test]
 fn nested_compound_with_supplied_and_official_non_heads_round_trips() {
     let rule = r#"<CompoundingRule id="mrC"><Name>rule1</Name><CompoundingSubrules><CompoundingSubrule><HeadMorphologicalInput><PhoneticSequence id="head"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput><NonHeadMorphologicalInput><PhoneticSequence id="nonHead"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput><MorphologicalOutput><CopyFromInput index="head" /><InsertSegments><PhoneticShape>+</PhoneticShape></InsertSegments><CopyFromInput index="nonHead" /></MorphologicalOutput></CompoundingSubrule></CompoundingSubrules></CompoundingRule>"#;
-    let g = csharp_port_common::build_morph_grammar(rule, "mrC");
+    let g = std::sync::Arc::new(csharp_port_common::build_morph_grammar(rule, "mrC"));
     let supplied_model = &g.entries[csharp_port_common::lex_entry_id(&g, "8").0 as usize];
     let official_non_head = &g.entries[csharp_port_common::lex_entry_id(&g, "46").0 as usize];
-    let overlay = SuppliedRootOverlay::build(
-        &g,
-        vec![SuppliedRoot {
-            entry_id: "pgl_nonhead".into(),
-            realization_id: "pgl_nonhead:sig-n".into(),
-            lexical_spelling: "das".into(),
-            gloss: "supplied non-head".into(),
-            syn_fs: g.fs_interner.get(supplied_model.syn_fs).clone(),
-            mpr: supplied_model.mpr.clone(),
-            stratum: StratumId(0),
-            authority: RootAuthority::Supplied,
-        }],
-    )
-    .unwrap();
-    let m = Morpher::new_with_overlay(&g, 100_000, &overlay);
+    let overlay = std::sync::Arc::new(
+        SuppliedRootOverlay::build(
+            &g,
+            vec![SuppliedRoot {
+                entry_id: "pgl_nonhead".into(),
+                realization_id: "pgl_nonhead:sig-n".into(),
+                lexical_spelling: "das".into(),
+                gloss: "supplied non-head".into(),
+                syn_fs: g.fs_interner.get(supplied_model.syn_fs).clone(),
+                mpr: supplied_model.mpr.clone(),
+                stratum: StratumId(0),
+                authority: RootAuthority::Supplied,
+            }],
+        )
+        .unwrap(),
+    );
+    let m = Morpher::new_with_overlay(g.clone(), 100_000, overlay.clone());
     let mut analysis = m
         .parse_word("pʰutdas")
         .structured
@@ -347,27 +360,33 @@ fn nested_compound_with_supplied_and_official_non_heads_round_trips() {
 
 #[test]
 fn override_suppresses_official_and_removal_restores_it() {
-    let g = grammar();
-    let overlay = SuppliedRootOverlay::build(
-        &g,
-        vec![supplied(
-            "pgl_override",
-            "a",
-            "replacement",
-            RootAuthority::SuppliedOverride {
-                official_entry_id: "official-a".into(),
-            },
-        )],
-    )
-    .unwrap();
-    let overridden = Morpher::new_with_overlay(&g, 10_000, &overlay).parse_word("a");
+    let g = std::sync::Arc::new(grammar());
+    let overlay = std::sync::Arc::new(
+        SuppliedRootOverlay::build(
+            &g,
+            vec![supplied(
+                "pgl_override",
+                "a",
+                "replacement",
+                RootAuthority::SuppliedOverride {
+                    official_entry_id: "official-a".into(),
+                },
+            )],
+        )
+        .unwrap(),
+    );
+    let overridden = Morpher::new_with_overlay(g.clone(), 10_000, overlay.clone()).parse_word("a");
     assert!(overridden
         .structured
         .iter()
         .all(|a| matches!(a.provenance, AnalysisProvenance::SuppliedOverride { .. })));
 
-    let restored =
-        Morpher::new_with_overlay(&g, 10_000, &SuppliedRootOverlay::empty(&g)).parse_word("a");
+    let restored = Morpher::new_with_overlay(
+        g.clone(),
+        10_000,
+        std::sync::Arc::new(SuppliedRootOverlay::empty(&g)),
+    )
+    .parse_word("a");
     assert!(restored
         .structured
         .iter()
@@ -376,27 +395,30 @@ fn override_suppresses_official_and_removal_restores_it() {
 
 #[test]
 fn overlay_root_matches_the_same_root_compiled_into_the_grammar() {
-    let base = grammar();
+    let base = std::sync::Arc::new(grammar());
     let exemplar = &base.entries[0];
-    let overlay = SuppliedRootOverlay::build(
-        &base,
-        vec![SuppliedRoot {
-            entry_id: "pgl_b".into(),
-            realization_id: "pgl_b:sig-n".into(),
-            lexical_spelling: "b".into(),
-            gloss: "compiled-equivalent".into(),
-            syn_fs: base.fs_interner.get(exemplar.syn_fs).clone(),
-            mpr: exemplar.mpr.clone(),
-            stratum: StratumId(0),
-            authority: RootAuthority::Supplied,
-        }],
-    )
-    .unwrap();
-    let overlay_out = Morpher::new_with_overlay(&base, 10_000, &overlay).parse_word("b");
+    let overlay = std::sync::Arc::new(
+        SuppliedRootOverlay::build(
+            &base,
+            vec![SuppliedRoot {
+                entry_id: "pgl_b".into(),
+                realization_id: "pgl_b:sig-n".into(),
+                lexical_spelling: "b".into(),
+                gloss: "compiled-equivalent".into(),
+                syn_fs: base.fs_interner.get(exemplar.syn_fs).clone(),
+                mpr: exemplar.mpr.clone(),
+                stratum: StratumId(0),
+                authority: RootAuthority::Supplied,
+            }],
+        )
+        .unwrap(),
+    );
+    let overlay_out =
+        Morpher::new_with_overlay(base.clone(), 10_000, overlay.clone()).parse_word("b");
 
     let compiled_xml = r#"<HermitCrabInput><Language><Name>T</Name><PartsOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech></PartsOfSpeech><CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions><SegmentDefinition id="a"><Representations><Representation>a</Representation></Representations></SegmentDefinition><SegmentDefinition id="b"><Representations><Representation>b</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><Strata><Stratum characterDefinitionTable="t"><Name>S</Name><LexicalEntries><LexicalEntry id="official-b" partOfSpeech="n"><Gloss>compiled-equivalent</Gloss><Allomorphs><Allomorph id="bo"><PhoneticShape>b</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#;
-    let compiled = pg_grammar::load(compiled_xml).unwrap();
-    let compiled_out = Morpher::new(&compiled, 1_000_000).parse_word("b");
+    let compiled = std::sync::Arc::new(pg_grammar::load(compiled_xml).unwrap());
+    let compiled_out = Morpher::new(compiled.clone(), 1_000_000).parse_word("b");
     assert_eq!(
         overlay_out
             .analyses
@@ -417,29 +439,33 @@ fn overlay_root_matches_the_same_root_compiled_into_the_grammar() {
 
 #[test]
 fn has_supplied_roots_is_true_only_for_an_overlay_that_adds_or_hides_a_root() {
-    let g = grammar();
-    assert!(!Morpher::new(&g, 10_000).has_supplied_roots());
-    let empty = SuppliedRootOverlay::empty(&g);
-    assert!(!Morpher::new_with_overlay(&g, 10_000, &empty).has_supplied_roots());
-    let added = SuppliedRootOverlay::build(
-        &g,
-        vec![supplied("pgl_a", "b", "added", RootAuthority::Supplied)],
-    )
-    .unwrap();
-    assert!(Morpher::new_with_overlay(&g, 10_000, &added).has_supplied_roots());
-    let hiding = SuppliedRootOverlay::build(
-        &g,
-        vec![supplied(
-            "pgl_h",
-            "b",
-            "override",
-            RootAuthority::SuppliedOverride {
-                official_entry_id: "official-a".into(),
-            },
-        )],
-    )
-    .unwrap();
-    assert!(Morpher::new_with_overlay(&g, 10_000, &hiding).has_supplied_roots());
+    let g = std::sync::Arc::new(grammar());
+    assert!(!Morpher::new(g.clone(), 10_000).has_supplied_roots());
+    let empty = std::sync::Arc::new(SuppliedRootOverlay::empty(&g));
+    assert!(!Morpher::new_with_overlay(g.clone(), 10_000, empty.clone()).has_supplied_roots());
+    let added = std::sync::Arc::new(
+        SuppliedRootOverlay::build(
+            &g,
+            vec![supplied("pgl_a", "b", "added", RootAuthority::Supplied)],
+        )
+        .unwrap(),
+    );
+    assert!(Morpher::new_with_overlay(g.clone(), 10_000, added.clone()).has_supplied_roots());
+    let hiding = std::sync::Arc::new(
+        SuppliedRootOverlay::build(
+            &g,
+            vec![supplied(
+                "pgl_h",
+                "b",
+                "override",
+                RootAuthority::SuppliedOverride {
+                    official_entry_id: "official-a".into(),
+                },
+            )],
+        )
+        .unwrap(),
+    );
+    assert!(Morpher::new_with_overlay(g.clone(), 10_000, hiding.clone()).has_supplied_roots());
 }
 
 #[test]
@@ -481,7 +507,7 @@ fn mpr_wire_is_versioned_canonical_and_accepts_legacy_low_words() {
 fn wide_supplied_root_survives_analysis_wire_and_generation() {
     let fixture =
         pg_conformance_fixtures::require_fixture("edge-cases", "mpr-wide-inflection-classes");
-    let grammar = pg_grammar::load(&fixture.load_grammar_xml()).unwrap();
+    let grammar = std::sync::Arc::new(pg_grammar::load(&fixture.load_grammar_xml()).unwrap());
     let exemplar = grammar
         .entries
         .iter()
@@ -497,8 +523,8 @@ fn wide_supplied_root_survives_analysis_wire_and_generation() {
         stratum: grammar.morphemes[exemplar.morpheme.0 as usize].stratum,
         authority: RootAuthority::Supplied,
     };
-    let overlay = SuppliedRootOverlay::build(&grammar, vec![root]).unwrap();
-    let morpher = Morpher::new_with_overlay(&grammar, usize::MAX, &overlay);
+    let overlay = std::sync::Arc::new(SuppliedRootOverlay::build(&grammar, vec![root]).unwrap());
+    let morpher = Morpher::new_with_overlay(grammar.clone(), usize::MAX, overlay.clone());
     let parsed = morpher.parse_word("palasaaaaaai");
     assert!(!parsed.capped);
     let analysis = parsed

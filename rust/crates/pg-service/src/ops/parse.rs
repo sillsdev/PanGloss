@@ -230,7 +230,7 @@ pub fn describe() -> Value {
 /// Runs one parse. A cancel seen before the word starts answers `CANCELLED` and parses nothing; the parser does not poll
 /// the token while it runs.
 pub(crate) fn run(
-    session: &Session<'_>,
+    session: &Session,
     request: ParseRequest,
     ctx: &CallCtx<'_>,
 ) -> Result<ParseAnswer, ErrorBody> {
@@ -352,7 +352,7 @@ pub(crate) fn run(
 }
 
 /// The cold command's plain stdout for a word.
-fn signature_text(session: &Session<'_>, word: &str, outcome: &pg_parse::ParseOutcome) -> String {
+fn signature_text(session: &Session, word: &str, outcome: &pg_parse::ParseOutcome) -> String {
     let mut stdout = format!("{}\t{}\n", word, outcome.signature());
     if session.guess() {
         stdout.push_str(&format!("guessed:\t{}\n", outcome.guessed));
@@ -362,7 +362,7 @@ fn signature_text(session: &Session<'_>, word: &str, outcome: &pg_parse::ParseOu
 
 /// An untraced parse with each reading projected as `batch --analyses` does; `result` is the plain text.
 fn parse_readings(
-    session: &Session<'_>,
+    session: &Session,
     word: &str,
     morph_spans: bool,
     timing: impl Fn(u64, u64) -> Option<ParseTiming>,

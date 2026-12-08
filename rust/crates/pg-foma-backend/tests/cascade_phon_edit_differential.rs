@@ -28,7 +28,7 @@ enum Flavor {
 struct Side {
     grammar: &'static Grammar,
     layers: CascadeLayers,
-    morpher: pg_parse::Morpher<'static>,
+    morpher: pg_parse::Morpher,
 }
 
 fn build_side(flavor: &Flavor, xml: &str) -> Option<Side> {

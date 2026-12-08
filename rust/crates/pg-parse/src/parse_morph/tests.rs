@@ -538,7 +538,8 @@ fn projects_ordered_morphs_from_a_real_parse() {
             &["33333333-3333-4333-8333-333333333333"][..],
         )],
     );
-    let outcome = crate::Morpher::new(&grammar, usize::MAX).parse_word("ab");
+    let grammar = std::sync::Arc::new(grammar);
+    let outcome = crate::Morpher::new(grammar.clone(), usize::MAX).parse_word("ab");
     let analysis = outcome
         .structured
         .iter()
@@ -631,7 +632,8 @@ fn homophonous_affix_allomorphs_survive_structured_source_projection() {
             ][..],
         )],
     );
-    let outcome = crate::Morpher::new(&grammar, usize::MAX).parse_word("ab");
+    let grammar = std::sync::Arc::new(grammar);
+    let outcome = crate::Morpher::new(grammar.clone(), usize::MAX).parse_word("ab");
     let mut projected: Vec<Vec<(String, String)>> = outcome
         .structured
         .iter()
@@ -773,7 +775,8 @@ fn unordered_two_stage_homophonous_parse_keeps_both_ordered_source_trails() {
         result
     }
 
-    let parsed = crate::Morpher::new(&grammar, usize::MAX).parse_word("abc");
+    let grammar = std::sync::Arc::new(grammar);
+    let parsed = crate::Morpher::new(grammar.clone(), usize::MAX).parse_word("abc");
     assert_eq!(
         projected(&grammar, &parsed),
         vec![

@@ -23,7 +23,7 @@ use pg_parse::Morpher;
 
 struct CascadeCandidate {
     grammar: &'static Grammar,
-    morpher: Morpher<'static>,
+    morpher: Morpher,
     admission: Admission,
     analyzer: Option<CascadeAnalyzer>,
     accounting: Option<Accounting>,
@@ -1256,13 +1256,14 @@ fn a_free_copy_in_a_later_stratum_copies_a_private_row_like_hc() {
             second..second + "<Stratum characterDefinitionTable=\"t1\"".len(),
             "<Stratum characterDefinitionTable=\"t1\" phonologicalRules=\"prR1 prR2\"",
         );
-        let grammar = pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}"));
+        let grammar =
+            std::sync::Arc::new(pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}")));
         let refusals = check_all(&grammar, false);
         if !refusals.is_empty() {
             continue;
         }
         tested += 1;
-        let morpher = Morpher::new(&grammar, 2_000_000);
+        let morpher = Morpher::new(grammar.clone(), 2_000_000);
         let want = hc::parse(&morpher, &grammar, "tkttkt");
         assert!(want.analysis_count() >= 1, "{order}: HC parses tkttkt");
         analysed += agree(&x, &["tkt", "tkttkt"]);

@@ -129,8 +129,8 @@ fn prefilter_is_shared_across_threads() {
 
 #[test]
 fn a_helpful_grammar_turns_on_and_keeps_every_analysis() {
-    let g = affix_grammar();
-    let morpher = Morpher::new(&g, 2_000_000);
+    let g = std::sync::Arc::new(affix_grammar());
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let words = batch(ON);
     let plain = plain_signatures(&morpher, &words, &ParseOptions::default());
     assert!(plain.iter().any(|s| s != "-"), "the batch has analyses");
@@ -146,8 +146,8 @@ fn a_helpful_grammar_turns_on_and_keeps_every_analysis() {
 
 #[test]
 fn the_decision_and_its_report_line_do_not_depend_on_the_run_or_the_threads() {
-    let g = affix_grammar();
-    let morpher = Morpher::new(&g, 2_000_000);
+    let g = std::sync::Arc::new(affix_grammar());
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let words = batch(ON);
     let lines: Vec<String> = [1, 4, 1]
         .iter()
@@ -165,8 +165,8 @@ fn the_decision_and_its_report_line_do_not_depend_on_the_run_or_the_threads() {
 
 #[test]
 fn a_short_batch_is_off_with_plain_outcomes() {
-    let g = affix_grammar();
-    let morpher = Morpher::new(&g, 2_000_000);
+    let g = std::sync::Arc::new(affix_grammar());
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let words = batch(511);
     let (gated, decided) = gated_signatures(&g, &morpher, &words, (ParseOptions::default(), 1));
     assert!(!decided.prefilter.admission_on());
@@ -201,11 +201,11 @@ pub(super) fn supplied_root(g: &Grammar) -> SuppliedRootOverlay {
 
 #[test]
 fn a_supplied_root_turns_the_gate_off_and_an_empty_overlay_does_not() {
-    let g = affix_grammar();
+    let g = std::sync::Arc::new(affix_grammar());
     let words = batch(ON);
     let opts = ParseOptions::default();
     let overlay = supplied_root(&g);
-    let morpher = Morpher::new_with_overlay(&g, 2_000_000, &overlay);
+    let morpher = Morpher::new_with_overlay(g.clone(), 2_000_000, &overlay);
     let decided = decide(&g, &morpher, &opts, &words).expect("sound");
     assert!(!decided.prefilter.admission_on());
     assert!(decided.report.to_string().contains("supplied-root overlay"));
@@ -216,19 +216,19 @@ fn a_supplied_root_turns_the_gate_off_and_an_empty_overlay_does_not() {
         );
     }
     let empty = SuppliedRootOverlay::empty(&g);
-    let morpher = Morpher::new_with_overlay(&g, 2_000_000, &empty);
+    let morpher = Morpher::new_with_overlay(g.clone(), 2_000_000, &empty);
     let decided = decide(&g, &morpher, &opts, &words).expect("sound");
     assert!(decided.report.admission.is_on(), "{}", decided.report);
 }
 
 #[test]
 fn a_grammar_whose_rules_are_all_free_is_off_with_the_refusal() {
-    let g = load(&spec(
+    let g = std::sync::Arc::new(load(&spec(
         LETTERS,
         vec![rule(0, &[ANY_ONE], &[copy(0), copy(0)])],
         &["pat", "lit"],
-    ));
-    let morpher = Morpher::new(&g, 2_000_000);
+    )));
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let words = batch(ON);
     let (gated, decided) = gated_signatures(&g, &morpher, &words, (ParseOptions::default(), 1));
     assert!(!decided.prefilter.admission_on());
@@ -248,8 +248,12 @@ fn a_grammar_whose_rules_are_all_free_is_off_with_the_refusal() {
 
 #[test]
 fn a_filter_that_saves_nothing_stays_off_and_keeps_the_analyses() {
-    let g = load(&spec(LETTERS, vec![suffix(0, "a")], &["pat", "lat", "mba"]));
-    let morpher = Morpher::new(&g, 2_000_000);
+    let g = std::sync::Arc::new(load(&spec(
+        LETTERS,
+        vec![suffix(0, "a")],
+        &["pat", "lat", "mba"],
+    )));
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let words: Vec<String> = (0..ON)
         .map(|i| ["pata", "lata", "mbaa"][i % 3].to_owned())
         .collect();
@@ -273,8 +277,8 @@ fn a_filter_that_saves_nothing_stays_off_and_keeps_the_analyses() {
 
 #[test]
 fn a_restricted_parse_that_loses_an_analysis_is_a_hard_error() {
-    let g = affix_grammar();
-    let morpher = Morpher::new(&g, 2_000_000);
+    let g = std::sync::Arc::new(affix_grammar());
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let words = batch(ON);
     let lossy = |m: &Morpher, word: &str, admitted: &[bool], opts: &ParseOptions| {
         let mut outcome = restricted_parse(m, word, admitted, opts);
@@ -293,9 +297,9 @@ fn a_restricted_parse_that_loses_an_analysis_is_a_hard_error() {
 
 #[test]
 fn a_word_that_reaches_the_work_cap_takes_the_restricted_outcome_with_every_plain_analysis() {
-    let g = affix_grammar();
+    let g = std::sync::Arc::new(affix_grammar());
     let word = "nonoputkakaka";
-    let big = Morpher::new(&g, 2_000_000);
+    let big = Morpher::new(g.clone(), 2_000_000);
     let opts = ParseOptions::default();
     let probe = |m: &Morpher| m.parse_word_opts(word, &opts);
     let full = probe(&big);
@@ -313,7 +317,7 @@ fn a_word_that_reaches_the_work_cap_takes_the_restricted_outcome_with_every_plai
         full.work_steps
     );
     let cap = (narrowed.work_steps + full.work_steps) / 2;
-    let capped = Morpher::new(&g, cap);
+    let capped = Morpher::new(g.clone(), cap);
     let plain_capped = probe(&capped);
     assert!(plain_capped.capped, "cap {cap} of {}", full.work_steps);
     let used = admitted.prefilter.parse(&capped, word, &opts);
@@ -328,16 +332,16 @@ fn a_word_that_reaches_the_work_cap_takes_the_restricted_outcome_with_every_plai
 
 #[test]
 fn a_batch_of_capped_words_decides_on_the_restricted_outcomes() {
-    let g = affix_grammar();
+    let g = std::sync::Arc::new(affix_grammar());
     let opts = ParseOptions::default();
-    let big = Morpher::new(&g, 2_000_000);
+    let big = Morpher::new(g.clone(), 2_000_000);
     let words: Vec<String> = (0..ON).map(|_| "nonoputkakaka".to_owned()).collect();
     let full = big.parse_word_opts(&words[0], &opts);
     let restricted_steps = {
         let decided = decide(&g, &big, &opts, &batch(ON)).expect("sound");
         decided.prefilter.parse(&big, &words[0], &opts).work_steps
     };
-    let capped = Morpher::new(&g, (full.work_steps + restricted_steps) / 2);
+    let capped = Morpher::new(g.clone(), (full.work_steps + restricted_steps) / 2);
     let decided = decide(&g, &capped, &opts, &words).expect("sound");
     assert!(decided.report.admission.is_on(), "{}", decided.report);
     assert!(

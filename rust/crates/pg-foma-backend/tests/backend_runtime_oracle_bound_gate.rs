@@ -102,12 +102,14 @@ fn a_capped_oracle_yields_an_explicit_truncation_never_a_word_mismatch_or_a_conf
 #[test]
 fn a_mixed_complete_and_capped_oracle_cannot_certify_the_complete_subset() {
     let fixture = require_fixture("edge-cases", "backend-gated-generic");
-    let grammar = pg_grammar::load(&fixture.load_grammar_xml()).expect("staged fixture must load");
+    let grammar = std::sync::Arc::new(
+        pg_grammar::load(&fixture.load_grammar_xml()).expect("staged fixture must load"),
+    );
     let words = vec!["tulik".to_string(), "menulik".to_string()];
     let cap = 500;
 
-    let morpher =
-        pg_parse::Morpher::new(&grammar, cap).with_word_timeout(Some(Duration::from_secs(2)));
+    let morpher = pg_parse::Morpher::new(grammar.clone(), cap)
+        .with_word_timeout(Some(Duration::from_secs(2)));
     let complete = morpher.parse_word(&words[0]);
     let capped = morpher.parse_word(&words[1]);
     assert!(

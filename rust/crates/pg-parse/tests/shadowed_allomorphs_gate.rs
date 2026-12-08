@@ -477,7 +477,11 @@ fn a_null_converter_on_either_side_marks_the_root_via_converter() {
         rule("CONV", &[sub("conv", in_a, ANY, to_b, "", "")]),
         rule("CONV", &[psub("conv", in_a, ANY, to_b, "")]),
     ] {
-        let g = grammar(&[appl.clone(), ik.clone(), conv], "APPL IK CONV", &entries);
+        let g = std::sync::Arc::new(grammar(
+            &[appl.clone(), ik.clone(), conv],
+            "APPL IK CONV",
+            &entries,
+        ));
         let row = dead_continuations(&g).into_iter().next().unwrap();
         assert_eq!(row.verdict, Continuation::Live);
         assert!(row.via_converter);
@@ -487,8 +491,8 @@ fn a_null_converter_on_either_side_marks_the_root_via_converter() {
 }
 
 /// Every allomorph a fixture word's parses or generations select.
-fn selected_by(g: &Grammar, words: &[String]) -> HashSet<u32> {
-    let morpher = Morpher::new(g, 200_000);
+fn selected_by(g: &std::sync::Arc<Grammar>, words: &[String]) -> HashSet<u32> {
+    let morpher = Morpher::new(std::sync::Arc::clone(g), 200_000);
     let mut selected = HashSet::new();
     for word in words {
         let outcome = morpher.parse_word(word);
@@ -582,6 +586,7 @@ fn no_fixture_word_selects_a_shadowed_or_dead_allomorph() {
             continue;
         };
         words.morpher.apply_to(&mut g);
+        let g = std::sync::Arc::new(g);
         fixtures += 1;
         let shadowed: HashSet<AllomorphId> = shadowed_allomorphs(&g)
             .iter()

@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::Read;
 
 use pg_grammar::model::{AllomorphId, Grammar};
-use pg_parse::morpher::{AllomorphFilter, GenMorpheme, Morpher};
+use pg_parse::morpher::{AllomorphFilter, GenMorpheme};
 use pg_parse::source_identity::{
     resolve_authored_morpheme, resolve_fw_entry_msa, ResolvedMorphemeOwner, SourceIdentityError,
 };
@@ -435,7 +435,8 @@ pub fn resolve_request(
 }
 
 pub fn generate_request_words(
-    grammar: &Grammar,
+    grammar: &std::sync::Arc<Grammar>,
+    config: &pg_parse::EngineConfig,
     request: &ValidatedGenerateRequest,
 ) -> Result<Vec<String>, GenerateRequestError> {
     let ResolvedRequest {
@@ -444,8 +445,9 @@ pub fn generate_request_words(
         filter,
     } = resolve_request(grammar, request)?;
 
-    let morpher = Morpher::new(grammar, super::DEFAULT_GENERATION_WORK_CAP)
-        .with_generation_cap(super::DEFAULT_GENERATION_WORK_CAP);
+    let morpher = config
+        .for_generation()
+        .build(std::sync::Arc::clone(grammar));
     let outcome = morpher.generate_words_bounded_filtered(
         root,
         &others,

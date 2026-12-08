@@ -17,7 +17,7 @@ pub const MAX_WORD_TIMEOUT_MS: u64 = 600_000;
 pub(crate) fn request_budget(
     max_work: Option<u64>,
     word_timeout_ms: Option<u64>,
-    morpher: &Morpher<'_>,
+    morpher: &Morpher,
 ) -> Result<(usize, Duration), ErrorBody> {
     let server_cap = morpher.work_cap().max(1);
     let max_work = match max_work {

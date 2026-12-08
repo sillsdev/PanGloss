@@ -4,8 +4,10 @@ use pg_parse::Morpher;
 
 fn signature(word: &str) -> String {
     let xml = include_str!("data/metathesis-prefix-renv/grammar.xml");
-    let g = pg_grammar::load(xml).expect("the grammar loads");
-    Morpher::new(&g, usize::MAX).parse_word(word).signature()
+    let g = std::sync::Arc::new(pg_grammar::load(xml).expect("the grammar loads"));
+    Morpher::new(g.clone(), usize::MAX)
+        .parse_word(word)
+        .signature()
 }
 
 #[test]

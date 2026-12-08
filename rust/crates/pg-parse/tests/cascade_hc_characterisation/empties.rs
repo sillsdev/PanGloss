@@ -6,7 +6,10 @@ use super::phonology::{cv_lang, modify_last, r31_grammar, r5_grammar, rewrite_fo
 const EMPTY_CLASS: &str =
     r#"<SegmentNaturalClass id="ncEmpty"><Name>empty</Name></SegmentNaturalClass>"#;
 
-fn word_outcome(g: &pg_grammar_model::model::Grammar, w: &str) -> pg_parse::ParseOutcome {
+fn word_outcome(
+    g: &std::sync::Arc<pg_grammar_model::model::Grammar>,
+    w: &str,
+) -> pg_parse::ParseOutcome {
     morpher(g).parse_word(w)
 }
 
@@ -108,7 +111,9 @@ fn e09_char_def_with_empty_representation() {
     let xml = lang
         .stratum(Stratum::new("S").entries(&entry("A", "ab")))
         .xml();
-    let g = pg_grammar::load(&xml).expect("a char-def with an empty representation loads");
+    let g = std::sync::Arc::new(
+        pg_grammar::load(&xml).expect("a char-def with an empty representation loads"),
+    );
     assert_eq!(analyses(&g, "ab"), ["A"]);
 }
 
@@ -269,8 +274,9 @@ fn e18_empty_segment_class_on_the_rhs_drops_the_node() {
     let xml = lang
         .stratum(Stratum::new("S").prules("pE").entries(&entry("AB", "ab")))
         .xml();
-    let g =
-        pg_grammar::load(&xml).expect("the loader accepts an empty segment-list class on the rhs");
+    let g = std::sync::Arc::new(
+        pg_grammar::load(&xml).expect("the loader accepts an empty segment-list class on the rhs"),
+    );
     assert_eq!(
         rewrite_forward(&g, 0, "ab").as_deref(),
         Some("a"),
