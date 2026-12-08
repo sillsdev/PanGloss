@@ -114,6 +114,13 @@ fn matrix_relation(g: &Grammar, lhs: &str) -> Option<Fsm> {
         // Fed insertion makes the relation infinite, so it is checked by inclusion in `insertion_tests`, not enumerated.
         result.expect("iterative empty-focus insertion has a proposing construction");
         None
+    } else if lhs.chars().count() > 1
+        && rule.mode == RewriteMode::Simultaneous
+        && !crate::lower::focus_may_self_overlap(g, rule)
+    {
+        // A focus whose sites cannot share a segment is a block relation, which drops environments, so the exact checks below skip it.
+        result.expect("a disjoint simultaneous focus is a block relation");
+        None
     } else if lhs.chars().count() > 1 && rule.mode == RewriteMode::Simultaneous {
         assert_eq!(
             result.unwrap_err(),

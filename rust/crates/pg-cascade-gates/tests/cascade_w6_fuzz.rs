@@ -340,24 +340,37 @@ fn a_tight_foma_budget_refuses_the_build_by_naming_the_rule_and_never_returns_fe
 }
 
 #[test]
-fn a_simultaneous_two_token_focus_the_generator_keeps_apart_is_still_refused_by_name() {
-    // The sites cannot overlap, yet no simultaneous multi-token construction exists.
-    let found = (0..6000u64).find_map(|seed| {
+fn a_simultaneous_two_token_focus_the_generator_keeps_apart_is_admitted() {
+    // The sites cannot overlap, so the focus is a block rule: no seed with such a focus is refused for overlap, and some build.
+    let (mut admitted, mut refused) = (0, 0);
+    for seed in 0..6000u64 {
         let generated = cascade_fuzz::gen::generate(&cascade_fuzz::gen::Plan::for_seed(seed));
-        if generated.refusal.is_some() || !generated.features.contains(&Feature::FocusMultiToken) {
-            return None;
+        if generated.refusal.is_some()
+            || !generated.features.contains(&Feature::FocusMultiToken)
+            || !generated.features.contains(&Feature::ModeSimultaneous)
+        {
+            continue;
         }
-        let c = CascadeCandidate::build(&generated).ok()?;
+        let Ok(c) = CascadeCandidate::build(&generated) else {
+            continue;
+        };
         match c.admission() {
-            Admission::NotModelled(t) => t
-                .contains("overlapping simultaneous multi-token focus")
-                .then_some(seed),
-            _ => None,
+            Admission::NotModelled(t)
+                if t.contains("overlapping simultaneous multi-token focus") =>
+            {
+                refused += 1
+            }
+            Admission::Admitted => admitted += 1,
+            _ => {}
         }
-    });
+    }
+    assert_eq!(
+        refused, 0,
+        "a disjoint multi-token focus was refused for overlap"
+    );
     assert!(
-        found.is_some(),
-        "no generated grammar has the refused focus"
+        admitted > 0,
+        "no generated grammar has a simultaneous multi-token focus"
     );
 }
 
@@ -2113,4 +2126,99 @@ fn build_cascade_limits_the_foma_phase_to_the_named_budget() {
         checked += 1;
     }
     assert!(checked > 0, "no grammar with rewrite rules was built");
+}
+
+// A simultaneous multi-token focus whose sites cannot share a segment is a block rule; one that can stays refused.
+
+const SIMULTANEOUS: &str = "simultaneous";
+
+#[test]
+fn simul_two_token_disjoint_focus_substitution_matches_hc() {
+    let roots = ["taat", "tata", "ttaa", "tatata", "kta", "atak", "tat"];
+    for env in ENVS {
+        for out in [
+            &["ncK", "ncA"][..],
+            &["ncK"][..],
+            &[][..],
+            &["ncK", "ncK", "ncA"][..],
+        ] {
+            let rule = rewrite_n("prW", SIMULTANEOUS, &["ncT", "ncA"], out, env);
+            let analysed = agree_rule(rule, &roots, 5);
+            assert!(analysed >= 2, "{env:?} -> {out:?}: {analysed}");
+        }
+    }
+}
+
+#[test]
+fn simul_multi_member_disjoint_focus_matches_hc() {
+    let roots = ["kat", "tka", "kakat", "taka", "akta", "atka", "kta"];
+    for env in W6B_ENVS {
+        for (focus, out) in [
+            (&["ncTK", "ncA"][..], &[][..]),
+            (&["ncA", "ncTK"][..], &["ncK"][..]),
+            (&["ncC", "ncA"][..], &["ncK", "ncA"][..]),
+            (&["ncTK", "ncA"][..], &["ncT"][..]),
+        ] {
+            let rule = rewrite_n("prW", SIMULTANEOUS, focus, out, env);
+            let analysed = w6b_agree(&[rule], &["prW"], &roots, None, 5);
+            assert!(analysed >= 2, "{env:?} {focus:?}->{out:?}: {analysed}");
+        }
+    }
+}
+
+#[test]
+fn simul_three_token_disjoint_focus_matches_hc() {
+    let roots = ["tkatak", "tkatkat", "ttkaa", "tkatk", "tkakat"];
+    for out in [&[][..], &["ncA"][..], &["ncK", "ncA", "ncT"][..]] {
+        let rule = rewrite_n(
+            "prW",
+            SIMULTANEOUS,
+            &["ncT", "ncK", "ncA"],
+            out,
+            (None, Some("ncT")),
+        );
+        let analysed = agree_rule(rule, &roots, 6);
+        assert!(analysed >= 1, "{out:?}: {analysed}");
+    }
+}
+
+#[test]
+fn simul_two_token_focus_that_can_overlap_itself_is_refused_by_name() {
+    for focus in [
+        &["ncT", "ncT"][..],
+        &["ncTK", "ncT"][..],
+        &["ncT", "ncTK"][..],
+        &["ncA", "ncA", "ncA"][..],
+        &["ncT", "ncA", "ncT"][..],
+    ] {
+        let rule = rewrite_n("prW", SIMULTANEOUS, focus, &["ncK"], (None, None));
+        let strata = [linear(vec![], &["tat", "taat"])];
+        let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
+        let x = with_rules(&base, &w6b_classes(), &[rule], &["prW"]);
+        let grammar = pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}"));
+        let texts: Vec<String> = check_all(&grammar, false)
+            .iter()
+            .map(|r| r.text())
+            .collect();
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.contains("overlapping simultaneous multi-token focus")),
+            "{focus:?}: {texts:?}"
+        );
+    }
+}
+
+#[test]
+fn simul_two_token_disjoint_focus_across_a_boundary_matches_hc() {
+    let roots = ["t+at", "ka+t", "ta+t", "tat", "t+ta", "at+t", "atta"];
+    let rule = rewrite_n(
+        "prW",
+        SIMULTANEOUS,
+        &["ncT", "ncA"],
+        &["ncK", "ncA"],
+        (None, None),
+    );
+    let n = w6b_agree(&[rule], &["prW"], &roots, Some("+"), 5);
+    assert!(n >= 3, "{n}");
 }

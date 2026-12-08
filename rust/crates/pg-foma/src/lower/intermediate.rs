@@ -111,7 +111,7 @@ impl IntermediateBundles {
         let type_lane = g.phon_features.type_flat().0 as usize;
         result.seed_morphology(g, table_id, first_rule)?;
         for rule in rules {
-            if block::is_block_rule(rule) || block::is_pair_rule(g, rule) {
+            if block::is_block_rule(g, rule) || block::is_pair_rule(g, rule) {
                 let plan = block::close_rule(&mut result, g, table_id, rule)?;
                 let exact = matches!(plan, BlockPlan::Exact { .. });
                 result.blocks.insert(rule.xml_id.clone(), plan);
@@ -175,7 +175,7 @@ impl IntermediateBundles {
         }
         // A block rule's relation is the any-value widening: its rows come from the updates above, not from running synthesis on each focus tuple.
         for rule in rules {
-            if block::is_block_rule(rule) {
+            if block::is_block_rule(g, rule) {
                 result
                     .blocks
                     .insert(rule.xml_id.clone(), BlockPlan::Widened);

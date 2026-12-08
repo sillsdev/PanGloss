@@ -176,7 +176,7 @@ impl CascadeParts {
                 let net = crate::lower::compile_free_insertion(meter, opts, g, &bundles, rule)?;
                 reports.push((rule.xml_id.clone(), Vec::new()));
                 (net, (RuleConstruction::Block, 0, 0, false))
-            } else if is_block_rule(rule) {
+            } else if is_block_rule(g, rule) {
                 let (net, blocks) = crate::lower::compile_block(meter, opts, g, &bundles, rule)?;
                 let (block_tuples, block_widened) = bundles.block_effort(&rule.xml_id);
                 reports.push((rule.xml_id.clone(), Vec::new()));

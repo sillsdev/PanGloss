@@ -159,7 +159,7 @@ pub fn check_all(g: &Grammar, supplied_roots: bool) -> Vec<Refusal> {
                     )
                 }
             }
-            PhonRuleDef::Rewrite(r) => match super::phon::rewrite_refusal(r) {
+            PhonRuleDef::Rewrite(r) => match super::phon::rewrite_refusal(g, r) {
                 Some(refusal) => refusal,
                 None => continue,
             },

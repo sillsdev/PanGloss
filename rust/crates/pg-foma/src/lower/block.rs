@@ -38,8 +38,8 @@ pub(crate) enum BlockPlan {
     Widened,
 }
 
-/// Whether `rule` has a multi-token iterative focus, which the site construction does not take.
-pub(crate) fn is_block_rule(rule: &RewriteRuleDef) -> bool {
+/// Whether `rule` has a multi-token focus the site construction does not take: an iterative one, or a simultaneous one whose sites cannot overlap.
+pub(crate) fn is_block_rule(g: &Grammar, rule: &RewriteRuleDef) -> bool {
     let simple = |nodes: &[PatternNode]| {
         nodes
             .iter()
@@ -47,7 +47,9 @@ pub(crate) fn is_block_rule(rule: &RewriteRuleDef) -> bool {
     };
     let focus_shape = match rule.mode {
         RewriteMode::Iterative => rule.lhs.nodes.len() >= 2,
-        RewriteMode::Simultaneous => false,
+        RewriteMode::Simultaneous => {
+            rule.lhs.nodes.len() >= 2 && !focus_may_self_overlap(g, rule)
+        }
     };
     focus_shape
         && !rule.subrules.is_empty()
@@ -57,6 +59,69 @@ pub(crate) fn is_block_rule(rule: &RewriteRuleDef) -> bool {
             .subrules
             .iter()
             .all(|subrule| simple(&subrule.rhs.nodes))
+}
+
+/// Whether two sites of the focus may share a segment at a different offset, which HC then rewrites in sequence on the unchanged string; any node it cannot decide counts as sharing.
+pub(crate) fn focus_may_self_overlap(g: &Grammar, rule: &RewriteRuleDef) -> bool {
+    let nodes = &rule.lhs.nodes;
+    let Some(table_id) = crate::replace::owning_table_id(g, rule) else {
+        return true;
+    };
+    let table = &g.char_tables[table_id.0 as usize];
+    let may_share = |a: &PatternNode, b: &PatternNode| nodes_may_share(g, table, a, b);
+    (1..nodes.len()).any(|shift| (0..nodes.len() - shift).all(|i| may_share(&nodes[i], &nodes[i + shift])))
+}
+
+/// Whether one segment may satisfy both nodes: by spelling when the grammar has no phonological features, else by compatible feature lanes.
+fn nodes_may_share(
+    g: &Grammar,
+    table: &pg_grammar::chardef::CharDefTable,
+    a: &PatternNode,
+    b: &PatternNode,
+) -> bool {
+    let boundary = |n: &PatternNode| {
+        matches!(n, PatternNode::CharDef(id) if table.get(*id).kind() == CharDefKind::Boundary)
+    };
+    if boundary(a) || boundary(b) {
+        return boundary(a) && boundary(b);
+    }
+    if g.phon_features.is_empty() {
+        let spellings = |n: &PatternNode| -> Option<HashSet<String>> {
+            let members: Vec<CharDefId> = match n {
+                PatternNode::CharDef(id) => vec![*id],
+                PatternNode::Context(c) => {
+                    match &g.natural_classes[c.nat_class.0 as usize].kind {
+                        pg_grammar::model::NaturalClassKind::Segments(m) => m.clone(),
+                        pg_grammar::model::NaturalClassKind::Feature(_) => return None,
+                    }
+                }
+                _ => return None,
+            };
+            Some(
+                members
+                    .iter()
+                    .flat_map(|id| table.get(*id).representations_nfd().iter().cloned())
+                    .collect(),
+            )
+        };
+        return match (spellings(a), spellings(b)) {
+            (Some(x), Some(y)) => x.intersection(&y).next().is_some(),
+            _ => true,
+        };
+    }
+    let lanes = |n: &PatternNode| {
+        let mut lanes = pg_rules::rewrite::node_full_lanes(g, table, n);
+        if let PatternNode::Context(context) = n {
+            for var in &context.vars {
+                lanes[var.feature.0 as usize] = g.phon_features.mask(var.feature);
+            }
+        }
+        lanes
+    };
+    lanes(a)
+        .iter()
+        .zip(lanes(b).iter())
+        .all(|(x, y)| *x == 0 || *y == 0 || x & y != 0)
 }
 
 /// Whether the site construction's one-node focus can be limited to the rows synthesis makes of each focus row.
@@ -71,7 +136,7 @@ pub(crate) fn is_pair_rule(g: &Grammar, rule: &RewriteRuleDef) -> bool {
         _ => false,
     };
     focus_is_segment
-        && !is_block_rule(rule)
+        && !is_block_rule(g, rule)
         && !rule.subrules.is_empty()
         && !has_quantified_target(rule)
         && rule.subrules.iter().all(|subrule| {
