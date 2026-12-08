@@ -106,11 +106,7 @@ fn tokens_of(analyzer: &CascadeAnalyzer, word: &str) -> Option<Vec<u32>> {
 enum Engine {
     Refused(String),
     /// Analyzer, screen over reduced layers (the answer), screen over raw layers (the differential).
-    Screen(
-        &'static CascadeAnalyzer,
-        Box<Screen<'static>>,
-        Box<Screen<'static>>,
-    ),
+    Screen(&'static CascadeAnalyzer, Box<Screen>, Box<Screen>),
 }
 
 fn engine(

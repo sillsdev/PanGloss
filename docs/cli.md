@@ -90,8 +90,8 @@ reference grammars. The compiled FST (`batch --engine=fst`, `batch --prefilter`,
 `fst-health`, `make-report`, `recipe-optimize`, `grammar-health --fst`) is quarantined behind the
 off-by-default `old-fst` cargo feature (ADR 0019). Default and release builds do not carry it: the
 flags and commands do not exist, and `--engine` accepts only `hc`. Build with
-`--features pg-cli/old-fst` to use it; it is not built or tested by CI. `pangloss screen` (the lazy
-cascade) is unaffected.
+`--features pg-cli/old-fst` to use it; it is not built or tested by CI. `pangloss screen` (the backward
+cascade screen) is unaffected.
 
 ## Generate a surface form
 

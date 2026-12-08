@@ -1,74 +1,51 @@
-//! A lazy, memoised yes/no screen over the edit-0 layer product (#651, #649; ADR 0017).
+//! A word-driven backward yes/no screen over the edit-0 layer product (#949, #651; ADR 0017).
 //!
 //! [`Screen`] answers "does the edit-0 product accept this word?" with no weights, tags, heap or
-//! graph. It is a subset construction built on demand: a DFA state is a sorted set of interned layer
-//! tuples `(q_0 .. q_L)`, closed under the moves that write no surface token. Tuple moves, DFA states
-//! and `(state, token)` transitions are memoised for the life of the grammar, not per word, so the
-//! cost of a wordform falls as the batch grows. A warm word is one table lookup per token.
+//! graph. For a word `w` it starts from `A = {w}` at the surface and pulls it up one layer at a time,
+//! `A <- pre_k(A) = { x : (x, y) in layer k, y in A }`, and each pre-image is reduced by an
+//! epsilon-free bisimulation quotient. The word is accepted iff the top layer (layer 0, a free input
+//! tape) can write some string of the final `A`.
 //!
 //! # Answers
 //!
 //! `Yes` and `No` are exact for the edit-0 product. Anything the screen cannot prove is
-//! `Undecided(reason)`, never `No`: a lazy (non-eager) layer, a layer with edit arcs, layers with
-//! different alphabets, a token outside the alphabet, and any state, tuple, byte or step cap. The caller
-//! keeps the existing unknown-character handling: characters are mapped to tokens before the screen
-//! sees them, and a token outside the alphabet is `Undecided`.
+//! `Undecided(reason)`, never `No`: a lazy layer, a layer with edit arcs, layers with different
+//! alphabets, a token outside the alphabet, and any state, step or byte cap. Reasons follow ADR 0017:
+//! `budget.*` for caps, `construct.*` for what the screen cannot model.
 //!
 //! # Proof sketch
 //!
-//! Moves. The tuple moves are the product's own: a chain starting at any layer `k` (layer 0 reads a
-//! free input tape, so any arc of layer 0 may start a chain; a layer `k > 0` starts one with an
-//! epsilon-input arc), each arc's output token feeding an arc of layer `k + 1` that reads it, until
-//! an arc writes nothing (the chain ends) or the bottom layer writes a surface token. Arcs with
-//! `edits != 0` are not taken. Weights and tags are dropped; they never influence which words are
-//! accepted.
+//! Composition is associative, so `w` is in the range of `L_0 . L_1 ... L_n` iff `range(L_0)` meets
+//! `pre_1(... pre_n({w}))`; each pre-image is built from the layer's own edit-0 arcs, as the product
+//! takes them. Reducing `A` never removes a string: epsilon removal keeps every path (a state is final
+//! when a final state is epsilon-reachable), trimming drops only states on no accepting path, and the
+//! quotient merges states of equal colour keeping the union of their arcs and finals, so even a colour
+//! collision only adds strings. The screen therefore answers `Yes` for every accepted word, and a `No`
+//! is the empty language, which no addition can make.
 //!
-//! Language. Let `M` be the edit-0 product as an NFA over the surface alphabet, with a move that
-//! writes no surface token an epsilon move. The DFA state reached from the start by a word `w` is the
-//! epsilon-closure of the set of tuples reachable in `M` by reading `w`; this is the standard subset
-//! construction, and each `(state, token)` entry is computed from the same moves the product uses.
-//! A state accepts when some tuple in it has every layer final, which is the product's accepting
-//! condition. Hence `Yes` iff `M` accepts `w`. The absorbing dead state is the empty set: reaching it
-//! means every real transition was exhausted, which is the only way `No` arises.
+//! # Identical layers
 //!
-//! Pruning (#649), word-independent. For a layer `k` and its state `s` let `can_read[k][s]` be true
-//! when some path of arcs from `s` consumes an input token, and `silent[k][s]` true when a final
-//! state is reachable from `s` through arcs that write nothing. Both are computed once per grammar
-//! over every arc of the layer, so each over-approximates what the edit-0 product can do. A tuple
-//! `q` is dropped when for some adjacent pair `(k-1, k)`:
-//! `!can_read[k][q_k] && !silent[k-1][q_{k-1}]`. Suppose `q` lay on an accepting path of `M`. Layer
-//! `k` never reads again from `q_k`, so no token layer `k-1` writes can be consumed: every later arc
-//! of layer `k-1` on that path writes nothing. Acceptance needs layer `k-1` final at the end, so a
-//! final state is reachable from `q_{k-1}` through arcs that write nothing, so `silent[k-1][q_{k-1}]`
-//! holds and the rule would not have fired. Contrapositive: a dropped tuple is on no accepting path,
-//! so dropping it cannot change the language. The rule only errs by keeping a dead tuple. A state id
-//! the tables do not know counts as live. `can_read` of layer 0 is never consulted (the pair is
-//! `(k-1, k)` with `k >= 1`).
+//! The copies of an unordered stratum are adjacent layers with equal tables. Over such a block the
+//! pre-image step is a deterministic function of the automaton, so the first automaton that repeats
+//! (a fixpoint, or a cycle of period `p`) fixes every later one: the remaining copies are skipped and
+//! the block's result is the stored automaton at the right phase. The automata seen in the block are
+//! compared by full equality (a hash only finds candidates), are kept for one word and dropped at its
+//! end, and are charged with the tables against `max_bytes`; passing it ends the word `Undecided`. Nothing carries
+//! across words.
 //!
-//! Caps. State, tuple and byte caps are charged before each allocation. A word that would pass one
-//! ends `Undecided` and the tables are flushed (everything is recomputable, so a flush is sound); the
-//! tables are also flushed at a word boundary once they pass half a cap, so a normal word starts with
-//! room. A step budget per word counts every arc visited while generating moves, so the transient
-//! chain vectors are bounded too; a word that spends it ends `Undecided("budget.screen-steps")`
-//! with the tables kept (no memo entry is written half done).
-//!
-//! Reasons follow ADR 0017: `budget.*` for caps and steps, `construct.*` for what the screen cannot
-//! model, and the probe's own `construct.unknown-character` for a token outside the alphabet.
-//!
-//! Tests: `tests` compares the screen with the product probe on random layer stacks with pruning on
-//! and off; two mutations (a pruning precondition dropped, a cap answering `No`) must each make that
-//! comparison fail.
+//! Tests: `tests` compares the screen with the product probe on random stacks with repeated blocks;
+//! each mutation there must turn that comparison red.
 
-use rustc_hash::{FxHashMap, FxHasher};
-use std::hash::Hasher;
+use std::hash::{Hash, Hasher};
 
-use super::layer::{Arc, Layer, LayerScratch, Token};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
+
+use super::layer::{Layer, LayerScratch, ReduceMutation, Token, TokenNfa};
 
 #[cfg(test)]
 mod tests;
 
-const UNSET: u32 = u32::MAX;
-const DEAD: u32 = 0;
+const EPS: u32 = u32::MAX;
 
 /// Why the screen could not decide a word. [`ScreenReason::code`] is the stable code for
 /// `undecided(reason)`.
@@ -78,20 +55,17 @@ pub enum ScreenReason {
     NoLayers,
     /// Layers disagree about the alphabet size.
     AlphabetMismatch,
-    /// A layer is not eager (a copy buffer interning per-word states): its states cannot be shared
-    /// across words.
+    /// A layer is not eager (a copy buffer interning per-word states).
     LazyLayer,
     /// A layer has arcs with edits; the screen is the edit-0 engine and refuses rather than guess.
     EditLayer,
     /// A token is not in the alphabet.
     TokenOutsideAlphabet,
-    /// More DFA states than `max_dstates`.
+    /// One pre-image had more than `max_states` states.
     StateCap,
-    /// More interned tuples than `max_tuples`.
-    TupleCap,
-    /// More table bytes than `max_bytes`.
+    /// The layer tables, or the automata one word keeps to find a repeat, passed `max_bytes`.
     ByteCap,
-    /// One word needed more than `max_steps` arc visits to build its transitions.
+    /// One word needed more than `max_steps` arc visits.
     StepCap,
 }
 
@@ -104,7 +78,6 @@ impl ScreenReason {
             ScreenReason::EditLayer => "construct.edit-layer",
             ScreenReason::TokenOutsideAlphabet => "construct.unknown-character",
             ScreenReason::StateCap => "budget.screen-states",
-            ScreenReason::TupleCap => "budget.screen-tuples",
             ScreenReason::ByteCap => "budget.screen-bytes",
             ScreenReason::StepCap => "budget.screen-steps",
         }
@@ -119,25 +92,23 @@ pub enum Screened {
     Undecided(ScreenReason),
 }
 
-/// Memory limits of one screen's memoised tables.
+/// Per-word limits of one screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScreenCaps {
-    pub max_dstates: usize,
-    pub max_tuples: usize,
-    /// Accounted bytes of the memoised tables: an estimate of the real allocation, charged before
-    /// it is made.
+    /// Most states one raw pre-image may have before it is reduced.
+    pub max_states: usize,
+    /// Accounted bytes of the layer tables plus the automata one word keeps to find a repeat in a block of identical layers.
     pub max_bytes: u64,
-    /// Arc visits one word may spend building new transitions (a warm word spends none).
+    /// Arc visits one word may spend.
     pub max_steps: u64,
 }
 
 impl Default for ScreenCaps {
     fn default() -> Self {
         ScreenCaps {
-            max_dstates: 1_000_000,
-            max_tuples: 4_000_000,
+            max_states: 200_000,
             max_bytes: 256 << 20,
-            max_steps: 20_000_000,
+            max_steps: 50_000_000,
         }
     }
 }
@@ -145,179 +116,290 @@ impl Default for ScreenCaps {
 /// Structured counters, read with [`Screen::stats`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScreenStats {
-    pub dstates: usize,
-    pub tuples: usize,
-    pub bytes: u64,
-    pub flushes: u64,
-    /// Tuples the word-independent pruning rule dropped (over the life of the screen).
-    pub pruned_tuples: u64,
+    /// Bytes of the layer tables read once per screen.
+    pub table_bytes: u64,
+    /// Pre-images computed.
+    pub preimages: u64,
+    /// Blocks of identical layers cut short by a repeated automaton.
+    pub cycle_skips: u64,
+    /// The largest reduced automaton, in states.
+    pub peak_states: usize,
+    /// Arc visits over every word.
+    pub steps: u64,
     pub yes: u64,
     pub no: u64,
     pub undecided: u64,
 }
 
-#[derive(Clone, Copy)]
-struct Overflow(ScreenReason);
-
-/// A mutation a test turns on to prove the gate can go red.
+/// A test turns one of these on to prove the comparison with the product can go red.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mutation {
-    /// Prune on `!can_read[k]` alone, dropping the `silent` precondition.
-    PruneIgnoresSilent,
+    /// A cycle skip lands one copy early.
+    CycleWrongPhase,
     /// A cap answers `No` instead of `Undecided`.
     CapAnswersNo,
-    /// Test `can_read` on the upper layer of the pair instead of the lower one.
-    PruneWrongLayer,
+    /// A reduction pass of [`TokenNfa::reduced`] goes wrong.
+    Reduce(ReduceMutation),
 }
 
-/// Interned slices: one copy in a flat pool, a hash-only index with collision chains.
-#[derive(Default)]
-struct Arena {
-    data: Vec<u32>,
-    off: Vec<u32>,
-    head: FxHashMap<u64, u32>,
-    next: Vec<u32>,
+/// One layer as explicit arcs grouped by output, read once through [`Layer`].
+#[derive(PartialEq, Eq, Hash)]
+struct Table {
+    start: u32,
+    finals: Vec<bool>,
+    /// Per state: arcs that write nothing, `(input or EPS, to)`.
+    eps_out: Vec<Vec<(u32, u32)>>,
+    /// Per state: `(output, input or EPS, to)`, sorted.
+    by_out: Vec<Vec<(u32, u32, u32)>>,
 }
 
-#[cfg(test)]
-thread_local! {
-    /// Test hooks: every hash equal, and a lookup that trusts the bucket head.
-    pub(crate) static FORCE_COLLISIONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    pub(crate) static FIND_HEAD_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-fn hash_of(s: &[u32]) -> u64 {
-    #[cfg(test)]
-    if FORCE_COLLISIONS.with(|c| c.get()) {
-        return 0;
+impl Table {
+    fn read(layer: &dyn Layer) -> Table {
+        let uni = layer.universe();
+        let mut scratch = LayerScratch::default();
+        let mut ids: FxHashMap<u32, u32> = FxHashMap::default();
+        let mut order: Vec<u32> = Vec::new();
+        let s0 = layer.start(&mut scratch);
+        ids.insert(s0, 0);
+        order.push(s0);
+        let mut t = Table {
+            start: 0,
+            finals: Vec::new(),
+            eps_out: Vec::new(),
+            by_out: Vec::new(),
+        };
+        let mut i = 0;
+        while i < order.len() {
+            let s = order[i];
+            i += 1;
+            let mut raw: Vec<(u32, Option<u32>, u32)> = Vec::new();
+            for input in std::iter::once(None).chain((0..uni).map(Some)) {
+                layer.arcs_from(&mut scratch, s, input, &mut |a| {
+                    if a.edits == 0 {
+                        raw.push((input.unwrap_or(EPS), a.output, a.to));
+                    }
+                });
+            }
+            let mut eps = Vec::new();
+            let mut outs = Vec::new();
+            for (inp, out, to) in raw {
+                let n = ids.len() as u32;
+                let to = *ids.entry(to).or_insert_with(|| {
+                    order.push(to);
+                    n
+                });
+                match out {
+                    None => eps.push((inp, to)),
+                    Some(o) => outs.push((o, inp, to)),
+                }
+            }
+            eps.sort_unstable();
+            eps.dedup();
+            outs.sort_unstable();
+            outs.dedup();
+            t.finals.push(layer.is_final(&scratch, s));
+            t.eps_out.push(eps);
+            t.by_out.push(outs);
+        }
+        t
     }
+
+    fn bytes(&self) -> u64 {
+        let arcs: usize = self.eps_out.iter().map(Vec::len).sum::<usize>() * 8
+            + self.by_out.iter().map(Vec::len).sum::<usize>() * 12;
+        (arcs + self.finals.len() * 49) as u64
+    }
+}
+
+/// Why one word stopped.
+type Stop = ScreenReason;
+
+/// `{ x : (x, y) in t, y in a }` as a trimmed NFA over `(layer state, a state)`.
+fn preimage(
+    t: &Table,
+    a: &TokenNfa,
+    caps: ScreenCaps,
+    steps: &mut u64,
+    fault: Option<ReduceMutation>,
+) -> Result<TokenNfa, Stop> {
+    if a.is_empty() {
+        return Ok(TokenNfa::empty());
+    }
+    let mut ids: FxHashMap<(u32, u32), u32> = FxHashMap::default();
+    let mut nodes: Vec<(u32, u32)> = vec![(t.start, 0)];
+    ids.insert((t.start, 0), 0);
+    let mut eps: Vec<Vec<u32>> = Vec::new();
+    let mut arcs: Vec<Vec<(u32, u32)>> = Vec::new();
+    let mut i = 0;
+    while i < nodes.len() {
+        if *steps > caps.max_steps {
+            return Err(ScreenReason::StepCap);
+        }
+        if nodes.len() > caps.max_states {
+            return Err(ScreenReason::StateCap);
+        }
+        let (q, s) = nodes[i];
+        i += 1;
+        let mut r: Vec<(u32, (u32, u32))> = Vec::new();
+        for &s2 in &a.eps[s as usize] {
+            r.push((EPS, (q, s2)));
+        }
+        for &(inp, to) in &t.eps_out[q as usize] {
+            r.push((inp, (to, s)));
+        }
+        let row = &t.by_out[q as usize];
+        for &(o, s2) in &a.arcs[s as usize] {
+            let lo = row.partition_point(|&(k, _, _)| k < o);
+            for &(k, inp, to) in &row[lo..] {
+                if k != o {
+                    break;
+                }
+                r.push((inp, (to, s2)));
+            }
+        }
+        *steps += r.len() as u64 + 1;
+        let mut ev = Vec::new();
+        let mut av = Vec::new();
+        for (inp, nn) in r {
+            let n = nodes.len() as u32;
+            let id = *ids.entry(nn).or_insert_with(|| {
+                nodes.push(nn);
+                n
+            });
+            if inp == EPS {
+                ev.push(id);
+            } else {
+                av.push((inp, id));
+            }
+        }
+        ev.sort_unstable();
+        ev.dedup();
+        av.sort_unstable();
+        av.dedup();
+        eps.push(ev);
+        arcs.push(av);
+    }
+    let finals: Vec<bool> = nodes
+        .iter()
+        .map(|&(q, s)| t.finals[q as usize] && a.finals[s as usize])
+        .collect();
+    let raw = TokenNfa { finals, eps, arcs };
+    let reduced = raw.reduced(steps, fault);
+    Ok(reduced)
+}
+
+fn key(a: &TokenNfa) -> u64 {
     let mut h = FxHasher::default();
-    h.write_usize(s.len());
-    for &x in s {
-        h.write_u32(x);
-    }
+    a.hash(&mut h);
     h.finish()
 }
 
-impl Arena {
-    fn clear(&mut self) {
-        *self = Arena::default();
+/// Whether the top layer (a free input tape) can write some string of the epsilon-free `a`.
+fn top_writes_into(t: &Table, a: &TokenNfa) -> bool {
+    if a.is_empty() {
+        return false;
     }
-
-    fn len(&self) -> usize {
-        self.off.len()
-    }
-
-    fn get(&self, i: u32) -> &[u32] {
-        let lo = self.off[i as usize] as usize;
-        let hi = self
-            .off
-            .get(i as usize + 1)
-            .map_or(self.data.len(), |&h| h as usize);
-        &self.data[lo..hi]
-    }
-
-    fn find(&self, s: &[u32]) -> Option<u32> {
-        let mut i = *self.head.get(&hash_of(s))?;
-        while i != UNSET {
-            #[cfg(test)]
-            if FIND_HEAD_ONLY.with(|c| c.get()) {
-                return Some(i);
-            }
-            if self.get(i) == s {
-                return Some(i);
-            }
-            i = self.next[i as usize];
+    let mut seen: FxHashSet<(u32, u32)> = FxHashSet::default();
+    let mut stack = vec![(t.start, 0u32)];
+    seen.insert((t.start, 0));
+    while let Some((q, s)) = stack.pop() {
+        if t.finals[q as usize] && a.finals[s as usize] {
+            return true;
         }
-        None
-    }
-
-    /// `None` when the pool would pass 32-bit offsets.
-    fn push(&mut self, s: &[u32]) -> Option<u32> {
-        if self.data.len() + s.len() >= u32::MAX as usize || self.off.len() >= UNSET as usize - 1 {
-            return None;
+        let mut next: Vec<(u32, u32)> = Vec::new();
+        for &(_, to) in &t.eps_out[q as usize] {
+            next.push((to, s));
         }
-        let id = self.off.len() as u32;
-        self.off.push(self.data.len() as u32);
-        self.data.extend_from_slice(s);
-        let prev = self.head.insert(hash_of(s), id).unwrap_or(UNSET);
-        self.next.push(prev);
-        Some(id)
+        let row = &t.by_out[q as usize];
+        for &(o, s2) in &a.arcs[s as usize] {
+            let lo = row.partition_point(|&(k, _, _)| k < o);
+            for &(k, _, to) in &row[lo..] {
+                if k != o {
+                    break;
+                }
+                next.push((to, s2));
+            }
+        }
+        for nn in next {
+            if seen.insert(nn) {
+                stack.push(nn);
+            }
+        }
     }
+    false
 }
 
-#[derive(Default)]
-struct Facts {
-    can_read: Vec<Vec<bool>>,
-    silent: Vec<Vec<bool>>,
-}
-
-type TokenMoves = Box<[(Token, u32)]>;
-type Move = (Vec<(usize, u32)>, Option<Token>);
-
-/// A lazy memoised DFA over the edit-0 product of `layers`. One per thread; reuse it across words.
-pub struct Screen<'a> {
-    layers: &'a [&'a dyn Layer],
-    l: usize,
+/// The backward screen over one layer stack. One per thread; it owns its tables and keeps nothing
+/// between words but counters.
+pub struct Screen {
+    tables: Vec<Table>,
+    /// Table index per layer: layers with equal tables share one.
+    ids: Vec<usize>,
     universe: usize,
     refusal: Option<ScreenReason>,
-    scr: Vec<LayerScratch>,
     caps: ScreenCaps,
-    prune: bool,
-    facts: Facts,
-    tuples: Arena,
-    tup_final: Vec<bool>,
-    eps_succ: Vec<Option<Box<[u32]>>>,
-    chr_succ: Vec<Option<TokenMoves>>,
-    dstates: Arena,
-    accepting: Vec<bool>,
-    rows: Vec<u32>,
-    start: u32,
-    bytes: u64,
-    steps: u64,
     stats: ScreenStats,
     #[cfg(test)]
     pub(crate) mutation: Option<Mutation>,
 }
 
-impl<'a> Screen<'a> {
-    pub fn new(layers: &'a [&'a dyn Layer], caps: ScreenCaps) -> Self {
-        let l = layers.len();
+impl Screen {
+    pub fn new(layers: &[&dyn Layer], caps: ScreenCaps) -> Self {
+        let universe = layers.first().map_or(0, |x| x.universe() as usize);
         let mut me = Screen {
-            layers,
-            l,
-            universe: layers.first().map_or(0, |x| x.universe() as usize),
-            refusal: None,
-            scr: (0..l).map(|_| LayerScratch::default()).collect(),
+            tables: Vec::new(),
+            ids: Vec::new(),
+            universe,
+            refusal: Self::admit(layers, universe),
             caps,
-            prune: true,
-            facts: Facts::default(),
-            tuples: Arena::default(),
-            tup_final: Vec::new(),
-            eps_succ: Vec::new(),
-            chr_succ: Vec::new(),
-            dstates: Arena::default(),
-            accepting: Vec::new(),
-            rows: Vec::new(),
-            start: UNSET,
-            bytes: 0,
-            steps: 0,
             stats: ScreenStats::default(),
             #[cfg(test)]
             mutation: None,
         };
-        me.refusal = me.admit();
         if me.refusal.is_none() {
-            me.analyse();
+            me.read(layers);
+            if me.stats.table_bytes > caps.max_bytes {
+                me.refusal = Some(ScreenReason::ByteCap);
+            }
         }
         me
     }
 
-    /// Turn the word-independent pruning off (it only shrinks states; answers do not change).
-    pub fn without_pruning(mut self) -> Self {
-        self.prune = false;
-        self
+    fn admit(layers: &[&dyn Layer], universe: usize) -> Option<ScreenReason> {
+        if layers.is_empty() {
+            return Some(ScreenReason::NoLayers);
+        }
+        if layers.iter().any(|x| x.universe() as usize != universe) {
+            return Some(ScreenReason::AlphabetMismatch);
+        }
+        if layers.iter().any(|x| !x.is_eager()) {
+            return Some(ScreenReason::LazyLayer);
+        }
+        if layers.iter().any(|x| x.has_edits()) {
+            return Some(ScreenReason::EditLayer);
+        }
+        None
+    }
+
+    fn read(&mut self, layers: &[&dyn Layer]) {
+        let mut by_key: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
+        for l in layers {
+            let t = Table::read(*l);
+            let mut h = FxHasher::default();
+            t.hash(&mut h);
+            let slot = by_key.entry(h.finish()).or_default();
+            let id = match slot.iter().copied().find(|&i| self.tables[i] == t) {
+                Some(i) => i,
+                None => {
+                    self.stats.table_bytes += t.bytes();
+                    self.tables.push(t);
+                    slot.push(self.tables.len() - 1);
+                    self.tables.len() - 1
+                }
+            };
+            self.ids.push(id);
+        }
     }
 
     /// Why every word is `Undecided`, if the layers are not supported.
@@ -326,384 +408,128 @@ impl<'a> Screen<'a> {
     }
 
     pub fn stats(&self) -> ScreenStats {
-        ScreenStats {
-            dstates: self.dstates.len(),
-            tuples: self.tuples.len(),
-            bytes: self.bytes,
-            ..self.stats
-        }
+        self.stats
     }
 
-    fn admit(&self) -> Option<ScreenReason> {
-        if self.l == 0 {
-            return Some(ScreenReason::NoLayers);
-        }
-        if self
-            .layers
-            .iter()
-            .any(|x| x.universe() as usize != self.universe)
-        {
-            return Some(ScreenReason::AlphabetMismatch);
-        }
-        if self.layers.iter().any(|x| !x.is_eager()) {
-            return Some(ScreenReason::LazyLayer);
-        }
-        if self.layers.iter().any(|x| x.has_edits()) {
-            return Some(ScreenReason::EditLayer);
-        }
-        None
-    }
-
-    /// Word-independent per-layer facts: `can_read[k][s]`, `silent[k][s]` (see the module docs).
-    fn analyse(&mut self) {
-        for k in 0..self.l {
-            let layer: &'a dyn Layer = self.layers[k];
-            let st0 = layer.start(&mut self.scr[k]);
-            let mut ids: FxHashMap<u32, usize> = FxHashMap::default();
-            let mut order = vec![st0];
-            ids.insert(st0, 0);
-            let mut direct = Vec::new();
-            let mut fin = Vec::new();
-            let mut edges: Vec<(usize, usize, bool)> = Vec::new();
-            let mut i = 0;
-            while i < order.len() {
-                let s = order[i];
-                let mut all: Vec<Arc<'a>> = Vec::new();
-                layer.arcs_free(&mut self.scr[k], s, &mut |a| all.push(a));
-                let mut eps_arcs = 0usize;
-                layer.arcs_from(&mut self.scr[k], s, None, &mut |_| eps_arcs += 1);
-                direct.push(all.len() > eps_arcs);
-                fin.push(layer.is_final(&self.scr[k], s));
-                for a in all {
-                    let n = *ids.entry(a.to).or_insert_with(|| {
-                        order.push(a.to);
-                        order.len() - 1
-                    });
-                    edges.push((i, n, a.output.is_none()));
-                }
-                i += 1;
-            }
-            edges.sort_unstable();
-            edges.dedup();
-            let n = order.len();
-            let mut rev_any: Vec<Vec<usize>> = vec![Vec::new(); n];
-            let mut rev_silent: Vec<Vec<usize>> = vec![Vec::new(); n];
-            for &(f, t, silent_out) in &edges {
-                rev_any[t].push(f);
-                if silent_out {
-                    rev_silent[t].push(f);
-                }
-            }
-            let spread = |mut mark: Vec<bool>, rev: &[Vec<usize>]| -> Vec<bool> {
-                let mut stack: Vec<usize> = (0..n).filter(|&i| mark[i]).collect();
-                while let Some(t) = stack.pop() {
-                    for &f in &rev[t] {
-                        if !mark[f] {
-                            mark[f] = true;
-                            stack.push(f);
-                        }
-                    }
-                }
-                mark
-            };
-            let rd = spread(direct, &rev_any);
-            let sl = spread(fin, &rev_silent);
-            let maxid = order.iter().copied().max().unwrap_or(0) as usize + 1;
-            let mut cr = vec![true; maxid];
-            let mut si = vec![true; maxid];
-            for (idx, &sid) in order.iter().enumerate() {
-                cr[sid as usize] = rd[idx];
-                si[sid as usize] = sl[idx];
-            }
-            self.facts.can_read.push(cr);
-            self.facts.silent.push(si);
-        }
-    }
-
-    fn dead(&self, q: &[u32]) -> bool {
-        if !self.prune {
-            return false;
-        }
-        #[cfg(test)]
-        let ignore_silent = self.mutation == Some(Mutation::PruneIgnoresSilent);
-        #[cfg(not(test))]
-        let ignore_silent = false;
-        #[cfg(test)]
-        let wrong_layer = self.mutation == Some(Mutation::PruneWrongLayer);
-        #[cfg(not(test))]
-        let wrong_layer = false;
-        (1..self.l).any(|k| {
-            let read_layer = if wrong_layer { k - 1 } else { k };
-            let cannot_read = !self.facts.can_read[read_layer]
-                .get(q[read_layer] as usize)
-                .copied()
-                .unwrap_or(true);
-            let cannot_finish_silently = !self.facts.silent[k - 1]
-                .get(q[k - 1] as usize)
-                .copied()
-                .unwrap_or(true);
-            cannot_read && (ignore_silent || cannot_finish_silently)
-        })
-    }
-
-    fn step_cost(&mut self, n: u64) -> Result<(), Overflow> {
-        self.steps = self.steps.saturating_add(n);
-        if self.steps > self.caps.max_steps {
-            return Err(Overflow(ScreenReason::StepCap));
-        }
-        Ok(())
-    }
-
-    fn charge(&mut self, n: u64) -> Result<(), Overflow> {
-        if self.bytes.saturating_add(n) > self.caps.max_bytes {
-            return Err(Overflow(ScreenReason::ByteCap));
-        }
-        self.bytes += n;
-        Ok(())
-    }
-
-    /// Drop every memoised table; the start state is rebuilt on the next word.
-    fn flush(&mut self) {
-        self.tuples.clear();
-        self.tup_final = Vec::new();
-        self.eps_succ = Vec::new();
-        self.chr_succ = Vec::new();
-        self.dstates.clear();
-        self.accepting = Vec::new();
-        self.rows = Vec::new();
-        self.bytes = 0;
-        self.start = UNSET;
-        self.stats.flushes += 1;
-    }
-
-    /// The dead state and the start state, if they fit the caps.
-    fn ensure_start(&mut self) -> Result<(), Overflow> {
-        if self.start != UNSET {
-            return Ok(());
-        }
-        self.new_dstate(&[])?; // DEAD = 0
-        let st: Vec<u32> = (0..self.l)
-            .map(|k| self.layers[k].start(&mut self.scr[k]))
-            .collect();
-        let t0 = self.intern_tuple(&st)?;
-        self.start = self.closure(vec![t0])?;
-        Ok(())
-    }
-
-    fn intern_tuple(&mut self, q: &[u32]) -> Result<u32, Overflow> {
-        if let Some(id) = self.tuples.find(q) {
-            return Ok(id);
-        }
-        if self.tuples.len() >= self.caps.max_tuples {
-            return Err(Overflow(ScreenReason::TupleCap));
-        }
-        self.charge(4 * self.l as u64 + 64)?;
-        let fin = (0..self.l).all(|k| self.layers[k].is_final(&self.scr[k], q[k]));
-        let id = self.tuples.push(q).ok_or(Overflow(ScreenReason::ByteCap))?;
-        self.tup_final.push(fin);
-        self.eps_succ.push(None);
-        self.chr_succ.push(None);
-        Ok(id)
-    }
-
-    fn follow(
-        &mut self,
-        q: &[u32],
-        l: usize,
-        arc: Arc<'a>,
-        changed: &mut Vec<(usize, u32)>,
-        out: &mut Vec<Move>,
-    ) -> Result<(), Overflow> {
-        self.step_cost(1)?;
-        if arc.edits != 0 {
-            return Ok(());
-        }
-        changed.push((l, arc.to));
-        match arc.output {
-            None => out.push((changed.clone(), None)),
-            Some(t) if l + 1 == self.l => out.push((changed.clone(), Some(t))),
-            Some(t) => {
-                let layer: &'a dyn Layer = self.layers[l + 1];
-                let mut next: Vec<Arc<'a>> = Vec::new();
-                layer.arcs_from(&mut self.scr[l + 1], q[l + 1], Some(t), &mut |a| {
-                    next.push(a)
-                });
-                for a in next {
-                    if let Err(e) = self.follow(q, l + 1, a, changed, out) {
-                        changed.pop();
-                        return Err(e);
-                    }
-                }
-            }
-        }
-        changed.pop();
-        Ok(())
-    }
-
-    fn moves(&mut self, q: &[u32]) -> Result<Vec<Move>, Overflow> {
-        let mut out = Vec::new();
-        for l in 0..self.l {
-            let layer: &'a dyn Layer = self.layers[l];
-            let mut first: Vec<Arc<'a>> = Vec::new();
-            if l == 0 {
-                layer.arcs_free(&mut self.scr[l], q[l], &mut |a| first.push(a));
-            } else {
-                layer.arcs_from(&mut self.scr[l], q[l], None, &mut |a| first.push(a));
-            }
-            for a in first {
-                let mut ch = Vec::new();
-                self.follow(q, l, a, &mut ch, &mut out)?;
-            }
-        }
-        Ok(out)
-    }
-
-    fn ensure_moves(&mut self, t: u32) -> Result<(), Overflow> {
-        if self.eps_succ[t as usize].is_some() {
-            return Ok(());
-        }
-        let q: Vec<u32> = self.tuples.get(t).to_vec();
-        let mv = self.moves(&q)?;
-        let mut eps = Vec::new();
-        let mut chr = Vec::new();
-        for (changed, tok) in mv {
-            let mut nq = q.clone();
-            for (ly, s) in changed {
-                nq[ly] = s;
-            }
-            if self.dead(&nq) {
-                self.stats.pruned_tuples += 1;
-                continue;
-            }
-            let id = self.intern_tuple(&nq)?;
-            match tok {
-                None => eps.push(id),
-                Some(c) => chr.push((c, id)),
-            }
-        }
-        eps.sort_unstable();
-        eps.dedup();
-        chr.sort_unstable();
-        chr.dedup();
-        self.charge(32 + 4 * eps.len() as u64 + 8 * chr.len() as u64)?;
-        self.eps_succ[t as usize] = Some(eps.into());
-        self.chr_succ[t as usize] = Some(chr.into());
-        Ok(())
-    }
-
-    fn closure(&mut self, mut set: Vec<u32>) -> Result<u32, Overflow> {
-        set.sort_unstable();
-        set.dedup();
-        let mut seen: rustc_hash::FxHashSet<u32> = set.iter().copied().collect();
-        let mut i = 0;
-        while i < set.len() {
-            let t = set[i];
-            i += 1;
-            self.ensure_moves(t)?;
-            let n = self.eps_succ[t as usize].as_ref().map_or(0, |s| s.len());
-            for j in 0..n {
-                let s = self.eps_succ[t as usize].as_ref().unwrap()[j];
-                if seen.insert(s) {
-                    set.push(s);
-                }
-            }
-        }
-        set.sort_unstable();
-        if let Some(d) = self.dstates.find(&set) {
-            return Ok(d);
-        }
-        self.new_dstate(&set)
-    }
-
-    fn new_dstate(&mut self, set: &[u32]) -> Result<u32, Overflow> {
-        if self.dstates.len() >= self.caps.max_dstates {
-            return Err(Overflow(ScreenReason::StateCap));
-        }
-        self.charge(4 * set.len() as u64 + 4 * self.universe as u64 + 64)?;
-        let acc = set.iter().any(|&t| self.tup_final[t as usize]);
-        let id = self
-            .dstates
-            .push(set)
-            .ok_or(Overflow(ScreenReason::ByteCap))?;
-        self.accepting.push(acc);
-        self.rows.extend(std::iter::repeat_n(UNSET, self.universe));
-        Ok(id)
-    }
-
-    fn step(&mut self, d: u32, c: Token) -> Result<u32, Overflow> {
-        let set: Vec<u32> = self.dstates.get(d).to_vec();
-        let mut v: Vec<u32> = Vec::new();
-        for &t in &set {
-            self.ensure_moves(t)?;
-            let cs = self.chr_succ[t as usize].as_ref().unwrap();
-            let lo = cs.partition_point(|&(k, _)| k < c);
-            for &(k, to) in &cs[lo..] {
-                if k != c {
-                    break;
-                }
-                v.push(to);
-            }
-        }
-        let n = if v.is_empty() { DEAD } else { self.closure(v)? };
-        self.rows[d as usize * self.universe + c as usize] = n;
-        Ok(n)
-    }
-
-    fn over_half_cap(&self) -> bool {
-        self.bytes > self.caps.max_bytes / 2
-            || self.dstates.len() > self.caps.max_dstates / 2
-            || self.tuples.len() > self.caps.max_tuples / 2
-    }
-
-    fn walk(&mut self, word: &[Token]) -> Result<bool, Overflow> {
-        self.ensure_start()?;
-        let mut s = self.start;
-        for &c in word {
-            if s == DEAD {
-                return Ok(false);
-            }
-            let n = self.rows[s as usize * self.universe + c as usize];
-            s = if n != UNSET { n } else { self.step(s, c)? };
-        }
-        Ok(self.accepting[s as usize])
-    }
-
-    /// Does the edit-0 product accept `word`? `Undecided` whenever that cannot be proved.
     pub fn screen(&mut self, word: &[Token]) -> Screened {
-        let answer = self.screen_inner(word);
-        match answer {
-            Screened::Yes => self.stats.yes += 1,
-            Screened::No => self.stats.no += 1,
-            Screened::Undecided(_) => self.stats.undecided += 1,
-        }
-        answer
-    }
-
-    fn screen_inner(&mut self, word: &[Token]) -> Screened {
         if let Some(r) = self.refusal {
+            self.stats.undecided += 1;
             return Screened::Undecided(r);
         }
-        if word.iter().any(|&c| c as usize >= self.universe) {
+        if word.iter().any(|&t| t as usize >= self.universe) {
+            self.stats.undecided += 1;
             return Screened::Undecided(ScreenReason::TokenOutsideAlphabet);
         }
-        if self.over_half_cap() {
-            self.flush();
-        }
-        self.steps = 0;
-        match self.walk(word) {
-            Ok(true) => Screened::Yes,
-            Ok(false) => Screened::No,
-            Err(Overflow(reason)) => {
-                // a step overrun leaves consistent tables; a memory overrun frees them
-                if reason != ScreenReason::StepCap {
-                    self.flush();
-                }
+        let mut steps = 0u64;
+        let out = self.run(word, &mut steps);
+        self.stats.steps += steps;
+        match out {
+            Ok(true) => {
+                self.stats.yes += 1;
+                Screened::Yes
+            }
+            Ok(false) => {
+                self.stats.no += 1;
+                Screened::No
+            }
+            Err(r) => {
                 #[cfg(test)]
                 if self.mutation == Some(Mutation::CapAnswersNo) {
+                    self.stats.no += 1;
                     return Screened::No;
                 }
-                Screened::Undecided(reason)
+                self.stats.undecided += 1;
+                Screened::Undecided(r)
             }
         }
+    }
+
+    fn run(&mut self, word: &[Token], steps: &mut u64) -> Result<bool, Stop> {
+        let mut a = TokenNfa::word(word);
+        let mut k = self.ids.len() - 1;
+        while k >= 1 {
+            let id = self.ids[k];
+            let mut len = 1;
+            while k > len && self.ids[k - len] == id {
+                len += 1;
+            }
+            a = self.block(id, a, len, steps)?;
+            if a.is_empty() {
+                return Ok(false);
+            }
+            k -= len;
+        }
+        Ok(top_writes_into(&self.tables[self.ids[0]], &a))
+    }
+
+    fn step(&mut self, id: usize, a: &TokenNfa, steps: &mut u64) -> Result<TokenNfa, Stop> {
+        #[cfg(test)]
+        let fault = match self.mutation {
+            Some(Mutation::Reduce(m)) => Some(m),
+            _ => None,
+        };
+        #[cfg(not(test))]
+        let fault = None;
+        let next = preimage(&self.tables[id], a, self.caps, steps, fault)?;
+        if *steps > self.caps.max_steps {
+            return Err(ScreenReason::StepCap);
+        }
+        self.stats.preimages += 1;
+        self.stats.peak_states = self.stats.peak_states.max(next.states());
+        Ok(next)
+    }
+
+    /// `len` layers of table `id` applied to `a`, cut short at the first repeated automaton.
+    fn block(
+        &mut self,
+        id: usize,
+        a: TokenNfa,
+        len: usize,
+        steps: &mut u64,
+    ) -> Result<TokenNfa, Stop> {
+        if len == 1 {
+            return self.step(id, &a, steps);
+        }
+        let mut bytes = self.stats.table_bytes + a.bytes();
+        let mut index: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
+        index.entry(key(&a)).or_default().push(0);
+        let mut seen: Vec<TokenNfa> = vec![a];
+        loop {
+            let t = seen.len();
+            let next = self.step(id, &seen[t - 1], steps)?;
+            if next.is_empty() || t == len {
+                return Ok(next);
+            }
+            let h = key(&next);
+            if let Some(i) = index
+                .get(&h)
+                .and_then(|v| v.iter().copied().find(|&i| seen[i] == next))
+            {
+                // seen[i] repeats at step t, so the automaton after `len` steps is seen[i + (len - i) % p].
+                let p = t - i;
+                #[allow(unused_mut)]
+                let mut phase = (len - i) % p;
+                #[cfg(test)]
+                if self.mutation == Some(Mutation::CycleWrongPhase) {
+                    phase = (phase + p - 1) % p;
+                }
+                self.stats.cycle_skips += 1;
+                return Ok(seen.swap_remove(i + phase));
+            }
+            bytes += next.bytes();
+            if bytes > self.caps.max_bytes {
+                return Err(ScreenReason::ByteCap);
+            }
+            index.entry(h).or_default().push(t);
+            seen.push(next);
+        }
+    }
+}
+
+#[cfg(test)]
+impl Screen {
+    pub(crate) fn with_mutation(mut self, m: Mutation) -> Self {
+        self.mutation = Some(m);
+        self
     }
 }

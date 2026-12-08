@@ -109,12 +109,12 @@ impl Default for QueryCaps {
 }
 
 /// The running screens of one query.
-pub struct QueryScreen<'a> {
-    screens: Vec<Screen<'a>>,
+pub struct QueryScreen {
+    screens: Vec<Screen>,
     refused: Option<QueryReason>,
 }
 
-impl QueryScreen<'_> {
+impl QueryScreen {
     /// Does some derivation of the word use a member? Any screen answering `Maybe` wins, then any `Undecided`.
     pub fn answer(&mut self, word: &[Token]) -> QueryAnswer {
         if let Some(reason) = self.refused {
@@ -139,11 +139,11 @@ impl QueryScreen<'_> {
         let mut sum = ScreenStats::default();
         for s in &self.screens {
             let t = s.stats();
-            sum.dstates += t.dstates;
-            sum.tuples += t.tuples;
-            sum.bytes += t.bytes;
-            sum.flushes += t.flushes;
-            sum.pruned_tuples += t.pruned_tuples;
+            sum.table_bytes += t.table_bytes;
+            sum.preimages += t.preimages;
+            sum.cycle_skips += t.cycle_skips;
+            sum.peak_states = sum.peak_states.max(t.peak_states);
+            sum.steps += t.steps;
         }
         sum
     }
@@ -167,7 +167,7 @@ pub fn with_query_screen<R>(
     layers: &[NfaLayer],
     spec: &MarkSpec,
     caps: QueryCaps,
-    f: impl FnOnce(&mut QueryScreen<'_>) -> R,
+    f: impl FnOnce(&mut QueryScreen) -> R,
 ) -> R {
     with_query_screen_fault(layers, spec, caps, MarkFault::None, f)
 }
@@ -179,7 +179,7 @@ pub fn with_query_screen_fault<R>(
     spec: &MarkSpec,
     caps: QueryCaps,
     fault: MarkFault,
-    f: impl FnOnce(&mut QueryScreen<'_>) -> R,
+    f: impl FnOnce(&mut QueryScreen) -> R,
 ) -> R {
     let tag = |t: Tag| spec.tag_marks(t);
     let mut meter = BuildMeter::default_limits();
@@ -230,10 +230,10 @@ pub fn with_query_screen_fault<R>(
         .collect();
     let reduced: Vec<ScreenLayers<'_>> = sources
         .iter()
-        .map(|stack| ScreenLayers::build(stack, caps.reduce))
+        .map(|stack| ScreenLayers::build_per_layer(stack, caps.reduce))
         .collect();
     let stacks: Vec<Vec<&dyn Layer>> = reduced.iter().map(ScreenLayers::refs).collect();
-    let screens: Vec<Screen<'_>> = stacks.iter().map(|s| Screen::new(s, screen_caps)).collect();
+    let screens: Vec<Screen> = stacks.iter().map(|s| Screen::new(s, screen_caps)).collect();
     let mut qs = QueryScreen { screens, refused };
     f(&mut qs)
 }

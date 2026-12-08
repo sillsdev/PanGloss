@@ -1,0 +1,3 @@
+- `pangloss screen` and `screen --query` now answer each wordform by a backward pre-image screen with per-wordform cycle detection over identical layers, replacing the forward product screen (#949)
+  - A grammar with an unordered stratum of many copies decides far more wordforms, in milliseconds; `no` is still never a wordform HermitCrab parses, and a cap gives `undecided`.
+  - Summary counters change (experimental): `budgets.screen` is `maxStates`, `maxBytes`, `maxSteps`; `screen` is `tableBytes`, `preimages`, `cycleSkips`, `peakStates`, `steps`. The `budget.screen-tuples` reason is gone.

@@ -4,7 +4,6 @@
 //! existing module. The read-out ([`readout`]) consumes the product's [`TrimmedGraph`] directly.
 
 pub mod analyzer;
-pub mod backward;
 pub mod budget;
 pub mod layer;
 pub mod product;
