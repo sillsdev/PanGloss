@@ -5,6 +5,24 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.23
+
+Released 2026-12-08.
+
+### Parse results may change
+
+- A grammar built from a FieldWorks project now computes each simultaneous phonological subrule's self-opaquing flag as `load` and HermitCrab do; before, a feature-changing simultaneous rule whose environment contradicts its output was treated as not self-opaquing, so its analysis stopped after one un-application pass and could miss a root behind a chain of changed segments (#970)
+
+### Changes
+
+- `pangloss screen` and `screen --query` now answer each wordform by a backward pre-image screen with per-wordform cycle detection over identical layers, replacing the forward product screen (#949)
+  - A grammar with an unordered stratum of many copies decides far more wordforms, in milliseconds; `no` is still never a wordform HermitCrab parses, and a cap gives `undecided`.
+  - Summary counters change (experimental): `budgets.screen` is `maxStates`, `maxBytes`, `maxSteps`; `screen` is `tableBytes`, `preimages`, `cycleSkips`, `peakStates`, `steps`. The `budget.screen-tuples` reason is gone.
+  - Breaking surface change: the `budget.screen-tuples` reason is removed, and `budget.screen-states` now bounds the states of one pre-image automaton, not a DFA.
+- One owned session now loads the grammar for `pangloss serve`, the C ABI and the browser grammar, so each reports the same `grammarId` for the same grammar and one named engine configuration (`cli`, `native_abi`, `browser`) sets each adapter's caps (#960)
+  - C ABI: a service no longer has to be freed before its grammar handle (a compatible loosening; do not free a service while a call on it is in flight), and `ready.limits` and `configHash` now include the per-word memory ceiling, so a host's cached `configHash` changes once
+  - Browser: `PanGlossGrammar` has read-only `grammarId` and `configHash` getters
+
 ## 0.39.22
 
 Released 2026-12-08.
