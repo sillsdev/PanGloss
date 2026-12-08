@@ -15,3 +15,5 @@ mod measured_import_parity;
 mod metathesis_import;
 #[path = "../real_projects.rs"]
 mod real_projects;
+#[path = "../ws_snapshot_digest.rs"]
+mod ws_snapshot_digest;

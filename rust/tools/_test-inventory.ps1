@@ -407,6 +407,7 @@ function Get-TestSourceCrateSpecs {
             'measured_import_parity.rs'
             'metathesis_import.rs'
             'real_projects.rs'
+            'ws_snapshot_digest.rs'
         )
     }
     @{
