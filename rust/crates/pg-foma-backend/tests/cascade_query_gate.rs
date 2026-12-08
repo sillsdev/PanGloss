@@ -114,7 +114,7 @@ struct Truth {
 
 struct Corpus {
     seed: u64,
-    grammar: &'static Grammar,
+    grammar: &'static std::sync::Arc<Grammar>,
     layers: CascadeLayers,
     /// Complete words HC parsed (or rejected) with their tokens.
     words: Vec<(String, Vec<Token>, Truth)>,
@@ -500,7 +500,8 @@ fn corpora() -> &'static Vec<Corpus> {
             let Ok(grammar) = hc::load(&generated) else {
                 continue;
             };
-            let grammar: &'static Grammar = Box::leak(Box::new(grammar));
+            let grammar: &'static std::sync::Arc<Grammar> =
+                Box::leak(Box::new(std::sync::Arc::new(grammar)));
             if !check_all(grammar, generated.supplied_roots).is_empty() {
                 continue;
             }
@@ -989,6 +990,7 @@ fn deletion_tally(fault: MarkFault) -> DeletionTally {
                 tally.load_skipped += 1;
                 continue;
             };
+            let after = std::sync::Arc::new(after);
             let after_morpher = hc::morpher(&after, &generated.morpher);
             let mut words: BTreeSet<String> = c.words.iter().map(|w| w.0.clone()).collect();
             words.extend(hc::generated_words(&after_morpher, &after, &after_gen, 40));
@@ -1097,7 +1099,8 @@ fn conformance_phon_tally(fault: MarkFault, only: Option<&str>) -> ConformanceTa
         if listed.morpher.guess_roots == Some(true) {
             continue;
         }
-        let grammar: &'static Grammar = Box::leak(Box::new(loaded));
+        let grammar: &'static std::sync::Arc<Grammar> =
+            Box::leak(Box::new(std::sync::Arc::new(loaded)));
         if !check_all(grammar, false).is_empty() {
             continue;
         }
@@ -1110,7 +1113,7 @@ fn conformance_phon_tally(fault: MarkFault, only: Option<&str>) -> ConformanceTa
             continue;
         }
         layered += 1;
-        let morpher = pg_parse::Morpher::new(grammar, 2_000_000)
+        let morpher = pg_parse::Morpher::new(grammar.clone(), 2_000_000)
             .with_word_timeout(Some(std::time::Duration::from_secs(2)));
         let words: Vec<(String, Vec<Token>, Truth)> = listed
             .words
@@ -1266,7 +1269,9 @@ fn lane_measurement() {
         return;
     };
     let xml = std::fs::read_to_string(grammar_path).unwrap();
-    let grammar: &'static Grammar = Box::leak(Box::new(pg_grammar::load(&xml).unwrap()));
+    let grammar: &'static std::sync::Arc<Grammar> = Box::leak(Box::new(std::sync::Arc::new(
+        pg_grammar::load(&xml).unwrap(),
+    )));
     let mut meter = BuildMeter::default_limits();
     let (layers, _) = build_cascade(grammar, false, &mut meter).unwrap();
     let words: Vec<String> = std::fs::read_to_string(words_path)
@@ -1279,7 +1284,7 @@ fn lane_measurement() {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let morpher = pg_parse::Morpher::new(grammar, 20_000_000)
+    let morpher = pg_parse::Morpher::new(grammar.clone(), 20_000_000)
         .with_word_timeout(Some(std::time::Duration::from_secs(120)));
     let started = std::time::Instant::now();
     let mut corpus: Vec<(String, Vec<Token>, Option<Truth>)> = Vec::new();

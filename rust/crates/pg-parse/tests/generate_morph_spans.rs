@@ -31,9 +31,9 @@ fn seed_of(g: &Grammar, signature: &str) -> Option<(LexEntryId, Vec<GenMorpheme>
     Some((root?, others))
 }
 
-fn generate(g: &Grammar, signature: &str) -> Option<TracedGenerateOutcome> {
+fn generate(g: &std::sync::Arc<Grammar>, signature: &str) -> Option<TracedGenerateOutcome> {
     let (root, others) = seed_of(g, signature)?;
-    let morpher = Morpher::new(g, usize::MAX);
+    let morpher = Morpher::new(std::sync::Arc::clone(g), usize::MAX);
     Some(morpher.generate_words_traced(
         root,
         &others,
@@ -67,7 +67,7 @@ struct Case {
 impl Case {
     fn of(fixture: (&str, &str), word: &str, signature: &str) -> Case {
         let fixture = require_fixture(fixture.0, fixture.1);
-        let g = fixture.load_grammar();
+        let g = std::sync::Arc::new(fixture.load_grammar());
         let outcome =
             generate(&g, signature).unwrap_or_else(|| panic!("{signature} is not a plain seed"));
         let mut found = Vec::new();
@@ -490,7 +490,7 @@ fn spans_tile_the_surface_on_every_fixture_with_expected_surfaces() {
         if yaml.skip_in_generic_replay().is_some() {
             continue;
         }
-        let g = fixture.load_grammar();
+        let g = std::sync::Arc::new(fixture.load_grammar());
         for entry in &yaml.words {
             for parse in entry.parses.iter().filter(|p| !p.guess) {
                 let Some(outcome) = generate(&g, &parse.signature) else {
@@ -539,9 +539,9 @@ fn spans_tile_the_surface_on_every_fixture_with_expected_surfaces() {
 #[test]
 fn spans_are_only_computed_for_a_traced_generation() {
     let fixture = require_fixture("edge-cases", "infix-interdigitation");
-    let g = fixture.load_grammar();
+    let g = std::sync::Arc::new(fixture.load_grammar());
     let (root, others) = seed_of(&g, "KTB+PFV|kpfotab").unwrap();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let limits = |trace: bool| TracedGenerateLimits {
         work_limit: 200_000,
         timeout: None,

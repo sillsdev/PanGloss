@@ -299,7 +299,7 @@ fn invalid_parser_work_index_refuses_stats_record() {
     fs::write(&path, xml).unwrap();
     let (grammar, _) = crate::load_grammar(path.to_str().unwrap()).unwrap();
     let identities = StatsIdentityCatalog::new(&grammar);
-    let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
+    let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
     let outcome = pg_parse::BatchWordOutcome {
         outcome: morpher.parse_word_opts(&word, &pg_parse::ParseOptions::default()),
         elapsed: std::time::Duration::ZERO,
@@ -336,7 +336,7 @@ fn object_work_above_the_word_total_warns_instead_of_panicking() {
     fs::write(&path, xml).unwrap();
     let (grammar, _) = crate::load_grammar(path.to_str().unwrap()).unwrap();
     let identities = StatsIdentityCatalog::new(&grammar);
-    let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
+    let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
     let outcome = pg_parse::BatchWordOutcome {
         outcome: morpher.parse_word_opts(&word, &pg_parse::ParseOptions::default()),
         elapsed: std::time::Duration::ZERO,
@@ -369,7 +369,7 @@ fn a_gate_row_without_an_owner_is_skipped_and_counted() {
     fs::write(&path, xml).unwrap();
     let (grammar, _) = crate::load_grammar(path.to_str().unwrap()).unwrap();
     let identities = StatsIdentityCatalog::new(&grammar);
-    let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
+    let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
     let outcome = pg_parse::BatchWordOutcome {
         outcome: morpher.parse_word_opts(&word, &pg_parse::ParseOptions::default()),
         elapsed: std::time::Duration::ZERO,
@@ -1168,7 +1168,7 @@ fn batch_stats_preserves_legacy_cache_and_tsv_across_thread_counts_and_options()
     let legacy_grammar_path = &legacy_args[0];
     let legacy_cache_path = dir_legacy.join("legacy.sqlite3");
     let (grammar, _warnings) = crate::load_grammar(legacy_grammar_path).expect("load grammar");
-    let morpher = pg_parse::Morpher::new(&grammar, work_cap.as_morpher_cap())
+    let morpher = pg_parse::Morpher::new(grammar.clone(), work_cap.as_morpher_cap())
         .with_word_timeout(timeout_ms.map(Duration::from_millis))
         .with_always_enforce_final_templates(true);
     let opts = pg_parse::ParseOptions::default().with_guess_root(true);
@@ -1502,7 +1502,7 @@ fn run_batch_stats_hc_second_run_on_fully_cached_words_reports_zero_prune_counte
     let cache_path_str = cache_path.to_str().unwrap().to_string();
 
     let (grammar, _warnings) = crate::load_grammar(&grammar_path_str).expect("load grammar");
-    let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
+    let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
     let opts = pg_parse::ParseOptions::default();
     let words = vec![word];
 
@@ -3891,9 +3891,9 @@ fn gate_stats_observe_real_exclusions_and_preserve_parse_results() {
                 "id=\"e1\" ruleFeatures=\"exception-tag\" partOfSpeech",
             );
         }
-        let grammar = pg_grammar::load(&xml).unwrap();
+        let g = std::sync::Arc::new(pg_grammar::load(&xml).unwrap());
         for replay in [false, true] {
-            let morpher = pg_parse::Morpher::new(&grammar, usize::MAX).with_lookup_replay(replay);
+            let morpher = pg_parse::Morpher::new(g.clone(), usize::MAX).with_lookup_replay(replay);
             let opts = pg_parse::ParseOptions::default();
             let baseline = morpher.parse_word_opts("as", &opts);
             let (outcome, _, _, gates) = morpher.parse_word_with_gate_stats("as", &opts);
@@ -4001,8 +4001,8 @@ fn gate_stats_cover_stem_name_and_phonological_exception_checks() {
     let mut seen = std::collections::BTreeSet::new();
     for name in ["stem-name-restricted-root-allomorph", "mpr-gated-exception"] {
         let fixture = pg_conformance_fixtures::require_fixture("edge-cases", name);
-        let grammar = pg_grammar::load(&fixture.load_grammar_xml()).unwrap();
-        let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
+        let grammar = std::sync::Arc::new(pg_grammar::load(&fixture.load_grammar_xml()).unwrap());
+        let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
         for word in fixture
             .load_words_yaml()
             .words
@@ -4053,8 +4053,8 @@ fn gate_probe_grammar() -> String {
 }
 
 fn gate_probe_replay(xml: &str, word: &str, compact: bool, packed: bool) -> Vec<Value> {
-    let grammar = pg_grammar::load(xml).unwrap();
-    let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(pg_grammar::load(xml).unwrap());
+    let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
     let opts = pg_parse::ParseOptions::default();
     let baseline = morpher.parse_word_opts(word, &opts);
     let (observed, _, _, _) = morpher.parse_word_with_gate_stats(word, &opts);

@@ -1,7 +1,5 @@
 //! Production evaluator for backend plans.
 
-use crate::analyzer::FomaProposer;
-use crate::backend::backend_for;
 use crate::backend_accuracy::{AccuracyCounters, AccuracyVerdict, CandidateAccuracy};
 use crate::backend_optimizer::{
     Certification, CorpusCompletenessEvidence, CorpusExclusion, OracleEligibilityConfig, Score,
@@ -18,9 +16,11 @@ use crate::parity::{
     ParitySide,
 };
 use crate::tags::Candidate;
+use crate::{analyzer::FomaProposer, backend::backend_for};
 use pg_grammar::model::Grammar;
 use pg_parse::WordAnalysis;
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// What the ground-truth oracle concluded about ONE corpus occurrence: deliberately no `TimedOut`/`MemoryCapped` variant, since a wall-clock outcome is unreproducible under load and can mask a real work-cap exhaustion, so both become whole-run `OraclePreparationFault`s instead of per-word exclusions.
@@ -141,7 +141,7 @@ impl PreparedCorpus {
     /// Returns `Err` — aborting the whole run — if the wall-clock liveness net or the declared
     /// memory ceiling trips. Neither can produce a row.
     pub fn prepare(
-        grammar: &Grammar,
+        grammar: &Arc<Grammar>,
         words: &[String],
         budget: RuntimeBudget,
     ) -> Result<Self, OraclePreparationFault> {
@@ -149,7 +149,7 @@ impl PreparedCorpus {
         let cap = budget.resolved_oracle_work_cap();
         let net = budget.resolved_oracle_liveness_net();
         let ceiling = budget.resolved_oracle_memory_ceiling();
-        let morpher = pg_parse::Morpher::new(grammar, cap).with_word_timeout(Some(net));
+        let morpher = pg_parse::Morpher::new(Arc::clone(grammar), cap).with_word_timeout(Some(net));
         let mut sampler = RssSampler::new();
         let mut records = Vec::with_capacity(words.len());
         for (requested_ordinal, word) in words.iter().enumerate() {
@@ -262,7 +262,7 @@ pub struct RunEvaluationCache {
 
 impl RunEvaluationCache {
     pub fn prepare(
-        grammar: &Grammar,
+        grammar: &Arc<Grammar>,
         words: &[String],
         budget: RuntimeBudget,
     ) -> Result<Self, OraclePreparationFault> {
@@ -1332,7 +1332,7 @@ fn build_failed_evaluated(
 
 /// `EmissionStrategy::TunedSurfaceProbed`: the default compilation of this grammar, through `FomaProposer::new` (emit -> lexc -> foma compile).
 pub(crate) fn evaluate_via_tuned_emit_mode<const OBSERVE: bool>(
-    grammar: &Grammar,
+    grammar: &Arc<Grammar>,
     words: &[String],
     expected: &[(String, Vec<WordAnalysis>)],
     budget: RuntimeBudget,
@@ -1391,7 +1391,7 @@ pub(crate) fn evaluate_via_tuned_emit_mode<const OBSERVE: bool>(
 /// `crate::enumerate::LoweredCandidate::role`, carried by the candidate it is a fact about. See
 /// `crate::enumerate::CandidateRole` for the two measured failures those shapes produced.
 pub fn evaluate_plans(
-    grammar: &Grammar,
+    grammar: &Arc<Grammar>,
     plans: &[LoweredCandidate],
     words: &[String],
     budget: RuntimeBudget,
@@ -1405,7 +1405,7 @@ pub fn evaluate_plans(
 /// `evaluate_plans` against a caller-owned run cache, so one optimizer run shares a single prepared
 /// oracle.
 pub fn evaluate_plans_with_cache(
-    grammar: &Grammar,
+    grammar: &Arc<Grammar>,
     plans: &[LoweredCandidate],
     words: &[String],
     budget: RuntimeBudget,
@@ -1420,7 +1420,7 @@ pub fn evaluate_plans_with_cache(
 /// confirmed-analysis, and final-candidate evidence for equivalence gates.
 #[doc(hidden)]
 pub fn evaluate_plans_observed_with_cache(
-    grammar: &Grammar,
+    grammar: &Arc<Grammar>,
     plans: &[LoweredCandidate],
     words: &[String],
     budget: RuntimeBudget,
@@ -1440,7 +1440,7 @@ pub fn evaluate_plans_observed_with_cache(
 /// Per-candidate inputs to `crate::backend::Backend::evaluate_for_corpus`: the run-invariant
 /// grammar, corpus and budget pieces every backend reads.
 pub struct CorpusEvalContext<'g> {
-    pub grammar: &'g Grammar,
+    pub grammar: &'g Arc<Grammar>,
     pub words: &'g [String],
     pub expected: &'g [(String, Vec<WordAnalysis>)],
     pub budget: RuntimeBudget,
@@ -1448,7 +1448,7 @@ pub struct CorpusEvalContext<'g> {
 }
 
 fn evaluate_plans_with_cache_mode<const OBSERVE: bool>(
-    grammar: &Grammar,
+    grammar: &Arc<Grammar>,
     plans: &[LoweredCandidate],
     words: &[String],
     budget: RuntimeBudget,
@@ -1548,7 +1548,7 @@ fn evaluate_plans_with_cache_mode<const OBSERVE: bool>(
 /// `PreparedCorpus` exists to prevent, and it is no more acceptable for a cheap verdict than for
 /// an expensive one.
 pub fn assess_accuracy_with_cache(
-    grammar: &Grammar,
+    grammar: &Arc<Grammar>,
     plans: &[LoweredCandidate],
     words: &[String],
     budget: RuntimeBudget,
@@ -1616,7 +1616,7 @@ pub fn assess_accuracy_with_cache(
 /// Realizes one candidate into the proposer the accuracy check will propose from — the same network the certification path measures, by construction. Dispatches through `crate::backend::Backend::realize_accuracy_proposer`.
 fn realize_accuracy_proposer(
     candidate: &LoweredCandidate,
-    grammar: &Grammar,
+    grammar: &Arc<Grammar>,
 ) -> Result<(EmissionStrategy, FomaProposer), (EmissionStrategy, String)> {
     let backend = backend_for(candidate.adapter);
     backend
@@ -1626,8 +1626,8 @@ fn realize_accuracy_proposer(
 }
 
 /// `crate::backend::LexcMainline`'s own proposer realization, called through `crate::backend::Backend::realize_accuracy_proposer`.
-pub(crate) fn realize_tuned_surface_proposer(grammar: &Grammar) -> Result<FomaProposer, String> {
-    crate::analyzer::compile_proposer(grammar)
+pub(crate) fn realize_tuned_surface_proposer(g: &Arc<Grammar>) -> Result<FomaProposer, String> {
+    crate::analyzer::compile_proposer(g)
         .map_err(|e| format!("tuned emit path failed to build: {e}"))
 }
 

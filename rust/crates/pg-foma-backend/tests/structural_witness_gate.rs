@@ -29,7 +29,7 @@ fn passing_ids_from_structurally_matching_fixtures(
         }
         structurally_matching_fixtures += 1;
 
-        let morpher = Morpher::new(&grammar, usize::MAX);
+        let morpher = Morpher::new(std::sync::Arc::new(grammar), usize::MAX);
         for w in &words_yaml.words {
             if !w.adapter_visible() {
                 continue; // self-check-only (guess:true parse), PROTOCOL.md section 3
@@ -156,8 +156,10 @@ fn the_hand_identified_witness_fixture_for_each_construct_still_qualifies() {
             .unwrap_or_else(|| panic!("named witness fixture {name:?} was not discovered at all"));
 
         let xml = f.load_grammar_xml();
-        let grammar = pg_grammar::load(&xml)
-            .unwrap_or_else(|e| panic!("{}: failed to load grammar.xml: {e}", f.label()));
+        let grammar = std::sync::Arc::new(
+            pg_grammar::load(&xml)
+                .unwrap_or_else(|e| panic!("{}: failed to load grammar.xml: {e}", f.label())),
+        );
         assert!(
             predicate(&grammar),
             "{}: expected this fixture's grammar to structurally exhibit a {shape_label}",
@@ -170,7 +172,7 @@ fn the_hand_identified_witness_fixture_for_each_construct_still_qualifies() {
             "{}: this named witness fixture must be generic-replay-eligible",
             f.label()
         );
-        let morpher = Morpher::new(&grammar, usize::MAX);
+        let morpher = Morpher::new(grammar.clone(), usize::MAX);
         let mut tags_it_while_passing = false;
         for w in &words_yaml.words {
             if !w.adapter_visible() || w.expect_skip {

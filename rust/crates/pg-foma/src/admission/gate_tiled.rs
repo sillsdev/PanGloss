@@ -36,7 +36,7 @@ impl TiledDecision {
 
 /// Decides the tiled stage on the sample: the warm-up words, whose admitted rules are read here, and the calibration words.
 pub(super) fn tiled_stage(
-    ctx: &Ctx<'_, '_>,
+    ctx: &Ctx<'_>,
     admission: &RuleAdmission,
     (words, outcomes): (&[String], &[(usize, ParseOutcome)]),
     (cal, projected_plain): (&Calibration, u64),

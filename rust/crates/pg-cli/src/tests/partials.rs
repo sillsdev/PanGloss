@@ -38,8 +38,8 @@ fn no_root_and_root_gate_report_the_actual_rejector_without_affecting_parses_or_
             "allomorph:0",
         ),
     ] {
-        let g = pg_grammar::load(&xml).unwrap();
-        let m = Morpher::new(&g, usize::MAX);
+        let g = std::sync::Arc::new(pg_grammar::load(&xml).unwrap());
+        let m = Morpher::new(g.clone(), usize::MAX);
         let off = m.parse_word(word);
         let on = m.parse_word_opts(word, &ParseOptions::default().with_partials(3));
         assert!(on.analyses.is_empty());
@@ -50,7 +50,7 @@ fn no_root_and_root_gate_report_the_actual_rejector_without_affecting_parses_or_
         assert_eq!(on.partials[0].residue, word);
         assert!(on.partials[0].morpheme_ids.is_empty());
         assert!(off.partials.is_empty());
-        let bounded = Morpher::new(&g, off.work_steps);
+        let bounded = Morpher::new(g.clone(), off.work_steps);
         let bounded_off = bounded.parse_word(word);
         let bounded_on = bounded.parse_word_opts(word, &ParseOptions::default().with_partials(3));
         assert_eq!(bounded_off.capped, off.capped);
@@ -66,8 +66,8 @@ fn stripped_affix_ids_and_residue_survive_lookup_and_affix_gate_rejections() {
     let gated = base.replace("<NaturalClasses>", "<StemNames><StemName id=\"sn\"><Name>S</Name><Regions><Region partOfSpeech=\"posV\" /></Regions></StemName></StemNames><NaturalClasses>")
         .replace("<MorphologicalRule id=\"mrD0\"", "<MorphologicalRule requiredStemName=\"sn\" id=\"mrD0\"");
     for (xml, word, kind) in [(&base, "kakd", "no-root"), (&gated, "kadd", "affix-gate")] {
-        let g = pg_grammar::load(xml).unwrap();
-        let m = Morpher::new(&g, usize::MAX);
+        let g = std::sync::Arc::new(pg_grammar::load(xml).unwrap());
+        let m = Morpher::new(g.clone(), usize::MAX);
         let off = m.parse_word(word);
         let on = m.parse_word_opts(word, &ParseOptions::default().with_partials(3));
         assert_eq!(off.structured, on.structured);
@@ -106,8 +106,8 @@ fn batch_partials_column_is_opt_in_in_both_thread_modes_and_guesses_suppress_it(
         }
     }
     let f = pg_conformance_fixtures::require_fixture("edge-cases", "guesser-pattern-root-fallback");
-    let g = pg_grammar::load(&f.load_grammar_xml()).unwrap();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(pg_grammar::load(&f.load_grammar_xml()).unwrap());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let off = m.parse_word_opts("gagd", &ParseOptions::default().with_guess_root(true));
     let on = m.parse_word_opts(
         "gagd",
@@ -123,8 +123,8 @@ fn batch_partials_column_is_opt_in_in_both_thread_modes_and_guesses_suppress_it(
 
 #[test]
 fn default_writer_remains_byte_identical_with_fixed_elapsed() {
-    let g = pg_grammar::load(MINI_GRAMMAR_XML).unwrap();
-    let outcome = Morpher::new(&g, usize::MAX)
+    let g = std::sync::Arc::new(pg_grammar::load(MINI_GRAMMAR_XML).unwrap());
+    let outcome = Morpher::new(g.clone(), usize::MAX)
         .parse_word_opts("tat", &ParseOptions::default().with_partials(3));
     assert!(!outcome.partials.is_empty());
     for guess in [false, true] {
@@ -162,9 +162,9 @@ fn default_writer_remains_byte_identical_with_fixed_elapsed() {
 
 #[test]
 fn partials_preserve_cap_and_segmentation_stops() {
-    let g = pg_grammar::load(&homophonous_suffix_grammar_xml(3)).unwrap();
+    let g = std::sync::Arc::new(pg_grammar::load(&homophonous_suffix_grammar_xml(3)).unwrap());
     for cap in [1, 500] {
-        let m = Morpher::new(&g, cap);
+        let m = Morpher::new(g.clone(), cap);
         for word in ["kadddd", "zzz"] {
             let off = m.parse_word(word);
             for k in 1..=3 {

@@ -28,7 +28,8 @@ fn shared_template_unconstrained_suffix_preserves_every_identity_in_both_orders(
         if reversed {
             grammar.strata[0].templates.reverse();
         }
-        let morpher = Morpher::new(&grammar, usize::MAX);
+        let grammar = std::sync::Arc::new(grammar);
+        let morpher = Morpher::new(grammar.clone(), usize::MAX);
         let label = format!("{} reversed={reversed}", fixture.label());
         assert_eq!(assert_matches_oracle(&label, &words, &morpher), 10);
     }

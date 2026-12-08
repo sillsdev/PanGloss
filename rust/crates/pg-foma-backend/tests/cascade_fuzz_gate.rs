@@ -49,7 +49,9 @@ fn the_generator_can_draw_every_character_kind_and_the_grammar_loads() {
     };
     let generated = generate(&plan);
     assert_eq!(generated.kinds.len(), CharKind::ALL.len());
-    let grammar = hc::load(&generated).unwrap_or_else(|e| panic!("{e}\n{}", generated.xml));
+    let grammar = std::sync::Arc::new(
+        hc::load(&generated).unwrap_or_else(|e| panic!("{e}\n{}", generated.xml)),
+    );
     let morpher = hc::morpher(&grammar, &generated.morpher);
     let words = hc::generated_words(&morpher, &grammar, &generated, 400);
     assert!(words.len() > 20, "only {} words", words.len());

@@ -288,7 +288,7 @@ impl SelectedBackendBuild {
     /// This method does not call either backend compiler.
     pub fn into_analyzer<'g>(
         self,
-        grammar: &'g Grammar,
+        grammar: &'g std::sync::Arc<Grammar>,
     ) -> Result<FomaAnalyzer<'g>, CompletedBuildError> {
         let expected_grammar_identity = grammar_identity(grammar);
         if self.evidence().grammar_identity != expected_grammar_identity {
@@ -451,7 +451,7 @@ impl std::error::Error for CompletedBuildError {}
 /// about a result that really was built, never a claim that the backend could not build it. On a
 /// refusal the payload is dropped inside this function and no fingerprint of it escapes.
 pub fn compile_completed_backend(
-    grammar: &Grammar,
+    grammar: &std::sync::Arc<Grammar>,
     requested_strategy: EmissionStrategy,
     request: &CompileAttempt,
 ) -> Result<CompletedBackendBuild, CompletedBuildError> {
@@ -477,7 +477,7 @@ pub fn compile_completed_backend(
 
 /// The backend-specific compile with no admission decision attached; private so the worker's finite execution envelope stays the only outside way to run it. Dispatches through `crate::backend::Backend`, the sole owner of which of the three per-arm bodies below runs for a given `requested_strategy`.
 fn compile_completed_backend_for_measurement(
-    grammar: &Grammar,
+    grammar: &std::sync::Arc<Grammar>,
     selection: &crate::backend_selection::BackendSelection,
     requested_strategy: EmissionStrategy,
     request: &CompileAttempt,
@@ -488,7 +488,7 @@ fn compile_completed_backend_for_measurement(
 
 /// `TunedSurfaceProbed`'s own measurement compile, called through `crate::backend::Backend::compile_for_measurement`.
 pub(crate) fn compile_tuned_surface_for_measurement(
-    grammar: &Grammar,
+    grammar: &std::sync::Arc<Grammar>,
     request: &CompileAttempt,
 ) -> Result<CompletedBackendBuild, CompletedBuildError> {
     let requested_strategy = EmissionStrategy::TunedSurfaceProbed;

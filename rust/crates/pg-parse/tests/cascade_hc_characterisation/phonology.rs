@@ -6,7 +6,7 @@ use pg_parse::surface::to_plain_string;
 use pg_rules::shape_feat::segment_with_features;
 
 /// Apply rewrite rule `rule` (index into `g.prules`) forward to `word`; `None` when it does not apply.
-pub fn rewrite_forward(g: &Grammar, rule: usize, word: &str) -> Option<String> {
+pub fn rewrite_forward(g: &std::sync::Arc<Grammar>, rule: usize, word: &str) -> Option<String> {
     let PhonRuleDef::Rewrite(def) = &g.prules[rule] else {
         panic!("not a rewrite rule")
     };
@@ -17,7 +17,7 @@ pub fn rewrite_forward(g: &Grammar, rule: usize, word: &str) -> Option<String> {
 }
 
 /// Apply metathesis rule `rule` forward to `word`.
-pub fn metathesis_forward(g: &Grammar, rule: usize, word: &str) -> Option<String> {
+pub fn metathesis_forward(g: &std::sync::Arc<Grammar>, rule: usize, word: &str) -> Option<String> {
     let PhonRuleDef::Metathesis(def) = &g.prules[rule] else {
         panic!("not a metathesis rule")
     };
@@ -274,7 +274,7 @@ fn test_23_feature_class_modify_cd_set_holds_every_unifying_char_def() {
 }
 
 /// The review r3 grammar of TEST 20: voice, nasal, place; a segment-list class `{p, n}` whose image no member unifies with.
-pub fn r31_grammar() -> Grammar {
+pub fn r31_grammar() -> std::sync::Arc<Grammar> {
     let features = r#"<SymbolicFeature id="voc"><Name>voc</Name><Symbols><Symbol id="vocP">+</Symbol><Symbol id="vocM">-</Symbol></Symbols></SymbolicFeature><SymbolicFeature id="vc"><Name>vc</Name><Symbols><Symbol id="vcP">+</Symbol><Symbol id="vcM">-</Symbol></Symbols></SymbolicFeature><SymbolicFeature id="nas"><Name>nas</Name><Symbols><Symbol id="nasP">+</Symbol><Symbol id="nasM">-</Symbol></Symbols></SymbolicFeature><SymbolicFeature id="pl"><Name>pl</Name><Symbols><Symbol id="plL">lab</Symbol><Symbol id="plC">cor</Symbol><Symbol id="plV">vel</Symbol></Symbols></SymbolicFeature>"#;
     let mut lang = featured(
         features,
@@ -349,7 +349,7 @@ fn test_20_r31_grammar_word_aa() {
 }
 
 /// The review r5 grammar: voice, rules D, E, R, S; root `ape`.
-pub fn r5_grammar() -> Grammar {
+pub fn r5_grammar() -> std::sync::Arc<Grammar> {
     let features = r#"<SymbolicFeature id="voc"><Name>voc</Name><Symbols><Symbol id="vocP">+</Symbol><Symbol id="vocM">-</Symbol></Symbols></SymbolicFeature><SymbolicFeature id="vc"><Name>vc</Name><Symbols><Symbol id="vcP">+</Symbol><Symbol id="vcM">-</Symbol></Symbols></SymbolicFeature>"#;
     let mut lang = featured(
         features,

@@ -38,12 +38,12 @@ pub(super) struct ResolvedSequence {
 
 pub(super) struct Searcher<'a> {
     g: &'a Grammar,
-    morpher: &'a Morpher<'a>,
+    morpher: &'a Morpher,
     owners: Vec<Option<MorphemeOwner>>,
 }
 
 impl<'a> Searcher<'a> {
-    pub(super) fn new(g: &'a Grammar, morpher: &'a Morpher<'a>) -> Self {
+    pub(super) fn new(g: &'a Grammar, morpher: &'a Morpher) -> Self {
         Self {
             g,
             morpher,
@@ -1469,6 +1469,7 @@ mod tests {
     use pg_rules::trace::TraceSink;
     use pg_rules::word::MorphRecord;
     use pg_shape::ShapeBuilder;
+    use std::sync::Arc;
 
     fn word() -> Word {
         Word::new(ShapeBuilder::new().finish(), StratumId(0))
@@ -1520,7 +1521,7 @@ mod tests {
 
     /// A word whose morph order is the root entry `eSal` then the suffix rule `mrSufK`.
     struct Rig {
-        g: Grammar,
+        g: std::sync::Arc<Grammar>,
         word: Word,
         pins: Vec<Pin>,
         suffix: AllomorphId,
@@ -1548,7 +1549,7 @@ mod tests {
             },
         ];
         Rig {
-            g,
+            g: Arc::new(g),
             word,
             pins,
             suffix,
@@ -1559,7 +1560,7 @@ mod tests {
     #[test]
     fn a_failed_allomorph_without_evidence_is_placed_by_its_slot() {
         let r = rig();
-        let morpher = Morpher::new(&r.g, 1_000_000);
+        let morpher = Morpher::new(r.g.clone(), 1_000_000);
         let searcher = Searcher::new(&r.g, &morpher);
         let sink = TreeTraceSink::with_failure_context();
         let node = failed_node(
@@ -1583,7 +1584,7 @@ mod tests {
     #[test]
     fn a_failure_that_cannot_be_placed_hides_a_failure_that_can() {
         let r = rig();
-        let morpher = Morpher::new(&r.g, 1_000_000);
+        let morpher = Morpher::new(r.g.clone(), 1_000_000);
         let searcher = Searcher::new(&r.g, &morpher);
         let sink = TreeTraceSink::with_failure_context();
         let unplaced = failed_node(
@@ -1627,8 +1628,8 @@ mod tests {
             keys_by_infl_type: false,
         });
         g.morphemes[sal].source_msa_guid = Some("22222222-2222-2222-2222-222222222222".into());
-        let morpher = Morpher::new(&g, 5_000_000);
-        let report = why_not(&g, &morpher, &request("salk", &["eSal", "mrSufK"])).unwrap();
+        let morpher = Morpher::new(Arc::new(g), 5_000_000);
+        let report = why_not(&morpher, &request("salk", &["eSal", "mrSufK"])).unwrap();
         let WhyNotOutcome::Rejected(f) = &report.results[0].outcome else {
             panic!("{:?}", report.results[0].outcome)
         };
@@ -1641,7 +1642,7 @@ mod tests {
             guid.msa_guid.as_deref(),
             Some("22222222-2222-2222-2222-222222222222")
         );
-        let ok = why_not(&g, &morpher, &request("salt", &["eSal", "mrSufT"])).unwrap();
+        let ok = why_not(&morpher, &request("salt", &["eSal", "mrSufT"])).unwrap();
         let WhyNotOutcome::Accepted(a) = &ok.results[0].outcome else {
             panic!("{:?}", ok.results[0].outcome)
         };
@@ -1652,9 +1653,8 @@ mod tests {
 
     #[test]
     fn a_hand_written_grammar_has_no_guids_and_says_nothing_instead() {
-        let g = load("why-not-environments.xml");
-        let morpher = Morpher::new(&g, 5_000_000);
-        let report = why_not(&g, &morpher, &request("salk", &["eSal", "mrSufK"])).unwrap();
+        let morpher = Morpher::new(Arc::new(load("why-not-environments.xml")), 5_000_000);
+        let report = why_not(&morpher, &request("salk", &["eSal", "mrSufK"])).unwrap();
         let WhyNotOutcome::Rejected(f) = &report.results[0].outcome else {
             panic!()
         };
@@ -1664,9 +1664,8 @@ mod tests {
 
     #[test]
     fn plain_names_a_morpheme_by_its_id_and_morpheme_id_text() {
-        let g = load("why-not-environments.xml");
-        let morpher = Morpher::new(&g, 5_000_000);
-        let report = why_not(&g, &morpher, &request("salk", &["eSal", "mrSufK"])).unwrap();
+        let morpher = Morpher::new(Arc::new(load("why-not-environments.xml")), 5_000_000);
+        let report = why_not(&morpher, &request("salk", &["eSal", "mrSufK"])).unwrap();
         let WhyNotOutcome::Rejected(f) = &report.results[0].outcome else {
             panic!()
         };
@@ -1678,8 +1677,8 @@ mod tests {
         let mut g = load("why-not-environments.xml");
         let sal = g.entries[entry(&g, "eSal")].morpheme.0 as usize;
         g.morphemes[sal].gloss = Some("say \"hi\" \\".into());
-        let morpher = Morpher::new(&g, 5_000_000);
-        let report = why_not(&g, &morpher, &request("salk", &["eSal", "mrSufK"])).unwrap();
+        let morpher = Morpher::new(Arc::new(g), 5_000_000);
+        let report = why_not(&morpher, &request("salk", &["eSal", "mrSufK"])).unwrap();
         let WhyNotOutcome::Rejected(f) = &report.results[0].outcome else {
             panic!()
         };
@@ -1694,8 +1693,8 @@ mod tests {
         g.morphemes[m.0 as usize].gloss = gloss.map(str::to_string);
         g.allomorph_sources[a.0 as usize].form_texts =
             forms.iter().map(|f| f.map(str::to_string)).collect();
-        let morpher = Morpher::new(&g, 5_000_000);
-        Searcher::new(&g, &morpher).label_with(m, Some(a))
+        let morpher = Morpher::new(Arc::new(g), 5_000_000);
+        Searcher::new(morpher.grammar(), &morpher).label_with(m, Some(a))
     }
 
     #[test]

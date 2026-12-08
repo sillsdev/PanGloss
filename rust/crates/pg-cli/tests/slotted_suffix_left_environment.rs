@@ -182,7 +182,7 @@ fn parses(morpher: &Morpher, word: &str) -> bool {
 fn check(slotted: bool, extra_letters: u32) {
     let snapshot = snapshot(slotted, extra_letters);
     let (grammar, _) = pg_grammar::compile_project(&snapshot).expect("fixture compiles");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let morpher = Morpher::new(std::sync::Arc::new(grammar), usize::MAX);
     assert!(parses(&morpher, "kuma"), "bare vowel stem");
     assert!(parses(&morpher, "kumahun"), "hun after a vowel");
     assert!(
@@ -227,7 +227,8 @@ fn analysis_outputs(morpher: &Morpher, rule: u32, word: &str) -> u64 {
 fn check_analysis_literal(extra_letters: u32) {
     let snapshot = snapshot(false, extra_letters);
     let (grammar, _) = pg_grammar::compile_project(&snapshot).expect("fixture compiles");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(grammar);
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let rule = suffix_rule(&grammar);
     assert!(parses(&morpher, "kamun"), "kam + un");
     assert!(
@@ -255,7 +256,8 @@ fn analysis_suffix_literal_matches_only_itself_on_a_large_letter_inventory() {
 #[test]
 fn wide_featureless_suffix_requires_both_literal_segments() {
     let (grammar, _) = pg_grammar::compile_project(&snapshot(false, 80)).unwrap();
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(grammar);
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let rule = suffix_rule(&grammar);
     assert!(analysis_outputs(&morpher, rule, "kamun") > 0);
     for word in ["kamum", "kaman"] {

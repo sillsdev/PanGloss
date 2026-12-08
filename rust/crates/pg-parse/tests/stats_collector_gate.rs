@@ -21,7 +21,8 @@ fn alpha_environment_work_is_attributed_to_its_lexical_entry() {
     g.entries[0].allomorphs[0]
         .environments
         .push(EnvironmentDef::new(false, None, Some(pattern)));
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(g);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let (outcome, rows) = morpher.parse_word_with_stats("bg", &ParseOptions::default());
     assert!(!outcome.analyses.is_empty());
     assert!(
@@ -42,7 +43,7 @@ fn alpha_environment_work_is_attributed_to_its_lexical_entry() {
 fn parser_work_categories_cover_real_reservations_without_changing_totals() {
     let mut seen = [false; 3];
     for (g, cases) in fixture_cases() {
-        let morpher = Morpher::new(&g, usize::MAX);
+        let morpher = Morpher::new(g.clone(), usize::MAX);
         for case in cases {
             let opts = ParseOptions::default();
             let off = morpher.parse_word_opts(case.word, &opts);
@@ -107,13 +108,13 @@ struct Case {
 }
 
 /// The two fixtures this gate replays, each with its own word list.
-fn fixture_cases() -> Vec<(pg_grammar_model::model::Grammar, Vec<Case>)> {
+fn fixture_cases() -> Vec<(std::sync::Arc<pg_grammar_model::model::Grammar>, Vec<Case>)> {
     let austronesian = require_fixture("languages", "metathesis-phase-isolation");
     let truncate = require_fixture("edge-cases", "truncate-morphotactic");
 
     vec![
         (
-            pg_grammar::load(&austronesian.load_grammar_xml()).unwrap(),
+            std::sync::Arc::new(pg_grammar::load(&austronesian.load_grammar_xml()).unwrap()),
             vec![
                 Case {
                     label: "sumulat",
@@ -138,7 +139,7 @@ fn fixture_cases() -> Vec<(pg_grammar_model::model::Grammar, Vec<Case>)> {
             ],
         ),
         (
-            pg_grammar::load(&truncate.load_grammar_xml()).unwrap(),
+            std::sync::Arc::new(pg_grammar::load(&truncate.load_grammar_xml()).unwrap()),
             vec![Case {
                 label: "gas",
                 word: "gas",
@@ -156,7 +157,7 @@ fn synthesis_direction_rows_are_nonzero_for_words_that_parse() {
     let mut total_synth_allomorph_work: u64 = 0;
     let mut total_synth_allomorph_ns: u64 = 0;
     for (g, cases) in fixture_cases() {
-        let morpher = Morpher::new(&g, usize::MAX);
+        let morpher = Morpher::new(g.clone(), usize::MAX);
         for case in &cases {
             let (outcome, rows) =
                 morpher.parse_word_with_stats(case.word, &ParseOptions::default());
@@ -229,7 +230,7 @@ fn traced_stats_time_phon_rules_in_both_directions_and_root_lookups() {
 
     for _ in 0..8 {
         for (g, cases) in fixture_cases() {
-            let morpher = Morpher::new(&g, usize::MAX);
+            let morpher = Morpher::new(g.clone(), usize::MAX);
             for case in &cases {
                 let trace = TreeTraceSink::new();
                 let started = std::time::Instant::now();
@@ -319,7 +320,7 @@ fn traced_stats_time_phon_rules_in_both_directions_and_root_lookups() {
 #[test]
 fn stats_collection_does_not_change_the_parse_outcome() {
     for (g, cases) in fixture_cases() {
-        let morpher = Morpher::new(&g, usize::MAX);
+        let morpher = Morpher::new(g.clone(), usize::MAX);
         for case in &cases {
             let opts = ParseOptions::default();
             let off = morpher.parse_word_opts(case.word, &opts);
@@ -369,7 +370,7 @@ fn stats_collection_does_not_change_the_parse_outcome() {
 #[test]
 fn repeated_runs_produce_identical_rows() {
     for (g, cases) in fixture_cases() {
-        let morpher = Morpher::new(&g, usize::MAX);
+        let morpher = Morpher::new(g.clone(), usize::MAX);
         for case in &cases {
             let opts = ParseOptions::default();
             let (_o1, rows1) = morpher.parse_word_with_stats(case.word, &opts);
@@ -390,7 +391,7 @@ fn repeated_runs_produce_identical_rows() {
 #[test]
 fn rows_are_identical_across_concurrent_threads() {
     for (g, cases) in fixture_cases() {
-        let morpher = Morpher::new(&g, usize::MAX);
+        let morpher = Morpher::new(g.clone(), usize::MAX);
         for case in &cases {
             let opts = ParseOptions::default();
             let (_baseline_outcome, baseline_raw) = morpher.parse_word_with_stats(case.word, &opts);
@@ -444,7 +445,7 @@ fn assert_same_trace(
 #[test]
 fn traced_stats_run_matches_separate_trace_and_stats_runs() {
     let (g, cases) = fixture_cases().into_iter().next().expect("fixture cases");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let case = cases.first().expect("at least one fixture case");
     let opts = ParseOptions::default();
 
@@ -498,8 +499,14 @@ const Z_SUFFIX_MRULE: &str = r#"
 /// `no_root` fires on the mrZ rule's own candidate only when its peeled root is missing lexically.
 #[test]
 fn no_root_fires_only_when_lexical_lookup_finds_nothing() {
-    let g = csharp_port_common::build_grammar("", "", Z_SUFFIX_MRULE, "mrZ", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(csharp_port_common::build_grammar(
+        "",
+        "",
+        Z_SUFFIX_MRULE,
+        "mrZ",
+        "",
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
 
     // "dat" (entry 9) + "z" peels back to a real root: the mrZ rule's own candidate must record no no_root.
     let (clean, clean_rows) = m.parse_word_with_stats("datz", &ParseOptions::default());
@@ -546,8 +553,15 @@ fn surface_mismatch_stays_zero_for_a_sibling_allomorph_the_search_did_not_match(
         <MorphemeId>SM</MorphemeId>
       </LexicalEntry>
     "#;
-    let g = csharp_port_common::build_grammar_w5("", "", "", "", "", extra_lexicon);
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(csharp_port_common::build_grammar_w5(
+        "",
+        "",
+        "",
+        "",
+        "",
+        extra_lexicon,
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
 
     let (outcome, rows) = m.parse_word_with_stats("bu", &ParseOptions::default());
     assert!(
@@ -568,8 +582,8 @@ fn surface_mismatch_stays_zero_for_a_sibling_allomorph_the_search_did_not_match(
 /// `uses` is non-zero for the root entry behind a surviving analysis, and zero for a word with none.
 #[test]
 fn uses_is_nonzero_for_a_surviving_analysis_and_zero_for_a_word_with_no_analyses() {
-    let g = csharp_port_common::build_grammar("", "", "", "", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(csharp_port_common::build_grammar("", "", "", "", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
 
     let (clean, clean_rows) = m.parse_word_with_stats("dat", &ParseOptions::default());
     assert!(!clean.analyses.is_empty(), "dat must parse via entry 9");
@@ -603,7 +617,7 @@ fn phonological_rule_uses_commit_only_for_surviving_analyses() {
         .iter()
         .position(|rule| matches!(rule, PhonRuleDef::Rewrite(rule) if rule.xml_id == "prNonContig"))
         .expect("fixture must define prNonContig") as u32;
-    let m = Morpher::new(&g, usize::MAX);
+    let m = Morpher::new(g.clone(), usize::MAX);
 
     let (accepted, accepted_rows) = m.parse_word_with_stats("katibɯd", &ParseOptions::default());
     assert!(
@@ -653,8 +667,8 @@ fn phonological_rule_uses_commit_only_for_surviving_analyses() {
 /// A bare-root candidate (no rule ever applies) that fails lexical lookup must not drop `no_root`.
 #[test]
 fn no_root_survives_a_bare_root_candidate_with_no_rule_applied() {
-    let g = csharp_port_common::build_grammar("", "", "", "", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(csharp_port_common::build_grammar("", "", "", "", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
 
     let (dead, rows) = m.parse_word_with_stats("zzzzz", &ParseOptions::default());
     assert!(
@@ -680,8 +694,8 @@ fn no_root_survives_a_bare_root_candidate_with_no_rule_applied() {
 /// A real root-index lookup records nonzero raw work rather than a confident zero.
 #[test]
 fn root_index_work_is_nonzero_for_a_real_lookup() {
-    let g = csharp_port_common::build_grammar("", "", "", "", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(csharp_port_common::build_grammar("", "", "", "", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
     let (outcome, rows) = m.parse_word_with_stats("dat", &ParseOptions::default());
     assert!(!outcome.analyses.is_empty(), "dat must parse via entry 9");
     let root_index_work: u64 = rows
@@ -725,8 +739,8 @@ fn guesser_attempts_and_work_are_nonzero_when_the_guess_branch_fires() {
   </Language>
 </HermitCrabInput>
 "#;
-    let g = pg_grammar::load(XML).expect("guesser fixture grammar must load");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(pg_grammar::load(XML).expect("guesser fixture grammar must load"));
+    let m = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default().with_guess_root(true);
     let (outcome, rows) = m.parse_word_with_stats("gag", &opts);
     assert!(outcome.guessed, "the guess branch must have fired");
@@ -757,10 +771,10 @@ fn guesser_attempts_and_work_are_nonzero_when_the_guess_branch_fires() {
 /// The overlay's own counters must likewise be observed nonzero from a real supplied-root match.
 #[test]
 fn overlay_attempts_and_work_are_nonzero_when_a_supplied_root_matches() {
-    let g = pg_grammar::load(
+    let g = std::sync::Arc::new(pg_grammar::load(
         r#"<HermitCrabInput><Language><Name>T</Name><PartsOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech></PartsOfSpeech><CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions><SegmentDefinition id="b"><Representations><Representation>b</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><Strata><Stratum characterDefinitionTable="t"><Name>S</Name><LexicalEntries /></Stratum></Strata></Language></HermitCrabInput>"#,
     )
-    .expect("overlay fixture grammar must load");
+    .expect("overlay fixture grammar must load"));
     let root = pg_parse::SuppliedRoot {
         entry_id: "pgl_x".into(),
         realization_id: "pgl_x:sig0".into(),
@@ -771,8 +785,9 @@ fn overlay_attempts_and_work_are_nonzero_when_a_supplied_root_matches() {
         stratum: pg_grammar_model::model::StratumId(0),
         authority: pg_parse::RootAuthority::Supplied,
     };
-    let overlay = pg_parse::SuppliedRootOverlay::build(&g, vec![root]).unwrap();
-    let m = Morpher::new_with_overlay(&g, 10_000, &overlay);
+    let overlay =
+        std::sync::Arc::new(pg_parse::SuppliedRootOverlay::build(&g, vec![root]).unwrap());
+    let m = Morpher::new_with_overlay(g.clone(), 10_000, overlay.clone());
     let (outcome, rows) = m.parse_word_with_stats("b", &ParseOptions::default());
     assert!(
         !outcome.analyses.is_empty(),
@@ -829,7 +844,7 @@ fn overlay_attempts_and_work_are_nonzero_when_a_supplied_root_matches() {
 fn fact_work_is_segments_examined_not_the_word_work_steps_total() {
     let mut measured = Vec::new();
     for (g, cases) in fixture_cases() {
-        let morpher = Morpher::new(&g, usize::MAX);
+        let morpher = Morpher::new(g.clone(), usize::MAX);
         for case in &cases {
             let (outcome, rows) =
                 morpher.parse_word_with_stats(case.word, &ParseOptions::default());

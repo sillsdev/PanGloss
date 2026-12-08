@@ -151,9 +151,11 @@ impl Lang {
         out.push_str("</Strata></Language></HermitCrabInput>");
         out
     }
-    pub fn load(&self) -> Grammar {
+    pub fn load(&self) -> std::sync::Arc<Grammar> {
         let xml = self.xml();
-        pg_grammar::load(&xml).unwrap_or_else(|e| panic!("fixture failed to load: {e}\n{xml}"))
+        std::sync::Arc::new(
+            pg_grammar::load(&xml).unwrap_or_else(|e| panic!("fixture failed to load: {e}\n{xml}")),
+        )
     }
 }
 
@@ -222,12 +224,12 @@ pub fn suffix(id: &str, text: &str) -> String {
     affix(id, "", text, "")
 }
 
-pub fn morpher(g: &Grammar) -> Morpher<'_> {
-    Morpher::new(g, 5_000_000)
+pub fn morpher(g: &std::sync::Arc<Grammar>) -> Morpher {
+    Morpher::new(std::sync::Arc::clone(g), 5_000_000)
 }
 
 /// `(morphemes, surface)` per analysis, sorted; asserts the parse neither capped nor failed to segment.
-pub fn analyses(g: &Grammar, word: &str) -> Vec<String> {
+pub fn analyses(g: &std::sync::Arc<Grammar>, word: &str) -> Vec<String> {
     let m = morpher(g);
     let out = m.parse_word(word);
     assert!(
@@ -282,7 +284,7 @@ pub fn template_with(slots: &[&str], is_final: bool, optional: bool) -> String {
 use pg_grammar_model::model::{LexEntryId, MRuleId, MorphRuleDef};
 
 /// The root entry whose `<MorphemeId>` is `id`.
-pub fn lex_entry(g: &Grammar, id: &str) -> LexEntryId {
+pub fn lex_entry(g: &std::sync::Arc<Grammar>, id: &str) -> LexEntryId {
     let idx = g
         .entries
         .iter()
@@ -292,7 +294,7 @@ pub fn lex_entry(g: &Grammar, id: &str) -> LexEntryId {
 }
 
 /// The affix or realizational rule whose `<MorphemeId>` is `id`.
-pub fn mrule(g: &Grammar, id: &str) -> MRuleId {
+pub fn mrule(g: &std::sync::Arc<Grammar>, id: &str) -> MRuleId {
     let idx = g
         .mrules
         .iter()
@@ -309,7 +311,7 @@ pub fn mrule(g: &Grammar, id: &str) -> MRuleId {
 }
 
 /// Words HC synthesises from `root` and the rules `rule_ids`, with no real feature structure.
-pub fn generate(g: &Grammar, root: &str, rule_ids: &[&str]) -> Vec<String> {
+pub fn generate(g: &std::sync::Arc<Grammar>, root: &str, rule_ids: &[&str]) -> Vec<String> {
     use pg_parse::GenMorpheme;
     let others: Vec<GenMorpheme> = rule_ids
         .iter()
@@ -323,7 +325,12 @@ pub fn generate(g: &Grammar, root: &str, rule_ids: &[&str]) -> Vec<String> {
 }
 
 /// Analyses with a root filter and a rule filter, as `confirm` runs them.
-pub fn restricted(g: &Grammar, word: &str, roots: &[&str], rules: &[&str]) -> Vec<String> {
+pub fn restricted(
+    g: &std::sync::Arc<Grammar>,
+    word: &str,
+    roots: &[&str],
+    rules: &[&str],
+) -> Vec<String> {
     use pg_rules::stratum::RuleRef;
     let root_ids: Vec<LexEntryId> = roots.iter().map(|r| lex_entry(g, r)).collect();
     let rule_ids: Vec<MRuleId> = rules.iter().map(|r| mrule(g, r)).collect();

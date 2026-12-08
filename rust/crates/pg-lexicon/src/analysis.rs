@@ -5,52 +5,6 @@ use pg_parse::{AnalysisProvenance, ParseOptions, WordAnalysis};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Construction-time policy for every authoritative overlay-aware `Morpher` owned by a runtime.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AnalysisPolicy {
-    /// Per-word work cap for parsing; confirmation may spend up to one sixteenth more.
-    pub work_cap: usize,
-    /// Per-word counted retained parser-state ceiling; `None` disables it.
-    pub word_mem_cap: Option<usize>,
-    /// Limit on one bounded generation run, in work steps and seed choices.
-    pub generation_cap: usize,
-}
-
-impl AnalysisPolicy {
-    pub const fn browser_default() -> Self {
-        Self {
-            work_cap: 10_000_000,
-            word_mem_cap: Some(pg_parse::morpher::DEFAULT_WORD_MEM_CAP_BYTES),
-            generation_cap: 100_000,
-        }
-    }
-
-    pub const fn native_abi_v1() -> Self {
-        Self {
-            work_cap: 50_000_000,
-            word_mem_cap: Some(pg_parse::morpher::DEFAULT_WORD_MEM_CAP_BYTES),
-            generation_cap: 500_000,
-        }
-    }
-
-    /// No work limit: a pathological word runs until it finishes, and the counters remain. Where `usize`
-    /// is 32 bits (wasm32), `usize::MAX` is 4,294,967,295 work steps, so a word can still report capped
-    /// there, and the reserve above it saturates. An unlimited word can run for many minutes and can
-    /// exhaust linear memory and trap, not merely run long.
-    pub const fn without_limits() -> Self {
-        Self {
-            work_cap: usize::MAX,
-            word_mem_cap: None,
-            generation_cap: usize::MAX,
-        }
-    }
-}
-impl Default for AnalysisPolicy {
-    fn default() -> Self {
-        Self::browser_default()
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct OfficialOutcome {
     pub analyses: Vec<(String, String)>,

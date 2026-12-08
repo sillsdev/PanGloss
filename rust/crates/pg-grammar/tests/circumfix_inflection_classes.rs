@@ -159,7 +159,7 @@ fn snapshot_typed(
 fn parse_count(prefix_class: &[&str], suffix_class: &[&str], word: &str) -> usize {
     let (grammar, _warnings) =
         pg_grammar::compile_project(&snapshot(prefix_class, suffix_class)).expect("must compile");
-    let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
+    let morpher = pg_parse::Morpher::new(std::sync::Arc::new(grammar), usize::MAX);
     morpher.parse_word(word).analyses.len()
 }
 
@@ -203,7 +203,7 @@ fn interfix_and_clitic_halves_are_not_paired() {
         let (grammar, warnings) =
             pg_grammar::compile_project(&snapshot_typed(prefix_type, &[], suffix_type, &[]))
                 .expect("must compile");
-        let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
+        let morpher = pg_parse::Morpher::new(std::sync::Arc::new(grammar), usize::MAX);
         assert_eq!(
             morpher.parse_word("makatu").analyses.len(),
             0,

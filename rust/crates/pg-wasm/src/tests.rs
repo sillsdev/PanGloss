@@ -116,12 +116,12 @@ fn without_work_limits_removes_the_cap_that_new_keeps() {
     let limited = PanGlossGrammar::new(TEST_XML, None).expect("loads");
     let unlimited = PanGlossGrammar::without_work_limits(TEST_XML, None).expect("loads");
     assert_eq!(
-        limited.runtime.analysis_policy(),
-        pg_lexicon::AnalysisPolicy::browser_default()
+        limited.runtime.engine_config(),
+        pg_parse::EngineConfig::browser()
     );
     assert_eq!(
-        unlimited.runtime.analysis_policy(),
-        pg_lexicon::AnalysisPolicy::without_limits()
+        unlimited.runtime.engine_config(),
+        pg_parse::EngineConfig::without_limits()
     );
 }
 

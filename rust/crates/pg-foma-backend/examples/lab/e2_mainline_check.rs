@@ -49,10 +49,10 @@ pub fn main(_args: &[String]) {
 fn run() {
     let word = "ሰብሬ";
     println!("=== mainline production-path check on {word:?} ===\n");
-    let g = load_amharic();
+    let g = std::sync::Arc::new(load_amharic());
 
     // 1. Re-confirm the engine's own analysis (ground truth).
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default();
     let outcome = morpher.parse_word_opts(word, &opts);
     println!("engine analyses ({}):", outcome.structured.len());

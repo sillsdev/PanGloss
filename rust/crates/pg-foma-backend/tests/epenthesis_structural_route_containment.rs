@@ -158,11 +158,11 @@ fn assert_confirm_matches_oracle(
 /// The load-bearing containment witness: "xey" is a genuine, oracle-confirmed analysis; "xy" (the raw, un-inserted-into concatenation) must still be proposed but confirm to zero analyses, since epenthesis here is obligatory, never optional.
 #[test]
 fn epenthesis_over_propose_confirm_prune_matches_oracle_exactly() {
-    let g = load(fixture_xml());
+    let g = std::sync::Arc::new(load(fixture_xml()));
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect(
         "fixture must compile: one Suffix rule, one obligatory epenthesis rule, no templates",
     );
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     let correct = assert_confirm_matches_oracle(&mut analyzer, &morpher, "xey", true);
     assert!(

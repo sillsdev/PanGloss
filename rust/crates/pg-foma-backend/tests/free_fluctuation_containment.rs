@@ -13,15 +13,17 @@ fn disjunctive_recheck_proposes_and_confirms_free_fluctuating_allomorphs() {
         .into_iter()
         .find(|fixture| fixture.label() == FIXTURE)
         .unwrap_or_else(|| panic!("{FIXTURE} not discovered"));
-    let grammar = pg_grammar::load(&fixture.load_grammar_xml())
-        .unwrap_or_else(|error| panic!("{FIXTURE}: {error}"));
+    let grammar = std::sync::Arc::new(
+        pg_grammar::load(&fixture.load_grammar_xml())
+            .unwrap_or_else(|error| panic!("{FIXTURE}: {error}")),
+    );
     let expected = fixture.load_words_yaml();
 
     assert_eq!(
         assert_matches_oracle(
             FIXTURE,
             &expected,
-            &pg_parse::Morpher::new(&grammar, usize::MAX)
+            &pg_parse::Morpher::new(grammar.clone(), usize::MAX)
         ),
         expected.words.len(),
         "every recorded disjunctive-recheck word must match the founding oracle"

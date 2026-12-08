@@ -93,12 +93,12 @@ fn candidate_rules(g: &Grammar, opts: &OracleOpts) -> Vec<MRuleId> {
 /// default) -- callers that already know exactly which rule(s) their recipe cares about (GATE 2:
 /// its own circumfix rules) should pass those directly rather than re-deriving them.
 pub fn sweep(
-    g: &Grammar,
+    g: &std::sync::Arc<Grammar>,
     roots: &[LexEntryId],
     rules: &[MRuleId],
     opts: &OracleOpts,
 ) -> Vec<OracleWord> {
-    let morpher = Morpher::new(g, opts.work_cap)
+    let morpher = Morpher::new(g.clone(), opts.work_cap)
         .with_generation_cap(opts.generation_cap)
         .with_word_timeout(opts.word_timeout);
 
@@ -135,7 +135,11 @@ pub fn sweep(
 /// `sweep`, but with `rules` auto-discovered from the grammar (module doc's `candidate_rules`)
 /// rather than caller-supplied -- convenient for `tests/self_check.rs`'s generic per-builder
 /// round-trip, where the exact rule ids aren't already in hand.
-pub fn sweep_all_rules(g: &Grammar, roots: &[LexEntryId], opts: &OracleOpts) -> Vec<OracleWord> {
+pub fn sweep_all_rules(
+    g: &std::sync::Arc<Grammar>,
+    roots: &[LexEntryId],
+    opts: &OracleOpts,
+) -> Vec<OracleWord> {
     let rules = candidate_rules(g, opts);
     sweep(g, roots, &rules, opts)
 }

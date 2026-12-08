@@ -21,8 +21,8 @@ fn analyze_word_cannot_analyze_returns_empty_enumerable() {
         </MorphologicalSubrules>
       </MorphologicalRule>
     "#;
-    let g = build_grammar("", "", mrules, "mrEd", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrEd", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("sagd"), &["32 PAST"]); // sanity: the grammar does parse *something*
     assert_empty(&m.parse_word("sagt")); // C#'s actual negative case: "sagt" has no valid analysis
 }
@@ -56,8 +56,8 @@ fn analyze_word_can_analyze_linear_returns_correct_analysis() {
         </PhonologicalSubrules>
       </PhonologicalRule>
     "#;
-    let g = build_grammar_linear(prules, "pr1", mrules, "mrEd mrT");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar_linear(prules, "pr1", mrules, "mrEd mrT"));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("sagd"), &["32 PAST"]);
 }
 
@@ -74,9 +74,9 @@ fn analyze_word_concurrent_repeated_parsing_is_deterministic() {
         </MorphologicalSubrules>
       </MorphologicalRule>
     "#;
-    let g = build_grammar("", "", mrules, "mrEd", "");
-    let first = Morpher::new(&g, usize::MAX);
-    let second = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrEd", ""));
+    let first = Morpher::new(g.clone(), usize::MAX);
+    let second = Morpher::new(g.clone(), usize::MAX);
     for word in ["sagd", "sag", "tag", "tagd", "gag", "xyzzy"] {
         let a: BTreeSet<String> = first
             .parse_word(word)
@@ -118,9 +118,9 @@ fn parse_word_single_threaded_matches_parallel_with_compounding() {
         </MorphologicalSubrules>
       </MorphologicalRule>
     "#;
-    let g = build_grammar("", "", mrules, "mrCompound mrPrefix", "");
-    let first = Morpher::new(&g, usize::MAX);
-    let second = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrCompound mrPrefix", ""));
+    let first = Morpher::new(g.clone(), usize::MAX);
+    let second = Morpher::new(g.clone(), usize::MAX);
     for word in ["pʰutdidat", "pʰutdat"] {
         let a: BTreeSet<String> = first
             .parse_word(word)
@@ -170,9 +170,9 @@ fn parse_word_single_threaded_matches_parallel_with_affix_template() {
     let templates = r#"
       <AffixTemplate requiredPartsOfSpeech="posV"><Name>verb_template</Name><Slot morphologicalRules="mrEd" optional="true"><Name>Sl1</Name></Slot></AffixTemplate>
     "#;
-    let g = build_grammar("", "", mrules, "mrDi mrGu", templates);
-    let first = Morpher::new(&g, usize::MAX);
-    let second = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrDi mrGu", templates));
+    let first = Morpher::new(g.clone(), usize::MAX);
+    let second = Morpher::new(g.clone(), usize::MAX);
     for word in ["digusagd", "disagd", "gusagd", "sagd", "sag"] {
         let a: BTreeSet<String> = first
             .parse_word(word)
@@ -219,8 +219,13 @@ fn analyze_word_cannot_analyze_due_to_allomorph_cooccurence_failure_returns_empt
         <AllomorphCoOccurrenceRule type="exclude" primaryAllomorph="a32" otherAllomorphs="subEd" adjacency="anywhere" />
       </AllomorphCoOccurrenceRules>
     "#;
-    let g1 = build_grammar_cooccurrence(ED_SUFFIX_MRULE, "mrEd", "", coo1);
-    assert_empty(&Morpher::new(&g1, usize::MAX).parse_word("sagd"));
+    let g1 = std::sync::Arc::new(build_grammar_cooccurrence(
+        ED_SUFFIX_MRULE,
+        "mrEd",
+        "",
+        coo1,
+    ));
+    assert_empty(&Morpher::new(g1.clone(), usize::MAX).parse_word("sagd"));
 
     // A second, trivially-satisfied exclusion rule (never actually co-occurring in this grammar) must not rescue "sagd": every attached rule must pass, not just one.
     let coo2 = r#"
@@ -229,8 +234,13 @@ fn analyze_word_cannot_analyze_due_to_allomorph_cooccurence_failure_returns_empt
         <AllomorphCoOccurrenceRule type="exclude" primaryAllomorph="a32" otherAllomorphs="aDEnclitic" adjacency="anywhere" />
       </AllomorphCoOccurrenceRules>
     "#;
-    let g2 = build_grammar_cooccurrence(ED_SUFFIX_MRULE, "mrEd", D_ENCLITIC_ENTRY, coo2);
-    assert_empty(&Morpher::new(&g2, usize::MAX).parse_word("sagd"));
+    let g2 = std::sync::Arc::new(build_grammar_cooccurrence(
+        ED_SUFFIX_MRULE,
+        "mrEd",
+        D_ENCLITIC_ENTRY,
+        coo2,
+    ));
+    assert_empty(&Morpher::new(g2.clone(), usize::MAX).parse_word("sagd"));
 }
 
 /// Ports `MorpherTests.AnalyzeWord_CannotAnalyzeDueToMorphemeCooccurenceFailure_ReturnsEmptyEnumerable`: identical to the allomorph-level test above, but the exclusion is at morpheme granularity.
@@ -241,8 +251,13 @@ fn analyze_word_cannot_analyze_due_to_morpheme_cooccurence_failure_returns_empty
         <MorphemeCoOccurrenceRule type="exclude" primaryMorpheme="e32" otherMorphemes="mrEd" adjacency="anywhere" />
       </MorphemeCoOccurrenceRules>
     "#;
-    let g1 = build_grammar_cooccurrence(ED_SUFFIX_MRULE, "mrEd", "", coo1);
-    assert_empty(&Morpher::new(&g1, usize::MAX).parse_word("sagd"));
+    let g1 = std::sync::Arc::new(build_grammar_cooccurrence(
+        ED_SUFFIX_MRULE,
+        "mrEd",
+        "",
+        coo1,
+    ));
+    assert_empty(&Morpher::new(g1.clone(), usize::MAX).parse_word("sagd"));
 
     // Same AND-semantics re-check as the allomorph-level test, at morpheme granularity.
     let coo2 = r#"
@@ -251,6 +266,11 @@ fn analyze_word_cannot_analyze_due_to_morpheme_cooccurence_failure_returns_empty
         <MorphemeCoOccurrenceRule type="exclude" primaryMorpheme="e32" otherMorphemes="eDEnclitic" adjacency="anywhere" />
       </MorphemeCoOccurrenceRules>
     "#;
-    let g2 = build_grammar_cooccurrence(ED_SUFFIX_MRULE, "mrEd", D_ENCLITIC_ENTRY, coo2);
-    assert_empty(&Morpher::new(&g2, usize::MAX).parse_word("sagd"));
+    let g2 = std::sync::Arc::new(build_grammar_cooccurrence(
+        ED_SUFFIX_MRULE,
+        "mrEd",
+        D_ENCLITIC_ENTRY,
+        coo2,
+    ));
+    assert_empty(&Morpher::new(g2.clone(), usize::MAX).parse_word("sagd"));
 }

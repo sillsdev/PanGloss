@@ -65,7 +65,9 @@ fn test_05_max_apps_is_enforced_for_compounding_roles() {
             )
             .load();
         // The stem-count cap (default 2, not settable from XML) would refuse three roots before `max_apps` is consulted.
-        g.max_stem_count = 4;
+        std::sync::Arc::get_mut(&mut g)
+            .expect("the fixture is the only owner")
+            .max_stem_count = 4;
         g
     };
     let g1 = make("");
@@ -93,7 +95,7 @@ fn test_08_unordered_template_passes_alternate_with_mrules() {
             )
             .load()
     };
-    let g = build(true, true);
+    let g = std::sync::Arc::new(build(true, true));
     let language: Vec<String> = strings_over("mt", 5)
         .into_iter()
         .map(|s| format!("k{s}"))
@@ -127,7 +129,10 @@ fn test_08_unordered_template_passes_alternate_with_mrules() {
 }
 
 /// Two strata for the non-final template: S0 (not blocking: no prules, not the last stratum) holds the mrule M and the non-final one-slot template T; S1 holds the mrule N (max 2) when asked. The last admitted stratum is always blocking, so a word whose last applied step is a non-final template must be cleared by an mrule of S1 to be accepted.
-fn two_stratum(order: &'static str, with_n: bool) -> pg_grammar_model::model::Grammar {
+fn two_stratum(
+    order: &'static str,
+    with_n: bool,
+) -> std::sync::Arc<pg_grammar_model::model::Grammar> {
     let mut s1 = Stratum::new("S1").order(order);
     if with_n {
         s1 = s1.rules("mN", &affix("N", "", "n", r#"multipleApplication="2""#));
@@ -145,7 +150,11 @@ fn two_stratum(order: &'static str, with_n: bool) -> pg_grammar_model::model::Gr
         .load()
 }
 
-fn accepted(g: &pg_grammar_model::model::Grammar, alphabet: &str, max: usize) -> Vec<String> {
+fn accepted(
+    g: &std::sync::Arc<pg_grammar_model::model::Grammar>,
+    alphabet: &str,
+    max: usize,
+) -> Vec<String> {
     strings_over(alphabet, max)
         .into_iter()
         .map(|s| format!("k{s}"))
@@ -403,14 +412,15 @@ fn test_26_a_compound_in_its_own_stratum_is_rewritten_as_a_whole() {
     let mut lang = Lang::new("axy");
     lang.classes += &sclass("ncY", &["y"]);
     lang.prules = rewrite("pX", &lit("x"), &ctx("ncY"), "", "");
-    let g = lang
-        .stratum(
+    let g = std::sync::Arc::new(
+        lang.stratum(
             Stratum::new("S0")
                 .prules("pX")
                 .rules("mC", &compound("C", "", ""))
                 .entries(&entry("E0", "ax")),
         )
-        .load();
+        .load(),
+    );
     let out = morpher(&g).parse_word("ayay");
     assert_eq!(sorted(&out), ["E0"]);
     assert_eq!(

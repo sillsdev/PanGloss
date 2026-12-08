@@ -49,7 +49,8 @@ fn screen_equals_probe_on_the_fuzz_gate_grammars() {
         let Ok(grammar) = hc::load(&generated) else {
             continue;
         };
-        let grammar: &'static pg_grammar::model::Grammar = Box::leak(Box::new(grammar));
+        let grammar: &'static std::sync::Arc<pg_grammar::model::Grammar> =
+            Box::leak(Box::new(std::sync::Arc::new(grammar)));
         if !check_all(grammar, generated.supplied_roots).is_empty() {
             continue;
         }

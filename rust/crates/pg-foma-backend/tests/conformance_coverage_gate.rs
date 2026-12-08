@@ -197,8 +197,10 @@ fn assert_hc_xml_permanent_refusal_fixture(
         fixture.label()
     );
 
-    let grammar = pg_grammar::load(&fixture.load_grammar_xml())
-        .unwrap_or_else(|error| panic!("{}: {error}", fixture.label()));
+    let grammar = std::sync::Arc::new(
+        pg_grammar::load(&fixture.load_grammar_xml())
+            .unwrap_or_else(|error| panic!("{}: {error}", fixture.label())),
+    );
     let registry = default_registry();
     assert_eq!(
         observed_variants(&grammar, &registry),
@@ -225,7 +227,7 @@ fn assert_hc_xml_permanent_refusal_fixture(
         fixture.label()
     );
 
-    let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
+    let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
     assert_eq!(
         assert_matches_oracle(&fixture.label(), &words, &morpher),
         words.words.len(),

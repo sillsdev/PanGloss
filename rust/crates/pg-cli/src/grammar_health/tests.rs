@@ -1051,7 +1051,7 @@ fn stored_analysis_naming_a_merged_msa_matches_its_representatives_parse() {
     )
     .unwrap_or_else(|error| panic!("load merged-MSA fixture: {error}"));
     fs::remove_dir_all(&scratch).expect("remove merged-MSA fixture directory");
-    let compare = |grammar: &Grammar| {
+    let compare = |grammar: &std::sync::Arc<Grammar>| {
         crate::stored_analysis_health::check_with_options(
             grammar,
             &loaded.stored_analyses,
@@ -1080,10 +1080,13 @@ fn stored_analysis_naming_a_merged_msa_matches_its_representatives_parse() {
         1,
         "control: the parsed MSA is not approved"
     );
-    loaded.grammar.representative_msas.insert(
-        "00000000-0000-0000-0000-000000000042".to_string(),
-        "00000000-0000-0000-0000-000000000032".to_string(),
-    );
+    std::sync::Arc::get_mut(&mut loaded.grammar)
+        .expect("sole owner")
+        .representative_msas
+        .insert(
+            "00000000-0000-0000-0000-000000000042".to_string(),
+            "00000000-0000-0000-0000-000000000032".to_string(),
+        );
     let findings = compare(&loaded.grammar);
     assert!(findings.is_empty(), "{findings:#?}");
 }

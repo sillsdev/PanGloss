@@ -2044,8 +2044,8 @@ pub fn replay_fixture_runs(
 ) -> Vec<NamedOracleReplay> {
     let mut runs = Vec::with_capacity(1 + words_yaml.variants.len());
     let run = |name: String, words: &WordsYaml, is_base: bool| {
-        let grammar = fixture.load_grammar_with_settings(&words.morpher);
-        let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
+        let grammar = std::sync::Arc::new(fixture.load_grammar_with_settings(&words.morpher));
+        let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
         let mut replay =
             replay_against_oracle_graded(words, &morpher, if is_base { rows } else { &[] });
         if replay.checked == 0 {
@@ -2186,7 +2186,7 @@ pub fn render_adapter_tsv(
     let settings = MorpherSettings::from_json_str(morpher_json)?;
     let mut grammar = pg_grammar::load(grammar_xml).map_err(|e| format!("grammar: {e}"))?;
     settings.apply_to(&mut grammar);
-    let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
+    let morpher = pg_parse::Morpher::new(std::sync::Arc::new(grammar), usize::MAX);
     let options =
         pg_parse::ParseOptions::default().with_guess_root(settings.guess_roots.unwrap_or(false));
 

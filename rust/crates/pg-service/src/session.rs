@@ -1,11 +1,11 @@
 //! What the core holds between requests, and the `ready` record it announces.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use pg_analyzer::SegmentationProfile;
 use pg_grammar::model::Grammar;
 use pg_grammar::stats_identity::StatsIdentityCatalog;
-use pg_parse::{Morpher, ParseOptions};
+use pg_parse::{EngineConfig, Morpher, ParseOptions};
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -54,7 +54,7 @@ pub struct GrammarIdParts {
 }
 
 impl GrammarIdParts {
-    fn new(source: &GrammarSource, engine: &Engine) -> Self {
+    pub fn new(source: &GrammarSource, engine: &Engine) -> Self {
         let prefix = |hex: &str, n: usize| hex.chars().take(n).collect::<String>();
         // `build` is `pangloss/<version>+<revision>`; a build with no revision keeps its whole text.
         let build = engine
@@ -93,31 +93,29 @@ struct ConfigIdentity<'a> {
     remove_redundant_deletion_unapplications: bool,
 }
 
-/// What the adapter learned while loading the grammar; the core never loads one itself.
-#[derive(Debug, Clone)]
-pub struct LoadInfo {
+/// What the adapter observed while loading the grammar; every field is empty for an adapter that observed nothing.
+#[derive(Debug, Clone, Default)]
+pub struct LoadReport {
     pub load_ms: u64,
-    /// The load's `pangloss.diagnostics` document.
+    /// The load's `pangloss.diagnostics` document; `null` reads as an empty list.
     pub diagnostics: Value,
     /// `Some` turns timings on, in `ready` and in every parse answer.
     pub timing: Option<LoadTiming>,
-    pub engine: Engine,
-    /// What the grammar was compiled from, for `grammarId`.
-    pub source: GrammarSource,
     /// What a trace-details document says about where the grammar came from.
     pub metadata: TraceMetadata,
-    /// Whether the guesser is on for every parse (`--guess`), which the plain `result` text reports.
-    pub guess: bool,
-    /// The bounds the adapter's flags set.
-    pub ceilings: Limits,
 }
 
-/// A loaded grammar with its parser and the facts about the load. Built by the adapter, borrowed by [`handle`](crate::handle).
-pub struct Session<'a> {
-    grammar: &'a Grammar,
-    morpher: &'a Morpher<'a>,
+/// A loaded grammar, its one parser, its engine configuration and its identity. Owns everything it answers from, so it
+/// is shared as `Arc<Session>` and outlives whatever opened it.
+pub struct Session {
+    grammar: Arc<Grammar>,
+    /// Built on the first request that parses, so a host that only uses the session's identity never pays for it.
+    morpher: OnceLock<Morpher>,
+    config: EngineConfig,
     opts: ParseOptions,
-    load: LoadInfo,
+    report: LoadReport,
+    engine: Engine,
+    ceilings: Limits,
     /// Built on the first `ruleCosts` request, then kept for the life of the session.
     identities: OnceLock<StatsIdentityCatalog>,
     grammar_id_parts: GrammarIdParts,
@@ -167,27 +165,42 @@ impl Segmentation {
     }
 }
 
-impl<'a> Session<'a> {
-    pub fn new(grammar: &'a Grammar, morpher: &'a Morpher<'a>, load: LoadInfo) -> Self {
-        let grammar_id_parts = GrammarIdParts::new(&load.source, &load.engine);
-        let config = ConfigIdentity {
-            limits: &load.ceilings,
-            guess_roots: morpher.guess_roots(),
-            remove_redundant_deletion_unapplications: morpher
-                .remove_redundant_deletion_unapplications(),
+impl Session {
+    /// Opens a session on a compiled grammar. The adapter supplies the grammar, what it was compiled from, the named
+    /// engine configuration (with whatever its flags override) and what it saw while loading.
+    pub fn open(
+        grammar: Arc<Grammar>,
+        source: GrammarSource,
+        config: EngineConfig,
+        report: LoadReport,
+    ) -> Self {
+        let engine = Engine {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            build: crate::ENGINE_BUILD.to_string(),
         };
-        let segmentation = Segmentation::new(&load.metadata);
-        let config_bytes = serde_json::to_vec(&config).expect("config identity serializes");
+        let grammar_id_parts = GrammarIdParts::new(&source, &engine);
+        let ceilings = Limits::of(&config);
+        let guess_roots = config.guess.unwrap_or(grammar.guess_roots);
+        let identity = ConfigIdentity {
+            limits: &ceilings,
+            guess_roots,
+            remove_redundant_deletion_unapplications: config.redundant_deletions.unwrap_or(true),
+        };
+        let segmentation = Segmentation::new(&report.metadata);
+        let config_bytes = serde_json::to_vec(&identity).expect("config identity serializes");
         let config_hash: String = Sha256::digest(config_bytes)
             .iter()
             .take(8)
             .map(|b| format!("{b:02x}"))
             .collect();
         Self {
+            opts: ParseOptions::default().with_guess_root(guess_roots),
             grammar,
-            morpher,
-            opts: morpher.project_parse_options(),
-            load,
+            morpher: OnceLock::new(),
+            config,
+            report,
+            engine,
+            ceilings,
             identities: OnceLock::new(),
             grammar_id: grammar_id_parts.id(),
             grammar_id_parts,
@@ -233,6 +246,49 @@ impl<'a> Session<'a> {
         }
     }
 
+    /// Opens a session on HermitCrab XML: the loader for hosts that hand over the document's text. A load that fails
+    /// returns the loader's error.
+    pub fn open_hc_xml(xml: &str, config: EngineConfig) -> Result<Self, pg_grammar::GrammarError> {
+        let grammar = pg_grammar::load(xml)?;
+        let source = GrammarSource {
+            semantic_hash: sha256_hex(xml.as_bytes()),
+            writing_system_digest: None,
+        };
+        Ok(Self::open(
+            Arc::new(grammar),
+            source,
+            config,
+            LoadReport::default(),
+        ))
+    }
+
+    pub fn config(&self) -> &EngineConfig {
+        &self.config
+    }
+
+    pub fn grammar(&self) -> &Grammar {
+        &self.grammar
+    }
+
+    /// The shared grammar, for a host that builds a second engine over it.
+    pub fn grammar_arc(&self) -> &Arc<Grammar> {
+        &self.grammar
+    }
+
+    /// Whether the grammar can build its parser, as an error instead of the panic the first parse would raise. Serve and the C ABI call it before they report the load as done; a host that never parses through the session need not.
+    pub fn check_loadable(&self) -> Result<(), String> {
+        self.grammar
+            .final_template_prune_facts()
+            .map_err(|e| format!("grammar cannot build its parser: {e}"))?;
+        self.morpher();
+        Ok(())
+    }
+
+    pub fn morpher(&self) -> &Morpher {
+        self.morpher
+            .get_or_init(|| self.config.build(Arc::clone(&self.grammar)))
+    }
+
     /// The identity of the loaded grammar: `pg1:<semantic>:<writing systems>:<engine build>`.
     pub fn grammar_id(&self) -> &str {
         &self.grammar_id
@@ -249,25 +305,17 @@ impl<'a> Session<'a> {
             type_: ReadyType::Ready,
             schema: SCHEMA.to_string(),
             schema_version: SCHEMA_VERSION,
-            load_ms: self.load.load_ms,
-            diagnostics: self.load.diagnostics.clone(),
-            engine: self.load.engine.clone(),
+            load_ms: self.report.load_ms,
+            diagnostics: self.diagnostics(),
+            engine: self.engine.clone(),
             grammar_id: self.grammar_id.clone(),
             grammar_id_parts: self.grammar_id_parts.clone(),
             config_hash: self.config_hash.clone(),
             capabilities: Op::NAMES.iter().map(|name| (*name).to_string()).collect(),
-            limits: self.load.ceilings,
-            writing_systems: WritingSystems::from_metadata(&self.load.metadata),
-            timing: self.load.timing,
+            limits: self.ceilings,
+            writing_systems: WritingSystems::from_metadata(&self.report.metadata),
+            timing: self.report.timing,
         }
-    }
-
-    pub(crate) fn grammar(&self) -> &'a Grammar {
-        self.grammar
-    }
-
-    pub(crate) fn morpher(&self) -> &'a Morpher<'a> {
-        self.morpher
     }
 
     pub(crate) fn parse_options(&self) -> &ParseOptions {
@@ -275,20 +323,29 @@ impl<'a> Session<'a> {
     }
 
     pub(crate) fn trace_metadata(&self) -> &TraceMetadata {
-        &self.load.metadata
+        &self.report.metadata
+    }
+
+    /// The load's diagnostics, an empty list when the adapter observed none.
+    fn diagnostics(&self) -> Value {
+        if self.report.diagnostics.is_null() {
+            Value::Array(Vec::new())
+        } else {
+            self.report.diagnostics.clone()
+        }
     }
 
     pub(crate) fn guess(&self) -> bool {
-        self.load.guess
+        self.config.guess == Some(true)
     }
 
     pub(crate) fn timing_enabled(&self) -> bool {
-        self.load.timing.is_some()
+        self.report.timing.is_some()
     }
 
     pub(crate) fn identities(&self) -> &StatsIdentityCatalog {
         self.identities
-            .get_or_init(|| StatsIdentityCatalog::new(self.grammar))
+            .get_or_init(|| StatsIdentityCatalog::new(&self.grammar))
     }
 }
 
@@ -393,4 +450,11 @@ impl WritingSystems {
             analysis: list(&metadata.analysis_writing_systems),
         })
     }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }

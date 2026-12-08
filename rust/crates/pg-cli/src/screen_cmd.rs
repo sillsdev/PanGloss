@@ -623,8 +623,11 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
     drop(grammar_bytes);
     let loaded = crate::load_grammar_impl(grammar_path, false, crate::StatsIdentityRequest::None)
         .map_err(|error| error.into_command_error())?;
-    let mut grammar: Grammar = loaded.grammar;
-    let guess_roots = apply_guess_flag(&mut grammar, cli.boolean("--guess"));
+    let mut grammar = loaded.grammar;
+    let guess_roots = apply_guess_flag(
+        std::sync::Arc::get_mut(&mut grammar).expect("the loader hands over the only reference"),
+        cli.boolean("--guess"),
+    );
     let warnings: Vec<String> = loaded.warnings.iter().map(|w| w.to_string()).collect();
     let load_seconds = load_started.elapsed().as_secs_f64();
 
@@ -881,7 +884,8 @@ mod tests {
         )
         .map_err(|e| e.into_command_error())
         .unwrap();
-        loaded.grammar
+        std::sync::Arc::try_unwrap(loaded.grammar)
+            .unwrap_or_else(|_| panic!("the loader hands over the only reference"))
     }
 
     #[test]
@@ -957,8 +961,10 @@ mod tests {
         .map_err(|e| e.into_command_error())
         .unwrap();
         let mut g = loaded.grammar;
-        g.guess_roots = true;
-        let guessing = Morpher::new(&g, usize::MAX);
+        std::sync::Arc::get_mut(&mut g)
+            .expect("the loader hands over the only reference")
+            .guess_roots = true;
+        let guessing = Morpher::new(g.clone(), usize::MAX);
         assert!(!guessing.lexical_patterns().is_empty());
         let words = ["ga", "gad", "gag", "dad", "ddd", "gagd", "a", "da", "agd"];
         let guessed: Vec<&str> = words
@@ -985,6 +991,9 @@ mod tests {
         assert!(analyzer_or_refusal(&g, &mut meter).1.is_some());
 
         // the cascade has no node for a lexical-pattern root, so such a grammar is refused (undecided, never no) even with guessing off
+        drop(guessing);
+        let mut g = std::sync::Arc::try_unwrap(g)
+            .unwrap_or_else(|_| panic!("the pattern grammar has one owner left"));
         apply_guess_flag(&mut g, Some(false));
         let mut meter = BuildMeter::default_limits();
         let (analyzer, refusal) = analyzer_or_refusal(&g, &mut meter);
@@ -1004,13 +1013,14 @@ mod tests {
         let analyzer = analyzer.unwrap();
         let reduced = analyzer.layers().screen_layers(ReduceCaps::default());
         let refs = reduced.refs();
+        let g = std::sync::Arc::new(g);
         let mut answerer = Answerer::Screen {
             grammar: &g,
             analyzer: &analyzer,
             screen: Box::new(Screen::new(&refs, ScreenCaps::default())),
         };
-        let off = Morpher::new(&g, usize::MAX).with_guess_roots(false);
-        let on = Morpher::new(&g, usize::MAX).with_guess_roots(true);
+        let off = Morpher::new(g.clone(), usize::MAX).with_guess_roots(false);
+        let on = Morpher::new(g.clone(), usize::MAX).with_guess_roots(true);
         let words = ["kat", "tak", "zzz", "ka", "katk", "a"];
         let mut nos = 0;
         for word in words {

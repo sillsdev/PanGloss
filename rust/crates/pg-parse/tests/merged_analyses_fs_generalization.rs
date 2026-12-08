@@ -104,15 +104,15 @@ fn build_category_change_grammar(upper_mrule_ids: &str) -> Grammar {
 /// Ports `MorpherTests.ParseWord_MergedEquivalentAnalyses_CanonicalFsCoversEveryAlternative`: `r1`-then-`r0` and `r2`-alone both un-apply to stem "zudz" with distinct rule multisets (no state-key fold) and distinct narrowed FS (N vs V), so only the V-FS `r2` candidate survives `r3` below.
 #[test]
 fn parse_word_merged_equivalent_analyses_canonical_fs_covers_every_alternative_r2_last() {
-    let g = build_category_change_grammar("r0 r1 r2");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_category_change_grammar("r0 r1 r2"));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("zudzit"), &["smRoot r3 r2"]);
 }
 
 #[test]
 fn repeated_words_do_not_share_root_search_state() {
-    let grammar = build_category_change_grammar("r0 r1 r2");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(build_category_change_grammar("r0 r1 r2"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let first = morpher.parse_word("zudzit");
     let second = morpher.parse_word("zudzit");
     assert_eq!(first.signature(), second.signature());
@@ -122,8 +122,8 @@ fn repeated_words_do_not_share_root_search_state() {
 
 #[test]
 fn parse_word_merged_equivalent_analyses_canonical_fs_covers_every_alternative_r2_first() {
-    let g = build_category_change_grammar("r2 r0 r1");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_category_change_grammar("r2 r0 r1"));
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("zudzit"), &["smRoot r3 r2"]);
 }
 
@@ -213,8 +213,8 @@ fn build_category_change_chain_grammar() -> Grammar {
 /// Ports `MorpherTests.ParseWord_CategoryChangeChain_FullChainStillFound`: three N<->V-flipping slots un-apply in sequence rather than getting stuck at the first POS mismatch.
 #[test]
 fn parse_word_category_change_chain_full_chain_still_found() {
-    let g = build_category_change_chain_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_category_change_chain_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_morphs_eq(&m.parse_word("zimuia"), &["flipRoot n2v v2n third"]);
 }
 
@@ -278,16 +278,17 @@ fn build_commuting_affixes_grammar() -> Grammar {
 /// `Grammar::merge_equivalent_analyses` (FieldWorks `<HC><MergeAnalyses>`) reaches the parse with no builder call: switching merging off keeps the identical analysis multiset but carries the folded path forward on its own, which costs measurably more search work.
 #[test]
 fn merge_analyses_off_from_the_grammar_keeps_the_analyses_and_stops_folding() {
-    let merged_grammar = build_commuting_affixes_grammar();
+    let merged_grammar = std::sync::Arc::new(build_commuting_affixes_grammar());
     assert!(
         merged_grammar.merge_equivalent_analyses,
         "HC XML carries C#'s default"
     );
-    let merged = Morpher::new(&merged_grammar, usize::MAX).parse_word("pasagd");
+    let merged = Morpher::new(merged_grammar.clone(), usize::MAX).parse_word("pasagd");
 
     let mut unmerged_grammar = build_commuting_affixes_grammar();
     unmerged_grammar.merge_equivalent_analyses = false;
-    let unmerged = Morpher::new(&unmerged_grammar, usize::MAX).parse_word("pasagd");
+    let unmerged_grammar = std::sync::Arc::new(unmerged_grammar);
+    let unmerged = Morpher::new(unmerged_grammar.clone(), usize::MAX).parse_word("pasagd");
 
     assert!(!merged.analyses.is_empty(), "the word must parse");
     assert_eq!(
@@ -302,7 +303,7 @@ fn merge_analyses_off_from_the_grammar_keeps_the_analyses_and_stops_folding() {
         unmerged.work_steps
     );
 
-    let overridden = Morpher::new(&unmerged_grammar, usize::MAX)
+    let overridden = Morpher::new(unmerged_grammar.clone(), usize::MAX)
         .with_merge_equivalent_analyses(true)
         .parse_word("pasagd");
     assert_eq!(

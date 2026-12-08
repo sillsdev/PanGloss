@@ -1,50 +1,58 @@
 //! `handle()` over the trace-family grammar: parse answers, refusals and the `ready` record.
 
+use pg_parse::EngineConfig;
 use pg_service::{
-    CallCtx, CancelToken, Engine, ErrorCode, GrammarSource, Limits, LoadInfo, Request, Session,
+    CallCtx, CancelToken, Engine, ErrorCode, GrammarIdParts, GrammarSource, LoadReport, Request,
+    Session,
 };
 use serde_json::{json, Value};
 
 const GRAMMAR: &str = include_str!("../../pg-parse/tests/data/trace-family.xml");
 
-fn with_session<T>(timing: bool, test: impl FnOnce(&Session<'_>) -> T) -> T {
-    let grammar = pg_grammar::load(GRAMMAR).expect("fixture grammar loads");
-    let morpher = pg_parse::Morpher::new(&grammar, 5_000_000);
-    let session = Session::new(
-        &grammar,
-        &morpher,
-        LoadInfo {
+fn with_session<T>(timing: bool, test: impl FnOnce(&Session) -> T) -> T {
+    let grammar = std::sync::Arc::new(pg_grammar::load(GRAMMAR).expect("fixture grammar loads"));
+    let session = Session::open(
+        grammar,
+        GrammarSource {
+            semantic_hash: "ab".repeat(32),
+            writing_system_digest: Some("cd".repeat(32)),
+        },
+        EngineConfig::cli().with_work_cap(5_000_000),
+        LoadReport {
             load_ms: 3,
             diagnostics: json!([]),
             timing: timing.then_some(pg_service::LoadTiming {
                 import_ms: 1,
                 compile_ms: 2,
             }),
-            engine: Engine {
-                version: "0.0.0-test".into(),
-                build: "test".into(),
-            },
-            source: GrammarSource {
-                semantic_hash: "ab".repeat(32),
-                writing_system_digest: Some("cd".repeat(32)),
-            },
-            metadata: pg_service::rich_trace::TraceMetadata::default(),
-            guess: false,
-            ceilings: Limits {
-                work_steps: Some(5_000_000),
-                ..Limits::default()
-            },
+            ..LoadReport::default()
         },
     );
     test(&session)
 }
 
-fn ask(session: &Session<'_>, line: &str) -> Value {
+/// The engine build text `grammarId` carries for this build of the engine.
+fn engine_build_part() -> String {
+    let engine = Engine {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        build: pg_service::ENGINE_BUILD.to_string(),
+    };
+    GrammarIdParts::new(
+        &GrammarSource {
+            semantic_hash: String::new(),
+            writing_system_digest: None,
+        },
+        &engine,
+    )
+    .engine_build
+}
+
+fn ask(session: &Session, line: &str) -> Value {
     let cancel = CancelToken::new();
     ask_with(session, line, &cancel)
 }
 
-fn ask_with(session: &Session<'_>, line: &str, cancel: &CancelToken) -> Value {
+fn ask_with(session: &Session, line: &str, cancel: &CancelToken) -> Value {
     let response = match Request::from_line(line) {
         Ok(request) => pg_service::handle(session, request, &CallCtx { cancel }),
         Err(refused) => *refused,
@@ -63,7 +71,7 @@ fn ready_names_the_contract_the_engine_and_what_it_answers() {
         assert_eq!(ready["diagnostics"], json!([]));
         assert_eq!(
             ready["engine"],
-            json!({"version": "0.0.0-test", "build": "test"})
+            json!({"version": env!("CARGO_PKG_VERSION"), "build": pg_service::ENGINE_BUILD})
         );
         assert_eq!(
             ready["capabilities"],
@@ -76,7 +84,10 @@ fn ready_names_the_contract_the_engine_and_what_it_answers() {
                 "segment"
             ])
         );
-        assert_eq!(ready["limits"], json!({"workSteps": 5_000_000}));
+        assert_eq!(
+            ready["limits"],
+            json!({"workSteps": 5_000_000, "memMib": 100})
+        );
         assert!(ready.get("timing").is_none(), "{ready}");
     });
     with_session(true, |session| {
@@ -278,10 +289,13 @@ fn ready_and_every_result_carry_one_grammar_id_and_config_hash() {
     with_session(false, |session| {
         let ready = serde_json::to_value(session.ready()).unwrap();
         let (semantic, ws) = ("ab".repeat(16), "cd".repeat(8));
-        assert_eq!(ready["grammarId"], format!("pg1:{semantic}:{ws}:test"));
+        assert_eq!(
+            ready["grammarId"],
+            format!("pg1:{semantic}:{ws}:{}", engine_build_part())
+        );
         assert_eq!(
             ready["grammarIdParts"],
-            json!({"semantic": semantic, "writingSystems": ws, "engineBuild": "test"})
+            json!({"semantic": semantic, "writingSystems": ws, "engineBuild": engine_build_part()})
         );
         let config = ready["configHash"].as_str().unwrap().to_string();
         assert_eq!(config.len(), 16);
@@ -294,32 +308,17 @@ fn ready_and_every_result_carry_one_grammar_id_and_config_hash() {
 #[test]
 fn an_engine_build_keeps_its_version_and_a_short_revision() {
     let parts = |build: &str| {
-        let grammar = pg_grammar::load(GRAMMAR).unwrap();
-        let morpher = pg_parse::Morpher::new(&grammar, 5_000_000);
-        let session = Session::new(
-            &grammar,
-            &morpher,
-            LoadInfo {
-                load_ms: 0,
-                diagnostics: json!([]),
-                timing: None,
-                engine: Engine {
-                    version: "0.39.19".into(),
-                    build: build.into(),
-                },
-                source: GrammarSource {
-                    semantic_hash: "ab".repeat(32),
-                    writing_system_digest: None,
-                },
-                metadata: pg_service::rich_trace::TraceMetadata::default(),
-                guess: false,
-                ceilings: Limits::default(),
+        GrammarIdParts::new(
+            &GrammarSource {
+                semantic_hash: "ab".repeat(32),
+                writing_system_digest: None,
             },
-        );
-        serde_json::to_value(session.ready()).unwrap()["grammarId"]
-            .as_str()
-            .unwrap()
-            .to_string()
+            &Engine {
+                version: "0.39.19".into(),
+                build: build.into(),
+            },
+        )
+        .id()
     };
     let rev = "0123456789abcdef0123456789abcdef01234567";
     assert_eq!(

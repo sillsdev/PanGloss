@@ -152,11 +152,11 @@ fn request(context: PhonologyContext, shape: &str) -> PhonologyRequest {
     }
 }
 
-fn measure(g: &Grammar, req: &PhonologyRequest) -> PhonologyMeasurement {
-    measure_phonology(&Morpher::new(g, usize::MAX), req)
+fn measure(g: &std::sync::Arc<Grammar>, req: &PhonologyRequest) -> PhonologyMeasurement {
+    measure_phonology(&Morpher::new(std::sync::Arc::clone(g), usize::MAX), req)
 }
 
-fn surface(g: &Grammar, id: &str, shape: &str) -> String {
+fn surface(g: &std::sync::Arc<Grammar>, id: &str, shape: &str) -> String {
     match measure(g, &request(hc(id), shape)).result {
         PhonologyResult::Complete { surface } => surface,
         other => panic!("expected a completed surface, got {other:?}"),
@@ -174,7 +174,7 @@ fn unavailable(m: &PhonologyMeasurement) -> PhonologyUnavailableReason {
 
 #[test]
 fn entry_context_gates_decide_the_surface() {
-    let g = standard();
+    let g = std::sync::Arc::new(standard());
     assert_eq!(
         surface(&g, "eNx", "p"),
         "g",
@@ -194,7 +194,7 @@ fn entry_context_gates_decide_the_surface() {
 
 #[test]
 fn unchanged_control_and_ordered_rule_identities() {
-    let g = standard();
+    let g = std::sync::Arc::new(standard());
     let m = measure(&g, &request(hc("eNx"), "a"));
     assert_eq!(
         m.result,
@@ -210,10 +210,10 @@ fn unchanged_control_and_ordered_rule_identities() {
 
 #[test]
 fn rule_order_and_removal_change_the_result() {
-    let fed = grammar_with(&["p>b", "b>g"], ENTRIES);
-    let reversed = grammar_with(&["b>g", "p>b"], ENTRIES);
-    let without_second = grammar_with(&["p>b"], ENTRIES);
-    let without_first = grammar_with(&["b>g"], ENTRIES);
+    let fed = std::sync::Arc::new(grammar_with(&["p>b", "b>g"], ENTRIES));
+    let reversed = std::sync::Arc::new(grammar_with(&["b>g", "p>b"], ENTRIES));
+    let without_second = std::sync::Arc::new(grammar_with(&["p>b"], ENTRIES));
+    let without_first = std::sync::Arc::new(grammar_with(&["b>g"], ENTRIES));
     assert_eq!(surface(&fed, "eNx", "p"), "g");
     assert_eq!(
         surface(&reversed, "eNx", "p"),
@@ -241,6 +241,7 @@ fn multi_stratum_fold_shares_budgets_and_reports_declared_visited_and_applied_or
         entries: Vec::new(),
     });
 
+    let g = std::sync::Arc::new(g);
     let complete = measure(&g, &request(hc("eNx"), "p"));
     assert_eq!(
         complete.result,
@@ -256,7 +257,10 @@ fn multi_stratum_fold_shares_budgets_and_reports_declared_visited_and_applied_or
     assert_eq!(complete.visited_rule_ids, ["p>b", "b>g"]);
     assert_eq!(complete.applied_rule_ids, ["p>b", "b>g"]);
 
-    let first_only = measure(&grammar_with(&["p>b"], ENTRIES), &request(hc("eNx"), "p"));
+    let first_only = measure(
+        &std::sync::Arc::new(grammar_with(&["p>b"], ENTRIES)),
+        &request(hc("eNx"), "p"),
+    );
     let mut work_limited = request(hc("eNx"), "p");
     work_limited.work_cap = first_only.work_steps + 1;
     let stopped = measure(&g, &work_limited);
@@ -270,7 +274,7 @@ fn multi_stratum_fold_shares_budgets_and_reports_declared_visited_and_applied_or
 #[test]
 fn missing_or_wrong_context_is_unavailable_never_complete() {
     use PhonologyUnavailableReason as Why;
-    let g = standard();
+    let g = std::sync::Arc::new(standard());
     assert_eq!(
         unavailable(&measure(&g, &request(hc("nope"), "p"))),
         Why::UnknownEntry
@@ -284,7 +288,7 @@ fn missing_or_wrong_context_is_unavailable_never_complete() {
         Why::InvalidShape
     );
 
-    let empty = grammar_with(&["p>b"], "");
+    let empty = std::sync::Arc::new(grammar_with(&["p>b"], ""));
     assert!(empty.entries.is_empty());
     assert_eq!(
         unavailable(&measure(&empty, &request(hc("eNx"), "p"))),
@@ -293,6 +297,7 @@ fn missing_or_wrong_context_is_unavailable_never_complete() {
 
     let mut dup = standard();
     dup.entries[1].authored_id = "eNx".into();
+    let dup = std::sync::Arc::new(dup);
     assert_eq!(
         unavailable(&measure(&dup, &request(hc("eNx"), "p"))),
         Why::AmbiguousContext
@@ -301,6 +306,7 @@ fn missing_or_wrong_context_is_unavailable_never_complete() {
     let mut bad = standard();
     let m = bad.entries[0].morpheme;
     bad.morphemes[m.0 as usize].stratum = StratumId(9);
+    let bad = std::sync::Arc::new(bad);
     assert_eq!(
         unavailable(&measure(&bad, &request(hc("eNx"), "p"))),
         Why::InvalidStratum
@@ -336,7 +342,7 @@ fn grammar_with_source_identity() -> Grammar {
 #[test]
 fn fwdata_context_binds_entry_and_exact_msa() {
     use PhonologyUnavailableReason as Why;
-    let g = grammar_with_source_identity();
+    let g = std::sync::Arc::new(grammar_with_source_identity());
     let run = |ctx| measure(&g, &request(ctx, "p"));
     let ok = run(fwdata("E1", "M1", FwClass::MoStemMsa));
     assert_eq!(
@@ -379,6 +385,7 @@ fn fwdata_context_binds_entry_and_exact_msa() {
         entry_guid: "someone-else".into(),
         keys_by_infl_type: false,
     });
+    let shared = std::sync::Arc::new(shared);
     let got = measure(
         &shared,
         &request(fwdata("E1", "M1", FwClass::MoStemMsa), "p"),
@@ -393,6 +400,7 @@ fn fwdata_context_binds_entry_and_exact_msa() {
         entry_guid: "E1".into(),
         keys_by_infl_type: false,
     });
+    let twice = std::sync::Arc::new(twice);
     let got = measure(
         &twice,
         &request(fwdata("E1", "M1", FwClass::MoStemMsa), "p"),
@@ -403,7 +411,7 @@ fn fwdata_context_binds_entry_and_exact_msa() {
 #[test]
 fn ordered_rule_result_limits_refuse_before_start_and_keep_the_resolved_context() {
     use PhonologyUnavailableReason as Why;
-    let g = standard();
+    let g = std::sync::Arc::new(standard());
     let mut req = request(hc("eNx"), "p");
     req.max_ordered_rule_ids = 1;
     let too_many = measure(&g, &req);
@@ -425,7 +433,7 @@ fn ordered_rule_result_limits_refuse_before_start_and_keep_the_resolved_context(
 
 #[test]
 fn forced_stops_are_incomplete_never_a_completed_absence() {
-    let g = standard();
+    let g = std::sync::Arc::new(standard());
     let mut req = request(hc("eNx"), "p");
     req.work_cap = 0;
     let m = measure(&g, &req);

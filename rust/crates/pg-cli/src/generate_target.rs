@@ -331,7 +331,7 @@ fn skipped(stop: TracedStopReason) -> TracedGenerateOutcome {
 /// Answers one `target` row with one row per (root MSA, combination), in that order. `cell_index` is the row's ordinal among the batch's cell rows. A request that cannot run is a single error row.
 pub(crate) fn answer(
     grammar: &Grammar,
-    morpher: &Morpher<'_>,
+    morpher: &Morpher,
     id: &Value,
     object: &Map<String, Value>,
     default_attested: Option<&AttestedSet>,
@@ -354,7 +354,7 @@ pub(crate) fn answer(
 
 fn run(
     grammar: &Grammar,
-    morpher: &Morpher<'_>,
+    morpher: &Morpher,
     id: &Value,
     object: &Map<String, Value>,
     default_attested: Option<&AttestedSet>,

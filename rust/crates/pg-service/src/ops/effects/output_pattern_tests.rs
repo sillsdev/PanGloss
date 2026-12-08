@@ -127,7 +127,7 @@ fn sweep(
             continue;
         };
         let mut ug = load();
-        let morpher = Morpher::new(&g, 50_000_000);
+        let g = std::sync::Arc::new(g);
         let table = &g.char_tables[last.0 as usize];
         let mut roots: Vec<String> = g
             .entries
@@ -333,7 +333,7 @@ fn sweep(
                     if let Some(m) = text.boundary_marker.as_deref().or(marker.as_deref()) {
                         request["boundaryMarker"] = json!(m);
                     }
-                    let r = crate::ops::test_support_ask::ask(&g, &morpher, "match", &request);
+                    let r = crate::ops::test_support_ask::ask(&g, 50_000_000, "match", &request);
                     if r["type"] != "result" {
                         misses.push(format!(
                             "{label} {}: match refused `{:?}`: {r}",
@@ -486,16 +486,18 @@ fn the_sweep_catches_the_input_pattern_as_the_output_pattern() {
 /// A rule of the first stratum whose output a later stratum's morphology modifies: the engine's surface no longer holds the pattern, and the row says so.
 #[test]
 fn a_later_stratum_that_modifies_the_input_is_flagged_and_the_engine_changes_the_output() {
-    let g = pg_grammar::load(include_str!(
-        "../../../tests/data/effects-output-latermorph.xml"
-    ))
-    .expect("loads");
+    let g = std::sync::Arc::new(
+        pg_grammar::load(include_str!(
+            "../../../tests/data/effects-output-latermorph.xml"
+        ))
+        .expect("loads"),
+    );
     let def = &g.prules[0];
     let table = g.strata[0].table;
     let mut text = rule_text(&g, def, 0, table);
     text.with_alteration(&g, 0, 0);
     let pattern = text.output_match_pattern.clone().expect("printable");
-    let morpher = Morpher::new(&g, 1_000_000);
+    let morpher = Morpher::new(g.clone(), 1_000_000);
     let plain = morpher.generate_words(
         pg_grammar::model::LexEntryId(0),
         &[],
@@ -510,7 +512,7 @@ fn a_later_stratum_that_modifies_the_input_is_flagged_and_the_engine_changes_the
     let found = |word: &str| {
         let r = crate::ops::test_support_ask::ask(
             &g,
-            &morpher,
+            1_000_000,
             "match",
             &json!({"pattern": pattern, "words": [word]}),
         );

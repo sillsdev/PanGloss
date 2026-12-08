@@ -211,7 +211,7 @@ pub struct TracedGenerateOutcome {
     pub trace_nodes: usize,
 }
 
-impl<'g> Morpher<'g> {
+impl Morpher {
     /// `Self::generate_words_bounded` kept per seed; a stop returns the seeds finished so far with a typed reason.
     pub fn generate_words_traced(
         &self,
@@ -238,7 +238,7 @@ impl<'g> Morpher<'g> {
         limits: &TracedGenerateLimits,
         filter: &AllomorphFilter,
     ) -> TracedGenerateOutcome {
-        let g = self.g;
+        let g = self.g.as_ref();
         let work_limit = limits.work_limit;
         let mut outcome = TracedGenerateOutcome {
             seeds: Vec::new(),
@@ -384,7 +384,7 @@ impl<'g> Morpher<'g> {
 
     /// The selection's morphemes in selector order: the root first, then each requested morpheme.
     fn seed_items(&self, root: LexEntryId, allo_idx: usize, perm: &[PermItem]) -> Vec<SeedItem> {
-        let g = self.g;
+        let g = self.g.as_ref();
         let mut items = Vec::with_capacity(perm.len() + 1);
         items.push(self.entry_item(
             SeedItemRole::Root,
@@ -419,7 +419,7 @@ impl<'g> Morpher<'g> {
         allomorph: AllomorphId,
         index: usize,
     ) -> SeedItem {
-        let g = self.g;
+        let g = self.g.as_ref();
         let def = &g.entries[entry.0 as usize];
         let info = g.morphemes.get(def.morpheme.0 as usize);
         SeedItem {
@@ -438,7 +438,7 @@ impl<'g> Morpher<'g> {
     }
 
     fn rule_item(&self, id: MRuleId) -> SeedItem {
-        let g = self.g;
+        let g = self.g.as_ref();
         let rule = &g.mrules[id.0 as usize];
         let info = rule
             .morpheme()
@@ -519,7 +519,7 @@ impl<'g> Morpher<'g> {
             return None;
         }
         let mut search = Search {
-            g: self.g,
+            g: &self.g,
             log,
             nodes: &nodes,
             end: &word.shape,

@@ -71,7 +71,8 @@ fn assert_selected_payload_route(
     let mut analyzer = selected
         .into_analyzer(grammar)
         .expect("exact selected payload must reconstruct the analyzer");
-    let oracle = Morpher::new(grammar, usize::MAX).parse_word_opts(word, &ParseOptions::default());
+    let oracle =
+        Morpher::new(grammar.clone(), usize::MAX).parse_word_opts(word, &ParseOptions::default());
     let outcome = analyzer.analyze_word(word);
     assert!(
         !oracle.structured.is_empty(),

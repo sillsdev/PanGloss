@@ -28,8 +28,8 @@ fn w() -> Word {
 
 #[test]
 fn partial_parse_is_reported_when_an_unapplied_rule_never_confirms() {
-    let g = minimal_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(minimal_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let mut word = w();
     // A leftover unapplied rule never re-confirmed by synthesis (C#'s `mruleAppIndex != -1`).
     word.trail =
@@ -83,8 +83,8 @@ fn partial_parse_is_reported_when_an_unapplied_rule_never_confirms() {
 
 #[test]
 fn valid_word_with_no_pending_rules_and_no_obligatory_features_passes() {
-    let g = minimal_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(minimal_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let word = w(); // mrule_app_index == -1, obligatory empty, no morphs.
 
     let sink = TreeTraceSink::new();
@@ -100,8 +100,8 @@ fn valid_word_with_no_pending_rules_and_no_obligatory_features_passes() {
 #[test]
 fn noop_sink_path_is_unaffected_by_is_word_valid_traced() {
     // Confirms the untraced `is_word_valid` wrapper (NoopSink + DUMMY handle) shares one implementation with the traced path.
-    let g = minimal_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(minimal_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let mut word = w();
     word.trail =
         pg_rules::trail::Trail::from_slots([(Some(pg_grammar_model::model::MRuleId(0)), None)]);

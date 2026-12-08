@@ -118,7 +118,7 @@ fn unknown_row(word: Value, expect: Value, reason: &str, note: &str) -> Value {
     json!({"word": word, "expect": expect, "result": "unknown", "stop": {"reason": reason, "note": note}})
 }
 
-fn answer_line(g: &Grammar, morpher: &Morpher<'_>, line: &str) -> Value {
+fn answer_line(g: &Grammar, morpher: &Morpher, line: &str) -> Value {
     let query: Value = match serde_json::from_str(line) {
         Ok(v) => v,
         Err(e) => return unknown_row(json!(""), json!([]), "malformed_query", &e.to_string()),
@@ -175,7 +175,7 @@ fn answer_line(g: &Grammar, morpher: &Morpher<'_>, line: &str) -> Value {
         candidates: vec![Candidate { positions }],
         root_index: None,
     };
-    let report = match why_not(g, morpher, &request) {
+    let report = match why_not(morpher, &request) {
         Ok(r) => r,
         Err(e) => return unknown_row(json!(word), echo, error_reason(&e), &e.to_string()),
     };
@@ -216,7 +216,7 @@ fn answer_line(g: &Grammar, morpher: &Morpher<'_>, line: &str) -> Value {
 /// Answers every non-blank line of `queries`, in order, one output line each.
 pub(crate) fn run_suite(
     g: &Grammar,
-    morpher: &Morpher<'_>,
+    morpher: &Morpher,
     queries: &Path,
     output: Option<&Path>,
 ) -> Result<(), String> {
@@ -252,7 +252,8 @@ mod tests {
             "{}/../pg-parse/tests/data/why-not-environments.xml",
             env!("CARGO_MANIFEST_DIR")
         );
-        crate::load_grammar(&path).unwrap().0
+        std::sync::Arc::try_unwrap(crate::load_grammar(&path).unwrap().0)
+            .unwrap_or_else(|_| panic!("the loader hands over the only reference"))
     }
 
     fn failure(kind: FailureKind) -> FirstFailure {
@@ -317,7 +318,8 @@ mod tests {
             keys_by_infl_type: false,
         });
         g.morphemes[sal].source_msa_guid = Some("22222222-2222-2222-2222-222222222222".into());
-        let morpher = Morpher::new(&g, 5_000_000);
+        let g = std::sync::Arc::new(g);
+        let morpher = Morpher::new(g.clone(), 5_000_000);
         let row = answer_line(
             &g,
             &morpher,

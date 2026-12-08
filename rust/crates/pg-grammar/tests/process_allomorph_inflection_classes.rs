@@ -171,7 +171,7 @@ fn snapshot(process: bool, derivational: bool) -> Snapshot {
 fn parse_count(process: bool, derivational: bool, word: &str) -> usize {
     let (grammar, _warnings) =
         pg_grammar::compile_project(&snapshot(process, derivational)).expect("must compile");
-    let morpher = pg_parse::Morpher::new(&grammar, usize::MAX);
+    let morpher = pg_parse::Morpher::new(std::sync::Arc::new(grammar), usize::MAX);
     morpher.parse_word(word).analyses.len()
 }
 

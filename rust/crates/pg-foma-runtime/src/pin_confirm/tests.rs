@@ -110,8 +110,8 @@ fn fresh(morpher: &Morpher) -> WordBudget {
 
 #[test]
 fn the_fixture_has_real_ambiguity_and_homograph_multiplicity() {
-    let g = fixture();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(fixture());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     assert_eq!(plain(&morpher, "k").len(), 2, "two homograph roots");
     assert!(!plain(&morpher, "kpq").is_empty());
     assert!(plain(&morpher, "kqq").is_empty());
@@ -119,8 +119,8 @@ fn the_fixture_has_real_ambiguity_and_homograph_multiplicity() {
 
 #[test]
 fn one_all_covering_group_returns_exactly_plain_hc_with_multiplicity() {
-    let g = fixture();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(fixture());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let everything = group(&all_roots(&g), &all_rules(&g));
     for word in WORDS {
         let got = confirm_pin_groups(
@@ -138,8 +138,8 @@ fn one_all_covering_group_returns_exactly_plain_hc_with_multiplicity() {
 
 #[test]
 fn groups_split_by_head_root_concatenate_to_plain_hc_and_keep_multiplicity() {
-    let g = fixture();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(fixture());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let rules = all_rules(&g);
     let groups: Vec<PinGroup> = all_roots(&g).iter().map(|r| group(&[*r], &rules)).collect();
     for word in WORDS {
@@ -151,8 +151,8 @@ fn groups_split_by_head_root_concatenate_to_plain_hc_and_keep_multiplicity() {
 
 #[test]
 fn group_order_is_ascending_smallest_root_whatever_the_input_order() {
-    let g = fixture();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(fixture());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let rules = all_rules(&g);
     let roots = all_roots(&g);
     let forward: Vec<PinGroup> = roots.iter().map(|r| group(&[*r], &rules)).collect();
@@ -177,8 +177,8 @@ fn group_order_is_ascending_smallest_root_whatever_the_input_order() {
 #[test]
 #[should_panic(expected = "more than one pin group")]
 fn a_head_root_in_two_groups_is_refused() {
-    let g = fixture();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(fixture());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let r = LexEntryId(0);
     let groups = [group(&[r], &[]), group(&[r, LexEntryId(1)], &[])];
     let _ = confirm_pin_groups(&g, &morpher, "k", &groups, &fresh(&morpher));
@@ -186,8 +186,8 @@ fn a_head_root_in_two_groups_is_refused() {
 
 #[test]
 fn no_groups_means_no_reparse() {
-    let g = fixture();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(fixture());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let budget = fresh(&morpher);
     let got = confirm_pin_groups(&g, &morpher, "k", &[], &budget);
     assert!(got.analyses.is_empty() && !got.incomplete());
@@ -196,8 +196,8 @@ fn no_groups_means_no_reparse() {
 
 #[test]
 fn work_steps_is_the_shared_allowances_cumulative_count_not_a_sum() {
-    let g = fixture();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(fixture());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let rules = all_rules(&g);
     let groups: Vec<PinGroup> = all_roots(&g).iter().map(|r| group(&[*r], &rules)).collect();
     let budget = fresh(&morpher);
@@ -208,8 +208,8 @@ fn work_steps_is_the_shared_allowances_cumulative_count_not_a_sum() {
 
 #[test]
 fn unfiltered_call_equals_plain_hc() {
-    let g = fixture();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(fixture());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     for word in WORDS {
         let got = confirm_unfiltered(&morpher, word, &fresh(&morpher));
         assert_eq!(got.reparses, 1);
@@ -218,8 +218,8 @@ fn unfiltered_call_equals_plain_hc() {
     }
 }
 
-fn stopping_morpher<'g>(g: &'g Grammar, stop: &str) -> Morpher<'g> {
-    Morpher::new(g, if stop == "work" { 1 } else { usize::MAX })
+fn stopping_morpher(g: &std::sync::Arc<Grammar>, stop: &str) -> Morpher {
+    Morpher::new(g.clone(), if stop == "work" { 1 } else { usize::MAX })
         .with_word_timeout((stop == "time").then_some(std::time::Duration::ZERO))
         .with_word_mem_cap((stop == "memory").then_some(1))
 }
@@ -227,7 +227,7 @@ fn stopping_morpher<'g>(g: &'g Grammar, stop: &str) -> Morpher<'g> {
 /// C29-style: a stopped confirmation must carry its flag, from both entries, identically.
 #[test]
 fn a_stopped_confirmation_sets_the_stop_flag() {
-    let g = fixture();
+    let g = std::sync::Arc::new(fixture());
     let groups = [group(&all_roots(&g), &all_rules(&g))];
     let ok = stopping_morpher(&g, "none");
     let got = confirm_pin_groups(&g, &ok, "k", &groups, &fresh(&ok));
@@ -252,7 +252,7 @@ fn a_stopped_confirmation_sets_the_stop_flag() {
 fn a_stopped_confirmation_agrees_with_confirm_batch_checked() {
     use crate::confirm::confirm_batch_checked;
     use crate::tags::Candidate;
-    let g = fixture();
+    let g = std::sync::Arc::new(fixture());
     let owners = build_morpheme_owners(&g);
     let k1 = g.entries[0].morpheme;
     let candidate = Candidate {
@@ -276,8 +276,8 @@ fn a_stopped_confirmation_agrees_with_confirm_batch_checked() {
 /// A shared allowance that latches in one group stops the next reparse too.
 #[test]
 fn a_latched_shared_allowance_stops_later_groups() {
-    let g = fixture();
-    let morpher = Morpher::new(&g, 1);
+    let g = std::sync::Arc::new(fixture());
+    let morpher = Morpher::new(g.clone(), 1);
     let rules = all_rules(&g);
     let groups: Vec<PinGroup> = all_roots(&g).iter().map(|r| group(&[*r], &rules)).collect();
     let got = confirm_pin_groups(&g, &morpher, "kpq", &groups, &fresh(&morpher));
@@ -288,8 +288,8 @@ fn a_latched_shared_allowance_stops_later_groups() {
 /// L1/L2 (T2) over seeded random root and rule supersets: whatever lies inside the filters comes back with HC's multiplicity, nothing outside HC's multiset does.
 #[test]
 fn l1_l2_property_over_random_supersets() {
-    let g = fixture();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(fixture());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let owners = build_morpheme_owners(&g);
     let roots = all_roots(&g);
     let rules = all_rules(&g);
@@ -364,8 +364,8 @@ fn dup_fixture() -> Grammar {
 /// Two derivations spelling the same morpheme sequence: HC returns the key twice and so must the pinned entry.
 #[test]
 fn identical_key_duplicate_analyses_are_both_kept() {
-    let g = dup_fixture();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(dup_fixture());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let want = plain(&morpher, "kr");
     assert_eq!(want.len(), 2, "fixture must give HC a duplicate: {want:?}");
     assert_eq!(want[0], want[1]);
@@ -379,9 +379,9 @@ fn identical_key_duplicate_analyses_are_both_kept() {
 /// Only the first group's allowance stops; the last group completes cleanly. The union must keep the earlier stop.
 #[test]
 fn an_earlier_groups_stop_survives_a_clean_last_group() {
-    let g = fixture();
-    let morpher = Morpher::new(&g, usize::MAX);
-    let tight = Morpher::new(&g, 60).word_budget();
+    let g = std::sync::Arc::new(fixture());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
+    let tight = Morpher::new(g.clone(), 60).word_budget();
     let roomy = morpher.word_budget();
     let rules = all_rules(&g);
     let first = group(&[LexEntryId(0), LexEntryId(1)], &rules);
@@ -404,9 +404,9 @@ fn an_earlier_groups_stop_survives_a_clean_last_group() {
 /// A stop in any one group, first or last, empties the analyses of the groups that completed.
 #[test]
 fn a_stop_in_any_group_empties_the_analyses() {
-    let g = fixture();
-    let morpher = Morpher::new(&g, usize::MAX);
-    let tight = Morpher::new(&g, 1).word_budget();
+    let g = std::sync::Arc::new(fixture());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
+    let tight = Morpher::new(g.clone(), 1).word_budget();
     let rules = all_rules(&g);
     let ks = group(&[LexEntryId(0), LexEntryId(1)], &rules);
     let l = group(&[LexEntryId(2)], &rules);

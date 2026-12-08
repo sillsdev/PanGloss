@@ -100,8 +100,8 @@ mod tests {
             "edge-cases",
             "shared-template-unconstrained-suffix",
         );
-        let grammar = fixture.load_grammar();
-        let morpher = Morpher::new(&grammar, usize::MAX)
+        let grammar = std::sync::Arc::new(fixture.load_grammar());
+        let morpher = Morpher::new(grammar.clone(), usize::MAX)
             .with_capture_cap(None)
             .with_word_mem_cap(None)
             .with_guess_roots(false);

@@ -3,8 +3,10 @@
 use pg_parse::morpher::Morpher;
 
 fn parse(word: &str) -> (Vec<(String, String)>, usize) {
-    let g = pg_grammar::load(include_str!("data/optional-run-tilings.xml")).expect("grammar loads");
-    let out = Morpher::new(&g, usize::MAX / 2).parse_word(word);
+    let g = std::sync::Arc::new(
+        pg_grammar::load(include_str!("data/optional-run-tilings.xml")).expect("grammar loads"),
+    );
+    let out = Morpher::new(g.clone(), usize::MAX / 2).parse_word(word);
     assert!(!out.capped && !out.capture_capped);
     (out.analyses, out.work_steps)
 }

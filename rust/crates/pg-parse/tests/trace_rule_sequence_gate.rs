@@ -43,8 +43,9 @@ fn real_indonesian_word_renders_a_followable_multi_rule_sequence() {
         return;
     };
     let xml = std::fs::read_to_string(&grammar_path).expect("read grammar");
-    let grammar = load(&xml).unwrap_or_else(|e| panic!("failed to load grammar: {e}"));
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar =
+        std::sync::Arc::new(load(&xml).unwrap_or_else(|e| panic!("failed to load grammar: {e}")));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
 
     // "menziarahi": men- (nasal prefix) + ziarah (root) + -i (suffix) -- a genuine 2-rule synthesis derivation.
     let word = "menziarahi";

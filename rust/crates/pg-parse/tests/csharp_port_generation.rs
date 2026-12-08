@@ -48,7 +48,7 @@ fn multi_allomorph_compound_grammar() -> pg_grammar_model::model::Grammar {
 }
 
 fn multi_allomorph_compound_words(
-    morpher: &Morpher<'_>,
+    morpher: &Morpher,
     grammar: &pg_grammar_model::model::Grammar,
 ) -> pg_parse::GenerateWordsOutcome {
     morpher.generate_words_bounded(
@@ -60,8 +60,8 @@ fn multi_allomorph_compound_words(
 
 #[test]
 fn bounded_generation_keeps_small_multi_allomorph_surface_set() {
-    let grammar = multi_allomorph_compound_grammar();
-    let morpher = Morpher::new(&grammar, 1_000);
+    let grammar = std::sync::Arc::new(multi_allomorph_compound_grammar());
+    let morpher = Morpher::new(grammar.clone(), 1_000);
 
     let outcome = multi_allomorph_compound_words(&morpher, &grammar);
 
@@ -80,8 +80,8 @@ fn bounded_generation_keeps_small_multi_allomorph_surface_set() {
 
 #[test]
 fn bounded_generation_shares_tiny_allowance_across_seed_choices() {
-    let grammar = multi_allomorph_compound_grammar();
-    let morpher = Morpher::new(&grammar, 100);
+    let grammar = std::sync::Arc::new(multi_allomorph_compound_grammar());
+    let morpher = Morpher::new(grammar.clone(), 100);
 
     let outcome = multi_allomorph_compound_words(&morpher, &grammar);
 
@@ -96,11 +96,11 @@ fn bounded_generation_shares_tiny_allowance_across_seed_choices() {
 
 #[test]
 fn bounded_generation_refuses_overflowing_seed_product_before_visiting_it() {
-    let grammar = multi_allomorph_compound_grammar();
+    let grammar = std::sync::Arc::new(multi_allomorph_compound_grammar());
     let root = lex_entry_id(&grammar, "root");
     let nonhead = lex_entry_id(&grammar, "nonhead");
     let others = vec![GenMorpheme::NonHead(nonhead); 63];
-    let morpher = Morpher::new(&grammar, 100);
+    let morpher = Morpher::new(grammar.clone(), 100);
 
     let outcome = morpher.generate_words_bounded(root, &others, FeatureStruct::EMPTY);
 
@@ -128,7 +128,8 @@ fn bounded_generation_keeps_late_zero_after_product_overflow() {
     grammar.allomorph_owners.truncate(owner_boundary);
     grammar.allomorph_sources.truncate(owner_boundary);
     grammar.entries[late_zero.0 as usize].allomorphs.clear();
-    let morpher = Morpher::new(&grammar, 100);
+    let grammar = std::sync::Arc::new(grammar);
+    let morpher = Morpher::new(grammar.clone(), 100);
     let mut others = vec![GenMorpheme::NonHead(nonhead); usize::BITS as usize];
     others.push(GenMorpheme::NonHead(late_zero));
 
@@ -159,8 +160,8 @@ const SI_ED_MRULES: &str = r#"
 /// PORT-CORRESPONDENCE: ports `GenerateWords_CanGenerate_ReturnsCorrectWord` -- root "33" with `si_prefix`/`ed_suffix` must generate exactly `"sisasɯd"` via `Morpher::generate_words_from_analysis`.
 #[test]
 fn generate_words_can_generate_returns_correct_word() {
-    let g = build_grammar("", "", SI_ED_MRULES, "mrSi mrEd", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar("", "", SI_ED_MRULES, "mrSi mrEd", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
 
     let wa = WordAnalysis {
         morpheme_ids: vec![
@@ -195,8 +196,8 @@ fn generate_words_cannot_generate_returns_empty_enumerable() {
         </MorphologicalSubrule></MorphologicalSubrules>
       </MorphologicalRule>
     "#;
-    let g = build_grammar("", "", mrules, "mrPl", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrPl", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
 
     let wa = WordAnalysis {
         morpheme_ids: vec![morpheme_ordinal(&g, "32"), morpheme_ordinal(&g, "PL")],
@@ -226,8 +227,8 @@ fn direct_api_single_allomorph_suffix() {
         </MorphologicalSubrule></MorphologicalSubrules>
       </MorphologicalRule>
     "#;
-    let g = build_grammar("", "", mrules, "mrEd", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrEd", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
 
     let root = lex_entry_id(&g, "33");
     let rule = mrule_id(&g, "PAST");
@@ -248,8 +249,8 @@ fn direct_api_compounding_non_head() {
         </CompoundingSubrule></CompoundingSubrules>
       </CompoundingRule>
     "#;
-    let g = build_grammar("", "", mrules, "mrC", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrC", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
 
     let root = lex_entry_id(&g, "5");
     let non_head = lex_entry_id(&g, "9");
@@ -275,8 +276,8 @@ fn direct_api_compounding_two_non_heads_resolve_distinct_slots() {
       </CompoundingRule>
     "#;
     // Unrestricted (no POS gates): the same rule must be free to re-confirm on its own output for the nested compounding step.
-    let g = build_grammar("", "", mrules, "mrC", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrC", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
 
     let root = lex_entry_id(&g, "5"); // "pʰut"
     let dat = lex_entry_id(&g, "8"); // "dat" -- pushed FIRST (non_heads[0]), confirmed SECOND
@@ -311,8 +312,8 @@ fn generate_words_from_analysis_two_prefixes_confirm_in_the_correct_relative_ord
         </MorphologicalSubrule></MorphologicalSubrules>
       </MorphologicalRule>
     "#;
-    let g = build_grammar("", "", mrules, "mrOuter mrInner", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrOuter mrInner", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
 
     // Word-position order: OUTER (leftmost) then INNER (adjacent to root) then the root "32" ("sag", V).
     let wa = WordAnalysis {
@@ -348,8 +349,8 @@ fn analyze_word_can_analyze_returns_correct_analysis() {
         </MorphologicalSubrule></MorphologicalSubrules>
       </MorphologicalRule>
     "#;
-    let g = build_grammar("", "", mrules, "mrEd", "");
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrEd", ""));
+    let m = Morpher::new(g.clone(), usize::MAX);
 
     let outcome = m.parse_word("sagd");
     let want_pos = g
@@ -382,8 +383,8 @@ fn analyze_word_can_analyze_returns_correct_analysis() {
 fn simultaneous_overlapping_expansion_keeps_csharp_synthesis() {
     let fixture =
         pg_conformance_fixtures::require_fixture("edge-cases", "simultaneous-overlap-expansion");
-    let grammar = pg_grammar::load(&fixture.load_grammar_xml()).unwrap();
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(pg_grammar::load(&fixture.load_grammar_xml()).unwrap());
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let outcome =
         morpher.generate_words_bounded(lex_entry_id(&grammar, "ROOT"), &[], FeatureStruct::EMPTY);
     assert_eq!(outcome.stop_reason, None);
@@ -400,10 +401,10 @@ fn first_allomorph(
 #[test]
 fn forcing_a_stem_form_runs_only_its_seeds_and_each_equals_the_unforced_seed() {
     use pg_parse::morpher::{AllomorphFilter, TracedGenerateLimits};
-    let grammar = multi_allomorph_compound_grammar();
+    let grammar = std::sync::Arc::new(multi_allomorph_compound_grammar());
     let root = lex_entry_id(&grammar, "root");
     let nonhead = lex_entry_id(&grammar, "nonhead");
-    let morpher = Morpher::new(&grammar, 1_000);
+    let morpher = Morpher::new(grammar.clone(), 1_000);
     let limits = TracedGenerateLimits {
         work_limit: 1_000,
         timeout: None,

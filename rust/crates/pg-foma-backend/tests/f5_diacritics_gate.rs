@@ -73,9 +73,9 @@ fn b_bare_propose_finds_every_diacritic_word() {
 
 #[test]
 fn c_foma_analyzer_matches_engine_exactly() {
-    let g = load_dia();
+    let g = std::sync::Arc::new(load_dia());
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("dia-hc.xml compiles");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default();
 
     for &word in WORDS {
@@ -136,10 +136,10 @@ fn d_boundary_mark_declares_the_cross_char_def_run() {
 
 #[test]
 fn e_boundary_mark_foma_analyzer_matches_engine_exactly() {
-    let g = load_boundary_mark();
+    let g = std::sync::Arc::new(load_boundary_mark());
     let mut analyzer =
         pg_foma::composite::compile_analyzer(&g).expect("boundary-mark-hc.xml compiles");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default();
 
     for &word in BOUNDARY_WORDS {

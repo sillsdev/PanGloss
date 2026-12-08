@@ -5,7 +5,7 @@
 use pg_rules::observations::{Decision, ObservationTrace, Recorder};
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pg_featstruct::{FeatId, FeatureStruct, FeatureValue, FsId};
@@ -32,6 +32,7 @@ use crate::guess;
 use crate::identity::AnalysisIdentity;
 use crate::root_trie::{collect_lexical_patterns, EligibleNodes, RootAllomorphIndex};
 use crate::{result_signature, surface, AnalysisProvenance, SuppliedRootOverlay, WordAnalysis};
+use non_head_lookup::{build_non_head_eligible, MorpherLookup};
 
 fn consume_parser_work(
     stats: Option<&StatsCollector>,
@@ -80,8 +81,8 @@ pub const DEFAULT_WORD_MEM_CAP_BYTES: usize = 100 * 1024 * 1024;
 
 /// The compiled parser for one grammar: the immutable grammar plus its per-stratum root-allomorph
 /// tries (C# `Morpher`, built once, parses many words).
-pub struct Morpher<'g> {
-    g: &'g Grammar,
+pub struct Morpher {
+    g: Arc<Grammar>,
     final_template_facts: pg_grammar_model::model::FinalTemplatePruneFacts,
     always_enforce_final_templates: bool,
     prune_final_templates: bool,
@@ -90,7 +91,7 @@ pub struct Morpher<'g> {
     root_index: RootAllomorphIndex,
     /// Per (stratum, compounding rule's non-head syntactic requirement and productivity restriction): the trie nodes where a root the rule could keep ends, at or below. Built with the tries; read only by the compound prefix walk.
     non_head_eligible: std::collections::HashMap<(StratumId, FsId, MprSet), EligibleNodes>,
-    overlay: Option<&'g SuppliedRootOverlay>,
+    overlay: Option<Arc<SuppliedRootOverlay>>,
     /// Every `IsPattern` root allomorph across every stratum, in document order; read only by guess.
     lexical_patterns: Vec<(AllomorphId, LexEntryId)>,
     /// Per-word work cap; `usize::MAX` means uncapped.
@@ -118,153 +119,6 @@ pub struct Morpher<'g> {
     merge_equivalent_analyses: bool,
     /// The host's `guessRoot` argument, starting from `Grammar::guess_roots`; read only by `Self::project_parse_options`.
     guess_roots: bool,
-}
-
-/// Eligibility bits for each (stratum, requirement) pair a compounding rule of that stratum asks about; empty without compounding.
-fn build_non_head_eligible(
-    g: &Grammar,
-    index: &RootAllomorphIndex,
-) -> std::collections::HashMap<(StratumId, FsId, MprSet), EligibleNodes> {
-    let mut out = std::collections::HashMap::new();
-    for (si, sd) in g.strata.iter().enumerate() {
-        let stratum = StratumId(si as u8);
-        for &mrid in &sd.mrules {
-            let pg_grammar_model::model::MorphRuleDef::Compounding(rule) =
-                &g.mrules[mrid.0 as usize]
-            else {
-                continue;
-            };
-            let required = rule.non_head_required_syn_fs;
-            let required_fs = g.fs_interner.get(required);
-            // The rule's own restriction, and none: the second is what a recorded parse asks for to name the splits the first drops.
-            let restrictions = [rule.non_head_prod_restrictions_mpr.clone(), MprSet::EMPTY];
-            for prod in restrictions {
-                if out.contains_key(&(stratum, required, prod.clone())) {
-                    continue;
-                }
-                let mut verdict: std::collections::HashMap<LexEntryId, bool> =
-                    std::collections::HashMap::new();
-                let nodes = index.trie(stratum).eligible_nodes(&mut |le| {
-                    *verdict.entry(le).or_insert_with(|| {
-                        let entry = &g.entries[le.0 as usize];
-                        pg_featstruct::is_unifiable(required_fs, g.fs_interner.get(entry.syn_fs))
-                            && prod.compound_match(&entry.mpr)
-                    })
-                });
-                out.insert((stratum, required, prod.clone()), nodes);
-            }
-        }
-    }
-    out
-}
-
-/// The lexicon as a compounding rule's non-head lookup: the root search with its per-word cache, and the prefix walk over the eligibility bits.
-struct MorpherLookup<'m, 'g> {
-    morpher: &'m Morpher<'g>,
-    search_cache: &'m Mutex<crate::root_search_cache::RootSearchCache>,
-}
-
-impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_, '_> {
-    fn search(
-        &self,
-        st: StratumId,
-        shape: &pg_shape::Shape,
-        stats: Option<&pg_rules::stats::StatsCollector>,
-    ) -> Vec<ResolvedRoot> {
-        if let Some(stats) = stats {
-            stats.record_root_index_attempt(st, shape.len() as u64);
-        }
-        pg_rules::branch_census::record_non_head_lookup(st, shape);
-        self.morpher
-            .search_roots(st, shape, stats, self.search_cache)
-    }
-
-    fn eligible_prefix_ends(
-        &self,
-        st: StratumId,
-        non_head_required: FsId,
-        non_head_prod: &MprSet,
-        shape: &pg_shape::Shape,
-    ) -> Option<Vec<bool>> {
-        // Roots the grammar does not own, and the census that counts every lookup, need the search itself.
-        if self.morpher.overlay.is_some() || pg_rules::branch_census::enabled() {
-            return None;
-        }
-        let eligible =
-            self.morpher
-                .non_head_eligible
-                .get(&(st, non_head_required, non_head_prod.clone()))?;
-        self.morpher
-            .root_index
-            .eligible_prefix_ends(self.morpher.g, st, shape, eligible)
-    }
-
-    fn prefix_roots(
-        &self,
-        st: StratumId,
-        shape: pg_shape::Shape,
-    ) -> Option<Box<dyn pg_rules::stratum::PrefixRoots + '_>> {
-        // As `eligible_prefix_ends`: supplied roots and the census need the search itself.
-        if self.morpher.overlay.is_some() || pg_rules::branch_census::enabled() {
-            return None;
-        }
-        Some(Box::new(CachedPrefixRoots {
-            morpher: self.morpher,
-            shape,
-            walks: None,
-            stratum: st,
-            search_cache: self.search_cache,
-        }))
-    }
-}
-
-/// One rule application's first-member walks behind the word's root search cache: each split is looked up and filled exactly as `search_roots` would, and only a miss steps a walk, which is made, with its one encoding of the shape, on the first miss.
-struct CachedPrefixRoots<'m, 'g> {
-    morpher: &'m Morpher<'g>,
-    shape: pg_shape::Shape,
-    walks: Option<crate::root_trie::PrefixRootWalks<'m>>,
-    stratum: StratumId,
-    search_cache: &'m Mutex<crate::root_search_cache::RootSearchCache>,
-}
-
-impl pg_rules::stratum::PrefixRoots for CachedPrefixRoots<'_, '_> {
-    fn roots_at(
-        &mut self,
-        start: usize,
-        end: usize,
-        key: &pg_shape::Shape,
-    ) -> Option<Vec<ResolvedRoot>> {
-        let cached = self
-            .search_cache
-            .lock()
-            .expect("root cache poisoned")
-            .get(self.stratum, key);
-        let raw = match cached {
-            Some(raw) => raw,
-            None => {
-                // The walk's roots and work at `end` are the search's on `key`, so the cache weighs and keeps the entry as it would have.
-                let walks = self.walks.get_or_insert_with(|| {
-                    self.morpher.root_index.prefix_root_walks(
-                        self.morpher.g,
-                        self.stratum,
-                        &self.shape,
-                    )
-                });
-                let (roots, work) = walks.roots_and_work_at(start, end)?;
-                let raw = roots.to_vec();
-                self.search_cache
-                    .lock()
-                    .expect("root cache poisoned")
-                    .insert(self.stratum, key, &raw, work);
-                raw
-            }
-        };
-        Some(
-            raw.into_iter()
-                .map(|(allo, entry)| ResolvedRoot::Grammar(allo, entry))
-                .collect(),
-        )
-    }
 }
 
 type ParseSelection<'a> = (
@@ -720,16 +574,17 @@ impl ParseOptions {
     }
 }
 
-impl<'g> Morpher<'g> {
+impl Morpher {
     /// Build the parser: one root-allomorph trie per stratum (C# `Morpher` ctor, Morpher.cs:35-48).
-    pub fn new(g: &'g Grammar, work_cap: usize) -> Self {
+    pub fn new(grammar: Arc<Grammar>, work_cap: usize) -> Self {
+        let g: &Grammar = &grammar;
         let final_template_facts = g
             .final_template_prune_facts()
             .unwrap_or_else(|err| panic!("invalid Grammar for Morpher::new: {err}"));
         let root_index = RootAllomorphIndex::build(g);
         let non_head_eligible = build_non_head_eligible(g, &root_index);
         Morpher {
-            g,
+            g: Arc::clone(&grammar),
             final_template_facts,
             always_enforce_final_templates: g.always_enforce_final_templates,
             prune_final_templates: true,
@@ -758,8 +613,8 @@ impl<'g> Morpher<'g> {
         }
     }
 
-    pub(crate) fn grammar(&self) -> &'g Grammar {
-        self.g
+    pub fn grammar(&self) -> &Grammar {
+        &self.g
     }
 
     pub(crate) fn rule_cache(&self) -> &RuleCache {
@@ -767,9 +622,9 @@ impl<'g> Morpher<'g> {
     }
 
     pub fn new_with_overlay(
-        g: &'g Grammar,
+        g: Arc<Grammar>,
         work_cap: usize,
-        overlay: &'g SuppliedRootOverlay,
+        overlay: Arc<SuppliedRootOverlay>,
     ) -> Self {
         let mut morpher = Self::new(g, work_cap);
         morpher.overlay = Some(overlay);
@@ -778,7 +633,9 @@ impl<'g> Morpher<'g> {
 
     /// Whether the parse sees roots the grammar does not own: a supplied-root overlay that adds or hides one.
     pub fn has_supplied_roots(&self) -> bool {
-        self.overlay.is_some_and(|overlay| !overlay.is_empty())
+        self.overlay
+            .as_deref()
+            .is_some_and(|overlay| !overlay.is_empty())
     }
 
     fn search_roots(
@@ -808,7 +665,7 @@ impl<'g> Morpher<'g> {
             } else {
                 let budget = pg_fst::work::active_budget();
                 let before = budget.as_ref().map_or(0, |b| b.used());
-                let raw = self.root_index.search(self.g, stratum, shape);
+                let raw = self.root_index.search(&self.g, stratum, shape);
                 let search_work = budget.as_ref().map_or(0, |b| b.used() - before);
                 search_cache.lock().expect("root cache poisoned").insert(
                     stratum,
@@ -822,13 +679,14 @@ impl<'g> Morpher<'g> {
                 let authored_id = &self.g.entries[entry.0 as usize].authored_id;
                 if !self
                     .overlay
+                    .as_ref()
                     .is_some_and(|overlay| overlay.suppresses(authored_id))
                 {
                     roots.push(ResolvedRoot::Grammar(allo, entry));
                 }
             }
         }
-        if let Some(overlay) = self.overlay {
+        if let Some(overlay) = &self.overlay {
             if let Some(stats) = stats {
                 stats.record_overlay_attempt(stratum, OverlayPhase::Search, shape.len() as u64);
             }
@@ -836,7 +694,7 @@ impl<'g> Morpher<'g> {
                 stats.map(|stats| stats.time_overlay(stratum, OverlayPhase::Search));
             roots.extend(
                 overlay
-                    .search(self.g, stratum, shape)
+                    .search(&self.g, stratum, shape)
                     .into_iter()
                     .map(ResolvedRoot::Supplied),
             );
@@ -996,7 +854,7 @@ impl<'g> Morpher<'g> {
 
     /// Turns the lookup-time stem-name and MPR replay on or off; it never changes an analysis.
     pub fn with_lookup_replay(mut self, on: bool) -> Self {
-        self.lookup_replay = on.then(|| crate::lookup_replay::LookupReplay::build(self.g));
+        self.lookup_replay = on.then(|| crate::lookup_replay::LookupReplay::build(&self.g));
         self
     }
 
@@ -1065,7 +923,7 @@ impl<'g> Morpher<'g> {
         opts: &ParseOptions,
         trace: &dyn TraceSink,
     ) -> (ParseOutcome, Vec<pg_rules::stats::StatsRow>) {
-        let stats = pg_rules::stats::StatsCollector::new(self.g);
+        let stats = pg_rules::stats::StatsCollector::new(&self.g);
         let outcome = self.parse_word_core_selected(word, opts, trace, None, None, Some(&stats));
         (outcome, stats.rows())
     }
@@ -1190,7 +1048,7 @@ impl<'g> Morpher<'g> {
         Vec<pg_rules::stats::PruneRow>,
         Vec<pg_rules::stats::GateRow>,
     ) {
-        let stats = pg_rules::stats::StatsCollector::new(self.g);
+        let stats = pg_rules::stats::StatsCollector::new(&self.g);
         let (outcome, reports) =
             self.parse_word_core_spans(word, opts, &NoopSink, (None, None), Some(&stats), None);
         (
@@ -1295,7 +1153,7 @@ impl<'g> Morpher<'g> {
         budget: &pg_rules::stratum::WordBudget,
     ) -> (ParseOutcome, ReadingReports) {
         let (lex_entry_filter, rule_filter) = selection;
-        let g = self.g;
+        let g = self.g.as_ref();
         let n = g.strata.len();
         if n == 0 {
             return (empty_outcome(false), ReadingReports::default());
@@ -1851,7 +1709,7 @@ impl<'g> Morpher<'g> {
             pg_rules::trace::TraceMode::Observe(recorder) => (None, Some(recorder)),
             pg_rules::trace::TraceMode::Off => (None, None),
         };
-        let g = self.g;
+        let g = self.g.as_ref();
         if let Some(stats) = stats {
             stats.record_root_index_attempt(aw.stratum, aw.shape.len() as u64);
         }
@@ -2047,7 +1905,7 @@ impl<'g> Morpher<'g> {
         allo: pg_grammar_model::model::AllomorphId,
         text: &str,
     ) {
-        let g = self.g;
+        let g = self.g.as_ref();
         let entry = &g.entries[le.0 as usize];
         let root_stratum = g.morphemes[entry.morpheme.0 as usize].stratum;
         let table = &g.char_tables[g.strata[root_stratum.0 as usize].table.0 as usize];
@@ -2093,7 +1951,7 @@ impl<'g> Morpher<'g> {
         let found = {
             let _scope = check.enter();
             self.root_index
-                .search(self.g, aw.stratum, &aw.shape)
+                .search(&self.g, aw.stratum, &aw.shape)
                 .into_iter()
                 .any(|(_, entry)| lex_entry_filter.is_none_or(|passes| passes(entry)))
         };
@@ -2166,7 +2024,7 @@ impl<'g> Morpher<'g> {
 
     /// The stratum owning `id`, by linear scan; stats-gated callers only, not the per-word hot path.
     fn mrule_stratum(&self, id: MRuleId) -> Option<StratumId> {
-        let g = self.g;
+        let g = self.g.as_ref();
         for (si, sd) in g.strata.iter().enumerate() {
             if sd.mrules.contains(&id) {
                 return Some(StratumId(si as u8));
@@ -2254,7 +2112,7 @@ impl<'g> Morpher<'g> {
         work_budget: Option<&SynthesisBudget>,
     ) -> Vec<Word> {
         let _work_scope = budget.enter();
-        let g = self.g;
+        let g = self.g.as_ref();
         let n = g.strata.len();
         let mut cur: WordSet = WordSet::default();
         cur.insert(syn_word);
@@ -2400,7 +2258,7 @@ impl<'g> Morpher<'g> {
             }
         }
         pg_rules::validity::allomorphs_valid_cached_traced_with_stats(
-            self.g,
+            &self.g,
             w,
             &self.cache,
             trace,
@@ -2419,7 +2277,7 @@ impl<'g> Morpher<'g> {
         stats: Option<&StatsCollector>,
     ) -> bool {
         let parent = w.trace.unwrap_or(parent);
-        let g = self.g;
+        let g = self.g.as_ref();
         let n = g.strata.len();
         let surface_table = &g.char_tables[g.strata[n - 1].table.0 as usize];
         let ok = {
@@ -2499,7 +2357,7 @@ impl<'g> Morpher<'g> {
 
     /// The signature's surface half, rendered against `w.stratum`'s table (never reassigned during synthesis).
     fn surface_of(&self, w: &Word) -> String {
-        let g = self.g;
+        let g = self.g.as_ref();
         let table = &g.char_tables[g.strata[w.stratum.0 as usize].table.0 as usize];
         surface::to_regex_display(table, &w.shape)
     }
@@ -2527,7 +2385,7 @@ impl<'g> Morpher<'g> {
 
     /// The signature's morpheme half, `+`-joined; `MorphemeId::GUESSED` has no `Grammar::morphemes` row, so it resolves from the runtime root's own text instead.
     fn morpheme_join(&self, w: &Word) -> String {
-        let g = self.g;
+        let g = self.g.as_ref();
         self.allomorphs_in_morph_order(w)
             .into_iter()
             .map(|m| {
@@ -2822,7 +2680,7 @@ fn visit_interleavings<T: Clone>(
     true
 }
 
-impl<'g> Morpher<'g> {
+impl Morpher {
     /// Compatibility projection of `Self::generate_words_bounded`; use that method when the caller
     /// must distinguish a complete result from a budget-stopped search. Surfaces are sorted rather
     /// than C#'s unordered set; only the set is guaranteed.
@@ -2855,7 +2713,7 @@ impl<'g> Morpher<'g> {
         real_fs: FeatureStruct,
         filter: &AllomorphFilter,
     ) -> GenerateWordsOutcome {
-        let g = self.g;
+        let g = self.g.as_ref();
         let n_allomorphs = g.entries[root.0 as usize].allomorphs.len();
         let limit = self.generation_cap;
         let seed_product = match generation_seed_product(g, root, others) {
@@ -2938,7 +2796,7 @@ impl<'g> Morpher<'g> {
         if wa.morpheme_ids.is_empty() {
             return Vec::new();
         }
-        let g = self.g;
+        let g = self.g.as_ref();
         if wa.root_morpheme_index < 0 || wa.root_morpheme_index as usize >= wa.morpheme_ids.len() {
             return Vec::new();
         }
@@ -3002,7 +2860,7 @@ impl<'g> Morpher<'g> {
         {
             return Err("stored analysis has no valid root morpheme".to_string());
         }
-        let g = self.g;
+        let g = self.g.as_ref();
         let root_idx = wa.root_morpheme_index as usize;
         let root_morpheme = MorphemeId(wa.morpheme_ids[root_idx]);
         let root_allomorph = wa
@@ -3130,7 +2988,7 @@ impl<'g> Morpher<'g> {
         wa: &WordAnalysis,
         root_idx: usize,
     ) -> Vec<String> {
-        let g = self.g;
+        let g = self.g.as_ref();
         let mut seed = if let Some(root) = wa.morpheme_roots.get(root_idx).and_then(Option::as_ref)
         {
             let Some(word) = self.supplied_root_seed(root.to_data()) else {
@@ -3169,7 +3027,7 @@ impl<'g> Morpher<'g> {
 
     /// Seeds a `Word` on a runtime-supplied root (a `GUESSED` sentinel morph); `None` if segmentation fails, which callers treat as contributing nothing.
     fn supplied_root_seed(&self, data: pg_rules::word::SuppliedRootData) -> Option<Word> {
-        let g = self.g;
+        let g = self.g.as_ref();
         let table = &g.char_tables[g.strata[data.stratum.0 as usize].table.0 as usize];
         let shape = segment_with_features(g, table, &data.lexical_spelling).ok()?;
         let mut w = Word::new(shape, data.stratum);
@@ -3188,7 +3046,7 @@ impl<'g> Morpher<'g> {
     fn queue_other_morpheme(&self, seed: &mut Word, other: GenMorpheme) {
         match other {
             GenMorpheme::Rule(id) => {
-                seed.morphological_rule_unapplied(is_realizational_rule(self.g, id), Some(id));
+                seed.morphological_rule_unapplied(is_realizational_rule(&self.g, id), Some(id));
             }
             GenMorpheme::NonHead(le) => {
                 seed.morphological_rule_unapplied(false, None);
@@ -3221,7 +3079,7 @@ impl<'g> Morpher<'g> {
             if !self.is_word_valid(&word) {
                 continue;
             }
-            let (surface, notes) = diagnostic_surface(self.g, &word, trace);
+            let (surface, notes) = diagnostic_surface(&self.g, &word, trace);
             out.insert(surface);
             renderer_notes.extend(notes);
         }
@@ -3235,7 +3093,7 @@ impl<'g> Morpher<'g> {
         perm: &[PermItem],
         real_fs: FeatureStruct,
     ) -> Word {
-        let g = self.g;
+        let g = self.g.as_ref();
         let mut seed = self.build_root_seed(root, allo_idx, real_fs);
         for item in perm {
             match *item {
@@ -3260,7 +3118,7 @@ impl<'g> Morpher<'g> {
         allo_idx: usize,
         real_fs: FeatureStruct,
     ) -> Word {
-        let g = self.g;
+        let g = self.g.as_ref();
         let entry = &g.entries[le.0 as usize];
         let allo = &entry.allomorphs[allo_idx];
         let stratum = g.morphemes[entry.morpheme.0 as usize].stratum;
@@ -3279,7 +3137,7 @@ impl<'g> Morpher<'g> {
 
     /// `Self::build_root_seed` for an `AllomorphId` already known to be a root allomorph, resolved via `Grammar::allomorph_owners`.
     fn build_allomorph_seed(&self, allo_id: AllomorphId, real_fs: FeatureStruct) -> Word {
-        let g = self.g;
+        let g = self.g.as_ref();
         let AllomorphOwner::Root(le, idx) = g.allomorph_owners[allo_id.0 as usize] else {
             unreachable!(
                 "PermItem::NonHead is only ever built from a root allomorph (permute_rules)"
@@ -3290,7 +3148,7 @@ impl<'g> Morpher<'g> {
 
     /// `Self::surface_of`'s sibling for generation output: the plain first-matching-representation renderer, not the bracket-alternation one.
     pub(crate) fn generated_surface_of(&self, w: &Word) -> String {
-        let g = self.g;
+        let g = self.g.as_ref();
         let table = &g.char_tables[g.strata[w.stratum.0 as usize].table.0 as usize];
         surface::to_plain_string(table, &w.shape, false)
     }
@@ -3331,7 +3189,7 @@ impl<'g> Morpher<'g> {
         rules: &[MRuleId],
         work_budget: Option<&SynthesisBudget>,
     ) -> Vec<String> {
-        let g = self.g;
+        let g = self.g.as_ref();
         if stratum.0 as usize >= g.strata.len() {
             return Vec::new();
         }
@@ -3417,6 +3275,7 @@ fn contains_feature(fs: &FeatureStruct, feat: FeatId) -> bool {
 
 mod generate_spans;
 mod generate_trace;
+mod non_head_lookup;
 pub use generate_spans::ParseSpans;
 pub use generate_trace::*;
 pub use pg_rules::extras::FiredRule;

@@ -344,7 +344,7 @@ fn run_grammar(
     word_cap: usize,
 ) -> Option<GrammarReport> {
     let start = Instant::now();
-    let g = load_grammar(xml_file)?;
+    let g = std::sync::Arc::new(load_grammar(xml_file)?);
     let all_words = read_words(words_file)?;
     let words: Vec<String> = all_words.into_iter().take(word_cap).collect();
     if words.is_empty() {
@@ -358,7 +358,7 @@ fn run_grammar(
 
     let peeler = ReduplicationPeeler::new(&g);
     let owners = confirm::build_morpheme_owners(&g);
-    let morpher = Morpher::new(&g, usize::MAX).with_word_timeout(Some(ENGINE_TIMEOUT));
+    let morpher = Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(ENGINE_TIMEOUT));
 
     let mut total_candidates = 0usize;
     let mut total_confirming = 0usize;

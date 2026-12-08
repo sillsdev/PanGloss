@@ -1,5 +1,5 @@
 #![allow(clippy::print_stderr, clippy::disallowed_methods)]
-//! Grammar handle: load, free, and the self-referential `Morpher` construction (plan §4.2).
+//! Grammar handle: load and free; the handle owns a shared `pg_service::Session` (plan §4.2).
 //!
 //! The handle is immutable and `Send + Sync` once built (compile-time-checked below): one
 //! `hc_grammar_load` can back any number of concurrent `hc_parse_word` callers, or one internally
@@ -10,7 +10,10 @@
 //! `Arc`-free C API; a future revision could enforce it with a refcount if FieldWorks needs it.
 
 use pg_grammar::model::Grammar;
+use pg_parse::EngineConfig;
+#[cfg(feature = "old-fst")]
 use pg_parse::Morpher;
+use pg_service::Session;
 use std::sync::Arc;
 #[cfg(feature = "old-fst")]
 use std::sync::Mutex;
@@ -23,23 +26,12 @@ use crate::error::{
 /// `Box<GrammarHandle>` leaked via `Box::into_raw`; reclaimed by `hc_grammar_free`.
 pub type HcGrammarHandle = *mut std::ffi::c_void;
 
-/// The native ABI's per-word work cap (50,000,000 work steps) and generation limit: bounded by default
-/// so a native host cannot trigger the unbounded-memory runaway (a prior session hit 55GB+ on an
-/// uncapped Indonesian word) merely by loading a grammar and parsing. `hc_grammar_load` takes no cap
-/// parameter, so a host that needs another budget needs a new ABI version.
-///
-/// `pub` so tests can build a plain in-process `pg_parse::Morpher` with the identical
-/// configuration the FFI handle uses internally — the FFI-vs-in-process parity test needs both
-/// sides run under the same budget, or a mismatch there (not an encoding bug) could
-/// masquerade as one.
-pub const DEFAULT_ANALYSIS_POLICY: pg_lexicon::AnalysisPolicy =
-    pg_lexicon::AnalysisPolicy::native_abi_v1();
-pub const DEFAULT_WORK_CAP: usize = DEFAULT_ANALYSIS_POLICY.work_cap;
-
-fn native_v1_morpher(grammar: &'static Grammar) -> Morpher<'static> {
-    Morpher::new(grammar, DEFAULT_ANALYSIS_POLICY.work_cap)
-        .with_generation_cap(DEFAULT_ANALYSIS_POLICY.generation_cap)
-}
+/// The native ABI's engine configuration: bounded by default so a native host cannot trigger the
+/// unbounded-memory runaway (a prior session hit 55GB+ on an uncapped Indonesian word) merely by
+/// loading a grammar and parsing. `hc_grammar_load` takes no cap parameter, so a host that needs
+/// another budget needs a new ABI version.
+pub const ENGINE_CONFIG: EngineConfig = EngineConfig::native_abi();
+pub const DEFAULT_WORK_CAP: usize = ENGINE_CONFIG.work_cap;
 
 #[cfg(feature = "old-fst")]
 struct FomaState {
@@ -58,7 +50,7 @@ enum OfficialBackend {
 
 #[cfg(feature = "old-fst")]
 impl FomaState {
-    fn new(grammar: &Grammar) -> Result<Self, String> {
+    fn new(grammar: &Arc<Grammar>) -> Result<Self, String> {
         Ok(Self {
             proposer: pg_foma::analyzer::compile_proposer(grammar).map_err(|e| e.to_string())?,
             peeler: pg_foma_runtime::peel::ReduplicationPeeler::new(grammar),
@@ -68,25 +60,12 @@ impl FomaState {
     }
 }
 
-/// The boxed, self-owning grammar + pre-built `Morpher`.
+/// The boxed handle: one shared session (grammar, parser, identity) and the supplied-lexicon runtime over the same grammar.
 ///
-/// `Morpher<'g>` borrows the `Grammar` it parses against; to store both in one heap allocation
-/// behind an opaque C pointer, `grammar` is boxed first (a stable heap address that does not move
-/// even if this outer struct is moved — only the `Box`'s pointer moves), and `morpher` holds a
-/// `'static`-lifetime-erased reference into it, constructed once in `GrammarHandle::new` and
-/// never re-pointed. This is sound because:
-/// - the boxed `Grammar` is never mutated or moved out of this struct after construction, so its
-///   heap address is stable for the handle's whole lifetime;
-/// - `morpher` (declared first, so it drops first — see field order below) never outlives
-///   `grammar`, since both live and die inside the same `Box<GrammarHandle>`; and
-/// - `HcGrammarHandle` never exposes the `Grammar` reference or the `Morpher` separately, only
-///   this struct as a single opaque unit.
+/// The handle is immutable and `Send + Sync`; a service opened on it holds its own `Arc` of the session, so the grammar
+/// may be freed while a service is still open.
 pub(crate) struct GrammarHandle {
-    /// Declared before `grammar` so it drops first. Neither type's `Drop` impl (there isn't one)
-    /// dereferences the other, so this ordering isn't load-bearing for *this* struct today — but
-    /// it is the correct discipline for a self-referential struct regardless, and keeps this
-    /// sound if either type ever gains a `Drop` impl later.
-    pub(crate) morpher: Morpher<'static>,
+    pub(crate) session: Arc<Session>,
     pub(crate) runtime: pg_lexicon::SuppliedLexiconRuntime,
     /// The foma runtime needs mutable access while proposing, so calls briefly check the pieces out under a lock.
     #[cfg(feature = "old-fst")]
@@ -99,35 +78,26 @@ pub(crate) struct GrammarHandle {
     /// Nonzero arms the confirming parser's work cap in tests, so a capped confirmation is reachable on a tiny grammar.
     #[cfg(all(test, feature = "old-fst"))]
     test_confirm_work_cap: std::sync::atomic::AtomicUsize,
-
-    pub(crate) grammar: Arc<Grammar>,
-    /// SHA-256 hex of the grammar XML, the semantic part of the service's `grammarId`.
-    pub(crate) source_hash: String,
 }
 
 impl GrammarHandle {
-    fn new(grammar: Grammar, grammar_source: &str) -> Box<GrammarHandle> {
-        let grammar = Arc::new(grammar);
-        // SAFETY: `grammar` is heap-allocated and never moved or mutated again after this point;
-        // `morpher` (declared first) drops before `grammar` is freed, so the transmuted `'static`
-        // lifetime only asserts that the referent outlives every use of `morpher`.
-        let grammar_ref: &'static Grammar = unsafe { &*(grammar.as_ref() as *const Grammar) };
-        let morpher = native_v1_morpher(grammar_ref);
+    fn new(xml: &str) -> Result<Box<GrammarHandle>, String> {
+        let session =
+            Arc::new(Session::open_hc_xml(xml, ENGINE_CONFIG).map_err(|e| e.to_string())?);
+        session.check_loadable()?;
         let runtime = pg_lexicon::SuppliedLexiconRuntime::with_policy(
-            grammar.clone(),
-            grammar_source,
-            DEFAULT_ANALYSIS_POLICY,
+            Arc::clone(session.grammar_arc()),
+            xml,
+            *session.config(),
         )
         .expect("a successfully loaded named grammar initializes its runtime");
         #[cfg(feature = "old-fst")]
-        let foma = FomaState::new(&grammar);
-        #[cfg(feature = "old-fst")]
-        let official_backend = match foma {
+        let official_backend = match FomaState::new(session.grammar_arc()) {
             Ok(state) => OfficialBackend::Foma(Box::new(state)),
             Err(diagnostic) => OfficialBackend::MorpherFallback { diagnostic },
         };
-        Box::new(GrammarHandle {
-            morpher,
+        Ok(Box::new(GrammarHandle {
+            session,
             runtime,
             #[cfg(feature = "old-fst")]
             official_backend: Mutex::new(official_backend),
@@ -137,56 +107,22 @@ impl GrammarHandle {
             test_confirm_word_mem_cap: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(all(test, feature = "old-fst"))]
             test_confirm_work_cap: std::sync::atomic::AtomicUsize::new(0),
+        }))
+    }
 
-            grammar,
-            source_hash: sha256_hex(grammar_source),
-        })
+    pub(crate) fn grammar(&self) -> &Arc<Grammar> {
+        self.session.grammar_arc()
     }
 
     #[cfg(all(test, feature = "old-fst"))]
-    fn new_with_foma_result(
-        grammar: Grammar,
-        grammar_source: &str,
-        foma: Result<FomaState, String>,
-    ) -> Box<GrammarHandle> {
-        let grammar = Arc::new(grammar);
-        // SAFETY: identical ownership/lifetime argument to `new` above.
-        let grammar_ref: &'static Grammar = unsafe { &*(grammar.as_ref() as *const Grammar) };
-        let morpher = native_v1_morpher(grammar_ref);
-        let runtime = pg_lexicon::SuppliedLexiconRuntime::with_policy(
-            grammar.clone(),
-            grammar_source,
-            DEFAULT_ANALYSIS_POLICY,
-        )
-        .expect("a successfully loaded named grammar initializes its runtime");
-        Self::new_with_foma_result_inner(grammar, morpher, runtime, foma)
-    }
-
-    #[cfg(all(test, feature = "old-fst"))]
-    fn new_with_foma_result_inner(
-        grammar: Arc<Grammar>,
-        morpher: Morpher<'static>,
-        runtime: pg_lexicon::SuppliedLexiconRuntime,
-        foma: Result<FomaState, String>,
-    ) -> Box<GrammarHandle> {
+    fn new_with_foma_result(xml: &str, foma: Result<FomaState, String>) -> Box<GrammarHandle> {
+        let mut handle = Self::new(xml).expect("the test grammar loads");
         let official_backend = match foma {
             Ok(state) => OfficialBackend::Foma(Box::new(state)),
             Err(diagnostic) => OfficialBackend::MorpherFallback { diagnostic },
         };
-        Box::new(GrammarHandle {
-            morpher,
-            runtime,
-            official_backend: Mutex::new(official_backend),
-            #[cfg(all(test, feature = "old-fst"))]
-            force_next_foma_panic: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(all(test, feature = "old-fst"))]
-            test_confirm_word_mem_cap: std::sync::atomic::AtomicUsize::new(0),
-            #[cfg(all(test, feature = "old-fst"))]
-            test_confirm_work_cap: std::sync::atomic::AtomicUsize::new(0),
-
-            grammar,
-            source_hash: sha256_hex(grammar_source),
-        })
+        handle.official_backend = Mutex::new(official_backend);
+        handle
     }
 
     /// `guess_fallback` is forwarded verbatim to `pg_lexicon::SuppliedLexiconRuntime::analyze_word_opts`
@@ -232,7 +168,7 @@ impl GrammarHandle {
         let attempted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.test_panic_if_requested();
             let mut analyzer = pg_foma_runtime::composite::FomaAnalyzer::from_cached_with_morpher(
-                &self.grammar,
+                self.grammar(),
                 state.proposer,
                 state.peeler,
                 state.owners,
@@ -289,7 +225,7 @@ impl GrammarHandle {
                     .analyze_word_opts(word, Some(official), guess_fallback)
             }
             Err(payload) => {
-                *backend = match FomaState::new(&self.grammar) {
+                *backend = match FomaState::new(self.grammar()) {
                     Ok(state) => OfficialBackend::Foma(Box::new(state)),
                     Err(diagnostic) => OfficialBackend::MorpherFallback { diagnostic },
                 };
@@ -322,28 +258,25 @@ impl GrammarHandle {
 
     /// The grammar-wide confirming parser every official analysis uses, bounded by the native ABI's work and memory caps; tests may arm tighter ones.
     #[cfg(feature = "old-fst")]
-    fn confirming_morpher(&self) -> Morpher<'_> {
-        let policy = DEFAULT_ANALYSIS_POLICY;
+    fn confirming_morpher(&self) -> Morpher {
         #[allow(unused_mut)]
-        let mut work_cap = policy.work_cap;
-        #[allow(unused_mut)]
-        let mut word_mem_cap = policy.word_mem_cap;
+        let mut config = ENGINE_CONFIG;
         #[cfg(test)]
         {
             let armed = self
                 .test_confirm_work_cap
                 .load(std::sync::atomic::Ordering::SeqCst);
             if armed != 0 {
-                work_cap = armed;
+                config = config.with_work_cap(armed);
             }
             let armed = self
                 .test_confirm_word_mem_cap
                 .load(std::sync::atomic::Ordering::SeqCst);
             if armed != 0 {
-                word_mem_cap = Some(armed);
+                config = config.with_word_mem_cap(Some(armed));
             }
         }
-        Morpher::new(&self.grammar, work_cap).with_word_mem_cap(word_mem_cap)
+        config.build(Arc::clone(self.grammar()))
     }
 
     #[cfg(all(test, feature = "old-fst"))]
@@ -415,9 +348,7 @@ pub unsafe extern "C" fn hc_grammar_load(
                 format!("hc_grammar_load: invalid UTF-8 in grammar xml: {e}"),
             )
         })?;
-        let grammar = pg_grammar::load(xml)
-            .map_err(|e| (HC_ERR_GRAMMAR_LOAD, format!("hc_grammar_load: {e}")))?;
-        Ok(GrammarHandle::new(grammar, xml))
+        GrammarHandle::new(xml).map_err(|e| (HC_ERR_GRAMMAR_LOAD, format!("hc_grammar_load: {e}")))
     });
 
     match result {
@@ -489,11 +420,3 @@ pub(crate) unsafe fn borrow<'a>(handle: HcGrammarHandle) -> Option<&'a GrammarHa
 
 #[cfg(test)]
 mod runtime_backend_tests;
-
-fn sha256_hex(text: &str) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}

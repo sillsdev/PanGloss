@@ -86,9 +86,9 @@ fn main() -> Result<(), String> {
         return Err("usage: filter_ceiling <grammar> <words.txt> <out.jsonl> <max-words>".into());
     };
     let limit: usize = limit.parse().map_err(|_| "max-words must be a number")?;
-    let g = load(source)?;
+    let g = std::sync::Arc::new(load(source)?);
     let owners = build_morpheme_owners(&g);
-    let morpher = Morpher::new(&g, WORK_CAP);
+    let morpher = Morpher::new(g.clone(), WORK_CAP);
     let words = fs::read_to_string(words_path).map_err(|error| error.to_string())?;
     let mut out = fs::File::create(output).map_err(|error| error.to_string())?;
     let mut seed = 0x9E37_79B9_7F4A_7C15u64;

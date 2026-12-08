@@ -27,8 +27,8 @@ fn key_of_msa(g: &Grammar, msa: &str) -> String {
         .clone()
 }
 
-fn failure(g: &Grammar, word: &str, msas: &[&str]) -> FirstFailure {
-    let morpher = Morpher::new(g, 5_000_000);
+fn failure(g: &std::sync::Arc<Grammar>, word: &str, msas: &[&str]) -> FirstFailure {
+    let morpher = Morpher::new(std::sync::Arc::clone(g), 5_000_000);
     let positions = msas
         .iter()
         .map(|m| vec![ExpectedMorph::new(key_of_msa(g, m))])
@@ -38,7 +38,7 @@ fn failure(g: &Grammar, word: &str, msas: &[&str]) -> FirstFailure {
         candidates: vec![Candidate { positions }],
         root_index: None,
     };
-    let report = why_not(g, &morpher, &request).unwrap();
+    let report = why_not(&morpher, &request).unwrap();
     match &report.results[0].outcome {
         WhyNotOutcome::Rejected(f) => {
             assert!(f.kind.is_answered(), "{:?}", f.kind);
@@ -54,7 +54,7 @@ fn form(n: &str) -> Option<String> {
 
 #[test]
 fn every_failed_environment_of_an_allomorph_is_reported_with_its_guid_text_and_index() {
-    let g = grammar();
+    let g = std::sync::Arc::new(grammar());
     let f = failure(&g, "da", &["000000000102"]);
     assert_eq!(f.kind, FailureKind::EnvironmentUnmet);
     assert_eq!(f.object.as_ref().unwrap().guid, form("000000000101"));
@@ -88,7 +88,7 @@ fn every_failed_environment_of_an_allomorph_is_reported_with_its_guid_text_and_i
 
 #[test]
 fn the_second_allomorph_of_an_entry_reports_its_own_form_and_environment() {
-    let g = grammar();
+    let g = std::sync::Arc::new(grammar());
     let f = failure(&g, "dat", &["000000000102"]);
     assert_eq!(f.kind, FailureKind::EnvironmentUnmet);
     assert_eq!(f.object.as_ref().unwrap().guid, form("000000000111"));
@@ -102,7 +102,7 @@ fn the_second_allomorph_of_an_entry_reports_its_own_form_and_environment() {
 }
 
 fn prohibition(word: &str, msas: &[&str], rule: &str, forms: [&str; 2]) {
-    let g = grammar();
+    let g = std::sync::Arc::new(grammar());
     let f = failure(&g, word, msas);
     assert_eq!(f.kind, FailureKind::AdhocProhibition, "{word}");
     assert_eq!(f.object.as_ref().unwrap().guid, form(rule), "{word}");
@@ -182,7 +182,7 @@ fn assert_no_raw_ids(plain: &str) {
 
 #[test]
 fn an_environment_sentence_names_the_allomorph_by_form_and_gloss() {
-    let g = grammar();
+    let g = std::sync::Arc::new(grammar());
     for (word, form) in [("da", "da"), ("dat", "dat")] {
         let f = failure(&g, word, &["000000000102"]);
         assert_eq!(f.kind, FailureKind::EnvironmentUnmet);
@@ -198,7 +198,7 @@ fn an_environment_sentence_names_the_allomorph_by_form_and_gloss() {
 
 #[test]
 fn a_morph_without_a_gloss_is_named_by_its_form_alone() {
-    let g = grammar();
+    let g = std::sync::Arc::new(grammar());
     let f = failure(&g, "da", &["000000000103"]);
     assert_eq!(f.kind, FailureKind::EnvironmentUnmet);
     assert_no_raw_ids(&f.plain);
@@ -207,7 +207,7 @@ fn a_morph_without_a_gloss_is_named_by_its_form_alone() {
 
 #[test]
 fn a_prohibition_sentence_names_both_morphs_by_form_and_gloss() {
-    let g = grammar();
+    let g = std::sync::Arc::new(grammar());
     for (word, msas, sentence) in [
         (
             "tada",
@@ -235,7 +235,7 @@ fn a_prohibition_sentence_names_both_morphs_by_form_and_gloss() {
 
 #[test]
 fn a_no_morph_match_sentence_quotes_no_raw_id() {
-    let g = grammar();
+    let g = std::sync::Arc::new(grammar());
     let f = failure(&g, "ad", &["000000000102"]);
     assert_eq!(f.kind, FailureKind::NoMorphMatch);
     assert_no_raw_ids(&f.plain);

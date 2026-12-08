@@ -28,8 +28,8 @@ int32_t hc_grammar_load(const uint8_t *xml_utf8, size_t len, HcGrammarHandle *ou
 void hc_grammar_free(HcGrammarHandle handle);
 void hc_buf_free(HcResultBuf *buf);
 
-/* The one way to parse. A service borrows the grammar it was opened on: free the service before the
- * grammar, and free neither while a call is in flight. Calls from many threads on one service are fine.
+/* The one way to parse. A service shares the session of the grammar it was opened on, so the grammar
+ * may be freed before the service; do not free a service while a call on it is in flight. Calls from many threads on one service are fine.
  * hc_service_open writes the UTF-8 `ready` JSON record to `ready` (free it with hc_buf_free; may be NULL);
  * read `capabilities` and `schemaVersion` from it. hc_service_call takes one request JSON object (the same
  * object `pangloss serve` reads per line, see docs/formats/service-protocol.md) and writes one response JSON

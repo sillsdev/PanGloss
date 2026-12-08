@@ -356,8 +356,8 @@ fn the_structural_passes_cannot_reject_through_the_legacy_adapter() {
 
 #[test]
 fn a_candidate_whose_pins_fail_enters_no_confirmation_chunk() {
-    let g = fixture::grammar();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(fixture::grammar());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let owners = build_morpheme_owners(&g);
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("fixture compiles");
     let mut candidates = proposed(&mut analyzer, OVERGENERATED_ONLY);

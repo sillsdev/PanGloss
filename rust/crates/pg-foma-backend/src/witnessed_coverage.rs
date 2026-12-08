@@ -104,7 +104,7 @@ pub type GrammarObservation = coverage_seam::Observation<BackendOutcome>;
 /// `crate::backend_runtime`'s own per-adapter realization calls, so a witness collected here still
 /// names a compiler the runtime can actually run.
 pub fn compile_with_backend_for_measurement(
-    g: &Grammar,
+    g: &std::sync::Arc<Grammar>,
     strategy: EmissionStrategy,
 ) -> Result<(), String> {
     match strategy {
@@ -120,7 +120,7 @@ pub fn compile_with_backend_for_measurement(
 /// A backend whose report is `Refuse` records `BackendOutcome::RefusedBySelector` and is never
 /// compiled — it cannot legally run this grammar, so a compile there would measure nothing the
 /// selector permits. Every other backend is compiled for real, and only an `Ok` becomes a witness.
-pub fn observe_grammar(label: &str, g: &Grammar) -> GrammarObservation {
+pub fn observe_grammar(label: &str, g: &std::sync::Arc<Grammar>) -> GrammarObservation {
     observe_grammar_with(label, g, &compile_with_backend_for_measurement)
 }
 
@@ -129,8 +129,8 @@ pub fn observe_grammar(label: &str, g: &Grammar) -> GrammarObservation {
 /// else in this crate substitutes anything.
 pub fn observe_grammar_with(
     label: &str,
-    g: &Grammar,
-    compile: &dyn Fn(&Grammar, EmissionStrategy) -> Result<(), String>,
+    g: &std::sync::Arc<Grammar>,
+    compile: &dyn Fn(&std::sync::Arc<Grammar>, EmissionStrategy) -> Result<(), String>,
 ) -> GrammarObservation {
     let semantics = GrammarSemantics::derive(g);
     let observed: BTreeSet<CharacteristicKind> = semantics

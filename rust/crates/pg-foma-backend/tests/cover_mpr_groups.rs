@@ -185,12 +185,12 @@ fn fixture_is_append_only_and_confirm_only() {
 /// The load-bearing containment witness: "kpq" (`mrP` accumulates both MPRs, then `mrQ`'s gate is satisfied) is oracle-confirmed; "kqp" (reverse order) is not, though propose still offers both unconditionally.
 #[test]
 fn out_mpr_accumulation_then_gate_over_propose_confirm_prune() {
-    let g = load(fixture_xml());
+    let g = std::sync::Arc::new(load(fixture_xml()));
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect(
         "fixture must compile: an Append-output MprGroup, an Unordered stratum, no phonology, no \
          templates",
     );
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     let document_order = assert_confirm_matches_oracle(&mut analyzer, &morpher, "kpq", true);
     assert!(
@@ -220,9 +220,9 @@ fn out_mpr_accumulation_then_gate_over_propose_confirm_prune() {
 /// The group-aware `all`-type witness: `eL` carries only `mprX` of `{mprX,mprY}`, which a flat overlap test would wrongly admit but `Grammar::mpr_group_ok` correctly excludes; `eM` (both members) is the positive control.
 #[test]
 fn all_type_group_excludes_partial_match_like_confirm() {
-    let g = load(fixture_xml());
+    let g = std::sync::Arc::new(load(fixture_xml()));
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("fixture must compile");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     let partial = assert_confirm_matches_oracle(&mut analyzer, &morpher, "lq", false);
     assert_eq!(
@@ -343,7 +343,7 @@ fn wide_group_propose_confirm_preserves_both_rejection_and_acceptance() {
         "<MorphologicalPhonologicalRuleFeatures>",
         &format!("<MorphologicalPhonologicalRuleFeatures>{padding}"),
     );
-    let grammar = load(&xml);
+    let grammar = std::sync::Arc::new(load(&xml));
     assert!(grammar.mpr_groups[0]
         .members
         .contains(pg_grammar::model::MprId(256)));
@@ -351,7 +351,7 @@ fn wide_group_propose_confirm_preserves_both_rejection_and_acceptance() {
         .members
         .contains(pg_grammar::model::MprId(257)));
     let mut analyzer = pg_foma::composite::compile_analyzer(&grammar).unwrap();
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     for (word, accept) in [("kpq", true), ("kqp", false), ("lq", false), ("mq", true)] {
         let outcome = assert_confirm_matches_oracle(&mut analyzer, &morpher, word, accept);
         assert!(outcome.candidates_generated > 0);
@@ -365,7 +365,7 @@ fn mpr_wide_low_reindexing_preserves_every_backend_divergence() {
     let fixture =
         pg_conformance_fixtures::require_fixture("edge-cases", "mpr-wide-inflection-classes");
     let xml = fixture.load_grammar_xml();
-    let wide = pg_grammar::load(&xml).unwrap();
+    let wide = std::sync::Arc::new(pg_grammar::load(&xml).unwrap());
     assert!(wide.prules.is_empty());
     let mut used = MprSet::EMPTY;
     for entry in &wide.entries {
@@ -447,14 +447,14 @@ fn mpr_wide_low_reindexing_preserves_every_backend_divergence() {
             pg_conformance_fixtures::assert_matches_oracle(
                 &fixture.label(),
                 &words,
-                &pg_parse::Morpher::new(grammar, usize::MAX)
+                &pg_parse::Morpher::new(grammar.clone(), usize::MAX)
             ),
             74
         );
     }
     let inputs: Vec<_> = words.words.into_iter().map(|w| w.word).collect();
     let mut analyzer = pg_foma::composite::compile_analyzer(&wide).unwrap();
-    let morpher = Morpher::new(&wide, usize::MAX);
+    let morpher = Morpher::new(wide.clone(), usize::MAX);
     for word in &inputs {
         let oracle = morpher.parse_word_opts(word, &ParseOptions::default());
         let outcome = analyzer.analyze_word(word);

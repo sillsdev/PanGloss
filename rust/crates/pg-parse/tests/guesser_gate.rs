@@ -63,7 +63,7 @@ fn grammar() -> pg_grammar_model::model::Grammar {
 /// Sanity: the pattern entry really is a lexical pattern, and therefore excluded from ordinary lexical lookup -- the two preconditions this file depends on.
 #[test]
 fn fixture_sanity_pattern_entry_is_excluded_from_the_trie() {
-    let g = grammar();
+    let g = std::sync::Arc::new(grammar());
     assert_eq!(g.entries.len(), 1);
     assert!(
         g.entries[0].allomorphs[0].is_pattern,
@@ -74,7 +74,7 @@ fn fixture_sanity_pattern_entry_is_excluded_from_the_trie() {
         "the pattern entry's syn FS must be empty"
     );
 
-    let m = Morpher::new(&g, usize::MAX);
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_eq!(
         m.lexical_patterns().len(),
         1,
@@ -85,15 +85,16 @@ fn fixture_sanity_pattern_entry_is_excluded_from_the_trie() {
 /// An HC XML grammar carries no host guessing setting, so it parses with C#'s `hc`-tool `guessRoot = false`; a FieldWorks-style `Grammar::guess_roots` reaches `Morpher::project_parse_options`, an override wins, and `parse_word` never guesses.
 #[test]
 fn the_grammar_guess_roots_setting_is_the_morpher_default_and_parse_word_never_guesses() {
-    let g = grammar();
+    let g = std::sync::Arc::new(grammar());
     assert!(!g.guess_roots, "HC XML cannot carry <GuessRoots>");
-    let m = Morpher::new(&g, usize::MAX);
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert!(!m.guess_roots());
     assert!(!m.project_parse_options().guess_root);
 
     let mut project = grammar();
     project.guess_roots = true;
-    let m = Morpher::new(&project, usize::MAX);
+    let project = std::sync::Arc::new(project);
+    let m = Morpher::new(project.clone(), usize::MAX);
     assert!(m.guess_roots());
     let outcome = m.parse_word_opts("gag", &m.project_parse_options());
     assert!(outcome.guessed && outcome.signature() != "-");
@@ -103,7 +104,7 @@ fn the_grammar_guess_roots_setting_is_the_morpher_default_and_parse_word_never_g
         "parse_word is C#'s ParseWord(word)"
     );
 
-    let off = Morpher::new(&project, usize::MAX).with_guess_roots(false);
+    let off = Morpher::new(project.clone(), usize::MAX).with_guess_roots(false);
     assert!(!off.project_parse_options().guess_root);
     assert_eq!(
         off.parse_word_opts("gag", &off.project_parse_options())
@@ -115,8 +116,8 @@ fn the_grammar_guess_roots_setting_is_the_morpher_default_and_parse_word_never_g
 /// `ParseOutcome::guessed` means the guesser found the analyses, not that its branch ran.
 #[test]
 fn guessed_is_false_when_the_guess_branch_finds_nothing() {
-    let g = load(&XML.replace("[Any]*", "g[Any]*")).unwrap();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(load(&XML.replace("[Any]*", "g[Any]*")).unwrap());
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_eq!(m.lexical_patterns().len(), 1);
     let opts = ParseOptions::default().with_guess_root(true);
     let miss = m.parse_word_opts("dad", &opts);
@@ -128,8 +129,8 @@ fn guessed_is_false_when_the_guess_branch_finds_nothing() {
 /// Without a lexical pattern C#'s `LexicalGuess` yields nothing, so guessing must change no outcome, work count included.
 #[test]
 fn guessing_without_a_lexical_pattern_changes_nothing() {
-    let g = load(&XML.replace("[Any]*", "gag")).unwrap();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(load(&XML.replace("[Any]*", "gag")).unwrap());
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert!(m.lexical_patterns().is_empty());
     let on = ParseOptions::default().with_guess_root(true);
     for word in ["dad", "gag", "gagd", "dadd"] {
@@ -144,8 +145,8 @@ fn guessing_without_a_lexical_pattern_changes_nothing() {
 /// PORT-CORRESPONDENCE: guess off, no real lexicon entry can ever match since the pattern is never trie-indexed.
 #[test]
 fn guess_off_both_words_have_no_analyses() {
-    let g = grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_eq!(m.parse_word("gag").signature(), "-");
     assert_eq!(m.parse_word("gagd").signature(), "-");
     // parse_word_opts with guess_root=false must be byte-identical to parse_word (§4.1).
@@ -157,8 +158,8 @@ fn guess_off_both_words_have_no_analyses() {
 /// PORT-CORRESPONDENCE: one guess, the root alone (no affix) at index 0, via this port's own join format rather than C#'s `ToString()`.
 #[test]
 fn guess_on_gag_has_exactly_one_analysis_root_only() {
-    let g = grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default().with_guess_root(true);
     let outcome = m.parse_word_opts("gag", &opts);
 
@@ -197,8 +198,8 @@ fn guess_on_gag_has_exactly_one_analysis_root_only() {
 /// PORT-CORRESPONDENCE: the 2-morph guess (`*gag`+`ed_suffix`) must sort before the 1-morph guess (bare "gagd"), by `parse_word_opts`'s descending-by-morph-count sort.
 #[test]
 fn guess_on_gagd_has_two_analyses_two_morph_first() {
-    let g = grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default().with_guess_root(true);
     let outcome = m.parse_word_opts("gagd", &opts);
 

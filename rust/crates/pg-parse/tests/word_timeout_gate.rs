@@ -24,8 +24,8 @@ fn simple_grammar() -> pg_grammar_model::model::Grammar {
 /// `--word-timeout-ms` omitted must behave exactly as if the flag never existed: full analyses, `timed_out` false, `capped` false.
 #[test]
 fn no_word_timeout_is_unaffected() {
-    let g = simple_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(simple_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let outcome = m.parse_word("sagd");
     assert!(!outcome.timed_out);
     assert!(!outcome.capped);
@@ -38,8 +38,8 @@ fn no_word_timeout_is_unaffected() {
 /// `with_word_timeout(Some(0ms))` deterministically expires before construction finishes, so the first `over_budget()` check must catch it, independent of `--work-cap` (left uncapped here).
 #[test]
 fn zero_ms_word_timeout_fires_and_reports_no_analyses() {
-    let g = simple_grammar();
-    let m = Morpher::new(&g, usize::MAX).with_word_timeout(Some(Duration::from_millis(0)));
+    let g = std::sync::Arc::new(simple_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(Duration::from_millis(0)));
 
     let start = Instant::now();
     let outcome = m.parse_word("sagd");
@@ -67,9 +67,10 @@ fn zero_ms_word_timeout_fires_and_reports_no_analyses() {
 /// A `--word-timeout-ms` long enough to never fire must be a no-op vs. omitting the flag entirely: the two code paths must agree exactly on this word.
 #[test]
 fn generous_word_timeout_matches_no_timeout() {
-    let g = simple_grammar();
-    let plain = Morpher::new(&g, usize::MAX);
-    let generous = Morpher::new(&g, usize::MAX).with_word_timeout(Some(Duration::from_secs(60)));
+    let g = std::sync::Arc::new(simple_grammar());
+    let plain = Morpher::new(g.clone(), usize::MAX);
+    let generous =
+        Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(Duration::from_secs(60)));
 
     let a = plain.parse_word("sagd");
     let b = generous.parse_word("sagd");

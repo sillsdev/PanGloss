@@ -65,8 +65,8 @@ fn grammar(rhs: &[&str]) -> Grammar {
     g
 }
 
-fn parses(g: &Grammar, word: &str) -> usize {
-    let outcome = Morpher::new(g, usize::MAX).parse_word(word);
+fn parses(g: &std::sync::Arc<Grammar>, word: &str) -> usize {
+    let outcome = Morpher::new(std::sync::Arc::clone(g), usize::MAX).parse_word(word);
     assert!(!outcome.capped && !outcome.invalid_shape, "{word}");
     outcome.analyses.len()
 }
@@ -74,7 +74,7 @@ fn parses(g: &Grammar, word: &str) -> usize {
 /// Members at ids 62 and 63 sit in different chunks: the FST is left unconstrained and the membership check decides.
 #[test]
 fn a_class_across_the_chunk_boundary_admits_exactly_its_members() {
-    let g = grammar(&["ä", "ö"]);
+    let g = std::sync::Arc::new(grammar(&["ä", "ö"]));
     assert_eq!(parses(&g, "aäa"), 1, "ä is a member, chunk 0");
     assert_eq!(parses(&g, "aöa"), 1, "ö is a member, chunk 1");
     assert_eq!(parses(&g, "asa"), 0, "the rule is obligatory");
@@ -87,7 +87,7 @@ fn a_class_across_the_chunk_boundary_admits_exactly_its_members() {
 /// Both members in chunk 0: the FST itself is constrained to the class.
 #[test]
 fn a_class_inside_one_chunk_admits_exactly_its_members() {
-    let g = grammar(&["p", "q"]);
+    let g = std::sync::Arc::new(grammar(&["p", "q"]));
     assert_eq!(parses(&g, "apa"), 1);
     assert_eq!(parses(&g, "aqa"), 1);
     assert_eq!(parses(&g, "asa"), 0);

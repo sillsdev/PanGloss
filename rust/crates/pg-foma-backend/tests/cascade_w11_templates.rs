@@ -173,11 +173,11 @@ fn outcome_of(grammar: &Grammar, status: Status, analyses: &[pg_parse::WordAnaly
 
 /// Cascade and plain HC give the same multiset on every word; returns HC's analysis count per word.
 fn agree_with(xml: &str, always_enforce: bool, words: &[&str]) -> Vec<usize> {
-    let grammar: &'static Grammar = Box::leak(Box::new(
+    let grammar: &'static std::sync::Arc<Grammar> = Box::leak(Box::new(std::sync::Arc::new(
         pg_grammar::load(xml).unwrap_or_else(|e| panic!("{e}\n{xml}")),
-    ));
-    let morpher =
-        Morpher::new(grammar, 2_000_000).with_always_enforce_final_templates(always_enforce);
+    )));
+    let morpher = Morpher::new(grammar.clone(), 2_000_000)
+        .with_always_enforce_final_templates(always_enforce);
     let mut meter = BuildMeter::default_limits();
     let (layers, _) =
         build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));

@@ -8,8 +8,8 @@ use pg_parse::{Morpher, ParseOptions, ParseOutcome};
 
 #[test]
 fn a_guess_only_parse_is_off() {
-    let g = affix_grammar();
-    let morpher = Morpher::new(&g, 2_000_000);
+    let g = std::sync::Arc::new(affix_grammar());
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let words = batch(ON);
     let opts = ParseOptions::default().with_guess_only(true);
     let decided = decide(&g, &morpher, &opts, &words).expect("sound");
@@ -19,8 +19,8 @@ fn a_guess_only_parse_is_off() {
 
 #[test]
 fn guessing_without_a_lexical_pattern_counts_as_not_guessing() {
-    let g = affix_grammar();
-    let morpher = Morpher::new(&g, 2_000_000);
+    let g = std::sync::Arc::new(affix_grammar());
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let words = batch(ON);
     let opts = ParseOptions::default().with_guess_root(true);
     let plain = plain_signatures(&morpher, &words, &opts);
@@ -53,8 +53,8 @@ fn guessing_grammar() -> Grammar {
 
 #[test]
 fn guessing_with_a_lexical_pattern_gives_the_plain_outcome_for_every_kind_of_word() {
-    let g = guessing_grammar();
-    let morpher = Morpher::new(&g, 2_000_000);
+    let g = std::sync::Arc::new(guessing_grammar());
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let words = batch(ON);
     let opts = ParseOptions::default().with_guess_root(true);
     let outcomes: Vec<ParseOutcome> = words
@@ -84,8 +84,8 @@ fn guessing_with_a_lexical_pattern_gives_the_plain_outcome_for_every_kind_of_wor
 
 #[test]
 fn a_rejected_word_that_misses_goes_straight_to_the_guess_and_gives_the_plain_outcome() {
-    let g = guessing_grammar();
-    let morpher = Morpher::new(&g, 2_000_000);
+    let g = std::sync::Arc::new(guessing_grammar());
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let opts = ParseOptions::default().with_guess_root(true);
     let admission = build_rule_admission(&FomaOptions::default(), &g).expect("admission");
     let mut misses = 0;
@@ -105,8 +105,8 @@ fn a_rejected_word_that_misses_goes_straight_to_the_guess_and_gives_the_plain_ou
 
 #[test]
 fn the_tiled_stage_in_a_guessing_pipeline_keeps_the_plain_outcome() {
-    let g = guessing_grammar();
-    let morpher = Morpher::new(&g, 2_000_000);
+    let g = std::sync::Arc::new(guessing_grammar());
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let opts = ParseOptions::default().with_guess_root(true);
     let admission = build_rule_admission(&FomaOptions::default(), &g).expect("admission");
     let tiled = build_tiled(&FomaOptions::default(), &g, &admission);
@@ -135,8 +135,8 @@ fn the_tiled_stage_in_a_guessing_pipeline_keeps_the_plain_outcome() {
 
 #[test]
 fn a_word_that_does_not_segment_keeps_its_invalid_shape_through_the_guessing_stages() {
-    let g = guessing_grammar();
-    let morpher = Morpher::new(&g, 2_000_000);
+    let g = std::sync::Arc::new(guessing_grammar());
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let opts = ParseOptions::default().with_guess_root(true);
     let admission = build_rule_admission(&FomaOptions::default(), &g).expect("admission");
     let tiled = build_tiled(&FomaOptions::default(), &g, &admission);

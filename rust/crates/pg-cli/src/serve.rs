@@ -6,10 +6,9 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use pg_parse::Morpher;
 use pg_service::{
-    Bye, CallCtx, CancelToken, Engine, ErrorBody, ErrorCode, GrammarSource, Limits, LoadInfo,
-    LoadTiming, Request, Response, Session,
+    Bye, CallCtx, CancelToken, ErrorBody, ErrorCode, GrammarSource, LoadReport, LoadTiming,
+    Request, Response, Session,
 };
 use pg_stats::WorkCap;
 use serde_json::{json, Value};
@@ -107,25 +106,9 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
     };
     crate::grammar_health::echo_load_warnings(&warnings);
     let diagnostics = crate::grammar_health::load_diagnostics(&warnings);
-    let morpher = crate::with_guess_override(
-        crate::with_redundant_deletions_override(
-            Morpher::new(&grammar, parsed.work_cap.as_morpher_cap())
-                .with_word_mem_cap(parsed.word_mem_cap)
-                .with_word_timeout(parsed.word_timeout),
-            parsed.redundant_deletions_arg,
-        ),
-        parsed.guess_arg,
-    );
-    let load_ms = load_started.elapsed().as_millis() as u64;
-
-    let ceilings = Limits {
-        work_steps: (parsed.work_cap.as_morpher_cap() != usize::MAX)
-            .then(|| parsed.work_cap.as_morpher_cap() as u64),
-        time_ms: parsed.word_timeout.map(|t| t.as_millis() as u64),
-        mem_mib: parsed
-            .word_mem_cap
-            .map(|bytes| (bytes / (1024 * 1024)) as u64),
-    };
+    let config = crate::engine_config(parsed.work_cap, parsed.word_mem_cap, parsed.word_timeout)
+        .with_redundant_deletions(parsed.redundant_deletions_arg)
+        .with_guess(parsed.guess_arg);
     let source = GrammarSource {
         semantic_hash: metadata
             .grammar_hash
@@ -133,26 +116,24 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             .expect("serve captures the grammar hash with the trace metadata"),
         writing_system_digest: metadata.writing_system_digest.clone(),
     };
-    let session = Session::new(
-        &grammar,
-        &morpher,
-        LoadInfo {
-            load_ms,
+    let session = Session::open(
+        grammar,
+        source,
+        config,
+        LoadReport {
+            load_ms: load_started.elapsed().as_millis() as u64,
             diagnostics: serde_json::to_value(&diagnostics).expect("diagnostics serialize"),
             timing: parsed.timing.then(|| LoadTiming {
                 import_ms: IMPORT_MS.load(Ordering::Relaxed),
                 compile_ms: COMPILE_MS.load(Ordering::Relaxed),
             }),
-            engine: Engine {
-                version: env!("CARGO_PKG_VERSION").to_string(),
-                build: crate::build_info::embedded_build_info().to_string(),
-            },
-            source,
             metadata,
-            guess: parsed.guess_arg == Some(true),
-            ceilings,
         },
     );
+    if let Err(message) = session.check_loadable() {
+        eprintln!("pangloss serve: {message}");
+        return fatal(crate::cli_error::GRAMMAR_LOAD_FAILED, &message);
+    }
     if emit(&session.ready()).is_err() {
         return ExitCode::FAILURE;
     }

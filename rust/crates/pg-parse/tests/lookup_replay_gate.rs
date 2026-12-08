@@ -69,9 +69,9 @@ const WORDS: [&str; 10] = [
 
 #[test]
 fn the_replay_keeps_every_analysis_and_saves_synthesis_work() {
-    let g = grammar();
-    let on = Morpher::new(&g, usize::MAX).with_lookup_replay(true);
-    let off = Morpher::new(&g, usize::MAX).with_lookup_replay(false);
+    let g = std::sync::Arc::new(grammar());
+    let on = Morpher::new(g.clone(), usize::MAX).with_lookup_replay(true);
+    let off = Morpher::new(g.clone(), usize::MAX).with_lookup_replay(false);
     let (mut steps_on, mut steps_off, mut parsed) = (0, 0, 0);
     for word in WORDS {
         let (a, b) = (on.parse_word(word), off.parse_word(word));

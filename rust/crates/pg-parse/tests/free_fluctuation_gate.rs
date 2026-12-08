@@ -19,8 +19,9 @@ fn ana_recovers_free_fluctuating_analyses() {
         return;
     };
     let xml = std::fs::read_to_string(&grammar_path).expect("read grammar");
-    let grammar = load(&xml).unwrap_or_else(|e| panic!("failed to load grammar: {e}"));
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar =
+        std::sync::Arc::new(load(&xml).unwrap_or_else(|e| panic!("failed to load grammar: {e}")));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
 
     let got = morpher.parse_word("ana").signature();
     assert_eq!(

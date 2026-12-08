@@ -180,11 +180,11 @@ fn fixture_is_non_recursive_and_confirm_only() {
 /// The load-bearing group-(un)awareness trap witness (see `docs/research/pg-foma-cover-compounding-fixture-notes.md`): headA is admitted by the group-unaware `compound_match` but would be wrongly excluded by a group-aware reading of the same field.
 #[test]
 fn head_a_word_over_propose_confirm_prune() {
-    let g = load();
+    let g = std::sync::Arc::new(load());
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect(
         "fixture must compile: a single non-recursive CompoundingRule, no templates, no phonology",
     );
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     // Positive: bel(nonhead, posHead) + fasu(headA) -- licensed on BOTH sides, syntactic FS agrees.
     let positive = assert_confirm_matches_oracle(&mut analyzer, &morpher, "fasubel", true);
@@ -202,9 +202,9 @@ fn head_a_word_over_propose_confirm_prune() {
 /// Negative witness (left to confirm, deliberately): `zon` (posOther) is MPR-licensed as a non-head but disagrees with `cr1`'s `nonHeadPartsOfSpeech="posHead"`, so confirm's `is_unifiable` check prunes it to zero.
 #[test]
 fn head_a_plus_bad_pos_non_head_over_propose_confirm_prune() {
-    let g = load();
+    let g = std::sync::Arc::new(load());
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("fixture must compile");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     let negative = assert_confirm_matches_oracle(&mut analyzer, &morpher, "fasuzon", false);
     assert_eq!(
@@ -221,9 +221,9 @@ fn head_a_plus_bad_pos_non_head_over_propose_confirm_prune() {
 /// Complementary precision check: `headB` carries only one of the two subrule-level `{mpr3,mpr4}` group members, and the group-aware `Grammar::mpr_group_ok` excludes it, matching confirm exactly (see `docs/research/pg-foma-cover-compounding-fixture-notes.md`).
 #[test]
 fn subrule_group_gate_excludes_partial_match_like_confirm() {
-    let g = load();
+    let g = std::sync::Arc::new(load());
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("fixture must compile");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     let outcome = assert_confirm_matches_oracle(&mut analyzer, &morpher, "tikubel", false);
     assert_eq!(
@@ -235,9 +235,9 @@ fn subrule_group_gate_excludes_partial_match_like_confirm() {
 /// Sanity negative control: `headC` carries no MPR features at all, so `cr1`'s non-empty `headProdRestrictionsMprFeatures` fails `compound_match` outright, proving the rule-level gate genuinely restricts something.
 #[test]
 fn head_c_excluded_by_rule_level_gate_like_confirm() {
-    let g = load();
+    let g = std::sync::Arc::new(load());
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("fixture must compile");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     let outcome = assert_confirm_matches_oracle(&mut analyzer, &morpher, "numobel", false);
     assert_eq!(

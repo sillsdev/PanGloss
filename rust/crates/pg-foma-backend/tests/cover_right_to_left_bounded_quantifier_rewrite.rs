@@ -44,8 +44,8 @@ fn capability_gate_confirms_only_for_bounded_quantifier_in_rtl_environment() {
 /// The oracle applies the alternation only within the quantifier's bound, and never accepts the raw, un-rewritten shape since the rule is obligatory.
 #[test]
 fn oracle_applies_the_bound_correctly() {
-    let g = load();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(load());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     for (word, expected) in [
         ("acet", "ROOT1_bounded-quantifier|acet"), // 0 intervening consonants -- within bound

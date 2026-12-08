@@ -99,7 +99,7 @@ fn allomorphs_of(g: &Grammar, def_idx: usize) -> &[pg_grammar::model::AffixAllom
 }
 
 pub fn main(_args: &[String]) {
-    let g = load_amharic();
+    let g = std::sync::Arc::new(load_amharic());
     println!("=== E2 Amharic construct census ===\n");
     println!("mrules: {}", g.mrules.len());
     println!("templates: {}", g.templates.len());
@@ -193,8 +193,8 @@ pub fn main(_args: &[String]) {
         .collect();
     println!("\ncorpus words: {}", words.len());
 
-    let morpher =
-        Morpher::new(&g, usize::MAX).with_word_timeout(Some(std::time::Duration::from_secs(5)));
+    let morpher = Morpher::new(g.clone(), usize::MAX)
+        .with_word_timeout(Some(std::time::Duration::from_secs(5)));
     let opts = ParseOptions::default();
 
     let mut n_words_analyzed = 0usize;

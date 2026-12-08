@@ -33,16 +33,16 @@ fn suffix_grammar(parts: usize, later_max: &str) -> Grammar {
 }
 
 /// The surviving analyses of `word` and the work they took.
-fn parse(g: &Grammar, word: &str) -> (Vec<(String, String)>, usize) {
-    let out = Morpher::new(g, usize::MAX / 2).parse_word(word);
+fn parse(g: &std::sync::Arc<Grammar>, word: &str) -> (Vec<(String, String)>, usize) {
+    let out = Morpher::new(std::sync::Arc::clone(g), usize::MAX / 2).parse_word(word);
     assert!(!out.capped && !out.capture_capped);
     (out.analyses, out.work_steps)
 }
 
 #[test]
 fn many_adjacent_nullable_copies_cost_polynomial_work_and_keep_the_analysis() {
-    let few = suffix_grammar(4, "-1");
-    let many = suffix_grammar(12, "-1");
+    let few = std::sync::Arc::new(suffix_grammar(4, "-1"));
+    let many = std::sync::Arc::new(suffix_grammar(12, "-1"));
     let (few_out, few_work) = parse(&few, "ttttttttk");
     let (many_out, many_work) = parse(&many, "ttttttttk");
     assert_eq!(few_out, many_out, "the stem is the same whatever the split");
@@ -71,7 +71,7 @@ fn adjacent_copies_of_non_empty_parts_still_find_the_one_stem() {
     );
     let root = r#"<LexicalEntry id="eT" partOfSpeech="posV"><MorphemeId>T8</MorphemeId>
         <Allomorphs><Allomorph id="aT"><PhoneticShape>tttttttt</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#;
-    let g = build_grammar_cooccurrence(&rule, "mrS", root, "");
+    let g = std::sync::Arc::new(build_grammar_cooccurrence(&rule, "mrS", root, ""));
     let (out, work) = parse(&g, "ttttttttk");
     assert_eq!(out.len(), 1, "{out:?}");
     assert!(work < 200_000, "work {work}");

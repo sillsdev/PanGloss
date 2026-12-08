@@ -6,8 +6,7 @@ const XML: &str = r#"<HermitCrabInput><Language><Name>BackendTest</Name><PartsOf
 #[cfg(feature = "old-fst")]
 #[test]
 fn foma_initialization_failure_explicitly_falls_back_to_official_morpher_analysis() {
-    let grammar = pg_grammar::load(XML).unwrap();
-    let handle = GrammarHandle::new_with_foma_result(grammar, XML, Err("forced".into()));
+    let handle = GrammarHandle::new_with_foma_result(XML, Err("forced".into()));
     let result = handle.analyze_word("a", false);
     assert!(result
         .structured
@@ -15,16 +14,15 @@ fn foma_initialization_failure_explicitly_falls_back_to_official_morpher_analysi
         .any(|analysis| matches!(analysis.provenance, pg_parse::AnalysisProvenance::Grammar)));
     assert_eq!(handle.backend_kind(), "morpherFallback");
     assert_eq!(
-        handle.runtime.analysis_policy(),
-        pg_lexicon::AnalysisPolicy::native_abi_v1()
+        handle.runtime.engine_config(),
+        pg_parse::EngineConfig::native_abi()
     );
 }
 
 #[cfg(feature = "old-fst")]
 #[test]
 fn analyzer_panic_is_enveloped_and_the_same_handle_remains_usable() {
-    let grammar = pg_grammar::load(XML).unwrap();
-    let handle = GrammarHandle::new(grammar, XML);
+    let handle = GrammarHandle::new(XML).unwrap();
     handle.force_next_foma_panic();
     let raw = Box::into_raw(handle).cast();
 
@@ -59,8 +57,8 @@ fn analyzer_panic_is_enveloped_and_the_same_handle_remains_usable() {
 #[cfg(feature = "old-fst")]
 #[test]
 fn injected_analyzer_panic_is_scoped_to_one_handle() {
-    let first = GrammarHandle::new(pg_grammar::load(XML).unwrap(), XML);
-    let second = GrammarHandle::new(pg_grammar::load(XML).unwrap(), XML);
+    let first = GrammarHandle::new(XML).unwrap();
+    let second = GrammarHandle::new(XML).unwrap();
     first.force_next_foma_panic();
     assert!(!second.analyze_word("a", false).structured.is_empty());
     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
@@ -72,7 +70,7 @@ fn injected_analyzer_panic_is_scoped_to_one_handle() {
 
 #[test]
 fn mutation_panic_is_structured_and_same_handle_remains_mutable_and_analyzable() {
-    let handle = GrammarHandle::new(pg_grammar::load(XML).unwrap(), XML);
+    let handle = GrammarHandle::new(XML).unwrap();
     let signature = handle.runtime.catalog().signatures()[0].id.as_str();
     let request = serde_json::json!({"stem":"a", "gloss":"", "signatures":[signature]});
     let bytes = serde_json::to_vec(&request).unwrap();
@@ -116,7 +114,7 @@ fn wide_mpr_native_json_round_trips_supplied_generation() {
     let fixture =
         pg_conformance_fixtures::require_fixture("edge-cases", "mpr-wide-inflection-classes");
     let xml = fixture.load_grammar_xml();
-    let handle = GrammarHandle::new(pg_grammar::load(&xml).unwrap(), &xml);
+    let handle = GrammarHandle::new(&xml).unwrap();
     let signature = handle
         .runtime
         .catalog()
@@ -187,7 +185,7 @@ fn untrusted_mpr_ids_do_not_expand_before_host_validation() {
     let fixture =
         pg_conformance_fixtures::require_fixture("edge-cases", "mpr-wide-inflection-classes");
     let xml = fixture.load_grammar_xml();
-    let raw = Box::into_raw(GrammarHandle::new(pg_grammar::load(&xml).unwrap(), &xml)).cast();
+    let raw = Box::into_raw(GrammarHandle::new(&xml).unwrap()).cast();
     for handle in [std::ptr::null_mut(), raw] {
         for id in [0, 67_108_863, 268_435_455] {
             let request = serde_json::to_vec(&mpr_allocation::request(id)).unwrap();
@@ -220,9 +218,8 @@ fn host_generation_rejects_out_of_inventory_mpr_in_every_payload_before_expansio
     let fixture =
         pg_conformance_fixtures::require_fixture("edge-cases", "mpr-wide-inflection-classes");
     let xml = fixture.load_grammar_xml();
-    let grammar = pg_grammar::load(&xml).unwrap();
-    assert_eq!(grammar.mpr_features.len(), 303);
-    let handle = GrammarHandle::new(grammar, &xml);
+    let handle = GrammarHandle::new(&xml).unwrap();
+    assert_eq!(handle.grammar().mpr_features.len(), 303);
     let revision = serde_json::to_value(handle.runtime.snapshot().revision()).unwrap();
     let raw = Box::into_raw(handle).cast();
     for id in [303, 67_108_863, 268_435_455, u32::MAX] {
@@ -253,8 +250,7 @@ fn host_generation_rejects_out_of_inventory_mpr_in_every_payload_before_expansio
 #[cfg(all(feature = "old-fst", not(target_arch = "wasm32")))]
 #[test]
 fn a_stopped_official_confirmation_sets_its_flag_on_the_single_word_path() {
-    let grammar = pg_grammar::load(XML).unwrap();
-    let handle = GrammarHandle::new(grammar, XML);
+    let handle = GrammarHandle::new(XML).unwrap();
     assert_eq!(handle.backend_kind(), "foma");
 
     let calm = handle.analyze_word("a", false);
@@ -271,8 +267,7 @@ fn a_stopped_official_confirmation_sets_its_flag_on_the_single_word_path() {
 #[cfg(all(feature = "old-fst", not(target_arch = "wasm32")))]
 #[test]
 fn the_confirming_parser_carries_the_native_work_cap_not_unbounded() {
-    let grammar = pg_grammar::load(XML).unwrap();
-    let handle = GrammarHandle::new(grammar, XML);
+    let handle = GrammarHandle::new(XML).unwrap();
     assert_eq!(handle.backend_kind(), "foma");
     assert_eq!(
         handle.confirming_morpher().work_cap(),
@@ -284,8 +279,7 @@ fn the_confirming_parser_carries_the_native_work_cap_not_unbounded() {
 #[cfg(all(feature = "old-fst", not(target_arch = "wasm32")))]
 #[test]
 fn a_runaway_official_confirmation_stops_at_the_work_cap_on_the_single_word_path() {
-    let grammar = pg_grammar::load(XML).unwrap();
-    let handle = GrammarHandle::new(grammar, XML);
+    let handle = GrammarHandle::new(XML).unwrap();
 
     let calm = handle.analyze_word("a", false);
     assert!(!calm.capped && !calm.structured.is_empty());

@@ -3,6 +3,7 @@ pub use pg_foma_runtime::analyzer::{
     ProposalDiagnostics, Result,
 };
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use foma::lexcread::fsm_lexc_parse_string;
@@ -12,31 +13,31 @@ use pg_grammar::model::Grammar;
 use crate::emit::{self, FomaTier};
 use crate::profile::{CompileProfile, CompileProfileBuilder, CompileStage};
 
-pub fn compile_proposer(g: &Grammar) -> Result<FomaProposer> {
+pub fn compile_proposer(g: &Arc<Grammar>) -> Result<FomaProposer> {
     compile_proposer_with_profile(g).0
 }
 
-pub fn new_proposer(g: &Grammar) -> Result<FomaProposer> {
+pub fn new_proposer(g: &Arc<Grammar>) -> Result<FomaProposer> {
     compile_proposer(g)
 }
 
-pub fn compile_proposer_with_profile(g: &Grammar) -> (Result<FomaProposer>, CompileProfile) {
+pub fn compile_proposer_with_profile(g: &Arc<Grammar>) -> (Result<FomaProposer>, CompileProfile) {
     compile_proposer_with_profile_policy(g, false)
 }
 
-pub fn new_proposer_with_profile(g: &Grammar) -> (Result<FomaProposer>, CompileProfile) {
+pub fn new_proposer_with_profile(g: &Arc<Grammar>) -> (Result<FomaProposer>, CompileProfile) {
     compile_proposer_with_profile(g)
 }
 
 #[cfg(feature = "developer-tools")]
 pub fn compile_proposer_unproven_with_profile(
-    g: &Grammar,
+    g: &Arc<Grammar>,
 ) -> (Result<FomaProposer>, CompileProfile) {
     compile_proposer_with_profile_policy(g, true)
 }
 
 pub fn compile_proposer_with_config(
-    g: &Grammar,
+    g: &Arc<Grammar>,
     config: &crate::construction::FstCompileConfig,
 ) -> (Result<FomaProposer>, CompileProfile) {
     compile_configured(g, config, true)
@@ -46,14 +47,14 @@ pub fn compile_proposer_with_config(
 /// The emitter's representability and containment refusals still apply; partial output is rejected.
 #[doc(hidden)]
 pub fn compile_proposer_for_measurement_with_config(
-    g: &Grammar,
+    g: &Arc<Grammar>,
     config: &crate::construction::FstCompileConfig,
 ) -> (Result<FomaProposer>, CompileProfile) {
     compile_configured(g, config, false)
 }
 
 fn compile_proposer_with_profile_policy(
-    g: &Grammar,
+    g: &Arc<Grammar>,
     bypass_capability_gate: bool,
 ) -> (Result<FomaProposer>, CompileProfile) {
     compile_configured(
@@ -64,7 +65,7 @@ fn compile_proposer_with_profile_policy(
 }
 
 fn compile_configured(
-    g: &Grammar,
+    g: &Arc<Grammar>,
     config: &crate::construction::FstCompileConfig,
     check_capability: bool,
 ) -> (Result<FomaProposer>, CompileProfile) {
@@ -292,7 +293,7 @@ fn finish_profiled_compile(
 }
 
 #[cfg(feature = "developer-tools")]
-pub fn compile_proposer_unproven(g: &Grammar) -> Result<FomaProposer> {
+pub fn compile_proposer_unproven(g: &Arc<Grammar>) -> Result<FomaProposer> {
     compile_proposer_unproven_with_profile(g).0
 }
 

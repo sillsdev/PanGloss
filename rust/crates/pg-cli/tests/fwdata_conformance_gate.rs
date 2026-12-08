@@ -267,14 +267,17 @@ fn grouped_fwdata_adhoc_rules_match_flat_hcloader_semantics() {
     ));
 
     let (base_grammar, _) = pg_grammar::compile_project(&base_snapshot).expect("baseline compiles");
+    let base_grammar = std::sync::Arc::new(base_grammar);
     let (grouped_grammar, _) =
         pg_grammar::compile_project(&grouped_snapshot).expect("grouped project compiles");
+    let grouped_grammar = std::sync::Arc::new(grouped_grammar);
     let (flat_grammar, _) =
         pg_grammar::compile_project(&flat_snapshot).expect("flat project compiles");
+    let flat_grammar = std::sync::Arc::new(flat_grammar);
     for word in ["k", "xxxxxxxxxxxxk"] {
         let baseline = behavioral_result(
             &base_grammar,
-            &Morpher::new(&base_grammar, usize::MAX).parse_word(word),
+            &Morpher::new(base_grammar.clone(), usize::MAX).parse_word(word),
         );
         assert!(
             !baseline.is_empty(),
@@ -282,11 +285,11 @@ fn grouped_fwdata_adhoc_rules_match_flat_hcloader_semantics() {
         );
         let grouped = behavioral_result(
             &grouped_grammar,
-            &Morpher::new(&grouped_grammar, usize::MAX).parse_word(word),
+            &Morpher::new(grouped_grammar.clone(), usize::MAX).parse_word(word),
         );
         let flat = behavioral_result(
             &flat_grammar,
-            &Morpher::new(&flat_grammar, usize::MAX).parse_word(word),
+            &Morpher::new(flat_grammar.clone(), usize::MAX).parse_word(word),
         );
         assert_eq!(grouped, flat, "grouped and flat analyses differ for {word}");
         if word == "xxxxxxxxxxxxk" {
@@ -308,15 +311,17 @@ fn grouped_fwdata_adhoc_rules_match_flat_hcloader_semantics() {
         pg_fwdata::import_file(&disabled_flat_path).expect("disabled flat project imports");
     let (disabled_grouped_grammar, _) = pg_grammar::compile_project(&disabled_grouped_snapshot)
         .expect("disabled grouped project compiles");
+    let disabled_grouped_grammar = std::sync::Arc::new(disabled_grouped_grammar);
     let (disabled_flat_grammar, _) = pg_grammar::compile_project(&disabled_flat_snapshot)
         .expect("disabled flat project compiles");
+    let disabled_flat_grammar = std::sync::Arc::new(disabled_flat_grammar);
     let disabled_grouped = behavioral_result(
         &disabled_grouped_grammar,
-        &Morpher::new(&disabled_grouped_grammar, usize::MAX).parse_word("xxxxxxxxxxxxk"),
+        &Morpher::new(disabled_grouped_grammar.clone(), usize::MAX).parse_word("xxxxxxxxxxxxk"),
     );
     let disabled_flat = behavioral_result(
         &disabled_flat_grammar,
-        &Morpher::new(&disabled_flat_grammar, usize::MAX).parse_word("xxxxxxxxxxxxk"),
+        &Morpher::new(disabled_flat_grammar.clone(), usize::MAX).parse_word("xxxxxxxxxxxxk"),
     );
     assert_eq!(disabled_grouped, disabled_flat);
     assert!(
@@ -402,15 +407,16 @@ fn compare_word(
 /// How a `known_drift` root is judged once, in aggregate, over the whole word list: docs/research/pg-cli-fwdata-conformance-gate-notes.md.
 fn run_conformance(
     language: &str,
-    new_grammar: &Grammar,
-    legacy_grammar: &Grammar,
+    new_grammar: &std::sync::Arc<Grammar>,
+    legacy_grammar: &std::sync::Arc<Grammar>,
     words: &[String],
     known_drift: &[(&str, &str)],
     max_mismatches_to_print: usize,
 ) -> usize {
-    let new_morpher = Morpher::new(new_grammar, usize::MAX).with_word_timeout(Some(WORD_TIMEOUT));
-    let legacy_morpher =
-        Morpher::new(legacy_grammar, usize::MAX).with_word_timeout(Some(WORD_TIMEOUT));
+    let new_morpher = Morpher::new(std::sync::Arc::clone(new_grammar), usize::MAX)
+        .with_word_timeout(Some(WORD_TIMEOUT));
+    let legacy_morpher = Morpher::new(std::sync::Arc::clone(legacy_grammar), usize::MAX)
+        .with_word_timeout(Some(WORD_TIMEOUT));
 
     let mut matched = 0usize;
     let mut timed_out = 0usize;
@@ -518,7 +524,9 @@ fn run_conformance(
 }
 
 /// Imports through the new pipeline, returning the compiled `Grammar` plus every warning collected along the way, each labeled by stage so a caller can find a specific known warning.
-fn import_and_compile(fwdata_path: &Path) -> (Grammar, HashMap<&'static str, Vec<String>>) {
+fn import_and_compile(
+    fwdata_path: &Path,
+) -> (std::sync::Arc<Grammar>, HashMap<&'static str, Vec<String>>) {
     let (snapshot, report) =
         pg_fwdata::import_file(fwdata_path).expect("import must succeed, not hard-error");
     let validate_warnings = snapshot.validate();
@@ -549,12 +557,14 @@ fn import_and_compile(fwdata_path: &Path) -> (Grammar, HashMap<&'static str, Vec
             .map(|warning| warning.message)
             .collect(),
     );
-    (grammar, warnings)
+    (std::sync::Arc::new(grammar), warnings)
 }
 
-fn load_legacy(xml_path: &Path) -> Grammar {
+fn load_legacy(xml_path: &Path) -> std::sync::Arc<Grammar> {
     let xml = std::fs::read_to_string(xml_path).expect("read oracle xml");
-    pg_grammar::load(&xml).unwrap_or_else(|e| panic!("failed to load oracle grammar: {e}"))
+    std::sync::Arc::new(
+        pg_grammar::load(&xml).unwrap_or_else(|e| panic!("failed to load oracle grammar: {e}")),
+    )
 }
 
 #[test]

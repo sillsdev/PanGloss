@@ -172,3 +172,26 @@ fn the_engine_build_is_the_one_serve_reports() {
         "{ready}"
     );
 }
+
+#[test]
+fn the_c_abi_has_the_identity_parse_and_caps_the_session_gives_the_same_grammar() {
+    use pg_service::{CallCtx, CancelToken, Session};
+    use transcript::Adapter;
+    let xml = grammar_xml("").unwrap();
+    let reference = Session::open_hc_xml(&xml, pg_parse::EngineConfig::native_abi()).unwrap();
+    let mut ffi = Ffi::open(&xml);
+    let ready: serde_json::Value = serde_json::from_str(&ffi.ready()).unwrap();
+    assert_eq!(ready["grammarId"], reference.grammar_id());
+    assert_eq!(ready["configHash"], reference.config_hash());
+    assert_eq!(
+        ready["limits"]["workSteps"],
+        pg_parse::EngineConfig::native_abi().work_cap as u64
+    );
+    let line = r#"{"id":"1","op":"parse","word":"vem"}"#;
+    let cancel = CancelToken::new();
+    let expected = pg_service::handle_line(&reference, line, &CallCtx { cancel: &cancel });
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&ffi.send(line)).unwrap(),
+        serde_json::to_value(&expected).unwrap()
+    );
+}

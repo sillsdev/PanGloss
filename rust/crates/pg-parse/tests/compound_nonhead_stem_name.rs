@@ -36,8 +36,8 @@ fn signatures(morpher: &Morpher, word: &str) -> String {
 
 #[test]
 fn nonhead_default_allomorph_survives_the_heads_case_and_required_stem_name_is_waived() {
-    let grammar = load(&grammar_xml()).expect("load grammar");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(load(&grammar_xml()).expect("load grammar"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     // Excluded direction: non-head LST under an illative head. The default `dan` is no longer excluded by the head's case=ill (hc.dll: no parse).
     assert!(readings(&morpher, "dangilii") > 0, "dangilii");
     // Required direction: the stem-named `da` fits an illative head's case (in snIll's region) with or without waiving, as in hc.dll.
@@ -51,8 +51,8 @@ fn nonhead_default_allomorph_survives_the_heads_case_and_required_stem_name_is_w
 
 #[test]
 fn oblique_first_member_parses_under_every_head_cell() {
-    let grammar = load(&grammar_xml()).expect("load grammar");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(load(&grammar_xml()).expect("load grammar"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     // The oblique stem `tavllu` before a head cell inside snIll's region (illative) and before one outside it (the feature-less cell), .
     assert!(readings(&morpher, "tavllupemraii") > 0, "ill head");
     assert!(readings(&morpher, "tavllupemrama") > 0, "plain head");
@@ -66,8 +66,8 @@ fn oblique_first_member_parses_under_every_head_cell() {
 
 #[test]
 fn nonhead_readings_are_one_per_surface_allomorph() {
-    let grammar = load(&grammar_xml()).expect("load grammar");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(load(&grammar_xml()).expect("load grammar"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     // `tavllu` and `tavlu` are different surface shapes, so waiving the required match gives each word exactly the readings it had for its own allomorph (no twin from the other shape).
     let a = signatures(&morpher, "tavllupemrama");
     let b = signatures(&morpher, "tavlupemrama");
@@ -80,8 +80,8 @@ fn nonhead_readings_are_one_per_surface_allomorph() {
 
 #[test]
 fn head_root_stem_names_are_still_enforced() {
-    let grammar = load(&grammar_xml()).expect("load grammar");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(load(&grammar_xml()).expect("load grammar"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     // A head root is checked against the whole word: `mon` is excluded by case=ill, `mo` is required by it.
     assert_eq!(readings(&morpher, "kormonii"), 0, "kormonii");
     assert!(readings(&morpher, "kormoii") > 0, "kormoii");
@@ -91,8 +91,8 @@ fn head_root_stem_names_are_still_enforced() {
 
 #[test]
 fn guessed_head_root_keeps_the_whole_word_required_match() {
-    let grammar = load(&grammar_xml()).expect("load grammar");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(load(&grammar_xml()).expect("load grammar"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let guess = ParseOptions::default().with_guess_only(true);
     // The guessed root `pdda` is a head, so its stem-named pattern allomorph is required-matched against the whole word: only the illative word fits snIll.
     let n = |w: &str| morpher.parse_word_opts(w, &guess).analyses.len();

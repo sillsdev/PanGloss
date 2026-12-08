@@ -2,14 +2,14 @@
 //! parse. It owns bytes and handles; every request goes through [`pg_service::handle`], so a host sees the same
 //! answers, refusals and `ready` record as `pangloss serve`.
 //!
-//! A service borrows the grammar handle it was opened on: free the service before the grammar, and do not free
-//! either while a call is in flight. Calls from many threads on one service are fine.
+//! A service shares the session of the grammar handle it was opened on, so the grammar handle may be freed before
+//! the service. Do not free a service while a call on it is in flight. Calls from many threads on one service are fine.
 
 use std::ffi::c_void;
 
-use pg_service::{
-    CallCtx, CancelToken, Engine, GrammarSource, Limits, LoadInfo, Request, Response, Session,
-};
+use std::sync::Arc;
+
+use pg_service::{CallCtx, CancelToken, Response, Session};
 
 use crate::error::{
     clear_error, panic_message, set_error, write_buf, write_empty_buf, HcError, HcResultBuf,
@@ -21,8 +21,8 @@ use crate::grammar::{self, HcGrammarHandle};
 pub type HcServiceHandle = *mut c_void;
 
 struct ServiceHandle {
-    /// Borrows the grammar and morpher of the `HcGrammarHandle` it was opened on (see the module contract).
-    session: Session<'static>,
+    /// Shares the session of the `HcGrammarHandle` it was opened on, so it needs nothing from that handle afterwards.
+    session: Arc<Session>,
 }
 
 // Compile-time proof the handle is Send + Sync, so concurrent `hc_service_call`s are sound.
@@ -45,7 +45,7 @@ fn bytes_of<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
 /// (free it with `hc_buf_free`); the host reads `capabilities` and `schemaVersion` from it before sending anything.
 ///
 /// # Safety
-/// `grammar` must be a live handle from `hc_grammar_load` that outlives the service. `out`, `ready` and `err` must
+/// `grammar` must be a live handle from `hc_grammar_load`; it may be freed once this call returns. `out`, `ready` and `err` must
 /// be valid writable storage (`ready` and `err` may be null if the host does not want them).
 #[no_mangle]
 pub unsafe extern "C" fn hc_service_open(
@@ -71,34 +71,7 @@ pub unsafe extern "C" fn hc_service_open(
                     "hc_service_open: grammar handle is null".to_string(),
                 ));
             };
-            // SAFETY: the grammar handle outlives the service (module contract); its grammar and morpher never move.
-            let grammar_ref: &'static pg_grammar::model::Grammar =
-                unsafe { &*(handle.grammar.as_ref() as *const pg_grammar::model::Grammar) };
-            let morpher_ref: &'static pg_parse::Morpher<'static> =
-                unsafe { &*(&handle.morpher as *const pg_parse::Morpher<'static>) };
-            let session = Session::new(
-                grammar_ref,
-                morpher_ref,
-                LoadInfo {
-                    load_ms: 0,
-                    diagnostics: serde_json::json!([]),
-                    timing: None,
-                    engine: Engine {
-                        version: env!("CARGO_PKG_VERSION").to_string(),
-                        build: pg_service::ENGINE_BUILD.to_string(),
-                    },
-                    source: GrammarSource {
-                        semantic_hash: handle.source_hash.clone(),
-                        writing_system_digest: None,
-                    },
-                    metadata: Default::default(),
-                    guess: false,
-                    ceilings: Limits {
-                        work_steps: Some(grammar::DEFAULT_WORK_CAP as u64),
-                        ..Limits::default()
-                    },
-                },
-            );
+            let session = Arc::clone(&handle.session);
             let ready_json =
                 serde_json::to_vec(&session.ready()).expect("the ready record serializes");
             Ok((Box::new(ServiceHandle { session }), ready_json))
@@ -149,13 +122,9 @@ pub unsafe extern "C" fn hc_service_call(
         let text = std::str::from_utf8(bytes_of(request, len)).map_err(|_| HC_ERR_UTF8)?;
         // SAFETY: `handle` is a live service (documented precondition).
         let service = unsafe { &*(handle as *const ServiceHandle) };
-        let response = match Request::from_line(text) {
-            Ok(request) => {
-                let cancel = CancelToken::new();
-                pg_service::handle(&service.session, request, &CallCtx { cancel: &cancel })
-            }
-            Err(refused) => *refused,
-        };
+        let cancel = CancelToken::new();
+        let response =
+            pg_service::handle_line(&service.session, text, &CallCtx { cancel: &cancel });
         Ok(response_bytes(&response))
     });
     match result {

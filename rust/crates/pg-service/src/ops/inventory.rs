@@ -132,7 +132,7 @@ impl Meter {
 
 /// Answers one `inventory` request.
 pub(crate) fn run(
-    session: &Session<'_>,
+    session: &Session,
     request: &InventoryRequest,
 ) -> Result<InventoryAnswer, ErrorBody> {
     let g = session.grammar();

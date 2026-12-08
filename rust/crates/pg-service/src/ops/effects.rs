@@ -810,10 +810,7 @@ fn looks_like_guid(text: &str) -> bool {
 }
 
 /// Runs one `effects` request; `Err` means it never ran, a limit is an `Ok` answer with `complete: false`.
-pub(crate) fn run(
-    session: &Session<'_>,
-    request: &EffectsRequest,
-) -> Result<EffectsAnswer, ErrorBody> {
+pub(crate) fn run(session: &Session, request: &EffectsRequest) -> Result<EffectsAnswer, ErrorBody> {
     let g = session.grammar();
     let entry_guid = request.morpheme.entry_guid.as_str();
     let msa_guid = request.morpheme.msa_guid.as_str();
@@ -978,7 +975,6 @@ mod tests {
     use super::*;
     use pg_grammar::chardef::CharDefKind;
     use pg_grammar::model::SkippedPhonRule;
-    use pg_parse::Morpher;
 
     const FWDATA: &str =
         include_str!("../../../../../docs/divergences/evidence/071/kat-fixture-with-k.fwdata");
@@ -1008,14 +1004,14 @@ mod tests {
             status: "not_compiled",
             reason: "LHS segment not in the table".into(),
         });
-        let morpher = Morpher::new(&g, 1_000_000);
+        let g = std::sync::Arc::new(g);
         let object = json!({
             "morpheme": {
                 "entryGuid": "00000000-0000-0000-0000-000000000040",
                 "msaGuid": "00000000-0000-0000-0000-000000000042",
             },
         });
-        let r = crate::ops::test_support_ask::ask(&g, &morpher, "effects", &object);
+        let r = crate::ops::test_support_ask::ask(&g, 1_000_000, "effects", &object);
         assert_eq!(r["type"], "result", "{r}");
         let effects = r["effects"].as_array().unwrap();
         let broken: Vec<&Value> = effects
@@ -1399,7 +1395,7 @@ mod tests {
                     r.mode = pg_grammar::model::RewriteMode::Simultaneous;
                 }
             }
-            let morpher = Morpher::new(&g, 50_000_000);
+            let g = std::sync::Arc::new(g);
             let table = &g.char_tables[last.0 as usize];
             let mut roots: Vec<String> = g
                 .entries
@@ -1578,7 +1574,7 @@ mod tests {
                             if let Some(marker) = markers.first().copied().or(boundary_marker.as_deref()) {
                                 request["boundaryMarker"] = json!(marker);
                             }
-                            let r = crate::ops::test_support_ask::ask(&g, &morpher, "match", &request);
+                            let r = crate::ops::test_support_ask::ask(&g, 50_000_000, "match", &request);
                             if r["type"] != "result" {
                                 misses.push(format!("{} {}: match refused `{:?}`: {r}", fixture.label(), rule.xml_id, text.match_pattern));
                                 continue;

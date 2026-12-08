@@ -74,8 +74,8 @@ fn load(xml: &str) -> Grammar {
 /// HermitCrab parses `kppp` (three applications); the FST proposer must propose it and confirm must agree.
 #[test]
 fn three_applications_are_proposed_and_confirmed() {
-    let g = load(&fixture_xml(&[3]));
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(load(&fixture_xml(&[3])));
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let oracle = morpher.parse_word_opts("kppp", &ParseOptions::default());
     assert_eq!(oracle.structured.len(), 1, "HermitCrab must parse kppp");
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("fixture must compile");
@@ -90,8 +90,8 @@ fn three_applications_are_proposed_and_confirmed() {
 /// The depth sums `max_apps` over several rules: p (2) and q (2) need depth 4 for `kpqpq`.
 #[test]
 fn depth_is_the_sum_over_several_rules() {
-    let g = load(&fixture_xml(&[2, 2]));
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(load(&fixture_xml(&[2, 2])));
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let oracle = morpher.parse_word_opts("kppqq", &ParseOptions::default());
     assert_eq!(oracle.structured.len(), 1, "HermitCrab must parse kppqq");
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("fixture must compile");

@@ -38,7 +38,7 @@ impl Recorder for Cuts {
     }
 }
 
-fn observe(morpher: &Morpher<'_>, word: &str) -> (Cuts, bool) {
+fn observe(morpher: &Morpher, word: &str) -> (Cuts, bool) {
     let cuts = Cuts::default();
     let (_, stopped) = morpher.parse_word_observed(word, &ParseOptions::default(), &cuts);
     (cuts, stopped)
@@ -46,8 +46,8 @@ fn observe(morpher: &Morpher<'_>, word: &str) -> (Cuts, bool) {
 
 #[test]
 fn a_spent_work_budget_records_the_path_it_abandoned() {
-    let grammar = load(GRAMMAR).expect("grammar");
-    let (generous, stopped) = observe(&Morpher::new(&grammar, usize::MAX), "kibes");
+    let grammar = std::sync::Arc::new(load(GRAMMAR).expect("grammar"));
+    let (generous, stopped) = observe(&Morpher::new(grammar.clone(), usize::MAX), "kibes");
     assert!(!stopped, "an unbounded search finishes");
     assert!(
         generous.0.borrow().is_empty(),
@@ -55,7 +55,7 @@ fn a_spent_work_budget_records_the_path_it_abandoned() {
     );
 
     let recorded = (1..200usize).any(|cap| {
-        let (cuts, stopped) = observe(&Morpher::new(&grammar, cap), "kibes");
+        let (cuts, stopped) = observe(&Morpher::new(grammar.clone(), cap), "kibes");
         stopped && cuts.count(CutCause::Budget) > 0
     });
     assert!(
@@ -66,9 +66,9 @@ fn a_spent_work_budget_records_the_path_it_abandoned() {
 
 #[test]
 fn a_spent_word_memory_ceiling_records_the_path_it_abandoned() {
-    let grammar = load(GRAMMAR).expect("grammar");
+    let grammar = std::sync::Arc::new(load(GRAMMAR).expect("grammar"));
     let recorded = (1..4096usize).step_by(64).any(|bytes| {
-        let morpher = Morpher::new(&grammar, usize::MAX).with_word_mem_cap(Some(bytes));
+        let morpher = Morpher::new(grammar.clone(), usize::MAX).with_word_mem_cap(Some(bytes));
         let (cuts, _) = observe(&morpher, "kibes");
         cuts.count(CutCause::PathCap) > 0
     });
@@ -90,8 +90,8 @@ fn naming_the_failed_environment_side_costs_no_work() {
               <PhoneticSequence><Segment segment="ca" /></PhoneticSequence>
             </PhoneticTemplate></RightEnvironment></Environment></RequiredEnvironments>"#,
     );
-    let grammar = load(&xml).expect("grammar");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(load(&xml).expect("grammar"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     for word in ["kib", "kibes", "kibuton"] {
         let options = ParseOptions::default();
         let ordinary = morpher.parse_word_opts(word, &options);
@@ -122,8 +122,8 @@ impl Recorder for NotRoot {
 /// A split whose first member is no root is named to a recorder and costs the parse nothing, and the answers do not move.
 #[test]
 fn naming_a_non_head_that_is_not_a_root_costs_no_work_and_moves_no_answer() {
-    let grammar = load(COMPOUND).expect("grammar");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(load(COMPOUND).expect("grammar"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let mut named = 0;
     for word in ["kibeszod", "kibzod", "zodkibes", "zodzod", "kibes", "kib"] {
         let options = ParseOptions::default();

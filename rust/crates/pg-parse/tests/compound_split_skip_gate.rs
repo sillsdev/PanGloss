@@ -11,8 +11,8 @@ const DATA: &str = concat!(
 #[test]
 fn long_compounds_parse_as_they_did_before_the_split_skip() {
     let xml = std::fs::read_to_string(format!("{DATA}/grammar.xml")).expect("grammar");
-    let grammar = load(&xml).expect("load");
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(load(&xml).expect("load"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let expected = std::fs::read_to_string(format!("{DATA}/expected.tsv")).expect("expected");
     let mut checked = 0;
     for line in expected.lines() {

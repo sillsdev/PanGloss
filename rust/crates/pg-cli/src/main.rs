@@ -107,10 +107,8 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc,
-};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use pg_grammar::model::{Grammar, LexEntryId, MRuleId, MorphRuleDef};
 use pg_parse::{
@@ -475,8 +473,9 @@ fn reject_frozen_stats_path_collisions(
 }
 
 /// A runaway guard, never a tuning knob: 5,000,000,000 work steps, the cap a 50,000,000-attempt limit implied at 100 work steps per attempt.
-const DEFAULT_WORK_CAP: WorkCap =
-    WorkCap::Finite(std::num::NonZeroU64::new(5_000_000_000).unwrap());
+const DEFAULT_WORK_CAP: WorkCap = WorkCap::Finite(
+    std::num::NonZeroU64::new(pg_parse::EngineConfig::cli().work_cap as u64).unwrap(),
+);
 
 fn parse_work_cap(value: &str) -> Result<WorkCap, String> {
     value.parse::<WorkCap>().map_err(cli_error::usage)
@@ -636,7 +635,7 @@ fn run_import(args: &[String]) -> Result<(), String> {
 }
 
 struct LoadedGrammar {
-    grammar: Grammar,
+    grammar: Arc<Grammar>,
     warnings: Vec<pg_snapshot::Warning>,
     stored_analyses: Vec<pg_fwdata::StoredAnalysis>,
     metadata: Option<rich_trace::TraceMetadata>,
@@ -768,7 +767,7 @@ fn load_grammar_unrecorded(
             let metadata =
                 capture_metadata.then(|| rich_trace::metadata_from_snapshot(snapshot, "snapshot"));
             Ok(LoadedGrammar {
-                grammar: output.grammar,
+                grammar: Arc::new(output.grammar),
                 warnings: output.warnings,
                 stored_analyses: Vec::new(),
                 metadata,
@@ -887,7 +886,7 @@ fn load_grammar_unrecorded(
             let metadata =
                 capture_metadata.then(|| rich_trace::metadata_from_snapshot(snapshot, "fwdata"));
             Ok(LoadedGrammar {
-                grammar: output.grammar,
+                grammar: Arc::new(output.grammar),
                 warnings: output.warnings,
                 stored_analyses,
                 metadata,
@@ -916,11 +915,11 @@ fn load_grammar_unrecorded(
                     LoadedStatsIdentity::Frozen(stats_manifest::SourceIdentity::from_hc_xml(&xml)?)
                 }
             };
-            let grammar = pg_grammar::load(&xml).map_err(|error| {
+            let grammar = std::sync::Arc::new(pg_grammar::load(&xml).map_err(|error| {
                 compile_failure::GrammarLoadError::Compile(Box::new(
                     compile_failure::CompileFailure::new(path, error, None),
                 ))
-            })?;
+            })?);
             let metadata = hash.map(|hash| rich_trace::metadata_from_xml(&grammar, hash));
             let warnings = pg_grammar::char_def_skip_warnings(&grammar);
             Ok(LoadedGrammar {
@@ -935,7 +934,9 @@ fn load_grammar_unrecorded(
     }
 }
 
-pub(crate) fn load_grammar(path: &str) -> Result<(Grammar, Vec<pg_snapshot::Warning>), String> {
+pub(crate) fn load_grammar(
+    path: &str,
+) -> Result<(Arc<Grammar>, Vec<pg_snapshot::Warning>), String> {
     let loaded = load_grammar_impl(path, false, StatsIdentityRequest::None)
         .map_err(|error| error.into_command_error())?;
     grammar_health::echo_substrate_report(&loaded.substrate);
@@ -946,7 +947,7 @@ pub(crate) fn load_grammar_with_trace_metadata(
     path: &str,
 ) -> Result<
     (
-        Grammar,
+        Arc<Grammar>,
         Vec<pg_snapshot::Warning>,
         rich_trace::TraceMetadata,
     ),
@@ -961,7 +962,7 @@ pub(crate) fn load_grammar_for_serve(
     path: &str,
 ) -> Result<
     (
-        Grammar,
+        Arc<Grammar>,
         Vec<pg_snapshot::Warning>,
         rich_trace::TraceMetadata,
     ),
@@ -1127,15 +1128,10 @@ fn run_parse_impl(
         }
     };
 
-    let morpher = with_guess_override(
-        with_redundant_deletions_override(
-            Morpher::new(&grammar, work_cap.as_morpher_cap())
-                .with_word_timeout(word_timeout)
-                .with_word_mem_cap(word_mem_cap),
-            redundant_deletions_arg,
-        ),
-        guess_arg,
-    );
+    let morpher = engine_config(work_cap, word_mem_cap, word_timeout)
+        .with_redundant_deletions(redundant_deletions_arg)
+        .with_guess(guess_arg)
+        .build(Arc::clone(&grammar));
     let opts = morpher.project_parse_options();
     let guess = guess_arg == Some(true);
 
@@ -1281,26 +1277,16 @@ fn print_guessed_line(guess_requested: bool, guessed: bool) {
 /// The stderr marker for analyses guessed because the project, not the command line, enabled guessing.
 pub(crate) const GUESSED_NOTE: &str = "note: these analyses were guessed from a lexical pattern, not found in the lexicon; the project's GuessRoots setting enabled guessing, and --guess=false turns it off";
 
-/// Applies an explicit `--remove-redundant-deletion-unapplications[=false]`; without one the morpher keeps Machine's default, on.
-pub(crate) fn with_redundant_deletions_override<'g>(
-    morpher: Morpher<'g>,
-    arg: Option<bool>,
-) -> Morpher<'g> {
-    match arg {
-        Some(on) => morpher.with_remove_redundant_deletion_unapplications(on),
-        None => morpher,
-    }
-}
-
-/// Applies an explicit `--guess`/`--guess=false`; without one the morpher keeps the project's `GuessRoots`.
-pub(crate) fn with_guess_override<'g>(
-    morpher: Morpher<'g>,
-    guess_arg: Option<bool>,
-) -> Morpher<'g> {
-    match guess_arg {
-        Some(guess) => morpher.with_guess_roots(guess),
-        None => morpher,
-    }
+/// The command line's engine configuration: the runaway-guard defaults with the flags that bound a word.
+pub(crate) fn engine_config(
+    work_cap: WorkCap,
+    word_mem_cap: Option<usize>,
+    word_timeout: Option<Duration>,
+) -> pg_parse::EngineConfig {
+    pg_parse::EngineConfig::cli()
+        .with_work_cap(work_cap.as_morpher_cap())
+        .with_word_mem_cap(word_mem_cap)
+        .with_word_timeout(word_timeout)
 }
 
 /// For each analysis, optionally prints a `gloss:` line then an `eng:` line, interleaved per analysis (not two separate passes) so a reader can tell which `eng:` line goes with which `gloss:` line; reads `.structured`, not `.analyses`, since `gloss_bundle` needs numeric morpheme ordinals.
@@ -2218,15 +2204,16 @@ fn run_batch_impl(
     let mut timed_out_words = 0u64;
 
     let t_morpher = Instant::now();
-    let morpher = with_redundant_deletions_override(
-        Morpher::new(&grammar, work_cap.as_morpher_cap())
-            .with_capture_cap(capture_cap)
-            .with_word_mem_cap(word_mem_cap)
-            .with_word_timeout(word_timeout_ms.map(Duration::from_millis))
-            .with_always_enforce_final_templates(always_enforce_final_templates)
-            .with_guess_roots(guess),
-        redundant_deletions_arg,
-    );
+    let morpher = engine_config(
+        work_cap,
+        word_mem_cap,
+        word_timeout_ms.map(Duration::from_millis),
+    )
+    .with_redundant_deletions(redundant_deletions_arg)
+    .with_guess(Some(guess))
+    .build(Arc::clone(&grammar))
+    .with_capture_cap(capture_cap)
+    .with_always_enforce_final_templates(always_enforce_final_templates);
     let morpher_build_ms = t_morpher.elapsed().as_secs_f64() * 1e3;
     let timing_engine = if engine.is_some() { "hc" } else { "default" };
     eprintln!(
@@ -2850,8 +2837,12 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             .map_err(|error| error.to_string())?;
         let (grammar, warnings) = load_grammar(grammar_path)?;
         grammar_health::echo_load_warnings(&warnings);
-        let words = pg_service::ops::generate::request::generate_request_words(&grammar, &request)
-            .map_err(|error| error.to_string())?;
+        let words = pg_service::ops::generate::request::generate_request_words(
+            &grammar,
+            &pg_parse::EngineConfig::cli(),
+            &request,
+        )
+        .map_err(|error| error.to_string())?;
         for word in words {
             println!("{word}");
         }
@@ -2867,11 +2858,9 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     let (grammar, warnings) = load_grammar(grammar_path)?;
     grammar_health::echo_load_warnings(&warnings);
     // The shared Morpher generation allowance covers seed selection and synthesis.
-    let morpher = Morpher::new(
-        &grammar,
-        pg_service::ops::generate::DEFAULT_GENERATION_WORK_CAP,
-    )
-    .with_generation_cap(pg_service::ops::generate::DEFAULT_GENERATION_WORK_CAP);
+    let morpher = pg_parse::EngineConfig::cli()
+        .for_generation()
+        .build(Arc::clone(&grammar));
 
     let root = lex_entry_by_morpheme_id(&grammar, root_id)
         .ok_or_else(|| format!("no LexicalEntry with <MorphemeId>{root_id}</MorphemeId>"))?;
@@ -2932,12 +2921,7 @@ fn run_generate_requests(grammar_path: &str, cli: &cli_args::Parsed) -> Result<(
     let (grammar, warnings) = load_grammar(grammar_path)?;
     grammar_health::echo_load_warnings(&warnings);
     // The defaults `pangloss serve` starts with, so a row equals the serve op's answer.
-    let morpher = with_guess_override(
-        Morpher::new(&grammar, DEFAULT_WORK_CAP.as_morpher_cap())
-            .with_word_mem_cap(Some(pg_parse::morpher::DEFAULT_WORD_MEM_CAP_BYTES))
-            .with_word_timeout(None),
-        None,
-    );
+    let morpher = pg_parse::EngineConfig::cli().build(Arc::clone(&grammar));
     let config = generate_batch::BatchConfig {
         attested: attested.as_ref(),
         trace_all,

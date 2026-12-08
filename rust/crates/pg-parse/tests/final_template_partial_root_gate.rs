@@ -44,8 +44,8 @@ fn partial_entry_without_partial_rules_skips_its_template_battery() {
             .join("tests/data/final-template-partial-root/grammar.xml"),
     )
     .unwrap();
-    let grammar = pg_grammar::load(&xml).unwrap();
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(pg_grammar::load(&xml).unwrap());
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let (outcome, _, prune_rows) =
         morpher.parse_word_with_stats_and_prunes("pakfaga", &ParseOptions::default());
 
@@ -78,8 +78,8 @@ fn partial_rule_fixture_remains_the_prune_control() {
     assert_all_fixture_runs("final-template-partial-discriminators");
 
     let fixture = require_fixture("edge-cases", "final-template-partial-discriminators");
-    let grammar = fixture.load_grammar();
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(fixture.load_grammar());
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let positive = morpher.parse_word("pilfbvb");
     assert_eq!(
         result_multiset(&positive.analyses),

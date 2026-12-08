@@ -159,7 +159,7 @@ fn candidates_cover(candidates: &[tags::Candidate], seq: &[u32], root_idx: i32) 
 fn run() {
     println!("=== E2 feasibility probe: Amharic Infix splice + replace-rule cascade ===\n");
 
-    let g = load_amharic();
+    let g = std::sync::Arc::new(load_amharic());
     let table = &g.char_tables[0];
     let alphabet = SegAlphabet::new(table);
     let opts = FomaOptions::default();
@@ -256,7 +256,7 @@ fn run() {
     let mut handle = apply_init(&composed);
 
     // 4. Corpus parity gate, split by infix-bearing vs non-infix-bearing, vs the real engine.
-    let morpher = Morpher::new(&g, usize::MAX).with_word_timeout(Some(ENGINE_TIMEOUT));
+    let morpher = Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(ENGINE_TIMEOUT));
     let popts = ParseOptions::default();
     let words_text =
         std::fs::read_to_string(sample_path("amharic-words.txt")).expect("read amharic-words.txt");

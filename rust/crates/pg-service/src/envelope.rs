@@ -389,6 +389,19 @@ pub struct Limits {
     pub mem_mib: Option<u64>,
 }
 
+impl Limits {
+    /// The ceilings an engine configuration sets: an unbounded work cap, no timeout or no memory cap is an absent bound.
+    pub fn of(config: &pg_parse::EngineConfig) -> Self {
+        Self {
+            work_steps: (config.work_cap != usize::MAX).then_some(config.work_cap as u64),
+            time_ms: config.word_timeout.map(|t| t.as_millis() as u64),
+            mem_mib: config
+                .word_mem_cap
+                .map(|bytes| (bytes / (1024 * 1024)) as u64),
+        }
+    }
+}
+
 /// A flag the host trips to say the work behind a request is no longer wanted. Clones share the flag.
 #[derive(Debug, Clone, Default)]
 pub struct CancelToken(Arc<AtomicBool>);

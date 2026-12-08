@@ -40,8 +40,8 @@ fn devoicing_grammar() -> pg_grammar_model::model::Grammar {
 
 #[test]
 fn live_trace_shows_phonological_rule_applied_for_a_word_the_rule_fires_on() {
-    let g = devoicing_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(devoicing_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     // "gap": word-final-devoiced from underlying "gab" by rule3 during synthesis's trailing-prule pass; a successful parse already exercises the rule.
     let word = "gap";
     let plain = m.parse_word(word);
@@ -80,8 +80,8 @@ fn live_trace_shows_phonological_rule_applied_for_a_word_the_rule_fires_on() {
 
 #[test]
 fn live_trace_reports_pattern_fallback_for_a_word_the_rule_never_matches() {
-    let g = devoicing_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(devoicing_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     // Every segment of "gigigi" is a vowel, so rule3's consonant-only LHS never finds a match position, and subrule 0 must report `NotApplied(Pattern)`.
     let word = "gigigi";
     let plain = m.parse_word(word);
@@ -112,7 +112,7 @@ fn live_trace_reports_pattern_fallback_for_a_word_the_rule_never_matches() {
 /// `pg_rules::metathesis::synthesize_cached_traced`'s live-wiring; metathesis has no subrules, so `subrule_index` is always `-1`, unlike every rewrite-rule node above.
 #[test]
 fn live_trace_shows_metathesis_rule_applied() {
-    let g = build_grammar(
+    let g = std::sync::Arc::new(build_grammar(
         r#"<MetathesisRule id="mr1" leftSwitch="segU" rightSwitch="segI">
              <Name>metathesis1</Name>
              <StructuralDescription><PhoneticTemplate><PhoneticSequence>
@@ -124,8 +124,8 @@ fn live_trace_shows_metathesis_rule_applied() {
         "",
         "",
         "",
-    );
-    let m = Morpher::new(&g, usize::MAX);
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
     let word = "mui";
     let plain = m.parse_word(word);
     let sink = TreeTraceSink::new();

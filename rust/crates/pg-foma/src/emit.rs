@@ -188,7 +188,7 @@
 //!   accepted it once).
 
 use std::collections::{BTreeSet, HashSet, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use foma::utf8::is_combining;
@@ -2660,7 +2660,7 @@ struct StructCtx<'a> {
     rules: &'a [MRuleId],
     rule_variants: &'a [Vec<crate::preexpand::AllomorphVariants>],
     cache: &'a RuleCache,
-    morpher: &'a Morpher<'a>,
+    morpher: &'a Morpher,
     /// For `with_boundary_insertions` on `generate_words`-fallback surfaces; empty if the grammar defines no boundaries.
     boundary_reps: &'a [String],
     /// The morphotactic-pruning automaton `struct_extend` consults, its flat/pruned escape hatch, and the shared probe-cap budget.
@@ -3399,7 +3399,7 @@ pub fn composite_candidate_rules(g: &Grammar) -> CompositeCandidateDiagnostics {
 /// Callers that don't need the FST precision knob (`crate::precision`) keep using this; its output
 /// is byte-identical to before that module existed (verified, `tests/pk1_precision_recall_
 /// invariance.rs` and every other existing `pg-foma` gate).
-pub fn emit(g: &Grammar) -> EmitResult {
+pub fn emit(g: &Arc<Grammar>) -> EmitResult {
     emit_with_precision(g, PrecisionConfig::Strip)
 }
 
@@ -3415,7 +3415,7 @@ pub fn emit(g: &Grammar) -> EmitResult {
 /// Thin wrapper over the profiled surface emitter. The exploratory flat/pruned and probe-cap
 /// switches remain internal measurement controls; structural containment limits also apply
 /// inside the external execution envelope.
-pub fn emit_with_precision(g: &Grammar, precision: PrecisionConfig) -> EmitResult {
+pub fn emit_with_precision(g: &Arc<Grammar>, precision: PrecisionConfig) -> EmitResult {
     emit_with_budget(g, precision)
 }
 
@@ -3424,18 +3424,18 @@ pub fn emit_with_precision(g: &Grammar, precision: PrecisionConfig) -> EmitResul
 /// `tests::fst_profile_emitted_artifact_is_byte_identical_with_profiling_on_or_off`
 /// in this file's own test module below): every existing caller of this function is completely
 /// unaffected by the profiling machinery's existence.
-pub(crate) fn emit_with_budget(g: &Grammar, precision: PrecisionConfig) -> EmitResult {
+pub(crate) fn emit_with_budget(g: &Arc<Grammar>, precision: PrecisionConfig) -> EmitResult {
     emit_with_budget_profiled(g, precision, None)
 }
 
 /// Uses explicit structural containment limits instead of the environment defaults.
-pub fn emit_with_structural_limits(g: &Grammar, limits: StructuralClosureLimits) -> EmitResult {
+pub fn emit_with_structural_limits(g: &Arc<Grammar>, lim: StructuralClosureLimits) -> EmitResult {
     emit_with_budget_profiled_with_strategy(
         g,
         PrecisionConfig::Strip,
         None,
         SurfaceEmitStrategy {
-            structural_limits: Some(limits),
+            structural_limits: Some(lim),
             ..Default::default()
         },
     )
@@ -3487,7 +3487,7 @@ enum SurfaceRootScopePolicy {
 /// cannot early-return its OUTER function, so timing via closures would not fit every stage
 /// `CompileStage` names (`crate::profile`'s own doc, `CompileProfileBuilder::push_stage`).
 pub(crate) fn emit_with_budget_profiled(
-    g: &Grammar,
+    g: &Arc<Grammar>,
     precision: PrecisionConfig,
     profile: Option<&mut CompileProfileBuilder>,
 ) -> EmitResult {
@@ -3496,7 +3496,7 @@ pub(crate) fn emit_with_budget_profiled(
 
 /// `emit_with_budget_profiled` with an explicit surface strategy; the wrapper above supplies the default.
 fn emit_with_budget_profiled_with_strategy(
-    g: &Grammar,
+    g: &Arc<Grammar>,
     precision: PrecisionConfig,
     profile: Option<&mut CompileProfileBuilder>,
     strategy: SurfaceEmitStrategy,
@@ -3505,7 +3505,7 @@ fn emit_with_budget_profiled_with_strategy(
 }
 
 /// Runs the ordinary TunedSurface emitter with its finite internal caps.
-pub fn emit_tuned_surface(g: &Grammar) -> EmitResult {
+pub fn emit_tuned_surface(g: &Arc<Grammar>) -> EmitResult {
     let trace =
         crate::characterization::ClosureTrace::new(crate::characterization::ClosureTestLimits {
             work_cap: crate::characterization::DEFAULT_TUNED_CLOSURE_WORK_LIMIT,
@@ -3521,7 +3521,7 @@ pub fn emit_tuned_surface(g: &Grammar) -> EmitResult {
 }
 
 /// Runs the traced production emitter for one compile attempt.
-pub fn emit_tuned_surface_for_request(g: &Grammar) -> EmitResult {
+pub fn emit_tuned_surface_for_request(g: &Arc<Grammar>) -> EmitResult {
     emit_tuned_surface(g)
 }
 
@@ -3546,7 +3546,7 @@ fn structural_budget_refusal(
 }
 
 fn emit_with_budget_profiled_with_strategy_and_trace(
-    g: &Grammar,
+    g: &Arc<Grammar>,
     precision: PrecisionConfig,
     profile: Option<&mut CompileProfileBuilder>,
     strategy: SurfaceEmitStrategy,
@@ -3563,7 +3563,7 @@ fn emit_with_budget_profiled_with_strategy_and_trace(
 }
 
 pub(crate) fn emit_configured_surface(
-    g: &Grammar,
+    g: &Arc<Grammar>,
     bounds: &crate::construction::ConstructionBounds,
     structural_limits: StructuralClosureLimits,
     profile: &mut CompileProfileBuilder,
@@ -3592,7 +3592,7 @@ pub(crate) fn emit_configured_surface(
 }
 
 fn emit_with_budget_profiled_with_strategy_and_trace_limits(
-    g: &Grammar,
+    g: &Arc<Grammar>,
     precision: PrecisionConfig,
     mut profile: Option<&mut CompileProfileBuilder>,
     strategy: SurfaceEmitStrategy,
@@ -3672,7 +3672,7 @@ fn emit_with_budget_profiled_with_strategy_and_trace_limits(
     let struct_rules = structural_candidate_rules(g);
     let rule_cache = RuleCache::build(g);
     let morpher = if phon.is_some() || plan_wants_structural_composite {
-        Some(Morpher::new(g, usize::MAX))
+        Some(Morpher::new(Arc::clone(g), usize::MAX))
     } else {
         None
     };

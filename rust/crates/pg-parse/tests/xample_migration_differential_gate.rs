@@ -60,8 +60,11 @@ fn import_and_compile(fwdata_path: &Path) -> Result<CompileOutput, String> {
 }
 
 // Every accepted word's HC result, in the same XampleResult shape a parse capture reads into.
-fn hc_results_by_word(grammar: &Grammar, words: &[&str]) -> BTreeMap<String, XampleResult> {
-    let morpher = Morpher::new(grammar, usize::MAX);
+fn hc_results_by_word(
+    grammar: &std::sync::Arc<Grammar>,
+    words: &[&str],
+) -> BTreeMap<String, XampleResult> {
+    let morpher = Morpher::new(std::sync::Arc::clone(grammar), usize::MAX);
     words
         .iter()
         .map(|&word| {
@@ -330,7 +333,7 @@ fn xample_migration_differential_gate() {
     let base_output = import_and_compile(&base_fwdata).unwrap_or_else(|e| {
         panic!("baseline import+compile must succeed (this project is the source of truth): {e}")
     });
-    let base_hc = hc_results_by_word(&base_output.grammar, ACCEPTED_WORDS);
+    let base_hc = hc_results_by_word(&std::sync::Arc::new(base_output.grammar), ACCEPTED_WORDS);
     validate_usable_results("baseline HC", &base_hc, ACCEPTED_WORDS)
         .unwrap_or_else(|e| panic!("{e}"));
 
@@ -431,9 +434,12 @@ fn xample_migration_differential_gate() {
     let mut compared_mutation = 0usize;
     let mut xample_only_mutation = 0usize;
     let mut hc_only_mutation = 0usize;
-    let clone_output = import_and_compile(&clone_fwdata)
+    let mut clone_output = import_and_compile(&clone_fwdata)
         .unwrap_or_else(|e| panic!("mutated-clone import+compile must succeed: {e}"));
-    let clone_hc = hc_results_by_word(&clone_output.grammar, ACCEPTED_WORDS);
+    let clone_arc = std::sync::Arc::new(clone_output.grammar);
+    let clone_hc = hc_results_by_word(&clone_arc, ACCEPTED_WORDS);
+    clone_output.grammar =
+        std::sync::Arc::try_unwrap(clone_arc).unwrap_or_else(|_| panic!("the parser is dropped"));
     validate_usable_results("mutated-clone XAMPLE", &clone_xample, ACCEPTED_WORDS)
         .unwrap_or_else(|e| panic!("{e}"));
     validate_usable_results("mutated-clone HC", &clone_hc, ACCEPTED_WORDS)

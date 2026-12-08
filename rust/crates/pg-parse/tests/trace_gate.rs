@@ -65,8 +65,8 @@ fn scan(
 
 #[test]
 fn traced_and_untraced_parse_agree_on_the_signature() {
-    let g = valid_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(valid_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let plain = m.parse_word("sagd");
     let sink = TreeTraceSink::new();
     let traced = m.parse_word_traced("sagd", &ParseOptions::default(), &sink);
@@ -79,8 +79,8 @@ fn traced_and_untraced_parse_agree_on_the_signature() {
 
 #[test]
 fn trivially_valid_word_produces_a_successful_node_under_the_root() {
-    let g = valid_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(valid_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let sink = TreeTraceSink::new();
     let outcome = m.parse_word_traced("sagd", &ParseOptions::default(), &sink);
     assert!(
@@ -102,8 +102,8 @@ fn trivially_valid_word_produces_a_successful_node_under_the_root() {
 
 #[test]
 fn obligatory_syntactic_feature_never_satisfied_is_reported() {
-    let g = obligatory_feature_never_satisfied_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(obligatory_feature_never_satisfied_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let sink = TreeTraceSink::new();
     let outcome = m.parse_word_traced("sagz", &ParseOptions::default(), &sink);
     // The rule's own obligatory feature is never satisfiable, so this word must never validate.
@@ -180,8 +180,8 @@ fn is_descendant(sink: &TreeTraceSink, ancestor: TraceHandle, target: TraceHandl
 /// See `docs/research/pg-parse-trace-gate-notes.md` for the cursor-reassignment discipline this mirrors.
 #[test]
 fn g4_unapply_stratum_and_template_bookends_nest_correctly() {
-    let g = template_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(template_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let sink = TreeTraceSink::new();
     let outcome = m.parse_word_traced("sagd", &ParseOptions::default(), &sink);
     assert!(
@@ -310,8 +310,8 @@ fn g4_unapply_stratum_and_template_bookends_nest_correctly() {
 /// `pg_rules::trace::NoopSink`'s five G4 methods are all `unreachable!()`: a successful, non-panicking untraced parse over the SAME template grammar is direct proof none were invoked on that path.
 #[test]
 fn g4_events_do_not_fire_when_tracing_is_off() {
-    let g = template_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(template_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let untraced = m.parse_word("sagd"); // would panic if any NoopSink stub were reached.
     assert!(
         !untraced.analyses.is_empty(),
@@ -364,8 +364,8 @@ fn guess_only_grammar() -> pg_grammar_model::model::Grammar {
 
 #[test]
 fn g4_lexical_lookup_fires_on_the_guess_path_too() {
-    let g = guess_only_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(guess_only_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let sink = TreeTraceSink::new();
     // `guess_only` skips `lexical_lookup_filtered`'s real-lexicon loop entirely, isolating this test to the guess path (`guess::lexical_guess`) exclusively.
     let opts = ParseOptions::default()
@@ -396,8 +396,10 @@ fn real_indonesian_word_exercises_surface_form_mismatch() {
         return;
     };
     let xml = std::fs::read_to_string(&grammar_path).expect("read grammar");
-    let grammar = pg_grammar::load(&xml).unwrap_or_else(|e| panic!("failed to load grammar: {e}"));
-    let m = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(
+        pg_grammar::load(&xml).unwrap_or_else(|e| panic!("failed to load grammar: {e}")),
+    );
+    let m = Morpher::new(grammar.clone(), usize::MAX);
 
     let sink = TreeTraceSink::new();
     let _outcome = m.parse_word_traced("memaca", &ParseOptions::default(), &sink);
@@ -424,8 +426,15 @@ fn rich_failure_context_preserves_parse_results_and_exact_surface_inputs() {
         <MorphemeId>SM</MorphemeId>
       </LexicalEntry>
     "#;
-    let g = csharp_port_common::build_grammar_w5("", "", "", "", "", extra_lexicon);
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(csharp_port_common::build_grammar_w5(
+        "",
+        "",
+        "",
+        "",
+        "",
+        extra_lexicon,
+    ));
+    let m = Morpher::new(g.clone(), usize::MAX);
     let plain = TreeTraceSink::new();
     let rich = TreeTraceSink::with_failure_context();
     let before = m.parse_word_traced("bu", &ParseOptions::default(), &plain);
@@ -466,8 +475,8 @@ fn rich_failure_context_preserves_parse_results_and_exact_surface_inputs() {
 
 #[test]
 fn rich_obligatory_feature_failure_retains_gate_inputs() {
-    let g = obligatory_feature_never_satisfied_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(obligatory_feature_never_satisfied_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let sink = TreeTraceSink::with_failure_context();
     let outcome = m.parse_word_traced("sagz", &ParseOptions::default(), &sink);
     assert!(outcome.analyses.is_empty());

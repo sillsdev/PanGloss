@@ -4,8 +4,8 @@ use super::*;
 fn surface_mismatch_records_the_actual_surface_gate_without_extra_search_work() {
     let fixture =
         pg_conformance_fixtures::require_fixture("edge-cases", "guesser-pattern-root-fallback");
-    let g = pg_grammar::load(&fixture.load_grammar_xml()).unwrap();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(pg_grammar::load(&fixture.load_grammar_xml()).unwrap());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let shape = segment_with_features(&g, &g.char_tables[0], "kad").unwrap();
     let mut word = Word::new(shape, StratumId(0));
     let mut work = Vec::new();

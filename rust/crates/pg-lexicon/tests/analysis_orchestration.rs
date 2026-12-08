@@ -27,8 +27,8 @@ fn setup() -> (Arc<pg_grammar::model::Grammar>, SuppliedLexiconRuntime) {
     (grammar, runtime)
 }
 
-fn official(grammar: &pg_grammar::model::Grammar, word: &str) -> OfficialOutcome {
-    let outcome = Morpher::new(grammar, usize::MAX).parse_word(word);
+fn official(grammar: &std::sync::Arc<pg_grammar::model::Grammar>, word: &str) -> OfficialOutcome {
+    let outcome = Morpher::new(std::sync::Arc::clone(grammar), usize::MAX).parse_word(word);
     OfficialOutcome {
         analyses: outcome.analyses,
         structured: outcome.structured,
@@ -501,7 +501,8 @@ fn rich_generation_authored_root_control_keeps_existing_generation_semantics() {
     assert!(!outcome.structured.is_empty());
     for analysis in outcome.structured {
         assert_eq!(analysis.provenance, AnalysisProvenance::Grammar);
-        let expected = Morpher::new(&grammar, usize::MAX).generate_words_from_analysis(&analysis);
+        let expected =
+            Morpher::new(grammar.clone(), usize::MAX).generate_words_from_analysis(&analysis);
         assert!(!expected.is_empty());
         let generated = runtime
             .generate_analysis(pg_lexicon::GenerationRequest {
@@ -637,15 +638,15 @@ fn rich_generation_preserves_supplied_compound_non_heads_with_grammar_head() {
     assert!(generated.words.contains(&"milupanu".to_string()));
 }
 
-fn runtime_with(policy: pg_lexicon::AnalysisPolicy) -> SuppliedLexiconRuntime {
+fn runtime_with(policy: pg_parse::EngineConfig) -> SuppliedLexiconRuntime {
     let grammar = Arc::new(pg_grammar::load(fixture::TOY_XML).unwrap());
     SuppliedLexiconRuntime::with_policy(grammar, fixture::TOY_XML, policy).unwrap()
 }
 
 #[test]
 fn without_limits_gives_the_default_analyses_where_the_default_does_not_cap() {
-    let default = runtime_with(pg_lexicon::AnalysisPolicy::default());
-    let unlimited = runtime_with(pg_lexicon::AnalysisPolicy::without_limits());
+    let default = runtime_with(pg_parse::EngineConfig::browser());
+    let unlimited = runtime_with(pg_parse::EngineConfig::without_limits());
     for word in ["milu", "milusi", "kolota", "zzz"] {
         let expected = default.analyze_word(word, None);
         let actual = unlimited.analyze_word(word, None);
@@ -658,12 +659,12 @@ fn without_limits_gives_the_default_analyses_where_the_default_does_not_cap() {
 
 #[test]
 fn without_limits_does_not_cap_where_a_small_work_cap_does() {
-    let small = runtime_with(pg_lexicon::AnalysisPolicy {
+    let small = runtime_with(pg_parse::EngineConfig {
         work_cap: 1,
-        word_mem_cap: Some(pg_parse::morpher::DEFAULT_WORD_MEM_CAP_BYTES),
         generation_cap: 1,
+        ..pg_parse::EngineConfig::browser()
     });
-    let unlimited = runtime_with(pg_lexicon::AnalysisPolicy::without_limits());
+    let unlimited = runtime_with(pg_parse::EngineConfig::without_limits());
     let capped = small.analyze_word("milusi", None);
     assert!(capped.capped);
     let outcome = unlimited.analyze_word("milusi", None);

@@ -111,11 +111,11 @@ fn bound_single_allomorph_root_has_no_bare_accept_arc() {
 
 #[test]
 fn bound_root_recall_is_unaffected_by_omitting_its_dead_bare_arc() {
-    let g = load();
+    let g = std::sync::Arc::new(load());
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect(
         "fixture must compile: plain affixation, one linear stratum, no templates/compounding",
     );
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     // Positive control: the bound root with its suffix must still confirm identically to the oracle -- the fix removes only the bare arc, never the root's other continuations.
     let bndes_oracle = morpher.parse_word_opts("bndes", &ParseOptions::default());

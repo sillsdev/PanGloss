@@ -263,8 +263,9 @@ fn compile(snapshot: &Snapshot) -> pg_grammar::model::Grammar {
         .grammar
 }
 
-fn analyze_direct(grammar: &pg_grammar::model::Grammar, word: &str) -> String {
-    let outcome = pg_parse::Morpher::new(grammar, usize::MAX).parse_word(word);
+fn analyze_direct(grammar: &std::sync::Arc<pg_grammar::model::Grammar>, word: &str) -> String {
+    let outcome =
+        pg_parse::Morpher::new(std::sync::Arc::clone(grammar), usize::MAX).parse_word(word);
     assert!(
         !outcome.capped && !outcome.timed_out && !outcome.invalid_shape,
         "HC analysis of {word:?} must complete"
@@ -333,7 +334,7 @@ fn assert_fst_matches_hc(grammar: &pg_grammar::model::Grammar) -> (usize, Vec<St
 #[test]
 fn inferred_q_analyzes_like_an_authored_featureless_q_except_for_letter_unification() {
     let inferred_snapshot = base_snapshot();
-    let inferred = compile(&inferred_snapshot);
+    let inferred = std::sync::Arc::new(compile(&inferred_snapshot));
     assert!(
         inferred.char_tables[0].lookup_nfd("q").is_some(),
         "q must have been inferred into the char table"
@@ -344,7 +345,7 @@ fn inferred_q_analyzes_like_an_authored_featureless_q_except_for_letter_unificat
         .phonology
         .phonemes
         .push(phoneme("ph-explicit-q", "q"));
-    let explicit = compile(&explicit_snapshot);
+    let explicit = std::sync::Arc::new(compile(&explicit_snapshot));
 
     let mut valued_snapshot = inferred_snapshot;
     valued_snapshot.phonology.phonemes.push(Phoneme {
@@ -361,7 +362,7 @@ fn inferred_q_analyzes_like_an_authored_featureless_q_except_for_letter_unificat
         }),
         basic_ipa_symbol: None,
     });
-    let valued = compile(&valued_snapshot);
+    let valued = std::sync::Arc::new(compile(&valued_snapshot));
 
     #[cfg(feature = "old-fst")]
     {
@@ -450,7 +451,7 @@ fn cli_reports_successful_inference_without_polluting_parse_stdout() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let signature = analyze_direct(&inferred.grammar, "qta");
+    let signature = analyze_direct(&std::sync::Arc::new(inferred.grammar), "qta");
     assert_ne!(
         signature, "-",
         "inferred segment positive control must produce an analysis"
@@ -507,7 +508,7 @@ fn cli_reports_provisional_boundary_info_without_polluting_parse_stdout() {
         String::from_utf8_lossy(&output.stdout),
         format!(
             "ku\u{00a0}mata\t{}\n",
-            analyze_direct(&inferred.grammar, "ku\u{00a0}mata")
+            analyze_direct(&std::sync::Arc::new(inferred.grammar), "ku\u{00a0}mata")
         )
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -518,7 +519,7 @@ fn cli_reports_provisional_boundary_info_without_polluting_parse_stdout() {
 #[test]
 fn cli_plain_and_ordinary_trace_report_owner_completion_status() {
     let snapshot = base_snapshot();
-    let grammar = compile(&snapshot);
+    let grammar = std::sync::Arc::new(compile(&snapshot));
     let directory = crate::scratch_support::dir("pangloss-completion");
     let grammar_path = directory.join("grammar.json");
     let trace_path = directory.join("trace.json");
@@ -538,7 +539,7 @@ fn cli_plain_and_ordinary_trace_report_owner_completion_status() {
             Some("timed_out"),
         ),
     ] {
-        let expected = pg_parse::Morpher::new(&grammar, cap)
+        let expected = pg_parse::Morpher::new(grammar.clone(), cap)
             .with_word_timeout(timeout)
             .parse_word(word);
         assert_eq!(

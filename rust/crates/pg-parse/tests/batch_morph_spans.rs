@@ -12,15 +12,15 @@ use pg_parse::{project_parse_analysis_with_morphemes, GenMorpheme, Morpher, Pars
 use unicode_normalization::UnicodeNormalization;
 
 /// The fixture's grammar with synthetic source GUIDs, which an XML grammar lacks and the FieldWorks projection needs; circumfix allomorphs get two forms.
-fn load(fixture: (&str, &str)) -> Grammar {
+fn load(fixture: (&str, &str)) -> std::sync::Arc<Grammar> {
     guid_grammar(&require_fixture(fixture.0, fixture.1))
 }
 
 /// The circumfix allomorphs are the affix allomorphs whose output inserts a half on each side of what it copies and nothing inside it (one that also infixes is a single record); the form GUIDs the FieldWorks projection needs follow from that, never from how often an allomorph occurs in a reading (a root repeated in a compound and an affix applied twice both occur twice).
-fn guid_grammar(fixture: &pg_conformance_fixtures::FixtureRef) -> Grammar {
+fn guid_grammar(fixture: &pg_conformance_fixtures::FixtureRef) -> std::sync::Arc<Grammar> {
     let one_form = with_guids(fixture.load_grammar(), &HashSet::new());
     let two_form = circumfix_allomorphs(&one_form);
-    with_guids(fixture.load_grammar(), &two_form)
+    std::sync::Arc::new(with_guids(fixture.load_grammar(), &two_form))
 }
 
 fn circumfix_allomorphs(g: &Grammar) -> HashSet<usize> {
@@ -186,21 +186,28 @@ impl Reading {
 }
 
 /// Every reading of `word` that projects, and a line for each that does not.
-fn readings_counting_failures(g: &Grammar, word: &str) -> (Vec<Reading>, Vec<String>) {
+fn readings_counting_failures(
+    g: &std::sync::Arc<Grammar>,
+    word: &str,
+) -> (Vec<Reading>, Vec<String>) {
     let mut failures = Vec::new();
     let found = readings_with(g, word, &mut failures);
     (found, failures)
 }
 
 /// Every reading of `word`; one that fails projection is a test failure.
-fn readings(g: &Grammar, word: &str) -> Vec<Reading> {
+fn readings(g: &std::sync::Arc<Grammar>, word: &str) -> Vec<Reading> {
     let (found, failures) = readings_counting_failures(g, word);
     assert!(failures.is_empty(), "{word}: {failures:?}");
     found
 }
 
-fn readings_with(g: &Grammar, word: &str, failures: &mut Vec<String>) -> Vec<Reading> {
-    let morpher = Morpher::new(g, usize::MAX);
+fn readings_with(
+    g: &std::sync::Arc<Grammar>,
+    word: &str,
+    failures: &mut Vec<String>,
+) -> Vec<Reading> {
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default().with_morph_spans(true);
     let (outcome, reports) = morpher.parse_word_reports(word, &opts);
     let spans = reports.spans;
@@ -379,7 +386,8 @@ fn a_fieldworks_circumfix_gives_each_half_its_own_run() {
         .join("tests/data/adhoc-prohibition-circumfix-pairings/project.fwdata");
     let (snapshot, _report) = pg_fwdata::import_file(&project).unwrap();
     let (g, _warnings) = pg_grammar::compile_project(&snapshot).unwrap();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(g);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default().with_morph_spans(true);
     let mut halves = 0;
     for word in ["tagaka", "tagaki", "togaka", "togaki"] {
@@ -416,7 +424,7 @@ fn a_fieldworks_circumfix_gives_each_half_its_own_run() {
 #[test]
 fn a_guessed_root_gets_the_surface_it_guessed() {
     let g = load(("edge-cases", "guesser-pattern-root-fallback"));
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default()
         .with_guess_root(true)
         .with_morph_spans(true);
@@ -436,7 +444,7 @@ fn a_guessed_root_gets_the_surface_it_guessed() {
 #[test]
 fn spans_are_not_tracked_unless_asked() {
     let g = load(("edge-cases", "mpr-gated-exception"));
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let (outcome, reports) = morpher.parse_word_reports("mentanukam", &ParseOptions::default());
     let spans = reports.spans;
     assert!(!outcome.structured.is_empty());
@@ -454,7 +462,10 @@ enum SeedOrder {
 
 /// The seed `generate` takes for `r`: the head root, then its morphemes in the reading's own unapplication order, outermost first.
 /// docs/generation.md:37 says only that the order is not surface order; the positional fallback is a heuristic and is counted.
-fn seed_of(g: &Grammar, r: &Reading) -> Option<(LexEntryId, Vec<GenMorpheme>, SeedOrder)> {
+fn seed_of(
+    g: &std::sync::Arc<Grammar>,
+    r: &Reading,
+) -> Option<(LexEntryId, Vec<GenMorpheme>, SeedOrder)> {
     if let Some((root, seed)) = derivation_seed(g, r) {
         return Some((root, seed, SeedOrder::Derivation));
     }
@@ -487,7 +498,7 @@ fn seed_of(g: &Grammar, r: &Reading) -> Option<(LexEntryId, Vec<GenMorpheme>, Se
     ))
 }
 
-fn rule_of_morpheme(g: &Grammar, morpheme: u32) -> Option<MRuleId> {
+fn rule_of_morpheme(g: &std::sync::Arc<Grammar>, morpheme: u32) -> Option<MRuleId> {
     g.mrules
         .iter()
         .position(|r| r.morpheme().is_some_and(|m| m.0 == morpheme))
@@ -495,7 +506,7 @@ fn rule_of_morpheme(g: &Grammar, morpheme: u32) -> Option<MRuleId> {
 }
 
 /// How many compounding rules the reading unapplied; a compounding rule is no morpheme.
-fn compounding_steps(g: &Grammar, r: &Reading) -> usize {
+fn compounding_steps(g: &std::sync::Arc<Grammar>, r: &Reading) -> usize {
     r.spans
         .unapplied
         .iter()
@@ -505,7 +516,7 @@ fn compounding_steps(g: &Grammar, r: &Reading) -> usize {
 
 /// The `steps` non-head roots, when all one entry so the trail can say which compounding step took which; an infixed head is one root in two runs.
 fn non_head_roots(
-    g: &Grammar,
+    g: &std::sync::Arc<Grammar>,
     r: &Reading,
     head: LexEntryId,
     steps: usize,
@@ -524,7 +535,10 @@ fn non_head_roots(
 }
 
 /// The head root and the reading's own unapplied steps, when together they account for exactly the reading's morphemes.
-fn derivation_seed(g: &Grammar, r: &Reading) -> Option<(LexEntryId, Vec<GenMorpheme>)> {
+fn derivation_seed(
+    g: &std::sync::Arc<Grammar>,
+    r: &Reading,
+) -> Option<(LexEntryId, Vec<GenMorpheme>)> {
     let AllomorphOwner::Root(root, _) = g.allomorph_owners[r.spans.head?.0 as usize] else {
         return None;
     };
@@ -567,9 +581,9 @@ fn derivation_seed(g: &Grammar, r: &Reading) -> Option<(LexEntryId, Vec<GenMorph
 }
 
 /// Every answer `generate` gives from `r`'s seed. It renders each segment's first spelling, so the word it makes is matched to the surface the reading's own spans index, not to the input spelling.
-fn generate_answers(g: &Grammar, r: &Reading) -> Option<GenerateAnswers> {
+fn generate_answers(g: &std::sync::Arc<Grammar>, r: &Reading) -> Option<GenerateAnswers> {
     let (root, others, order) = seed_of(g, r)?;
-    let morpher = Morpher::new(g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let outcome = morpher.generate_words_traced(
         root,
         &others,
@@ -660,7 +674,7 @@ impl Exclusion {
 }
 
 /// The named predicate that explains a reading the gate did not compare, or `None` when nothing does.
-fn exclusion(g: &Grammar, r: &Reading) -> Option<Exclusion> {
+fn exclusion(g: &std::sync::Arc<Grammar>, r: &Reading) -> Option<Exclusion> {
     if compounding_steps(g, r) >= 2 {
         return Some(Exclusion::OrderedCompounds);
     }
@@ -690,7 +704,7 @@ struct Sweep {
 }
 
 /// Compares every reading of `word` with `generate`'s answers; a reading it cannot reproduce is counted, not dropped.
-fn compare_word(label: &str, g: &Grammar, word: &str, sweep: &mut Sweep) {
+fn compare_word(label: &str, g: &std::sync::Arc<Grammar>, word: &str, sweep: &mut Sweep) {
     let (found, failures) = readings_counting_failures(g, word);
     sweep
         .projection_failures
@@ -789,7 +803,7 @@ fn batch_spans_equal_generate_spans_on_every_fixture_parse() {
 }
 
 /// An invented grammar over a root `bak` (posN); `rules` are suffix or prefix definitions and `order` their ids.
-fn synthetic_grammar(rules: &[String], order: &str) -> Grammar {
+fn synthetic_grammar(rules: &[String], order: &str) -> std::sync::Arc<Grammar> {
     let xml = format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
@@ -809,10 +823,10 @@ fn synthetic_grammar(rules: &[String], order: &str) -> Grammar {
 </Stratum></Strata></Language></HermitCrabInput>"#,
         rules.concat()
     );
-    with_guids(
+    std::sync::Arc::new(with_guids(
         pg_grammar::load(&xml).unwrap_or_else(|e| panic!("test grammar failed to load: {e}")),
         &HashSet::new(),
-    )
+    ))
 }
 
 /// One affix rule that inserts `shape` after (`prefix` false) or before the input, taking `from` to `to`.

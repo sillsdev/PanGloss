@@ -447,7 +447,7 @@ fn witnessed_spelling_paths_are_created_consumed_and_recover_every_identity() {
         .collect();
     assert_eq!(fixtures.len(), 6);
     for fixture in fixtures {
-        let g = fixture.load_grammar();
+        let g = std::sync::Arc::new(fixture.load_grammar());
         let emitted = emit_tuned_surface(&g);
         assert!(
             matches!(emitted.report.tier, FomaTier::Full),
@@ -471,7 +471,7 @@ fn witnessed_spelling_paths_are_created_consumed_and_recover_every_identity() {
         }
         words.sort_unstable();
         words.dedup();
-        let morpher = pg_parse::Morpher::new(&g, usize::MAX);
+        let morpher = pg_parse::Morpher::new(g.clone(), usize::MAX);
         let mut analyzer = pg_foma::composite::compile_analyzer(&g).unwrap();
         let mut compared = 0;
         for (index, word) in words.iter().enumerate() {
@@ -508,7 +508,7 @@ fn proved_compound_routes_are_created_consumed_and_recover_every_identity() {
     for proved in PROVED {
         let label = format!("{COMPOUND}{}", proved.suffix);
         let fixture = fixture_named(&label);
-        let g = fixture.load_grammar();
+        let g = std::sync::Arc::new(fixture.load_grammar());
         let subrules: usize = g
             .mrules
             .iter()
@@ -540,7 +540,7 @@ fn proved_compound_routes_are_created_consumed_and_recover_every_identity() {
             &tokens,
             proved.max_len,
         );
-        let morpher = pg_parse::Morpher::new(&g, usize::MAX);
+        let morpher = pg_parse::Morpher::new(g.clone(), usize::MAX);
         let mut analyzer = pg_foma::composite::compile_analyzer(&g).unwrap();
         let (mut compared, mut compound_words) = (0, 0);
         for (index, word) in words.iter().enumerate() {
@@ -604,10 +604,10 @@ fn proved_compound_routes_are_created_consumed_and_recover_every_identity() {
 #[test]
 fn the_nine_row_alias_self_compound_replays_with_exact_multiplicities() {
     let fixture = fixture_named(&format!("{COMPOUND}-repeated-root"));
-    let g = fixture.load_grammar();
+    let g = std::sync::Arc::new(fixture.load_grammar());
     let yaml = fixture.load_words_yaml();
     assert_eq!(yaml.words.len(), 9);
-    let morpher = pg_parse::Morpher::new(&g, usize::MAX);
+    let morpher = pg_parse::Morpher::new(g.clone(), usize::MAX);
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).unwrap();
     let mut accepted = 0;
     for (index, entry) in yaml.words.iter().enumerate() {
@@ -871,7 +871,8 @@ fn a_self_feeding_compound_is_proved_at_two_and_three_stems() {
         .collect();
     let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
     let words = neighbor_words(Vec::<String>::new(), &tokens, 4);
-    let morpher = pg_parse::Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(g);
+    let morpher = pg_parse::Morpher::new(g.clone(), usize::MAX);
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).unwrap();
     let mut compared = 0;
     for (index, word) in words.iter().enumerate() {
@@ -920,7 +921,7 @@ fn the_recursive_gate_uses_the_stem_bound_instead_of_the_rule_count() {
 }
 
 fn assert_complete_compound_identities(g: &pg_grammar::model::Grammar, case: &CaseRef) {
-    let morpher = pg_parse::Morpher::new(g, usize::MAX);
+    let morpher = pg_parse::Morpher::new(g.clone(), usize::MAX);
     let mut analyzer = pg_foma::composite::compile_analyzer(g).unwrap();
     for (index, (word, accepted)) in [("aa", true), ("aaa", true), ("aaaa", false)]
         .into_iter()
@@ -955,12 +956,12 @@ fn a_parser_cap_above_the_proposers_stem_bound_is_incomplete_on_every_word() {
     use pg_foma::compose_budget::{ApplyBudget, ApplyDimension};
     use pg_foma::composite::FomaApplyOutcome;
     let multirule = fixture_named(&format!("{COMPOUND}-multirule"));
-    let g = multirule.load_grammar();
+    let g = std::sync::Arc::new(multirule.load_grammar());
     assert_eq!(ceiling(&g), 3);
     let analyzer = pg_foma::composite::compile_analyzer(&g).unwrap();
     assert_eq!(analyzer.stem_bound_trip(), None);
     let (proposer, peeler, owners, _morpher, filter) = analyzer.into_parts_with_morpher();
-    let raised = pg_parse::Morpher::new(&g, usize::MAX).with_max_stem_count(3);
+    let raised = pg_parse::Morpher::new(g.clone(), usize::MAX).with_max_stem_count(3);
     let mut raised_analyzer = pg_foma::composite::FomaAnalyzer::from_cached_with_morpher(
         &g, proposer, peeler, owners, raised, filter,
     );
@@ -1003,7 +1004,7 @@ fn a_parser_cap_above_the_proposers_stem_bound_is_incomplete_on_every_word() {
         proposer,
         peeler,
         owners,
-        pg_parse::Morpher::new(&g, usize::MAX).with_max_stem_count(2),
+        pg_parse::Morpher::new(g.clone(), usize::MAX).with_max_stem_count(2),
         filter,
     );
     assert_eq!(at_cap.stem_bound_trip(), None);
@@ -1013,10 +1014,10 @@ fn a_parser_cap_above_the_proposers_stem_bound_is_incomplete_on_every_word() {
 #[should_panic(expected = "this proposer was built for 2")]
 fn the_unbudgeted_analysis_panics_on_a_parser_cap_above_the_proposers_stem_bound() {
     let multirule = fixture_named(&format!("{COMPOUND}-multirule"));
-    let g = multirule.load_grammar();
+    let g = std::sync::Arc::new(multirule.load_grammar());
     let analyzer = pg_foma::composite::compile_analyzer(&g).unwrap();
     let (proposer, peeler, owners, _morpher, filter) = analyzer.into_parts_with_morpher();
-    let raised = pg_parse::Morpher::new(&g, usize::MAX).with_max_stem_count(3);
+    let raised = pg_parse::Morpher::new(g.clone(), usize::MAX).with_max_stem_count(3);
     let mut raised_analyzer = pg_foma::composite::FomaAnalyzer::from_cached_with_morpher(
         &g, proposer, peeler, owners, raised, filter,
     );

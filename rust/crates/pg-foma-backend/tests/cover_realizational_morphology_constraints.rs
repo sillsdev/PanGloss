@@ -181,12 +181,12 @@ fn assert_confirm_matches_oracle(
 
 #[test]
 fn realizational_rule_presence_blocking_over_propose_confirm_prune() {
-    let g = load();
+    let g = std::sync::Arc::new(load());
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect(
         "fixture must compile: no Compounding, no \
         Unordered stratum, plain affixation + one RealizationalRule",
     );
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     // Positive: rrPast alone, no prior tense value, so IsBlocked's presence check has nothing to collide with.
     let positive = assert_confirm_matches_oracle(&mut analyzer, &morpher, "kibid", true);
@@ -218,9 +218,9 @@ fn realizational_rule_presence_blocking_over_propose_confirm_prune() {
 
 #[test]
 fn family_blocking_over_propose_confirm_prune() {
-    let g = load();
+    let g = std::sync::Arc::new(load());
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("fixture must compile");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     // Positive: bare roots, direct lexical lookup, never reaches CheckBlocking at all.
     assert_confirm_matches_oracle(&mut analyzer, &morpher, "zod", true);
@@ -243,9 +243,9 @@ fn family_blocking_over_propose_confirm_prune() {
 
 #[test]
 fn stem_name_gating_over_propose_confirm_prune() {
-    let g = load();
+    let g = std::sync::Arc::new(load());
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("fixture must compile");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     // Positive: bare "tay" has no tense assigned, so snPast's region has nothing to exclude it over.
     assert_confirm_matches_oracle(&mut analyzer, &morpher, "tay", true);
@@ -279,9 +279,9 @@ fn stem_name_gating_over_propose_confirm_prune() {
 
 #[test]
 fn morpheme_co_occurrence_exclude_anywhere_over_propose_confirm_prune() {
-    let g = load();
+    let g = std::sync::Arc::new(load());
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("fixture must compile");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     // Positive: mrPast2 alone, and mrPl alone -- the exclude rule only fires when both co-occur.
     assert_confirm_matches_oracle(&mut analyzer, &morpher, "fomut", true);

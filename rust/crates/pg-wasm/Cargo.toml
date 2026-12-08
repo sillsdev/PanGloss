@@ -15,6 +15,7 @@ pg-analyzer.workspace = true
 pg-parse.workspace = true
 pg-realize.workspace = true
 pg-lexicon.workspace = true
+pg-service.workspace = true
 # `.pgpack` load-time compatibility (ADR 0004 required ⊆ provided containment) -- see `src/pack.rs`.
 # Reuses `pg-pack`'s manifest/compat types verbatim; this crate never redefines them.
 pg-pack.workspace = true

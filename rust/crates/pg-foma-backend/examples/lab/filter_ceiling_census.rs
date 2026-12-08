@@ -837,7 +837,7 @@ fn print_row(row: &WordRow, status: &str) {
 
 fn run_census(corpus: &Corpus, word_count: usize, word_timeout: Duration) {
     let started = Instant::now();
-    let g = load_grammar(&corpus.grammar_file);
+    let g = std::sync::Arc::new(load_grammar(&corpus.grammar_file));
     let load_ms = ms(started.elapsed());
     let words = read_words(&corpus.words_file, word_count);
 
@@ -863,7 +863,7 @@ fn run_census(corpus: &Corpus, word_count: usize, word_timeout: Duration) {
     let peeler = ReduplicationPeeler::new(&g);
     let owners = confirm::build_morpheme_owners(&g);
     let volatile = volatile_chars(&g);
-    let morpher = Morpher::new(&g, usize::MAX).with_word_timeout(Some(word_timeout));
+    let morpher = Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(word_timeout));
     let stage = Instant::now();
     let index = Arc::new(FilterIndex::build(&g));
     let filter = filter_of(production_passes(&index));

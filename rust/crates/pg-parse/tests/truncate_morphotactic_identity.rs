@@ -71,8 +71,11 @@ fn expected_signatures(rows: &[ExpectedRow]) -> Vec<String> {
 
 type OwnerOccurrence = (u32, &'static str);
 
-fn owner_occurrence_rows(grammar: &Grammar, surface: &str) -> Vec<Vec<OwnerOccurrence>> {
-    let outcome = Morpher::new(grammar, usize::MAX).parse_word(surface);
+fn owner_occurrence_rows(
+    grammar: &std::sync::Arc<Grammar>,
+    surface: &str,
+) -> Vec<Vec<OwnerOccurrence>> {
+    let outcome = Morpher::new(std::sync::Arc::clone(grammar), usize::MAX).parse_word(surface);
     assert!(!outcome.capped, "{surface}: parse must finish uncapped");
     assert!(!outcome.invalid_shape, "{surface}: input must segment");
 
@@ -127,12 +130,12 @@ fn trace_identity(grammar: &Grammar, word: &Word) -> TraceIdentity {
     (occurrences, applications)
 }
 
-fn assert_identity_rows(grammar: &Grammar, word: &str, rows: &[ExpectedRow]) {
+fn assert_identity_rows(grammar: &std::sync::Arc<Grammar>, word: &str, rows: &[ExpectedRow]) {
     assert!(
         rows.iter().all(|row| row.surface == word),
         "expected rows must belong to {word}"
     );
-    let morpher = Morpher::new(grammar, usize::MAX);
+    let morpher = Morpher::new(std::sync::Arc::clone(grammar), usize::MAX);
     let sink = TreeTraceSink::new();
     let outcome = morpher.parse_word_traced(word, &ParseOptions::default(), &sink);
     assert!(!outcome.capped, "{word}: parse must finish uncapped");
@@ -242,8 +245,8 @@ fn root_right_boundary_grammar() -> Grammar {
 #[test]
 fn pinned_empty_id_grammar_has_two_a_and_five_ga_derivations() {
     let fixture = require_fixture("edge-cases", "truncate-morphotactic");
-    let grammar = fixture.load_grammar();
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(fixture.load_grammar());
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
 
     let sag = morpher.parse_word("sag");
     assert!(!sag.invalid_shape && !sag.capped);
@@ -293,7 +296,7 @@ fn pinned_empty_id_grammar_has_two_a_and_five_ga_derivations() {
 #[test]
 fn explicit_id_companion_matches_full_a_morph_and_application_rows() {
     let fixture = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
-    let grammar = fixture.load_grammar();
+    let grammar = std::sync::Arc::new(fixture.load_grammar());
 
     let a = [
         ExpectedRow {
@@ -313,7 +316,7 @@ fn explicit_id_companion_matches_full_a_morph_and_application_rows() {
 #[test]
 fn explicit_id_companion_matches_full_ga_morph_and_application_rows() {
     let fixture = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
-    let grammar = fixture.load_grammar();
+    let grammar = std::sync::Arc::new(fixture.load_grammar());
     let ga = [
         ExpectedRow {
             surface: "om",
@@ -346,7 +349,7 @@ fn explicit_id_companion_matches_full_ga_morph_and_application_rows() {
 
 #[test]
 fn root_right_boundary_preserves_only_combined_csharp_truncation_rows() {
-    let grammar = root_right_boundary_grammar();
+    let grammar = std::sync::Arc::new(root_right_boundary_grammar());
     let sa = [ExpectedRow {
         surface: "qm",
         morph_ids: vec!["ROOT_identity", "A_identity"],
@@ -398,7 +401,7 @@ fn root_right_boundary_preserves_only_combined_csharp_truncation_rows() {
 #[test]
 fn explicit_id_copy_u_matches_all_gau_and_au_rows_and_controls() {
     let fixture = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
-    let grammar = fixture.load_grammar();
+    let grammar = std::sync::Arc::new(fixture.load_grammar());
     let gau = [
         ExpectedRow {
             surface: "gau",
@@ -509,7 +512,7 @@ fn explicit_id_copy_u_matches_all_gau_and_au_rows_and_controls() {
         applications: vec!["U_copy-u"],
     }];
     assert_identity_rows(&grammar, "sagu", &sagu);
-    let bau = Morpher::new(&grammar, usize::MAX).parse_word("bau");
+    let bau = Morpher::new(grammar.clone(), usize::MAX).parse_word("bau");
     assert!(!bau.capped && !bau.invalid_shape);
     assert!(bau.analyses.is_empty(), "bau is an impossible control");
 }
@@ -517,8 +520,8 @@ fn explicit_id_copy_u_matches_all_gau_and_au_rows_and_controls() {
 #[test]
 fn explicit_id_companion_has_positive_and_impossible_controls() {
     let fixture = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
-    let grammar = fixture.load_grammar();
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(fixture.load_grammar());
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let sag = morpher.parse_word("qmo");
     assert_eq!(result_multiset(&sag.analyses), ["ROOT_identity|qmo"]);
     let sas = morpher.parse_word("qmq");
@@ -533,7 +536,7 @@ fn explicit_id_companion_has_positive_and_impossible_controls() {
 #[test]
 fn explicit_id_subsumed_first_matches_full_ag_identity() {
     let fixture = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
-    let grammar = fixture.load_grammar();
+    let grammar = std::sync::Arc::new(fixture.load_grammar());
     let ag = [
         ExpectedRow {
             surface: "dh",
@@ -552,7 +555,7 @@ fn explicit_id_subsumed_first_matches_full_ag_identity() {
 #[test]
 fn explicit_id_subsumed_child_matches_full_gag_identity() {
     let fixture = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
-    let grammar = fixture.load_grammar();
+    let grammar = std::sync::Arc::new(fixture.load_grammar());
     let gag = [
         ExpectedRow {
             surface: "hdh",
@@ -591,7 +594,7 @@ fn explicit_id_subsumed_child_matches_full_gag_identity() {
 #[test]
 fn explicit_id_subsumption_companion_has_positive_and_impossible_controls() {
     let fixture = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
-    let grammar = fixture.load_grammar();
+    let grammar = std::sync::Arc::new(fixture.load_grammar());
     let sag = [ExpectedRow {
         surface: "kdh",
         morph_ids: vec!["X_subsumption", "ROOTAG_subsumption"],
@@ -599,7 +602,7 @@ fn explicit_id_subsumption_companion_has_positive_and_impossible_controls() {
     }];
     assert_identity_rows(&grammar, "kdh", &sag);
 
-    let impossible = Morpher::new(&grammar, usize::MAX).parse_word("fdh");
+    let impossible = Morpher::new(grammar.clone(), usize::MAX).parse_word("fdh");
     assert!(
         impossible.analyses.is_empty(),
         "the impossible control has no analysis"
@@ -607,11 +610,11 @@ fn explicit_id_subsumption_companion_has_positive_and_impossible_controls() {
 }
 
 fn successful_word_for_applications(
-    grammar: &Grammar,
+    grammar: &std::sync::Arc<Grammar>,
     surface: &str,
     applications: &[&str],
 ) -> Word {
-    let morpher = Morpher::new(grammar, usize::MAX);
+    let morpher = Morpher::new(std::sync::Arc::clone(grammar), usize::MAX);
     let sink = TreeTraceSink::new();
     let _ = morpher.parse_word_traced(surface, &ParseOptions::default(), &sink);
     let root = sink.root().expect("traced parse must have a root");
@@ -654,7 +657,7 @@ fn assert_morph_anchor(grammar: &Grammar, word: &Word, id: &str, status: MorphSt
 #[test]
 fn trace_paths_cover_floating_and_both_subsumption_states() {
     let truncation = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
-    let truncation_grammar = truncation.load_grammar();
+    let truncation_grammar = std::sync::Arc::new(truncation.load_grammar());
     let floating =
         successful_word_for_applications(&truncation_grammar, "m", &["A_identity", "B_identity"]);
     assert_morph_anchor(
@@ -722,7 +725,7 @@ fn trace_paths_cover_floating_and_both_subsumption_states() {
     );
 
     let subsumption = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
-    let subsumption_grammar = subsumption.load_grammar();
+    let subsumption_grammar = std::sync::Arc::new(subsumption.load_grammar());
     let first = successful_word_for_applications(
         &subsumption_grammar,
         "dh",

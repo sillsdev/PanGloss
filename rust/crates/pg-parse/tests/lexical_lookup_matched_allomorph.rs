@@ -20,9 +20,11 @@ fn collect_reasons(sink: &TreeTraceSink, h: TraceHandle, out: &mut Vec<FailureRe
 
 fn reasons_of(word: &str) -> (Vec<String>, Vec<FailureReason>) {
     let fixture = require_fixture("edge-cases", FIXTURE);
-    let grammar = pg_grammar::load(&fixture.load_grammar_xml())
-        .unwrap_or_else(|e| panic!("{}: grammar failed to load: {e}", fixture.label()));
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(
+        pg_grammar::load(&fixture.load_grammar_xml())
+            .unwrap_or_else(|e| panic!("{}: grammar failed to load: {e}", fixture.label())),
+    );
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let sink = TreeTraceSink::new();
     let outcome = morpher.parse_word_traced(word, &ParseOptions::default(), &sink);
     let root = sink.root().expect("analyze_word must mint a root");
@@ -36,9 +38,9 @@ fn reasons_of(word: &str) -> (Vec<String>, Vec<FailureReason>) {
 #[test]
 fn a_sibling_allomorph_the_search_did_not_match_is_not_synthesized() {
     let fixture = require_fixture("edge-cases", FIXTURE);
-    let grammar = pg_grammar::load(&fixture.load_grammar_xml()).unwrap();
-    let morpher =
-        Morpher::new(&grammar, usize::MAX).with_remove_redundant_deletion_unapplications(false);
+    let grammar = std::sync::Arc::new(pg_grammar::load(&fixture.load_grammar_xml()).unwrap());
+    let morpher = Morpher::new(grammar.clone(), usize::MAX)
+        .with_remove_redundant_deletion_unapplications(false);
     let analyses: Vec<_> = morpher
         .parse_word_traced("bu", &ParseOptions::default(), &TreeTraceSink::new())
         .analyses
@@ -62,9 +64,11 @@ fn the_deletion_star_matches_the_allomorph_that_generates_the_word() {
 #[test]
 fn a_matched_allomorph_with_non_unifying_syntactic_features_is_skipped_by_lookup() {
     let fixture = require_fixture("edge-cases", FIXTURE);
-    let grammar = pg_grammar::load(&fixture.load_grammar_xml())
-        .unwrap_or_else(|e| panic!("{}: grammar failed to load: {e}", fixture.label()));
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(
+        pg_grammar::load(&fixture.load_grammar_xml())
+            .unwrap_or_else(|e| panic!("{}: grammar failed to load: {e}", fixture.label())),
+    );
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let (outcome, rows) = morpher.parse_word_with_stats("takt", &ParseOptions::default());
     let analyses: Vec<_> = outcome.analyses.into_iter().map(|(m, _)| m).collect();
     assert_eq!(analyses, ["TAKN+NSUF"]);
@@ -119,9 +123,10 @@ fn rejection_observer_uses_the_same_lookup_as_the_ordinary_parser() {
         }
     }
 
-    let grammar =
-        pg_grammar::load(&require_fixture("edge-cases", FIXTURE).load_grammar_xml()).unwrap();
-    let parser = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(
+        pg_grammar::load(&require_fixture("edge-cases", FIXTURE).load_grammar_xml()).unwrap(),
+    );
+    let parser = Morpher::new(grammar.clone(), usize::MAX);
     let options = ParseOptions::default();
     let witness = RejectedRoot(std::cell::Cell::new(0));
     let (observed, stopped) = parser.parse_word_observed("takt", &options, &witness);

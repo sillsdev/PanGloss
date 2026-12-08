@@ -84,7 +84,8 @@ fn run(
         tally.tiled.active |= tiled.active();
         tally.tiled.off = tiled.inactive_reason().map(str::to_owned);
     }
-    let morpher = Morpher::new(&g, WORK_CAP);
+    let g = std::sync::Arc::new(g);
+    let morpher = Morpher::new(g.clone(), WORK_CAP);
     let options = ParseOptions::default();
     for entry in words {
         let word = entry.word.as_str();

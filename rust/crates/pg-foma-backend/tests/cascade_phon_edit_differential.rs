@@ -26,9 +26,9 @@ enum Flavor {
 
 /// One grammar, its cascade and its plain HermitCrab.
 struct Side {
-    grammar: &'static Grammar,
+    grammar: &'static std::sync::Arc<Grammar>,
     layers: CascadeLayers,
-    morpher: pg_parse::Morpher<'static>,
+    morpher: pg_parse::Morpher,
 }
 
 fn build_side(flavor: &Flavor, xml: &str) -> Option<Side> {
@@ -49,7 +49,8 @@ fn build_side(flavor: &Flavor, xml: &str) -> Option<Side> {
             (loaded, false)
         }
     };
-    let grammar: &'static Grammar = Box::leak(Box::new(grammar));
+    let grammar: &'static std::sync::Arc<Grammar> =
+        Box::leak(Box::new(std::sync::Arc::new(grammar)));
     if !check_all(grammar, supplied).is_empty() {
         return None;
     }
@@ -57,7 +58,7 @@ fn build_side(flavor: &Flavor, xml: &str) -> Option<Side> {
     let (layers, _) = build_cascade(grammar, supplied, &mut meter).ok()?;
     let morpher = match flavor {
         Flavor::Fuzz(g) => hc::morpher(grammar, &g.morpher),
-        Flavor::Conformance { .. } => pg_parse::Morpher::new(grammar, 2_000_000)
+        Flavor::Conformance { .. } => pg_parse::Morpher::new(grammar.clone(), 2_000_000)
             .with_word_timeout(Some(std::time::Duration::from_millis(500))),
     };
     Some(Side {
@@ -471,6 +472,7 @@ fn fuzz_units() -> Vec<Unit> {
         let Ok(grammar) = hc::load(&generated) else {
             continue;
         };
+        let grammar = std::sync::Arc::new(grammar);
         if !check_all(&grammar, generated.supplied_roots).is_empty() {
             continue;
         }

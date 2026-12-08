@@ -58,8 +58,8 @@ fn golden_grammar() -> Grammar {
 
 #[test]
 fn text_render_matches_golden_string() {
-    let g = golden_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(golden_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let sink = TreeTraceSink::new();
     let outcome = m.parse_word_traced("sagd", &ParseOptions::default(), &sink);
     assert!(
@@ -91,8 +91,8 @@ fn text_render_matches_golden_string() {
 
 #[test]
 fn json_render_is_well_formed_and_carries_the_same_shape() {
-    let g = golden_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(golden_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let sink = TreeTraceSink::new();
     let _outcome = m.parse_word_traced("sagd", &ParseOptions::default(), &sink);
     let root = sink.root().expect("analyze_word must mint a root");

@@ -86,10 +86,10 @@ fn depth_budgeted_compound_loop_now_proposes_the_bounded_recursive_shape() {
 /// docs/research/pg-foma-cover-compounding-recursive-depth-bound-design-notes.md.
 #[test]
 fn raised_cap_oracle_finds_the_recursive_analysis_confirm_at_default_would_miss() {
-    let g = load();
+    let g = std::sync::Arc::new(load());
 
     // `usize::MAX` here is the unrelated step-budget `cap` param, left uncapped so it never interferes.
-    let default_morpher = Morpher::new(&g, usize::MAX);
+    let default_morpher = Morpher::new(g.clone(), usize::MAX);
     let default_outcome = default_morpher.parse_word_opts("tevimaflisra", &ParseOptions::default());
     assert_eq!(
         default_outcome.analyses.len(),
@@ -99,7 +99,7 @@ fn raised_cap_oracle_finds_the_recursive_analysis_confirm_at_default_would_miss(
     );
 
     // Raised cap (3): the oracle DOES accept the 3-stem analysis once non-vacuous.
-    let raised_morpher = Morpher::new(&g, usize::MAX).with_max_stem_count(3);
+    let raised_morpher = Morpher::new(g.clone(), usize::MAX).with_max_stem_count(3);
     let raised_outcome = raised_morpher.parse_word_opts("tevimaflisra", &ParseOptions::default());
     assert_eq!(
         raised_outcome.analyses.len(),
@@ -114,7 +114,7 @@ fn raised_cap_oracle_finds_the_recursive_analysis_confirm_at_default_would_miss(
 /// docs/research/pg-foma-cover-compounding-recursive-depth-bound-design-notes.md.
 #[test]
 fn depth_budgeted_compound_loop_contains_the_raised_cap_oracle_analysis() {
-    let g = load();
+    let g = std::sync::Arc::new(load());
     let mut proposer = pg_foma::analyzer::compile_proposer(&g).expect("fixture must compile");
     let candidates = proposer.propose("tevimaflisra");
     assert!(
@@ -123,7 +123,7 @@ fn depth_budgeted_compound_loop_contains_the_raised_cap_oracle_analysis() {
          depth-budgeted"
     );
 
-    let raised_morpher = Morpher::new(&g, usize::MAX).with_max_stem_count(3);
+    let raised_morpher = Morpher::new(g.clone(), usize::MAX).with_max_stem_count(3);
     let outcome = raised_morpher.parse_word_opts("tevimaflisra", &ParseOptions::default());
     assert_eq!(
         outcome.structured.len(),

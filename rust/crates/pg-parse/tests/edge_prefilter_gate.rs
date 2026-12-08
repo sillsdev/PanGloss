@@ -67,9 +67,9 @@ fn events(sink: &TreeTraceSink) -> Vec<String> {
 
 #[test]
 fn the_prefilter_keeps_every_analysis_and_trace_and_saves_matcher_work() {
-    let g = grammar();
-    let on = Morpher::new(&g, usize::MAX).with_edge_prefilter(true);
-    let off = Morpher::new(&g, usize::MAX).with_edge_prefilter(false);
+    let g = std::sync::Arc::new(grammar());
+    let on = Morpher::new(g.clone(), usize::MAX).with_edge_prefilter(true);
+    let off = Morpher::new(g.clone(), usize::MAX).with_edge_prefilter(false);
     let (mut steps_on, mut steps_off) = (0, 0);
     for word in WORDS {
         let a = on.parse_word(word);
@@ -101,9 +101,9 @@ fn the_prefilter_keeps_every_analysis_and_trace_and_saves_matcher_work() {
 
 #[test]
 fn the_index_skips_rules_and_uses_each_intermediate_form() {
-    let g = grammar();
-    let on = Morpher::new(&g, usize::MAX);
-    let off = Morpher::new(&g, usize::MAX).with_edge_index(false);
+    let g = std::sync::Arc::new(grammar());
+    let on = Morpher::new(g.clone(), usize::MAX);
+    let off = Morpher::new(g.clone(), usize::MAX).with_edge_index(false);
     let plain_on = on.parse_word("sag");
     let plain_off = off.parse_word("sag");
     assert_eq!(sorted(plain_on.analyses), sorted(plain_off.analyses));
@@ -124,9 +124,9 @@ fn the_index_uses_the_shape_restored_by_a_deletion_rule() {
         </MorphologicalInput><MorphologicalOutput><CopyFromInput index="1" /></MorphologicalOutput>
         </MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>"#;
     let rules = format!("{}{delete}", suffix("sufU", "u"));
-    let g = build_grammar("", "", &rules, "sufU del", "");
-    let on = Morpher::new(&g, usize::MAX).parse_word("tag");
-    let off = Morpher::new(&g, usize::MAX)
+    let g = std::sync::Arc::new(build_grammar("", "", &rules, "sufU del", ""));
+    let on = Morpher::new(g.clone(), usize::MAX).parse_word("tag");
+    let off = Morpher::new(g.clone(), usize::MAX)
         .with_edge_index(false)
         .parse_word("tag");
     assert_eq!(sorted(on.analyses.clone()), sorted(off.analyses.clone()));
@@ -154,10 +154,11 @@ fn the_prefilter_keeps_reference_corpus_analyses_and_reports_work_steps() {
         ("sena", 0),
     ] {
         let xml = std::fs::read_to_string(corpus::require(&format!("{name}-hc.xml"))).unwrap();
-        let g = pg_grammar::load(&xml).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let g =
+            std::sync::Arc::new(pg_grammar::load(&xml).unwrap_or_else(|e| panic!("{name}: {e}")));
         let words = std::fs::read_to_string(corpus::words_for(name)).unwrap();
-        let on = Morpher::new(&g, cap);
-        let off = Morpher::new(&g, cap).with_edge_prefilter(false);
+        let on = Morpher::new(g.clone(), cap);
+        let off = Morpher::new(g.clone(), cap).with_edge_prefilter(false);
         let (mut steps_on, mut steps_off, mut compared) = (0, 0, 0);
         let (mut capped, mut invalid) = (0, 0);
         for word in words.lines().skip(skip).take(sample).map(str::trim) {
@@ -203,10 +204,11 @@ fn the_lookup_replay_keeps_reference_corpus_analyses_and_reports_work_steps() {
         ("sena", 0),
     ] {
         let xml = std::fs::read_to_string(corpus::require(&format!("{name}-hc.xml"))).unwrap();
-        let g = pg_grammar::load(&xml).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let g =
+            std::sync::Arc::new(pg_grammar::load(&xml).unwrap_or_else(|e| panic!("{name}: {e}")));
         let words = std::fs::read_to_string(corpus::words_for(name)).unwrap();
-        let on = Morpher::new(&g, cap);
-        let off = Morpher::new(&g, cap).with_lookup_replay(false);
+        let on = Morpher::new(g.clone(), cap);
+        let off = Morpher::new(g.clone(), cap).with_lookup_replay(false);
         let (mut steps_on, mut steps_off, mut compared) = (0, 0, 0);
         for word in words.lines().skip(skip).take(sample).map(str::trim) {
             let (a, b) = (on.parse_word(word), off.parse_word(word));

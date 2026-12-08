@@ -49,8 +49,8 @@ fn run_with(
         "<SegmentDefinitions>",
         "<SegmentDefinitions><SegmentDefinition id=\"cDash\"><Representations><Representation>-</Representation></Representations></SegmentDefinition>",
     );
-    let grammar = pg_grammar::load(&grammar).unwrap();
-    let morpher = Morpher::new(&grammar, work_cap);
+    let grammar = std::sync::Arc::new(pg_grammar::load(&grammar).unwrap());
+    let morpher = Morpher::new(grammar.clone(), work_cap);
     let packs: Vec<LanguagePack<'_>> = grammars
         .iter()
         .map(|language| LanguagePack {

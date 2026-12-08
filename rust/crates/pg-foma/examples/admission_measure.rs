@@ -171,7 +171,7 @@ fn main() -> Result<(), String> {
         Some(None) => serde_json::json!("unbounded"),
         Some(Some(bytes)) => serde_json::json!(bytes),
     };
-    let g = load(source)?;
+    let g = std::sync::Arc::new(load(source)?);
     let started = Instant::now();
     let built = match with_bytes {
         true => build_rule_admission_sized(&FomaOptions::default(), &g),
@@ -208,7 +208,7 @@ fn main() -> Result<(), String> {
     };
     let options = ParseOptions::default().with_guess_root(guess_roots);
     let free_count = admission.free().iter().filter(|f| **f).count();
-    let mut morpher = Morpher::new(&g, work_cap);
+    let mut morpher = Morpher::new(g.clone(), work_cap);
     if let Some(cap) = capture_cap {
         morpher = morpher.with_capture_cap(cap);
     }

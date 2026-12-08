@@ -43,8 +43,8 @@ fn mostly_unexplained(count: usize) -> Vec<String> {
 
 #[test]
 fn a_batch_ordered_cheap_first_gets_the_decision_of_the_same_words_mixed() {
-    let g = affix_grammar();
-    let morpher = Morpher::new(&g, 2_000_000);
+    let g = std::sync::Arc::new(affix_grammar());
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let opts = ParseOptions::default();
     let mixed = mostly_unexplained(ON);
     let mut ordered = mixed.clone();
@@ -63,8 +63,8 @@ fn a_batch_ordered_cheap_first_gets_the_decision_of_the_same_words_mixed() {
 
 #[test]
 fn a_batch_of_the_shortest_length_samples_and_is_gated_or_declined_with_plain_outcomes() {
-    let g = affix_grammar();
-    let morpher = Morpher::new(&g, 2_000_000);
+    let g = std::sync::Arc::new(affix_grammar());
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let opts = ParseOptions::default();
     for count in [MIN_BATCH - 1, MIN_BATCH] {
         let words = batch(count);
@@ -114,8 +114,8 @@ fn fewer_candidates_are_spread_over_the_batch_not_taken_from_its_head() {
 
 #[test]
 fn a_mid_sized_batch_calibrates_on_no_more_than_its_share_and_equals_plain() {
-    let g = affix_grammar();
-    let morpher = Morpher::new(&g, 2_000_000);
+    let g = std::sync::Arc::new(affix_grammar());
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let opts = ParseOptions::default();
     let admission =
         build_rule_admission_within(&FomaOptions::default(), &g, UNLIMITED_UNITS).expect("builds");

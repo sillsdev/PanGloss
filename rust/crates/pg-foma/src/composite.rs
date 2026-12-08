@@ -3,7 +3,7 @@ pub use pg_foma_runtime::composite::*;
 use pg_grammar::model::Grammar;
 
 #[allow(clippy::result_large_err)]
-pub fn compile_analyzer<'g>(g: &'g Grammar) -> Result<FomaAnalyzer<'g>, FomaError> {
+pub fn compile_analyzer<'g>(g: &'g std::sync::Arc<Grammar>) -> Result<FomaAnalyzer<'g>, FomaError> {
     let proposer = crate::analyzer::compile_proposer(g)?;
     Ok(FomaAnalyzer::from_precompiled_proposer(g, proposer))
 }

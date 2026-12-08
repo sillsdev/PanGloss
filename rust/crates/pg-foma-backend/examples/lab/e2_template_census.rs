@@ -97,7 +97,7 @@ fn rule_role(g: &Grammar, def_idx: usize) -> Role {
 }
 
 pub fn main(_args: &[String]) {
-    let g = load_amharic();
+    let g = std::sync::Arc::new(load_amharic());
     println!("templates: {}", g.templates.len());
     println!("strata: {}", g.strata.len());
 
@@ -184,7 +184,7 @@ pub fn main(_args: &[String]) {
         .filter(|w| !w.is_empty())
         .take(300)
         .collect();
-    let morpher = pg_parse::Morpher::new(&g, usize::MAX)
+    let morpher = pg_parse::Morpher::new(g.clone(), usize::MAX)
         .with_word_timeout(Some(std::time::Duration::from_secs(5)));
     let opts = pg_parse::ParseOptions::default();
     let mut used_morphemes: std::collections::HashSet<u32> = Default::default();

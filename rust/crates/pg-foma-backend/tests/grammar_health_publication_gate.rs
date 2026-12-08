@@ -286,8 +286,10 @@ fn partial_readiness_and_template_representability_are_independent() {
         entry.partial_reason = None;
     }
 
-    let oracle = pg_parse::Morpher::new(&grammar, usize::MAX);
-    let without_partials = pg_parse::Morpher::new(&cleared, usize::MAX);
+    let grammar = std::sync::Arc::new(grammar);
+    let oracle = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
+    let cleared = std::sync::Arc::new(cleared);
+    let without_partials = pg_parse::Morpher::new(cleared.clone(), usize::MAX);
     let mut partial_dependent = Vec::new();
     for word in &words {
         let with = oracle.parse_word(word).structured.len();

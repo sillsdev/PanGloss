@@ -39,12 +39,12 @@ fn recipe() -> Recipe {
 fn strata_depth_recall_parity_via_generator_and_oracle() {
     let recipe = recipe();
     let rendered = pg_grammar_gen::render_indexed(&recipe);
-    let g = pg_grammar::load(&rendered.xml).unwrap_or_else(|e| {
+    let g = std::sync::Arc::new(pg_grammar::load(&rendered.xml).unwrap_or_else(|e| {
         panic!(
             "generated strata-depth XML failed to load: {e}\n{}",
             rendered.xml
         )
-    });
+    }));
 
     assert_eq!(g.strata.len(), 4, "1 base stratum + 3 extra");
     assert_eq!(rendered.extra_strata.len(), 3);
@@ -90,7 +90,7 @@ fn strata_depth_recall_parity_via_generator_and_oracle() {
 
     // Recall: re-parse each oracle word via an independent Morpher to recover its tag sequence, then check that sequence is reachable in `net`; 100% required, no known compiler gap for this construct.
     let morpher =
-        Morpher::new(&g, oracle_opts.work_cap).with_word_timeout(oracle_opts.word_timeout);
+        Morpher::new(g.clone(), oracle_opts.work_cap).with_word_timeout(oracle_opts.word_timeout);
     let popts = ParseOptions::default();
     let width = tags::tag_width(g.morphemes.len());
 

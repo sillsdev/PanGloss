@@ -31,13 +31,14 @@ fn imported_metathesis_rule_matches_hc_dll_on_the_same_project() {
         report.warnings
     );
     let (grammar, warnings) = pg_grammar::compile_project(&snapshot).unwrap();
+    let grammar = std::sync::Arc::new(grammar);
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     assert_eq!(
         grammar.prules.len(),
         1,
         "the metathesis rule must be in the grammar"
     );
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     for (word, expected) in HC_DLL_COUNTS {
         let out = morpher.parse_word_opts(word, &ParseOptions::default());
         assert!(!out.invalid_shape && !out.capped && !out.timed_out && !out.guessed);

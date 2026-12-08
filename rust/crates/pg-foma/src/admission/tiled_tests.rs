@@ -55,11 +55,11 @@ fn affixes() -> Grammar {
 
 #[test]
 fn a_word_the_parser_analyses_is_accepted() {
-    let g = affixes();
+    let g = std::sync::Arc::new(affixes());
     let Setup { admission, tiled } = setup(&g);
     assert!(tiled.active(), "{:?}", tiled.inactive_reason());
     assert_eq!(tiled.inactive_reason(), None);
-    let morpher = Morpher::new(&g, 2_000_000);
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let words = [
         "qt", "kaqt", "qtta", "kaqtta", "tq", "katq", "tqta", "katqta",
     ];
@@ -75,9 +75,9 @@ fn a_word_the_parser_analyses_is_accepted() {
 
 #[test]
 fn a_non_word_is_rejected_and_the_parser_has_no_analysis() {
-    let g = affixes();
+    let g = std::sync::Arc::new(affixes());
     let Setup { admission, tiled } = setup(&g);
-    let morpher = Morpher::new(&g, 2_000_000);
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     for word in ["qq", "kaqq", "tt", "qtkaq", "nn", "ta", "ka", "qtqt"] {
         let admitted = admission.admit(word);
         assert!(
@@ -102,12 +102,12 @@ fn with_partial_copy() -> Grammar {
 
 #[test]
 fn a_rule_outside_the_model_that_is_admitted_for_the_word_bars_the_rejection() {
-    let g = with_partial_copy();
+    let g = std::sync::Arc::new(with_partial_copy());
     let Setup { admission, tiled } = setup(&g);
     assert!(tiled.active(), "{:?}", tiled.inactive_reason());
     assert_eq!(tiled.evidence().tiles.not_tileable, 1);
     assert!(!admission.free()[1], "the infix is admitted by its literal");
-    let morpher = Morpher::new(&g, 2_000_000);
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     let word = "qqta";
     assert!(has_analysis(&morpher, word), "{word}");
     let admitted = admission.admit(word);
@@ -148,13 +148,13 @@ fn a_rule_outside_the_model_admitted_for_every_word_switches_the_test_off() {
 #[test]
 fn full_reduplication_is_modelled_as_a_repeated_stem() {
     let twice = rule(0, &[ANY_ONE], &[copy(0), copy(0)]);
-    let g = load(&spec("qkn", vec![twice, suffix(1, "n")], &["qk"]));
+    let g = std::sync::Arc::new(load(&spec("qkn", vec![twice, suffix(1, "n")], &["qk"])));
     let Setup { admission, tiled } = setup(&g);
     assert!(admission.free()[0], "admission cannot bound a copy");
     assert!(!admission.free()[1]);
     assert!(tiled.active(), "{:?}", tiled.inactive_reason());
     assert_eq!(tiled.evidence().tiles.repeating, 1);
-    let morpher = Morpher::new(&g, 2_000_000);
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     assert!(has_analysis(&morpher, "qkqk"));
     assert!(tiled.accepts("qkqk"));
     assert!(tiled.accepts("qk"));
@@ -177,13 +177,13 @@ fn with_first_segment_dropped() -> Grammar {
 
 #[test]
 fn a_windowed_edit_keeps_the_test_active_and_accepts_what_it_produces() {
-    let g = with_first_segment_dropped();
+    let g = std::sync::Arc::new(with_first_segment_dropped());
     let Setup { admission, tiled } = setup(&g);
     assert!(tiled.active(), "{:?}", tiled.inactive_reason());
     let tiles = &tiled.evidence().tiles;
     assert_eq!((tiles.windowed, tiles.not_tileable), (1, 0));
     assert!(tiles.edit_converged && !tiles.edit_widened);
-    let morpher = Morpher::new(&g, 2_000_000);
+    let morpher = Morpher::new(g.clone(), 2_000_000);
     for word in WINDOWED_WORDS {
         assert!(has_analysis(&morpher, word), "{word}");
         assert!(tiled.accepts(word), "{word}");
@@ -287,7 +287,8 @@ fn no_conformance_word_with_an_analysis_is_rejected() {
             let tiled = build_tiled(&FomaOptions::default(), &g, &admission);
             built += 1;
             active += usize::from(tiled.active());
-            let morpher = Morpher::new(&g, 2_000_000);
+            let g = std::sync::Arc::new(g);
+            let morpher = Morpher::new(g.clone(), 2_000_000);
             for entry in entries {
                 let word = entry.word.as_str();
                 words += 1;

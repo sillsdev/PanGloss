@@ -15,10 +15,12 @@ fn sample_path(name: &str) -> Option<PathBuf> {
     path.exists().then_some(path)
 }
 
-fn load_grammar(xml_name: &str) -> Option<Grammar> {
+fn load_grammar(xml_name: &str) -> Option<std::sync::Arc<Grammar>> {
     let path = sample_path(xml_name)?;
     let xml = std::fs::read_to_string(&path).expect("read sample grammar");
-    Some(pg_grammar::load(&xml).unwrap_or_else(|e| panic!("failed to load {xml_name}: {e}")))
+    Some(std::sync::Arc::new(pg_grammar::load(&xml).unwrap_or_else(
+        |e| panic!("failed to load {xml_name}: {e}"),
+    )))
 }
 
 /// Gitignored real-language data; every test self-skips via `load_grammar` before reaching this call, so a missing file here is a genuine error once execution has already committed to the fixture being present.
@@ -35,8 +37,13 @@ fn realizer() -> TableRealizer {
 }
 
 /// Parse `word` with an uncapped `Morpher` (these demo words are known-fast) and realize every surviving analysis, in `outcome.structured` order.
-fn realize_all(g: &Grammar, map: &RealizeMap, r: &TableRealizer, word: &str) -> Vec<Realization> {
-    let m = Morpher::new(g, usize::MAX);
+fn realize_all(
+    g: &std::sync::Arc<Grammar>,
+    map: &RealizeMap,
+    r: &TableRealizer,
+    word: &str,
+) -> Vec<Realization> {
+    let m = Morpher::new(std::sync::Arc::clone(g), usize::MAX);
     let outcome = m.parse_word(word);
     outcome
         .structured
@@ -192,7 +199,8 @@ fn realize_never_panics_on_a_subsampled_full_corpus_sweep() {
         let map = corpus.toml.map(load_map).unwrap_or_else(RealizeMap::empty);
         let empty_map = RealizeMap::empty();
 
-        let m = Morpher::new(&g, 10_000_000).with_word_timeout(Some(Duration::from_millis(50)));
+        let m =
+            Morpher::new(g.clone(), 10_000_000).with_word_timeout(Some(Duration::from_millis(50)));
 
         let mut checked = 0usize;
         for word in words_text

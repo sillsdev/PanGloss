@@ -25,8 +25,8 @@ fn fired_for(word: &str) -> Vec<Vec<(String, Option<u16>)>> {
 }
 
 fn fired_in(kind: &str, fixture: &str, word: &str) -> Vec<Vec<(String, Option<u16>)>> {
-    let g = require_fixture(kind, fixture).load_grammar();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(require_fixture(kind, fixture).load_grammar());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default().with_rules_fired(true);
     let (outcome, reports) = morpher.parse_word_reports(word, &opts);
     assert_eq!(reports.rules_fired.len(), outcome.structured.len());
@@ -78,8 +78,9 @@ fn each_affix_names_the_template_slot_it_filled() {
 
 #[test]
 fn asking_for_the_rules_changes_no_reading_and_no_work_counter() {
-    let g = require_fixture("languages", "suffixing-vowel-harmony").load_grammar();
-    let morpher = Morpher::new(&g, usize::MAX);
+    let g =
+        std::sync::Arc::new(require_fixture("languages", "suffixing-vowel-harmony").load_grammar());
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     for word in ["kutagida", "semitideler", "unitide", "kutagila", "nonword"] {
         let plain = morpher.parse_word_opts(word, &ParseOptions::default());
         let (asked, reports) =

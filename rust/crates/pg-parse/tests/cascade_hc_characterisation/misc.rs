@@ -49,8 +49,10 @@ fn test_19_boundary_char_def_in_a_segment_list_class() {
     let xml = lang
         .stratum(Stratum::new("S").entries(&entry("K", "ak")))
         .xml();
-    let g = pg_grammar::load(&xml)
-        .expect("the loader accepts a boundary char-def as a member of a segment-list class");
+    let g = std::sync::Arc::new(
+        pg_grammar::load(&xml)
+            .expect("the loader accepts a boundary char-def as a member of a segment-list class"),
+    );
     assert_eq!(analyses(&g, "ak"), ["K"]);
 }
 
@@ -228,7 +230,7 @@ fn test_33_a_shared_word_budget_carries_only_work_and_latches_between_strings() 
         }
     }
     // A budget that latches stays latched for the next string.
-    let m_tight = pg_parse::Morpher::new(&g, 40);
+    let m_tight = pg_parse::Morpher::new(g.clone(), 40);
     let budget = m_tight.word_budget();
     let first = m_tight.parse_word_selected_with_budget("kabab", &opts, None, None, &budget);
     let second = m_tight.parse_word_selected_with_budget("kab", &opts, None, None, &budget);
@@ -240,7 +242,7 @@ fn test_33_a_shared_word_budget_carries_only_work_and_latches_between_strings() 
 }
 
 /// A small ambiguous grammar for the restricted-parse laws: two strata, an unordered stratum with a template, a compounding rule and an obligatory rewrite.
-fn law_grammar() -> pg_grammar_model::model::Grammar {
+fn law_grammar() -> std::sync::Arc<pg_grammar_model::model::Grammar> {
     let mut lang = Lang::new("kait");
     lang.prules = rewrite("pI", &lit("a"), &lit("i"), "", &lit("t"));
     lang.stratum(

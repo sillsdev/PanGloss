@@ -103,9 +103,9 @@ fn b_recall_first_120_words() {
         eprintln!("skipping: sena-hc.xml not present on disk");
         return;
     }
-    let g = load_grammar();
+    let g = std::sync::Arc::new(load_grammar());
     let mut proposer = pg_foma::analyzer::compile_proposer(&g).expect("Sena compiles");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default();
 
     let words_path = sample_path("sena-words.txt");
@@ -207,9 +207,9 @@ fn c_mbali_covers_both_engine_sequences() {
         eprintln!("skipping: sena-hc.xml not present on disk");
         return;
     }
-    let g = load_grammar();
+    let g = std::sync::Arc::new(load_grammar());
     let mut proposer = pg_foma::analyzer::compile_proposer(&g).expect("Sena compiles");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     let outcome = morpher.parse_word_opts("mbali", &ParseOptions::default());
     assert!(

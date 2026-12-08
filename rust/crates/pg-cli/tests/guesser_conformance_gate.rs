@@ -12,8 +12,8 @@ fn fixture_grammar() -> pg_grammar::model::Grammar {
 /// Gate 1 + gate 4: guesser OFF (the default) must reproduce the pre-existing empty result for both out-of-lexicon words.
 #[test]
 fn guess_off_is_the_default_and_reproduces_the_pre_existing_empty_result() {
-    let g = fixture_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(fixture_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
 
     for word in ["gag", "gagd"] {
         let via_default_opts = m.parse_word_opts(word, &ParseOptions::default());
@@ -40,8 +40,8 @@ fn guess_off_is_the_default_and_reproduces_the_pre_existing_empty_result() {
 /// Gate 2: guesser ON analyzes both out-of-lexicon words and marks every resulting analysis guessed, with the exact signatures this fixture's `words.yaml` pins.
 #[test]
 fn guess_on_analyzes_the_out_of_lexicon_words_and_marks_them_guessed() {
-    let g = fixture_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(fixture_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default().with_guess_root(true);
 
     let gag = m.parse_word_opts("gag", &opts);
@@ -71,8 +71,8 @@ fn guess_on_analyzes_the_out_of_lexicon_words_and_marks_them_guessed() {
 /// Gate 3, the negative control: ordinary lexical root "kad" analyzes identically on or off and is never marked guessed, proving the guesser only fires on a genuine total miss.
 #[test]
 fn control_root_never_guessed_on_or_off() {
-    let g = fixture_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(fixture_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
 
     let off = m.parse_word_opts("kad", &ParseOptions::default());
     let on = m.parse_word_opts("kad", &ParseOptions::default().with_guess_root(true));

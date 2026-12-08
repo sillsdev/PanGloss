@@ -23,7 +23,8 @@ fn observe(rule: Option<String>) -> ((usize, usize), (usize, usize)) {
     std::fs::write(&path, source).unwrap();
     let (snapshot, _report) = pg_fwdata::import_file(&path).unwrap();
     let (grammar, _warnings) = pg_grammar::compile_project(&snapshot).unwrap();
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(grammar);
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let run = |word: &str| {
         let out = morpher.parse_word_opts(word, &ParseOptions::default());
         assert!(!out.invalid_shape && !out.capped && !out.timed_out && !out.guessed);

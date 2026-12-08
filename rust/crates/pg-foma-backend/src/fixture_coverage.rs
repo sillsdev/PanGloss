@@ -69,7 +69,11 @@ pub fn word_passes_for_coverage(words: &WordsYaml, word: &WordEntry, morpher: &M
 
 /// Replays tags against the loaded grammar. A concrete variant tag must also be observed by
 /// its owning capability predicate; a generic kind tag never substitutes for that tag.
-pub fn coverage_for_grammar(label: &str, grammar: &Grammar, words: &WordsYaml) -> FixtureCoverage {
+pub fn coverage_for_grammar(
+    label: &str,
+    grammar: &std::sync::Arc<Grammar>,
+    words: &WordsYaml,
+) -> FixtureCoverage {
     let registry = default_registry();
     let variants = observed_variants(grammar, &registry);
     let known: HashSet<_> = registry
@@ -78,7 +82,7 @@ pub fn coverage_for_grammar(label: &str, grammar: &Grammar, words: &WordsYaml) -
         .flat_map(|p| p.variants().iter().map(|v| v.id()))
         .collect();
     let observed: HashSet<_> = variants.iter().map(|v| v.id()).collect();
-    let morpher = Morpher::new(grammar, usize::MAX);
+    let morpher = Morpher::new(std::sync::Arc::clone(grammar), usize::MAX);
     let mut report = FixtureCoverage::default();
     for word in &words.words {
         let tags: Vec<_> = word
@@ -137,7 +141,8 @@ pub fn passing_covered_constructs(fixtures: &[FixtureRef]) -> FixtureCoverage {
             .and_then(|xml| pg_grammar::load(&xml).map_err(|e| e.to_string()));
         match grammar {
             Ok(grammar) => {
-                let evidence = coverage_for_grammar(&fixture.label(), &grammar, &words);
+                let evidence =
+                    coverage_for_grammar(&fixture.label(), &std::sync::Arc::new(grammar), &words);
                 report
                     .passing_constructs
                     .extend(evidence.passing_constructs);

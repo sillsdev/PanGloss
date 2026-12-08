@@ -55,8 +55,8 @@ fn two_slot_grammar() -> Grammar {
 
 #[test]
 fn root_only_word_normalizes_to_a_single_member_result() {
-    let g = two_slot_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(two_slot_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let outcome = m.parse_word("k");
     let result = xample_result_from_hc_outcome(&outcome, &g, "k").expect("k must normalize");
     assert_eq!(result.analyses.values().sum::<usize>(), 1);
@@ -70,8 +70,8 @@ fn root_only_word_normalizes_to_a_single_member_result() {
 
 #[test]
 fn two_optional_prefixes_normalize_to_two_distinct_signatures() {
-    let g = two_slot_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(two_slot_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let outcome = m.parse_word("xk");
     let result = xample_result_from_hc_outcome(&outcome, &g, "xk").expect("xk must normalize");
     assert_eq!(
@@ -90,8 +90,8 @@ fn two_optional_prefixes_normalize_to_two_distinct_signatures() {
 #[test]
 fn surface_nfd_is_the_literal_input_word_not_any_engine_resynthesis() {
     // A caller-supplied word can never carry a resynthesized morph-boundary marker.
-    let g = two_slot_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(two_slot_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     let outcome = m.parse_word("xk");
     let result = xample_result_from_hc_outcome(&outcome, &g, "xk").expect("xk must normalize");
     for signature in result.analyses.keys() {
@@ -101,8 +101,8 @@ fn surface_nfd_is_the_literal_input_word_not_any_engine_resynthesis() {
 
 #[test]
 fn unparseable_word_normalizes_to_invalid_shape_engine_error() {
-    let g = two_slot_grammar();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(two_slot_grammar());
+    let m = Morpher::new(g.clone(), usize::MAX);
     // "q" has no representation in the character table, so it never segments.
     let outcome = m.parse_word("q");
     let result = xample_result_from_hc_outcome(&outcome, &g, "q")

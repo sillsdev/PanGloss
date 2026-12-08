@@ -220,9 +220,9 @@ fn indonesian_121_corpus_words_multiset_parity() {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
         return;
     }
-    let g = load_grammar("indonesian-hc.xml");
+    let g = std::sync::Arc::new(load_grammar("indonesian-hc.xml"));
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("indonesian compiles");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default();
 
     let words = read_words("indonesian-words.txt");
@@ -263,9 +263,9 @@ fn sena_sample_300_multiset_parity() {
         eprintln!("skipping: sena-hc.xml not present on disk");
         return;
     }
-    let g = load_grammar("sena-hc.xml");
+    let g = std::sync::Arc::new(load_grammar("sena-hc.xml"));
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("sena compiles");
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default();
 
     let words: Vec<String> = read_words("sena-words.txt").into_iter().take(300).collect();
@@ -301,9 +301,10 @@ const AMHARIC_ENGINE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Runs the full 673-word corpus on the test harness's own thread; see `docs/research/pg-foma-f3-parity.md` for the stack-size hardening rationale.
 fn amharic_corpus_words_multiset_parity_impl() {
-    let g = load_grammar("amharic-hc.xml");
+    let g = std::sync::Arc::new(load_grammar("amharic-hc.xml"));
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("amharic compiles");
-    let morpher = Morpher::new(&g, usize::MAX).with_word_timeout(Some(AMHARIC_ENGINE_TIMEOUT));
+    let morpher =
+        Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(AMHARIC_ENGINE_TIMEOUT));
     let opts = ParseOptions::default();
 
     let words = read_words("amharic-words.txt");

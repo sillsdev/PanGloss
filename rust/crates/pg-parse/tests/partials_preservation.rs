@@ -13,8 +13,8 @@ fn partials_preserve_complete_analyses_statuses_and_work_across_conformance() {
         if cases.skip_in_generic_replay().is_some() {
             continue;
         }
-        let grammar = fixture.load_grammar();
-        let morpher = Morpher::new(&grammar, usize::MAX);
+        let grammar = std::sync::Arc::new(fixture.load_grammar());
+        let morpher = Morpher::new(grammar.clone(), usize::MAX);
         let options =
             ParseOptions::default().with_guess_root(cases.morpher.guess_roots.unwrap_or(false));
         for case in cases.words {

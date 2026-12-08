@@ -29,33 +29,24 @@ mod tests_support {
 /// Runs one request through [`crate::handle`] on a session with no extras, and reads the response as JSON.
 #[cfg(test)]
 pub(crate) mod test_support_ask {
+    use std::sync::Arc;
+
     use pg_grammar::model::Grammar;
-    use pg_parse::Morpher;
+    use pg_parse::EngineConfig;
     use serde_json::{json, Value};
 
-    use crate::{CallCtx, CancelToken, Engine, Limits, LoadInfo, Request, Session};
+    use crate::{CallCtx, CancelToken, GrammarSource, LoadReport, Request, Session};
 
     /// The response to `{"id": "x", "op": op, ...fields}`.
-    pub(crate) fn ask(grammar: &Grammar, morpher: &Morpher<'_>, op: &str, fields: &Value) -> Value {
-        let session = Session::new(
-            grammar,
-            morpher,
-            LoadInfo {
-                load_ms: 0,
-                diagnostics: json!({}),
-                timing: None,
-                engine: Engine {
-                    version: "test".into(),
-                    build: "test".into(),
-                },
-                source: crate::GrammarSource {
-                    semantic_hash: "ab".repeat(32),
-                    writing_system_digest: None,
-                },
-                metadata: Default::default(),
-                guess: false,
-                ceilings: Limits::default(),
+    pub(crate) fn ask(grammar: &Arc<Grammar>, work_cap: usize, op: &str, fields: &Value) -> Value {
+        let session = Session::open(
+            Arc::clone(grammar),
+            GrammarSource {
+                semantic_hash: "ab".repeat(32),
+                writing_system_digest: None,
             },
+            EngineConfig::cli().with_work_cap(work_cap),
+            LoadReport::default(),
         );
         let mut line = fields.clone();
         line["id"] = json!("x");

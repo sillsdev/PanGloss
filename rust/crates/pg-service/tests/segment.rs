@@ -1,32 +1,26 @@
 //! `segment` through `handle()`: the character modes, whole-text words, offset maps and refusals. Text is invented.
 
+use pg_parse::EngineConfig;
 use pg_service::rich_trace::TraceMetadata;
-use pg_service::{CallCtx, CancelToken, Engine, GrammarSource, Limits, LoadInfo, Request, Session};
+use pg_service::{CallCtx, CancelToken, GrammarSource, LoadReport, Request, Session};
 use serde_json::{json, Value};
 
 const GRAMMAR: &str = include_str!("../../pg-parse/tests/data/trace-family.xml");
 
-fn with_session<T>(metadata: TraceMetadata, test: impl FnOnce(&Session<'_>) -> T) -> T {
-    let grammar = pg_grammar::load(GRAMMAR).expect("fixture grammar loads");
-    let morpher = pg_parse::Morpher::new(&grammar, 5_000_000);
-    let session = Session::new(
-        &grammar,
-        &morpher,
-        LoadInfo {
+fn with_session<T>(metadata: TraceMetadata, test: impl FnOnce(&Session) -> T) -> T {
+    let grammar = std::sync::Arc::new(pg_grammar::load(GRAMMAR).expect("fixture grammar loads"));
+    let session = Session::open(
+        grammar,
+        GrammarSource {
+            semantic_hash: "ab".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::cli().with_work_cap(5_000_000),
+        LoadReport {
             load_ms: 0,
             diagnostics: json!([]),
             timing: None,
-            engine: Engine {
-                version: "0.0.0-test".into(),
-                build: "test".into(),
-            },
-            source: GrammarSource {
-                semantic_hash: "ab".repeat(32),
-                writing_system_digest: None,
-            },
             metadata,
-            guess: false,
-            ceilings: Limits::default(),
         },
     );
     test(&session)
@@ -41,7 +35,7 @@ fn project(exemplars: &[&str]) -> TraceMetadata {
     }
 }
 
-fn ask(session: &Session<'_>, request: Value) -> Value {
+fn ask(session: &Session, request: Value) -> Value {
     let mut line = request;
     line["id"] = json!("s");
     line["op"] = json!("segment");
@@ -361,4 +355,24 @@ fn refusals_name_the_field_or_the_valid_choices() {
             "\"text\"",
         );
     });
+}
+
+#[test]
+fn a_grammar_that_cannot_build_its_parser_fails_the_load_check_instead_of_the_first_parse() {
+    let mut grammar = pg_grammar::load(GRAMMAR).expect("fixture grammar loads");
+    let out_of_range = pg_grammar::model::MRuleId(u32::MAX);
+    grammar.strata[0].mrules.push(out_of_range);
+    let session = Session::open(
+        std::sync::Arc::new(grammar),
+        GrammarSource {
+            semantic_hash: "ab".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::cli(),
+        LoadReport::default(),
+    );
+    let error = session
+        .check_loadable()
+        .expect_err("the bad rule id is refused at load");
+    assert!(error.contains("out of range"), "{error}");
 }

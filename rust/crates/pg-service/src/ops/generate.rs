@@ -21,7 +21,7 @@ use crate::session::Session;
 use request::GenerateRequestError;
 
 /// The generation work units one request may spend, and the default when it names none.
-pub const DEFAULT_GENERATION_WORK_CAP: usize = 50_000_000;
+pub const DEFAULT_GENERATION_WORK_CAP: usize = pg_parse::engine_config::GENERATION_WORK_CAP;
 
 /// Version of the `generate` op's request and response shapes.
 const OP_VERSION: u32 = 1;
@@ -418,7 +418,7 @@ pub struct Step {
 
 /// Runs one `generate` op. `Err` means the request never ran; a cap or deadline is an `Ok` answer with `complete: false`.
 pub(crate) fn run(
-    session: &Session<'_>,
+    session: &Session,
     request: &GenerateRequest,
 ) -> Result<GenerateAnswer, ErrorBody> {
     answer(session.grammar(), session.morpher(), request, None)
@@ -428,7 +428,7 @@ pub(crate) fn run(
 /// The cold `generate --requests` rows are this answer.
 pub fn answer(
     grammar: &Grammar,
-    morpher: &Morpher<'_>,
+    morpher: &Morpher,
     request: &GenerateRequest,
     default_attested: Option<&AttestedSet>,
 ) -> Result<GenerateAnswer, ErrorBody> {

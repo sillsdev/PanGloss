@@ -10,13 +10,15 @@ fn promoted_backend_fixtures_replay_and_exercise_their_grammar_facts() {
     ];
     for name in expected {
         let fixture = require_fixture("edge-cases", name);
-        let grammar = pg_grammar::load(&fixture.load_grammar_xml())
-            .unwrap_or_else(|e| panic!("{name} failed to load: {e}"));
+        let grammar = std::sync::Arc::new(
+            pg_grammar::load(&fixture.load_grammar_xml())
+                .unwrap_or_else(|e| panic!("{name} failed to load: {e}")),
+        );
         let words = fixture.load_words_yaml();
         assert_matches_oracle(
             &fixture.label(),
             &words,
-            &pg_parse::Morpher::new(&grammar, usize::MAX),
+            &pg_parse::Morpher::new(grammar.clone(), usize::MAX),
         );
 
         match name {

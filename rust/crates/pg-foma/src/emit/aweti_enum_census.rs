@@ -16,7 +16,7 @@ fn on_big_stack(f: impl FnOnce() + Send + 'static) {
 }
 
 /// Resolves via `corpus::path` so `PANGLOSS_CORPUS_ROOT` is honored (unlike this crate's older gates, which hardcode the relative path).
-fn load_aweti() -> Option<Grammar> {
+fn load_aweti() -> Option<std::sync::Arc<Grammar>> {
     let Some(path) = corpus::path("aweti.json") else {
         assert!(
             !corpus::required(),
@@ -30,7 +30,7 @@ fn load_aweti() -> Option<Grammar> {
         .unwrap_or_else(|e| panic!("parse aweti.json snapshot: {e}"));
     let (g, _warnings) = pg_grammar::compile_project(&snapshot)
         .unwrap_or_else(|e| panic!("compile aweti project: {e}"));
-    Some(g)
+    Some(std::sync::Arc::new(g))
 }
 
 /// Runs both composite builders to completion unbounded (builders only -- no lexc/foma/apply_up hazards) and attributes the entry count.
@@ -128,7 +128,7 @@ fn aweti_enum_census_uncapped_structural() {
         let t1 = Instant::now();
         let struct_rules = structural_candidate_rules(&g);
         let cache = RuleCache::build(&g);
-        let morpher = Morpher::new(&g, usize::MAX);
+        let morpher = Morpher::new(g.clone(), usize::MAX);
         let (srecs, _covered, _pending_successors, _pending_rules, _candidate_pairs_pruned) =
             build_structural_composites(
                 &g,

@@ -712,7 +712,7 @@ fn run_grammar(name: &str, gfile: &str, wfile: &str, cfg: &Cfg) {
     }
     println!("\n=== {name} ===");
     let t0 = Instant::now();
-    let g = load_grammar(&gpath);
+    let g = std::sync::Arc::new(load_grammar(&gpath));
     let words: Vec<String> = std::fs::read_to_string(&wpath)
         .expect("read wordlist")
         .lines()
@@ -746,7 +746,7 @@ fn run_grammar(name: &str, gfile: &str, wfile: &str, cfg: &Cfg) {
     let (train, held) = words.split_at(split);
 
     let owners = build_morpheme_owners(&g);
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
 
     // Stem counts from the training split: a word's confirmed analyses vote for their root morpheme.
     let t2 = Instant::now();

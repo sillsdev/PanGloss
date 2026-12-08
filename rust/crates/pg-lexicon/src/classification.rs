@@ -6,6 +6,7 @@ use pg_parse::{Morpher, SynthesisBudget};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,7 +113,7 @@ struct Work {
 }
 
 pub fn classify(
-    grammar: &Grammar,
+    grammar: &Arc<Grammar>,
     catalog: &ClassCatalog,
     request: ClassificationRequest,
 ) -> Result<ClassificationMatrix, StructuredError> {
@@ -145,7 +146,7 @@ pub fn classify(
         return Err(budget_error("classification count budgets must be nonzero"));
     }
 
-    let morpher = Morpher::new(grammar, usize::MAX);
+    let morpher = Morpher::new(Arc::clone(grammar), usize::MAX);
     let mut queue = VecDeque::new();
     for signature in &candidates {
         queue.push_back(Work {

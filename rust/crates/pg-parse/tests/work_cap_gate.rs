@@ -21,8 +21,8 @@ fn suffix_grammar() -> pg_grammar_model::model::Grammar {
 
 #[test]
 fn a_word_capped_on_work_alone_reports_cap_and_keeps_rule_attempt_stats() {
-    let grammar = suffix_grammar();
-    let morpher = Morpher::new(&grammar, 8);
+    let grammar = std::sync::Arc::new(suffix_grammar());
+    let morpher = Morpher::new(grammar.clone(), 8);
     let (outcome, rows) = morpher.parse_word_with_stats("sagn", &ParseOptions::default());
     assert!(outcome.capped);
     assert!(!outcome.timed_out);
@@ -38,9 +38,9 @@ fn a_word_capped_on_work_alone_reports_cap_and_keeps_rule_attempt_stats() {
 
 #[test]
 fn ordinary_words_keep_their_analyses_and_work_when_the_bound_does_not_fire() {
-    let grammar = suffix_grammar();
-    let bounded = Morpher::new(&grammar, 10_000_000);
-    let unbounded = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(suffix_grammar());
+    let bounded = Morpher::new(grammar.clone(), 10_000_000);
+    let unbounded = Morpher::new(grammar.clone(), usize::MAX);
     for word in ["sag", "sagn"] {
         let full = unbounded.parse_word(word);
         let actual = bounded.parse_word(word);
@@ -65,15 +65,15 @@ fn ordinary_words_keep_their_analyses_and_work_when_the_bound_does_not_fire() {
 
 #[test]
 fn word_memory_cap_stops_one_word_and_does_not_affect_the_next() {
-    let grammar = suffix_grammar();
-    let tiny = Morpher::new(&grammar, 10_000_000).with_word_mem_cap(Some(1));
+    let grammar = std::sync::Arc::new(suffix_grammar());
+    let tiny = Morpher::new(grammar.clone(), 10_000_000).with_word_mem_cap(Some(1));
     let stopped = tiny.parse_word("sagn");
     assert!(stopped.capped && stopped.word_mem_capped);
     assert!(!stopped.capture_capped && !stopped.timed_out);
     let next = tiny.parse_word("!");
     assert!(next.invalid_shape && !next.capped);
 
-    let ordinary = Morpher::new(&grammar, 10_000_000);
+    let ordinary = Morpher::new(grammar.clone(), 10_000_000);
     let first = ordinary.parse_word("sag");
     let second = ordinary.parse_word("sag");
     assert!(!first.capped && !second.capped);
@@ -84,13 +84,13 @@ fn word_memory_cap_stops_one_word_and_does_not_affect_the_next() {
 #[test]
 fn retained_trace_cannot_steal_a_later_words_memory_budget() {
     use pg_rules::trace::TreeTraceSink;
-    let grammar = suffix_grammar();
+    let grammar = std::sync::Arc::new(suffix_grammar());
     let sink = TreeTraceSink::new();
-    let first = Morpher::new(&grammar, 10_000_000).with_word_mem_cap(None);
+    let first = Morpher::new(grammar.clone(), 10_000_000).with_word_mem_cap(None);
     let outcome = first.parse_word_traced("sagn", &ParseOptions::default(), &sink);
     assert!(!outcome.capped);
     assert!(!outcome.analyses.is_empty());
-    let bounded = Morpher::new(&grammar, 10_000_000).with_word_mem_cap(Some(1024 * 1024));
+    let bounded = Morpher::new(grammar.clone(), 10_000_000).with_word_mem_cap(Some(1024 * 1024));
     let second = bounded.parse_word("sagn");
     assert!(
         second.word_mem_capped,
@@ -110,8 +110,9 @@ fn default_word_memory_budget_preserves_complete_conformance_words() {
         let Ok(grammar) = pg_grammar::load(&fixture.load_grammar_xml()) else {
             continue;
         };
-        let bounded = Morpher::new(&grammar, 20_000_000);
-        let unlimited = Morpher::new(&grammar, 20_000_000).with_word_mem_cap(None);
+        let grammar = std::sync::Arc::new(grammar);
+        let bounded = Morpher::new(grammar.clone(), 20_000_000);
+        let unlimited = Morpher::new(grammar.clone(), 20_000_000).with_word_mem_cap(None);
         for entry in fixture.load_words_yaml().words {
             if !entry.adapter_visible() {
                 continue;
@@ -171,10 +172,10 @@ fn homophonous_grammar(k: usize) -> pg_grammar_model::model::Grammar {
 /// Analysis uses the whole cap and the reserve sits on top of it: a candidate found before analysis hit the cap is confirmed only because the reserve exists, so the word is `CAP`, keeps that analysis, and spends more than the cap but never more than `cap + cap / 16`.
 #[test]
 fn a_candidate_found_before_the_cap_is_confirmed_in_the_reserve() {
-    let grammar = homophonous_grammar(4);
+    let grammar = std::sync::Arc::new(homophonous_grammar(4));
     let mut confirmed_in_reserve = 0;
     for cap in (0..60).map(|step| 200 + step * 100) {
-        let outcome = Morpher::new(&grammar, cap).parse_word("sagnnnn");
+        let outcome = Morpher::new(grammar.clone(), cap).parse_word("sagnnnn");
         assert!(
             outcome.work_steps <= cap + cap / 16,
             "cap {cap}: {} work steps exceed the bound",
@@ -199,7 +200,8 @@ fn a_word_run_at_a_cap_equal_to_its_work_is_unchanged() {
         let Ok(grammar) = pg_grammar::load(&fixture.load_grammar_xml()) else {
             continue;
         };
-        let unbounded = Morpher::new(&grammar, 20_000_000);
+        let grammar = std::sync::Arc::new(grammar);
+        let unbounded = Morpher::new(grammar.clone(), 20_000_000);
         for entry in fixture.load_words_yaml().words {
             if !entry.adapter_visible() {
                 continue;
@@ -208,7 +210,7 @@ fn a_word_run_at_a_cap_equal_to_its_work_is_unchanged() {
             if free.capped || free.timed_out || free.invalid_shape {
                 continue;
             }
-            let bounded = Morpher::new(&grammar, free.work_steps).parse_word(&entry.word);
+            let bounded = Morpher::new(grammar.clone(), free.work_steps).parse_word(&entry.word);
             let label = format!("{}: {}", fixture.label(), entry.word);
             assert_eq!(bounded.capped, free.capped, "{label}");
             assert_eq!(bounded.signature(), free.signature(), "{label}");
@@ -222,8 +224,8 @@ fn a_word_run_at_a_cap_equal_to_its_work_is_unchanged() {
 }
 #[test]
 fn an_oversized_surface_stops_before_allocating_a_search_shape() {
-    let grammar = suffix_grammar();
-    let outcome = Morpher::new(&grammar, 32).parse_word(&"s".repeat(4096));
+    let grammar = std::sync::Arc::new(suffix_grammar());
+    let outcome = Morpher::new(grammar.clone(), 32).parse_word(&"s".repeat(4096));
     assert!(outcome.capped);
     assert!(!outcome.invalid_shape);
     assert_eq!(outcome.work_steps, 32);
@@ -232,8 +234,8 @@ fn an_oversized_surface_stops_before_allocating_a_search_shape() {
 
 #[test]
 fn invalid_surface_reports_the_work_spent_on_segmentation() {
-    let grammar = suffix_grammar();
-    let outcome = Morpher::new(&grammar, 10_000_000).parse_word("!");
+    let grammar = std::sync::Arc::new(suffix_grammar());
+    let outcome = Morpher::new(grammar.clone(), 10_000_000).parse_word("!");
     assert!(outcome.invalid_shape);
     assert!(!outcome.capped && !outcome.timed_out);
     assert_eq!(outcome.work_steps, 1);
@@ -244,17 +246,17 @@ fn invalid_surface_reports_the_work_spent_on_segmentation() {
 fn generation_reads_its_own_cap_not_the_parse_work_cap() {
     use pg_featstruct::FeatureStruct;
     use pg_parse::GenerateWordsStopReason;
-    let grammar = suffix_grammar();
+    let grammar = std::sync::Arc::new(suffix_grammar());
     let root = csharp_port_common::lex_entry_id(&grammar, "ROOT");
 
-    let tight = Morpher::new(&grammar, 10_000_000).with_generation_cap(1);
+    let tight = Morpher::new(grammar.clone(), 10_000_000).with_generation_cap(1);
     let outcome = tight.generate_words_bounded(root, &[], FeatureStruct::EMPTY);
     assert_eq!(
         outcome.stop_reason,
         Some(GenerateWordsStopReason::WorkLimitReached { limit: 1 })
     );
 
-    let roomy = Morpher::new(&grammar, 1).with_generation_cap(10_000_000);
+    let roomy = Morpher::new(grammar.clone(), 1).with_generation_cap(10_000_000);
     let outcome = roomy.generate_words_bounded(root, &[], FeatureStruct::EMPTY);
     assert_eq!(outcome.stop_reason, None);
     assert!(!outcome.surfaces.is_empty());
@@ -263,7 +265,7 @@ fn generation_reads_its_own_cap_not_the_parse_work_cap() {
         "the parse cap of 1 still binds parsing"
     );
 
-    let default = Morpher::new(&grammar, 1);
+    let default = Morpher::new(grammar.clone(), 1);
     assert_eq!(
         default
             .generate_words_bounded(root, &[], FeatureStruct::EMPTY)

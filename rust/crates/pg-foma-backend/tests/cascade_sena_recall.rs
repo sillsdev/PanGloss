@@ -111,7 +111,9 @@ fn sena_recall_against_hc() {
         return;
     };
     let text = std::fs::read_to_string(&xml).unwrap();
-    let grammar: &'static Grammar = Box::leak(Box::new(pg_grammar::load(&text).unwrap()));
+    let grammar: &'static std::sync::Arc<Grammar> = Box::leak(Box::new(std::sync::Arc::new(
+        pg_grammar::load(&text).unwrap(),
+    )));
     let list: Vec<String> = std::fs::read_to_string(&words)
         .unwrap()
         .lines()
@@ -163,7 +165,7 @@ fn sena_recall_against_hc() {
     let (mut s_yes, mut s_no, mut s_mismatch, mut s_loss) = (0u64, 0u64, 0u64, 0u64);
     let mut s_undecided: std::collections::BTreeMap<String, u64> = Default::default();
     let morpher =
-        Morpher::new(grammar, 20_000_000).with_word_timeout(Some(Duration::from_secs(120)));
+        Morpher::new(grammar.clone(), 20_000_000).with_word_timeout(Some(Duration::from_secs(120)));
 
     let (mut yes, mut no) = (0u64, 0u64);
     let mut undecided: std::collections::BTreeMap<String, u64> = Default::default();

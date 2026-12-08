@@ -16,7 +16,8 @@ const XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 
 #[test]
 fn work_cap_reports_the_configured_cap() {
-    let g = load(XML).unwrap_or_else(|e| panic!("fixture failed to load: {e}"));
-    assert_eq!(Morpher::new(&g, 12_345).work_cap(), 12_345);
-    assert_eq!(Morpher::new(&g, usize::MAX).work_cap(), usize::MAX);
+    let g =
+        std::sync::Arc::new(load(XML).unwrap_or_else(|e| panic!("fixture failed to load: {e}")));
+    assert_eq!(Morpher::new(g.clone(), 12_345).work_cap(), 12_345);
+    assert_eq!(Morpher::new(g.clone(), usize::MAX).work_cap(), usize::MAX);
 }

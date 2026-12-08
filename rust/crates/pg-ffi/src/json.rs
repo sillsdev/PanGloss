@@ -230,7 +230,7 @@ grammar_api!(hc_lexicon_search_json, SearchRequest, |h, r| {
 grammar_api!(
     hc_classification_matrix_json,
     ClassificationRequest,
-    |h, r| pg_lexicon::classify(&h.grammar, h.runtime.catalog(), r)
+    |h, r| pg_lexicon::classify(h.grammar(), h.runtime.catalog(), r)
 );
 
 #[derive(Serialize)]

@@ -82,8 +82,8 @@ fn two_step(m: &Morpher, word: &str) -> ParseOutcome {
 
 #[test]
 fn miss_then_guess_only_equals_one_guess_root_call() {
-    let g = load(XML).unwrap();
-    let m = Morpher::new(&g, usize::MAX);
+    let g = std::sync::Arc::new(load(XML).unwrap());
+    let m = Morpher::new(g.clone(), usize::MAX);
     assert_eq!(m.lexical_patterns().len(), 1);
     let one_call = ParseOptions::default().with_guess_root(true);
     let (mut normal, mut guessed, mut neither) = (0, 0, 0);

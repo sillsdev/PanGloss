@@ -30,8 +30,8 @@ const NAMED: [&str; 9] = [
 ];
 
 struct CascadeCandidate {
-    grammar: &'static Grammar,
-    morpher: Morpher<'static>,
+    grammar: &'static std::sync::Arc<Grammar>,
+    morpher: Morpher,
     admission: Admission,
     analyzer: Option<CascadeAnalyzer>,
     accounting: Option<Accounting>,
@@ -39,7 +39,8 @@ struct CascadeCandidate {
 
 impl CascadeCandidate {
     fn build(generated: &Generated) -> Result<Self, String> {
-        let grammar: &'static Grammar = Box::leak(Box::new(hc::load(generated)?));
+        let grammar: &'static std::sync::Arc<Grammar> =
+            Box::leak(Box::new(std::sync::Arc::new(hc::load(generated)?)));
         let morpher = hc::morpher(grammar, &generated.morpher);
         let refusals = check_all(grammar, generated.supplied_roots);
         let (admission, analyzer, accounting) = if refusals.is_empty() {
@@ -411,10 +412,10 @@ fn agree(xml: &str, words: &[&str]) -> usize {
 }
 
 fn agree_with_stems(xml: &str, words: &[&str], max_stem_count: u32) -> usize {
-    let grammar: &'static Grammar = Box::leak(Box::new(
+    let grammar: &'static std::sync::Arc<Grammar> = Box::leak(Box::new(std::sync::Arc::new(
         pg_grammar::load(xml).unwrap_or_else(|e| panic!("{e}\n{xml}")),
-    ));
-    let morpher = Morpher::new(grammar, 2_000_000).with_max_stem_count(max_stem_count);
+    )));
+    let morpher = Morpher::new(grammar.clone(), 2_000_000).with_max_stem_count(max_stem_count);
     let mut meter = BuildMeter::default_limits();
     let (layers, _) =
         build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
@@ -569,7 +570,7 @@ fn a_root_with_a_natural_class_node_is_refused_by_name() {
 fn a_morpher_with_supplied_roots_is_refused_when_the_cascade_was_built_without() {
     let strata = [linear(vec![rule(&[("", "s")], 1)], &["ta"])];
     let x = xml(&[&["a"], &["t"], &["s"]], None, &strata);
-    let grammar = pg_grammar::load(&x).unwrap();
+    let grammar = std::sync::Arc::new(pg_grammar::load(&x).unwrap());
     let root = pg_parse::SuppliedRoot {
         entry_id: "pgl_x".into(),
         realization_id: "pgl_x:sig0".into(),
@@ -580,9 +581,10 @@ fn a_morpher_with_supplied_roots_is_refused_when_the_cascade_was_built_without()
         stratum: pg_grammar::model::StratumId(0),
         authority: pg_parse::RootAuthority::Supplied,
     };
-    let overlay = pg_parse::SuppliedRootOverlay::build(&grammar, vec![root]).unwrap();
-    let with = Morpher::new_with_overlay(&grammar, 2_000_000, &overlay);
-    let without = Morpher::new(&grammar, 2_000_000);
+    let overlay =
+        std::sync::Arc::new(pg_parse::SuppliedRootOverlay::build(&grammar, vec![root]).unwrap());
+    let with = Morpher::new_with_overlay(grammar.clone(), 2_000_000, overlay.clone());
+    let without = Morpher::new(grammar.clone(), 2_000_000);
     assert!(with.has_supplied_roots() && !without.has_supplied_roots());
     let mut meter = BuildMeter::default_limits();
     let (layers, _) = build_cascade(&grammar, false, &mut meter).unwrap();
@@ -602,8 +604,8 @@ fn a_morpher_with_supplied_roots_is_refused_when_the_cascade_was_built_without()
 fn a_word_character_missing_from_the_alphabet_is_refused_not_answered_empty() {
     let strata = [linear(vec![rule(&[("", "s")], 1)], &["ta"])];
     let x = xml(&[&["a"], &["t"], &["s"]], None, &strata);
-    let grammar = pg_grammar::load(&x).unwrap();
-    let morpher = Morpher::new(&grammar, 2_000_000);
+    let grammar = std::sync::Arc::new(pg_grammar::load(&x).unwrap());
+    let morpher = Morpher::new(grammar.clone(), 2_000_000);
     let mut meter = BuildMeter::default_limits();
     let (mut layers, _) = build_cascade(&grammar, false, &mut meter).unwrap();
     layers.char_ids.remove(&'s');
@@ -658,15 +660,16 @@ fn the_accounting_check_names_a_dropped_allomorph_slot_stratum_or_root_allomorph
 fn confirmation_runs_under_the_reference_morphers_own_limits() {
     let strata = [linear(vec![rule(&[("", "s")], 1)], &["ta", "ka"])];
     let x = xml(&[&["a"], &["t"], &["k"], &["s"]], None, &strata);
-    let grammar: &'static Grammar = Box::leak(Box::new(pg_grammar::load(&x).unwrap()));
+    let grammar: &'static std::sync::Arc<Grammar> =
+        Box::leak(Box::new(std::sync::Arc::new(pg_grammar::load(&x).unwrap())));
     let mut meter = BuildMeter::default_limits();
     let (layers, _) = build_cascade(grammar, false, &mut meter).unwrap();
     let analyzer = CascadeAnalyzer::new(layers);
-    let roomy = Morpher::new(grammar, 2_000_000);
+    let roomy = Morpher::new(grammar.clone(), 2_000_000);
     let done = analyzer.analyze(grammar, &roomy, "tas");
     assert_eq!(done.status, CascadeStatus::Complete);
     assert!(!done.analyses.is_empty());
-    let tiny = Morpher::new(grammar, 2);
+    let tiny = Morpher::new(grammar.clone(), 2);
     let stopped = analyzer.analyze(grammar, &tiny, "tas");
     assert!(
         matches!(stopped.status, CascadeStatus::Incomplete(_)),
@@ -901,7 +904,9 @@ fn a_local_grammar_is_admitted_or_refused_by_name() {
         return;
     };
     let text = std::fs::read_to_string(&path).unwrap();
-    let grammar: &'static Grammar = Box::leak(Box::new(pg_grammar::load(&text).unwrap()));
+    let grammar: &'static std::sync::Arc<Grammar> = Box::leak(Box::new(std::sync::Arc::new(
+        pg_grammar::load(&text).unwrap(),
+    )));
     let refusals = check_all(grammar, false);
     println!("refusals: {}", refusals.len());
     for r in &refusals {
@@ -1329,8 +1334,9 @@ fn a_bounded_copy_writes_a_typed_boundary_like_hc() {
         [pool(vec![red()], &["t+ak", "ka+t"])],
     ] {
         let x = xml(&SEGS, Some("+"), &strata);
-        let grammar = pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}"));
-        let morpher = Morpher::new(&grammar, 2_000_000);
+        let grammar =
+            std::sync::Arc::new(pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}")));
+        let morpher = Morpher::new(grammar.clone(), 2_000_000);
         let hc_one = hc::parse(&morpher, &grammar, "t+at+ak");
         assert_eq!(hc_one.analysis_count(), 1, "HC must parse t+at+ak once");
         let analysed = agree(&x, &words);
@@ -1351,8 +1357,9 @@ fn redup_precision(rules: Vec<RuleSpec>) -> (usize, usize, usize) {
     }
     let strata = [linear(rules, &["tak", "ta"])];
     let x = xml(&SEGS, None, &strata);
-    let grammar: &'static Grammar = Box::leak(Box::new(pg_grammar::load(&x).unwrap()));
-    let morpher = Morpher::new(grammar, 2_000_000);
+    let grammar: &'static std::sync::Arc<Grammar> =
+        Box::leak(Box::new(std::sync::Arc::new(pg_grammar::load(&x).unwrap())));
+    let morpher = Morpher::new(grammar.clone(), 2_000_000);
     let mut meter = BuildMeter::default_limits();
     let (layers, _) =
         build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
@@ -1429,8 +1436,9 @@ fn a_free_copy_before_any_phonology_is_not_pinned_by_a_private_row() {
         x.contains("phonologicalRules=\"prP\""),
         "phonology not attached"
     );
-    let grammar: &'static Grammar = Box::leak(Box::new(pg_grammar::load(&x).unwrap()));
-    let morpher = Morpher::new(grammar, 2_000_000);
+    let grammar: &'static std::sync::Arc<Grammar> =
+        Box::leak(Box::new(std::sync::Arc::new(pg_grammar::load(&x).unwrap())));
+    let morpher = Morpher::new(grammar.clone(), 2_000_000);
     let mut meter = BuildMeter::default_limits();
     let (layers, _) =
         build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));

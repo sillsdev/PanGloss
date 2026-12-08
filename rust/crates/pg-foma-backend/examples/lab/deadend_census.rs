@@ -579,7 +579,7 @@ fn run_grammar(
     mode: FrontierMode,
 ) -> Option<GrammarReport> {
     let start = Instant::now();
-    let g = load_grammar(xml_file)?;
+    let g = std::sync::Arc::new(load_grammar(xml_file)?);
     let all_words = read_words(words_file)?;
     // The census slice is `take(cap)` unioned with the pinned confirm-cost outliers, since the front of the corpus can miss the words that dominate confirm time.
     let mut words: Vec<String> = all_words.iter().take(word_cap).cloned().collect();
@@ -606,7 +606,7 @@ fn run_grammar(
 
     let peeler = ReduplicationPeeler::new(&g);
     let owners = confirm::build_morpheme_owners(&g);
-    let morpher = Morpher::new(&g, usize::MAX).with_word_timeout(Some(ENGINE_TIMEOUT));
+    let morpher = Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(ENGINE_TIMEOUT));
 
     let mut total_candidates = 0usize;
     let mut total_confirming = 0usize;

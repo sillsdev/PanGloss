@@ -25,7 +25,8 @@ fn witness_counts_of(case: &str, project: &std::path::Path) -> Vec<(String, usiz
     assert!(project.is_file(), "{case}: missing {}", project.display());
     let (snapshot, _report) = pg_fwdata::import_file(project).unwrap();
     let (grammar, _warnings) = pg_grammar::compile_project(&snapshot).unwrap();
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(grammar);
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     fixture
         .load_words_yaml()
         .words
@@ -216,7 +217,8 @@ fn fieldworks_witness_of_empty_required_template_slot_parses_like_the_oracle() {
 
     let (snapshot, _report) = pg_fwdata::import_file(&project).unwrap();
     let (grammar, warnings) = pg_grammar::compile_project(&snapshot).unwrap();
-    let morpher = Morpher::new(&grammar, usize::MAX);
+    let grammar = std::sync::Arc::new(grammar);
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let actual: std::collections::BTreeMap<_, _> = ["amonu", "monu", "monua"]
         .into_iter()
         .map(|word| {

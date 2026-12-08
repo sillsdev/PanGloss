@@ -7,7 +7,7 @@ use serde_json::json;
 #[test]
 fn prerelease_lexical_family_blocker_without_authored_id_has_structural_identity() {
     let xml = FAMILY_XML.replace("<LexicalEntry id=\"eVem\"", "<LexicalEntry");
-    let baseline_grammar = pg_grammar::load(FAMILY_XML).unwrap();
+    let baseline_grammar = std::sync::Arc::new(pg_grammar::load(FAMILY_XML).unwrap());
     let baseline = trace_details_for_grammar(
         &baseline_grammar,
         "zodut",
@@ -25,7 +25,7 @@ fn prerelease_lexical_family_blocker_without_authored_id_has_structural_identity
             })
     }));
 
-    let grammar = pg_grammar::load(&xml).unwrap();
+    let grammar = std::sync::Arc::new(pg_grammar::load(&xml).unwrap());
     let details = trace_details_for_grammar(&grammar, "zodut", &pg_parse::ParseOptions::default());
     assert_eq!(
         details["result"]["signature"],
@@ -45,13 +45,16 @@ fn prerelease_lexical_family_blocker_without_authored_id_has_structural_identity
     let control = trace_details_for_grammar(&grammar, "kib", &pg_parse::ParseOptions::default());
     assert_ne!(control["result"]["signature"], "-");
     assert_eq!(
-        parse_identity_multiset(&pg_parse::Morpher::new(&grammar, usize::MAX).parse_word("kib"))
-            .len(),
+        parse_identity_multiset(
+            &pg_parse::Morpher::new(grammar.clone(), usize::MAX).parse_word("kib")
+        )
+        .len(),
         1
     );
 
-    let baseline_parse = pg_parse::Morpher::new(&baseline_grammar, usize::MAX).parse_word("vem");
-    let structural_parse = pg_parse::Morpher::new(&grammar, usize::MAX).parse_word("vem");
+    let baseline_parse =
+        pg_parse::Morpher::new(baseline_grammar.clone(), usize::MAX).parse_word("vem");
+    let structural_parse = pg_parse::Morpher::new(grammar.clone(), usize::MAX).parse_word("vem");
     assert_eq!(baseline_parse.analyses, structural_parse.analyses);
     assert_eq!(baseline_parse.signature(), structural_parse.signature());
 }
@@ -163,6 +166,7 @@ fn prerelease_suffix_environment_source_reaches_failure_trace_for_snapshot_guid(
     suffix.environments.push(env_guid.into());
 
     let (grammar, _) = pg_grammar::compile_project(&snapshot).unwrap();
+    let grammar = std::sync::Arc::new(grammar);
     let details = trace_details_for_grammar(&grammar, "kumata", &pg_parse::ParseOptions::default());
     let mut failed = Vec::new();
     super::nodes_of_type(&details["trace"], "Failed", &mut failed);
@@ -216,6 +220,7 @@ fn prerelease_circumfix_environment_conjunction_has_no_single_source() {
 
     let snapshot: pg_snapshot::Snapshot = serde_json::from_value(snapshot).unwrap();
     let (grammar, _) = pg_grammar::compile_project(&snapshot).unwrap();
+    let grammar = std::sync::Arc::new(grammar);
     let details =
         trace_details_for_grammar(&grammar, "kakumata", &pg_parse::ParseOptions::default());
     let mut failed = Vec::new();
@@ -266,6 +271,7 @@ fn prerelease_blank_snapshot_environment_guid_keeps_text_without_authored_identi
             };
             form.environments.push(guid.into());
             let (grammar, _) = pg_grammar::compile_project(&snapshot).unwrap();
+            let grammar = std::sync::Arc::new(grammar);
             let details =
                 trace_details_for_grammar(&grammar, "kumata", &pg_parse::ParseOptions::default());
             let mut failed = Vec::new();
