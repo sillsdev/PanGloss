@@ -23,9 +23,9 @@ use pg_foma_backend::backend_optimizer::{
 use pg_foma_backend::backend_registry::{
     Registry, FAMILY_SURFACE_PROBE_MORPHOLOGY, REGISTRY_SCHEMA_VERSION,
 };
-use pg_foma_backend::backend_runtime::{
-    evaluate_plans_with_cache, RunEvaluationCache, RuntimeBudget,
-};
+use pg_foma_backend::backend_runtime::evaluate_plans_with_cache;
+use pg_foma_backend::backend_runtime::prepared_corpus::RunEvaluationCache;
+use pg_foma_backend::backend_runtime::runtime_budget::RuntimeBudget;
 use pg_foma_backend::backend_space::StageMeasurement;
 use pg_foma_backend::backend_space::{characterize_with_semantics, summarize_pilot};
 use pg_foma_backend::plan_diagram::{render_mermaid, RenderMode};

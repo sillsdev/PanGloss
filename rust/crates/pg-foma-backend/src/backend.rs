@@ -3,7 +3,8 @@
 use pg_grammar::model::Grammar;
 
 use crate::analyzer::FomaProposer;
-use crate::backend_runtime::{CorpusEvalContext, EvaluatedPlan};
+use crate::backend_runtime::proposal_ratio::EvaluatedPlan;
+use crate::backend_runtime::CorpusEvalContext;
 use crate::backend_selection::BackendSelection;
 use crate::completed_build::{CompileAttempt, CompletedBackendBuild, CompletedBuildError};
 use crate::enumerate::{EmissionStrategy, LoweredCandidate};

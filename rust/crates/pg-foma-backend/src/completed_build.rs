@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::analyzer::{read_foma_binary_payload, FomaProposer};
 use pg_foma::construction::{ConstructionReport, FstCompileConfig};
-use crate::backend_runtime::{finished_net_digest, grammar_identity};
+use crate::backend_runtime::identity::{finished_net_digest, grammar_identity};
 use crate::characterization::ClosureTerminal;
 use crate::composite::FomaAnalyzer;
 use crate::emit::{EmitReport, FomaTier};

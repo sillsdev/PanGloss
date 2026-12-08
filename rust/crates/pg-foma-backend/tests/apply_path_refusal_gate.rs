@@ -8,10 +8,9 @@ use pg_foma::compose_budget::{
 use pg_foma::enumerate::{enumerate_default, CandidateRole, EmissionStrategy, LoweredCandidate};
 use pg_foma::junctions::PhonologyProbe;
 use pg_foma_backend::backend_optimizer::Certification;
-use pg_foma_backend::backend_runtime::{
-    assess_accuracy_with_cache, evaluate_plans_with_cache, RunEvaluationCache, RuntimeBudget,
-    RuntimeEvaluation,
-};
+use pg_foma_backend::backend_runtime::prepared_corpus::RunEvaluationCache;
+use pg_foma_backend::backend_runtime::runtime_budget::{RuntimeBudget, RuntimeEvaluation};
+use pg_foma_backend::backend_runtime::{assess_accuracy_with_cache, evaluate_plans_with_cache};
 use pg_grammar::model::{Grammar, PhonRuleDef};
 
 /// The two fixtures the process used to die on -- byte-identical grammars but for `<Name>`.

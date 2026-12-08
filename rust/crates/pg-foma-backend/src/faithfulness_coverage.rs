@@ -11,7 +11,7 @@
 //! material, the proposal set under-generates and containment fails -- a fact a compile-only witness
 //! cannot see, because the network still builds.
 //!
-//! `crate::backend_runtime::word_proposal_containment` is the comparison. This module runs it over
+//! `crate::backend_runtime::word_evidence::word_proposal_containment` is the comparison. This module runs it over
 //! every discovered fixture and folds the result into the same
 //! `(capability::CharacteristicKind, enumerate::EmissionStrategy)` shape
 //! `crate::witnessed_coverage` reports in, so the two accounts read side by side.
@@ -19,7 +19,7 @@
 //! # What a HELD verdict does and does not establish
 //! HELD means every comparable word in every fixture exhibiting the construct offered at least as
 //! many of each oracle identity as the oracle found. It is containment, not equality: a backend
-//! that over-generates wildly still reads HELD here -- `crate::backend_runtime::check_proposal_ratio`
+//! that over-generates wildly still reads HELD here -- `crate::backend_runtime::proposal_ratio::check_proposal_ratio`
 //! is the separate, existing guard against that, and is orthogonal to this account.
 //!
 //! # NOT ATTEMPTED is not a pass
@@ -39,9 +39,11 @@ use std::collections::BTreeSet;
 
 use pg_grammar::model::Grammar;
 
-use crate::backend_runtime::{
-    word_proposal_containment, RunEvaluationCache, RuntimeBudget, WordEvidence,
-};
+use crate::backend_runtime::word_evidence::{word_proposal_containment, WordEvidence};
+
+use crate::backend_runtime::prepared_corpus::{RunEvaluationCache};
+
+use crate::backend_runtime::runtime_budget::{RuntimeBudget};
 use crate::backend::ALL_BACKENDS;
 use crate::backend_selection::select_backends;
 use crate::capability::{CharacteristicKind, CompileDecision};
@@ -62,7 +64,7 @@ pub use crate::coverage_seam::NotAttemptedReason;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContainmentOutcome {
     /// Every comparable word's proposal set contained every distinct oracle identity at least once
-    /// (presence, not the oracle's own multiplicity -- see `backend_runtime::word_proposal_containment`'s doc).
+    /// (presence, not the oracle's own multiplicity -- see `backend_runtime::word_evidence::word_proposal_containment`'s doc).
     Held,
     /// At least one comparable word's proposal set never offered some oracle identity at all; carries the first such gap, human-readable.
     Failed { word: String, detail: String },
@@ -106,7 +108,7 @@ pub struct FixtureContainmentObservation {
     /// One entry per `crate::strategy_coverage::ALL_STRATEGIES` entry: this fixture's
     /// `crate::parity::IdentityDivergence::candidate_only_identities` for that backend's corpus
     /// pass, or `None` if nothing was compared (mirrors why `ContainmentOutcome::NotAttempted` is
-    /// its own variant rather than a clean pass -- see `crate::backend_runtime::RuntimeEvaluation`).
+    /// its own variant rather than a clean pass -- see `crate::backend_runtime::runtime_budget::RuntimeEvaluation`).
     /// This is the SOUNDNESS half of the account: `Self::outcomes` is containment (recall) only, by
     /// design (see this module's doc), and never sees an over-generation that survived confirmation.
     pub soundness: Vec<(EmissionStrategy, Option<u64>)>,
@@ -160,7 +162,7 @@ impl FixtureContainmentObservation {
 /// Characterizes `grammar`, asks `crate::backend_selection` which backends may run it, then for
 /// each SELECTED backend runs the real propose+observe pipeline
 /// (`crate::backend_runtime::evaluate_plans_observed_with_cache`) over `words` and checks
-/// `crate::backend_runtime::word_proposal_containment` for every comparable word.
+/// `crate::backend_runtime::word_evidence::word_proposal_containment` for every comparable word.
 ///
 /// One `RunEvaluationCache` is shared across every selected backend for this fixture, so the
 /// oracle is prepared once, never once per backend.
@@ -270,7 +272,7 @@ pub fn observe_fixture_containment(
     );
 
     let mut outcomes: Vec<(EmissionStrategy, ContainmentOutcome)> = Vec::with_capacity(plans.len());
-    // Parallel to `outcomes`, but the SOUNDNESS half of the account: `crate::backend_runtime::word_proposal_containment` (what `outcomes` is built from) checks recall only, by design, and cannot see a candidate-only identity that survived confirmation -- that fact lives on `RuntimeEvaluation::divergence`, which `outcomes`'s own containment check never reads.
+    // Parallel to `outcomes`, but the SOUNDNESS half of the account: `crate::backend_runtime::word_evidence::word_proposal_containment` (what `outcomes` is built from) checks recall only, by design, and cannot see a candidate-only identity that survived confirmation -- that fact lives on `RuntimeEvaluation::divergence`, which `outcomes`'s own containment check never reads.
     let mut soundness: Vec<(EmissionStrategy, Option<u64>)> = Vec::with_capacity(plans.len());
     for (plan, observation) in plans.iter().zip(&observed) {
         let strategy = plan.strategy();

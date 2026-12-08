@@ -4,9 +4,9 @@ use pg_conformance_fixtures::require_fixture;
 use pg_foma::{enumerate::enumerate_default, junctions::PhonologyProbe};
 use pg_foma_backend::backend_optimizer::{pareto_frontier, select_confirmed, Certification};
 use pg_foma_backend::backend_registry::{MaterializerContext, Registry};
-use pg_foma_backend::backend_runtime::{
-    evaluate_plans, evaluate_plans_with_cache, RunEvaluationCache, RuntimeBudget,
-};
+use pg_foma_backend::backend_runtime::prepared_corpus::RunEvaluationCache;
+use pg_foma_backend::backend_runtime::runtime_budget::RuntimeBudget;
+use pg_foma_backend::backend_runtime::{evaluate_plans, evaluate_plans_with_cache};
 
 fn fixture() -> (pg_grammar::model::Grammar, Vec<String>) {
     let fixture = require_fixture("edge-cases", "backend-gated-generic");
@@ -91,14 +91,15 @@ fn cached_and_uncached_scores_and_winner_are_invariant() {
             ))
             .collect::<Vec<_>>()
     );
-    let winner = |evaluations: &[pg_foma_backend::backend_runtime::RuntimeEvaluation]| {
-        evaluations
-            .iter()
-            .enumerate()
-            .filter(|(_, evaluation)| evaluation.certification.selectable())
-            .min_by_key(|(index, evaluation)| evaluation.score.key(&index.to_string()))
-            .map(|(index, _)| index)
-    };
+    let winner =
+        |evaluations: &[pg_foma_backend::backend_runtime::runtime_budget::RuntimeEvaluation]| {
+            evaluations
+                .iter()
+                .enumerate()
+                .filter(|(_, evaluation)| evaluation.certification.selectable())
+                .min_by_key(|(index, evaluation)| evaluation.score.key(&index.to_string()))
+                .map(|(index, _)| index)
+        };
     assert!(
         winner(&uncached).is_some(),
         "the cache control must confirm a candidate"

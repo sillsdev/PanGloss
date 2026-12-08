@@ -5,7 +5,8 @@ use pg_foma::enumerate::enumerate_default;
 use pg_foma::junctions::PhonologyProbe;
 use pg_foma_backend::backend_optimizer::{pareto_frontier, select_confirmed, Certification};
 use pg_foma_backend::backend_registry::{MaterializerContext, Registry};
-use pg_foma_backend::backend_runtime::{evaluate_plans, RuntimeBudget};
+use pg_foma_backend::backend_runtime::evaluate_plans;
+use pg_foma_backend::backend_runtime::runtime_budget::RuntimeBudget;
 use std::time::Duration;
 
 fn materialize_plans(

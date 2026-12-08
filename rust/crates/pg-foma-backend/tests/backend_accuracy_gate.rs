@@ -6,9 +6,9 @@ use pg_foma::enumerate::{enumerate_default, CandidateRole, EmissionStrategy, Low
 use pg_foma::junctions::PhonologyProbe;
 use pg_foma_backend::backend_accuracy::{candidate_admission_key, AccuracyVerdict};
 use pg_foma_backend::backend_registry::{MaterializerContext, Registry};
-use pg_foma_backend::backend_runtime::{
-    assess_accuracy_with_cache, evaluate_plans_with_cache, RunEvaluationCache, RuntimeBudget,
-};
+use pg_foma_backend::backend_runtime::prepared_corpus::RunEvaluationCache;
+use pg_foma_backend::backend_runtime::runtime_budget::RuntimeBudget;
+use pg_foma_backend::backend_runtime::{assess_accuracy_with_cache, evaluate_plans_with_cache};
 use pg_grammar::model::{Grammar, PhonRuleDef};
 
 const FIXTURE: &str = "featureless-single-member-class-rewrite";

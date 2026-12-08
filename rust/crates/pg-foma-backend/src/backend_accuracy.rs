@@ -19,7 +19,7 @@
 //!
 //! # Why containment against the oracle is free
 //!
-//! `crate::backend_runtime::PreparedCorpus` already runs the ground-truth `pg_parse::Morpher` ONCE
+//! `crate::backend_runtime::prepared_corpus::PreparedCorpus` already runs the ground-truth `pg_parse::Morpher` ONCE
 //! per corpus occurrence and shares the result across every candidate in the run
 //! (`oracle_calls == words.len()`), and it is COMPLETE for every occurrence that passes eligibility
 //! — a work-capped occurrence refuses the whole corpus rather than contributing a partial
@@ -252,7 +252,7 @@ pub struct CandidateAccuracy {
     /// The strategy the candidate DECLARED.
     pub requested_strategy: EmissionStrategy,
     /// The compiler that actually produced the network the proposals came from. These differ (see
-    /// `crate::backend_runtime::RuntimeEvaluation::realized_strategy`), and anything attributing a
+    /// `crate::backend_runtime::runtime_budget::RuntimeEvaluation::realized_strategy`), and anything attributing a
     /// measurement must read this one.
     pub realized_strategy: EmissionStrategy,
     pub verdict: AccuracyVerdict,

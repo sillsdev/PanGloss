@@ -123,9 +123,9 @@ fn any_containment_failure_is_printed_with_its_missing_analysis() {
 fn dropping_a_candidate_fails_containment_for_exactly_that_backends_evidence() {
     use pg_foma::enumerate::{enumerate_default, CandidateRole, LoweredCandidate};
     use pg_foma::junctions::PhonologyProbe;
-    use pg_foma_backend::backend_runtime::{
-        evaluate_plans_observed_with_cache, RunEvaluationCache, RuntimeBudget,
-    };
+    use pg_foma_backend::backend_runtime::evaluate_plans_observed_with_cache;
+    use pg_foma_backend::backend_runtime::prepared_corpus::RunEvaluationCache;
+    use pg_foma_backend::backend_runtime::runtime_budget::RuntimeBudget;
 
     const FIXTURE: &str = "template-category-sharing";
     const STRATEGIES: [EmissionStrategy; 1] = [EmissionStrategy::TunedSurfaceProbed];
@@ -179,7 +179,7 @@ fn dropping_a_candidate_fails_containment_for_exactly_that_backends_evidence() {
     // Honest baseline, checked before any sabotage so the falsification below cannot be vacuous.
     let mut honest_evidence: Vec<(
         EmissionStrategy,
-        Vec<pg_foma_backend::backend_runtime::WordEvidence>,
+        Vec<pg_foma_backend::backend_runtime::word_evidence::WordEvidence>,
     )> = Vec::new();
     for (plan, observation) in plans.iter().zip(&observed) {
         let evidence = observation
@@ -199,7 +199,7 @@ fn dropping_a_candidate_fails_containment_for_exactly_that_backends_evidence() {
     let mut sabotaged_word = None;
     let sabotaged_evidence: Vec<(
         EmissionStrategy,
-        Vec<pg_foma_backend::backend_runtime::WordEvidence>,
+        Vec<pg_foma_backend::backend_runtime::word_evidence::WordEvidence>,
     )> = honest_evidence
         .iter()
         .map(|(strategy, evidence)| {

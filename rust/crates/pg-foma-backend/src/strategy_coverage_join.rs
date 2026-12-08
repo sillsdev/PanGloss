@@ -36,9 +36,9 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crate::backend_optimizer::Certification;
-use crate::backend_runtime::{
-    evaluate_plans_observed_with_cache, RunEvaluationCache, RuntimeBudget,
-};
+use crate::backend_runtime::{evaluate_plans_observed_with_cache};
+use crate::backend_runtime::prepared_corpus::{RunEvaluationCache};
+use crate::backend_runtime::runtime_budget::{RuntimeBudget};
 use crate::backend_selection::select_backends;
 use crate::capability::{CharacteristicKind, CompileDecision, PredicateId};
 use crate::conformance_coverage::construct_ids_for;
