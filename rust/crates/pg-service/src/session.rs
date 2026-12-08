@@ -7,6 +7,7 @@ use pg_grammar::stats_identity::StatsIdentityCatalog;
 use pg_parse::{Morpher, ParseOptions};
 use serde::Serialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::envelope::{Limits, Op, SCHEMA, SCHEMA_VERSION};
 use crate::rich_trace::TraceMetadata;
@@ -28,6 +29,69 @@ pub struct LoadTiming {
     pub compile_ms: u64,
 }
 
+/// The data a grammar was compiled from, as the adapter hashed it; the parts of a [`GrammarIdParts`] the adapter owns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrammarSource {
+    /// SHA-256 hex of the semantic grammar: `Snapshot::grammar_hash()` for an fwdata or snapshot input, and of the
+    /// file bytes for HC XML, which has no snapshot. Never of an fwdata file's own bytes or mtime.
+    pub semantic_hash: String,
+    /// `Snapshot::writing_system_digest()`; `None` for HC XML, which carries no writing systems.
+    pub writing_system_digest: Option<String>,
+}
+
+/// The three parts of a `grammarId`, so a host can see which one changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct GrammarIdParts {
+    /// The first 32 hex digits of the semantic grammar hash.
+    pub semantic: String,
+    /// The first 16 hex digits of the writing-system digest, or `none` for a grammar with no writing systems.
+    pub writing_systems: String,
+    /// The engine release and the first 12 digits of its source revision: `0.39.19+0123456789ab`.
+    pub engine_build: String,
+}
+
+impl GrammarIdParts {
+    fn new(source: &GrammarSource, engine: &Engine) -> Self {
+        let prefix = |hex: &str, n: usize| hex.chars().take(n).collect::<String>();
+        // `build` is `pangloss/<version>+<revision>`; a build with no revision keeps its whole text.
+        let build = engine
+            .build
+            .strip_prefix("pangloss/")
+            .unwrap_or(&engine.build);
+        let engine_build = match build.split_once('+') {
+            Some((version, revision)) => format!("{version}+{}", prefix(revision, 12)),
+            None => build.to_string(),
+        };
+        Self {
+            semantic: prefix(&source.semantic_hash, 32),
+            writing_systems: source
+                .writing_system_digest
+                .as_deref()
+                .map_or_else(|| "none".to_string(), |digest| prefix(digest, 16)),
+            engine_build,
+        }
+    }
+
+    /// `pg1:<semantic>:<writing systems>:<engine build>`. The only place the text is built.
+    pub fn id(&self) -> String {
+        format!(
+            "pg1:{}:{}:{}",
+            self.semantic, self.writing_systems, self.engine_build
+        )
+    }
+}
+
+/// The session options that change an answer, hashed into `configHash`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigIdentity<'a> {
+    limits: &'a Limits,
+    guess_roots: bool,
+    remove_redundant_deletion_unapplications: bool,
+}
+
 /// What the adapter learned while loading the grammar; the core never loads one itself.
 #[derive(Debug, Clone)]
 pub struct LoadInfo {
@@ -37,6 +101,8 @@ pub struct LoadInfo {
     /// `Some` turns timings on, in `ready` and in every parse answer.
     pub timing: Option<LoadTiming>,
     pub engine: Engine,
+    /// What the grammar was compiled from, for `grammarId`.
+    pub source: GrammarSource,
     /// What a trace-details document says about where the grammar came from.
     pub metadata: TraceMetadata,
     /// Whether the guesser is on for every parse (`--guess`), which the plain `result` text reports.
@@ -53,17 +119,46 @@ pub struct Session<'a> {
     load: LoadInfo,
     /// Built on the first `ruleCosts` request, then kept for the life of the session.
     identities: OnceLock<StatsIdentityCatalog>,
+    grammar_id_parts: GrammarIdParts,
+    grammar_id: String,
+    config_hash: String,
 }
 
 impl<'a> Session<'a> {
     pub fn new(grammar: &'a Grammar, morpher: &'a Morpher<'a>, load: LoadInfo) -> Self {
+        let grammar_id_parts = GrammarIdParts::new(&load.source, &load.engine);
+        let config = ConfigIdentity {
+            limits: &load.ceilings,
+            guess_roots: morpher.guess_roots(),
+            remove_redundant_deletion_unapplications: morpher
+                .remove_redundant_deletion_unapplications(),
+        };
+        let config_bytes = serde_json::to_vec(&config).expect("config identity serializes");
+        let config_hash: String = Sha256::digest(config_bytes)
+            .iter()
+            .take(8)
+            .map(|b| format!("{b:02x}"))
+            .collect();
         Self {
             grammar,
             morpher,
             opts: morpher.project_parse_options(),
             load,
             identities: OnceLock::new(),
+            grammar_id: grammar_id_parts.id(),
+            grammar_id_parts,
+            config_hash,
         }
+    }
+
+    /// The identity of the loaded grammar: `pg1:<semantic>:<writing systems>:<engine build>`.
+    pub fn grammar_id(&self) -> &str {
+        &self.grammar_id
+    }
+
+    /// The effective options that change an answer (limits, guess roots, redundant-deletion pruning), hashed.
+    pub fn config_hash(&self) -> &str {
+        &self.config_hash
     }
 
     /// The `ready` record: the first line a server writes.
@@ -75,6 +170,9 @@ impl<'a> Session<'a> {
             load_ms: self.load.load_ms,
             diagnostics: self.load.diagnostics.clone(),
             engine: self.load.engine.clone(),
+            grammar_id: self.grammar_id.clone(),
+            grammar_id_parts: self.grammar_id_parts.clone(),
+            config_hash: self.config_hash.clone(),
             capabilities: Op::NAMES.iter().map(|name| (*name).to_string()).collect(),
             limits: self.load.ceilings,
             timing: self.load.timing,
@@ -131,6 +229,15 @@ pub struct Ready {
     /// The load's diagnostics, `pangloss.diagnostics`.
     pub diagnostics: Value,
     pub engine: Engine,
+    /// The loaded grammar's identity, `pg1:<semantic>:<writing systems>:<engine build>`: a hash of the data the
+    /// parser uses (the semantic grammar and its writing-system definitions) and the engine build. A touch of the
+    /// `.fwdata` file that changes no semantic field leaves it unchanged. Key caches on it, never on file bytes.
+    pub grammar_id: String,
+    /// The three parts of `grammarId`, so a host can tell which one changed.
+    pub grammar_id_parts: GrammarIdParts,
+    /// A hash of the effective session options that change an answer: the limits, guess roots and
+    /// redundant-deletion pruning. The same value is echoed on every result.
+    pub config_hash: String,
     /// The ops this server answers. One entry per `op` the contract defines and this adapter serves.
     pub capabilities: Vec<String>,
     /// The per-word ceilings every request runs under.

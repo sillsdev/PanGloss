@@ -195,6 +195,8 @@ pub struct TraceMetadata {
     pub project_name: Option<String>,
     pub vernacular_writing_systems: Vec<String>,
     pub analysis_writing_systems: Vec<String>,
+    /// `Snapshot::writing_system_digest()`; `None` for a grammar with no snapshot.
+    pub writing_system_digest: Option<String>,
     pub snapshot: Option<TraceSnapshot>,
 }
 
@@ -208,6 +210,7 @@ impl Default for TraceMetadata {
             project_name: None,
             vernacular_writing_systems: Vec::new(),
             analysis_writing_systems: Vec::new(),
+            writing_system_digest: None,
             snapshot: None,
         }
     }
@@ -243,6 +246,7 @@ pub fn metadata_from_snapshot(snapshot: Snapshot, source_kind: &str) -> TraceMet
         project_name: Some(snapshot.project.name.clone()),
         vernacular_writing_systems: snapshot.project.vernacular_writing_systems.clone(),
         analysis_writing_systems: snapshot.project.analysis_writing_systems.clone(),
+        writing_system_digest: Some(snapshot.writing_system_digest()),
         snapshot: Some(snapshot.into()),
     }
 }

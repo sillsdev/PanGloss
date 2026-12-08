@@ -1,26 +1,26 @@
 # Vern acceptance transcript, replayed against the trace-family grammar (rust/crates/pg-parse/tests/data/trace-family.xml).
 # Parse statuses reachable with no flags: ok (with and without a reading) and SKIPPED (invalid shape).
 # CAP, MEMCAP, TIMEOUT need server flags or limits and CANCELLED is never sent by serve, so they are not here.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":"$any","loadMs":"$any","diagnostics":"$any","engine":"$any","limits":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":"$any","loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
 
 # a word that parses: status ok and a signature in the cold text
 > {"id":"1","op":"parse","word":"vem"}
-< {"type":"result","id":"1","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"vem\tVEM|vem\n"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"vem\tVEM|vem\n"}
 > {"id":"2","op":"parse","word":"kib"}
-< {"type":"result","id":"2","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"kib\tKIB|kib\n"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"kib\tKIB|kib\n"}
 
 # a word of valid shape with no reading: status ok and signature "-"; analyses and unavailable are two empty arrays
 > {"id":"3","op":"parse","word":"vemzzz","analyses":true}
-< {"type":"result","id":"3","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"vemzzz\t-\n","analyses":[],"unavailable":[]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"3","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"vemzzz\t-\n","analyses":[],"unavailable":[]}
 
 # the same word without analyses
 > {"id":"4","op":"parse","word":"vemzzz"}
-< {"type":"result","id":"4","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"vemzzz\t-\n"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"vemzzz\t-\n"}
 
 # SKIPPED: an invalid shape (a letter outside the grammar's inventory)
 > {"id":"5","op":"parse","word":"xyz"}
-< {"type":"result","id":"5","op":"parse","exitCode":0,"status":"SKIPPED","guessed":false,"workSteps":"$any","result":"xyz\t-\n"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"5","op":"parse","exitCode":0,"status":"SKIPPED","guessed":false,"workSteps":"$any","result":"xyz\t-\n"}
 
 # SKIPPED with analyses: two empty arrays, per "a word with no reading, or an invalid shape, gives two empty arrays"
 > {"id":"6","op":"parse","word":"xyz","analyses":true}
-< {"type":"result","id":"6","op":"parse","exitCode":0,"status":"SKIPPED","guessed":false,"workSteps":"$any","result":"xyz\t-\n","analyses":[],"unavailable":[]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"parse","exitCode":0,"status":"SKIPPED","guessed":false,"workSteps":"$any","result":"xyz\t-\n","analyses":[],"unavailable":[]}

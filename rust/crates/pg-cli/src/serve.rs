@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use pg_parse::Morpher;
 use pg_service::{
-    Bye, CallCtx, CancelToken, Engine, ErrorBody, ErrorCode, Limits, LoadInfo, LoadTiming, Request,
-    Response, Session,
+    Bye, CallCtx, CancelToken, Engine, ErrorBody, ErrorCode, GrammarSource, Limits, LoadInfo,
+    LoadTiming, Request, Response, Session,
 };
 use pg_stats::WorkCap;
 use serde_json::{json, Value};
@@ -126,6 +126,13 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             .word_mem_cap
             .map(|bytes| (bytes / (1024 * 1024)) as u64),
     };
+    let source = GrammarSource {
+        semantic_hash: metadata
+            .grammar_hash
+            .clone()
+            .expect("serve captures the grammar hash with the trace metadata"),
+        writing_system_digest: metadata.writing_system_digest.clone(),
+    };
     let session = Session::new(
         &grammar,
         &morpher,
@@ -140,6 +147,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 build: crate::build_info::embedded_build_info().to_string(),
             },
+            source,
             metadata,
             guess: parsed.guess_arg == Some(true),
             ceilings,

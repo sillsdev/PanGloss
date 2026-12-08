@@ -1,13 +1,13 @@
 # parse against the trace-family grammar (rust/crates/pg-parse/tests/data/trace-family.xml)
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","limits":"$any","capabilities":["parse","generate","inventory","match","effects"]}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":["parse","generate","inventory","match","effects"]}
 
 # a plain parse answers the status, the counts and the cold text
 > {"id":"1","op":"parse","word":"vem"}
-< {"type":"result","id":"1","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":46,"result":"vem\tVEM|vem\n"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":46,"result":"vem\tVEM|vem\n"}
 
 # analyses add the projected readings and why the rest could not be projected
 > {"id":"2","op":"parse","word":"vem","analyses":true}
-< {"type":"result","id":"2","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":46,"result":"vem\tVEM|vem\n","analyses":[],"unavailable":["morpheme ordinal 6 has no authoritative source MSA GUID"]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":46,"result":"vem\tVEM|vem\n","analyses":[],"unavailable":["morpheme ordinal 6 has no authoritative source MSA GUID"]}
 
 # a refusal names the field and echoes the id
 > {"id":"3","op":"parse","word":""}

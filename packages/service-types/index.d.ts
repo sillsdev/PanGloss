@@ -219,9 +219,17 @@ export type Response =
       type: "bye";
     });
 /**
- * A finished answer: the request's `id`, then the op's own fields tagged by `op`.
+ * A finished answer: the request's `id`, the identity it was computed under, then the op's own fields tagged by `op`.
  */
 export type Answer = {
+  /**
+   * The effective options that answered: `ready.configHash`.
+   */
+  configHash: string;
+  /**
+   * The grammar that answered: `ready.grammarId`.
+   */
+  grammarId: string;
   id: string;
 } & Answer1;
 export type Answer1 =
@@ -321,12 +329,27 @@ export interface Ready {
    */
   capabilities: string[];
   /**
+   * A hash of the effective session options that change an answer: the limits, guess roots and
+   * redundant-deletion pruning. The same value is echoed on every result.
+   */
+  configHash: string;
+  /**
    * The load's diagnostics, `pangloss.diagnostics`.
    */
   diagnostics: {
     [k: string]: unknown;
   };
   engine: Engine;
+  /**
+   * The loaded grammar's identity, `pg1:<semantic>:<writing systems>:<engine build>`: a hash of the data the
+   * parser uses (the semantic grammar and its writing-system definitions) and the engine build. A touch of the
+   * `.fwdata` file that changes no semantic field leaves it unchanged. Key caches on it, never on file bytes.
+   */
+  grammarId: string;
+  /**
+   * The three parts of `grammarId`, so a host can tell which one changed.
+   */
+  grammarIdParts: GrammarIdParts;
   /**
    * The per-word ceilings every request runs under.
    */
@@ -343,6 +366,23 @@ export interface Ready {
 export interface Engine {
   build: string;
   version: string;
+}
+/**
+ * The three parts of a `grammarId`, so a host can see which one changed.
+ */
+export interface GrammarIdParts {
+  /**
+   * The engine release and the first 12 digits of its source revision: `0.39.19+0123456789ab`.
+   */
+  engineBuild: string;
+  /**
+   * The first 32 hex digits of the semantic grammar hash.
+   */
+  semantic: string;
+  /**
+   * The first 16 hex digits of the writing-system digest, or `none` for a grammar with no writing systems.
+   */
+  writingSystems: string;
 }
 /**
  * Per-word bounds. On a [`Session`](crate::Session) they are the ceilings the adapter's flags set; every field is

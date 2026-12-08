@@ -214,11 +214,16 @@ pub enum Response {
     Bye(Bye),
 }
 
-/// A finished answer: the request's `id`, then the op's own fields tagged by `op`.
+/// A finished answer: the request's `id`, the identity it was computed under, then the op's own fields tagged by `op`.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct Answer {
     pub id: String,
+    /// The grammar that answered: `ready.grammarId`.
+    pub grammar_id: String,
+    /// The effective options that answered: `ready.configHash`.
+    pub config_hash: String,
     #[serde(flatten)]
     pub body: AnswerBody,
 }
