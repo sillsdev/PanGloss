@@ -1,3 +1,4 @@
+use super::lexc_text::escape_lexc_text;
 use super::*;
 
 /// Independent internal affix sites retain their own segments in either application order.

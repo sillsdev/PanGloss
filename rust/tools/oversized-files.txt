@@ -7,7 +7,7 @@ rust/crates/pg-cli/src/stats_cmd/tests.rs	4380
 rust/crates/pg-conformance-fixtures/src/lib.rs	2226
 rust/crates/pg-facts/src/phonology.rs	1593
 rust/crates/pg-facts/src/stats.rs	2267
-rust/crates/pg-foma/src/emit.rs	4616
+rust/crates/pg-foma/src/emit.rs	3832
 rust/crates/pg-grammar-model/src/model.rs	2069
 rust/crates/pg-grammar/src/compile/affixes.rs	1766
 rust/crates/pg-grammar/src/compile/mod.rs	1657

@@ -137,8 +137,11 @@ fn budget_boundary_is_200_ok_and_201_refused() {
 /// The env value overrides the default, and a malformed one is an error, not a silent default.
 #[test]
 fn env_budget_parses_and_rejects_malformed() {
-    assert_eq!(emit::parse_deriv_chain_budget(None), Ok(200));
-    assert_eq!(emit::parse_deriv_chain_budget(Some(" 7 ")), Ok(7));
-    assert!(emit::parse_deriv_chain_budget(Some("lots")).is_err());
-    assert!(emit::parse_deriv_chain_budget(Some("-1")).is_err());
+    assert_eq!(emit::deriv_budget::parse_deriv_chain_budget(None), Ok(200));
+    assert_eq!(
+        emit::deriv_budget::parse_deriv_chain_budget(Some(" 7 ")),
+        Ok(7)
+    );
+    assert!(emit::deriv_budget::parse_deriv_chain_budget(Some("lots")).is_err());
+    assert!(emit::deriv_budget::parse_deriv_chain_budget(Some("-1")).is_err());
 }

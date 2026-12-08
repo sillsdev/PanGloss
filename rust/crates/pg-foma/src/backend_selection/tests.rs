@@ -191,7 +191,9 @@ fn best_case_confirm_only_for_recursive_compounding_grammar() {
 fn alpha_environment_refuses_the_compiler_and_the_selector() {
     let xml = include_str!("../../../pg-parse/tests/data/alpha-optional-environment.xml");
     let grammar = pg_grammar::load(xml).expect("alpha environment fixture loads");
-    assert!(crate::emit::alpha_environment_refusal(&grammar));
+    assert!(crate::emit::alpha_environment::alpha_environment_refusal(
+        &grammar
+    ));
     let selection = select_backends_for_grammar(&grammar);
     for &strategy in ALL_STRATEGIES {
         assert!(
@@ -210,7 +212,9 @@ fn alpha_environment_refuses_the_compiler_and_the_selector() {
         Err(crate::analyzer::FomaError::Unsupported(_))
     ));
     let plain = pg_grammar::load(ADMIT_XML).expect("plain fixture loads");
-    assert!(!crate::emit::alpha_environment_refusal(&plain));
+    assert!(!crate::emit::alpha_environment::alpha_environment_refusal(
+        &plain
+    ));
     assert!(!matches!(
         crate::emit::emit_tuned_surface(&plain).report.tier,
         crate::emit::FomaTier::CannotRepresent { .. }

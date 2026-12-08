@@ -719,11 +719,13 @@ fn recursive_prefixes_must_be_in_a_standalone_prefix_zone() {
     let g = fixture(name).load_grammar();
     let mid = g.strata[0].mrules[2];
     assert_eq!(
-        pg_foma::emit::rule_role(&g, mid),
+        pg_foma::emit::allomorph_text::rule_role(&g, mid),
         pg_foma::emit::Role::Suffix
     );
     assert_eq!(
-        pg_foma::emit::classify_affix(&pg_foma::emit::allomorphs_of(&g, mid)[1].rhs),
+        pg_foma::emit::classify_affix(
+            &pg_foma::emit::allomorph_text::allomorphs_of(&g, mid)[1].rhs
+        ),
         pg_foma::emit::Role::Prefix
     );
     assert_pinned_refusal(

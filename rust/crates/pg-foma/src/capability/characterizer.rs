@@ -777,7 +777,11 @@ pub fn characterize(g: &Grammar) -> CharacteristicsProfile {
                         continue;
                     }
                     if let Some(surface_spelling) =
-                        crate::emit::cross_table_respelling(g, table, &allo.shape.text)
+                        crate::emit::allomorph_text::cross_table_respelling(
+                            g,
+                            table,
+                            &allo.shape.text,
+                        )
                     {
                         observations.push(CharacteristicObservation::new(
                             CharacteristicKind::CrossTableRespelling,
