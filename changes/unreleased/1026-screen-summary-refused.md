@@ -1,0 +1,2 @@
+- `screen` summaries no longer say `built` or `followed` for what was refused: a screen that refuses its layer tables (`budget.screen-bytes`) is `build.status` `refused` with `wholeCorpus` true, and a query stopped by the carrier limit, an unbuildable marked layer or a refused build is `queries.<name>.status` `refused` with its `code`, counted in `queriesRefused` (#1026)
+  - Only the values change: rows, field names and schema versions are as before.

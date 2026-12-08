@@ -3,7 +3,7 @@
 use web_time::Instant;
 
 use pg_cascade::screen::ScreenReason;
-use pg_cascade::{with_query_screen, MarkSpec, NfaLayer, QueryAnswer, QueryCaps, QueryReason};
+use pg_cascade::{with_query_screen, MarkSpec, NfaLayer, QueryAnswer, QueryReason};
 use pg_foma::cascade_intersect::head_class;
 use pg_foma::cascade_intersect::query::{MemberStatus, QuerySpec, ResolvedQuery};
 use pg_foma::env_witness::WitnessIndex;
@@ -47,8 +47,8 @@ pub(super) enum Cells {
 pub(super) struct QueryRun {
     pub(super) name: String,
     pub(super) resolved: ResolvedQuery,
-    /// The refusal code of the whole query: the resolver's, or [`CELLS_BUDGET`].
-    pub(super) refusal: Option<&'static str>,
+    /// The refusal code of the whole query: the resolver's, [`CELLS_BUDGET`], the code the session is refused with, or the reason its marked screens were refused (`budget.query-carriers`, `budget.query-build`).
+    pub(super) refusal: Option<String>,
     pub(super) cells: Cells,
     pub(super) build_seconds: f64,
     pub(super) run_seconds: f64,
@@ -152,13 +152,13 @@ pub(super) fn run_queries(
         .zip(resolved)
         .map(|(spec, query)| {
             let uniform = |query: ResolvedQuery,
-                           refusal: Option<&'static str>,
+                           refusal: Option<&str>,
                            cell: Cell,
                            code: Option<&str>,
                            reasons: &mut Reasons| QueryRun {
                 name: spec.name.clone(),
                 resolved: query,
-                refusal,
+                refusal: refusal.map(str::to_string),
                 cells: Cells::All(cell, code.map(|c| reasons.id(c))),
                 build_seconds: 0.0,
                 run_seconds: 0.0,
@@ -171,7 +171,7 @@ pub(super) fn run_queries(
                 return uniform(query, Some(code), Cell::Undecided, Some(code), reasons);
             }
             if let Some(code) = &refused {
-                return uniform(query, None, Cell::Undecided, Some(code), reasons);
+                return uniform(query, Some(code), Cell::Undecided, Some(code), reasons);
             }
             if query.status == MemberStatus::Absent {
                 return uniform(query, None, Cell::No, None, reasons);
@@ -248,7 +248,7 @@ pub(super) fn run_queries(
                 )),
             };
             let started = Instant::now();
-            let (cells, build_seconds, run_seconds, carriers, stats, head_json) = if needs
+            let (cells, build_seconds, run_seconds, carriers, stats, head_json, screen_refusal) = if needs
                 .iter()
                 .any(|n| *n)
             {
@@ -271,10 +271,12 @@ pub(super) fn run_queries(
                 };
                 let mut answers: Vec<Option<QueryAnswer>> = vec![None; tokenized.len()];
                 let (mut run_seconds, mut carriers) = (0.0, 0);
+                let mut screen_refusal: Option<QueryReason> = None;
                 let mut sum = (0u64, 0u64, 0u64);
                 let mut pass_counts = Vec::new();
                 for (layers, mark) in &passes {
-                    let counts = with_query_screen(layers, mark, QueryCaps::default(), |screen| {
+                    let counts = with_query_screen(layers, mark, session.query_caps, |screen| {
+                        screen_refusal = screen_refusal.or(screen.refusal());
                         let run_started = Instant::now();
                         let mut counts = [0u64; 3];
                         for (i, t) in tokenized.iter().enumerate() {
@@ -327,18 +329,18 @@ pub(super) fn run_queries(
                         "other": if restricted.is_some() { pass_counts.get(1).map(named) } else { None },
                     })
                 });
-                (cells, build_seconds, run_seconds, carriers, Some(sum), head_json)
+                (cells, build_seconds, run_seconds, carriers, Some(sum), head_json, screen_refusal)
             } else {
                 let cells = tokenized
                     .iter()
                     .map(|t| fixed(t, reasons).unwrap_or((Cell::No, None)))
                     .collect();
-                (cells, 0.0, started.elapsed().as_secs_f64(), 0, None, None)
+                (cells, 0.0, started.elapsed().as_secs_f64(), 0, None, None, None)
             };
             QueryRun {
                 name: spec.name.clone(),
                 resolved: query,
-                refusal: None,
+                refusal: screen_refusal.map(|reason| reason.code().to_string()),
                 cells: Cells::Rows(cells),
                 build_seconds,
                 run_seconds,
