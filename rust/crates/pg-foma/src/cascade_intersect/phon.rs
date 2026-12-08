@@ -221,7 +221,7 @@ pub fn compile_nets(g: &Grammar, units: u64) -> Result<Option<PhonNets>, BuildEr
         )));
     }
     let private = parts.private_rows(g);
-    // A separate meter: a rule whose site net does not fit keeps its wide layer.
+    // A separate meter, so the whole phase may spend up to twice `units`: a rule whose site net does not fit keeps its wide layer.
     let site_meter = Meter::within(units);
     let sites = list
         .iter()

@@ -38,6 +38,8 @@ pub struct Accounting {
     /// Grammar indices of the rewrite rules that have a layer.
     pub placed_prules: BTreeSet<usize>,
     pub placed_subrules: usize,
+    /// The foma units this build's phonology nets were limited to.
+    pub foma_budget: u64,
     /// Phonology layers that needed the identity widening.
     pub wrapped_phonology: usize,
     /// Allomorphs placed in a zone layer.
@@ -248,7 +250,7 @@ pub(crate) fn private_row_forms(
     forms.into_iter().collect()
 }
 
-/// Foma construction units (states plus arcs each operation reads) the phonology nets of one cascade build may spend. Measured on grammars that build: sme 1.18M, tam 0.50M, indonesian 0.17M, swh 0.13M; 1e8 is about 85 times the largest, and Mbugwe (673M) is refused partway.
+/// Foma construction units (states plus arcs each operation reads) the phonology nets of one cascade build may spend. Measured on grammars that build: sme 1.18M, tam 0.50M, indonesian 0.17M, swh 0.13M; 1e8 is about 85 times the largest, and Mbugwe (673M) is refused partway. The rule nets and the site nets each get their own meter of this size, so a build can spend up to twice this before it is refused.
 pub const FOMA_BUILD_UNITS: u64 = 100_000_000;
 
 /// Compiles `g`. `supplied_roots` is the reference morpher's `has_supplied_roots()`.
@@ -298,6 +300,7 @@ pub fn build_cascade_within(
 
     let mut acct = Accounting {
         epsilon_only_tokens: spelling.epsilon_only,
+        foma_budget: foma_units,
         ..Accounting::default()
     };
     // The unit tokens a free copy may write: table rows, plus private rows once a rule can write them (phonology of an earlier stratum, or a Modify or InsertContext).

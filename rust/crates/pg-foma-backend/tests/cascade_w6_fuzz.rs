@@ -2089,3 +2089,24 @@ fn simul_overlap_a_gated_subrule_beside_an_ungated_one_matches_hc() {
         assert!(xagree(xrule(Some("ncT"), &subs), &roots, 5) >= 3);
     }
 }
+
+#[test]
+fn build_cascade_limits_the_foma_phase_to_the_named_budget() {
+    let mut checked = 0;
+    for seed in 0..40u64 {
+        let generated = cascade_fuzz::gen::generate(&cascade_fuzz::gen::Plan::for_seed(seed));
+        let grammar: &'static Grammar = Box::leak(Box::new(hc::load(&generated).unwrap()));
+        if !check_all(grammar, generated.supplied_roots).is_empty() || rewrite_count(grammar) == 0 {
+            continue;
+        }
+        let mut meter = BuildMeter::default_limits();
+        let (_, acct) = build_cascade(grammar, generated.supplied_roots, &mut meter)
+            .unwrap_or_else(|e| panic!("seed {seed}: {}", e.text()));
+        assert_eq!(
+            acct.foma_budget,
+            pg_foma::cascade_intersect::FOMA_BUILD_UNITS
+        );
+        checked += 1;
+    }
+    assert!(checked > 0, "no grammar with rewrite rules was built");
+}
