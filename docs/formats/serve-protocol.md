@@ -271,3 +271,7 @@ End of input on stdin stops the server reading. It answers every request already
 ## Versioning
 
 `schemaVersion` in the ready line and `interfaces.serve` in `--describe` change only for an incompatible wire change. Adding optional fields, ops or error codes does not bump it (the optional `parse` fields `analyses` and `morphSpans` did not, nor did `ready.capabilities`, `ready.engine` and `ready.limits`, the `op` member of a `result`, or the `unsupported_version` code). Version 4 adds the required `ready.diagnostics` member, so a client reads `schemaVersion` instead of treating a missing `diagnostics` as a clean grammar.
+
+## The C ABI
+
+`pg-ffi` is a third adapter over the same contract. `hc_service_open(grammar, &service, &ready, &error)` opens a service on a grammar loaded by `hc_grammar_load` and writes the `ready` record; `hc_service_call(service, request, len, &out)` takes one request object (the same JSON `serve` reads per line) and writes one response object; `hc_service_free` releases the service. A refusal or failure of the request is an `error` response returned with code 0; a nonzero code means the call itself was unusable (a null argument, text that is not UTF-8) and `out` is empty. The service borrows its grammar handle, so free it first. `pangloss_ffi` answers `parse` only until the other ops move into the core, and `ready.capabilities` says which. The same `transcripts/*.transcript` files in `pg-service` are replayed through `serve` and through these functions, so the two cannot disagree.

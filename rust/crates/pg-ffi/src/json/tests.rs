@@ -14,7 +14,7 @@ fn panic_is_contained_in_a_structured_nonempty_envelope() {
     let value: Value = serde_json::from_slice(bytes).unwrap();
     assert_eq!(value["ok"], false);
     assert_eq!(value["error"]["code"], "panic");
-    unsafe { crate::parse::hc_buf_free(&mut out) };
+    unsafe { crate::error::hc_buf_free(&mut out) };
 }
 
 #[test]

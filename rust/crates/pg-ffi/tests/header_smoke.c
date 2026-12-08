@@ -6,7 +6,6 @@
 
 typedef char assert_result_buf_layout[(sizeof(HcResultBuf) == 3 * sizeof(size_t)) ? 1 : -1];
 typedef char assert_error_layout[(offsetof(HcError, message) == 8) ? 1 : -1];
-typedef char assert_str_layout[(sizeof(HcStr) == 2 * sizeof(size_t)) ? 1 : -1];
 
 void pangloss_header_c_smoke(void) {
     HcGrammarHandle handle = NULL;
@@ -16,8 +15,12 @@ void pangloss_header_c_smoke(void) {
     hc_buf_free(&error.message);
     hc_grammar_free(handle);
 
-    (void)&hc_parse_word; (void)&hc_parse_batch; (void)&hc_generate_words;
-    (void)&hc_parse_word_opts; (void)&hc_parse_batch_opts;
+    HcServiceHandle service = NULL;
+    HcResultBuf ready = {0};
+    (void)hc_service_open(NULL, &service, &ready, &error);
+    hc_buf_free(&ready);
+    hc_service_free(service);
+    (void)&hc_service_call;
     (void)&hc_lexicon_catalog_json; (void)&hc_lexicon_add_json;
     (void)&hc_lexicon_get_json; (void)&hc_lexicon_list_json;
     (void)&hc_lexicon_search_json; (void)&hc_lexicon_update_json;

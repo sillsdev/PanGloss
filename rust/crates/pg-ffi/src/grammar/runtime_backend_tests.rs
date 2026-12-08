@@ -111,69 +111,6 @@ fn mutation_panic_is_structured_and_same_handle_remains_mutable_and_analyzable()
     };
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[cfg(feature = "old-fst")]
-#[test]
-fn batch_confirmation_uses_requested_parallelism_outside_backend_lock() {
-    let handle = GrammarHandle::new(pg_grammar::load(XML).unwrap(), XML);
-    let words = vec!["a".to_string(); 8];
-    let (sequential, sequential_probe) = handle
-        .analyze_words_with_confirmation_concurrency_probe(&words, 1, false)
-        .unwrap();
-    assert_eq!(sequential_probe.max_active(), 1);
-    let pools_before = handle.pool_build_count_for_test();
-    let (outcomes, parallel_probe) = handle
-        .analyze_words_with_confirmation_concurrency_probe(&words, 2, false)
-        .unwrap();
-    assert_eq!(outcomes.len(), words.len());
-    assert_eq!(parallel_probe.max_active(), 2);
-    assert_eq!(handle.pool_build_count_for_test() - pools_before, 1);
-    assert!(outcomes
-        .iter()
-        .all(|(outcome, _)| !outcome.structured.is_empty()));
-    for ((expected, _), (actual, _)) in sequential.iter().zip(&outcomes) {
-        assert_eq!(expected.analyses, actual.analyses);
-        assert_eq!(expected.structured, actual.structured);
-        assert_eq!(expected.guessed, actual.guessed);
-        assert_eq!(expected.capped, actual.capped);
-    }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[test]
-fn batch_pool_build_failure_maps_to_invalid_argument_and_handle_is_reusable() {
-    let handle = GrammarHandle::new(pg_grammar::load(XML).unwrap(), XML);
-    handle.force_next_pool_build_failure_for_test();
-    let raw = Box::into_raw(handle).cast();
-    let mut out = HcResultBuf::EMPTY;
-    assert_eq!(
-        unsafe { crate::hc_parse_batch(raw, std::ptr::null(), 0, 2, &mut out) },
-        crate::HC_ERR_INVALID_ARG
-    );
-    assert!(out.data.is_null());
-    assert_eq!(
-        unsafe { borrow(raw) }.unwrap().pool_build_count_for_test(),
-        0
-    );
-    assert_eq!(
-        unsafe { crate::hc_parse_batch(raw, std::ptr::null(), 0, 2, &mut out) },
-        HC_OK
-    );
-    assert_eq!(
-        unsafe { borrow(raw) }.unwrap().pool_build_count_for_test(),
-        1
-    );
-    unsafe { hc_buf_free(&mut out) };
-    assert_eq!(
-        unsafe { crate::hc_parse_word(raw, b"a".as_ptr(), 1, &mut out) },
-        HC_OK
-    );
-    unsafe {
-        hc_buf_free(&mut out);
-        crate::hc_grammar_free(raw)
-    };
-}
-
 #[test]
 fn wide_mpr_native_json_round_trips_supplied_generation() {
     let fixture =
@@ -315,7 +252,7 @@ fn host_generation_rejects_out_of_inventory_mpr_in_every_payload_before_expansio
 
 #[cfg(all(feature = "old-fst", not(target_arch = "wasm32")))]
 #[test]
-fn a_stopped_official_confirmation_sets_its_flag_on_the_single_word_and_batch_paths() {
+fn a_stopped_official_confirmation_sets_its_flag_on_the_single_word_path() {
     let grammar = pg_grammar::load(XML).unwrap();
     let handle = GrammarHandle::new(grammar, XML);
     assert_eq!(handle.backend_kind(), "foma");
@@ -328,13 +265,6 @@ fn a_stopped_official_confirmation_sets_its_flag_on_the_single_word_and_batch_pa
     assert!(
         single.word_mem_capped,
         "single word: memory stop must keep its own flag"
-    );
-
-    let words = vec!["a".to_string()];
-    let batch = handle.analyze_words(&words, 1, false).expect("batch");
-    assert!(
-        batch[0].0.word_mem_capped,
-        "batch: memory stop must keep its own flag"
     );
 }
 
@@ -353,7 +283,7 @@ fn the_confirming_parser_carries_the_native_work_cap_not_unbounded() {
 
 #[cfg(all(feature = "old-fst", not(target_arch = "wasm32")))]
 #[test]
-fn a_runaway_official_confirmation_stops_at_the_work_cap_on_the_single_word_and_batch_paths() {
+fn a_runaway_official_confirmation_stops_at_the_work_cap_on_the_single_word_path() {
     let grammar = pg_grammar::load(XML).unwrap();
     let handle = GrammarHandle::new(grammar, XML);
 
@@ -370,12 +300,4 @@ fn a_runaway_official_confirmation_stops_at_the_work_cap_on_the_single_word_and_
         single.structured.is_empty(),
         "a stopped confirmation returns no analyses"
     );
-
-    let words = vec!["a".to_string()];
-    let batch = handle.analyze_words(&words, 1, false).expect("batch");
-    assert!(
-        batch[0].0.capped,
-        "batch: the work cap must stop confirmation and say so"
-    );
-    assert!(batch[0].0.structured.is_empty());
 }
