@@ -1,8 +1,13 @@
 name: macOS smoke
 
-# macOS builds are not released (Windows and Linux only), so they are smoke-checked nightly on main
-# instead of once per release tag. Not a required check, and it runs only when main moved in the last day.
+# Releases now ship macOS binaries, so a macOS-only break must show before tag time: this smoke runs nightly on
+# main (only when main moved in the last day) and on a pull request that changes this file or release.yml.
+# Not a required check.
 on:
+  pull_request:
+    paths:
+      - .github/workflows/macos-smoke.yml
+      - .github/workflows/release.yml
   schedule:
     - cron: '47 6 * * *'
   workflow_dispatch:
@@ -52,8 +57,10 @@ jobs:
       matrix:
         include:
           - target: aarch64-apple-darwin
+            runner: macos-15
           - target: x86_64-apple-darwin
-    runs-on: macos-latest
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4

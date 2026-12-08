@@ -1,0 +1,1 @@
+- Releases now ship `pangloss-osx-arm64`, `pangloss-osx-x64` and `pangloss-linux-arm64` beside the Windows and Linux x64 files, each with a SHA-256 file and a `--version` plus tiny-parse smoke test on its own runner (#921).

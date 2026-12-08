@@ -51,9 +51,22 @@ starts `.github/workflows/release.yml`, which requires that run to be green (a `
 that bypassed the queue) and polls only while it is still going. Release does not re-run lint, build + test or FST on that commit. Before building, release preflight confirms the tag commit is reachable
 from `origin/main`, the tag is annotated and matches the workspace version, `Cargo.lock` passes
 locked metadata validation, and the changelog has the version section. The workflow then runs
-`rust-gates.yml` with release gates only (version, WordMaker parity and conformance), builds and smoke-checks Windows x64 and Linux x64, checks the eight release files (the three executables, `THIRD_PARTY_NOTICES.md`, and a SHA-256 for each) and their values,
-and publishes a GitHub release on the existing tag. macOS arm64 and x64 build and smoke-check nightly
-in `macos-smoke.yml` (when main moved), not per release; no macOS file is released. CI never commits to `main` or creates or moves a tag.
+`rust-gates.yml` with release gates only (version, WordMaker parity and conformance), builds and smoke-checks five platform binaries (each runs `--version` and a tiny parse of a committed grammar on its own runner), checks the release files and their values, and publishes a GitHub release on the existing tag. The release has these files, each with a `.sha256` file holding the bare lowercase hex digest:
+
+| File | Target | GitHub-hosted runner |
+|---|---|---|
+| `pangloss-win-x64.exe` (and the legacy copy `pangloss.exe`) | `x86_64-pc-windows-msvc` | `windows-latest` |
+| `pangloss-linux-x64` | `x86_64-unknown-linux-gnu` | `ubuntu-22.04` |
+| `pangloss-linux-arm64` | `aarch64-unknown-linux-gnu` | `ubuntu-22.04-arm` |
+| `pangloss-osx-arm64` | `aarch64-apple-darwin` | `macos-15` |
+| `pangloss-osx-x64` | `x86_64-apple-darwin` | `macos-15-intel` |
+
+`THIRD_PARTY_NOTICES.md` ships beside them. Downloads are not executable and the macOS files are unsigned: run `chmod +x`, and on macOS
+`xattr -d com.apple.quarantine <file>` after a browser download. `macos-smoke.yml` builds both macOS targets nightly and on a PR that
+touches it or `release.yml`. The release needs every leg: one failed or unavailable runner (the Intel macOS image is due to be
+retired) fails `build` and blocks `publish`; retry the failed job, or re-run the workflow, and publish resumes safely. Run an
+`assets_only` rehearsal on a branch before tagging a change to platform-specific code. All runners are free for this public repository; the arm64 Linux
+runner keeps the glibc 2.35 baseline of the x64 one. Windows arm64 is not shipped. CI never commits to `main` or creates or moves a tag.
 
 Rust CI's shared gates include explicit FST tests and doctests for `pg-foma`, `pg-foma-runtime`,
 `pg-foma-backend` and `pg-cli` with `foma-tools`, in addition to the default-member suite.
@@ -67,7 +80,11 @@ identify the version; they do not claim which checks passed.
 
 Use Actions → Release → Run workflow with an explicit `ref` and `version`. The ref must resolve to a
 commit on `origin/main`, its workspace version and changelog must match the requested version, and
-it must pass the same preflight, gates, and Windows and Linux builds. A rehearsal verifies the eight release files but never publishes a GitHub release.
+it must pass the same preflight, gates and platform builds. A rehearsal verifies every release file but never publishes a GitHub release.
+
+To try a workflow or build change on an unmerged branch, tick `assets_only` (and give the branch as `ref` and the
+current version): the run skips the gates, the Windows gate and the origin/main ancestry check, and builds, smoke-tests and
+inventories every asset. It still never publishes, and a tag push ignores the input.
 
 ## Third-party notices
 
