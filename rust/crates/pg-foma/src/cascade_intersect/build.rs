@@ -248,13 +248,16 @@ pub(crate) fn private_row_forms(
     forms.into_iter().collect()
 }
 
+/// Foma construction units (states plus arcs each operation reads) the phonology nets of one cascade build may spend. Measured on grammars that build: sme 1.18M, tam 0.50M, indonesian 0.17M, swh 0.13M; 1e8 is about 85 times the largest, and Mbugwe (673M) is refused partway.
+pub const FOMA_BUILD_UNITS: u64 = 100_000_000;
+
 /// Compiles `g`. `supplied_roots` is the reference morpher's `has_supplied_roots()`.
 pub fn build_cascade(
     g: &Grammar,
     supplied_roots: bool,
     meter: &mut BuildMeter,
 ) -> Result<(CascadeLayers, Accounting), BuildError> {
-    build_cascade_within(g, supplied_roots, meter, u64::MAX)
+    build_cascade_within(g, supplied_roots, meter, FOMA_BUILD_UNITS)
 }
 
 /// [`build_cascade`] with the foma work of the phonology nets limited to `foma_units`.

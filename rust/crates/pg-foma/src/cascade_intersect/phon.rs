@@ -209,7 +209,7 @@ pub fn compile_nets(g: &Grammar, units: u64) -> Result<Option<PhonNets>, BuildEr
             .ok()
             .and_then(|p| list.get(p.rules.len()))
             .map_or_else(names, |(_, _, r)| r.xml_id.clone());
-        return Err(budget_error(format!("phonology rule {cut}")));
+        return Err(budget_error(format!("foma phase of phonology rule {cut}")));
     }
     let parts = built.map_err(|e| lowering_refusal(&e))?;
     if parts.rules.len() != list.len() {

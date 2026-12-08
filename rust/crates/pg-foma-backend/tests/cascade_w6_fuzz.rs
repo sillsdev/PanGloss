@@ -304,7 +304,14 @@ fn a_tight_foma_budget_refuses_the_build_by_naming_the_rule_and_never_returns_fe
         if !check_all(grammar, generated.supplied_roots).is_empty() || rewrite_count(grammar) == 0 {
             continue;
         }
-        for units in [0u64, 1, 50, 5_000, u64::MAX] {
+        for units in [
+            0u64,
+            1,
+            50,
+            5_000,
+            pg_foma::cascade_intersect::FOMA_BUILD_UNITS,
+            u64::MAX,
+        ] {
             let mut meter = BuildMeter::default_limits();
             match build_cascade_within(grammar, generated.supplied_roots, &mut meter, units) {
                 Ok((_, a)) => {
@@ -317,7 +324,10 @@ fn a_tight_foma_budget_refuses_the_build_by_naming_the_rule_and_never_returns_fe
                 }
                 Err(BuildError::Budget(b)) => {
                     refused += 1;
-                    assert!(b.what.contains("phonology rule pr"), "seed {seed}: {b:?}");
+                    assert!(
+                        b.what.starts_with("foma phase of phonology rule pr"),
+                        "seed {seed}: {b:?}"
+                    );
                 }
                 Err(other) => panic!("seed {seed} units {units}: {}", other.text()),
             }
