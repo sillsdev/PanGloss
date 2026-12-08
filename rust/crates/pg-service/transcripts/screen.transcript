@@ -1,0 +1,8 @@
+# project: tests/data/screen-no-guess.fwdata
+# the screen op: rows per word in input order, a shape that cannot parse is a no, and the counts add up.
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","writingSystems":"$any","capabilities":"$any"}
+
+# requires: screen
+> {"id":"1","op":"screen","words":["tada","da","zzzz"]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"screen","build":{"status":"built"},"counts":{"yes":2,"no":1,"undecided":0},"rows":[{"type":"screen-row","index":0,"wordform":"tada","outcome":"yes"},{"type":"screen-row","index":1,"wordform":"da","outcome":"yes"},{"type":"screen-row","index":2,"wordform":"zzzz","outcome":"no","reason":"shape.invalid"}],"screen":"$any"}
+# end

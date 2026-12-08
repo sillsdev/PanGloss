@@ -49,7 +49,7 @@ pub fn run_transcript(adapter: &mut dyn Adapter, name: &str, text: &str) -> Resu
         }
         if let Some(request) = line.strip_prefix('>') {
             sent_any = true;
-            let answer = adapter.send(request.trim());
+            let answer = adapter.send(&expand_repeats(request.trim()));
             last = Some(
                 serde_json::from_str(&answer)
                     .map_err(|e| format!("{at}: answer is not JSON ({e}): {answer}"))?,
@@ -75,6 +75,26 @@ pub fn run_transcript(adapter: &mut dyn Adapter, name: &str, text: &str) -> Resu
         }
     }
     Ok(())
+}
+
+/// Replaces each `"$repeat(<text>,<n>)"` in a request with a JSON string of `<text>` written `<n>` times, so a transcript can send a word too long to keep in the file.
+fn expand_repeats(request: &str) -> String {
+    let mut out = String::new();
+    let mut rest = request;
+    while let Some(start) = rest.find("\"$repeat(") {
+        out.push_str(&rest[..start]);
+        let call = &rest[start + "\"$repeat(".len()..];
+        let end = call.find(")\"").expect("a $repeat( closes with )\"");
+        let (text, count) = call[..end]
+            .rsplit_once(',')
+            .expect("$repeat(<text>,<n>) has two parts");
+        out.push('"');
+        out.push_str(&text.repeat(count.trim().parse().expect("the $repeat count is a number")));
+        out.push('"');
+        rest = &call[end + 2..];
+    }
+    out.push_str(rest);
+    out
 }
 
 fn first_difference(expected: &Value, actual: &Value, path: &str) -> Option<String> {

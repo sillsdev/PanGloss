@@ -517,7 +517,7 @@ fn ready_lists_writing_systems_with_ldml_direction_and_font() {
 #[test]
 fn ready_has_no_writing_systems_for_a_hermitcrab_xml_grammar() {
     let grammar = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/screen_guess_roots_grammar.xml");
+        .join("../pg-service/tests/data/screen-guess-roots-grammar.xml");
     let mut child = Command::new(BIN)
         .args(["serve", "--project"])
         .arg(&grammar)

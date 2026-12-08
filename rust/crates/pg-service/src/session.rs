@@ -123,6 +123,12 @@ pub struct Session {
     grammar_id: String,
     config_hash: String,
     segmentation: Segmentation,
+    /// Built on the first `screen` request, then kept for the life of the session.
+    #[cfg(feature = "screen")]
+    screen: OnceLock<crate::screen::ScreenSession>,
+    /// The `GuessRoots` setting the answers are relative to: the configured override, else the grammar's own.
+    #[cfg(feature = "screen")]
+    guess_roots: bool,
 }
 
 /// The writing systems a `segment` request may name, each with the profile that decides its word-forming characters.
@@ -208,6 +214,10 @@ impl Session {
             grammar_id_parts,
             config_hash,
             segmentation,
+            #[cfg(feature = "screen")]
+            screen: OnceLock::new(),
+            #[cfg(feature = "screen")]
+            guess_roots,
         }
     }
 
@@ -345,6 +355,14 @@ impl Session {
         } else {
             self.report.diagnostics.clone()
         }
+    }
+
+    /// The cascade the `screen` op reads, built on first use with the session's effective `GuessRoots` setting.
+    #[cfg(feature = "screen")]
+    pub fn screen(&self) -> &crate::screen::ScreenSession {
+        self.screen.get_or_init(|| {
+            crate::screen::ScreenSession::build(Arc::clone(&self.grammar), self.guess_roots)
+        })
     }
 
     pub(crate) fn guess(&self) -> bool {

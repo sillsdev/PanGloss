@@ -9,6 +9,8 @@ use crate::ops::generate::{GenerateAnswer, GenerateRequest};
 use crate::ops::inventory::{InventoryAnswer, InventoryRequest};
 use crate::ops::match_::{MatchAnswer, MatchRequest};
 use crate::ops::parse::{ParseAnswer, ParseRequest};
+#[cfg(feature = "screen")]
+use crate::ops::screen::{ScreenAnswer, ScreenRequest};
 use crate::ops::segment::{SegmentAnswer, SegmentRequest};
 
 /// The contract's `schema` id.
@@ -49,6 +51,8 @@ pub enum Op {
     Effects(EffectsRequest),
     Segment(SegmentRequest),
     Cancel(CancelRequest),
+    #[cfg(feature = "screen")]
+    Screen(ScreenRequest),
 }
 
 /// `cancel`: stop the request named `target`. A cancel is answered at once and the stop is the target's own answer.
@@ -91,7 +95,7 @@ fn read<T: OpRequest>(fields: Value) -> Result<T, String> {
 }
 
 impl Op {
-    /// The `op` tag of every variant, which is `ready.capabilities` from this crate. A test checks it against the schema.
+    /// The `op` tag of every variant this build has, which is `ready.capabilities` from this crate. A test checks it against the schema.
     pub const NAMES: &'static [&'static str] = &[
         "parse",
         "generate",
@@ -100,6 +104,8 @@ impl Op {
         "effects",
         "segment",
         "cancel",
+        #[cfg(feature = "screen")]
+        "screen",
     ];
 
     /// What an `internal` error says when this op panics.
@@ -112,6 +118,8 @@ impl Op {
             Self::Effects(_) => "effects scan panicked; see stderr",
             Self::Segment(_) => "segmenter panicked; see stderr",
             Self::Cancel(_) => "cancel panicked; see stderr",
+            #[cfg(feature = "screen")]
+            Self::Screen(_) => "screen panicked; see stderr",
         }
     }
 
@@ -133,6 +141,8 @@ impl Op {
             "effects" => Self::Effects(read(fields)?),
             "segment" => Self::Segment(read(fields)?),
             "cancel" => Self::Cancel(read(fields)?),
+            #[cfg(feature = "screen")]
+            "screen" => Self::Screen(read(fields)?),
             other => unreachable!("{other} is not in Op::NAMES"),
         })
     }
@@ -325,6 +335,8 @@ pub enum AnswerBody {
     Effects(EffectsAnswer),
     Segment(SegmentAnswer),
     Cancel(CancelAnswer),
+    #[cfg(feature = "screen")]
+    Screen(ScreenAnswer),
 }
 
 /// The transport's goodbye.
@@ -414,7 +426,7 @@ pub enum ErrorCode {
     BoundaryNeedsMarkedInput,
     /// `match`: a boundary marker is not a boundary character of the surface table.
     UnknownBoundaryMarker,
-    /// `match`: more words than the request's limit.
+    /// `match`, `screen`: more words than the request's limit.
     TooManyWords,
     /// `match`: the `wordsFile` cannot be read.
     WordsFileUnreadable,

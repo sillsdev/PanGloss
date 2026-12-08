@@ -1,25 +1,30 @@
 //! The checked-in JSON Schema is the one the Rust types generate, and `ready.capabilities` names every `op` in it.
 
-use std::path::PathBuf;
-
-use pg_service::schema::{service_schema, service_schema_text};
+use pg_service::schema::service_schema;
 use pg_service::{Op, Request};
 use serde_json::Value;
 
-fn checked_in() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../docs/formats/pangloss-service.schema.json")
-}
+#[cfg(feature = "screen")]
+mod checked_in_schema {
+    use std::path::PathBuf;
 
-#[test]
-fn the_checked_in_schema_is_what_the_types_generate() {
-    let path = checked_in();
-    let on_disk =
-        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    assert!(
-        on_disk == service_schema_text(),
-        "docs/formats/pangloss-service.schema.json is stale: run `bash rust/tools/gen-service-types.sh`, which regenerates it and the TypeScript types"
-    );
+    use pg_service::schema::service_schema_text;
+
+    fn checked_in() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../docs/formats/pangloss-service.schema.json")
+    }
+
+    #[test]
+    fn the_checked_in_schema_is_what_the_types_generate() {
+        let path = checked_in();
+        let on_disk = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        assert!(
+            on_disk == service_schema_text(),
+            "docs/formats/pangloss-service.schema.json is stale: run `bash rust/tools/gen-service-types.sh`, which regenerates it and the TypeScript types"
+        );
+    }
 }
 
 #[test]

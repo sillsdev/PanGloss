@@ -1,0 +1,93 @@
+//! The outcome rules: a wordform becomes a character-tape token string, or an answer that needs no screen.
+
+use pg_cascade::screen::{Screen, ScreenReason, Screened};
+use serde::Serialize;
+
+use super::{Answerer, ScreenSession};
+
+/// The `reason` of a `no` for a wordform the grammar's character table cannot segment, the parser's invalid shape.
+const SHAPE_INVALID: &str = "shape.invalid";
+
+/// One wordform's outcome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum Verdict {
+    Yes,
+    No,
+    Undecided,
+}
+
+impl Verdict {
+    pub fn label(self) -> &'static str {
+        match self {
+            Verdict::Yes => "yes",
+            Verdict::No => "no",
+            Verdict::Undecided => "undecided",
+        }
+    }
+}
+
+/// A wordform on the cascade's character tape, or the answer it gets without a screen.
+pub(super) enum Tokenized {
+    Tokens(Vec<u32>),
+    /// The character table cannot segment it: the parser rejects it too.
+    InvalidShape,
+    /// A character is outside the cascade alphabet.
+    UnknownCharacter,
+    /// The grammar has no surface stratum.
+    NoLayers,
+}
+
+impl ScreenSession {
+    /// `None` when the session is refused: every wordform is then undecided with the refusal's code.
+    pub(super) fn tokenize(&self, wordform: &str) -> Option<Tokenized> {
+        let (Answerer::Screen(_), Some(analyzer)) = (&self.answerer, &self.analyzer) else {
+            return None;
+        };
+        let Some(surface) = self.grammar.strata.last() else {
+            return Some(Tokenized::NoLayers);
+        };
+        let table = &self.grammar.char_tables[surface.table.0 as usize];
+        let nfd = pg_grammar::nfd::nfd(wordform);
+        // The parser rejects a shape its character table cannot segment; the screen says so too.
+        if pg_grammar::segment::segment(table, &nfd).is_err() {
+            return Some(Tokenized::InvalidShape);
+        }
+        let ids = &analyzer.char_ids;
+        let tokens: Option<Vec<u32>> = nfd.chars().map(|c| ids.get(&c).copied()).collect();
+        Some(tokens.map_or(Tokenized::UnknownCharacter, Tokenized::Tokens))
+    }
+
+    /// The outcome of one wordform and the code that says why, for a wordform that is not `yes`.
+    pub(super) fn answer(
+        &self,
+        screen: Option<&mut Screen>,
+        wordform: &str,
+    ) -> (Verdict, Option<String>) {
+        let tokenized = self.tokenize(wordform);
+        match (&self.answerer, tokenized) {
+            (Answerer::Refused(code), _) => (Verdict::Undecided, Some(code.clone())),
+            (_, Some(Tokenized::NoLayers)) => (
+                Verdict::Undecided,
+                Some(ScreenReason::NoLayers.code().to_string()),
+            ),
+            (_, Some(Tokenized::InvalidShape)) => (Verdict::No, Some(SHAPE_INVALID.to_string())),
+            (_, Some(Tokenized::UnknownCharacter)) => (
+                Verdict::Undecided,
+                Some(ScreenReason::TokenOutsideAlphabet.code().to_string()),
+            ),
+            (Answerer::Screen(_), Some(Tokenized::Tokens(tokens))) => {
+                let screen = screen.expect("a screen answerer is run with its screen");
+                match screen.screen(&tokens) {
+                    Screened::Yes => (Verdict::Yes, None),
+                    Screened::No => (Verdict::No, None),
+                    Screened::Undecided(reason) => {
+                        (Verdict::Undecided, Some(reason.code().to_string()))
+                    }
+                }
+            }
+            (Answerer::Screen(_), None) => unreachable!("a screen always tokenizes"),
+        }
+    }
+}

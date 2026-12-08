@@ -903,7 +903,7 @@ function Get-ExampleFeaturePackages {
         }
     }
 }
-$script:ClippyGatedFeatures = @('pg-cli/foma-tools')
+$script:ClippyGatedFeatures = @('pg-cli/foma-tools', 'pg-ffi/screen', 'pg-wasm/screen')
 function Get-ClippyInvocation {
     <#
       .DESCRIPTION

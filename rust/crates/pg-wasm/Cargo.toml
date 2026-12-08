@@ -9,6 +9,10 @@ license.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+# The `screen` service op, for native tests of the browser adapter. Off by default: the wasm build never reaches `foma` (tests/wasm_excludes_compiler.rs).
+[features]
+screen = ["pg-service/screen"]
+
 [dependencies]
 pg-grammar.workspace = true
 pg-analyzer.workspace = true

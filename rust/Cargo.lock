@@ -1182,8 +1182,10 @@ name = "pg-service"
 version = "0.39.23"
 dependencies = [
  "pg-analyzer",
+ "pg-cascade",
  "pg-conformance-fixtures",
  "pg-featstruct",
+ "pg-foma",
  "pg-fst",
  "pg-fwdata",
  "pg-grammar",

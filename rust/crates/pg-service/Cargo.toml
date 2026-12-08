@@ -13,15 +13,19 @@ path = "tests/harnesses/all.rs"
 [[example]]
 name = "gen_schema"
 path = "examples/gen_schema.rs"
-required-features = ["schema"]
+required-features = ["schema", "screen"]
 
 [features]
 # The JSON Schema of the contract (`docs/formats/pangloss-service.schema.json`). Off for the wasm build, which carries no derive code for it.
 schema = ["dep:schemars"]
+# The `screen` op: the FST-only yes/no/undecided answer, which needs the cascade builder and so `foma`. Off for the wasm build; hosts that want it turn it on.
+screen = ["dep:pg-foma", "dep:pg-cascade"]
 
 [dependencies]
 pg-analyzer.workspace = true
 pg-featstruct.workspace = true
+pg-foma = { workspace = true, optional = true }
+pg-cascade = { workspace = true, optional = true }
 pg-fst.workspace = true
 pg-grammar.workspace = true
 pg-parse.workspace = true
@@ -35,7 +39,7 @@ unicode-normalization.workspace = true
 schemars = { workspace = true, optional = true }
 
 [dev-dependencies]
-# The tests read the schema, so they build the crate with its `schema` feature on.
+# The tests read the schema, so they build the crate with its `schema` feature on. `screen` stays off here: a dev-dependency feature would put `pg-foma` in the wasm32 graph the dependency tests read.
 pg-service = { path = ".", features = ["schema"] }
 # The moved trace-details tests read FieldWorks fixtures and the conformance suite.
 pg-fwdata.workspace = true

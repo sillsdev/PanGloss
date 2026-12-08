@@ -114,3 +114,18 @@ fn serve_has_the_identity_parse_and_caps_the_session_gives_the_same_grammar() {
         serde_json::to_value(&expected).unwrap()
     );
 }
+
+#[cfg(feature = "foma-tools")]
+#[test]
+fn a_foma_tools_serve_lists_the_screen_op_so_its_transcripts_are_replayed() {
+    use transcript::Adapter;
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-parse/tests/data/trace-family.xml");
+    let mut serve = Serve::start(&path.to_string_lossy());
+    let ready: serde_json::Value = serde_json::from_str(&serve.ready()).unwrap();
+    assert!(ready["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c == "screen"));
+}

@@ -73,18 +73,19 @@ fn ready_names_the_contract_the_engine_and_what_it_answers() {
             ready["engine"],
             json!({"version": env!("CARGO_PKG_VERSION"), "build": pg_service::ENGINE_BUILD})
         );
-        assert_eq!(
-            ready["capabilities"],
-            json!([
-                "parse",
-                "generate",
-                "inventory",
-                "match",
-                "effects",
-                "segment",
-                "cancel"
-            ])
-        );
+        let mut capabilities = vec![
+            "parse",
+            "generate",
+            "inventory",
+            "match",
+            "effects",
+            "segment",
+            "cancel",
+        ];
+        if cfg!(feature = "screen") {
+            capabilities.push("screen");
+        }
+        assert_eq!(ready["capabilities"], json!(capabilities));
         assert_eq!(
             ready["limits"],
             json!({"workSteps": 5_000_000, "memMib": 100})

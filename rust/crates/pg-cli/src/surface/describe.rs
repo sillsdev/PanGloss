@@ -178,14 +178,22 @@ pub(super) fn interfaces() -> InterfacesDescribe {
             expect_guid_choices: true,
             kinds: pg_parse::why_not::FailureKind::answered(),
         },
-        serve_ops: serde_json::json!({
-            "parse": pg_service::ops::parse::describe(),
-            "generate": pg_service::ops::generate::describe(),
-            "effects": pg_service::ops::effects::describe(),
-            "inventory": pg_service::ops::inventory::describe(),
-            "match": pg_service::ops::match_::describe(),
-            "segment": pg_service::ops::segment::describe(),
-        }),
+        serve_ops: {
+            #[cfg_attr(not(feature = "foma-tools"), allow(unused_mut))]
+            let mut ops = serde_json::json!({
+                "parse": pg_service::ops::parse::describe(),
+                "generate": pg_service::ops::generate::describe(),
+                "effects": pg_service::ops::effects::describe(),
+                "inventory": pg_service::ops::inventory::describe(),
+                "match": pg_service::ops::match_::describe(),
+                "segment": pg_service::ops::segment::describe(),
+            });
+            #[cfg(feature = "foma-tools")]
+            {
+                ops["screen"] = pg_service::ops::screen::describe();
+            }
+            ops
+        },
         error: serde_json::json!({
             "schema": "pangloss.error",
             "schemaVersion": crate::cli_error::SCHEMA_VERSION,

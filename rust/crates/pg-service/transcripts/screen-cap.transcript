@@ -1,0 +1,8 @@
+# project: tests/data/screen-no-guess.fwdata
+# a word that exhausts the step budget is undecided with a reason, never a guessed yes or no.
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","writingSystems":"$any","capabilities":"$any"}
+
+# requires: screen
+> {"id":"1","op":"screen","words":["$repeat(ta,2000)"]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"screen","build":{"status":"built"},"counts":{"yes":0,"no":0,"undecided":1},"rows":[{"type":"screen-row","index":0,"wordform":"$any","outcome":"undecided","reason":"budget.screen-steps"}],"screen":"$any"}
+# end

@@ -13,7 +13,7 @@ schema=docs/formats/pangloss-service.schema.json
 types=packages/service-types/index.d.ts
 
 if [ "${1:-}" != "--check" ]; then
-  (cd rust && cargo run --locked -q -p pg-service --example gen_schema --features pg-service/schema) >"$schema"
+  (cd rust && cargo run --locked -q -p pg-service --example gen_schema --features pg-service/schema,pg-service/screen) >"$schema"
 fi
 
 (cd packages/service-types && npm ci --silent --no-audit --no-fund)

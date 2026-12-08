@@ -32,7 +32,7 @@ void hc_buf_free(HcResultBuf *buf);
  * may be freed before the service; do not free a service while a call on it is in flight. Calls from many threads on one service are fine.
  * To stop a call, send {"op":"cancel","target":<its id>} from another thread; it is answered at once and the target returns stopReason "cancelled".
  * hc_service_open writes the UTF-8 `ready` JSON record to `ready` (free it with hc_buf_free; may be NULL);
- * read `capabilities` and `schemaVersion` from it. hc_service_call takes one request JSON object (the same
+ * read `capabilities` and `schemaVersion` from it (the `screen` op is listed only by a library built with the `screen` feature). hc_service_call takes one request JSON object (the same
  * object `pangloss serve` reads per line, see docs/formats/service-protocol.md) and writes one response JSON
  * object to `out`. A refusal or failure of the request is a response ("type":"error") returned with HC_OK; a
  * nonzero code means the call itself was unusable (HC_ERR_NULL_ARG, HC_ERR_UTF8, HC_ERR_PANIC) and `out` is empty. */
