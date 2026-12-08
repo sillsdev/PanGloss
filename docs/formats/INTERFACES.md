@@ -18,7 +18,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 |---|---|---|---|---|---|
 | `batch` | parse a word list to TSV, about 35 flags | 0.3.x | `pangloss.batch-tsv` 5 ([batch-tsv.md](batch-tsv.md)); main output `--out <path>` | M, L | stable |
 | `parse` | one word: trace, gloss, realize | 0.3.x | `pangloss.trace-details` 7, `pangloss.trace` 1 (`--json`) | M | stable |
-| `serve` | resident parser, JSONL on stdin and stdout | 0.3.1 | `pangloss.serve` 4, JSONL ([serve-protocol.md](serve-protocol.md)) | M | stable |
+| `serve` | resident parser, JSONL on stdin and stdout | 0.3.1 | `pangloss.serve` 4, JSONL ([serve-protocol.md](serve-protocol.md)) | M ; `ready` and every `result` carry `grammarId`, `configHash` (#910) | stable |
 | `import` | fwdata or fwbackup to snapshot | 0.3.0 | `pangloss.snapshot` 3; output `--out <path>` | M | stable |
 | `export-hc-xml` | snapshot to the HC XML the C# loader reads; refuses what XML cannot say | 0.35.7 | `pangloss.export-hc-xml` 1 ([export-hc-xml.md](export-hc-xml.md)) | D, L | experimental |
 | `facts` | snapshot to facts.sqlite | 0.7.0 | `pangloss.facts-result` 1; facts.sqlite 10, context 1, `pangloss.batch-stats-manifest` 3 | M | stable |

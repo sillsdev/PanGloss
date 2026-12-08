@@ -38,7 +38,14 @@ After loading and compiling, one line:
 - `writingSystems`: the first 16 hex digits of the digest of the writing-system tags and the default vernacular writing system's exemplar characters (the sibling `WritingSystemStore/*.ldml` the import reads). `none` for HC XML.
 - `engineBuild`: the engine release and the first 12 digits of its source revision, `0.39.18+0123456789ab` (the whole build text when it has no revision).
 
-`configHash` is 16 hex digits of the hash of the effective options that change an answer: `limits` (`--work-cap`, `--word-timeout-ms`, `--word-mem-cap-mib`), guess roots (`--guess`, else the grammar's setting) and redundant-deletion pruning. Per-request fields change what an answer shows, not what it is, and are not in it. The ids are opaque: compare for equality only.
+`configHash` is 16 hex digits of the hash of the effective options that change an answer: `limits` (`--work-cap`, `--word-timeout-ms`, `--word-mem-cap-mib`), guess roots (`--guess`, else the grammar's setting) and redundant-deletion pruning. Per-request fields change what an answer shows, not what it is, and are not in it. The ids are opaque: compare for equality only. The id is the identity of the grammar and engine, not of one answer:
+
+- Do not cache a result that is not an answer under it: a `status` of `CAP`, `MEMCAP`, `TIMEOUT` or `SKIPPED`, or `complete:false`. `--word-timeout-ms` is wall-clock, so the same id can time out on a slower machine.
+- Do not cache across builds whose `engineBuild` ends in `+unknown`: a build with no git revision (a source tarball or vendored build) cannot tell its builds apart. Release builds always carry their revision.
+- A tree with uncommitted edits shares its `HEAD` revision, so a development build is not a cache key.
+- `grammarId` excludes added roots (a future lexicon op will have its own hash) and the developer environment switches (`HC_RSL`, `HC_ALT_YIELD`), which are not a contract.
+- `writingSystems` is a diagnostic part: it is a projection of the data `semantic` already hashes, so it never changes alone.
+- Stability: stable, additive within `schemaVersion` 4.
 
 `diagnostics` is required and is an array of the `GrammarHealthDiagnostic` records that `pangloss grammar-health` (`pangloss.grammar-health` 6) lists for import and compile warnings, in load order: `level`, `code`, `description`, `subjects` and the rest of that record. It includes a boundary marker or phoneme skipped for a duplicate representation (`grammar.boundary.nfd-collision`, `grammar.phoneme.nfd-collision`). A grammar that loads clean has `"diagnostics":[]`. The substrate findings (inferred segments and boundaries, unresolved and ambiguous uses) are not in it yet.
 

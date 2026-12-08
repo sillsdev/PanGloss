@@ -172,6 +172,17 @@ fn ready_and_every_result_carry_the_identity_in_its_documented_shape() {
     assert_eq!(answer["grammarId"], grammar_id);
     assert_eq!(answer["configHash"], config_hash);
     assert_eq!(ready["schemaVersion"], 4);
+    // The engine build in the id is the one `ready.engine` reports, shortened.
+    let engine_build = ready["engine"]["build"].as_str().unwrap();
+    let revision = engine_build.split_once('+').unwrap().1;
+    assert_eq!(
+        build,
+        format!(
+            "{}+{}",
+            ready["engine"]["version"].as_str().unwrap(),
+            &revision[..revision.len().min(12)]
+        )
+    );
 }
 
 #[test]
@@ -265,6 +276,7 @@ fn different_options_give_a_new_config_hash_and_the_same_grammar_id() {
         vec!["--word-timeout-ms", "5000"],
         vec!["--word-mem-cap-mib", "50"],
         vec!["--guess=false"],
+        vec!["--remove-redundant-deletion-unapplications=false"],
     ] {
         let (other, answer) = serve_snapshot(&g, &flags);
         assert_eq!(id(&base), id(&other), "{flags:?}");
