@@ -6,15 +6,15 @@ use std::io::{self, BufWriter, Write};
 use std::path::Path;
 use std::time::Instant;
 
+use pg_cascade::layer::{ReduceCaps, ScreenLayers};
+use pg_cascade::screen::{Screen, ScreenCaps, ScreenReason, Screened};
+use pg_cascade::BuildMeter;
+use pg_cascade::CascadeLayers;
+use pg_cascade::NfaLayer;
+use pg_cascade::{with_query_screen, MarkSpec, QueryAnswer, QueryCaps};
 use pg_foma::cascade_intersect::query::{resolve, MemberStatus, QuerySpec, ResolvedQuery};
 use pg_foma::cascade_intersect::{build_cascade, head_class, BuildError};
 use pg_foma::env_witness::WitnessIndex;
-use pg_foma_runtime::cascade::analyzer::CascadeAnalyzer;
-use pg_foma_runtime::cascade::layer::{ReduceCaps, ScreenLayers};
-use pg_foma_runtime::cascade::screen::{Screen, ScreenCaps, ScreenReason, Screened};
-use pg_foma_runtime::cascade::BuildMeter;
-use pg_foma_runtime::cascade::NfaLayer;
-use pg_foma_runtime::cascade::{with_query_screen, MarkSpec, QueryAnswer, QueryCaps};
 use pg_grammar::model::Grammar;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -51,16 +51,16 @@ fn apply_guess_flag(grammar: &mut Grammar, flag: Option<bool>) -> Value {
     })
 }
 
-/// The cascade analyzer for `grammar`, or the refusal that stands in for it. A guess-roots grammar is refused before the cascade is built, since the build would be discarded.
+/// The cascade layers for `grammar`, or the refusal that stands in for it. A guess-roots grammar is refused before the cascade is built, since the build would be discarded.
 fn analyzer_or_refusal(
     grammar: &Grammar,
     meter: &mut BuildMeter,
-) -> (Option<CascadeAnalyzer>, Option<(String, String)>) {
+) -> (Option<CascadeLayers>, Option<(String, String)>) {
     if let Some(refusal) = guess_roots_refusal(grammar) {
         return (None, Some(refusal));
     }
     match build_cascade(grammar, false, meter) {
-        Ok((layers, _)) => (Some(CascadeAnalyzer::new(layers)), None),
+        Ok((layers, _)) => (Some(layers), None),
         Err(error) => (None, Some(refusal_of(&error))),
     }
 }
@@ -228,7 +228,7 @@ impl Tally {
 enum Answerer<'a> {
     Screen {
         grammar: &'a Grammar,
-        analyzer: &'a CascadeAnalyzer,
+        analyzer: &'a CascadeLayers,
         screen: Box<Screen>,
     },
     Refused(String),
@@ -262,7 +262,7 @@ impl Answerer<'_> {
         if pg_grammar::segment::segment(table, &nfd).is_err() {
             return Some(Tokenized::InvalidShape);
         }
-        let ids = &analyzer.layers().char_ids;
+        let ids = &analyzer.char_ids;
         let tokens: Option<Vec<u32>> = nfd.chars().map(|c| ids.get(&c).copied()).collect();
         Some(tokens.map_or(Tokenized::UnknownCharacter, Tokenized::Tokens))
     }
@@ -299,7 +299,7 @@ fn run_queries(
     specs: &[QuerySpec],
     resolved: Vec<ResolvedQuery>,
     answerer: &mut Answerer<'_>,
-    built: Option<(&CascadeAnalyzer, &ScreenLayers<'_>)>,
+    built: Option<(&CascadeLayers, &ScreenLayers<'_>)>,
     entries: &[Entry],
     reasons: &mut Reasons,
     max_cell_bytes: u64,
@@ -425,7 +425,7 @@ fn run_queries(
                 .any(|n| *n)
             {
                 // A compound-rule query runs its compounding rules on a stack whose `Lex` holds only the roots that can head them (#832).
-                let full = &analyzer.layers().layers;
+                let full = &analyzer.layers;
                 let restricted = query
                     .head
                     .as_ref()
@@ -639,7 +639,7 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
     // the screen reads each layer determinised, trimmed and minimised once, not the raw NFAs (#669)
     let reduced = analyzer
         .as_ref()
-        .map(|a| a.layers().screen_layers(ReduceCaps::default()));
+        .map(|a| a.screen_layers(ReduceCaps::default()));
     let refs = reduced.as_ref().map(|r| r.refs());
     let mut answerer = match (&analyzer, &refs, &refusal) {
         (_, _, Some((code, _))) => Answerer::Refused(code.clone()),
@@ -658,7 +658,7 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
     };
     let phonology = analyzer
         .as_ref()
-        .map_or(&[][..], |a| a.layers().phonology.as_slice());
+        .map_or(&[][..], |a| a.phonology.as_slice());
     let resolved: Vec<ResolvedQuery> = specs
         .iter()
         .map(|spec| resolve(&grammar, phonology, spec))
@@ -1011,7 +1011,7 @@ mod tests {
         let (analyzer, refusal) = analyzer_or_refusal(&g, &mut meter);
         assert!(refusal.is_none(), "{refusal:?}");
         let analyzer = analyzer.unwrap();
-        let reduced = analyzer.layers().screen_layers(ReduceCaps::default());
+        let reduced = analyzer.screen_layers(ReduceCaps::default());
         let refs = reduced.refs();
         let g = std::sync::Arc::new(g);
         let mut answerer = Answerer::Screen {
@@ -1050,7 +1050,7 @@ mod tests {
         let mut meter = BuildMeter::default_limits();
         let (analyzer, _) = analyzer_or_refusal(&g, &mut meter);
         let analyzer = analyzer.expect("the grammar builds");
-        let reduced = analyzer.layers().screen_layers(ReduceCaps::default());
+        let reduced = analyzer.screen_layers(ReduceCaps::default());
         let refs = reduced.refs();
         let screen = Screen::new(&refs, ScreenCaps::default());
         let mut answerer = Answerer::Screen {
@@ -1069,7 +1069,7 @@ mod tests {
         let specs = vec![spec("a"), spec("b")];
         let resolved: Vec<ResolvedQuery> = specs
             .iter()
-            .map(|s| resolve(&g, &analyzer.layers().phonology, s))
+            .map(|s| resolve(&g, &analyzer.phonology, s))
             .collect();
         let entries: Vec<Entry> = ["kat", "tak"]
             .iter()

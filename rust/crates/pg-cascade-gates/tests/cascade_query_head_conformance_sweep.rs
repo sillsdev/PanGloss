@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use pg_foma::cascade_intersect::query::{resolve, QueryObject, QuerySpec};
-use pg_foma::cascade_intersect::{build_cascade, check_all, head_class};
-use pg_foma_runtime::cascade::{
+use pg_cascade::{
     with_query_screen, BuildMeter, MarkSpec, NfaLayer, QueryAnswer, QueryCaps, Token,
 };
+use pg_foma::cascade_intersect::query::{resolve, QueryObject, QuerySpec};
+use pg_foma::cascade_intersect::{build_cascade, check_all, head_class};
 use pg_grammar::model::{Grammar, MorphRuleDef};
 use pg_parse::ParseOptions;
 use serde_json::{json, Value};

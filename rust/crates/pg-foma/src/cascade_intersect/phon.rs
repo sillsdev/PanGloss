@@ -17,8 +17,8 @@ use std::collections::BTreeSet;
 
 use foma::options::FomaOptions;
 use foma::types::{Fsm, EPSILON, IDENTITY, UNKNOWN};
-use pg_foma_runtime::cascade::layer::{Layer, LayerScratch};
-use pg_foma_runtime::cascade::{
+use pg_cascade::layer::{Layer, LayerScratch};
+use pg_cascade::{
     BuildMeter, BuildRefused, BuildStop, Input, NfaBuilder, NfaLayer, Output, TokenSet,
 };
 use pg_grammar::model::{

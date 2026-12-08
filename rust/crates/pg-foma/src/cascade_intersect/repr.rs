@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use pg_foma_runtime::cascade::{BuildMeter, BuildRefused, Input, NfaBuilder, NfaLayer, Output};
+use pg_cascade::{BuildMeter, BuildRefused, Input, NfaBuilder, NfaLayer, Output};
 
 use super::spell::Spelling;
 

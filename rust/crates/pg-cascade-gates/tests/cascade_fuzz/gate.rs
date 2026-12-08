@@ -319,7 +319,7 @@ pub fn run<C: Candidate>(
                 continue;
             }
         };
-        let replay = format!("replay: CASCADE_FUZZ_REPLAY={seed} cargo test -p pg-foma-backend --test backend -- cascade_fuzz_gate --nocapture");
+        let replay = format!("replay: CASCADE_FUZZ_REPLAY={seed} cargo test -p pg-cascade-gates --test cascade -- cascade_fuzz_gate --nocapture");
         if let Some(refusal) = generated.refusal {
             *report.loaded_refused.entry(refusal).or_default() += 1;
             match candidate.admission() {

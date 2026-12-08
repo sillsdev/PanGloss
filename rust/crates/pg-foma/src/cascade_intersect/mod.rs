@@ -4,7 +4,7 @@
 //! (prefixes, suffixes, circumfix halves, null allomorphs, boundaries), templates of such rules,
 //! realizational rules, block compounding ([`compound`]), one character table. Every other construct is refused by name, never
 //! guessed (see [`refusal`]). The layers are `Lex | zone per stratum | Repr`; nothing here calls
-//! foma, and every table is built under a [`BuildMeter`](pg_foma_runtime::cascade::BuildMeter).
+//! foma, and every table is built under a [`BuildMeter`](pg_cascade::BuildMeter).
 
 pub mod build;
 pub mod compound;

@@ -9,10 +9,10 @@ use cascade_fuzz::gate::{run, Admission, Candidate, GateConfig, Report};
 use cascade_fuzz::gen::Generated;
 use cascade_fuzz::hc::{self, Outcome, ReadoutMode, Status};
 use cascade_fuzz::parts::{self, Floors};
+use pg_cascade::BuildMeter;
 use pg_foma::cascade_intersect::{build_cascade, check_all, Accounting};
 use pg_foma::differential::multiset;
-use pg_foma_runtime::cascade::analyzer::{CascadeAnalyzer, CascadeStatus};
-use pg_foma_runtime::cascade::BuildMeter;
+use pg_foma_runtime::cascade_analyzer::{CascadeAnalyzer, CascadeStatus};
 use pg_foma_runtime::pin_confirm::{confirm_pin_groups, PinGroup};
 use pg_grammar::model::{Grammar, LexEntryId, MRuleId};
 use pg_parse::Morpher;
@@ -707,7 +707,7 @@ fn a_circumfix_is_found_only_with_both_halves_in_a_chain_and_a_pool() {
 
 #[test]
 fn every_tag_lex_and_the_zones_emit_decodes_to_the_kind_it_was_built_as() {
-    use pg_foma_runtime::cascade::{Layer, LayerScratch, TagKind};
+    use pg_cascade::{Layer, LayerScratch, TagKind};
     let strata = [
         linear(
             vec![rule(&[("", "s"), ("", "")], 1), rule(&[("k", "")], 1)],
@@ -750,7 +750,7 @@ fn every_tag_lex_and_the_zones_emit_decodes_to_the_kind_it_was_built_as() {
 
 #[test]
 fn a_zone_drops_a_boundary_token_it_reads_and_spelling_gives_an_unspellable_row_an_epsilon() {
-    use pg_foma_runtime::cascade::{Layer, LayerScratch};
+    use pg_cascade::{Layer, LayerScratch};
     let mut meter = BuildMeter::default_limits();
     let zone = pg_foma::cascade_intersect::zone::build_zone(
         "z",

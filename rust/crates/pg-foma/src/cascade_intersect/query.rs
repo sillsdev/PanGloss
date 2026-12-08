@@ -10,8 +10,8 @@
 pub mod env_gate;
 mod follow;
 
-use pg_foma_runtime::cascade::analyzer::PhonologyLayer;
-use pg_foma_runtime::cascade::{MarkSpec, Tag};
+use pg_cascade::PhonologyLayer;
+use pg_cascade::{MarkSpec, Tag};
 use pg_grammar::model::{Grammar, MorphRuleDef, PhonRuleDef};
 use pg_snapshot::FwClass;
 

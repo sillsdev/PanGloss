@@ -28,7 +28,7 @@ use crate::cascade_intersect::build::private_row_forms;
 use crate::cascade_intersect::phon;
 use crate::cascade_intersect::spell::spell_table;
 use crate::lower::JointClosure;
-use pg_foma_runtime::cascade::BuildMeter;
+use pg_cascade::BuildMeter;
 
 /// A planted unsoundness, so a gate can prove it notices. Production code uses `None`.
 #[doc(hidden)]

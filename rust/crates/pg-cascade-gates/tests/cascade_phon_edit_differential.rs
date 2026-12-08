@@ -8,12 +8,12 @@ use cascade_fuzz::alphabet::Alphabet;
 use cascade_fuzz::features::Feature;
 use cascade_fuzz::gen::{generate, AlphabetKind, Generated, Plan};
 use cascade_fuzz::hc;
+use pg_cascade::layer::MarkFault;
+use pg_cascade::query::with_query_screen_fault;
+use pg_cascade::CascadeLayers;
+use pg_cascade::{BuildMeter, QueryAnswer, QueryCaps, Token};
 use pg_foma::cascade_intersect::query::{resolve, QueryObject, QuerySpec};
 use pg_foma::cascade_intersect::{build_cascade, check_all};
-use pg_foma_runtime::cascade::analyzer::CascadeLayers;
-use pg_foma_runtime::cascade::layer::MarkFault;
-use pg_foma_runtime::cascade::query::with_query_screen_fault;
-use pg_foma_runtime::cascade::{BuildMeter, QueryAnswer, QueryCaps, Token};
 use pg_grammar::model::{Grammar, PhonRuleDef, RewriteMode, RewriteRuleDef};
 
 /// What builds a grammar from its XML.

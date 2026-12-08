@@ -20,7 +20,7 @@
 
 use std::collections::BTreeSet;
 
-use pg_foma_runtime::cascade::{
+use pg_cascade::{
     BuildMeter, BuildRefused, BuildStop, Input, NfaBuilder, NfaLayer, Output, Tag, TokenSet,
 };
 use pg_grammar::model::{

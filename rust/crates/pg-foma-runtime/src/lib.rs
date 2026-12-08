@@ -4,7 +4,7 @@
 pub mod analyzer;
 #[cfg(feature = "old-fst")]
 pub mod candidate_filter;
-pub mod cascade;
+pub mod cascade_analyzer;
 pub mod compose_budget;
 #[cfg(feature = "old-fst")]
 pub mod composite;

@@ -16,9 +16,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use pg_foma_runtime::cascade::{
-    BuildMeter, BuildRefused, Input, NfaBuilder, NfaLayer, Output, Tag, TokenSet,
-};
+use pg_cascade::{BuildMeter, BuildRefused, Input, NfaBuilder, NfaLayer, Output, Tag, TokenSet};
 use pg_grammar::model::MRuleId;
 
 use super::recipe::{In, Machine, Out};

@@ -1,15 +1,19 @@
-//! The cascade backend's layer interface and lazy product (fst-2 lane, plan section 3 and S.3 to S.5, S.8).
+//! The live cascade runtime: layers, the lazy product, the screen and the query screen (ADR 0017).
 //!
-//! Additive and self-contained: it uses no foma determinise, minimise or compose and touches no
-//! existing module. The read-out ([`readout`]) consumes the product's [`TrimmedGraph`] directly.
+//! This crate is the half of the cascade that runs. It must not depend on the build half
+//! (`pg-foma`, `pg-foma-runtime`) or on the quarantined proposer; `tests/dependency_graph.rs`
+//! enforces that, and that the crate builds for wasm32. The read-out ([`readout`]) consumes the
+//! product's [`TrimmedGraph`] directly.
 
-pub mod analyzer;
+#![forbid(unsafe_code)]
+
 pub mod budget;
 pub mod layer;
 pub mod product;
 pub mod query;
 pub mod readout;
 pub mod screen;
+pub mod stack;
 pub mod trim;
 
 pub use budget::{BuildMeter, BuildRefused, BuildStop, CascadeStop, PrepassBudget, WordBudget};
@@ -23,6 +27,7 @@ pub use product::{
     Request,
 };
 pub use query::{with_query_screen, MarkSpec, QueryAnswer, QueryCaps, QueryReason, QueryScreen};
+pub use stack::{CascadeLayers, PhonologyLayer};
 pub use trim::{GraphArc, TrimmedGraph};
 
 #[cfg(test)]

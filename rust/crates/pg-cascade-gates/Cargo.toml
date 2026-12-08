@@ -1,0 +1,32 @@
+[package]
+name = "pg-cascade-gates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+# Gate tests of the live cascade. They build layers with `pg-foma`, run them with `pg-cascade` and confirm
+# against HermitCrab, so they sit next to the runtime crate instead of inside it: `pg-cascade` must not
+# depend on the build half.
+[dev-dependencies]
+pg-cascade.workspace = true
+pg-conformance-fixtures.workspace = true
+pg-featstruct.workspace = true
+pg-grammar-gen = { workspace = true, features = ["oracle"] }
+foma = "=0.5.2"
+pg-foma.workspace = true
+pg-foma-runtime.workspace = true
+pg-grammar.workspace = true
+pg-parse.workspace = true
+pg-rules.workspace = true
+pg-shape.workspace = true
+serde_json.workspace = true
+
+[[test]]
+name = "cascade"
+path = "tests/harnesses/cascade.rs"
+
+[lints]
+workspace = true

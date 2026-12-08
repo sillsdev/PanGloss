@@ -3,12 +3,12 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
+use pg_cascade::product::{Outcome, Product, ProductScratch, Request};
+use pg_cascade::readout::{self, ReadoutBudget, ReadoutMode};
+use pg_cascade::screen::{Screen, ScreenCaps, Screened};
+use pg_cascade::{BuildMeter, ReduceCaps, Reduction};
 use pg_foma::cascade_intersect::build_cascade;
-use pg_foma_runtime::cascade::analyzer::CascadeAnalyzer;
-use pg_foma_runtime::cascade::product::{Outcome, Product, ProductScratch, Request};
-use pg_foma_runtime::cascade::readout::{self, ReadoutBudget, ReadoutMode};
-use pg_foma_runtime::cascade::screen::{Screen, ScreenCaps, Screened};
-use pg_foma_runtime::cascade::{BuildMeter, ReduceCaps, Reduction};
+use pg_foma_runtime::cascade_analyzer::CascadeAnalyzer;
 use pg_foma_runtime::pin_confirm::{confirm_pin_groups, PinGroup};
 use pg_grammar::model::Grammar;
 use pg_parse::{AnalysisIdentity, Morpher, ParseOptions, WordAnalysis};
@@ -87,9 +87,7 @@ fn screen_word(
         .collect();
     match tokens {
         Some(t) => screen.screen(&t),
-        None => Screened::Undecided(
-            pg_foma_runtime::cascade::screen::ScreenReason::TokenOutsideAlphabet,
-        ),
+        None => Screened::Undecided(pg_cascade::screen::ScreenReason::TokenOutsideAlphabet),
     }
 }
 

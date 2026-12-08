@@ -801,19 +801,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "pg-cascade"
+version = "0.39.22"
+dependencies = [
+ "pg-grammar",
+ "rustc-hash",
+ "serde_json",
+]
+
+[[package]]
+name = "pg-cascade-gates"
+version = "0.39.22"
+dependencies = [
+ "foma",
+ "pg-cascade",
+ "pg-conformance-fixtures",
+ "pg-featstruct",
+ "pg-foma",
+ "pg-foma-runtime",
+ "pg-grammar",
+ "pg-grammar-gen",
+ "pg-parse",
+ "pg-rules",
+ "pg-shape",
+ "serde_json",
+]
+
+[[package]]
 name = "pg-cli"
 version = "0.39.22"
 dependencies = [
  "mimalloc",
  "pg-analyzer",
  "pg-assess",
+ "pg-cascade",
  "pg-conformance-fixtures",
  "pg-cost",
  "pg-facts",
  "pg-featstruct",
  "pg-foma",
  "pg-foma-backend",
- "pg-foma-runtime",
  "pg-fst",
  "pg-fwdata",
  "pg-grammar",
@@ -919,6 +946,7 @@ version = "0.39.22"
 dependencies = [
  "foma",
  "getrandom 0.3.4",
+ "pg-cascade",
  "pg-conformance-fixtures",
  "pg-cost",
  "pg-featstruct",
@@ -975,6 +1003,7 @@ name = "pg-foma-runtime"
 version = "0.39.22"
 dependencies = [
  "foma",
+ "pg-cascade",
  "pg-featstruct",
  "pg-foma-runtime",
  "pg-grammar",
