@@ -1,0 +1,21 @@
+# Vern acceptance transcript, replayed against the trace-family grammar (rust/crates/pg-parse/tests/data/trace-family.xml).
+# precedence: unsupported_version, then unknown_op, then bad_request (id, mistyped schemaVersion, fields).
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","limits":"$any","capabilities":"$any"}
+
+# a too-new schemaVersion wins over an unknown op and an unknown field
+> {"id":"1","op":"frob","wrod":1,"schemaVersion":5}
+< {"type":"error","id":"1","code":"unsupported_version","message":"$any"}
+
+# an unknown op wins over an unknown field and a mistyped schemaVersion
+> {"id":"2","op":"frob","wrod":1,"schemaVersion":"4"}
+< {"type":"error","id":"2","code":"unknown_op","message":"$any"}
+
+# a mistyped schemaVersion wins over a field error of a known op
+> {"id":"3","op":"parse","word":"","schemaVersion":"4"}
+< {"type":"error","id":"3","code":"bad_request","message":"\"schemaVersion\" must be a non-negative integer"}
+
+# the same holds for the moved ops
+> {"id":"4","op":"match","pattern":7,"schemaVersion":9}
+< {"type":"error","id":"4","code":"unsupported_version","message":"$any"}
+> {"id":"5","op":"effects","bogus":true,"schemaVersion":"x"}
+< {"type":"error","id":"5","code":"bad_request","message":"$any"}

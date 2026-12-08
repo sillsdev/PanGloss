@@ -10,6 +10,17 @@ pub trait Adapter {
     fn send(&mut self, line: &str) -> String;
 }
 
+/// The project a transcript names in its header, `# project: <path from the pg-service crate>`; `None` is the default grammar.
+pub fn project_of(text: &str) -> Option<&str> {
+    text.lines()
+        .map_while(|line| {
+            let line = line.trim();
+            (line.is_empty() || line.starts_with('#')).then_some(line)
+        })
+        .find_map(|line| line.strip_prefix("# project:"))
+        .map(str::trim)
+}
+
 /// Replays `text` against `adapter`. `Err` names the file line and both sides of the first mismatch.
 pub fn run_transcript(adapter: &mut dyn Adapter, name: &str, text: &str) -> Result<(), String> {
     let ready_line = adapter.ready();

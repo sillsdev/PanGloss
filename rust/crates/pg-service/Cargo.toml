@@ -20,6 +20,8 @@ required-features = ["schema"]
 schema = ["dep:schemars"]
 
 [dependencies]
+pg-featstruct.workspace = true
+pg-fst.workspace = true
 pg-grammar.workspace = true
 pg-parse.workspace = true
 pg-rules.workspace = true
@@ -36,6 +38,7 @@ pg-service = { path = ".", features = ["schema"] }
 # The moved trace-details tests read FieldWorks fixtures and the conformance suite.
 pg-fwdata.workspace = true
 pg-conformance-fixtures.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

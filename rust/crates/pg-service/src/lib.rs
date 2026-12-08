@@ -19,8 +19,8 @@ pub mod session;
 pub mod trace_render;
 
 pub use envelope::{
-    Answer, AnswerBody, Bye, CallCtx, CancelToken, ErrorBody, ErrorCode, Limits, Op, Request,
-    Response, SCHEMA, SCHEMA_VERSION,
+    Answer, AnswerBody, Bye, CallCtx, CancelToken, ErrorBody, ErrorCode, Limits, Op, OpRequest,
+    Request, Response, SCHEMA, SCHEMA_VERSION,
 };
 pub use session::{Engine, LoadInfo, LoadTiming, Ready, Session};
 
@@ -30,14 +30,19 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 /// panic in an op is caught once, here, and becomes an `internal` error.
 pub fn handle(session: &Session<'_>, request: Request, ctx: &CallCtx<'_>) -> Response {
     let id = request.id;
+    let panicked = request.op.panic_message();
     let outcome = catch_unwind(AssertUnwindSafe(|| match request.op {
         Op::Parse(parse) => ops::parse::run(session, parse, ctx).map(AnswerBody::Parse),
+        Op::Generate(generate) => ops::generate::run(session, &generate).map(AnswerBody::Generate),
+        Op::Inventory(inventory) => {
+            ops::inventory::run(session, &inventory).map(AnswerBody::Inventory)
+        }
+        Op::Match(matching) => ops::match_::run(session, &matching).map(AnswerBody::Match),
+        Op::Effects(effects) => ops::effects::run(session, &effects).map(AnswerBody::Effects),
     }));
     match outcome {
         Ok(Ok(body)) => Response::Result(Answer { id, body }),
         Ok(Err(error)) => Response::Error(error.with_id(id)),
-        Err(_) => Response::Error(
-            ErrorBody::new(ErrorCode::Internal, "parser panicked; see stderr").with_id(id),
-        ),
+        Err(_) => Response::Error(ErrorBody::new(ErrorCode::Internal, panicked).with_id(id)),
     }
 }

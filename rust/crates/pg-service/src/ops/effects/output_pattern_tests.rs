@@ -48,15 +48,15 @@ fn attack_grammars() -> Vec<(String, Loader)> {
     vec![
         xml(
             "selfsim",
-            include_str!("../../tests/data/effects-output-selfsim.xml"),
+            include_str!("../../../tests/data/effects-output-selfsim.xml"),
         ),
         xml(
             "selfiter",
-            include_str!("../../tests/data/effects-output-selfiter.xml"),
+            include_str!("../../../tests/data/effects-output-selfiter.xml"),
         ),
         xml(
             "insertsim",
-            include_str!("../../tests/data/effects-output-insertsim.xml"),
+            include_str!("../../../tests/data/effects-output-insertsim.xml"),
         ),
     ]
 }
@@ -64,7 +64,7 @@ fn attack_grammars() -> Vec<(String, Loader)> {
 fn r2_grammars() -> Vec<(String, Loader)> {
     macro_rules! r2 {
         ($($n:literal),*) => {
-            vec![$(xml(concat!("r2-", $n), include_str!(concat!("../../tests/data/effects-output-r2-", $n, ".xml")))),*]
+            vec![$(xml(concat!("r2-", $n), include_str!(concat!("../../../tests/data/effects-output-r2-", $n, ".xml")))),*]
         };
     }
     r2!(
@@ -333,12 +333,7 @@ fn sweep(
                     if let Some(m) = text.boundary_marker.as_deref().or(marker.as_deref()) {
                         request["boundaryMarker"] = json!(m);
                     }
-                    let r = crate::serve_match::handle(
-                        &g,
-                        &morpher,
-                        &json!("m"),
-                        request.as_object().unwrap(),
-                    );
+                    let r = crate::ops::test_support_ask::ask(&g, &morpher, "match", &request);
                     if r["type"] != "result" {
                         misses.push(format!(
                             "{label} {}: match refused `{:?}`: {r}",
@@ -408,11 +403,11 @@ fn match_on_the_output_pattern_finds_every_edit_of_every_unflagged_subrule() {
     grammars.extend(attack_grammars());
     grammars.push(xml(
         "merge",
-        include_str!("../../tests/data/effects-output-merge.xml"),
+        include_str!("../../../tests/data/effects-output-merge.xml"),
     ));
     grammars.push(xml(
         "litbundle",
-        include_str!("../../tests/data/effects-output-litbundle.xml"),
+        include_str!("../../../tests/data/effects-output-litbundle.xml"),
     ));
     let real = sweep(grammars, &|t| t.output_match_pattern.clone(), &self_flagged);
     show("output pattern vs rule application", &real);
@@ -492,7 +487,7 @@ fn the_sweep_catches_the_input_pattern_as_the_output_pattern() {
 #[test]
 fn a_later_stratum_that_modifies_the_input_is_flagged_and_the_engine_changes_the_output() {
     let g = pg_grammar::load(include_str!(
-        "../../tests/data/effects-output-latermorph.xml"
+        "../../../tests/data/effects-output-latermorph.xml"
     ))
     .expect("loads");
     let def = &g.prules[0];
@@ -513,13 +508,11 @@ fn a_later_stratum_that_modifies_the_input_is_flagged_and_the_engine_changes_the
     );
     eprintln!("pattern {pattern}: root alone {plain:?}, with the later rule {modified:?}");
     let found = |word: &str| {
-        let r = crate::serve_match::handle(
+        let r = crate::ops::test_support_ask::ask(
             &g,
             &morpher,
-            &json!("m"),
-            json!({"pattern": pattern, "words": [word]})
-                .as_object()
-                .unwrap(),
+            "match",
+            &json!({"pattern": pattern, "words": [word]}),
         );
         !r["words"][0]["matches"].as_array().unwrap().is_empty()
     };
@@ -543,11 +536,11 @@ fn a_later_stratum_that_modifies_the_input_is_flagged_and_the_engine_changes_the
 fn merged_bundles_print_on_a_loaded_grammar() {
     for (xml_text, want) in [
         (
-            include_str!("../../tests/data/effects-output-merge.xml"),
+            include_str!("../../../tests/data/effects-output-merge.xml"),
             "[+back +round] / /i/ _",
         ),
         (
-            include_str!("../../tests/data/effects-output-litbundle.xml"),
+            include_str!("../../../tests/data/effects-output-litbundle.xml"),
             "[-back +round] / /i/ _",
         ),
     ] {
@@ -606,11 +599,11 @@ fn a_featureless_self_interacting_rule_is_flagged() {
     let one = || {
         vec![xml(
             "featureless",
-            include_str!("../../tests/data/effects-output-featureless.xml"),
+            include_str!("../../../tests/data/effects-output-featureless.xml"),
         )]
     };
     let g = pg_grammar::load(include_str!(
-        "../../tests/data/effects-output-featureless.xml"
+        "../../../tests/data/effects-output-featureless.xml"
     ))
     .expect("loads");
     assert!(g.phon_features.len() <= 1, "no authored features");
@@ -643,11 +636,11 @@ fn a_featureless_self_interacting_rule_is_flagged() {
 fn a_later_rule_alters_the_output_only_when_it_touches_its_segments() {
     for (text, altered) in [
         (
-            include_str!("../../tests/data/effects-output-later-unrelated.xml"),
+            include_str!("../../../tests/data/effects-output-later-unrelated.xml"),
             false,
         ),
         (
-            include_str!("../../tests/data/effects-output-later-touch.xml"),
+            include_str!("../../../tests/data/effects-output-later-touch.xml"),
             true,
         ),
     ] {

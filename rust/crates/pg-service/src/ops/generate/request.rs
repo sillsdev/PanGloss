@@ -12,12 +12,12 @@ use pg_snapshot::FwClass;
 use serde::Deserialize;
 
 /// Maximum request document size read from disk, including whitespace.
-pub(crate) const MAX_GENERATE_REQUEST_BYTES: usize = 64 * 1024;
+pub const MAX_GENERATE_REQUEST_BYTES: usize = 64 * 1024;
 /// Maximum number of selected morphemes, including the root.
-pub(crate) const MAX_GENERATE_REQUEST_MORPHEMES: usize = 64;
+pub const MAX_GENERATE_REQUEST_MORPHEMES: usize = 64;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum GenerateRequestError {
+pub enum GenerateRequestError {
     InvalidJson(String),
     RequestTooLarge {
         limit: usize,
@@ -214,23 +214,21 @@ impl<'de> serde::Deserialize<'de> for AuthoredMsaClass {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ValidatedMorphemeRef {
-    pub(crate) entry_guid: String,
-    pub(crate) msa_guid: String,
-    pub(crate) msa_class: FwClass,
+pub struct ValidatedMorphemeRef {
+    pub entry_guid: String,
+    pub msa_guid: String,
+    pub msa_class: FwClass,
     /// The MoForm GUID the request forces, when it gave one.
-    pub(crate) form_guid: Option<String>,
+    pub form_guid: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct ValidatedGenerateRequest {
-    pub(crate) root: ValidatedMorphemeRef,
-    pub(crate) morphemes: Vec<ValidatedMorphemeRef>,
+pub struct ValidatedGenerateRequest {
+    pub root: ValidatedMorphemeRef,
+    pub morphemes: Vec<ValidatedMorphemeRef>,
 }
 
-pub(crate) fn parse_request_json(
-    bytes: &[u8],
-) -> Result<ValidatedGenerateRequest, GenerateRequestError> {
+pub fn parse_request_json(bytes: &[u8]) -> Result<ValidatedGenerateRequest, GenerateRequestError> {
     if bytes.len() > MAX_GENERATE_REQUEST_BYTES {
         return Err(GenerateRequestError::RequestTooLarge {
             limit: MAX_GENERATE_REQUEST_BYTES,
@@ -266,7 +264,7 @@ pub(crate) fn parse_request_json(
 }
 
 /// One morpheme reference taken from a JSON value, validated as a request's own morphemes are; `path` names it in errors.
-pub(crate) fn morpheme_ref_from_value(
+pub fn morpheme_ref_from_value(
     value: &serde_json::Value,
     path: &str,
 ) -> Result<ValidatedMorphemeRef, GenerateRequestError> {
@@ -309,7 +307,7 @@ fn validate_morpheme_ref(
     })
 }
 
-pub(crate) fn is_canonical_guid(value: &str) -> bool {
+pub fn is_canonical_guid(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 36
         && bytes.iter().enumerate().all(|(index, byte)| match index {
@@ -318,7 +316,7 @@ pub(crate) fn is_canonical_guid(value: &str) -> bool {
         })
 }
 
-pub(crate) fn format_msa_class(class: FwClass) -> String {
+pub fn format_msa_class(class: FwClass) -> String {
     match class {
         FwClass::MoStemMsa => "MoStemMsa",
         FwClass::MoInflAffMsa => "MoInflAffMsa",
@@ -329,9 +327,7 @@ pub(crate) fn format_msa_class(class: FwClass) -> String {
     .into()
 }
 
-pub(crate) fn read_request_file(
-    path: &str,
-) -> Result<ValidatedGenerateRequest, GenerateRequestError> {
+pub fn read_request_file(path: &str) -> Result<ValidatedGenerateRequest, GenerateRequestError> {
     let mut file = File::open(path).map_err(|error| GenerateRequestError::RequestRead {
         path: path.into(),
         detail: error.to_string(),
@@ -348,10 +344,10 @@ pub(crate) fn read_request_file(
 }
 
 /// What a validated request resolves to: the root, the other morphemes in request order, and the allomorph filter any `formGuid` implies.
-pub(crate) struct ResolvedRequest {
-    pub(crate) root: pg_grammar::model::LexEntryId,
-    pub(crate) others: Vec<GenMorpheme>,
-    pub(crate) filter: AllomorphFilter,
+pub struct ResolvedRequest {
+    pub root: pg_grammar::model::LexEntryId,
+    pub others: Vec<GenMorpheme>,
+    pub filter: AllomorphFilter,
 }
 
 /// The allomorphs of `entry` whose compiled source carries `form_guid`; `UnknownForm` when none does.
@@ -387,7 +383,7 @@ fn allomorphs_of_form(
 }
 
 /// The compiled owners a validated request addresses, and the allomorph filter its `formGuid`s ask for.
-pub(crate) fn resolve_request(
+pub fn resolve_request(
     grammar: &Grammar,
     request: &ValidatedGenerateRequest,
 ) -> Result<ResolvedRequest, GenerateRequestError> {
@@ -438,7 +434,7 @@ pub(crate) fn resolve_request(
     })
 }
 
-pub(crate) fn generate_request_words(
+pub fn generate_request_words(
     grammar: &Grammar,
     request: &ValidatedGenerateRequest,
 ) -> Result<Vec<String>, GenerateRequestError> {
@@ -448,8 +444,8 @@ pub(crate) fn generate_request_words(
         filter,
     } = resolve_request(grammar, request)?;
 
-    let morpher = Morpher::new(grammar, crate::DEFAULT_GENERATION_WORK_CAP)
-        .with_generation_cap(crate::DEFAULT_GENERATION_WORK_CAP);
+    let morpher = Morpher::new(grammar, super::DEFAULT_GENERATION_WORK_CAP)
+        .with_generation_cap(super::DEFAULT_GENERATION_WORK_CAP);
     let outcome = morpher.generate_words_bounded_filtered(
         root,
         &others,
@@ -589,15 +585,5 @@ mod tests {
                 limit: MAX_GENERATE_REQUEST_MORPHEMES
             })
         );
-    }
-
-    #[test]
-    fn authored_generation_refusal_explains_xml_identity_recovery() {
-        let grammar = pg_grammar::load(crate::tests::MINI_GRAMMAR_XML)
-            .expect("committed HC XML unit fixture loads");
-        let request = parse_request_json(request("MoStemMsa").as_bytes()).expect("valid DTO");
-        let error = generate_request_words(&grammar, &request).unwrap_err();
-        assert_eq!(error, GenerateRequestError::AuthoredIdentityUnavailable);
-        assert!(error.to_string().contains("positional <MorphemeId>"));
     }
 }

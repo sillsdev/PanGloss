@@ -9,23 +9,64 @@ use pg_parse::source_identity::{stem_msas_of_entry, SourceIdentityError};
 use pg_snapshot::FwClass;
 use serde_json::{json, Map, Value};
 
-use crate::generate_request::{
-    self, is_canonical_guid, morpheme_ref_from_value, ValidatedGenerateRequest,
+use pg_service::ops::generate::request::{
+    self as generate_request, is_canonical_guid, morpheme_ref_from_value, ValidatedGenerateRequest,
     ValidatedMorphemeRef,
 };
-use crate::serve_generate::{
-    bad, parse_options, render, render_item, AttestedSet, OpError, Options,
+use pg_service::ops::generate::{
+    render, render_item, request_error, AttestedSet, GenerateRequest, Options,
+    DEFAULT_GENERATION_WORK_CAP,
 };
+use pg_service::OpRequest;
+
+/// A row's refusal: the error code as written on the wire and the message.
+pub(crate) type OpError = (String, String);
+
+fn coded(code: &str, message: impl Into<String>) -> OpError {
+    (code.to_string(), message.into())
+}
+
+fn bad(message: impl Into<String>) -> OpError {
+    coded("bad_request", message)
+}
+
+/// The request fields only a batch `target` row takes.
+const BATCH_ONLY_FIELDS: [&str; 3] = ["target", "cell", "maxWorkPerCombo"];
+
+/// The limit, trace and attested fields of a `target` row: the serve `generate` fields, then the row's own `maxWorkPerCombo`.
+fn row_options(
+    object: &Map<String, Value>,
+    default_attested: Option<&AttestedSet>,
+) -> Result<Options, OpError> {
+    let mut shared = object.clone();
+    for key in ["id", "op"].into_iter().chain(BATCH_ONLY_FIELDS) {
+        shared.remove(key);
+    }
+    let request: GenerateRequest =
+        serde_json::from_value(Value::Object(shared)).map_err(|e| bad(e.to_string()))?;
+    request.validate().map_err(bad)?;
+    let mut options = request
+        .options(default_attested)
+        .map_err(|e| (e.code.wire(), e.message))?;
+    options.max_work_per_combo = match object.get("maxWorkPerCombo") {
+        None => None,
+        Some(value) => match value.as_u64() {
+            Some(n) if n >= 1 && n <= DEFAULT_GENERATION_WORK_CAP as u64 => Some(n as usize),
+            Some(_) => {
+                return Err(bad(format!(
+                    "\"maxWorkPerCombo\" must be between 1 and {DEFAULT_GENERATION_WORK_CAP}"
+                )))
+            }
+            None => return Err(bad("\"maxWorkPerCombo\" must be a non-negative integer")),
+        },
+    };
+    Ok(options)
+}
 
 /// Most combinations one `cell` may list.
 pub(crate) const MAX_CELL_COMBOS: usize = 10_000;
 /// Most seeds a `trace` object lists before it says it is truncated.
 const TRACE_SEEDS_SHOWN: usize = 50;
-
-/// Every cause `code` a `none` row can carry, in the order `--describe` lists them.
-pub(crate) const NONE_CAUSES: [&str; 3] = ["no_stem_msa", "generated_empty", "cap"];
-/// Error codes only a `target` row adds to the serve set.
-pub(crate) const TARGET_ERROR_CODES: [&str; 2] = ["unknown_sense", "sense_not_owned_by_entry"];
 
 struct Target {
     entry: String,
@@ -94,7 +135,7 @@ fn parse_combo(value: &Value, path: &str) -> Result<Combo, OpError> {
         .enumerate()
         .map(|(i, item)| morpheme_ref_from_value(item, &format!("{path}[{i}]")))
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| ("bad_request", e.to_string()))?;
+        .map_err(|e| bad(e.to_string()))?;
     Ok(Combo {
         key: combo_key(&refs),
         refs,
@@ -142,15 +183,17 @@ fn parse_cell(value: &Value) -> Result<Vec<Combo>, OpError> {
 
 fn identity_error(error: SourceIdentityError, target: &Target) -> OpError {
     match error {
-        SourceIdentityError::EmptyLexicon | SourceIdentityError::AuthoredIdentityUnavailable => (
-            "authored_identity_unavailable",
-            "this grammar has no FieldWorks entry/MSA identities for target mode".into(),
-        ),
-        SourceIdentityError::UnknownEntry => (
+        SourceIdentityError::EmptyLexicon | SourceIdentityError::AuthoredIdentityUnavailable => {
+            coded(
+                "authored_identity_unavailable",
+                "this grammar has no FieldWorks entry/MSA identities for target mode",
+            )
+        }
+        SourceIdentityError::UnknownEntry => coded(
             "unknown_entry",
             format!("no compiled source entry {}", target.entry),
         ),
-        _ => ("bad_request", format!("{error:?}")),
+        _ => bad(format!("{error:?}")),
     }
 }
 
@@ -161,12 +204,11 @@ fn root_msas(grammar: &Grammar, target: &Target) -> Result<Vec<String>, OpError>
     let sense_msa = match &target.sense {
         None => None,
         Some(sense) => {
-            let (owner, msa) = grammar
-                .sense_msas
-                .get(sense)
-                .ok_or(("unknown_sense", format!("no compiled source sense {sense}")))?;
+            let (owner, msa) = grammar.sense_msas.get(sense).ok_or_else(|| {
+                coded("unknown_sense", format!("no compiled source sense {sense}"))
+            })?;
             if *owner != target.entry {
-                return Err((
+                return Err(coded(
                     "sense_not_owned_by_entry",
                     format!("sense {sense} is not owned by entry {}", target.entry),
                 ));
@@ -177,7 +219,7 @@ fn root_msas(grammar: &Grammar, target: &Target) -> Result<Vec<String>, OpError>
     match (&target.msa, sense_msa) {
         (Some(msa), Some(from_sense)) => {
             if grammar.representative_msa(msa) != from_sense {
-                return Err((
+                return Err(coded(
                     "msa_not_owned_by_entry",
                     format!("sense's MSA is {from_sense}, not {msa}"),
                 ));
@@ -261,7 +303,8 @@ fn result_row(
                 "detail": format!("{} seed choices ran and none produced a surface", outcome.seed_choices)}),
         )
     };
-    let mut row = render(options, outcome);
+    let mut row =
+        serde_json::to_value(render(options, outcome)).expect("a generate answer serializes");
     row["id"] = id.clone();
     row["type"] = json!("result");
     row["op"] = json!("generate");
@@ -305,7 +348,7 @@ pub(crate) fn answer(
         cell_index,
     ) {
         Ok(rows) => rows,
-        Err((code, message)) => vec![error_row(id, code, &message, None)],
+        Err((code, message)) => vec![error_row(id, &code, &message, None)],
     }
 }
 
@@ -318,7 +361,7 @@ fn run(
     trace_all: bool,
     cell_index: usize,
 ) -> Result<Vec<Value>, OpError> {
-    let mut options = parse_options(object, default_attested, true)?;
+    let mut options = row_options(object, default_attested)?;
     options.trace |= trace_all;
     if object.contains_key("request") {
         return Err(bad("send \"target\" or \"request\", not both"));
@@ -380,11 +423,12 @@ fn run(
         match failed {
             None => planned.push((msa.as_str(), per_root)),
             Some(e) => {
-                let (code, message) = crate::serve_generate::request_error(e);
+                let body = request_error(e);
+                let (code, message) = (body.code.wire(), body.message);
                 if roots.len() > 1 && target.msa.is_none() && combos.is_none() {
                     rows.push(error_row(
                         id,
-                        code,
+                        &code,
                         &message,
                         Some(target_json(&target, Some(msa))),
                     ));

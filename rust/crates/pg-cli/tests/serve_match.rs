@@ -793,7 +793,7 @@ fn unknown_request_fields_are_refused() {
         r["message"]
             .as_str()
             .unwrap()
-            .contains("unknown match field: scope"),
+            .contains("unknown field `scope`"),
         "{r}"
     );
 }
@@ -952,7 +952,8 @@ fn attack_matches(
 
 #[test]
 fn the_engine_segment_test_matches_by_features_unless_identity_is_asked_for() {
-    let mut s = Server::start_with("effects-feature-segment-test.xml");
+    let mut s =
+        Server::start_with("../../../pg-service/tests/data/effects-feature-segment-test.xml");
     // Default and `engine`: a literal matches any segment with its feature bundle.
     assert_eq!(attack_matches(&mut s, "/i/", "e", None), [(0, 1)]);
     assert_eq!(attack_matches(&mut s, "/i/", "e", Some("engine")), [(0, 1)]);
@@ -1013,7 +1014,8 @@ fn the_segment_test_is_declared_and_validated() {
 
 #[test]
 fn environment_sides_stay_exact_while_the_target_matches_by_features() {
-    let mut s = Server::start_with("effects-feature-segment-test.xml");
+    let mut s =
+        Server::start_with("../../../pg-service/tests/data/effects-feature-segment-test.xml");
     // Rule application tests an environment by identity: `e` shares `i`'s features but is not `i`, and `y` is not a member of `{i,u}`.
     assert_eq!(attack_matches(&mut s, "/a/ / _ /i/", "ae", None), []);
     assert_eq!(attack_matches(&mut s, "/a/ / _ /i/", "ai", None), [(0, 1)]);

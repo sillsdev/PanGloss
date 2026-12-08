@@ -67,8 +67,11 @@ impl Drop for Serve {
 }
 
 fn replay(name: &str, text: &str) {
-    let project =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-parse/tests/data/trace-family.xml");
+    let service = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service");
+    let project = match transcript::project_of(text) {
+        Some(named) => service.join(named),
+        None => service.join("../pg-parse/tests/data/trace-family.xml"),
+    };
     let mut serve = Serve::start(&project.to_string_lossy());
     if let Err(failure) = transcript::run_transcript(&mut serve, name, text) {
         panic!("{failure}");

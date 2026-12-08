@@ -356,11 +356,11 @@ fn interfaces() -> InterfacesDescribe {
             kinds: pg_parse::why_not::FailureKind::answered(),
         },
         serve_ops: serde_json::json!({
-            "parse": crate::serve::describe_parse(),
-            "generate": crate::serve_generate::describe(),
-            "effects": crate::serve_effects::describe(),
-            "inventory": crate::serve_inventory::describe(),
-            "match": crate::serve_match::describe(),
+            "parse": pg_service::ops::parse::describe(),
+            "generate": pg_service::ops::generate::describe(),
+            "effects": pg_service::ops::effects::describe(),
+            "inventory": pg_service::ops::inventory::describe(),
+            "match": pg_service::ops::match_::describe(),
         }),
         error: serde_json::json!({
             "schema": "pangloss.error",

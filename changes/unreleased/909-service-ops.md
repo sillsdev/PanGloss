@@ -1,0 +1,4 @@
+- `pangloss serve` answers `generate`, `inventory`, `match` and `effects` through the `pg-service` core too (#909, slice 2 of #908); `serve` now names no op but `shutdown`. Wire bytes and `schemaVersion` 4 are unchanged.
+  - A refused `generate`, `inventory`, `match` or `effects` request now carries the message of the shared validation: an unknown field is `bad_request` naming the field, a mistyped field is named by path.
+  - An empty `id` is `bad_request` (#931). A request is refused in this order: `unsupported_version`, `unknown_op`, `bad_request`.
+  - The schema (`docs/formats/pangloss-service.schema.json`) and the TypeScript types now cover the four ops' answers and their error codes.

@@ -9,45 +9,202 @@ export type ReadyType = "ready";
 /**
  * One request: an `id` the answer echoes, then exactly one op with its own fields. An unknown field is a `bad_request`.
  */
-export type Request = {
-  /**
-   * Add `analyses` and `unavailable`: the readings of a `pangloss.parse-analysis` row, with no trace tree built.
-   * Cannot be combined with `traceDetails`, `ruleTrace` or `ruleCosts`.
-   */
-  analyses?: boolean;
-  /**
-   * Echoed on the answer; the handle for any later cancel.
-   */
-  id: string;
-  /**
-   * With `analyses`, add each reading's `morphSpans` (null where no sound span exists, with a typed reason per morph).
-   */
-  morphSpans?: boolean;
-  op: "parse";
-  /**
-   * `true` or a positive integer N (`true` is 8): add a top-level `ruleCosts` object listing the N objects that
-   * reserved the most work steps for this word, with the unattributed remainder. It runs the parse with a stats
-   * collector, which does not change `workSteps`.
-   */
-  ruleCosts?: boolean | number;
-  /**
-   * With `traceDetails` false, append the JSON rule-trace tree to `result`. `traceDetails` true ignores it.
-   */
-  ruleTrace?: boolean;
-  /**
-   * The contract version the caller was written against. Absent means current; greater than the server's is
-   * `unsupported_version`.
-   */
-  schemaVersion?: number | null;
-  /**
-   * Answer with the `pangloss.trace-details` document as `result`.
-   */
-  traceDetails?: boolean;
-  /**
-   * The word to parse; not empty.
-   */
-  word: string;
-};
+export type Request =
+  | {
+      /**
+       * Add `analyses` and `unavailable`: the readings of a `pangloss.parse-analysis` row, with no trace tree built.
+       * Cannot be combined with `traceDetails`, `ruleTrace` or `ruleCosts`.
+       */
+      analyses?: boolean;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * With `analyses`, add each reading's `morphSpans` (null where no sound span exists, with a typed reason per morph).
+       */
+      morphSpans?: boolean;
+      op: "parse";
+      /**
+       * `true` or a positive integer N (`true` is 8): add a top-level `ruleCosts` object listing the N objects that
+       * reserved the most work steps for this word, with the unattributed remainder. It runs the parse with a stats
+       * collector, which does not change `workSteps`.
+       */
+      ruleCosts?: boolean | number;
+      /**
+       * With `traceDetails` false, append the JSON rule-trace tree to `result`. `traceDetails` true ignores it.
+       */
+      ruleTrace?: boolean;
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Answer with the `pangloss.trace-details` document as `result`.
+       */
+      traceDetails?: boolean;
+      /**
+       * The word to parse; not empty.
+       */
+      word: string;
+    }
+  | {
+      /**
+       * Each surface then carries `attested`, true when its NFD form is in the list. At most one of the two lists.
+       */
+      attestedWords?: string[] | null;
+      /**
+       * A word list file, one word per line; as `attestedWords`.
+       */
+      attestedWordsFile?: string | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Most allomorph choices tried, 1 to 1000000; default 10000.
+       */
+      maxSeeds?: number | null;
+      /**
+       * Most trace nodes kept across every seed, 1 to 5000000; default 50000.
+       */
+      maxTraceSteps?: number | null;
+      /**
+       * Lowers the generation cap for this request, 1 to the server's.
+       */
+      maxWork?: number | null;
+      op: "generate";
+      /**
+       * The `generate --request` v1 object (`docs/generation.md`); a root or stem morpheme may carry `formGuid` to run
+       * only the seeds that use that form (an affix may not). Required by the op; the cold batch's `target` rows omit it.
+       */
+      request?: {
+        [k: string]: unknown;
+      };
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Record each surface's rule steps. Default false.
+       */
+      trace?: boolean;
+      /**
+       * Wall-clock deadline for this request in milliseconds.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Matcher work units, one per class and per feature value listed; lowers the server's cap for this request.
+       */
+      maxWork?: number | null;
+      op: "inventory";
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Wall-clock deadline in milliseconds; 0 takes the server's.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
+       * The surface table's boundary character the words mark morpheme boundaries with; needed by a pattern with `+`.
+       */
+      boundaryMarker?: string | null;
+      /**
+       * More boundary characters the words may carry.
+       */
+      boundaryMarkers?: string[];
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Most spans kept for one word, 1 to 100000; default 1000.
+       */
+      maxMatchesPerWord?: number | null;
+      /**
+       * Most words one request may carry, 1 to 1000000; default 100000.
+       */
+      maxWords?: number | null;
+      /**
+       * Matcher work units per word; lowers the server's cap for this request.
+       */
+      maxWork?: number | null;
+      op: "match";
+      /**
+       * HermitCrab pattern text, at most 4096 bytes, with natural classes in brackets.
+       */
+      pattern: string;
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * `engine` (default) or `identity`.
+       */
+      segmentTest?: SegmentTest | null;
+      /**
+       * Wall-clock deadline per word in milliseconds; 0 takes the server's.
+       */
+      wordTimeoutMs?: number | null;
+      /**
+       * The words, in the order the answer returns them.
+       */
+      words?: string[] | null;
+      /**
+       * A file with one word per line (blank lines skipped), read by the server.
+       */
+      wordsFile?: string | null;
+    }
+  | {
+      /**
+       * Which edges to scan; absent is both. At least one when present.
+       */
+      edges?: Edge[] | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Work units (one allomorph against one subrule each); lowers the server's cap for this request.
+       */
+      maxWork?: number | null;
+      morpheme: MorphemeRef;
+      op: "effects";
+      /**
+       * Echoed in `limits` and used for nothing else yet; 1 to 50, default 3.
+       */
+      rootsPerEnvironment?: number | null;
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Wall-clock deadline for the scan in milliseconds; 0 takes the server's.
+       */
+      wordTimeoutMs?: number | null;
+    };
+/**
+ * How a segment is tested against a pattern.
+ */
+export type SegmentTest = "engine" | "identity";
+/**
+ * Which end of the morpheme a rule is read against.
+ */
+export type Edge = "left" | "right";
 /**
  * One line the server writes after `ready`, tagged by `type`.
  */
@@ -67,13 +224,54 @@ export type Response =
 export type Answer = {
   id: string;
 } & Answer1;
-export type Answer1 = ParseAnswer & {
-  op: "parse";
-};
+export type Answer1 =
+  | (ParseAnswer & {
+      op: "parse";
+    })
+  | (GenerateAnswer & {
+      op: "generate";
+    })
+  | (InventoryAnswer & {
+      op: "inventory";
+    })
+  | (MatchAnswer & {
+      op: "match";
+    })
+  | (EffectsAnswer & {
+      op: "effects";
+    });
 /**
  * The `status` of a parse. Timeout counts are wall-clock dependent, so a `TIMEOUT` word is not reproducible.
  */
 export type ParseStatus = "ok" | "CAP" | "MEMCAP" | "TIMEOUT" | "SKIPPED" | "CANCELLED";
+/**
+ * What a natural class lists.
+ */
+export type ClassKind = "segment" | "feature";
+/**
+ * Why a listing stopped early.
+ */
+export type InventoryStop = "work_limit" | "deadline";
+/**
+ * Why a word or the request stopped before every match was listed.
+ */
+export type MatchStop = ("work_limit" | "deadline") | "match_cap" | "total_match_cap";
+/**
+ * Why a word has no segmentation.
+ */
+export type WordReason = "no_character_definition" | "boundary_in_unmarked_word" | "unexpected_boundary";
+/**
+ * What became of one word.
+ */
+export type WordStatus = "ok" | "unsegmentable" | "incomplete";
+/**
+ * Whether a rule can apply to the morpheme's form; never a claim that it cannot change it.
+ */
+export type MayApply = "unknown" | "notOnForm";
+/**
+ * Why a scan stopped early.
+ */
+export type EffectsStop = "work_limit" | "deadline";
 /**
  * The closed set of error codes; one table with `docs/formats/error.md`. Adding a code is additive.
  */
@@ -84,6 +282,26 @@ export type ErrorCode =
   | "unknown_op"
   | "unsupported_version"
   | "render_failed"
+  | "pattern_parse"
+  | "unknown_natural_class"
+  | "unknown_feature"
+  | "unsupported_construct"
+  | "boundary_needs_marked_input"
+  | "unknown_boundary_marker"
+  | "too_many_words"
+  | "words_file_unreadable"
+  | "pattern_compile_failed"
+  | "form_not_segmentable"
+  | "unknown_morpheme"
+  | "ambiguous_identity"
+  | "authored_identity_unavailable"
+  | "unknown_entry"
+  | "unknown_msa"
+  | "msa_not_owned_by_entry"
+  | "unsupported_msa_class"
+  | "unsupported_form_selection"
+  | "unknown_form"
+  | "unsupported_schema_version"
   | "internal";
 
 /**
@@ -150,6 +368,23 @@ export interface Limits {
 export interface LoadTiming {
   compileMs: number;
   importMs: number;
+}
+/**
+ * The morpheme to scan, addressed by its authored FieldWorks identity.
+ */
+export interface MorphemeRef {
+  /**
+   * The compiled allomorph id `generate` reports; absent or `null` is every allomorph of the morpheme.
+   */
+  allomorphId?: number | null;
+  /**
+   * The lexical entry's GUID in lowercase textual form.
+   */
+  entryGuid: string;
+  /**
+   * The morphosyntactic analysis's GUID in lowercase textual form.
+   */
+  msaGuid: string;
 }
 /**
  * A `parse` answer.
@@ -242,6 +477,324 @@ export interface ParseTiming {
   renderMs: number;
 }
 /**
+ * The answer to `generate`.
+ */
+export interface GenerateAnswer {
+  /**
+   * True when every seed was examined.
+   */
+  complete: boolean;
+  limits: GenerateLimits;
+  seedChoices: number;
+  seeds: Seed[];
+  /**
+   * One of `stopReasons` in the capability document, when `complete` is false.
+   */
+  stopReason?: string | null;
+  traceSteps: number;
+  workUnits: number;
+}
+/**
+ * The limits one generation ran under.
+ */
+export interface GenerateLimits {
+  generationCap: number;
+  maxSeeds: number;
+  maxTraceSteps: number;
+}
+/**
+ * One choice of allomorphs and the surfaces it generated.
+ */
+export interface Seed {
+  allomorphs: SeedAllomorph[];
+  seedKey: string;
+  surfaces: Surface[];
+  /**
+   * The trace cap cut this seed's trace short, so its steps may be missing.
+   */
+  traceTruncated: boolean;
+}
+/**
+ * One morpheme of a seed.
+ */
+export interface SeedAllomorph {
+  allomorphId?: number | null;
+  entryGuid?: string | null;
+  formGuid?: string | null;
+  msaGuid?: string | null;
+  /**
+   * `root`, `nonHead` or `rule`.
+   */
+  role: string;
+  ruleName?: string | null;
+  shape?: string | null;
+}
+/**
+ * One generated surface.
+ */
+export interface Surface {
+  /**
+   * Each distinct derivation, when more than one reached the surface.
+   */
+  alternatives?: Step[][];
+  /**
+   * Present when an attested list was given: the surface's NFD form is in it.
+   */
+  attested?: boolean | null;
+  /**
+   * How many words of this seed reached the surface.
+   */
+  derivations: number;
+  /**
+   * One entry per distinct answer the surface's derivations gave: which segments each morpheme occupies.
+   */
+  morphSpans?: unknown[];
+  /**
+   * The surface in NFD, when it is not NFD already; offsets in `morphSpans` index this form.
+   */
+  normalized?: string | null;
+  /**
+   * The one derivation in application order; empty when none could be proven or several reached the surface.
+   */
+  steps?: Step[];
+  stepsUnresolved?: boolean;
+  surface: string;
+}
+/**
+ * One rule application of a derivation.
+ */
+export interface Step {
+  input: string;
+  output: string;
+  /**
+   * `{kind, id, name, guid}`.
+   */
+  rule: {
+    [k: string]: unknown;
+  };
+  stratum: string;
+  subrule?: number | null;
+}
+/**
+ * The answer to `inventory`.
+ */
+export interface InventoryAnswer {
+  classes: ClassEntry[];
+  complete: boolean;
+  features: FeatureEntry[];
+  stopReason?: InventoryStop | null;
+}
+/**
+ * One natural class.
+ */
+export interface ClassEntry {
+  fullName?: string | null;
+  id?: string | null;
+  kind: ClassKind;
+  name?: string | null;
+  /**
+   * The text between the brackets of `[token]` in a match pattern: the class name, else its XML id when the name is
+   * empty, repeated by an earlier class, or not writable in brackets; `null` when neither spelling reaches the class.
+   */
+  token?: string | null;
+}
+/**
+ * One phonological feature.
+ */
+export interface FeatureEntry {
+  id: string;
+  name: string;
+  values: string[];
+}
+/**
+ * The answer to `match`.
+ */
+export interface MatchAnswer {
+  boundaryMarker?: string | null;
+  boundaryMarkers: string[];
+  complete: boolean;
+  stopReason?: MatchStop | null;
+  words: WordMatches[];
+}
+/**
+ * One word's answer, in request order.
+ */
+export interface WordMatches {
+  at?: UnsegmentableAt | null;
+  matches: MatchSpan[];
+  /**
+   * The NFD text the offsets index, when it differs from `word`.
+   */
+  normalized?: string | null;
+  reason?: WordReason | null;
+  status: WordStatus;
+  /**
+   * Why an `incomplete` word stopped.
+   */
+  stop?: MatchStop | null;
+  word: string;
+}
+/**
+ * Where a word stops segmenting.
+ */
+export interface UnsegmentableAt {
+  /**
+   * The character index of the first character no definition covers.
+   */
+  charIndex: number;
+  /**
+   * Its UTF-8 byte offset in the word as sent.
+   */
+  offset: number;
+}
+/**
+ * One matched span.
+ */
+export interface MatchSpan {
+  /**
+   * The segments left of the span, `[0, start)`.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  left: [number, number];
+  /**
+   * `[start, end)` as UTF-8 byte offsets in the NFD text.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  offsets: [number, number];
+  /**
+   * The segments right of the span, `[end, count)`.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  right: [number, number];
+  /**
+   * `[start, end)` in segments.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  segments: [number, number];
+}
+/**
+ * The answer to `effects`.
+ */
+export interface EffectsAnswer {
+  allomorphs: AllomorphEntry[];
+  complete: boolean;
+  effects: Effect[];
+  limits: EffectsLimits;
+  morpheme: MorphemeEcho;
+  /**
+   * True when the scan stopped, so `effects` lists only the rules reached.
+   */
+  partial: boolean;
+  stopReason?: EffectsStop | null;
+}
+/**
+ * One allomorph of the morpheme.
+ */
+export interface AllomorphEntry {
+  allomorphId: number;
+  form: string;
+  /**
+   * The form holds only the segments the allomorph itself writes.
+   */
+  formPartial: boolean;
+  segments: string[];
+}
+/**
+ * One rule, one allomorph, one edge.
+ */
+export interface Effect {
+  allomorphId: number;
+  boundaryMarker?: string | null;
+  edge: Edge;
+  environment?: string | null;
+  lhs?: string | null;
+  /**
+   * Where the left-hand side matches inside the form, `[start, end)` in segments.
+   */
+  lhsSpans?: [number, number][] | null;
+  matchPattern?: string | null;
+  mayApply: MayApply;
+  nonLocal?: boolean | null;
+  nonLocalReasons: string[];
+  outputMatchPattern?: string | null;
+  outputMayBeAltered?: boolean | null;
+  outputMayBeAlteredReasons: AlteredReason[];
+  outputUnprintable: Unprintable[];
+  reason: string;
+  rhs?: string | null;
+  rule: RuleRef;
+  /**
+   * Which rewrite subrule; `null` for a rule with no subrules or a metathesis rule.
+   */
+  subrule?: number | null;
+  unprintable: Unprintable[];
+}
+/**
+ * Why a rule's output pattern may be rewritten by a later rule.
+ */
+export interface AlteredReason {
+  reason: string;
+  rule?: string | null;
+}
+/**
+ * A part of a rule that has no exact match text.
+ */
+export interface Unprintable {
+  part: string;
+  reason: string;
+}
+/**
+ * A phonological rule as the grammar names it.
+ */
+export interface RuleRef {
+  /**
+   * The id when it is a canonical GUID.
+   */
+  guid?: string | null;
+  id?: string | null;
+  /**
+   * `rewrite` or `metathesis`; `null` for a rule the stratum lists but the grammar lacks.
+   */
+  kind?: string | null;
+  name?: string | null;
+  ordinal?: number | null;
+  /**
+   * `compiled`, or why the rule is listed without analysis.
+   */
+  status: string;
+  /**
+   * `null` for a rule that is not in a stratum.
+   */
+  stratum?: string | null;
+}
+/**
+ * The limits the scan ran under.
+ */
+export interface EffectsLimits {
+  maxWork: number;
+  rootsPerEnvironment: number;
+  wordTimeoutMs: number;
+}
+/**
+ * The morpheme as resolved.
+ */
+export interface MorphemeEcho {
+  entryGuid: string;
+  /**
+   * The LibLCM class name of the analysis.
+   */
+  msaClass: string;
+  msaGuid: string;
+}
+/**
  * A refusal or a failure. A stopped but honest run is a `result`, never this.
  */
 export interface ErrorBody {
@@ -249,7 +802,6 @@ export interface ErrorBody {
    * Branch on this, never on `message`.
    */
   code: ErrorCode;
-  detail?: unknown;
   /**
    * What to do about it.
    */
@@ -259,6 +811,7 @@ export interface ErrorBody {
    */
   id?: string | null;
   message: string;
+  [k: string]: unknown;
 }
 /**
  * The transport's goodbye.

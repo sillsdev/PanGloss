@@ -3,11 +3,9 @@
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-#[cfg(feature = "schema")]
-use serde_json::json;
-use serde_json::Value;
+use serde_json::{json, Value};
 
-use crate::envelope::{CallCtx, ErrorBody, ErrorCode};
+use crate::envelope::{CallCtx, ErrorBody, ErrorCode, OpRequest};
 use crate::readings;
 use crate::rich_trace;
 use crate::session::Session;
@@ -41,9 +39,9 @@ pub struct ParseRequest {
     pub morph_spans: bool,
 }
 
-impl ParseRequest {
+impl OpRequest for ParseRequest {
     /// The refusals that read more than one field. The message names the fields.
-    pub fn validate(&self) -> Result<(), String> {
+    fn validate(&self) -> Result<(), String> {
         if self.word.is_empty() {
             return Err("\"word\" must not be empty".to_string());
         }
@@ -210,6 +208,23 @@ pub struct ParseAnswer {
 pub struct ParseTiming {
     pub parse_ms: u64,
     pub render_ms: u64,
+}
+
+/// The `interfaces.serveOps.parse` capability object.
+pub fn describe() -> Value {
+    json!({
+        // Hand-kept; describe_declares_the_parse_request_fields pins ruleTrace and traceDetails.
+        "request": ["id", "op", "word", "traceDetails", "ruleTrace", "ruleCosts", "analyses", "morphSpans"],
+        "defaultAnalyses": false,
+        "defaultMorphSpans": false,
+        "analyses": "true adds top-level analyses and unavailable members: the readings of a pangloss.parse-analysis row (docs/parse-analysis-format.md), the same values pangloss batch --analyses writes for the word, with no trace tree built. It cannot be combined with traceDetails, ruleTrace or ruleCosts",
+        "morphSpans": "true, only with analyses, adds each reading's morphSpans exactly as pangloss batch --analyses --morph-spans writes it (null where no sound span exists, with a typed reason per morph)",
+        "defaultTraceDetails": false,
+        "defaultRuleTrace": false,
+        "defaultRuleCosts": false,
+        "ruleCosts": "true or a positive integer N (true is 8): the response gains a top-level ruleCosts object listing the N objects that reserved the most work steps for this word, with the unattributed remainder; it works on a word the parser stops on. It runs the parse with a stats collector, which does not change workSteps; with traceDetails false and no ruleTrace the parse stays untraced",
+        "ruleTrace": "with traceDetails false, the JSON rule-trace tree is appended to result only when ruleTrace is true; it is neither built nor sent otherwise. traceDetails true ignores ruleTrace",
+    })
 }
 
 /// Runs one parse. A cancel seen before the word starts answers `CANCELLED` and parses nothing; the parser does not poll

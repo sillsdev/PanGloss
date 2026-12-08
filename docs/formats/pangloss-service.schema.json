@@ -2,6 +2,54 @@
   "$schema": "https://json-schema.org/draft-07/schema",
   "additionalProperties": false,
   "definitions": {
+    "AllomorphEntry": {
+      "description": "One allomorph of the morpheme.",
+      "properties": {
+        "allomorphId": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "form": {
+          "type": "string"
+        },
+        "formPartial": {
+          "description": "The form holds only the segments the allomorph itself writes.",
+          "type": "boolean"
+        },
+        "segments": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "allomorphId",
+        "form",
+        "segments",
+        "formPartial"
+      ],
+      "type": "object"
+    },
+    "AlteredReason": {
+      "description": "Why a rule's output pattern may be rewritten by a later rule.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "rule": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
     "Answer": {
       "description": "A finished answer: the request's `id`, then the op's own fields tagged by `op`.",
       "oneOf": [
@@ -14,6 +62,74 @@
           "properties": {
             "op": {
               "const": "parse",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/GenerateAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "generate",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/InventoryAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "inventory",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/MatchAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "match",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EffectsAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "effects",
               "type": "string"
             }
           },
@@ -45,6 +161,274 @@
       ],
       "type": "object"
     },
+    "ClassEntry": {
+      "description": "One natural class.",
+      "properties": {
+        "fullName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/definitions/ClassKind"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "token": {
+          "description": "The text between the brackets of `[token]` in a match pattern: the class name, else its XML id when the name is\nempty, repeated by an earlier class, or not writable in brackets; `null` when neither spelling reaches the class.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "ClassKind": {
+      "description": "What a natural class lists.",
+      "enum": [
+        "segment",
+        "feature"
+      ],
+      "type": "string"
+    },
+    "Edge": {
+      "description": "Which end of the morpheme a rule is read against.",
+      "enum": [
+        "left",
+        "right"
+      ],
+      "type": "string"
+    },
+    "Effect": {
+      "description": "One rule, one allomorph, one edge.",
+      "properties": {
+        "allomorphId": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "boundaryMarker": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "edge": {
+          "$ref": "#/definitions/Edge"
+        },
+        "environment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lhs": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lhsSpans": {
+          "description": "Where the left-hand side matches inside the form, `[start, end)` in segments.",
+          "items": {
+            "items": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "matchPattern": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mayApply": {
+          "$ref": "#/definitions/MayApply"
+        },
+        "nonLocal": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "nonLocalReasons": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "outputMatchPattern": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outputMayBeAltered": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "outputMayBeAlteredReasons": {
+          "items": {
+            "$ref": "#/definitions/AlteredReason"
+          },
+          "type": "array"
+        },
+        "outputUnprintable": {
+          "items": {
+            "$ref": "#/definitions/Unprintable"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "rhs": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rule": {
+          "$ref": "#/definitions/RuleRef"
+        },
+        "subrule": {
+          "description": "Which rewrite subrule; `null` for a rule with no subrules or a metathesis rule.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "unprintable": {
+          "items": {
+            "$ref": "#/definitions/Unprintable"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rule",
+        "allomorphId",
+        "edge",
+        "mayApply",
+        "reason",
+        "unprintable",
+        "nonLocalReasons",
+        "outputUnprintable",
+        "outputMayBeAlteredReasons"
+      ],
+      "type": "object"
+    },
+    "EffectsAnswer": {
+      "description": "The answer to `effects`.",
+      "properties": {
+        "allomorphs": {
+          "items": {
+            "$ref": "#/definitions/AllomorphEntry"
+          },
+          "type": "array"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "effects": {
+          "items": {
+            "$ref": "#/definitions/Effect"
+          },
+          "type": "array"
+        },
+        "limits": {
+          "$ref": "#/definitions/EffectsLimits"
+        },
+        "morpheme": {
+          "$ref": "#/definitions/MorphemeEcho"
+        },
+        "partial": {
+          "description": "True when the scan stopped, so `effects` lists only the rules reached.",
+          "type": "boolean"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectsStop"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "complete",
+        "partial",
+        "morpheme",
+        "allomorphs",
+        "effects",
+        "limits"
+      ],
+      "type": "object"
+    },
+    "EffectsLimits": {
+      "description": "The limits the scan ran under.",
+      "properties": {
+        "maxWork": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rootsPerEnvironment": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "wordTimeoutMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "maxWork",
+        "wordTimeoutMs",
+        "rootsPerEnvironment"
+      ],
+      "type": "object"
+    },
+    "EffectsStop": {
+      "description": "Why a scan stopped early.",
+      "enum": [
+        "work_limit",
+        "deadline"
+      ],
+      "type": "string"
+    },
     "Engine": {
       "description": "The engine that answers: its release and the build it came from.",
       "properties": {
@@ -62,6 +446,7 @@
       "type": "object"
     },
     "ErrorBody": {
+      "additionalProperties": true,
       "description": "A refusal or a failure. A stopped but honest run is a `result`, never this.",
       "properties": {
         "code": {
@@ -72,7 +457,6 @@
           ],
           "description": "Branch on this, never on `message`."
         },
-        "detail": true,
         "hint": {
           "description": "What to do about it.",
           "type": [
@@ -131,11 +515,253 @@
           "type": "string"
         },
         {
+          "const": "pattern_parse",
+          "description": "`match`: the pattern text does not parse.",
+          "type": "string"
+        },
+        {
+          "const": "unknown_natural_class",
+          "description": "`match`: the pattern names a natural class the grammar lacks.",
+          "type": "string"
+        },
+        {
+          "const": "unknown_feature",
+          "description": "`match`: the pattern names a phonological feature the grammar lacks.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported_construct",
+          "description": "`match`: the pattern uses a construct the matcher does not serve yet.",
+          "type": "string"
+        },
+        {
+          "const": "boundary_needs_marked_input",
+          "description": "`match`: the pattern has a `+` and the request names no boundary marker.",
+          "type": "string"
+        },
+        {
+          "const": "unknown_boundary_marker",
+          "description": "`match`: a boundary marker is not a boundary character of the surface table.",
+          "type": "string"
+        },
+        {
+          "const": "too_many_words",
+          "description": "`match`: more words than the request's limit.",
+          "type": "string"
+        },
+        {
+          "const": "words_file_unreadable",
+          "description": "`match`: the `wordsFile` cannot be read.",
+          "type": "string"
+        },
+        {
+          "const": "pattern_compile_failed",
+          "description": "`match`: the pattern parsed but cannot be compiled.",
+          "type": "string"
+        },
+        {
+          "const": "form_not_segmentable",
+          "description": "`effects`: a form of the morpheme cannot be segmented against its stratum table.",
+          "type": "string"
+        },
+        {
+          "const": "unknown_morpheme",
+          "description": "`effects`: no morpheme has that entry and MSA, or the allomorph is not its own.",
+          "type": "string"
+        },
+        {
+          "const": "ambiguous_identity",
+          "description": "`generate`, `effects`: the entry and MSA address more than one compiled morpheme.",
+          "type": "string"
+        },
+        {
+          "const": "authored_identity_unavailable",
+          "description": "`generate`, `effects`: the project carries no authored FieldWorks identity.",
+          "type": "string"
+        },
+        {
+          "const": "unknown_entry",
+          "description": "`generate`: no compiled source entry has that GUID.",
+          "type": "string"
+        },
+        {
+          "const": "unknown_msa",
+          "description": "`generate`: no MSA has that GUID.",
+          "type": "string"
+        },
+        {
+          "const": "msa_not_owned_by_entry",
+          "description": "`generate`: the MSA belongs to another entry.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported_msa_class",
+          "description": "`generate`: the MSA class is not one generation supports.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported_form_selection",
+          "description": "`generate`: `formGuid` on an affix, which has no allomorph choice.",
+          "type": "string"
+        },
+        {
+          "const": "unknown_form",
+          "description": "`generate`: `formGuid` is not a form of the entry.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported_schema_version",
+          "description": "`generate`: the nested `request` document's own `schemaVersion` is not 1.",
+          "type": "string"
+        },
+        {
           "const": "internal",
           "description": "The op failed; the server keeps running.",
           "type": "string"
         }
       ]
+    },
+    "FeatureEntry": {
+      "description": "One phonological feature.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "values": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "id",
+        "values"
+      ],
+      "type": "object"
+    },
+    "GenerateAnswer": {
+      "description": "The answer to `generate`.",
+      "properties": {
+        "complete": {
+          "description": "True when every seed was examined.",
+          "type": "boolean"
+        },
+        "limits": {
+          "$ref": "#/definitions/GenerateLimits"
+        },
+        "seedChoices": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seeds": {
+          "items": {
+            "$ref": "#/definitions/Seed"
+          },
+          "type": "array"
+        },
+        "stopReason": {
+          "description": "One of `stopReasons` in the capability document, when `complete` is false.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "traceSteps": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "workUnits": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "complete",
+        "workUnits",
+        "seedChoices",
+        "traceSteps",
+        "limits",
+        "seeds"
+      ],
+      "type": "object"
+    },
+    "GenerateLimits": {
+      "description": "The limits one generation ran under.",
+      "properties": {
+        "generationCap": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxSeeds": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxTraceSteps": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "generationCap",
+        "maxSeeds",
+        "maxTraceSteps"
+      ],
+      "type": "object"
+    },
+    "InventoryAnswer": {
+      "description": "The answer to `inventory`.",
+      "properties": {
+        "classes": {
+          "items": {
+            "$ref": "#/definitions/ClassEntry"
+          },
+          "type": "array"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "features": {
+          "items": {
+            "$ref": "#/definitions/FeatureEntry"
+          },
+          "type": "array"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/InventoryStop"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "complete",
+        "classes",
+        "features"
+      ],
+      "type": "object"
+    },
+    "InventoryStop": {
+      "description": "Why a listing stopped early.",
+      "enum": [
+        "work_limit",
+        "deadline"
+      ],
+      "type": "string"
     },
     "Limits": {
       "description": "Per-word bounds. On a [`Session`](crate::Session) they are the ceilings the adapter's flags set; every field is\noptional and absent means that bound is off.",
@@ -187,6 +813,184 @@
       "required": [
         "importMs",
         "compileMs"
+      ],
+      "type": "object"
+    },
+    "MatchAnswer": {
+      "description": "The answer to `match`.",
+      "properties": {
+        "boundaryMarker": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "boundaryMarkers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MatchStop"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "words": {
+          "items": {
+            "$ref": "#/definitions/WordMatches"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "complete",
+        "words",
+        "boundaryMarkers"
+      ],
+      "type": "object"
+    },
+    "MatchSpan": {
+      "description": "One matched span.",
+      "properties": {
+        "left": {
+          "description": "The segments left of the span, `[0, start)`.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "offsets": {
+          "description": "`[start, end)` as UTF-8 byte offsets in the NFD text.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "right": {
+          "description": "The segments right of the span, `[end, count)`.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "segments": {
+          "description": "`[start, end)` in segments.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "segments",
+        "offsets",
+        "left",
+        "right"
+      ],
+      "type": "object"
+    },
+    "MatchStop": {
+      "description": "Why a word or the request stopped before every match was listed.",
+      "oneOf": [
+        {
+          "enum": [
+            "work_limit",
+            "deadline"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "match_cap",
+          "description": "The word has more matches than `maxMatchesPerWord`.",
+          "type": "string"
+        },
+        {
+          "const": "total_match_cap",
+          "description": "The request reached its total of 1000000 matches.",
+          "type": "string"
+        }
+      ]
+    },
+    "MayApply": {
+      "description": "Whether a rule can apply to the morpheme's form; never a claim that it cannot change it.",
+      "enum": [
+        "unknown",
+        "notOnForm"
+      ],
+      "type": "string"
+    },
+    "MorphemeEcho": {
+      "description": "The morpheme as resolved.",
+      "properties": {
+        "entryGuid": {
+          "type": "string"
+        },
+        "msaClass": {
+          "description": "The LibLCM class name of the analysis.",
+          "type": "string"
+        },
+        "msaGuid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "entryGuid",
+        "msaGuid",
+        "msaClass"
+      ],
+      "type": "object"
+    },
+    "MorphemeRef": {
+      "additionalProperties": false,
+      "description": "The morpheme to scan, addressed by its authored FieldWorks identity.",
+      "properties": {
+        "allomorphId": {
+          "default": null,
+          "description": "The compiled allomorph id `generate` reports; absent or `null` is every allomorph of the morpheme.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "entryGuid": {
+          "description": "The lexical entry's GUID in lowercase textual form.",
+          "type": "string"
+        },
+        "msaGuid": {
+          "description": "The morphosyntactic analysis's GUID in lowercase textual form.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "entryGuid",
+        "msaGuid"
       ],
       "type": "object"
     },
@@ -648,7 +1452,7 @@
               "type": "boolean"
             },
             "id": {
-              "description": "Echoed on the answer; the handle for any later cancel.",
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
             },
             "morphSpans": {
@@ -679,7 +1483,6 @@
               "type": "boolean"
             },
             "schemaVersion": {
-              "default": null,
               "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
               "format": "uint32",
               "minimum": 0,
@@ -701,6 +1504,342 @@
           "required": [
             "op",
             "word",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `generate` request: the `generate --request` v1 document, plus how far to go and what to mark.",
+          "properties": {
+            "attestedWords": {
+              "default": null,
+              "description": "Each surface then carries `attested`, true when its NFD form is in the list. At most one of the two lists.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "attestedWordsFile": {
+              "default": null,
+              "description": "A word list file, one word per line; as `attestedWords`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "maxSeeds": {
+              "default": null,
+              "description": "Most allomorph choices tried, 1 to 1000000; default 10000.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxTraceSteps": {
+              "default": null,
+              "description": "Most trace nodes kept across every seed, 1 to 5000000; default 50000.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "default": null,
+              "description": "Lowers the generation cap for this request, 1 to the server's.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "generate",
+              "type": "string"
+            },
+            "request": {
+              "default": null,
+              "description": "The `generate --request` v1 object (`docs/generation.md`); a root or stem morpheme may carry `formGuid` to run\nonly the seeds that use that form (an affix may not). Required by the op; the cold batch's `target` rows omit it."
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "trace": {
+              "default": false,
+              "description": "Record each surface's rule steps. Default false.",
+              "type": "boolean"
+            },
+            "wordTimeoutMs": {
+              "default": null,
+              "description": "Wall-clock deadline for this request in milliseconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An `inventory` request: the work bounds, nothing else.",
+          "properties": {
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "maxWork": {
+              "default": null,
+              "description": "Matcher work units, one per class and per feature value listed; lowers the server's cap for this request.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "inventory",
+              "type": "string"
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "default": null,
+              "description": "Wall-clock deadline in milliseconds; 0 takes the server's.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `match` request: one pattern over a word list, from `words` or `wordsFile` (exactly one).",
+          "properties": {
+            "boundaryMarker": {
+              "default": null,
+              "description": "The surface table's boundary character the words mark morpheme boundaries with; needed by a pattern with `+`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "boundaryMarkers": {
+              "default": [],
+              "description": "More boundary characters the words may carry.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "maxMatchesPerWord": {
+              "default": null,
+              "description": "Most spans kept for one word, 1 to 100000; default 1000.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWords": {
+              "default": null,
+              "description": "Most words one request may carry, 1 to 1000000; default 100000.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "default": null,
+              "description": "Matcher work units per word; lowers the server's cap for this request.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "match",
+              "type": "string"
+            },
+            "pattern": {
+              "description": "HermitCrab pattern text, at most 4096 bytes, with natural classes in brackets.",
+              "type": "string"
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "segmentTest": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/SegmentTest"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`engine` (default) or `identity`."
+            },
+            "wordTimeoutMs": {
+              "default": null,
+              "description": "Wall-clock deadline per word in milliseconds; 0 takes the server's.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "words": {
+              "default": null,
+              "description": "The words, in the order the answer returns them.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "wordsFile": {
+              "default": null,
+              "description": "A file with one word per line (blank lines skipped), read by the server.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "pattern",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An `effects` request: which phonological rules can change one morpheme.",
+          "properties": {
+            "edges": {
+              "default": null,
+              "description": "Which edges to scan; absent is both. At least one when present.",
+              "items": {
+                "$ref": "#/definitions/Edge"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "maxWork": {
+              "default": null,
+              "description": "Work units (one allomorph against one subrule each); lowers the server's cap for this request.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "morpheme": {
+              "$ref": "#/definitions/MorphemeRef"
+            },
+            "op": {
+              "const": "effects",
+              "type": "string"
+            },
+            "rootsPerEnvironment": {
+              "default": null,
+              "description": "Echoed in `limits` and used for nothing else yet; 1 to 50, default 3.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "default": null,
+              "description": "Wall-clock deadline for the scan in milliseconds; 0 takes the server's.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "morpheme",
             "id"
           ],
           "type": "object"
@@ -765,6 +1904,363 @@
           "type": "object"
         }
       ]
+    },
+    "RuleRef": {
+      "description": "A phonological rule as the grammar names it.",
+      "properties": {
+        "guid": {
+          "description": "The id when it is a canonical GUID.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "`rewrite` or `metathesis`; `null` for a rule the stratum lists but the grammar lacks.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ordinal": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "`compiled`, or why the rule is listed without analysis.",
+          "type": "string"
+        },
+        "stratum": {
+          "description": "`null` for a rule that is not in a stratum.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "Seed": {
+      "description": "One choice of allomorphs and the surfaces it generated.",
+      "properties": {
+        "allomorphs": {
+          "items": {
+            "$ref": "#/definitions/SeedAllomorph"
+          },
+          "type": "array"
+        },
+        "seedKey": {
+          "type": "string"
+        },
+        "surfaces": {
+          "items": {
+            "$ref": "#/definitions/Surface"
+          },
+          "type": "array"
+        },
+        "traceTruncated": {
+          "description": "The trace cap cut this seed's trace short, so its steps may be missing.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "seedKey",
+        "allomorphs",
+        "traceTruncated",
+        "surfaces"
+      ],
+      "type": "object"
+    },
+    "SeedAllomorph": {
+      "description": "One morpheme of a seed.",
+      "properties": {
+        "allomorphId": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "entryGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "formGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "msaGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "description": "`root`, `nonHead` or `rule`.",
+          "type": "string"
+        },
+        "ruleName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shape": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "role"
+      ],
+      "type": "object"
+    },
+    "SegmentTest": {
+      "description": "How a segment is tested against a pattern.",
+      "oneOf": [
+        {
+          "const": "engine",
+          "description": "As rule application does, by features.",
+          "type": "string"
+        },
+        {
+          "const": "identity",
+          "description": "By exact segment and class membership.",
+          "type": "string"
+        }
+      ]
+    },
+    "Step": {
+      "description": "One rule application of a derivation.",
+      "properties": {
+        "input": {
+          "type": "string"
+        },
+        "output": {
+          "type": "string"
+        },
+        "rule": {
+          "description": "`{kind, id, name, guid}`."
+        },
+        "stratum": {
+          "type": "string"
+        },
+        "subrule": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "stratum",
+        "rule",
+        "input",
+        "output"
+      ],
+      "type": "object"
+    },
+    "Surface": {
+      "description": "One generated surface.",
+      "properties": {
+        "alternatives": {
+          "description": "Each distinct derivation, when more than one reached the surface.",
+          "items": {
+            "items": {
+              "$ref": "#/definitions/Step"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "attested": {
+          "description": "Present when an attested list was given: the surface's NFD form is in it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "derivations": {
+          "description": "How many words of this seed reached the surface.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "morphSpans": {
+          "description": "One entry per distinct answer the surface's derivations gave: which segments each morpheme occupies.",
+          "items": true,
+          "type": "array"
+        },
+        "normalized": {
+          "description": "The surface in NFD, when it is not NFD already; offsets in `morphSpans` index this form.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "steps": {
+          "description": "The one derivation in application order; empty when none could be proven or several reached the surface.",
+          "items": {
+            "$ref": "#/definitions/Step"
+          },
+          "type": "array"
+        },
+        "stepsUnresolved": {
+          "type": "boolean"
+        },
+        "surface": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "surface",
+        "derivations"
+      ],
+      "type": "object"
+    },
+    "Unprintable": {
+      "description": "A part of a rule that has no exact match text.",
+      "properties": {
+        "part": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "part",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "UnsegmentableAt": {
+      "description": "Where a word stops segmenting.",
+      "properties": {
+        "charIndex": {
+          "description": "The character index of the first character no definition covers.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "offset": {
+          "description": "Its UTF-8 byte offset in the word as sent.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "charIndex",
+        "offset"
+      ],
+      "type": "object"
+    },
+    "WordMatches": {
+      "description": "One word's answer, in request order.",
+      "properties": {
+        "at": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UnsegmentableAt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "matches": {
+          "items": {
+            "$ref": "#/definitions/MatchSpan"
+          },
+          "type": "array"
+        },
+        "normalized": {
+          "description": "The NFD text the offsets index, when it differs from `word`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WordReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/definitions/WordStatus"
+        },
+        "stop": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MatchStop"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why an `incomplete` word stopped."
+        },
+        "word": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "word",
+        "status",
+        "matches"
+      ],
+      "type": "object"
+    },
+    "WordReason": {
+      "description": "Why a word has no segmentation.",
+      "enum": [
+        "no_character_definition",
+        "boundary_in_unmarked_word",
+        "unexpected_boundary"
+      ],
+      "type": "string"
+    },
+    "WordStatus": {
+      "description": "What became of one word.",
+      "enum": [
+        "ok",
+        "unsegmentable",
+        "incomplete"
+      ],
+      "type": "string"
     }
   },
   "description": "The pangloss service contract: the request lines a host writes, the `ready` line a server writes first, and the response lines that follow.",
