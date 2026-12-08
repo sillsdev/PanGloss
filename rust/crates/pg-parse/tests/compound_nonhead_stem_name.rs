@@ -4,54 +4,21 @@ use pg_conformance_fixtures::require_fixture;
 use pg_grammar::load;
 use pg_parse::{Morpher, ParseOptions};
 
-const FIXTURE_ENTRIES: &str = "<LexicalEntry id=\"eK\"";
-const FIXTURE_SEGMENTS: &str = "</SegmentDefinitions>";
-
-fn seg(id: &str, rep: &str) -> String {
-    format!("<SegmentDefinition id=\"{id}\"><Representations><Representation>{rep}</Representation></Representations></SegmentDefinition>")
-}
-
-fn entry(id: &str, default: &str, named: Option<&str>, gloss: &str) -> String {
-    let named = named
-        .map(|n| format!("<Allomorph id=\"{id}s\" stemName=\"snIll\"><PhoneticShape>{n}</PhoneticShape></Allomorph>"))
-        .unwrap_or_default();
-    format!("<LexicalEntry id=\"{id}\" partOfSpeech=\"posN\"><Allomorphs><Allomorph id=\"{id}d\"><PhoneticShape>{default}</PhoneticShape></Allomorph>{named}</Allomorphs><MorphemeId>{gloss}</MorphemeId><Gloss>{gloss}</Gloss></LexicalEntry>\n          ")
-}
-
-/// The fixture grammar, plus whatever the later words need that the pinned suite lacks: a head entry MON (default `mon`, stem-named `mo`, mirroring LST), TAV with a default `tavlu` and an oblique stem `tavllu` (stem name snIll, case=ill; a Nom head is outside it) as a non-head of the head PEM `pemra`, and a pattern entry for guessing. A pin that already carries a piece is read as it is.
+/// The suite's own grammar (it carries MON, TAV and PEM) plus a pattern entry for the guessing test, which the suite lacks.
 fn grammar_xml() -> String {
     let path = require_fixture("edge-cases", "compound-nonhead-stem-name").grammar_path();
-    let mut xml = std::fs::read_to_string(path).expect("read fixture grammar");
-    assert!(xml.contains(FIXTURE_ENTRIES) && xml.contains(FIXTURE_SEGMENTS));
-    let segments: String = [
-        ("cu", "u"),
-        ("cv", "v"),
-        ("ct", "t"),
-        ("cp", "p"),
-        ("ce", "e"),
-    ]
-    .iter()
-    .filter(|(i, _)| !xml.contains(&format!("<SegmentDefinition id=\"{i}\">")))
-    .map(|(i, r)| seg(i, r))
-    .collect();
-    let mut entries = String::new();
-    if !xml.contains("<MorphemeId>TAV</MorphemeId>") {
-        entries += &[
-            entry("eM", "mon", Some("mo"), "MON"),
-            entry("eG", "tavlu", Some("tavllu"), "TAV"),
-            entry("eS", "pemra", None, "PEM"),
-        ]
-        .concat();
-    }
-    if !xml.contains("id=\"ePat\"") {
-        entries += "<LexicalEntry id=\"ePat\"><Allomorphs><Allomorph id=\"aPat\" stemName=\"snIll\"><PhoneticShape>p[Any]*</PhoneticShape></Allomorph></Allomorphs><Gloss>pat</Gloss></LexicalEntry>\n          ";
-    }
-    xml = xml.replacen(
-        FIXTURE_SEGMENTS,
-        &format!("{segments}{FIXTURE_SEGMENTS}"),
-        1,
+    let xml = std::fs::read_to_string(path).expect("read fixture grammar");
+    assert!(
+        xml.contains("tavllu"),
+        "the pinned suite must carry the TAV entry"
     );
-    xml.replacen(FIXTURE_ENTRIES, &format!("{entries}{FIXTURE_ENTRIES}"), 1)
+    if xml.contains("id=\"ePat\"") {
+        return xml;
+    }
+    let pattern = "<LexicalEntry id=\"ePat\"><Allomorphs><Allomorph id=\"aPat\" stemName=\"snIll\"><PhoneticShape>p[Any]*</PhoneticShape></Allomorph></Allomorphs><Gloss>pat</Gloss></LexicalEntry>\n          ";
+    let at = "<LexicalEntry id=\"eK\"";
+    assert!(xml.contains(at));
+    xml.replacen(at, &format!("{pattern}{at}"), 1)
 }
 
 fn readings(morpher: &Morpher, word: &str) -> usize {

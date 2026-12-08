@@ -242,6 +242,9 @@ pub struct CompoundConstituentRequirement {
     /// ← `MoStemMsa.ProdRestrictRC` ("exception features" / productivity restrictions).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exception_features: Vec<Guid>,
+    /// ← `MoStemMsa.MsFeaturesOA` ("inflection features") of the compound rule's member MSA: the form the rule states for this member (for example genitive singular). `HCLoader` does not read it (`HCLoader.cs:1899-1917`; LT-22942) and the FLEx screen does not show it. Folded into the member's required feature structure; a non-head's stem name answers to it (divergence 142, #939). Omitted when empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub features: Option<FeatureStructure>,
 }
 
 /// The morphosyntactic outcome a compound rule assigns to the whole compound.

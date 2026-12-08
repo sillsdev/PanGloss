@@ -4421,10 +4421,12 @@ fn compound_rules_publish_sides_and_head() {
             left: CompoundConstituentRequirement {
                 part_of_speech: Some(POS.into()),
                 exception_features: vec![COMPOUND_EXCEPTION.into()],
+                features: None,
             },
             right: CompoundConstituentRequirement {
                 part_of_speech: Some(POS_VERB.into()),
                 exception_features: Vec::new(),
+                features: None,
             },
             overriding: CompoundOutcome {
                 part_of_speech: Some(POS_VERB.into()),
@@ -6086,10 +6088,12 @@ fn reference_snapshot() -> Snapshot {
             left: CompoundConstituentRequirement {
                 part_of_speech: Some(POS.into()),
                 exception_features: vec![COMPOUND_EXCEPTION.into()],
+                features: None,
             },
             right: CompoundConstituentRequirement {
                 part_of_speech: Some(POS_VERB.into()),
                 exception_features: Vec::new(),
+                features: None,
             },
             overriding: CompoundOutcome {
                 part_of_speech: Some(POS.into()),

@@ -595,7 +595,7 @@ fn record_compound_side_attachment(
     }
 }
 
-/// A compound side/outcome is always an `MoStemMsa`, but `HCLoader` only ever reads its `PartOfSpeechRA`/`ProdRestrictRC` pair for a side requirement.
+/// A compound side/outcome is always an `MoStemMsa`. `HCLoader` only ever reads its `PartOfSpeechRA`/`ProdRestrictRC` pair for a side requirement; PanGloss also reads `MsFeatures` (the form the rule states for the member, #939).
 fn compound_side(
     ctx: &mut Ctx,
     owner: &Record,
@@ -613,9 +613,16 @@ fn compound_side(
     let Some(rec) = rec else {
         return CompoundConstituentRequirement::default();
     };
+    // The member MSA's inflection features (`MsFeatures`): HCLoader does not read them for a compound side (HCLoader.cs:1899-1917, LT-22942), but the rule states the member's form with them (#939).
+    let features = rec
+        .node
+        .objsur_one("MsFeatures")
+        .and_then(|g| extract_feature_structure(ctx, &g, label, rec, "MsFeatures"))
+        .filter(|fs| !fs.values.is_empty());
     CompoundConstituentRequirement {
         part_of_speech: rec.node.objsur_one("PartOfSpeech"),
         exception_features: rec.node.objsur_list("ProdRestrict"),
+        features,
     }
 }
 

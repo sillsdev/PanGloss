@@ -346,6 +346,13 @@ pub fn import_diagnostic_advice(code: &ImportWarningCode) -> Option<DiagnosticAd
             &[("compoundRuleAdvancedEdit", "Exception \"Features\"")],
             Some(PARSER_HELP),
         ),
+        CompoundSideFeaturesIgnored => advice(
+            "Compound member inflection features ignored",
+            "A compound rule states inflection features for a head or an exocentric member. Only the non-head of an endocentric rule uses them, to choose its stem form.",
+            "In Grammar > Compound Rules, the stated features have no effect on this side; remove them if they were not intended.",
+            &[("compoundRuleAdvancedEdit", "")],
+            Some(PARSER_HELP),
+        ),
         MsaBuildFailed => advice(
             "Grammatical analysis could not be loaded",
             "The grammatical analysis could not be represented in the compiled grammar.",
@@ -815,6 +822,7 @@ fn import_warning_level(code: &ImportWarningCode) -> DiagnosticLevel {
         ImportWarningCode::CompoundRuleBuildFailed => DiagnosticLevel::Warning,
         ImportWarningCode::CompoundSidePosUnresolved => DiagnosticLevel::Error,
         ImportWarningCode::CompoundSideExceptionFeatureUnresolved => DiagnosticLevel::Error,
+        ImportWarningCode::CompoundSideFeaturesIgnored => DiagnosticLevel::Warning,
         ImportWarningCode::MsaBuildFailed => DiagnosticLevel::Warning,
         ImportWarningCode::MsaNoAllomorphs => DiagnosticLevel::Error,
         ImportWarningCode::MsaNoRuleFormAllomorphs => DiagnosticLevel::Error,

@@ -320,13 +320,14 @@ never reads them (only `PrefixSlotsRS`/`SuffixSlotsRS`, HCLoader.cs:297), so the
 | `endocentric` | `guid`, `name`, `disabled`, `headLast: bool`, `left`/`right: CompoundConstituentRequirement`, `overriding: CompoundOutcome` | `MoEndoCompound` — `headLast` ← `HeadLast`; `left`/`right` ← `LeftMsaOA`/`RightMsaOA`; `overriding` ← `OverridingMsaOA` |
 | `exocentric` | `guid`, `name`, `disabled`, `left`/`right: CompoundConstituentRequirement`, `to: CompoundOutcome` | `MoExoCompound` — `to` ← `ToMsaOA` |
 
-`CompoundConstituentRequirement` (← the `PartOfSpeechRA`/`ProdRestrictRC` pair read off a compound
-side's `MoStemMsa`; HCLoader.cs:1848-1941 only ever reads these two properties of that MSA):
+`CompoundConstituentRequirement` (← the `PartOfSpeechRA`/`ProdRestrictRC` pair and `MsFeaturesOA` read off a compound
+side's `MoStemMsa`; HCLoader.cs:1848-1941 reads only the first two, PanGloss also reads `MsFeaturesOA`):
 
 | Field | Type | LCM origin |
 |---|---|---|
 | `partOfSpeech` | guid, optional | `MoStemMsa.PartOfSpeechRA` |
 | `exceptionFeatures` | `guid[]` | `MoStemMsa.ProdRestrictRC` |
+| `features` | `FeatureStructure`, optional (omitted when empty) | `MoStemMsa.MsFeaturesOA`: the inflection features the rule states for this member (for example genitive singular). Additive. `HCLoader` does not read it (LT-22942) and the FLEx screen does not show it. Compiled into the member's required feature structure, so it gates the rule by unifiability, and a non-head's stem name answers to it (divergence [142](divergences/142-compound-nonhead-stem-name.md), #939). `export-hc-xml` refuses a snapshot that sets it. |
 
 `CompoundOutcome` (the output MSA's shape):
 
