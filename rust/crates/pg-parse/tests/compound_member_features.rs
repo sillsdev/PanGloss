@@ -1,6 +1,4 @@
-//! A compound non-head root answers to the features of the member it sits in: its entry's, plus what the compound rule states for the member (sillsdev/PanGloss#939, machine#663, divergence 142). Invented forms only (roots kal, tum, sop; no real language data).
-//!
-//! Setup shared by the tests: root TUM has the default `tum` and `tim` (stem name snPl, region number=pl); SOP has `sop` and `sup` (snObl, regions {gen sg} and {ill}); KAL has `kal`, `kil` (snPl) and `kul` (snDu, region number=du). The sme-like root GUV has no default, one stem per cell (`gul` nom, `guv` gen and, with the same shape, acc, `gum` ill). The compound rule states a member's form in `NonHeadRequiredHeadFeatures`.
+//! A compound non-head root answers to its own member features, with invented forms only (PanGloss#939, divergence 142).
 
 use pg_featstruct::FeatureStruct;
 use pg_grammar::load;
