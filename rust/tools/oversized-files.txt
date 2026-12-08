@@ -14,7 +14,7 @@ rust/crates/pg-fst/src/traverse.rs	1642
 rust/crates/pg-grammar-model/src/model.rs	2069
 rust/crates/pg-grammar/src/compile/affixes.rs	1766
 rust/crates/pg-grammar/src/compile/mod.rs	1658
-rust/crates/pg-grammar/src/compile/tests.rs	9087
+rust/crates/pg-grammar/src/compile/tests.rs	8739
 rust/crates/pg-grammar/src/grammar_health.rs	2043
 rust/crates/pg-grammar/src/load.rs	2578
 rust/crates/pg-parse/src/morpher.rs	3290
