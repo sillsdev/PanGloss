@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use pg_lexicon::{AddRequest, SetGlossLanguageRequest};
+use pg_lexicon::{AddRequest, EntryAuthority, EntryId, ImportRequest, SetGlossLanguageRequest};
 use pg_parse::{AnalysisProvenance, EngineConfig, StopReasons};
 use pg_service::{OfficialOutcome, Session, Status};
 
@@ -62,7 +62,8 @@ fn add(session: &Session, stem: &str) {
 }
 
 fn official(session: &Session, word: &str) -> OfficialOutcome {
-    let outcome = session.morpher().parse_word(word);
+    let outcome =
+        pg_parse::Morpher::new(Arc::clone(session.grammar_arc()), usize::MAX).parse_word(word);
     OfficialOutcome {
         analyses: outcome.analyses,
         structured: outcome.structured,
@@ -267,4 +268,55 @@ fn the_status_names_are_the_resident_check_vocabulary() {
             "skipped"
         ]
     );
+}
+
+#[test]
+fn a_word_stopped_by_its_deadline_is_recomputed_not_cached() {
+    let session = open_with(
+        TOY_XML,
+        EngineConfig::cli().with_word_timeout(Some(std::time::Duration::ZERO)),
+    );
+    let first = session.check_word("milusi");
+    assert!(first.timed_out, "a zero deadline stops the search");
+    assert_eq!(first.status, Status::Incomplete);
+    assert!(!Arc::ptr_eq(&first, &session.check_word("milusi")));
+}
+
+#[test]
+fn a_work_cap_stop_is_deterministic_so_it_is_cached() {
+    let session = open_with(TOY_XML, EngineConfig::cli().with_work_cap(1));
+    let first = session.check_word("milusi");
+    assert!(first.capped && !first.timed_out);
+    assert!(Arc::ptr_eq(&first, &session.check_word("milusi")));
+}
+
+#[test]
+fn an_override_imported_through_the_lexicon_hides_the_official_root_and_keeps_its_own_provenance() {
+    let official_id = "00000000-0000-0000-0000-000000000000";
+    let xml = TOY_XML.replace("id=\"eHouse\"", &format!("id=\"{official_id}\""));
+    let session = open_with(&xml, EngineConfig::cli());
+    add(&session, "milu");
+    let lexicon = session.lexicon().unwrap();
+    let mut document = lexicon.export_document();
+    document.entries[0].id = EntryId::from_bytes([0; 16]);
+    document.entries[0].authority = EntryAuthority::SuppliedOverride {
+        official_entry_id: official_id.into(),
+        note: None,
+    };
+    lexicon
+        .import(ImportRequest {
+            document,
+            expected_revision: None,
+        })
+        .unwrap();
+    for outcome in [
+        session.check_word_proposed("milu", official(&session, "milu")),
+        (*session.check_word("milu")).clone(),
+    ] {
+        assert!(!outcome
+            .structured
+            .iter()
+            .any(|a| matches!(a.provenance, AnalysisProvenance::Grammar)));
+        assert!(outcome.structured.iter().any(|a| matches!(a.provenance, AnalysisProvenance::SuppliedOverride { ref overridden_grammar_entry_id, .. } if overridden_grammar_entry_id == official_id)));
+    }
 }

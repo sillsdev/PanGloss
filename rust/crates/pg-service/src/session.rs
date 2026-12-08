@@ -312,17 +312,12 @@ impl Session {
         self.grammar
             .final_template_prune_facts()
             .map_err(|e| format!("grammar cannot build its parser: {e}"))?;
-        self.morpher();
+        self.grammar_morpher();
         Ok(())
     }
 
-    /// The parser over the grammar alone. Ops that read the grammar's own roots use it; parsing a word uses
-    /// [`parse_morpher`](Self::parse_morpher), which also sees the supplied lexicon.
-    pub fn morpher(&self) -> &Morpher {
-        self.base_morpher()
-    }
-
-    fn base_morpher(&self) -> &Arc<Morpher> {
+    /// The parser over the grammar alone, blind to the supplied lexicon: only inventory, match, effects and generate, which read the grammar's own roots, use it. Anything that parses a word goes through [`check_word`](Self::check_word) or `parse_morpher`.
+    pub(crate) fn grammar_morpher(&self) -> &Arc<Morpher> {
         self.morpher
             .get_or_init(|| Arc::new(self.config.build(Arc::clone(&self.grammar))))
     }
@@ -349,14 +344,14 @@ impl Session {
             let morpher = if snapshot.has_roots() {
                 lexicon.morpher(&snapshot)
             } else {
-                Arc::clone(self.base_morpher())
+                Arc::clone(self.grammar_morpher())
             };
             let overridden = pg_lexicon::active_override_ids(snapshot.entries());
             return (snapshot.revision().clone(), morpher, overridden);
         }
         (
             Revision::initial(),
-            Arc::clone(self.base_morpher()),
+            Arc::clone(self.grammar_morpher()),
             Vec::new(),
         )
     }

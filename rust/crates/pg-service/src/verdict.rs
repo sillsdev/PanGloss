@@ -123,7 +123,7 @@ impl VerdictCache {
 
 impl Session {
     /// The verdict on `word`, exact as written (the engine is case-exact and writing-system aware), computed once per
-    /// lexicon revision.
+    /// lexicon revision. A word that stopped on its deadline is recomputed each time, since the clock decided it.
     pub fn check_word(&self, word: &str) -> Arc<WordVerdict> {
         let (revision, morpher, overridden) = self.parse_view();
         let key = VerdictKey {
@@ -142,10 +142,12 @@ impl Session {
         drop(cache);
         let normal = morpher.parse_word_opts(word, &ParseOptions::default());
         let verdict = Arc::new(self.union(normal, None, &overridden, key.revision.clone()));
-        self.verdicts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(key, Arc::clone(&verdict));
+        if !verdict.timed_out {
+            self.verdicts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(key, Arc::clone(&verdict));
+        }
         verdict
     }
 
