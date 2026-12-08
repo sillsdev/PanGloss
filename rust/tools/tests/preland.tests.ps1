@@ -245,7 +245,7 @@ Test-Case 'a fixture or data change adds conformance and the crates that read it
 
 Test-Case 'a rust/tools/fixtures change selects every crate whose tests read it' {
     $sel = Get-TestSelection -Paths @('rust/tools/fixtures/supplied-lexicon-host-smoke.xml')
-    foreach ($c in 'pg-cli', 'pg-ffi', 'pg-lexicon', 'pg-rules') { Assert-Contains $sel.Focused $c "$c reads rust/tools/fixtures" }
+    foreach ($c in 'pg-cli', 'pg-ffi', 'pg-lexicon', 'pg-rules', 'pg-service') { Assert-Contains $sel.Focused $c "$c reads rust/tools/fixtures" }
 }
 
 Test-Case 'a conformance pin or fixture diff runs conformance_fixtures_gate even in the light default (#796)' {
