@@ -218,6 +218,7 @@ function Join-FragmentBullets([string[]]$Plain, [string[]]$Semantic) {
 function Invoke-LaneCorpusCheck {
     # Lane-corpus sample check (rust/tools/release-corpus-check.ps1): last release vs the new build. Returns an exit code.
     $config = if ($env:PANGLOSS_RELEASE_CORPUS) { $env:PANGLOSS_RELEASE_CORPUS } else { Join-Path $HOME '.config/pangloss/release-corpus.toml' }
+    $script:LaneReceipt = 'skipped: no lane config'
     if (-not (Test-Path -LiteralPath $config -PathType Leaf)) { Write-Host '[release] lane-corpus check skipped: no lane config'; return 0 }
     $pwsh = (Get-Process -Id $PID).Path
     $exe = if ($IsWindows) { 'pangloss.exe' } else { 'pangloss' }
@@ -245,8 +246,11 @@ function Invoke-LaneCorpusCheck {
     }
     $argv = @('-NoProfile', '-NonInteractive', '-File', (Join-Path $toolRoot 'release-corpus-check.ps1'), '-Before', $before, '-After', $after)
     if ($DeclaredDifferences) { $argv += @('-Declared', $DeclaredDifferences) }
-    & $pwsh @argv 2>&1 | ForEach-Object { Write-Host $_ }
-    return $LASTEXITCODE
+    $lines = @(& $pwsh @argv 2>&1 | ForEach-Object { Write-Host $_; "$_" })
+    $code = $LASTEXITCODE
+    $pass = $lines | Where-Object { $_ -match 'pass: no undeclared difference across (\d+) lane' } | Select-Object -Last 1
+    if ($code -eq 0 -and $pass) { $script:LaneReceipt = "ran: $([regex]::Match($pass, 'across (\d+) lane').Groups[1].Value) lane(s), no undeclared difference" } elseif ($code -eq 0) { $script:LaneReceipt = 'unknown' }
+    return $code
 }
 
 function Add-ChangelogFragments([string]$Text, [string]$SectionVersion, [string]$Stamp, [string]$Block) {
@@ -315,6 +319,16 @@ function Invoke-TagPhase {
     $notes = Get-CommitFile $release 'CHANGELOG.md'
     if ($null -eq $notes -or -not (Test-ChangelogSection $notes $Version)) {
         Write-Refusal 'changelog' "the release commit $release has no '## $Version' CHANGELOG.md section" 33
+    }
+    $receipt = Get-CommitFile $release 'docs/development/release-receipt.txt'
+    if ($null -eq $receipt -or $receipt -notmatch "(?m)^version: $([regex]::Escape($Version))\s*$" -or $receipt -notmatch '(?m)^corpus-check: (?<r>.+?)\s*$') {
+        Write-Refusal 'corpus-check' "the release commit $release has no lane-corpus check result for $Version (docs/development/release-receipt.txt); cut the release with -Prepare so the check runs or is recorded as skipped" 33
+    }
+    $corpusResult = $Matches['r']
+    if ($corpusResult -like 'skipped*') {
+        Write-Host '[release] WARNING: the lane-corpus check did NOT run for this release (no lane config on the machine that prepared it). A #888-style parse loss would not have been caught.' -ForegroundColor Yellow
+    } elseif ($corpusResult -notlike 'ran:*') {
+        Write-Refusal 'corpus-check' "the release receipt records '$corpusResult', not a passed lane-corpus check" 33
     }
     Assert-TagFree
     Write-Host "[release] tag preflight green: $releaseTag will name $release (origin/main tip $tip)"
@@ -496,19 +510,22 @@ if ($lockAfterCheck -cne $lockAfterRefresh) {
 }
 $laneExit = Invoke-LaneCorpusCheck
 if ($laneExit -ne 0) {
-    Write-Host "[release] lane-corpus check failed (exit $laneExit): a word lost or gained a reading, or the check could not run. Declare intended differences with -DeclaredDifferences <file> (lane<TAB>word lines) and re-run; the version stamp is left in the tree" -ForegroundColor Red
+    Write-Host "[release] lane-corpus check failed (exit $laneExit): a word lost or gained a reading, or the check could not run. Review the differences. If they are intended, restore the tree, switch back (git switch -), delete the branch (git branch -D $releaseBranch), and re-run -Prepare with -DeclaredDifferences <file> (lane<TAB>word lines); the stamped tree stays on $releaseBranch for inspection" -ForegroundColor Red
     exit 36
 }
 $postCheckDirty = @(git -C $repoRoot status --porcelain --untracked-files=all --ignore-submodules=all)
 if ($LASTEXITCODE -ne 0) { Write-Host '[release] could not verify the managed check left only release files changed' -ForegroundColor Red; exit 32 }
-$unexpectedChanges = @($postCheckDirty | Where-Object { $_ -notmatch '^\s*[MD]\s+(rust[/\\]Cargo\.(toml|lock)|CHANGELOG\.md|changes[/\\]unreleased[/\\][^/\\]+\.md)$' })
+$unexpectedChanges = @($postCheckDirty | Where-Object { $_ -notmatch '^\s*[MD]\s+(rust[/\\]Cargo\.(toml|lock)|CHANGELOG\.md|docs[/\\]development[/\\]release-receipt\.txt|changes[/\\]unreleased[/\\][^/\\]+\.md)$' })
 if ($unexpectedChanges.Count -gt 0) {
     Write-Host '[release] managed check changed files outside rust/Cargo.toml, rust/Cargo.lock, CHANGELOG.md, and changes/unreleased; inspect the tree before retrying' -ForegroundColor Red
     $unexpectedChanges | ForEach-Object { Write-Host "    $_" }
     exit 32
 }
 
-$stagePaths = @('rust/Cargo.toml', 'rust/Cargo.lock', 'CHANGELOG.md')
+$receiptPath = 'docs/development/release-receipt.txt'
+New-Item -ItemType Directory -Force -Path (Split-Path (Join-Path $repoRoot $receiptPath) -Parent) | Out-Null
+[System.IO.File]::WriteAllText((Join-Path $repoRoot $receiptPath), "version: $Version`ncorpus-check: $script:LaneReceipt`n", [System.Text.UTF8Encoding]::new($false))
+$stagePaths = @('rust/Cargo.toml', 'rust/Cargo.lock', 'CHANGELOG.md', $receiptPath)
 if ($fragmentFiles.Count -gt 0) { $stagePaths += 'changes/unreleased' }
 git -C $repoRoot add -A -- @stagePaths
 if ($LASTEXITCODE -ne 0) { Write-Host '[release] git add failed; version stamp is left in the tree' -ForegroundColor Red; exit 32 }

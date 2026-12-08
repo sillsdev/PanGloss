@@ -96,13 +96,13 @@ foreach ($n in $names) {
     if (-not $l.words -and -not $l.work_dir) { Write-Host "[release-corpus] lane ${n}: needs words or work_dir" -ForegroundColor Red; exit 2 }
     if (-not $l.words) { $l.words = Join-Path $l.work_dir "$n.words.txt" }
     if (-not (Test-Path -LiteralPath $l.words) -and -not ($l.corpus -and (Test-Path -LiteralPath $l.corpus))) { Write-Host "[release-corpus] lane ${n}: neither words nor corpus exists" -ForegroundColor Red; exit 2 }
-    foreach ($p in @($l.words, $l.work_dir)) { if ($p -and (Resolve-Path -LiteralPath (Split-Path $p -Parent) -ErrorAction SilentlyContinue) -and ([IO.Path]::GetFullPath($p)).StartsWith($repoRoot)) { Write-Host "[release-corpus] lane ${n}: $p is inside the repo; lane data must stay outside it" -ForegroundColor Red; exit 2 } }
+    foreach ($p in @($l.words, $l.work_dir)) { if ($p -and (Resolve-Path -LiteralPath (Split-Path $p -Parent) -ErrorAction SilentlyContinue) -and ([IO.Path]::GetFullPath($p) + [IO.Path]::DirectorySeparatorChar).StartsWith($repoRoot.TrimEnd('/', '\') + [IO.Path]::DirectorySeparatorChar)) { Write-Host "[release-corpus] lane ${n}: $p is inside the repo; lane data must stay outside it" -ForegroundColor Red; exit 2 } }
 }
 
 $declaredSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
 if ($Declared) {
     foreach ($d in Get-Content -LiteralPath $Declared -Encoding utf8) {
-        if ($d.Trim() -and -not $d.TrimStart().StartsWith('#')) { [void]$declaredSet.Add($d.TrimEnd("`r")) }
+        if ($d.Trim() -and -not $d.TrimStart().StartsWith('#')) { [void]$declaredSet.Add($d.TrimEnd()) }
     }
 }
 
@@ -139,7 +139,7 @@ foreach ($n in $names) {
         $out = Join-Path $dir "$($side[0]).tsv"
         $batchArgs = @('batch', '--threads=2', '--out', $out) + @("$($l.args)" -split '\s+' | Where-Object { $_ }) + @($l.grammar, $l.words)
         & $side[1] @batchArgs *> (Join-Path $dir "$($side[0]).log")
-        if ($LASTEXITCODE -ne 0) { Write-Host "[release-corpus] ${n}: $($side[0]) batch failed (exit $LASTEXITCODE)" -ForegroundColor Red; exit 1 }
+        if ($LASTEXITCODE -ne 0) { Write-Host "[release-corpus] ${n}: $($side[0]) batch failed (exit $LASTEXITCODE)" -ForegroundColor Red; if (-not $l.public) { Remove-Item -LiteralPath $dir -Recurse -Force }; exit 1 }
         $tsv[$side[0]] = $out
     }
     $diffFile = Join-Path $dir 'diff.tsv'
@@ -152,6 +152,10 @@ foreach ($n in $names) {
     $gainedN = ($undeclared | Measure-Object Gained -Sum).Sum
     Write-Host "[release-corpus] ${n}: $($c.Words) words, $($rows.Count) differ ($declaredHit declared, $($undeclared.Count) undeclared: $([int]$lostN) reading(s) lost, $([int]$gainedN) gained), $($c.Capped) capped (not compared)"
     if ($l.public) { foreach ($u in ($undeclared | Select-Object -First 50)) { Write-Host "    $($u.Word)`t-$($u.Lost) +$($u.Gained)" } }
+    if ($c.OnlyOneSide -gt 0 -or $c.Words -eq 0) {
+        Write-Host "[release-corpus] ${n}: $($c.OnlyOneSide) word(s) present in only one build's output (dropped by a crash or timeout), $($c.Words) compared; every sample word must be in both" -ForegroundColor Red
+        $undeclaredTotal += [Math]::Max(1, $c.OnlyOneSide)
+    }
     $undeclaredTotal += $undeclared.Count
     $staleTotal += @($declaredSet | Where-Object { $_.StartsWith("$n`t") }).Count - $declaredHit
     if (-not $l.public) { Remove-Item -LiteralPath $dir -Recurse -Force }
