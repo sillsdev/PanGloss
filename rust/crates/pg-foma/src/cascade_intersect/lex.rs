@@ -11,7 +11,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use pg_foma_runtime::cascade::{BuildMeter, Input, NfaBuilder, NfaLayer, Output, Tag};
+use pg_cascade::{BuildMeter, Input, NfaBuilder, NfaLayer, Output, Tag};
 use pg_grammar::chardef::CharDefTable;
 use pg_grammar::model::{CompoundingRuleDef, Grammar, MRuleId, MorphRuleDef};
 

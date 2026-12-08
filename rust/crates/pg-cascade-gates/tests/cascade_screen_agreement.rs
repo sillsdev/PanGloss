@@ -7,12 +7,12 @@ use std::collections::BTreeSet;
 use cascade_fuzz::alphabet::Alphabet;
 use cascade_fuzz::gen::{generate, AlphabetKind, Generated, Plan};
 use cascade_fuzz::hc;
+use pg_cascade::product::Outcome;
+use pg_cascade::screen::{Screen, ScreenCaps, Screened};
+use pg_cascade::BuildMeter;
+use pg_cascade::ReduceCaps;
 use pg_foma::cascade_intersect::{build_cascade, check_all};
-use pg_foma_runtime::cascade::analyzer::CascadeAnalyzer;
-use pg_foma_runtime::cascade::product::Outcome;
-use pg_foma_runtime::cascade::screen::{Screen, ScreenCaps, Screened};
-use pg_foma_runtime::cascade::BuildMeter;
-use pg_foma_runtime::cascade::ReduceCaps;
+use pg_foma_runtime::cascade_analyzer::CascadeAnalyzer;
 
 fn forms(generated: &Generated) -> Vec<String> {
     let alpha = match generated.plan.alphabet {

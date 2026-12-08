@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use pg_cascade::{QueryAnswer, QueryReason};
 use pg_foma::cascade_intersect::query::{
     kind_needs_id, MemberStatus, QueryObject, QuerySpec, ResolvedQuery,
 };
-use pg_foma_runtime::cascade::{QueryAnswer, QueryReason};
 use serde::ser::{Serialize, SerializeMap, Serializer};
 use serde_json::{json, Value};
 

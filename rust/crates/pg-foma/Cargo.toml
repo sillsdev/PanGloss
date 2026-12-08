@@ -23,6 +23,7 @@ test-support = ["pg-foma-runtime/test-support"]
 
 [dependencies]
 pg-snapshot.workspace = true
+pg-cascade.workspace = true
 pg-foma-runtime.workspace = true
 # Pinned exact so a version bump is always deliberate and re-gated, not a silent float.
 # Originally validated at 0.1.1 by gate F0 (docs/fst-plan/foma-fst-plan.md); re-validated at

@@ -35,6 +35,18 @@ product we build, so building one (which runs the old compiler) serves no one ei
 - CI runs `ci-fst` only for the cascade and screen tests. The old-only tests, their clippy examples and
   the preland scoreboard step are gone from the gates. The nightly cascade fuzz stays.
 
+## The live cascade has its own crate
+
+The cascade half that ships is the `pg-cascade` crate (layers, product, screen, query screen). It
+depends on neither `pg-foma`, `pg-foma-runtime` nor `foma`, and a graph test
+(`rust/crates/pg-cascade/tests/dependency_graph.rs`) keeps it so on every platform and on wasm32.
+`pg-foma` builds the layers, `pg-foma-runtime` keeps the confirm side (`pin_confirm`,
+`CascadeAnalyzer`) and the proposer behind `old-fst`, with `foma` and `rayon` optional there. The
+live gate tests sit in `pg-cascade-gates`, next to the runtime crate rather than inside it, because
+they need the build half. A layer-stack artifact (the future serialised `CascadeLayers`) is not a
+pack: packs hold grammars for loading, a layer stack holds what the screen runs, and neither format
+reads the other.
+
 ## Consequences
 
 - Code under `old-fst` is not compiled by any gate and will rot. Clippy and the test profiles lint the

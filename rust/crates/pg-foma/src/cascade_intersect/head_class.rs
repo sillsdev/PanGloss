@@ -195,11 +195,11 @@ fn closure(
 /// cannot be built within the default budget: the caller then runs the full stack, which is wider.
 pub fn restricted_layers(
     g: &Grammar,
-    layers: &[pg_foma_runtime::cascade::NfaLayer],
+    layers: &[pg_cascade::NfaLayer],
     keep: &[bool],
-) -> Option<Vec<pg_foma_runtime::cascade::NfaLayer>> {
+) -> Option<Vec<pg_cascade::NfaLayer>> {
     let universe = layers.first()?.universe();
-    let mut meter = pg_foma_runtime::cascade::BuildMeter::default_limits();
+    let mut meter = pg_cascade::BuildMeter::default_limits();
     let lex = super::lex::build_lex_of(g, universe, Some(keep), &mut meter).ok()?;
     let mut stack = layers.to_vec();
     stack[0] = lex.layer;

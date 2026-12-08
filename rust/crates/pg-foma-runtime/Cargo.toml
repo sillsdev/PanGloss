@@ -10,18 +10,19 @@ default = []
 test-support = []
 # The compiled foma proposer (propose, then confirm with HC), quarantined by ADR 0019: off by default, so
 # default, CI and release builds do not compile it.
-old-fst = []
+old-fst = ["dep:foma", "dep:rayon"]
 test-concurrency-hook = []
 
 [dependencies]
-foma = "=0.5.2"
+foma = { version = "=0.5.2", optional = true }
+pg-cascade.workspace = true
 pg-grammar.workspace = true
 pg-featstruct.workspace = true
 pg-health.workspace = true
 pg-parse.workspace = true
 pg-rules.workspace = true
 pg-shape.workspace = true
-rayon.workspace = true
+rayon = { workspace = true, optional = true }
 rustc-hash.workspace = true
 serde.workspace = true
 

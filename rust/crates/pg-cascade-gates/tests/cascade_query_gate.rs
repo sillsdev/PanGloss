@@ -9,18 +9,18 @@ use cascade_fuzz::alphabet::Alphabet;
 use cascade_fuzz::features::Feature;
 use cascade_fuzz::gen::{generate, AlphabetKind, Generated, Plan};
 use cascade_fuzz::hc;
+use pg_cascade::layer::MarkFault;
+use pg_cascade::product::{Outcome, Product, ProductScratch, Request};
+use pg_cascade::query::with_query_screen_fault;
+use pg_cascade::CascadeLayers;
+use pg_cascade::{
+    BuildMeter, Input, Layer, LayerScratch, MarkSpec, NfaBuilder, NfaLayer, Output, QueryAnswer,
+    QueryCaps, Tag, TagKind, Token, WordBudget,
+};
 use pg_foma::cascade_intersect::query::{
     deletes_with_partial_rules, resolve, QueryObject, QuerySpec, ResolvedQuery,
 };
 use pg_foma::cascade_intersect::{build_cascade, check_all};
-use pg_foma_runtime::cascade::analyzer::CascadeLayers;
-use pg_foma_runtime::cascade::layer::MarkFault;
-use pg_foma_runtime::cascade::product::{Outcome, Product, ProductScratch, Request};
-use pg_foma_runtime::cascade::query::with_query_screen_fault;
-use pg_foma_runtime::cascade::{
-    BuildMeter, Input, Layer, LayerScratch, MarkSpec, NfaBuilder, NfaLayer, Output, QueryAnswer,
-    QueryCaps, Tag, TagKind, Token, WordBudget,
-};
 use pg_grammar::model::{Grammar, MorphRuleDef, PhonRuleDef};
 use pg_parse::ParseOptions;
 use pg_rules::trace::{TraceHandle, TraceSource, TraceType, TreeTraceSink};
@@ -48,7 +48,7 @@ fn object(kind: &str, id: &str) -> QueryObject {
 /// Resolves a gate query through the production resolver (the gate is what proves phonological rules).
 fn resolve_gate(
     g: &Grammar,
-    phonology: &[pg_foma_runtime::cascade::analyzer::PhonologyLayer],
+    phonology: &[pg_cascade::PhonologyLayer],
     spec: &GateSpec,
 ) -> ResolvedQuery {
     let mut objects: Vec<QueryObject> = Vec::new();

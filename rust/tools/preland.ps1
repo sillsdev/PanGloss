@@ -32,9 +32,9 @@
                   structures, shape, fst, analyzer, cost) because an analysis or work-counter change moves what it
                   grades; -Full widens the triggers to pg-cli, docs/formats and the shared build inputs.
     pg-cli-gates  the package set of CI's `FST nextest (ci profile)` and its doctests: pg-foma,
-                  pg-foma-runtime, pg-foma-backend and pg-cli with `--features pg-cli/foma-tools`, nextest
+                  pg-foma-runtime, pg-foma-backend, pg-cascade-gates and pg-cli with `--features pg-cli/foma-tools`, nextest
                   `ci` profile, pg-test-opt, --locked, conformance scope all (#351). Path-gated on the
-                  union of those four crates' closures (`cargo metadata`, optional deps included), the
+                  union of those five crates' closures (`cargo metadata`, optional deps included), the
                   non-crate inputs pg-cli tests read, and the shared build inputs. The pg-foma*
                   suites inside it run only when the closure of the three pg-foma* crates, those inputs or the shared
                   inputs changed; otherwise pg-cli alone runs (one `[preland] cascade/screen suites` line says which).
@@ -147,13 +147,13 @@ function Get-WorkspaceCrateClosure {
 }
 
 # Mirrors the fst-build archive and fst-shard jobs in rust-gates.yml (`--package=x`: pg.ps1 binds -p and --package to its own -Package); pg.ps1 adds --locked, pg-test-opt, the doctests and the conformance scope.
-$script:PgCliGatePackages = @('pg-foma', 'pg-foma-runtime', 'pg-foma-backend', 'pg-cli')
+$script:PgCliGatePackages = @('pg-foma', 'pg-foma-runtime', 'pg-foma-backend', 'pg-cascade-gates', 'pg-cli')
 $script:PgCliGateArgs = @('-Mode', 'test') + @($script:PgCliGatePackages | ForEach-Object { "--package=$_" }) + @('--features', 'pg-cli/foma-tools', '--profile', 'ci')
 # Files pg-cli's tests read from outside the crate closure.
 $script:PgCliGateInputs = @('samples/data/', 'conformance-staging/underdefined/', 'docs/divergences/', 'docs/formats/', 'rust/tools/fixtures/', 'rust/.config/nextest.toml')
 
 # The cascade/screen suites (pg-foma*) are most of pg-cli-gates' time; they run only when their own closure or inputs changed.
-$script:PgCliGateCascadePackages = @('pg-foma', 'pg-foma-runtime', 'pg-foma-backend')
+$script:PgCliGateCascadePackages = @('pg-foma', 'pg-foma-runtime', 'pg-foma-backend', 'pg-cascade-gates')
 function Get-PgCliGateArgs {
     <# .DESCRIPTION Pure: the pg-cli-gates pg.ps1 arguments; the pg-foma* packages are dropped unless $Cascade. #>
     param([bool]$Cascade)
@@ -162,7 +162,7 @@ function Get-PgCliGateArgs {
 }
 
 # FST crates: the merge queue's FST job owns their tests (cascade fuzz is most of its 950 s); -Full's pg-cli-gates runs them.
-$script:PrelandQueueOwnedCrates = @('pg-foma', 'pg-foma-runtime', 'pg-foma-backend')
+$script:PrelandQueueOwnedCrates = @('pg-foma', 'pg-foma-runtime', 'pg-foma-backend', 'pg-cascade-gates')
 # Crates whose change moves analyses or work counters, which only the conformance gate grades.
 $script:PrelandAnalysisCrates = @('pg-parse', 'pg-rules', 'pg-grammar', 'pg-grammar-model', 'pg-featstruct', 'pg-shape', 'pg-fst', 'pg-analyzer', 'pg-cost')
 # Non-crate inputs of the conformance gate that are cheap to trigger on in the default run.

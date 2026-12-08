@@ -108,8 +108,8 @@ Profiles live in `rust/.config/nextest.toml`:
 | `census` | `--profile census` | 30 min ceiling for the deliberately long measurement tests |
 
 Rust CI and Release share an explicit `FST build + test (required)` check in
-`.github/workflows/rust-gates.yml`: one build job archives the test binaries, four shard jobs run a quarter of the tests each, and the check fails unless all of them pass. Together they run `pg-foma`, `pg-foma-runtime`, `pg-foma-backend`
-and `pg-cli` with `pg-cli/foma-tools`, including doctests, against both synthetic fixture roots.
+`.github/workflows/rust-gates.yml`: one build job archives the test binaries, four shard jobs run a quarter of the tests each, and the check fails unless all of them pass. Together they run `pg-foma`, `pg-foma-runtime`, `pg-foma-backend`,
+`pg-cascade-gates` and `pg-cli` with `pg-cli/foma-tools`, including doctests, against both synthetic fixture roots.
 This reaches the backend scoreboard, faithfulness ratchet, capability and seam gates even though
 the three FST crates are outside `default-members`. Failures fail the workflow; each shard uploads
 its own `fst-nextest-junit-N` artifact (`target/nextest/ci-fst/junit.xml`). The heavy cascade fuzz sweeps

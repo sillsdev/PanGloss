@@ -1,9 +1,9 @@
 //! The backward screen against the product probe on random layer stacks with repeated blocks, with mutations.
 
 use super::*;
-use crate::cascade::product::{Outcome, Product, ProductScratch, Request};
-use crate::cascade::tests::{gen_instance, Lazy, RLayer, Rng};
-use crate::cascade::NfaLayer;
+use crate::product::{Outcome, Product, ProductScratch, Request};
+use crate::tests::{gen_instance, Lazy, RLayer, Rng};
+use crate::NfaLayer;
 
 fn probe(refs: &[&dyn Layer], word: &[Token]) -> bool {
     let product = Product::new(refs).unwrap();
@@ -219,8 +219,8 @@ fn each_cap_names_its_own_reason() {
 }
 
 fn nfa(uni: u32, finals: &[bool], arcs: &[(u32, Option<u32>, Option<u32>, u32)]) -> NfaLayer {
-    use crate::cascade::layer::{Input, NfaBuilder, Output};
-    let mut meter = crate::cascade::BuildMeter::default_limits();
+    use crate::layer::{Input, NfaBuilder, Output};
+    let mut meter = crate::BuildMeter::default_limits();
     let mut b = NfaBuilder::new("edge", uni, &mut meter);
     for &f in finals {
         b.add_state(f).unwrap();
@@ -372,7 +372,7 @@ fn a_lazy_layer_is_undecided() {
 
 // ---------------------------------------------------------------- reduced layers (#662)
 
-use crate::cascade::layer::{Arc, ReduceCaps, ReduceMutation, Reduction, ScreenLayers};
+use crate::layer::{Arc, ReduceCaps, ReduceMutation, Reduction, ScreenLayers};
 
 #[derive(Default, Debug)]
 struct ReducedTally {
@@ -623,9 +623,9 @@ fn layer_pair_strings(
 }
 
 fn big_layer(rng: &mut Rng, uni: u32, n: u32) -> NfaLayer {
-    use crate::cascade::layer::{Input, NfaBuilder, Output};
-    use crate::cascade::TokenSet;
-    let mut meter = crate::cascade::BuildMeter::default_limits();
+    use crate::layer::{Input, NfaBuilder, Output};
+    use crate::TokenSet;
+    let mut meter = crate::BuildMeter::default_limits();
     let mut b = NfaBuilder::new("big", uni, &mut meter);
     for _ in 0..n {
         let f = rng.chance(40);
@@ -746,9 +746,9 @@ fn mutation_quotient_final_from_block_id_goes_red() {
 
 /// `(a|b)* a (a|b)^k`: the subset construction needs 2^(k+1) states.
 fn blow_up_layer(k: u32) -> NfaLayer {
-    use crate::cascade::layer::{Input, NfaBuilder, Output};
-    use crate::cascade::TokenSet;
-    let mut meter = crate::cascade::BuildMeter::default_limits();
+    use crate::layer::{Input, NfaBuilder, Output};
+    use crate::TokenSet;
+    let mut meter = crate::BuildMeter::default_limits();
     let mut b = NfaBuilder::new("blowup", 2, &mut meter);
     for i in 0..=k + 1 {
         b.add_state(i == k + 1).unwrap();
@@ -800,9 +800,9 @@ fn a_blow_up_layer_stops_at_the_subset_work_cap_and_the_answers_stay_sound() {
 
 #[test]
 fn an_unmapped_image_keeps_the_layer_raw() {
-    use crate::cascade::layer::{Input, NfaBuilder, Output};
-    use crate::cascade::TokenSet;
-    let mut meter = crate::cascade::BuildMeter::default_limits();
+    use crate::layer::{Input, NfaBuilder, Output};
+    use crate::TokenSet;
+    let mut meter = crate::BuildMeter::default_limits();
     let mut b = NfaBuilder::new("img", 2, &mut meter);
     b.add_state(false).unwrap();
     b.add_state(true).unwrap();
@@ -840,7 +840,7 @@ fn plain_identity() -> NfaLayer {
 }
 
 fn minimal_runs() -> u64 {
-    crate::cascade::layer::MINIMAL_RUNS.with(std::cell::Cell::get)
+    crate::layer::MINIMAL_RUNS.with(std::cell::Cell::get)
 }
 
 #[test]
@@ -862,7 +862,7 @@ fn a_layer_that_hit_a_cap_is_determinised_once() {
 
 // ---------------------------------------------------------------- the token NFA reduction
 
-use crate::cascade::layer::{ReduceStop, TokenNfa};
+use crate::layer::{ReduceStop, TokenNfa};
 use std::collections::BTreeSet;
 
 fn random_token_nfa(rng: &mut Rng) -> TokenNfa {

@@ -16,47 +16,14 @@
 //! plain HC's analyses, with HC's own multiplicity. A budget stop at any stage is `Incomplete`,
 //! never a shortened answer.
 
-use std::collections::BTreeMap;
-
-use pg_grammar::model::{Grammar, LexEntryId, MRuleId, PRuleId};
+use pg_grammar::model::{Grammar, LexEntryId, MRuleId};
 use pg_parse::{Morpher, WordAnalysis};
 
-use super::layer::{Layer, NfaLayer, ReduceCaps, ScreenLayers, Token};
-use super::product::{Outcome, Product, ProductScratch, Request};
-use super::readout::{self, ReadoutBudget, ReadoutMode};
 use crate::pin_confirm::{confirm_pin_groups, PinGroup};
-
-/// A layer that is one phonological rule's rewrite.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PhonologyLayer {
-    pub layer: usize,
-    pub rule: PRuleId,
-}
-
-/// The compiled layers of one grammar, top (lexicon) to bottom (`Repr`), and the character table
-/// of the word tape.
-pub struct CascadeLayers {
-    pub layers: Vec<NfaLayer>,
-    pub names: Vec<String>,
-    /// The layer of every rewrite rule the build placed, by the rule it came from.
-    pub phonology: Vec<PhonologyLayer>,
-    /// NFD character to its token on the word tape (what `Repr` writes).
-    pub char_ids: BTreeMap<char, Token>,
-    /// Whether the cascade was built for a reference morpher that carries supplied roots.
-    pub supplied_roots: bool,
-}
-
-impl CascadeLayers {
-    pub fn layer_refs(&self) -> Vec<&dyn Layer> {
-        self.layers.iter().map(|l| l as &dyn Layer).collect()
-    }
-
-    /// The layers reduced for the yes/no screen, once per grammar (#662): the screen borrows
-    /// [`ScreenLayers::refs`].
-    pub fn screen_layers(&self, caps: ReduceCaps) -> ScreenLayers<'_> {
-        ScreenLayers::build_per_layer(&self.layers, caps)
-    }
-}
+use pg_cascade::layer::Token;
+use pg_cascade::product::{Outcome, Product, ProductScratch, Request};
+use pg_cascade::readout::{self, ReadoutBudget, ReadoutMode};
+use pg_cascade::CascadeLayers;
 
 /// How a cascade analysis ended.
 #[derive(Clone, Debug, PartialEq, Eq)]

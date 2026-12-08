@@ -9,9 +9,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use pg_foma_runtime::cascade::analyzer::{CascadeLayers, PhonologyLayer};
-use pg_foma_runtime::cascade::BuildMeter;
-use pg_foma_runtime::cascade::{Layer, LayerScratch, NfaLayer, TagKind};
+use pg_cascade::BuildMeter;
+use pg_cascade::{CascadeLayers, PhonologyLayer};
+use pg_cascade::{Layer, LayerScratch, NfaLayer, TagKind};
 use pg_grammar::chardef::CharDefKind;
 use pg_grammar::model::{Grammar, MRuleId, MorphRuleDef, MorphRuleOrder, PRuleId};
 

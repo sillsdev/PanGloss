@@ -11,8 +11,8 @@
 
 use std::collections::BTreeSet;
 
+use pg_cascade::{BuildMeter, BuildRefused};
 use pg_featstruct::flat_unifiable;
-use pg_foma_runtime::cascade::{BuildMeter, BuildRefused};
 use pg_grammar::chardef::{CharDefId, CharDefKind, CharDefTable};
 
 /// Written forms of every token (a token is a char-def id), as NFD character sequences.

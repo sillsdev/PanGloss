@@ -15,7 +15,7 @@
 //! fire (skip images), so the Baseline and after runs together cover every changed word (#728).
 
 use super::{Input, NfaBuilder, NfaLayer, Output, StateId, TableArc, Tag, Token, TokenSet};
-use crate::cascade::budget::{BuildMeter, BuildRefused};
+use crate::budget::{BuildMeter, BuildRefused};
 
 /// What marks an arc of one layer.
 pub struct LayerMark<'a> {

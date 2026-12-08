@@ -244,6 +244,19 @@ An FST-only pass over a list of wordforms that gives each one a screen outcome, 
 confirm. It keeps no results between runs; the caller stores, compares and queries them.
 _Avoid_: Parse, scan, propose (for the command)
 
+**Cascade runtime**:
+The live half of the lazy cascade: layers, the lazy product, the screen and the marked query screen,
+in the `pg-cascade` crate. It runs a layer stack; it never builds one, so it depends on no compiler
+crate and builds for wasm32. The half that builds layers (`pg-foma`) and the quarantined proposer sit
+outside it.
+_Avoid_: Cascade backend (for the crate), FST runtime
+
+**Layer stack**:
+The compiled layers of one grammar, top (lexicon) to bottom (`Repr`), with the character table of the
+word tape (`CascadeLayers`). A layer stack is not a Dictionary pack: a pack is a loadable grammar
+artifact, a layer stack is what the screen runs over.
+_Avoid_: Pack, cascade file
+
 **Screen outcome**:
 One of `yes` (with candidate morpheme sets, a proven superset of HermitCrab's readings), `no`
 (no HermitCrab analysis exists) or `undecided` (the check did not finish, with a named budget or

@@ -4,7 +4,7 @@
 //! check that the named construct is the one found. Nothing is admitted on a guess: a construct
 //! this module cannot classify is refused as `unclassified`.
 
-use pg_foma_runtime::cascade::BuildRefused;
+use pg_cascade::BuildRefused;
 use pg_grammar::model::{Grammar, MorphRuleDef, PatternNode, PhonRuleDef};
 
 use super::compound::classify_subrule;

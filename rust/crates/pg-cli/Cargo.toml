@@ -30,10 +30,10 @@ required-features = ["old-fst"]
 [features]
 examples = []
 # `pangloss screen`: the lazy cascade, which needs foma. Released builds carry it.
-foma-tools = ["dep:pg-foma", "dep:pg-foma-runtime"]
+foma-tools = ["dep:pg-foma", "dep:pg-cascade"]
 # The compiled foma proposer (`batch --engine fst`, `--prefilter`, `make-report`, `recipe-optimize`, readiness,
 # health, backend-report), quarantined by ADR 0019: off by default, so default, CI and release builds do not compile it.
-old-fst = ["foma-tools", "dep:pg-foma-backend", "pg-foma/old-fst", "pg-foma-runtime/old-fst", "pg-foma-backend/old-fst", "pg-assess/old-fst", "pg-pack/old-fst"]
+old-fst = ["foma-tools", "dep:pg-foma-backend", "pg-foma/old-fst", "pg-foma-backend/old-fst", "pg-assess/old-fst", "pg-pack/old-fst"]
 developer-tools = ["old-fst", "pg-foma/developer-tools", "pg-foma-backend/developer-tools"]
 # Ground-truth allocator instrumentation for docs/research/word-memory-trace.md; default off, see
 # `src/alloc_trace.rs`.
@@ -63,7 +63,7 @@ pg-fwdata.workspace = true
 pg-foma = { workspace = true, optional = true }
 pg-foma-backend = { workspace = true, optional = true }
 # `pangloss screen` drives the cascade screen directly.
-pg-foma-runtime = { workspace = true, optional = true }
+pg-cascade = { workspace = true, optional = true }
 pg-assess.workspace = true
 pg-facts.workspace = true
 pg-pack.workspace = true

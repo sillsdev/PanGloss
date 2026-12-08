@@ -1,6 +1,6 @@
 //! Prints every cascade refusal of each grammar (HC XML) named on the command line, or its built layer counts.
+use pg_cascade::BuildMeter;
 use pg_foma::cascade_intersect::{build_cascade, check_all};
-use pg_foma_runtime::cascade::BuildMeter;
 
 fn main() {
     for path in std::env::args().skip(1) {

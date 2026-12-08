@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use pg_cascade::layer::{Layer, ReduceCaps, Reduction};
+use pg_cascade::screen::{Screen, ScreenCaps, Screened};
+use pg_cascade::BuildMeter;
 use pg_foma::cascade_intersect::{build_cascade, check_all, BuildError};
-use pg_foma_runtime::cascade::analyzer::CascadeAnalyzer;
-use pg_foma_runtime::cascade::layer::{Layer, ReduceCaps, Reduction};
-use pg_foma_runtime::cascade::screen::{Screen, ScreenCaps, Screened};
-use pg_foma_runtime::cascade::BuildMeter;
+use pg_foma_runtime::cascade_analyzer::CascadeAnalyzer;
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
 
