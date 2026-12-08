@@ -709,7 +709,7 @@ fn wired_counters_matches_reality() {
         id: PRuleId(0),
         direction: Direction::Analysis,
     };
-    let applied = pg_rules::rewrite::analyze(
+    let applied = pg_rules::rewrite::analysis::analyze(
         &phon_g,
         &pr,
         &shape_with_lanes(&phon_g, "aba"),
@@ -722,7 +722,7 @@ fn wired_counters_matches_reality() {
         id: PRuleId(0),
         direction: Direction::Analysis,
     };
-    let not_applied = pg_rules::rewrite::analyze(
+    let not_applied = pg_rules::rewrite::analysis::analyze(
         &phon_g,
         &pr,
         &shape_with_lanes(&phon_g, "aaa"),

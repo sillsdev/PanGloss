@@ -16,8 +16,7 @@ use pg_grammar_model::model::{
     TemplateId, TemplateSlotZone, VarTable,
 };
 use pg_rules::cache::RuleCache;
-use pg_rules::morph::synthesize_with_policy;
-use pg_rules::stratum::FinalTemplateSynthesisPolicy;
+use pg_rules::morph::synthesize_cached;
 use pg_rules::Word;
 use pg_shape::{NodeKind, Shape, ShapeBuilder};
 use stratum_helpers::synthesis_of;
@@ -294,11 +293,12 @@ fn gate3_partial_rule_prohibited_after_nonfinal_template_unless_input_partial() 
     input_b.trail = pg_rules::trail::Trail::from_slots([(Some(r), None)]);
     input_b.mrule_app_index = 0;
     // Applied to the rule directly: the stratum exit refuses any word still marked non-final, which is not this gate.
-    let out_b = synthesize_with_policy(
+    let out_b = synthesize_cached(
         &g,
+        r,
         &input_b,
         &g.mrules[r.0 as usize],
-        FinalTemplateSynthesisPolicy::default(),
+        &RuleCache::build(&g),
     );
     assert_eq!(
         out_b.len(),

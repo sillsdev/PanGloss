@@ -18,7 +18,9 @@ use pg_grammar_model::model::{Grammar, MprSet};
 use pg_shape::{CdSet, EffectiveCdSet, NodeKind, Shape, NO_CHAR_DEF};
 
 use crate::cache::RuleCache;
-use crate::rewrite::{self, MutShape, ProbeOutcome};
+use crate::rewrite;
+use crate::rewrite::mut_shape::MutShape;
+use crate::rewrite::prule_cache::ProbeOutcome;
 
 /// One SEGMENT-kind node surviving a probe cascade (boundaries/anchors already excluded -- C#
 /// `SurfaceNodes`'s `Where(n => n.Annotation.Type() == HCFeatureSystem.Segment)`,
@@ -46,7 +48,7 @@ pub struct ProbeSeg {
 /// against every alphabet representative (up to alphabet² for `DeletionJunctions`), so recompiling
 /// each rule's FST per call -- rather than once, up front -- turns Amharic's already-known-slow
 /// 417-segment-alphabet probing (the plan's own ~112s C# figure) into something orders of magnitude
-/// worse. See `crate::rewrite::probe_apply_rule_cached`'s doc for the measured motivation.
+/// worse. See `crate::rewrite::prule_cache::probe_apply_rule_cached`'s doc for the measured motivation.
 pub fn probe_synthesize(g: &Grammar, shape: &Shape, cache: &RuleCache) -> Option<Vec<ProbeSeg>> {
     probe_synthesize_for(g, shape, cache, &FeatureStruct::EMPTY, &MprSet::EMPTY)
 }
@@ -61,9 +63,9 @@ pub fn probe_synthesize_for(
 ) -> Option<Vec<ProbeSeg>> {
     let mut ms = MutShape::from_shape(shape);
     for sd in &g.strata {
-        if let ProbeOutcome::Refused =
-            rewrite::probe_synthesize_stratum(g, &sd.prules, &mut ms, cache, syn_fs, mpr)
-        {
+        if let ProbeOutcome::Refused = rewrite::prule_cache::probe_synthesize_stratum(
+            g, &sd.prules, &mut ms, cache, syn_fs, mpr,
+        ) {
             return None;
         }
     }

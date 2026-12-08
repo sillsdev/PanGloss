@@ -105,7 +105,7 @@ fn cached_synthesis_resolves_natural_classes_against_the_rules_own_table_not_tab
     let input =
         crate::shape_feat::segment_with_features(&g, t1, "q").expect("\"q\" segments against t1");
 
-    let out = rewrite::synthesize_with_mpr_cached(
+    let out: Vec<_> = rewrite::synthesis::synthesize_with_mpr_cached_stats(
         &g,
         PRuleId(0),
         rule,
@@ -113,7 +113,11 @@ fn cached_synthesis_resolves_natural_classes_against_the_rules_own_table_not_tab
         &FeatureStruct::EMPTY,
         &MprSet::EMPTY,
         &cache,
-    );
+        None,
+    )
+    .map(|rewritten| rewritten.shape)
+    .into_iter()
+    .collect();
     assert_eq!(
         out.len(),
         1,

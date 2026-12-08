@@ -105,7 +105,7 @@ fn unapplying_a_wide_class_refuses_a_letter_outside_it() {
     let unapplied = |text: &str| {
         let shape = pg_rules::shape_feat::segment_with_features(&g, &g.char_tables[0], text)
             .unwrap_or_else(|_| panic!("{text:?} should segment"));
-        pg_rules::rewrite::analyze(&g, rule, &shape, None).len()
+        pg_rules::rewrite::analysis::analyze(&g, rule, &shape, None).len()
     };
     assert_eq!(unapplied("aäa"), 1);
     assert_eq!(unapplied("aöa"), 1);

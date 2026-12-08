@@ -119,7 +119,8 @@ fn a_slot_that_reorders_what_it_copies_leaves_only_presence_testable() {
 /// The verdicts at the root of the walk of template `tid` on `text`, slot by slot from the outermost until an impure slot ends the look-ahead.
 fn root_verdicts(g: &Grammar, tid: u32, text: &str) -> Vec<bool> {
     let shape = pg_grammar_model::segment::segment(&g.char_tables[0], text).expect("word segments");
-    let segs = crate::morph::segs_of(g, pg_grammar_model::model::TableId(0), &shape, false).0;
+    let segs =
+        crate::morph::transfer::segs_of(g, pg_grammar_model::model::TableId(0), &shape, false).0;
     let tid = TemplateId(tid);
     let material = required_slots::RequiredSlotMaterial::build(g, tid, None);
     let budget = WordBudget::new(usize::MAX);

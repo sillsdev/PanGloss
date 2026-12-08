@@ -1,4 +1,37 @@
-use super::*;
+use crate::bridge::{pattern_var_occurrences, AgreementNode, VarOccur};
+use crate::rewrite::agreement::{
+    apply_variable_bindings, bind_or_check, resolve_bindings, synthesis_constraint_matches,
+    walk_binding_environment, BindingTask, Bindings,
+};
+use crate::rewrite::analysis::analyze;
+use crate::rewrite::env::{env_input, EnvFst};
+use crate::rewrite::mut_shape::{full_mask, segment_full_markers, MutShape};
+use crate::rewrite::prule_cache::{probe_apply_rule_cached, ProbeOutcome};
+use crate::rewrite::synthesis::{
+    synthesize, synthesize_with_mpr_cached_stats, synthesize_with_mpr_cached_traced,
+    synthesize_with_mpr_traced,
+};
+use crate::word::Word;
+use pg_featstruct::FeatureStruct;
+use pg_fst::{Direction, Segment};
+use pg_grammar_model::model::{Grammar, MprSet, PRuleId, Pattern, RewriteRuleDef, StratumId};
+use pg_shape::{NodeKind, Shape};
+
+/// Use the grammar-resident rule's compiled matchers.
+fn synthesize_with_mpr_cached(
+    g: &Grammar,
+    pid: PRuleId,
+    rule: &RewriteRuleDef,
+    input: &Shape,
+    syn_fs: &FeatureStruct,
+    mpr: &MprSet,
+    cache: &crate::cache::RuleCache,
+) -> Vec<Shape> {
+    synthesize_with_mpr_cached_stats(g, pid, rule, input, syn_fs, mpr, cache, None)
+        .map(|rewritten| rewritten.shape)
+        .into_iter()
+        .collect()
+}
 
 #[test]
 fn ambiguous_intermediate_context_uses_subsumption_in_synthesis_and_unification_in_analysis() {

@@ -607,7 +607,7 @@ pub fn subtract(a: &FeatureStruct, b: &FeatureStruct) -> FeatureStruct {
 /// from `a` -> skip; both sides nested `FeatureStruct`s -> recurse and drop the key only if the
 /// recursion empties it; otherwise drop the key outright. A feature `paths` doesn't mention is
 /// untouched, even if `a` has it. Used to invert synthesis's `out` contribution off an analysis
-/// word's syntactic FS before re-unifying with `required` (`crate::morph::ana_syn_fs`, `pg-rules`).
+/// word's syntactic FS before re-unifying with `required` (`crate::morph::analysis_syntactic::ana_syn_fs`, `pg-rules`).
 pub fn remove_paths(a: &FeatureStruct, paths: &FeatureStruct) -> FeatureStruct {
     if paths.is_empty() {
         return a.clone();

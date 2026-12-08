@@ -15,7 +15,6 @@ use pg_grammar_model::model::{
     SimpleContext, SlotDef, StratumDef, StratumId, TableId, TemplateId, TemplateSlotZone, VarTable,
 };
 use pg_rules::cache::RuleCache;
-use pg_rules::morph::synthesize_with_policy;
 use pg_rules::stratum::synthesis_slots::synthesize_template;
 use pg_rules::stratum::{
     synthesize_stratum_traced_with_policy, FinalTemplateSynthesisPolicy, WordBudget,
@@ -329,7 +328,7 @@ fn synthesis_override_bypasses_partial_word_rescue_at_final_gate() {
 
 #[test]
 fn synthesis_override_bypasses_partial_word_rescue_for_compounding() {
-    let g = load_alpha_grammar();
+    let mut g = load_alpha_grammar();
     let rule = MorphRuleDef::Compounding(CompoundingRuleDef {
         xml_id: "compound".into(),
         source_guid: None,
@@ -358,21 +357,32 @@ fn synthesis_override_bypasses_partial_word_rescue_for_compounding() {
             ],
         }],
     });
-    let mut input = word(&g, "a", StratumId(0));
-    input.non_head_unapplied(word(&g, "a", StratumId(0)));
+    let rid = MRuleId(g.mrules.len() as u32);
+    g.mrules.push(rule);
+    let s = push_stratum(&mut g, vec![rid]);
+    let cache = RuleCache::build(&g);
+    let mut input = word(&g, "a", s);
+    input.non_head_unapplied(word(&g, "a", s));
     input.flags.is_last_applied_rule_final = Some(true);
     input.flags.set_is_partial(true);
+    input.trail = pg_rules::trail::Trail::from_slots([(Some(rid), None)]);
+    input.mrule_app_index = 0;
 
-    let baseline =
-        synthesize_with_policy(&g, &input, &rule, FinalTemplateSynthesisPolicy::default());
+    let baseline = synthesis_of(&g, s, input.clone(), 10_000, &cache);
     assert_eq!(baseline.len(), 1, "partial-word rescue allows compounding");
-    let enforced = synthesize_with_policy(
+    let enforced = synthesize_stratum_traced_with_policy(
         &g,
-        &input,
-        &rule,
+        s,
+        input,
+        &cache,
+        &WordBudget::new(1_000_000),
         FinalTemplateSynthesisPolicy {
             always_enforce: true,
         },
+        None,
+        None,
+        &NoopSink,
+        TraceHandle::DUMMY,
     );
     assert!(
         enforced.is_empty(),

@@ -277,7 +277,7 @@ fn synthesized(g: &Grammar, word: &str) -> Vec<String> {
     let table = &g.char_tables[0];
     let shape = pg_grammar::segment::segment(table, word).unwrap();
     let alphabet = SegAlphabet::new(table);
-    pg_rules::rewrite::synthesize(g, rule, &shape)
+    pg_rules::rewrite::synthesis::synthesize(g, rule, &shape)
         .iter()
         .map(|output| alphabet.encode_shape(output))
         .collect()

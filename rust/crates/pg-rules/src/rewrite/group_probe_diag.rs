@@ -1,4 +1,5 @@
-use super::*;
+use super::env::compile_lane_fst_grouped;
+use pg_fst::{Direction, Segment, Transduce};
 
 fn probe_segs(match_lane: &[u64], other_lane: &[u64]) -> Vec<Segment> {
     vec![

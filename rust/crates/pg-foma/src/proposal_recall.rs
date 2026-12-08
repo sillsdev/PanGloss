@@ -170,11 +170,17 @@ pub(crate) fn refusals_with_spelling(
                 continue;
             };
             let table = &g.char_tables[stratum.table.0 as usize];
-            if !pg_rules::rewrite::pattern_has_single_spellings(g, table, &rule.lhs.nodes)
-                || rule.subrules.iter().any(|subrule| {
-                    !pg_rules::rewrite::pattern_has_single_spellings(g, table, &subrule.rhs.nodes)
-                })
-            {
+            if !pg_rules::rewrite::mut_shape::pattern_has_single_spellings(
+                g,
+                table,
+                &rule.lhs.nodes,
+            ) || rule.subrules.iter().any(|subrule| {
+                !pg_rules::rewrite::mut_shape::pattern_has_single_spellings(
+                    g,
+                    table,
+                    &subrule.rhs.nodes,
+                )
+            }) {
                 gaps.push((ProposalRecallGap::AmbiguousSegmentSpelling,
                     "rewrite input or output lacks a singleton spelling proof",
                     "every unresolved segment bundle must resolve to exactly one concrete spelling, including all representations and feature-unification alternatives; variables and structural pattern forms lack this proof"));

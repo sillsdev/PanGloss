@@ -97,7 +97,8 @@ use pg_grammar_model::model::{
 use pg_shape::{CdBits, CdSet, NodeKind, Shape};
 
 use crate::bridge::{PatternBridge, StrRepMatcher};
-use crate::rewrite::{dir_from_model, reverse, MutNode, MutShape};
+use crate::rewrite::mut_shape::{MutNode, MutShape};
+use crate::rewrite::{dir_from_model, reverse};
 use crate::trace::{FailureReason, TraceHandle, TraceSink};
 use crate::word::Word;
 use rustc_hash::FxHashSet as HashSet;
@@ -532,46 +533,6 @@ fn spelling_set(node: &MutNode, cd_count: usize) -> Option<Vec<u32>> {
     }
 }
 
-// Public API (mirrors `pg_rules::rewrite::synthesize`/`analyze`'s signatures/return convention).
-
-/// Apply `rule` forward to `input` (C# `SynthesisMetathesisRule.Apply`). Returns the rewritten shape
-/// in a one-element vec if the rule applied, else empty. No MPR/POS gating exists for a metathesis
-/// rule at all (see `MetathesisRuleDef`'s doc) — unlike `rewrite::synthesize_with_mpr`, there is no
-/// `_with_mpr` sibling to call instead.
-pub fn synthesize(g: &Grammar, rule: &MetathesisRuleDef, input: &Shape) -> Vec<Shape> {
-    // Resolves `rule`'s own owning stratum's table rather than hardcoding `TableId(0)`.
-    // See `docs/research/pg-rules-metathesis-design-notes.md`.
-    let table_id = crate::cache::owning_table_for_metathesis_rule(g, rule).unwrap_or(TableId(0));
-    let dir = dir_from_model(rule.dir);
-    let left_idx = compiled_index(&rule.pattern, rule.left_switch);
-    let right_idx = compiled_index(&rule.pattern, rule.right_switch);
-    let compiled =
-        compile_switch_pattern(g, table_id, &rule.pattern, left_idx, right_idx, dir, true);
-    let pattern_len = non_anchor_count(&rule.pattern.nodes);
-    // `table` is `synthesis_reorder`'s own per-node validity check's target -- see its doc.
-    let table = &g.char_tables[table_id.0 as usize];
-    synthesize_with_pattern(
-        &compiled,
-        pattern_len,
-        input,
-        table,
-        StrRepMatcher::new(g, table),
-    )
-}
-
-fn synthesize_with_pattern(
-    pattern: &CompiledSwitchPattern,
-    pattern_len: usize,
-    input: &Shape,
-    table: &CharDefTable,
-    strrep: Option<StrRepMatcher>,
-) -> Vec<Shape> {
-    synthesize_with_permutation(pattern, pattern_len, input, table, strrep)
-        .map(|(shape, _)| shape)
-        .into_iter()
-        .collect()
-}
-
 /// The rewritten shape and, for each of its nodes (anchors included), the index that node had in `input`; `None` when the rule did not apply.
 fn synthesize_with_permutation(
     pattern: &CompiledSwitchPattern,
@@ -708,29 +669,11 @@ fn switch_groups(
 // Phonological rule tracing (metathesis, synthesis side).
 // See `docs/research/pg-rules-metathesis-design-notes.md`.
 
-/// `synthesize`'s traced sibling — standalone (recompiles every call, like `synthesize` itself).
-/// `pid` is a nominal trace-tree identity for fixtures with no grammar-resident prule table (mirrors
-/// `pg_rules::rewrite::synthesize_with_mpr_traced`'s convention).
-pub fn synthesize_traced(
-    g: &Grammar,
-    pid: PRuleId,
-    rule: &MetathesisRuleDef,
-    input: &Shape,
-    trace: &dyn TraceSink,
-    parent: TraceHandle,
-) -> Vec<Shape> {
-    let result = synthesize(g, rule, input);
-    if trace.is_tracing() {
-        report_metathesis_synth(trace, parent, pid, input, &result);
-    }
-    result
-}
-
-/// The `MetaCache`-aware sibling of `synthesize_traced` — the real per-word pipeline's traced
-/// entry point (`crate::stratum::synthesize_stratum_traced`'s trailing prule application, the
+/// The `MetaCache`-aware traced synthesis — the real per-word pipeline's traced
+/// entry point (`crate::stratum::synthesize_stratum_traced_with_policy`'s trailing prule application, the
 /// `PhonRuleDef::Metathesis` arm). Takes the real `&Word` so the trace snapshot carries the word's
 /// actual full state and `node_parent` can fall back to `input.trace`, exactly like
-/// `pg_rules::rewrite::synthesize_with_mpr_cached_traced`.
+/// `pg_rules::rewrite::synthesis::synthesize_with_mpr_cached_traced`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn synthesize_cached_traced(
     g: &Grammar,
@@ -770,56 +713,6 @@ pub(crate) fn synthesize_cached_traced(
         }
     }
     result
-}
-
-/// Shared readout for the two synthesis-traced functions above.
-/// See `docs/research/pg-rules-metathesis-design-notes.md`.
-fn report_metathesis_synth(
-    trace: &dyn TraceSink,
-    parent: TraceHandle,
-    pid: PRuleId,
-    input: &Shape,
-    result: &[Shape],
-) {
-    match result.first() {
-        Some(out_shape) => {
-            let in_word = Word::new(input.clone(), StratumId(0));
-            let snap = Word::new(out_shape.clone(), StratumId(0));
-            trace.phonological_rule_applied(parent, pid, -1, &in_word, &snap);
-        }
-        None => {
-            let snap = Word::new(input.clone(), StratumId(0));
-            trace.phonological_rule_not_applied(parent, pid, -1, &snap, FailureReason::Pattern);
-        }
-    }
-}
-
-/// Un-apply `rule` to `input` (C# `AnalysisMetathesisRule.Apply`). Returns the un-applied shape in a
-/// one-element vec if the rule un-applied, else empty.
-pub fn analyze(g: &Grammar, rule: &MetathesisRuleDef, input: &Shape) -> Vec<Shape> {
-    // Same owning-table resolution and fallback contract as `synthesize`, for the un-apply direction.
-    let table_id = crate::cache::owning_table_for_metathesis_rule(g, rule).unwrap_or(TableId(0));
-    let dir = reverse(dir_from_model(rule.dir));
-    let (ana_pattern, left_idx_full, right_idx_full) = build_analysis_pattern(
-        g,
-        table_id,
-        &rule.pattern,
-        rule.left_switch,
-        rule.right_switch,
-    );
-    let left_idx = compiled_index(&ana_pattern, left_idx_full);
-    let right_idx = compiled_index(&ana_pattern, right_idx_full);
-    let compiled =
-        compile_switch_pattern(g, table_id, &ana_pattern, left_idx, right_idx, dir, false);
-    let pattern_len = non_anchor_count(&ana_pattern.nodes);
-    let table = &g.char_tables[table_id.0 as usize];
-    analyze_with_pattern(
-        &compiled,
-        pattern_len,
-        input,
-        StrRepMatcher::new(g, table),
-        table.len(),
-    )
 }
 
 pub(crate) fn analyze_cached(
@@ -981,8 +874,7 @@ fn analyze_with_pattern(
 // Phonological rule tracing (metathesis, analysis side).
 // See `docs/research/pg-rules-metathesis-design-notes.md`.
 
-/// `analyze`'s traced sibling — standalone (recompiles every call). `pid` is a nominal trace-tree
-/// identity, matching every other standalone `_traced` function's convention in this crate.
+/// Un-apply `rule` to `input` (C# `AnalysisMetathesisRule.Apply`), standalone (recompiles every call); returns the un-applied shape in a one-element vec, else empty. `pid` is a nominal trace-tree identity.
 pub fn analyze_traced(
     g: &Grammar,
     pid: PRuleId,
@@ -991,7 +883,29 @@ pub fn analyze_traced(
     trace: &dyn TraceSink,
     parent: TraceHandle,
 ) -> Vec<Shape> {
-    let result = analyze(g, rule, input);
+    // The rule's own owning stratum's table, `TableId(0)` for a rule not in the grammar.
+    let table_id = crate::cache::owning_table_for_metathesis_rule(g, rule).unwrap_or(TableId(0));
+    let dir = reverse(dir_from_model(rule.dir));
+    let (ana_pattern, left_idx_full, right_idx_full) = build_analysis_pattern(
+        g,
+        table_id,
+        &rule.pattern,
+        rule.left_switch,
+        rule.right_switch,
+    );
+    let left_idx = compiled_index(&ana_pattern, left_idx_full);
+    let right_idx = compiled_index(&ana_pattern, right_idx_full);
+    let compiled =
+        compile_switch_pattern(g, table_id, &ana_pattern, left_idx, right_idx, dir, false);
+    let pattern_len = non_anchor_count(&ana_pattern.nodes);
+    let table = &g.char_tables[table_id.0 as usize];
+    let result = analyze_with_pattern(
+        &compiled,
+        pattern_len,
+        input,
+        StrRepMatcher::new(g, table),
+        table.len(),
+    );
     if trace.is_tracing() {
         report_metathesis_analysis(trace, parent, pid, input, &result);
     }
@@ -1036,7 +950,7 @@ fn report_metathesis_analysis(
 // Compile-once cache (`crate::cache::RuleCache`'s metathesis-rule slice).
 
 /// Per-metathesis-rule precompiled matchers (`crate::cache::RuleCache`'s analog of
-/// `rewrite::PruleCache` for this rule kind).
+/// `rewrite::prule_cache::PruleCache` for this rule kind).
 pub(crate) struct MetaCache {
     syn: CompiledSwitchPattern,
     ana: CompiledSwitchPattern,

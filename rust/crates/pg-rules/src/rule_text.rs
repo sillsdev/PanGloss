@@ -10,7 +10,7 @@ use pg_grammar_model::model::{
 
 use crate::pattern_match::compile_match_as_engine;
 use crate::pattern_text::{PatternPrinter, Place, Unprintable};
-use crate::rewrite::node_pins;
+use crate::rewrite::mut_shape::node_pins;
 use crate::shape_feat::segment_with_features_load as segment_with_features;
 
 /// The `nonLocal` reasons, in the order they are reported.
@@ -190,7 +190,7 @@ pub fn rule_text(
                 out.output_covered = covered;
                 let env_nodes = env_nodes(sub);
                 for n in env_nodes {
-                    let lanes = crate::rewrite::node_full_lanes(g, chardefs, n);
+                    let lanes = crate::rewrite::mut_shape::node_full_lanes(g, chardefs, n);
                     sets.push(accepted_segments(g, chardefs, n, &lanes));
                     out.output_covered.push(lanes);
                 }
@@ -262,7 +262,7 @@ fn self_interaction(g: &Grammar, table: TableId, rule: &RewriteRuleDef) -> bool 
     let chardefs = &g.char_tables[table.0 as usize];
     type Seen = (Vec<u64>, Option<Vec<usize>>);
     let seen = |n: &PatternNode| -> Seen {
-        let lanes = crate::rewrite::node_full_lanes(g, chardefs, n);
+        let lanes = crate::rewrite::mut_shape::node_full_lanes(g, chardefs, n);
         let set = accepted_segments(g, chardefs, n, &lanes);
         (lanes, set)
     };
@@ -365,7 +365,7 @@ impl RuleText {
                     })
                     .collect();
                 let seen = |n: &PatternNode| {
-                    let lanes = crate::rewrite::node_full_lanes(g, chardefs, n);
+                    let lanes = crate::rewrite::mut_shape::node_full_lanes(g, chardefs, n);
                     let set = accepted_segments(g, chardefs, n, &lanes);
                     (lanes, set)
                 };
@@ -537,7 +537,7 @@ fn output_target(
         let text = printer.print(&sub.rhs, Place::Target)?;
         let covered: Vec<Vec<u64>> = rhs_nodes
             .iter()
-            .map(|n| crate::rewrite::node_full_lanes(g, chardefs, n))
+            .map(|n| crate::rewrite::mut_shape::node_full_lanes(g, chardefs, n))
             .collect();
         for (n, lanes) in rhs_nodes.iter().zip(&covered) {
             if matches!(n, PatternNode::Context(_)) && spelling_underspecified(g, chardefs, lanes) {

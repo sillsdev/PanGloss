@@ -33,7 +33,7 @@ use crate::replace::PhonologyLoweringError;
 
 const PUA_BASE: u32 = 0xE000;
 
-/// The rule as synthesis sees it: `self_opaquing` gates only the analysis-side repeat-until-fixpoint loop (`pg_rules::rewrite::analyze*`). Synthesis, which the cascade relates, collects every site on the unchanged string and applies each once whatever the flag says. So the flag is cleared before any shape check or lowering; a one-token simultaneous rule is never refused for overlap or for the flag.
+/// The rule as synthesis sees it: `self_opaquing` gates only the analysis-side repeat-until-fixpoint loop (`pg_rules::rewrite::analysis::analyze*`). Synthesis, which the cascade relates, collects every site on the unchanged string and applies each once whatever the flag says. So the flag is cleared before any shape check or lowering; a one-token simultaneous rule is never refused for overlap or for the flag.
 fn synthesis_view(r: &RewriteRuleDef) -> RewriteRuleDef {
     let mut view = r.clone();
     for s in &mut view.subrules {

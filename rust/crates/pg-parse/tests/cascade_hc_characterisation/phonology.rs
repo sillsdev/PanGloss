@@ -1,9 +1,14 @@
 //! Phonology: rewrite sites, metathesis windows, `dirty`, alpha binders, `cd_set` and spelling (TEST 3, 4, 14, 17, 20, 21, 23, 24).
 
 use super::fixture::*;
-use pg_grammar_model::model::{Grammar, PhonRuleDef};
+use pg_grammar_model::model::{Grammar, PRuleId, PhonRuleDef, StratumId};
 use pg_parse::surface::to_plain_string;
+use pg_rules::cache::RuleCache;
 use pg_rules::shape_feat::segment_with_features;
+use pg_rules::stratum::phonological_stratum::synthesize_phonological_stratum_traced;
+use pg_rules::stratum::WordBudget;
+use pg_rules::trace::{NoopSink, TraceHandle};
+use pg_rules::Word;
 
 /// Apply rewrite rule `rule` (index into `g.prules`) forward to `word`; `None` when it does not apply.
 pub fn rewrite_forward(g: &std::sync::Arc<Grammar>, rule: usize, word: &str) -> Option<String> {
@@ -12,19 +17,41 @@ pub fn rewrite_forward(g: &std::sync::Arc<Grammar>, rule: usize, word: &str) -> 
     };
     let table = &g.char_tables[0];
     let shape = segment_with_features(g, table, word).expect("word segments");
-    let out = pg_rules::rewrite::synthesize(g, def, &shape);
+    let out = pg_rules::rewrite::synthesis::synthesize(g, def, &shape);
     out.first().map(|s| to_plain_string(table, s, true))
 }
 
-/// Apply metathesis rule `rule` forward to `word`.
+/// Apply metathesis rule `rule` forward to `word` through its stratum's phonological pass, which must hold only that rule; `None` when it does not apply.
 pub fn metathesis_forward(g: &std::sync::Arc<Grammar>, rule: usize, word: &str) -> Option<String> {
-    let PhonRuleDef::Metathesis(def) = &g.prules[rule] else {
+    let PhonRuleDef::Metathesis(_) = &g.prules[rule] else {
         panic!("not a metathesis rule")
     };
+    let pid = PRuleId(rule as u32);
+    let stratum = g
+        .strata
+        .iter()
+        .position(|s| s.prules.contains(&pid))
+        .map(|i| StratumId(i as u8))
+        .expect("the rule belongs to a stratum");
+    // The pass applies every rule of the stratum in order, so a caller keeps one rule per stratum.
+    assert_eq!(g.strata[stratum.0 as usize].prules, vec![pid]);
     let table = &g.char_tables[0];
     let shape = segment_with_features(g, table, word).expect("word segments");
-    let out = pg_rules::metathesis::synthesize(g, def, &shape);
-    out.first().map(|s| to_plain_string(table, s, true))
+    let outcome = synthesize_phonological_stratum_traced(
+        g,
+        stratum,
+        Word::new(shape, stratum),
+        &RuleCache::build(g),
+        &WordBudget::without_reserve(1_000_000),
+        None,
+        &NoopSink,
+        TraceHandle::DUMMY,
+    );
+    let word = outcome.output?;
+    outcome
+        .applied_prule_ids
+        .contains(&pid)
+        .then(|| to_plain_string(table, &word.shape, true))
 }
 
 /// TEST 3: a simultaneous rule whose lhs cannot overlap itself rewrites exactly the disjoint occurrences; an overlapping lhs is recorded as it behaves.
@@ -78,15 +105,24 @@ fn test_04_metathesis_windows_chain_and_adjacent_switches_stay_disjoint() {
         + &sclass("ncAT", &["a", "t"])
         + &sclass("ncT", &["t"])
         + &sclass("ncK", &["k"]));
-    lang.prules = metathesis("m2", "x1", "x0", &[("x0", "ncA"), ("x1", "ncB")])
-        + &metathesis(
-            "m3",
-            "x2",
-            "x1",
-            &[("x0", "ncAT"), ("x1", "ncT"), ("x2", "ncK")],
-        );
+    lang.prules = metathesis("m2", "x1", "x0", &[("x0", "ncA"), ("x1", "ncB")]);
     let g = lang
-        .stratum(Stratum::new("S").prules("m2 m3").entries(&entry("K", "a")))
+        .stratum(Stratum::new("S").prules("m2").entries(&entry("K", "a")))
+        .load();
+    let mut lang = Lang::new("abtk");
+    lang.classes += &(sclass("ncA", &["a"])
+        + &sclass("ncB", &["b"])
+        + &sclass("ncAT", &["a", "t"])
+        + &sclass("ncT", &["t"])
+        + &sclass("ncK", &["k"]));
+    lang.prules = metathesis(
+        "m3",
+        "x2",
+        "x1",
+        &[("x0", "ncAT"), ("x1", "ncT"), ("x2", "ncK")],
+    );
+    let g3 = lang
+        .stratum(Stratum::new("S").prules("m3").entries(&entry("K", "a")))
         .load();
     // Admitted shape: every window is an `ab` pair of the input, replaced by `ba`.
     for s in strings_over("ab", 8) {
@@ -95,9 +131,9 @@ fn test_04_metathesis_windows_chain_and_adjacent_switches_stay_disjoint() {
         assert_eq!(got, want, "input {s}");
     }
     // General windows: a context node `t` that an earlier swap produced starts a second window.
-    assert_eq!(metathesis_forward(&g, 1, "atk").as_deref(), Some("akt"));
+    assert_eq!(metathesis_forward(&g3, 0, "atk").as_deref(), Some("akt"));
     assert_eq!(
-        metathesis_forward(&g, 1, "atktk").as_deref(),
+        metathesis_forward(&g3, 0, "atktk").as_deref(),
         Some("aktkt"),
         "the window rescans the mutated string, so the swaps chain"
     );

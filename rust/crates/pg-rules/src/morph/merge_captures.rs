@@ -1,8 +1,8 @@
 //! Folds adjacent single-use copies whose empty captures restore no material; internal split points cannot affect the emitted stem.
 
-use super::{OutputAction, PartRef};
 use crate::required_slots::{min_segments, restored_segments};
 use pg_grammar_model::model::{Grammar, Pattern, TableId};
+use pg_grammar_model::model::{OutputAction, PartRef};
 
 /// `len` consecutive right-hand actions starting at `start`, to be captured by one group.
 pub(super) struct Run {

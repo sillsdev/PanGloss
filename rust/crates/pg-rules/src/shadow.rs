@@ -7,7 +7,7 @@ use pg_grammar_model::model::{
     Pattern, PatternNode, RootAllomorphDef,
 };
 
-use crate::morph::constraints_equal;
+use crate::morph::synthesis_affix::constraints_equal;
 use crate::validity::{free_fluctuates, root_constraints_equal};
 
 /// Typed result for one alternate.

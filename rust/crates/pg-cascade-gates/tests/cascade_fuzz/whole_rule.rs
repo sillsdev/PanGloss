@@ -4,7 +4,7 @@ use pg_foma::cascade_intersect::phon;
 use pg_foma::cascade_parts::CascadeParts;
 use pg_grammar::chardef::{CharDefId, CharDefKind};
 use pg_grammar::model::{Grammar, PhonRuleDef, RewriteRuleDef};
-use pg_rules::rewrite::synthesize;
+use pg_rules::rewrite::synthesis::synthesize;
 use pg_shape::{NodeKind, Shape, ShapeBuilder, NO_CHAR_DEF};
 
 #[derive(Clone)]
@@ -781,7 +781,7 @@ fn targeted(
                 .map(|(i, _)| i)
                 .collect(),
             PatternNode::CharDef(_) | PatternNode::Context(_) => {
-                let lanes = pg_rules::rewrite::node_full_lanes(g, table, node);
+                let lanes = pg_rules::rewrite::mut_shape::node_full_lanes(g, table, node);
                 elems
                     .iter()
                     .enumerate()

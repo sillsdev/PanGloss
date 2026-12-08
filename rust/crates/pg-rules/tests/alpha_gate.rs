@@ -86,12 +86,12 @@ fn nasal_assimilation_applies_the_bound_place() {
     let r = nasal_assim_rule(&g);
 
     // "ng": the following g is velar -> the nasal's poa becomes velar (0b10).
-    let out = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "ng"));
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "ng"));
     assert_eq!(out.len(), 1, "n assimilates before g");
     assert_eq!(interior(&out[0])[0].1[POA], 0b10, "n poa -> velar (from g)");
 
     // "nb": the following b is labial -> the nasal's poa becomes labial (0b01).
-    let out2 = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "nb"));
+    let out2 = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "nb"));
     assert_eq!(
         interior(&out2[0])[0].1[POA],
         0b01,
@@ -127,7 +127,7 @@ fn place_agreement_applies_when_places_agree() {
     let g = load_alpha_grammar();
     let r = place_agreement_rule(&g);
     // "pb": labial precedes labial, places agree, so p voices (voi lane 0b10 -> 0b01).
-    let out = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "pb"));
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "pb"));
     assert_eq!(out.len(), 1, "agreeing places: rule applies");
     assert_eq!(
         interior(&out[0])[0].1[1],
@@ -141,7 +141,7 @@ fn place_agreement_rejects_when_places_disagree() {
     let g = load_alpha_grammar();
     let r = place_agreement_rule(&g);
     // "pk": places disagree; the FST alone would wrongly voice p, but the agreement check rejects it.
-    let out = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "pk"));
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "pk"));
     assert!(
         out.is_empty(),
         "disagreeing places: candidate rejected, rule does not apply"
@@ -155,7 +155,7 @@ fn analysis_agreement_applies_when_places_agree() {
     let g = load_alpha_grammar();
     let r = place_agreement_rule(&g);
     // Analyze "bb": both labial voiced, so the following b agrees and unapply underspecifies the first b's voice.
-    let out = pg_rules::rewrite::analyze(&g, &r, &seg(&g, "bb"), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "bb"), None);
     assert_eq!(out.len(), 1, "agreeing places: unapplication proceeds");
     assert_eq!(
         interior(&out[0])[0].1[1],
@@ -169,7 +169,7 @@ fn analysis_agreement_rejects_when_places_disagree() {
     let g = load_alpha_grammar();
     let r = place_agreement_rule(&g);
     // Analyze "bg": the following g's place disagrees, so the candidate is rejected -- the FST alone would over-generate an analysis here.
-    let out = pg_rules::rewrite::analyze(&g, &r, &seg(&g, "bg"), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "bg"), None);
     assert!(
         out.is_empty(),
         "disagreeing places: analysis candidate rejected"
@@ -198,7 +198,7 @@ fn analysis_preserves_a_variable_shared_by_input_and_output() {
             Some(pat_char(char_def(&g, "char_b"))),
         ),
     );
-    let out = pg_rules::rewrite::analyze(&g, &r, &seg(&g, "bb"), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "bb"), None);
     assert_eq!(out.len(), 1);
     assert_eq!(
         interior(&out[0])[0].1[POA],
@@ -223,7 +223,7 @@ fn analysis_preserves_a_variable_shared_by_input_and_output() {
             Some(pat_char(char_def(&g, "char_b"))),
         ),
     );
-    let out = pg_rules::rewrite::analyze(&g, &opposite, &seg(&g, "bb"), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &opposite, &seg(&g, "bb"), None);
     assert_eq!(out.len(), 1);
     assert_eq!(
         interior(&out[0])[0].1[POA],
@@ -246,7 +246,7 @@ fn analysis_tries_an_optional_agreeing_environment_before_rejecting() {
         NodeFlags(NodeFlags::OPTIONAL),
         source.node_lanes(2),
     );
-    let out = pg_rules::rewrite::analyze(&g, &r, &builder.freeze(), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &r, &builder.freeze(), None);
     assert_eq!(
         out.len(),
         1,
@@ -304,7 +304,7 @@ fn synthesis_left_env_var_across_unbounded_quantifier_rejects_disagreeing_place_
     // Velar env var vs labial target: disagree at every filler width, including the widths where the old positional lookup used to get it wrong.
     for fillers in [0usize, 1, 2, 3, 5] {
         let w = quantifier_gap_word('g', fillers, 'p');
-        let out = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, &w));
+        let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, &w));
         assert!(
             out.is_empty(),
             "disagreeing places across a {fillers}-segment quantifier gap ({w:?}): must reject, got {} result(s)",
@@ -320,7 +320,7 @@ fn synthesis_left_env_var_across_unbounded_quantifier_accepts_agreeing_place_at_
     // Matching env var and target: agree at every filler width, so the fix must not overcorrect into spurious rejection.
     for fillers in [0usize, 1, 2, 3, 5] {
         let w = quantifier_gap_word('p', fillers, 'p');
-        let out = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, &w));
+        let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, &w));
         assert_eq!(
             out.len(),
             1,
@@ -337,7 +337,7 @@ fn analysis_left_env_var_across_unbounded_quantifier_rejects_disagreeing_place()
     let r = quantifier_gap_rule(&g);
     // The analysis target must already be voiced, so use 'b'; the disagreeing env var is still rejected on this analysis call site too.
     let w = quantifier_gap_word('g', 2, 'b');
-    let out = pg_rules::rewrite::analyze(&g, &r, &seg(&g, &w), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, &w), None);
     assert!(
         out.is_empty(),
         "disagreeing places across the quantifier gap ({w:?}): analysis must reject"
@@ -367,14 +367,14 @@ fn left_and_right_environments_share_bindings_across_optional_candidates() {
         NodeFlags(NodeFlags::OPTIONAL),
         source.node_lanes(3),
     );
-    let out = pg_rules::rewrite::synthesize(&g, &r, &builder.freeze());
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &builder.freeze());
     assert_eq!(
         out.len(),
         1,
         "left labial binding finds the optional agreeing right environment"
     );
     assert!(
-        pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "bag")).is_empty(),
+        pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "bag")).is_empty(),
         "a mandatory disagreeing right environment must not match"
     );
 }
@@ -398,14 +398,14 @@ fn repeated_environment_variable_can_choose_an_agreeing_optional_segment() {
         NodeFlags(NodeFlags::OPTIONAL),
         source.node_lanes(2),
     );
-    let out = pg_rules::rewrite::analyze(&g, &r, &builder.freeze(), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &r, &builder.freeze(), None);
     assert_eq!(
         out.len(),
         1,
         "both repeated variables agree when the optional labial is consumed"
     );
     assert!(
-        pg_rules::rewrite::analyze(&g, &r, &seg(&g, "bbg"), None).is_empty(),
+        pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "bbg"), None).is_empty(),
         "a mandatory disagreement remains rejected"
     );
 }
@@ -439,7 +439,7 @@ fn disagreeing_optional_candidates_are_pruned_within_a_bounded_work_budget() {
     }
     let budget = pg_fst::work::WorkBudget::new(10000);
     let _scope = budget.enter();
-    let out = pg_rules::rewrite::analyze(&g, &r, &builder.freeze(), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &r, &builder.freeze(), None);
     assert_eq!(out.len(), 1, "the agreeing final segment remains reachable");
     assert!(
         !budget.capped(),
@@ -460,7 +460,7 @@ fn deletion_environments_share_alpha_bindings() {
             Some(pat(context())),
         ),
     );
-    let out = pg_rules::rewrite::analyze(&g, &r, &seg(&g, "pb"), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "pb"), None);
     assert_eq!(
         out.len(),
         1,
@@ -472,7 +472,7 @@ fn deletion_environments_share_alpha_bindings() {
         "restored segment takes the environment binding"
     );
     assert!(
-        pg_rules::rewrite::analyze(&g, &r, &seg(&g, "pg"), None).is_empty(),
+        pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "pg"), None).is_empty(),
         "disagreeing environments cannot restore a segment"
     );
 }
@@ -488,7 +488,7 @@ fn epenthesis_environments_share_alpha_bindings_and_apply_them() {
         subrule(pat(inserted), Some(pat(context())), Some(pat(context()))),
     );
     r.mode = RewriteMode::Simultaneous;
-    let out = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "pb"));
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "pb"));
     assert_eq!(out.len(), 1, "agreeing environments allow epenthesis");
     assert_eq!(
         interior(&out[0])[1].1[POA],
@@ -496,7 +496,7 @@ fn epenthesis_environments_share_alpha_bindings_and_apply_them() {
         "inserted segment takes the environment binding"
     );
     assert!(
-        pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "pg")).is_empty(),
+        pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "pg")).is_empty(),
         "disagreeing environments cannot trigger epenthesis"
     );
 }
@@ -512,12 +512,12 @@ fn analysis_epenthesis_checks_target_and_environment_alpha_bindings() {
     );
     r.mode = RewriteMode::Simultaneous;
     assert_eq!(
-        pg_rules::rewrite::analyze(&g, &r, &seg(&g, "pbb"), None).len(),
+        pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "pbb"), None).len(),
         1,
         "agreeing target and environments unapply epenthesis"
     );
     assert!(
-        pg_rules::rewrite::analyze(&g, &r, &seg(&g, "pbg"), None).is_empty(),
+        pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "pbg"), None).is_empty(),
         "a disagreeing right environment must reject the target"
     );
 }
@@ -572,7 +572,7 @@ fn left_environment_prefers_the_furthest_successful_match() {
         NodeFlags(NodeFlags::OPTIONAL),
         source.node_lanes(2),
     );
-    let out = pg_rules::rewrite::synthesize(&g, &r, &builder.freeze());
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &builder.freeze());
     assert_eq!(
         out.len(),
         1,
