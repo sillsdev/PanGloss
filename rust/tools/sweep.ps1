@@ -79,12 +79,8 @@ foreach ($e in $selected) {
     }
     $text = (& $python -I $compare $tsv.after $tsv.before --multiset --work | Out-String)
     Set-Content -Path (Join-Path $OutDir "$($e.name).compare.txt") -Value $text
-    $n      = [int]([regex]::Match($text, 'words in both: (\d+)').Groups[1].Value)
-    $exact  = [int]([regex]::Match($text, 'PARSE-EXACT\s+(\d+)').Groups[1].Value)
-    $capped = [int]([regex]::Match($text, 'CAPPED\s+(\d+)\s+\(\s*[\d.]+%\)\s+\(work cap').Groups[1].Value)
-    $bad    = [int]([regex]::Match($text, 'NOT parse-exact\s*(\d+)').Groups[1].Value)
-    $only   = [int]([regex]::Match($text, 'only-in-rust: (\d+)').Groups[1].Value) + [int]([regex]::Match($text, 'only-in-ref: (\d+)').Groups[1].Value)
-    $more   = [int]([regex]::Match($text, 'MORE-WORK\s+(\d+)').Groups[1].Value)
+    $c = Get-ParseCompareSummary -Text $text
+    $n = $c.Words; $exact = $c.ParseExact; $capped = $c.Capped; $bad = $c.NotExact; $only = $c.OnlyOneSide; $more = $c.MoreWork
     $pass   = ($n -gt 0 -and $bad -eq 0 -and $only -eq 0 -and $more -eq 0)
     $rows += [PSCustomObject]@{ Entry = $e.name; Words = $n; ParseExact = $exact; Capped = $capped; NotExact = $bad; OnlyOneSide = $only; MoreWork = $more; Pass = $pass }
 }

@@ -8,6 +8,19 @@ never edit the same lines.
 - Content: one Markdown bullet in the style of `CHANGELOG.md`, starting `- `, with optional indented
   sub-bullets. Name the issue as `(#NNN)`. No heading, no blank-line-separated paragraphs.
 - Docs-only and internal work needs no fragment.
+- Optional front matter, before the bullet:
+
+  ```
+  ---
+  semantics: true
+  ---
+  - Compound non-head stem names are no longer enforced (#NNN)
+  ```
+
+  Set `semantics: true` when the change can alter which readings a word gets: compounding, stem
+  names, allomorph validity, or the analysis or synthesis paths. `release.ps1 -Prepare` lists those
+  fragments first, under "### Parse results may change", so Motif reads them before bumping its pin.
+  `semantics: false` is accepted; any other key refuses the release.
 
 `rust/tools/release.ps1 -Prepare -Version X.Y.Z` appends every fragment to the new `## X.Y.Z` section
 in file-name order (ordinal), commits the deletions and refuses a fragment that does not start with `- `.

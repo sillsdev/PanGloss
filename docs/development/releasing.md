@@ -25,6 +25,29 @@ each pull request adds one file under `changes/unreleased/` (see its README) and
    the locked `pg.ps1 -Mode check`, commits `release: v0.10.0`, pushes the branch, and opens the PR
    with `gh pr create`. `-NoPush` stops after the local commit; `-DryRun` runs the preflight only.
 
+   Before it commits, Prepare runs the lane-corpus sample check when a lane config exists: the last
+   release (downloaded from GitHub into `~/.cache/pangloss/release-bin/`) and the new build
+   (`pg.ps1 -Mode build -Package pg-cli -TestOptBuild`) parse a fixed sample of about 500 words per lane grammar, and
+   `rust/tools/release-corpus-check.ps1` compares readings with `parse_compare.py`, the compare
+   `sweep.ps1` uses. A word that loses or gains a reading fails the step (exit 36) unless
+   `-DeclaredDifferences <file>` lists it (`lane<TAB>word` lines). A fragment with `semantics: true`
+   front matter (`changes/unreleased/README.md`) is listed first in the notes under "Parse results
+   may change". The check reads `$PANGLOSS_RELEASE_CORPUS`, else
+   `~/.config/pangloss/release-corpus.toml`; with neither it prints `skipped: no lane config` and
+   continues (CI, other machines), so the lead who tags runs it. Config format and options are in the
+   header of `rust/tools/release-corpus-check.ps1`. Run it alone with `-DryRun` to list the lanes.
+
+   Data rules (owner licensing rule, binding):
+   - Lane data is private and never enters the repo, CI, a fixture or a PR. Public lanes (tam, swh,
+     sme) print their differing words; every other lane prints counts only.
+   - etu is read only in place under `/home/johnm/work/sw-lanes/etu-20261207`. No etu word or grammar
+     is copied anywhere else, and its sample list is not written outside that directory: give the
+     etu lane a `work_dir` there (the sample and run files live in it, run files are deleted after).
+   - sme uses only the corpus that grammars-rig `tools/coverage-lanes.json` names for sme. The three
+     restricted sme corpora stay out entirely.
+   - The sample is chosen once (seeded) and kept in the config's directory; sme's includes the
+     compound repro words and the #888 loss list (only words present in the allowed corpus).
+
 2. Squash-merge the PR after Rust CI is green.
 
 3. Tag. After the merge, from any checkout:
@@ -41,7 +64,7 @@ each pull request adds one file under `changes/unreleased/` (see its README) and
    `git push origin v0.10.0` instead. `-DryRun` previews the tag.
 
 Exit codes: 30 dirty tree, 31 origin/main or release-branch problem, 32 managed check failed, 33
-version or changelog refusal, 34 existing tag, 35 push or PR failure.
+version or changelog refusal, 34 existing tag, 35 push or PR failure, 36 lane-corpus check failed.
 
 If `-Prepare` fails after it created `release/vX.Y.Z` (exit 32 or 33), the tree may be dirty on that branch.
 Restore it, switch back (`git switch -`), and delete the local branch (`git branch -D release/vX.Y.Z`) before re-running.

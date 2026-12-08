@@ -18,7 +18,9 @@ Ledger: n/a (<reason>)
 ## Release note
 
 <!-- A user-visible change adds one `changes/unreleased/<issue>-<slug>.md` fragment (a Markdown bullet).
-Do not edit CHANGELOG.md; see changes/unreleased/README.md. Docs-only or internal work needs none. -->
+Do not edit CHANGELOG.md; see changes/unreleased/README.md. Docs-only or internal work needs none.
+A change touching compounding, stem names, allomorph validity, or the analysis/synthesis paths sets
+`semantics: true` in the fragment's front matter. -->
 
 ## Verification
 

@@ -9,7 +9,11 @@
     file-name order (ordinal) and deleted. An existing '## X.Y.Z' section is kept as is and fragments
     are left in place. With no '## Unreleased' the section goes above the newest version. Stamps the workspace version, refreshes Cargo.lock through pg.ps1,
     runs the locked managed check, commits 'release: vX.Y.Z', pushes the branch, and opens the PR
-    with gh. -NoPush stops after the local commit.
+    with gh. -NoPush stops after the local commit. Before the commit, when a lane config exists
+    (rust/tools/release-corpus-check.ps1), the last release and the new build parse fixed lane
+    word samples and any undeclared lost or gained reading stops the step (exit 36);
+    -DeclaredDifferences names the file of intended ones, -LaneBefore/-LaneAfter supply binaries.
+    Fragments with `semantics: true` front matter lead the notes under "Parse results may change".
 
   -Tag -Version X.Y.Z   (after the PR is squash-merged)
     Fetches origin/main and finds the release commit: the first-parent commit that set the
@@ -30,13 +34,16 @@
   Exit codes: 30 dirty tree, 31 branch or origin/main problem (fetch failed, release branch
   exists), 32 managed check failed, 33 version or changelog refusal (including -Tag on a commit
   without the version or section), 34 existing tag, 35 push, PR creation, or tag push failed,
-  0 success.
+  36 lane-corpus check failed, 0 success.
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Mandatory = $true)][ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')][string]$Version,
     [Parameter(Mandatory = $true, ParameterSetName = 'Prepare')][switch]$Prepare,
     [Parameter(ParameterSetName = 'Prepare')][switch]$NoPush,
+    [Parameter(ParameterSetName = 'Prepare')][string]$DeclaredDifferences,
+    [Parameter(ParameterSetName = 'Prepare')][string]$LaneBefore,
+    [Parameter(ParameterSetName = 'Prepare')][string]$LaneAfter,
     [Parameter(Mandatory = $true, ParameterSetName = 'Tag')][switch]$Tag,
     [Parameter(ParameterSetName = 'Tag')][switch]$Push,
     [Parameter(ParameterSetName = 'Prepare')][Parameter(ParameterSetName = 'Tag')][switch]$DryRun,
@@ -185,6 +192,67 @@ function Get-FragmentName([string]$Path) {
     return $null
 }
 
+function Read-Fragment([string]$Text) {
+    # A fragment is a bullet list, optionally behind a '---' front matter holding `semantics: true`.
+    $t = ($Text -replace "`r`n", "`n").Trim()
+    $semantics = $false
+    $m = [regex]::Match($t, '(?s)\A---\n(?<fm>.*?)\n---\n(?<rest>.*)\z')
+    if ($m.Success) {
+        foreach ($line in ($m.Groups['fm'].Value -split "`n" | Where-Object { $_.Trim() })) {
+            if ($line.Trim() -ceq 'semantics: true') { $semantics = $true }
+            elseif ($line.Trim() -cne 'semantics: false') { return [PSCustomObject]@{ Bullet = $null; Semantics = $false } }
+        }
+        $t = $m.Groups['rest'].Value.Trim()
+    }
+    return [PSCustomObject]@{ Bullet = $t; Semantics = $semantics }
+}
+
+function Join-FragmentBullets([string[]]$Plain, [string[]]$Semantic) {
+    # Parse-semantics fragments lead, under their own heading, so a consumer reads them before bumping a pin.
+    if ($Semantic.Count -eq 0) { return ($Plain -join "`n") }
+    $block = "### Parse results may change`n`n" + ($Semantic -join "`n")
+    if ($Plain.Count -gt 0) { $block += "`n`n### Changes`n`n" + ($Plain -join "`n") }
+    return $block
+}
+
+function Invoke-LaneCorpusCheck {
+    # Lane-corpus sample check (rust/tools/release-corpus-check.ps1): last release vs the new build. Returns an exit code.
+    $config = if ($env:PANGLOSS_RELEASE_CORPUS) { $env:PANGLOSS_RELEASE_CORPUS } else { Join-Path $HOME '.config/pangloss/release-corpus.toml' }
+    $script:LaneReceipt = 'skipped: no lane config'
+    if (-not (Test-Path -LiteralPath $config -PathType Leaf)) { Write-Host '[release] lane-corpus check skipped: no lane config'; return 0 }
+    $pwsh = (Get-Process -Id $PID).Path
+    $exe = if ($IsWindows) { 'pangloss.exe' } else { 'pangloss' }
+    $before = $LaneBefore
+    if (-not $before) {
+        $asset = if ($IsWindows) { 'pangloss-win-x64.exe' } else { 'pangloss-linux-x64' }
+        $tag = (& $gh release view --json tagName -q .tagName 2>&1 | Select-Object -First 1)
+        if ($LASTEXITCODE -ne 0 -or -not $tag) { Write-Host "[release] lane-corpus check cannot find the last release: $tag" -ForegroundColor Red; return 1 }
+        $cacheDir = Join-Path $HOME ".cache/pangloss/release-bin/$tag"
+        $before = Join-Path $cacheDir $asset
+        if (-not (Test-Path -LiteralPath $before)) {
+            & $gh release download $tag -p $asset -D $cacheDir --clobber 2>&1 | ForEach-Object { Write-Host $_ }
+            if ($LASTEXITCODE -ne 0) { Write-Host "[release] could not download $asset from $tag" -ForegroundColor Red; return 1 }
+            if (-not $IsWindows) { chmod +x $before }
+        }
+        Write-Host "[release] lane-corpus check: before = last release $tag"
+    }
+    $after = $LaneAfter
+    if (-not $after) {
+        Write-Host '[release] lane-corpus check: building the release candidate (pg.ps1 -Mode build -Package pg-cli -TestOptBuild)'
+        Push-Location $repoRoot
+        try { & $pwsh -NoProfile -NonInteractive -File (Join-Path $toolRoot 'pg.ps1') -Mode build -Package pg-cli -TestOptBuild -MaxConcurrent $MaxConcurrent 2>&1 | ForEach-Object { Write-Host $_ } } finally { Pop-Location }
+        if ($LASTEXITCODE -ne 0) { Write-Host "[release] lane-corpus check: candidate build failed (exit $LASTEXITCODE)" -ForegroundColor Red; return 1 }
+        $after = Join-Path $repoRoot "rust/target/pg-test-opt/$exe"
+    }
+    $argv = @('-NoProfile', '-NonInteractive', '-File', (Join-Path $toolRoot 'release-corpus-check.ps1'), '-Before', $before, '-After', $after)
+    if ($DeclaredDifferences) { $argv += @('-Declared', $DeclaredDifferences) }
+    $lines = @(& $pwsh @argv 2>&1 | ForEach-Object { Write-Host $_; "$_" })
+    $code = $LASTEXITCODE
+    $pass = $lines | Where-Object { $_ -match 'pass: no undeclared difference across (\d+) lane' } | Select-Object -Last 1
+    if ($code -eq 0 -and $pass) { $script:LaneReceipt = "ran: $([regex]::Match($pass, 'across (\d+) lane').Groups[1].Value) lane(s), no undeclared difference" } elseif ($code -eq 0) { $script:LaneReceipt = 'unknown' }
+    return $code
+}
+
 function Add-ChangelogFragments([string]$Text, [string]$SectionVersion, [string]$Stamp, [string]$Block) {
     # Appends $Block to the '## X.Y.Z' section, creating it above the first version section when absent.
     if (-not (Test-ChangelogSection $Text $SectionVersion)) {
@@ -251,6 +319,16 @@ function Invoke-TagPhase {
     $notes = Get-CommitFile $release 'CHANGELOG.md'
     if ($null -eq $notes -or -not (Test-ChangelogSection $notes $Version)) {
         Write-Refusal 'changelog' "the release commit $release has no '## $Version' CHANGELOG.md section" 33
+    }
+    $receipt = Get-CommitFile $release 'docs/development/release-receipt.txt'
+    if ($null -eq $receipt -or $receipt -notmatch "(?m)^version: $([regex]::Escape($Version))\s*$" -or $receipt -notmatch '(?m)^corpus-check: (?<r>.+?)\s*$') {
+        Write-Refusal 'corpus-check' "the release commit $release has no lane-corpus check result for $Version (docs/development/release-receipt.txt); cut the release with -Prepare so the check runs or is recorded as skipped" 33
+    }
+    $corpusResult = $Matches['r']
+    if ($corpusResult -like 'skipped*') {
+        Write-Host '[release] WARNING: the lane-corpus check did NOT run for this release (no lane config on the machine that prepared it). A #888-style parse loss would not have been caught.' -ForegroundColor Yellow
+    } elseif ($corpusResult -notlike 'ran:*') {
+        Write-Refusal 'corpus-check' "the release receipt records '$corpusResult', not a passed lane-corpus check" 33
     }
     Assert-TagFree
     Write-Host "[release] tag preflight green: $releaseTag will name $release (origin/main tip $tip)"
@@ -339,19 +417,21 @@ if (-not $hasSection) {
         $fragmentFiles = @($names | ForEach-Object { Join-Path $fragmentDir $_ })
     }
     $fragmentBullets = @()
+    $semanticBullets = @()
     $badFragment = $null
     foreach ($file in $fragmentFiles) {
-        $bullet = ([System.IO.File]::ReadAllText($file) -replace "`r`n", "`n").Trim()
-        if (-not $bullet.StartsWith('- ', [System.StringComparison]::Ordinal)) { $badFragment = $file; break }
-        $fragmentBullets += $bullet
+        $fragment = Read-Fragment ([System.IO.File]::ReadAllText($file))
+        $bullet = $fragment.Bullet
+        if ($null -eq $bullet -or -not $bullet.StartsWith('- ', [System.StringComparison]::Ordinal)) { $badFragment = $file; break }
+        if ($fragment.Semantics) { $semanticBullets += $bullet } else { $fragmentBullets += $bullet }
     }
     if ($badFragment) {
         Invoke-Git @('switch', '--quiet', $previousRef) | Out-Null
         Invoke-Git @('branch', '-D', $releaseBranch) | Out-Null
-        Write-Refusal 'changelog' "fragment $badFragment must hold one or more Markdown bullets starting with '- '" 33
+        Write-Refusal 'changelog' "fragment $badFragment must hold one or more Markdown bullets starting with '- ' (after an optional '---' front matter holding only 'semantics: true')" 33
     }
-    if ($fragmentBullets.Count -gt 0) {
-        $renamed = Add-ChangelogFragments ($renamed -replace "`r`n", "`n") $Version $stamp ($fragmentBullets -join "`n")
+    if ($fragmentBullets.Count + $semanticBullets.Count -gt 0) {
+        $renamed = Add-ChangelogFragments ($renamed -replace "`r`n", "`n") $Version $stamp (Join-FragmentBullets $fragmentBullets $semanticBullets)
     }
     if (-not (Test-ChangelogSection $renamed $Version)) {
         # Nothing is written yet: leave the tree as found.
@@ -428,16 +508,24 @@ if ($lockAfterCheck -cne $lockAfterRefresh) {
     Write-Host '[release] managed locked check changed Cargo.lock after the validated offline refresh; refusing to commit an unverifiable lockfile' -ForegroundColor Red
     exit 32
 }
+$laneExit = Invoke-LaneCorpusCheck
+if ($laneExit -ne 0) {
+    Write-Host "[release] lane-corpus check failed (exit $laneExit): a word lost or gained a reading, or the check could not run. Review the differences. If they are intended, restore the tree, switch back (git switch -), delete the branch (git branch -D $releaseBranch), and re-run -Prepare with -DeclaredDifferences <file> (lane<TAB>word lines); the stamped tree stays on $releaseBranch for inspection" -ForegroundColor Red
+    exit 36
+}
 $postCheckDirty = @(git -C $repoRoot status --porcelain --untracked-files=all --ignore-submodules=all)
 if ($LASTEXITCODE -ne 0) { Write-Host '[release] could not verify the managed check left only release files changed' -ForegroundColor Red; exit 32 }
-$unexpectedChanges = @($postCheckDirty | Where-Object { $_ -notmatch '^\s*[MD]\s+(rust[/\\]Cargo\.(toml|lock)|CHANGELOG\.md|changes[/\\]unreleased[/\\][^/\\]+\.md)$' })
+$unexpectedChanges = @($postCheckDirty | Where-Object { $_ -notmatch '^\s*[MD]\s+(rust[/\\]Cargo\.(toml|lock)|CHANGELOG\.md|docs[/\\]development[/\\]release-receipt\.txt|changes[/\\]unreleased[/\\][^/\\]+\.md)$' })
 if ($unexpectedChanges.Count -gt 0) {
     Write-Host '[release] managed check changed files outside rust/Cargo.toml, rust/Cargo.lock, CHANGELOG.md, and changes/unreleased; inspect the tree before retrying' -ForegroundColor Red
     $unexpectedChanges | ForEach-Object { Write-Host "    $_" }
     exit 32
 }
 
-$stagePaths = @('rust/Cargo.toml', 'rust/Cargo.lock', 'CHANGELOG.md')
+$receiptPath = 'docs/development/release-receipt.txt'
+New-Item -ItemType Directory -Force -Path (Split-Path (Join-Path $repoRoot $receiptPath) -Parent) | Out-Null
+[System.IO.File]::WriteAllText((Join-Path $repoRoot $receiptPath), "version: $Version`ncorpus-check: $script:LaneReceipt`n", [System.Text.UTF8Encoding]::new($false))
+$stagePaths = @('rust/Cargo.toml', 'rust/Cargo.lock', 'CHANGELOG.md', $receiptPath)
 if ($fragmentFiles.Count -gt 0) { $stagePaths += 'changes/unreleased' }
 git -C $repoRoot add -A -- @stagePaths
 if ($LASTEXITCODE -ne 0) { Write-Host '[release] git add failed; version stamp is left in the tree' -ForegroundColor Red; exit 32 }

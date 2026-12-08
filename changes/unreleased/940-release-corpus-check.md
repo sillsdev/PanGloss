@@ -1,0 +1,1 @@
+- `release.ps1 -Prepare` runs a lane-corpus sample check (last release vs the new build, fixed word samples per lane grammar, undeclared lost or gained readings stop the release) when a local lane config exists, and fragments with `semantics: true` front matter lead the release notes under "Parse results may change" (#940)

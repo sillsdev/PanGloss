@@ -18,7 +18,7 @@ Test-Case 'prepare stamps workspace, lock, and changelog on release/vX.Y.Z from 
         Assert-Equal $fixture.Base (Invoke-TestGit -Repository $fixture.Repository -Arguments @('ls-remote', 'origin', 'refs/heads/main') | ForEach-Object { ($_ -split '\s+')[0] }) 'script must not push main'
         Assert-Equal 0 @(Invoke-TestGit -Repository $fixture.Repository -Arguments @('ls-remote', 'origin') | Where-Object { $_ -match 'release/' }).Count '-NoPush must not push the branch'
         $committedPaths = Invoke-TestGit -Repository $fixture.Repository -Arguments @('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD')
-        Assert-Equal 'CHANGELOG.md`nrust/Cargo.lock`nrust/Cargo.toml' ($committedPaths -replace "`r", '' -replace "`n", '`n') 'commit should hold the changelog, version stamp, and lockfile'
+        Assert-Equal 'CHANGELOG.md`ndocs/development/release-receipt.txt`nrust/Cargo.lock`nrust/Cargo.toml' ($committedPaths -replace "`r", '' -replace "`n", '`n') 'commit should hold the changelog, version stamp, and lockfile'
         Assert-Equal '' (Invoke-TestGit -Repository $fixture.Repository -Arguments @('status', '--porcelain')) 'release commit must leave the tree clean'
     } finally { Remove-ReleaseFixture $fixture }
 }
@@ -171,6 +171,25 @@ Test-Case 'a non-numeric prerelease version is rejected by parameter validation'
         Assert-False ($result.ExitCode -eq 0) 'prerelease version must not be accepted'
         Assert-Equal $fixture.Base (Invoke-TestGit -Repository $fixture.Repository -Arguments @('rev-parse', 'HEAD'))
         Assert-Equal '' (Invoke-TestGit -Repository $fixture.Repository -Arguments @('status', '--porcelain'))
+    } finally { Remove-ReleaseFixture $fixture }
+}
+
+Test-Case 'prepare lists semantics fragments first under Parse results may change' {
+    $fixture = New-ReleaseFixture -ChangelogText "# Changelog`n`n## 0.6.2`n`nEarlier release`n" -Fragments @{ 'a-plain.md' = "- Plain (#1)`n"; 'b-sem.md' = "---`nsemantics: true`n---`n- Semantic (#2)`n" }
+    try {
+        $result = Invoke-ReleaseScript -Repository $fixture.Repository
+        Assert-Equal 0 $result.ExitCode $result.Output
+        $today = Get-Date -Format 'yyyy-MM-dd'
+        $text = (Get-Content (Join-Path $fixture.Repository 'CHANGELOG.md') -Raw) -replace "`r`n", "`n"
+        Assert-Equal "# Changelog`n`n## 0.7.0`n`nReleased $today.`n`n### Parse results may change`n`n- Semantic (#2)`n`n### Changes`n`n- Plain (#1)`n`n## 0.6.2`n`nEarlier release`n" $text
+    } finally { Remove-ReleaseFixture $fixture }
+}
+
+Test-Case 'prepare refuses a fragment with an unknown front matter key' {
+    $fixture = New-ReleaseFixture -ChangelogText "# Changelog`n`n## 0.6.2`n`nEarlier release`n" -Fragments @{ 'a.md' = "---`nsemantic: yes`n---`n- X (#1)`n" }
+    try {
+        $result = Invoke-ReleaseScript -Repository $fixture.Repository
+        Assert-Equal 33 $result.ExitCode $result.Output
     } finally { Remove-ReleaseFixture $fixture }
 }
 
