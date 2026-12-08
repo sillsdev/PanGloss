@@ -4,7 +4,7 @@ Ledger entry (format: `.claude/skills/optimization-research/references/ledger-fo
 
 Tags: VERIFIED (code read), MEASURED (real runs), PROPOSED (not built).
 
-- **Status:** in-progress (PR for #669, stacked on #662). MEASURED by the investigation (`swh-screen-speed.md` in the cascade-backend lane reports); the PR's own run is recorded under Measured.
+- **Status:** landed (PR #676 for #669, and #697 for the size allowance; both on main). The numbers below were measured on the forward lazy-DFA screen that PR #997 replaced on 2026-12-08; the per-layer reduction itself (`ScreenLayers::build_per_layer`) is unchanged and the backward screen reads its output. Open follow-up: the reduction runs once per layer, not once per distinct layer ([screen-distinct-layer-build](screen-distinct-layer-build.md)).
 - **Blowup it targets:** the cascade yes/no screen builds a DFA whose state is a set of layer-state tuples. Each raw layer is an unreduced NFA, so redundant states inside one layer multiply into the tuple count. MEASURED on one Bantu grammar: Zone 0 has 2,318 states of which about 37 are distinct; 56 words made 1,584,421 interned tuples (mean 15,380 per DFA state, 243 MB). The seven phonology layers contribute a factor of about 1.0, so the adjacent-pair pruning already catches their nondeterminism.
 - **Mechanism (VERIFIED against the PR):** read each layer as an automaton over `(input, output)` pairs, with an epsilon input or output as an ordinary symbol, and determinise, trim and minimise it once per grammar before the screen's subset construction. The accepted pair strings are exactly the layer's relation, so the screen's answers are identical, not a superset. Tags and weights are dropped (the screen never reads them); a layer with edit arcs is left raw so the screen still refuses it. The subset construction is capped (`ReduceCaps`); past the cap the layer falls back to its strong-bisimulation quotient, then to the raw layer.
 - **Where in PanGloss:** `rust/crates/pg-cascade/src/layer/reduce.rs` (`ScreenLayers`, `NfaLayer::reduced`); the screen reads the result through `Layer`. Not a parser change: no C# counterpart.
@@ -22,4 +22,4 @@ Tags: VERIFIED (code read), MEASURED (real runs), PROPOSED (not built).
 - **Issues:** sillsdev/PanGloss#669 (this), #662 (the screen DFA it speeds up).
 - **Next step:** the full recall run and the conformance gate are green; the change is landing in #676.
 - **PROPOSED:** `pair_arcs` builds one state's full class expansion before the max_arcs check, so one huge class can allocate transiently (bounded by universe × classes); a follow-up could check the bound before expanding.
-- **History:** 2026-12-01 measured (investigation); 2026-12-01 in-progress (PR for #669).
+- **History:** 2026-12-01 measured (investigation); 2026-12-01 in-progress (PR for #669); 2026-12-08 landed (status corrected: #676 and #697 are on main; the forward screen the measurements used was removed by #997).

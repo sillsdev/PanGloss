@@ -10,7 +10,7 @@ from issue titles and first paragraphs and have not been re-measured here; check
 Incoming work from other agents goes in `drafts/` (one file per idea, in the entry format). The research lead folds each into this file and deletes the draft.
 Folded 2026-11-27: the smoking-guns list, the exponent-clamping research and the graph-sharing research (sections below). Long entries live in their own files in this directory.
 
-Sections: [owner policy on memos](#owner-policy-on-memos-2026-11-27), [2026-11-27 smoking guns](#2026-11-27-smoking-guns), [2026-11-27 prioritisation pass](#2026-11-27-prioritisation-pass), [entries](#entries).
+Sections: [owner policy on memos](#owner-policy-on-memos-2026-11-27), [2026-11-27 smoking guns](#2026-11-27-smoking-guns), [2026-11-27 prioritisation pass](#2026-11-27-prioritisation-pass), [2026-12-08 screen pass](#2026-12-08-screen-pass), [entries](#entries).
 
 | Idea | Status | Target blowup | Issues | Entry |
 |---|---|---|---|---|
@@ -46,12 +46,19 @@ Sections: [owner policy on memos](#owner-policy-on-memos-2026-11-27), [2026-11-2
 | emission-lexical-cull | open | candidates culled only after emission | machine#512 | [entry](#emission-lexical-cull) |
 | measurement-noise | open (tooling, not an idea) | Windows instruction counts spread about 0.6% per round | PanGloss #260 | [entry](#measurement-noise) |
 | unordered-stratum-order-explosion | parked, measured | unordered-stratum rules explored in every order: 2.25x total, 3x to 11x on the heaviest words (one heavy Bantu grammar); the lever is synthesis of the expanded variants | PanGloss #574 | [file](unordered-stratum-order-explosion.md) |
-| screen-layer-minimisation | in-progress, measured (screen cold time about 100 ms to about 100 us per word on one Bantu grammar; relation-exact) | redundant states inside cascade layers multiplying the screen DFA's tuples (2,318 Zone 0 states, about 37 distinct) | PanGloss #669, #662 | [file](screen-layer-minimisation.md) |
-| screen-run-composition | in-progress, measured (grammar T, 300 words: 227 ms to 0.9 ms per word; grammar S, 4,200 words: 660 to 162 us per word; relation-exact) | many small adjacent phonology layers multiplying the screen DFA's tuple width | stacked on PanGloss #669, #662 | [file](screen-run-composition.md) |
-| deletion-reinsertion | rejected: 3 counterexamples vs hc.dll ba6dfa10 (fable-pass r2 deletion-2; sillsdev/machine#655); prune cuts work 68% to 75% on one Tamil grammar but loses analyses C# finds (64 of 300 fuzz grammars as written; 7 of 300 for the per-rule narrowing) | optional re-insertion of deleted segments re-runs the template battery: +52% heavy, +16% random words (one Tamil grammar) | sillsdev/machine#655 (open PR; evidence posted as a comment) | [file](deletion-reinsertion.md) |
+| screen-layer-minimisation | landed (#676 for #669, and #697), measured on the forward screen that #997 replaced (screen cold time about 100 ms to about 100 us per word on one Bantu grammar; relation-exact); the backward screen still reads this per-layer reduction | redundant states inside cascade layers multiplying the screen DFA's tuples (2,318 Zone 0 states, about 37 distinct) | PanGloss #669, #662, #676, #697 | [file](screen-layer-minimisation.md) |
+| screen-run-composition | measured (forward screen: landed as #703, removed with it by #997 on 2026-12-08; backward screen, prototype: 2.1x to 8.2x fewer steps per word on four grammars with identical rows; not built) | one pre-image and one reduction per layer per word (28 and 36 per word on two lane grammars), half to three quarters of them changing nothing | PanGloss #703, #997 | [file](screen-run-composition.md) |
+| screen-query-one-chain | measured (11 single-affix queries over 40 words repeat a 28-pre-image chain 11 times; 8 of 8 rule queries refused on a 41-copy stratum; not built) | a query runs one whole screen per carrier layer, and more than 16 carriers refuses it | PanGloss #739, #699 | [file](screen-query-one-chain.md) |
+| screen-set-labelled-arcs | measured (13 to 27 parallel arcs per state pair on three wide-alphabet grammars, about 2 on four others; not built) | one automaton arc per token and one table arc per class member, so work per state grows with the alphabet | PanGloss #957 (related) | [file](screen-set-labelled-arcs.md) |
+| screen-distinct-layer-build | measured (105 layers but 23 distinct tables on one grammar; a query rebuilds every layer per carrier; not built) | per-session build work repeated per layer copy and per query carrier | PanGloss #965 (related) | [file](screen-distinct-layer-build.md) |
+| screen-flat-scratch | measured (the reduction is 58% to 77% of per-word time on six grammars, about 20% of instructions in the allocator on one; not built) | a constant factor paid per pre-image: fresh allocations, about ten passes, epsilon arcs written and then removed | none yet | [file](screen-flat-scratch.md) |
+| screen-inert-layer-skip | measured (47% to 74% of pre-images return their input on five of six grammars; the token test that would skip them is not built) | every layer runs for every word although most leave it unchanged | none yet | [file](screen-inert-layer-skip.md) |
+| screen-one-pass-quotient | rejected: 0 of 42,651 pre-image automata are acyclic on six grammars (counters in a measurement build, 2026-12-08; see the entry) | refinement rounds per reduction | none | [file](screen-one-pass-quotient.md) |
+| rejected-2026-12-08-screen | rejected: see the list; each of the six bullets carries its own number and source (for example 0 of 1,497 blocks) | six screen dead ends with the reason each died | see list | [list](#rejected-2026-12-08-screen-do-not-re-propose) |
+| deletion-reinsertion | rejected: 3 counterexamples vs hc.dll ba6dfa10 (fable-pass r2 deletion-2; sillsdev/machine#655); prune cuts work 68% to 75% on one Tamil grammar but loses analyses C# finds (64 of 300 fuzz grammars as written; 7 of 300 for the per-rule narrowing) | optional re-insertion of deleted segments re-runs the template battery: +52% heavy, +16% random words (one Tamil grammar) | sillsdev/machine#655 (merged 2026-12-07 in its narrowed form; evidence posted as a comment) | [file](deletion-reinsertion.md) |
 | metathesis-skipped-optional-pairings | landed as #614 (owner decision 2026-12-02): exact to generation truth apart from the shared `pp+` gap, at +114% work on the synthetic 339-entry stress grammar and +0.18% on 58 real metathesis fixtures; the cheaper pairing-worlds design (+22.4%) is not exact to truth (misses 6 of 179) and was not landed (`rust/tools/generation_truth.py`) | one widened shape for two pairings: cross-pairing mixtures plus hc.dll's own feature-union over-approximation, refuted per word by affix stripping, lookup and synthesis | PanGloss #392, #393, PR #614; machine#649 | [file](metathesis-skipped-optional-pairings.md) |
-| machine-655-redundant-deletion-matches | in-progress (PanGloss port, draft PR for #874; Machine head a7ee83fd limits the prune to one-subrule one-node rules and never with variable bindings; on by default with an off switch; Mbugwe 5.121G to 3.339G work steps, -34.8%, 27 memory-capped words now answer, other five grammars byte-identical, Linux provisional) | the same deletion re-insertion blowup (up to 2^N optional copies per gap), filtered by a two-sided redundant-match test | sillsdev/machine#655; PanGloss #874 | [entry](#machine-655-redundant-deletion-matches) |
-| machine-670-deletion-star | in-progress (PanGloss #882, flag on by default with the #655 off switch; one-segment deletions unapplied as a star, morphological rules match it once; Mbugwe +3.4% work against main, Northern Sami -4.0%, other six lanes within +1.0%, 0 readings lost) | the readings lost to the one-copy-per-pass unapplication, and the star's own search cost when morphological rules repeat it | sillsdev/machine#670; PanGloss #882 | [entry](#machine-670-deletion-star) |
+| machine-655-redundant-deletion-matches | landed (PanGloss #875 for #874, merged 2026-12-05; sillsdev/machine#655 merged 2026-12-07; Machine head a7ee83fd limits the prune to one-subrule one-node rules and never with variable bindings; on by default with an off switch; Mbugwe 5.121G to 3.339G work steps, -34.8%, 27 memory-capped words now answer, other five grammars byte-identical, Linux provisional) | the same deletion re-insertion blowup (up to 2^N optional copies per gap), filtered by a two-sided redundant-match test | sillsdev/machine#655; PanGloss #874 | [entry](#machine-655-redundant-deletion-matches) |
+| machine-670-deletion-star | landed (PanGloss #882, merged 2026-12-07; sillsdev/machine#670 is still an open PR; flag on by default with the #655 off switch; one-segment deletions unapplied as a star, morphological rules match it once; Mbugwe +3.4% work against main, Northern Sami -4.0%, other six lanes within +1.0%, 0 readings lost) | the readings lost to the one-copy-per-pass unapplication, and the star's own search cost when morphological rules repeat it | sillsdev/machine#670; PanGloss #882 | [entry](#machine-670-deletion-star) |
 | root-answers-table | parked, measured (partly); Memo/cache? yes, owner decision | repeated root-trie search per canonical sharing a shape in the last analysed stratum of an explosive word | PanGloss #559, #262 | [entry](#root-answers-table) |
 | null-derivation-hypotheses | measured; exposure zero; folded into machine#653 | a null noun-to-verb affix duplicates every verb shape as a noun hypothesis: 1.87x | machine#653, #635 | [entry](#null-derivation-hypotheses) |
 | env-split-allomorph-fanout | rejected: 0.6% to 2.2% collapse ceiling on three grammars (controlled edit; census mean group size 1.00 to 1.02) | one analysis match per environment-split allomorph: median +0.4% per affix | none | [entry](#env-split-allomorph-fanout) |
@@ -146,6 +153,97 @@ Five items were tried on 2026-11-27, plus six found along the way (f to k). Each
 - **(k) state-repeat census 2.** Entry: [state-tabled-continuations](state-tabled-continuations.md). Status: measured. The census counts analysis work only (a lower bound at the two hooks); the dominant class on the heavy Bantu grammar is allomorph twins, not rule order; the stratum table (form ii) is not built this round. Next: census v2 (sibling flag and ordered-arrival hash probe).
 
 Also open for the owner (from the graph-sharing research): is the per-word identity interner of one-build-identity inside the existing #249 and #481 approvals? Ideas phonological-analysis-rows, state-tabled-continuations, synthesis-input-dedup, compounding-rows-with-filter-key and template-slot-dominance-rows are memos or table extensions: approve a measurement-only phase (counters, no pruning) first?
+
+## 2026-12-08 screen pass
+
+A research pass on the screen (the FST cascade of ADR 0017 that answers yes, no or undecided before HermitCrab parses), after the backward pre-image screen replaced the forward one in #997. The screen has no C# counterpart, so nothing here is a Machine issue. Counts are the screen's own `steps` and `preimages` counters unless a line says wall time; wall times are from Linux on a loaded box and are provisional.
+
+Method: the release build of the backward screen on 2,000-word samples of three lane grammars and on Sena, Indonesian, Aweti and Amharic; then a throwaway measurement build with counters (layers, tables, unchanged pre-images, parallel arcs, a time split) and a switch that composes layer runs. Neither the counters nor the switch are landed. Grammars: T is the Tamil lane grammar, S the Northern Sami one, W the Swahili one.
+
+What the screen does per word today (measured, release build, 2,000 words each except Indonesian 70, Aweti 206, Amharic 30):
+
+| grammar | layers / distinct tables | alphabet | pre-images per word | steps per word | peak states | table bytes | verdicts |
+|---|---|---|---|---|---|---|---|
+| T | 30 / 24 | 51 | 28.0 | 82,159 | 324 | 232,199 | all decided |
+| S | 38 / 37 | 81 | 36.0 | 86,057 | 133 | 1,337,040 | all decided |
+| W | 12 / 12 | 34 | 10.7 | 4,691 | 45 | 225,907 | all decided |
+| Sena | 5 / 5 | 43 | 3.3 | 1,572 | 21 | 115,013 | all decided |
+| Indonesian | 12 / 10 | 68 | 10.5 | 107,003 | 105 | 51,489 | all decided |
+| Aweti | 105 / 23 | 130 | 29.1 | 525,416 | 134 | 162,518 | all decided |
+| Amharic | 28 / 13 | 547 | 16.4 | about 52,000,000 | 1,559 | 2,000,521 | 23 of 30 `undecided` at the step cap |
+
+Three facts decide the ranking. (1) On T and S the chain has a fixed length: every word, yes or no, runs all 28 or 36 pre-images and every `no` other than an invalid shape is decided at the top layer (105 of 105 on T, 272 of 272 on S, 500 words each), so cost is layers x automaton size. (2) Half to three quarters of those pre-images return the automaton they were given. (3) The costly grammars per pre-image (Indonesian, Aweti, Amharic) are the ones with large alphabets, and their automata carry 13 to 27 parallel arcs per state pair.
+
+### Ranked opportunities
+
+**1. Compose layer runs for the backward screen.** Owner approval needed: it restores three cap constants that #997 removed and adds a rule for when a composition is kept. Entry: [screen-run-composition](screen-run-composition.md).
+- Mechanism: at build, compose each maximal run of adjacent reduced layers below the top layer into one table (product with an epsilon filter, then determinise and minimise), under state, arc and work caps; leave repeated blocks and any composition larger than its parts as they are.
+- Evidence (measured on a prototype, rows byte-identical on 2,182 sampled words): steps per word fall 3.4x on T, 8.2x on S, 2.1x on W, 4.1x on Indonesian, 1.2x on Sena and Aweti. Composing tag-writing layers too gives 4.4x, 12.5x, 3.7x and 5.7x. Amharic gets worse (0.93x, build 0.56 s to 5.48 s), and composing Aweti's 41-copy block did not finish in 150 s.
+- Helps: T, S, W and Indonesian now; every grammar with many phonology rules. Not Aweti or Amharic.
+- Soundness (ADR 0017): composition is relation-exact, so no verdict moves. A cap hit during composition leaves the layers separate; it cannot produce `no`.
+- Build cost and memory: untagged runs add 0.1 s of build on T and S and at most 2x the table bytes (232 KB to 474 KB on T). Tag-writing layers add about 1 s of build on T and 0.7 s on S, which pays back only after about 8,500 and 3,500 words. Per-word memory falls (peak states 264 to 171 on T).
+- Interactions: #957 and #941 change the phonology layers this composes, so its numbers must be re-measured after they land, and the keep rule covers a run that stops paying. #1000 is unaffected (tables are per grammar). A query carrier inside a composed run needs the per-layer tables of that run.
+- First slice (one PR): restore `compose` and its tests from the commit before #997, compose untagged runs outside repeated blocks, keep a composition only when it is no larger than a set multiple of what it replaces. Gate: rows byte-identical on seven grammars, the agreement gate and the four planted mutations of the old code, and `preimages`, `steps` and `buildSeconds` before and after in the PR.
+
+**2. One chain per query.** Owner approval needed: the reason code `budget.query-carriers` stops being produced and the per-query counters change meaning. Entry: [screen-query-one-chain](screen-query-one-chain.md).
+- Mechanism: carry two automata up one chain, the plain pre-image `U` and a marked one `M`, with `M' = pre(M) ∪ pre_marked(U)` at each carrier layer, in place of one whole screen per carrier.
+- Evidence (measured): on T, 11 single-affix queries over 40 words run the 28-pre-image chain 11 more times (1.9 s against 0.05 s for the plain pass); on Aweti 8 of 8 single-rule queries are refused with `budget.query-carriers` for all 27 plain-yes words, after 0.2 to 1.1 s of build each.
+- Helps: every grammar for query cost (estimate: Q queries cost about one plain chain plus Q small ones); Aweti and Amharic for the refusal; the aggregate query of #739, which has many carriers.
+- Soundness: pre-image distributes over union, so the pair chain computes exactly the OR over carriers that the per-carrier screens compute. A cap hit on either automaton is `undecided`.
+- Build cost and memory: lower. One marked table per distinct carrier table in place of up to 16 table sets; `U` and `M` live for one word.
+- Interactions: #1009 moves the query runner (do this after it); #1000 shares tables by `Arc` (compatible); #941 and #957 do not touch the chain.
+- First slice (one PR, no behaviour change): share the reduced unmarked layers across carriers ([screen-distinct-layer-build](screen-distinct-layer-build.md)). Gate: rows and counters byte-identical, per-query `buildSeconds` before and after on T, S and W. Second slice: the pair chain, gated by `cascade_query_gate`, `screen_affected_mutation` and a new comparison with the per-carrier screens on random stacks.
+
+**3. Set-labelled arcs.** No owner approval needed. Entry: [screen-set-labelled-arcs](screen-set-labelled-arcs.md).
+- Mechanism: an automaton arc carries a token set; the table keeps identity-over-a-set and epsilon-output-over-a-set arcs apart from explicit ones; the quotient compares the union of sets per target block.
+- Evidence (measured): reduced automata carry 13.4 arcs per state pair on Indonesian, 22.8 on Aweti and 27.2 on one Amharic word, against 2.1 to 2.3 on T, S, W and Sena. One Amharic layer is 2 states and 143,936 explicit arcs.
+- Helps: Indonesian and Aweti (estimate 5x to 10x fewer steps), Amharic (fewer arcs, but its automata are also wide in states). Nothing on the lane grammars today.
+- Soundness: a set label stands for exactly its expansion, and the per-target union keeps the quotient equal to today's. A label that is too wide only over-accepts; a label that is too narrow would lose a reading, so the gate is expansion equality.
+- Build cost and memory: tables and per-word automata shrink by the measured ratio; a set intersection costs alphabet / 64 word operations, so single-token labels must stay plain tokens.
+- Interactions: #957 enlarges exactly these automata (restored environments), so this is what keeps it affordable; #941 adds class arcs; #1000 unaffected.
+- First slice (one PR): set labels in the automaton and its quotient only, tables unchanged. Gate: rows byte-identical on seven grammars, expansion-equality property test, one planted mutation that drops a member, steps before and after on Indonesian and Aweti.
+
+**4. Build each distinct layer once.** No owner approval needed. Entry: [screen-distinct-layer-build](screen-distinct-layer-build.md).
+- Mechanism: reduce and read each distinct layer once, convert a minimal layer to a screen table directly, and let a query reuse the plain screen's layers.
+- Evidence (measured): Aweti has 105 layers and 23 distinct tables, Amharic 28 and 13; a query rebuilds every layer once per carrier (0.06 to 0.13 s per query on T, 0.2 to 1.1 s on Aweti, 6 to 9 s for a root query on S).
+- Helps: session build on Aweti (4.6x less reduction work) and Amharic (2.2x); query build on every grammar. Nothing per word.
+- Soundness: the same tables result; the screen already treats equal tables as one.
+- Build cost and memory: lower on both.
+- Interactions: #1000 puts tables behind `Arc` (same files); #965's serialised stack removes the plain half of this cost, not the query half.
+- First slice (one PR): time layer build, reduction and table read apart, then dedupe the part that dominates. Gate: rows and `tableBytes` byte-identical.
+
+**5. Flat scratch storage for the pre-image and its reduction.** No owner approval needed. Entry: [screen-flat-scratch](screen-flat-scratch.md).
+- Mechanism: offset-plus-value arrays for the automaton, one scratch arena per screen reused by every pre-image, a stamped dense index, epsilon removal fused into the product.
+- Evidence (measured): the reduction is 58% to 77% of per-word time on six grammars; about 20% of instructions are in the allocator on T; clearing the dense index is 6.7% on S today and 30% of what is left after composition.
+- Helps: every grammar (estimate 1.2x to 1.5x fewer instructions per word).
+- Soundness: the same automaton is computed; nothing in the arena survives a word.
+- Build cost and memory: one arena per thread, bounded by the existing byte cap and charged to it.
+- Interactions: conflicts with #1000 (each thread's fork needs its own arena) and #1009 (same file): do it after both.
+- First slice (one PR): the arena and flat arrays alone. Gate: rows byte-identical, callgrind instructions down at least 10% on T and Aweti.
+
+**6. Skip layers that cannot touch the word.** No owner approval needed. Entry: [screen-inert-layer-skip](screen-inert-layer-skip.md).
+- Mechanism: per layer, a per-grammar token set outside which the layer is the identity; per word, skip the pre-image when the automaton has none of those tokens.
+- Evidence (measured ceiling): 47% to 74% of pre-images return their input on T, S, W, Sena and Aweti. How many of those the token test finds is not measured.
+- Helps: the layers item 1 leaves uncomposed; all of T, S and W if item 1 is not approved (at most 2x to 4x).
+- Soundness: a skip is exact only if the layer is a total identity on the remaining tokens; the gate is equality with the computed step.
+- Build cost and memory: one bitset per layer.
+- Interactions: #957 adds layers that touch few words, which raises its value.
+- First slice: count what the token test finds in a measurement build; build only above half of the ceiling.
+
+Not ranked because they are defects, not speedups: three loops run outside the step and byte caps (the refinement, the top test and the raw pre-image), and the summary reports `built` and `followed` when the screen or a query was refused. Both are written up as issue drafts for the lead.
+
+### rejected-2026-12-08-screen (do not re-propose)
+
+Counts are from the measurement build of 2026-12-08 unless a bullet names another source.
+
+- **minimal-dfa-pre-image:** rejected: determinising and minimising the pre-image automaton, in place of the bisimulation quotient, gives 15% fewer states on T, 0% on S and W, 2% on Sena and Aweti and 42% on Indonesian, and the subset construction visits up to 1.4x the quotient's states first (`canonMinStates` against `redStates` counters).
+- **language-canonical-repeat-detection:** rejected: comparing languages in place of automata finds a block repeat earlier in 0 of 1,497 blocks on T and 0 of 500 on S; it saves 4.9% of pre-images on Indonesian and 9.4% on Aweti and needs a determinisation per step (`langEarlier` counter).
+- **k-gram-prefilter:** rejected: on T at most 102 of 2,000 words (5.1%) contain a bigram that no accepted word of the sample contains, and 16% of held-out accepted words contain such a bigram too, so a bigram table derived from the grammar would reject fewer than that before the chain runs (a script over the screen's rows; the table itself was not built).
+- **block-powers:** rejected: composing the copies of a repeated block did not build in 150 s on Aweti (41 copies; prototype switch with tag-writing layers), and an earlier attempt on the forward screen failed in determinise and minimise at 40x the compose caps (the investigation behind #949).
+- **flat-triples-in-refinement:** rejected: +4% instructions on T (callgrind, recorded with PR #997); the wider change is [screen-flat-scratch](screen-flat-scratch.md).
+- **lower-step-cap:** rejected: the 6 accepted words of a 30-word Amharic sample cost 45,000,000 steps on average against the cap of 50,000,000, so a lower cap makes capped words cheaper only by turning decided words into `undecided` (release build counters).
+
+Parked, needs an owner ruling before any work: **batch-trie** (PanGloss #648), screening a word list as one trie. It keeps word-dependent state across words, which the 2026-12-08 ruling on the backward screen excludes. Measured sharing, for scale: a prefix trie holds 0.32 to 0.36 nodes per character on full type lists of 90,000 to 280,000 types (about 3x), but only 1.3x to 1.4x at 1,000 words and 1.7x to 1.9x at 10,000.
 
 ## Entries
 
@@ -446,7 +544,7 @@ Fields: Status; Blowup; Mechanism; Where; Gain; Parity; Memo/cache; Prior art; I
 - **Next step:** none on Tamil. Reopen only for a grammar where target-less no-site calls dominate, with the Aweti-sized gain (about 0.65% of work) in view.
 
 ### machine-655-redundant-deletion-matches
-- **Status:** in-progress (2026-12-04, PanGloss port in draft PR for #874, flag on by default; the rest of this line is the 2026-11-27 state of the head ca20ebe9). Earlier: open-upstream (2026-11-27). sillsdev/machine#655 (open PR, head ca20ebe9) is the C# version of the deletion prune in [deletion-reinsertion](deletion-reinsertion.md) and it changes results. Evidence: the comment https://github.com/sillsdev/machine/pull/655#issuecomment-7228075743, plus a replay on the PR itself (measured): a test in the PR's style passes 2 of 2 on the PR base f9294f96 and fails 2 of 2 on the PR head ca20ebe9 (the smallest case loses its doubled-segment root, case A loses one root). Earlier replays used the pinned tree ba6dfa10 plus the PR's src hunks. Port only with a pin bump after a Machine merge.
+- **Status:** landed (PanGloss #875, Fixes #874, merged 2026-12-05, flag on by default; sillsdev/machine#655 merged 2026-12-07; the rest of this line is the 2026-11-27 state of the head ca20ebe9). Earlier: open-upstream (2026-11-27). sillsdev/machine#655 (open PR, head ca20ebe9) is the C# version of the deletion prune in [deletion-reinsertion](deletion-reinsertion.md) and it changes results. Evidence: the comment https://github.com/sillsdev/machine/pull/655#issuecomment-7228075743, plus a replay on the PR itself (measured): a test in the PR's style passes 2 of 2 on the PR base f9294f96 and fails 2 of 2 on the PR head ca20ebe9 (the smallest case loses its doubled-segment root, case A loses one root). Earlier replays used the pinned tree ba6dfa10 plus the PR's src hunks. Port only with a pin bump after a Machine merge.
 - **Blowup it targets:** each deletion unapplication re-inserts its segment at every gap where both environments hold. Matching skips optional nodes, so later deletions insert before every earlier optional copy, up to 2^N copies per gap (the PR's cascaded-deletion test).
 - **Mechanism:** after the environment matches at a gap, drop the match if the left (or right) environment fails at the neighbouring optional node once that node is made mandatory; the right-side test yields to the left-side one so one of two mutually redundant gaps survives. It drops next to any optional node, whatever made it optional.
 - **Where in PanGloss:** `rust/crates/pg-rules/src/rewrite.rs` `ana_narrow_deletion`; the exact #655 condition is built and measured in closed evidence PR [#589](https://github.com/sillsdev/PanGloss/pull/589) (branch `parked/combo-655-main`, env `HC_DEL_DOMGAP` = `m655` / `m655rule` / `m655global`); not landed. In C#: `PhonologicalRules/RewriteRuleSpec.cs` (`MatchSubrule`), `NarrowAnalysisRewriteRuleSpec.cs`.
@@ -455,12 +553,12 @@ Fields: Status; Blowup; Mechanism; Where; Gain; Parity; Memo/cache; Prior art; I
 - **Memo/cache?** no.
 - **Prior art:** sillsdev/machine#655 (its premise that the matches are redundant as string sets holds only if analysis were complete and every gap gave the same bindings; neither holds, because one copy is restored per gap).
 - **Issues:** sillsdev/machine#655 (evidence posted as a PR comment).
-- **Next step:** land the PanGloss port (#874); when Machine merges #655 and the pin moves, delete divergence 140 and keep the flag. Open: the Windows instruction-compare verdict and the Machine hand-off comment (the `conformance` lead).
-- **History:** 2026-11-27 open-upstream; 2026-12-04 in-progress: the head a7ee83fd narrowed the condition, owner approved a default-on port with a flag.
+- **Next step:** Machine merged #655 on 2026-12-07: when the pin moves past it, delete divergence 140 and keep the flag. (Earlier: land the PanGloss port, #874, done.) Open: the Windows instruction-compare verdict and the Machine hand-off comment (the `conformance` lead).
+- **History:** 2026-11-27 open-upstream; 2026-12-04 in-progress: the head a7ee83fd narrowed the condition, owner approved a default-on port with a flag; 2026-12-05 landed (#875); 2026-12-07 Machine merged #655.
 - **Update 2026-12-04:** the narrowed condition (one subrule, one-node target, no bindings) matches the rows C# gives on the two fixtures that carried quirk readings (R6 `kana`, R313 `t`); divergence [140](../../divergences/140-redundant-deletion-unapplications.md).
 
 ### machine-670-deletion-star
-- **Status:** in-progress (2026-12-05, PanGloss #882). Ports sillsdev/machine#670, stacked on #655: a one-segment deletion is unapplied once with a Kleene star, and `DeletionReapplications` no longer decides its readings.
+- **Status:** landed (PanGloss #882, merged 2026-12-07; sillsdev/machine#670 is still an open PR). Ports sillsdev/machine#670, stacked on #655: a one-segment deletion is unapplied once with a Kleene star, and `DeletionReapplications` no longer decides its readings.
 - **Cost it targets:** a star repeated inside morphological rules lets a root and an affix share deleted copies, about 7.6x more analysis nodes on one Mbugwe word and 100x on Aweti in C#. Morphological rules match a star at most once (`pg-rules/src/morph.rs` `segs_of`); phonological rules and lexical lookup repeat it.
 - **Measured (release, one thread, words finished in both builds, against main):** Mbugwe +3.4% work (CPU 469 s against 487 s on a loaded machine; +12.9% before the at-most-once rule), Northern Sami -4.0%, Swahili +0.7%, Aweti +1.0%, Tamil, Indonesian, Amharic and Cebuano 0.0%. 0 readings lost or gained on every lane; the same 5 Mbugwe words reach the memory cap as on main. Fuzz: 240 seeds, 14,400 words, 0 lost.
 - **Parity:** finds readings hc.dll misses (tuki, bu, kana, t, RIPTT); drops the wrong metathesis `PRE+R0` and `PRE+R2` readings, as C# does. Divergence 141, [docs/deletion-unapplication.md](../../deletion-unapplication.md).
