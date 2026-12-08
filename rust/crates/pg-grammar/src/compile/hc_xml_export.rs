@@ -316,6 +316,23 @@ impl<'a> Exporter<'a> {
                 "variant or complex-form entry references",
             ),
         ];
+        let states_member_features = m.compound_rules.iter().any(|r| {
+            let (l, rt) = match r {
+                pg_snapshot::morphology::CompoundRule::Endocentric { left, right, .. }
+                | pg_snapshot::morphology::CompoundRule::Exocentric { left, right, .. } => {
+                    (left, right)
+                }
+            };
+            l.features.is_some() || rt.features.is_some()
+        });
+        if states_member_features {
+            self.refuse(
+                "compound_member_features_unsupported",
+                "a compound rule states inflection features for a member (compoundRule member MsFeatures); \
+                 hc.dll can carry them only as NonHeadRequiredHeadFeatures, which gates the rule but does not choose a non-head's stem name, so the export would parse differently (divergence 142)"
+                    .to_string(),
+            );
+        }
         for (present, code, what) in checks {
             if present {
                 self.refuse(

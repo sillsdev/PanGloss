@@ -4679,6 +4679,16 @@ fn synth_compound_subrule(
     let mut w = word.clone();
     w.shape = freeze_out(g, &out);
     w.syn_fs = new_syn.clone();
+    // The member's features are what its root's stem name answers to: its own (entry plus its affixes) with what the rule states for it. They stay on the member as history, so the final validity check reads them (divergence 142, #939). The gate above already proved they unify.
+    if let Some(slot) = usize::try_from(word.non_head_app_index)
+        .ok()
+        .and_then(|i| w.non_heads_mut().get_mut(i))
+    {
+        if let Some(member_fs) = unify(g.fs_interner.get(rule.non_head_required_syn_fs), &nh.syn_fs)
+        {
+            slot.syn_fs = member_fs;
+        }
+    }
     w.mpr = g.mpr_add_output(
         &g.mpr_add_output(&word.mpr, &sr.out_mpr),
         &rule.output_prod_restrictions_mpr,

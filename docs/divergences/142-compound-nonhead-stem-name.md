@@ -1,37 +1,53 @@
-# 142: hc.dll checks a compound non-head root's stem name against the whole word's features; PanGloss waives the required match and excludes against the non-head's own
+# 142: hc.dll checks a compound non-head root's stem name against the whole word's features; PanGloss checks it against the features of the member the root sits in
 
 Kind: behavioural (C# defect, sillsdev/machine#663, owner ruling).
-Status: temporary: remove when machine#663 lands and the oracle pin moves. Then delete this entry. Upstream: sillsdev/machine#663 (open) and the suite case `edge-cases/compound-nonhead-stem-name` in sillsdev/fieldworks-parser-conformance, whose `words.yaml` records today's C# rows. Owner decision 2026-12-07 (option E, #884): machine#663 is a defect; PanGloss gives the answer a fixed Machine will give.
+Status: temporary: remove when machine#663 lands and the oracle pin moves. Then delete this entry. Upstream: sillsdev/machine#663 (open) and the suite case `edge-cases/compound-nonhead-stem-name` in sillsdev/fieldworks-parser-conformance, whose `words.yaml` records today's C# rows. Owner decisions 2026-12-07: machine#663 is a defect and PanGloss gives the answer a fixed Machine will give (option E, #884, as the case where nothing is known); the full rule below replaces E's blanket waiver (#939, sillsdev/machine#677, conformance fixtures fpc#138, FieldWorks LT-22942).
 
 History: the first version of 142 (#888, the non-head's own features for both directions) shipped in v0.39.17 and was reverted in v0.39.18 (#904) because it lost North Sami genitive-stem first members; this entry replaces it and keeps the number.
 
 Reference-defect rows: none yet.
 
-The suite has no `reference-defect` rows for this fixture. Until the conformance lead adds them, the cargo gate excuses `dangilii` and `dagilma` through `pangloss_expectations` in `rust/tools/oracle-conformance-known-divergences.json`, and `rust/tools/known-conformance-divergences.txt` keeps the fixture ID.
+The suite has no `reference-defect` rows for this fixture. Until the conformance lead adds them (fpc#138 lists the cases), the cargo gate excuses `dangilii` and `dagilma` through `pangloss_expectations` in `rust/tools/oracle-conformance-known-divergences.json`, and `rust/tools/known-conformance-divergences.txt` keeps the fixture ID.
 
 ## What hc.dll does
 
-`RootAllomorph.CheckAllomorphConstraints` tests every root allomorph's stem name against `word.SyntacticFeatureStruct`, the finished word's features, for head roots and compound non-head roots alike. For a non-head member that is the head's inflection, not anything the member carries. Two effects:
+`RootAllomorph.CheckAllomorphConstraints` tests every root allomorph's stem name against `word.SyntacticFeatureStruct`, the finished word's features, for head roots and compound non-head roots alike. For a non-head member that is the head's inflection, not anything the member carries. Required means some region subsumes (is contained in) those features; excluded means no other region does. Two effects:
 
 - Excluded: a lexeme with stem-named allomorphs loses its default allomorph whenever the head's cell lies inside the stem name's region (`dangilii`, `tavlupemraii`; 157 word types in one real project).
 - Required: a stem-named allomorph parses only when the head's cell happens to lie inside the region. A genitive-stem first member (`tavllu-`) parses under Gen/Acc/Loc/Com/Ill/Pl heads and fails under a Sg Nom or Sg Ill head (`tavllupemrama`), though the first member is a Cmp/SgGen form whatever the head's cell.
 
+A compound rule cannot say what form its member takes in hc.dll. FieldWorks' `HCLoader` reads only the category and exception features of a rule's member MSAs (`HCLoader.cs` 1899-1917) and drops the member's `MsFeaturesOA`, although the data model holds it and XAmple's generator was written to read it (`FxtM3ParserToToXAmpleGrammar.xsl` 503-505, 651-656; dead there, LT-22942). Machine's own HC XML loader does carry `NonHeadRequiredHeadFeatures` (`XmlLanguageLoader.cs` 1187-1194): hc.dll uses it only to test that the member's features unify with the rule's, never to choose a stem. So an XML grammar that states a form gates the rule but leaves the stem choice to the head's whole word.
+
 ## What PanGloss does
 
-For a root that is a folded compound non-head:
+A root answers to the features of the member it sits in.
 
-- a required stem name is not enforced (the allomorph is not asked to match any region);
-- an excluded stem name (another allomorph's region) is checked against the non-head's own features, the consumed non-head word's `syn_fs` as it entered the compound; the head's inflection is never in them.
+- **Head** (and every word with no compound): the whole word's features, both directions, exactly as hc.dll.
+- **Non-head**: the member's features are its entry's own, plus what the compound rule states for that member, plus what the member's own affixes add (the last term arrives with #905/#929, which is not merged; the data path is ready: the compound step unifies the rule's stated features into the member's own `syn_fs`).
+- **Required** (a stem-named allomorph) passes if at least one of its regions is compatible (unifiable) with the member's features. An unstated feature is unknown, and unknown is compatible.
+- **Excluded** (the default allomorph) is ruled out when the member's features lie inside (are subsumed by) another allomorph's region, as hc.dll does for the head.
+- With nothing known about a bare non-head every allomorph passes: this is option E (#928), kept as the nothing-known case. Its blanket waiver is gone; it is not kept beside the rule.
 
-Head roots and words with no compound are unchanged: the whole word's features, both directions.
+The five cases, root TUM with default `tum` and `tim` (region number=pl):
+
+| The non-head is | Known about it | `tim` | `tum` |
+|---|---|---|---|
+| bare, rule says nothing | nothing | allowed | allowed |
+| bare, rule says plural | plural | allowed | ruled out |
+| bare, rule says singular | singular | ruled out | allowed |
+| own prefix marks plural (#929) | plural | allowed | ruled out |
+| own prefix marks singular (#929) | singular | ruled out | allowed |
+
+Rule-stated member features are a data path end to end: `MoStemMsa.MsFeaturesOA` of a compound rule's left/right MSA (fwdata import) -> `features` on the snapshot's compound-rule side (additive) -> folded into the rule's required feature structure for that member (the same structure HC XML's `NonHeadRequiredHeadFeatures` fills) -> the rule gates by unifiability, and the non-head's stem name is judged against the unified result. The same fold applies to the head side; there it is the whole-word requirement hc.dll's XML loader already applies, so a head's stem names see the stated features through the word. Analysis and synthesis (generation) share the check, so a rule that states the form generates one compound, and a silent rule generates one per compatible stem. `export-hc-xml` refuses a snapshot that states member features by name (`compound_member_features_unsupported`): carried as `NonHeadRequiredHeadFeatures` they would gate the rule but not choose the stem, so hc.dll would parse differently.
 
 ## Why
 
-- XAmple precedent, for the required half only, and for endocentric compounds. FieldWorks' own XAmple generator (`FxtM3ParserToXAmpleLex.xsl` lines 864-883, FieldWorks 936ae91fe7) gives a stem-named allomorph a requirement for a stem-name affix, but waives it ("allow possibility of derivational affix or root compounding") when another root is on either side. Endocentric compound percolation (`FxtM3ParserToToXAmpleGrammar.xsl` lines 512-533) carries only the head's stem name to the word node. XAmple therefore checks nothing on a compound non-head, neither required nor excluded. Checking excluded stem names against the non-head's own features is PanGloss's own rule (owner ruling), not XAmple's. Exocentric compounds (lines 550-575) percolate no stem name from either member; PanGloss keeps the whole-word check on whichever member HC treats as the head.
-- The first attempt (PanGloss #888) required-matched the non-head against its own features. A bare non-head carries no case, so every stem-named allomorph was dead as a left member and 60 North Sami types were lost. Compound rules give the non-head part of speech only (`HCLoader.cs` 1899-1917), so there is no feature that could satisfy a region.
-- Owner ruling on machine#663 (2026-12-07): option E.
+- XAmple precedent, for the required half only, and for endocentric compounds. FieldWorks' own XAmple generator (`FxtM3ParserToXAmpleLex.xsl` lines 864-883, FieldWorks 936ae91fe7) gives a stem-named allomorph a requirement for a stem-name affix, but waives it ("allow possibility of derivational affix or root compounding") when another root is on either side. Endocentric compound percolation (`FxtM3ParserToToXAmpleGrammar.xsl` lines 512-533) carries only the head's stem name to the word node. XAmple therefore checks nothing on a bare compound non-head. It does check an inflected member against that member's own template (lines 228-287), which is the shape this rule generalises. Checking against the member's own features is PanGloss's own rule (owner ruling), not XAmple's. Exocentric compounds (lines 550-575) percolate no stem name from either member; PanGloss keeps the whole-word check on whichever member HC treats as the head.
+- The first attempt (PanGloss #888) required-matched the non-head against its own features and treated an unstated feature as absent. A bare non-head carries no case, so every stem-named allomorph was dead as a left member and 60 North Sami types were lost, with no way for the grammar to answer. Here unstated is unknown, and the grammar answers by stating the form on the rule.
+- HermitCrab already tests a member against the rule's requirement by unifiability (`SynthesisCompoundingRule.cs:81`), so compatible-required is the same reading applied to the stem.
+- Owner rulings on machine#663 (2026-12-07): option E, then the full rule, "assume it is the right solution and be proven wrong".
 
-Cost: the grammar cannot say which allomorph is the compound form, so every allomorph of a non-head may now serve, and a word can gain readings through a shape GiellaLT does not list as a compound first member (the lane sweep in the PR measures it).
+Cost: the grammar must state the form to get one stem. A rule that states nothing lets every allomorph of a non-head serve, so a word can gain readings through a shape GiellaLT does not list as a compound first member; generation yields one compound per allomorph.
 
 ## Words that change
 
@@ -45,14 +61,16 @@ Cost: the grammar cannot say which allomorph is the compound form, so every allo
 | `tavlupemraii` (default first member, illative head) | no parse | parses |
 | `tavllupemraii`, `tavlupemrama`, and head-root controls `kormonii` (no parse), `kormoii`, `kormoma` (no parse), `kormonma` | as PanGloss | unchanged |
 
+The fixture states nothing about its members, so these rows are the nothing-known case. Where a rule states the form the answers differ again; `pg-parse/tests/compound_member_features.rs` pins them (invented forms kal, tum, sop).
+
 ## C# site
 
 `RootAllomorph.CheckAllomorphConstraints` (`RootAllomorph.cs` lines 56-93), called for every allomorph of the final word from `Morpher.IsWordValid`.
 
 ## Rust site
 
-`pg-rules/src/validity.rs`, `stem_name_scope` (picks the features and whether the required match applies by morph record: application 0 is the head root, every folded non-head record sits above it) and `stem_name_gate_reason`. A non-head not found in `non_heads()` falls back to the head rule. A guessed root uses the same scope (a guessed root is always a head today, so nothing changes for it).
+`pg-rules/src/validity.rs`, `stem_name_scope` (picks the features and whether the member reading applies, by morph record: application 0 is the head root, every folded non-head record sits above it), `stem_name_required_for` and `stem_name_gate_reason`; `pg-rules/src/morph.rs`, `synth_compound_subrule` leaves the member's unified features on the consumed non-head. Compile: `pg-grammar/src/compile/compounding.rs` (`side_required_fs`); import: `pg-fwdata/src/extract/morphology.rs` (`compound_side`); export refusal: `hc_xml_export.rs`. A non-head not found in `non_heads()` falls back to the head rule. A guessed root uses the same scope (a guessed root is always a head today, so nothing changes for it).
 
-Pinning test: `pg-parse/tests/compound_nonhead_stem_name.rs` (the fixture, an sme-shaped oblique first member, and a head entry whose stem names stay enforced).
+Pinning tests: `pg-parse/tests/compound_nonhead_stem_name.rs` (the fixture, an sme-shaped oblique first member, and a head entry whose stem names stay enforced) and `pg-parse/tests/compound_member_features.rs` (the five rows, several regions, underspecified and partly overlapping features, two stem names, three members, left- and right-headed, an sme-like per-cell stem set, generation, controls; rows 4 and 5 are ignored until #929).
 
 At the next fpc pin bump (the suite then carries the `reference-defect` rows): drop the entry injection from `compound_nonhead_stem_name.rs`, delete the two `pangloss_expectations` rows for `dangilii` and `dagilma` in `oracle-conformance-known-divergences.json`, and replace the "Reference-defect rows: none yet" line above.

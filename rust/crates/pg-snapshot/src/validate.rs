@@ -520,6 +520,17 @@ fn check_compound_side(
             ));
         }
     }
+    if let Some(fs) = &side.features {
+        check_feature_structure(
+            fs,
+            &reg.syn_closed,
+            &reg.syn_complex,
+            context,
+            owner,
+            &format!("{field}.MsFeatures"),
+            warnings,
+        );
+    }
 }
 
 fn check_compound_outcome(

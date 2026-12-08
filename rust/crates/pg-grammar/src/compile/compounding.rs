@@ -496,7 +496,8 @@ fn side_required_fs(
         );
         ctx.pos.bits_with_descendants(std::iter::once(p))
     });
-    match super::features::build_syn_fs(ctx.syn, pos_bits, None) {
+    // The member's stated inflection features ride in the same required structure HC XML's `*RequiredHeadFeatures` fill: they gate the rule by unifiability, and a non-head's stem name answers to them (divergence 142, #939).
+    match super::features::build_syn_fs(ctx.syn, pos_bits, side.features.as_ref()) {
         Ok(fs) => Some(acc.fs_interner.intern(fs)),
         Err(_) => {
             ctx.reject(

@@ -4746,6 +4746,7 @@ fn compound_rule_side_pos_unresolved_is_non_fatal() {
             left: CompoundConstituentRequirement {
                 part_of_speech: Some("pos-does-not-exist".to_string()),
                 exception_features: Vec::new(),
+                features: None,
             },
             right: CompoundConstituentRequirement::default(),
             overriding: CompoundOutcome::default(),

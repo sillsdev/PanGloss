@@ -302,6 +302,22 @@ fn stem_name_required_match(
         .any(|&r| pg_featstruct::subsumes(g.fs_interner.get(r), fs))
 }
 
+/// A member's required match: at least one region is compatible (unifiable) with what is known about the member, so an unstated feature is unknown and never held against the stem. A head keeps hc.dll's containment.
+fn stem_name_required_for(
+    g: &Grammar,
+    sn: StemNameId,
+    fs: &pg_featstruct::FeatureStruct,
+    member: bool,
+) -> bool {
+    if !member {
+        return stem_name_required_match(g, sn, fs);
+    }
+    g.stem_names[sn.0 as usize]
+        .regions
+        .iter()
+        .any(|&r| pg_featstruct::is_unifiable(g.fs_interner.get(r), fs))
+}
+
 /// Every region of `sn` not also declared by `exclude_from` must fail to subsume `fs`; shared regions are exempt.
 fn stem_name_excluded_match(
     g: &Grammar,
@@ -320,22 +336,22 @@ fn stem_name_excluded_match(
         .all(|&r| !pg_featstruct::subsumes(g.fs_interner.get(r), fs))
 }
 
-/// The features a root's stem name is judged by, and whether the required match applies. A head root (and a word with no compound) answers to the whole word's features for both; a folded compound non-head root is required-matched against nothing and excluded-matched against its own features as it entered the compound (machine#663, divergence 142, XAmple precedent).
+/// The features a root's stem name is judged by, and how its required match reads them. A head root (and a word with no compound) answers to the whole word's features, and a required stem name needs a region that contains them (hc.dll's `IsRequiredMatch`). A folded compound non-head root answers to the features of the member it sits in (machine#663, divergence 142, #939): its own entry's features, what the compound rule states for it, and what its own affixes added. For a member a required stem name needs a region that is compatible (unifiable) with those features, and an excluded one is ruled out when the features lie inside another allomorph's region.
 struct StemNameScope<'a> {
     fs: &'a pg_featstruct::FeatureStruct,
-    require: bool,
+    member: bool,
 }
 
-/// A non-head found by allomorph id takes the first matching member's features; a record that is in no non-head (or has no application) falls back to the head rule, which is hc.dll's.
+/// A non-head found by allomorph id takes the first matching member's features (the compound step left them on the member: entry plus rule-stated plus own affixes); a record that is in no non-head (or has no application) falls back to the head rule, which is hc.dll's.
 fn stem_name_scope<'a>(w: &'a Word, m: &MorphRecord) -> StemNameScope<'a> {
     if m.application != 0 && m.application != NO_APPLICATION {
         if let Some(fs) = nonhead_root_features(w, m.allomorph) {
-            return StemNameScope { fs, require: false };
+            return StemNameScope { fs, member: true };
         }
     }
     StemNameScope {
         fs: &w.syn_fs,
-        require: true,
+        member: false,
     }
 }
 
@@ -366,15 +382,15 @@ fn stem_name_gate_reason(
     scope: StemNameScope<'_>,
     stats: Option<&StatsCollector>,
 ) -> Option<FailureReason> {
-    let StemNameScope { fs, require } = scope;
+    let StemNameScope { fs, member } = scope;
     let allo = &allos[idx];
-    if let Some(sn) = allo.stem_name.filter(|_| require) {
+    if let Some(sn) = allo.stem_name {
         if !observe_allomorph(
             g,
             stats,
             allo.id,
             crate::stats::GateFeature::StemName(sn.0, false),
-            stem_name_required_match(g, sn, fs),
+            stem_name_required_for(g, sn, fs, member),
         ) {
             return Some(FailureReason::RequiredStemName);
         }
@@ -937,13 +953,13 @@ fn allomorphs_valid_impl(
             }
             // Primary stem-name clause only; the fabricated entry has exactly one allomorph, so the sibling-exclusion loop is a no-op here. The scope is the one real roots use, so a guessed non-head would not be required-matched either.
             let scope = stem_name_scope(w, m);
-            if let Some(sn) = def.stem_name.filter(|_| scope.require) {
+            if let Some(sn) = def.stem_name {
                 if !observe_allomorph(
                     g,
                     check.stats(),
                     def.id,
                     crate::stats::GateFeature::StemName(sn.0, false),
-                    stem_name_required_match(g, sn, scope.fs),
+                    stem_name_required_for(g, sn, scope.fs, scope.member),
                 ) {
                     return fail(
                         g,
