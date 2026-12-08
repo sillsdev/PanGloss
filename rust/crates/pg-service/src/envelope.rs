@@ -220,10 +220,12 @@ pub enum Response {
 #[serde(rename_all = "camelCase")]
 pub struct Answer {
     pub id: String,
-    /// The grammar that answered: `ready.grammarId`.
-    pub grammar_id: String,
-    /// The effective options that answered: `ready.configHash`.
-    pub config_hash: String,
+    /// The grammar that answered: `ready.grammarId`. Absent from `generate --requests` rows, which have no session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grammar_id: Option<String>,
+    /// The effective options that answered: `ready.configHash`. Absent where `grammarId` is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config_hash: Option<String>,
     #[serde(flatten)]
     pub body: AnswerBody,
 }

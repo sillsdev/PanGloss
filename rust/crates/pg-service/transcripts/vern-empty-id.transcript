@@ -1,6 +1,6 @@
 # Vern acceptance transcript, replayed against the trace-family grammar (rust/crates/pg-parse/tests/data/trace-family.xml).
 # id: a request needs a non-empty string id; an empty, missing or mistyped id is bad_request and its id is null.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","limits":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
 
 > {"id":"","op":"parse","word":"vem"}
 < {"type":"error","id":null,"code":"bad_request","message":"\"id\" must not be empty"}

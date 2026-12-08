@@ -1,9 +1,9 @@
 # project: ../pg-parse/tests/data/adhoc-prohibition-circumfix-pairings/project.fwdata
 # the moved ops against a second grammar, named by the header line above.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","limits":"$any","capabilities":["parse","generate","inventory","match","effects"]}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":["parse","generate","inventory","match","effects"]}
 
 > {"id":"1","op":"inventory"}
-< {"type":"result","id":"1","op":"inventory","classes":[{"id":"__any__","kind":"feature","name":"Any","fullName":null,"token":"Any"}],"features":[],"complete":true,"stopReason":null}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"inventory","classes":[{"id":"__any__","kind":"feature","name":"Any","fullName":null,"token":"Any"}],"features":[],"complete":true,"stopReason":null}
 
 # an unknown natural class names the class and where it starts
 > {"id":"2","op":"match","pattern":"[C]","words":["tagaka"]}
@@ -14,4 +14,4 @@
 < {"type":"error","id":"3","code":"bad_request","message":"\"request\" is required"}
 
 > {"id":"4","op":"parse","word":"tagaka"}
-< {"type":"result","id":"4","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"tagaka\t+|ta+?ga+?ka\n"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"tagaka\t+|ta+?ga+?ka\n"}

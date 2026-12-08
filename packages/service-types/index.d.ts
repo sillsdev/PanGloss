@@ -223,13 +223,13 @@ export type Response =
  */
 export type Answer = {
   /**
-   * The effective options that answered: `ready.configHash`.
+   * The effective options that answered: `ready.configHash`. Absent where `grammarId` is.
    */
-  configHash: string;
+  configHash?: string | null;
   /**
-   * The grammar that answered: `ready.grammarId`.
+   * The grammar that answered: `ready.grammarId`. Absent from `generate --requests` rows, which have no session.
    */
-  grammarId: string;
+  grammarId?: string | null;
   id: string;
 } & Answer1;
 export type Answer1 =

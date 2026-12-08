@@ -43,8 +43,8 @@ pub fn handle(session: &Session<'_>, request: Request, ctx: &CallCtx<'_>) -> Res
     match outcome {
         Ok(Ok(body)) => Response::Result(Answer {
             id,
-            grammar_id: session.grammar_id().to_string(),
-            config_hash: session.config_hash().to_string(),
+            grammar_id: Some(session.grammar_id().to_string()),
+            config_hash: Some(session.config_hash().to_string()),
             body,
         }),
         Ok(Err(error)) => Response::Error(error.with_id(id)),

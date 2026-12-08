@@ -265,6 +265,8 @@ fn answer(
     vec![row(match outcome {
         Ok(Ok(body)) => Response::Result(Answer {
             id,
+            grammar_id: None,
+            config_hash: None,
             body: AnswerBody::Generate(body),
         }),
         Ok(Err(error)) => Response::Error(error.with_id(id)),

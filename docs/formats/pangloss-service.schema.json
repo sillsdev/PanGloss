@@ -51,7 +51,7 @@
       "type": "object"
     },
     "Answer": {
-      "description": "A finished answer: the request's `id`, then the op's own fields tagged by `op`.",
+      "description": "A finished answer: the request's `id`, the identity it was computed under, then the op's own fields tagged by `op`.",
       "oneOf": [
         {
           "allOf": [
@@ -140,6 +140,20 @@
         }
       ],
       "properties": {
+        "configHash": {
+          "description": "The effective options that answered: `ready.configHash`. Absent where `grammarId` is.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "grammarId": {
+          "description": "The grammar that answered: `ready.grammarId`. Absent from `generate --requests` rows, which have no session.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "type": "string"
         }
@@ -716,6 +730,29 @@
         "generationCap",
         "maxSeeds",
         "maxTraceSteps"
+      ],
+      "type": "object"
+    },
+    "GrammarIdParts": {
+      "description": "The three parts of a `grammarId`, so a host can see which one changed.",
+      "properties": {
+        "engineBuild": {
+          "description": "The engine release and the first 12 digits of its source revision: `0.39.19+0123456789ab`.",
+          "type": "string"
+        },
+        "semantic": {
+          "description": "The first 32 hex digits of the semantic grammar hash.",
+          "type": "string"
+        },
+        "writingSystems": {
+          "description": "The first 16 hex digits of the writing-system digest, or `none` for a grammar with no writing systems.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "semantic",
+        "writingSystems",
+        "engineBuild"
       ],
       "type": "object"
     },
@@ -1380,11 +1417,27 @@
           },
           "type": "array"
         },
+        "configHash": {
+          "description": "A hash of the effective session options that change an answer: the limits, guess roots and\nredundant-deletion pruning. The same value is echoed on every result.",
+          "type": "string"
+        },
         "diagnostics": {
           "description": "The load's diagnostics, `pangloss.diagnostics`."
         },
         "engine": {
           "$ref": "#/definitions/Engine"
+        },
+        "grammarId": {
+          "description": "The loaded grammar's identity, `pg1:<semantic>:<writing systems>:<engine build>`: a hash of the data the\nparser uses (the semantic grammar and its writing-system definitions) and the engine build. A touch of the\n`.fwdata` file that changes no semantic field leaves it unchanged. Key caches on it, never on file bytes.",
+          "type": "string"
+        },
+        "grammarIdParts": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/GrammarIdParts"
+            }
+          ],
+          "description": "The three parts of `grammarId`, so a host can tell which one changed."
         },
         "limits": {
           "allOf": [
@@ -1428,6 +1481,9 @@
         "loadMs",
         "diagnostics",
         "engine",
+        "grammarId",
+        "grammarIdParts",
+        "configHash",
         "capabilities",
         "limits"
       ],
