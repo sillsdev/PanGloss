@@ -1,3 +1,0 @@
-- One owned session now loads the grammar for `pangloss serve`, the C ABI and the browser grammar, so each reports the same `grammarId` for the same grammar and one named engine configuration (`cli`, `native_abi`, `browser`) sets each adapter's caps (#960)
-  - C ABI: a service no longer has to be freed before its grammar handle (a compatible loosening; do not free a service while a call on it is in flight), and `ready.limits` and `configHash` now include the per-word memory ceiling, so a host's cached `configHash` changes once
-  - Browser: `PanGlossGrammar` has read-only `grammarId` and `configHash` getters
