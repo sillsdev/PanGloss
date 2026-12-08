@@ -36,6 +36,8 @@ Usage:
                 "MORE-WORK n" for words whose rust side spent more steps than the reference
     --multiset  treat differing duplicate counts as a real difference (SET_EQUAL
                 pairs are then reported as DIFFERENT)
+    --diff-out PATH  write "word<TAB>lost<TAB>gained" for every word whose readings differ
+                (release-corpus-check.ps1 reads it); words capped on either side are skipped
 """
 import sys
 from collections import Counter
@@ -100,6 +102,21 @@ def classify(a, b, strict_multiset):
     return "DIFFERENT"
 
 
+def write_reading_diff(path, rust, ref, common):
+    """`--diff-out PATH`: one `word<TAB>lost<TAB>gained` row per word whose reading multiset differs
+    (lost = readings only in the reference, gained = only in the first file). Words either side
+    capped are skipped: a capped signature is partial, so it cannot show a lost reading."""
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        for w in sorted(common):
+            (sr, gr), (sx, gx) = rust[w], ref[w]
+            if "CAP" in (sr, sx):
+                continue
+            cr, cx = analyses(gr), analyses(gx)
+            lost, gained = sum((cx - cr).values()), sum((cr - cx).values())
+            if lost or gained or sr != sx:
+                fh.write(f"{w}\t{lost}\t{gained}\n")
+
+
 PARSE_EXACT = {"IDENTICAL", "MULTISET_EQUAL", "SET_EQUAL"}
 
 
@@ -115,6 +132,10 @@ def main():
         show = int(sys.argv[sys.argv.index("--show") + 1])
         args = [a for a in args if a != str(show)]
     show_work = "--work" in sys.argv
+    diff_out = None
+    if "--diff-out" in sys.argv:
+        diff_out = sys.argv[sys.argv.index("--diff-out") + 1]
+        args = [a for a in args if a != diff_out]
     if len(args) != 2:
         print(__doc__)
         sys.exit(2)
@@ -159,6 +180,9 @@ def main():
               f"rust steps {sum(wr[w] for w in shared)} vs reference {sum(wx[w] for w in shared)})")
         for w in more[:show]:
             print(f"    {w}: rust {wr[w]} > ref {wx[w]}")
+
+    if diff_out:
+        write_reading_diff(diff_out, rust, ref, common)
 
     for k in ("CAPPED", "STATUS_DIFF", "SET_EQUAL", "DIFFERENT"):
         ws = sorted(buckets[k])

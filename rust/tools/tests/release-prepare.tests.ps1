@@ -174,4 +174,23 @@ Test-Case 'a non-numeric prerelease version is rejected by parameter validation'
     } finally { Remove-ReleaseFixture $fixture }
 }
 
+Test-Case 'prepare lists semantics fragments first under Parse results may change' {
+    $fixture = New-ReleaseFixture -ChangelogText "# Changelog`n`n## 0.6.2`n`nEarlier release`n" -Fragments @{ 'a-plain.md' = "- Plain (#1)`n"; 'b-sem.md' = "---`nsemantics: true`n---`n- Semantic (#2)`n" }
+    try {
+        $result = Invoke-ReleaseScript -Repository $fixture.Repository
+        Assert-Equal 0 $result.ExitCode $result.Output
+        $today = Get-Date -Format 'yyyy-MM-dd'
+        $text = (Get-Content (Join-Path $fixture.Repository 'CHANGELOG.md') -Raw) -replace "`r`n", "`n"
+        Assert-Equal "# Changelog`n`n## 0.7.0`n`nReleased $today.`n`n### Parse results may change`n`n- Semantic (#2)`n`n### Changes`n`n- Plain (#1)`n`n## 0.6.2`n`nEarlier release`n" $text
+    } finally { Remove-ReleaseFixture $fixture }
+}
+
+Test-Case 'prepare refuses a fragment with an unknown front matter key' {
+    $fixture = New-ReleaseFixture -ChangelogText "# Changelog`n`n## 0.6.2`n`nEarlier release`n" -Fragments @{ 'a.md' = "---`nsemantic: yes`n---`n- X (#1)`n" }
+    try {
+        $result = Invoke-ReleaseScript -Repository $fixture.Repository
+        Assert-Equal 33 $result.ExitCode $result.Output
+    } finally { Remove-ReleaseFixture $fixture }
+}
+
 Write-TestSummary

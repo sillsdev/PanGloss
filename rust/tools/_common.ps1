@@ -3450,3 +3450,16 @@ function Wait-StileAdmission {
         $delay = [Math]::Min(60, [int]($delay * 1.5))
     }
 }
+
+
+function Get-ParseCompareSummary {
+    # The counts sweep.ps1 and release-corpus-check.ps1 read from parse_compare.py's report (--multiset --work).
+    param([Parameter(Mandatory)][string]$Text)
+    $n = [int]([regex]::Match($Text, 'words in both: (\d+)').Groups[1].Value)
+    $exact = [int]([regex]::Match($Text, 'PARSE-EXACT\s+(\d+)').Groups[1].Value)
+    $capped = [int]([regex]::Match($Text, 'CAPPED\s+(\d+)\s+\(\s*[\d.]+%\)\s+\(work cap').Groups[1].Value)
+    $bad = [int]([regex]::Match($Text, 'NOT parse-exact\s*(\d+)').Groups[1].Value)
+    $only = [int]([regex]::Match($Text, 'only-in-rust: (\d+)').Groups[1].Value) + [int]([regex]::Match($Text, 'only-in-ref: (\d+)').Groups[1].Value)
+    $more = [int]([regex]::Match($Text, 'MORE-WORK\s+(\d+)').Groups[1].Value)
+    [PSCustomObject]@{ Words = $n; ParseExact = $exact; Capped = $capped; NotExact = $bad; OnlyOneSide = $only; MoreWork = $more }
+}

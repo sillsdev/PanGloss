@@ -139,24 +139,29 @@ function Invoke-ReleaseScript {
         [Parameter(Mandatory)][string]$Repository,
         [string]$Version = '0.7.0',
         [ValidateSet('Prepare', 'Tag')][string]$Mode = 'Prepare',
-        [switch]$DryRun, [switch]$RealCargo, [switch]$Push, [switch]$Publish, [string]$Gh = ''
+        [switch]$DryRun, [switch]$RealCargo, [switch]$Push, [switch]$Publish, [string]$Gh = '', [string]$LaneConfig = '', [string[]]$ExtraArgs = @()
     )
     $scriptPath = Join-Path $Repository 'rust\tools\release.ps1'
     Push-Location $Repository
     $priorRealCargo = $env:PG_RELEASE_TEST_REAL_CARGO
     $priorGh = $env:PG_RELEASE_GH
+    $priorLane = $env:PANGLOSS_RELEASE_CORPUS
     try {
+        # A developer's real lane config must never leak into the fixture runs.
+        $env:PANGLOSS_RELEASE_CORPUS = if ($LaneConfig) { $LaneConfig } else { Join-Path $Repository 'no-such-lane-config.toml' }
         if ($RealCargo) { $env:PG_RELEASE_TEST_REAL_CARGO = '1' }
         $env:PG_RELEASE_GH = $Gh
         $launchArgs = @('-NoProfile', '-NonInteractive', '-File', $scriptPath, "-$Mode", '-Version', $Version)
         if ($Mode -eq 'Prepare' -and -not $Publish) { $launchArgs += '-NoPush' }
         if ($DryRun) { $launchArgs += '-DryRun' }
         if ($Push) { $launchArgs += '-Push' }
+        $launchArgs += $ExtraArgs
         $output = & $pwsh @launchArgs 2>&1 | ForEach-Object { "$_" }
         $exitCode = $LASTEXITCODE
     } finally {
         $env:PG_RELEASE_TEST_REAL_CARGO = $priorRealCargo
         $env:PG_RELEASE_GH = $priorGh
+        $env:PANGLOSS_RELEASE_CORPUS = $priorLane
         Pop-Location
     }
     return [PSCustomObject]@{ ExitCode = $exitCode; Output = $output -join "`n" }
