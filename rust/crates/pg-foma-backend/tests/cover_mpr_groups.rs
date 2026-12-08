@@ -447,7 +447,7 @@ fn mpr_wide_low_reindexing_preserves_every_backend_divergence() {
             pg_conformance_fixtures::assert_matches_oracle(
                 &fixture.label(),
                 &words,
-                &pg_parse::Morpher::new(grammar, usize::MAX)
+                &pg_parse::Morpher::new(grammar.clone(), usize::MAX)
             ),
             74
         );

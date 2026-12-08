@@ -194,7 +194,7 @@ fn assert_word_parity(
 
 /// Anchors a whole fixture against its committed signature record via the shared oracle replay, so the per-word identity work below is a refinement of existing ground truth, not a second drifting one.
 fn anchor_against_committed_signatures(label: &str, grammar: &Grammar, words: &WordsYaml) {
-    let morpher = Morpher::new(grammar, usize::MAX);
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let checked = assert_matches_oracle(label, words, &morpher);
     assert!(
         checked > 0,
@@ -208,7 +208,7 @@ fn occurrences_for(
     grammar: &Grammar,
     expectations: &[CommittedWord],
 ) -> BTreeMap<String, OccurrenceIdentities> {
-    let morpher = Morpher::new(grammar, usize::MAX);
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     expectations
         .iter()
         .map(|expect| {

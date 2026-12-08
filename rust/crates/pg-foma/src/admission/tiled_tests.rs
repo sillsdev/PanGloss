@@ -287,7 +287,8 @@ fn no_conformance_word_with_an_analysis_is_rejected() {
             let tiled = build_tiled(&FomaOptions::default(), &g, &admission);
             built += 1;
             active += usize::from(tiled.active());
-            let morpher = Morpher::new(&g, 2_000_000);
+            let g = std::sync::Arc::new(g);
+            let morpher = Morpher::new(g.clone(), 2_000_000);
             for entry in entries {
                 let word = entry.word.as_str();
                 words += 1;

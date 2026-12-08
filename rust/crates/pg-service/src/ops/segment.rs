@@ -172,10 +172,7 @@ fn bad(message: impl Into<String>) -> ErrorBody {
 }
 
 /// Answers one `segment` request.
-pub(crate) fn run(
-    session: &Session<'_>,
-    request: &SegmentRequest,
-) -> Result<SegmentAnswer, ErrorBody> {
+pub(crate) fn run(session: &Session, request: &SegmentRequest) -> Result<SegmentAnswer, ErrorBody> {
     match request.mode {
         SegmentMode::Words => words(session, request),
         mode => {
@@ -201,7 +198,7 @@ pub(crate) fn run(
     }
 }
 
-fn words(session: &Session<'_>, request: &SegmentRequest) -> Result<SegmentAnswer, ErrorBody> {
+fn words(session: &Session, request: &SegmentRequest) -> Result<SegmentAnswer, ErrorBody> {
     let text = request.text.as_deref().unwrap_or_default();
     let index = Utf16Index::new(text);
     let map = match &request.offset_map {

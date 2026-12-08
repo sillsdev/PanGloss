@@ -48,9 +48,11 @@ impl Drop for ArtificialLoad {
     }
 }
 
-fn fixture() -> (pg_grammar::model::Grammar, Vec<String>) {
+fn fixture() -> (std::sync::Arc<pg_grammar::model::Grammar>, Vec<String>) {
     let fixture = require_fixture("edge-cases", "backend-gated-generic");
-    let grammar = pg_grammar::load(&fixture.load_grammar_xml()).expect("staged fixture must load");
+    let grammar = std::sync::Arc::new(
+        pg_grammar::load(&fixture.load_grammar_xml()).expect("staged fixture must load"),
+    );
     // "tulik" completes at cap 500 (230 work steps); "menulik" exhausts it (719) -- a mixed corpus exercises the classifier's boundary.
     let words = vec!["tulik".to_string(), "menulik".to_string()];
     (grammar, words)
@@ -65,7 +67,7 @@ fn morpher_work_count_and_cap_verdict_are_deterministic_under_load() {
         let mut observations: Vec<Vec<(bool, usize, usize)>> = Vec::with_capacity(REPETITIONS);
         for _ in 0..REPETITIONS {
             // A fresh Morpher per repetition, so a persisting per-instance cache can't make later repetitions agree for the wrong reason.
-            let morpher = pg_parse::Morpher::new(&grammar, cap);
+            let morpher = pg_parse::Morpher::new(grammar.clone(), cap);
             observations.push(
                 words
                     .iter()

@@ -114,7 +114,7 @@ enum Engine {
 }
 
 fn engine(
-    grammar: &'static Grammar,
+    grammar: &'static std::sync::Arc<Grammar>,
     refused: &mut BTreeMap<String, u64>,
     kinds: &mut [u64; 3],
 ) -> Engine {
@@ -185,7 +185,8 @@ fn the_screen_loses_no_conformance_reading() {
                 continue;
             };
             settings.apply_to(&mut loaded);
-            let grammar: &'static Grammar = Box::leak(Box::new(loaded));
+            let grammar: &'static std::sync::Arc<Grammar> =
+                Box::leak(Box::new(std::sync::Arc::new(loaded)));
             let explicit_guess = settings.guess_roots.is_some();
             let guessing = settings.guess_roots == Some(true);
             let mut engine = engine(grammar, &mut refused_by_construct, &mut kinds);
@@ -355,7 +356,8 @@ fn a_deleting_rule_beside_partial_rules_never_loses_a_reading_on_plain_screen() 
             continue;
         }
         shaped += 1;
-        let grammar: &'static Grammar = Box::leak(Box::new(loaded));
+        let grammar: &'static std::sync::Arc<Grammar> =
+            Box::leak(Box::new(std::sync::Arc::new(loaded)));
         let named = fixture.label() == "machine:edge-cases/partial-rule-deleted-material";
         let mut ignored = (BTreeMap::new(), [0u64; 3]);
         let Engine::Screen(analyzer, mut screen, _) =

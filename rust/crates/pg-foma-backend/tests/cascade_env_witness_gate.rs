@@ -45,7 +45,8 @@ fn sweep(mutation: Mutation) -> Tally {
                 continue;
             };
             let index = index.with_mutation(mutation);
-            let morpher = pg_parse::Morpher::new(&g, usize::MAX);
+            let g = std::sync::Arc::new(g);
+            let morpher = pg_parse::Morpher::new(g.clone(), usize::MAX);
             for entry in entries {
                 if entry.expect_skip {
                     continue;

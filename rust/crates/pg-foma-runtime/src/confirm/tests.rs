@@ -7,10 +7,12 @@ fn sample_path(name: &str) -> Option<std::path::PathBuf> {
     path.exists().then_some(path)
 }
 
-fn load_indonesian() -> Option<Grammar> {
+fn load_indonesian() -> Option<std::sync::Arc<Grammar>> {
     let path = sample_path("indonesian-hc.xml")?;
     let xml = std::fs::read_to_string(&path).expect("read grammar");
-    Some(pg_grammar::load(&xml).unwrap_or_else(|e| panic!("failed to load grammar: {e}")))
+    Some(std::sync::Arc::new(
+        pg_grammar::load(&xml).unwrap_or_else(|e| panic!("failed to load grammar: {e}")),
+    ))
 }
 
 /// A bare-root word confirms to a non-empty set of matches, all sharing the expected root entry.
@@ -21,7 +23,7 @@ fn confirm_bare_root_word_verifies() {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
         return;
     };
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let owners = build_morpheme_owners(&g);
     // Finds "ajar"'s morpheme id from the grammar itself (entry25/entry26 homograph) rather than hard-coding one that might drift.
     let entry = g
@@ -60,7 +62,7 @@ fn confirm_rejects_out_of_range_root_index() {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
         return;
     };
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let owners = build_morpheme_owners(&g);
     let bogus = Candidate {
         morphemes: vec![],
@@ -77,7 +79,7 @@ fn confirm_rejects_unowned_non_root_morpheme() {
         eprintln!("skipping: indonesian-hc.xml not present on disk");
         return;
     };
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let owners = build_morpheme_owners(&g);
     let root = g.entries[0].morpheme;
     let candidate = Candidate {

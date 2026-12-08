@@ -226,7 +226,7 @@ pub(crate) fn run_cost_calibrate(args: &[String]) -> Result<(), String> {
         return Err(format!("{words_path}: no words"));
     }
     let targets = targets_path.map(read_targets).transpose()?;
-    let morpher = Morpher::new(&grammar, work_cap.as_morpher_cap())
+    let morpher = Morpher::new(grammar.clone(), work_cap.as_morpher_cap())
         .with_always_enforce_final_templates(grammar.always_enforce_final_templates)
         .with_guess_roots(grammar.guess_roots);
     let opts = morpher.project_parse_options();

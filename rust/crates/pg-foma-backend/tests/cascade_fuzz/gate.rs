@@ -38,13 +38,14 @@ pub trait Candidate {
 
 /// Plain HC behind the candidate interface: the harness self-check.
 pub struct PlainHc {
-    grammar: &'static Grammar,
+    grammar: &'static std::sync::Arc<Grammar>,
     morpher: Morpher,
 }
 
 impl PlainHc {
     pub fn build(generated: &Generated) -> Result<PlainHc, String> {
-        let grammar: &'static Grammar = Box::leak(Box::new(hc::load(generated)?));
+        let grammar: &'static std::sync::Arc<Grammar> =
+            Box::leak(Box::new(std::sync::Arc::new(hc::load(generated)?)));
         let morpher = hc::morpher(grammar, &generated.morpher);
         Ok(PlainHc { grammar, morpher })
     }
@@ -305,7 +306,8 @@ pub fn run<C: Candidate>(
                 continue;
             }
         };
-        let reference: &'static Grammar = Box::leak(Box::new(reference));
+        let reference: &'static std::sync::Arc<Grammar> =
+            Box::leak(Box::new(std::sync::Arc::new(reference)));
         let morpher = hc::morpher(reference, &generated.morpher);
         report.kinds_drawn.extend(generated.kinds.iter().copied());
         let candidate = match build(&generated) {

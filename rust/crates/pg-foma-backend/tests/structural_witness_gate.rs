@@ -29,7 +29,7 @@ fn passing_ids_from_structurally_matching_fixtures(
         }
         structurally_matching_fixtures += 1;
 
-        let morpher = Morpher::new(&grammar, usize::MAX);
+        let morpher = Morpher::new(std::sync::Arc::new(grammar), usize::MAX);
         for w in &words_yaml.words {
             if !w.adapter_visible() {
                 continue; // self-check-only (guess:true parse), PROTOCOL.md section 3

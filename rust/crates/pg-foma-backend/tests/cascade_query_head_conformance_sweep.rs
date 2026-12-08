@@ -57,7 +57,8 @@ fn the_head_restricted_compound_query_loses_no_compound_reading() {
                 continue;
             };
             settings.apply_to(&mut loaded);
-            let g: &'static Grammar = Box::leak(Box::new(loaded));
+            let g: &'static std::sync::Arc<Grammar> =
+                Box::leak(Box::new(std::sync::Arc::new(loaded)));
             let rules: Vec<&str> = g
                 .mrules
                 .iter()
@@ -89,7 +90,7 @@ fn the_head_restricted_compound_query_loses_no_compound_reading() {
                 continue;
             }
             grammars += 1;
-            let morpher = pg_parse::Morpher::new(g, usize::MAX);
+            let morpher = pg_parse::Morpher::new(g.clone(), usize::MAX);
             let mut words: Vec<(String, Vec<Token>, bool)> = Vec::new();
             for e in entries.iter().filter(|e| !e.expect_skip) {
                 let tokens: Option<Vec<Token>> = pg_grammar::nfd::nfd(&e.word)

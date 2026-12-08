@@ -22,7 +22,7 @@ use pg_grammar::model::{Grammar, LexEntryId, MRuleId, PhonRuleDef};
 use pg_parse::Morpher;
 
 struct CascadeCandidate {
-    grammar: &'static Grammar,
+    grammar: &'static std::sync::Arc<Grammar>,
     morpher: Morpher,
     admission: Admission,
     analyzer: Option<CascadeAnalyzer>,
@@ -31,7 +31,8 @@ struct CascadeCandidate {
 
 impl CascadeCandidate {
     fn build(generated: &Generated) -> Result<Self, String> {
-        let grammar: &'static Grammar = Box::leak(Box::new(hc::load(generated)?));
+        let grammar: &'static std::sync::Arc<Grammar> =
+            Box::leak(Box::new(std::sync::Arc::new(hc::load(generated)?)));
         let morpher = hc::morpher(grammar, &generated.morpher);
         let refusals = check_all(grammar, generated.supplied_roots);
         if generated
@@ -300,7 +301,8 @@ fn a_tight_foma_budget_refuses_the_build_by_naming_the_rule_and_never_returns_fe
     let (mut refused, mut built) = (0, 0);
     for seed in 0..120u64 {
         let generated = cascade_fuzz::gen::generate(&cascade_fuzz::gen::Plan::for_seed(seed));
-        let grammar: &'static Grammar = Box::leak(Box::new(hc::load(&generated).unwrap()));
+        let grammar: &'static std::sync::Arc<Grammar> =
+            Box::leak(Box::new(std::sync::Arc::new(hc::load(&generated).unwrap())));
         if !check_all(grammar, generated.supplied_roots).is_empty() || rewrite_count(grammar) == 0 {
             continue;
         }
@@ -475,10 +477,10 @@ fn xml(segments: &[&[&str]], boundary: Option<&str>, strata: &[StratumSpec]) -> 
 
 /// Cascade and plain HC give the same multiset on every word; returns how many words HC analysed.
 fn agree(xml: &str, words: &[&str]) -> usize {
-    let grammar: &'static Grammar = Box::leak(Box::new(
+    let grammar: &'static std::sync::Arc<Grammar> = Box::leak(Box::new(std::sync::Arc::new(
         pg_grammar::load(xml).unwrap_or_else(|e| panic!("{e}\n{xml}")),
-    ));
-    let morpher = Morpher::new(grammar, 2_000_000);
+    )));
+    let morpher = Morpher::new(grammar.clone(), 2_000_000);
     let mut meter = BuildMeter::default_limits();
     let (layers, _) =
         build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
@@ -867,7 +869,7 @@ fn conformance_against_hc(
         let Ok(g) = pg_grammar::load(&f.load_grammar_xml()) else {
             continue;
         };
-        let grammar: &'static Grammar = Box::leak(Box::new(g));
+        let grammar: &'static std::sync::Arc<Grammar> = Box::leak(Box::new(std::sync::Arc::new(g)));
         if !check_all(grammar, false).is_empty() {
             t.refused += 1;
             continue;
@@ -888,7 +890,7 @@ fn conformance_against_hc(
         t.admitted_labels.push(label.clone());
         t.with_rules += usize::from(!acct.placed_prules.is_empty());
         let analyzer = CascadeAnalyzer::new(layers);
-        let morpher = Morpher::new(grammar, 2_000_000);
+        let morpher = Morpher::new(grammar.clone(), 2_000_000);
         for w in wy.words.iter().take(word_cap.unwrap_or(usize::MAX)) {
             let want = hc::parse(&morpher, grammar, &w.word);
             if want.status != Status::Complete {
@@ -2096,7 +2098,8 @@ fn build_cascade_limits_the_foma_phase_to_the_named_budget() {
     let mut checked = 0;
     for seed in 0..40u64 {
         let generated = cascade_fuzz::gen::generate(&cascade_fuzz::gen::Plan::for_seed(seed));
-        let grammar: &'static Grammar = Box::leak(Box::new(hc::load(&generated).unwrap()));
+        let grammar: &'static std::sync::Arc<Grammar> =
+            Box::leak(Box::new(std::sync::Arc::new(hc::load(&generated).unwrap())));
         if !check_all(grammar, generated.supplied_roots).is_empty() || rewrite_count(grammar) == 0 {
             continue;
         }

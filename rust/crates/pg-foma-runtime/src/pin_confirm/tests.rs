@@ -218,8 +218,8 @@ fn unfiltered_call_equals_plain_hc() {
     }
 }
 
-fn stopping_morpher<'g>(g: &'g Grammar, stop: &str) -> Morpher {
-    Morpher::new(g, if stop == "work" { 1 } else { usize::MAX })
+fn stopping_morpher(g: &std::sync::Arc<Grammar>, stop: &str) -> Morpher {
+    Morpher::new(g.clone(), if stop == "work" { 1 } else { usize::MAX })
         .with_word_timeout((stop == "time").then_some(std::time::Duration::ZERO))
         .with_word_mem_cap((stop == "memory").then_some(1))
 }
@@ -227,7 +227,7 @@ fn stopping_morpher<'g>(g: &'g Grammar, stop: &str) -> Morpher {
 /// C29-style: a stopped confirmation must carry its flag, from both entries, identically.
 #[test]
 fn a_stopped_confirmation_sets_the_stop_flag() {
-    let g = fixture();
+    let g = std::sync::Arc::new(fixture());
     let groups = [group(&all_roots(&g), &all_rules(&g))];
     let ok = stopping_morpher(&g, "none");
     let got = confirm_pin_groups(&g, &ok, "k", &groups, &fresh(&ok));
@@ -252,7 +252,7 @@ fn a_stopped_confirmation_sets_the_stop_flag() {
 fn a_stopped_confirmation_agrees_with_confirm_batch_checked() {
     use crate::confirm::confirm_batch_checked;
     use crate::tags::Candidate;
-    let g = fixture();
+    let g = std::sync::Arc::new(fixture());
     let owners = build_morpheme_owners(&g);
     let k1 = g.entries[0].morpheme;
     let candidate = Candidate {

@@ -921,7 +921,7 @@ fn the_recursive_gate_uses_the_stem_bound_instead_of_the_rule_count() {
 }
 
 fn assert_complete_compound_identities(g: &pg_grammar::model::Grammar, case: &CaseRef) {
-    let morpher = pg_parse::Morpher::new(g, usize::MAX);
+    let morpher = pg_parse::Morpher::new(g.clone(), usize::MAX);
     let mut analyzer = pg_foma::composite::compile_analyzer(g).unwrap();
     for (index, (word, accepted)) in [("aa", true), ("aaa", true), ("aaaa", false)]
         .into_iter()

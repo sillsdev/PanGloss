@@ -73,10 +73,12 @@ fn sample_path(name: &str) -> PathBuf {
     manifest_dir.join("../../../samples/data").join(name)
 }
 
-fn load_grammar(name: &str) -> Option<Grammar> {
+fn load_grammar(name: &str) -> Option<std::sync::Arc<Grammar>> {
     let path = sample_path(name);
     let xml = std::fs::read_to_string(&path).ok()?;
-    Some(pg_grammar::load(&xml).unwrap_or_else(|e| panic!("failed to load {name}: {e}")))
+    Some(std::sync::Arc::new(
+        pg_grammar::load(&xml).unwrap_or_else(|e| panic!("failed to load {name}: {e}")),
+    ))
 }
 
 fn read_words(name: &str) -> Option<Vec<String>> {
@@ -365,7 +367,7 @@ fn run_grammar(spec: &GrammarSpec) {
     let catalog = ConstraintCatalog::build(&g);
     let peeler = ReduplicationPeeler::new(&g);
     let owners = confirm::build_morpheme_owners(&g);
-    let morpher = Morpher::new(&g, usize::MAX).with_word_timeout(Some(ENGINE_TIMEOUT));
+    let morpher = Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(ENGINE_TIMEOUT));
 
     let rows: Vec<PresetRow> = PRESETS
         .iter()

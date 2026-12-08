@@ -144,7 +144,7 @@ fn expected(rows: &[Row]) -> Vec<Shape> {
 }
 
 fn measure_all(name: &str, grammar: &Grammar, mut each: impl FnMut(&str, &DifferentialRow)) {
-    let morpher = Morpher::new(grammar, usize::MAX);
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let mut analyzer = pg_foma::composite::compile_analyzer(grammar).expect("fixture compiles");
     for word in words(name) {
         let row = measure_word(
@@ -573,7 +573,7 @@ fn measured_at(
     word: &str,
     cap: usize,
 ) -> DifferentialRow {
-    let morpher = Morpher::new(g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     measure_word(
         g,
         &morpher,

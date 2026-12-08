@@ -57,8 +57,8 @@ impl Outcome {
     }
 }
 
-pub fn morpher<'g>(grammar: &'g Grammar, cfg: &MorpherConfig) -> Morpher {
-    Morpher::new(grammar, WORK_CAP)
+pub fn morpher(grammar: &std::sync::Arc<Grammar>, cfg: &MorpherConfig) -> Morpher {
+    Morpher::new(grammar.clone(), WORK_CAP)
         .with_word_timeout(Some(WORD_TIMEOUT))
         .with_generation_cap(GENERATION_CAP)
         .with_max_stem_count(cfg.max_stem_count)

@@ -35,7 +35,7 @@ const NAMED: [&str; 10] = [
 static PRIVATE_ROW_GRAMMARS: AtomicUsize = AtomicUsize::new(0);
 
 struct CascadeCandidate {
-    grammar: &'static Grammar,
+    grammar: &'static std::sync::Arc<Grammar>,
     morpher: Morpher,
     admission: Admission,
     analyzer: Option<CascadeAnalyzer>,
@@ -44,7 +44,8 @@ struct CascadeCandidate {
 
 impl CascadeCandidate {
     fn build(generated: &Generated) -> Result<Self, String> {
-        let grammar: &'static Grammar = Box::leak(Box::new(hc::load(generated)?));
+        let grammar: &'static std::sync::Arc<Grammar> =
+            Box::leak(Box::new(std::sync::Arc::new(hc::load(generated)?)));
         let morpher = hc::morpher(grammar, &generated.morpher);
         let refusals = check_all(grammar, generated.supplied_roots);
         let (admission, analyzer, accounting) = if refusals.is_empty() {
@@ -416,16 +417,16 @@ fn w9_xml(order: &str, rules: &[R], entries: &[&str], slot_rules: &[usize]) -> S
     x
 }
 
-fn load_checked(xml: &str) -> &'static Grammar {
-    Box::leak(Box::new(
+fn load_checked(xml: &str) -> &'static std::sync::Arc<Grammar> {
+    Box::leak(Box::new(std::sync::Arc::new(
         pg_grammar::load(xml).unwrap_or_else(|e| panic!("{e}\n{xml}")),
-    ))
+    )))
 }
 
 /// Cascade and plain HC give the same multiset on every word; returns how many words HC analysed.
 fn agree(xml: &str, words: &[&str]) -> usize {
     let grammar = load_checked(xml);
-    let morpher = Morpher::new(grammar, 2_000_000);
+    let morpher = Morpher::new(grammar.clone(), 2_000_000);
     let mut meter = BuildMeter::default_limits();
     let (layers, _) =
         build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
@@ -713,7 +714,7 @@ fn a_rule_that_changes_nothing_is_still_tagged_so_its_analysis_is_kept() {
             &[],
         );
         let grammar = load_checked(&x);
-        let morpher = Morpher::new(grammar, 2_000_000);
+        let morpher = Morpher::new(grammar.clone(), 2_000_000);
         let with_rule = hc::parse(&morpher, grammar, "tak").analysis_count();
         assert!(
             with_rule >= 2,
@@ -1233,7 +1234,7 @@ fn a_rule_with_an_interior_and_an_edge_reduplication_allomorph_is_admitted_and_a
             ],
         );
         assert!(n >= 4, "{order}: {n}");
-        let morpher = Morpher::new(grammar, 2_000_000);
+        let morpher = Morpher::new(grammar.clone(), 2_000_000);
         assert!(
             hc::parse(&morpher, grammar, "aa").analysis_count() > 0,
             "{order}: HC never applies the reduplication allomorph"
@@ -1640,7 +1641,7 @@ fn exact_xml(len: i32) -> String {
 
 fn proposal_of(xml: &str, word: &str) -> (bool, usize) {
     let grammar = load_checked(xml);
-    let morpher = Morpher::new(grammar, 2_000_000);
+    let morpher = Morpher::new(grammar.clone(), 2_000_000);
     let mut meter = BuildMeter::default_limits();
     let (layers, _) = build_cascade(grammar, false, &mut meter).unwrap();
     let got = CascadeAnalyzer::new(layers).analyze(grammar, &morpher, word);
@@ -1701,7 +1702,7 @@ fn a_between_copy_in_a_later_stratum_reads_a_private_row() {
         assert!(agree(&x, &refs) >= 2, "{order}");
         // The tag is in the pins: the analysis is not kept by a fall-back.
         let grammar = load_checked(&x);
-        let morpher = Morpher::new(grammar, 2_000_000);
+        let morpher = Morpher::new(grammar.clone(), 2_000_000);
         let mut meter = BuildMeter::default_limits();
         let (layers, _) = build_cascade(grammar, false, &mut meter).unwrap();
         let got = CascadeAnalyzer::new(layers).analyze(grammar, &morpher, "tksk");
@@ -1926,7 +1927,7 @@ fn modify_last() -> LngRule {
 /// The pins the cascade proposes for `word`.
 fn pinned_rules(xml: &str, word: &str) -> Vec<MRuleId> {
     let grammar = load_checked(xml);
-    let morpher = Morpher::new(grammar, 2_000_000);
+    let morpher = Morpher::new(grammar.clone(), 2_000_000);
     let mut meter = BuildMeter::default_limits();
     let (layers, _) =
         build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));

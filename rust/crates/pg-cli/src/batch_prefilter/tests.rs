@@ -259,7 +259,7 @@ mod with_foma {
             .map(str::to_owned)
             .collect();
         let (grammar, _) = crate::load_grammar(fixture.grammar.to_str().unwrap()).unwrap();
-        let morpher = Morpher::new(&grammar, 2_000_000);
+        let morpher = Morpher::new(grammar.clone(), 2_000_000);
         let opts = morpher.project_parse_options();
         let _turn = METER.lock().unwrap_or_else(|e| e.into_inner());
         let lines: Vec<String> = [1, 4]
@@ -303,7 +303,7 @@ mod with_foma {
             .map(str::to_owned)
             .collect();
         let (grammar, _) = crate::load_grammar(fixture.grammar.to_str().unwrap()).unwrap();
-        let morpher = Morpher::new(&grammar, 2_000_000);
+        let morpher = Morpher::new(grammar.clone(), 2_000_000);
         let opts = morpher.project_parse_options();
         let decided = BatchPrefilter::decide(&grammar, &morpher, &opts, &words, 40).unwrap();
         let report = decided.report();

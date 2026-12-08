@@ -7,10 +7,12 @@ fn sample_path(name: &str) -> Option<std::path::PathBuf> {
     path.exists().then_some(path)
 }
 
-fn load_sena() -> Option<Grammar> {
+fn load_sena() -> Option<std::sync::Arc<Grammar>> {
     let path = sample_path("sena-hc.xml")?;
     let xml = std::fs::read_to_string(&path).expect("read grammar");
-    Some(pg_grammar::load(&xml).unwrap_or_else(|e| panic!("failed to load grammar: {e}")))
+    Some(std::sync::Arc::new(
+        pg_grammar::load(&xml).unwrap_or_else(|e| panic!("failed to load grammar: {e}")),
+    ))
 }
 
 /// A word with no proposed candidates at all returns an empty, non-panicking outcome.
@@ -41,7 +43,7 @@ fn mbali_confirms_within_candidate_bound() {
     let outcome = analyzer.analyze_word("mbali");
     assert!(!outcome.structured.is_empty());
     assert!(outcome.confirmed <= outcome.candidates_generated);
-    let morpher = Morpher::new(&g, usize::MAX);
+    let morpher = Morpher::new(g.clone(), usize::MAX);
     let engine = morpher.parse_word_opts("mbali", &ParseOptions::default());
     assert_eq!(outcome.structured.len(), engine.structured.len());
 }
