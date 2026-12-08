@@ -1,5 +1,6 @@
 use super::*;
 use crate::required_slots;
+use crate::word::WordKey;
 
 const XML: &str = r#"
 <HermitCrabInput>

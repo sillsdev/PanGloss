@@ -1,5 +1,6 @@
 use super::*;
 use crate::shape_graph::test_disable;
+use crate::stratum::analyze_last_stratum;
 
 const XML: &str = r#"
 <HermitCrabInput>
@@ -146,15 +147,23 @@ fn run_metered(
     test_disable(!graph_on);
     let shape = pg_grammar_model::segment::segment(&g.char_tables[0], text).expect("word segments");
     let budget = WordBudget::new(work_cap).with_word_cap(word_cap);
-    let out = analyze_stratum_filtered(
+    let out = analyze_last_stratum(
         g,
         StratumId(0),
         Word::new(shape, StratumId(0)),
         &AnalyzerConfig::default(),
         None,
+        None,
         Some(cache),
         &budget,
-    );
+        &SharedValues::default(),
+        FinalTemplateAnalysisPolicy::default(),
+        None,
+        &crate::trace::NoopSink,
+        TraceHandle::DUMMY,
+        None,
+    )
+    .into_analysis();
     test_disable(false);
     Run {
         words: format!("{:?}", out.words),

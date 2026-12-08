@@ -1,4 +1,4 @@
-//! Phonological rule tracing: `pg_rules::rewrite`/`pg_rules::metathesis` wired into `synthesize_stratum_traced`'s trailing prule application, observable through `Morpher::parse_word_traced` (the analysis-side stratum caller remains untraced).
+//! Phonological rule tracing: `pg_rules::rewrite`/`pg_rules::metathesis` wired into `synthesize_stratum_traced_with_policy`'s trailing prule application, observable through `Morpher::parse_word_traced` (the analysis-side stratum caller remains untraced).
 
 #[path = "csharp_port_common/mod.rs"]
 mod csharp_port_common;
@@ -146,7 +146,7 @@ fn live_trace_shows_metathesis_rule_applied() {
     assert!(
         !nodes.is_empty(),
         "expected at least one PhonologicalRuleSynthesis node for {word:?} -- metathesis's own \
-         `synthesize_cached_traced` must fire live through `synthesize_stratum_traced`'s trailing \
+         `synthesize_cached_traced` must fire live through `synthesize_stratum_traced_with_policy`'s trailing \
          prule loop exactly like the rewrite-rule case above"
     );
     assert!(

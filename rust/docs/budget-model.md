@@ -6,9 +6,9 @@
 
 `pg-rules::stratum::StratumAnalyzer` owns its step counter as an instance field
 (`steps: Cell<usize>`, `stratum.rs`), constructed fresh — `Cell::new(0)` — every time
-`analyze_stratum`/`analyze_stratum`/`analyze_stratum_filtered` is called. The
+`analyze_last_stratum` is called. The
 production call site, `pg-parse::Morpher::parse_word`, calls
-`analyze_stratum_filtered` **once per (stratum × live candidate word)** inside a loop over
+`analyze_last_stratum` **once per (stratum × live candidate word)** inside a loop over
 `0..n_strata` (reversed) — and the candidate set can itself grow between strata. So a single
 `--step-cap=N` does not bound one `parse_word`'s search to `N` steps; it bounds *each* of the
 (potentially many) stratum-analyzer instantiations to `N`, giving an effective per-word budget of
@@ -18,7 +18,7 @@ the reason narrowing's residual explosion could not be honestly measured against
 same `--step-cap=100000` explores a different total budget on every word, depending on how many
 candidates survived upstream strata.
 
-Synthesis (`synthesize_stratum`/`synthesize_template`) has the identical per-call-`Cell` shape, but
+Synthesis (`synthesize_stratum_traced_with_policy`/`synthesize_template`) has the identical per-call-`Cell` shape, but
 is **not** part of this fix. Synthesis is the *confirmation* pass: `guided_synth` only re-applies a
 rule if it is next on the word's own unapplication stack, so its search is bounded by that stack's
 length, not by open-ended nondeterministic matching — the amplifier is not a live problem there (no
@@ -33,10 +33,10 @@ regression risk with no upstream justification. Scope of this change is **analys
 A new `pg_rules::stratum::StepBudget`: a small `cap`/`steps: Cell<usize>`/`capped: Cell<bool>`
 struct with `tick()`/`over_budget()`/`capped()`. `pg-parse::Morpher::parse_word` constructs **one**
 `StepBudget` per call and passes it, by shared reference, into every
-`analyze_stratum_filtered` invocation of that parse's stratum loop — across every stratum
+`analyze_last_stratum` invocation of that parse's stratum loop — across every stratum
 and every candidate word. `StratumAnalyzer` now borrows `&StepBudget` instead of owning its own
-`Cell`s; `over_budget()`/`tick()` delegate to it. The three public entry points
-(`analyze_stratum`, `analyze_stratum`, `analyze_stratum_filtered`) now all take an
+`Cell`s; `over_budget()`/`tick()` delegate to it. The public entry point
+(`analyze_last_stratum`) now takes an
 explicit `budget: &StepBudget` parameter instead of reading a `cap` out of `AnalyzerConfig`
 (`AnalyzerConfig.cap` is removed — every call site must now say what it shares the budget with).
 Test call sites that have no natural "one parse_word" scope construct their own

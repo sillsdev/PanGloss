@@ -3,6 +3,8 @@
 
 #[path = "common/mod.rs"]
 mod common;
+#[path = "common/stratum_helpers.rs"]
+mod stratum_helpers;
 
 use common::load_alpha_grammar;
 use pg_featstruct::{FeatId, FeatureStruct, FeatureStructBuilder, FeatureValue, FsId, SymbolBits};
@@ -14,15 +16,16 @@ use pg_grammar_model::model::{
 };
 use pg_rules::cache::RuleCache;
 use pg_rules::morph::synthesize_with_policy;
+use pg_rules::stratum::synthesis_slots::synthesize_template;
 use pg_rules::stratum::{
-    synthesize_stratum, synthesize_stratum_traced, synthesize_stratum_traced_with_policy,
-    synthesize_template, FinalTemplateSynthesisPolicy, WordBudget,
+    synthesize_stratum_traced_with_policy, FinalTemplateSynthesisPolicy, WordBudget,
 };
 use pg_rules::trace::{
     FailureReason, NoopSink, TraceHandle, TraceSink, TraceSource, TraceType, TreeTraceSink,
 };
 use pg_rules::Word;
 use pg_shape::{NodeKind, Shape, ShapeBuilder};
+use stratum_helpers::synthesis_of;
 
 // ---- shared harness (mirrors `template_partial_gate.rs`) ----------------------------------------
 
@@ -176,7 +179,18 @@ fn both_gates_reject_first_reported_reason_is_the_template_prohibition() {
     let sink = TreeTraceSink::new();
     let root = sink.generate_words();
 
-    synthesize_stratum_traced(&g, s, input, &cache, &budget, None, &sink, root);
+    synthesize_stratum_traced_with_policy(
+        &g,
+        s,
+        input,
+        &cache,
+        &budget,
+        FinalTemplateSynthesisPolicy::default(),
+        None,
+        None,
+        &sink,
+        root,
+    );
 
     // Finds every rule-level gate node (`subrule_index == Some(-1)`); see docs/research/pg-rules-synth-gate-order-design-notes.md.
     let mut rule_level_reasons = Vec::new();
@@ -210,7 +224,7 @@ fn both_gates_reject_first_reported_reason_is_the_template_prohibition() {
 fn reorder_does_not_change_the_surviving_word_set() {
     // Same fixture through the untraced entry point: confirms the reorder is trace-only.
     let (g, s, _r, input, cache) = build_fixture();
-    let out = synthesize_stratum(&g, s, input, 10_000, &cache);
+    let out = synthesis_of(&g, s, input, 10_000, &cache);
     assert!(
         out.is_empty(),
         "the rule must still be rejected (by whichever gate fires first) after the reorder; got \
@@ -233,7 +247,7 @@ fn syn_fs_gate_still_applies_when_every_gate_actually_passes() {
     input.trail = pg_rules::trail::Trail::from_slots([(Some(r), None)]);
     input.mrule_app_index = 0;
 
-    let out = synthesize_stratum(&g, s, input, 10_000, &cache);
+    let out = synthesis_of(&g, s, input, 10_000, &cache);
     assert_eq!(
         out.len(),
         1,
@@ -255,7 +269,7 @@ fn synthesis_override_bypasses_partial_word_rescue_at_final_gate() {
     let (g, s, _r, mut input, cache) = build_fixture();
     input.syn_fs = one_feature_fs(0b01);
     input.flags.set_is_partial(true);
-    let baseline = synthesize_stratum(&g, s, input.clone(), 10_000, &cache);
+    let baseline = synthesis_of(&g, s, input.clone(), 10_000, &cache);
     assert_eq!(
         baseline.len(),
         1,
@@ -287,7 +301,7 @@ fn synthesis_override_bypasses_partial_word_rescue_at_final_gate() {
     }
     input.syn_fs = one_feature_fs(0b01);
     input.flags.set_is_partial(false);
-    let baseline = synthesize_stratum(&g, s, input.clone(), 10_000, &cache);
+    let baseline = synthesis_of(&g, s, input.clone(), 10_000, &cache);
     assert_eq!(
         baseline.len(),
         1,

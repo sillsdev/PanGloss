@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use pg_grammar_model::model::{Grammar, LexEntryId, PRuleId, PhonRuleDef, StratumId};
 use pg_rules::shape_feat::segment_with_features;
-use pg_rules::stratum::{synthesize_phonological_stratum_traced, WordBudget};
+use pg_rules::stratum::phonological_stratum::synthesize_phonological_stratum_traced;
+use pg_rules::stratum::WordBudget;
 use pg_rules::trace::{NoopSink, TraceHandle};
 use pg_snapshot::FwClass;
 

@@ -2,6 +2,8 @@
 
 #[path = "common/mod.rs"]
 mod common;
+#[path = "common/stratum_helpers.rs"]
+mod stratum_helpers;
 
 use std::cell::RefCell;
 
@@ -14,7 +16,9 @@ use pg_grammar_model::model::{
 };
 use pg_rules::cache::RuleCache;
 use pg_rules::observations::{CompoundMember, Decision, ObservationTrace, Recorder};
-use pg_rules::stratum::{synthesize_stratum_traced, WordBudget};
+use pg_rules::stratum::{
+    synthesize_stratum_traced_with_policy, FinalTemplateSynthesisPolicy, WordBudget,
+};
 use pg_rules::trace::TraceHandle;
 use pg_rules::Word;
 use pg_shape::{NodeKind, ShapeBuilder};
@@ -174,12 +178,14 @@ fn heard(case: Case) -> Vec<String> {
     input.trail = pg_rules::trail::Trail::from_slots([(Some(r), None)]);
     input.mrule_app_index = 0;
     let heard = Heard::default();
-    synthesize_stratum_traced(
+    synthesize_stratum_traced_with_policy(
         &g,
         stratum,
         input,
         &cache,
         &WordBudget::new(usize::MAX),
+        FinalTemplateSynthesisPolicy::default(),
+        None,
         None,
         &ObservationTrace(&heard),
         TraceHandle::DUMMY,

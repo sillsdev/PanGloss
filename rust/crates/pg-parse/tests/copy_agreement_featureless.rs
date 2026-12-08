@@ -102,13 +102,40 @@ fn shape_of(g: &Grammar, text: &str) -> Shape {
         .unwrap_or_else(|_| panic!("{text:?} should segment"))
 }
 
+/// The analysis of `input` through `stratum` with no filter, no cache and the default final-template policy.
+fn analyze_stratum(
+    g: &pg_grammar_model::model::Grammar,
+    stratum: pg_grammar_model::model::StratumId,
+    input: pg_rules::Word,
+    cfg: &pg_rules::stratum::AnalyzerConfig,
+    budget: &pg_rules::stratum::WordBudget,
+) -> pg_rules::stratum::StratumAnalysis {
+    pg_rules::stratum::analyze_last_stratum(
+        g,
+        stratum,
+        input,
+        cfg,
+        None,
+        None,
+        None,
+        budget,
+        &pg_rules::shared_values::SharedValues::default(),
+        pg_rules::stratum::FinalTemplateAnalysisPolicy::default(),
+        None,
+        &pg_rules::trace::NoopSink,
+        pg_rules::trace::TraceHandle::DUMMY,
+        None,
+    )
+    .into_analysis()
+}
+
 fn analysis_outputs(g: &Grammar, shape: Shape, prune: bool) -> Vec<Word> {
     let stratum = StratumId(0);
     let config = AnalyzerConfig {
         prune_disagreeing_copies: prune,
         ..AnalyzerConfig::default()
     };
-    pg_rules::stratum::analyze_stratum(
+    analyze_stratum(
         g,
         stratum,
         Word::new(shape, stratum),

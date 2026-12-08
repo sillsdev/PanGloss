@@ -2,6 +2,8 @@
 
 #[path = "common/mod.rs"]
 mod common;
+#[path = "common/stratum_helpers.rs"]
+mod stratum_helpers;
 
 use common::load_alpha_grammar;
 use pg_grammar_model::chardef::CharDefId;
@@ -10,9 +12,10 @@ use pg_grammar_model::model::{
     MorphRuleOrder, MorphemeId, MprSet, OutputAction, PartRef, Pattern, PatternNode,
     ReduplicationHint, SegmentedText, SimpleContext, StratumDef, StratumId, TableId, VarTable,
 };
-use pg_rules::stratum::{analyze_stratum, AnalyzerConfig, WordBudget};
+use pg_rules::stratum::{AnalyzerConfig, WordBudget};
 use pg_rules::Word;
 use pg_shape::{NodeKind, Shape, ShapeBuilder};
+use stratum_helpers::analysis_of;
 
 // ---- shape / word / rule builders (mirrors stratum_gate.rs) -----------------------------------
 
@@ -158,7 +161,7 @@ fn max_apps_one_gates_a_self_matching_rule_to_a_single_unapplication() {
 
     for order in [MorphRuleOrder::Linear, MorphRuleOrder::Unordered] {
         let s = push_stratum(&mut g, order, vec![rid]);
-        let out = analyze_stratum(&g, s, word(&g, "app", s), &cfg, &budget);
+        let out = analysis_of(&g, s, word(&g, "app", s), &cfg, &budget);
         assert!(
             !out.capped,
             "{order:?}: gate must terminate without the work cap firing"
@@ -197,7 +200,7 @@ fn max_apps_two_allows_exactly_two_unapplications_not_three() {
     let budget = WordBudget::new(usize::MAX);
     let s = push_stratum(&mut g, MorphRuleOrder::Unordered, vec![rid]);
 
-    let out = analyze_stratum(&g, s, word(&g, "appp", s), &cfg, &budget);
+    let out = analysis_of(&g, s, word(&g, "appp", s), &cfg, &budget);
     assert!(
         !out.capped,
         "gate must terminate without the work cap firing"

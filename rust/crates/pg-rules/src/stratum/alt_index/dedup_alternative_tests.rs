@@ -1,5 +1,6 @@
 use super::*;
 use pg_featstruct::{FeatId, FeatureStruct, FeatureStructBuilder, FeatureValue, SymbolBits};
+use pg_grammar_model::model::StratumId;
 use pg_shape::ShapeBuilder;
 
 const FA: FeatId = FeatId(0);
