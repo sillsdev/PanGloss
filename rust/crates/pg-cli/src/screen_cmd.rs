@@ -230,6 +230,7 @@ enum Answerer<'a, 'l> {
         grammar: &'a Grammar,
         analyzer: &'a CascadeAnalyzer,
         screen: Box<Screen<'l>>,
+        back: Option<Box<pg_foma_runtime::cascade::backward::BackScreen>>,
     },
     Refused(String),
 }
@@ -280,6 +281,41 @@ impl Answerer<'_, '_> {
                 Verdict::Undecided,
                 Some(ScreenReason::TokenOutsideAlphabet.code().to_string()),
             ),
+            (
+                Answerer::Screen {
+                    back: Some(back), ..
+                },
+                Some(Tokenized::Tokens(tokens)),
+            ) => {
+                use pg_foma_runtime::cascade::backward::BackAnswer;
+                let t0 = Instant::now();
+                let before = back.stats;
+                back.stats.max_states = 0;
+                let answer = back.screen(&tokens);
+                if std::env::var("PG_TMP_BACKWARD_TRACE").is_ok() {
+                    let s = back.stats;
+                    #[allow(clippy::print_stderr)]
+                    {
+                        eprintln!(
+                            "BW\t{}\t{:.3}\t{:?}\t{}\t{}\t{}\t{}",
+                            tokens.len(),
+                            t0.elapsed().as_secs_f64() * 1e3,
+                            answer,
+                            s.preimages - before.preimages,
+                            s.memo_hits - before.memo_hits,
+                            s.max_states,
+                            s.steps - before.steps
+                        );
+                    }
+                }
+                match answer {
+                    BackAnswer::Yes => (Verdict::Yes, None),
+                    BackAnswer::No => (Verdict::No, None),
+                    BackAnswer::Undecided(s) => {
+                        (Verdict::Undecided, Some(format!("budget.back-{s:?}")))
+                    }
+                }
+            }
             (Answerer::Screen { screen, .. }, Some(Tokenized::Tokens(tokens))) => {
                 match screen.screen(&tokens) {
                     Screened::Yes => (Verdict::Yes, None),
@@ -641,16 +677,91 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
         .as_ref()
         .map(|a| a.layers().screen_layers(ReduceCaps::default()));
     let refs = reduced.as_ref().map(|r| r.refs());
+    let per_layer = analyzer
+        .as_ref()
+        .filter(|_| std::env::var("PG_TMP_BACKWARD").is_ok())
+        .map(|a| ScreenLayers::build_per_layer(&a.layers().layers, ReduceCaps::default()));
+    let per_layer_refs = per_layer.as_ref().map(|r| r.refs());
     let mut answerer = match (&analyzer, &refs, &refusal) {
         (_, _, Some((code, _))) => Answerer::Refused(code.clone()),
         (Some(analyzer), Some(refs), _) => {
             let screen = Screen::new(refs, caps);
+            #[allow(clippy::print_stderr)]
+            let back = per_layer_refs.as_ref().map(|back_refs| {
+                let t0 = Instant::now();
+                let b = pg_foma_runtime::cascade::backward::BackScreen::new(back_refs, {
+                    let mut c = pg_foma_runtime::cascade::backward::BackCaps::default();
+                    if let Some(v) = std::env::var("PG_TMP_BACKWARD_STEPS")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                    {
+                        c.max_steps = v;
+                        c.max_states = usize::MAX;
+                    }
+                    c
+                });
+                if std::env::var("PG_TMP_BACKWARD_LAYERS").is_ok() {
+                    for (k, n) in analyzer.layers().names.iter().enumerate() {
+                        eprintln!("  name {k} {n}");
+                    }
+                }
+                eprintln!(
+                    "BACK layers {} distinct {} table_ms {:.1}",
+                    back_refs.len(),
+                    b.distinct_tables(),
+                    t0.elapsed().as_secs_f64() * 1e3
+                );
+                let mut b = b;
+                b.trace = std::env::var("PG_TMP_BACKWARD_LAYERS").is_ok();
+                if b.trace {
+                    for (k, d) in b.describe().iter().enumerate() {
+                        eprintln!(
+                            "  layer {k} table {} states {} eps-out {} out {}",
+                            d.0, d.1, d.2, d.3
+                        );
+                    }
+                }
+                b.brz = std::env::var("PG_TMP_BACKWARD_BRZ").is_ok();
+                b.bisim = std::env::var("PG_TMP_BACKWARD_BISIM").is_ok();
+                if let Some(k) = std::env::var("PG_TMP_BACKWARD_NFA_FROM")
+                    .ok()
+                    .and_then(|v| v.parse::<usize>().ok())
+                {
+                    b.nfa_from = k;
+                }
+                if let Some(m) = std::env::var("PG_TMP_BACKWARD_MEET")
+                    .ok()
+                    .and_then(|v| v.parse::<usize>().ok())
+                {
+                    let t1 = Instant::now();
+                    let r = b.precompute_top(
+                        m,
+                        pg_foma_runtime::cascade::backward::BackCaps {
+                            max_states: 2_000_000,
+                            max_steps: 4_000_000_000,
+                        },
+                    );
+                    match r {
+                        Ok(log) => eprintln!(
+                            "TOP m {m} states {:?} ms {:.1}",
+                            log.iter().map(|x| x.1).collect::<Vec<_>>(),
+                            t1.elapsed().as_secs_f64() * 1e3
+                        ),
+                        Err(e) => eprintln!(
+                            "TOP m {m} failed {e:?} ms {:.1}",
+                            t1.elapsed().as_secs_f64() * 1e3
+                        ),
+                    }
+                }
+                Box::new(b)
+            });
             match screen.refusal() {
                 Some(reason) => Answerer::Refused(reason.code().to_string()),
                 None => Answerer::Screen {
                     grammar: &grammar,
                     analyzer,
                     screen: Box::new(screen),
+                    back,
                 },
             }
         }
@@ -1018,6 +1129,7 @@ mod tests {
             grammar: &g,
             analyzer: &analyzer,
             screen: Box::new(Screen::new(&refs, ScreenCaps::default())),
+            back: None,
         };
         let off = Morpher::new(g.clone(), usize::MAX).with_guess_roots(false);
         let on = Morpher::new(g.clone(), usize::MAX).with_guess_roots(true);
@@ -1057,6 +1169,7 @@ mod tests {
             grammar: &g,
             analyzer: &analyzer,
             screen: Box::new(screen),
+            back: None,
         };
         let spec = |name: &str| QuerySpec {
             name: name.to_string(),
