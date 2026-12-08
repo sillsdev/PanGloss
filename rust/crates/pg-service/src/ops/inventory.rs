@@ -5,7 +5,7 @@ use pg_grammar::model::{NatClassId, NaturalClassKind};
 use pg_rules::pattern_text::class_token;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::time::Instant;
+use web_time::Instant;
 
 use crate::bounds::{Bounds, DEFAULT_MAX_WORK, DEFAULT_WORD_TIMEOUT_MS};
 use crate::envelope::{ErrorBody, OpRequest};

@@ -1,6 +1,6 @@
 //! `parse`: one word through the loaded grammar, as `pangloss parse` does after loading.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
