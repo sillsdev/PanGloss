@@ -175,6 +175,7 @@ import_warning_codes! {
     CompoundRuleBuildFailed => "grammar.compound-rule.build-failed",
     CompoundSidePosUnresolved => "grammar.compound-rule.side-pos-unresolved",
     CompoundSideExceptionFeatureUnresolved => "grammar.compound-rule.side-exception-feature-unresolved",
+    CompoundSideFeaturesIgnored => "grammar.compound-rule.side-features-ignored",
     MsaBuildFailed => "grammar.msa.build-failed",
     MsaNoAllomorphs => "grammar.msa.no-allomorphs",
     MsaNoRuleFormAllomorphs => "grammar.msa.no-rule-form-allomorphs",

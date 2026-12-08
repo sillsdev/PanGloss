@@ -7418,45 +7418,70 @@ fn a_rule_stating_member_features_is_refused_by_the_hc_xml_export() {
         .all(|r| r.code != "compound_member_features_unsupported"));
 }
 
-/// A stated form is the non-head's stem choice only: on a head, or on either side of an exocentric rule, it would become the whole word's features, so it is refused by name.
+/// FieldWorks ignores a member's stated form on a head and on an exocentric rule, so the grammar still compiles, as if nothing were stated, and one warning names the rule and the side.
 #[test]
-fn stated_member_features_on_a_head_or_an_exocentric_rule_are_refused() {
+fn stated_member_features_on_a_head_or_an_exocentric_rule_are_ignored_with_a_warning() {
     let (stated, _) = rule_stating_member_number(true);
-    // Left is the non-head when the head is last; make it the head instead.
-    let mut head_side = stated.clone();
-    if let CompoundRule::Endocentric { head_last, .. } = &mut head_side.morphology.compound_rules[0]
-    {
-        *head_last = false;
-    }
-    let text = compile_project_with(&head_side, CompileOptions::default())
-        .expect_err("a stated head form is refused")
-        .to_string();
+    let (silent, _) = rule_stating_member_number(false);
+    let make_head = |snapshot: &Snapshot| {
+        let mut s = snapshot.clone();
+        if let CompoundRule::Endocentric { head_last, .. } = &mut s.morphology.compound_rules[0] {
+            *head_last = false;
+        }
+        s
+    };
+    let (grammar, warnings) = compile_project(&make_head(&stated)).expect("compiles");
+    let (baseline, quiet) = compile_project(&make_head(&silent)).expect("compiles");
+    assert!(quiet.is_empty(), "{quiet:?}");
+    let named: Vec<_> = warnings
+        .iter()
+        .filter(|w| w.code == "grammar.compound-rule.side-features-ignored")
+        .collect();
+    assert_eq!(named.len(), 1, "{warnings:?}");
     assert!(
-        text.contains("Stated") && text.contains("the head"),
-        "{text}"
+        named[0].message.contains("'Stated'") && named[0].message.contains("the head"),
+        "{}",
+        named[0].message
+    );
+    assert_eq!(
+        format!("{:?}", grammar.mrules),
+        format!("{:?}", baseline.mrules),
+        "the ignored form leaves the compiled rules as if nothing were stated"
     );
 
-    let mut exo = stated.clone();
-    let feats = match &exo.morphology.compound_rules[0] {
-        CompoundRule::Endocentric { left, .. } => left.clone(),
-        _ => unreachable!(),
+    let exo = |snapshot: &Snapshot| {
+        let mut s = snapshot.clone();
+        let left = match &s.morphology.compound_rules[0] {
+            CompoundRule::Endocentric { left, .. } => left.clone(),
+            _ => unreachable!(),
+        };
+        s.morphology.compound_rules[0] = CompoundRule::Exocentric {
+            guid: "cr-stated".to_string(),
+            name: "Stated".to_string(),
+            disabled: false,
+            left,
+            right: CompoundConstituentRequirement::default(),
+            to: CompoundOutcome::default(),
+        };
+        s
     };
-    exo.morphology.compound_rules[0] = CompoundRule::Exocentric {
-        guid: "cr-stated".to_string(),
-        name: "Stated".to_string(),
-        disabled: false,
-        left: feats,
-        right: CompoundConstituentRequirement::default(),
-        to: CompoundOutcome::default(),
-    };
-    let text = compile_project_with(&exo, CompileOptions::default())
-        .expect_err("a stated exocentric form is refused")
-        .to_string();
+    let (exo_grammar, warnings) = compile_project(&exo(&stated)).expect("compiles");
+    let named: Vec<_> = warnings
+        .iter()
+        .filter(|w| w.code == "grammar.compound-rule.side-features-ignored")
+        .collect();
+    assert_eq!(named.len(), 1, "{warnings:?}");
     assert!(
-        text.contains("Stated") && text.contains("the left member"),
-        "{text}"
+        named[0].message.contains("'Stated'") && named[0].message.contains("the left member"),
+        "{}",
+        named[0].message
     );
-    assert!(compile_project_with(&stated, CompileOptions::default()).is_ok());
+    let (exo_baseline, quiet) = compile_project(&exo(&silent)).expect("compiles");
+    assert!(quiet.is_empty(), "{quiet:?}");
+    assert_eq!(
+        format!("{:?}", exo_grammar.mrules),
+        format!("{:?}", exo_baseline.mrules)
+    );
 }
 
 fn compound_keys_for(output: &CompileOutput, rule_guid: &str) -> Vec<String> {

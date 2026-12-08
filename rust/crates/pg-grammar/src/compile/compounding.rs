@@ -1,7 +1,7 @@
 //! Compound rules: authored, or — when the snapshot declares none and `NoDefaultCompounding` is not set — the two synthesized `DefaultCompoundingRules` defaults.
 
 use pg_snapshot::morphology::{CompoundConstituentRequirement, CompoundOutcome, CompoundRule};
-use pg_snapshot::{InventoryKey, InventoryKind, IssueClass, Snapshot};
+use pg_snapshot::{FwClass, InventoryKey, InventoryKind, IssueClass, Snapshot, SourceRef};
 
 use crate::model::{
     CompoundingRuleDef, CompoundingSubruleDef, MRuleId, MorphRuleDef, OutputAction, PartRef,
@@ -158,18 +158,29 @@ pub(crate) fn refuse_before_compounding(rule: &CompoundingRuleDef) -> Result<(),
     )))
 }
 
-/// A stated form is the non-head's stem choice only. On a head, or on either side of an exocentric rule (each side is the head in one half), it would become the whole word's features, so it is refused by name (divergence 142, #939).
-fn refuse_stated_features(
+/// A stated form is the non-head's stem choice only; on a head or either exocentric side FieldWorks ignores it (HCLoader.cs:1891-2035), so it is dropped with a warning rather than becoming the word's features (divergence 142, #939).
+fn without_stated_features(
+    ctx: &Ctx,
+    rule_guid: &str,
     rule_name: &str,
     side_name: &str,
     side: &CompoundConstituentRequirement,
-) -> Result<(), GrammarError> {
-    if side.features.is_none() {
-        return Ok(());
+) -> CompoundConstituentRequirement {
+    let mut side = side.clone();
+    if side.features.take().is_some() {
+        ctx.note(
+            issue_codes::COMPOUND_SIDE_FEATURES_IGNORED,
+            IssueClass::AmbiguousSource,
+            SourceRef {
+                kind: FwClass::MoCompoundRule,
+                id: rule_guid.to_string(),
+            },
+            format!(
+                "compound rule '{rule_name}' states inflection features for {side_name}; they are ignored there, and only the non-head of an endocentric rule uses them"
+            ),
+        );
     }
-    Err(GrammarError::Semantic(format!(
-        "compound rule '{rule_name}' states inflection features for {side_name}; only the non-head of an endocentric rule may state a form, because on a head they would become the word's features (#939, divergence 142)"
-    )))
+    side
 }
 
 fn head_nonhead_patterns(ctx: &Ctx) -> (Vec<Pattern>, Vec<Pattern>) {
@@ -278,7 +289,7 @@ fn build_endo(
     } else {
         (left, right, roles::LEFT, roles::RIGHT)
     };
-    refuse_stated_features(name, "the head", head_side)?;
+    let head_side = &without_stated_features(ctx, rule_guid, name, "the head", head_side);
     let Some(head_required_syn_fs) =
         side_required_fs(rule_guid, name, head_role, head_side, ctx, acc)
     else {
@@ -371,8 +382,8 @@ fn build_exo(
     ctx: &Ctx,
     acc: &mut Acc,
 ) -> Result<Vec<MRuleId>, GrammarError> {
-    refuse_stated_features(name, "the left member", left)?;
-    refuse_stated_features(name, "the right member", right)?;
+    let left = &without_stated_features(ctx, rule_guid, name, "the left member", left);
+    let right = &without_stated_features(ctx, rule_guid, name, "the right member", right);
     let Some(left_fs) = side_required_fs(rule_guid, name, roles::LEFT, left, ctx, acc) else {
         return Ok(Vec::new());
     };

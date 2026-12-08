@@ -317,14 +317,17 @@ impl<'a> Exporter<'a> {
                 "variant or complex-form entry references",
             ),
         ];
-        let states_member_features = m.compound_rules.iter().any(|r| {
-            let (l, rt) = match r {
-                pg_snapshot::morphology::CompoundRule::Endocentric { left, right, .. }
-                | pg_snapshot::morphology::CompoundRule::Exocentric { left, right, .. } => {
-                    (left, right)
-                }
-            };
-            l.features.is_some() || rt.features.is_some()
+        let states_member_features = m.compound_rules.iter().any(|r| match r {
+            pg_snapshot::morphology::CompoundRule::Endocentric {
+                left,
+                right,
+                head_last,
+                ..
+            } => {
+                let non_head = if *head_last { left } else { right };
+                non_head.features.is_some()
+            }
+            pg_snapshot::morphology::CompoundRule::Exocentric { .. } => false,
         });
         if states_member_features {
             self.refuse(

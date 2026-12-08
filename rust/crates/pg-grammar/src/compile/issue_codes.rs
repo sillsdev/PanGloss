@@ -36,6 +36,9 @@ pub(crate) const COMPOUND_SIDE_POS_UNRESOLVED: ImportWarningCode =
 pub(crate) const COMPOUND_SIDE_EXCEPTION_FEATURE_UNRESOLVED: ImportWarningCode =
     ImportWarningCode::CompoundSideExceptionFeatureUnresolved;
 
+pub(crate) const COMPOUND_SIDE_FEATURES_IGNORED: ImportWarningCode =
+    ImportWarningCode::CompoundSideFeaturesIgnored;
+
 pub(crate) const MSA_BUILD_FAILED: ImportWarningCode = ImportWarningCode::MsaBuildFailed;
 pub(crate) const MSA_NO_ALLOMORPHS: ImportWarningCode = ImportWarningCode::MsaNoAllomorphs;
 pub(crate) const MSA_NO_RULE_FORM_ALLOMORPHS: ImportWarningCode =
