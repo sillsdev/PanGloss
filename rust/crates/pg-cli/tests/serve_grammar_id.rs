@@ -84,6 +84,7 @@ fn snapshot(markers: Vec<BoundaryMarker>) -> Snapshot {
             vernacular_writing_systems: vec!["sen".to_string()],
             analysis_writing_systems: vec!["en".to_string()],
             exemplar_characters: Vec::new(),
+            writing_systems: Vec::new(),
         },
         FeatureSystems::default(),
         Phonology {
@@ -219,6 +220,22 @@ fn a_writing_system_exemplar_change_gives_a_new_identity() {
     let (rb, _) = serve_snapshot(&b, &[]);
     assert_ne!(parts(&ra)[1], parts(&rb)[1]);
     assert_ne!(id(&ra), id(&rb));
+}
+
+#[test]
+fn the_ready_writing_system_display_settings_do_not_feed_the_identity() {
+    let a = snapshot(vec![marker("bd-plus")]);
+    let mut b = a.clone();
+    b.project.writing_systems = vec![pg_snapshot::WritingSystem {
+        tag: "sen".into(),
+        direction: Some(pg_snapshot::Direction::Rtl),
+        default_font: Some("Scheherazade New".into()),
+    }];
+    let (ra, _) = serve_snapshot(&a, &[]);
+    let (rb, _) = serve_snapshot(&b, &[]);
+    assert_ne!(ra["writingSystems"], rb["writingSystems"]);
+    assert_eq!(id(&ra), id(&rb));
+    assert_eq!(ra["configHash"], rb["configHash"]);
 }
 
 fn fixture_fwdata() -> PathBuf {

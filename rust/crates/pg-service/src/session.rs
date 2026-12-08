@@ -258,6 +258,15 @@ pub struct WritingSystems {
     pub analysis: Vec<WritingSystemEntry>,
 }
 
+/// Script direction of a writing system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    Ltr,
+    Rtl,
+}
+
 /// One writing system; `direction` and `defaultFont` are absent for a tag with no LDML.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -265,7 +274,7 @@ pub struct WritingSystems {
 pub struct WritingSystemEntry {
     pub tag: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub direction: Option<pg_snapshot::Direction>,
+    pub direction: Option<Direction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_font: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -287,7 +296,10 @@ impl WritingSystems {
                     let ldml = metadata.writing_systems.iter().find(|ws| ws.tag == *tag);
                     WritingSystemEntry {
                         tag: tag.clone(),
-                        direction: ldml.and_then(|ws| ws.direction),
+                        direction: ldml.and_then(|ws| ws.direction).map(|d| match d {
+                            pg_snapshot::Direction::Ltr => Direction::Ltr,
+                            pg_snapshot::Direction::Rtl => Direction::Rtl,
+                        }),
                         default_font: ldml.and_then(|ws| ws.default_font.clone()),
                         default: (index == 0).then_some(true),
                     }

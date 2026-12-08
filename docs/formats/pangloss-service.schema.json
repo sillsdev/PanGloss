@@ -220,6 +220,14 @@
       ],
       "type": "string"
     },
+    "Direction": {
+      "description": "Script direction of a writing system.",
+      "enum": [
+        "ltr",
+        "rtl"
+      ],
+      "type": "string"
+    },
     "Edge": {
       "description": "Which end of the morpheme a rule is read against.",
       "enum": [
@@ -1472,6 +1480,17 @@
         },
         "type": {
           "$ref": "#/definitions/ReadyType"
+        },
+        "writingSystems": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WritingSystems"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The project's current vernacular and analysis writing systems, for display. Not part of `grammarId`."
         }
       },
       "required": [
@@ -2317,6 +2336,62 @@
         "incomplete"
       ],
       "type": "string"
+    },
+    "WritingSystemEntry": {
+      "description": "One writing system; `direction` and `defaultFont` are absent for a tag with no LDML.",
+      "properties": {
+        "default": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "defaultFont": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "direction": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Direction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tag": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tag"
+      ],
+      "type": "object"
+    },
+    "WritingSystems": {
+      "description": "The project's writing systems in project order, the first of each list marked `default`.",
+      "properties": {
+        "analysis": {
+          "items": {
+            "$ref": "#/definitions/WritingSystemEntry"
+          },
+          "type": "array"
+        },
+        "vernacular": {
+          "items": {
+            "$ref": "#/definitions/WritingSystemEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "vernacular",
+        "analysis"
+      ],
+      "type": "object"
     }
   },
   "description": "The pangloss service contract: the request lines a host writes, the `ready` line a server writes first, and the response lines that follow.",

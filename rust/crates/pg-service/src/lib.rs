@@ -28,7 +28,10 @@ pub use envelope::{
     Answer, AnswerBody, Bye, CallCtx, CancelToken, ErrorBody, ErrorCode, Limits, Op, OpRequest,
     Request, Response, SCHEMA, SCHEMA_VERSION,
 };
-pub use session::{Engine, GrammarIdParts, GrammarSource, LoadInfo, LoadTiming, Ready, Session};
+pub use session::{
+    Direction, Engine, GrammarIdParts, GrammarSource, LoadInfo, LoadTiming, Ready, Session,
+    WritingSystemEntry, WritingSystems,
+};
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 

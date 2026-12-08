@@ -6,7 +6,7 @@ use quick_xml::{events::BytesStart, events::Event, Reader};
 const FONT_PARENT: [&str; 3] = ["ldml", "special", "external-resources"];
 const ORDER_PATH: [&str; 4] = ["ldml", "layout", "orientation", "characterOrder"];
 
-/// A malformed document yields what was read before the error; direction is `ltr` unless `characterOrder` says `right-to-left` (LdmlDataMapper.cs:398, 732).
+/// A malformed document yields what was read before the error; direction is `ltr` unless `characterOrder` says `right-to-left` (LdmlDataMapper.cs:398, 731).
 pub(crate) fn from_ldml(tag: &str, ldml: &str) -> WritingSystem {
     let mut direction = Direction::Ltr;
     let mut first_font: Option<String> = None;

@@ -44,7 +44,7 @@ pub enum Direction {
 #[serde(rename_all = "camelCase")]
 pub struct WritingSystem {
     pub tag: String,
-    /// `RightToLeftScript`: `rtl` only for `characterOrder` `right-to-left`, else `ltr` (LdmlDataMapper.cs:732).
+    /// `RightToLeftScript`: `rtl` only for `characterOrder` `right-to-left`, else `ltr` (LdmlDataMapper.cs:731).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<Direction>,
     /// `DefaultFont` (WritingSystemDefinition.cs:1008-1014): the first font with the Default role, else the first font.
