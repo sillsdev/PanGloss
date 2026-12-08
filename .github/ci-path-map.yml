@@ -41,7 +41,6 @@ rules:
     why: workflows with their own triggers that rust-ci never calls; no crate test reads .github (grep rust/crates); the lint job's actionlint step validates them, and nightly.yml is exercised by the nightly run (dispatch it from the branch when its logic changes)
     paths:
       - .github/workflows/gf-ci.yml
-      - .github/workflows/macos-smoke.yml
       - .github/workflows/coverage.yml
       - .github/workflows/cache-warm.yml
       - .github/workflows/nightly.yml

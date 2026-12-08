@@ -3,6 +3,8 @@ name: Release
 # Pushing an annotated vX.Y.Z tag from main is the release action. The tag commit already contains
 # the stamped workspace version and lockfile; this workflow verifies both before running gates.
 # workflow_dispatch is a rehearsal for an explicit ref and version and never publishes.
+# A rehearsal with assets_only builds, smoke-tests and inventories every platform asset on any pushed
+# branch (no origin/main ancestry, gates or Windows gate) and never publishes; use it to try a workflow change.
 # Prereleases are unsupported: only numeric vX.Y.Z tags trigger this workflow.
 #
 # The conformance gate is conformance: all-synthetic fixtures diffed against committed
@@ -26,6 +28,11 @@ on:
         required: true
         default: main
         type: string
+      assets_only:
+        description: 'Build, smoke-test and verify every asset only: skip the gates and the origin/main ancestry check; never publishes'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -143,6 +150,7 @@ jobs:
   gates:
     name: gates
     needs: resolve
+    if: ${{ !inputs.assets_only }}
     uses: ./.github/workflows/rust-gates.yml
     permissions:
       actions: read
@@ -168,6 +176,7 @@ jobs:
   windows-check:
     name: Windows gate on the queue run
     needs: [resolve, gates]
+    if: ${{ !inputs.assets_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -214,7 +223,8 @@ jobs:
     needs: [resolve, gates, windows-check, windows]
     # A skipped windows job (the queue already proved Windows) must not skip the build; a failed one does.
     # Explicit, so fail-closed does not rest on failure() reading ancestor jobs: Windows must be proven or provably skipped.
-    if: ${{ !failure() && !cancelled() && needs.windows-check.result == 'success' && (needs.windows.result == 'success' || needs.windows.result == 'skipped') }}
+    # An assets_only rehearsal skips gates, windows-check and windows on purpose and builds anyway.
+    if: ${{ !failure() && !cancelled() && (inputs.assets_only || (needs.windows-check.result == 'success' && (needs.windows.result == 'success' || needs.windows.result == 'skipped'))) }}
     strategy:
       fail-fast: false
       matrix:
@@ -229,6 +239,21 @@ jobs:
             binary: pangloss
             asset: pangloss-linux-x64
             artifact: pangloss-linux-x64
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            binary: pangloss
+            asset: pangloss-linux-arm64
+            artifact: pangloss-linux-arm64
+          - runner: macos-14
+            target: aarch64-apple-darwin
+            binary: pangloss
+            asset: pangloss-osx-arm64
+            artifact: pangloss-osx-arm64
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            binary: pangloss
+            asset: pangloss-osx-x64
+            artifact: pangloss-osx-x64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
@@ -272,10 +297,15 @@ jobs:
             Write-Host "::error::expected 'pangloss $env:RELEASE_VERSION', got '$actual' (exit $LASTEXITCODE)"
             exit 1
           }
+          $parse = ((& $smokeBinary parse conformance-staging/edge-cases/adjacent-nullable-copies/grammar.xml ttp) -join "`n").TrimEnd([char[]](13, 10))
+          if ($LASTEXITCODE -ne 0 -or $parse -cne "ttp`tROOT+SUFFIX|ttp") {
+            Write-Host "::error::tiny parse gave '$parse' (exit $LASTEXITCODE)"
+            exit 1
+          }
           Write-Host "smoke passed: $actual ($env:TARGET)"
 
-      - name: Smoke-test the Linux binary
-        if: runner.os == 'Linux'
+      - name: Smoke-test the Linux or macOS binary
+        if: runner.os != 'Windows'
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
@@ -294,6 +324,11 @@ jobs:
           expected="pangloss $RELEASE_VERSION"
           if [[ "$actual" != "$expected" ]]; then
             echo "::error::expected '$expected', got '$actual'"
+            exit 1
+          fi
+          parse="$("$smoke_binary" parse conformance-staging/edge-cases/adjacent-nullable-copies/grammar.xml ttp)"
+          if [[ "$parse" != $'ttp\tROOT+SUFFIX|ttp' ]]; then
+            echo "::error::tiny parse gave '$parse'"
             exit 1
           fi
           echo "smoke passed: $actual ($TARGET)"
@@ -315,8 +350,8 @@ jobs:
           Copy-Item -LiteralPath $asset -Destination (Join-Path $dist 'pangloss.exe')
           Copy-Item -LiteralPath $checksum -Destination (Join-Path $dist 'pangloss.exe.sha256')
 
-      - name: Stage Linux assets
-        if: runner.os == 'Linux'
+      - name: Stage Linux and macOS assets
+        if: runner.os != 'Windows'
         shell: bash
         env:
           ASSET_NAME: ${{ matrix.asset }}
@@ -325,7 +360,8 @@ jobs:
           dist="$RUNNER_TEMP/release-assets"
           mkdir -p "$dist"
           cp "$RUNNER_TEMP/pangloss-smoke" "$dist/$ASSET_NAME"
-          sha256sum "$dist/$ASSET_NAME" | awk '{print $1}' > "$dist/$ASSET_NAME.sha256"
+          # macOS has no sha256sum; shasum -a 256 prints the same digest.
+          shasum -a 256 "$dist/$ASSET_NAME" | awk '{print $1}' > "$dist/$ASSET_NAME.sha256"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -339,7 +375,7 @@ jobs:
     needs: [resolve, gates, build]
     # build is downstream of the possibly skipped windows job; without a status function GitHub
     # propagates that skip to publish and the run reports success with nothing published.
-    if: ${{ !failure() && !cancelled() && needs.resolve.result == 'success' && needs.gates.result == 'success' && needs.build.result == 'success' }}
+    if: ${{ !failure() && !cancelled() && needs.resolve.result == 'success' && (inputs.assets_only || needs.gates.result == 'success') && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -357,7 +393,7 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Verify all eight local release files and notes
+      - name: Verify all local release files and notes
         shell: bash
         env:
           RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
@@ -371,6 +407,9 @@ jobs:
           expected_files=(
             pangloss-win-x64.exe pangloss-win-x64.exe.sha256
             pangloss-linux-x64 pangloss-linux-x64.sha256
+            pangloss-linux-arm64 pangloss-linux-arm64.sha256
+            pangloss-osx-arm64 pangloss-osx-arm64.sha256
+            pangloss-osx-x64 pangloss-osx-x64.sha256
             pangloss.exe pangloss.exe.sha256
             THIRD_PARTY_NOTICES.md THIRD_PARTY_NOTICES.md.sha256
           )
@@ -382,7 +421,7 @@ jobs:
             exit 1
           fi
 
-          for asset in pangloss-win-x64.exe pangloss-linux-x64 pangloss.exe THIRD_PARTY_NOTICES.md; do
+          for asset in pangloss-win-x64.exe pangloss-linux-x64 pangloss-linux-arm64 pangloss-osx-arm64 pangloss-osx-x64 pangloss.exe THIRD_PARTY_NOTICES.md; do
             actual_hash="$(sha256sum "release-assets/$asset" | cut -d ' ' -f 1)"
             recorded_hash="$(cat "release-assets/$asset.sha256")"
             if [[ ! "$recorded_hash" =~ ^[0-9a-f]{64}$ || "$recorded_hash" != "$actual_hash" ]]; then
@@ -409,7 +448,7 @@ jobs:
 
           cat >> release-notes.md <<'EOF'
 
-          Coverage: Rust CI (fmt, clippy, comment hygiene, rustdoc, cargo test), release gates (WordMaker parity, conformance: all-synthetic fixtures diffed against committed ground truth), and smoke-checked Windows x64 and Linux x64 builds. Releases ship Windows and Linux executables only; macOS builds still run but are not published.
+          Coverage: Rust CI (fmt, clippy, comment hygiene, rustdoc, cargo test), release gates (WordMaker parity, conformance: all-synthetic fixtures diffed against committed ground truth), and smoke-checked Windows x64, Linux x64, Linux arm64, macOS arm64 and macOS x64 builds.
 
           Real-language corpora (Sena, Amharic, Aweti, Indonesian) are gitignored local files and are deliberately absent from release gates.
           EOF
@@ -451,6 +490,9 @@ jobs:
           expected = {
               "pangloss-win-x64.exe", "pangloss-win-x64.exe.sha256",
               "pangloss-linux-x64", "pangloss-linux-x64.sha256",
+              "pangloss-linux-arm64", "pangloss-linux-arm64.sha256",
+              "pangloss-osx-arm64", "pangloss-osx-arm64.sha256",
+              "pangloss-osx-x64", "pangloss-osx-x64.sha256",
               "pangloss.exe", "pangloss.exe.sha256",
               "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md.sha256",
           }
