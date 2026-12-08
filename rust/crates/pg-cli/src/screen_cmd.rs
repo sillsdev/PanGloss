@@ -225,11 +225,11 @@ impl Tally {
 }
 
 /// What answers a wordform: the built screen, or the reason every wordform is undecided.
-enum Answerer<'a, 'l> {
+enum Answerer<'a> {
     Screen {
         grammar: &'a Grammar,
         analyzer: &'a CascadeAnalyzer,
-        screen: Box<Screen<'l>>,
+        screen: Box<Screen>,
     },
     Refused(String),
 }
@@ -245,7 +245,7 @@ enum Tokenized {
     NoLayers,
 }
 
-impl Answerer<'_, '_> {
+impl Answerer<'_> {
     fn tokenize(&self, wordform: &str) -> Option<Tokenized> {
         let Answerer::Screen {
             grammar, analyzer, ..
@@ -298,7 +298,7 @@ impl Answerer<'_, '_> {
 fn run_queries(
     specs: &[QuerySpec],
     resolved: Vec<ResolvedQuery>,
-    answerer: &mut Answerer<'_, '_>,
+    answerer: &mut Answerer<'_>,
     built: Option<(&CascadeAnalyzer, &ScreenLayers<'_>)>,
     entries: &[Entry],
     reasons: &mut Reasons,
@@ -443,7 +443,7 @@ fn run_queries(
                 };
                 let mut answers: Vec<Option<QueryAnswer>> = vec![None; tokenized.len()];
                 let (mut run_seconds, mut carriers) = (0.0, 0);
-                let mut sum = (0usize, 0usize, 0u64);
+                let mut sum = (0u64, 0u64, 0u64);
                 let mut pass_counts = Vec::new();
                 for (layers, mark) in &passes {
                     let counts = with_query_screen(layers, mark, QueryCaps::default(), |screen| {
@@ -469,9 +469,9 @@ fn run_queries(
                         let stats = screen.stats();
                         run_seconds += run_started.elapsed().as_secs_f64();
                         carriers += screen.carriers();
-                        sum.0 += stats.dstates;
-                        sum.1 += stats.tuples;
-                        sum.2 += stats.bytes;
+                        sum.0 += stats.preimages;
+                        sum.1 += stats.cycle_skips;
+                        sum.2 += stats.table_bytes;
                         counts
                     });
                     pass_counts.push(counts);
@@ -777,9 +777,9 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
         "budgets": {
             "build": {"bytes": build_bytes, "steps": build_steps},
             "screen": {
-                "maxDstates": caps.max_dstates,
-                "maxTuples": caps.max_tuples,
+                "maxStates": caps.max_states,
                 "maxBytes": caps.max_bytes,
+                "maxSteps": caps.max_steps,
             },
         },
         "build": build_json(&refusal),
@@ -808,11 +808,11 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
         "undecidedByReason": reasons,
         "undecidedTokensByReason": reason_tokens,
         "screen": stats.map(|s| json!({
-            "dstates": s.dstates,
-            "tuples": s.tuples,
-            "bytes": s.bytes,
-            "flushes": s.flushes,
-            "prunedTuples": s.pruned_tuples,
+            "tableBytes": s.table_bytes,
+            "preimages": s.preimages,
+            "cycleSkips": s.cycle_skips,
+            "peakStates": s.peak_states,
+            "steps": s.steps,
         })),
     });
     if let (Some(queries), Some(object)) = (queries_summary, body.as_object_mut()) {

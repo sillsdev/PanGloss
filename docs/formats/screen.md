@@ -33,7 +33,7 @@ rejects it; the row carries `reason: "shape.invalid"` and the summary counts the
 `undecided` row per wordform and never `no`. Reason codes follow ADR 0017: `construct.<name>` for a
 construct the cascade has no layer for (for example `construct.phonology-rules`) and `budget.<name>`
 for a spent budget (for example `budget.construction`). The screen engine's own reasons pass through
-unchanged (`ScreenReason::code` in `pg-foma-runtime`, for example `construct.unknown-character` for a character outside the cascade alphabet and `budget.screen-states` for the DFA state cap). A grammar whose `GuessRoots` setting is on is reported like a refused build (`build.status` `refused`, `build.reason` `construct.guess-roots`) and answers `undecided` with `construct.guess-roots` for every wordform, counted in `undecidedByReason`, never `no`: HermitCrab then parses roots the lexicon lacks, which the cascade cannot model. `--guess=false` (the flag `batch` has) overrides the project's setting and screens such a grammar: a `no` is then relative to guessing off, which is what the summary's `guessRoots` records (`effective`, and `source` `flag` or `project`); `--guess` or no flag with a guessing project keeps the refusal. Reasons only grow.
+unchanged (`ScreenReason::code` in `pg-foma-runtime`, for example `construct.unknown-character` for a character outside the cascade alphabet and `budget.screen-states` for the cap on the states of one pre-image automaton). A grammar whose `GuessRoots` setting is on is reported like a refused build (`build.status` `refused`, `build.reason` `construct.guess-roots`) and answers `undecided` with `construct.guess-roots` for every wordform, counted in `undecidedByReason`, never `no`: HermitCrab then parses roots the lexicon lacks, which the cascade cannot model. `--guess=false` (the flag `batch` has) overrides the project's setting and screens such a grammar: a `no` is then relative to guessing off, which is what the summary's `guessRoots` records (`effective`, and `source` `flag` or `project`); `--guess` or no flag with a guessing project keeps the refusal.
 
 ## Summary: `pangloss.screen` version 1 (JSON)
 
@@ -44,7 +44,7 @@ goes to stderr.
 - `grammar.fingerprint`: `sha256:` of the grammar file's bytes.
 - `morphemes`: `none`.
 - `guessRoots`: `effective` (bool, the `GuessRoots` setting the answers are relative to) and `source` (`flag` for `--guess[=bool]`, `project` otherwise).
-- `budgets`: `build.{bytes,steps}` and `screen.{maxDstates,maxTuples,maxBytes}`.
+- `budgets`: `build.{bytes,steps}` and `screen.{maxStates,maxBytes,maxSteps}`, each per wordform: the most states of one pre-image, the bytes of the layer tables plus the automata kept to find a repeated layer block, and the arc visits.
 - `build`: `status` `built` or `refused`; a refusal carries `reason` and `detail`.
 - `grammarWarnings`: `count`, at most 20 `listed`, `truncated`.
 - `loadSeconds`, `buildSeconds`, `runSeconds`.
@@ -52,7 +52,7 @@ goes to stderr.
 - `counts` and `tokenCounts`: `yes`, `no`, `undecided` by row and weighted by `count` (`total` too).
 - `noByReason`, `noTokensByReason`: `shape.invalid` counts.
 - `undecidedByReason`, `undecidedTokensByReason`: per reason code.
-- `screen`: the lazy tables' `dstates`, `tuples`, `bytes`, `flushes`, `prunedTuples`; null when refused.
+- `screen`: `tableBytes` (the layer tables, read once), `preimages`, `cycleSkips` (layer blocks cut short by a repeated automaton), `peakStates`, `steps`; null when refused.
 
 ## Flags and errors
 
@@ -61,8 +61,12 @@ written; it is never ignored. A failure is also a `pangloss.error` document (`co
 `not_implemented`, `output_unwritable`, `internal`; exit codes are the shared table in
 [error.md](error.md). The rows are bounded by the input: one per line.
 
-Run one thread, one screen: the DFA tables are memoised for the life of the run, so the cost per
-wordform falls as the list grows.
+Run one thread, one screen. Each wordform is screened on its own, backward from the surface word:
+the pre-image of every layer, bottom to top, each reduced by a bisimulation quotient, so the cost
+of a wordform does not depend on the words before it. Within one wordform the copies of an unordered
+stratum (identical adjacent layers) stop at the first automaton that repeats; what was kept is dropped
+when the wordform ends. A state, byte or step cap makes the wordform `undecided` (`budget.screen-states`,
+`budget.screen-bytes`, `budget.screen-steps`), never `no`.
 
 ## Queries: `--query queries.json`
 
@@ -270,8 +274,8 @@ The summary gains `queries`, an object keyed by query name (names are unique): e
 `expands` (`roots`, `rules`, `phonRules`, `layers`: what the query marked), `members` (one `{kind, id, status, code?, matched}` per
 object, `matched` counting the entries and rules the id resolved to), `counts` and `tokenCounts`, `undecidedByReason`,
 `carrierLayers` (layers holding the query's arcs), `buildSeconds`, `runSeconds` and the marked screen's `screen`
-table counters. One query holds at most 16 carrier screens (more is `undecided`, `budget.query-carriers`) whose tables share one 1 GiB
-budget; a screen over its share answers `undecided` with `budget.screen-bytes`. The summary also gains `queriesRefused`
+table counters. One query holds at most 16 carrier screens (more is `undecided`, `budget.query-carriers`) whose per-wordform byte caps share one 1 GiB
+budget; a screen over its share answers `undecided` with `budget.screen-bytes`. A query's `screen` counters are `preimages`, `cycleSkips` and `tableBytes`. The summary also gains `queriesRefused`
 (count) and `wholeCorpus` (true when any query is refused or the grammar build is refused).
 
 File-level faults stay `bad_request`, raised before anything is written: bad JSON, wrong schema or version, an unknown field, a

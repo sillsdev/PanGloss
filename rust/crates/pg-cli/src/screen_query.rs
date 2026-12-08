@@ -57,7 +57,7 @@ pub(crate) struct QueryRun {
     pub(crate) build_seconds: f64,
     pub(crate) run_seconds: f64,
     pub(crate) carriers: usize,
-    pub(crate) stats: Option<(usize, usize, u64)>,
+    pub(crate) stats: Option<(u64, u64, u64)>,
     /// What the environment gate did for this query (#839), when the query was an environment query.
     pub(crate) env_gate: Option<Value>,
     /// How a compound-rule query used the head restriction (#832).
@@ -336,8 +336,8 @@ pub(crate) fn summary_json(runs: &[QueryRun], reasons: &Reasons, counts: &[u64])
                 "carrierLayers": run.carriers,
                 "buildSeconds": run.build_seconds,
                 "runSeconds": run.run_seconds,
-                "screen": run.stats.map(|(dstates, tuples, bytes)| json!({
-                    "dstates": dstates, "tuples": tuples, "bytes": bytes,
+                "screen": run.stats.map(|(preimages, cycle_skips, table_bytes)| json!({
+                    "preimages": preimages, "cycleSkips": cycle_skips, "tableBytes": table_bytes,
                 })),
             });
             if let (Some(code), Some(map)) = (run.refusal, object.as_object_mut()) {

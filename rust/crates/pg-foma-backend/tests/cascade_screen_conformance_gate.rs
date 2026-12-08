@@ -106,11 +106,7 @@ fn tokens_of(analyzer: &CascadeAnalyzer, word: &str) -> Option<Vec<u32>> {
 enum Engine {
     Refused(String),
     /// Analyzer, screen over reduced layers (the answer), screen over raw layers (the differential).
-    Screen(
-        &'static CascadeAnalyzer,
-        Box<Screen<'static>>,
-        Box<Screen<'static>>,
-    ),
+    Screen(&'static CascadeAnalyzer, Box<Screen>, Box<Screen>),
 }
 
 fn engine(
@@ -152,10 +148,6 @@ fn engine(
         Err(BuildError::Accounting(_)) => Engine::Refused("construct.unaccounted".into()),
     }
 }
-
-/// Words the reduced screen decides while the raw screen runs out of product budget, exactly counted per grammar.
-const ALLOWED_RAW_BUDGET_ONLY: [(&str, u64); 1] =
-    [("machine:edge-cases/truncate-morphotactic-copy-u", 13)];
 
 #[test]
 fn the_screen_loses_no_conformance_reading() {
@@ -315,13 +307,9 @@ fn the_screen_loses_no_conformance_reading() {
         "expected words went undecided for a screen-level reason: {:?}",
         total.screen_level_on_expected
     );
-    assert_eq!(
-        raw_budget_only,
-        ALLOWED_RAW_BUDGET_ONLY
-            .iter()
-            .map(|(label, n)| (label.to_string(), *n))
-            .collect::<BTreeMap<_, _>>(),
-        "the words only the raw screen leaves undecided must be exactly the allowed ones"
+    assert!(
+        raw_budget_only.is_empty(),
+        "the reduced screen decides words the raw screen cannot: {raw_budget_only:?}"
     );
     assert_eq!(
         differences, 0,

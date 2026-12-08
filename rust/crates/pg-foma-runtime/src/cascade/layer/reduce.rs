@@ -27,23 +27,15 @@
 //! [`ReduceCaps::max_work`]; past that, or when the quotient removes no state, to the raw layer.
 //! Every rung accepts the same pair strings.
 //!
-//! # Composed runs
 //!
-//! [`ScreenLayers::build`] then composes each maximal run of adjacent determinised layers that
-//! write no tags into one layer, left to right, and reduces after every step. The screen reads the
-//! relation of the whole stack, so replacing a run by its composition changes no answer, and the
-//! many two-state layers of a grammar stop multiplying into the tuple width. Epsilon moves are
-//! sequenced by a one-bit filter (Mohri, Pereira and Riley 2002): between two matched moves every
-//! move of the first layer that writes nothing precedes every move of the second that reads
-//! nothing. A step past a compose cap ([`ReduceCaps::max_compose_states`] and its siblings) ends
-//! the run, the layers composed so far are kept and the layer that did not fit starts the next
-//! run. Zero caps compose nothing. Tagged layers stay apart because the analysis probe reads their
-//! tags; layers with edit arcs and raw layers stay apart too.
+//! Each layer is reduced on its own and the stack keeps one reduced layer per source layer.
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
-mod compose;
+mod nfa;
+
+pub(crate) use nfa::{ReduceStop, TokenNfa};
 
 use super::{Arc, Input, Layer, LayerScratch, NfaLayer, StateId, Tag, Token};
 
@@ -71,12 +63,6 @@ pub struct ReduceCaps {
     pub max_work: u64,
     /// Subset construction work: members stored in subsets plus member arcs scanned, summed.
     pub max_subset_work: u64,
-    /// States of a composed layer before it is reduced. Zero turns composition off.
-    pub max_compose_states: usize,
-    /// Pair arcs of a composed layer before it is reduced.
-    pub max_compose_arcs: usize,
-    /// Composition work: arcs of the first operand scanned plus matching arcs of the second.
-    pub max_compose_work: u64,
 }
 
 impl Default for ReduceCaps {
@@ -86,9 +72,6 @@ impl Default for ReduceCaps {
             max_arcs: 20_000_000,
             max_work: 400_000_000,
             max_subset_work: 100_000_000,
-            max_compose_states: 50_000,
-            max_compose_arcs: 500_000,
-            max_compose_work: 50_000_000,
         }
     }
 }
@@ -118,14 +101,10 @@ pub(crate) enum ReduceMutation {
     DropEpsilonInput,
     /// The quotient layer reads a block id as a raw state id when it asks whether a state is final.
     QuotientFinalFromBlockId,
-    /// A composed layer is final when its first operand is, not when both are.
-    ComposeFinalsFromFirstOnly,
-    /// The first operand's moves that write nothing are dropped from a composition.
-    ComposeSkipsEpsilonOutput,
-    /// A second-operand move that reads nothing is forbidden after a first-operand move that writes nothing.
-    ComposeBlocksEpsilonInputAfterEpsilonOutput,
-    /// A layer that writes tags may join a composed run.
-    ComposeAdmitsTaggedLayer,
+    /// Epsilon removal on a token NFA forgets that a state reaching a final by epsilon is final.
+    NfaEpsRemovalLosesFinal,
+    /// The quotient of a token NFA starts from one block, so final and non-final states merge.
+    NfaQuotientIgnoresFinals,
 }
 
 type Mutation = Option<ReduceMutation>;
@@ -242,23 +221,17 @@ impl ReducedLayer<'_> {
     }
 }
 
-/// The layers of one grammar, reduced once, for the screen to borrow through [`ScreenLayers::refs`].
+/// The layers of one grammar, one reduced layer per source layer, for the screen to borrow through
+/// [`ScreenLayers::refs`].
 #[derive(Debug)]
 pub struct ScreenLayers<'l> {
     layers: Vec<ReducedLayer<'l>>,
-    /// Source layer ranges (first, last) that were composed into one layer, in layer order.
-    composed: Vec<(usize, usize)>,
 }
 
 impl<'l> ScreenLayers<'l> {
-    /// Reduce every layer, then compose each maximal run of adjacent untagged layers into one.
-    pub fn build(layers: &'l [NfaLayer], caps: ReduceCaps) -> Self {
-        Self::build_with(layers, caps, None, true)
-    }
-
-    /// Reduce every layer and compose nothing: one reduced layer per source layer.
+    /// Reduce every layer on its own.
     pub fn build_per_layer(layers: &'l [NfaLayer], caps: ReduceCaps) -> Self {
-        Self::build_with(layers, caps, None, false)
+        Self::build_with(layers, caps, None)
     }
 
     #[cfg(test)]
@@ -267,105 +240,20 @@ impl<'l> ScreenLayers<'l> {
         caps: ReduceCaps,
         mutation: Mutation,
     ) -> Self {
-        Self::build_with(layers, caps, mutation, false)
+        Self::build_with(layers, caps, mutation)
     }
 
-    #[cfg(test)]
-    pub(crate) fn build_composed_mutated(
-        layers: &'l [NfaLayer],
-        caps: ReduceCaps,
-        mutation: Mutation,
-    ) -> Self {
-        Self::build_with(layers, caps, mutation, true)
-    }
-
-    fn build_with(
-        layers: &'l [NfaLayer],
-        caps: ReduceCaps,
-        mutation: Mutation,
-        compose: bool,
-    ) -> Self {
-        let (reduced, mut rejected): (Vec<ReducedLayer<'l>>, Vec<Option<TableLayer>>) = layers
-            .iter()
-            .map(|l| l.reduced_keeping_rejected(caps, mutation))
-            .unzip();
-        if !compose {
-            return ScreenLayers {
-                layers: reduced,
-                composed: Vec::new(),
-            };
-        }
-        let admit_tagged = mutated(mutation, ReduceMutation::ComposeAdmitsTaggedLayer);
-        // A layer the size allowance refused may join a run; one that hit a cap has no table.
-        let extra: Vec<Option<TableLayer>> = layers
-            .iter()
-            .zip(rejected.iter_mut())
-            .map(|(n, t)| {
-                if n.has_edits || (!admit_tagged && n.writes_tags()) {
-                    None
-                } else {
-                    t.take()
-                }
-            })
-            .collect();
-        let table = |i: usize, slots: &[Option<ReducedLayer<'l>>]| -> bool {
-            matches!(slots[i], Some(ReducedLayer::Minimal(_))) || extra[i].is_some()
-        };
-        let mut slots: Vec<Option<ReducedLayer<'l>>> = reduced.into_iter().map(Some).collect();
-        let eligible: Vec<bool> = (0..slots.len())
-            .map(|i| {
-                let tagged = !admit_tagged && layers[i].writes_tags();
-                !tagged && !layers[i].has_edits && table(i, &slots)
-            })
-            .collect();
-        let tbl = |i: usize, slots: &[Option<ReducedLayer<'l>>]| -> Option<TableLayer> {
-            match &slots[i] {
-                Some(ReducedLayer::Minimal(t)) => Some(t.clone()),
-                _ => extra[i].clone(),
-            }
-        };
-        let mut out = Vec::with_capacity(slots.len());
-        let mut composed = Vec::new();
-        let mut i = 0;
-        while i < slots.len() {
-            let mut acc: Option<TableLayer> = None;
-            let mut end = i;
-            while eligible[i] && end + 1 < slots.len() && eligible[end + 1] {
-                let next = match (&acc, tbl(end + 1, &slots)) {
-                    (Some(a), Some(b)) => a.compose(&b, caps, mutation),
-                    (None, Some(b)) => tbl(i, &slots).and_then(|a| a.compose(&b, caps, mutation)),
-                    _ => None,
-                };
-                match next {
-                    Some(t) => {
-                        acc = Some(t);
-                        end += 1;
-                    }
-                    None => break,
-                }
-            }
-            match acc {
-                Some(t) => {
-                    out.push(ReducedLayer::Minimal(t));
-                    composed.push((i, end));
-                }
-                None => out.extend(slots[i].take()),
-            }
-            i = end + 1;
-        }
+    fn build_with(layers: &'l [NfaLayer], caps: ReduceCaps, mutation: Mutation) -> Self {
         ScreenLayers {
-            layers: out,
-            composed,
+            layers: layers
+                .iter()
+                .map(|l| l.reduced_with(caps, mutation))
+                .collect(),
         }
     }
 
     pub fn layers(&self) -> &[ReducedLayer<'l>] {
         &self.layers
-    }
-
-    /// The (first, last) source layer of every composed run, in layer order.
-    pub fn composed_runs(&self) -> &[(usize, usize)] {
-        &self.composed
     }
 
     pub fn refs(&self) -> Vec<&dyn Layer> {
@@ -385,36 +273,20 @@ impl NfaLayer {
     }
 
     fn reduced_with(&self, caps: ReduceCaps, mutation: Mutation) -> ReducedLayer<'_> {
-        self.reduced_keeping_rejected(caps, mutation).0
-    }
-
-    /// [`Self::reduced_with`], plus the minimal table when the size allowance (not a cap) refused it.
-    fn reduced_keeping_rejected(
-        &self,
-        caps: ReduceCaps,
-        mutation: Mutation,
-    ) -> (ReducedLayer<'_>, Option<TableLayer>) {
         if self.has_edits {
-            return (ReducedLayer::Raw(self), None);
+            return ReducedLayer::Raw(self);
         }
-        let mut rejected = None;
         if let Some(t) = self.minimal(caps, mutation) {
             if t.state_count() <= minimal_state_allowance(self.state_count()) {
-                return (ReducedLayer::Minimal(t), None);
+                return ReducedLayer::Minimal(t);
             }
-            rejected = Some(t);
         }
         if let Some(q) = self.quotient(caps, mutation) {
             if q.state_count() < self.state_count() {
-                return (ReducedLayer::Quotient(q), rejected);
+                return ReducedLayer::Quotient(q);
             }
         }
-        (ReducedLayer::Raw(self), rejected)
-    }
-
-    /// True when some arc writes a tag.
-    fn writes_tags(&self) -> bool {
-        self.arcs.iter().any(|a| !a.tags.is_empty())
+        ReducedLayer::Raw(self)
     }
 
     /// Sorted, deduplicated pair arcs of state `i`; `None` on an unmapped image (it would read as epsilon).
@@ -611,14 +483,19 @@ fn live_states(arcs: &[Vec<Pair>], finals: &[bool]) -> Vec<bool> {
     live
 }
 
-/// Moore refinement of the live states: block ids and their count, in at most `max_rounds` rounds.
-fn refine(
-    arcs: &[Vec<Pair>],
+/// Moore refinement of the live states: block ids (`u32::MAX` for a dead state) and their count,
+/// in at most `max_rounds` rounds. `push_arcs(q, out)` appends the `(symbol, target)` arcs of state
+/// `q`; block ids are ranks of the sorted signatures, so isomorphic automata get identical ids.
+pub(super) fn refine<F: Fn(usize, &mut Vec<(u64, u32)>)>(
+    n: usize,
+    push_arcs: F,
     finals: &[bool],
     live: &[bool],
     max_rounds: usize,
+    work: &mut u64,
 ) -> (Vec<u32>, usize) {
-    let n = arcs.len();
+    let states: Vec<u32> = (0..n as u32).filter(|&q| live[q as usize]).collect();
+    let m = states.len();
     let mut block: Vec<u32> = (0..n)
         .map(|q| {
             if live[q] {
@@ -629,37 +506,60 @@ fn refine(
         })
         .collect();
     // the initial blocks, counted: a guess of two stops a refinement that splits a single block
-    let mut count = block
-        .iter()
-        .filter(|&&b| b != u32::MAX)
-        .collect::<std::collections::BTreeSet<_>>()
-        .len();
+    let mut count = usize::from(states.iter().any(|&q| !finals[q as usize]))
+        + usize::from(states.iter().any(|&q| finals[q as usize]));
     let mut rounds = 0usize;
+    let mut arcs: Vec<(u64, u32)> = Vec::new();
+    let mut buf: Vec<(u64, u32)> = Vec::new();
+    let mut span: Vec<(u32, u32)> = vec![(0, 0); m];
+    let mut sorted: Vec<u32> = Vec::new();
     loop {
-        let mut ids: HashMap<(u32, Vec<Pair>), u32> = HashMap::new();
-        let mut next = vec![u32::MAX; n];
-        for q in 0..n {
-            if !live[q] {
-                continue;
+        buf.clear();
+        for (i, &q) in states.iter().enumerate() {
+            arcs.clear();
+            push_arcs(q as usize, &mut arcs);
+            *work += arcs.len() as u64 + 1;
+            let s = buf.len();
+            buf.extend(
+                arcs.iter()
+                    .filter(|&&(_, t)| live[t as usize])
+                    .map(|&(x, t)| (x, block[t as usize])),
+            );
+            buf[s..].sort_unstable();
+            let mut w = s;
+            for r in s..buf.len() {
+                if r == s || buf[r] != buf[w - 1] {
+                    buf[w] = buf[r];
+                    w += 1;
+                }
             }
-            let sig: Vec<Pair> = arcs[q]
-                .iter()
-                .filter(|&&(_, _, t)| live[t as usize])
-                .map(|&(a, b, t)| (a, b, block[t as usize]))
-                .collect();
-            let fresh = ids.len() as u32;
-            next[q] = *ids.entry((block[q], sig)).or_insert(fresh);
+            buf.truncate(w);
+            span[i] = (s as u32, w as u32);
         }
-        let c = ids.len();
+        sorted.clear();
+        sorted.extend(0..m as u32);
+        let sig = |i: u32| &buf[span[i as usize].0 as usize..span[i as usize].1 as usize];
+        let blk = |i: u32| block[states[i as usize] as usize];
+        sorted.sort_unstable_by(|&x, &y| blk(x).cmp(&blk(y)).then_with(|| sig(x).cmp(sig(y))));
+        let mut next = vec![u32::MAX; n];
+        let mut distinct = 0u32;
+        for i in 0..m {
+            if i > 0 {
+                let (p, q) = (sorted[i - 1], sorted[i]);
+                if blk(p) != blk(q) || sig(p) != sig(q) {
+                    distinct += 1;
+                }
+            }
+            next[states[sorted[i] as usize] as usize] = distinct;
+        }
+        let c = if m == 0 { 0 } else { distinct as usize + 1 };
         block = next;
         rounds += 1;
         if c == count || rounds >= max_rounds {
-            count = c;
-            break;
+            return (block, c);
         }
         count = c;
     }
-    (block, count)
 }
 
 /// Determinise a pair automaton, trim it and merge states with the same future. `None` past a cap.
@@ -732,7 +632,14 @@ fn minimise_pairs(
         return Some(TableLayer::new(universe, 0, vec![false], vec![Vec::new()]));
     }
     let (block, nblocks) = refine(
-        &arcs,
+        n,
+        |q, out| {
+            out.extend(
+                arcs[q]
+                    .iter()
+                    .map(|&(a, b, t)| ((u64::from(a) << 32) | u64::from(b), t)),
+            )
+        },
         &finals,
         &live,
         if mutated(mutation, ReduceMutation::StopRefinementEarly) {
@@ -740,6 +647,7 @@ fn minimise_pairs(
         } else {
             usize::MAX
         },
+        &mut 0,
     );
     let mut m_arcs: Vec<Vec<Pair>> = vec![Vec::new(); nblocks];
     let mut m_fin = vec![false; nblocks];
