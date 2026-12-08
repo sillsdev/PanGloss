@@ -44,12 +44,20 @@ use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use super::layer::{Layer, LayerScratch, ReduceMutation, ReduceStop, Token, TokenNfa};
 
 #[cfg(test)]
+mod cap_tests;
+#[cfg(test)]
 mod tests;
 
 const EPS: u32 = u32::MAX;
 
 /// Most cells of the dense node index of one pre-image.
 const DENSE_LIMIT: usize = 1 << 22;
+
+/// Accounted bytes of one visited pair of a hash set or map.
+const PAIR_BYTES: u64 = 24;
+
+/// Accounted bytes of one pre-image node apart from its entries: the pair, two row headers and a final flag.
+const NODE_BYTES: u64 = 8 + 48 + 1;
 
 /// The longest run of layers tried as one repeating unit.
 const MAX_UNIT: usize = 4;
@@ -162,7 +170,8 @@ struct Table {
 }
 
 impl Table {
-    fn read(layer: &dyn Layer) -> Table {
+    /// `Err` once this one table passes `budget` accounted bytes, before the rest of it is built.
+    fn read(layer: &dyn Layer, budget: u64) -> Result<Table, ScreenReason> {
         let uni = layer.universe();
         let mut scratch = LayerScratch::default();
         let mut ids: FxHashMap<u32, u32> = FxHashMap::default();
@@ -177,16 +186,23 @@ impl Table {
             by_out: Vec::new(),
         };
         let mut i = 0;
+        let mut kept = 0u64;
         while i < order.len() {
             let s = order[i];
             i += 1;
             let mut raw: Vec<(u32, Option<u32>, u32)> = Vec::new();
+            let room = budget.saturating_sub(kept);
+            let mut over = false;
             for input in std::iter::once(None).chain((0..uni).map(Some)) {
                 layer.arcs_from(&mut scratch, s, input, &mut |a| {
-                    if a.edits == 0 {
+                    if a.edits == 0 && !over {
                         raw.push((input.unwrap_or(EPS), a.output, a.to));
+                        over = raw.len() as u64 * 12 > room;
                     }
                 });
+                if over {
+                    return Err(ScreenReason::ByteCap);
+                }
             }
             let mut eps = Vec::new();
             let mut outs = Vec::new();
@@ -206,10 +222,14 @@ impl Table {
             outs.sort_unstable();
             outs.dedup();
             t.finals.push(layer.is_final(&scratch, s));
+            kept += eps.len() as u64 * 8 + outs.len() as u64 * 12 + 49;
             t.eps_out.push(eps);
             t.by_out.push(outs);
+            if kept > budget {
+                return Err(ScreenReason::ByteCap);
+            }
         }
-        t
+        Ok(t)
     }
 
     fn bytes(&self) -> u64 {
@@ -227,6 +247,7 @@ fn preimage(
     t: &Table,
     a: &TokenNfa,
     caps: ScreenCaps,
+    held: u64,
     steps: &mut u64,
     fault: Option<ReduceMutation>,
 ) -> Result<TokenNfa, Stop> {
@@ -234,12 +255,16 @@ fn preimage(
         return Ok(TokenNfa::empty());
     }
     let (nq, na) = (t.finals.len(), a.states());
+    let held = held + a.bytes();
     // a dense (layer state, automaton state) index when it is small; otherwise a hash map
     let mut dense: Vec<u32> = if nq * na <= DENSE_LIMIT {
         vec![u32::MAX; nq * na]
     } else {
         Vec::new()
     };
+    let node_bytes = NODE_BYTES + if dense.is_empty() { PAIR_BYTES } else { 0 };
+    let fixed = held + dense.len() as u64 * 4;
+    let mut entry_bytes = 0u64;
     let mut ids: FxHashMap<(u32, u32), u32> = FxHashMap::default();
     let mut nodes: Vec<(u32, u32)> = vec![(t.start, 0)];
     if dense.is_empty() {
@@ -257,6 +282,9 @@ fn preimage(
         }
         if nodes.len() > caps.max_states {
             return Err(ScreenReason::StateCap);
+        }
+        if fixed + nodes.len() as u64 * node_bytes + entry_bytes > caps.max_bytes {
+            return Err(ScreenReason::ByteCap);
         }
         let (q, s) = nodes[i];
         i += 1;
@@ -305,8 +333,12 @@ fn preimage(
         ev.dedup();
         av.sort_unstable();
         av.dedup();
+        entry_bytes += ev.len() as u64 * 4 + av.len() as u64 * 8;
         eps.push(ev);
         arcs.push(av);
+    }
+    if fixed + nodes.len() as u64 * node_bytes + entry_bytes > caps.max_bytes {
+        return Err(ScreenReason::ByteCap);
     }
     let finals: Vec<bool> = nodes
         .iter()
@@ -327,16 +359,29 @@ fn key(a: &TokenNfa) -> u64 {
 }
 
 /// Whether the top layer (a free input tape) can write some string of the epsilon-free `a`.
-fn top_writes_into(t: &Table, a: &TokenNfa) -> bool {
+fn top_writes_into(
+    t: &Table,
+    a: &TokenNfa,
+    caps: ScreenCaps,
+    held: u64,
+    steps: &mut u64,
+) -> Result<bool, Stop> {
     if a.is_empty() {
-        return false;
+        return Ok(false);
     }
+    let held = held + a.bytes();
     let mut seen: FxHashSet<(u32, u32)> = FxHashSet::default();
     let mut stack = vec![(t.start, 0u32)];
     seen.insert((t.start, 0));
     while let Some((q, s)) = stack.pop() {
         if t.finals[q as usize] && a.finals[s as usize] {
-            return true;
+            return Ok(true);
+        }
+        if *steps > caps.max_steps {
+            return Err(ScreenReason::StepCap);
+        }
+        if held + seen.len() as u64 * (PAIR_BYTES + 8) > caps.max_bytes {
+            return Err(ScreenReason::ByteCap);
         }
         let mut next: Vec<(u32, u32)> = Vec::new();
         for &(_, to) in &t.eps_out[q as usize] {
@@ -352,13 +397,14 @@ fn top_writes_into(t: &Table, a: &TokenNfa) -> bool {
                 next.push((to, s2));
             }
         }
+        *steps += next.len() as u64 + 1;
         for nn in next {
             if seen.insert(nn) {
                 stack.push(nn);
             }
         }
     }
-    false
+    Ok(false)
 }
 
 /// The backward screen over one layer stack. One per thread; it owns its tables and keeps nothing
@@ -392,10 +438,7 @@ impl Screen {
             mutation: None,
         };
         if me.refusal.is_none() {
-            me.read(layers);
-            if me.stats.table_bytes > caps.max_bytes {
-                me.refusal = Some(ScreenReason::ByteCap);
-            }
+            me.refusal = me.read(layers).err();
         }
         me
     }
@@ -416,13 +459,13 @@ impl Screen {
         None
     }
 
-    fn read(&mut self, layers: &[&dyn Layer]) {
+    fn read(&mut self, layers: &[&dyn Layer]) -> Result<(), ScreenReason> {
         let tables =
             Arc::get_mut(&mut self.tables).expect("the tables are unshared while they are read");
         let ids = Arc::get_mut(&mut self.ids).expect("the ids are unshared while they are read");
         let mut by_key: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
         for l in layers {
-            let t = Table::read(*l);
+            let t = Table::read(*l, self.caps.max_bytes)?;
             let mut h = FxHasher::default();
             t.hash(&mut h);
             let slot = by_key.entry(h.finish()).or_default();
@@ -436,7 +479,11 @@ impl Screen {
                 }
             };
             ids.push(id);
+            if self.stats.table_bytes > self.caps.max_bytes {
+                return Err(ScreenReason::ByteCap);
+            }
         }
+        Ok(())
     }
 
     /// Another screen over the same tables with its own counters, for a second thread; the tables are shared, not copied.
@@ -536,7 +583,8 @@ impl Screen {
             }
             k = from;
         }
-        Ok(top_writes_into(&self.tables[self.ids[0]], &a))
+        let held = self.stats.table_bytes;
+        top_writes_into(&self.tables[self.ids[0]], &a, self.caps, held, steps)
     }
 
     fn unit_step(
@@ -577,7 +625,8 @@ impl Screen {
         };
         #[cfg(not(test))]
         let fault = None;
-        let next = preimage(&self.tables[id], a, self.caps, steps, fault)?;
+        let held = self.stats.table_bytes;
+        let next = preimage(&self.tables[id], a, self.caps, held, steps, fault)?;
         if *steps > self.caps.max_steps {
             return Err(ScreenReason::StepCap);
         }

@@ -218,7 +218,11 @@ fn each_cap_names_its_own_reason() {
     );
 }
 
-fn nfa(uni: u32, finals: &[bool], arcs: &[(u32, Option<u32>, Option<u32>, u32)]) -> NfaLayer {
+pub(super) fn nfa(
+    uni: u32,
+    finals: &[bool],
+    arcs: &[(u32, Option<u32>, Option<u32>, u32)],
+) -> NfaLayer {
     use crate::layer::{Input, NfaBuilder, Output};
     let mut meter = crate::BuildMeter::default_limits();
     let mut b = NfaBuilder::new("edge", uni, &mut meter);

@@ -486,6 +486,7 @@ fn live_states(arcs: &[Vec<Pair>], finals: &[bool]) -> Vec<bool> {
 /// Moore refinement of the live states: block ids (`u32::MAX` for a dead state) and their count,
 /// in at most `max_rounds` rounds. `push_arcs(q, out)` appends the `(symbol, target)` arcs of state
 /// `q`; block ids are ranks of the sorted signatures, so isomorphic automata get identical ids.
+/// `None` when `work` passes `max_work` at the end of a round.
 pub(super) fn refine<F: Fn(usize, &mut Vec<(u64, u32)>)>(
     n: usize,
     push_arcs: F,
@@ -493,7 +494,8 @@ pub(super) fn refine<F: Fn(usize, &mut Vec<(u64, u32)>)>(
     live: &[bool],
     max_rounds: usize,
     work: &mut u64,
-) -> (Vec<u32>, usize) {
+    max_work: u64,
+) -> Option<(Vec<u32>, usize)> {
     let states: Vec<u32> = (0..n as u32).filter(|&q| live[q as usize]).collect();
     let m = states.len();
     let mut block: Vec<u32> = (0..n)
@@ -555,8 +557,11 @@ pub(super) fn refine<F: Fn(usize, &mut Vec<(u64, u32)>)>(
         let c = if m == 0 { 0 } else { distinct as usize + 1 };
         block = next;
         rounds += 1;
+        if *work > max_work {
+            return None;
+        }
         if c == count || rounds >= max_rounds {
-            return (block, c);
+            return Some((block, c));
         }
         count = c;
     }
@@ -648,7 +653,8 @@ fn minimise_pairs(
             usize::MAX
         },
         &mut 0,
-    );
+        u64::MAX,
+    )?;
     let mut m_arcs: Vec<Vec<Pair>> = vec![Vec::new(); nblocks];
     let mut m_fin = vec![false; nblocks];
     let mut done = vec![false; nblocks];
