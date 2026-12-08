@@ -109,7 +109,8 @@ pub struct LoadReport {
 /// is shared as `Arc<Session>` and outlives whatever opened it.
 pub struct Session {
     grammar: Arc<Grammar>,
-    morpher: Morpher,
+    /// Built on the first request that parses, so a host that only uses the session's identity never pays for it.
+    morpher: OnceLock<Morpher>,
     config: EngineConfig,
     opts: ParseOptions,
     report: LoadReport,
@@ -173,18 +174,17 @@ impl Session {
         config: EngineConfig,
         report: LoadReport,
     ) -> Self {
-        let morpher = config.build(Arc::clone(&grammar));
         let engine = Engine {
             version: env!("CARGO_PKG_VERSION").to_string(),
             build: crate::ENGINE_BUILD.to_string(),
         };
         let grammar_id_parts = GrammarIdParts::new(&source, &engine);
         let ceilings = Limits::of(&config);
+        let guess_roots = config.guess.unwrap_or(grammar.guess_roots);
         let identity = ConfigIdentity {
             limits: &ceilings,
-            guess_roots: morpher.guess_roots(),
-            remove_redundant_deletion_unapplications: morpher
-                .remove_redundant_deletion_unapplications(),
+            guess_roots,
+            remove_redundant_deletion_unapplications: config.redundant_deletions.unwrap_or(true),
         };
         let segmentation = Segmentation::new(&report.metadata);
         let config_bytes = serde_json::to_vec(&identity).expect("config identity serializes");
@@ -194,9 +194,9 @@ impl Session {
             .map(|b| format!("{b:02x}"))
             .collect();
         Self {
-            opts: morpher.project_parse_options(),
+            opts: ParseOptions::default().with_guess_root(guess_roots),
             grammar,
-            morpher,
+            morpher: OnceLock::new(),
             config,
             report,
             engine,
@@ -276,7 +276,8 @@ impl Session {
     }
 
     pub fn morpher(&self) -> &Morpher {
-        &self.morpher
+        self.morpher
+            .get_or_init(|| self.config.build(Arc::clone(&self.grammar)))
     }
 
     /// The identity of the loaded grammar: `pg1:<semantic>:<writing systems>:<engine build>`.
