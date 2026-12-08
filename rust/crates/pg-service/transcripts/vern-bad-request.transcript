@@ -18,8 +18,9 @@
 > {"id":["x"],"op":"parse","word":"vem"}
 < {"type":"error","id":null,"code":"bad_request","message":"$any"}
 
-# An empty id is not covered by the spec (it says only that id is a required string), so it is not asserted.
-# The server accepts and echoes it today; an issue will be filed.
+# an empty id is bad_request (#931); the error carries id null
+> {"id":"","op":"parse","word":"x"}
+< {"type":"error","id":null,"code":"bad_request","message":"$any"}
 
 # word missing, empty or mistyped: bad_request, with the id echoed
 > {"id":"w1","op":"parse"}
