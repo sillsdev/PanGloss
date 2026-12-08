@@ -18,7 +18,10 @@ struct Server {
 
 impl Server {
     fn start() -> Server {
-        Server::start_with("match-fixture.xml")
+        Server::start_with(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../pg-service/tests/data/match-fixture.xml"
+        ))
     }
 
     fn start_with(fixture: &str) -> Server {

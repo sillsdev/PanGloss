@@ -7,6 +7,11 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use serde_json::{json, Value};
 
+/// The synthetic grammar the `match`, `inventory` and service tests share; it lives in pg-service's test data.
+fn match_fixture() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service/tests/data/match-fixture.xml")
+}
+
 const BIN: &str = env!("CARGO_BIN_EXE_pangloss");
 
 struct Server {
@@ -17,8 +22,7 @@ struct Server {
 
 impl Server {
     fn start() -> Server {
-        let project =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/match-fixture.xml");
+        let project = match_fixture();
         let mut child = Command::new(BIN)
             .args(["serve", "--project"])
             .arg(project)
@@ -411,7 +415,7 @@ fn a_fieldworks_class_without_a_name_has_a_null_full_name() {
 
 #[test]
 fn an_xml_loaded_grammar_has_only_its_one_label_so_full_name_is_null() {
-    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/match-fixture.xml");
+    let project = match_fixture();
     let r = inventory_of(&project);
     let classes = r["classes"].as_array().unwrap();
     assert!(!classes.is_empty());

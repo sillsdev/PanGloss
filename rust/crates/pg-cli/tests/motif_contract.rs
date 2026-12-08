@@ -161,7 +161,7 @@ impl Workspace {
         copy(evidence("kat-snapshot.json"), "kat-snapshot.json");
         copy(evidence("kat-fixture-with-k.fwdata"), "kat.fwdata");
         copy(
-            crate_dir().join("tests/data/match-fixture.xml"),
+            crate_dir().join("../pg-service/tests/data/match-fixture.xml"),
             "match-fixture.xml",
         );
         ws
