@@ -80,7 +80,7 @@ fail-fast = false
 failure-output = "immediate-final"
 final-status-level = "skip"
 default-filter = """
-not package(pg-cli) | (package(pg-cli) & test(/^(screen_affected_mutation|screen_cli|screen_query_cli|screen_queries_schema|screen_cmd|screen_query)::/))
+not package(pg-cli) | (package(pg-cli) & test(/^(screen_affected_mutation|screen_cli|screen_query_cli|screen_queries_schema|screen_cmd|screen_query)::|^serve_transcripts::a_foma_tools_serve_lists_the_screen_op/))
 """
 
 [profile.ci-fst.junit]
