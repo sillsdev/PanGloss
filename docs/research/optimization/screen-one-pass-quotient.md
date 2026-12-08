@@ -1,0 +1,19 @@
+# screen-one-pass-quotient
+
+Ledger entry (format: `.claude/skills/optimization-research/references/ledger-format.md`). Back to the [ledger](README.md).
+
+Tags: VERIFIED (code read), MEASURED (real runs), PROPOSED (not built).
+
+- **Status:** rejected: 0 of 42,651 pre-image automata are acyclic on six grammars (throwaway counters in a measurement build, 2026-12-08: Tamil lane grammar 0 of 13,972, Northern Sami lane grammar 0 of 18,000, Swahili lane grammar 0 of 5,357, Sena 0 of 1,656, Indonesian 0 of 736, Aweti 0 of 2,930), so the one-pass route never applies. The bottom layer deletes boundary tokens, so its pre-image puts a self-loop on every state of every automaton. What is left of the idea is a worklist inside the round-based loop (re-sign only the states whose successors changed block); it is folded into [screen-flat-scratch](screen-flat-scratch.md) and not measured.
+- **Blowup it targets:** the refinement that reduces every pre-image automaton recomputes the signature of every state in every round, and the number of rounds grows with the depth of the automaton. VERIFIED in `rust/crates/pg-cascade/src/layer/reduce.rs` (`refine`): each round re-signs all states, sorts each signature, sorts all states, and allocates a fresh block array; there is no worklist. The automaton is the pre-image of one word, so its depth is about the word length.
+- **Measured (MEASURED, earlier profile recorded with PR #997, 500 words of the Tamil lane grammar):** refinement is 31% of the run phase, about 3.5 rounds per call at that time, 28 calls per word.
+- **Mechanism (PROPOSED):** when the epsilon-free automaton has no cycle, compute the quotient in one bottom-up pass: order states by height (longest path to a state with no successors), give each state the signature (final, sorted (token, block of target)), and number equal signatures within a height by sorted rank, so equal automata still get equal numbers. Every target is already numbered when its source is reached, so one pass gives the coarsest bisimulation. When the automaton has a cycle, fall back to the round-based loop, or refine only the states whose successors changed block. Either way add the missing step-cap check inside the loop.
+- **Where in PanGloss:** `rust/crates/pg-cascade/src/layer/reduce.rs` (`refine`), `layer/reduce/nfa.rs` (`reduced`). Not a parser change: no C# counterpart.
+- **Expected gain:** none as designed: no automaton is acyclic (see Status). The estimate before the count was 1.1x to 1.25x per word on the Tamil lane grammar.
+- **Parity risk:** none. The one-pass result is the same partition the rounds converge to; a wrong merge could only add strings (ADR 0017 allows over-acceptance), but block detection needs equal numbering for equal automata, so the test is equality of the reduced automaton with the round-based one on random automata, cyclic and acyclic.
+- **Build cost and memory:** none.
+- **Memo/cache?** no.
+- **Prior art:** Berstel, Boasson, Carton and Fagnot, "Minimization of automata" (https://arxiv.org/abs/1010.5318): Moore's algorithm needs as many rounds as the depth of the automaton (section 4); Revuz's algorithm minimises an acyclic automaton in linear time by increasing height, merging states with equal signatures (section 7). Taken: the by-height pass, applied to a nondeterministic automaton, where it yields the bisimulation quotient instead of the minimal automaton.
+- **Issues:** none yet. Same files as sillsdev/PanGloss#1000 and #1009 touch.
+- **Next step:** none. To reopen: a by-height pass that treats a self-loop as part of the signature, with a count showing it merges as many states as the rounds do (it can merge fewer, because a state with a self-loop and a state that steps into it are bisimilar but get different signatures).
+- **History:** 2026-12-08 idea; 2026-12-08 rejected: 0 of 42,651 automata acyclic.

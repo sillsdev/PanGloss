@@ -1,6 +1,22 @@
 # Upstream optimizations (a C# change in `sillsdev/machine`)
 
-For someone else's speedup, for example machine#655. The `conformance` lead owns Machine PRs and issues; PanGloss reviews and comments.
+For someone else's speedup, for example machine#670. The `conformance` lead owns Machine PRs and issues; PanGloss reviews and comments.
+
+## State of the upstream items (checked 2026-12-08; recheck with `gh pr view <n> -R sillsdev/machine --json state,mergedAt`)
+
+| Machine item | State upstream | PanGloss |
+|---|---|---|
+| machine#655, remove redundant deletion matches | merged 2026-12-07 | ported as #875 (merged 2026-12-05, closes #874); ledger row `machine-655-redundant-deletion-matches` |
+| machine#670, unapply one-segment deletions with a Kleene star | open PR | ported as #882 (merged 2026-12-07); ledger row `machine-670-deletion-star` |
+| machine#591, #565, #512, #635, #653 (performance issues) | open issues | ledger rows `fst-flat-registers`, `tracing-keeps-merging`, `emission-lexical-cull`, `optional-run-enumeration`, `null-derivation-hypotheses` |
+| machine#601 | open, the record of dead ends | read it before proposing anything |
+
+Two lessons from 2026-12-07. Check a claim about what HermitCrab does at the Machine file and line before an issue is filed: machine#675 was
+filed on a wrong reading and closed the same day. A port that passes tests and conformance can still change real parses: the port of the
+machine#663 behaviour (PanGloss #888) lost readings on one lane grammar, so a semantic change needs a before and after on the lane grammars.
+
+The screen has no upstream item. `sillsdev/machine` has no FST cascade, so a screen idea has no Machine issue and no C# replay; its prior
+art is the finite-state literature and toolkits listed in `sources.md`.
 
 ## Review workflow
 
