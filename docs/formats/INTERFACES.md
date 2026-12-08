@@ -75,6 +75,8 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 | `effects` (`outputMatchPattern` 0.35.0; answered by `pg-service`) | 0.29.0 | none | M | stable |
 | `shutdown` | 0.3.1 | n/a | none; keep | stable |
 
+The `ready` line also carries optional `writingSystems` (next release, #898; vernacular and analysis writing systems with direction and default font; no schemaVersion bump), caller L (vern), stable.
+
 ## Formats and schemas alive
 
 Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaVersion`. Streams (serve, JSONL rows), the batch TSV and SQLite files declare theirs in `outputSchema` of `--describe`, with their `form`. Input documents (generate request, phonology-examples request, facts context) carry `schemaVersion`; the facts context also carries `schema: "pangloss.facts-context"`. The facts SQLite file keeps its own identity `pangloss-grammar-facts` (stored in the file as `artifact_meta.format`, `application_id` and `user_version`), the one deliberate non-`pangloss.<name>` id.

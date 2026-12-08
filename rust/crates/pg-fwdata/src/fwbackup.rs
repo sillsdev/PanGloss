@@ -53,8 +53,29 @@ fn read_backup(path: &Path) -> Result<BackupContents, ImportError> {
     Ok((graph, stem, ldml))
 }
 
-/// Applies the default vernacular writing system's LDML exemplar characters onto `snapshot`, if present -- also called for a plain `.fwdata` import against its sibling `WritingSystemStore/` (`lib.rs::read_sibling_writing_system_store`), not only from an embedded backup copy.
-pub(crate) fn apply_exemplars(snapshot: &mut Snapshot, ldml: &[(String, String)]) {
+/// Applies the LDML display settings and the default vernacular writing system's exemplar characters onto `snapshot`; a plain `.fwdata` calls it with its sibling `WritingSystemStore/` too.
+pub(crate) fn apply_ldml(snapshot: &mut Snapshot, ldml: &[(String, String)]) {
+    apply_writing_systems(snapshot, ldml);
+    apply_exemplars(snapshot, ldml);
+}
+
+fn apply_writing_systems(snapshot: &mut Snapshot, ldml: &[(String, String)]) {
+    let project = &mut snapshot.project;
+    let mut found: Vec<pg_snapshot::WritingSystem> = Vec::new();
+    for tag in project
+        .vernacular_writing_systems
+        .iter()
+        .chain(&project.analysis_writing_systems)
+    {
+        let seen = found.iter().any(|ws| ws.tag == *tag);
+        if let (false, Some((_, text))) = (seen, ldml.iter().find(|(t, _)| t == tag)) {
+            found.push(crate::writing_system::from_ldml(tag, text));
+        }
+    }
+    project.writing_systems = found;
+}
+
+fn apply_exemplars(snapshot: &mut Snapshot, ldml: &[(String, String)]) {
     if let Some(default_ws) = snapshot.project.vernacular_writing_systems.first().cloned() {
         if let Some((_, text)) = ldml.iter().find(|(tag, _)| *tag == default_ws) {
             snapshot.project.exemplar_characters = exemplar_characters_from_ldml(text);
@@ -74,7 +95,7 @@ pub(crate) fn import_fwbackup(
     };
     let stored_analyses =
         extract::stored_analyses(&graph, &snapshot.project.vernacular_writing_systems);
-    apply_exemplars(&mut snapshot, &ldml);
+    apply_ldml(&mut snapshot, &ldml);
     Ok((
         snapshot,
         ImportReport {
@@ -92,7 +113,7 @@ pub(crate) fn import_fwbackup_measured(
     let (mut snapshot, warnings, recorder) = extract::extract_recording(&graph, &stem)?;
     let stored_analyses =
         extract::stored_analyses(&graph, &snapshot.project.vernacular_writing_systems);
-    apply_exemplars(&mut snapshot, &ldml);
+    apply_ldml(&mut snapshot, &ldml);
     if let Err(violation) = recorder.check_invariants() {
         panic!("import_fwbackup_measured: selection recorder invariant violated: {violation}");
     }

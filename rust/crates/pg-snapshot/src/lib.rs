@@ -82,7 +82,7 @@ pub use phonology::{
     BoundaryMarker, Environment, FeatureConstraint, MetathesisRule, NaturalClass, PhonContext,
     Phoneme, PhonologicalRule, Phonology, RewriteRhs, RewriteRule, RuleDirection,
 };
-pub use project::Project;
+pub use project::{Direction, Project, WritingSystem};
 pub use warning::{
     canonical_guid, DiagnosticLevel, FwClass, FwObjectRef, FwOpenTarget, FwSubjectStatus,
     ImportWarningCode, Warning,
@@ -258,7 +258,7 @@ impl Snapshot {
 struct GrammarHashInput<'a> {
     schema: &'a str,
     schema_version: u32,
-    project: &'a Project,
+    project: ProjectHashInput<'a>,
     feature_systems: &'a FeatureSystems,
     phonology: &'a Phonology,
     morphology: &'a Morphology,
@@ -280,11 +280,40 @@ impl<'a> From<&'a Snapshot> for GrammarHashInput<'a> {
         GrammarHashInput {
             schema: schema.as_str(),
             schema_version: *schema_version,
-            project,
+            project: ProjectHashInput::from(project),
             feature_systems,
             phonology,
             morphology,
             lexicon,
+        }
+    }
+}
+
+/// `Project` less its display-only `writing_systems`, serialized exactly as `Project` was before they existed so existing grammar hashes hold.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectHashInput<'a> {
+    name: &'a str,
+    vernacular_writing_systems: &'a [String],
+    analysis_writing_systems: &'a [String],
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    exemplar_characters: &'a [String],
+}
+
+impl<'a> From<&'a Project> for ProjectHashInput<'a> {
+    fn from(project: &'a Project) -> Self {
+        let Project {
+            name,
+            vernacular_writing_systems,
+            analysis_writing_systems,
+            exemplar_characters,
+            writing_systems: _,
+        } = project;
+        ProjectHashInput {
+            name,
+            vernacular_writing_systems,
+            analysis_writing_systems,
+            exemplar_characters,
         }
     }
 }

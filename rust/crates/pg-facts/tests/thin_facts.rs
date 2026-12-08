@@ -450,6 +450,7 @@ fn snapshot() -> Snapshot {
             vernacular_writing_systems: vec!["qaa".into()],
             analysis_writing_systems: vec!["en".into()],
             exemplar_characters: Vec::new(),
+            writing_systems: Vec::new(),
         },
         FeatureSystems::default(),
         Phonology {

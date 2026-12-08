@@ -7,7 +7,7 @@ use pg_snapshot::lexicon::{Allomorph, LexEntry, Lexicon, Msa};
 use pg_snapshot::morphology::{MorphType, Morphology, PartOfSpeech};
 use pg_snapshot::phonology::{BoundaryMarker, Phoneme, Phonology};
 use pg_snapshot::project::Project;
-use pg_snapshot::{FeatureSystems, Snapshot, WsForm};
+use pg_snapshot::{Direction, FeatureSystems, Snapshot, WritingSystem, WsForm};
 use serde_json::Value;
 
 const BIN: &str = env!("CARGO_BIN_EXE_pangloss");
@@ -83,6 +83,7 @@ fn snapshot(markers: Vec<BoundaryMarker>) -> Snapshot {
             vernacular_writing_systems: vec!["sen".to_string()],
             analysis_writing_systems: vec!["en".to_string()],
             exemplar_characters: Vec::new(),
+            writing_systems: Vec::new(),
         },
         FeatureSystems::default(),
         Phonology {
@@ -464,4 +465,87 @@ fn an_unsegmentable_allomorph_is_dropped_with_a_warning_not_a_fatal_load() {
     assert!(output.status.success(), "{output:?}");
     let document = document.expect("wrote a file");
     assert_eq!(document["items"], ready["diagnostics"], "{document}");
+}
+
+/// The ready line of a grammar whose project has vernacular `fx`, analysis `en fr` and the given LDML-derived settings.
+fn ready_with_writing_systems(details: Vec<WritingSystem>) -> Value {
+    let mut grammar = snapshot(vec![marker("bd-plus")]);
+    grammar.project.vernacular_writing_systems = vec!["fx".to_string()];
+    grammar.project.analysis_writing_systems = vec!["en".to_string(), "fr".to_string()];
+    grammar.project.writing_systems = details;
+    ready_of(&grammar).0
+}
+
+#[test]
+fn ready_lists_writing_systems_with_ldml_direction_and_font() {
+    let ready = ready_with_writing_systems(vec![
+        WritingSystem {
+            tag: "fx".into(),
+            direction: Some(Direction::Rtl),
+            default_font: Some("Scheherazade New".into()),
+        },
+        WritingSystem {
+            tag: "en".into(),
+            direction: Some(Direction::Ltr),
+            default_font: None,
+        },
+        WritingSystem {
+            tag: "fr".into(),
+            direction: Some(Direction::Ltr),
+            default_font: Some("Charis".into()),
+        },
+    ]);
+    assert_eq!(
+        ready["schemaVersion"], 4,
+        "an optional member needs no bump"
+    );
+    assert_eq!(
+        ready["writingSystems"],
+        serde_json::json!({
+            "vernacular": [
+                {"tag": "fx", "direction": "rtl", "defaultFont": "Scheherazade New", "default": true}
+            ],
+            "analysis": [
+                {"tag": "en", "direction": "ltr", "default": true},
+                {"tag": "fr", "direction": "ltr", "defaultFont": "Charis"}
+            ]
+        }),
+        "{ready}"
+    );
+}
+
+#[test]
+fn ready_has_no_writing_systems_for_a_hermitcrab_xml_grammar() {
+    let grammar = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/screen_guess_roots_grammar.xml");
+    let mut child = Command::new(BIN)
+        .args(["serve", "--project"])
+        .arg(&grammar)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("pangloss serve must start");
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    drop(child.stdin.take());
+    child.wait_with_output().unwrap();
+    let ready: Value = serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line:?}"));
+    assert_eq!(ready["type"], "ready", "{ready}");
+    assert!(ready.get("writingSystems").is_none(), "{ready}");
+}
+
+#[test]
+fn ready_lists_writing_system_tags_alone_when_the_project_has_no_ldml() {
+    let ready = ready_with_writing_systems(Vec::new());
+    assert_eq!(
+        ready["writingSystems"],
+        serde_json::json!({
+            "vernacular": [{"tag": "fx", "default": true}],
+            "analysis": [{"tag": "en", "default": true}, {"tag": "fr"}]
+        }),
+        "{ready}"
+    );
 }

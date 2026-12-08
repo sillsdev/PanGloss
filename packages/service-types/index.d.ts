@@ -7,6 +7,10 @@
 
 export type ReadyType = "ready";
 /**
+ * Script direction of a writing system.
+ */
+export type Direction = "ltr" | "rtl";
+/**
  * One request: an `id` the answer echoes, then exactly one op with its own fields. An unknown field is a `bad_request`.
  */
 export type Request =
@@ -359,6 +363,10 @@ export interface Ready {
   schemaVersion: number;
   timing?: LoadTiming | null;
   type: ReadyType;
+  /**
+   * The project's current vernacular and analysis writing systems, for display. Not part of `grammarId`.
+   */
+  writingSystems?: WritingSystems | null;
 }
 /**
  * The engine that answers: its release and the build it came from.
@@ -408,6 +416,22 @@ export interface Limits {
 export interface LoadTiming {
   compileMs: number;
   importMs: number;
+}
+/**
+ * The project's writing systems in project order, the first of each list marked `default`.
+ */
+export interface WritingSystems {
+  analysis: WritingSystemEntry[];
+  vernacular: WritingSystemEntry[];
+}
+/**
+ * One writing system; `direction` and `defaultFont` are absent for a tag with no LDML.
+ */
+export interface WritingSystemEntry {
+  default?: boolean | null;
+  defaultFont?: string | null;
+  direction?: Direction | null;
+  tag: string;
 }
 /**
  * The morpheme to scan, addressed by its authored FieldWorks identity.

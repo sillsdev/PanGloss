@@ -155,6 +155,7 @@ fn snapshot(slotted: bool, extra_letters: u32) -> Snapshot {
             vernacular_writing_systems: vec!["sen".to_string()],
             analysis_writing_systems: vec!["en".to_string()],
             exemplar_characters: Vec::new(),
+            writing_systems: Vec::new(),
         },
         FeatureSystems::default(),
         phonology,

@@ -62,6 +62,7 @@ separately from `Snapshot::grammar_hash()` and the compiler-bound model fingerpr
 | `name` | string | `LcmCache.ProjectId.Name` (`HCLoader.LoadLanguage`, HCLoader.cs:166). |
 | `vernacularWritingSystems` | string[] | `LangProject.CurrentVernacularWritingSystems` (ICU tags), default writing system first. |
 | `analysisWritingSystems` | string[] | `LangProject.CurrentAnalysisWritingSystems`, default first. |
+| `writingSystems` | `{tag, direction?, defaultFont?}[]`, optional | Display settings from each listed writing system's `WritingSystemStore/<tag>.ldml` as LibPalaso reads them for FieldWorks: `direction` is `rtl` only for `characterOrder` `right-to-left` (`LdmlDataMapper.cs:731`), `defaultFont` is the first font with the Default role, else the first font (`WritingSystemDefinition.cs:1008-1014`). One entry per tag that has an LDML. Display data for hosts (`serve` ready line): not part of `grammarHash`. |
 
 Every writing-system tag used as a key in a `WsForm` anywhere else in the document is expected to
 appear in one of these two lists.

@@ -27,6 +27,7 @@ mod fwbackup;
 mod morphtype;
 mod node;
 mod parser_params;
+mod writing_system;
 mod xml;
 
 use std::path::Path;
@@ -119,7 +120,7 @@ fn import_file_with(path: &Path, lean: bool) -> Result<(Snapshot, ImportReport),
     let stored_analyses =
         extract::stored_analyses(&graph, &snapshot.project.vernacular_writing_systems);
     let (ldml, ldml_warning) = read_sibling_writing_system_store(path);
-    fwbackup::apply_exemplars(&mut snapshot, &ldml);
+    fwbackup::apply_ldml(&mut snapshot, &ldml);
     warnings.extend(ldml_warning);
     Ok((
         snapshot,
@@ -150,7 +151,7 @@ pub fn import_file_measured(
     let stored_analyses =
         extract::stored_analyses(&graph, &snapshot.project.vernacular_writing_systems);
     let (ldml, ldml_warning) = read_sibling_writing_system_store(path);
-    fwbackup::apply_exemplars(&mut snapshot, &ldml);
+    fwbackup::apply_ldml(&mut snapshot, &ldml);
     warnings.extend(ldml_warning);
     if let Err(violation) = recorder.check_invariants() {
         panic!("import_file_measured: selection recorder invariant violated: {violation}");

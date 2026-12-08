@@ -42,6 +42,7 @@ pub fn extract_project(
         vernacular_writing_systems: vernacular,
         analysis_writing_systems: analysis,
         exemplar_characters: Vec::new(),
+        writing_systems: Vec::new(),
     }
 }
 

@@ -108,3 +108,53 @@ fn fwbackup_snapshot_provenance_matches_the_direct_fwdata_import() {
     let (direct, _direct_report) = pg_fwdata::import_file(&fixture_fwdata()).unwrap();
     assert_eq!(snapshot.conversion_provenance, direct.conversion_provenance);
 }
+
+/// A `.fwdata` reads its writing systems' direction, font and name from the sibling `WritingSystemStore`; a tag with no LDML stays tag-only.
+#[test]
+fn fwdata_reads_writing_system_display_settings_from_the_sibling_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let fwdata = std::fs::read_to_string(fixture_fwdata()).unwrap();
+    let two_analysis = fwdata.replace(
+        "<CurAnalysisWss>\n<Uni>en</Uni>",
+        "<CurAnalysisWss>\n<Uni>en fr</Uni>",
+    );
+    assert_ne!(
+        two_analysis, fwdata,
+        "fixture no longer has CurAnalysisWss en"
+    );
+    let path = dir.path().join("Proj.fwdata");
+    std::fs::write(&path, two_analysis).unwrap();
+    let store = dir.path().join("WritingSystemStore");
+    std::fs::create_dir(&store).unwrap();
+    std::fs::write(
+        store.join("fx.ldml"),
+        r#"<ldml xmlns:sil="urn://www.sil.org/ldml/0.1"><identity><language type="fx"/></identity>
+<layout><orientation><characterOrder>right-to-left</characterOrder></orientation></layout>
+<special><sil:external-resources><sil:font name="Scheherazade New" types="default"/></sil:external-resources></special></ldml>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        store.join("en.ldml"),
+        r#"<ldml><layout><orientation><characterOrder>left-to-right</characterOrder></orientation></layout></ldml>"#,
+    )
+    .unwrap();
+    let (snapshot, _) = pg_fwdata::import_file(&path).unwrap();
+    assert_eq!(snapshot.project.analysis_writing_systems, ["en", "fr"]);
+    let by_tag = |tag: &str| {
+        snapshot
+            .project
+            .writing_systems
+            .iter()
+            .find(|ws| ws.tag == tag)
+    };
+    let fx = by_tag("fx").expect("fx has an LDML");
+    assert_eq!(fx.direction, Some(pg_snapshot::Direction::Rtl));
+    assert_eq!(fx.default_font.as_deref(), Some("Scheherazade New"));
+    let en = by_tag("en").expect("en has an LDML");
+    assert_eq!(en.direction, Some(pg_snapshot::Direction::Ltr));
+    assert_eq!(en.default_font, None);
+    assert!(
+        by_tag("fr").is_none(),
+        "fr has no LDML: no entry, nothing guessed"
+    );
+}

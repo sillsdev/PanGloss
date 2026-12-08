@@ -175,6 +175,7 @@ impl<'a> Session<'a> {
             config_hash: self.config_hash.clone(),
             capabilities: Op::NAMES.iter().map(|name| (*name).to_string()).collect(),
             limits: self.load.ceilings,
+            writing_systems: WritingSystems::from_metadata(&self.load.metadata),
             timing: self.load.timing,
         }
     }
@@ -242,6 +243,72 @@ pub struct Ready {
     pub capabilities: Vec<String>,
     /// The per-word ceilings every request runs under.
     pub limits: Limits,
+    /// The project's current vernacular and analysis writing systems, for display. Not part of `grammarId`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub writing_systems: Option<WritingSystems>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timing: Option<LoadTiming>,
+}
+
+/// The project's writing systems in project order, the first of each list marked `default`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct WritingSystems {
+    pub vernacular: Vec<WritingSystemEntry>,
+    pub analysis: Vec<WritingSystemEntry>,
+}
+
+/// Script direction of a writing system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    Ltr,
+    Rtl,
+}
+
+/// One writing system; `direction` and `defaultFont` are absent for a tag with no LDML.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct WritingSystemEntry {
+    pub tag: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_font: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<bool>,
+}
+
+impl WritingSystems {
+    /// `None` when the grammar has no project writing systems (a HermitCrab XML grammar).
+    fn from_metadata(metadata: &TraceMetadata) -> Option<Self> {
+        if metadata.vernacular_writing_systems.is_empty()
+            && metadata.analysis_writing_systems.is_empty()
+        {
+            return None;
+        }
+        let list = |tags: &[String]| -> Vec<WritingSystemEntry> {
+            tags.iter()
+                .enumerate()
+                .map(|(index, tag)| {
+                    let ldml = metadata.writing_systems.iter().find(|ws| ws.tag == *tag);
+                    WritingSystemEntry {
+                        tag: tag.clone(),
+                        direction: ldml.and_then(|ws| ws.direction).map(|d| match d {
+                            pg_snapshot::Direction::Ltr => Direction::Ltr,
+                            pg_snapshot::Direction::Rtl => Direction::Rtl,
+                        }),
+                        default_font: ldml.and_then(|ws| ws.default_font.clone()),
+                        default: (index == 0).then_some(true),
+                    }
+                })
+                .collect()
+        };
+        Some(Self {
+            vernacular: list(&metadata.vernacular_writing_systems),
+            analysis: list(&metadata.analysis_writing_systems),
+        })
+    }
 }

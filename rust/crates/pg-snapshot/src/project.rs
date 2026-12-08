@@ -26,6 +26,30 @@ pub struct Project {
     /// Empty means "unknown", never "none".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exemplar_characters: Vec<String>,
+    /// LDML display settings per listed tag with an LDML (not hashed, see `ProjectHashInput`); a tag without one has no entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writing_systems: Vec<WritingSystem>,
+}
+
+/// Script direction of a writing system, `WritingSystemDefinition.RightToLeftScript` in LibPalaso.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    Ltr,
+    Rtl,
+}
+
+/// One writing system's LDML-derived display settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WritingSystem {
+    pub tag: String,
+    /// `RightToLeftScript`: `rtl` only for `characterOrder` `right-to-left`, else `ltr` (LdmlDataMapper.cs:731).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
+    /// `DefaultFont` (WritingSystemDefinition.cs:1008-1014): the first font with the Default role, else the first font.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_font: Option<String>,
 }
 
 #[cfg(test)]
