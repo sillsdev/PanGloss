@@ -232,5 +232,5 @@ real segment, required for a faithful round-trip with `synthesis_reorder`).
 
 hc.dll's `AnalysisMetathesisRuleSpec` drops every middle node (`TakeWhile(!Group)` from each end), so
 for a middle segment it never un-applies synthesis's own output. That is a C# defect
-(sillsdev/machine#619); PanGloss keeps the middle segment and differs from hc.dll until it is fixed
-(divergence 127, staged fixture `metathesis-middle-context`).
+(sillsdev/machine#619, fixed in machine#620); PanGloss keeps the middle segment and so does the fixed
+oracle (retired divergence 127; suite fixture `metathesis-middle-context`).

@@ -68,8 +68,8 @@
 //!    carries, but DTD-legal and reachable via `pg_grammar_gen`) is instead preserved, matching
 //!    `synthesis_reorder`'s real behavior (`synthesis_reorder`'s own doc: "a node strictly between
 //!    them keeps its slot untouched") and letting analysis actually confirm it.
-//!    hc.dll's drop of a middle SEGMENT is a C# defect (sillsdev/machine#619): hc.dll misses the
-//!    reorder this port finds. PanGloss deliberately keeps the correct behaviour (divergence 127).
+//!    hc.dll's drop of a middle SEGMENT was a C# defect (sillsdev/machine#619, fixed by #620): the
+//!    oracle now keeps it too (retired divergence 127).
 //!
 //! Matched with `reverse(rule.dir)` over `Segment+Anchor` only (no boundaries), nondeterministic (C#:
 //! shape nodes can be underspecified during analysis). On a match, `ana_union` bitwise-ORs the two
