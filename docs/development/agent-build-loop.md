@@ -152,8 +152,10 @@ nothing compiled in 18.4 s (see the PR for the end-to-end run).
   `PANGLOSS_BUILD_SEED_CAP` seeds (default 3), least recently used evicted, and only after a new seed is saved.
 - Producer: `stile follow-main PanGloss` keeps a detached `seed-main` worktree at the tip of `origin/main` and runs
   `pwsh -NoProfile -File rust/tools/build-seed.ps1 -Action produce`: each `pg.ps1` line in
-  `rust/tools/build-seed-modes.txt` in order (edit that file to change what is built; today `-Mode test -CompileOnly`,
-  then `-Mode check`), then the save. A seed is saved only from a clean worktree whose HEAD is on `origin/main` and whose
+  `rust/tools/build-seed-modes.txt` in order (edit that file to change what is built; today only `-Mode test -CompileOnly`; its clippy pass already produces the artifacts `-Mode check` reuses), then the save.
+  `produce` sets `STILE_SEED_PRODUCER=1`, which makes that pg.ps1 run skip rustfmt and comment hygiene (CI gates both, and
+  rustfmt would rewrite the tree the save needs clean) but keep clippy, whose artifacts every worktree run reuses. It logs a UTC
+  timestamp per step; admit and slot waits are in the `pg-runs.jsonl` receipt. A seed is saved only from a clean worktree whose HEAD is on `origin/main` and whose
   target names no worktree path; a failed mode saves nothing. `-Action save` alone snapshots an existing build.
   `pg.ps1 -Mode test -CompileOnly` builds the test binaries and runs nothing.
 - Concurrency: a restore marks its seed `IN_USE.<pid>` and eviction skips a marked seed whose process is alive (the cap

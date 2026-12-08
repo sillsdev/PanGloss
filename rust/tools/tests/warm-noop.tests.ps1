@@ -110,8 +110,8 @@ Test-Case 'doctests are provably absent only for an identifier in no library pat
 
 Test-Case 'pg.ps1 wires the warm path: skips fmt, hygiene, probe and lint on a hit, stamps after the gates, never skips the runner' {
     Assert-True ($pgScript -match '\$warmHit = Test-WarmStamp[^\r\n]*NewestInputTicks') 'lookup with the mtime guard'
-    Assert-True ($pgScript -match '(?s)if \(-not \$warmHit -and \$Mode -in @\(''check''.{0,200}Invoke-RustFmt') 'fmt skipped on a hit'
-    Assert-True ($pgScript -match '(?s)elseif \(-not \$warmHit -and \$Mode -in @\(''check''.{0,400}Invoke-CommentHygieneReport') 'hygiene skipped on a hit'
+    Assert-True ($pgScript -match '(?s)if \(-not \$warmHit -and (-not \$seedProducerLean -and )?\$Mode -in @\(''check''.{0,200}Invoke-RustFmt') 'fmt skipped on a hit'
+    Assert-True ($pgScript -match '(?s)elseif \(-not \$warmHit -and (-not \$seedProducerLean -and )?\$Mode -in @\(''check''.{0,400}Invoke-CommentHygieneReport') 'hygiene skipped on a hit'
     Assert-True ($pgScript -match '(?s)if \(\$warmHit\) \{\s*\$freshTree = \$true\s*\$lintArgs = \$null') 'a hit stands in for the probe'
     Assert-True ($pgScript -match '(?s)Save-PgWarmStamp -ExitCodes @\(\$lintCode, \$code\)\s*Exit-ResourceSlot') 'stamped after the compile-only step passed'
     Assert-True ($pgScript -match '\$env:PANGLOSS_WARM -ne ''off''') 'escape switch'

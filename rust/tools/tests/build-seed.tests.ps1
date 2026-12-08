@@ -125,6 +125,29 @@ Test-Case 'a failed mode makes produce fail and saves nothing' -LinuxOnly 'seeds
     Assert-False (Test-Path $store) 'no store, so no seed'
 }
 
+Test-Case 'produce sets STILE_SEED_PRODUCER=1 for pg.ps1 and logs a timestamp per step' -LinuxOnly 'seeds are Linux-only' {
+    $repo = New-BuiltRepo
+    New-Item -ItemType Directory -Force -Path (Join-Path $repo 'rust/tools') | Out-Null
+    $seen = Join-Path $scratch 'producer-env.txt'
+    Set-Content -Path (Join-Path $repo 'rust/tools/pg.ps1') -Value "Set-Content -Path '$seen' -Value `"`$env:STILE_SEED_PRODUCER `$env:PANGLOSS_LINT_CACHE`"; exit 0"
+    $modes = Join-Path $scratch 'modesenv.txt'
+    Set-Content -Path $modes -Value @('-Mode test -CompileOnly')
+    $env:STILE_SEED_PRODUCER = $null
+    $log = & pwsh -NoProfile -Command ". '$(Join-Path $PSScriptRoot '../build-seed.ps1')'; Invoke-BuildSeedProduce -Root '$repo' -File '$modes'" 2>&1 | Out-String
+    Assert-Equal '1 off' ((Get-Content $seen -Raw).Trim()) 'pg.ps1 sees STILE_SEED_PRODUCER=1 and PANGLOSS_LINT_CACHE=off'
+    Assert-True ($log -match '\d\d:\d\d:\d\dZ \+\d+s start pg\.ps1 -Mode test -CompileOnly') "start line: $log"
+    Assert-True ($log -match 'end pg\.ps1 -Mode test -CompileOnly \(\d+ s, exit 0') "end line: $log"
+}
+
+Test-Case 'the shipped producer list runs no second check pass and pg.ps1 gates fmt and hygiene on the producer flag' {
+    $modesText = Get-Content -Raw (Join-Path $PSScriptRoot '..\build-seed-modes.txt')
+    Assert-False ($modesText -match '(?m)^\s*-Mode check') 'no -Mode check line'
+    $pg = Get-Content -Raw (Join-Path $PSScriptRoot '..\pg.ps1')
+    Assert-True $pg.Contains('if (-not $warmHit -and -not $seedProducerLean -and $Mode -in @(') 'rustfmt is skipped by the producer flag'
+    Assert-True $pg.Contains('} elseif (-not $warmHit -and -not $seedProducerLean -and $Mode -in @(') 'hygiene is skipped by the producer flag'
+    Assert-True $pg.Contains('$env:STILE_SEED_PRODUCER -eq ''1'' -and $Mode -eq ''test'' -and $CompileOnly') 'flag needs -Mode test -CompileOnly'
+}
+
 Test-Case 'a deferred mode (pg.ps1 exit 30) makes produce exit 30 and saves nothing' -LinuxOnly 'seeds are Linux-only' {
     $repo = New-BuiltRepo
     New-Item -ItemType Directory -Force -Path (Join-Path $repo 'rust/tools') | Out-Null

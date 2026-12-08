@@ -837,14 +837,18 @@ if (-not $warmHit -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-te
     }
 }
 
-if (-not $warmHit -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
+# The seed producer builds a commit CI already gated; rustfmt would also rewrite the tree it must save clean.
+$seedProducerLean = $env:STILE_SEED_PRODUCER -eq '1' -and $Mode -eq 'test' -and $CompileOnly
+if ($seedProducerLean) { Write-Host '[pg] seed producer: rustfmt and comment hygiene skipped (CI gates them); clippy is kept because worktrees reuse its artifacts.' -ForegroundColor Green }
+
+if (-not $warmHit -and -not $seedProducerLean -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
     Invoke-RustFmt -RustRoot $rustRoot
 }
 
 # Fatal in every compile mode: CI refuses the same tree. doctor reports it below; a stale native checker may bootstrap a nested build.
 if ($HygieneBootstrap) {
     Write-Host '[pg] hygiene preflight omitted only while compiling the checker itself.'
-} elseif (-not $warmHit -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
+} elseif (-not $warmHit -and -not $seedProducerLean -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc')) {
     if (Test-GateVerdict -ContentKey $gateKey -GateId (Get-GateId -Gate hygiene)) {
         Write-Host '[pg] comment hygiene: skipped -- an identical tree already passed it (PANGLOSS_LINT_CACHE=off to force).' -ForegroundColor Green
     } elseif (-not (Invoke-CommentHygieneReport -ToolRoot $PSScriptRoot)) {
