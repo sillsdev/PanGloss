@@ -356,3 +356,23 @@ fn refusals_name_the_field_or_the_valid_choices() {
         );
     });
 }
+
+#[test]
+fn a_grammar_that_cannot_build_its_parser_fails_the_load_check_instead_of_the_first_parse() {
+    let mut grammar = pg_grammar::load(GRAMMAR).expect("fixture grammar loads");
+    let out_of_range = pg_grammar::model::MRuleId(u32::MAX);
+    grammar.strata[0].mrules.push(out_of_range);
+    let session = Session::open(
+        std::sync::Arc::new(grammar),
+        GrammarSource {
+            semantic_hash: "ab".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::cli(),
+        LoadReport::default(),
+    );
+    let error = session
+        .check_loadable()
+        .expect_err("the bad rule id is refused at load");
+    assert!(error.contains("out of range"), "{error}");
+}

@@ -50,7 +50,7 @@ enum OfficialBackend {
 
 #[cfg(feature = "old-fst")]
 impl FomaState {
-    fn new(grammar: &Grammar) -> Result<Self, String> {
+    fn new(grammar: &Arc<Grammar>) -> Result<Self, String> {
         Ok(Self {
             proposer: pg_foma::analyzer::compile_proposer(grammar).map_err(|e| e.to_string())?,
             peeler: pg_foma_runtime::peel::ReduplicationPeeler::new(grammar),
@@ -84,6 +84,7 @@ impl GrammarHandle {
     fn new(xml: &str) -> Result<Box<GrammarHandle>, String> {
         let session =
             Arc::new(Session::open_hc_xml(xml, ENGINE_CONFIG).map_err(|e| e.to_string())?);
+        session.check_loadable()?;
         let runtime = pg_lexicon::SuppliedLexiconRuntime::with_policy(
             Arc::clone(session.grammar_arc()),
             xml,
@@ -91,7 +92,7 @@ impl GrammarHandle {
         )
         .expect("a successfully loaded named grammar initializes its runtime");
         #[cfg(feature = "old-fst")]
-        let official_backend = match FomaState::new(session.grammar()) {
+        let official_backend = match FomaState::new(session.grammar_arc()) {
             Ok(state) => OfficialBackend::Foma(Box::new(state)),
             Err(diagnostic) => OfficialBackend::MorpherFallback { diagnostic },
         };

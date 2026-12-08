@@ -130,6 +130,10 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             metadata,
         },
     );
+    if let Err(message) = session.check_loadable() {
+        eprintln!("pangloss serve: {message}");
+        return fatal(crate::cli_error::GRAMMAR_LOAD_FAILED, &message);
+    }
     if emit(&session.ready()).is_err() {
         return ExitCode::FAILURE;
     }

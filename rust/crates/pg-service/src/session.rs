@@ -275,6 +275,15 @@ impl Session {
         &self.grammar
     }
 
+    /// Whether the grammar can build its parser, as an error instead of the panic the first parse would raise. Serve and the C ABI call it before they report the load as done; a host that never parses through the session need not.
+    pub fn check_loadable(&self) -> Result<(), String> {
+        self.grammar
+            .final_template_prune_facts()
+            .map_err(|e| format!("grammar cannot build its parser: {e}"))?;
+        self.morpher();
+        Ok(())
+    }
+
     pub fn morpher(&self) -> &Morpher {
         self.morpher
             .get_or_init(|| self.config.build(Arc::clone(&self.grammar)))
