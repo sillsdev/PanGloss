@@ -424,7 +424,7 @@ pub(crate) fn run(
     answer(session.grammar(), session.morpher(), request, None)
 }
 
-/// [`run`] on a grammar and parser without a session, with the attested list a request without its own falls back to.
+/// The `generate` answer on a grammar and parser without a session, with the attested list a request without its own falls back to.
 /// The cold `generate --requests` rows are this answer.
 pub fn answer(
     grammar: &Grammar,
