@@ -189,4 +189,21 @@ Test-Case 'a cache hit refreshes the directory mtime' {
     }
 }
 
+
+Test-CaseIsolated 'bootstrap target dir is outside the worktree and outside the store fingerprints' {
+    $store = Join-Path ([IO.Path]::GetTempPath()) "pg-hyg-boot-$PID"
+    $env:PANGLOSS_HYGIENE_STORE = $store
+    try {
+        $target = Get-HygieneBootstrapTargetDir
+        $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
+        Assert-False ($target.StartsWith((Join-Path $repoRoot 'rust/target'))) "bootstrap target $target must not be under rust/target"
+        Assert-False ($target.StartsWith($repoRoot)) "bootstrap target $target must not be inside the worktree"
+        Assert-False ($target.StartsWith("$(Get-HygieneStoreRoot)/")) 'eviction would treat a store child as a fingerprint dir'
+    } finally { Remove-Item Env:PANGLOSS_HYGIENE_STORE -ErrorAction SilentlyContinue }
+}
+
+Test-CaseIsolated 'pg.ps1 gives the -HygieneBootstrap build the bootstrap target dir instead of the default' {
+    $text = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../pg.ps1')
+    Assert-True ($text -match '(?s)if \(\$HygieneBootstrap\) \{[^}]*\$targetDir = Get-HygieneBootstrapTargetDir')
+}
 Write-TestSummary

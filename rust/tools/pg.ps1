@@ -494,7 +494,14 @@ if (-not $testThreadsExplicit) {
     if ($TestThreads -gt $script:MaxTestThreads) { $TestThreads = $script:MaxTestThreads }
 }
 
-$targetDir = Resolve-TargetDir -RustRoot $rustRoot
+if ($HygieneBootstrap) {
+    # Outside rust/target, so a seed or follow-main tree never records its own path in target dep-info.
+    . (Join-Path $PSScriptRoot '_comment-hygiene-tool.ps1')
+    $targetDir = Get-HygieneBootstrapTargetDir
+    New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
+} else {
+    $targetDir = Resolve-TargetDir -RustRoot $rustRoot
+}
 if ($targetDir) { $env:CARGO_TARGET_DIR = $targetDir }
 
 $repoId = Get-RepoIdentity -RepoRoot $repoRoot
