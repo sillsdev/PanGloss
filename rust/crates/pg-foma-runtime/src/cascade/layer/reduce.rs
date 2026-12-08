@@ -35,7 +35,7 @@ use std::rc::Rc;
 
 mod nfa;
 
-pub(crate) use nfa::TokenNfa;
+pub(crate) use nfa::{ReduceStop, TokenNfa};
 
 use super::{Arc, Input, Layer, LayerScratch, NfaLayer, StateId, Tag, Token};
 

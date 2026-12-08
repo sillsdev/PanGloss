@@ -862,7 +862,7 @@ fn a_layer_that_hit_a_cap_is_determinised_once() {
 
 // ---------------------------------------------------------------- the token NFA reduction
 
-use crate::cascade::layer::TokenNfa;
+use crate::cascade::layer::{ReduceStop, TokenNfa};
 use std::collections::BTreeSet;
 
 fn random_token_nfa(rng: &mut Rng) -> TokenNfa {
@@ -934,7 +934,7 @@ fn reduction_mismatches(mutation: Option<ReduceMutation>) -> (u64, u64) {
     let (mut bad, mut smaller) = (0, 0);
     for _ in 0..400 {
         let m = random_token_nfa(&mut rng);
-        let r = m.reduced(&mut 0, mutation);
+        let r = m.reduced(&mut 0, (u64::MAX, u64::MAX), mutation).unwrap();
         assert!(r.eps.iter().all(Vec::is_empty), "epsilon arcs left");
         bad += u64::from(token_language(&m, 5) != token_language(&r, 5));
         smaller += u64::from(r.states() < m.states());
@@ -974,5 +974,36 @@ fn reduced_automata_that_accept_alike_are_numbered_alike() {
         eps: vec![Vec::new(); 2],
         arcs: vec![vec![(0, 1), (1, 1)], Vec::new()],
     };
-    assert!(swapped.reduced(&mut 0, None) == plain.reduced(&mut 0, None));
+    let whole = (u64::MAX, u64::MAX);
+    assert!(swapped.reduced(&mut 0, whole, None) == plain.reduced(&mut 0, whole, None));
+}
+
+#[test]
+fn a_tiny_cap_stops_inside_epsilon_removal() {
+    let n = 40usize;
+    let chain = TokenNfa {
+        finals: vec![true; n],
+        eps: (0..n)
+            .map(|k| {
+                if k + 1 < n {
+                    vec![k as u32 + 1]
+                } else {
+                    Vec::new()
+                }
+            })
+            .collect(),
+        arcs: (0..n).map(|k| vec![(0, k as u32)]).collect(),
+    };
+    let whole = (u64::MAX, u64::MAX);
+    assert!(chain.reduced(&mut 0, whole, None).is_ok());
+    let mut work = 0;
+    assert_eq!(
+        chain.reduced(&mut work, (10, u64::MAX), None).err(),
+        Some(ReduceStop::Steps)
+    );
+    assert!(work < 100, "ran on past the cap: {work}");
+    assert_eq!(
+        chain.reduced(&mut 0, (u64::MAX, 100), None).err(),
+        Some(ReduceStop::Bytes)
+    );
 }

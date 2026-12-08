@@ -2,6 +2,16 @@
 
 use super::{live_states, mutated, refine, Mutation, Pair, ReduceMutation, NOSYM};
 
+/// Which cap stopped a reduction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReduceStop {
+    Steps,
+    Bytes,
+}
+
+/// Bytes one epsilon-closed row entry costs.
+const ENTRY_BYTES: u64 = 12;
+
 /// An NFA over tokens; state 0 is the start and the empty language has no states.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct TokenNfa {
@@ -51,11 +61,18 @@ impl TokenNfa {
     }
 
     /// The same language without epsilon arcs, trimmed and bisimulation-merged; `work` counts arcs visited.
-    pub(crate) fn reduced(&self, work: &mut u64, mutation: Mutation) -> TokenNfa {
+    pub(crate) fn reduced(
+        &self,
+        work: &mut u64,
+        caps: (u64, u64),
+        mutation: Mutation,
+    ) -> Result<TokenNfa, ReduceStop> {
+        let (max_steps, max_bytes) = caps;
         let n = self.states();
         if n == 0 {
-            return TokenNfa::empty();
+            return Ok(TokenNfa::empty());
         }
+        let mut row_bytes = 0u64;
         let lose_final = mutated(mutation, ReduceMutation::NfaEpsRemovalLosesFinal);
         let mut finals = vec![false; n];
         let mut rows: Vec<Vec<Pair>> = vec![Vec::new(); n];
@@ -68,6 +85,15 @@ impl TokenNfa {
                     finals[k] |= self.finals[c as usize];
                 }
                 rows[k].extend(self.arcs[c as usize].iter().map(|&(x, t)| (x, NOSYM, t)));
+                let added = self.arcs[c as usize].len() as u64;
+                *work += added + 1;
+                row_bytes += added * ENTRY_BYTES;
+                if *work > max_steps {
+                    return Err(ReduceStop::Steps);
+                }
+                if row_bytes > max_bytes {
+                    return Err(ReduceStop::Bytes);
+                }
                 for &m in &self.eps[c as usize] {
                     if mark[m as usize] != k as u32 {
                         mark[m as usize] = k as u32;
@@ -77,7 +103,6 @@ impl TokenNfa {
             }
             rows[k].sort_unstable();
             rows[k].dedup();
-            *work += rows[k].len() as u64 + 1;
         }
         let mut live = live_states(&rows, &finals);
         let mut reach = vec![false; n];
@@ -95,7 +120,7 @@ impl TokenNfa {
             live[k] &= reach[k];
         }
         if !live[0] {
-            return TokenNfa::empty();
+            return Ok(TokenNfa::empty());
         }
         let split = if mutated(mutation, ReduceMutation::NfaQuotientIgnoresFinals) {
             vec![false; n]
@@ -146,6 +171,6 @@ impl TokenNfa {
             row.sort_unstable();
             out.arcs.push(row);
         }
-        out
+        Ok(out)
     }
 }

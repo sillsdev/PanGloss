@@ -16,7 +16,7 @@ pub use mark::{LayerMark, MarkFault};
 #[cfg(test)]
 pub(crate) use reduce::MINIMAL_RUNS;
 pub use reduce::{QuotientLayer, ReduceCaps, ReducedLayer, Reduction, ScreenLayers, TableLayer};
-pub(crate) use reduce::{ReduceMutation, TokenNfa};
+pub(crate) use reduce::{ReduceMutation, ReduceStop, TokenNfa};
 
 pub type Token = u32;
 pub type StateId = u32;

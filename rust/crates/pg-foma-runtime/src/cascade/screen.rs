@@ -40,7 +40,7 @@ use std::hash::{Hash, Hasher};
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
-use super::layer::{Layer, LayerScratch, ReduceMutation, Token, TokenNfa};
+use super::layer::{Layer, LayerScratch, ReduceMutation, ReduceStop, Token, TokenNfa};
 
 #[cfg(test)]
 mod tests;
@@ -288,8 +288,11 @@ fn preimage(
         .map(|&(q, s)| t.finals[q as usize] && a.finals[s as usize])
         .collect();
     let raw = TokenNfa { finals, eps, arcs };
-    let reduced = raw.reduced(steps, fault);
-    Ok(reduced)
+    raw.reduced(steps, (caps.max_steps, caps.max_bytes), fault)
+        .map_err(|stop| match stop {
+            ReduceStop::Steps => ScreenReason::StepCap,
+            ReduceStop::Bytes => ScreenReason::ByteCap,
+        })
 }
 
 fn key(a: &TokenNfa) -> u64 {
