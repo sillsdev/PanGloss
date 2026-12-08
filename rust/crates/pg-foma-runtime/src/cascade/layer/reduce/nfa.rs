@@ -1,6 +1,6 @@
 //! A token NFA with epsilon arcs, reduced by the passes that reduce a layer: `live_states` and `refine`.
 
-use super::{mutated, Mutation, ReduceMutation};
+use super::{mutated, refine, Mutation, ReduceMutation};
 
 /// Which cap stopped a reduction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,7 +168,15 @@ impl TokenNfa {
         } else {
             finals.clone()
         };
-        let (block, blocks) = refine_flat(&rows, &split, work);
+        let all_live = vec![true; m];
+        let (block, blocks) = refine(
+            m,
+            |q, out| out.extend(rows[q].iter().map(|&(x, t)| (u64::from(x), t))),
+            &split,
+            &all_live,
+            usize::MAX,
+            work,
+        );
         let mut merged: Vec<Vec<(u32, u32)>> = vec![Vec::new(); blocks];
         let mut block_final = vec![false; blocks];
         for k in 0..m {
@@ -211,68 +219,5 @@ impl TokenNfa {
             out.arcs.push(row);
         }
         Ok(out)
-    }
-}
-
-/// Moore refinement with block ids ranked by sorted signature, so isomorphic automata match.
-fn refine_flat(rows: &[Vec<(u32, u32)>], split: &[bool], work: &mut u64) -> (Vec<u32>, usize) {
-    let m = rows.len();
-    let mut block: Vec<u32> = split.iter().map(|&f| u32::from(f)).collect();
-    let mut count = {
-        let (mut a, mut b) = (false, false);
-        for &x in &block {
-            if x == 0 {
-                a = true;
-            } else {
-                b = true;
-            }
-        }
-        usize::from(a) + usize::from(b)
-    };
-    let mut buf: Vec<(u32, u32)> = Vec::new();
-    let mut span: Vec<(u32, u32)> = vec![(0, 0); m];
-    let mut sorted: Vec<u32> = Vec::new();
-    loop {
-        buf.clear();
-        for q in 0..m {
-            *work += rows[q].len() as u64 + 1;
-            let s = buf.len();
-            buf.extend(rows[q].iter().map(|&(x, t)| (x, block[t as usize])));
-            buf[s..].sort_unstable();
-            let mut w = s;
-            for r in s..buf.len() {
-                if r == s || buf[r] != buf[w - 1] {
-                    buf[w] = buf[r];
-                    w += 1;
-                }
-            }
-            buf.truncate(w);
-            span[q] = (s as u32, w as u32);
-        }
-        sorted.clear();
-        sorted.extend(0..m as u32);
-        let sig = |q: u32| &buf[span[q as usize].0 as usize..span[q as usize].1 as usize];
-        sorted.sort_unstable_by(|&x, &y| {
-            block[x as usize]
-                .cmp(&block[y as usize])
-                .then_with(|| sig(x).cmp(sig(y)))
-        });
-        let mut next = vec![0u32; m];
-        let mut distinct = 0u32;
-        for i in 0..m {
-            if i > 0 {
-                let (p, q) = (sorted[i - 1], sorted[i]);
-                if block[p as usize] != block[q as usize] || sig(p) != sig(q) {
-                    distinct += 1;
-                }
-            }
-            next[sorted[i] as usize] = distinct;
-        }
-        let c = distinct as usize + 1;
-        block = next;
-        if c == count {
-            return (block, c);
-        }
-        count = c;
     }
 }

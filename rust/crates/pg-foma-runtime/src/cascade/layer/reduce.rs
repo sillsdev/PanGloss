@@ -483,15 +483,19 @@ fn live_states(arcs: &[Vec<Pair>], finals: &[bool]) -> Vec<bool> {
     live
 }
 
-/// Moore refinement of the live states: block ids and their count, in at most `max_rounds` rounds.
-fn refine(
-    arcs: &[Vec<Pair>],
+/// Moore refinement of the live states: block ids (`u32::MAX` for a dead state) and their count,
+/// in at most `max_rounds` rounds. `push_arcs(q, out)` appends the `(symbol, target)` arcs of state
+/// `q`; block ids are ranks of the sorted signatures, so isomorphic automata get identical ids.
+pub(super) fn refine<F: Fn(usize, &mut Vec<(u64, u32)>)>(
+    n: usize,
+    push_arcs: F,
     finals: &[bool],
     live: &[bool],
     max_rounds: usize,
     work: &mut u64,
 ) -> (Vec<u32>, usize) {
-    let n = arcs.len();
+    let states: Vec<u32> = (0..n as u32).filter(|&q| live[q as usize]).collect();
+    let m = states.len();
     let mut block: Vec<u32> = (0..n)
         .map(|q| {
             if live[q] {
@@ -502,58 +506,60 @@ fn refine(
         })
         .collect();
     // the initial blocks, counted: a guess of two stops a refinement that splits a single block
-    let mut count = block
-        .iter()
-        .filter(|&&b| b != u32::MAX)
-        .collect::<std::collections::BTreeSet<_>>()
-        .len();
+    let mut count = usize::from(states.iter().any(|&q| !finals[q as usize]))
+        + usize::from(states.iter().any(|&q| finals[q as usize]));
     let mut rounds = 0usize;
+    let mut arcs: Vec<(u64, u32)> = Vec::new();
+    let mut buf: Vec<(u64, u32)> = Vec::new();
+    let mut span: Vec<(u32, u32)> = vec![(0, 0); m];
+    let mut sorted: Vec<u32> = Vec::new();
     loop {
-        let mut keys: Vec<(u32, Vec<Pair>)> = Vec::new();
-        let mut of = vec![usize::MAX; n];
-        for q in 0..n {
-            if !live[q] {
-                continue;
+        buf.clear();
+        for (i, &q) in states.iter().enumerate() {
+            arcs.clear();
+            push_arcs(q as usize, &mut arcs);
+            *work += arcs.len() as u64 + 1;
+            let s = buf.len();
+            buf.extend(
+                arcs.iter()
+                    .filter(|&&(_, t)| live[t as usize])
+                    .map(|&(x, t)| (x, block[t as usize])),
+            );
+            buf[s..].sort_unstable();
+            let mut w = s;
+            for r in s..buf.len() {
+                if r == s || buf[r] != buf[w - 1] {
+                    buf[w] = buf[r];
+                    w += 1;
+                }
             }
-            *work += arcs[q].len() as u64 + 1;
-            let mut sig: Vec<Pair> = arcs[q]
-                .iter()
-                .filter(|&&(_, _, t)| live[t as usize])
-                .map(|&(a, b, t)| (a, b, block[t as usize]))
-                .collect();
-            sig.sort_unstable();
-            sig.dedup();
-            of[q] = keys.len();
-            keys.push((block[q], sig));
+            buf.truncate(w);
+            span[i] = (s as u32, w as u32);
         }
-        // ids are ranks of the sorted keys, so isomorphic automata get identical block ids
-        let mut sorted: Vec<usize> = (0..keys.len()).collect();
-        sorted.sort_unstable_by(|&x, &y| keys[x].cmp(&keys[y]));
-        let mut rank = vec![0u32; keys.len()];
-        let mut distinct = 0u32;
-        for (i, &k) in sorted.iter().enumerate() {
-            if i > 0 && keys[k] != keys[sorted[i - 1]] {
-                distinct += 1;
-            }
-            rank[k] = distinct;
-        }
+        sorted.clear();
+        sorted.extend(0..m as u32);
+        let sig = |i: u32| &buf[span[i as usize].0 as usize..span[i as usize].1 as usize];
+        let blk = |i: u32| block[states[i as usize] as usize];
+        sorted.sort_unstable_by(|&x, &y| blk(x).cmp(&blk(y)).then_with(|| sig(x).cmp(sig(y))));
         let mut next = vec![u32::MAX; n];
-        for q in 0..n {
-            if of[q] != usize::MAX {
-                next[q] = rank[of[q]];
+        let mut distinct = 0u32;
+        for i in 0..m {
+            if i > 0 {
+                let (p, q) = (sorted[i - 1], sorted[i]);
+                if blk(p) != blk(q) || sig(p) != sig(q) {
+                    distinct += 1;
+                }
             }
+            next[states[sorted[i] as usize] as usize] = distinct;
         }
-        let ids = rank.iter().copied().max().map_or(0, |m| m as usize + 1);
-        let c = ids;
+        let c = if m == 0 { 0 } else { distinct as usize + 1 };
         block = next;
         rounds += 1;
         if c == count || rounds >= max_rounds {
-            count = c;
-            break;
+            return (block, c);
         }
         count = c;
     }
-    (block, count)
 }
 
 /// Determinise a pair automaton, trim it and merge states with the same future. `None` past a cap.
@@ -626,7 +632,14 @@ fn minimise_pairs(
         return Some(TableLayer::new(universe, 0, vec![false], vec![Vec::new()]));
     }
     let (block, nblocks) = refine(
-        &arcs,
+        n,
+        |q, out| {
+            out.extend(
+                arcs[q]
+                    .iter()
+                    .map(|&(a, b, t)| ((u64::from(a) << 32) | u64::from(b), t)),
+            )
+        },
         &finals,
         &live,
         if mutated(mutation, ReduceMutation::StopRefinementEarly) {
