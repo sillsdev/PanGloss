@@ -71,9 +71,16 @@ function Write-PgTimingRecord {
         $dir = Split-Path -Parent $LogPath
         if ($dir) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
         $line = ($Record | ConvertTo-Json -Compress -Depth 4) + "`n"
-        # One small append per run; O_APPEND keeps concurrent runs' lines whole.
-        [System.IO.File]::AppendAllText($LogPath, $line)
-        return $true
+        # An exclusive open (FileShare.None: a lock on Windows, flock on Linux) serialises concurrent runs, because .NET's Append mode seeks to the end and races without it. A few short retries wait out another writer.
+        $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes($line)
+        for ($try = 0; $try -lt 12; $try++) {
+            try {
+                $fs = [System.IO.FileStream]::new($LogPath, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+                try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush() } finally { $fs.Dispose() }
+                return $true
+            } catch [System.IO.IOException] { Start-Sleep -Milliseconds (10 * ($try + 1)) }
+        }
+        return $false
     } catch { return $false }
 }
 

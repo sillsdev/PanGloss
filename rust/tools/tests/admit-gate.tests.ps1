@@ -200,6 +200,7 @@ Test-Case 'pg.ps1 asks for the job count it computed, and preland no longer asks
     Assert-True ($pg -match 'Wait-StileAdmission -Jobs \$admitJobs') 'heavy modes pass admitJobs'
     Assert-True ($pg -match '\$admitJobs = if \(\$Mode -eq ''run'' -and \$Exe\) \{ 1 \} else \{ \$Jobs \}') 'admitJobs is the resolved $Jobs (also CARGO_BUILD_JOBS)'
     Assert-True ($pg -match 'Wait-StileAdmission -Jobs \(\[Math\]::Max\(1, \$prelandJobs\)\)') 'preland passes its derived count'
+    Assert-Equal 2 ([regex]::Matches($pg, 'Get-PgDefaultJobs').Count) 'one helper derives the default job count for both'
 }
 
 Write-TestSummary

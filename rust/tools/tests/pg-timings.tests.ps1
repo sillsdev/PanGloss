@@ -31,6 +31,18 @@ Test-Case 'Write-PgTimingRecord appends one JSON line per call and creates the d
     Assert-Equal 'check' ($lines[1] | ConvertFrom-Json).mode
 }
 
+Test-Case 'concurrent appenders each land one whole line' {
+    $log = Join-Path $tmp 'conc.jsonl'
+    $mod = "$PSScriptRoot\..\_timings.ps1"
+    1..6 | ForEach-Object -ThrottleLimit 6 -Parallel {
+        . $using:mod
+        foreach ($i in 1..20) { $null = Write-PgTimingRecord -Record ([ordered]@{ mode = 'x'; n = $_ * 100 + $i }) -LogPath $using:log }
+    }
+    $lines = @(Get-Content $log)
+    Assert-Equal 120 $lines.Count
+    Assert-Equal 120 @($lines | ForEach-Object { ($_ | ConvertFrom-Json).n } | Sort-Object -Unique).Count
+}
+
 Test-Case 'logging never throws: unwritable path returns false, off disables' {
     $r = [ordered]@{ mode = 'x' }
     $blocker = Join-Path $tmp 'file'

@@ -192,6 +192,16 @@ function Get-CargoJobBudget {
     return [Math]::Max(2, [Math]::Floor($budget / $MaxConcurrent))
 }
 
+function Get-PgDefaultJobs {
+    <#
+      .DESCRIPTION
+      The cargo job count a run uses when -Jobs is not given: the CPU budget capped by what memory allows.
+      pg.ps1 sets CARGO_BUILD_JOBS from it and asks stile admit for the same number.
+    #>
+    param([double]$AvailableMemGB, [double]$PerJobMemGB)
+    return (Resolve-ConcurrencyBudget -CpuBudget (Get-CargoJobBudget -MaxConcurrent 1 -RunSlots 0) `        -MemoryBudget (Get-MemoryProcessBudget -AvailableGB $AvailableMemGB -PerProcessGB $PerJobMemGB -MaxConcurrent 1) -Explicit:$false).Value
+}
+
 function Get-AvailableMemoryGB {
     <#
       .DESCRIPTION

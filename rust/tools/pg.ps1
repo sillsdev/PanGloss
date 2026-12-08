@@ -258,7 +258,8 @@ function Save-PgRunReceipt {
         $total = $script:PgRunClock.Elapsed.TotalSeconds
         $work = if ($script:PgTryClock) { $script:PgTryClock.Elapsed.TotalSeconds } else { 0.0 }
         $build = if ($null -ne $script:PgBuildMark) { $script:PgBuildMark } else { $work }
-        $rec = New-PgTimingRecord -Mode $Mode -RepoRoot (Get-RepoRoot) -ExitCode $ExitCode -AdmitSeconds $script:AdmitWaitSeconds `            -SlotSeconds $script:PgSlotSeconds -BuildSeconds $build -TestSeconds ($work - $build) -TotalSeconds $total
+        $rec = New-PgTimingRecord -Mode $Mode -RepoRoot (Get-RepoRoot) -ExitCode $ExitCode -AdmitSeconds $script:AdmitWaitSeconds `
+            -SlotSeconds $script:PgSlotSeconds -BuildSeconds $build -TestSeconds ($work - $build) -TotalSeconds $total
         $null = Write-PgTimingRecord -Record $rec
     } catch { }
 }
@@ -326,12 +327,7 @@ if ($Mode -eq 'preland') {
         exit 2
     }
     # The children derive their own job count the same way (see below); ask for that, not a constant 1, so the lease reserves what they use.
-    $prelandJobs = $Jobs
-    if ($prelandJobs -le 0) {
-        $prelandMem = Get-AvailableMemoryGB
-        $prelandJobs = (Resolve-ConcurrencyBudget -CpuBudget (Get-CargoJobBudget -MaxConcurrent 1 -RunSlots 0) `
-            -MemoryBudget (Get-MemoryProcessBudget -AvailableGB $prelandMem -PerProcessGB (Get-MemoryPerProcessGB) -MaxConcurrent 1) -Explicit:$false).Value
-    }
+    $prelandJobs = if ($Jobs -gt 0) { $Jobs } else { Get-PgDefaultJobs -AvailableMemGB (Get-AvailableMemoryGB) -PerJobMemGB (Get-MemoryPerProcessGB) }
     $admitCode = Wait-StileAdmission -Jobs ([Math]::Max(1, $prelandJobs)) -Mode $Mode -MaxWaitSeconds $AdmitTimeoutSeconds -ReleaseBlocker $ReleaseBlocker
     if ($admitCode -ne 0) { Save-PgRunReceipt -ExitCode $admitCode; exit $admitCode }
     $script:PgTryClock = [Diagnostics.Stopwatch]::StartNew()
@@ -484,10 +480,7 @@ $fatLto = ($Mode -eq 'release') -or (($Mode -eq 'build') -and (-not $DebugProfil
 $perJobMemGB = Get-MemoryPerProcessGB -FatLto:$fatLto
 
 $jobsExplicit = ($Jobs -gt 0)
-$jobsBudget = Resolve-ConcurrencyBudget -CpuBudget (Get-CargoJobBudget -MaxConcurrent 1 -RunSlots 0) `
-    -MemoryBudget (Get-MemoryProcessBudget -AvailableGB $availableMemGB -PerProcessGB $perJobMemGB -MaxConcurrent 1) `
-    -Explicit:$jobsExplicit
-if (-not $jobsExplicit) { $Jobs = $jobsBudget.Value }
+if (-not $jobsExplicit) { $Jobs = Get-PgDefaultJobs -AvailableMemGB $availableMemGB -PerJobMemGB $perJobMemGB }
 $env:CARGO_BUILD_JOBS = "$Jobs"
 
 # The EXECUTION half: CARGO_BUILD_JOBS bounds compilation only, and nextest/libtest fan out test processes
