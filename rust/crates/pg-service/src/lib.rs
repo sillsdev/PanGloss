@@ -23,6 +23,7 @@ pub mod rich_trace;
 pub mod schema;
 pub mod session;
 pub mod trace_render;
+mod wire;
 
 pub use envelope::{
     Answer, AnswerBody, Bye, CallCtx, CancelToken, ErrorBody, ErrorCode, Limits, Op, OpRequest,
@@ -48,6 +49,7 @@ pub fn handle(session: &Session<'_>, request: Request, ctx: &CallCtx<'_>) -> Res
         }
         Op::Match(matching) => ops::match_::run(session, &matching).map(AnswerBody::Match),
         Op::Effects(effects) => ops::effects::run(session, &effects).map(AnswerBody::Effects),
+        Op::Segment(segment) => ops::segment::run(session, &segment).map(AnswerBody::Segment),
     }));
     match outcome {
         Ok(Ok(body)) => Response::Result(Answer {

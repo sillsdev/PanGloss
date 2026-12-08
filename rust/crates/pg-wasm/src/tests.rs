@@ -205,3 +205,23 @@ fn analyze_text_with_profile_keeps_configured_joiners_whole() {
         .collect();
     assert_eq!(words, ["don't", "don\u{2019}t", "a\u{200d}b", "c\u{200c}d"]);
 }
+
+#[test]
+fn the_wasm_entry_analyze_and_the_segment_scanner_differ_only_in_the_joiner_policy() {
+    let profile = pg_analyzer::SegmentationProfile::from_word_forming("t", []);
+    let text = "don't zup-lim 'tis ka\u{2019}b";
+    let wasm: Vec<&str> = texts(&segment_text(text, Some(&profile)).unwrap())
+        .into_iter()
+        .filter(|(w, _)| *w)
+        .map(|(_, s)| s)
+        .collect();
+    let of = |o: &[pg_analyzer::Occurrence]| o.iter().map(|x| x.text.clone()).collect::<Vec<_>>();
+    let forming: Vec<bool> = text
+        .chars()
+        .map(|c| pg_analyzer::is_word_forming(&profile, c))
+        .collect();
+    assert_eq!(wasm, of(&pg_analyzer::scan_runs(text, &forming, false)));
+    assert_eq!(wasm, ["don", "t", "zup", "lim", "tis", "ka", "b"]);
+    let joined = pg_analyzer::segment_words(text, &profile);
+    assert_eq!(of(&joined), ["don't", "zup", "lim", "tis", "ka\u{2019}b"]);
+}

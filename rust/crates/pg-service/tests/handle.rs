@@ -67,7 +67,14 @@ fn ready_names_the_contract_the_engine_and_what_it_answers() {
         );
         assert_eq!(
             ready["capabilities"],
-            json!(["parse", "generate", "inventory", "match", "effects"])
+            json!([
+                "parse",
+                "generate",
+                "inventory",
+                "match",
+                "effects",
+                "segment"
+            ])
         );
         assert_eq!(ready["limits"], json!({"workSteps": 5_000_000}));
         assert!(ready.get("timing").is_none(), "{ready}");

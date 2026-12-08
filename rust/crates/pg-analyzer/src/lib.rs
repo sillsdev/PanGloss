@@ -5,6 +5,7 @@ mod detect;
 mod dictionary;
 mod occurrence;
 mod profile;
+mod segment;
 mod statistics;
 mod text;
 mod unicode;
@@ -14,6 +15,7 @@ pub use detect::{
     MIN_NGRAM_COVERAGE_PERCENT, MIN_NGRAM_MARGIN_PERCENT,
 };
 pub use dictionary::{DictionaryIdentity, DictionaryPack};
+pub use segment::{is_word_forming, joins_words, scan_runs, segment_words, JOINERS};
 use serde::{Deserialize, Serialize};
 pub use statistics::{LanguageCounts, Pair, Statistics};
 pub use text::{
@@ -92,15 +94,9 @@ pub fn analyze(
         }
         end = run.end;
     }
-    let mut occurrences = Vec::new();
-    let mut start: Option<(usize, usize, usize)> = None;
-    let mut utf16 = 0;
+    let mut forming = Vec::with_capacity(length);
     let mut style_index = 0;
-    for (cp, (byte, ch)) in text
-        .char_indices()
-        .chain(std::iter::once((text.len(), '\0')))
-        .enumerate()
-    {
+    for (cp, ch) in text.chars().enumerate() {
         while style_index < styles.len() && styles[style_index].end <= cp {
             style_index += 1;
         }
@@ -112,25 +108,10 @@ pub fn analyze(
             .filter(|r| r.start <= cp)
             .and_then(|r| r.profile.as_ref())
             .unwrap_or(&profile);
-        let word = byte < text.len()
-            && !label
-            && ch != '\u{200b}'
-            && (active_profile.word_forming.contains(&ch) || unicode::word_category(ch));
-        if word && start.is_none() {
-            start = Some((cp, byte, utf16));
-        }
-        if !word {
-            if let Some((c, b, u)) = start.take() {
-                occurrences.push(Occurrence {
-                    text: text[b..byte].to_owned(),
-                    code_points: [c, cp],
-                    utf8: [b, byte],
-                    utf16: [u, utf16],
-                });
-            }
-        }
-        utf16 += ch.len_utf16();
+        forming.push(!label && is_word_forming(active_profile, ch));
     }
+    // FieldWorks parity (ADR 0011): only a profile-listed character joins.
+    let occurrences = scan_runs(text, &forming, false);
     Ok(Analysis {
         profile,
         occurrences,
@@ -149,4 +130,28 @@ fn validate_profile(profile: &SegmentationProfile) -> Result<(), String> {
         return Err("invalid segmentation profile version, source identity, or SHA-256".into());
     }
     Ok(())
+}
+
+impl SegmentationProfile {
+    /// A profile whose word-forming set is `chars`, for a writing system whose letters came from somewhere other than
+    /// an LDML file. `source_id` names that source and, with the set, fixes the SHA-256.
+    pub fn from_word_forming(source_id: &str, chars: impl IntoIterator<Item = char>) -> Self {
+        use sha2::{Digest, Sha256};
+        let word_forming: Vec<char> = chars
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut hasher = Sha256::new();
+        hasher.update(source_id.as_bytes());
+        for c in &word_forming {
+            hasher.update(u32::from(*c).to_le_bytes());
+        }
+        Self {
+            version: 1,
+            source_id: source_id.into(),
+            source_sha256: format!("{:x}", hasher.finalize()),
+            word_forming,
+        }
+    }
 }

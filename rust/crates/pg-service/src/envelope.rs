@@ -11,6 +11,7 @@ use crate::ops::generate::{GenerateAnswer, GenerateRequest};
 use crate::ops::inventory::{InventoryAnswer, InventoryRequest};
 use crate::ops::match_::{MatchAnswer, MatchRequest};
 use crate::ops::parse::{ParseAnswer, ParseRequest};
+use crate::ops::segment::{SegmentAnswer, SegmentRequest};
 
 /// The contract's `schema` id.
 pub const SCHEMA: &str = "pangloss.serve";
@@ -42,6 +43,7 @@ pub enum Op {
     Inventory(InventoryRequest),
     Match(MatchRequest),
     Effects(EffectsRequest),
+    Segment(SegmentRequest),
 }
 
 /// A request struct: serde reads it, then `validate` runs.
@@ -57,8 +59,14 @@ fn read<T: OpRequest>(fields: Value) -> Result<T, String> {
 
 impl Op {
     /// The `op` tag of every variant, which is `ready.capabilities` from this crate. A test checks it against the schema.
-    pub const NAMES: &'static [&'static str] =
-        &["parse", "generate", "inventory", "match", "effects"];
+    pub const NAMES: &'static [&'static str] = &[
+        "parse",
+        "generate",
+        "inventory",
+        "match",
+        "effects",
+        "segment",
+    ];
 
     /// What an `internal` error says when this op panics.
     pub(crate) fn panic_message(&self) -> &'static str {
@@ -68,6 +76,7 @@ impl Op {
             Self::Inventory(_) => "inventory panicked; see stderr",
             Self::Match(_) => "matcher panicked; see stderr",
             Self::Effects(_) => "effects scan panicked; see stderr",
+            Self::Segment(_) => "segmenter panicked; see stderr",
         }
     }
 
@@ -79,6 +88,7 @@ impl Op {
             "inventory" => Self::Inventory(read(fields)?),
             "match" => Self::Match(read(fields)?),
             "effects" => Self::Effects(read(fields)?),
+            "segment" => Self::Segment(read(fields)?),
             other => unreachable!("{other} is not in Op::NAMES"),
         })
     }
@@ -240,6 +250,7 @@ pub enum AnswerBody {
     Inventory(InventoryAnswer),
     Match(MatchAnswer),
     Effects(EffectsAnswer),
+    Segment(SegmentAnswer),
 }
 
 /// The transport's goodbye.

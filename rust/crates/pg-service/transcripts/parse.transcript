@@ -1,5 +1,5 @@
 # parse against the trace-family grammar (rust/crates/pg-parse/tests/data/trace-family.xml)
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":["parse","generate","inventory","match","effects"]}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":["parse","generate","inventory","match","effects","segment"]}
 
 # a plain parse answers the status, the counts and the cold text
 > {"id":"1","op":"parse","word":"vem"}

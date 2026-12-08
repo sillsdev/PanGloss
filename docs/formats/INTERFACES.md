@@ -8,7 +8,7 @@ Design rules for changing any of it: `.claude/skills/pangloss-api-design/SKILL.m
 
 Snapshot: PanGloss v0.36.0 contract release. "Added" is the oldest CHANGELOG mention (approximate).
 **Callers** are per Motif caller map, 2026-11-27 (source: Motif origin/main `src/`, non-test; Motif pins PanGloss 0.35.5 until its pin moves to v0.36.0 with the contract release, sillsdev/PanGloss#552): M = Motif calls it, L = lane scripts only, D = dev tooling,
-none = no caller and no plan. No caller alone is not grounds for removal; retirement is an owner decision per surface, and a retired surface (**removed**) is deleted outright with no notice or alias.
+V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller and no plan. No caller alone is not grounds for removal; retirement is an owner decision per surface, and a retired surface (**removed**) is deleted outright with no notice or alias.
 
 **Level** (owner decision 2026-11-27): **experimental** = may change without coordinating with Motif; **stable** = changes only additively, or with a version bump coordinated with Motif; **frozen** = never grows. `--without` and `--retire` are stable; `--rule-costs`, `--query-fields` and `--include-selectable` are frozen. Other rows carry a provisional level (stable if Motif or a lane calls it, experimental for dev tooling) until the owner sets it. Showing the level in `--describe` is code: see the follow-up issue.
 
@@ -73,6 +73,7 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 | `inventory` (answered by `pg-service`) | 0.3.0 | none | M | stable |
 | `match` (`boundaryMarkers` 0.35.3; answered by `pg-service`) | 0.29.0 | none | M | stable |
 | `effects` (`outputMatchPattern` 0.35.0; answered by `pg-service`) | 0.29.0 | none | M | stable |
+| `segment` (`isWordForming`, `joinsWords`, `words`; unreleased; answered by `pg-service`) | unreleased | none | V | experimental |
 | `shutdown` | 0.3.1 | n/a | none; keep | stable |
 
 The `ready` line also carries optional `writingSystems` (next release, #898; vernacular and analysis writing systems with direction and default font; no schemaVersion bump), caller L (vern), stable.

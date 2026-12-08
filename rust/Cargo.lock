@@ -1152,6 +1152,7 @@ dependencies = [
 name = "pg-service"
 version = "0.39.21"
 dependencies = [
+ "pg-analyzer",
  "pg-conformance-fixtures",
  "pg-featstruct",
  "pg-fst",
