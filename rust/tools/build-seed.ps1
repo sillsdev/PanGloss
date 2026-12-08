@@ -276,6 +276,8 @@ function Invoke-BuildSeedProduce {
     $env:PANGLOSS_BUILD_SEED_MODES = ($modes -join ';')
     # A producer builds a commit CI already gated and must leave the tree clean: pg.ps1 skips rustfmt and hygiene on this flag.
     $env:STILE_SEED_PRODUCER = '1'
+    # A cached clippy verdict would skip clippy in test mode and leave its artifacts out of the seed.
+    $env:PANGLOSS_LINT_CACHE = 'off'
     $produceClock = [Diagnostics.Stopwatch]::StartNew()
     Push-Location $Root
     try {

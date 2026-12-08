@@ -129,12 +129,12 @@ Test-Case 'produce sets STILE_SEED_PRODUCER=1 for pg.ps1 and logs a timestamp pe
     $repo = New-BuiltRepo
     New-Item -ItemType Directory -Force -Path (Join-Path $repo 'rust/tools') | Out-Null
     $seen = Join-Path $scratch 'producer-env.txt'
-    Set-Content -Path (Join-Path $repo 'rust/tools/pg.ps1') -Value "Set-Content -Path '$seen' -Value `"`$env:STILE_SEED_PRODUCER`"; exit 0"
+    Set-Content -Path (Join-Path $repo 'rust/tools/pg.ps1') -Value "Set-Content -Path '$seen' -Value `"`$env:STILE_SEED_PRODUCER `$env:PANGLOSS_LINT_CACHE`"; exit 0"
     $modes = Join-Path $scratch 'modesenv.txt'
     Set-Content -Path $modes -Value @('-Mode test -CompileOnly')
     $env:STILE_SEED_PRODUCER = $null
     $log = & pwsh -NoProfile -Command ". '$(Join-Path $PSScriptRoot '../build-seed.ps1')'; Invoke-BuildSeedProduce -Root '$repo' -File '$modes'" 2>&1 | Out-String
-    Assert-Equal '1' ((Get-Content $seen -Raw).Trim()) 'pg.ps1 sees STILE_SEED_PRODUCER=1'
+    Assert-Equal '1 off' ((Get-Content $seen -Raw).Trim()) 'pg.ps1 sees STILE_SEED_PRODUCER=1 and PANGLOSS_LINT_CACHE=off'
     Assert-True ($log -match '\d\d:\d\d:\d\dZ \+\d+s start pg\.ps1 -Mode test -CompileOnly') "start line: $log"
     Assert-True ($log -match 'end pg\.ps1 -Mode test -CompileOnly \(\d+ s, exit 0') "end line: $log"
 }
