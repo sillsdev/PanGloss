@@ -8,15 +8,13 @@ rust/crates/pg-cli/src/tests.rs	3045
 rust/crates/pg-conformance-fixtures/src/lib.rs	2226
 rust/crates/pg-facts/src/phonology.rs	1593
 rust/crates/pg-facts/src/stats.rs	2267
-rust/crates/pg-facts/tests/thin_facts.rs	7263
 rust/crates/pg-foma-backend/src/backend_runtime.rs	1704
 rust/crates/pg-foma/src/capability.rs	3577
 rust/crates/pg-foma/src/emit.rs	4616
 rust/crates/pg-fst/src/traverse.rs	1642
 rust/crates/pg-grammar-model/src/model.rs	2069
 rust/crates/pg-grammar/src/compile/affixes.rs	1766
-rust/crates/pg-grammar/src/compile/hc_xml_export.rs	1758
-rust/crates/pg-grammar/src/compile/mod.rs	1659
+rust/crates/pg-grammar/src/compile/mod.rs	1658
 rust/crates/pg-grammar/src/compile/tests.rs	9087
 rust/crates/pg-grammar/src/grammar_health.rs	2043
 rust/crates/pg-grammar/src/load.rs	2578

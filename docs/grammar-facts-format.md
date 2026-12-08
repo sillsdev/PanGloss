@@ -435,7 +435,7 @@ category, class, slot, MSA, allomorph and prohibition references remain visible.
 | `boundary_marker`, `boundary_grapheme` | `boundary_marker`: `guid`, `name`; `boundary_grapheme`: `(boundary_guid, ordinal)`, `writing_system`, and `grapheme`. Ordered writing-system spellings. |
 | `feature` | `guid`, feature `system` (`phonological` or `morphosyntactic`), `kind` (`closed` or `complex`), `name`, `abbreviation`, and nullable `feature_type_guid`. |
 | `feature_value` | `guid`, owning `feature_guid`, `ordinal`, `name`, and `abbreviation` for a closed value. |
-| `feature_structure` | Integer `fs_id` plus `system`, typed source owner `owner_kind` and `owner_guid`, `role`, and nested `path`. Owners include `msa` (roles `features`, `from_features`, `to_features`), `allomorph` (role `required_features`, the allomorph's `MsEnvFeatures`), `stemName` (role `region`), and `inflType` (role `features`). Feature structures have no source GUID. |
+| `feature_structure` | Integer `fs_id` plus `system`, typed source owner `owner_kind` and `owner_guid`, `role`, and nested `path`. Owners include `msa` (roles `features`, `from_features`, `to_features`), `allomorph` (role `required_features`, the allomorph's `MsEnvFeatures`), `stemName` (role `region`), `inflType` (role `features`), and `compoundRule` (roles `left_features` and `right_features`, the member features the rule states for that constituent; the engine reads only an endocentric non-head's). Feature structures have no source GUID. |
 | `feature_assignment` | `(fs_id, ordinal)`, `feature_guid`, `value_kind`, and either a closed `value_guid` or `child_fs_id`. Source feature/value references are retained without foreign keys. |
 | `natural_class` | `guid`, `kind` (`segments` or `features`), `name`, nullable `display_name`, and nullable `feature_structure_id`. |
 | `natural_class_member` | `(natural_class_guid, ordinal)`, explicit source `phoneme_guid`; dangling member references are retained. |
@@ -554,6 +554,7 @@ identify the source column):
 | `rule_variable` | `phonologicalRule` | `phonological_rule_variable`. |
 | `pattern_variable` | `phonologicalRule`, `affixProcess` | `pattern_variable`, through the pattern node that owns it. |
 | `left_category`, `left_exception`, `right_category`, `right_exception`, `outcome_category`, `outcome_class` | `compoundRule` | `compound_rule_side` and `compound_rule_exception_feature`. |
+| `left_required_features`, `right_required_features` | `compoundRule` | `feature_assignment` of the `left_features` or `right_features` structure of that rule. Targets are `feature` and `featureValue`; `parser_effect` is `applied` for an endocentric rule's non-head and `ignored` for its head or either side of an exocentric rule, as in HCLoader. |
 | `pos`, `from_pos`, `to_pos`, `clitic_from` | `msa` | `msa_category`. |
 | `class`, `from_class`, `to_class` | `msa` | `msa_inflection_class`. |
 | `slot`, `clitic_slot` | `msa` | `msa_slot`. |

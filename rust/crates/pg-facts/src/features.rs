@@ -1,5 +1,6 @@
 use pg_snapshot::feature::{FeatureStructure, FeatureSystem, FeatureValue, FeatureValueKind};
 use pg_snapshot::lexicon::Msa;
+use pg_snapshot::morphology::CompoundSide;
 use pg_snapshot::Snapshot;
 use rusqlite::{params, Transaction};
 use std::collections::BTreeMap;
@@ -127,6 +128,29 @@ pub(crate) fn insert_authored(
                     id,
                 );
             }
+        }
+    }
+    for rule in &snapshot.morphology.compound_rules {
+        let guid = checked_guid(rule.guid(), "compoundRule.guid")?;
+        for (side, structure) in rule.member_features() {
+            let role = match side {
+                CompoundSide::Left => "left_features",
+                CompoundSide::Right => "right_features",
+            };
+            let structure = normalize_feature_structure(structure)?;
+            let id = insert_structure(
+                tx,
+                StructureOwner {
+                    system: "morphosyntactic",
+                    kind: "compoundRule",
+                    guid: &guid,
+                    role,
+                },
+                "root",
+                &structure,
+                &mut next_id,
+            )?;
+            ids.insert(("compoundRule".into(), guid.clone(), role.into()), id);
         }
     }
     for infl_type in &snapshot.morphology.lex_entry_infl_types {
