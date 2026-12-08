@@ -55,7 +55,13 @@ fn traced_run_still_names_each_refused_root() {
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let refused = |word: &str| {
         let sink = TreeTraceSink::new();
-        let outcome = morpher.parse_word_traced(word, &ParseOptions::default(), &sink);
+        let outcome = morpher
+            .parse_word_run(
+                word,
+                &ParseOptions::default(),
+                &pg_parse::ParseRun::default().trace(&sink),
+            )
+            .0;
         let hits = all_nodes(&sink)
             .into_iter()
             .filter(|n| n.failure_reason == Some(FailureReason::NonHeadProdRestrictMprFeatures))

@@ -498,7 +498,13 @@ fn synthesis_stops_after_the_analysis_allomorph() {
     ));
     let m = Morpher::new(g.clone(), usize::MAX);
     let sink = TreeTraceSink::new();
-    let outcome = m.parse_word_traced("sagsɯd", &ParseOptions::default(), &sink);
+    let outcome = m
+        .parse_word_run(
+            "sagsɯd",
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     assert_morphs_eq(&outcome, &["32 3SG PAST"]);
     fn collect(
         sink: &TreeTraceSink,
@@ -548,7 +554,13 @@ fn earlier_allomorph_is_checked_but_not_emitted() {
     ));
     let m = Morpher::new(g.clone(), usize::MAX);
     let sink = TreeTraceSink::new();
-    let outcome = m.parse_word_traced("sagzɯd", &ParseOptions::default(), &sink);
+    let outcome = m
+        .parse_word_run(
+            "sagzɯd",
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     assert_morphs_eq(&outcome, &["32 3SG PAST"]);
     fn find_rejection(
         sink: &TreeTraceSink,
@@ -1041,8 +1053,17 @@ fn partial_rule() {
         "a lexical-entry partial marker must not stand in for the rule-partial rescue that lets the rule-partial grammar's sagds succeed"
     );
 
-    let (with_stats, _, prune_rows) =
-        nonpartial_morpher.parse_word_with_stats_and_prunes("sagds", &ParseOptions::default());
+    let (with_stats, _, prune_rows) = {
+        let stats = nonpartial_morpher.stats_collector();
+        let out = nonpartial_morpher
+            .parse_word_run(
+                "sagds",
+                &ParseOptions::default(),
+                &pg_parse::ParseRun::default().stats(&stats),
+            )
+            .0;
+        (out, stats.rows(), stats.prune_rows())
+    };
     assert_eq!(with_stats.signature(), parsed.signature());
     assert_eq!(
         prune_rows
@@ -1070,7 +1091,13 @@ fn partial_rule() {
     );
 
     let sink = TreeTraceSink::new();
-    let traced = nonpartial_morpher.parse_word_traced("sagds", &ParseOptions::default(), &sink);
+    let traced = nonpartial_morpher
+        .parse_word_run(
+            "sagds",
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     assert_eq!(
         traced.signature(),
         parsed.signature(),

@@ -352,7 +352,7 @@ fn amharic_corpus_words_multiset_parity_impl() {
     }
 }
 
-/// Stack size matching `pg-cli`'s main-thread worker and `hc_parse_batch`'s rayon workers (same `Morpher::parse_word_selected` recursion class), not `pg-foma`'s own smaller `PROBE_STACK_BYTES` (sized for a shallower foma-side probe).
+/// Stack size matching `pg-cli`'s main-thread worker and `hc_parse_batch`'s rayon workers (same `Morpher::parse_word_run` recursion class), not `pg-foma`'s own smaller `PROBE_STACK_BYTES` (sized for a shallower foma-side probe).
 const AMHARIC_PARITY_STACK_BYTES: usize = 1 << 30; // 1 GiB
 
 #[test]

@@ -728,7 +728,15 @@ impl<'a> Run<'a> {
             selector,
         );
         recorder.input(word, request_id);
-        let (outcome, work_limited) = morpher.parse_word_observed(word, opts, &recorder);
+        let budget = morpher.word_budget();
+        let (outcome, _) = morpher.parse_word_run(
+            word,
+            opts,
+            &pg_parse::ParseRun::default()
+                .observer(&recorder)
+                .budget(&budget),
+        );
+        let work_limited = budget.work_limit_reached();
         let evidence = recorder.complete(&outcome, work_limited);
         (outcome, evidence)
     }

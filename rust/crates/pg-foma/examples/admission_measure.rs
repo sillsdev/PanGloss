@@ -68,7 +68,13 @@ fn signature(outcome: &ParseOutcome) -> Vec<(Vec<u32>, i32)> {
 // The stages are separate non-inlined functions so a callgrind run can attribute instructions to each.
 #[inline(never)]
 fn stage_plain(morpher: &Morpher, word: &str, options: &ParseOptions) -> ParseOutcome {
-    morpher.parse_word_selected(word, options, None, None)
+    morpher
+        .parse_word_run(
+            word,
+            options,
+            &pg_parse::ParseRun::default().select(None, None),
+        )
+        .0
 }
 
 #[inline(never)]
@@ -131,7 +137,13 @@ fn oracle_roots(
         RuleRef::Stratum(_) | RuleRef::Template(_) => true,
         RuleRef::MRule(id) => set[id.0 as usize],
     };
-    morpher.parse_word_selected(word, options, Some(&lex), Some(&rule))
+    morpher
+        .parse_word_run(
+            word,
+            options,
+            &pg_parse::ParseRun::default().select(Some(&lex), Some(&rule)),
+        )
+        .0
 }
 
 fn main() -> Result<(), String> {

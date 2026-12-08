@@ -29,7 +29,13 @@ fn disjunctive_recheck_rejects_for_the_disjunctive_reason() {
 
     for word in ["wakta", "pakdeta"] {
         let sink = TreeTraceSink::new();
-        let _ = morpher.parse_word_traced(word, &ParseOptions::default(), &sink);
+        let _ = morpher
+            .parse_word_run(
+                word,
+                &ParseOptions::default(),
+                &pg_parse::ParseRun::default().trace(&sink),
+            )
+            .0;
         let root = sink.root().expect("analyze_word must mint a root");
         let mut reasons = Vec::new();
         collect_reasons(&sink, root, &mut reasons);

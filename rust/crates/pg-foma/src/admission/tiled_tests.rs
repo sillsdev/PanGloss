@@ -21,7 +21,13 @@ pub(super) fn setup(g: &Grammar) -> Setup {
 }
 
 pub(super) fn has_analysis(morpher: &Morpher, word: &str) -> bool {
-    let outcome = morpher.parse_word_selected(word, &no_guess(), None, None);
+    let outcome = morpher
+        .parse_word_run(
+            word,
+            &no_guess(),
+            &pg_parse::ParseRun::default().select(None, None),
+        )
+        .0;
     assert!(!outcome.capped, "{word} hit the work cap");
     !signature(&outcome).is_empty()
 }
@@ -297,7 +303,13 @@ fn no_conformance_word_with_an_analysis_is_rejected() {
                     continue;
                 }
                 rejected += 1;
-                let plain = morpher.parse_word_selected(word, &no_guess(), None, None);
+                let plain = morpher
+                    .parse_word_run(
+                        word,
+                        &no_guess(),
+                        &pg_parse::ParseRun::default().select(None, None),
+                    )
+                    .0;
                 let label = fixture.label();
                 assert!(signature(&plain).is_empty(), "{label}: rejected {word:?}");
             }

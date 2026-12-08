@@ -324,18 +324,27 @@ fn restricted_confirmation_groups_spend_one_shared_word_budget() {
     let grammar = std::sync::Arc::new(pg_grammar::load(crate::tests::MINI_GRAMMAR_XML).unwrap());
     let morpher = Morpher::new(grammar.clone(), 10_000);
     let budget = morpher.word_budget();
-    let first =
-        morpher.parse_word_selected_with_budget("kat", &Default::default(), None, None, &budget);
+    let first = morpher
+        .parse_word_run(
+            "kat",
+            &Default::default(),
+            &pg_parse::ParseRun::default()
+                .select(None, None)
+                .budget(&budget),
+        )
+        .0;
     assert!(!first.capped && !first.structured.is_empty());
     let mut previous = first.work_steps;
     for _ in 0..10_001 {
-        let next = morpher.parse_word_selected_with_budget(
-            "kat",
-            &Default::default(),
-            None,
-            None,
-            &budget,
-        );
+        let next = morpher
+            .parse_word_run(
+                "kat",
+                &Default::default(),
+                &pg_parse::ParseRun::default()
+                    .select(None, None)
+                    .budget(&budget),
+            )
+            .0;
         assert!(next.work_steps >= previous);
         if next.capped {
             return;

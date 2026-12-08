@@ -137,7 +137,13 @@ fn assert_identity_rows(grammar: &std::sync::Arc<Grammar>, word: &str, rows: &[E
     );
     let morpher = Morpher::new(std::sync::Arc::clone(grammar), usize::MAX);
     let sink = TreeTraceSink::new();
-    let outcome = morpher.parse_word_traced(word, &ParseOptions::default(), &sink);
+    let outcome = morpher
+        .parse_word_run(
+            word,
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     assert!(!outcome.capped, "{word}: parse must finish uncapped");
     assert!(!outcome.invalid_shape, "{word}: input must segment");
 
@@ -616,7 +622,13 @@ fn successful_word_for_applications(
 ) -> Word {
     let morpher = Morpher::new(std::sync::Arc::clone(grammar), usize::MAX);
     let sink = TreeTraceSink::new();
-    let _ = morpher.parse_word_traced(surface, &ParseOptions::default(), &sink);
+    let _ = morpher
+        .parse_word_run(
+            surface,
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     let root = sink.root().expect("traced parse must have a root");
     let mut words = Vec::new();
     collect_successful_words(&sink, root, &mut words);

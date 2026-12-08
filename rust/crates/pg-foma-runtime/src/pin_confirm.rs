@@ -7,7 +7,7 @@ use rustc_hash::FxHashSet as HashSet;
 
 use pg_grammar::model::{Grammar, LexEntryId, MRuleId};
 use pg_parse::pins::rule_is_allowed;
-use pg_parse::{Morpher, ParseOptions, ParseOutcome, WordAnalysis as EngineAnalysis};
+use pg_parse::{Morpher, ParseOptions, ParseOutcome, ParseRun, WordAnalysis as EngineAnalysis};
 use pg_rules::stratum::RuleRef;
 
 /// The one checked restricted reparse, shared by `confirm_batch_impl` and `confirm_pin_groups` so the two entries cannot disagree on whether a word stopped. The stop expression is `ParseOutcome::stop_reasons`, exactly as `confirm_batch_impl` read it before this helper existed; `None` filters mean an unfiltered parse.
@@ -18,12 +18,12 @@ pub(crate) fn checked_reparse(
     rule_filter: Option<pg_rules::stratum::RuleFilter>,
     budget: &pg_rules::stratum::WordBudget,
 ) -> (ParseOutcome, pg_parse::StopReasons) {
-    let outcome = morpher.parse_word_selected_with_budget(
+    let (outcome, _) = morpher.parse_word_run(
         word,
         &ParseOptions::default(),
-        lex_entry_filter,
-        rule_filter,
-        budget,
+        &ParseRun::default()
+            .select(lex_entry_filter, rule_filter)
+            .budget(budget),
     );
     let stopped = outcome.stop_reasons();
     (outcome, stopped)

@@ -70,7 +70,7 @@ pub fn load(generated: &Generated) -> Result<Grammar, String> {
     pg_grammar::load(&generated.xml).map_err(|e| e.to_string())
 }
 
-pub fn status_of(outcome: &pg_parse::morpher::ParseOutcome) -> Status {
+pub fn status_of(outcome: &pg_parse::ParseOutcome) -> Status {
     if outcome.invalid_shape {
         Status::InvalidShape
     } else if outcome.timed_out {
@@ -101,7 +101,17 @@ pub fn applied_features(
     word: &str,
 ) -> BTreeSet<Feature> {
     let mut applied = BTreeSet::new();
-    let (out, rows) = morpher.parse_word_with_stats(word, &ParseOptions::default());
+    let (out, rows) = {
+        let stats = morpher.stats_collector();
+        let out = morpher
+            .parse_word_run(
+                word,
+                &ParseOptions::default(),
+                &pg_parse::ParseRun::default().stats(&stats),
+            )
+            .0;
+        (out, stats.rows())
+    };
     if out.structured.is_empty() {
         return applied;
     }
@@ -311,8 +321,13 @@ pub fn restricted_parse(
         RuleRef::MRule(id) => rules.contains(&id.0),
         _ => true,
     };
-    let out =
-        morpher.parse_word_selected(word, &ParseOptions::default(), Some(&lex), Some(&filter));
+    let out = morpher
+        .parse_word_run(
+            word,
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().select(Some(&lex), Some(&filter)),
+        )
+        .0;
     Outcome {
         status: status_of(&out),
         multiset: multiset(&out.structured, grammar).unwrap_or_default(),

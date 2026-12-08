@@ -23,7 +23,17 @@ fn suffix_grammar() -> pg_grammar_model::model::Grammar {
 fn a_word_capped_on_work_alone_reports_cap_and_keeps_rule_attempt_stats() {
     let grammar = std::sync::Arc::new(suffix_grammar());
     let morpher = Morpher::new(grammar.clone(), 8);
-    let (outcome, rows) = morpher.parse_word_with_stats("sagn", &ParseOptions::default());
+    let (outcome, rows) = {
+        let stats = morpher.stats_collector();
+        let out = morpher
+            .parse_word_run(
+                "sagn",
+                &ParseOptions::default(),
+                &pg_parse::ParseRun::default().stats(&stats),
+            )
+            .0;
+        (out, stats.rows())
+    };
     assert!(outcome.capped);
     assert!(!outcome.timed_out);
     assert_eq!(outcome.work_steps, 8);
@@ -87,7 +97,13 @@ fn retained_trace_cannot_steal_a_later_words_memory_budget() {
     let grammar = std::sync::Arc::new(suffix_grammar());
     let sink = TreeTraceSink::new();
     let first = Morpher::new(grammar.clone(), 10_000_000).with_word_mem_cap(None);
-    let outcome = first.parse_word_traced("sagn", &ParseOptions::default(), &sink);
+    let outcome = first
+        .parse_word_run(
+            "sagn",
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     assert!(!outcome.capped);
     assert!(!outcome.analyses.is_empty());
     let bounded = Morpher::new(grammar.clone(), 10_000_000).with_word_mem_cap(Some(1024 * 1024));

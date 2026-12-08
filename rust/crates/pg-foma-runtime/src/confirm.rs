@@ -4,7 +4,7 @@
 //! `crate::tags::Candidate` (the FST-tag-decoded candidate shape, plan D2 — `MorphemeId`
 //! sequence + `root_index`, not `hc-hybrid/src/walk.rs`'s own candidate type) and to plan D4's
 //! multiplicity recovery: `confirm_all` collects EVERY matching analysis the pinned
-//! `parse_word_selected` outcome contains, not just the first the way the original's `confirm`
+//! `parse_word_run` outcome contains, not just the first the way the original's `confirm`
 //! (`replay.rs:118-192`, `.find()`) did — the engine returns a genuine multiset (Sena `mbali`: 8),
 //! and D4 requires restoring it rather than silently collapsing to one hit per candidate.
 //!
@@ -40,7 +40,7 @@ pub const RULE_UNION_SLACK: usize = 3;
 
 /// True execution topology for one `confirm_batch_with_diagnostics` call. `confirmation_groups`
 /// counts fused internal work groups; each group currently performs exactly one restricted
-/// `Morpher::parse_word_selected` call, counted separately in `confirmation_calls`.
+/// `Morpher::parse_word_run` call, counted separately in `confirmation_calls`.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ConfirmBatchDiagnostics {
     pub confirmation_groups: usize,
@@ -145,7 +145,7 @@ pub fn confirm_one_traced(
 /// Batched confirm ("one reparse for the union of candidates" — predicted to go from 122
 /// reparses to 4 sets of around 30, borne out by measurement): candidates are grouped by their
 /// ROOT SET (designated root + extra compound
-/// roots), and each group gets ONE `parse_word_selected` run whose filters admit the union of
+/// roots), and each group gets ONE `parse_word_run` run whose filters admit the union of
 /// that group's rules; returned analyses are routed to the candidate they positionally match.
 /// Returns one bucket per candidate, preserving exact morpheme order and root position.
 /// Candidates share a reparse when their rule sets match, with lexical pins unioned across roots.

@@ -1,0 +1,627 @@
+//! The parse entry points and the search they drive: segment, analyze, look up, synthesize, filter.
+
+use super::options::{ParseOptions, ParseRun, ReadingReports, RunSink};
+use super::outcome::{empty_outcome, ParseOutcome};
+use super::trace::{consume_parser_work, record_cut, record_stratum_cut};
+use super::*;
+
+type ParseSelection<'a> = (
+    Option<&'a dyn Fn(LexEntryId) -> bool>,
+    Option<pg_rules::stratum::RuleFilter<'a>>,
+);
+
+impl Morpher {
+    /// Parse one surface word (C# `Morpher.ParseWord`, guessRoot = false), a thin wrapper over `Self::parse_word_opts`.
+    pub fn parse_word(&self, word: &str) -> ParseOutcome {
+        self.parse_word_opts(word, &ParseOptions::default())
+    }
+
+    /// `Morpher.ParseWord`'s full per-call surface, including the `guessRoot` parameter; `Self::parse_word_run` with no hooks.
+    pub fn parse_word_opts(&self, word: &str, opts: &ParseOptions) -> ParseOutcome {
+        self.parse_word_run(word, opts, &ParseRun::default()).0
+    }
+
+    /// A stats collector sized to this parser's grammar, for `ParseRun::stats`; read `rows()`, `prune_rows()` and `gate_rows()` after the parse.
+    pub fn stats_collector(&self) -> pg_rules::stats::StatsCollector {
+        pg_rules::stats::StatsCollector::new(&self.g)
+    }
+    /// A fresh word allowance using this parser's work, time and retained-memory limits.
+    pub fn word_budget(&self) -> pg_rules::stratum::WordBudget {
+        pg_rules::stratum::WordBudget::new(self.work_cap)
+            .with_timeout(self.word_timeout)
+            .with_retained_cap(self.capture_cap)
+            .with_word_cap(self.word_mem_cap)
+    }
+
+    /// The one full parse entry: `Self::parse_word_opts` plus the hooks in `run`, with the per-reading reports `opts` asks for (each parallel to `structured`); every trace call here must be guarded by `trace.is_tracing()`, since `NoopSink` panics otherwise.
+    pub fn parse_word_run(
+        &self,
+        word: &str,
+        opts: &ParseOptions,
+        run: &ParseRun<'_>,
+    ) -> (ParseOutcome, ReadingReports) {
+        let noop = NoopSink;
+        let observed;
+        let trace: &dyn TraceSink = match run.sink {
+            Some(RunSink::Trace(trace)) => trace,
+            Some(RunSink::Observer(recorder)) => {
+                observed = ObservationTrace(recorder);
+                &observed
+            }
+            None => &noop,
+        };
+        let selection = (run.lex_entry_filter, run.rule_filter);
+        let stats = run.stats;
+        let meter = pg_cost::Meter::start();
+        let fresh_budget = run.budget.is_none().then(|| self.word_budget());
+        let budget = run.budget.or(fresh_budget.as_ref()).expect("word budget");
+        let work_before = budget.work_steps();
+        let partials = (opts.partials != 0).then(|| pg_rules::partials::enter(opts.partials));
+        let (mut outcome, reports) =
+            self.parse_word_unmetered(word, opts, trace, selection, stats, budget);
+        outcome.cost =
+            meter.map(|meter| meter.finish(outcome.work_steps.saturating_sub(work_before)));
+        if let Some(scope) = partials {
+            let rejections = scope.finish();
+            if outcome.analyses.is_empty() {
+                outcome.partials = rejections
+                    .into_iter()
+                    .map(crate::PartialAnalysis::from_rejection)
+                    .collect();
+            }
+        }
+        (outcome, reports)
+    }
+
+    /// The shared implementation, run without the cost meter; `Self::parse_word_run` wraps it with one.
+    fn parse_word_unmetered(
+        &self,
+        word: &str,
+        opts: &ParseOptions,
+        trace: &dyn TraceSink,
+        selection: ParseSelection<'_>,
+        stats: Option<&pg_rules::stats::StatsCollector>,
+        budget: &pg_rules::stratum::WordBudget,
+    ) -> (ParseOutcome, ReadingReports) {
+        let (lex_entry_filter, rule_filter) = selection;
+        let g = self.g.as_ref();
+        let n = g.strata.len();
+        if n == 0 {
+            return (empty_outcome(false), ReadingReports::default());
+        }
+        let surface_stratum = StratumId((n - 1) as u8);
+        let surface_table = &g.char_tables[g.strata[surface_stratum.0 as usize].table.0 as usize];
+
+        let values = pg_rules::shared_values::SharedValues::default();
+        let _work_scope = budget.enter();
+        for _ in word.chars() {
+            if !budget.analysis_unit() {
+                // The word is not yet segmented, so no path exists to hang the cut on; the row itself is cut.
+                if let (Some(recorder), Some(cause)) = (trace.mode().recorder(), budget.cut_cause())
+                {
+                    recorder.record(Decision::Cut {
+                        cause,
+                        stratum: surface_stratum,
+                    });
+                }
+                let mut outcome = empty_outcome(false);
+                outcome.capped = budget.capped();
+                outcome.capture_capped = budget.capture_capped();
+                outcome.word_mem_capped = budget.word_capped();
+                outcome.timed_out = budget.timed_out();
+                outcome.work_steps = budget.work_steps();
+                return (outcome, ReadingReports::default());
+            }
+        }
+
+        let trace_mode = trace.mode();
+        let tree_tracing = trace_mode.is_tree();
+        let recorder = trace_mode.recorder();
+        // 1. Segment the surface word against the surface stratum's table (Morpher.cs:115).
+        let shape = match segment_with_features(g, surface_table, word) {
+            Ok(s) => s,
+            Err(_) => {
+                if let Some(recorder) = recorder {
+                    recorder.record(Decision::InvalidShape {
+                        table: g.strata[surface_stratum.0 as usize].table,
+                        spelling: word,
+                    });
+                }
+                let mut outcome = empty_outcome(true);
+                outcome.capped = budget.capped();
+                outcome.capture_capped = budget.capture_capped();
+                outcome.word_mem_capped = budget.word_capped();
+                outcome.timed_out = budget.timed_out();
+                outcome.work_steps = budget.work_steps();
+                return (outcome, ReadingReports::default());
+            }
+        };
+        let mut input = Word::new(shape, surface_stratum);
+        input.set_collect_partials(opts.partials != 0);
+        input.set_track_spans(opts.morph_spans);
+        input.set_track_rules(opts.rules_fired);
+        let search_cache = Mutex::new(crate::root_search_cache::RootSearchCache::new(n));
+
+        // `input.trace` carries the handle through every clone, so gates below find their ancestor via `w.trace`.
+        let root = if tree_tracing {
+            let h = trace.analyze_word(&input);
+            input.trace = Some(h);
+            h
+        } else {
+            if let Some(recorder) = recorder {
+                input.trace = recorder.advance(None);
+            }
+            TraceHandle::DUMMY
+        };
+
+        // PORT-CORRESPONDENCE: `AnalysisStratumRule.Apply` merges only when `MergeEquivalentAnalyses && !IsTracing`.
+        let cfg = AnalyzerConfig {
+            merge_equivalent: self.merge_equivalent_analyses && !tree_tracing,
+            max_unapplications: 0,
+            max_stem_count: self.max_stem_count,
+            prune_disagreeing_copies: self.prune_disagreeing_copies,
+            remove_redundant_deletion_unapplications: self.remove_redundant_deletion_unapplications,
+            required_slot_lookahead: self.required_slot_lookahead,
+        };
+        // Closure lives here because `pg-parse` owns `RootAllomorphIndex` and `pg-rules` cannot depend on `pg-parse`.
+        let lookup = MorpherLookup {
+            morpher: self,
+            search_cache: &search_cache,
+        };
+        let filter: NonHeadRootFilter = &lookup;
+        // One set per analysed stratum, in the order the strata ran.
+        let mut results: Vec<Canonicals> = Vec::new();
+        // Stratum 0 is analysed last and its outputs feed no other stratum, so a word of it that no root matches is never read again. Not where something does read such a word: a trace, the root guesser, and the census and alternative-yield diagnostics.
+        let early_lookup = self.early_root_check_from.is_some()
+            && !tree_tracing
+            && !opts.guess_only
+            && !(opts.guess_root && !self.lexical_patterns.is_empty())
+            && !pg_rules::branch_census::enabled()
+            && !alt_yield::enabled();
+        // Within this call the check depends only on shape and stratum, and many states of a word share a shape.
+        let root_answers = std::cell::RefCell::new(crate::root_answers::RootAnswers::new(
+            StratumId(0),
+            pg_fst::work::active_budget(),
+        ));
+        let has_root = |created: &Word| self.has_root(created, lex_entry_filter, &root_answers);
+        // The stratum's candidates: the surface word first, then the previous admitted stratum's outputs, which are the last set of `results`. A word's key holds its stratum and every output of a stratum carries that stratum, so a stratum's outputs never meet an earlier stratum's and each stratum's set dedups on its own.
+        let census = pg_rules::branch_census::enabled();
+        let census_t0 =
+            census.then(|| (pg_rules::branch_census::Timer::start(), budget.work_steps()));
+        for s in (0..n).rev() {
+            // A rejected stratum must not reassign `inputs`: the next stratum still gets the same candidates, and the rejected one contributes nothing to `results`.
+            let stratum_ref = pg_rules::stratum::RuleRef::Stratum(StratumId(s as u8));
+            if rule_filter.is_some_and(|f| !f(stratum_ref)) {
+                continue;
+            }
+            if budget.analysis_exhausted() {
+                record_stratum_cut(recorder, budget, StratumId(s as u8));
+                break;
+            }
+            let inputs = results.last();
+            let mut outputs = Canonicals::default();
+            for at in 0..inputs.map_or(1, Canonicals::len) {
+                if budget.analysis_exhausted() {
+                    record_stratum_cut(recorder, budget, StratumId(s as u8));
+                    break;
+                }
+                if !consume_parser_work(
+                    stats,
+                    ParserWork::StratumTransition,
+                    StratumId(s as u8),
+                    Direction::Analysis,
+                ) {
+                    record_stratum_cut(recorder, budget, StratumId(s as u8));
+                    break;
+                }
+                let w = match inputs {
+                    Some(inputs) => inputs.word(at),
+                    None => input.clone(),
+                };
+                // `w.trace.unwrap_or(root)` is the resolved-cursor idiom used throughout; an untraced parse pays nothing since `tree_tracing` is false.
+                let node_parent = w.trace.unwrap_or(root);
+                let enforce = self.always_enforce_final_templates
+                    || (self.prune_final_templates
+                        && self.final_template_facts.default_prune_enabled()[s]);
+                let policy = FinalTemplateAnalysisPolicy {
+                    enforce,
+                    all_templates_final: self.final_template_facts.all_templates_final()[s],
+                };
+                let res = pg_rules::stratum::analyze_last_stratum(
+                    g,
+                    StratumId(s as u8),
+                    w,
+                    &cfg,
+                    Some(filter),
+                    rule_filter,
+                    Some(&self.cache),
+                    budget,
+                    &values,
+                    policy,
+                    stats,
+                    trace,
+                    node_parent,
+                    self.early_root_check_from
+                        .filter(|_| early_lookup && s == 0)
+                        .map(|from_words| pg_rules::stratum::RootGate {
+                            has_root: &has_root,
+                            from_words,
+                        }),
+                );
+                assert!(
+                    res.words
+                        .strata()
+                        .all(|stratum| stratum == StratumId(s as u8)),
+                    "a stratum's output carries that stratum"
+                );
+                if outputs.is_empty() {
+                    // The first candidate's outputs are already a deduped set in output order, so they are taken as they stand, buffer and index.
+                    outputs = res.words;
+                    continue;
+                }
+                // With stats, a word another candidate already gave adds its applied phonological rules to the held word's.
+                if let Some(recorder) = recorder {
+                    outputs.absorb_observed(res.words, stats.is_some(), recorder);
+                } else {
+                    outputs.absorb(res.words, stats.is_some());
+                }
+            }
+            if outputs.is_empty() {
+                break;
+            }
+            let prior_capacity = results.capacity();
+            results.push(outputs);
+            if results.capacity() != prior_capacity {
+                pg_cost::discount_bytes(
+                    results.capacity() * std::mem::size_of::<pg_fst::work::WordMemory>(),
+                );
+            }
+        }
+        if let Some((t0, work0)) = census_t0 {
+            pg_rules::branch_census::record_analysis_phase(
+                (budget.work_steps() - work0) as u64,
+                t0.ns(),
+            );
+        }
+
+        // Per analysis candidate: lexical lookup → synthesis pipeline → filter (C# `Morpher.Synthesize`).
+        let mut candidates_generated: usize = 0;
+        let mut matches: WordSet = WordSet::default();
+        if !opts.guess_only {
+            for aw in results.iter().flat_map(Canonicals::words) {
+                let aw = &aw;
+                if opts.partials != 0 {
+                    self.prepare_partial_seed(aw, &aw.trail);
+                }
+                let dispatch_ok = {
+                    let _owner = stats.map(|stats| {
+                        stats.time_enter(
+                            pg_rules::stats::ObjectKind::RootIndex,
+                            aw.stratum,
+                            0,
+                            pg_rules::stats::ALLOMORPH_NONE,
+                            pg_rules::stats::Direction::Analysis,
+                        )
+                    });
+                    pg_fst::work::consume()
+                };
+                if !dispatch_ok {
+                    record_cut(recorder, budget, aw);
+                    break;
+                }
+                // `HC_ALT_YIELD=1`: this canonical's stashed alternatives count (docs/research/alt-yield.md).
+                alt_yield::record_canonical(aw.alternatives.len());
+                let census_node = census.then(|| {
+                    (
+                        pg_rules::branch_census::node(aw),
+                        pg_rules::branch_census::Timer::start(),
+                        budget.work_steps(),
+                    )
+                });
+                let looked_up = self.lexical_lookup_filtered(
+                    aw,
+                    lex_entry_filter,
+                    trace,
+                    trace_mode,
+                    root,
+                    stats,
+                    &search_cache,
+                    budget,
+                );
+                if looked_up.is_empty() {
+                    self.record_no_root(stats, aw);
+                }
+                let census_syn = census_node.map(|(node, t0, work0)| {
+                    pg_rules::branch_census::charge_lookup(
+                        node,
+                        aw.stratum,
+                        &aw.shape,
+                        !looked_up.is_empty(),
+                        (budget.work_steps() - work0) as u64,
+                        t0.ns(),
+                    );
+                    (
+                        node,
+                        pg_rules::branch_census::Timer::start(),
+                        budget.work_steps(),
+                    )
+                });
+                let mut aw_matched = false;
+                for syn_word in looked_up {
+                    if !consume_parser_work(
+                        stats,
+                        ParserWork::CandidateExpansion,
+                        syn_word.stratum,
+                        Direction::Synthesis,
+                    ) {
+                        record_cut(recorder, budget, &syn_word);
+                        break;
+                    }
+                    // Recovers the shape-equivalent candidates `merge_equivalent` folded away; skipping this loses real analyses whenever merging is on (the default).
+                    let expanded = recorder.map_or_else(
+                        || syn_word.expand_alternatives(),
+                        |recorder| syn_word.expand_alternatives_observed(recorder),
+                    );
+                    alt_yield::record_expansion(expanded.len());
+                    for alt in expanded {
+                        if opts.partials != 0 {
+                            self.prepare_partial_seed(aw, &alt.trail);
+                        }
+                        if !consume_parser_work(
+                            stats,
+                            ParserWork::CandidateExpansion,
+                            alt.stratum,
+                            Direction::Synthesis,
+                        ) {
+                            record_cut(recorder, budget, &alt);
+                            break;
+                        }
+                        if !tree_tracing
+                            && self
+                                .lookup_replay
+                                .as_ref()
+                                .is_some_and(|replay| !replay.is_feasible(g, &alt, stats, recorder))
+                        {
+                            if budget.search_stopped() {
+                                record_cut(recorder, budget, &alt);
+                            } else if let Some(recorder) = recorder {
+                                recorder.unobserved_terminal(&alt);
+                            }
+                            continue;
+                        }
+                        let seed = recorder.map(|_| alt.clone());
+                        let produced = self.synthesis_pipeline_selected_with_policy(
+                            alt,
+                            trace,
+                            root,
+                            rule_filter,
+                            budget,
+                            stats,
+                            FinalTemplateSynthesisPolicy {
+                                always_enforce: self.always_enforce_final_templates,
+                            },
+                            None,
+                        );
+                        if let Some(seed) = seed.filter(|_| produced.is_empty()) {
+                            if budget.search_stopped() {
+                                record_cut(recorder, budget, &seed);
+                            }
+                        }
+                        for vw in produced {
+                            if pg_fst::work::stopped() {
+                                record_cut(recorder, budget, &vw);
+                                break;
+                            }
+                            candidates_generated += 1;
+                            if !self.is_word_valid_traced_with_stats(&vw, trace, root, stats) {
+                                if pg_fst::work::stopped() {
+                                    record_cut(recorder, budget, &vw);
+                                }
+                                continue;
+                            }
+                            if !self.is_match_traced(&vw, word, trace, root, stats) {
+                                self.record_surface_mismatch(stats, &vw);
+                                continue;
+                            }
+                            if pg_fst::work::stopped() {
+                                record_cut(recorder, budget, &vw);
+                                break;
+                            }
+                            self.commit_uses(stats, &vw);
+                            if alt_yield::enabled() {
+                                if let Ok(id) = AnalysisIdentity::project(
+                                    &self.structured_analysis(&vw, false),
+                                    g,
+                                ) {
+                                    alt_yield::record_identity(id);
+                                }
+                            }
+                            aw_matched = true;
+                            insert_candidate(&mut matches, vw, stats.is_some(), recorder);
+                        }
+                    }
+                }
+                if let Some((node, t0, work0)) = census_syn {
+                    pg_rules::branch_census::charge_synthesis(
+                        node,
+                        (budget.work_steps() - work0) as u64,
+                        t0.ns(),
+                        aw_matched,
+                    );
+                }
+            }
+        }
+
+        // Guess branch: only on a total miss of the normal path, only when the caller opted in, and only when a lexical pattern exists to guess from (without one C#'s `LexicalGuess` yields nothing); reuses `results.values()` with no re-analysis.
+        let (ordered_matches, guessed): (Vec<Word>, bool) =
+            if opts.guess_root && matches.is_empty() && !self.lexical_patterns.is_empty() {
+                let mut guess_matches: Vec<Word> = Vec::new();
+                for aw in results.iter().flat_map(Canonicals::words) {
+                    let aw = &aw;
+                    if opts.partials != 0 {
+                        self.prepare_partial_seed(aw, &aw.trail);
+                    }
+                    if !consume_parser_work(
+                        stats,
+                        ParserWork::CandidateExpansion,
+                        aw.stratum,
+                        Direction::Analysis,
+                    ) {
+                        record_cut(recorder, budget, aw);
+                        break;
+                    }
+                    if let Some(stats) = stats {
+                        stats.record_guesser_attempt(aw.stratum, aw.shape.len() as u64);
+                    }
+                    // `HC_ALT_YIELD=1`: this canonical's stashed alternatives count (docs/research/alt-yield.md).
+                    alt_yield::record_canonical(aw.alternatives.len());
+                    // C#'s `.Distinct()` here is a documented no-op (fresh clones, no `Equals` override), so consuming `guess::lexical_guess`'s output directly is faithful.
+                    let guessed_words = {
+                        let _guesser_time = stats.map(|stats| {
+                            stats.time_enter(
+                                pg_rules::stats::ObjectKind::Guesser,
+                                aw.stratum,
+                                0,
+                                pg_rules::stats::ALLOMORPH_NONE,
+                                pg_rules::stats::Direction::Analysis,
+                            )
+                        });
+                        guess::lexical_guess(g, &self.lexical_patterns, aw, trace, root)
+                    };
+                    for synthesis_word in guessed_words {
+                        if !consume_parser_work(
+                            stats,
+                            ParserWork::CandidateExpansion,
+                            synthesis_word.stratum,
+                            Direction::Synthesis,
+                        ) {
+                            record_cut(recorder, budget, &synthesis_word);
+                            break;
+                        }
+                        let expanded = recorder.map_or_else(
+                            || synthesis_word.expand_alternatives(),
+                            |recorder| synthesis_word.expand_alternatives_observed(recorder),
+                        );
+                        alt_yield::record_expansion(expanded.len());
+                        for alt in expanded {
+                            if opts.partials != 0 {
+                                self.prepare_partial_seed(aw, &alt.trail);
+                            }
+                            if !consume_parser_work(
+                                stats,
+                                ParserWork::CandidateExpansion,
+                                alt.stratum,
+                                Direction::Synthesis,
+                            ) {
+                                record_cut(recorder, budget, &alt);
+                                break;
+                            }
+                            let seed = recorder.map(|_| alt.clone());
+                            let produced = self.synthesis_pipeline_traced(
+                                alt,
+                                trace,
+                                root,
+                                budget,
+                                stats,
+                                FinalTemplateSynthesisPolicy {
+                                    always_enforce: self.always_enforce_final_templates,
+                                },
+                            );
+                            if let Some(seed) = seed.filter(|_| produced.is_empty()) {
+                                if budget.search_stopped() {
+                                    record_cut(recorder, budget, &seed);
+                                }
+                            }
+                            for vw in produced {
+                                if pg_fst::work::stopped() {
+                                    record_cut(recorder, budget, &vw);
+                                    break;
+                                }
+                                candidates_generated += 1;
+                                if self.is_word_valid_traced_with_stats(&vw, trace, root, stats)
+                                    && self.is_match_traced(&vw, word, trace, root, stats)
+                                {
+                                    if alt_yield::enabled() {
+                                        if let Ok(id) = AnalysisIdentity::project(
+                                            &self.structured_analysis(&vw, true),
+                                            g,
+                                        ) {
+                                            alt_yield::record_identity(id);
+                                        }
+                                    }
+                                    if pg_fst::work::stopped() {
+                                        record_cut(recorder, budget, &vw);
+                                        break;
+                                    }
+                                    // No dedup here, unlike the normal path: a plain `Vec`, not a `WordKey`-deduped `WordSet`.
+                                    guess_matches.push(vw);
+                                } else if pg_fst::work::stopped() {
+                                    record_cut(recorder, budget, &vw);
+                                }
+                            }
+                        }
+                    }
+                }
+                // Descending by morph count; a stable sort deliberately strengthens C#'s unstable `List.Sort` into deterministic tie order.
+                guess_matches.sort_by_key(|w| std::cmp::Reverse(w.morphs.len()));
+                let guessed = !guess_matches.is_empty();
+                (guess_matches, guessed)
+            } else {
+                (matches.into_vec(), false)
+            };
+
+        // Both `analyses` and `structured` follow `ordered_matches`: deterministic first-seen order (C# `HashSet<Word>` semantics at MaxDegreeOfParallelism 1; its parallel path has no defined order), or descending morph count for guesses (#64).
+        let mut analyses: Vec<(String, String)> = Vec::with_capacity(ordered_matches.len());
+        let mut structured: Vec<WordAnalysis> = Vec::with_capacity(ordered_matches.len());
+        for (output, w) in ordered_matches.iter().enumerate() {
+            let analysis = (self.morpheme_join(w), self.surface_of(w));
+            if let Some(recorder) = recorder {
+                recorder.accepted(w, output, &analysis.1);
+            }
+            analyses.push(analysis);
+            structured.push(self.structured_analysis(w, guessed));
+        }
+        let spans: Vec<Option<ParseSpans>> = if opts.morph_spans {
+            ordered_matches
+                .iter()
+                .zip(&structured)
+                .map(|(w, analysis)| self.parse_spans(w, analysis))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let rules_fired: Vec<Vec<FiredRule>> = if opts.rules_fired {
+            ordered_matches
+                .iter()
+                .map(|w| w.fired_rules().to_vec())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let reports = ReadingReports { spans, rules_fired };
+
+        search_cache.lock().expect("root cache poisoned").finish();
+        let outcome = ParseOutcome {
+            partials: Vec::new(),
+            analyses,
+            structured,
+            capped: budget.capped(),
+            capture_capped: budget.capture_capped(),
+            word_mem_capped: budget.word_capped(),
+            invalid_shape: false,
+            work_steps: budget.work_steps(),
+            timed_out: budget.timed_out(),
+            guessed,
+            candidates_generated,
+            cost: None,
+        };
+        (outcome, reports)
+    }
+}
+
+#[cfg(test)]
+mod partial_tests;
+#[cfg(test)]
+mod root_cache_tests;
+#[cfg(test)]
+mod run_tests;

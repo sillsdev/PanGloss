@@ -33,7 +33,8 @@ use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
 
-use crate::morpher::{Morpher, ParseOutcome};
+use crate::morpher::Morpher;
+use crate::ParseOutcome;
 
 /// Stack size for each rayon pool worker thread; matches `pg-cli::main`'s main-thread worker stack, since the same recursion-depth risk applies to pool threads.
 const WORKER_STACK_SIZE: usize = 1 << 30; // 1 GiB

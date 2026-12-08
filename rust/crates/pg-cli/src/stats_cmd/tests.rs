@@ -211,66 +211,7 @@ fn scratch_dir(tag: &str) -> PathBuf {
     crate::test_scratch::dir(&format!("pangloss-stats-cmd-test-{tag}"))
 }
 
-/// Drives `run_stats` directly rather than scraping its source for matching literals.
-mod flag_spec_drives_the_parser {
-    use crate::stats_cmd::run_stats;
-    use crate::surface::find_command;
-
-    /// A scratch `--cache` path so `run_stats` reaches argument validation for every flag below.
-    fn base_args(cache_dir: &std::path::Path) -> Vec<String> {
-        vec![
-            "irrelevant-project".to_string(),
-            "--cache".to_string(),
-            cache_dir
-                .join("cache.sqlite3")
-                .to_string_lossy()
-                .into_owned(),
-        ]
-    }
-
-    #[test]
-    fn unknown_flag_is_rejected_with_the_shared_message() {
-        let dir = super::scratch_dir("stats-unknown-flag");
-        let mut args = base_args(&dir);
-        args.push("--bogus-flag".to_string());
-        let error = run_stats(&args).expect_err("an undeclared flag must be rejected");
-        assert_eq!(
-            error.to_string(),
-            "PANGLOSS_ERROR usage unknown flag --bogus-flag"
-        );
-    }
-
-    /// Drives `run_stats` with each declared flag; acceptance means "not rejected as unknown".
-    #[test]
-    fn every_declared_flag_is_accepted_by_run_stats() {
-        let spec = find_command("stats").expect("stats must be in COMMANDS");
-        for flag in spec.flags {
-            if flag.name == "--cache" {
-                continue; // already exercised by every call via base_args
-            }
-            let dir = super::scratch_dir("stats-declared-flag");
-            let mut args = base_args(&dir);
-            args.push(flag.name.to_string());
-            if flag.takes_value {
-                let value = match flag.name {
-                    "--group" => "object",
-                    "--stats-profile" => "full",
-                    "--direction" => "analysis",
-                    "--sort" => "time",
-                    "--top" => "1",
-                    _ => "x",
-                };
-                args.push(value.to_string());
-            }
-            let result = run_stats(&args);
-            assert!(
-                !matches!(&result, Err(e) if e.to_string().starts_with("unknown option:")),
-                "{}: expected the parser to accept this declared flag, got {result:?}",
-                flag.name
-            );
-        }
-    }
-}
+mod flag_spec_drives_the_parser;
 
 /// One conformance fixture's grammar plus a word guaranteed not `expect_skip`.
 fn fixture_grammar_and_word(category: &str, name: &str) -> (String, String) {
@@ -575,8 +516,13 @@ fn legacy_stats_words(
         .iter()
         .map(|word| {
             let start = Instant::now();
-            let (outcome, rows, prune_rows, gate_rows) =
-                morpher.parse_word_with_gate_stats(word, opts);
+            let (outcome, rows, prune_rows, gate_rows) = {
+                let stats = morpher.stats_collector();
+                let out = morpher
+                    .parse_word_run(word, opts, &pg_parse::ParseRun::default().stats(&stats))
+                    .0;
+                (out, stats.rows(), stats.prune_rows(), stats.gate_rows())
+            };
             let result = pg_parse::BatchWordOutcome {
                 outcome,
                 elapsed: start.elapsed(),
@@ -3896,7 +3842,13 @@ fn gate_stats_observe_real_exclusions_and_preserve_parse_results() {
             let morpher = pg_parse::Morpher::new(g.clone(), usize::MAX).with_lookup_replay(replay);
             let opts = pg_parse::ParseOptions::default();
             let baseline = morpher.parse_word_opts("as", &opts);
-            let (outcome, _, _, gates) = morpher.parse_word_with_gate_stats("as", &opts);
+            let (outcome, _, _, gates) = {
+                let stats = morpher.stats_collector();
+                let out = morpher
+                    .parse_word_run("as", &opts, &pg_parse::ParseRun::default().stats(&stats))
+                    .0;
+                (out, stats.rows(), stats.prune_rows(), stats.gate_rows())
+            };
             assert_eq!(outcome.work_steps, baseline.work_steps);
             assert_eq!(outcome.analyses, baseline.analyses);
             assert_eq!(baseline.analyses.is_empty(), tagged);
@@ -4011,7 +3963,17 @@ fn gate_stats_cover_stem_name_and_phonological_exception_checks() {
         {
             let opts = pg_parse::ParseOptions::default();
             let mut plain = morpher.parse_word_opts(&word.word, &opts);
-            let (mut measured, _, _, gates) = morpher.parse_word_with_gate_stats(&word.word, &opts);
+            let (mut measured, _, _, gates) = {
+                let stats = morpher.stats_collector();
+                let out = morpher
+                    .parse_word_run(
+                        &word.word,
+                        &opts,
+                        &pg_parse::ParseRun::default().stats(&stats),
+                    )
+                    .0;
+                (out, stats.rows(), stats.prune_rows(), stats.gate_rows())
+            };
             plain.analyses.sort();
             measured.analyses.sort();
             assert_eq!(plain.analyses, measured.analyses);
@@ -4057,7 +4019,13 @@ fn gate_probe_replay(xml: &str, word: &str, compact: bool, packed: bool) -> Vec<
     let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
     let opts = pg_parse::ParseOptions::default();
     let baseline = morpher.parse_word_opts(word, &opts);
-    let (observed, _, _, _) = morpher.parse_word_with_gate_stats(word, &opts);
+    let (observed, _, _, _) = {
+        let stats = morpher.stats_collector();
+        let out = morpher
+            .parse_word_run(word, &opts, &pg_parse::ParseRun::default().stats(&stats))
+            .0;
+        (out, stats.rows(), stats.prune_rows(), stats.gate_rows())
+    };
     assert_eq!(observed.analyses, baseline.analyses);
     assert_eq!(observed.work_steps, baseline.work_steps);
     assert!(!observed.capped && !observed.timed_out);

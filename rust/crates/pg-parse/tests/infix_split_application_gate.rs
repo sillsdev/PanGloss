@@ -32,7 +32,19 @@ fn analyses(grammar: &str, word: &str) -> String {
         }
     };
     let plain = morpher.parse_word_opts(word, &ParseOptions::default());
-    let (observed, stopped) = morpher.parse_word_observed(word, &ParseOptions::default(), &Silent);
+    let (observed, stopped) = {
+        let budget = morpher.word_budget();
+        let out = morpher
+            .parse_word_run(
+                word,
+                &ParseOptions::default(),
+                &pg_parse::ParseRun::default()
+                    .observer(&Silent)
+                    .budget(&budget),
+            )
+            .0;
+        (out, budget.work_limit_reached())
+    };
     assert!(!stopped);
     let plain = render(&plain.analyses);
     assert_eq!(

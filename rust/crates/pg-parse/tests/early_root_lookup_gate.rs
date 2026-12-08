@@ -38,8 +38,17 @@ fn every_conformance_word_parses_the_same_with_and_without_the_early_lookup() {
                 with_analyses += usize::from(!a.analyses.is_empty());
             }
             let counted = |morpher: &Morpher| {
-                let (outcome, mut rows) =
-                    morpher.parse_word_with_stats(&entry.word, &ParseOptions::default());
+                let (outcome, mut rows) = {
+                    let stats = morpher.stats_collector();
+                    let out = morpher
+                        .parse_word_run(
+                            &entry.word,
+                            &ParseOptions::default(),
+                            &pg_parse::ParseRun::default().stats(&stats),
+                        )
+                        .0;
+                    (out, stats.rows())
+                };
                 rows.iter_mut()
                     .for_each(|row| row.counters.self_time_ns = 0);
                 (outcome, rows)
@@ -116,8 +125,13 @@ fn a_trace_keeps_every_node_whatever_the_setting() {
                 } else {
                     morpher.with_early_root_lookup(false)
                 };
-                let outcome =
-                    morpher.parse_word_traced(&entry.word, &ParseOptions::default(), &sink);
+                let outcome = morpher
+                    .parse_word_run(
+                        &entry.word,
+                        &ParseOptions::default(),
+                        &pg_parse::ParseRun::default().trace(&sink),
+                    )
+                    .0;
                 (outcome.analyses, outcome.work_steps, sink.len())
             };
             let (on, off) = (run(true), run(false));
@@ -152,7 +166,19 @@ fn rejection_observer_keeps_the_early_root_gate_and_ordinary_cost() {
         let morpher = Morpher::new(grammar.clone(), usize::MAX).with_early_root_check_from(0);
         for case in &cases.words {
             let ordinary = morpher.parse_word_opts(&case.word, &options);
-            let (observed, stopped) = morpher.parse_word_observed(&case.word, &options, &witness);
+            let (observed, stopped) = {
+                let budget = morpher.word_budget();
+                let out = morpher
+                    .parse_word_run(
+                        &case.word,
+                        &options,
+                        &pg_parse::ParseRun::default()
+                            .observer(&witness)
+                            .budget(&budget),
+                    )
+                    .0;
+                (out, budget.work_limit_reached())
+            };
             assert!(!stopped);
             assert_eq!(observed.analyses, ordinary.analyses);
             assert_eq!(observed.structured, ordinary.structured);

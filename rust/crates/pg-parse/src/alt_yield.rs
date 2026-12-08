@@ -2,7 +2,7 @@
 //! actually yields once expanded, to answer one question — does a canonical with N alternatives
 //! yield ~N distinct analyses at synthesis, or does it collapse to a handful?
 //!
-//! Four counters, all recorded from `Morpher::parse_word_core_selected`'s two
+//! Four counters, all recorded from `Morpher::parse_word_run`'s two
 //! `expand_alternatives`/synthesis loops (`morpher.rs`, normal and guess paths):
 //! - [`record_canonical`]: `alternatives.len()` on each canonical (`aw` in `results.values()`),
 //!   once per canonical, summed and maxed across the whole parse.

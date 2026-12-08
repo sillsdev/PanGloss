@@ -11,6 +11,9 @@ use pg_stats::{StatsProfile, WorkCap};
 use serde::Serialize;
 use serde_json::Value;
 
+mod cell_format;
+use cell_format::{fmt_amp, fmt_ms, fmt_opt_i64, fmt_pct, sum_complete, sum_optional};
+
 /// Preserves the word grouping of reusable-cache runs independently of row buffering.
 const STATS_FLUSH_BATCH: usize = 500;
 
@@ -442,7 +445,7 @@ impl<'g> BatchStatsCollector<'g> {
         (
             pg_parse::BatchWordOutcome,
             BatchStatsWord,
-            pg_parse::morpher::ReadingReports,
+            pg_parse::morpher::options::ReadingReports,
         ),
         String,
     > {
@@ -451,7 +454,7 @@ impl<'g> BatchStatsCollector<'g> {
         match self {
             Self::WordOnly => {
                 let (outcome, reports) = if opts.rules_fired {
-                    morpher.parse_word_reports(word, opts)
+                    morpher.parse_word_run(word, opts, &pg_parse::ParseRun::default())
                 } else {
                     (morpher.parse_word_opts(word, opts), Default::default())
                 };
@@ -470,8 +473,13 @@ impl<'g> BatchStatsCollector<'g> {
                 grammar,
                 identities,
             } => {
-                let (outcome, reports, rows, prunes, gates) =
-                    morpher.parse_word_with_gate_stats_reports(word, opts);
+                let stats = morpher.stats_collector();
+                let (outcome, reports) = morpher.parse_word_run(
+                    word,
+                    opts,
+                    &pg_parse::ParseRun::default().stats(&stats),
+                );
+                let (rows, prunes, gates) = (stats.rows(), stats.prune_rows(), stats.gate_rows());
                 let result = pg_parse::BatchWordOutcome {
                     outcome,
                     elapsed: start.elapsed(),
@@ -1694,62 +1702,6 @@ fn direction_time_view(mut view: RowView, direction: Option<&str>) -> RowView {
         }
     }
     view
-}
-
-fn fmt_ms(ns: Option<i64>) -> String {
-    match ns {
-        Some(v) => format!("{:.3}", v as f64 / 1e6),
-        None => "-".to_string(),
-    }
-}
-
-fn fmt_pct(v: Option<i64>, total: Option<i64>) -> String {
-    match (v, total) {
-        (Some(v), Some(total)) if total > 0 => {
-            format!("{:.1}%", v as f64 / total as f64 * 100.0)
-        }
-        _ => "-".to_string(),
-    }
-}
-
-fn fmt_amp(attempts: Option<i64>, outputs: Option<i64>) -> String {
-    match (attempts, outputs) {
-        (Some(a), Some(o)) if a > 0 => format!("{:.2}", o as f64 / a as f64),
-        _ => "-".to_string(),
-    }
-}
-
-fn fmt_opt_i64(v: Option<i64>) -> String {
-    v.map(|v| v.to_string()).unwrap_or_else(|| "-".to_string())
-}
-
-// Sum the measured subset, but preserve the difference between no measurement and measured zero.
-fn sum_optional<I>(values: I) -> Option<i64>
-where
-    I: IntoIterator<Item = Option<i64>>,
-{
-    let mut total = 0;
-    let mut any = false;
-    for value in values.into_iter().flatten() {
-        any = true;
-        total += value;
-    }
-    any.then_some(total)
-}
-
-// A subtotal is unavailable when any row lacks the measurement.
-fn sum_complete<I>(values: I) -> Option<i64>
-where
-    I: IntoIterator<Item = Option<i64>>,
-{
-    let mut total = 0;
-    let mut any = false;
-    for value in values {
-        let value = value?;
-        any = true;
-        total += value;
-    }
-    any.then_some(total)
 }
 
 /// Kinds paired with their summed `attempts`, heaviest first, ties broken by name for determinism.

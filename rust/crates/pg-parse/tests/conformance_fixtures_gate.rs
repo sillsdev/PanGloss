@@ -41,7 +41,17 @@ fn looked_up_entries(
     word: &str,
 ) -> Vec<String> {
     let morpher = Morpher::new(std::sync::Arc::clone(grammar), usize::MAX);
-    let (outcome, rows) = morpher.parse_word_with_stats(word, &pg_parse::ParseOptions::default());
+    let (outcome, rows) = {
+        let stats = morpher.stats_collector();
+        let out = morpher
+            .parse_word_run(
+                word,
+                &pg_parse::ParseOptions::default(),
+                &pg_parse::ParseRun::default().stats(&stats),
+            )
+            .0;
+        (out, stats.rows())
+    };
     assert!(!outcome.capped, "{word} must finish uncapped");
     let mut ids: Vec<String> = rows
         .iter()

@@ -66,7 +66,13 @@ fn restricted(g: &Grammar, morpher: &Morpher, word: &str, selection: &Selection)
                     .is_none_or(|set| set.contains(&id.0))
         }
     };
-    morpher.parse_word_selected(word, &ParseOptions::default(), Some(&lex), Some(&rule))
+    morpher
+        .parse_word_run(
+            word,
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().select(Some(&lex), Some(&rule)),
+        )
+        .0
 }
 
 fn padded(truth: &BTreeSet<u32>, extra: usize, universe: usize, seed: &mut u64) -> BTreeSet<u32> {
@@ -98,7 +104,13 @@ fn main() -> Result<(), String> {
         .filter(|word| !word.is_empty())
         .take(limit)
     {
-        let plain = morpher.parse_word_selected(word, &ParseOptions::default(), None, None);
+        let plain = morpher
+            .parse_word_run(
+                word,
+                &ParseOptions::default(),
+                &pg_parse::ParseRun::default().select(None, None),
+            )
+            .0;
         let truth = signature(&plain);
         let mut entries = BTreeSet::new();
         let mut rules = BTreeSet::new();

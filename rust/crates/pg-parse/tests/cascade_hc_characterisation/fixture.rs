@@ -343,12 +343,13 @@ pub fn restricted(
         }
         _ => true,
     };
-    let out = morpher(g).parse_word_selected(
-        word,
-        &pg_parse::ParseOptions::default(),
-        Some(&root_filter),
-        Some(&rule_filter),
-    );
+    let out = morpher(g)
+        .parse_word_run(
+            word,
+            &pg_parse::ParseOptions::default(),
+            &pg_parse::ParseRun::default().select(Some(&root_filter), Some(&rule_filter)),
+        )
+        .0;
     assert!(!out.capped, "{word}: restricted parse capped");
     sorted(&out)
 }

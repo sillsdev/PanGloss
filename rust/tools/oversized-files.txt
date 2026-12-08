@@ -1,9 +1,9 @@
 # Rust files over the line limit (product 1,500; test 3,000), the #975 ratchet. rust/tools/oversized-gate.ps1 fails when a listed file grows,
 # an unlisted file crosses its limit, or a listed file shrinks (lower its count) or leaves the oversized range (delete its line). Columns: path, max_lines.
 rust/crates/pg-cli/src/diagnostic/evidence.rs	2694
-rust/crates/pg-cli/src/main.rs	2996
-rust/crates/pg-cli/src/stats_cmd.rs	3115
-rust/crates/pg-cli/src/stats_cmd/tests.rs	4412
+rust/crates/pg-cli/src/main.rs	2890
+rust/crates/pg-cli/src/stats_cmd.rs	3067
+rust/crates/pg-cli/src/stats_cmd/tests.rs	4380
 rust/crates/pg-conformance-fixtures/src/lib.rs	2226
 rust/crates/pg-facts/src/phonology.rs	1593
 rust/crates/pg-facts/src/stats.rs	2267
@@ -16,7 +16,7 @@ rust/crates/pg-grammar/src/compile/affixes.rs	1766
 rust/crates/pg-grammar/src/compile/mod.rs	1657
 rust/crates/pg-grammar/src/compile/tests.rs	8654
 rust/crates/pg-grammar/src/load.rs	2471
-rust/crates/pg-parse/src/morpher.rs	3290
+rust/crates/pg-parse/src/morpher.rs	1937
 rust/crates/pg-parse/src/why_not/engine.rs	1731
 rust/crates/pg-rules/src/morph.rs	5748
 rust/crates/pg-rules/src/rewrite.rs	4295

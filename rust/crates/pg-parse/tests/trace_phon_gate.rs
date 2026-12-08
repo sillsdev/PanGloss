@@ -1,4 +1,4 @@
-//! Phonological rule tracing: `pg_rules::rewrite`/`pg_rules::metathesis` wired into `synthesize_stratum_traced_with_policy`'s trailing prule application, observable through `Morpher::parse_word_traced` (the analysis-side stratum caller remains untraced).
+//! Phonological rule tracing: `pg_rules::rewrite`/`pg_rules::metathesis` wired into `synthesize_stratum_traced_with_policy`'s trailing prule application, observable through `ParseRun::trace` (the analysis-side stratum caller remains untraced).
 
 #[path = "csharp_port_common/mod.rs"]
 mod csharp_port_common;
@@ -46,7 +46,13 @@ fn live_trace_shows_phonological_rule_applied_for_a_word_the_rule_fires_on() {
     let word = "gap";
     let plain = m.parse_word(word);
     let sink = TreeTraceSink::new();
-    let outcome = m.parse_word_traced(word, &ParseOptions::default(), &sink);
+    let outcome = m
+        .parse_word_run(
+            word,
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     assert_eq!(
         plain.signature(),
         outcome.signature(),
@@ -86,7 +92,13 @@ fn live_trace_reports_pattern_fallback_for_a_word_the_rule_never_matches() {
     let word = "gigigi";
     let plain = m.parse_word(word);
     let sink = TreeTraceSink::new();
-    let outcome = m.parse_word_traced(word, &ParseOptions::default(), &sink);
+    let outcome = m
+        .parse_word_run(
+            word,
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     assert_eq!(
         plain.signature(),
         outcome.signature(),
@@ -129,7 +141,13 @@ fn live_trace_shows_metathesis_rule_applied() {
     let word = "mui";
     let plain = m.parse_word(word);
     let sink = TreeTraceSink::new();
-    let outcome = m.parse_word_traced(word, &ParseOptions::default(), &sink);
+    let outcome = m
+        .parse_word_run(
+            word,
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     assert_eq!(
         plain.signature(),
         outcome.signature(),

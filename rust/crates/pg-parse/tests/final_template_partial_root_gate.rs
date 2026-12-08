@@ -46,8 +46,17 @@ fn partial_entry_without_partial_rules_skips_its_template_battery() {
     .unwrap();
     let grammar = std::sync::Arc::new(pg_grammar::load(&xml).unwrap());
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
-    let (outcome, _, prune_rows) =
-        morpher.parse_word_with_stats_and_prunes("pakfaga", &ParseOptions::default());
+    let (outcome, _, prune_rows) = {
+        let stats = morpher.stats_collector();
+        let out = morpher
+            .parse_word_run(
+                "pakfaga",
+                &ParseOptions::default(),
+                &pg_parse::ParseRun::default().stats(&stats),
+            )
+            .0;
+        (out, stats.rows(), stats.prune_rows())
+    };
 
     assert!(!outcome.capped, "pakfaga must finish uncapped");
     assert!(!outcome.invalid_shape, "pakfaga must segment");

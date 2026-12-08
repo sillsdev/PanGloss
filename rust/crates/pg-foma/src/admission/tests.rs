@@ -382,7 +382,13 @@ pub(super) fn restricted(morpher: &Morpher, word: &str, admitted: &[bool]) -> Pa
         RuleRef::Stratum(_) | RuleRef::Template(_) => true,
         RuleRef::MRule(id) => admitted[id.0 as usize],
     };
-    morpher.parse_word_selected(word, &ParseOptions::default(), None, Some(&rule))
+    morpher
+        .parse_word_run(
+            word,
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().select(None, Some(&rule)),
+        )
+        .0
 }
 
 /// The word, its substrings, and its single-character deletions, replacements and insertions.
@@ -431,7 +437,13 @@ fn assert_same_analyses(g: &Grammar, words: &[&str]) -> Vec<String> {
     let morpher = Morpher::new(g, 2_000_000);
     let mut analysed = Vec::new();
     for word in words {
-        let plain = morpher.parse_word_selected(word, &ParseOptions::default(), None, None);
+        let plain = morpher
+            .parse_word_run(
+                word,
+                &ParseOptions::default(),
+                &pg_parse::ParseRun::default().select(None, None),
+            )
+            .0;
         let admitted = admission.admit(word);
         let narrowed = restricted(&morpher, word, &admitted);
         assert_eq!(signature(&plain), signature(&narrowed), "word {word}");

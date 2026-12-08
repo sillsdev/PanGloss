@@ -75,9 +75,21 @@ fn sipu_reports_retained_template_slot_outcomes_without_changing_parse_identitie
 
     let plain = morpher.parse_word_opts("sipu", &options);
     let ordinary_sink = TreeTraceSink::new();
-    let ordinary = morpher.parse_word_traced("sipu", &options, &ordinary_sink);
+    let ordinary = morpher
+        .parse_word_run(
+            "sipu",
+            &options,
+            &pg_parse::ParseRun::default().trace(&ordinary_sink),
+        )
+        .0;
     let rich_sink = TreeTraceSink::with_failure_context();
-    let rich = morpher.parse_word_traced("sipu", &options, &rich_sink);
+    let rich = morpher
+        .parse_word_run(
+            "sipu",
+            &options,
+            &pg_parse::ParseRun::default().trace(&rich_sink),
+        )
+        .0;
 
     for outcome in [&plain, &ordinary, &rich] {
         assert_search_completed(outcome);
@@ -179,7 +191,13 @@ fn nonfinal_template_mutation_reports_a_typed_partial_parse_cause() {
         std::sync::Arc::new(load(&mutated).expect("mutated optional-template fixture loads"));
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let sink = TreeTraceSink::with_failure_context();
-    let outcome = morpher.parse_word_traced("kasiputa", &ParseOptions::default(), &sink);
+    let outcome = morpher
+        .parse_word_run(
+            "kasiputa",
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
     assert_search_completed(&outcome);
     assert!(outcome.analyses.is_empty());
 
@@ -202,7 +220,13 @@ fn exact_span_parse_records_remaining_stratum_rules_without_changing_parse_ident
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let plain = morpher.parse_word("matinlu");
     let sink = TreeTraceSink::with_failure_context();
-    let traced = morpher.parse_word_traced("matinlu", &ParseOptions::default(), &sink);
+    let traced = morpher
+        .parse_word_run(
+            "matinlu",
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
 
     assert_search_completed(&plain);
     assert_search_completed(&traced);
@@ -257,7 +281,13 @@ fn assert_applicable_but_unapplied_template_cause(fixture_xml: &str) {
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let plain = morpher.parse_word("toʼa");
     let sink = TreeTraceSink::with_failure_context();
-    let traced = morpher.parse_word_traced("toʼa", &ParseOptions::default(), &sink);
+    let traced = morpher
+        .parse_word_run(
+            "toʼa",
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default().trace(&sink),
+        )
+        .0;
 
     assert_search_completed(&plain);
     assert_search_completed(&traced);

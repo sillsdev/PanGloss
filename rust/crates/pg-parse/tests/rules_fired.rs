@@ -1,4 +1,4 @@
-//! `parse_word_reports` with `rules_fired`: the rules each reading's derivation applied, in firing order, and the template slot each affix filled (#672).
+//! `parse_word_run` with `rules_fired`: the rules each reading's derivation applied, in firing order, and the template slot each affix filled (#672).
 
 use pg_conformance_fixtures::require_fixture;
 use pg_grammar::trace_identity::TraceRuleIdentities;
@@ -28,7 +28,7 @@ fn fired_in(kind: &str, fixture: &str, word: &str) -> Vec<Vec<(String, Option<u1
     let g = std::sync::Arc::new(require_fixture(kind, fixture).load_grammar());
     let morpher = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default().with_rules_fired(true);
-    let (outcome, reports) = morpher.parse_word_reports(word, &opts);
+    let (outcome, reports) = morpher.parse_word_run(word, &opts, &pg_parse::ParseRun::default());
     assert_eq!(reports.rules_fired.len(), outcome.structured.len());
     reports
         .rules_fired
@@ -83,13 +83,20 @@ fn asking_for_the_rules_changes_no_reading_and_no_work_counter() {
     let morpher = Morpher::new(g.clone(), usize::MAX);
     for word in ["kutagida", "semitideler", "unitide", "kutagila", "nonword"] {
         let plain = morpher.parse_word_opts(word, &ParseOptions::default());
-        let (asked, reports) =
-            morpher.parse_word_reports(word, &ParseOptions::default().with_rules_fired(true));
+        let (asked, reports) = morpher.parse_word_run(
+            word,
+            &ParseOptions::default().with_rules_fired(true),
+            &pg_parse::ParseRun::default(),
+        );
         assert_eq!(plain.analyses, asked.analyses, "{word}");
         assert_eq!(plain.structured, asked.structured, "{word}");
         assert_eq!(plain.work_steps, asked.work_steps, "{word}");
         assert_eq!(reports.rules_fired.len(), asked.structured.len(), "{word}");
-        let (_, unasked) = morpher.parse_word_reports(word, &ParseOptions::default());
+        let (_, unasked) = morpher.parse_word_run(
+            word,
+            &ParseOptions::default(),
+            &pg_parse::ParseRun::default(),
+        );
         assert!(unasked.rules_fired.is_empty(), "{word}");
     }
 }
