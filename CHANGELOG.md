@@ -5,6 +5,20 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.20
+
+Released 2026-12-07.
+
+- `pangloss serve` answers `generate`, `inventory`, `match` and `effects` through the `pg-service` core too (#909, slice 2 of #908); `serve` now names no op but `shutdown`. Wire bytes and `schemaVersion` 4 are unchanged.
+  - A refused `generate`, `inventory`, `match` or `effects` request now carries the message of the shared validation: an unknown field is `bad_request` naming the field, a mistyped field is named by path.
+  - An empty `id` is `bad_request` (#931). A request is refused in this order: `unsupported_version`, `unknown_op`, `bad_request`.
+  - The schema (`docs/formats/pangloss-service.schema.json`) and the TypeScript types now cover the four ops' answers and their error codes.
+  - A JSON `null` for an optional field (for example `"maxWork": null`) now counts as absent; before it was `bad_request`.
+  - The unused `detail` member is gone from the `ErrorBody` schema type; op-specific error members (`token`, `offset`, `near` ...) are documented in serve-protocol.md.
+- `pangloss serve` reports a `grammarId` and a `configHash` in `ready` and on every `result` (#910). `grammarId` is `pg1:<semantic>:<writing systems>:<engine build>`, hashed from the data the parser uses (the semantic grammar snapshot, the writing-system definitions and the engine build), never from `.fwdata` bytes or mtime, so editing a text or note leaves it unchanged. `configHash` hashes the limits and parse options that change answers. Additive; `schemaVersion` stays 4.
+- Releases now ship `pangloss-osx-arm64`, `pangloss-osx-x64` and `pangloss-linux-arm64` beside the Windows and Linux x64 files, each with a SHA-256 file and a `--version` plus tiny-parse smoke test on its own runner (#921).
+- `release.ps1 -Prepare` runs a lane-corpus sample check (last release vs the new build, fixed word samples per lane grammar, undeclared lost or gained readings stop the release) when a local lane config exists, and fragments with `semantics: true` front matter lead the release notes under "Parse results may change" (#940)
+
 ## 0.39.19
 
 Released 2026-12-07.
