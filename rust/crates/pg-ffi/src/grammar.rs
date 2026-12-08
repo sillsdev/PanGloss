@@ -99,11 +99,10 @@ pub(crate) struct GrammarHandle {
     /// Nonzero arms the confirming parser's work cap in tests, so a capped confirmation is reachable on a tiny grammar.
     #[cfg(all(test, feature = "old-fst"))]
     test_confirm_work_cap: std::sync::atomic::AtomicUsize,
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    force_next_pool_build_failure: std::sync::atomic::AtomicBool,
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    pool_build_count: std::sync::atomic::AtomicUsize,
+
     pub(crate) grammar: Arc<Grammar>,
+    /// SHA-256 hex of the grammar XML, the semantic part of the service's `grammarId`.
+    pub(crate) source_hash: String,
 }
 
 impl GrammarHandle {
@@ -138,11 +137,9 @@ impl GrammarHandle {
             test_confirm_word_mem_cap: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(all(test, feature = "old-fst"))]
             test_confirm_work_cap: std::sync::atomic::AtomicUsize::new(0),
-            #[cfg(all(test, not(target_arch = "wasm32")))]
-            force_next_pool_build_failure: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(all(test, not(target_arch = "wasm32")))]
-            pool_build_count: std::sync::atomic::AtomicUsize::new(0),
+
             grammar,
+            source_hash: sha256_hex(grammar_source),
         })
     }
 
@@ -186,11 +183,9 @@ impl GrammarHandle {
             test_confirm_word_mem_cap: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(all(test, feature = "old-fst"))]
             test_confirm_work_cap: std::sync::atomic::AtomicUsize::new(0),
-            #[cfg(all(test, not(target_arch = "wasm32")))]
-            force_next_pool_build_failure: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(all(test, not(target_arch = "wasm32")))]
-            pool_build_count: std::sync::atomic::AtomicUsize::new(0),
+
             grammar,
+            source_hash: sha256_hex(grammar_source),
         })
     }
 
@@ -304,390 +299,6 @@ impl GrammarHandle {
         }
     }
 
-    /// Analyze a batch while holding the mutable foma backend lock only for serialized proposal.
-    /// Confirmation (the dominant official cost) and overlay union run outside that lock with the
-    /// caller's requested parallelism.
-    #[cfg(feature = "old-fst")]
-    pub(crate) fn analyze_words(
-        &self,
-        words: &[String],
-        max_threads: usize,
-        guess_fallback: bool,
-    ) -> Result<Vec<(pg_lexicon::UnifiedAnalysis, std::time::Duration)>, ()> {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.analyze_words_native(words, max_threads, guess_fallback)
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.analyze_words_wasm(words, max_threads, guess_fallback)
-        }
-    }
-    #[cfg(not(feature = "old-fst"))]
-    pub(crate) fn analyze_words(
-        &self,
-        words: &[String],
-        max_threads: usize,
-        guess_fallback: bool,
-    ) -> Result<Vec<(pg_lexicon::UnifiedAnalysis, std::time::Duration)>, ()> {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            for word in words {
-                pg_parse::batch::test_panic_if_requested(word);
-            }
-            let pool = self.build_batch_pool(max_threads)?;
-            Ok(self.analyze_words_without_official(words, &pool, guess_fallback))
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            Ok(words
-                .iter()
-                .map(|word| {
-                    (
-                        self.runtime.analyze_word_opts(word, None, guess_fallback),
-                        std::time::Duration::ZERO,
-                    )
-                })
-                .collect())
-        }
-    }
-    #[cfg(all(feature = "old-fst", not(target_arch = "wasm32")))]
-    fn analyze_words_native(
-        &self,
-        words: &[String],
-        max_threads: usize,
-        guess_fallback: bool,
-    ) -> Result<Vec<(pg_lexicon::UnifiedAnalysis, std::time::Duration)>, ()> {
-        for word in words {
-            pg_parse::batch::test_panic_if_requested(word);
-        }
-        let pool = self.build_batch_pool(max_threads)?;
-        let mut backend = self
-            .official_backend
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let checked_out = std::mem::replace(
-            &mut *backend,
-            OfficialBackend::MorpherFallback {
-                diagnostic: "foma state temporarily checked out".into(),
-            },
-        );
-        let (proposed, owners) = match checked_out {
-            OfficialBackend::MorpherFallback { diagnostic } => {
-                *backend = OfficialBackend::MorpherFallback { diagnostic };
-                drop(backend);
-                return Ok(self.analyze_words_without_official(words, &pool, guess_fallback));
-            }
-            OfficialBackend::Foma(state) => {
-                let state = *state;
-                let attempted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    self.test_panic_if_requested();
-                    let mut analyzer = pg_foma_runtime::composite::FomaAnalyzer::from_cached(
-                        &self.grammar,
-                        state.proposer,
-                        state.peeler,
-                        state.owners,
-                        state.filter,
-                    );
-                    let proposed = analyzer.propose_words(words);
-                    let (proposer, peeler, owners, filter) = analyzer.into_parts();
-                    (proposed, proposer, peeler, owners, filter)
-                }));
-                match attempted {
-                    Ok((proposed, proposer, peeler, owners, filter)) => {
-                        let confirm_owners = owners.clone();
-                        *backend = OfficialBackend::Foma(Box::new(FomaState {
-                            proposer,
-                            peeler,
-                            owners,
-                            filter,
-                        }));
-                        drop(backend);
-                        (proposed, confirm_owners)
-                    }
-                    Err(payload) => {
-                        *backend = match FomaState::new(&self.grammar) {
-                            Ok(state) => OfficialBackend::Foma(Box::new(state)),
-                            Err(diagnostic) => OfficialBackend::MorpherFallback { diagnostic },
-                        };
-                        drop(backend);
-                        std::panic::resume_unwind(payload)
-                    }
-                }
-            }
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        let official = pg_foma_runtime::composite::confirm_proposed_words_in_pool_with_morpher(
-            &self.grammar,
-            &owners,
-            words,
-            proposed,
-            &pool,
-            &self.confirming_morpher(),
-        );
-        #[cfg(target_arch = "wasm32")]
-        let official = pg_foma_runtime::composite::confirm_proposed_words(
-            &self.grammar,
-            &owners,
-            words,
-            proposed,
-            max_threads,
-        );
-        Ok(self.union_official_batch(words, official, &pool, guess_fallback))
-    }
-
-    #[cfg(all(feature = "old-fst", target_arch = "wasm32"))]
-    fn analyze_words_wasm(
-        &self,
-        words: &[String],
-        max_threads: usize,
-        guess_fallback: bool,
-    ) -> Result<Vec<(pg_lexicon::UnifiedAnalysis, std::time::Duration)>, ()> {
-        for word in words {
-            pg_parse::batch::test_panic_if_requested(word);
-        }
-        let mut backend = self
-            .official_backend
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let checked_out = std::mem::replace(
-            &mut *backend,
-            OfficialBackend::MorpherFallback {
-                diagnostic: "foma state temporarily checked out".into(),
-            },
-        );
-        let (proposed, owners) = match checked_out {
-            OfficialBackend::MorpherFallback { diagnostic } => {
-                *backend = OfficialBackend::MorpherFallback { diagnostic };
-                drop(backend);
-                return Ok(words
-                    .iter()
-                    .map(|word| {
-                        (
-                            self.runtime.analyze_word_opts(word, None, guess_fallback),
-                            std::time::Duration::ZERO,
-                        )
-                    })
-                    .collect());
-            }
-            OfficialBackend::Foma(state) => {
-                let state = *state;
-                let attempted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    self.test_panic_if_requested();
-                    let mut analyzer = pg_foma_runtime::composite::FomaAnalyzer::from_cached(
-                        &self.grammar,
-                        state.proposer,
-                        state.peeler,
-                        state.owners,
-                        state.filter,
-                    );
-                    let proposed = analyzer.propose_words(words);
-                    let (proposer, peeler, owners, filter) = analyzer.into_parts();
-                    (proposed, proposer, peeler, owners, filter)
-                }));
-                match attempted {
-                    Ok((proposed, proposer, peeler, owners, filter)) => {
-                        let confirm_owners = owners.clone();
-                        *backend = OfficialBackend::Foma(Box::new(FomaState {
-                            proposer,
-                            peeler,
-                            owners,
-                            filter,
-                        }));
-                        drop(backend);
-                        (proposed, confirm_owners)
-                    }
-                    Err(payload) => {
-                        *backend = match FomaState::new(&self.grammar) {
-                            Ok(state) => OfficialBackend::Foma(Box::new(state)),
-                            Err(diagnostic) => OfficialBackend::MorpherFallback { diagnostic },
-                        };
-                        drop(backend);
-                        std::panic::resume_unwind(payload)
-                    }
-                }
-            }
-        };
-        let official = pg_foma_runtime::composite::confirm_proposed_words(
-            &self.grammar,
-            &owners,
-            words,
-            proposed,
-            max_threads,
-        );
-        Ok(words
-            .iter()
-            .zip(official)
-            .map(|(word, (outcome, elapsed))| {
-                let unified = self.runtime.analyze_word_opts(
-                    word,
-                    Some(pg_lexicon::OfficialOutcome {
-                        analyses: outcome.analyses,
-                        structured: outcome.structured,
-                        candidates_generated: outcome.candidates_generated,
-                        confirmation_stop: outcome.confirmation_stop,
-                    }),
-                    guess_fallback,
-                );
-                (unified, elapsed)
-            })
-            .collect())
-    }
-    #[cfg(all(test, feature = "old-fst", not(target_arch = "wasm32")))]
-    fn analyze_words_with_confirmation_concurrency_probe(
-        &self,
-        words: &[String],
-        max_threads: usize,
-        guess_fallback: bool,
-    ) -> Result<
-        (
-            Vec<(pg_lexicon::UnifiedAnalysis, std::time::Duration)>,
-            pg_foma_runtime::composite::test_confirmation_concurrency::Probe,
-        ),
-        (),
-    > {
-        for word in words {
-            pg_parse::batch::test_panic_if_requested(word);
-        }
-        let pool = self.build_batch_pool(max_threads)?;
-        let mut backend = self
-            .official_backend
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let checked_out = std::mem::replace(
-            &mut *backend,
-            OfficialBackend::MorpherFallback {
-                diagnostic: "foma state temporarily checked out".into(),
-            },
-        );
-        let (proposed, owners, probe) = match checked_out {
-            OfficialBackend::MorpherFallback { diagnostic } => {
-                *backend = OfficialBackend::MorpherFallback { diagnostic };
-                drop(backend);
-                return Err(());
-            }
-            OfficialBackend::Foma(state) => {
-                let state = *state;
-                let attempted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    self.test_panic_if_requested();
-                    let mut analyzer = pg_foma_runtime::composite::FomaAnalyzer::from_cached(
-                        &self.grammar,
-                        state.proposer,
-                        state.peeler,
-                        state.owners,
-                        state.filter,
-                    );
-                    let probe = analyzer.arm_confirmation_concurrency_probe();
-                    let proposed = analyzer.propose_words(words);
-                    let (proposer, peeler, owners, filter) = analyzer.into_parts();
-                    (proposed, proposer, peeler, owners, filter, probe)
-                }));
-                match attempted {
-                    Ok((proposed, proposer, peeler, owners, filter, probe)) => {
-                        let confirm_owners = owners.clone();
-                        *backend = OfficialBackend::Foma(Box::new(FomaState {
-                            proposer,
-                            peeler,
-                            owners,
-                            filter,
-                        }));
-                        drop(backend);
-                        (proposed, confirm_owners, probe)
-                    }
-                    Err(payload) => {
-                        *backend = match FomaState::new(&self.grammar) {
-                            Ok(state) => OfficialBackend::Foma(Box::new(state)),
-                            Err(diagnostic) => OfficialBackend::MorpherFallback { diagnostic },
-                        };
-                        drop(backend);
-                        std::panic::resume_unwind(payload)
-                    }
-                }
-            }
-        };
-        let official = pg_foma_runtime::composite::confirm_proposed_words_in_pool_with_probe(
-            &self.grammar,
-            &owners,
-            words,
-            proposed,
-            &pool,
-            Some(&probe),
-        );
-        Ok((
-            self.union_official_batch(words, official, &pool, guess_fallback),
-            probe,
-        ))
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    fn build_batch_pool(&self, max_threads: usize) -> Result<rayon::ThreadPool, ()> {
-        #[cfg(test)]
-        if self
-            .force_next_pool_build_failure
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
-        {
-            return Err(());
-        }
-        let mut builder = rayon::ThreadPoolBuilder::new().stack_size(1 << 30);
-        if max_threads > 0 {
-            builder = builder.num_threads(max_threads);
-        }
-        let pool = builder.build().map_err(|_| ())?;
-        #[cfg(test)]
-        self.pool_build_count
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(pool)
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn analyze_words_without_official(
-        &self,
-        words: &[String],
-        pool: &rayon::ThreadPool,
-        guess_fallback: bool,
-    ) -> Vec<(pg_lexicon::UnifiedAnalysis, std::time::Duration)> {
-        self.parallel_map(words, pool, |word| {
-            let started = std::time::Instant::now();
-            let outcome = self.runtime.analyze_word_opts(word, None, guess_fallback);
-            (outcome, started.elapsed())
-        })
-    }
-
-    #[cfg(all(feature = "old-fst", not(target_arch = "wasm32")))]
-    fn union_official_batch(
-        &self,
-        words: &[String],
-        official: Vec<(pg_foma_runtime::composite::FomaOutcome, std::time::Duration)>,
-        pool: &rayon::ThreadPool,
-        guess_fallback: bool,
-    ) -> Vec<(pg_lexicon::UnifiedAnalysis, std::time::Duration)> {
-        let inputs: Vec<_> = words.iter().zip(official).collect();
-        self.parallel_map(&inputs, pool, |(word, (outcome, elapsed))| {
-            let started = std::time::Instant::now();
-            let unified = self.runtime.analyze_word_opts(
-                word,
-                Some(pg_lexicon::OfficialOutcome {
-                    analyses: outcome.analyses.clone(),
-                    structured: outcome.structured.clone(),
-                    candidates_generated: outcome.candidates_generated,
-                    confirmation_stop: outcome.confirmation_stop,
-                }),
-                guess_fallback,
-            );
-            (unified, *elapsed + started.elapsed())
-        })
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn parallel_map<T: Sync, R: Send>(
-        &self,
-        inputs: &[T],
-        pool: &rayon::ThreadPool,
-        operation: impl Fn(&T) -> R + Sync + Send,
-    ) -> Vec<R> {
-        use rayon::prelude::*;
-        pool.install(|| inputs.par_iter().map(operation).collect())
-    }
-
     #[cfg(all(test, feature = "old-fst"))]
     fn backend_kind(&self) -> &'static str {
         match &*self
@@ -707,18 +318,6 @@ impl GrammarHandle {
     fn force_next_foma_panic(&self) {
         self.force_next_foma_panic
             .store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    fn force_next_pool_build_failure_for_test(&self) {
-        self.force_next_pool_build_failure
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    fn pool_build_count_for_test(&self) -> usize {
-        self.pool_build_count
-            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The grammar-wide confirming parser every official analysis uses, bounded by the native ABI's work and memory caps; tests may arm tighter ones.
@@ -890,3 +489,11 @@ pub(crate) unsafe fn borrow<'a>(handle: HcGrammarHandle) -> Option<&'a GrammarHa
 
 #[cfg(test)]
 mod runtime_backend_tests;
+
+fn sha256_hex(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}

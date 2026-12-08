@@ -670,7 +670,7 @@ impl<'a> Run<'a> {
         let header = json!({
             "type": "header", "schema": SCHEMA, "schemaVersion": SCHEMA_VERSION, "operation": "parse",
             "mode": "lineage", "engine": "hc",
-            "parserVersion": env!("CARGO_PKG_VERSION"), "parserBuild": env!("PANGLOSS_BUILD_REVISION"),
+            "parserVersion": env!("CARGO_PKG_VERSION"), "parserBuild": pg_service::BUILD_REVISION,
             "grammar": {"hash": hash, "semantics": semantics, "sourceKind": source_kind},
             "searchOptions": search.json(),
             "captureLimits": {"maxPaths": run.paths, "maxDepth": run.depth, "maxEvents": run.events, "maxBytes": run.bytes},

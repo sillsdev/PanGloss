@@ -9,6 +9,12 @@
 //! nothing is registered anywhere else. The JSON Schema in `docs/formats/pangloss-service.schema.json` is generated
 //! from these types (`examples/gen_schema.rs`), so schema and code cannot disagree.
 
+/// What the engine was built from, `pangloss/<version>+<git revision or unknown>`: the `build` of `ready.engine`, whichever adapter serves.
+pub const ENGINE_BUILD: &str = env!("PANGLOSS_BUILD_INFO");
+
+/// The git revision of that build, or `unknown`.
+pub const BUILD_REVISION: &str = env!("PANGLOSS_BUILD_REVISION");
+
 pub mod envelope;
 pub mod ops;
 pub mod readings;

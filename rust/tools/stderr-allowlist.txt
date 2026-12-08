@@ -28,5 +28,4 @@ crates/pg-cli/src/surface/help.rs	1	pangloss CLI: output a caller could not othe
 crates/pg-comment-hygiene/src/main.rs	1	standalone dev binary: its own usage and failure output
 crates/pg-conformance-fixtures/src/bin/pg-conformance-adapter.rs	1	standalone dev binary: adapter usage and failure output
 crates/pg-ffi/src/grammar.rs	1	library: caught panic in a void free function; to be swallowed
-crates/pg-ffi/src/parse.rs	1	library: caught panic in a void free function; to be swallowed
 crates/pg-worker-containment/src/bin/containment_test_child.rs	1	test-child binary: writes stderr on purpose to exercise containment

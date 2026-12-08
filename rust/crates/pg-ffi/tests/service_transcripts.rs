@@ -1,0 +1,174 @@
+//! The service transcripts replayed through the C ABI: `hc_service_open`, `hc_service_call`, `hc_service_free`.
+
+use std::path::PathBuf;
+
+use pangloss_ffi::*;
+
+#[path = "../../pg-service/tests/support/transcript.rs"]
+mod transcript;
+
+struct Ffi {
+    grammar: HcGrammarHandle,
+    service: HcServiceHandle,
+    ready: Option<String>,
+}
+
+fn take(buf: &mut HcResultBuf) -> String {
+    let text = String::from_utf8(unsafe { std::slice::from_raw_parts(buf.data, buf.len) }.to_vec())
+        .expect("the service writes UTF-8");
+    unsafe { hc_buf_free(buf) };
+    text
+}
+
+impl Ffi {
+    fn open(xml: &str) -> Self {
+        let mut grammar = std::ptr::null_mut();
+        let mut error = HcError::EMPTY;
+        assert_eq!(
+            unsafe { hc_grammar_load(xml.as_ptr(), xml.len(), &mut grammar, &mut error) },
+            HC_OK
+        );
+        let mut service = std::ptr::null_mut();
+        let mut ready = HcResultBuf::EMPTY;
+        assert_eq!(
+            unsafe { hc_service_open(grammar, &mut service, &mut ready, &mut error) },
+            HC_OK
+        );
+        Ffi {
+            grammar,
+            service,
+            ready: Some(take(&mut ready)),
+        }
+    }
+}
+
+impl transcript::Adapter for Ffi {
+    fn ready(&mut self) -> String {
+        self.ready.take().expect("ready is read once")
+    }
+
+    fn send(&mut self, line: &str) -> String {
+        let mut out = HcResultBuf::EMPTY;
+        let code = unsafe { hc_service_call(self.service, line.as_ptr(), line.len(), &mut out) };
+        assert_eq!(code, HC_OK, "hc_service_call failed for {line}");
+        take(&mut out)
+    }
+}
+
+impl Drop for Ffi {
+    fn drop(&mut self) {
+        unsafe {
+            hc_service_free(self.service);
+            hc_grammar_free(self.grammar);
+        }
+    }
+}
+
+/// The HC XML a transcript names, or `None` for a project `hc_grammar_load` cannot read (a FieldWorks one).
+fn grammar_xml(text: &str) -> Option<String> {
+    let service = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service");
+    let path = match transcript::project_of(text) {
+        Some(named) if !named.ends_with(".xml") => return None,
+        Some(named) => service.join(named),
+        None => service.join("../pg-parse/tests/data/trace-family.xml"),
+    };
+    Some(std::fs::read_to_string(path).expect("the transcript's grammar"))
+}
+
+#[test]
+fn every_service_transcript_replays_through_the_c_abi() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service/transcripts");
+    let mut names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "transcript"))
+        .collect();
+    names.sort();
+    assert!(!names.is_empty(), "no transcripts in {}", dir.display());
+    let mut replayed = 0;
+    for path in names {
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let Some(xml) = grammar_xml(&text) else {
+            continue;
+        };
+        let mut ffi = Ffi::open(&xml);
+        if let Err(failure) = transcript::run_transcript(&mut ffi, &name, &text) {
+            panic!("{failure}");
+        }
+        replayed += 1;
+    }
+    assert!(replayed >= 8, "only {replayed} transcripts replayed");
+}
+
+#[test]
+fn a_call_that_cannot_be_read_is_a_code_not_a_response() {
+    let ffi = Ffi::open(&grammar_xml("").unwrap());
+    let mut out = HcResultBuf::EMPTY;
+    let invalid = [0xffu8];
+    assert_eq!(
+        unsafe { hc_service_call(ffi.service, invalid.as_ptr(), 1, &mut out) },
+        HC_ERR_UTF8
+    );
+    assert!(out.data.is_null());
+    assert_eq!(
+        unsafe { hc_service_call(ffi.service, std::ptr::null(), 3, &mut out) },
+        HC_ERR_NULL_ARG
+    );
+    assert_eq!(
+        unsafe { hc_service_call(std::ptr::null_mut(), b"{}".as_ptr(), 2, &mut out) },
+        HC_ERR_NULL_ARG
+    );
+    // Text that is not a request is a response, with HC_OK.
+    let mut out = HcResultBuf::EMPTY;
+    assert_eq!(
+        unsafe { hc_service_call(ffi.service, b"{".as_ptr(), 1, &mut out) },
+        HC_OK
+    );
+    let response: serde_json::Value = serde_json::from_str(&take(&mut out)).unwrap();
+    assert_eq!(response["type"], "error");
+    assert_eq!(response["code"], "malformed_json");
+}
+
+#[test]
+fn a_null_grammar_or_out_is_refused_by_open() {
+    let mut service = std::ptr::null_mut();
+    let mut error = HcError::EMPTY;
+    assert_eq!(
+        unsafe {
+            hc_service_open(
+                std::ptr::null_mut(),
+                &mut service,
+                std::ptr::null_mut(),
+                &mut error,
+            )
+        },
+        HC_ERR_INVALID_ARG
+    );
+    unsafe { hc_buf_free(&mut error.message) };
+    assert!(service.is_null());
+}
+
+#[test]
+fn the_engine_build_is_the_one_serve_reports() {
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let revision = std::process::Command::new("git")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .arg("-C")
+        .arg(&repo)
+        .args(["rev-parse", "--verify", "HEAD"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    let mut ffi = Ffi::open(&grammar_xml("").unwrap());
+    let ready: serde_json::Value =
+        serde_json::from_str(&transcript::Adapter::ready(&mut ffi)).unwrap();
+    assert_eq!(
+        ready["engine"]["build"],
+        format!("pangloss/{}+{revision}", env!("CARGO_PKG_VERSION")),
+        "{ready}"
+    );
+}

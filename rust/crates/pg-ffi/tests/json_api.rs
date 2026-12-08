@@ -34,17 +34,9 @@ unsafe fn call(
 }
 
 #[test]
-fn abi_version_preserves_binary_parse_and_exposes_structured_json_errors() {
-    // ABI v3: hc_parse_word's binary wire format and the JSON API are untouched by the guess-opt-in pair.
-    assert_eq!(hc_abi_version(), 4);
+fn abi_version_is_5_and_the_json_api_exposes_structured_errors() {
+    assert_eq!(hc_abi_version(), 5);
     let handle = load();
-    let mut binary = HcResultBuf::EMPTY;
-    assert_eq!(
-        unsafe { hc_parse_word(handle, b"a".as_ptr(), 1, &mut binary) },
-        HC_OK
-    );
-    assert!(decode(unsafe { std::slice::from_raw_parts(binary.data, binary.len) }).is_some());
-    unsafe { hc_buf_free(&mut binary) };
 
     let mut out = HcResultBuf::EMPTY;
     assert_eq!(

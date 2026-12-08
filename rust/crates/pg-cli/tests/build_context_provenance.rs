@@ -105,7 +105,7 @@ fn stats_persists_the_executable_build_revision_from_outside_its_checkout() {
     );
     let context_revision = run_git(&other_checkout, &["rev-parse", "HEAD"]);
     let from_other_checkout = run_stats(&other_checkout);
-    assert_eq!(from_other_checkout, env!("PANGLOSS_BUILD_INFO"));
+    assert_eq!(from_other_checkout, pg_service::ENGINE_BUILD);
     assert!(
         from_other_checkout.starts_with(&format!("pangloss/{}+", env!("CARGO_PKG_VERSION"))),
         "unexpected build identity: {from_other_checkout}"
@@ -131,7 +131,7 @@ fn stats_persists_the_executable_build_revision_from_outside_its_checkout() {
         !outside_git.status.success(),
         "the second child must run outside every Git checkout"
     );
-    assert_eq!(run_stats(&outside_checkout), env!("PANGLOSS_BUILD_INFO"));
+    assert_eq!(run_stats(&outside_checkout), pg_service::ENGINE_BUILD);
 
     fs::remove_dir_all(base).expect("remove temporary checkout directories");
 }

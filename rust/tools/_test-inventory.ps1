@@ -384,16 +384,13 @@ function Get-TestSourceCrateSpecs {
     @{
         Name = 'pg-ffi'
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-ffi'
-        MinTargets = 2
-        MaxTargets = 2
+        MinTargets = 1
+        MaxTargets = 1
         ExpectedSourceNames = @(
-            'abort_safety.rs'
-            'ffi_transport_parity.rs'
-            'generate_round_trip.rs'
             'grammar_load_panic_boundary.rs'
             'header_abi.rs'
             'json_api.rs'
-            'parse_opts_gate.rs'
+            'service_transcripts.rs'
         )
     }
     @{

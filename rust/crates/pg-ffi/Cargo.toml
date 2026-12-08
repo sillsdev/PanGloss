@@ -15,10 +15,6 @@ crate-type = ["cdylib", "rlib"]
 name = "all"
 path = "tests/harnesses/all.rs"
 
-[[test]]
-name = "abort_safety"
-path = "tests/abort_safety.rs"
-
 [features]
 # The FomaProposer path (ADR 0019): off by default. FieldWorks does not use PanGloss, so nothing ships it.
 old-fst = ["dep:pg-foma", "dep:pg-foma-runtime", "pg-foma/old-fst", "pg-foma-runtime/old-fst", "pg-foma/test-concurrency-hook", "pg-foma-runtime/test-concurrency-hook"]
@@ -29,18 +25,14 @@ pg-grammar.workspace = true
 pg-lexicon.workspace = true
 pg-foma = { workspace = true, optional = true }
 pg-foma-runtime = { workspace = true, optional = true }
-rayon = "1"
+pg-service.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 
 [dev-dependencies]
 pg-conformance-fixtures.workspace = true
 pg-lexicon = { workspace = true, features = ["test-hooks"] }
-# Enables `pg_parse::batch::TEST_PANIC_WORD` for the abort-safety test only (Cargo feature
-# unification means this activates `test-panic-hook` for `cargo test`'s build of pg-parse, but
-# NEVER for a plain `cargo build`/`cargo build --release`, which does not build
-# `[dev-dependencies]` at all — see pg-parse/Cargo.toml and `tests/abort_safety.rs`).
-pg-parse = { workspace = true, features = ["test-panic-hook"] }
 cc = "1"
 
 # Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).

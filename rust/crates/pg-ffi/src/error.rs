@@ -1,19 +1,19 @@
 //! Error codes and the two C-visible buffer types (plan §4.2).
 //!
 //! `HcResultBuf` is a generic owned-byte-buffer triple `(data, len, cap)` reused for two
-//! purposes: parse results (`hc_parse_word`/`hc_parse_batch`) and, embedded in `HcError`, a
+//! purposes: service and JSON results (`hc_service_call` and the others) and, embedded in `HcError`, a
 //! grammar-load error message. Reusing one type means `hc_buf_free` — the only free function the
 //! ABI declares (plan §4.2) — is sufficient to release either; there is no second free function
 //! for `HcError::message`. A zeroed `HcResultBuf` (`data == null`, `len == 0`, `cap == 0`) is
-//! always a valid, freeable "empty buffer" state — both the encoder (on error paths) and
+//! always a valid, freeable "empty buffer" state — both the writers (on error paths) and
 //! `hc_buf_free` (idempotent on an already-freed/zeroed buffer) maintain that invariant, so a
 //! caller may unconditionally call `hc_buf_free` on any `HcResultBuf`/`HcError::message` it was
 //! handed, whether or not the call that produced it succeeded.
 
 /// `hc_abi_version()` / entry-point return codes (plan §4.2). `0` is always success; every other
 /// value is an error and, for `hc_grammar_load`, is accompanied by a human-readable message in
-/// the caller-supplied `HcError`. `hc_parse_word`/`hc_parse_batch` have no `HcError*` parameter
-/// in the ABI, so their failures are the bare code only — see each function's doc comment.
+/// the caller-supplied `HcError`. the JSON and service calls have no `HcError*` parameter,
+/// so their failures are the bare code only — see each function's doc comment.
 pub const HC_OK: i32 = 0;
 /// `xml_utf8`/`word_utf8`/an `HcStr.ptr` was not valid UTF-8.
 pub const HC_ERR_UTF8: i32 = 1;
@@ -145,4 +145,28 @@ pub(crate) fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
     } else {
         "non-string panic payload".to_string()
     }
+}
+
+/// `hc_buf_free(HcResultBuf*)`. Frees a buffer produced by `hc_service_call`, `hc_service_open`, a JSON call, or
+/// embedded in an `HcError::message`. Idempotent: a null pointer, or a buffer already zeroed (`data == null`), is a
+/// no-op, so it is safe to call twice or on a buffer that was never populated.
+///
+/// # Safety
+/// If `buf` is non-null, `*buf` must be a value this crate produced and not already freed.
+#[no_mangle]
+pub unsafe extern "C" fn hc_buf_free(buf: *mut HcResultBuf) {
+    let result = std::panic::catch_unwind(|| {
+        if buf.is_null() {
+            return;
+        }
+        // SAFETY: precondition documented above.
+        let b = unsafe { &mut *buf };
+        if !b.data.is_null() {
+            // SAFETY: `(data, len, cap)` were produced by `leak_buf` and not yet freed (precondition).
+            drop(unsafe { Vec::from_raw_parts(b.data, b.len, b.cap) });
+        }
+        *b = HcResultBuf::EMPTY;
+    });
+    // A void function has no channel for the panic; it is swallowed, never printed.
+    drop(result);
 }
