@@ -98,7 +98,9 @@ Test-Case 'release.ps1 -Prepare stops with exit 36 on an undeclared difference a
     $fixture = New-ReleaseFixture -ChangelogText "# Changelog`n`n## 0.6.2`n`nEarlier release`n" -Fragments @{ 'a.md' = "- A (#1)`n" }
     $fx = New-LaneFixture
     try {
-        foreach ($f in @('release-corpus-check.ps1', '_common.ps1', 'parse_compare.py')) { Copy-Item (Join-Path $PSScriptRoot "..\$f") (Join-Path $fixture.Repository "rust\tools\$f") }
+        Copy-Item (Join-Path $PSScriptRoot '..\release-corpus-check.ps1') (Join-Path $fixture.Repository 'rust\tools\release-corpus-check.ps1')
+        Copy-Item (Join-Path $PSScriptRoot '..\_common.ps1') (Join-Path $fixture.Repository 'rust\tools\_common.ps1')
+        Copy-Item (Join-Path $PSScriptRoot '..\parse_compare.py') (Join-Path $fixture.Repository 'rust\tools\parse_compare.py')
         Invoke-TestGit -Repository $fixture.Repository -Arguments @('add', '-A') | Out-Null
         Invoke-TestGit -Repository $fixture.Repository -Arguments @('commit', '-m', 'tools') | Out-Null
         Invoke-TestGit -Repository $fixture.Repository -Arguments @('push', 'origin', 'main') | Out-Null
