@@ -55,16 +55,21 @@ fn scratch_dir(tag: &str) -> std::path::PathBuf {
 }
 
 #[test]
-fn serve_lists_only_ops_it_has_not_yet_moved_into_the_service_core() {
-    // The list only shrinks: an op is removed here in the PR that moves it into pg-service, and never added.
-    let allowed = ["generate", "inventory", "match", "effects"];
-    for op in super::serve::LEGACY_OPS {
-        assert!(allowed.contains(op), "{op} is not a temporary serve op");
-        assert!(
-            !pg_service::Op::NAMES.contains(op),
-            "{op} is answered by pg-service, so serve must not list it"
-        );
-    }
+fn the_authored_generation_refusal_explains_xml_identity_recovery() {
+    use pg_service::ops::generate::request::{
+        generate_request_words, parse_request_json, GenerateRequestError,
+    };
+    let grammar = pg_grammar::load(MINI_GRAMMAR_XML).expect("committed HC XML unit fixture loads");
+    let guid = |tail: u32| format!("00000000-0000-0000-0000-{tail:012}");
+    let request = format!(
+        "{{\"schemaVersion\":1,\"root\":{{\"entryGuid\":\"{}\",\"msaGuid\":\"{}\",\"msaClass\":\"MoStemMsa\"}},\"morphemes\":[]}}",
+        guid(1),
+        guid(2)
+    );
+    let request = parse_request_json(request.as_bytes()).expect("valid DTO");
+    let error = generate_request_words(&grammar, &request).unwrap_err();
+    assert_eq!(error, GenerateRequestError::AuthoredIdentityUnavailable);
+    assert!(error.to_string().contains("positional <MorphemeId>"));
 }
 
 #[test]

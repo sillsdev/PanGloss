@@ -1152,6 +1152,8 @@ name = "pg-service"
 version = "0.39.19"
 dependencies = [
  "pg-conformance-fixtures",
+ "pg-featstruct",
+ "pg-fst",
  "pg-fwdata",
  "pg-grammar",
  "pg-parse",
@@ -1162,6 +1164,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "tempfile",
  "unicode-normalization",
 ]
 

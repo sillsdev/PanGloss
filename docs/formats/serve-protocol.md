@@ -12,7 +12,7 @@ Version 2 removes the `steps` field from every `result` response and from the tr
 
 Root guessing follows the project: a FieldWorks project guesses unless its `<HC><GuessRoots>` is false, and a HermitCrab XML grammar never guesses. `--guess` (or `--guess=true`) forces it on and `--guess=false` forces it off.
 
-The request and response shapes below are defined once, in the `pg-service` crate, and its JSON Schema is [pangloss-service.schema.json](pangloss-service.schema.json); TypeScript types generated from that file are in `packages/service-types`. `serve` only frames lines, loads the project and owns the process; `parse` is parsed, refused and answered by `pg_service::handle`. `generate`, `inventory`, `match` and `effects` still run in `serve` itself and move into the same crate one at a time.
+The request and response shapes below are defined once, in the `pg-service` crate, and its JSON Schema is [pangloss-service.schema.json](pangloss-service.schema.json); TypeScript types generated from that file are in `packages/service-types`. `serve` only frames lines, loads the project and owns the process; every op except `shutdown` is parsed, refused and answered by `pg_service::handle`; `serve` names no op but `shutdown`.
 
 A host can gate on this mode: `pangloss --describe` carries `"interfaces": {"serve": {"schema": "pangloss.serve", "schemaVersion": 4, "form": "jsonl"}}` and lists a `serve` command.
 
@@ -51,9 +51,10 @@ One JSON object per line. Blank lines are ignored.
 {"id":"2","op":"shutdown"}
 ```
 
-- `id` is required and must be a string; it is echoed in the response.
+- `id` is required and must be a non-empty string; it is echoed in the response. An empty id is `bad_request`.
 - `schemaVersion` is optional: the contract version the caller was written against. Absent means current. A number greater than the server's is `unsupported_version`.
-- An unknown field is `bad_request`, and the message names it. A field that is present and mistyped is `bad_request` too, named by path.
+- A request is refused at the first of these, in order: not JSON (`malformed_json`); a `schemaVersion` greater than the server's (`unsupported_version`); a missing, empty or mistyped `id` (`bad_request`); an `op` that is not a known op (`unknown_op`); a mistyped `schemaVersion` (`bad_request`); then the op's own fields (`bad_request`, or the op's own code).
+- An unknown field is `bad_request`, and the message names it (for every op). A field that is present and mistyped is `bad_request` too, named by path.
 - `parse`: `word` is a non-empty string. `traceDetails` is optional (default `false`). `ruleTrace` is optional (default `false`) and only affects `traceDetails: false`: the JSON rule-trace tree is built and appended to `result` only when it is `true`; `traceDetails: true` ignores it. `ruleCosts` is optional (default `false`): `true`, or a positive integer N (`true` is 8), adds a top-level `ruleCosts` object to the `result` response (see below); anything else is `bad_request`.
 - `shutdown`: the process answers `bye`, then exits 0.
 - End of input on stdin drains the queue, then exits 0 (see Closing stdin). Cancellation is `shutdown` or the host killing the process.

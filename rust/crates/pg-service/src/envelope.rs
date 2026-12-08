@@ -3,9 +3,13 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 
+use crate::ops::effects::{EffectsAnswer, EffectsRequest};
+use crate::ops::generate::{GenerateAnswer, GenerateRequest};
+use crate::ops::inventory::{InventoryAnswer, InventoryRequest};
+use crate::ops::match_::{MatchAnswer, MatchRequest};
 use crate::ops::parse::{ParseAnswer, ParseRequest};
 
 /// The contract's `schema` id.
@@ -15,44 +19,87 @@ pub const SCHEMA: &str = "pangloss.serve";
 pub const SCHEMA_VERSION: u32 = 4;
 
 /// One request: an `id` the answer echoes, then exactly one op with its own fields. An unknown field is a `bad_request`.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "schema", serde(rename_all = "camelCase"))]
 pub struct Request {
-    /// Echoed on the answer; the handle for any later cancel.
+    /// Echoed on the answer; the handle for any later cancel. Not empty.
     pub id: String,
     /// The contract version the caller was written against. Absent means current; greater than the server's is
     /// `unsupported_version`.
-    #[serde(default)]
     pub schema_version: Option<u32>,
-    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", serde(flatten))]
     pub op: Op,
 }
 
 /// The ops, tagged by `op`.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(tag = "op", rename_all = "camelCase")]
+#[cfg_attr(feature = "schema", serde(tag = "op", rename_all = "camelCase"))]
 pub enum Op {
     Parse(ParseRequest),
+    Generate(GenerateRequest),
+    Inventory(InventoryRequest),
+    Match(MatchRequest),
+    Effects(EffectsRequest),
+}
+
+/// A request struct: serde reads it, then `validate` runs.
+pub trait OpRequest: serde::de::DeserializeOwned {
+    fn validate(&self) -> Result<(), String>;
+}
+
+fn read<T: OpRequest>(fields: Value) -> Result<T, String> {
+    let request: T = serde_path_to_error::deserialize(fields).map_err(|e| field_message(&e))?;
+    request.validate()?;
+    Ok(request)
 }
 
 impl Op {
     /// The `op` tag of every variant, which is `ready.capabilities` from this crate. A test checks it against the schema.
-    pub const NAMES: &'static [&'static str] = &["parse"];
+    pub const NAMES: &'static [&'static str] =
+        &["parse", "generate", "inventory", "match", "effects"];
+
+    /// What an `internal` error says when this op panics.
+    pub(crate) fn panic_message(&self) -> &'static str {
+        match self {
+            Self::Parse(_) => "parser panicked; see stderr",
+            Self::Generate(_) => "generator panicked; see stderr",
+            Self::Inventory(_) => "inventory panicked; see stderr",
+            Self::Match(_) => "matcher panicked; see stderr",
+            Self::Effects(_) => "effects scan panicked; see stderr",
+        }
+    }
+
+    /// Reads one op's fields; `Err` is the `bad_request` message.
+    fn from_fields(name: &str, fields: Value) -> Result<Self, String> {
+        Ok(match name {
+            "parse" => Self::Parse(read(fields)?),
+            "generate" => Self::Generate(read(fields)?),
+            "inventory" => Self::Inventory(read(fields)?),
+            "match" => Self::Match(read(fields)?),
+            "effects" => Self::Effects(read(fields)?),
+            other => unreachable!("{other} is not in Op::NAMES"),
+        })
+    }
 }
 
 impl Request {
-    /// Reads one request line. `Err` is the answer to send: a line that is not JSON, not an object, has no string `id`,
-    /// names an op this crate does not own, claims a newer contract, or carries a field the op does not take.
+    /// Reads one request line. `Err` is the answer to send: a line that is not JSON, not an object, names an op this
+    /// crate does not own, claims a newer contract, has no usable string `id`, or carries a field the op does not take.
+    /// When one request has several faults the answer is the first of: `unsupported_version`, `unknown_op`,
+    /// `bad_request`.
     pub fn from_line(line: &str) -> Result<Self, Box<Response>> {
         let value: Value = serde_json::from_str(line)
             .map_err(|e| refusal(None, ErrorCode::MalformedJson, e.to_string()))?;
         Self::from_value(value)
     }
 
-    /// [`Request::from_line`] for a line already read as JSON.
-    pub fn from_value(value: Value) -> Result<Self, Box<Response>> {
+    /// The `id` of a request line, for a transport command the core does not own (`shutdown`). `Err` is the answer to
+    /// send when the line is not JSON, not an object or has no usable `id`.
+    pub fn id_of_line(line: &str) -> Result<String, Box<Response>> {
+        let value: Value = serde_json::from_str(line)
+            .map_err(|e| refusal(None, ErrorCode::MalformedJson, e.to_string()))?;
         let Value::Object(object) = &value else {
             return Err(refusal(
                 None,
@@ -60,20 +107,35 @@ impl Request {
                 "request must be a JSON object",
             ));
         };
-        let id = match object.get("id") {
-            Some(Value::String(id)) => id.clone(),
-            Some(_) => {
+        id_of(object).map_err(|message| refusal(None, ErrorCode::BadRequest, message))
+    }
+
+    /// [`Request::from_line`] for a line already read as JSON.
+    pub fn from_value(value: Value) -> Result<Self, Box<Response>> {
+        let Value::Object(mut object) = value else {
+            return Err(refusal(
+                None,
+                ErrorCode::BadRequest,
+                "request must be a JSON object",
+            ));
+        };
+        let echo = id_of(&object).ok();
+        if let Some(v) = object.get("schemaVersion").and_then(Value::as_u64) {
+            if v > u64::from(SCHEMA_VERSION) {
                 return Err(refusal(
-                    None,
-                    ErrorCode::BadRequest,
-                    "\"id\" must be a string",
-                ))
+                    echo,
+                    ErrorCode::UnsupportedVersion,
+                    format!("schemaVersion {v} is newer than this server's {SCHEMA_VERSION}"),
+                ));
             }
-            None => return Err(refusal(None, ErrorCode::BadRequest, "\"id\" is required")),
+        }
+        let Some(id) = echo else {
+            let message = id_of(&object).expect_err("an unusable id has a message");
+            return Err(refusal(None, ErrorCode::BadRequest, message));
         };
         let with_id = |code, message: String| refusal(Some(id.clone()), code, message);
-        match object.get("op") {
-            Some(Value::String(op)) if Op::NAMES.contains(&op.as_str()) => {}
+        let name = match object.get("op") {
+            Some(Value::String(op)) if Op::NAMES.contains(&op.as_str()) => op.clone(),
             Some(Value::String(op)) => {
                 return Err(with_id(ErrorCode::UnknownOp, format!("unknown op: {op}")))
             }
@@ -83,53 +145,39 @@ impl Request {
                     "\"op\" must be a string".to_string(),
                 ))
             }
-        }
-        if let Some(version) = object.get("schemaVersion") {
-            match version.as_u64() {
-                Some(v) if v > u64::from(SCHEMA_VERSION) => {
-                    return Err(with_id(
-                        ErrorCode::UnsupportedVersion,
-                        format!("schemaVersion {v} is newer than this server's {SCHEMA_VERSION}"),
-                    ))
-                }
-                Some(_) => {}
+        };
+        let schema_version = match object.get("schemaVersion") {
+            None => None,
+            Some(version) => match version.as_u64().and_then(|v| u32::try_from(v).ok()) {
+                Some(v) => Some(v),
                 None => {
                     return Err(with_id(
                         ErrorCode::BadRequest,
                         "\"schemaVersion\" must be a non-negative integer".to_string(),
                     ))
                 }
-            }
+            },
+        };
+        for key in ["id", "schemaVersion", "op"] {
+            object.remove(key);
         }
-        let request =
-            serde_path_to_error::deserialize::<_, Request>(value.clone()).map_err(|e| {
-                with_id(
-                    ErrorCode::BadRequest,
-                    op_field_message(&value).unwrap_or_else(|| field_message(&e)),
-                )
-            })?;
-        match &request.op {
-            Op::Parse(parse) => parse
-                .validate()
-                .map_err(|message| with_id(ErrorCode::BadRequest, message))?,
-        }
-        Ok(request)
+        let op = Op::from_fields(&name, Value::Object(object))
+            .map_err(|message| with_id(ErrorCode::BadRequest, message))?;
+        Ok(Request {
+            id,
+            schema_version,
+            op,
+        })
     }
 }
 
-/// The op's own field error, with the field named: a flattened tagged enum loses the path, the op's struct alone keeps it.
-fn op_field_message(value: &Value) -> Option<String> {
-    let mut fields = value.as_object()?.clone();
-    let op = fields.get("op")?.as_str()?.to_string();
-    for key in ["id", "schemaVersion", "op"] {
-        fields.remove(key);
-    }
-    let fields = Value::Object(fields);
-    match op.as_str() {
-        "parse" => serde_path_to_error::deserialize::<_, ParseRequest>(fields)
-            .err()
-            .map(|e| field_message(&e)),
-        _ => None,
+/// The request's `id`: a string, not empty.
+fn id_of(object: &serde_json::Map<String, Value>) -> Result<String, &'static str> {
+    match object.get("id") {
+        Some(Value::String(id)) if !id.is_empty() => Ok(id.clone()),
+        Some(Value::String(_)) => Err("\"id\" must not be empty"),
+        Some(_) => Err("\"id\" must be a string"),
+        None => Err("\"id\" is required"),
     }
 }
 
@@ -181,6 +229,10 @@ pub struct Answer {
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum AnswerBody {
     Parse(ParseAnswer),
+    Generate(GenerateAnswer),
+    Inventory(InventoryAnswer),
+    Match(MatchAnswer),
+    Effects(EffectsAnswer),
 }
 
 /// The transport's goodbye.
@@ -202,8 +254,10 @@ pub struct ErrorBody {
     /// What to do about it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub detail: Option<Value>,
+    /// The members only this `code` carries (a pattern error's `offset`, a request's `words`), written beside `code`.
+    /// The table in `docs/formats/serve-protocol.md` names them per code.
+    #[serde(flatten, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub fields: serde_json::Map<String, Value>,
 }
 
 impl ErrorBody {
@@ -213,13 +267,29 @@ impl ErrorBody {
             code,
             message: message.into(),
             hint: None,
-            detail: None,
+            fields: serde_json::Map::new(),
         }
+    }
+
+    /// Adds one code-specific member.
+    pub fn with_field(mut self, key: &str, value: impl Into<Value>) -> Self {
+        self.fields.insert(key.to_string(), value.into());
+        self
     }
 
     pub fn with_id(mut self, id: String) -> Self {
         self.id = Some(id);
         self
+    }
+}
+
+impl ErrorCode {
+    /// The code as it is written on the wire.
+    pub fn wire(self) -> String {
+        match serde_json::to_value(self) {
+            Ok(Value::String(code)) => code,
+            _ => unreachable!("an error code serializes to a string"),
+        }
     }
 }
 
@@ -240,6 +310,46 @@ pub enum ErrorCode {
     UnsupportedVersion,
     /// An answer could not be rendered.
     RenderFailed,
+    /// `match`: the pattern text does not parse.
+    PatternParse,
+    /// `match`: the pattern names a natural class the grammar lacks.
+    UnknownNaturalClass,
+    /// `match`: the pattern names a phonological feature the grammar lacks.
+    UnknownFeature,
+    /// `match`: the pattern uses a construct the matcher does not serve yet.
+    UnsupportedConstruct,
+    /// `match`: the pattern has a `+` and the request names no boundary marker.
+    BoundaryNeedsMarkedInput,
+    /// `match`: a boundary marker is not a boundary character of the surface table.
+    UnknownBoundaryMarker,
+    /// `match`: more words than the request's limit.
+    TooManyWords,
+    /// `match`: the `wordsFile` cannot be read.
+    WordsFileUnreadable,
+    /// `match`: the pattern parsed but cannot be compiled.
+    PatternCompileFailed,
+    /// `effects`: a form of the morpheme cannot be segmented against its stratum table.
+    FormNotSegmentable,
+    /// `effects`: no morpheme has that entry and MSA, or the allomorph is not its own.
+    UnknownMorpheme,
+    /// `generate`, `effects`: the entry and MSA address more than one compiled morpheme.
+    AmbiguousIdentity,
+    /// `generate`, `effects`: the project carries no authored FieldWorks identity.
+    AuthoredIdentityUnavailable,
+    /// `generate`: no compiled source entry has that GUID.
+    UnknownEntry,
+    /// `generate`: no MSA has that GUID.
+    UnknownMsa,
+    /// `generate`: the MSA belongs to another entry.
+    MsaNotOwnedByEntry,
+    /// `generate`: the MSA class is not one generation supports.
+    UnsupportedMsaClass,
+    /// `generate`: `formGuid` on an affix, which has no allomorph choice.
+    UnsupportedFormSelection,
+    /// `generate`: `formGuid` is not a form of the entry.
+    UnknownForm,
+    /// `generate`: the nested `request` document's own `schemaVersion` is not 1.
+    UnsupportedSchemaVersion,
     /// The op failed; the server keeps running.
     Internal,
 }

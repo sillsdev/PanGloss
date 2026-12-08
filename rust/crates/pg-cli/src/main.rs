@@ -152,7 +152,6 @@ mod facts_cmd;
 mod fst_batch;
 #[cfg(feature = "old-fst")]
 mod fst_engine;
-mod generate_request;
 mod readings_histogram;
 #[cfg(feature = "foma-tools")]
 mod screen_cmd;
@@ -187,10 +186,6 @@ pub mod readiness_verdict;
 #[cfg(feature = "old-fst")]
 mod recipe_optimize;
 mod serve;
-mod serve_effects;
-mod serve_generate;
-mod serve_inventory;
-mod serve_match;
 mod serve_shadowed;
 mod stats_cmd;
 mod stats_manifest;
@@ -482,9 +477,6 @@ fn reject_frozen_stats_path_collisions(
 /// A runaway guard, never a tuning knob: 5,000,000,000 work steps, the cap a 50,000,000-attempt limit implied at 100 work steps per attempt.
 const DEFAULT_WORK_CAP: WorkCap =
     WorkCap::Finite(std::num::NonZeroU64::new(5_000_000_000).unwrap());
-
-/// The limit on one `generate` run, in work steps and seed choices alike.
-const DEFAULT_GENERATION_WORK_CAP: usize = 50_000_000;
 
 fn parse_work_cap(value: &str) -> Result<WorkCap, String> {
     value.parse::<WorkCap>().map_err(cli_error::usage)
@@ -2820,13 +2812,13 @@ fn run_generate(args: &[String]) -> Result<(), String> {
 
     if cli.has("--request") && cli.has("--requests") {
         return Err(cli_error::usage(
-            generate_request::GenerateRequestError::MixedSelectors,
+            pg_service::ops::generate::request::GenerateRequestError::MixedSelectors,
         ));
     }
     if cli.has("--requests") {
         if !ids.is_empty() {
             return Err(cli_error::usage(
-                generate_request::GenerateRequestError::MixedSelectors,
+                pg_service::ops::generate::request::GenerateRequestError::MixedSelectors,
             ));
         }
         return run_generate_requests(grammar_path, &cli);
@@ -2851,14 +2843,14 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     if let Some(request_path) = cli.value("--request") {
         if !ids.is_empty() {
             return Err(cli_error::usage(
-                generate_request::GenerateRequestError::MixedSelectors,
+                pg_service::ops::generate::request::GenerateRequestError::MixedSelectors,
             ));
         }
-        let request =
-            generate_request::read_request_file(request_path).map_err(|error| error.to_string())?;
+        let request = pg_service::ops::generate::request::read_request_file(request_path)
+            .map_err(|error| error.to_string())?;
         let (grammar, warnings) = load_grammar(grammar_path)?;
         grammar_health::echo_load_warnings(&warnings);
-        let words = generate_request::generate_request_words(&grammar, &request)
+        let words = pg_service::ops::generate::request::generate_request_words(&grammar, &request)
             .map_err(|error| error.to_string())?;
         for word in words {
             println!("{word}");
@@ -2875,8 +2867,11 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     let (grammar, warnings) = load_grammar(grammar_path)?;
     grammar_health::echo_load_warnings(&warnings);
     // The shared Morpher generation allowance covers seed selection and synthesis.
-    let morpher = Morpher::new(&grammar, DEFAULT_GENERATION_WORK_CAP)
-        .with_generation_cap(DEFAULT_GENERATION_WORK_CAP);
+    let morpher = Morpher::new(
+        &grammar,
+        pg_service::ops::generate::DEFAULT_GENERATION_WORK_CAP,
+    )
+    .with_generation_cap(pg_service::ops::generate::DEFAULT_GENERATION_WORK_CAP);
 
     let root = lex_entry_by_morpheme_id(&grammar, root_id)
         .ok_or_else(|| format!("no LexicalEntry with <MorphemeId>{root_id}</MorphemeId>"))?;
@@ -2924,7 +2919,7 @@ fn run_generate_requests(grammar_path: &str, cli: &cli_args::Parsed) -> Result<(
         return Err(crate::cli_error::usage("--append applies only with --out"));
     }
     let attested = attested_path
-        .map(serve_generate::load_attested_file)
+        .map(pg_service::ops::generate::load_attested_file)
         .transpose()?;
     // Open the input before loading, so a missing file fails fast.
     let input: Box<dyn std::io::BufRead> = if source == "-" {

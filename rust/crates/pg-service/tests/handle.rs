@@ -59,7 +59,10 @@ fn ready_names_the_contract_the_engine_and_what_it_answers() {
             ready["engine"],
             json!({"version": "0.0.0-test", "build": "test"})
         );
-        assert_eq!(ready["capabilities"], json!(["parse"]));
+        assert_eq!(
+            ready["capabilities"],
+            json!(["parse", "generate", "inventory", "match", "effects"])
+        );
         assert_eq!(ready["limits"], json!({"workSteps": 5_000_000}));
         assert!(ready.get("timing").is_none(), "{ready}");
     });
@@ -233,6 +236,19 @@ fn an_older_or_current_schema_version_is_accepted() {
                 format!(r#"{{"id":"v","schemaVersion":{version},"op":"parse","word":"vem"}}"#);
             assert_eq!(ask(session, &line)["type"], "result", "{line}");
         }
+    });
+}
+
+#[test]
+fn a_null_optional_field_counts_as_absent() {
+    with_session(false, |session| {
+        let answer = ask(
+            session,
+            r#"{"id":"n","op":"inventory","maxWork":null,"wordTimeoutMs":null}"#,
+        );
+        assert_eq!(answer["type"], "result", "{answer}");
+        let wrong = ask(session, r#"{"id":"n","op":"inventory","maxWork":"7"}"#);
+        assert_eq!(wrong["code"], "bad_request", "{wrong}");
     });
 }
 

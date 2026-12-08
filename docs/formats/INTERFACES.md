@@ -68,11 +68,11 @@ none = no caller and no plan. No caller alone is not grounds for removal; retire
 
 | Op | Added | CLI twin | Callers | Level |
 |---|---|---|---|---|
-| `parse` (`traceDetails`, `ruleTrace`, `ruleCosts`, `analyses` and `morphSpans` unreleased; answered by `pg-service`, which refuses an unknown field) | 0.3.1 | `parse` | M | stable |
-| `generate` | 0.29.0 | `generate --request(s)` | M | stable; `--out`, `target`/`cell`, `--trace-all` experimental |
-| `inventory` | 0.3.0 | none | M | stable |
-| `match` (`boundaryMarkers` 0.35.3) | 0.29.0 | none | M | stable |
-| `effects` (`outputMatchPattern` 0.35.0) | 0.29.0 | none | M | stable |
+| `parse` (`traceDetails`, `ruleTrace`, `ruleCosts`, `analyses` and `morphSpans` unreleased; answered by `pg-service`) | 0.3.1 | `parse` | M | stable |
+| `generate` (answered by `pg-service`) | 0.29.0 | `generate --request(s)` | M | stable; `--out`, `target`/`cell`, `--trace-all` experimental |
+| `inventory` (answered by `pg-service`) | 0.3.0 | none | M | stable |
+| `match` (`boundaryMarkers` 0.35.3; answered by `pg-service`) | 0.29.0 | none | M | stable |
+| `effects` (`outputMatchPattern` 0.35.0; answered by `pg-service`) | 0.29.0 | none | M | stable |
 | `shutdown` | 0.3.1 | n/a | none; keep | stable |
 
 ## Formats and schemas alive

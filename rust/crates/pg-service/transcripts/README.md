@@ -7,3 +7,4 @@ A transcript is a text file replayed against an adapter by `tests/support/transc
 - A `<` line is the JSON the next line read must equal. The first `<` line, before any `>`, is the `ready` line.
 - In an expected value, the string `"$any"` matches any value, including an absent key.
 - `# requires: <capability>` skips the lines up to `# end` when `ready.capabilities` lacks it. A case is tagged, never copied per adapter.
+- A header line `# project: <path>` (before the first request; the path is relative to the `pg-service` crate) names the grammar the transcript runs against. Without one it runs against `../pg-parse/tests/data/trace-family.xml`.

@@ -2,22 +2,17 @@
 //! `pangloss serve`: the adapter for `pg-service`; protocol in `docs/formats/serve-protocol.md`.
 
 use std::io::{BufRead, Read, Write};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use pg_grammar::model::Grammar;
 use pg_parse::Morpher;
 use pg_service::{
-    CallCtx, CancelToken, Engine, ErrorBody, ErrorCode, Limits, LoadInfo, LoadTiming, Request,
+    Bye, CallCtx, CancelToken, Engine, ErrorBody, ErrorCode, Limits, LoadInfo, LoadTiming, Request,
     Response, Session,
 };
 use pg_stats::WorkCap;
-use serde_json::{json, Map, Value};
-
-/// The ops still answered in this file, until each moves into `pg-service`. The list only shrinks: a test pins it.
-pub(crate) const LEGACY_OPS: &[&str] = &["generate", "inventory", "match", "effects"];
+use serde_json::{json, Value};
 
 /// Wall-clock milliseconds of the snapshot read (json) or fwdata import, recorded by the grammar loader for `--timing`.
 pub(crate) static IMPORT_MS: AtomicU64 = AtomicU64::new(0);
@@ -150,18 +145,10 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             ceilings,
         },
     );
-    let mut ready = session.ready();
-    ready
-        .capabilities
-        .extend(LEGACY_OPS.iter().map(|op| (*op).to_string()));
-    if emit(&ready).is_err() {
+    if emit(&session.ready()).is_err() {
         return ExitCode::FAILURE;
     }
 
-    let ctx = Context {
-        grammar: &grammar,
-        morpher: &morpher,
-    };
     let requests = spawn_reader();
     loop {
         let Ok(item) = requests.recv() else {
@@ -170,7 +157,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         let (response, stop) = match item {
             Framed::Line(buf) => match std::str::from_utf8(&buf) {
                 Ok(line) if line.trim().is_empty() => continue,
-                Ok(line) => handle_line(&ctx, &session, line.trim()),
+                Ok(line) => handle_line(&session, line.trim()),
                 Err(_) => (
                     refusal(ErrorCode::MalformedJson, "request line is not valid UTF-8"),
                     false,
@@ -247,69 +234,10 @@ fn spawn_reader() -> std::sync::mpsc::Receiver<Framed> {
     rx
 }
 
-/// What the ops still answered here need: the grammar and its parser.
-struct Context<'a> {
-    grammar: &'a Grammar,
-    morpher: &'a Morpher<'a>,
-}
-
 /// An `error` line for a failure of the framing, which has no request to answer.
 fn refusal(code: ErrorCode, message: &str) -> Value {
     serde_json::to_value(Response::Error(ErrorBody::new(code, message)))
         .expect("an error body serializes")
-}
-
-pub(crate) fn error_response(id: &Value, code: &str, message: &str) -> Value {
-    json!({"id": id, "type": "error", "code": code, "message": message})
-}
-
-/// Reads one request line into its string `id` and its object. `Err` is the error response line for a malformed, non-object or id-less line.
-pub(crate) fn request_envelope(line: &str) -> Result<(Value, Map<String, Value>), Value> {
-    let request: Value = serde_json::from_str(line)
-        .map_err(|e| error_response(&Value::Null, "malformed_json", &e.to_string()))?;
-    let Value::Object(object) = request else {
-        return Err(error_response(
-            &Value::Null,
-            "bad_request",
-            "request must be a JSON object",
-        ));
-    };
-    match object.get("id") {
-        Some(Value::String(s)) => Ok((Value::String(s.clone()), object)),
-        Some(_) => Err(error_response(
-            &Value::Null,
-            "bad_request",
-            "\"id\" must be a string",
-        )),
-        None => Err(error_response(
-            &Value::Null,
-            "bad_request",
-            "\"id\" is required",
-        )),
-    }
-}
-
-/// Runs one `generate` request object and returns its response line: the op's result with `id`, `type` and `op` set, or an error line.
-pub(crate) fn generate_response(
-    grammar: &Grammar,
-    morpher: &Morpher<'_>,
-    id: Value,
-    object: &Map<String, Value>,
-    default_attested: Option<&crate::serve_generate::AttestedSet>,
-) -> Value {
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        crate::serve_generate::run(grammar, morpher, object, default_attested)
-    }));
-    match outcome {
-        Ok(Ok(mut result)) => {
-            result["id"] = id;
-            result["type"] = json!("result");
-            result["op"] = json!("generate");
-            result
-        }
-        Ok(Err((code, message))) => error_response(&id, code, &message),
-        Err(_) => error_response(&id, "internal", "generator panicked; see stderr"),
-    }
 }
 
 /// The `op` of a request line, when the line is JSON with a string `op`; anything else is the core's to refuse.
@@ -322,77 +250,25 @@ fn peek_op(line: &str) -> Option<String> {
     peek.op?.as_str().map(str::to_string)
 }
 
+/// The transport command that ends the session; the process, not the core, owns its lifetime.
+const SHUTDOWN: &str = "shutdown";
+
 /// Returns the response line and whether the process should exit after writing it.
-fn handle_line(ctx: &Context, session: &Session, line: &str) -> (Value, bool) {
-    match peek_op(line).as_deref() {
-        Some(op) if op == "shutdown" || LEGACY_OPS.contains(&op) => handle_legacy(ctx, line),
-        _ => {
-            let cancel = CancelToken::new();
-            let response = match Request::from_line(line) {
-                Ok(request) => pg_service::handle(session, request, &CallCtx { cancel: &cancel }),
-                Err(refused) => *refused,
-            };
-            (
-                serde_json::to_value(response).expect("a response serializes"),
-                false,
-            )
-        }
+fn handle_line(session: &Session, line: &str) -> (Value, bool) {
+    if peek_op(line).as_deref() == Some(SHUTDOWN) {
+        return match Request::id_of_line(line) {
+            Ok(id) => (to_json(&Response::Bye(Bye { id })), true),
+            Err(refused) => (to_json(&refused), false),
+        };
     }
-}
-
-/// `shutdown` and the ops not yet in `pg-service`.
-fn handle_legacy(ctx: &Context, line: &str) -> (Value, bool) {
-    let (id, object) = match request_envelope(line) {
-        Ok(envelope) => envelope,
-        Err(response) => return (response, false),
+    let cancel = CancelToken::new();
+    let response = match Request::from_line(line) {
+        Ok(request) => pg_service::handle(session, request, &CallCtx { cancel: &cancel }),
+        Err(refused) => *refused,
     };
-    let object = &object;
-    match object.get("op").and_then(Value::as_str) {
-        Some("shutdown") => (json!({"id": id, "type": "bye"}), true),
-        Some("generate") => (
-            generate_response(ctx.grammar, ctx.morpher, id, object, None),
-            false,
-        ),
-        Some("inventory") => (
-            catch_unwind(AssertUnwindSafe(|| {
-                crate::serve_inventory::handle(ctx.grammar, ctx.morpher, &id, object)
-            }))
-            .unwrap_or_else(|_| error_response(&id, "internal", "inventory panicked; see stderr")),
-            false,
-        ),
-        Some("match") => (
-            catch_unwind(AssertUnwindSafe(|| {
-                crate::serve_match::handle(ctx.grammar, ctx.morpher, &id, object)
-            }))
-            .unwrap_or_else(|_| error_response(&id, "internal", "matcher panicked; see stderr")),
-            false,
-        ),
-        Some("effects") => (
-            catch_unwind(AssertUnwindSafe(|| {
-                crate::serve_effects::handle(ctx.grammar, ctx.morpher, &id, object)
-            }))
-            .unwrap_or_else(|_| {
-                error_response(&id, "internal", "effects scan panicked; see stderr")
-            }),
-            false,
-        ),
-        _ => unreachable!("handle_legacy is called only for shutdown and LEGACY_OPS"),
-    }
+    (to_json(&response), false)
 }
 
-/// The `interfaces.serveOps.parse` capability object.
-pub(crate) fn describe_parse() -> Value {
-    json!({
-        // Hand-kept; describe_declares_the_parse_request_fields pins ruleTrace and traceDetails.
-        "request": ["id", "op", "word", "traceDetails", "ruleTrace", "ruleCosts", "analyses", "morphSpans"],
-        "defaultAnalyses": false,
-        "defaultMorphSpans": false,
-        "analyses": "true adds top-level analyses and unavailable members: the readings of a pangloss.parse-analysis row (docs/parse-analysis-format.md), the same values pangloss batch --analyses writes for the word, with no trace tree built. It cannot be combined with traceDetails, ruleTrace or ruleCosts",
-        "morphSpans": "true, only with analyses, adds each reading's morphSpans exactly as pangloss batch --analyses --morph-spans writes it (null where no sound span exists, with a typed reason per morph)",
-        "defaultTraceDetails": false,
-        "defaultRuleTrace": false,
-        "defaultRuleCosts": false,
-        "ruleCosts": "true or a positive integer N (true is 8): the response gains a top-level ruleCosts object listing the N objects that reserved the most work steps for this word, with the unattributed remainder; it works on a word the parser stops on. It runs the parse with a stats collector, which does not change workSteps; with traceDetails false and no ruleTrace the parse stays untraced",
-        "ruleTrace": "with traceDetails false, the JSON rule-trace tree is appended to result only when ruleTrace is true; it is neither built nor sent otherwise. traceDetails true ignores ruleTrace",
-    })
+fn to_json(response: &Response) -> Value {
+    serde_json::to_value(response).expect("a response serializes")
 }

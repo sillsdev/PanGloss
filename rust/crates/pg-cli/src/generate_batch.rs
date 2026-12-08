@@ -8,9 +8,11 @@ use pg_grammar::model::Grammar;
 use pg_parse::Morpher;
 use serde_json::{json, Value};
 
+use pg_service::ops::generate::{answer as generate_answer, AttestedSet};
+use pg_service::{Answer, AnswerBody, ErrorBody, ErrorCode, Op, Request, Response};
+
 use crate::generate_target;
-use crate::serve::{error_response, generate_response, request_envelope, MAX_REQUEST_BYTES};
-use crate::serve_generate::AttestedSet;
+use crate::serve::MAX_REQUEST_BYTES;
 
 /// Most `none` rows the stdout summary quotes.
 const SUMMARY_NONE_EXAMPLES: usize = 5;
@@ -173,6 +175,18 @@ fn read_line(input: &mut impl BufRead) -> std::io::Result<Option<Line>> {
     Ok(Some(Line::TooLarge))
 }
 
+/// One row, from the service's own response type.
+fn row(response: Response) -> Value {
+    serde_json::to_value(response).expect("a response serializes")
+}
+
+/// An `error` row.
+fn error_row(id: Option<String>, code: ErrorCode, message: impl Into<String>) -> Value {
+    let mut body = ErrorBody::new(code, message);
+    body.id = id;
+    row(Response::Error(body))
+}
+
 /// The response rows for one non-blank line: the serve `generate` answer, an error row, or, for a `target` row, one row per root MSA and combination.
 fn answer(
     grammar: &Grammar,
@@ -184,67 +198,80 @@ fn answer(
     let bytes = match line {
         Line::Text(bytes) => bytes,
         Line::TooLarge => {
-            return vec![error_response(
-                &Value::Null,
-                "request_too_large",
-                &format!("request line exceeds {MAX_REQUEST_BYTES} bytes"),
+            return vec![error_row(
+                None,
+                ErrorCode::RequestTooLarge,
+                format!("request line exceeds {MAX_REQUEST_BYTES} bytes"),
             )]
         }
     };
     let Ok(text) = std::str::from_utf8(&bytes) else {
-        return vec![error_response(
-            &Value::Null,
-            "malformed_json",
+        return vec![error_row(
+            None,
+            ErrorCode::MalformedJson,
             "request line is not valid UTF-8",
         )];
     };
-    let (id, object) = match request_envelope(text.trim()) {
-        Ok(envelope) => envelope,
-        Err(row) => return vec![row],
+    let text = text.trim();
+    let id = match Request::id_of_line(text) {
+        Ok(id) => id,
+        Err(refused) => return vec![row(*refused)],
     };
-    match object.get("op").and_then(Value::as_str) {
-        Some("generate") if object.contains_key("target") || object.contains_key("cell") => {
-            let index = *cell_index;
-            if object.contains_key("cell") {
-                *cell_index += 1;
-            }
-            let outcome = catch_unwind(AssertUnwindSafe(|| {
-                generate_target::answer(
-                    grammar,
-                    morpher,
-                    &id,
-                    &object,
-                    config.attested,
-                    config.trace_all,
-                    index,
-                )
-            }));
-            outcome.unwrap_or_else(|_| {
-                vec![error_response(
-                    &id,
-                    "internal",
-                    "generator panicked; see stderr",
-                )]
-            })
+    let target_row = serde_json::from_str::<Value>(text)
+        .ok()
+        .and_then(|value| value.as_object().cloned())
+        .filter(|object| {
+            object.get("op").and_then(Value::as_str) == Some("generate")
+                && (object.contains_key("target") || object.contains_key("cell"))
+        });
+    if let Some(object) = target_row {
+        let index = *cell_index;
+        if object.contains_key("cell") {
+            *cell_index += 1;
         }
-        Some("generate") => vec![generate_response(
-            grammar,
-            morpher,
-            id,
-            &object,
-            config.attested,
-        )],
-        Some(other) => vec![error_response(
-            &id,
-            "unknown_op",
-            &format!("generate --requests accepts only op \"generate\", not \"{other}\""),
-        )],
-        None => vec![error_response(
-            &id,
-            "bad_request",
-            "\"op\" must be a string",
-        )],
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            generate_target::answer(
+                grammar,
+                morpher,
+                &json!(id),
+                &object,
+                config.attested,
+                config.trace_all,
+                index,
+            )
+        }));
+        return outcome.unwrap_or_else(|_| {
+            vec![error_row(
+                Some(id),
+                ErrorCode::Internal,
+                "generator panicked; see stderr",
+            )]
+        });
     }
+    let request = match Request::from_line(text) {
+        Ok(request) => request,
+        Err(refused) => return vec![row(*refused)],
+    };
+    let Op::Generate(generate) = &request.op else {
+        return vec![error_row(
+            Some(id),
+            ErrorCode::UnknownOp,
+            "generate --requests accepts only op \"generate\"",
+        )];
+    };
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        generate_answer(grammar, morpher, generate, config.attested)
+    }));
+    vec![row(match outcome {
+        Ok(Ok(body)) => Response::Result(Answer {
+            id,
+            body: AnswerBody::Generate(body),
+        }),
+        Ok(Err(error)) => Response::Error(error.with_id(id)),
+        Err(_) => Response::Error(
+            ErrorBody::new(ErrorCode::Internal, "generator panicked; see stderr").with_id(id),
+        ),
+    })]
 }
 
 /// Answers every non-blank line of `input` from `config.start_line` in order, writing one JSON row per answered row, each with `line`, its 1-based input line number (batch only; `serve` rows have none). A bad line is an error row and the batch goes on; only an I/O failure stops it, or `config.max_rows` once reached with input left (`next_line` then says where to resume). `cell_index` of a `cell` row is its ordinal among the cell rows of the whole input, including skipped lines, so a resumed run numbers cells as the full run does.

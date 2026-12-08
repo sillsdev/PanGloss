@@ -1,8 +1,10 @@
-//! `pangloss serve` op `effects`: which phonological rules can change one morpheme, never claiming "cannot change" without proof; bleeding is out of scope and feeding is answered conservatively (`may_be_fed`).
+//! `effects`: which phonological rules can change one morpheme, never claiming "cannot change" without proof; bleeding is out of scope and feeding is answered conservatively (`may_be_fed`).
 //! Wire shape and limits: `docs/formats/serve-protocol.md`.
 
 use std::collections::HashMap;
 use std::time::Instant;
+
+use serde::{Deserialize, Serialize};
 
 use pg_fst::work::WorkBudget;
 
@@ -13,7 +15,6 @@ use pg_grammar::model::{
 use pg_parse::source_identity::{
     resolve_authored_morpheme, ResolvedMorphemeOwner, SourceIdentityError,
 };
-use pg_parse::Morpher;
 use pg_rules::pattern_match::{
     compile_match_as_engine, compile_straddle, has_edge_marker, has_underspecified_segment,
     segment_byte_spans, segment_count, CompiledMatch, StraddleProbes,
@@ -21,16 +22,19 @@ use pg_rules::pattern_match::{
 use pg_rules::rule_text::{rule_text, RuleText, NON_LOCAL_CRITERIA, OUTPUT_ALTERED_REASONS};
 use pg_rules::shape_feat::segment_with_features_load as segment_with_features;
 use pg_snapshot::FwClass;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
+
+use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::ops::budget::{
+    request_budget, DEFAULT_MAX_WORK, DEFAULT_WORD_TIMEOUT_MS, MAX_WORD_TIMEOUT_MS,
+};
+use crate::ops::generate;
+use crate::session::Session;
 
 const VERSION: u32 = 1;
 const ROOTS_PER_ENVIRONMENT_MAX: usize = 50;
 const DEFAULT_ROOTS_PER_ENVIRONMENT: usize = 3;
-use crate::serve_match::{DEFAULT_MAX_WORK, DEFAULT_WORD_TIMEOUT_MS, MAX_WORD_TIMEOUT_MS};
-
-const KNOWN_FIELDS: [&str; 7] = [
-    "id",
-    "op",
+const REQUEST_FIELDS: [&str; 5] = [
     "morpheme",
     "edges",
     "rootsPerEnvironment",
@@ -115,7 +119,7 @@ const MSA_CLASSES: [FwClass; 4] = [
 ];
 
 /// The `interfaces.serveOps.effects` capability object; derived from the same constants the handler uses.
-pub(crate) fn describe() -> Value {
+pub fn describe() -> Value {
     json!({
         "version": VERSION,
         "limits": {
@@ -128,7 +132,7 @@ pub(crate) fn describe() -> Value {
         "nonLocalCriteria": NON_LOCAL_CRITERIA,
         "outputAlteredReasons": OUTPUT_ALTERED_REASONS,
         "outputMatchPattern": "where the rule's output sits immediately after this rule applies: the environment with the target replaced by what the rule writes (lhs unified with rhs as the engine does), as match text; hand it to match with boundaryMarker when set. Null with an outputUnprintable entry (part outputMatchPattern, typed reason) when it cannot be exact; never approximate. Later rules can change those segments or their environment: outputMayBeAltered is true when the rule is nonLocal a later rule in the same or a later stratum could rewrite a segment the pattern covers, the rule's own output can satisfy its own environment at another site (selfInteraction), or a later stratum has a morphological rule that is not a plain prefix or suffix (laterMorphology); all conservative, with outputMayBeAlteredReasons [{reason, rule}]; null when there is no pattern",
-        "request": &KNOWN_FIELDS[2..],
+        "request": REQUEST_FIELDS,
         "edges": EDGES,
         "errors": ERROR_CODES,
         "stopReasons": STOP_REASONS,
@@ -145,29 +149,194 @@ pub(crate) fn describe() -> Value {
     })
 }
 
-fn error(id: &Value, code: &str, message: String) -> Value {
-    debug_assert!(ERROR_CODES.contains(&code), "undeclared error code {code}");
-    json!({"id": id, "type": "error", "code": code, "message": message})
+/// Which end of the morpheme a rule is read against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum Edge {
+    Left,
+    Right,
 }
 
-fn bounded(
-    id: &Value,
-    object: &Map<String, Value>,
-    key: &str,
-    default: usize,
-    max: usize,
-) -> Result<usize, Value> {
-    match object.get(key) {
-        None => Ok(default),
-        Some(v) => match v.as_u64() {
-            Some(n) if n >= 1 && n <= max as u64 => Ok(n as usize),
-            _ => Err(error(
-                id,
-                "bad_request",
-                format!("\"{key}\" must be an integer from 1 to {max}"),
+const EDGE_ORDER: [Edge; 2] = [Edge::Left, Edge::Right];
+
+/// The morpheme to scan, addressed by its authored FieldWorks identity.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct MorphemeRef {
+    /// The lexical entry's GUID in lowercase textual form.
+    pub entry_guid: String,
+    /// The morphosyntactic analysis's GUID in lowercase textual form.
+    pub msa_guid: String,
+    /// The compiled allomorph id `generate` reports; absent or `null` is every allomorph of the morpheme.
+    #[serde(default)]
+    pub allomorph_id: Option<u32>,
+}
+
+/// An `effects` request: which phonological rules can change one morpheme.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct EffectsRequest {
+    pub morpheme: MorphemeRef,
+    /// Which edges to scan; absent is both. At least one when present.
+    #[serde(default)]
+    pub edges: Option<Vec<Edge>>,
+    /// Echoed in `limits` and used for nothing else yet; 1 to 50, default 3.
+    #[serde(default)]
+    pub roots_per_environment: Option<u64>,
+    /// Work units (one allomorph against one subrule each); lowers the server's cap for this request.
+    #[serde(default)]
+    pub max_work: Option<u64>,
+    /// Wall-clock deadline for the scan in milliseconds; 0 takes the server's.
+    #[serde(default)]
+    pub word_timeout_ms: Option<u64>,
+}
+
+impl OpRequest for EffectsRequest {
+    fn validate(&self) -> Result<(), String> {
+        if self.morpheme.entry_guid.is_empty() || self.morpheme.msa_guid.is_empty() {
+            return Err("\"morpheme\" needs string \"entryGuid\" and \"msaGuid\"".into());
+        }
+        if self.edges.as_ref().is_some_and(Vec::is_empty) {
+            return Err("\"edges\" must name at least one edge".into());
+        }
+        match self.roots_per_environment {
+            Some(n) if n < 1 || n as usize > ROOTS_PER_ENVIRONMENT_MAX => Err(format!(
+                "\"rootsPerEnvironment\" must be an integer from 1 to {ROOTS_PER_ENVIRONMENT_MAX}"
             )),
-        },
+            _ => Ok(()),
+        }
     }
+}
+
+/// Why a scan stopped early.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum EffectsStop {
+    WorkLimit,
+    Deadline,
+}
+
+/// Whether a rule can apply to the morpheme's form; never a claim that it cannot change it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum MayApply {
+    Unknown,
+    NotOnForm,
+}
+
+/// A phonological rule as the grammar names it.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RuleRef {
+    /// `rewrite` or `metathesis`; `null` for a rule the stratum lists but the grammar lacks.
+    pub kind: Option<String>,
+    pub id: Option<String>,
+    /// The id when it is a canonical GUID.
+    pub guid: Option<String>,
+    pub name: Option<String>,
+    /// `null` for a rule that is not in a stratum.
+    pub stratum: Option<String>,
+    pub ordinal: Option<usize>,
+    /// `compiled`, or why the rule is listed without analysis.
+    pub status: String,
+}
+
+/// A part of a rule that has no exact match text.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Unprintable {
+    pub part: String,
+    pub reason: String,
+}
+
+/// Why a rule's output pattern may be rewritten by a later rule.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AlteredReason {
+    pub reason: String,
+    pub rule: Option<String>,
+}
+
+/// One rule, one allomorph, one edge.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Effect {
+    pub rule: RuleRef,
+    /// Which rewrite subrule; `null` for a rule with no subrules or a metathesis rule.
+    pub subrule: Option<usize>,
+    pub allomorph_id: u32,
+    pub edge: Edge,
+    pub may_apply: MayApply,
+    pub reason: String,
+    /// Where the left-hand side matches inside the form, `[start, end)` in segments.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lhs_spans: Option<Vec<[usize; 2]>>,
+    pub lhs: Option<String>,
+    pub environment: Option<String>,
+    pub match_pattern: Option<String>,
+    pub rhs: Option<String>,
+    pub boundary_marker: Option<String>,
+    pub unprintable: Vec<Unprintable>,
+    pub non_local: Option<bool>,
+    pub non_local_reasons: Vec<String>,
+    pub output_match_pattern: Option<String>,
+    pub output_unprintable: Vec<Unprintable>,
+    pub output_may_be_altered: Option<bool>,
+    pub output_may_be_altered_reasons: Vec<AlteredReason>,
+}
+
+/// The morpheme as resolved.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct MorphemeEcho {
+    pub entry_guid: String,
+    pub msa_guid: String,
+    /// The LibLCM class name of the analysis.
+    pub msa_class: String,
+}
+
+/// One allomorph of the morpheme.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AllomorphEntry {
+    pub allomorph_id: u32,
+    pub form: String,
+    pub segments: Vec<String>,
+    /// The form holds only the segments the allomorph itself writes.
+    pub form_partial: bool,
+}
+
+/// The limits the scan ran under.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct EffectsLimits {
+    pub max_work: usize,
+    pub word_timeout_ms: u64,
+    pub roots_per_environment: usize,
+}
+
+/// The answer to `effects`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct EffectsAnswer {
+    pub complete: bool,
+    pub stop_reason: Option<EffectsStop>,
+    /// True when the scan stopped, so `effects` lists only the rules reached.
+    pub partial: bool,
+    pub morpheme: MorphemeEcho,
+    pub allomorphs: Vec<AllomorphEntry>,
+    pub effects: Vec<Effect>,
+    pub limits: EffectsLimits,
 }
 
 struct Morpheme {
@@ -175,7 +344,7 @@ struct Morpheme {
     class: FwClass,
 }
 
-fn resolve(g: &Grammar, entry: &str, msa: &str) -> Result<Morpheme, (&'static str, String)> {
+fn resolve(g: &Grammar, entry: &str, msa: &str) -> Result<Morpheme, ErrorBody> {
     let mut hits = Vec::new();
     let mut ambiguous = false;
     let mut unavailable = false;
@@ -196,22 +365,25 @@ fn resolve(g: &Grammar, entry: &str, msa: &str) -> Result<Morpheme, (&'static st
         }
     }
     if unavailable {
-        return Err((
-            "authored_identity_unavailable",
-            "the project carries no authored FieldWorks identity".into(),
+        return Err(ErrorBody::new(
+            ErrorCode::AuthoredIdentityUnavailable,
+            "the project carries no authored FieldWorks identity",
         ));
     }
     if ambiguous || hits.len() > 1 {
-        return Err((
-            "ambiguous_identity",
+        return Err(ErrorBody::new(
+            ErrorCode::AmbiguousIdentity,
             format!("entry {entry} and MSA {msa} address more than one compiled morpheme"),
         ));
     }
     match hits.pop() {
         Some(m) => Ok(m),
-        None if unknown_entry => Err(("unknown_morpheme", format!("no entry {entry}"))),
-        None => Err((
-            "unknown_morpheme",
+        None if unknown_entry => Err(ErrorBody::new(
+            ErrorCode::UnknownMorpheme,
+            format!("no entry {entry}"),
+        )),
+        None => Err(ErrorBody::new(
+            ErrorCode::UnknownMorpheme,
             format!("no morpheme with entry {entry} and MSA {msa}"),
         )),
     }
@@ -318,8 +490,8 @@ fn affix_form(g: &Grammar, a: &AffixAllomorphDef) -> Result<AllomorphForm, Strin
 
 /// One subrule (or a metathesis rule's whole pattern) of one phonological rule, in application order.
 struct RuleItem {
-    rule: Value,
-    subrule: Value,
+    rule: RuleRef,
+    subrule: Option<usize>,
     /// A rule that is not in the compiled grammar is listed with this reason and no analysis.
     unlisted: Option<String>,
     /// Index into `Grammar::prules` and the stratum the rule runs in; meaningless when `unlisted`.
@@ -339,11 +511,16 @@ fn rule_items(g: &Grammar) -> Vec<RuleItem> {
         for (ordinal, PRuleId(index)) in stratum.prules.iter().enumerate() {
             let Some(rule) = g.prules.get(*index as usize) else {
                 items.push(RuleItem {
-                    rule: json!({
-                        "kind": null, "id": null, "guid": null, "name": null,
-                        "stratum": stratum_name, "ordinal": ordinal, "status": "not_compiled",
-                    }),
-                    subrule: Value::Null,
+                    rule: RuleRef {
+                        kind: None,
+                        id: None,
+                        guid: None,
+                        name: None,
+                        stratum: Some(stratum_name.clone()),
+                        ordinal: Some(ordinal),
+                        status: "not_compiled".into(),
+                    },
+                    subrule: None,
                     unlisted: Some(format!("stratum lists missing rule index {index}")),
                     prule: 0,
                     stratum: 0,
@@ -358,19 +535,19 @@ fn rule_items(g: &Grammar) -> Vec<RuleItem> {
             let guid = Some(xml_id.clone()).filter(|text| looks_like_guid(text));
             for sub_index in 0..subrules {
                 let subrule = match rule {
-                    PhonRuleDef::Rewrite(r) if !r.subrules.is_empty() => json!(sub_index),
-                    _ => Value::Null,
+                    PhonRuleDef::Rewrite(r) if !r.subrules.is_empty() => Some(sub_index),
+                    _ => None,
                 };
                 items.push(RuleItem {
-                    rule: json!({
-                        "kind": kind,
-                        "id": xml_id,
-                        "guid": guid,
-                        "name": name,
-                        "stratum": stratum_name,
-                        "ordinal": ordinal,
-                        "status": "compiled",
-                    }),
+                    rule: RuleRef {
+                        kind: Some(kind.to_string()),
+                        id: Some(xml_id.clone()),
+                        guid: guid.clone(),
+                        name: name.clone(),
+                        stratum: Some(stratum_name.clone()),
+                        ordinal: Some(ordinal),
+                        status: "compiled".into(),
+                    },
                     subrule,
                     unlisted: None,
                     prule: *index as usize,
@@ -386,16 +563,16 @@ fn rule_items(g: &Grammar) -> Vec<RuleItem> {
     }
     for skipped in &g.skipped_prules {
         items.push(RuleItem {
-            rule: json!({
-                "kind": skipped.kind,
-                "id": skipped.guid,
-                "guid": Some(skipped.guid.clone()).filter(|text| looks_like_guid(text)),
-                "name": skipped.name,
-                "stratum": null,
-                "ordinal": null,
-                "status": skipped.status,
-            }),
-            subrule: Value::Null,
+            rule: RuleRef {
+                kind: Some(skipped.kind.to_string()),
+                id: Some(skipped.guid.clone()),
+                guid: Some(skipped.guid.clone()).filter(|text| looks_like_guid(text)),
+                name: skipped.name.clone(),
+                stratum: None,
+                ordinal: None,
+                status: skipped.status.to_string(),
+            },
+            subrule: None,
             unlisted: Some(skipped.reason.clone()),
             prule: 0,
             stratum: 0,
@@ -405,47 +582,47 @@ fn rule_items(g: &Grammar) -> Vec<RuleItem> {
     items
 }
 
-/// Adds the rule's match text and its `nonLocal` verdict to one effect row; a rule that is not compiled has no text and an unknown `nonLocal`.
-fn add_rule_text(effect: &mut Value, text: Option<&RuleText>) {
+/// The rule's match text and its `nonLocal` verdict, set on one effect row; a rule that is not compiled has no text and an unknown `nonLocal`.
+fn add_rule_text(effect: &mut Effect, text: Option<&RuleText>) {
+    let not_printed = || {
+        vec![Unprintable {
+            part: "rule".into(),
+            reason: "rule_not_printed".into(),
+        }]
+    };
+    let unprintable = |parts: &[(&'static str, &'static str)]| {
+        parts
+            .iter()
+            .map(|(part, reason)| Unprintable {
+                part: (*part).into(),
+                reason: (*reason).into(),
+            })
+            .collect()
+    };
     let Some(text) = text else {
-        effect["lhs"] = Value::Null;
-        effect["environment"] = Value::Null;
-        effect["matchPattern"] = Value::Null;
-        effect["rhs"] = Value::Null;
-        effect["boundaryMarker"] = Value::Null;
-        effect["unprintable"] = json!([{"part": "rule", "reason": "rule_not_printed"}]);
-        effect["outputMatchPattern"] = Value::Null;
-        effect["outputUnprintable"] = json!([{"part": "rule", "reason": "rule_not_printed"}]);
-        effect["outputMayBeAltered"] = Value::Null;
-        effect["outputMayBeAlteredReasons"] = json!([]);
-        effect["nonLocal"] = Value::Null;
-        effect["nonLocalReasons"] = json!([]);
+        effect.unprintable = not_printed();
+        effect.output_unprintable = not_printed();
         return;
     };
-    effect["lhs"] = json!(text.lhs);
-    effect["environment"] = json!(text.environment);
-    effect["matchPattern"] = json!(text.match_pattern);
-    effect["rhs"] = json!(text.rhs);
-    effect["boundaryMarker"] = json!(text.boundary_marker);
-    effect["unprintable"] = json!(text
-        .unprintable
-        .iter()
-        .map(|(part, reason)| json!({"part": part, "reason": reason}))
-        .collect::<Vec<_>>());
-    effect["nonLocal"] = json!(!text.non_local.is_empty());
-    effect["nonLocalReasons"] = json!(text.non_local);
-    effect["outputMatchPattern"] = json!(text.output_match_pattern);
-    effect["outputUnprintable"] = json!(text
-        .output_unprintable
-        .iter()
-        .map(|(part, reason)| json!({"part": part, "reason": reason}))
-        .collect::<Vec<_>>());
-    effect["outputMayBeAltered"] = json!(text.output_may_be_altered);
-    effect["outputMayBeAlteredReasons"] = json!(text
+    effect.lhs = text.lhs.clone();
+    effect.environment = text.environment.clone();
+    effect.match_pattern = text.match_pattern.clone();
+    effect.rhs = text.rhs.clone();
+    effect.boundary_marker = text.boundary_marker.clone();
+    effect.unprintable = unprintable(&text.unprintable);
+    effect.non_local = Some(!text.non_local.is_empty());
+    effect.non_local_reasons = text.non_local.iter().map(|r| (*r).to_string()).collect();
+    effect.output_match_pattern = text.output_match_pattern.clone();
+    effect.output_unprintable = unprintable(&text.output_unprintable);
+    effect.output_may_be_altered = text.output_may_be_altered;
+    effect.output_may_be_altered_reasons = text
         .output_altered_reasons
         .iter()
-        .map(|(reason, rule)| json!({"reason": reason, "rule": rule}))
-        .collect::<Vec<_>>());
+        .map(|(reason, rule)| AlteredReason {
+            reason: (*reason).into(),
+            rule: rule.clone(),
+        })
+        .collect();
 }
 
 /// What the form of one allomorph says about one phonological rule's left-hand side.
@@ -632,90 +809,43 @@ fn looks_like_guid(text: &str) -> bool {
         })
 }
 
-/// Answers one `effects` request (the line is already known to be a JSON object with a string `id`).
-pub(crate) fn handle(
-    g: &Grammar,
-    morpher: &Morpher<'_>,
-    id: &Value,
-    object: &Map<String, Value>,
-) -> Value {
-    let bad = |m: String| error(id, "bad_request", m);
-    if let Some(unknown) = object.keys().find(|k| !KNOWN_FIELDS.contains(&k.as_str())) {
-        return bad(format!("unknown effects field: {unknown}"));
-    }
-    let Some(morpheme) = object.get("morpheme").and_then(Value::as_object) else {
-        return bad("\"morpheme\" must be an object".into());
+/// Runs one `effects` request; `Err` means it never ran, a limit is an `Ok` answer with `complete: false`.
+pub(crate) fn run(
+    session: &Session<'_>,
+    request: &EffectsRequest,
+) -> Result<EffectsAnswer, ErrorBody> {
+    let g = session.grammar();
+    let entry_guid = request.morpheme.entry_guid.as_str();
+    let msa_guid = request.morpheme.msa_guid.as_str();
+    let allomorph_filter = request.morpheme.allomorph_id;
+    let edges: Vec<Edge> = match &request.edges {
+        None => EDGE_ORDER.to_vec(),
+        Some(given) => EDGE_ORDER
+            .iter()
+            .copied()
+            .filter(|edge| given.contains(edge))
+            .collect(),
     };
-    let text = |key: &str| {
-        morpheme
-            .get(key)
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-    };
-    let (Some(entry_guid), Some(msa_guid)) = (text("entryGuid"), text("msaGuid")) else {
-        return bad("\"morpheme\" needs string \"entryGuid\" and \"msaGuid\"".into());
-    };
-    let allomorph_filter = match morpheme.get("allomorphId") {
-        None | Some(Value::Null) => None,
-        Some(v) => match v.as_u64().and_then(|n| u32::try_from(n).ok()) {
-            Some(n) => Some(n),
-            None => return bad("\"allomorphId\" must be a non-negative integer".into()),
-        },
-    };
-    let edges: Vec<&str> = match object.get("edges") {
-        None => EDGES.to_vec(),
-        Some(Value::Array(items)) => {
-            let mut edges = Vec::new();
-            for item in items {
-                match item.as_str().and_then(|s| EDGES.iter().find(|e| **e == s)) {
-                    Some(e) if !edges.contains(e) => edges.push(*e),
-                    Some(_) => {}
-                    None => return bad("\"edges\" entries must be \"left\" or \"right\"".into()),
-                }
-            }
-            if edges.is_empty() {
-                return bad("\"edges\" must name at least one edge".into());
-            }
-            edges.sort_by_key(|e| EDGES.iter().position(|x| x == e));
-            edges
-        }
-        Some(_) => return bad("\"edges\" must be an array".into()),
-    };
-    let roots_per_environment = match bounded(
-        id,
-        object,
-        "rootsPerEnvironment",
-        DEFAULT_ROOTS_PER_ENVIRONMENT,
-        ROOTS_PER_ENVIRONMENT_MAX,
-    ) {
-        Ok(n) => n,
-        Err(e) => return e,
-    };
-    let (max_work, timeout) = match crate::serve_match::request_budget(id, object, morpher) {
-        Ok(budget) => budget,
-        Err(e) => return e,
-    };
+    let roots_per_environment = request
+        .roots_per_environment
+        .map_or(DEFAULT_ROOTS_PER_ENVIRONMENT, |n| n as usize);
+    let (max_work, timeout) =
+        request_budget(request.max_work, request.word_timeout_ms, session.morpher())?;
 
-    let resolved = match resolve(g, entry_guid, msa_guid) {
-        Ok(m) => m,
-        Err((code, message)) => return error(id, code, message),
-    };
+    let resolved = resolve(g, entry_guid, msa_guid)?;
     let forms = match resolved.owner {
         ResolvedMorphemeOwner::LexicalEntry(entry) => root_forms(g, entry),
         ResolvedMorphemeOwner::MorphologicalRule(rule) => affix_forms(g, rule),
     };
-    let mut forms = match forms {
-        Ok(forms) => forms,
-        Err(message) => return error(id, "form_not_segmentable", message),
-    };
+    let mut forms =
+        forms.map_err(|message| ErrorBody::new(ErrorCode::FormNotSegmentable, message))?;
     if let Some(wanted) = allomorph_filter {
         forms.retain(|f| f.id.0 == wanted);
         if forms.is_empty() {
-            return error(
-                id,
-                "unknown_morpheme",
+            return Err(ErrorBody::new(
+                ErrorCode::UnknownMorpheme,
                 format!("allomorph {wanted} does not belong to the morpheme"),
-            );
+            ));
         }
     }
 
@@ -740,7 +870,7 @@ pub(crate) fn handle(
         deadline,
     };
     let mut units = 0usize;
-    let mut stop: Option<&str> = None;
+    let mut stop: Option<EffectsStop> = None;
     let mut effects = Vec::new();
     // An affix process that modifies stem material can create what a rule's target needs before the phonology runs.
     let modifies_stem = g.mrules.iter().enumerate().any(|(index, _)| {
@@ -756,16 +886,16 @@ pub(crate) fn handle(
         let mut feeding = Feeding::new(modifies_stem);
         for item in &items {
             if units >= max_work {
-                stop = Some("work_limit");
+                stop = Some(EffectsStop::WorkLimit);
                 break 'scan;
             }
             if Instant::now() >= deadline {
-                stop = Some("deadline");
+                stop = Some(EffectsStop::Deadline);
                 break 'scan;
             }
             let verdict = scan.verdict(form_index, form, item);
             if matches!(verdict, LhsVerdict::Deadline) {
-                stop = Some("deadline");
+                stop = Some(EffectsStop::Deadline);
                 break 'scan;
             }
             let verdict = feeding.apply(
@@ -773,61 +903,69 @@ pub(crate) fn handle(
                 item.unlisted.is_none() && item.stratum >= morpheme_stratum,
             );
             units += 1;
-            let (may_apply, reason, spans): (&str, &str, Option<&Vec<(usize, usize)>>) =
+            let (may_apply, reason, spans): (MayApply, &str, Option<&Vec<(usize, usize)>>) =
                 match &verdict {
-                    LhsVerdict::Inside(spans) => ("unknown", "environment_unchecked", Some(spans)),
-                    LhsVerdict::Straddles => ("unknown", "lhs_may_straddle_edge", None),
-                    LhsVerdict::NotOnForm => ("notOnForm", NO_LHS_MATCH, None),
-                    LhsVerdict::Unknown(reason) => ("unknown", reason, None),
-                    LhsVerdict::Listed(reason) => ("unknown", reason, None),
+                    LhsVerdict::Inside(spans) => {
+                        (MayApply::Unknown, "environment_unchecked", Some(spans))
+                    }
+                    LhsVerdict::Straddles => (MayApply::Unknown, "lhs_may_straddle_edge", None),
+                    LhsVerdict::NotOnForm => (MayApply::NotOnForm, NO_LHS_MATCH, None),
+                    LhsVerdict::Unknown(reason) => (MayApply::Unknown, reason, None),
+                    LhsVerdict::Listed(reason) => (MayApply::Unknown, reason, None),
                     LhsVerdict::Deadline => unreachable!("handled above"),
                 };
             for edge in &edges {
-                let mut effect = json!({
-                    "rule": item.rule,
-                    "subrule": item.subrule,
-                    "allomorphId": form.id.0,
-                    "edge": edge,
-                    "mayApply": may_apply,
-                    "reason": reason,
-                });
-                if let Some(spans) = spans {
-                    effect["lhsSpans"] =
-                        json!(spans.iter().map(|(a, b)| json!([a, b])).collect::<Vec<_>>());
-                }
+                let mut effect = Effect {
+                    rule: item.rule.clone(),
+                    subrule: item.subrule,
+                    allomorph_id: form.id.0,
+                    edge: *edge,
+                    may_apply,
+                    reason: reason.to_string(),
+                    lhs_spans: spans.map(|spans| spans.iter().map(|(a, b)| [*a, *b]).collect()),
+                    lhs: None,
+                    environment: None,
+                    match_pattern: None,
+                    rhs: None,
+                    boundary_marker: None,
+                    unprintable: Vec::new(),
+                    non_local: None,
+                    non_local_reasons: Vec::new(),
+                    output_match_pattern: None,
+                    output_unprintable: Vec::new(),
+                    output_may_be_altered: None,
+                    output_may_be_altered_reasons: Vec::new(),
+                };
                 add_rule_text(&mut effect, item.text.as_ref());
                 effects.push(effect);
             }
         }
     }
 
-    let allomorphs: Vec<Value> = forms
+    let allomorphs = forms
         .iter()
-        .map(|f| {
-            json!({
-                "allomorphId": f.id.0,
-                "form": f.text,
-                "segments": f.segments,
-                "formPartial": f.partial,
-            })
+        .map(|f| AllomorphEntry {
+            allomorph_id: f.id.0,
+            form: f.text.clone(),
+            segments: f.segments.clone(),
+            form_partial: f.partial,
         })
         .collect();
-    json!({
-        "id": id, "type": "result", "op": "effects",
-        "complete": stop.is_none(),
-        "stopReason": stop,
-        "partial": stop.is_some(),
-        "morpheme": {
-            "entryGuid": entry_guid,
-            "msaGuid": msa_guid,
-            "msaClass": crate::generate_request::format_msa_class(resolved.class),
+    Ok(EffectsAnswer {
+        complete: stop.is_none(),
+        stop_reason: stop,
+        partial: stop.is_some(),
+        morpheme: MorphemeEcho {
+            entry_guid: entry_guid.to_string(),
+            msa_guid: msa_guid.to_string(),
+            msa_class: generate::request::format_msa_class(resolved.class),
         },
-        "allomorphs": allomorphs,
-        "effects": effects,
-        "limits": {
-            "maxWork": max_work,
-            "wordTimeoutMs": timeout.as_millis() as u64,
-            "rootsPerEnvironment": roots_per_environment,
+        allomorphs,
+        effects,
+        limits: EffectsLimits {
+            max_work,
+            word_timeout_ms: timeout.as_millis() as u64,
+            roots_per_environment,
         },
     })
 }
@@ -840,17 +978,23 @@ mod tests {
     use super::*;
     use pg_grammar::chardef::CharDefKind;
     use pg_grammar::model::SkippedPhonRule;
+    use pg_parse::Morpher;
 
     const FWDATA: &str =
-        include_str!("../../../../docs/divergences/evidence/071/kat-fixture-with-k.fwdata");
+        include_str!("../../../../../docs/divergences/evidence/071/kat-fixture-with-k.fwdata");
 
     fn load() -> Grammar {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("kat.fwdata");
         std::fs::write(&path, FWDATA).unwrap();
-        crate::load_grammar_with_trace_metadata(path.to_str().unwrap())
-            .expect("the fixture loads")
-            .0
+        let (snapshot, _) = pg_fwdata::import_file_lean(&path).expect("the fixture imports");
+        pg_grammar::compile_project_grammar_only_with_import_warnings(
+            &snapshot,
+            Default::default(),
+            std::iter::empty(),
+        )
+        .expect("the fixture compiles")
+        .grammar
     }
 
     #[test]
@@ -871,7 +1015,7 @@ mod tests {
                 "msaGuid": "00000000-0000-0000-0000-000000000042",
             },
         });
-        let r = handle(&g, &morpher, &json!("x"), object.as_object().unwrap());
+        let r = crate::ops::test_support_ask::ask(&g, &morpher, "effects", &object);
         assert_eq!(r["type"], "result", "{r}");
         let effects = r["effects"].as_array().unwrap();
         let broken: Vec<&Value> = effects
@@ -1434,12 +1578,7 @@ mod tests {
                             if let Some(marker) = markers.first().copied().or(boundary_marker.as_deref()) {
                                 request["boundaryMarker"] = json!(marker);
                             }
-                            let r = crate::serve_match::handle(
-                                &g,
-                                &morpher,
-                                &json!("m"),
-                                request.as_object().unwrap(),
-                            );
+                            let r = crate::ops::test_support_ask::ask(&g, &morpher, "match", &request);
                             if r["type"] != "result" {
                                 misses.push(format!("{} {}: match refused `{:?}`: {r}", fixture.label(), rule.xml_id, text.match_pattern));
                                 continue;
@@ -1596,19 +1735,19 @@ mod tests {
     fn an_iterative_rule_that_changes_length_is_non_local() {
         for (xml, flagged) in [
             (
-                include_str!("../tests/data/effects-length-change-itdel.xml"),
+                include_str!("../../tests/data/effects-length-change-itdel.xml"),
                 true,
             ),
             (
-                include_str!("../tests/data/effects-length-change-itexp.xml"),
+                include_str!("../../tests/data/effects-length-change-itexp.xml"),
                 true,
             ),
             (
-                include_str!("../tests/data/effects-length-change-itins2.xml"),
+                include_str!("../../tests/data/effects-length-change-itins2.xml"),
                 true,
             ),
             (
-                include_str!("../tests/data/effects-length-change-itdel-sim.xml"),
+                include_str!("../../tests/data/effects-length-change-itdel-sim.xml"),
                 false,
             ),
         ] {
@@ -1633,7 +1772,7 @@ mod tests {
     /// The engine tests a segment by its features: `{i, u}` accepts the union of their bundles, and `/i/` accepts any segment with the same bundle (here `e`). The grammar has two rules with no environment, `[{i,u}] -> a` and `i -> a`.
     fn feature_segment_grammar() -> Grammar {
         pg_grammar::load(include_str!(
-            "../tests/data/effects-feature-segment-test.xml"
+            "../../tests/data/effects-feature-segment-test.xml"
         ))
         .expect("the attack grammar loads")
     }
