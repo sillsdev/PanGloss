@@ -46,7 +46,7 @@ homomorphism `h_c` to part `i`.
   rows under every rewrite update and every `Modify` pin set, plus `InsertContext` rows. Private
   rows get ids from `table.len()` on. `compile_nets` builds it only when the grammar has rewrite
   rules (`pg-foma/src/cascade_intersect/phon.rs:139-142`).
-- Runtime image arcs: `Output::Image(table)` (`pg-foma-runtime/src/cascade/layer.rs:260`,
+- Runtime image arcs: `Output::Image(table)` (`pg-cascade/src/layer.rs:260`,
   `add_image` `:560`) writes `table[t]` for the token read on a class arc.
 
 ## 3. Constructions (PROPOSED)

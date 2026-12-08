@@ -92,7 +92,7 @@ jobs:
         run: |
           echo "commit:  $GITHUB_SHA"
           echo "window:  CASCADE_FUZZ_START=$CASCADE_FUZZ_START CASCADE_FUZZ_SEEDS=$CASCADE_FUZZ_SEEDS PANGLOSS_FUZZ_SCALE=$PANGLOSS_FUZZ_SCALE"
-          echo "A failing seed prints its own replay line: CASCADE_FUZZ_REPLAY=<seed> cargo test -p pg-foma-backend --test backend -- cascade_fuzz_gate --nocapture"
+          echo "A failing seed prints its own replay line: CASCADE_FUZZ_REPLAY=<seed> cargo test -p pg-cascade-gates --test cascade -- cascade_fuzz_gate --nocapture"
           {
             echo '### Fuzz window'
             echo "Commit \`$GITHUB_SHA\`, seeds \`$CASCADE_FUZZ_START\` to \`$((CASCADE_FUZZ_START + CASCADE_FUZZ_SEEDS - 1))\`."
@@ -102,8 +102,8 @@ jobs:
         working-directory: rust
         run: >-
           cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
-          -p pg-foma-backend
-          -E 'binary(backend) & test(/^(cascade_fuzz_gate|cascade_w5_fuzz|cascade_w6_fuzz|cascade_w9_fuzz)::/)'
+          -p pg-cascade-gates
+          -E 'binary(cascade) & test(/^(cascade_fuzz_gate|cascade_w5_fuzz|cascade_w6_fuzz|cascade_w9_fuzz)::/)'
       # Each nextest run truncates the profile's junit.xml, so keep the sweep's report before the next run.
       - name: Keep the fuzz sweeps' JUnit report
         if: ${{ !cancelled() }}
@@ -113,8 +113,8 @@ jobs:
         working-directory: rust
         run: >-
           cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
-          --run-ignored only --no-tests=fail -p pg-foma-backend
-          -E 'binary(backend) & test(cascade_phon_edit_differential)'
+          --run-ignored only --no-tests=fail -p pg-cascade-gates
+          -E 'binary(cascade) & test(cascade_phon_edit_differential)'
       # The W5/W6/W9 sweeps run as one test per seed range; their coverage floors hold for all the ranges together, and the conformance sweep must have run its heavy part as well as the rest.
       - name: Fuzz sweep coverage floors (all seed ranges together)
         if: ${{ !cancelled() }}

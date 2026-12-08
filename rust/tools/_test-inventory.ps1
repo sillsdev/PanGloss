@@ -77,19 +77,6 @@ function Get-TestSourceCrateSpecs {
             'candidate_filter_fixture_weight.rs'
             'candidate_filter_model_check.rs'
             'candidate_filter_shadow_gate.rs'
-            'cascade_admission_census.rs'
-            'cascade_env_witness_gate.rs'
-            'cascade_fuzz_gate.rs'
-            'cascade_phon_edit_differential.rs'
-            'cascade_query_gate.rs'
-            'cascade_query_head_conformance_sweep.rs'
-            'cascade_screen_agreement.rs'
-            'cascade_screen_conformance_gate.rs'
-            'cascade_sena_recall.rs'
-            'cascade_w11_templates.rs'
-            'cascade_w5_fuzz.rs'
-            'cascade_w6_fuzz.rs'
-            'cascade_w9_fuzz.rs'
             'circumfix_candidate_selection.rs'
             'circumfix_cross_product_and_infix_drop_candidate_selection.rs'
             'closure_unbounded_realizational.rs'
@@ -150,6 +137,27 @@ function Get-TestSourceCrateSpecs {
             'typology_speedup.rs'
             'witnessed_strategy_coverage_gate.rs'
             'worker_execution_limits_contract.rs'
+        )
+    }
+    @{
+        Name = 'pg-cascade-gates'
+        PackageRoot = Join-Path $repoRoot 'rust\crates\pg-cascade-gates'
+        MinTargets = 1
+        MaxTargets = 1
+        ExpectedSourceNames = @(
+            'cascade_admission_census.rs'
+            'cascade_env_witness_gate.rs'
+            'cascade_fuzz_gate.rs'
+            'cascade_phon_edit_differential.rs'
+            'cascade_query_gate.rs'
+            'cascade_query_head_conformance_sweep.rs'
+            'cascade_screen_agreement.rs'
+            'cascade_screen_conformance_gate.rs'
+            'cascade_sena_recall.rs'
+            'cascade_w11_templates.rs'
+            'cascade_w5_fuzz.rs'
+            'cascade_w6_fuzz.rs'
+            'cascade_w9_fuzz.rs'
         )
     }
     @{

@@ -142,7 +142,7 @@ jobs:
           if [[ "$code" == true && -n "$files" && ( "$EVENT" == pull_request || "$EVENT" == merge_group ) ]]; then
             windows=false
             fst=false
-            # The FST job tests pg-foma, pg-foma-runtime, pg-foma-backend and pg-cli, so a change to any crate
+            # The FST job tests pg-foma, pg-foma-runtime, pg-foma-backend, pg-cascade-gates and pg-cli, so a change to any crate
             # they depend on can break it. The closure is read from the manifests, never listed by hand; if it
             # cannot be read, the pull request runs FST.
             if ! fst_crates=$(python3 -I rust/tools/ci-fst-paths.py) || [[ -z "$fst_crates" ]]; then
@@ -163,7 +163,7 @@ jobs:
               esac
               # The workspace manifests, the pins, the build inputs and the closure script itself; the crates come from the closure above.
               case "$f" in
-                rust/tools/ci-fst-paths.py|rust/tools/fst-job-coverage-guard.sh|rust/crates/pg-foma*|rust/crates/pg-fst*|rust/crates/pg-cli/*|rust/Cargo.toml|rust/Cargo.lock|rust/rust-toolchain.toml|rust/.config/*|.github/*|.cargo/*|rust-toolchain|rust-toolchain.toml|conformance-staging/*|conformance.commit|machine) fst=true ;;
+                rust/tools/ci-fst-paths.py|rust/tools/fst-job-coverage-guard.sh|rust/crates/pg-foma*|rust/crates/pg-cascade*|rust/crates/pg-fst*|rust/crates/pg-cli/*|rust/Cargo.toml|rust/Cargo.lock|rust/rust-toolchain.toml|rust/.config/*|.github/*|.cargo/*|rust-toolchain|rust-toolchain.toml|conformance-staging/*|conformance.commit|machine) fst=true ;;
               esac
               if [[ "$fst" != true && -n "$fst_crates" ]]; then
                 while IFS= read -r dir; do
@@ -288,6 +288,10 @@ jobs:
         env:
           # pg.ps1 requires sccache on Linux; these jobs do not install it, so they opt out in plain sight (pg.ps1 prints a warning line).
           PANGLOSS_SCCACHE: 'off'
+      # The live cascade runtime must build for the browser without the compiler (ADR 0019).
+      - name: Cascade runtime builds for wasm32
+        working-directory: rust
+        run: cargo check -p pg-cascade --target wasm32-unknown-unknown --locked
 
   windows-gates:
     needs: changes
