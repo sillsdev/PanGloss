@@ -32,6 +32,11 @@ function Get-HygieneStoreRoot {
     Join-Path $base "$os-$arch"
 }
 
+function Get-HygieneBootstrapTargetDir {
+    # A sibling of the store root, because store eviction treats every child of the root as a fingerprint.
+    return "$(Get-HygieneStoreRoot)-target"
+}
+
 function Get-HygieneCachedPath {
     param([string]$Fingerprint)
     $name = if ($IsWindows) { 'pg-comment-hygiene.exe' } else { 'pg-comment-hygiene' }
