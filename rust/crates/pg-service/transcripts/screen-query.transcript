@@ -1,0 +1,8 @@
+# project: tests/data/screen-no-guess.fwdata
+# a query marks the word that uses the environment as maybe and the word that cannot as no.
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","writingSystems":"$any","capabilities":"$any"}
+
+# requires: screen
+> {"id":"1","op":"screen","words":["tada","da"],"queries":[{"name":"vowel-env","objects":[{"kind":"environment","id":"00000000-0000-0000-0000-000000000017"}]}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"screen","build":{"status":"built"},"counts":{"yes":2,"no":0,"undecided":0},"rows":[{"type":"screen-row","index":0,"wordform":"tada","outcome":"yes","queries":{"vowel-env":"maybe"},"uses":["vowel-env"],"affected":"maybe"},{"type":"screen-row","index":1,"wordform":"da","outcome":"yes","queries":{"vowel-env":"no"},"affected":"no"}],"screen":"$any","queries":{"vowel-env":{"status":"followed","counts":{"maybe":1,"no":1,"undecided":0},"tokenCounts":"$any","undecidedByReason":"$any","members":"$any","expands":"$any","carrierLayers":"$any","envGate":"$any","buildSeconds":"$any","runSeconds":"$any","screen":"$any"}},"queriesRefused":0,"wholeCorpus":false}
+# end

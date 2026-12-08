@@ -16,6 +16,8 @@ name = "all"
 path = "tests/harnesses/all.rs"
 
 [features]
+# The `screen` service op (the FST-only yes/no/undecided answer); off by default, since it carries the foma compiler.
+screen = ["pg-service/screen"]
 # The FomaProposer path (ADR 0019): off by default. FieldWorks does not use PanGloss, so nothing ships it.
 old-fst = ["dep:pg-foma", "dep:pg-foma-runtime", "pg-foma/old-fst", "pg-foma-runtime/old-fst", "pg-foma/test-concurrency-hook", "pg-foma-runtime/test-concurrency-hook"]
 

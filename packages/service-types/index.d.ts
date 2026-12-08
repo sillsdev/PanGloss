@@ -301,6 +301,38 @@ export type Request =
        * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
        */
       wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "screen";
+      /**
+       * Named queries, at most one answer cell per word each; absent means the plain screen.
+       */
+      queries?: ScreenQuery[] | null;
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+      /**
+       * The wordforms, in the order the rows come back; at most 100,000, none blank.
+       */
+      words: string[];
     };
 /**
  * How a segment is tested against a pattern.
@@ -362,6 +394,9 @@ export type Answer1 =
     })
   | (CancelAnswer & {
       op: "cancel";
+    })
+  | (ScreenAnswer & {
+      op: "screen";
     });
 /**
  * The `status` of a parse. Timeout counts are wall-clock dependent, so a `TIMEOUT` word is not reproducible.
@@ -402,6 +437,10 @@ export type MayApply = "unknown" | "notOnForm";
  * What became of a `cancel`.
  */
 export type CancelState = "running" | "pending" | "finished";
+/**
+ * One wordform's outcome.
+ */
+export type Verdict = "yes" | "no" | "undecided";
 /**
  * The closed set of error codes; one table with `docs/formats/error.md`. Adding a code is additive.
  */
@@ -585,6 +624,33 @@ export interface SpanRequest {
    * Start, in UTF-16 code units of the decoded text.
    */
   start: number;
+}
+/**
+ * One query: a name and the grammar objects whose use it asks about.
+ */
+export interface ScreenQuery {
+  /**
+   * Unique among the request's queries; the key of the answer's `queries` and of each row's.
+   */
+  name: string;
+  /**
+   * The objects the word is asked to use: at least one.
+   */
+  objects: ScreenQueryObject[];
+}
+/**
+ * One grammar object of a query, as `docs/formats/screen.md` lists the kinds.
+ */
+export interface ScreenQueryObject {
+  /**
+   * The object's id; required for the kinds that name one.
+   */
+  id?: string | null;
+  kind: string;
+  /**
+   * The word may leave the object out and still be `maybe`.
+   */
+  mayBeAbsent?: boolean | null;
 }
 /**
  * A `parse` answer.
@@ -1048,6 +1114,101 @@ export interface CancelAnswer {
    */
   state: CancelState;
   target: string;
+}
+/**
+ * The answer to `screen`.
+ */
+export interface ScreenAnswer {
+  build: ScreenBuild;
+  counts: ScreenCounts;
+  /**
+   * One entry per query, keyed by name: its status, counts and reasons (`docs/formats/screen.md`, "queries").
+   */
+  queries?: {
+    [k: string]: unknown;
+  };
+  /**
+   * How many queries were refused whole.
+   */
+  queriesRefused?: number | null;
+  /**
+   * One row per word, in request order.
+   */
+  rows: ScreenRow[];
+  /**
+   * Absent when the build was refused.
+   */
+  screen?: ScreenCounters | null;
+  /**
+   * Why the run ended before the last word: `rows` holds the words answered so far and the rest were not screened. Absent when every word was.
+   */
+  stopReason?: StopReason | null;
+  /**
+   * True when a refused query or build leaves nothing screened out: the whole corpus has to be parsed.
+   */
+  wholeCorpus?: boolean | null;
+}
+/**
+ * How the cascade the screen reads was built.
+ */
+export interface ScreenBuild {
+  detail?: string | null;
+  reason?: string | null;
+  /**
+   * `built`, or `refused`, in which case every word is `undecided` with `reason`.
+   */
+  status: string;
+}
+/**
+ * Rows per outcome.
+ */
+export interface ScreenCounts {
+  no: number;
+  undecided: number;
+  yes: number;
+}
+/**
+ * One `screen-row`: the screen's answer for one wordform, and each query's.
+ */
+export interface ScreenRow {
+  /**
+   * `maybe` if any query is, else `undecided` if any is, else `no`.
+   */
+  affected?: string | null;
+  index: number;
+  outcome: Verdict;
+  /**
+   * Query name to `maybe`, `no` or `undecided`.
+   */
+  queries?: {
+    [k: string]: string;
+  } | null;
+  /**
+   * The reason code of each undecided query.
+   */
+  queryReasons?: {
+    [k: string]: string;
+  } | null;
+  /**
+   * Why the outcome is not `yes`: a stable code (`docs/formats/screen.md`).
+   */
+  reason?: string | null;
+  type: string;
+  /**
+   * The queries this word may use.
+   */
+  uses: string[];
+  wordform: string;
+}
+/**
+ * What the screen did for this request.
+ */
+export interface ScreenCounters {
+  cycleSkips: number;
+  peakStates: number;
+  preimages: number;
+  steps: number;
+  tableBytes: number;
 }
 /**
  * A refusal or a failure. A stopped but honest run is a `result`, never this.

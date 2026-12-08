@@ -237,3 +237,16 @@ fn a_cancel_from_a_second_thread_stops_a_running_call() {
         "the cancel, not the deadline, ended it"
     );
 }
+
+#[cfg(feature = "screen")]
+#[test]
+fn a_screen_build_lists_the_screen_op_so_its_transcripts_are_replayed() {
+    let mut ffi = Ffi::open(&grammar_xml("").unwrap());
+    let ready: serde_json::Value =
+        serde_json::from_str(&transcript::Adapter::ready(&mut ffi)).unwrap();
+    assert!(ready["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c == "screen"));
+}

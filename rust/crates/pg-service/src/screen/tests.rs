@@ -1,0 +1,224 @@
+use std::sync::Arc;
+
+use pg_foma::cascade_intersect::query::{resolve, QueryObject, QuerySpec, ResolvedQuery};
+use pg_grammar::model::Grammar;
+use pg_parse::{Morpher, ParseOptions};
+
+use super::query_run::{run_queries, Cell, Reasons, CELLS_BUDGET};
+use super::{ScreenSession, Verdict, Word};
+
+const ROOTS_GRAMMAR: &str = include_str!("../../tests/data/screen-guess-roots-grammar.xml");
+const PATTERN_GRAMMAR: &str = include_str!("../../tests/data/screen-guess-pattern-grammar.xml");
+
+fn grammar(xml: &str) -> Grammar {
+    pg_grammar::load(xml).expect("the fixture grammar loads")
+}
+
+fn words(list: &[&str]) -> Vec<Word> {
+    list.iter()
+        .enumerate()
+        .map(|(index, w)| Word {
+            index,
+            wordform: (*w).to_string(),
+            count: 1,
+        })
+        .collect()
+}
+
+/// The outcome and reason of each word, from one run.
+fn answers(session: &ScreenSession, list: &[&str]) -> Vec<(Verdict, Option<String>)> {
+    let mut out = Vec::new();
+    session
+        .run(
+            &words(list),
+            &[],
+            |_| false,
+            |row| {
+                out.push((row.outcome, row.reason));
+                Ok(())
+            },
+        )
+        .unwrap();
+    out
+}
+
+#[test]
+fn construct_codes_are_slugs() {
+    assert_eq!(
+        super::construct_code("phonology rules"),
+        "construct.phonology-rules"
+    );
+    assert_eq!(
+        super::construct_code("class Modify without feature lanes"),
+        "construct.class-modify-without-feature-lanes"
+    );
+}
+
+#[test]
+fn a_grammar_that_guesses_roots_is_undecided_for_every_wordform_never_no() {
+    let g = Arc::new(grammar(ROOTS_GRAMMAR));
+    assert!(!g.guess_roots, "HC XML cannot guess roots");
+    let session = ScreenSession::build(Arc::clone(&g), true);
+    let refusal = session.refusal().expect("guess roots refuses");
+    assert_eq!(refusal.code, "construct.guess-roots");
+    let build = session.build_json();
+    assert_eq!(build["status"], "refused");
+    assert_eq!(build["reason"], "construct.guess-roots");
+    for (verdict, reason) in answers(&session, &["kat", "zzz", "tak"]) {
+        assert_eq!(
+            (verdict, reason.as_deref()),
+            (Verdict::Undecided, Some("construct.guess-roots"))
+        );
+    }
+}
+
+#[test]
+fn guess_false_lets_a_guess_roots_grammar_build() {
+    let g = Arc::new(grammar(ROOTS_GRAMMAR));
+    assert!(ScreenSession::build(Arc::clone(&g), true)
+        .refusal()
+        .is_some());
+    let session = ScreenSession::build(g, false);
+    assert!(session.refusal().is_none());
+    assert_eq!(session.build_json()["status"], "built");
+}
+
+/// A GuessRoots-on project with a lexical pattern: with guessing on HC parses `gad` through a guessed root and the screen is refused; with guessing off the screen builds, and every `no` is a word HC parses to nothing with guessing off (#734).
+#[test]
+fn a_no_under_guess_false_is_never_a_word_hc_parses_with_guessing_off() {
+    let mut g = grammar(PATTERN_GRAMMAR);
+    g.guess_roots = true;
+    let g = Arc::new(g);
+    let guessing = Morpher::new(Arc::clone(&g), usize::MAX);
+    assert!(!guessing.lexical_patterns().is_empty());
+    let probe = ["ga", "gad", "gag", "dad", "ddd", "gagd", "a", "da", "agd"];
+    let guessed: Vec<&str> = probe
+        .iter()
+        .copied()
+        .filter(|w| {
+            !guessing
+                .parse_word_opts(w, &guessing.project_parse_options())
+                .analyses
+                .is_empty()
+        })
+        .collect();
+    let off_opts = ParseOptions::default().with_guess_root(false);
+    let only_guessed: Vec<&str> = guessed
+        .iter()
+        .copied()
+        .filter(|w| guessing.parse_word_opts(w, &off_opts).analyses.is_empty())
+        .collect();
+    assert!(
+        !only_guessed.is_empty(),
+        "control: some word parses only through a guessed root"
+    );
+    assert!(ScreenSession::build(Arc::clone(&g), true)
+        .refusal()
+        .is_some());
+    // the cascade has no node for a lexical-pattern root, so such a grammar is refused (undecided, never no) even with guessing off
+    let refused = ScreenSession::build(Arc::clone(&g), false);
+    assert_eq!(
+        refused.refusal().expect("a pattern root is refused").code,
+        "construct.root-natural-class-node"
+    );
+
+    // without a pattern guessing finds nothing, so the guess-roots project screens with guessing off and a no is a word HC rejects with guessing on or off
+    let mut g = grammar(ROOTS_GRAMMAR);
+    g.guess_roots = true;
+    let g = Arc::new(g);
+    let session = ScreenSession::build(Arc::clone(&g), false);
+    assert!(session.refusal().is_none());
+    let off = Morpher::new(Arc::clone(&g), usize::MAX).with_guess_roots(false);
+    let on = Morpher::new(Arc::clone(&g), usize::MAX).with_guess_roots(true);
+    let list = ["kat", "tak", "zzz", "ka", "katk", "a"];
+    let mut nos = 0;
+    for (word, (verdict, _)) in list.iter().zip(answers(&session, &list)) {
+        if verdict == Verdict::No {
+            nos += 1;
+            assert!(
+                off.parse_word_opts(word, &off.project_parse_options())
+                    .analyses
+                    .is_empty(),
+                "{word}: screen no, HC parses with guessing off"
+            );
+            assert!(
+                on.parse_word_opts(word, &on.project_parse_options())
+                    .analyses
+                    .is_empty(),
+                "{word}: screen no, HC parses with guessing on"
+            );
+        }
+    }
+    assert!(nos > 0, "the screen answered no for some word");
+}
+
+#[test]
+fn answers_past_the_budget_are_undecided_with_a_code_never_no() {
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    assert!(session.refusal().is_none(), "the grammar builds");
+    let spec = |name: &str| QuerySpec {
+        name: name.to_string(),
+        objects: vec![QueryObject {
+            kind: "root".to_string(),
+            id: Some("le1".to_string()),
+            may_be_absent: false,
+        }],
+    };
+    let specs = vec![spec("a"), spec("b")];
+    let phonology = &session.analyzer.as_ref().unwrap().phonology;
+    let resolved: Vec<ResolvedQuery> = specs
+        .iter()
+        .map(|s| resolve(&session.grammar, phonology, s))
+        .collect();
+    let mut reasons = Reasons::default();
+    // room for exactly one query's answers
+    let one_query = 2 * std::mem::size_of::<(Cell, Option<u32>)>() as u64;
+    let runs = run_queries(
+        &session,
+        &specs,
+        resolved,
+        &words(&["kat", "tak"]),
+        &mut reasons,
+        one_query,
+    );
+    assert!(runs[0].refusal.is_none());
+    assert_eq!(runs[1].refusal, Some(CELLS_BUDGET));
+    for row in 0..2 {
+        let (cell, reason) = runs[1].cell(row);
+        assert_eq!(cell, Cell::Undecided);
+        assert_eq!(reasons.code(reason.unwrap()), CELLS_BUDGET);
+    }
+}
+
+#[test]
+fn a_session_answers_the_same_list_the_same_way_each_time_and_counts_each_run_alone() {
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let list = ["kat", "tak", "zzz", "ka"];
+    let run = |session: &ScreenSession| {
+        let mut rows = Vec::new();
+        let run = session
+            .run(
+                &words(&list),
+                &[],
+                |_| false,
+                |row| {
+                    rows.push(serde_json::to_string(&row).unwrap());
+                    Ok(())
+                },
+            )
+            .unwrap();
+        (rows, run.stats.unwrap())
+    };
+    let (first, first_stats) = run(&session);
+    let (second, second_stats) = run(&session);
+    assert_eq!(first, second);
+    assert_eq!(
+        first_stats, second_stats,
+        "the second run starts its counters at zero"
+    );
+    assert_eq!(
+        first_stats.yes + first_stats.no + first_stats.undecided,
+        3,
+        "the shape-invalid word never reaches the screen"
+    );
+}

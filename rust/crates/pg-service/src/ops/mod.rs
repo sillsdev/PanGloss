@@ -5,6 +5,8 @@ pub mod generate;
 pub mod inventory;
 pub mod match_;
 pub mod parse;
+#[cfg(feature = "screen")]
+pub mod screen;
 pub mod segment;
 
 #[cfg(test)]

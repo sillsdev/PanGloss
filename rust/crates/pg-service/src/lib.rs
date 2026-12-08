@@ -22,6 +22,8 @@ pub mod readings;
 pub mod rich_trace;
 #[cfg(feature = "schema")]
 pub mod schema;
+#[cfg(feature = "screen")]
+pub mod screen;
 pub mod session;
 pub mod stop;
 pub mod trace_render;
@@ -100,6 +102,8 @@ pub fn handle(session: &Session, request: Request, ctx: &CallCtx<'_>) -> Respons
         Op::Segment(segment) => {
             ops::segment::run(session, &segment, &bounds).map(AnswerBody::Segment)
         }
+        #[cfg(feature = "screen")]
+        Op::Screen(screen) => ops::screen::run(session, &screen, &bounds).map(AnswerBody::Screen),
         Op::Cancel(_) => unreachable!("answered above"),
     }));
     match outcome {

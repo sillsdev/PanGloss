@@ -9,3 +9,4 @@ A transcript is a text file replayed against an adapter by `tests/support/transc
 - The string `"$str"` matches any non-empty string and fails when the key is absent (`grammarId`, `configHash`).
 - `# requires: <capability>` skips the lines up to `# end` when `ready.capabilities` lacks it. A case is tagged, never copied per adapter.
 - A header line `# project: <path>` (before the first request; the path is relative to the `pg-service` crate) names the grammar the transcript runs against. Without one it runs against `../pg-parse/tests/data/trace-family.xml`.
+- In a request, the string `"$repeat(<text>,<n>)"` is replaced by `<text>` written `<n>` times, for a word too long to keep in the file.

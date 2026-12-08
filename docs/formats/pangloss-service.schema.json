@@ -171,6 +171,23 @@
             "op"
           ],
           "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ScreenAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "screen",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -635,7 +652,7 @@
         },
         {
           "const": "too_many_words",
-          "description": "`match`: more words than the request's limit.",
+          "description": "`match`, `screen`: more words than the request's limit.",
           "type": "string"
         },
         {
@@ -2198,6 +2215,79 @@
             "id"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `screen` request: the wordforms, and queries to answer beside each one's outcome.",
+          "properties": {
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "screen",
+              "type": "string"
+            },
+            "queries": {
+              "description": "Named queries, at most one answer cell per word each; absent means the plain screen.",
+              "items": {
+                "$ref": "#/definitions/ScreenQuery"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "words": {
+              "description": "The wordforms, in the order the rows come back; at most 100,000, none blank.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "words",
+            "id"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -2311,6 +2401,279 @@
       },
       "required": [
         "status"
+      ],
+      "type": "object"
+    },
+    "ScreenAnswer": {
+      "description": "The answer to `screen`.",
+      "properties": {
+        "build": {
+          "$ref": "#/definitions/ScreenBuild"
+        },
+        "counts": {
+          "$ref": "#/definitions/ScreenCounts"
+        },
+        "queries": {
+          "description": "One entry per query, keyed by name: its status, counts and reasons (`docs/formats/screen.md`, \"queries\")."
+        },
+        "queriesRefused": {
+          "description": "How many queries were refused whole.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "rows": {
+          "description": "One row per word, in request order.",
+          "items": {
+            "$ref": "#/definitions/ScreenRow"
+          },
+          "type": "array"
+        },
+        "screen": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ScreenCounters"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent when the build was refused."
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the run ended before the last word: `rows` holds the words answered so far and the rest were not screened. Absent when every word was."
+        },
+        "wholeCorpus": {
+          "description": "True when a refused query or build leaves nothing screened out: the whole corpus has to be parsed.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "build",
+        "counts",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "ScreenBuild": {
+      "description": "How the cascade the screen reads was built.",
+      "properties": {
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "`built`, or `refused`, in which case every word is `undecided` with `reason`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "ScreenCounters": {
+      "description": "What the screen did for this request.",
+      "properties": {
+        "cycleSkips": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "peakStates": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "preimages": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "steps": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tableBytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tableBytes",
+        "preimages",
+        "cycleSkips",
+        "peakStates",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "ScreenCounts": {
+      "description": "Rows per outcome.",
+      "properties": {
+        "no": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "undecided": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "yes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "yes",
+        "no",
+        "undecided"
+      ],
+      "type": "object"
+    },
+    "ScreenQuery": {
+      "additionalProperties": false,
+      "description": "One query: a name and the grammar objects whose use it asks about.",
+      "properties": {
+        "name": {
+          "description": "Unique among the request's queries; the key of the answer's `queries` and of each row's.",
+          "type": "string"
+        },
+        "objects": {
+          "description": "The objects the word is asked to use: at least one.",
+          "items": {
+            "$ref": "#/definitions/ScreenQueryObject"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "objects"
+      ],
+      "type": "object"
+    },
+    "ScreenQueryObject": {
+      "additionalProperties": false,
+      "description": "One grammar object of a query, as `docs/formats/screen.md` lists the kinds.",
+      "properties": {
+        "id": {
+          "default": null,
+          "description": "The object's id; required for the kinds that name one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "mayBeAbsent": {
+          "default": null,
+          "description": "The word may leave the object out and still be `maybe`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "ScreenRow": {
+      "description": "One `screen-row`: the screen's answer for one wordform, and each query's.",
+      "properties": {
+        "affected": {
+          "description": "`maybe` if any query is, else `undecided` if any is, else `no`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "index": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "outcome": {
+          "$ref": "#/definitions/Verdict"
+        },
+        "queries": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Query name to `maybe`, `no` or `undecided`.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "queryReasons": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The reason code of each undecided query.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "reason": {
+          "description": "Why the outcome is not `yes`: a stable code (`docs/formats/screen.md`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": "string"
+        },
+        "uses": {
+          "description": "The queries this word may use.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "wordform": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "index",
+        "wordform",
+        "outcome",
+        "uses"
       ],
       "type": "object"
     },
@@ -2688,6 +3051,15 @@
         "offset"
       ],
       "type": "object"
+    },
+    "Verdict": {
+      "description": "One wordform's outcome.",
+      "enum": [
+        "yes",
+        "no",
+        "undecided"
+      ],
+      "type": "string"
     },
     "Word": {
       "description": "One word, in the coordinates the request asked for.",

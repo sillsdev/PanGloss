@@ -11,6 +11,7 @@ fn checked_in() -> PathBuf {
         .join("../../../docs/formats/pangloss-service.schema.json")
 }
 
+#[cfg(feature = "screen")]
 #[test]
 fn the_checked_in_schema_is_what_the_types_generate() {
     let path = checked_in();

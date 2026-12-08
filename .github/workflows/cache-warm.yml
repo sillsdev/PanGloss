@@ -60,7 +60,7 @@ jobs:
       - name: clippy (as the lint job runs it)
         run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/foma-tools --locked -- -D warnings
       - name: clippy (FST crates,  and feature-gated tools)
-        run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cascade-gates -p pg-cli --all-targets --features pg-cli/foma-tools,pg-foma/examples --locked -- -D warnings
+        run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --all-targets --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen,pg-foma/examples --locked -- -D warnings
 
   test:
     name: warm build + test cache
@@ -155,7 +155,7 @@ jobs:
       - name: build the FST test archive (as fst-build does)
         run: >-
           cargo nextest archive --archive-file "$RUNNER_TEMP/fst.tar.zst" --cargo-profile pg-test-opt --locked
-          -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cascade-gates -p pg-cli --features pg-cli/foma-tools
+          -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen
 
   windows:
     name: warm Windows cache

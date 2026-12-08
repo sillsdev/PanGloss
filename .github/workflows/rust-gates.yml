@@ -255,7 +255,7 @@ jobs:
       - name: clippy (cascade/screen crates and feature-gated tools)
         if: ${{ !cancelled() }}
         working-directory: rust
-        run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cascade-gates -p pg-cli --all-targets --features pg-cli/foma-tools,pg-foma/examples --locked -- -D warnings
+        run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --all-targets --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen,pg-foma/examples --locked -- -D warnings
       # Every PR and every release. Cheap: no test binaries, only a doc build. One script defines it.
       - name: comment hygiene + rustdoc (-D warnings)
         if: ${{ !cancelled() }}
@@ -486,14 +486,14 @@ jobs:
         working-directory: rust
         run: >-
           cargo nextest archive --archive-file "$RUNNER_TEMP/fst.tar.zst" --cargo-profile pg-test-opt --locked
-          -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cascade-gates -p pg-cli --features pg-cli/foma-tools
+          -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen
       - name: Archive size
         run: ls -l "$RUNNER_TEMP/fst.tar.zst"
       - name: FST doctests
         working-directory: rust
         run: >-
           cargo test --doc --profile pg-test-opt --no-fail-fast --locked
-          -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cascade-gates -p pg-cli --features pg-cli/foma-tools
+          -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen
       # The FST feature set's full and ci-fst lists, read from the archive (no build), for the coverage guard job.
       - name: list FST-job tests (coverage guard input)
         working-directory: rust

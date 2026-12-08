@@ -1,0 +1,15 @@
+# project: tests/data/screen-no-guess.fwdata
+# a bound or a cancel ends a screen between words: the rows answered so far are kept and stopReason says why.
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","writingSystems":"$any","capabilities":"$any"}
+
+# requires: screen
+# the work bound is spent after the first word
+> {"id":"1","op":"screen","words":["tada","da","tada","da"],"maxWork":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"screen","build":{"status":"built"},"counts":{"yes":1,"no":0,"undecided":0},"rows":[{"type":"screen-row","index":0,"wordform":"tada","outcome":"yes"}],"screen":"$any","stopReason":"work_limit"}
+
+# a cancel that arrives before its request stops it as it starts, with no rows
+> {"id":"c1","op":"cancel","target":"2"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"c1","op":"cancel","target":"2","state":"pending"}
+> {"id":"2","op":"screen","words":["tada","da"]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"screen","build":{"status":"built"},"counts":{"yes":0,"no":0,"undecided":0},"rows":[],"screen":"$any","stopReason":"cancelled"}
+# end

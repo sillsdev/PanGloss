@@ -99,3 +99,15 @@ fn the_browser_caps_are_the_named_browser_configuration() {
         EngineConfig::browser().work_cap as u64
     );
 }
+
+#[cfg(feature = "screen")]
+#[test]
+fn a_screen_build_lists_the_screen_op_so_its_transcripts_are_replayed() {
+    let wasm = Wasm::open(&grammar_xml("").unwrap());
+    let ready: serde_json::Value = serde_json::from_str(wasm.ready.as_deref().unwrap()).unwrap();
+    assert!(ready["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c == "screen"));
+}

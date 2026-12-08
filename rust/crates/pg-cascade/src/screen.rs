@@ -441,6 +441,14 @@ impl Screen {
         self.stats
     }
 
+    /// Zeroes every counter but `table_bytes`, so the next words are counted alone.
+    pub fn reset_run_stats(&mut self) {
+        self.stats = ScreenStats {
+            table_bytes: self.stats.table_bytes,
+            ..ScreenStats::default()
+        };
+    }
+
     pub fn screen(&mut self, word: &[Token]) -> Screened {
         if let Some(r) = self.refusal {
             self.stats.undecided += 1;
