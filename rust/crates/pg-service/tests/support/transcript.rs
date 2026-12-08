@@ -81,6 +81,13 @@ fn first_difference(expected: &Value, actual: &Value, path: &str) -> Option<Stri
     if expected == "$any" {
         return None;
     }
+    // A string that must be present and non-empty: an identity or hash whose value changes between runs.
+    if expected == "$str" {
+        return match actual {
+            Value::String(text) if !text.is_empty() => None,
+            _ => Some(format!("{path} is not a non-empty string")),
+        };
+    }
     match (expected, actual) {
         (Value::Object(e), Value::Object(a)) => {
             for (key, want) in e {

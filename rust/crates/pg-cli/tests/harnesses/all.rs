@@ -71,6 +71,8 @@ mod screen_query_cli;
 mod serve_effects;
 #[path = "../serve_generate.rs"]
 mod serve_generate;
+#[path = "../serve_grammar_id.rs"]
+mod serve_grammar_id;
 #[path = "../serve_inventory.rs"]
 mod serve_inventory;
 #[path = "../serve_match.rs"]

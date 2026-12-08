@@ -1,6 +1,6 @@
 # Vern acceptance transcript, replayed against the trace-family grammar (rust/crates/pg-parse/tests/data/trace-family.xml).
 # An unknown field is bad_request and the message names it (docs/formats/serve-protocol.md, Requests).
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":"$any","loadMs":"$any","diagnostics":"$any","engine":"$any","limits":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":"$any","loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
 
 # an unknown field next to the parse params
 > {"id":"1","op":"parse","word":"vem","wrod":1}
@@ -16,4 +16,4 @@
 
 # the server keeps answering after each error
 > {"id":"4","op":"parse","word":"vem"}
-< {"type":"result","id":"4","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"vem\tVEM|vem\n"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"vem\tVEM|vem\n"}

@@ -303,7 +303,7 @@ fn describe_declares_what_the_op_emits() {
     }
     let result_fields = declared("resultFields");
     for key in r.as_object().unwrap().keys() {
-        if !["id", "type", "op"].contains(&key.as_str()) {
+        if !["id", "type", "op", "grammarId", "configHash"].contains(&key.as_str()) {
             assert!(result_fields.contains(key), "undeclared result field {key}");
         }
     }

@@ -47,6 +47,10 @@ pub(crate) mod test_support_ask {
                     version: "test".into(),
                     build: "test".into(),
                 },
+                source: crate::GrammarSource {
+                    semantic_hash: "ab".repeat(32),
+                    writing_system_digest: None,
+                },
                 metadata: Default::default(),
                 guess: false,
                 ceilings: Limits::default(),

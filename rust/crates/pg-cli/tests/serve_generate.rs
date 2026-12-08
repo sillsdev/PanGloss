@@ -507,7 +507,7 @@ fn describe_matches_what_the_op_emits() {
         names
     };
     let mut result_keys = keys(&r);
-    result_keys.retain(|k| !["id", "type", "op"].contains(&k.as_str()));
+    result_keys.retain(|k| !["id", "type", "op", "grammarId", "configHash"].contains(&k.as_str()));
     assert_eq!(result_keys, declared("resultFields"));
     let seed = r["seeds"]
         .as_array()
@@ -649,8 +649,18 @@ fn requests_batch_row_equals_the_serve_op_answer_for_the_same_request() {
     let plain = batch_line("p", &[], json!({"maxSeeds": 5}));
     let (_, rows) = run_requests(&project, &[traced.clone(), plain.clone()], false);
     let mut server = Server::start(&project);
-    let expected_traced = server.ask(serde_json::from_str(&traced).unwrap());
-    let expected_plain = server.ask(serde_json::from_str(&plain).unwrap());
+    // A batch row has no session, so no grammar identity.
+    let mut ask = |line: &str| {
+        let mut answer = server.ask(serde_json::from_str(line).unwrap());
+        let object = answer.as_object_mut().unwrap();
+        object.remove("grammarId").expect("serve names its grammar");
+        object
+            .remove("configHash")
+            .expect("serve names its options");
+        answer
+    };
+    let expected_traced = ask(&traced);
+    let expected_plain = ask(&plain);
     let without_line: Vec<Value> = rows
         .into_iter()
         .map(|mut row| {

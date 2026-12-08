@@ -1,6 +1,8 @@
 //! `handle()` over the trace-family grammar: parse answers, refusals and the `ready` record.
 
-use pg_service::{CallCtx, CancelToken, Engine, ErrorCode, Limits, LoadInfo, Request, Session};
+use pg_service::{
+    CallCtx, CancelToken, Engine, ErrorCode, GrammarSource, Limits, LoadInfo, Request, Session,
+};
 use serde_json::{json, Value};
 
 const GRAMMAR: &str = include_str!("../../pg-parse/tests/data/trace-family.xml");
@@ -21,6 +23,10 @@ fn with_session<T>(timing: bool, test: impl FnOnce(&Session<'_>) -> T) -> T {
             engine: Engine {
                 version: "0.0.0-test".into(),
                 build: "test".into(),
+            },
+            source: GrammarSource {
+                semantic_hash: "ab".repeat(32),
+                writing_system_digest: Some("cd".repeat(32)),
             },
             metadata: pg_service::rich_trace::TraceMetadata::default(),
             guess: false,
@@ -258,4 +264,60 @@ fn status_text_is_the_serde_name() {
     for status in [Ok, Cap, MemCap, Timeout, Skipped, Cancelled] {
         assert_eq!(serde_json::to_value(status).unwrap(), status.as_str());
     }
+}
+
+#[test]
+fn ready_and_every_result_carry_one_grammar_id_and_config_hash() {
+    with_session(false, |session| {
+        let ready = serde_json::to_value(session.ready()).unwrap();
+        let (semantic, ws) = ("ab".repeat(16), "cd".repeat(8));
+        assert_eq!(ready["grammarId"], format!("pg1:{semantic}:{ws}:test"));
+        assert_eq!(
+            ready["grammarIdParts"],
+            json!({"semantic": semantic, "writingSystems": ws, "engineBuild": "test"})
+        );
+        let config = ready["configHash"].as_str().unwrap().to_string();
+        assert_eq!(config.len(), 16);
+        let r = ask(session, r#"{"id":"1","op":"parse","word":"vem"}"#);
+        assert_eq!(r["grammarId"], ready["grammarId"], "{r}");
+        assert_eq!(r["configHash"], config.as_str(), "{r}");
+    });
+}
+
+#[test]
+fn an_engine_build_keeps_its_version_and_a_short_revision() {
+    let parts = |build: &str| {
+        let grammar = pg_grammar::load(GRAMMAR).unwrap();
+        let morpher = pg_parse::Morpher::new(&grammar, 5_000_000);
+        let session = Session::new(
+            &grammar,
+            &morpher,
+            LoadInfo {
+                load_ms: 0,
+                diagnostics: json!([]),
+                timing: None,
+                engine: Engine {
+                    version: "0.39.19".into(),
+                    build: build.into(),
+                },
+                source: GrammarSource {
+                    semantic_hash: "ab".repeat(32),
+                    writing_system_digest: None,
+                },
+                metadata: pg_service::rich_trace::TraceMetadata::default(),
+                guess: false,
+                ceilings: Limits::default(),
+            },
+        );
+        serde_json::to_value(session.ready()).unwrap()["grammarId"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let rev = "0123456789abcdef0123456789abcdef01234567";
+    assert_eq!(
+        parts(&format!("pangloss/0.39.19+{rev}")),
+        format!("pg1:{}:none:0.39.19+0123456789ab", "ab".repeat(16))
+    );
+    assert!(parts("pangloss/0.39.19+unknown").ends_with(":0.39.19+unknown"));
 }

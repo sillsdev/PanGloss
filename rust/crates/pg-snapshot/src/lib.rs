@@ -212,6 +212,37 @@ impl Snapshot {
             .collect()
     }
 
+    /// A stable hex digest (SHA-256) of the writing-system inputs the import reads into this snapshot: the
+    /// vernacular and analysis writing-system tags and the default vernacular writing system's exemplar
+    /// characters. It is a projection of [`Snapshot::project`], so [`Snapshot::grammar_hash`] already moves with
+    /// it; a host reads this digest to see which part of a grammar identity changed.
+    pub fn writing_system_digest(&self) -> String {
+        use sha2::{Digest, Sha256};
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Input<'a> {
+            vernacular_writing_systems: &'a [String],
+            analysis_writing_systems: &'a [String],
+            exemplar_characters: &'a [String],
+        }
+        let Project {
+            vernacular_writing_systems,
+            analysis_writing_systems,
+            exemplar_characters,
+            ..
+        } = &self.project;
+        let bytes = serde_json::to_vec(&Input {
+            vernacular_writing_systems,
+            analysis_writing_systems,
+            exemplar_characters,
+        })
+        .expect("writing-system digest input serializes");
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
     /// Light structural validation: GUID cross-references that don't resolve within this same
     /// snapshot, reported as `Warning`s (a stable short code alongside human-readable prose).
     /// Never fails/panics; an empty `Vec` means nothing suspicious was found (not that the

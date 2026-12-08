@@ -22,7 +22,7 @@ pub use envelope::{
     Answer, AnswerBody, Bye, CallCtx, CancelToken, ErrorBody, ErrorCode, Limits, Op, OpRequest,
     Request, Response, SCHEMA, SCHEMA_VERSION,
 };
-pub use session::{Engine, LoadInfo, LoadTiming, Ready, Session};
+pub use session::{Engine, GrammarIdParts, GrammarSource, LoadInfo, LoadTiming, Ready, Session};
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -41,7 +41,12 @@ pub fn handle(session: &Session<'_>, request: Request, ctx: &CallCtx<'_>) -> Res
         Op::Effects(effects) => ops::effects::run(session, &effects).map(AnswerBody::Effects),
     }));
     match outcome {
-        Ok(Ok(body)) => Response::Result(Answer { id, body }),
+        Ok(Ok(body)) => Response::Result(Answer {
+            id,
+            grammar_id: Some(session.grammar_id().to_string()),
+            config_hash: Some(session.config_hash().to_string()),
+            body,
+        }),
         Ok(Err(error)) => Response::Error(error.with_id(id)),
         Err(_) => Response::Error(ErrorBody::new(ErrorCode::Internal, panicked).with_id(id)),
     }

@@ -1,6 +1,6 @@
 # Vern acceptance transcript, replayed against the trace-family grammar (rust/crates/pg-parse/tests/data/trace-family.xml).
 # schemaVersion is optional; a number greater than the server's (4) is unsupported_version; a non-negative integer is otherwise accepted.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","limits":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
 
 > {"id":"1","op":"parse","word":"vem","schemaVersion":5}
 < {"type":"error","id":"1","code":"unsupported_version","message":"$any"}
@@ -9,9 +9,9 @@
 
 # equal and lower versions are accepted
 > {"id":"3","op":"parse","word":"vem","schemaVersion":4}
-< {"type":"result","id":"3","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"vem\tVEM|vem\n"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"3","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"vem\tVEM|vem\n"}
 > {"id":"4","op":"parse","word":"vem","schemaVersion":1}
-< {"type":"result","id":"4","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"vem\tVEM|vem\n"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"vem\tVEM|vem\n"}
 
 # a mistyped schemaVersion is bad_request ("schemaVersion not a non-negative integer")
 > {"id":"5","op":"parse","word":"vem","schemaVersion":"4"}

@@ -1,0 +1,9 @@
+# grammarId and configHash: in ready and echoed on every result (trace-family grammar, plain HC XML)
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":{"semantic":"$str","writingSystems":"none","engineBuild":"$str"},"configHash":"$str","limits":"$any","capabilities":"$any"}
+
+> {"id":"1","op":"parse","word":"vem"}
+< {"type":"result","id":"1","grammarId":"$str","configHash":"$str","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"$any"}
+
+# an op that finds nothing is still a result carrying the identity
+> {"id":"2","op":"parse","word":"zzzz"}
+< {"type":"result","id":"2","grammarId":"$str","configHash":"$str","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"$any"}
