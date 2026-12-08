@@ -1,1 +1,0 @@
-- A compound non-head root no longer has its required stem name enforced, and its excluded stem names are checked against its own features, not the inflected word's, so left members keep both their default and their stem-named allomorph under any head cell (#884, sillsdev/machine#663, divergence 142).

@@ -5,6 +5,14 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.21
+
+Released 2026-12-08.
+
+- A compound non-head root no longer has its required stem name enforced, and its excluded stem names are checked against its own features, not the inflected word's, so left members keep both their default and their stem-named allomorph under any head cell (#884, sillsdev/machine#663, divergence 142).
+- A compound non-head root's stem name now answers to the features of the member it sits in: its entry's, plus the inflection features the compound rule states for that member (read from the rule's member MSA and carried in the snapshot as the new optional `features` on a compound-rule side). A required stem name passes when a region is compatible with them, the default allomorph is ruled out when they lie inside another allomorph's region, and a bare member the rule says nothing about still takes any stem. `export-hc-xml` refuses a snapshot that states member features (#939, sillsdev/machine#663, divergence 142).
+- The C ABI (`pg-ffi`) is now an adapter over the service contract (#909, fixes #208): `hc_service_open`, `hc_service_call` and `hc_service_free` replace `hc_parse_word`, `hc_parse_batch`, their `_opts` siblings and `hc_generate_words`, and `hc_abi_version()` is 5. Hosts send the same JSON requests as `pangloss serve` and read the same responses; the binary result format and `HcStr` are gone.
+
 ## 0.39.20
 
 Released 2026-12-07.
