@@ -23,6 +23,14 @@
 > {"id":"5","op":"segment","mode":"words","text":"abé cd &ef","offsetMap":[[3,8],[7,12],[8,17]]}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"5","op":"segment","mode":"words","words":[{"start":0,"end":8,"text":"abé"},{"start":9,"end":11,"text":"cd"},{"start":17,"end":19,"text":"ef"}]}
 
+# raw `don't \u00e9` (the escape is 6 raw units): the doc example
+> {"id":"5b","op":"segment","mode":"words","text":"don't \u00e9","offsetMap":[[7,12]]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"5b","op":"segment","mode":"words","words":[{"start":0,"end":5,"text":"don't"},{"start":6,"end":12,"text":"\u00e9"}]}
+
+# skipped syntax after a word is in no word: raw `foo<b> bar`, third number is the skipped raw length
+> {"id":"5c","op":"segment","mode":"words","text":"foo bar","offsetMap":[[3,6,3]]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"5c","op":"segment","mode":"words","words":[{"start":0,"end":3,"text":"foo"},{"start":7,"end":10,"text":"bar"}]}
+
 # spans pick the text; text outside every span is not segmented
 > {"id":"6","op":"segment","mode":"words","text":"ab cd ef","spans":[{"start":0,"end":2},{"start":6,"end":8}]}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"segment","mode":"words","words":[{"start":0,"end":2,"text":"ab"},{"start":6,"end":8,"text":"ef"}]}

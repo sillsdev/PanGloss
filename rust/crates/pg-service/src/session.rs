@@ -150,7 +150,10 @@ impl Segmentation {
                 continue;
             }
             // Only the default vernacular writing system's LDML exemplars are in the snapshot.
-            let profile = if i == 0 && !metadata.exemplar_characters.is_empty() {
+            let profile = if i == 0
+                && !metadata.vernacular_writing_systems.is_empty()
+                && !metadata.exemplar_characters.is_empty()
+            {
                 SegmentationProfile::from_word_forming(
                     &format!("writing-system:{tag}"),
                     metadata.exemplar_characters.iter().flat_map(|e| e.chars()),

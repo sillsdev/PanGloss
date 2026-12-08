@@ -52,9 +52,9 @@ pub struct SegmentRequest {
     /// Decoded UTF-16 ranges of `text` to segment, in order, not overlapping. Absent means all of `text`.
     #[serde(default)]
     pub spans: Option<Vec<SpanRequest>>,
-    /// Sorted `[decodedIndex, rawOffset]` checkpoints; with it the answer's offsets are raw, without it decoded.
+    /// Sorted `[decodedIndex, rawOffset]` or `[decodedIndex, rawOffset, skippedBefore]` checkpoints; with it the answer's offsets are raw, without it decoded.
     #[serde(default)]
-    pub offset_map: Option<Vec<[u64; 2]>>,
+    pub offset_map: Option<Vec<Vec<u64>>>,
 }
 
 /// One stretch of the decoded text and the writing system it is in.
@@ -240,7 +240,7 @@ fn words(session: &Session<'_>, request: &SegmentRequest) -> Result<SegmentAnswe
         for word in segment_words(&text[from..to], profile) {
             out.push(Word {
                 start: map.raw(start + word.utf16[0]),
-                end: map.raw(start + word.utf16[1]),
+                end: map.raw_end(start + word.utf16[1]),
                 lang: lang.map(str::to_string),
                 text: word.text,
             });

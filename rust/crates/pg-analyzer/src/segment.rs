@@ -17,14 +17,21 @@ pub fn joins_words(ch: char) -> bool {
 
 /// Maximal word-forming runs of `text`, a joiner kept between two word-forming characters; nothing is normalized.
 pub fn segment_words(text: &str, profile: &SegmentationProfile) -> Vec<Occurrence> {
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let forming: Vec<bool> = chars
-        .iter()
-        .map(|&(_, ch)| is_word_forming(profile, ch))
+    let forming: Vec<bool> = text
+        .chars()
+        .map(|ch| is_word_forming(profile, ch))
         .collect();
+    scan_runs(text, &forming, true)
+}
+
+/// The one run scanner: `forming[i]` says whether the i-th character forms words; with `joiners`, a joiner directly between two forming characters stays in the run.
+pub fn scan_runs(text: &str, forming: &[bool], joiners: bool) -> Vec<Occurrence> {
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    debug_assert_eq!(chars.len(), forming.len());
     let in_word = |i: usize| {
         forming[i]
-            || (joins_words(chars[i].1)
+            || (joiners
+                && joins_words(chars[i].1)
                 && i > 0
                 && forming[i - 1]
                 && forming.get(i + 1).copied().unwrap_or(false))
@@ -97,6 +104,12 @@ mod tests {
         assert_eq!(found[0].utf16, [0, 5]);
         assert_eq!(found[1].utf16, [8, 9]);
         assert_eq!(found[1].text, "y");
+    }
+
+    #[test]
+    fn without_joiners_an_apostrophe_ends_the_run() {
+        let found = scan_runs("don't", &[true, true, true, false, true], false);
+        assert_eq!(found.len(), 2);
     }
 
     #[test]

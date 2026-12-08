@@ -226,6 +226,32 @@ fn an_offset_map_returns_raw_ranges_for_escapes_and_skipped_syntax() {
 }
 
 #[test]
+fn skipped_syntax_after_a_word_belongs_to_no_word() {
+    with_session(project(&[]), |s| {
+        // raw `foo<b> bar`: the tag is 3 skipped raw units before the space at decoded 3.
+        let r = ask(
+            s,
+            json!({"mode":"words","text":"foo bar","offsetMap":[[3,6,3]]}),
+        );
+        assert_eq!(
+            words(&r),
+            [(0, 3, "foo".to_string()), (7, 10, "bar".to_string())]
+        );
+        // The same checkpoint without the third number is an escape ending the word.
+        let r = ask(
+            s,
+            json!({"mode":"words","text":"foo bar","offsetMap":[[3,6]]}),
+        );
+        assert_eq!(words(&r)[0], (0, 6, "foo".to_string()));
+        let r = ask(
+            s,
+            json!({"mode":"words","text":"foo","offsetMap":[[1,1,2]]}),
+        );
+        assert_eq!(r["code"], "bad_request", "{r}");
+    });
+}
+
+#[test]
 fn an_offset_map_with_a_non_bmp_character_counts_utf16_units_on_both_sides() {
     with_session(project(&[]), |s| {
         // decoded "\u{1f600}ab": the emoji is 2 units; raw is the JSON escape pair `😀` (12 units).

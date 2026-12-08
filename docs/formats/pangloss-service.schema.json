@@ -1968,15 +1968,13 @@
             },
             "offsetMap": {
               "default": null,
-              "description": "Sorted `[decodedIndex, rawOffset]` checkpoints; with it the answer's offsets are raw, without it decoded.",
+              "description": "Sorted `[decodedIndex, rawOffset]` or `[decodedIndex, rawOffset, skippedBefore]` checkpoints; with it the answer's offsets are raw, without it decoded.",
               "items": {
                 "items": {
                   "format": "uint64",
                   "minimum": 0,
                   "type": "integer"
                 },
-                "maxItems": 2,
-                "minItems": 2,
                 "type": "array"
               },
               "type": [

@@ -216,9 +216,9 @@ export type Request =
       lang?: string | null;
       mode: SegmentMode;
       /**
-       * Sorted `[decodedIndex, rawOffset]` checkpoints; with it the answer's offsets are raw, without it decoded.
+       * Sorted `[decodedIndex, rawOffset]` or `[decodedIndex, rawOffset, skippedBefore]` checkpoints; with it the answer's offsets are raw, without it decoded.
        */
-      offsetMap?: [number, number][] | null;
+      offsetMap?: number[][] | null;
       op: "segment";
       /**
        * The contract version the caller was written against. Absent means current; greater than the server's is
