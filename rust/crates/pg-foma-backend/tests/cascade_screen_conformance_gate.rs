@@ -334,3 +334,61 @@ fn the_screen_loses_no_conformance_reading() {
         serde_json::to_string(&losses).unwrap()
     );
 }
+
+/// The `--query` path refuses a deleting rule beside partial rules (`construct.phonology-deletion-with-partial-rules`) because its premise is a per-layer surface tape. Plain `screen` has no such premise: it runs the composed cascade, where an iterative deletion layer is widened and every layer contains the identity. This pins that on every conformance grammar with that shape: an expected word is never `no` (the screen may be refused or `yes`), and the named upstream fixture is admitted and answers `yes` for its deleted-material words (`lipkt`, `lipktr`).
+#[test]
+fn a_deleting_rule_beside_partial_rules_never_loses_a_reading_on_plain_screen() {
+    let (mut shaped, mut expected_checked, mut named_yes) = (0u64, 0u64, 0u64);
+    for fixture in pg_conformance_fixtures::discover() {
+        let listed = fixture.load_words_yaml();
+        if listed.expect_crash {
+            continue;
+        }
+        let Ok(mut loaded) = pg_grammar::load(&fixture.load_grammar_xml()) else {
+            continue;
+        };
+        if !pg_foma::cascade_intersect::query::deletes_with_partial_rules(&loaded) {
+            continue;
+        }
+        listed.morpher.apply_to(&mut loaded);
+        if listed.morpher.guess_roots == Some(true) {
+            continue;
+        }
+        shaped += 1;
+        let grammar: &'static Grammar = Box::leak(Box::new(loaded));
+        let named = fixture.label() == "machine:edge-cases/partial-rule-deleted-material";
+        let mut ignored = (BTreeMap::new(), [0u64; 3]);
+        let Engine::Screen(analyzer, mut screen, _) =
+            engine(grammar, &mut ignored.0, &mut ignored.1)
+        else {
+            assert!(!named, "the deleted-material fixture must be admitted");
+            continue;
+        };
+        for entry in &listed.words {
+            if entry.expect_skip || entry.expect_fail || entry.parses.is_empty() {
+                continue;
+            }
+            let Some(tokens) = tokens_of(analyzer, &entry.word) else {
+                continue;
+            };
+            let answer = screen.screen(&tokens);
+            assert!(
+                !matches!(answer, Screened::No),
+                "{} {}: HermitCrab parses it and the screen said no",
+                fixture.label(),
+                entry.word
+            );
+            expected_checked += 1;
+            named_yes += u64::from(named && matches!(answer, Screened::Yes));
+        }
+    }
+    println!("deleting-with-partial grammars {shaped}, expected words checked {expected_checked}, named fixture yes {named_yes}");
+    assert!(
+        shaped > 0 && expected_checked > 0,
+        "no conformance grammar pairs a deleting rule with partial rules"
+    );
+    assert!(
+        named_yes >= 2,
+        "lipkt and lipktr must both be yes, got {named_yes}"
+    );
+}
