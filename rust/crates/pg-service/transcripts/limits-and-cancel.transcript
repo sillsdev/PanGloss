@@ -7,9 +7,11 @@
 > {"id":"l1","op":"parse","word":"vem","maxWork":5}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"l1","op":"parse","exitCode":0,"status":"CAP","stopReason":"work_limit","guessed":false,"workSteps":"$any","result":"$any"}
 
-# a deadline that has already passed stops the same parse with deadline
+# wordTimeoutMs 0 means the server's default, so this parse is not stopped
 > {"id":"l2","op":"parse","word":"vem","wordTimeoutMs":0}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"l2","op":"parse","exitCode":0,"status":"TIMEOUT","stopReason":"deadline","guessed":false,"workSteps":"$any","result":"$any"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"l2","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"vem\tVEM|vem\n"}
+> {"id":"l3","op":"inventory","wordTimeoutMs":0}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"l3","op":"inventory","classes":"$any","features":"$any","complete":true,"stopReason":null}
 
 # an op's own ceiling still holds: generate refuses a work bound above its cap
 > {"id":"l5","op":"generate","request":{"schemaVersion":1},"maxWork":999999999999}
@@ -49,7 +51,7 @@
 
 # segment takes the same bounds and the same cancel
 > {"id":"s1","op":"segment","mode":"words","text":"vem tagaka","wordTimeoutMs":0}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"s1","op":"segment","mode":"words","words":[],"stopReason":"deadline"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"s1","op":"segment","mode":"words","words":"$any"}
 > {"id":"c5","op":"cancel","target":"s2"}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"c5","op":"cancel","target":"s2","state":"pending"}
 > {"id":"s2","op":"segment","mode":"isWordForming","chars":["a","b"]}

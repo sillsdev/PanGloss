@@ -171,7 +171,7 @@ fn out_of_range(field: &str, least: u64, hard: Option<u64>) -> ErrorBody {
 impl Bounds {
     /// Checks `requested` against `ceilings` (the session's, from `ready.limits`) and `work_ceiling` (the most work
     /// steps this op may be given; `None` means no ceiling). `workSteps` and `memMib` below 1, and any value above its
-    /// ceiling, are `bad_request`; `timeMs` 0 is a deadline that has already passed.
+    /// ceiling, are `bad_request`; `wordTimeoutMs` 0 means the server's default, as it always has.
     pub fn new(
         requested: Option<&Limits>,
         ceilings: &Limits,
@@ -194,7 +194,7 @@ impl Bounds {
         let mem_mib = check("maxMemMib", requested.mem_mib, 1, ceilings.mem_mib)?;
         Ok(Self {
             work_steps: work_steps.map(|n| n as usize),
-            time: time_ms.map(Duration::from_millis),
+            time: time_ms.filter(|ms| *ms != 0).map(Duration::from_millis),
             mem_bytes: mem_mib.map(|n| (n as usize).saturating_mul(1024 * 1024)),
             server_work: ceilings.work_steps.map(|n| n as usize),
             server_time: ceilings.time_ms.map(Duration::from_millis),

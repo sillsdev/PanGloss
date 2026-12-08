@@ -1647,7 +1647,7 @@
               "type": "string"
             },
             "wordTimeoutMs": {
-              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.",
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -1751,7 +1751,7 @@
               "type": "boolean"
             },
             "wordTimeoutMs": {
-              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.",
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -1806,7 +1806,7 @@
               ]
             },
             "wordTimeoutMs": {
-              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.",
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -1912,7 +1912,7 @@
               "description": "`engine` (default) or `identity`."
             },
             "wordTimeoutMs": {
-              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.",
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -2011,7 +2011,7 @@
               ]
             },
             "wordTimeoutMs": {
-              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.",
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -2123,7 +2123,7 @@
               ]
             },
             "wordTimeoutMs": {
-              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.",
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -2183,7 +2183,7 @@
               "type": "string"
             },
             "wordTimeoutMs": {
-              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.",
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
               "format": "uint64",
               "minimum": 0,
               "type": [

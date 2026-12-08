@@ -29,7 +29,7 @@ pub struct Request {
     pub schema_version: Option<u32>,
     /// Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
     pub max_work: Option<u64>,
-    /// Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.
+    /// Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
     pub word_timeout_ms: Option<u64>,
     /// Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
     pub max_mem_mib: Option<u64>,

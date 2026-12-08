@@ -399,12 +399,12 @@ fn work_limit_stops_with_the_partial_result() {
 }
 
 #[test]
-fn deadline_stops_with_a_typed_reason() {
+fn a_zero_timeout_means_the_server_default() {
     let project = Project::new("kat.fwdata", FWDATA);
     let mut server = Server::start(&project);
     let r = server.generate(&[AFFIX], json!({"wordTimeoutMs": 0}));
-    assert_eq!(r["complete"], false, "{r}");
-    assert_eq!(r["stopReason"], "deadline");
+    assert_eq!(r["complete"], true, "{r}");
+    assert_eq!(r["stopReason"], Value::Null);
 }
 
 #[test]
@@ -545,7 +545,6 @@ fn describe_matches_what_the_op_emits() {
         server.generate(&[AFFIX], json!({"maxSeeds": 1})),
         server.generate(&[AFFIX], json!({"maxWork": 1})),
         server.generate(&[AFFIX], json!({"maxWork": 2})),
-        server.generate(&[AFFIX], json!({"wordTimeoutMs": 0})),
         server.generate(&[AFFIX], json!({"trace": true, "maxTraceSteps": 2})),
     ];
     let mut seen: Vec<String> = emitted
@@ -557,8 +556,8 @@ fn describe_matches_what_the_op_emits() {
                 .to_string()
         })
         .collect();
-    // The envelope's memory and cancel stops need a state a one-form grammar cannot reach.
-    seen.extend(["cancelled".to_string(), "memory_limit".to_string()]);
+    // The envelope's deadline, memory and cancel stops need a state a one-form grammar cannot reach reliably.
+    seen.extend(["cancelled", "deadline", "memory_limit"].map(String::from));
     seen.sort();
     assert_eq!(
         seen, stops,

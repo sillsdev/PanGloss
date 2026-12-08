@@ -61,7 +61,7 @@ export type Request =
        */
       word: string;
       /**
-       * Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
        */
       wordTimeoutMs?: number | null;
     }
@@ -112,7 +112,7 @@ export type Request =
        */
       trace?: boolean;
       /**
-       * Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
        */
       wordTimeoutMs?: number | null;
     }
@@ -136,7 +136,7 @@ export type Request =
        */
       schemaVersion?: number | null;
       /**
-       * Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
        */
       wordTimeoutMs?: number | null;
     }
@@ -184,7 +184,7 @@ export type Request =
        */
       segmentTest?: SegmentTest | null;
       /**
-       * Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
        */
       wordTimeoutMs?: number | null;
       /**
@@ -225,7 +225,7 @@ export type Request =
        */
       schemaVersion?: number | null;
       /**
-       * Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
        */
       wordTimeoutMs?: number | null;
     }
@@ -270,7 +270,7 @@ export type Request =
        */
       text?: string | null;
       /**
-       * Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
        */
       wordTimeoutMs?: number | null;
     }
@@ -298,7 +298,7 @@ export type Request =
        */
       target: string;
       /**
-       * Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
        */
       wordTimeoutMs?: number | null;
     };
