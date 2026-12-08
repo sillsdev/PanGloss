@@ -1,4 +1,3 @@
-#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Error codes and the two C-visible buffer types (plan §4.2).
 //!
 //! `HcResultBuf` is a generic owned-byte-buffer triple `(data, len, cap)` reused for two
@@ -168,7 +167,6 @@ pub unsafe extern "C" fn hc_buf_free(buf: *mut HcResultBuf) {
         }
         *b = HcResultBuf::EMPTY;
     });
-    if let Err(payload) = result {
-        eprintln!("hc_buf_free: caught panic: {}", panic_message(payload));
-    }
+    // A void function has no channel for the panic; it is swallowed, never printed.
+    drop(result);
 }

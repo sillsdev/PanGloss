@@ -101,6 +101,8 @@ pub(crate) struct GrammarHandle {
     test_confirm_work_cap: std::sync::atomic::AtomicUsize,
 
     pub(crate) grammar: Arc<Grammar>,
+    /// SHA-256 hex of the grammar XML, the semantic part of the service's `grammarId`.
+    pub(crate) source_hash: String,
 }
 
 impl GrammarHandle {
@@ -137,6 +139,7 @@ impl GrammarHandle {
             test_confirm_work_cap: std::sync::atomic::AtomicUsize::new(0),
 
             grammar,
+            source_hash: sha256_hex(grammar_source),
         })
     }
 
@@ -182,6 +185,7 @@ impl GrammarHandle {
             test_confirm_work_cap: std::sync::atomic::AtomicUsize::new(0),
 
             grammar,
+            source_hash: sha256_hex(grammar_source),
         })
     }
 
@@ -485,3 +489,11 @@ pub(crate) unsafe fn borrow<'a>(handle: HcGrammarHandle) -> Option<&'a GrammarHa
 
 #[cfg(test)]
 mod runtime_backend_tests;
+
+fn sha256_hex(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}

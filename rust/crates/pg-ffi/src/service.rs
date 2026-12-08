@@ -1,4 +1,3 @@
-#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! The service adapter: `hc_service_open`, `hc_service_call` and `hc_service_free`, the only entry points that
 //! parse. It owns bytes and handles; every request goes through [`pg_service::handle`], so a host sees the same
 //! answers, refusals and `ready` record as `pangloss serve`.
@@ -8,7 +7,9 @@
 
 use std::ffi::c_void;
 
-use pg_service::{CallCtx, CancelToken, Engine, Limits, LoadInfo, Request, Response, Session};
+use pg_service::{
+    CallCtx, CancelToken, Engine, GrammarSource, Limits, LoadInfo, Request, Response, Session,
+};
 
 use crate::error::{
     clear_error, panic_message, set_error, write_buf, write_empty_buf, HcError, HcResultBuf,
@@ -84,7 +85,11 @@ pub unsafe extern "C" fn hc_service_open(
                     timing: None,
                     engine: Engine {
                         version: env!("CARGO_PKG_VERSION").to_string(),
-                        build: "pg-ffi".to_string(),
+                        build: format!("pangloss/{}", env!("CARGO_PKG_VERSION")),
+                    },
+                    source: GrammarSource {
+                        semantic_hash: handle.source_hash.clone(),
+                        writing_system_digest: None,
                     },
                     metadata: Default::default(),
                     guess: false,
@@ -159,10 +164,7 @@ pub unsafe extern "C" fn hc_service_call(
             HC_OK
         }
         Ok(Err(code)) => code,
-        Err(payload) => {
-            eprintln!("hc_service_call: caught panic: {}", panic_message(payload));
-            HC_ERR_PANIC
-        }
+        Err(_) => HC_ERR_PANIC,
     }
 }
 
@@ -182,7 +184,6 @@ pub unsafe extern "C" fn hc_service_free(handle: HcServiceHandle) {
             drop(unsafe { Box::from_raw(handle as *mut ServiceHandle) });
         }
     });
-    if let Err(payload) = result {
-        eprintln!("hc_service_free: caught panic: {}", panic_message(payload));
-    }
+    // A void function has no channel for the panic; it is swallowed, never printed.
+    drop(result);
 }

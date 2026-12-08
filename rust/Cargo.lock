@@ -910,6 +910,7 @@ dependencies = [
  "pg-service",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
