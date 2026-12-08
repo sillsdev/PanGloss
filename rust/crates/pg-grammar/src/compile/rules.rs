@@ -378,8 +378,16 @@ fn build_subrule(
         }
     };
 
-    // Self-opaquing: a simplified, conservative port of crate::load's compute_self_opaquing. Exact for Iterative (always false) and epenthesis (unconditionally true when Simultaneous); for a feature-changing Simultaneous subrule this conservatively reports false rather than replicating the feature-unifiability precheck -- a documented gap, not a crash risk.
-    let self_opaquing = mode == RewriteMode::Simultaneous && lhs.nodes.is_empty();
+    let self_opaquing = pg_grammar_model::self_opaquing::compute_self_opaquing(
+        ctx.phon,
+        ctx.table,
+        ctx.natural_class_defs,
+        mode,
+        lhs,
+        &rhs_pattern,
+        left_env.as_ref(),
+        right_env.as_ref(),
+    );
 
     Ok(RewriteSubruleDef {
         required_pos,

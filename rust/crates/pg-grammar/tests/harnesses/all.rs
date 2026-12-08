@@ -9,6 +9,8 @@ mod circumfix_conditioning_parity;
 mod circumfix_inflection_classes;
 #[path = "../compile_refusal_gate.rs"]
 mod compile_refusal_gate;
+#[path = "../compile_self_opaquing.rs"]
+mod compile_self_opaquing;
 #[path = "../conversion_inventory_gate.rs"]
 mod conversion_inventory_gate;
 #[path = "../lossless_conversion_gate.rs"]
