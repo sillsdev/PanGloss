@@ -91,6 +91,12 @@ function Get-HygieneArtifactPath {
     return $executables[0]
 }
 
+function Test-HygieneCurrent {
+    param([string]$Path, [string]$Fingerprint)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    try { $stamp = & $Path --build-fingerprint 2>$null; return ($LASTEXITCODE -eq 0 -and $stamp -ceq $Fingerprint) } catch { return $false }
+}
+
 function Publish-HygieneTool {
     param([string]$RepoRoot, [string]$SourcePath, [string]$Fingerprint)
     if ((Get-HygieneInputFingerprint -RepoRoot $RepoRoot) -ne $Fingerprint) {
@@ -105,7 +111,11 @@ function Publish-HygieneTool {
         $stamp = & $temporary --build-fingerprint
         if ($LASTEXITCODE -ne 0 -or $stamp -cne $Fingerprint) { throw 'Built hygiene executable does not match the requested source fingerprint; refusing publication.' }
         if ((Get-HygieneInputFingerprint -RepoRoot $RepoRoot) -ne $Fingerprint) { throw 'Hygiene inputs changed before publication; rerun bootstrap.' }
-        [IO.File]::Move($temporary, $destination, $true)
+        # A concurrent bootstrap may have published already; Windows refuses to overwrite an executable another process is running.
+        if (-not (Test-HygieneCurrent -Path $destination -Fingerprint $Fingerprint)) {
+            try { [IO.File]::Move($temporary, $destination, $true) }
+            catch { if (-not (Test-HygieneCurrent -Path $destination -Fingerprint $Fingerprint)) { throw } }
+        }
         (Get-Item -LiteralPath (Split-Path $destination)).LastWriteTimeUtc = [DateTime]::UtcNow
         Invoke-HygieneStoreEviction -Protect $Fingerprint
     } finally {

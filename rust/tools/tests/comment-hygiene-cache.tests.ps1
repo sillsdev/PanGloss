@@ -88,6 +88,18 @@ Test-CaseIsolated 'an executable with another source stamp is never published' {
     }
 }
 
+Test-CaseIsolated 'a second publish of an already published checker succeeds without replacing it' {
+    $repo = (Resolve-Path "$PSScriptRoot/../../..").Path
+    $key = Get-HygieneInputFingerprint -RepoRoot $repo
+    Publish-HygieneTool -RepoRoot $repo -SourcePath $script:StampTestBinary -Fingerprint $key
+    $published = Get-HygieneCachedPath -Fingerprint $key
+    $firstWrite = (Get-Item -LiteralPath $published).LastWriteTimeUtc
+    Start-Sleep -Milliseconds 50
+    Publish-HygieneTool -RepoRoot $repo -SourcePath $script:StampTestBinary -Fingerprint $key
+    Assert-Equal $firstWrite (Get-Item -LiteralPath $published).LastWriteTimeUtc 'a current published checker must be kept, not overwritten (Windows refuses to overwrite a running one)'
+    Assert-Equal 1 @(Get-ChildItem (Split-Path $published) -File).Count
+}
+
 Test-Case 'a locked bootstrap capture cannot overturn a successful build' {
     $pgText = Get-Content -Raw (Join-Path $PSScriptRoot '../pg.ps1')
     Assert-True ($pgText -match 'Remove-Item -LiteralPath \$capturePath -Force -ErrorAction SilentlyContinue') `
