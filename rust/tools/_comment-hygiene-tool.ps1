@@ -97,6 +97,11 @@ function Test-HygieneCurrent {
     try { $stamp = & $Path --build-fingerprint 2>$null; return ($LASTEXITCODE -eq 0 -and $stamp -ceq $Fingerprint) } catch { return $false }
 }
 
+function Move-HygieneFile {
+    param([string]$From, [string]$To)
+    [IO.File]::Move($From, $To, $true)
+}
+
 function Publish-HygieneTool {
     param([string]$RepoRoot, [string]$SourcePath, [string]$Fingerprint)
     if ((Get-HygieneInputFingerprint -RepoRoot $RepoRoot) -ne $Fingerprint) {
@@ -113,8 +118,11 @@ function Publish-HygieneTool {
         if ((Get-HygieneInputFingerprint -RepoRoot $RepoRoot) -ne $Fingerprint) { throw 'Hygiene inputs changed before publication; rerun bootstrap.' }
         # A concurrent bootstrap may have published already; Windows refuses to overwrite an executable another process is running.
         if (-not (Test-HygieneCurrent -Path $destination -Fingerprint $Fingerprint)) {
-            try { [IO.File]::Move($temporary, $destination, $true) }
-            catch { if (-not (Test-HygieneCurrent -Path $destination -Fingerprint $Fingerprint)) { throw } }
+            try { Move-HygieneFile -From $temporary -To $destination }
+            catch {
+                if (-not (Test-HygieneCurrent -Path $destination -Fingerprint $Fingerprint)) { throw }
+                [Console]::Error.WriteLine("[hygiene] move onto $destination failed ($($_.Exception.Message)); the destination is already current, keeping it.")
+            }
         }
         (Get-Item -LiteralPath (Split-Path $destination)).LastWriteTimeUtc = [DateTime]::UtcNow
         Invoke-HygieneStoreEviction -Protect $Fingerprint

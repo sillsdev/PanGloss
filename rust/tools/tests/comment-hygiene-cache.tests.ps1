@@ -88,16 +88,39 @@ Test-CaseIsolated 'an executable with another source stamp is never published' {
     }
 }
 
-Test-CaseIsolated 'a second publish of an already published checker succeeds without replacing it' {
+Test-CaseIsolated 'publishing over an already current checker attempts no move' {
     $repo = (Resolve-Path "$PSScriptRoot/../../..").Path
     $key = Get-HygieneInputFingerprint -RepoRoot $repo
     Publish-HygieneTool -RepoRoot $repo -SourcePath $script:StampTestBinary -Fingerprint $key
-    $published = Get-HygieneCachedPath -Fingerprint $key
-    $firstWrite = (Get-Item -LiteralPath $published).LastWriteTimeUtc
-    Start-Sleep -Milliseconds 50
+    $script:moves = 0
+    function Move-HygieneFile { param($From, $To) $script:moves++ }
     Publish-HygieneTool -RepoRoot $repo -SourcePath $script:StampTestBinary -Fingerprint $key
-    Assert-Equal $firstWrite (Get-Item -LiteralPath $published).LastWriteTimeUtc 'a current published checker must be kept, not overwritten (Windows refuses to overwrite a running one)'
-    Assert-Equal 1 @(Get-ChildItem (Split-Path $published) -File).Count
+    Assert-Equal 0 $script:moves 'a current published checker must not be overwritten'
+    Assert-Equal 1 @(Get-ChildItem -LiteralPath (Split-Path (Get-HygieneCachedPath -Fingerprint $key)) -File).Count
+}
+
+Test-CaseIsolated 'a failed move is tolerated when a concurrent publish made the destination current' {
+    $repo = (Resolve-Path "$PSScriptRoot/../../..").Path
+    $key = Get-HygieneInputFingerprint -RepoRoot $repo
+    $destination = Get-HygieneCachedPath -Fingerprint $key
+    $script:racedBinary = $script:StampTestBinary
+    function Move-HygieneFile {
+        param($From, $To)
+        New-Item -ItemType Directory -Force (Split-Path $To) | Out-Null
+        Copy-Item -LiteralPath $script:racedBinary -Destination $To
+        throw 'Access to the path is denied.'
+    }
+    Publish-HygieneTool -RepoRoot $repo -SourcePath $script:StampTestBinary -Fingerprint $key 2>$null
+    Assert-True (Test-Path -LiteralPath $destination -PathType Leaf)
+}
+
+Test-CaseIsolated 'a failed move with no current destination still fails' {
+    $repo = (Resolve-Path "$PSScriptRoot/../../..").Path
+    $key = Get-HygieneInputFingerprint -RepoRoot $repo
+    function Move-HygieneFile { param($From, $To) throw 'Access to the path is denied.' }
+    $failed = $false
+    try { Publish-HygieneTool -RepoRoot $repo -SourcePath $script:StampTestBinary -Fingerprint $key } catch { $failed = $true }
+    Assert-True $failed
 }
 
 Test-Case 'a locked bootstrap capture cannot overturn a successful build' {
