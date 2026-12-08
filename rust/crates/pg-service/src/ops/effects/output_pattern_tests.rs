@@ -333,12 +333,7 @@ fn sweep(
                     if let Some(m) = text.boundary_marker.as_deref().or(marker.as_deref()) {
                         request["boundaryMarker"] = json!(m);
                     }
-                    let r = crate::ops::test_support_ask::ask(
-                        &g,
-                        pg_parse::EngineConfig::cli().with_work_cap(50_000_000),
-                        "match",
-                        &request,
-                    );
+                    let r = crate::ops::test_support_ask::ask(&g, 50_000_000, "match", &request);
                     if r["type"] != "result" {
                         misses.push(format!(
                             "{label} {}: match refused `{:?}`: {r}",
@@ -517,7 +512,7 @@ fn a_later_stratum_that_modifies_the_input_is_flagged_and_the_engine_changes_the
     let found = |word: &str| {
         let r = crate::ops::test_support_ask::ask(
             &g,
-            pg_parse::EngineConfig::cli().with_work_cap(1_000_000),
+            1_000_000,
             "match",
             &json!({"pattern": pattern, "words": [word]}),
         );

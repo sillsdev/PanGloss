@@ -909,11 +909,8 @@ fn answer(
 
 /// Answer a why-not request: validate it, then try each candidate against `morpher`, whose work
 /// cap and word timeout bound every reparse.
-pub fn why_not(
-    g: &Grammar,
-    morpher: &Morpher,
-    req: &WhyNotRequest<'_>,
-) -> Result<WhyNotReport, WhyNotError> {
+pub fn why_not(morpher: &Morpher, req: &WhyNotRequest<'_>) -> Result<WhyNotReport, WhyNotError> {
+    let g = morpher.grammar();
     validate(g, req)?;
     let searcher = engine::Searcher::new(g, morpher);
     let mut results = Vec::with_capacity(req.candidates.len());

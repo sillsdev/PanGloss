@@ -38,7 +38,7 @@ fn failure(g: &std::sync::Arc<Grammar>, word: &str, msas: &[&str]) -> FirstFailu
         candidates: vec![Candidate { positions }],
         root_index: None,
     };
-    let report = why_not(g, &morpher, &request).unwrap();
+    let report = why_not(&morpher, &request).unwrap();
     match &report.results[0].outcome {
         WhyNotOutcome::Rejected(f) => {
             assert!(f.kind.is_answered(), "{:?}", f.kind);

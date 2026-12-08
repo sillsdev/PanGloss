@@ -175,7 +175,7 @@ fn answer_line(g: &Grammar, morpher: &Morpher, line: &str) -> Value {
         candidates: vec![Candidate { positions }],
         root_index: None,
     };
-    let report = match why_not(g, morpher, &request) {
+    let report = match why_not(morpher, &request) {
         Ok(r) => r,
         Err(e) => return unknown_row(json!(word), echo, error_reason(&e), &e.to_string()),
     };

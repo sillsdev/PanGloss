@@ -3891,10 +3891,9 @@ fn gate_stats_observe_real_exclusions_and_preserve_parse_results() {
                 "id=\"e1\" ruleFeatures=\"exception-tag\" partOfSpeech",
             );
         }
-        let grammar = std::sync::Arc::new(pg_grammar::load(&xml).unwrap());
+        let g = std::sync::Arc::new(pg_grammar::load(&xml).unwrap());
         for replay in [false, true] {
-            let morpher =
-                pg_parse::Morpher::new(grammar.clone(), usize::MAX).with_lookup_replay(replay);
+            let morpher = pg_parse::Morpher::new(g.clone(), usize::MAX).with_lookup_replay(replay);
             let opts = pg_parse::ParseOptions::default();
             let baseline = morpher.parse_word_opts("as", &opts);
             let (outcome, _, _, gates) = morpher.parse_word_with_gate_stats("as", &opts);

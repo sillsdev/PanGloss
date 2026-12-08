@@ -2186,8 +2186,7 @@ pub fn render_adapter_tsv(
     let settings = MorpherSettings::from_json_str(morpher_json)?;
     let mut grammar = pg_grammar::load(grammar_xml).map_err(|e| format!("grammar: {e}"))?;
     settings.apply_to(&mut grammar);
-    let grammar = std::sync::Arc::new(grammar);
-    let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX);
+    let morpher = pg_parse::Morpher::new(std::sync::Arc::new(grammar), usize::MAX);
     let options =
         pg_parse::ParseOptions::default().with_guess_root(settings.guess_roots.unwrap_or(false));
 

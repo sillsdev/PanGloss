@@ -343,7 +343,6 @@ pub(crate) fn run_why_not(args: &[String]) -> Result<(), String> {
     }
 
     let report = why_not(
-        &grammar,
         &morpher,
         &WhyNotRequest {
             word: &parsed.word,

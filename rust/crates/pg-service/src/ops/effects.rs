@@ -1011,12 +1011,7 @@ mod tests {
                 "msaGuid": "00000000-0000-0000-0000-000000000042",
             },
         });
-        let r = crate::ops::test_support_ask::ask(
-            &g,
-            pg_parse::EngineConfig::cli().with_work_cap(1_000_000),
-            "effects",
-            &object,
-        );
+        let r = crate::ops::test_support_ask::ask(&g, 1_000_000, "effects", &object);
         assert_eq!(r["type"], "result", "{r}");
         let effects = r["effects"].as_array().unwrap();
         let broken: Vec<&Value> = effects
@@ -1579,7 +1574,7 @@ mod tests {
                             if let Some(marker) = markers.first().copied().or(boundary_marker.as_deref()) {
                                 request["boundaryMarker"] = json!(marker);
                             }
-                            let r = crate::ops::test_support_ask::ask(&g, pg_parse::EngineConfig::cli().with_work_cap(50_000_000), "match", &request);
+                            let r = crate::ops::test_support_ask::ask(&g, 50_000_000, "match", &request);
                             if r["type"] != "result" {
                                 misses.push(format!("{} {}: match refused `{:?}`: {r}", fixture.label(), rule.xml_id, text.match_pattern));
                                 continue;

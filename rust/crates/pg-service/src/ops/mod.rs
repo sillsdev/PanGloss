@@ -38,19 +38,14 @@ pub(crate) mod test_support_ask {
     use crate::{CallCtx, CancelToken, GrammarSource, LoadReport, Request, Session};
 
     /// The response to `{"id": "x", "op": op, ...fields}`.
-    pub(crate) fn ask(
-        grammar: &Arc<Grammar>,
-        config: EngineConfig,
-        op: &str,
-        fields: &Value,
-    ) -> Value {
+    pub(crate) fn ask(grammar: &Arc<Grammar>, work_cap: usize, op: &str, fields: &Value) -> Value {
         let session = Session::open(
             Arc::clone(grammar),
             GrammarSource {
                 semantic_hash: "ab".repeat(32),
                 writing_system_digest: None,
             },
-            config,
+            EngineConfig::cli().with_work_cap(work_cap),
             LoadReport::default(),
         );
         let mut line = fields.clone();
