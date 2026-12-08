@@ -684,6 +684,11 @@ const SCREEN_FLAGS: &[FlagSpec] = &[
         summary: "override the project's <HC><GuessRoots> as `batch --guess`; =false screens a guess-roots grammar (a no then means no reading without a guessed root, recorded in the summary's guessRoots); without the flag a guess-roots project is refused",
     },
     FlagSpec {
+        name: "--threads",
+        takes_value: true,
+        summary: "screen the word list on this many threads, one screen each; the rows are the same in the same order (default: logical CPUs, at most 8)",
+    },
+    FlagSpec {
         name: "--query",
         takes_value: true,
         summary: "a pangloss.screen-queries JSON file: each named query of objects (kind, id, mayBeAbsent) adds maybe, no or undecided, uses and affected to every row",

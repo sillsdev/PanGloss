@@ -1,9 +1,10 @@
 //! One run: every word of a list answered, with the per-word rows streamed out and the totals kept.
 
 use std::collections::{BTreeMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::PoisonError;
 
-use pg_cascade::screen::ScreenStats;
+use pg_cascade::screen::{Screen, ScreenStats};
 use pg_foma::cascade_intersect::query::{resolve, QuerySpec, ResolvedQuery};
 use serde::ser::{Serialize, SerializeMap, Serializer};
 use serde::Serialize as SerializeDerive;
@@ -135,11 +136,13 @@ pub struct ScreenRun {
 }
 
 impl ScreenSession {
-    /// Answers `words` in order, handing each row to `emit`; an `Err` from `emit` stops the run. `stop` is asked before each word with the screen steps this run has used, and a `true` ends the run there; the parallel path does not ask it.
+    /// Answers `words` in order, handing each row to `emit`; an `Err` from `emit` stops the run. `stop` is asked before each word with the screen steps this run has used, and a `true` ends the run there. On several threads the steps are those the words before it used, so `stop` ends the run at the same word and the rows are a prefix in input order; the workers' counters still cover every word they answered before the run ended.
     pub fn run(
         &self,
         words: &[Word],
         specs: &[QuerySpec],
+        threads: usize,
+        mem_bytes: Option<u64>,
         mut stop: impl FnMut(u64) -> bool,
         mut emit: impl FnMut(ScreenRow) -> Result<(), String>,
     ) -> Result<ScreenRun, String> {
@@ -158,18 +161,24 @@ impl ScreenSession {
             Answerer::Refused(_) => None,
         };
         if let Some(screen) = screen.as_mut() {
-            screen.reset_run_stats();
+            screen.begin_run(mem_bytes);
         }
+        let mut answers = match screen.as_deref_mut() {
+            Some(primary) if threads > 1 && words.len() > BLOCK => {
+                self.answer_in_parallel(primary, words, threads)
+            }
+            primary => Answers::Serial(primary),
+        };
         let mut tally = Tally::default();
         let mut distinct = HashSet::new();
         let mut stopped = false;
         for (row_index, word) in words.iter().enumerate() {
-            let steps = screen.as_ref().map_or(0, |screen| screen.stats().steps);
+            let steps = answers.steps();
             if stop(steps) {
                 stopped = true;
                 break;
             }
-            let (verdict, reason) = self.answer(screen.as_deref_mut(), &word.wordform);
+            let (verdict, reason) = answers.next(self, word);
             tally.add(verdict, reason.as_deref(), word.count);
             distinct.insert(pg_grammar::nfd::nfd(&word.wordform));
             emit(row_of(
@@ -181,6 +190,7 @@ impl ScreenSession {
                 row_index,
             ))?;
         }
+        drop(answers);
         let stats = screen.as_ref().map(|screen| screen.stats());
         drop(screen);
         let counts: Vec<u64> = words.iter().map(|w| w.count).collect();
@@ -196,6 +206,103 @@ impl ScreenSession {
             whole_corpus: queries_refused > 0 || self.refusal.is_some(),
             stopped,
         })
+    }
+}
+
+/// Words a worker takes at a time: small enough to balance a skewed list, large enough that the counter is not contended.
+const BLOCK: usize = 32;
+
+type Answer = (Verdict, Option<String>);
+
+/// An answer and the screen steps its word used.
+type Timed = (Answer, u64);
+
+/// One worker's finished blocks (block number, answers) and its counters.
+type WorkerDone = (Vec<(usize, Vec<Timed>)>, ScreenStats);
+
+/// The answers to a word list, in input order: made one by one on the caller's screen, or all ready from the workers.
+enum Answers<'a> {
+    Serial(Option<&'a mut Screen>),
+    /// The answers in order, and the steps the words handed out so far used.
+    Ready(std::vec::IntoIter<Timed>, u64),
+}
+
+impl Answers<'_> {
+    /// Steps the words handed out so far used.
+    fn steps(&self) -> u64 {
+        match self {
+            Answers::Serial(screen) => screen.as_ref().map_or(0, |screen| screen.stats().steps),
+            Answers::Ready(_, steps) => *steps,
+        }
+    }
+
+    fn next(&mut self, session: &ScreenSession, word: &Word) -> Answer {
+        match self {
+            Answers::Serial(screen) => session.answer(screen.as_deref_mut(), &word.wordform),
+            Answers::Ready(answers, steps) => {
+                let (answer, used) = answers.next().expect("one answer per word");
+                *steps = steps.saturating_add(used);
+                answer
+            }
+        }
+    }
+}
+
+impl ScreenSession {
+    /// Splits `words` into blocks that `threads` workers take in turn, each on its own fork of `primary` (the tables are shared, the working state is not), and returns the answers in input order; the workers' counters are added to `primary`.
+    fn answer_in_parallel<'a>(
+        &self,
+        primary: &mut Screen,
+        words: &[Word],
+        threads: usize,
+    ) -> Answers<'a> {
+        let blocks = words.len().div_ceil(BLOCK);
+        let next = AtomicUsize::new(0);
+        let workers = threads.min(blocks);
+        let done: Vec<WorkerDone> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    let mut screen = primary.fork();
+                    let next = &next;
+                    scope.spawn(move || {
+                        let mut mine = Vec::new();
+                        loop {
+                            let block = next.fetch_add(1, Ordering::Relaxed);
+                            if block >= blocks {
+                                break;
+                            }
+                            let start = block * BLOCK;
+                            let end = (start + BLOCK).min(words.len());
+                            let answers = words[start..end]
+                                .iter()
+                                .map(|w| {
+                                    let before = screen.stats().steps;
+                                    let answer = self.answer(Some(&mut screen), &w.wordform);
+                                    (answer, screen.stats().steps.saturating_sub(before))
+                                })
+                                .collect();
+                            mine.push((block, answers));
+                        }
+                        (mine, screen.stats())
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .collect()
+        });
+        let mut by_block: Vec<(usize, Vec<Timed>)> = Vec::with_capacity(blocks);
+        for (mine, stats) in done {
+            by_block.extend(mine);
+            primary.absorb(&stats);
+        }
+        by_block.sort_by_key(|(block, _)| *block);
+        let all: Vec<Timed> = by_block.into_iter().flat_map(|(_, a)| a).collect();
+        Answers::Ready(all.into_iter(), 0)
     }
 }
 
