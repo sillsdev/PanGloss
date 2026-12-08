@@ -991,8 +991,9 @@ mod tests {
         assert!(analyzer_or_refusal(&g, &mut meter).1.is_some());
 
         // the cascade has no node for a lexical-pattern root, so such a grammar is refused (undecided, never no) even with guessing off
-        let mut g = grammar();
-        g.guess_roots = true;
+        drop(guessing);
+        let mut g = std::sync::Arc::try_unwrap(g)
+            .unwrap_or_else(|_| panic!("the pattern grammar has one owner left"));
         apply_guess_flag(&mut g, Some(false));
         let mut meter = BuildMeter::default_limits();
         let (analyzer, refusal) = analyzer_or_refusal(&g, &mut meter);
