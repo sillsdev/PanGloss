@@ -213,7 +213,8 @@ fn call(service: usize, request: &str) -> serde_json::Value {
 #[test]
 fn a_cancel_from_a_second_thread_stops_a_running_call() {
     let xml = std::fs::read_to_string(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service/tests/data/match-fixture.xml"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../pg-service/tests/data/match-fixture.xml"),
     )
     .unwrap();
     let ffi = Ffi::open(&xml);
