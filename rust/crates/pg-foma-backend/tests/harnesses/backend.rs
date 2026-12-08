@@ -42,6 +42,8 @@ mod backend_selection_contract;
 #[cfg(feature = "old-fst")]
 #[path = "../bare_root_compile_time_discharge.rs"]
 mod bare_root_compile_time_discharge;
+#[path = "../before_compounding_refusal.rs"]
+mod before_compounding_refusal;
 #[cfg(feature = "old-fst")]
 #[path = "../bistratal_overlapping_segment_representation_foma_analyzer_compiles.rs"]
 mod bistratal_overlapping_segment_representation_foma_analyzer_compiles;

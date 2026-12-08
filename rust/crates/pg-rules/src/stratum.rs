@@ -489,6 +489,11 @@ impl WordBudget {
         !(self.analysis_capped.get() || self.work.stopped()) && self.work.consume()
     }
 
+    /// A bounded sub-search stopped at its fixed depth (the affixed non-head of a compound rule that sets an option, #905): the word is capped though its search ran on.
+    pub fn depth_capped(&self) -> bool {
+        self.work.depth_capped()
+    }
+
     pub fn capped(&self) -> bool {
         self.analysis_capped.get() || self.work.capped()
     }
@@ -2605,18 +2610,43 @@ fn guided_synth(
     });
     // Threaded INTO `synthesize_cached_traced` rather than applied after: it fires applied/not-applied events at its own internal gates and sets each output's `.trace`.
     let node_parent = w.trace.unwrap_or(parent);
-    let mut outs = morph::synthesize_cached_traced_with_policy_and_role(
-        g,
-        id,
-        w,
-        &g.mrules[id.0 as usize],
-        cache,
-        mstats,
-        trace,
-        node_parent,
-        policy,
-        role,
-    );
+    // A compounding rule that sets an affixed-non-head option (#905) first replays the non-head's own trail, so the member has its affixes when the rule compounds it.
+    let with_affixed_non_head = if is_compound {
+        affixed_non_head_variants(g, stratum, id, w, cache, stats, trace, parent, policy)
+    } else {
+        None
+    };
+    let mut outs = match with_affixed_non_head {
+        None => morph::synthesize_cached_traced_with_policy_and_role(
+            g,
+            id,
+            w,
+            &g.mrules[id.0 as usize],
+            cache,
+            mstats,
+            trace,
+            node_parent,
+            policy,
+            role,
+        ),
+        Some(variants) => variants
+            .iter()
+            .flat_map(|v| {
+                morph::synthesize_cached_traced_with_policy_and_role(
+                    g,
+                    id,
+                    v,
+                    &g.mrules[id.0 as usize],
+                    cache,
+                    mstats,
+                    trace,
+                    node_parent,
+                    policy,
+                    role,
+                )
+            })
+            .collect(),
+    };
     if pg_fst::work::stopped() {
         if let (Some(recorder), Some(cause)) = (trace.mode().recorder(), CutCause::active()) {
             recorder.record_terminal(
@@ -2650,6 +2680,82 @@ fn guided_synth(
         }
     }
     outs
+}
+
+/// For a compounding rule that lets its non-head carry affixes (#905, divergence 143) and a word whose current non-head still has unapplied rules: one copy of `w` per way the non-head's trail re-applies, each with the finished non-head in place. `None` leaves `w` to the ordinary path: the rule sets neither option, or its non-head is a bare root.
+#[allow(clippy::too_many_arguments)]
+fn affixed_non_head_variants(
+    g: &Grammar,
+    stratum: StratumId,
+    id: MRuleId,
+    w: &Word,
+    cache: &RuleCache,
+    stats: Option<&StatsCollector>,
+    trace: &dyn TraceSink,
+    parent: TraceHandle,
+    policy: FinalTemplateSynthesisPolicy,
+) -> Option<Vec<Word>> {
+    let MorphRuleDef::Compounding(rule) = &g.mrules[id.0 as usize] else {
+        return None;
+    };
+    if !morph::affixed_non_head::rule_takes_affixed_non_head(rule) {
+        return None;
+    }
+    let nh = w.current_non_head().filter(|nh| nh.mrule_app_index >= 0)?;
+    let at = w.non_head_app_index as usize;
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut variants = Vec::new();
+    let mut current = vec![nh.clone()];
+    while !current.is_empty() {
+        let mut next = Vec::new();
+        for member in current {
+            if member.mrule_app_index < 0 {
+                // The rule's non-head productivity restriction is tested on the finished member, as its required part of speech is in synthesis.
+                if !morph::compound_gate(None, &rule.non_head_prod_restrictions_mpr, &member.mpr) {
+                    continue;
+                }
+                if seen.insert(member.dedup_key()) {
+                    let mut with = w.clone();
+                    with.non_heads_mut()[at] = member;
+                    variants.push(with);
+                }
+                continue;
+            }
+            if !pg_fst::work::consume() {
+                return Some(Vec::new());
+            }
+            let Some(Some(rid)) = member.trail.rule(member.mrule_app_index as usize) else {
+                continue;
+            };
+            let role = match &g.mrules[rid.0 as usize] {
+                MorphRuleDef::AffixProcess(def) if def.is_template_rule => {
+                    RuleInvocationRole::TemplateSlot
+                }
+                _ => RuleInvocationRole::Ordinary,
+            };
+            // Entering a template: as on a word, ONE template must take the rules and also have its required syntactic features (its part of speech) unify with the word as it stands, or the candidate does not apply.
+            if role == RuleInvocationRole::TemplateSlot {
+                let entering = usize::try_from(member.mrule_app_index + 1)
+                    .ok()
+                    .and_then(|i| member.trail.rule(i))
+                    .flatten()
+                    .is_none_or(|prev| {
+                        !matches!(
+                            &g.mrules[prev.0 as usize],
+                            MorphRuleDef::AffixProcess(def) if def.is_template_rule
+                        )
+                    });
+                if entering && !morph::affixed_non_head::template_admits(g, stratum, &member) {
+                    continue;
+                }
+            }
+            next.extend(guided_synth(
+                g, stratum, rid, &member, cache, stats, trace, parent, policy, role,
+            ));
+        }
+        current = next;
+    }
+    Some(variants)
 }
 
 /// The ascending indices in `rules` that `guided_synth` could confirm `w` with: the trail's pending rule, or any compounding rule for an unspecified slot.

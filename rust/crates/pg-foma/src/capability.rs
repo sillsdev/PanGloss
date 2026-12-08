@@ -2818,6 +2818,54 @@ impl GrammarWideCheck for AlphaEnvironmentCheck {
     }
 }
 
+/// Refuses a grammar whose compound rule sets either affixed-non-head option (#905): the FST proposes bare-root non-heads only, so it would drop the affixed ones.
+pub struct BeforeCompoundingCheck;
+
+impl GrammarWideCheck for BeforeCompoundingCheck {
+    fn id(&self) -> PredicateId {
+        "compound-rule.before-compounding-options"
+    }
+    fn strategy(&self) -> EmissionStrategy {
+        EmissionStrategy::TunedSurfaceProbed
+    }
+    fn provenance(&self) -> EvidenceProvenance {
+        EvidenceProvenance::Structural
+    }
+    fn evaluate(&self, semantics: &GrammarSemantics<'_>, _plan: &Plan) -> Option<CompileDecision> {
+        let g = semantics.grammar();
+        let diagnostics: Vec<_> = g
+            .mrules
+            .iter()
+            .enumerate()
+            .filter_map(|(i, rule)| match rule {
+                pg_grammar_model::model::MorphRuleDef::Compounding(c)
+                    if c.inflect_before_compounding || c.derive_before_compounding =>
+                {
+                    let mut set = Vec::new();
+                    if c.inflect_before_compounding {
+                        set.push("inflectBeforeCompounding");
+                    }
+                    if c.derive_before_compounding {
+                        set.push("deriveBeforeCompounding");
+                    }
+                    Some(CapabilityDiagnostic {
+                        refusal: CapabilityRefusal::BeforeCompounding { rule: i as u32 },
+                        predicate: self.id(),
+                        construct: format!(
+                            "compound rule '{}' sets {}",
+                            c.name.as_deref().unwrap_or(&c.xml_id),
+                            set.join(" and ")
+                        ),
+                        witness: "the FST backends propose only bare-root non-heads for a compound, so they would silently drop the affixed non-heads this option allows; parse this grammar with the HermitCrab engine (#905, docs/divergences/143)".to_string(),
+                    })
+                }
+                _ => None,
+            })
+            .collect();
+        (!diagnostics.is_empty()).then_some(CompileDecision::Refuse(diagnostics))
+    }
+}
+
 /// The registry this crate ships: eight REAL predicates
 /// (`MultiTableFaithfulThreadingPredicate`, `CircumfixStructuralCompositePredicate`,
 /// `ReduplicationPeelSupportedPredicate`, `CompoundingRecursionSafePredicate`,
@@ -2975,6 +3023,7 @@ pub fn default_grammar_wide_checks() -> Vec<Box<dyn GrammarWideCheck>> {
     vec![
         Box::new(ProposalRecallCheck),
         Box::new(AlphaEnvironmentCheck(EmissionStrategy::TunedSurfaceProbed)),
+        Box::new(BeforeCompoundingCheck),
         Box::new(TunedSurfaceMixedCircumfixZoneCheck),
         Box::new(EagerRouteDropsRootSpellingsCheck),
     ]

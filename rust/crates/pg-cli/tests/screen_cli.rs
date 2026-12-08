@@ -162,6 +162,60 @@ fn a_refused_grammar_answers_undecided_for_every_wordform_never_no() {
     assert_eq!(s["build"]["status"], "refused");
 }
 
+/// The invented compound grammar of `pg-parse`'s #905 tests with `attrs` on its compound rule.
+fn before_compounding_grammar(attrs: &str) -> String {
+    include_str!("../../pg-parse/tests/data/compound-affixed-nonhead/grammar.xml").replace(
+        r#"<CompoundingRule id="cr1""#,
+        &format!(r#"<CompoundingRule id="cr1" {attrs}"#),
+    )
+}
+
+#[test]
+fn a_rule_that_lets_its_non_head_carry_affixes_is_refused_by_name_never_answered_no() {
+    // The cascade's non-heads are bare roots; answering `no` for an affixed compound HC parses would be silently wrong.
+    for attrs in [
+        r#"inflectBeforeCompounding="true""#,
+        r#"deriveBeforeCompounding="true""#,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let o = run(
+            dir.path(),
+            &before_compounding_grammar(attrs),
+            "mkal-mtum\t2\nmtum\t1\n",
+            &[],
+        );
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let rows = rows(dir.path());
+        assert_eq!(rows.len(), 2, "{attrs}");
+        for r in &rows {
+            assert_eq!(r["outcome"], "undecided", "{attrs}");
+            assert_eq!(
+                r["reason"], "construct.before-compounding-compound-rule-option",
+                "{attrs}"
+            );
+        }
+        let s = summary(dir.path());
+        assert_eq!(s["counts"]["no"], 0, "{attrs}");
+        assert!(
+            s["build"]["detail"]
+                .as_str()
+                .unwrap()
+                .contains(attrs.split('=').next().unwrap()),
+            "the refusal names the option: {s}"
+        );
+    }
+    // The same grammar with neither option set is not refused for this construct.
+    let dir = tempfile::tempdir().unwrap();
+    let o = run(dir.path(), &before_compounding_grammar(""), "mtum\n", &[]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    for r in rows(dir.path()) {
+        assert_ne!(
+            r["reason"],
+            "construct.before-compounding-compound-rule-option"
+        );
+    }
+}
+
 #[test]
 fn morphemes_sets_is_refused_as_not_implemented_and_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();

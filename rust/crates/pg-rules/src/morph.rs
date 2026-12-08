@@ -44,6 +44,7 @@ use crate::trace::{FailureReason, TraceHandle, TraceMode, TraceSink};
 use crate::word::{MorphGroup, MorphLayout, MorphRecord, MorphStatus, Word};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
+pub mod affixed_non_head;
 pub(crate) mod edge_index;
 mod edge_prefilter;
 #[cfg(test)]
@@ -1004,6 +1005,7 @@ fn ana_compound_cached_traced<const COLLECT_STATS: bool>(
                 mstats,
                 Some(&mut prod_rejected),
                 None,
+                Some(affixed_non_head::Ctx { cache, mrid }),
             )
         };
         // C# `AnalysisCompoundingRule.cs` emits these while it searches the non-head roots, before this subrule's own outcome; `-1` is the rule-level index.
@@ -4775,6 +4777,7 @@ fn ana_compound<const COLLECT_STATS: bool>(
             mstats,
             None,
             None,
+            None,
         ));
         let n = (output.len() - before) as u64;
         record_analysis_reach(mstats, i as u32, segs.len() as u64, n, &mut reached);
@@ -4845,6 +4848,7 @@ fn ana_compound_cached<const COLLECT_STATS: bool>(
             mstats,
             observer.is_some().then_some(&mut prod_rejected),
             observer.as_ref(),
+            Some(affixed_non_head::Ctx { cache, mrid }),
         ));
         if let Some(observer) = &observer {
             if let Some(refused) = prod_rejected.first().and_then(|w| w.non_heads().last()) {
@@ -4947,6 +4951,7 @@ fn ana_compound_subrule(
     mstats: Option<MRuleStatsCtx>,
     prod_rejected_sink: Option<&mut Vec<Word>>,
     observe: Option<&CompoundObserver<'_>>,
+    affixed_ctx: Option<affixed_non_head::Ctx<'_>>,
 ) -> Vec<Word> {
     let replay = prefix.and_then(NonHeadPrefix::report_view);
     let recorded = prod_rejected_sink.is_some() || observe.is_some();
@@ -4967,6 +4972,7 @@ fn ana_compound_subrule(
             mstats,
             prod_rejected_sink,
             observe,
+            affixed_ctx,
         );
     };
     let out = ana_compound_subrule_pass(
@@ -4985,6 +4991,7 @@ fn ana_compound_subrule(
         mstats,
         None,
         None,
+        affixed_ctx,
     );
     {
         let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
@@ -5004,6 +5011,7 @@ fn ana_compound_subrule(
             None,
             prod_rejected_sink,
             observe,
+            affixed_ctx,
         );
     }
     out
@@ -5027,6 +5035,7 @@ fn ana_compound_subrule_pass(
     mstats: Option<MRuleStatsCtx>,
     prod_rejected_sink: Option<&mut Vec<Word>>,
     observe: Option<&CompoundObserver<'_>>,
+    affixed_ctx: Option<affixed_non_head::Ctx<'_>>,
 ) -> Vec<Word> {
     // The prefix answer applies only to a subrule whose non-head is a verbatim copy of a left-edge prefix of the input.
     let prefix = prefix.filter(|_| non_head_is_left_edge_copy(sr, lhs, g, table));
@@ -5118,7 +5127,20 @@ fn ana_compound_subrule_pass(
                 let found = walked.unwrap_or_else(|| {
                     filter.search(word.stratum, &nh_shape, mstats.map(|m| m.stats))
                 });
-                if let Some(observe) = observe.filter(|_| found.is_empty()) {
+                // A rule that sets `inflectBeforeCompounding` or `deriveBeforeCompounding` also gives the split one bounded pass for an affixed non-head (#905, divergence 143), whether or not a bare root has the same shape: the two readings are different analyses.
+                let affixed = if affixed_non_head::rule_takes_affixed_non_head(rule) {
+                    affixed_non_head::resolve_affixed_non_head(
+                        g,
+                        rule,
+                        affixed_ctx,
+                        word.stratum,
+                        &nh_shape,
+                        filter,
+                    )
+                } else {
+                    Vec::new()
+                };
+                if let Some(observe) = observe.filter(|_| found.is_empty() && affixed.is_empty()) {
                     observe.not_root(&nh_shape);
                 }
                 let resolved = resolve_found_non_head_roots(
@@ -5130,7 +5152,7 @@ fn ana_compound_subrule_pass(
                     prod_rejected.is_some().then_some(&mut rejected_nh),
                 );
                 // A split whose roots all failed discards its head shape unused, so freeze it only once something needs it. `freeze_out` charges no work, so deferring it moves no step.
-                if resolved.is_empty() && rejected_nh.is_empty() {
+                if resolved.is_empty() && rejected_nh.is_empty() && affixed.is_empty() {
                     continue;
                 }
                 let head_shape = freeze_out(g, &head_out);
@@ -5150,6 +5172,13 @@ fn ana_compound_subrule_pass(
                     w.syn_fs = new_syn.clone();
                     w.non_head_unapplied(resolved_nh);
                     push_remove_duplicates_compound_pinned(&mut sr_out, w);
+                }
+                for affixed_nh in affixed {
+                    let mut w = word.clone();
+                    w.shape = head_shape.clone();
+                    w.syn_fs = new_syn.clone();
+                    w.non_head_unapplied(affixed_nh);
+                    push_remove_duplicates_compound_affixed(&mut sr_out, w);
                 }
             }
         }
@@ -5328,6 +5357,10 @@ fn non_head_prefix_walk<'f>(
     recorded: bool,
 ) -> Option<NonHeadPrefix<'f>> {
     let filter = root_filter?;
+    // The walk answers only "is a bare root here"; an affixed first member is no bare root, so the rule gets the per-split search.
+    if affixed_non_head::rule_takes_affixed_non_head(rule) {
+        return None;
+    }
     if !rule.subrules.iter().any(|sr| {
         sr.non_head_lhs.len() == 1
             && matches!(
@@ -5521,6 +5554,19 @@ fn push_remove_duplicates_compound_pinned(out: &mut Vec<Word>, w: Word) {
     });
 }
 
+/// `push_remove_duplicates_compound_pinned` for an affixed non-head: the same root allomorph reached by different unapplied rules is a different reading.
+fn push_remove_duplicates_compound_affixed(out: &mut Vec<Word>, w: Word) {
+    push_keep_longer(out, w, |a, b| {
+        shape_duplicates(&a.shape, &b.shape)
+            && match (a.current_non_head(), b.current_non_head()) {
+                (Some(x), Some(y)) => {
+                    x.root_allomorph == y.root_allomorph && x.trail.same_slots(&y.trail)
+                }
+                _ => false,
+            }
+    });
+}
+
 // Compile-once cache — `crate::cache::RuleCache`'s allomorph/compounding slices.
 
 /// One compounding subrule's precompiled matchers. A field is `None` iff its pattern failed to
@@ -5535,6 +5581,8 @@ pub(crate) struct CompoundSubruleCache {
 /// One compounding rule's precompiled matchers, one `CompoundSubruleCache` per subrule.
 pub(crate) struct CompoundCache {
     pub(crate) subrules: Vec<CompoundSubruleCache>,
+    /// For a rule that sets `inflectBeforeCompounding` or `deriveBeforeCompounding`: the rules its affixed non-head may take, per stratum (#905).
+    pub(crate) affixed: Option<Vec<affixed_non_head::Allowed>>,
 }
 
 /// Build the compile-once cache for one compounding rule. `table` is the rule's own owning table,
@@ -5553,7 +5601,10 @@ pub(crate) fn build_compound_cache(
             ana: build_ana_compound_lhs(g, table, sr).ok(),
         })
         .collect();
-    CompoundCache { subrules }
+    CompoundCache {
+        subrules,
+        affixed: affixed_non_head::build_plans(g, rule),
+    }
 }
 
 /// One allomorph's precompiled matchers. Root allomorphs never populate these — only an
@@ -5614,7 +5665,7 @@ fn record_real_subsumption_gate(
     }
 }
 
-fn compound_gate(
+pub(crate) fn compound_gate(
     ctx: Option<MRuleStatsCtx>,
     test: &pg_grammar_model::model::MprSet,
     have: &pg_grammar_model::model::MprSet,

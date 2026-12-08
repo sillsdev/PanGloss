@@ -60,7 +60,10 @@ check with no witnesses produces `[]`. Each cause uses an adjacently tagged
 object such as `{"kind":"proposal_recall","details":"ambiguous_segment_spelling"}`;
 the emission strategy uses its stable label, `"tuned-surface-probed"`. Other
 capability causes, including `{"kind":"alpha_environment"}`, remain in
-`capability_causes`; no occurrence count is inferred for them.
+`capability_causes`; no occurrence count is inferred for them. A compound rule that
+sets `inflectBeforeCompounding` or `deriveBeforeCompounding` (divergence 143) is
+refused as `{"kind":"before_compounding","details":{"rule":<index>}}`: the FST
+proposes only bare-root non-heads and is not extended.
 
 Occurrences count witness production in the owning proposal-recall check, before
 deduplication. A table-closure failure contributes one grammar-wide witness;

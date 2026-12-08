@@ -1,0 +1,13 @@
+mtum
+nsop
+mkal-mtum
+mtum-mkal
+mtum-mtum
+mtum-nsop
+nsop-mtum
+nsop-nsop
+mkal-nsop
+mkal-ntum
+msop-nsop
+mkalntum
+mkal-mtum-mtum

@@ -14,6 +14,8 @@ struct State {
     capped: Cell<bool>,
     deadline: Cell<Option<Instant>>,
     timed_out: Cell<bool>,
+    /// A bounded sub-search (a compound rule's affixed non-head, PanGloss #905) reached its fixed depth and left readings unexplored. The search goes on; the word reports itself capped.
+    depth_capped: Cell<bool>,
     /// Ceiling on capture state one search may hold at once, in estimated bytes (`None` = unbounded).
     retained_cap: Cell<Option<usize>>,
     retained: Cell<usize>,
@@ -62,6 +64,7 @@ impl WorkBudget {
             capped: Cell::new(false),
             deadline: Cell::new(None),
             timed_out: Cell::new(false),
+            depth_capped: Cell::new(false),
             retained_cap: Cell::new(Some(DEFAULT_RETAINED_CAP_BYTES)),
             retained: Cell::new(0),
             retained_peak: Cell::new(0),
@@ -283,6 +286,11 @@ impl WorkBudget {
         self.0.timed_out.get()
     }
 
+    /// Whether a bounded sub-search stopped at its fixed depth; see `note_depth_capped`.
+    pub fn depth_capped(&self) -> bool {
+        self.0.depth_capped.get()
+    }
+
     /// Install this explicit budget for synchronous matcher calls on the current thread.
     /// Nested scopes restore their caller on drop, including during unwinding. The guard
     /// cannot cross threads. Standalone calls outside a scope retain their uncapped behavior.
@@ -429,6 +437,15 @@ pub fn release_retained(bytes: usize) {
     ACTIVE.with(|active| {
         if let Some(b) = active.borrow().as_ref() {
             b.release_retained(bytes);
+        }
+    });
+}
+
+/// Record on the installed budget that a bounded sub-search stopped at its fixed depth with readings unexplored. It stops nothing: later work still runs, and the word reports itself capped. Standalone operations have no word to report on.
+pub fn note_depth_capped() {
+    ACTIVE.with(|active| {
+        if let Some(b) = active.borrow().as_ref() {
+            b.0.depth_capped.set(true);
         }
     });
 }

@@ -42,6 +42,7 @@ See `README.md` for the full status table and the kind definitions.
 | _(was `pg-memo/src/lib.rs`, deleted)_ | 045 |
 | `pg-grammar/src/compile/reduplication.rs` | 124 |
 | `pg-grammar/src/compile/compounding.rs` | 125, 143 |
+| `pg-rules/src/morph/affixed_non_head.rs`, `pg-rules/src/stratum.rs` (`affixed_non_head_variants`), `pg-foma/src/capability.rs` (`BeforeCompoundingCheck`) | 143 |
 | `pg-grammar/src/load.rs` (`try_load_compounding_rule`), `pg-snapshot/src/morphology.rs` (`CompoundRuleBeforeCompounding`) | 143 |
 | `pg-grammar/src/compile/affixes.rs`, `pg-grammar/src/compile/rules.rs` (pattern member refusal) | 126 |
 | `pg-cli/src/stored_analysis_health.rs`, `pg-cli/src/grammar_health.rs` | 086, 089 |

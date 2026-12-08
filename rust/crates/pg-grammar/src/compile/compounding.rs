@@ -71,7 +71,7 @@ pub(crate) fn build(
                     ctx,
                     acc,
                 )? {
-                    apply_before_compounding(snapshot, rule.guid(), &[id], acc)?;
+                    apply_before_compounding(snapshot, rule.guid(), &[id], acc);
                     morphology_mrules.push(id);
                     ctx.represent_via(LineageTarget::MRule(id.0), key);
                 }
@@ -87,7 +87,7 @@ pub(crate) fn build(
                 if ids.is_empty() {
                     // `build_exo` records the issue at the failed requirement.
                 } else {
-                    apply_before_compounding(snapshot, rule.guid(), &ids, acc)?;
+                    apply_before_compounding(snapshot, rule.guid(), &ids, acc);
                     // Both ids are always pushed to the same stratum list, so they survive/die together; the shared key rides on either one's lineage.
                     ctx.represent_via(LineageTarget::MRule(ids[0].0), key.clone());
                     for (&member_id, role) in ids.iter().zip([roles::EXO_RIGHT, roles::EXO_LEFT]) {
@@ -112,13 +112,8 @@ pub(crate) fn build(
     Ok(())
 }
 
-/// Copies the rule's LT-22721 options onto its compiled rule(s), then refuses an option the engine does not honour yet.
-fn apply_before_compounding(
-    snapshot: &Snapshot,
-    rule_guid: &str,
-    ids: &[MRuleId],
-    acc: &mut Acc,
-) -> Result<(), GrammarError> {
+/// Copies the rule's LT-22721 options onto its compiled rule(s).
+fn apply_before_compounding(snapshot: &Snapshot, rule_guid: &str, ids: &[MRuleId], acc: &mut Acc) {
     let Some(opts) = snapshot
         .morphology
         .parser_parameters
@@ -126,7 +121,7 @@ fn apply_before_compounding(
         .iter()
         .find(|o| o.compound_rule == rule_guid)
     else {
-        return Ok(());
+        return;
     };
     for id in ids {
         let MorphRuleDef::Compounding(def) = &mut acc.mrules[id.0 as usize] else {
@@ -134,28 +129,7 @@ fn apply_before_compounding(
         };
         def.inflect_before_compounding = opts.inflect_before_compounding;
         def.derive_before_compounding = opts.derive_before_compounding;
-        refuse_before_compounding(def)?;
     }
-    Ok(())
-}
-
-/// Until the engine honours the options (PanGloss #905, divergence 143), a grammar that sets one is refused by name rather than parsed as if it were off.
-pub(crate) fn refuse_before_compounding(rule: &CompoundingRuleDef) -> Result<(), GrammarError> {
-    let mut set = Vec::new();
-    if rule.inflect_before_compounding {
-        set.push("inflectBeforeCompounding (FieldWorks LT-22721)");
-    }
-    if rule.derive_before_compounding {
-        set.push("deriveBeforeCompounding (proposal, sillsdev/machine#676)");
-    }
-    if set.is_empty() {
-        return Ok(());
-    }
-    Err(GrammarError::Semantic(format!(
-        "compound rule '{}' sets {}, which this build does not honour yet (#905, divergence 143)",
-        rule.name.as_deref().unwrap_or(&rule.xml_id),
-        set.join(" and ")
-    )))
 }
 
 fn head_nonhead_patterns(ctx: &Ctx) -> (Vec<Pattern>, Vec<Pattern>) {

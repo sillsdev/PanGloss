@@ -1,0 +1,319 @@
+//! A compound rule that sets `inflectBeforeCompounding` or `deriveBeforeCompounding` lets its non-head carry affixes (PanGloss #905, docs/divergences/143); a rule that sets neither is untouched. Forms are invented.
+
+use pg_grammar::load;
+use pg_parse::{Morpher, ParseOptions};
+use pg_rules::morph::affixed_non_head;
+use pg_rules::trace::{TraceHandle, TraceNode, TraceSource, TraceType, TreeTraceSink};
+
+const DATA: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/data/compound-affixed-nonhead"
+);
+
+/// The grammar with `attrs` set on its compound rule.
+fn grammar_xml(file: &str, attrs: &str) -> String {
+    let xml = std::fs::read_to_string(format!("{DATA}/{file}")).expect("grammar");
+    xml.replace(
+        r#"<CompoundingRule id="cr1""#,
+        &format!(r#"<CompoundingRule id="cr1" {attrs}"#),
+    )
+}
+
+const INFLECT: &str = r#"inflectBeforeCompounding="true""#;
+const DERIVE: &str = r#"deriveBeforeCompounding="true""#;
+
+fn parse(morpher: &Morpher, word: &str) -> String {
+    let out = morpher.parse_word_opts(word, &ParseOptions::default());
+    if out.analyses.is_empty() {
+        return "-".to_string();
+    }
+    out.analyses
+        .iter()
+        .map(|a| format!("{}|{}", a.0, a.1))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+/// The six compounds whose non-head carries a class prefix, and one with both members prefixed.
+const SIX: [&str; 6] = [
+    "mkal-mtum",
+    "mtum-mkal",
+    "mtum-mtum",
+    "mtum-nsop",
+    "nsop-mtum",
+    "nsop-nsop",
+];
+
+#[test]
+fn the_repro_parses_six_of_six_with_the_option_on_and_none_with_it_off() {
+    let off = load(&grammar_xml("grammar.xml", "")).expect("load");
+    let on = load(&grammar_xml("grammar.xml", INFLECT)).expect("load");
+    let off = Morpher::new(&off, usize::MAX);
+    let on = Morpher::new(&on, usize::MAX);
+    // The bare members and the head-only affixed compound parse either way.
+    for word in ["mtum", "nsop", "mkal-tum", "nsop-tum"] {
+        assert_eq!(parse(&off, word), parse(&on, word), "{word}");
+        assert_ne!(parse(&off, word), "-", "{word}");
+    }
+    // Forward synthesis confirmed each reading, so each one's surface is the word itself.
+    for word in SIX {
+        let out = on.parse_word_opts(word, &ParseOptions::default());
+        assert!(out.analyses.iter().all(|a| a.1 == word), "{word}");
+    }
+    let mut on_hits = 0;
+    let mut off_hits = 0;
+    for word in SIX {
+        off_hits += usize::from(parse(&off, word) != "-");
+        on_hits += usize::from(parse(&on, word) != "-");
+    }
+    assert_eq!((off_hits, on_hits), (0, 6), "off/on over {SIX:?}");
+}
+
+#[test]
+fn the_readings_name_the_non_head_affix() {
+    let on = load(&grammar_xml("grammar.xml", INFLECT)).expect("load");
+    let on = Morpher::new(&on, usize::MAX);
+    assert_eq!(parse(&on, "mkal-mtum"), "NCA+KAL+CMPA+TUM|mkal-mtum");
+    assert_eq!(parse(&on, "nsop-nsop"), "NCB+SOP+CMPB|nsop-nsop");
+}
+
+#[test]
+fn wrong_pairings_final_templates_nesting_and_depth_stay_refused() {
+    let on = load(&grammar_xml("grammar.xml", INFLECT)).expect("load");
+    let on = Morpher::new(&on, usize::MAX);
+    // A prefix whose rule needs the other class: tum is class A, sop is class B.
+    for word in ["mkal-ntum", "mkal-msop", "msop-mtum"] {
+        assert_eq!(parse(&on, word), "-", "{word}");
+    }
+    // No separator: not a compound.
+    assert_eq!(parse(&on, "mkalntum"), "-");
+    // Only the head may be a compound, so a third member has one reading.
+    assert_eq!(parse(&on, "mkal-mtum-mtum").matches(';').count(), 0);
+}
+
+#[test]
+fn a_final_template_alone_does_not_admit_an_affixed_non_head() {
+    // The same grammar with the compound template final: its rules are those of a final template, which no option allows.
+    let xml = grammar_xml("grammar.xml", INFLECT).replace(r#" final="false""#, "");
+    let g = load(&xml).expect("load");
+    let m = Morpher::new(&g, usize::MAX);
+    for word in SIX {
+        assert_eq!(parse(&m, word), "-", "{word}");
+    }
+}
+
+#[test]
+fn a_template_whose_required_part_of_speech_the_non_head_lacks_does_not_apply() {
+    // The non-final template now requires a part of speech no root has: as on a word, the template does not apply, so no affixed non-head is confirmed. The head's own template is untouched.
+    let xml = grammar_xml("grammar.xml", INFLECT)
+        .replace(
+            r#"<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>"#,
+            r#"<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech><PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech></PartsOfSpeech>"#,
+        )
+        .replace(
+            r#"<AffixTemplate requiredPartsOfSpeech="posN" final="false">"#,
+            r#"<AffixTemplate requiredPartsOfSpeech="posV" final="false">"#,
+        );
+    let g = load(&xml).expect("load");
+    let m = Morpher::new(&g, usize::MAX);
+    for word in SIX {
+        assert_eq!(parse(&m, word), "-", "{word}");
+    }
+    for word in ["mtum", "nsop", "mkal-tum", "nsop-tum"] {
+        assert_ne!(parse(&m, word), "-", "{word}");
+    }
+}
+
+#[test]
+fn the_rules_non_head_productivity_restriction_applies_to_an_affixed_non_head_too() {
+    // Only a non-head with mB may follow: bare `tum` (classA) is refused, so an affixed `tum` is as well; `sop` (classB) passes either way.
+    let xml = grammar_xml(
+        "grammar.xml",
+        &format!(r#"{INFLECT} nonHeadProdRestrictionsMprFeatures="mB""#),
+    );
+    let g = load(&xml).expect("load");
+    let m = Morpher::new(&g, usize::MAX);
+    assert_eq!(parse(&m, "mkal-tum"), "-");
+    assert_eq!(
+        parse(&m, "mkal-mtum"),
+        "-",
+        "an affix must not launder a refused root"
+    );
+    assert_ne!(parse(&m, "mkal-sop"), "-");
+    assert_ne!(parse(&m, "mkal-nsop"), "-");
+}
+
+#[test]
+fn one_template_must_satisfy_both_the_slots_and_the_part_of_speech() {
+    // CmpN (posN) needs slot rq filled; CmpX (posX) has no such slot but needs a posX word. No single template takes `mtum` (posN, rq unfilled), so the candidate is refused although each template passes one of the two tests.
+    let both = load(&grammar_xml("grammar-template-tie.xml", INFLECT)).expect("load");
+    let both = Morpher::new(&both, usize::MAX);
+    assert_eq!(parse(&both, "mkal-mtum"), "-");
+    // With CmpX gone the answer is the same, so CmpX changed nothing.
+    let xml = grammar_xml("grammar-template-tie.xml", INFLECT);
+    let start = xml
+        .find("<AffixTemplate requiredPartsOfSpeech=\"posX\"")
+        .unwrap();
+    let end = start + xml[start..].find("</AffixTemplate>").unwrap() + "</AffixTemplate>".len();
+    let only_n = load(&format!("{}{}", &xml[..start], &xml[end..])).expect("load");
+    let only_n = Morpher::new(&only_n, usize::MAX);
+    assert_eq!(parse(&only_n, "mkal-mtum"), "-");
+    // Filling the required slot satisfies CmpN, so the same grammar does parse a non-head that does.
+    assert_ne!(parse(&both, "mkal-smtum"), "-");
+}
+
+#[test]
+fn a_null_affix_does_not_make_a_fully_parsed_word_report_capped() {
+    let g = load(&grammar_xml("grammar-null-affix.xml", INFLECT)).expect("load");
+    let m = Morpher::new(&g, usize::MAX);
+    let out = m.parse_word_opts("mkal-mtum", &ParseOptions::default());
+    assert!(!out.analyses.is_empty());
+    assert!(
+        !out.capped,
+        "two optional null slots reach the same root, which is no loss"
+    );
+}
+
+#[test]
+fn a_bare_root_of_the_same_shape_does_not_hide_the_affixed_reading() {
+    // Homophone fixture: `mtum` is both a posV root and an affixed posN root; both readings must be reported.
+    let g = load(&grammar_xml("grammar-homophone.xml", INFLECT)).expect("load");
+    let m = Morpher::new(&g, usize::MAX);
+    assert_ne!(parse(&m, "mkal-mtum"), "-");
+}
+
+#[test]
+fn an_option_gates_only_its_own_kind_of_affix() {
+    let infl_only = load(&grammar_xml("grammar-derive.xml", INFLECT)).expect("load");
+    let derive_only = load(&grammar_xml("grammar-derive.xml", DERIVE)).expect("load");
+    let both = load(&grammar_xml(
+        "grammar-derive.xml",
+        &format!("{INFLECT} {DERIVE}"),
+    ))
+    .expect("load");
+    let (infl_only, derive_only, both) = (
+        Morpher::new(&infl_only, usize::MAX),
+        Morpher::new(&derive_only, usize::MAX),
+        Morpher::new(&both, usize::MAX),
+    );
+    // A template member needs inflect; a derived member needs derive.
+    assert_ne!(parse(&infl_only, "mkal-mtum"), "-");
+    assert_eq!(parse(&derive_only, "mkal-mtum"), "-");
+    assert_ne!(parse(&derive_only, "mkal-ptum"), "-");
+    assert_eq!(parse(&infl_only, "mkal-ptum"), "-");
+    assert_ne!(parse(&both, "mkal-mtum"), "-");
+    assert_ne!(parse(&both, "mkal-ptum"), "-");
+}
+
+#[test]
+fn a_third_application_is_not_tried_and_the_word_reports_it_capped() {
+    let g = load(&grammar_xml("grammar-derive.xml", DERIVE)).expect("load");
+    let m = Morpher::new(&g, usize::MAX);
+    let capped = |word: &str| {
+        let out = m.parse_word_opts(word, &ParseOptions::default());
+        (!out.analyses.is_empty(), out.capped)
+    };
+    // One and two derivational prefixes on the non-head.
+    assert_eq!(capped("mkal-ptum"), (true, false));
+    assert_eq!(capped("mkal-optum"), (true, false));
+    // Three would reach the root, but the pass stops at two and says so.
+    assert_eq!(capped("mkal-soptum"), (false, true));
+}
+
+#[test]
+fn an_option_off_never_enters_the_pass_and_leaves_every_answer_alone() {
+    let plain = load(&grammar_xml("grammar-derive.xml", "")).expect("load");
+    let explicit = load(&grammar_xml(
+        "grammar-derive.xml",
+        r#"inflectBeforeCompounding="false" deriveBeforeCompounding="false""#,
+    ))
+    .expect("load");
+    let (plain, explicit) = (
+        Morpher::new(&plain, usize::MAX),
+        Morpher::new(&explicit, usize::MAX),
+    );
+    let words = std::fs::read_to_string(format!("{DATA}/words.txt")).expect("words");
+    let before = affixed_non_head::entries();
+    for word in words.lines() {
+        let a = plain.parse_word_opts(word, &ParseOptions::default());
+        let b = explicit.parse_word_opts(word, &ParseOptions::default());
+        assert_eq!(a.analyses, b.analyses, "{word}");
+        assert_eq!(a.work_steps, b.work_steps, "{word}: same work");
+        assert_eq!(a.capped, b.capped, "{word}");
+    }
+    assert_eq!(
+        affixed_non_head::entries(),
+        before,
+        "the bounded pass ran with both options off"
+    );
+    // And it does run when an option is on, so the counter can tell.
+    let on = load(&grammar_xml("grammar-derive.xml", INFLECT)).expect("load");
+    let on = Morpher::new(&on, usize::MAX);
+    parse(&on, "mkal-mtum");
+    assert!(affixed_non_head::entries() > before);
+}
+
+fn rules_named(sink: &TreeTraceSink, g: &pg_grammar_model::model::Grammar) -> Vec<String> {
+    fn walk(sink: &TreeTraceSink, h: TraceHandle, out: &mut Vec<TraceNode>) {
+        let node = sink.node(h);
+        let children = node.children.clone();
+        out.push(node);
+        for c in children {
+            walk(sink, c, out);
+        }
+    }
+    let mut nodes = Vec::new();
+    walk(
+        sink,
+        sink.root().expect("a traced parse has a root"),
+        &mut nodes,
+    );
+    nodes
+        .iter()
+        .filter(|n| n.type_ == TraceType::MorphologicalRuleSynthesis && n.output.is_some())
+        .filter_map(|n| match n.source {
+            TraceSource::MorphRule(id) => match &g.mrules[id.0 as usize] {
+                pg_grammar_model::model::MorphRuleDef::AffixProcess(def) => def.name.clone(),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_traced_run_names_the_non_head_affix() {
+    let g = load(&grammar_xml("grammar.xml", INFLECT)).expect("load");
+    let m = Morpher::new(&g, usize::MAX);
+    let sink = TreeTraceSink::new();
+    let out = m.parse_word_traced("mkal-mtum", &ParseOptions::default(), &sink);
+    assert_eq!(out.analyses.len(), 1);
+    let applied = rules_named(&sink, &g);
+    assert!(applied.contains(&"rcA".to_string()), "{applied:?}");
+    assert!(applied.contains(&"rA".to_string()), "{applied:?}");
+}
+
+#[test]
+fn a_derivation_that_adds_the_required_part_of_speech_is_accepted_and_one_that_leaves_a_forbidden_one_is_refused(
+) {
+    let g = load(&grammar_xml("grammar-derive-pos.xml", DERIVE)).expect("load");
+    let m = Morpher::new(&g, usize::MAX);
+    // A verb nominalised by a prefix is a noun by the time the noun-noun rule sees it.
+    assert_ne!(parse(&m, "mkal-ptos"), "-");
+    assert_ne!(parse(&m, "mptos"), "-");
+    // A noun derived into a verb is not.
+    assert_eq!(parse(&m, "mkal-qtum"), "-");
+    // A bare verb root still cannot be a non-head.
+    assert_eq!(parse(&m, "mkal-tos"), "-");
+}
+
+#[test]
+fn a_derivation_is_judged_on_its_output_productivity_restriction_not_the_roots() {
+    let g = load(&grammar_xml("grammar-derive-mpr.xml", DERIVE)).expect("load");
+    let m = Morpher::new(&g, usize::MAX);
+    // The rule needs `mB` on its non-head: `tum` has only `mA`, and the derivation adds `mB`.
+    assert_ne!(parse(&m, "mkal-ptum"), "-");
+    // A derivation that adds no `mB` leaves it refused.
+    assert_eq!(parse(&m, "mkal-otum"), "-");
+    assert_eq!(parse(&m, "mkal-tum"), "-");
+}

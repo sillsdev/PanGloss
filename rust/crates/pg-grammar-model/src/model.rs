@@ -824,9 +824,9 @@ pub struct CompoundingRuleDef {
     pub name: Option<String>,
     pub blockable: bool,
     pub max_apps: u16,
-    /// FieldWorks LT-22721 "Inflect before compounding" (docs/divergences/143): the non-head may carry a non-final inflectional template. Default `false`; a `true` is refused at load until the engine honours it.
+    /// FieldWorks LT-22721 "Inflect before compounding" (docs/divergences/143): the non-head may carry a non-final inflectional template. Default `false`. On, every word of the grammar costs about 1.8x the work steps on sme (first unapplication on every compound split; #934).
     pub inflect_before_compounding: bool,
-    /// "Derive before compounding", our proposal (sillsdev/machine#676; docs/divergences/143): the non-head may carry derivational affixes. Default `false`; refused like `inflect_before_compounding`.
+    /// "Derive before compounding", our proposal (sillsdev/machine#676; docs/divergences/143): the non-head may carry derivational affixes. Default `false`. On, every word of the grammar costs about 5x the work steps on sme (#934).
     pub derive_before_compounding: bool,
     pub head_required_syn_fs: FsId,
     pub non_head_required_syn_fs: FsId,
