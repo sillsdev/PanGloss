@@ -365,6 +365,62 @@ fn sme_like_per_cell_stems_give_one_reading_per_surface() {
     assert!(readings(&morpher, "barpetii") > 0);
 }
 
+/// A head-last rule that states `stated` for its non-head and writes the linking segment `link` between the members.
+fn linking_rule(id: &str, stated: &str, link: &str) -> String {
+    rule(id, true, stated, "", 2).replace(
+        &format!(r#"<CopyFromInput index="{id}n" /><CopyFromInput index="{id}h" />"#),
+        &format!(
+            r#"<CopyFromInput index="{id}n" /><InsertSegments><PhoneticShape>{link}</PhoneticShape></InsertSegments><CopyFromInput index="{id}h" />"#
+        ),
+    )
+}
+
+/// The same root twice (the `wasi-n=wasi-n` shape) under two rules that state different forms: each member answers to the form its own rule states, in analysis and in generation. Rule rA states singular and links with `a`; rB states plural and links with `o`.
+#[test]
+fn the_same_root_twice_gives_each_member_its_own_stated_form() {
+    let xml = grammar_xml(
+        &[linking_rule("rA", sg(), "a"), linking_rule("rB", pl(), "o")],
+        "rA rB",
+    );
+    let grammar = load(&xml).expect("load grammar");
+    let morpher = Morpher::new(&grammar, usize::MAX).with_max_stem_count(3);
+    for word in ["tumatumapet", "tumatimopet", "timotumapet", "timotimopet"] {
+        assert!(
+            readings(&morpher, word) > 0,
+            "{word} is a compound of the right forms"
+        );
+    }
+    for word in ["tumatumopet", "timotimapet"] {
+        assert_eq!(
+            readings(&morpher, word),
+            0,
+            "{word}: a member took the other member's form"
+        );
+    }
+    let entry = |id: &str| {
+        LexEntryId(
+            grammar
+                .entries
+                .iter()
+                .position(|e| e.authored_id == id)
+                .unwrap() as u32,
+        )
+    };
+    let mut generated = morpher.generate_words(
+        entry("ePet"),
+        &[
+            GenMorpheme::NonHead(entry("eTum")),
+            GenMorpheme::NonHead(entry("eTum")),
+        ],
+        FeatureStruct::EMPTY,
+    );
+    generated.sort();
+    assert_eq!(
+        generated,
+        ["timotimopet", "timotumapet", "tumatimopet", "tumatumapet"]
+    );
+}
+
 /// Generation: when the rule states the form it returns one compound; when it states nothing it returns one per compatible stem.
 #[test]
 fn generation_follows_the_stated_form() {

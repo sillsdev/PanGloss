@@ -345,7 +345,9 @@ struct StemNameScope<'a> {
 /// A non-head found by allomorph id takes the first matching member's features (the compound step left them on the member: entry plus rule-stated plus own affixes); a record that is in no non-head (or has no application) falls back to the head rule, which is hc.dll's.
 fn stem_name_scope<'a>(w: &'a Word, m: &MorphRecord) -> StemNameScope<'a> {
     if m.application != 0 && m.application != NO_APPLICATION {
-        if let Some(fs) = nonhead_root_features(w, m.allomorph) {
+        if let Some(fs) = stamped_member_features(w, m.application, m.allomorph)
+            .or_else(|| nonhead_root_features(w, m.allomorph))
+        {
             return StemNameScope { fs, member: true };
         }
     }
@@ -353,6 +355,23 @@ fn stem_name_scope<'a>(w: &'a Word, m: &MorphRecord) -> StemNameScope<'a> {
         fs: &w.syn_fs,
         member: false,
     }
+}
+
+/// The consumed member whose root the compound step stamped with `application` (the same number the final word's root record carries), so one allomorph used by two members reads each member's own features.
+fn stamped_member_features(
+    w: &Word,
+    application: u8,
+    allomorph: AllomorphId,
+) -> Option<&pg_featstruct::FeatureStruct> {
+    w.extras
+        .non_heads()
+        .iter()
+        .find(|nh| {
+            nh.morphs
+                .iter()
+                .any(|r| r.application == application && r.allomorph == allomorph)
+        })
+        .map(|nh| &nh.syn_fs)
 }
 
 fn nonhead_root_features(

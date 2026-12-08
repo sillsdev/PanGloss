@@ -7418,6 +7418,47 @@ fn a_rule_stating_member_features_is_refused_by_the_hc_xml_export() {
         .all(|r| r.code != "compound_member_features_unsupported"));
 }
 
+/// A stated form is the non-head's stem choice only: on a head, or on either side of an exocentric rule, it would become the whole word's features, so it is refused by name.
+#[test]
+fn stated_member_features_on_a_head_or_an_exocentric_rule_are_refused() {
+    let (stated, _) = rule_stating_member_number(true);
+    // Left is the non-head when the head is last; make it the head instead.
+    let mut head_side = stated.clone();
+    if let CompoundRule::Endocentric { head_last, .. } = &mut head_side.morphology.compound_rules[0]
+    {
+        *head_last = false;
+    }
+    let text = compile_project_with(&head_side, CompileOptions::default())
+        .expect_err("a stated head form is refused")
+        .to_string();
+    assert!(
+        text.contains("Stated") && text.contains("the head"),
+        "{text}"
+    );
+
+    let mut exo = stated.clone();
+    let feats = match &exo.morphology.compound_rules[0] {
+        CompoundRule::Endocentric { left, .. } => left.clone(),
+        _ => unreachable!(),
+    };
+    exo.morphology.compound_rules[0] = CompoundRule::Exocentric {
+        guid: "cr-stated".to_string(),
+        name: "Stated".to_string(),
+        disabled: false,
+        left: feats,
+        right: CompoundConstituentRequirement::default(),
+        to: CompoundOutcome::default(),
+    };
+    let text = compile_project_with(&exo, CompileOptions::default())
+        .expect_err("a stated exocentric form is refused")
+        .to_string();
+    assert!(
+        text.contains("Stated") && text.contains("the left member"),
+        "{text}"
+    );
+    assert!(compile_project_with(&stated, CompileOptions::default()).is_ok());
+}
+
 fn compound_keys_for(output: &CompileOutput, rule_guid: &str) -> Vec<String> {
     let prefix = format!("compound_rule:endo#{rule_guid}@");
     output

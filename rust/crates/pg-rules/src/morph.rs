@@ -41,7 +41,7 @@ use crate::shape_graph::{consult, Consult, ShapeGraph};
 use crate::stats::{MRuleStatsCtx, ObjectKind, OverlayPhase};
 use crate::stratum::{FinalTemplateSynthesisPolicy, NonHeadRootFilter, RuleInvocationRole};
 use crate::trace::{FailureReason, TraceHandle, TraceMode, TraceSink};
-use crate::word::{MorphGroup, MorphLayout, MorphRecord, MorphStatus, Word};
+use crate::word::{MorphGroup, MorphLayout, MorphRecord, MorphStatus, Word, NO_APPLICATION};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 pub(crate) mod edge_index;
@@ -4676,6 +4676,7 @@ fn synth_compound_subrule(
     }
 
     let morphs = attribute_morphs(&out, word, Some(nh), None);
+    let member_application = MorphRecord::next_application(&word.morphs);
     let mut w = word.clone();
     w.shape = freeze_out(g, &out);
     w.syn_fs = new_syn.clone();
@@ -4687,6 +4688,12 @@ fn synth_compound_subrule(
         if let Some(member_fs) = unify(g.fs_interner.get(rule.non_head_required_syn_fs), &nh.syn_fs)
         {
             slot.syn_fs = member_fs;
+            // The final word's record for this member's root carries `member_application`; stamping the consumed member's own root with it lets the validity check tell two members of one allomorph apart.
+            if member_application != NO_APPLICATION {
+                for r in slot.morphs.iter_mut().filter(|r| r.application == 0) {
+                    r.application = member_application;
+                }
+            }
         }
     }
     w.mpr = g.mpr_add_output(

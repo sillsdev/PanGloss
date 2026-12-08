@@ -158,6 +158,20 @@ pub(crate) fn refuse_before_compounding(rule: &CompoundingRuleDef) -> Result<(),
     )))
 }
 
+/// A stated form is the non-head's stem choice only. On a head, or on either side of an exocentric rule (each side is the head in one half), it would become the whole word's features, so it is refused by name (divergence 142, #939).
+fn refuse_stated_features(
+    rule_name: &str,
+    side_name: &str,
+    side: &CompoundConstituentRequirement,
+) -> Result<(), GrammarError> {
+    if side.features.is_none() {
+        return Ok(());
+    }
+    Err(GrammarError::Semantic(format!(
+        "compound rule '{rule_name}' states inflection features for {side_name}; only the non-head of an endocentric rule may state a form, because on a head they would become the word's features (#939, divergence 142)"
+    )))
+}
+
 fn head_nonhead_patterns(ctx: &Ctx) -> (Vec<Pattern>, Vec<Pattern>) {
     (
         vec![Pattern {
@@ -264,6 +278,7 @@ fn build_endo(
     } else {
         (left, right, roles::LEFT, roles::RIGHT)
     };
+    refuse_stated_features(name, "the head", head_side)?;
     let Some(head_required_syn_fs) =
         side_required_fs(rule_guid, name, head_role, head_side, ctx, acc)
     else {
@@ -356,6 +371,8 @@ fn build_exo(
     ctx: &Ctx,
     acc: &mut Acc,
 ) -> Result<Vec<MRuleId>, GrammarError> {
+    refuse_stated_features(name, "the left member", left)?;
+    refuse_stated_features(name, "the right member", right)?;
     let Some(left_fs) = side_required_fs(rule_guid, name, roles::LEFT, left, ctx, acc) else {
         return Ok(Vec::new());
     };
