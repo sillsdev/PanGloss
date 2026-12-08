@@ -1,6 +1,6 @@
 //! Compound rules: authored, or — when the snapshot declares none and `NoDefaultCompounding` is not set — the two synthesized `DefaultCompoundingRules` defaults.
 
-use pg_snapshot::morphology::{CompoundConstituentRequirement, CompoundOutcome, CompoundRule};
+use pg_snapshot::morphology::{CompoundConstituentRequirement, CompoundRule, CompoundSide};
 use pg_snapshot::{FwClass, InventoryKey, InventoryKind, IssueClass, Snapshot, SourceRef};
 
 use crate::model::{
@@ -51,39 +51,16 @@ pub(crate) fn build(
             .find(|m| m.compound_rule == rule.guid())
             .map(|m| m.max_applications as u16)
             .unwrap_or(1);
-        match rule {
-            CompoundRule::Endocentric {
-                name,
-                head_last,
-                left,
-                right,
-                overriding,
-                ..
-            } => {
-                if let Some(id) = build_endo(
-                    rule.guid(),
-                    name,
-                    *head_last,
-                    left,
-                    right,
-                    overriding,
-                    max_apps,
-                    ctx,
-                    acc,
-                )? {
+        match rule.head_side() {
+            Some(head_side) => {
+                if let Some(id) = build_endo(rule, head_side, max_apps, ctx, acc)? {
                     apply_before_compounding(snapshot, rule.guid(), &[id], acc)?;
                     morphology_mrules.push(id);
                     ctx.represent_via(LineageTarget::MRule(id.0), key);
                 }
             }
-            CompoundRule::Exocentric {
-                name,
-                left,
-                right,
-                to,
-                ..
-            } => {
-                let ids = build_exo(rule.guid(), name, left, right, to, max_apps, ctx, acc)?;
+            None => {
+                let ids = build_exo(rule, max_apps, ctx, acc)?;
                 if ids.is_empty() {
                     // `build_exo` records the issue at the failed requirement.
                 } else {
@@ -272,22 +249,21 @@ fn plus_join(head_first: bool, ctx: &Ctx) -> Result<Vec<OutputAction>, GrammarEr
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_endo(
-    rule_guid: &str,
-    name: &str,
-    head_last: bool,
-    left: &CompoundConstituentRequirement,
-    right: &CompoundConstituentRequirement,
-    overriding: &CompoundOutcome,
+    rule: &CompoundRule,
+    head: CompoundSide,
     max_apps: u16,
     ctx: &Ctx,
     acc: &mut Acc,
 ) -> Result<Option<MRuleId>, GrammarError> {
-    let (head_side, non_head_side, head_role, non_head_role) = if head_last {
-        (right, left, roles::RIGHT, roles::LEFT)
+    let (rule_guid, name, overriding) = (rule.guid(), rule.name(), rule.outcome());
+    let head_last = head == CompoundSide::Right;
+    let head_side = rule.requirement(head);
+    let non_head_side = rule.requirement(head.other());
+    let (head_role, non_head_role) = if head_last {
+        (roles::RIGHT, roles::LEFT)
     } else {
-        (left, right, roles::LEFT, roles::RIGHT)
+        (roles::LEFT, roles::RIGHT)
     };
     let head_side = &without_stated_features(ctx, rule_guid, name, "the head", head_side);
     let Some(head_required_syn_fs) =
@@ -371,17 +347,15 @@ fn build_endo(
 }
 
 /// Produces *two* rules, one per output-head order, since an exocentric compound's morphosyntax is stipulated rather than inherited.
-#[allow(clippy::too_many_arguments)]
 fn build_exo(
-    rule_guid: &str,
-    name: &str,
-    left: &CompoundConstituentRequirement,
-    right: &CompoundConstituentRequirement,
-    to: &CompoundOutcome,
+    rule: &CompoundRule,
     max_apps: u16,
     ctx: &Ctx,
     acc: &mut Acc,
 ) -> Result<Vec<MRuleId>, GrammarError> {
+    let (rule_guid, name, to) = (rule.guid(), rule.name(), rule.outcome());
+    let left = rule.requirement(CompoundSide::Left);
+    let right = rule.requirement(CompoundSide::Right);
     let left = &without_stated_features(ctx, rule_guid, name, "the left member", left);
     let right = &without_stated_features(ctx, rule_guid, name, "the right member", right);
     let Some(left_fs) = side_required_fs(rule_guid, name, roles::LEFT, left, ctx, acc) else {

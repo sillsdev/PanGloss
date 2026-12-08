@@ -8,8 +8,7 @@ use pg_grammar::compile::{
 use pg_snapshot::feature::{FeatureStructure, FeatureValueKind};
 use pg_snapshot::lexicon::{EntryRef, Msa, RuleMapping};
 use pg_snapshot::morphology::{
-    AdhocProhibition, AffixTemplate, CompoundConstituentRequirement, CompoundOutcome, CompoundRule,
-    InflectionClass,
+    AdhocProhibition, AffixTemplate, CompoundRole, CompoundSide, InflectionClass,
 };
 use pg_snapshot::phonology::{NaturalClass, PhonContext, PhonologicalRule, RewriteRhs};
 use pg_snapshot::{canonical_guid, InventoryKey, InventoryKind, LoadDecision, Snapshot};
@@ -977,80 +976,30 @@ impl Writer<'_, '_> {
         for rule in &snapshot.morphology.compound_rules {
             let guid = rule.guid();
             let owner = InventoryKey::object(InventoryKind::CompoundRule, guid);
-            let (left, right, outcome) = match rule {
-                CompoundRule::Endocentric {
-                    left,
-                    right,
-                    overriding,
-                    ..
-                } => (left, right, overriding),
-                CompoundRule::Exocentric {
-                    left, right, to, ..
-                } => (left, right, to),
-            };
-            self.constituent(&owner, guid, left, "left_category", "left_exception")?;
-            self.constituent(&owner, guid, right, "right_category", "right_exception")?;
-            self.outcome(&owner, guid, outcome)?;
-        }
-        Ok(())
-    }
-
-    fn constituent(
-        &mut self,
-        owner: &InventoryKey,
-        rule: &str,
-        requirement: &CompoundConstituentRequirement,
-        category_role: &'static str,
-        exception_role: &'static str,
-    ) -> Result<(), FactsError> {
-        if let Some(category) = &requirement.part_of_speech {
-            self.owned(
-                owner,
-                "category",
-                category,
-                "compoundRule",
-                rule,
-                category_role,
-            )?;
-        }
-        for feature in &requirement.exception_features {
-            self.owned(
-                owner,
-                "exceptionFeature",
-                feature,
-                "compoundRule",
-                rule,
-                exception_role,
-            )?;
-        }
-        Ok(())
-    }
-
-    fn outcome(
-        &mut self,
-        owner: &InventoryKey,
-        rule: &str,
-        outcome: &CompoundOutcome,
-    ) -> Result<(), FactsError> {
-        if let Some(category) = &outcome.part_of_speech {
-            self.owned(
-                owner,
-                "category",
-                category,
-                "compoundRule",
-                rule,
-                "outcome_category",
-            )?;
-        }
-        if let Some(class) = &outcome.inflection_class {
-            self.owned(
-                owner,
-                "inflectionClass",
-                class,
-                "compoundRule",
-                rule,
-                "outcome_class",
-            )?;
+            for (role, target) in rule.references() {
+                let (target_kind, role) = match role {
+                    CompoundRole::Category(CompoundSide::Left) => ("category", "left_category"),
+                    CompoundRole::Category(CompoundSide::Right) => ("category", "right_category"),
+                    CompoundRole::ExceptionFeature(CompoundSide::Left) => {
+                        ("exceptionFeature", "left_exception")
+                    }
+                    CompoundRole::ExceptionFeature(CompoundSide::Right) => {
+                        ("exceptionFeature", "right_exception")
+                    }
+                    CompoundRole::OutcomeCategory => ("category", "outcome_category"),
+                    CompoundRole::OutcomeClass => ("inflectionClass", "outcome_class"),
+                };
+                self.owned(&owner, target_kind, target, "compoundRule", guid, role)?;
+            }
+            for (side, structure) in rule.member_features() {
+                // Only a non-head's stated form reaches the engine; elsewhere it is read and dropped with a warning.
+                let fixed = (!rule.uses_member_features(side)).then_some("ignored");
+                let role = match side {
+                    CompoundSide::Left => "left_required_features",
+                    CompoundSide::Right => "right_required_features",
+                };
+                self.features(&owner, "compoundRule", guid, role, structure, fixed)?;
+            }
         }
         Ok(())
     }

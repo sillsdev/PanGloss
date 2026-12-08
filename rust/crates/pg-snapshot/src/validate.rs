@@ -34,7 +34,7 @@ use std::collections::HashSet;
 use crate::common::Guid;
 use crate::feature::{FeatureStructure, FeatureSystem, FeatureValueKind};
 use crate::lexicon::Msa;
-use crate::morphology::{InflectionClass, PartOfSpeech};
+use crate::morphology::{CompoundSide, InflectionClass, PartOfSpeech};
 use crate::phonology::PhonContext;
 use crate::{FwClass, FwObjectRef};
 use crate::{ImportWarningCode, Snapshot, Warning};
@@ -753,38 +753,31 @@ pub fn validate(snap: &Snapshot) -> Vec<Warning> {
 
     for rule in &snap.morphology.compound_rules {
         let ctx = format!("compound rule {:?}", rule.guid());
-        let rule_owner = match rule {
-            crate::morphology::CompoundRule::Endocentric { name, .. }
-            | crate::morphology::CompoundRule::Exocentric { name, .. } => {
-                owner_subject(FwClass::MoCompoundRule, rule.guid(), Some(name))
-            }
-        };
-        match rule {
-            crate::morphology::CompoundRule::Endocentric {
-                left,
-                right,
-                overriding,
-                ..
-            } => {
-                check_compound_side(left, &reg, &ctx, &rule_owner, "LeftMsaOA", &mut warnings);
-                check_compound_side(right, &reg, &ctx, &rule_owner, "RightMsaOA", &mut warnings);
-                check_compound_outcome(
-                    overriding,
-                    &reg,
-                    &ctx,
-                    &rule_owner,
-                    "OverridingMsaOA",
-                    &mut warnings,
-                );
-            }
-            crate::morphology::CompoundRule::Exocentric {
-                left, right, to, ..
-            } => {
-                check_compound_side(left, &reg, &ctx, &rule_owner, "LeftMsaOA", &mut warnings);
-                check_compound_side(right, &reg, &ctx, &rule_owner, "RightMsaOA", &mut warnings);
-                check_compound_outcome(to, &reg, &ctx, &rule_owner, "ToMsaOA", &mut warnings);
-            }
-        }
+        let rule_owner = owner_subject(FwClass::MoCompoundRule, rule.guid(), Some(rule.name()));
+        check_compound_side(
+            rule.requirement(CompoundSide::Left),
+            &reg,
+            &ctx,
+            &rule_owner,
+            "LeftMsaOA",
+            &mut warnings,
+        );
+        check_compound_side(
+            rule.requirement(CompoundSide::Right),
+            &reg,
+            &ctx,
+            &rule_owner,
+            "RightMsaOA",
+            &mut warnings,
+        );
+        check_compound_outcome(
+            rule.outcome(),
+            &reg,
+            &ctx,
+            &rule_owner,
+            rule.outcome_field(),
+            &mut warnings,
+        );
     }
 
     for adhoc in &snap.morphology.adhoc_prohibitions {

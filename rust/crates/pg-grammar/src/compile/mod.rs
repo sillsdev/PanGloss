@@ -85,9 +85,8 @@ pub use environment::{
 };
 use gates::GateOutcomes;
 pub use gates::{AllomorphGateEffect, AllomorphGateKind, AllomorphGateOutcome};
-pub use hc_xml_export::{
-    export_hc_xml, HcXmlExportError, HcXmlRefusal, REFUSAL_CODES as HC_XML_REFUSAL_CODES,
-};
+pub use hc_xml_export::export_hc_xml;
+pub use hc_xml_export::refusal::{HcXmlExportError, HcXmlRefusal, HC_XML_REFUSAL_CODES};
 use inventory::{Lineage, LineageTarget};
 pub use issues::{CompileOutput, CompiledAllomorphOrder, CompiledMapping};
 use issues::{ConversionError, SubstrateReport};

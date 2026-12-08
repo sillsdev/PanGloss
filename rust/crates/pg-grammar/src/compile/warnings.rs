@@ -886,10 +886,7 @@ fn name_for_source(snapshot: &Snapshot, source: &pg_snapshot::SourceRef) -> Opti
             .compound_rules
             .iter()
             .find(|rule| rule.guid() == source.id)
-            .map(|rule| match rule {
-                pg_snapshot::morphology::CompoundRule::Endocentric { name, .. }
-                | pg_snapshot::morphology::CompoundRule::Exocentric { name, .. } => name.clone(),
-            }),
+            .map(|rule| rule.name().to_string()),
         _ => None,
     }
 }

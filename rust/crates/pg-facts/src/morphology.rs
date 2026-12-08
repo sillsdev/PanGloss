@@ -1,6 +1,6 @@
 use pg_snapshot::lexicon::{LexEntry, Msa};
 use pg_snapshot::morphology::{
-    CompoundConstituentRequirement, CompoundOutcome, CompoundRule, PartOfSpeech,
+    CompoundConstituentRequirement, CompoundOutcome, CompoundRule, CompoundSide, PartOfSpeech,
 };
 use pg_snapshot::{
     canonical_guid, InventoryIdentity, InventoryKind, LoadDecision, LoadDisposition,
@@ -367,43 +367,22 @@ fn insert_compound_rules(tx: &Transaction<'_>, snapshot: &Snapshot) -> Result<()
     for rule in &snapshot.morphology.compound_rules {
         let guid = checked_guid(rule.guid(), "compoundRule.guid")?;
         let limit = max_applications.get(&guid).copied();
-        match rule {
-            CompoundRule::Endocentric {
-                name,
-                disabled,
-                head_last,
-                left,
-                right,
-                overriding,
-                ..
-            } => {
-                insert_compound_rule(
-                    tx,
-                    &guid,
-                    "endocentric",
-                    name,
-                    *disabled,
-                    Some(*head_last),
-                    limit,
-                )?;
-                insert_compound_side(tx, &guid, "left", left)?;
-                insert_compound_side(tx, &guid, "right", right)?;
-                insert_compound_outcome(tx, &guid, overriding)?;
-            }
-            CompoundRule::Exocentric {
-                name,
-                disabled,
-                left,
-                right,
-                to,
-                ..
-            } => {
-                insert_compound_rule(tx, &guid, "exocentric", name, *disabled, None, limit)?;
-                insert_compound_side(tx, &guid, "left", left)?;
-                insert_compound_side(tx, &guid, "right", right)?;
-                insert_compound_outcome(tx, &guid, to)?;
-            }
-        }
+        let kind = match rule {
+            CompoundRule::Endocentric { .. } => "endocentric",
+            CompoundRule::Exocentric { .. } => "exocentric",
+        };
+        insert_compound_rule(
+            tx,
+            &guid,
+            kind,
+            rule.name(),
+            rule.disabled(),
+            rule.head_side().map(|side| side == CompoundSide::Right),
+            limit,
+        )?;
+        insert_compound_side(tx, &guid, "left", rule.requirement(CompoundSide::Left))?;
+        insert_compound_side(tx, &guid, "right", rule.requirement(CompoundSide::Right))?;
+        insert_compound_outcome(tx, &guid, rule.outcome())?;
     }
     Ok(())
 }

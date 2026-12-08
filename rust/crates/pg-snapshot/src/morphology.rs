@@ -9,6 +9,9 @@
 //! `MoCompoundRule`/`MoEndoCompound`/`MoExoCompound` (~3073-3281), `MoAdhocProhib`/
 //! `MoAlloAdhocProhib`/`MoMorphAdhocProhib` (~2964-2582), `LexEntryInflType` (~5176).
 
+mod compound;
+pub use compound::{CompoundRole, CompoundSide};
+
 use serde::{Deserialize, Serialize};
 
 use crate::common::Guid;
@@ -287,21 +290,6 @@ pub enum CompoundRule {
         /// ← `MoExoCompound.ToMsaOA`.
         to: CompoundOutcome,
     },
-}
-
-impl CompoundRule {
-    pub fn guid(&self) -> &str {
-        match self {
-            CompoundRule::Endocentric { guid, .. } | CompoundRule::Exocentric { guid, .. } => guid,
-        }
-    }
-
-    pub fn disabled(&self) -> bool {
-        match self {
-            CompoundRule::Endocentric { disabled, .. }
-            | CompoundRule::Exocentric { disabled, .. } => *disabled,
-        }
-    }
 }
 
 /// How close together two co-occurrence-prohibited items must be for the prohibition to fire.

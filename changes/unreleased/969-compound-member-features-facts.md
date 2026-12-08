@@ -1,0 +1,1 @@
+- Grammar facts list the feature GUIDs a compound rule states for its members as `required_features` references and `left_features` / `right_features` feature structures; only a non-head's are `applied`, a head's and an exocentric side's are `ignored` (#969)
