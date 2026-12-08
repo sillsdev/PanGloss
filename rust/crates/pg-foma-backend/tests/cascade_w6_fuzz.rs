@@ -304,7 +304,14 @@ fn a_tight_foma_budget_refuses_the_build_by_naming_the_rule_and_never_returns_fe
         if !check_all(grammar, generated.supplied_roots).is_empty() || rewrite_count(grammar) == 0 {
             continue;
         }
-        for units in [0u64, 1, 50, 5_000, u64::MAX] {
+        for units in [
+            0u64,
+            1,
+            50,
+            5_000,
+            pg_foma::cascade_intersect::FOMA_BUILD_UNITS,
+            u64::MAX,
+        ] {
             let mut meter = BuildMeter::default_limits();
             match build_cascade_within(grammar, generated.supplied_roots, &mut meter, units) {
                 Ok((_, a)) => {
@@ -317,7 +324,10 @@ fn a_tight_foma_budget_refuses_the_build_by_naming_the_rule_and_never_returns_fe
                 }
                 Err(BuildError::Budget(b)) => {
                     refused += 1;
-                    assert!(b.what.contains("phonology rule pr"), "seed {seed}: {b:?}");
+                    assert!(
+                        b.what.starts_with("foma phase of phonology rule pr"),
+                        "seed {seed}: {b:?}"
+                    );
                 }
                 Err(other) => panic!("seed {seed} units {units}: {}", other.text()),
             }
@@ -2078,4 +2088,25 @@ fn simul_overlap_a_gated_subrule_beside_an_ungated_one_matches_hc() {
     for subs in [[gated, free], [free, gated]] {
         assert!(xagree(xrule(Some("ncT"), &subs), &roots, 5) >= 3);
     }
+}
+
+#[test]
+fn build_cascade_limits_the_foma_phase_to_the_named_budget() {
+    let mut checked = 0;
+    for seed in 0..40u64 {
+        let generated = cascade_fuzz::gen::generate(&cascade_fuzz::gen::Plan::for_seed(seed));
+        let grammar: &'static Grammar = Box::leak(Box::new(hc::load(&generated).unwrap()));
+        if !check_all(grammar, generated.supplied_roots).is_empty() || rewrite_count(grammar) == 0 {
+            continue;
+        }
+        let mut meter = BuildMeter::default_limits();
+        let (_, acct) = build_cascade(grammar, generated.supplied_roots, &mut meter)
+            .unwrap_or_else(|e| panic!("seed {seed}: {}", e.text()));
+        assert_eq!(
+            acct.foma_budget,
+            pg_foma::cascade_intersect::FOMA_BUILD_UNITS
+        );
+        checked += 1;
+    }
+    assert!(checked > 0, "no grammar with rewrite rules was built");
 }

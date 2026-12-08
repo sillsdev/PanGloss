@@ -209,7 +209,7 @@ pub fn compile_nets(g: &Grammar, units: u64) -> Result<Option<PhonNets>, BuildEr
             .ok()
             .and_then(|p| list.get(p.rules.len()))
             .map_or_else(names, |(_, _, r)| r.xml_id.clone());
-        return Err(budget_error(format!("phonology rule {cut}")));
+        return Err(budget_error(format!("foma phase of phonology rule {cut}")));
     }
     let parts = built.map_err(|e| lowering_refusal(&e))?;
     if parts.rules.len() != list.len() {
@@ -221,7 +221,7 @@ pub fn compile_nets(g: &Grammar, units: u64) -> Result<Option<PhonNets>, BuildEr
         )));
     }
     let private = parts.private_rows(g);
-    // A separate meter: a rule whose site net does not fit keeps its wide layer.
+    // A separate meter, so the whole phase may spend up to twice `units`: a rule whose site net does not fit keeps its wide layer.
     let site_meter = Meter::within(units);
     let sites = list
         .iter()
