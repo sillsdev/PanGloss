@@ -5,6 +5,14 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.22
+
+Released 2026-12-08.
+
+- `serve` reports the project's vernacular and analysis writing systems on its `ready` line (optional `writingSystems`: tag, direction, default font, `default` on the first of each), read from the project's current writing systems and their LDML; `schemaVersion` stays 4 (#898)
+- `serve` and the C ABI answer a `segment` op: `isWordForming` and `joinsWords` per writing system, and the words of a decoded text with UTF-16 ranges mapped back to raw text through an offset map; apostrophes and zero-width joiners between letters stay in a word (Motif ADR 0026) (#913)
+- Grammar facts list the feature GUIDs a compound rule states for its members as `required_features` references and `left_features` / `right_features` feature structures; only a non-head's are `applied`, a head's and an exocentric side's are `ignored` (#969)
+
 ## 0.39.21
 
 Released 2026-12-08.
