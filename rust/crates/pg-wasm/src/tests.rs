@@ -149,7 +149,12 @@ fn wide_mpr_browser_payload_round_trips_supplied_generation() {
             expected_revision: None,
         })
         .unwrap();
-    let parsed = host.session.check_word("palasaaaaaai");
+    let parsed = host.session.check_word(
+        "palasaaaaaai",
+        &pg_service::CallCtx {
+            cancel: &pg_service::CancelToken::new(),
+        },
+    );
     let analysis = parsed
         .structured
         .iter()

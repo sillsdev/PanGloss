@@ -277,7 +277,9 @@ pub(crate) fn run(
             timing: None,
         });
     }
-    let budget = session.parse_morpher().bounded_word_budget(&bounds.run_bounds());
+    let budget = session
+        .parse_morpher()
+        .bounded_word_budget(&bounds.run_bounds());
     let render_err = |e: String| ErrorBody::new(ErrorCode::RenderFailed, e);
     let word = request.word.as_str();
     let rule_costs = request.rule_costs.top();

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use pg_lexicon::{AddRequest, EntryAuthority, EntryId, ImportRequest, SetGlossLanguageRequest};
 use pg_parse::{AnalysisProvenance, EngineConfig, StopReasons};
-use pg_service::{OfficialOutcome, Session, Status};
+use pg_service::{CallCtx, CancelToken, OfficialOutcome, Session, Status, WordVerdict};
 
 const TOY_XML: &str = include_str!("../../../tools/fixtures/supplied-lexicon-host-smoke.xml");
 
@@ -48,6 +48,15 @@ fn open() -> Session {
     open_with(TOY_XML, EngineConfig::cli())
 }
 
+fn check(session: &Session, word: &str) -> Arc<WordVerdict> {
+    session.check_word(
+        word,
+        &CallCtx {
+            cancel: &CancelToken::new(),
+        },
+    )
+}
+
 fn add(session: &Session, stem: &str) {
     let lexicon = session.lexicon().unwrap();
     let signature = lexicon.catalog().signatures()[0].id.clone();
@@ -75,11 +84,11 @@ fn official(session: &Session, word: &str) -> OfficialOutcome {
 #[test]
 fn a_root_added_to_the_session_changes_the_verdict_and_nothing_else_does() {
     let session = open();
-    let before = session.check_word("lumi");
+    let before = check(&session, "lumi");
     assert_eq!(before.status, Status::Misspelled);
     assert!(before.structured.is_empty());
     add(&session, "lumi");
-    let after = session.check_word("lumi");
+    let after = check(&session, "lumi");
     assert_eq!(after.status, Status::Accepted);
     assert!(after
         .structured
@@ -91,9 +100,9 @@ fn a_root_added_to_the_session_changes_the_verdict_and_nothing_else_does() {
 #[test]
 fn the_verdict_is_cached_per_revision_and_exact_spelling() {
     let session = open();
-    let first = session.check_word("milu");
-    assert!(Arc::ptr_eq(&first, &session.check_word("milu")));
-    assert!(!Arc::ptr_eq(&first, &session.check_word("Milu")));
+    let first = check(&session, "milu");
+    assert!(Arc::ptr_eq(&first, &check(&session, "milu")));
+    assert!(!Arc::ptr_eq(&first, &check(&session, "Milu")));
     session
         .lexicon()
         .unwrap()
@@ -102,7 +111,7 @@ fn the_verdict_is_cached_per_revision_and_exact_spelling() {
             expected_revision: None,
         })
         .unwrap();
-    let second = session.check_word("milu");
+    let second = check(&session, "milu");
     assert!(!Arc::ptr_eq(&first, &second));
     assert_ne!(first.revision, second.revision);
     assert_eq!(first.structured, second.structured);
@@ -175,7 +184,7 @@ fn the_verdict_never_guesses_even_where_the_grammar_could() {
         EngineConfig::cli(),
     ] {
         let session = open_with(GUESS_PATTERN_XML, config);
-        let verdict = session.check_word("gag");
+        let verdict = check(&session, "gag");
         assert_eq!(verdict.status, Status::Misspelled, "{config:?}");
         assert!(verdict.structured.is_empty() && !verdict.guessed);
     }
@@ -229,11 +238,11 @@ fn a_stopped_confirmation_surfaces_its_own_reason_and_is_incomplete() {
 #[test]
 fn a_small_work_cap_makes_the_verdict_incomplete_and_none_makes_it_accepted() {
     let small = open_with(TOY_XML, EngineConfig::cli().with_work_cap(1));
-    let capped = small.check_word("milusi");
+    let capped = check(&small, "milusi");
     assert!(capped.capped);
     assert_eq!(capped.status, Status::Incomplete);
     let roomy = open_with(TOY_XML, EngineConfig::without_limits());
-    let verdict = roomy.check_word("milusi");
+    let verdict = check(&roomy, "milusi");
     assert!(!verdict.capped);
     assert_eq!(verdict.status, Status::Accepted);
 }
@@ -276,18 +285,18 @@ fn a_word_stopped_by_its_deadline_is_recomputed_not_cached() {
         TOY_XML,
         EngineConfig::cli().with_word_timeout(Some(std::time::Duration::ZERO)),
     );
-    let first = session.check_word("milusi");
+    let first = check(&session, "milusi");
     assert!(first.timed_out, "a zero deadline stops the search");
     assert_eq!(first.status, Status::Incomplete);
-    assert!(!Arc::ptr_eq(&first, &session.check_word("milusi")));
+    assert!(!Arc::ptr_eq(&first, &check(&session, "milusi")));
 }
 
 #[test]
 fn a_work_cap_stop_is_deterministic_so_it_is_cached() {
     let session = open_with(TOY_XML, EngineConfig::cli().with_work_cap(1));
-    let first = session.check_word("milusi");
+    let first = check(&session, "milusi");
     assert!(first.capped && !first.timed_out);
-    assert!(Arc::ptr_eq(&first, &session.check_word("milusi")));
+    assert!(Arc::ptr_eq(&first, &check(&session, "milusi")));
 }
 
 #[test]
@@ -311,7 +320,7 @@ fn an_override_imported_through_the_lexicon_hides_the_official_root_and_keeps_it
         .unwrap();
     for outcome in [
         session.check_word_proposed("milu", official(&session, "milu")),
-        (*session.check_word("milu")).clone(),
+        (*check(&session, "milu")).clone(),
     ] {
         assert!(!outcome
             .structured
@@ -319,4 +328,18 @@ fn an_override_imported_through_the_lexicon_hides_the_official_root_and_keeps_it
             .any(|a| matches!(a.provenance, AnalysisProvenance::Grammar)));
         assert!(outcome.structured.iter().any(|a| matches!(a.provenance, AnalysisProvenance::SuppliedOverride { ref overridden_grammar_entry_id, .. } if overridden_grammar_entry_id == official_id)));
     }
+}
+
+#[test]
+fn a_cancelled_word_is_incomplete_and_never_cached() {
+    let session = open();
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let stopped = session.check_word("milusi", &CallCtx { cancel: &cancel });
+    assert!(stopped.cancelled);
+    assert_eq!(stopped.status, Status::Incomplete);
+    let after = check(&session, "milusi");
+    assert!(!after.cancelled);
+    assert_eq!(after.status, Status::Accepted);
+    assert!(Arc::ptr_eq(&after, &check(&session, "milusi")));
 }

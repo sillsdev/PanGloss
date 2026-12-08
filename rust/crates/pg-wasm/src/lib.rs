@@ -10,7 +10,7 @@ use pg_grammar::model::{Grammar, MorphRuleDef};
 use pg_parse::EngineConfig;
 use pg_parse::WordAnalysis;
 use pg_realize::{gloss_bundle, leipzig, to_ir, RealizeMap, Realizer, TableRealizer};
-use pg_service::{Session, WordVerdict};
+use pg_service::{CallCtx, CancelToken, Session, WordVerdict};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 use web_time::Instant;
@@ -231,7 +231,12 @@ impl PanGlossGrammar {
                 },
                 Piece::Word(word) => {
                     let start = Instant::now();
-                    let verdict = self.session.check_word(word);
+                    let verdict = self.session.check_word(
+                        word,
+                        &CallCtx {
+                            cancel: &CancelToken::new(),
+                        },
+                    );
                     let check_ms = start.elapsed().as_secs_f64() * 1000.0;
                     let glosses = glosses_of(
                         self.session.grammar(),
@@ -387,7 +392,12 @@ impl PanGlossGrammar {
     /// The session's verdict on one word, as `analyzeText` reports it for a word token, without the glosses.
     #[wasm_bindgen(js_name = analyzeWord)]
     pub fn analyze_word(&self, word: &str) -> Result<JsValue, JsValue> {
-        to_js(&WordVerdict::clone(&self.session.check_word(word)))
+        to_js(&WordVerdict::clone(&self.session.check_word(
+            word,
+            &CallCtx {
+                cancel: &CancelToken::new(),
+            },
+        )))
     }
 }
 

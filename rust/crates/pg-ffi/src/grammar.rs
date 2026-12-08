@@ -13,7 +13,7 @@ use pg_grammar::model::Grammar;
 use pg_parse::EngineConfig;
 #[cfg(feature = "old-fst")]
 use pg_parse::Morpher;
-use pg_service::{Session, WordVerdict};
+use pg_service::{CallCtx, CancelToken, Session, WordVerdict};
 use std::sync::Arc;
 #[cfg(feature = "old-fst")]
 use std::sync::Mutex;
@@ -123,7 +123,12 @@ impl GrammarHandle {
     /// The session's verdict on `word`; with a proposer in front of the parser, the proposer answers for the grammar's own roots.
     #[cfg(not(feature = "old-fst"))]
     pub(crate) fn analyze_word(&self, word: &str) -> Arc<WordVerdict> {
-        self.session.check_word(word)
+        self.session.check_word(
+            word,
+            &CallCtx {
+                cancel: &CancelToken::new(),
+            },
+        )
     }
 
     #[cfg(feature = "old-fst")]
@@ -144,7 +149,12 @@ impl GrammarHandle {
                 *backend = OfficialBackend::MorpherFallback { diagnostic };
                 drop(backend);
                 // The session's own parser answers for the grammar's roots when no proposer is available.
-                return self.session.check_word(word);
+                return self.session.check_word(
+                    word,
+                    &CallCtx {
+                        cancel: &CancelToken::new(),
+                    },
+                );
             }
         };
         let attempted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

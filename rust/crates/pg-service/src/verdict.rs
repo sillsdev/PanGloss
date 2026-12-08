@@ -13,7 +13,7 @@ use pg_lexicon::Revision;
 use pg_parse::{AnalysisProvenance, ParseOptions, StopReasons, WordAnalysis};
 use serde::Serialize;
 
-use crate::Session;
+use crate::{Bounds, CallCtx, Session};
 
 /// What a check concludes. The vocabulary is the resident `check` op's (#911): a word verdict produces `accepted`,
 /// `misspelled` and `incomplete`; the others describe a span or a text, and are the vocabulary's, not this module's.
@@ -49,6 +49,9 @@ pub struct WordVerdict {
     pub word_mem_capped: bool,
     pub invalid_shape: bool,
     pub timed_out: bool,
+    /// A cancel stopped the search; the verdict is incomplete and is never cached.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cancelled: bool,
     /// True when an analysis carries the guess mark; the check never asks the parser to guess, so it is false.
     pub guessed: bool,
     pub candidates_generated: usize,
@@ -123,8 +126,8 @@ impl VerdictCache {
 
 impl Session {
     /// The verdict on `word`, exact as written (the engine is case-exact and writing-system aware), computed once per
-    /// lexicon revision. A word that stopped on its deadline is recomputed each time, since the clock decided it.
-    pub fn check_word(&self, word: &str) -> Arc<WordVerdict> {
+    /// lexicon revision under the call's cancel. A word that stopped on its deadline or a cancel is recomputed each time.
+    pub fn check_word(&self, word: &str, ctx: &CallCtx) -> Arc<WordVerdict> {
         let (revision, morpher, overridden) = self.parse_view();
         let key = VerdictKey {
             grammar_id: self.grammar_id().to_string(),
@@ -140,9 +143,16 @@ impl Session {
             return Arc::clone(hit);
         }
         drop(cache);
-        let normal = morpher.parse_word_opts(word, &ParseOptions::default());
-        let verdict = Arc::new(self.union(normal, None, &overridden, key.revision.clone()));
-        if !verdict.timed_out {
+        let budget = morpher.bounded_word_budget(&Bounds::unbounded(ctx.cancel).run_bounds());
+        let normal =
+            morpher.parse_word_in_budget(word, &ParseOptions::default(), None, None, &budget);
+        let mut verdict = self.union(normal, None, &overridden, key.revision.clone());
+        if budget.cancelled() {
+            verdict.cancelled = true;
+            verdict.status = Status::Incomplete;
+        }
+        let verdict = Arc::new(verdict);
+        if !verdict.timed_out && !verdict.cancelled {
             self.verdicts
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -213,6 +223,7 @@ impl Session {
             word_mem_capped,
             invalid_shape,
             timed_out,
+            cancelled: false,
             candidates_generated,
             revision,
         }
@@ -252,7 +263,8 @@ fn push_unique(
 
 impl WordChecker for Session {
     fn check(&self, word: &str) -> WordCheck {
-        let verdict = self.check_word(word);
+        let cancel = crate::CancelToken::new();
+        let verdict = self.check_word(word, &CallCtx { cancel: &cancel });
         WordCheck {
             status: match verdict.status {
                 Status::Accepted => CheckStatus::Valid,
