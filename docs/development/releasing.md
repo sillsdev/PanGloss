@@ -58,7 +58,7 @@ locked metadata validation, and the changelog has the version section. The workf
 | `pangloss-win-x64.exe` (and the legacy copy `pangloss.exe`) | `x86_64-pc-windows-msvc` | `windows-latest` |
 | `pangloss-linux-x64` | `x86_64-unknown-linux-gnu` | `ubuntu-22.04` |
 | `pangloss-linux-arm64` | `aarch64-unknown-linux-gnu` | `ubuntu-22.04-arm` |
-| `pangloss-osx-arm64` | `aarch64-apple-darwin` | `macos-14` |
+| `pangloss-osx-arm64` | `aarch64-apple-darwin` | `macos-15` |
 | `pangloss-osx-x64` | `x86_64-apple-darwin` | `macos-15-intel` |
 
 `THIRD_PARTY_NOTICES.md` ships beside them. All runners are free for this public repository; the arm64 Linux

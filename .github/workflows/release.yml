@@ -244,7 +244,7 @@ jobs:
             binary: pangloss
             asset: pangloss-linux-arm64
             artifact: pangloss-linux-arm64
-          - runner: macos-14
+          - runner: macos-15
             target: aarch64-apple-darwin
             binary: pangloss
             asset: pangloss-osx-arm64
