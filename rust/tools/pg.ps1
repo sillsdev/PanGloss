@@ -157,6 +157,13 @@
   -ReleaseBlocker '<reason>' is passed to `stile admit --release-blocker`. Skipped, with one visible
   line, when stile is not on PATH (CI) or PANGLOSS_SKIP_ADMIT=1; PANGLOSS_ADMITTED=1 (set after
   admission) stops preland's child pg.ps1 runs from waiting again.
+  The admit takes a lease (`--lease --hold-pid <this pid>`) for the same -Jobs count cargo uses, so
+  later admits see this run's reservation until it exits; it is released explicitly at the end.
+
+  Run receipts: each run that reaches admission, a slot or the end appends one JSON line (mode,
+  worktree, HEAD, seed result, admit/slot/build/test/total seconds, exit) to
+  ~/.cache/pangloss/timings/pg-runs.jsonl (PANGLOSS_TIMINGS_LOG=<path|off>); a logging failure never
+  changes the run. Median/p90 by mode: `pwsh -NoProfile -File rust/tools/pg-timings.ps1`.
 #>
 # PositionalBinding = $false is a CORRECTNESS gate, not style. Without it every string parameter
 # below is implicitly positional, so a stray or misplaced cargo flag is silently absorbed as the
@@ -237,7 +244,25 @@ param(
 
 . "$PSScriptRoot\_common.ps1"
 . "$PSScriptRoot\_warm.ps1"
+. "$PSScriptRoot\_timings.ps1"
 . "$PSScriptRoot\_test-inventory.ps1"
+
+# Run receipt (rust/tools/_timings.ps1): one JSON line per run; never changes the run's result.
+$script:PgRunClock = [Diagnostics.Stopwatch]::StartNew()
+$script:PgTryClock = $null
+$script:PgBuildMark = $null
+$script:PgSlotSeconds = $null
+function Save-PgRunReceipt {
+    param([int]$ExitCode)
+    try {
+        $total = $script:PgRunClock.Elapsed.TotalSeconds
+        $work = if ($script:PgTryClock) { $script:PgTryClock.Elapsed.TotalSeconds } else { 0.0 }
+        $build = if ($null -ne $script:PgBuildMark) { $script:PgBuildMark } else { $work }
+        $rec = New-PgTimingRecord -Mode $Mode -RepoRoot (Get-RepoRoot) -ExitCode $ExitCode -AdmitSeconds $script:AdmitWaitSeconds `
+            -SlotSeconds $script:PgSlotSeconds -BuildSeconds $build -TestSeconds ($work - $build) -TotalSeconds $total
+        $null = Write-PgTimingRecord -Record $rec
+    } catch { }
+}
 
 if (-not $IsWindows -and -not $IsLinux) {
     Write-Host '[pg] unsupported platform: this tool supports Windows and Linux only.' -ForegroundColor Red
@@ -301,8 +326,11 @@ if ($Mode -eq 'preland') {
         Write-Host "[pg] -Mode preland takes only -Base, -Full, -All and -Jobs; it would ignore: $($ExtraArgs -join ' ')" -ForegroundColor Red
         exit 2
     }
-    $admitCode = Wait-StileAdmission -Jobs ([Math]::Max(1, $Jobs)) -Mode $Mode -MaxWaitSeconds $AdmitTimeoutSeconds -ReleaseBlocker $ReleaseBlocker
-    if ($admitCode -ne 0) { exit $admitCode }
+    # The children derive their own job count the same way (see below); ask for that, not a constant 1, so the lease reserves what they use.
+    $prelandJobs = if ($Jobs -gt 0) { $Jobs } else { Get-PgDefaultJobs -AvailableMemGB (Get-AvailableMemoryGB) -PerJobMemGB (Get-MemoryPerProcessGB) }
+    $admitCode = Wait-StileAdmission -Jobs ([Math]::Max(1, $prelandJobs)) -Mode $Mode -MaxWaitSeconds $AdmitTimeoutSeconds -ReleaseBlocker $ReleaseBlocker
+    if ($admitCode -ne 0) { Save-PgRunReceipt -ExitCode $admitCode; exit $admitCode }
+    $script:PgTryClock = [Diagnostics.Stopwatch]::StartNew()
     $prelandArgs = @()
     if ($Jobs -gt 0) { $prelandArgs += @('-Jobs', "$Jobs") }
     if ($Base) { $prelandArgs += @('-Base', $Base) }
@@ -310,6 +338,7 @@ if ($Mode -eq 'preland') {
     if ($All) { $prelandArgs += '-All' }
     try { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'preland.ps1') @prelandArgs; $prelandCode = $LASTEXITCODE }
     finally { Clear-StileAdmissionMarker }
+    Save-PgRunReceipt -ExitCode $prelandCode
     exit $prelandCode
 }
 
@@ -451,10 +480,7 @@ $fatLto = ($Mode -eq 'release') -or (($Mode -eq 'build') -and (-not $DebugProfil
 $perJobMemGB = Get-MemoryPerProcessGB -FatLto:$fatLto
 
 $jobsExplicit = ($Jobs -gt 0)
-$jobsBudget = Resolve-ConcurrencyBudget -CpuBudget (Get-CargoJobBudget -MaxConcurrent 1 -RunSlots 0) `
-    -MemoryBudget (Get-MemoryProcessBudget -AvailableGB $availableMemGB -PerProcessGB $perJobMemGB -MaxConcurrent 1) `
-    -Explicit:$jobsExplicit
-if (-not $jobsExplicit) { $Jobs = $jobsBudget.Value }
+if (-not $jobsExplicit) { $Jobs = Get-PgDefaultJobs -AvailableMemGB $availableMemGB -PerJobMemGB $perJobMemGB }
 $env:CARGO_BUILD_JOBS = "$Jobs"
 
 # The EXECUTION half: CARGO_BUILD_JOBS bounds compilation only, and nextest/libtest fan out test processes
@@ -1159,13 +1185,16 @@ if (-not $freshTree -and ($Mode -in @('check', 'quick', 'build', 'test', 'corpus
     # A non-cargo heavy mode (`run -Exe`) compiles nothing: one job.
     $admitJobs = if ($Mode -eq 'run' -and $Exe) { 1 } else { $Jobs }
     $admitCode = Wait-StileAdmission -Jobs $admitJobs -Mode $Mode -MaxWaitSeconds $AdmitTimeoutSeconds -ReleaseBlocker $ReleaseBlocker
-    if ($admitCode -ne 0) { exit $admitCode }
+    if ($admitCode -ne 0) { Save-PgRunReceipt -ExitCode $admitCode; exit $admitCode }
 }
 if ($freshTree) { $slotPool = 'run'; $slotLimit = $runSlots }
+$slotClock = [Diagnostics.Stopwatch]::StartNew()
 $sem = if ($freshTree -and $Mode -eq 'check') { $null } else { Enter-ResourceSlot -Pool $slotPool -MaxConcurrent $slotLimit -TimeoutSeconds $BuildSlotTimeoutSeconds }
+$script:PgSlotSeconds = [Math]::Round($slotClock.Elapsed.TotalSeconds, 1)
 if (-not $sem -and -not ($freshTree -and $Mode -eq 'check')) {
     Clear-StileAdmissionMarker
     Write-Host "[pg] timed out after ${BuildSlotTimeoutSeconds}s waiting for a $slotPool slot (max $slotLimit concurrent across all worktrees) -- another worktree is holding them all." -ForegroundColor Red
+    Save-PgRunReceipt -ExitCode $script:ExitCodeBuildSlotTimeout
     exit $script:ExitCodeBuildSlotTimeout
 }
 
@@ -1176,9 +1205,11 @@ if (-not $memCheckNow.Ok) {
     Clear-StileAdmissionMarker
     Write-Host "[pg] memory dropped below the reserve while waiting for a $slotPool slot: $($memCheckNow.Detail)" -ForegroundColor Red
     Write-Host '[pg] nothing was started. Re-run when the build that was ahead of this one has finished.' -ForegroundColor Yellow
+    Save-PgRunReceipt -ExitCode $script:ExitCodeLowMemory
     exit $script:ExitCodeLowMemory
 }
 
+$script:PgTryClock = [Diagnostics.Stopwatch]::StartNew()
 $code = 1
 $hygienePreviousStamp = $env:PANGLOSS_HYGIENE_BUILD_FINGERPRINT
 $runTempRoot = $null
@@ -1203,6 +1234,8 @@ try {
         $lintCode = Invoke-ManagedProcess @lintInvoke
         if ($lintCode -eq 0 -and $lintGate) { Save-GateVerdict -GateId $lintGate }
     }
+    # No compile-only step follows on a fresh tree, so the lint gate is all the build there is; the runner below is the test half.
+    if ($Mode -in @('quick', 'test', 'conformance-test') -and $freshTree -and -not $CompileOnly) { $script:PgBuildMark = $script:PgTryClock.Elapsed.TotalSeconds }
     if ($lintCode -ne 0) {
         Write-Host "[pg] lint gate FAILED (cargo exit $lintCode): fix the clippy errors above before $Mode runs. It is the same command CI's clippy job runs." -ForegroundColor Red
         $code = $script:ExitCodeLint
@@ -1271,6 +1304,7 @@ try {
         Remove-Item -Force $capturePath -ErrorAction SilentlyContinue
         if ($code -eq 0 -and $totalCases -eq 0) {
             Write-Host '[pg] corpus-test exited 0 but recorded ZERO executed corpus cases -- a suite that compiles, runs, and exercises nothing is a failure, not a pass. Check that the run actually reached a test calling pg_conformance_fixtures::corpus::record_cases (a too-narrow -Filter/-Package can also cause this).' -ForegroundColor Red
+            Save-PgRunReceipt -ExitCode $script:ExitCodeZeroCorpusCases
             exit $script:ExitCodeZeroCorpusCases
         }
         Write-Host "[pg] corpus-test executed $totalCases corpus case(s) across $($caseLines.Count) label(s)." -ForegroundColor Green
@@ -1291,6 +1325,7 @@ try {
             $compileInvoke['CmdArgs'] = @(Get-CompileOnlyArgs -CargoArgs $cargoArgs)
             Write-Host "[pg] cargo $($compileInvoke.CmdArgs -join ' ')  (compile only; the build slot is released before the tests run)" -ForegroundColor Cyan
             $code = Invoke-ManagedProcess @compileInvoke
+            $script:PgBuildMark = $script:PgTryClock.Elapsed.TotalSeconds
             if ($code -eq 0 -and $CompileOnly) {
                 Write-Host '[pg] -CompileOnly: compiled; nothing was run.' -ForegroundColor Green
             } elseif ($code -eq 0) {
@@ -1398,5 +1433,6 @@ if ($Mode -eq 'release' -and $code -eq 0 -and $targetDir) {
     }
 }
 
+Save-PgRunReceipt -ExitCode $code
 exit $code
 

@@ -154,4 +154,53 @@ Test-Case 'stile absent from PATH skips with one visible line' {
     Assert-True ((($out | ForEach-Object { "$_" }) -join ' ') -match 'stile not on PATH') 'must say why it skipped'
 }
 
+Test-Case 'the admit asks for a lease held by this process, with the jobs it was given' {
+    $f = New-FakeStile @(0)
+    $null = Invoke-Admit $f
+    $a = $f.Calls[0]
+    Assert-True ($a -contains '--lease') 'must pass --lease'
+    Assert-Equal "$PID" $a[$a.IndexOf('--hold-pid') + 1]
+    Assert-Equal '3' $a[$a.IndexOf('--jobs') + 1]
+    Clear-StileAdmissionMarker -Runner { param($x) }
+    $env:PANGLOSS_ADMITTED = $null
+}
+
+Test-Case 'Clear-StileAdmissionMarker releases the lease once, for this pid, only after an admit' {
+    $calls = [System.Collections.Generic.List[object]]::new()
+    $rel = { param($StileArgs) $calls.Add($StileArgs) }.GetNewClosure()
+    Clear-StileAdmissionMarker -Runner $rel
+    Assert-Equal 0 $calls.Count 'no lease held, nothing to release'
+    $f = New-FakeStile @(0)
+    $null = Invoke-Admit $f
+    Clear-StileAdmissionMarker -Runner $rel
+    Clear-StileAdmissionMarker -Runner $rel
+    Assert-Equal 1 $calls.Count 'released exactly once'
+    Assert-Equal 'admit' $calls[0][0]
+    Assert-True ($calls[0] -contains '--release') 'must pass --release'
+    Assert-Equal "$PID" $calls[0][$calls[0].IndexOf('--hold-pid') + 1]
+    $env:PANGLOSS_ADMITTED = $null
+}
+
+Test-Case 'a failing release never throws' {
+    $null = Invoke-Admit (New-FakeStile @(0))
+    Clear-StileAdmissionMarker -Runner { param($x) throw 'stile gone' }
+    $env:PANGLOSS_ADMITTED = $null
+}
+
+Test-Case 'the admit wait is measured in seconds and exposed for the run receipt' {
+    $f = New-FakeStile @(10, 0)
+    $null = Invoke-Admit $f
+    Assert-True ($script:AdmitWaitSeconds -ge 0) 'AdmitWaitSeconds is set once admitted'
+    Clear-StileAdmissionMarker -Runner { param($x) }
+    $env:PANGLOSS_ADMITTED = $null
+}
+
+Test-Case 'pg.ps1 asks for the job count it computed, and preland no longer asks for a constant 1' {
+    $pg = Get-Content -Raw "$PSScriptRoot\..\pg.ps1"
+    Assert-True ($pg -match 'Wait-StileAdmission -Jobs \$admitJobs') 'heavy modes pass admitJobs'
+    Assert-True ($pg -match '\$admitJobs = if \(\$Mode -eq ''run'' -and \$Exe\) \{ 1 \} else \{ \$Jobs \}') 'admitJobs is the resolved $Jobs (also CARGO_BUILD_JOBS)'
+    Assert-True ($pg -match 'Wait-StileAdmission -Jobs \(\[Math\]::Max\(1, \$prelandJobs\)\)') 'preland passes its derived count'
+    Assert-Equal 2 ([regex]::Matches($pg, 'Get-PgDefaultJobs').Count) 'one helper derives the default job count for both'
+}
+
 Write-TestSummary

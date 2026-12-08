@@ -192,6 +192,16 @@ function Get-CargoJobBudget {
     return [Math]::Max(2, [Math]::Floor($budget / $MaxConcurrent))
 }
 
+function Get-PgDefaultJobs {
+    <#
+      .DESCRIPTION
+      The cargo job count a run uses when -Jobs is not given: the CPU budget capped by what memory allows.
+      pg.ps1 sets CARGO_BUILD_JOBS from it and asks stile admit for the same number.
+    #>
+    param([double]$AvailableMemGB, [double]$PerJobMemGB)
+    return (Resolve-ConcurrencyBudget -CpuBudget (Get-CargoJobBudget -MaxConcurrent 1 -RunSlots 0) `        -MemoryBudget (Get-MemoryProcessBudget -AvailableGB $AvailableMemGB -PerProcessGB $PerJobMemGB -MaxConcurrent 1) -Explicit:$false).Value
+}
+
 function Get-AvailableMemoryGB {
     <#
       .DESCRIPTION
@@ -3332,7 +3342,16 @@ function Clear-StileAdmissionMarker {
       in-process from a long-lived pwsh does not leave the marker behind to skip later admissions. A run
       that found the marker already set by its parent never owns it and leaves it alone.
     #>
+    param([scriptblock]$Runner = $null)
     if ($script:AdmitMarkerOwned) { $env:PANGLOSS_ADMITTED = $null; $script:AdmitMarkerOwned = $false }
+    # The lease dies with this process anyway; releasing it here matters when pg.ps1 ran in-process from a long-lived pwsh.
+    if ($script:AdmitLeaseHeld) {
+        $script:AdmitLeaseHeld = $false
+        try {
+            if (-not $Runner) { $Runner = { param($StileArgs) $null = & stile @StileArgs 2>&1; [PSCustomObject]@{ Code = $LASTEXITCODE; Out = '' } } }
+            $null = & $Runner @('admit', '--release', '--hold-pid', "$PID")
+        } catch { }
+    }
 }
 
 function Wait-StileAdmission {
@@ -3371,9 +3390,11 @@ function Wait-StileAdmission {
         $Runner = { param($StileArgs) $o = & stile @StileArgs 2>&1; [PSCustomObject]@{ Code = $LASTEXITCODE; Out = (($o | Out-String).Trim()) } }
     }
     $place = if ($IsWindows) { 'windows' } else { 'wsl' }
-    $stileArgs = @('admit', '--jobs', "$([Math]::Max(1, $Jobs))", '--placement', $place)
+    # --lease: the reservation lasts as long as this process (or until Clear-StileAdmissionMarker releases it), so later admits count these jobs.
+    $stileArgs = @('admit', '--jobs', "$([Math]::Max(1, $Jobs))", '--placement', $place, '--lease', '--hold-pid', "$PID")
     if ($ReleaseBlocker) { $stileArgs += @('--release-blocker', $ReleaseBlocker) }
     $started = Get-Date
+    $script:AdmitWaitSeconds = 0
     $delay = 15
     $reliefTried = $false
     $stillNoted = $false
@@ -3382,6 +3403,8 @@ function Wait-StileAdmission {
         if ($r.Code -eq 0) {
             $env:PANGLOSS_ADMITTED = '1'
             $script:AdmitMarkerOwned = $true
+            $script:AdmitLeaseHeld = $true
+            $script:AdmitWaitSeconds = [int]((Get-Date) - $started).TotalSeconds
             Write-Host "[pg] admit: admitted for -Mode $Mode ($($r.Out))"
             return 0
         }
@@ -3403,6 +3426,8 @@ function Wait-StileAdmission {
                 if ($r.Code -eq 0) {
                     $env:PANGLOSS_ADMITTED = '1'
                     $script:AdmitMarkerOwned = $true
+                    $script:AdmitLeaseHeld = $true
+                    $script:AdmitWaitSeconds = [int]((Get-Date) - $started).TotalSeconds
                     Write-Host "[pg] admit: admitted for -Mode $Mode after gc ($($r.Out))"
                     return 0
                 }
