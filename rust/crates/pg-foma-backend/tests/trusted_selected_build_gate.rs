@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use pg_foma::enumerate::EmissionStrategy;
-use pg_foma_backend::backend_runtime::grammar_identity;
+use pg_foma_backend::backend_runtime::identity::grammar_identity;
 use pg_foma_backend::completed_build::{
     compile_completed_backend, select_completed_build, CompileAttempt, CompletionProofKind,
 };

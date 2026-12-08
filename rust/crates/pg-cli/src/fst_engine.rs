@@ -32,8 +32,9 @@ impl<'g> Session<'g> {
         Ok(Self {
             grammar,
             analyzer,
-            apply_budget: pg_foma_backend::backend_runtime::RuntimeBudget::default()
-                .resolved_apply_budget(),
+            apply_budget: pg_foma_backend::backend_runtime::runtime_budget::RuntimeBudget::default(
+            )
+            .resolved_apply_budget(),
         })
     }
 

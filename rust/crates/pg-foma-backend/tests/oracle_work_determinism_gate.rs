@@ -1,7 +1,8 @@
 //! Pins that the oracle's `(capped, work_steps, analyses)` triple and the eligibility ledger built from it are a pure function of `(grammar, word, cap)`, never of machine load -- measured under deliberate CPU load.
 
 use pg_conformance_fixtures::require_fixture;
-use pg_foma_backend::backend_runtime::{RunEvaluationCache, RuntimeBudget};
+use pg_foma_backend::backend_runtime::prepared_corpus::RunEvaluationCache;
+use pg_foma_backend::backend_runtime::runtime_budget::RuntimeBudget;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 

@@ -31,7 +31,7 @@ pub struct CandidateReport {
     pub certification: Certification,
     pub score: Option<Score>,
     /// Orthogonal to `certification`: true when this candidate's completed FST is not eligible for
-    /// production publication (see `pg_foma_backend::backend_runtime::RuntimeEvaluation::production_health`),
+    /// production publication (see `pg_foma_backend::backend_runtime::runtime_budget::RuntimeEvaluation::production_health`),
     /// independent of whether it also reproduced the oracle. Required because absence is not
     /// evidence that publication is unblocked.
     pub production_blocks_publication: bool,

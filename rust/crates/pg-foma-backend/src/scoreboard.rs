@@ -34,9 +34,9 @@
 use pg_grammar::model::Grammar;
 
 use crate::backend_optimizer::Certification;
-use crate::backend_runtime::{
-    evaluate_plans_observed_with_cache, RunEvaluationCache, RuntimeBudget,
-};
+use crate::backend_runtime::{evaluate_plans_observed_with_cache};
+use crate::backend_runtime::prepared_corpus::{RunEvaluationCache};
+use crate::backend_runtime::runtime_budget::{RuntimeBudget};
 use crate::capability::PredicateId;
 use crate::enumerate::{enumerate_default, CandidateRole, EmissionStrategy, LoweredCandidate};
 use crate::grammar_semantics::GrammarSemantics;
@@ -311,7 +311,7 @@ fn subtract_divergence(
 
 /// Raw pre-confirm proposals (admission key: morpheme ids + root index) not surviving into the
 /// confirmed output for one word. See docs/research/backend-measurement-instruments.md.
-fn proposals_pruned_by_confirm(evidence: &crate::backend_runtime::WordEvidence) -> u64 {
+fn proposals_pruned_by_confirm(evidence: &crate::backend_runtime::word_evidence::WordEvidence) -> u64 {
     use std::collections::BTreeMap;
     let mut actual_keys: BTreeMap<(Vec<u32>, i32), usize> = BTreeMap::new();
     for a in &evidence.actual {

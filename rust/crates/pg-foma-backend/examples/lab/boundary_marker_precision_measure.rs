@@ -7,7 +7,8 @@ use std::time::Instant;
 use pg_foma::enumerate::enumerate_default;
 use pg_foma::junctions::PhonologyProbe;
 use pg_foma_backend::backend_registry::{MaterializerContext, Registry};
-use pg_foma_backend::backend_runtime::{evaluate_plans, RuntimeBudget};
+use pg_foma_backend::backend_runtime::evaluate_plans;
+use pg_foma_backend::backend_runtime::runtime_budget::RuntimeBudget;
 use pg_grammar::model::Grammar;
 
 pub fn main(args: &[String]) {

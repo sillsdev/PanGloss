@@ -5,10 +5,10 @@ use std::fs;
 use pg_foma::enumerate::{enumerate_default, CandidateRole, EmissionStrategy, LoweredCandidate};
 use pg_foma::grammar_semantics::GrammarSemantics;
 use pg_foma::junctions::PhonologyProbe;
-use pg_foma_backend::backend_runtime::{
-    evaluate_plans_observed_with_cache, word_proposal_containment, RunEvaluationCache,
-    RuntimeBudget,
-};
+use pg_foma_backend::backend_runtime::evaluate_plans_observed_with_cache;
+use pg_foma_backend::backend_runtime::prepared_corpus::RunEvaluationCache;
+use pg_foma_backend::backend_runtime::runtime_budget::RuntimeBudget;
+use pg_foma_backend::backend_runtime::word_evidence::word_proposal_containment;
 
 fn load() -> pg_grammar::model::Grammar {
     let path =

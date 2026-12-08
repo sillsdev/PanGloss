@@ -366,7 +366,7 @@ impl Score {
     /// `confirmation_work` leads because a confirmation CALL is not a constant amount of work: a long
     /// word costs far more to adjudicate than a short one, so ranking by calls under-weights exactly
     /// the expensive words that dominate real cost. Work is also the unit HC work is bounded in
-    /// (`crate::backend_runtime::DEFAULT_ORACLE_WORK_CAP` caps the same total), so the objective and
+    /// (`crate::backend_runtime::word_evidence::DEFAULT_ORACLE_WORK_CAP` caps the same total), so the objective and
     /// the cap measure the same quantity. `confirmation` (calls) stays as the next component: it
     /// separates candidates that consume equal work across a different number of adjudications.
     ///
@@ -746,7 +746,7 @@ pub struct ConfirmationEvidence {
     pub usage: BudgetUsage,
     /// Orthogonal to `certification`: true when this candidate's completed FST is not eligible for
     /// production publication, independent of whether it also reproduced the oracle. A caller
-    /// building this from `crate::backend_runtime::RuntimeEvaluation` reads it off that type's own
+    /// building this from `crate::backend_runtime::runtime_budget::RuntimeEvaluation` reads it off that type's own
     /// `production_health`, never re-derives it.
     pub production_blocks_publication: bool,
 }

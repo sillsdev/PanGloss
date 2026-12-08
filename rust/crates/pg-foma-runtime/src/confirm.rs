@@ -51,7 +51,7 @@ pub(crate) struct ConfirmBatchDiagnostics {
     /// A finer unit than `confirmation_calls`, and the one worth ranking on: a call is not a constant
     /// amount of work, because a long word costs far more to adjudicate than a short one, so counting
     /// calls under-weights exactly the expensive words that dominate real cost. It is also the unit
-    /// HC work is bounded in (`backend_runtime::DEFAULT_ORACLE_WORK_CAP` caps the same total), so the
+    /// HC work is bounded in (`backend_runtime::word_evidence::DEFAULT_ORACLE_WORK_CAP` caps the same total), so the
     /// objective and the cap speak the same language. Deterministic, like the counts beside it.
     pub confirmation_work: usize,
     pub incomplete: bool,

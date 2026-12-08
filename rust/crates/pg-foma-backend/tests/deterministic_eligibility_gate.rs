@@ -2,9 +2,11 @@
 
 use pg_conformance_fixtures::require_fixture;
 use pg_foma_backend::backend_optimizer::Certification;
-use pg_foma_backend::backend_runtime::{
-    OraclePreparationFault, RunEvaluationCache, RuntimeBudget, DEFAULT_ORACLE_LIVENESS_NET,
-    DEFAULT_ORACLE_MEMORY_CEILING_BYTES, DEFAULT_ORACLE_WORK_CAP,
+use pg_foma_backend::backend_runtime::oracle_outcome::OraclePreparationFault;
+use pg_foma_backend::backend_runtime::prepared_corpus::RunEvaluationCache;
+use pg_foma_backend::backend_runtime::runtime_budget::RuntimeBudget;
+use pg_foma_backend::backend_runtime::word_evidence::{
+    DEFAULT_ORACLE_LIVENESS_NET, DEFAULT_ORACLE_MEMORY_CEILING_BYTES, DEFAULT_ORACLE_WORK_CAP,
 };
 use std::time::Duration;
 

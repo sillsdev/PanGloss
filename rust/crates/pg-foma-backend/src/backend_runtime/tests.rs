@@ -1,5 +1,8 @@
 //! Tests parse parity by stable source identity at the certification seam.
 
+use super::certify::{certify_corpus, certify_corpus_with_execution_evidence, certify_word};
+use super::prepared_corpus::PreparedCorpus;
+use super::word_evidence::{word_proposal_containment, WordEvidence};
 use super::*;
 use crate::test_support::{parity_analysis, parity_fixture_grammar};
 

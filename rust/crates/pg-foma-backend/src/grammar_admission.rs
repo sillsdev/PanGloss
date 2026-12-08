@@ -37,7 +37,7 @@ impl FstProductionAdmission {
 /// [`HealthReport`] shares this comparison instead of re-deriving it against
 /// [`Severity::NotProductionReady`] by hand.
 ///
-/// [`crate::backend_runtime::RuntimeEvaluation::production_blocks_publication`] is the other caller;
+/// [`crate::backend_runtime::runtime_budget::RuntimeEvaluation::production_blocks_publication`] is the other caller;
 /// keeping both on this function is what stops the artifact boundary and the selection boundary
 /// from drifting to different thresholds.
 pub fn health_blocks_publication(health: &HealthReport) -> bool {
