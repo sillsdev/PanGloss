@@ -440,7 +440,13 @@ pub(crate) fn run(
     request: &GenerateRequest,
     bounds: &Bounds,
 ) -> Result<GenerateAnswer, ErrorBody> {
-    answer(session.grammar(), session.morpher(), request, None, bounds)
+    answer(
+        session.grammar(),
+        session.grammar_morpher(),
+        request,
+        None,
+        bounds,
+    )
 }
 
 /// The `generate` answer on a grammar and parser without a session, with the attested list a request without its own falls back to.

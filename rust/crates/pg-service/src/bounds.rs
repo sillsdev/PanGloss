@@ -154,7 +154,7 @@ pub struct Bounds {
     server_work: Option<usize>,
     server_time: Option<Duration>,
     cancel: CancelToken,
-    started: std::time::Instant,
+    started: web_time::Instant,
 }
 
 fn out_of_range(field: &str, least: u64, hard: Option<u64>) -> ErrorBody {
@@ -199,7 +199,7 @@ impl Bounds {
             server_work: ceilings.work_steps.map(|n| n as usize),
             server_time: ceilings.time_ms.map(Duration::from_millis),
             cancel: cancel.clone(),
-            started: std::time::Instant::now(),
+            started: web_time::Instant::now(),
         })
     }
 

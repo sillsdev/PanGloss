@@ -1,6 +1,6 @@
 //! `parse`: one word through the loaded grammar, as `pangloss parse` does after loading.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -277,7 +277,9 @@ pub(crate) fn run(
             timing: None,
         });
     }
-    let budget = session.morpher().bounded_word_budget(&bounds.run_bounds());
+    let budget = session
+        .parse_morpher()
+        .bounded_word_budget(&bounds.run_bounds());
     let render_err = |e: String| ErrorBody::new(ErrorCode::RenderFailed, e);
     let word = request.word.as_str();
     let rule_costs = request.rule_costs.top();
@@ -295,9 +297,10 @@ pub(crate) fn run(
             .trace(&sink)
             .stats(&stats)
             .budget(&budget);
-        let (outcome, _) = session
-            .morpher()
-            .parse_word_run(word, session.parse_options(), &run);
+        let (outcome, _) =
+            session
+                .parse_morpher()
+                .parse_word_run(word, session.parse_options(), &run);
         let rows = stats.rows();
         let parse_ms = started.elapsed().as_millis() as u64;
         let rendered = rich_trace::render(
@@ -349,7 +352,7 @@ pub(crate) fn run(
     if let Some(stats) = stats.as_ref() {
         run = run.stats(stats);
     }
-    let (outcome, _) = session.morpher().parse_word_run(word, opts, &run);
+    let (outcome, _) = session.parse_morpher().parse_word_run(word, opts, &run);
     let rows = stats.as_ref().map(|s| s.rows()).unwrap_or_default();
     let rule_costs = match rule_costs {
         Some(top_n) => Some(
@@ -409,7 +412,7 @@ fn parse_readings(
     let started = Instant::now();
     let opts = session.parse_options().with_morph_spans(morph_spans);
     let run = pg_parse::ParseRun::default().budget(budget);
-    let (outcome, reports) = session.morpher().parse_word_run(word, &opts, &run);
+    let (outcome, reports) = session.parse_morpher().parse_word_run(word, &opts, &run);
     let parse_ms = started.elapsed().as_millis() as u64;
     let render_started = Instant::now();
     let (analyses, unavailable) =

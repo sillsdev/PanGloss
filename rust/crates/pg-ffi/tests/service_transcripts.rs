@@ -53,6 +53,23 @@ impl transcript::Adapter for Ffi {
         assert_eq!(code, HC_OK, "hc_service_call failed for {line}");
         take(&mut out)
     }
+
+    fn has_lexicon(&self) -> bool {
+        true
+    }
+
+    fn lexicon(&mut self, call: &str, request: &str) -> String {
+        let entry = match call {
+            "lexicon.add" => hc_lexicon_add_json,
+            "lexicon.remove" => hc_lexicon_remove_json,
+            "lexicon.catalog" => hc_lexicon_catalog_json,
+            other => panic!("no C ABI entry for lexicon call {other}"),
+        };
+        let mut out = HcResultBuf::EMPTY;
+        let code = unsafe { entry(self.grammar, request.as_ptr(), request.len(), &mut out) };
+        assert_eq!(code, HC_OK, "{call} failed for {request}");
+        take(&mut out)
+    }
 }
 
 impl Drop for Ffi {

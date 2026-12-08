@@ -445,7 +445,7 @@ function Get-TestSourceCrateSpecs {
         MinTargets = 1
         MaxTargets = 1
         ExpectedSourceNames = @(
-            'analysis_orchestration.rs'
+            'generation_orchestration.rs'
             'class_catalog.rs'
             'classification.rs'
             'persistence_runtime.rs'
@@ -473,6 +473,8 @@ function Get-TestSourceCrateSpecs {
             'handle.rs'
             'schema_drift.rs'
             'segment.rs'
+            'transcripts.rs'
+            'verdict.rs'
         )
     }
 )

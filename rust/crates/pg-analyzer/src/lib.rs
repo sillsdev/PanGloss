@@ -22,7 +22,7 @@ pub use text::{
     analyze_text, AnalyzeOptions, CheckStatus, EvidenceKind, LanguagePack, LimitReason,
     OccurrenceOutcome, OccurrenceResult, PackCheck, Part, Reading, ReadingKind, ResourceIdentity,
     ResourceKind, Span, SplitSupport, SuggestionMethod, TextAnalysis, TextInput, TextRequest,
-    TextResult, SCHEMA, SCHEMA_VERSION,
+    TextResult, WordCheck, WordChecker, SCHEMA, SCHEMA_VERSION,
 };
 
 /// A profile derived from LDML or supplied as its serialized representation.

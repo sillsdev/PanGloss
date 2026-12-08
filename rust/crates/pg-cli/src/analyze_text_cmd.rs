@@ -4,8 +4,7 @@ use pg_analyzer::{
     AnalyzeOptions, DictionaryIdentity, DictionaryPack, LanguagePack, ProfileInput, TextInput,
     TextRequest,
 };
-use pg_parse::Morpher;
-use std::sync::Arc;
+use pg_service::{GrammarSource, LoadReport, Session};
 use std::time::Duration;
 
 pub(crate) fn run_analyze_text(args: &[String]) -> Result<(), String> {
@@ -86,22 +85,28 @@ pub(crate) fn run_analyze_text(args: &[String]) -> Result<(), String> {
             grammar,
         ));
     }
-    let morphers: Vec<Morpher> = grammars
+    let sessions: Vec<Session> = grammars
         .iter()
-        .map(|(.., grammar)| {
-            crate::engine_config(work_cap, word_mem_cap, timeout)
-                .with_guess(Some(false))
-                .build(Arc::clone(grammar))
+        .map(|(_, _, sha, grammar)| {
+            Session::open(
+                std::sync::Arc::clone(grammar),
+                GrammarSource {
+                    semantic_hash: sha.clone(),
+                    writing_system_digest: None,
+                },
+                crate::engine_config(work_cap, word_mem_cap, timeout),
+                LoadReport::default(),
+            )
         })
         .collect();
     let packs: Vec<LanguagePack<'_>> = grammars
         .iter()
-        .zip(&morphers)
-        .map(|((language, path, sha, _), morpher)| LanguagePack {
+        .zip(&sessions)
+        .map(|((language, path, sha, _), session)| LanguagePack {
             language: (*language).clone(),
             source_id: (*path).clone(),
             source_sha256: sha.clone(),
-            morpher,
+            checker: session,
         })
         .collect();
 

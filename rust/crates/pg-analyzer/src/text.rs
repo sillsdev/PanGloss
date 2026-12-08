@@ -6,7 +6,6 @@ use crate::dictionary::DictionaryPack;
 use crate::occurrence::check_occurrence;
 use crate::statistics::{summarize, Statistics};
 use crate::{analyze, ProfileInput, SegmentationProfile, StyledRun};
-use pg_parse::Morpher;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,12 +14,24 @@ pub const SCHEMA: &str = "pangloss.text-analysis";
 /// The `schemaVersion` the document carries.
 pub const SCHEMA_VERSION: u32 = 3;
 
+/// What a pack's grammar says about one Wordform.
+pub struct WordCheck {
+    pub status: CheckStatus,
+    pub analyses: usize,
+    pub limits: Vec<LimitReason>,
+}
+
+/// The grammar side of a pack, answered by whoever owns the engine; this crate never parses.
+pub trait WordChecker {
+    fn check(&self, word: &str) -> WordCheck;
+}
+
 /// A loaded grammar and the identity its evidence is attributed to.
 pub struct LanguagePack<'a> {
     pub language: String,
     pub source_id: String,
     pub source_sha256: String,
-    pub morpher: &'a Morpher,
+    pub checker: &'a dyn WordChecker,
 }
 
 /// One text of a corpus. Spans are relative to this text.

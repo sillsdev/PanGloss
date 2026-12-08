@@ -7,6 +7,7 @@ use pg_lexicon::{
     ExpectedRevision, ImportRequest, Judgment, RemoveRequest, SearchRequest, SetAuthorityRequest,
     SetGlossLanguageRequest, StructuredError, UpdateRequest,
 };
+use pg_service::WordVerdict;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -183,41 +184,53 @@ macro_rules! grammar_api {
 }
 
 grammar_api!(hc_lexicon_catalog_json, Empty, |h, _| {
-    let s = h.runtime.snapshot();
+    let lexicon = h.session.lexicon()?;
     Ok(CatalogResponse {
-        signatures: h.runtime.catalog().signatures().to_vec(),
-        revision: s.revision().clone(),
+        signatures: lexicon.catalog().signatures().to_vec(),
+        revision: lexicon.snapshot().revision().clone(),
     })
 });
-grammar_api!(hc_lexicon_add_json, AddRequest, |h, r| h.runtime.add(r));
+grammar_api!(hc_lexicon_add_json, AddRequest, |h, r| h
+    .session
+    .lexicon()?
+    .add(r));
 grammar_api!(hc_lexicon_update_json, UpdateRequest, |h, r| h
-    .runtime
+    .session
+    .lexicon()?
     .update(r));
 grammar_api!(hc_lexicon_remove_json, RemoveRequest, |h, r| h
-    .runtime
+    .session
+    .lexicon()?
     .remove(r));
 grammar_api!(hc_lexicon_clear_json, ExpectedRevision, |h, r| h
-    .runtime
+    .session
+    .lexicon()?
     .clear(r));
 grammar_api!(
     hc_lexicon_set_gloss_language_json,
     SetGlossLanguageRequest,
-    |h, r| h.runtime.set_gloss_language(r)
+    |h, r| h.session.lexicon()?.set_gloss_language(r)
 );
 grammar_api!(
     hc_lexicon_set_authority_json,
     SetAuthorityRequest,
-    |h, r| h.runtime.set_authority(r)
+    |h, r| h.session.lexicon()?.set_authority(r)
 );
 grammar_api!(hc_lexicon_export_json, Empty, |h, _| Ok(h
-    .runtime
+    .session
+    .lexicon()?
     .export_document()));
 grammar_api!(hc_lexicon_import_json, ImportRequest, |h, r| h
-    .runtime
+    .session
+    .lexicon()?
     .import(r));
-grammar_api!(hc_lexicon_list_json, Empty, |h, _| Ok(h.runtime.list()));
+grammar_api!(hc_lexicon_list_json, Empty, |h, _| Ok(h
+    .session
+    .lexicon()?
+    .list()));
 grammar_api!(hc_lexicon_get_json, IdRequest, |h, r| h
-    .runtime
+    .session
+    .lexicon()?
     .get(&r.id)
     .ok_or_else(|| error(
         "entry_not_found",
@@ -225,49 +238,23 @@ grammar_api!(hc_lexicon_get_json, IdRequest, |h, r| h
         Value::Null
     )));
 grammar_api!(hc_lexicon_search_json, SearchRequest, |h, r| {
-    Ok(h.runtime.search(&r))
+    Ok(h.session.lexicon()?.search(&r))
 });
 grammar_api!(
     hc_classification_matrix_json,
     ClassificationRequest,
-    |h, r| pg_lexicon::classify(h.grammar(), h.runtime.catalog(), r)
+    |h, r| pg_lexicon::classify(h.grammar(), h.session.lexicon()?.catalog(), r)
 );
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct AnalysisJson {
-    analyses: Vec<(String, String)>,
-    structured: Vec<pg_parse::WordAnalysis>,
-    capped: bool,
-    /// The per-word retained parser-state memory budget interrupted the search; `capped` is also true.
-    word_mem_capped: bool,
-    invalid_shape: bool,
-    timed_out: bool,
-    guessed: bool,
-    candidates_generated: usize,
-    revision: pg_lexicon::Revision,
-}
-grammar_api!(hc_analyze_word_json, WordRequest, |h, r| {
-    // guess_fallback: true, since this JSON envelope already carries `guessed` honestly at both the word and per-analysis level, so it explicitly opts back into the retry that analyze_word now defaults off.
-    let a = h.analyze_word(&r.word, true);
-    Ok(AnalysisJson {
-        analyses: a.analyses,
-        structured: a.structured,
-        capped: a.capped,
-        word_mem_capped: a.word_mem_capped,
-        invalid_shape: a.invalid_shape,
-        timed_out: a.timed_out,
-        guessed: a.guessed,
-        candidates_generated: a.candidates_generated,
-        revision: a.revision,
-    })
-});
+grammar_api!(hc_analyze_word_json, WordRequest, |h, r| Ok(
+    WordVerdict::clone(&h.analyze_word(&r.word))
+));
 
 // The runtime owns revision and canonical-root validation; the ABI only transports its result.
 grammar_api!(
     hc_generate_words_json,
     pg_lexicon::HostGenerationRequest,
-    |h, r| h.runtime.generate_host_analysis(r)
+    |h, r| h.session.lexicon()?.generate_host_analysis(r)
 );
 
 #[no_mangle]

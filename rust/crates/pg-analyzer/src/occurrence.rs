@@ -6,7 +6,6 @@ use crate::text::{
     CheckStatus, EvidenceKind, LanguagePack, LimitReason, OccurrenceOutcome, OccurrenceResult,
     PackCheck, Part, Reading, ReadingKind, Span, SplitSupport,
 };
-use pg_parse::{ParseOptions, ParseOutcome};
 use std::collections::BTreeMap;
 
 pub(crate) fn check_occurrence(
@@ -273,37 +272,16 @@ fn dictionary_check(
 }
 
 fn run_check(resource: usize, pack: &LanguagePack<'_>, word: &str) -> PackCheck {
-    let outcome = pack.morpher.parse_word_opts(word, &ParseOptions::default());
-    let limits = limits(&outcome);
-    let analyses = outcome.structured.len();
-    let status = if analyses > 0 {
-        CheckStatus::Valid
-    } else if limits.is_empty() {
-        CheckStatus::NoAnalysis
-    } else {
-        CheckStatus::Incomplete
-    };
+    let check = pack.checker.check(word);
     PackCheck {
         resource,
         language: pack.language.clone(),
         evidence_kind: EvidenceKind::LanguagePackAnalysis,
-        status,
-        analyses,
-        limits,
+        status: check.status,
+        analyses: check.analyses,
+        limits: check.limits,
         suggestions: Vec::new(),
         suggestion_methods: Vec::new(),
         unattempted_reason: None,
     }
-}
-
-fn limits(outcome: &ParseOutcome) -> Vec<LimitReason> {
-    [
-        (outcome.capped, LimitReason::Capped),
-        (outcome.capture_capped, LimitReason::CaptureCapped),
-        (outcome.timed_out, LimitReason::TimedOut),
-        (outcome.invalid_shape, LimitReason::InvalidShape),
-    ]
-    .into_iter()
-    .filter_map(|(present, reason)| present.then_some(reason))
-    .collect()
 }

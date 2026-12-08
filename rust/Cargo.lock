@@ -1189,6 +1189,7 @@ dependencies = [
  "pg-fst",
  "pg-fwdata",
  "pg-grammar",
+ "pg-lexicon",
  "pg-parse",
  "pg-rules",
  "pg-service",
@@ -1200,6 +1201,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "unicode-normalization",
+ "web-time",
 ]
 
 [[package]]

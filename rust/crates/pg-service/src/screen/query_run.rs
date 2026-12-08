@@ -1,6 +1,6 @@
 //! The queries of a screen: per word and named query, `maybe`, `no` or `undecided` (docs/formats/screen.md).
 
-use std::time::Instant;
+use web_time::Instant;
 
 use pg_cascade::screen::ScreenReason;
 use pg_cascade::{with_query_screen, MarkSpec, NfaLayer, QueryAnswer, QueryCaps, QueryReason};

@@ -209,10 +209,14 @@ impl Clock for UtcClock {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Revision(String);
 impl Revision {
+    /// The revision of a lexicon nobody has added to.
+    pub fn initial() -> Self {
+        Self::new(0)
+    }
     pub(crate) fn new(number: u64) -> Self {
         Self(format!("rev_{number}"))
     }

@@ -146,7 +146,7 @@ The `--describe` `facts` block is `{format: "pangloss-grammar-facts", schemaVers
 
 ## WASM / JS (`pg-wasm`)
 
-`PanGlossGrammar` (constructor, `withoutWorkLimits`, `withWordMemCap`, the read-only `grammarId` and `configHash` getters (the `ready` values of `serve` and the C ABI), `analyzeText`, `analyzeWord`, `classCatalog`,
+`PanGlossGrammar` (constructor, `withoutWorkLimits`, `withWordMemCap`, the read-only `grammarId` and `configHash` getters (the `ready` values of `serve` and the C ABI), `analyzeText(text, profile)` and `analyzeWord(word)`, which answer with the session's word verdict (no caller cache), `classCatalog`,
 `classificationMatrix`, and the supplied-entry, lexicon, gloss-language and authority methods) and `PgPack` (`grammarId`,
 `signatureState`, and others). Analysis-only, on an XML grammar (`openspec/changes/make-wasm-analysis-only`). Callers: none confirmed.
 
@@ -160,7 +160,7 @@ Header: `rust/crates/pg-ffi/include/pangloss.h`. Callers: none confirmed (FieldW
 | `hc_grammar_load`, `hc_grammar_free` | load an HC XML grammar into an owned session, free it; the grammar handle may be freed before a service opened on it, because the service shares the session |
 | `hc_service_open`, `hc_service_call`, `hc_service_free` | the one way to parse (a `cancel` request sent from a second thread stops an in-flight call by id; `maxWork`, `wordTimeoutMs` and `maxMemMib` bound every op): open a service on a grammar (it returns the `ready` record), send it request JSON, read response JSON; every request goes through `pg_service::handle`, so it is the `pangloss.service` contract of [serve-protocol.md](serve-protocol.md) |
 | `hc_buf_free` | free any buffer the library returned |
-| `hc_lexicon_*_json`, `hc_classification_*_json`, `hc_analyze_word_json`, `hc_generate_words_json` | the supplied-lexicon JSON calls; `hc_analyze_word_json` and `hc_generate_words_json` answer through the supplied-lexicon runtime, which the service's `parse` and `generate` do not use yet, so they stay until #915 gives those ops that overlay, then are deleted |
+| `hc_lexicon_*_json`, `hc_classification_*_json`, `hc_analyze_word_json`, `hc_generate_words_json` | the supplied-lexicon JSON calls on the session's lexicon; `hc_analyze_word_json` answers with the session's word verdict (`status`, `analyses`, `structured` and the stop flags; it never guesses), and the service's `parse` sees a root added through any of them; `hc_lexicon_*` stay until #915 adds the `lexicon.*` serve ops |
 
 ABI 5 removed `hc_parse_word`, `hc_parse_batch`, `hc_parse_word_opts`, `hc_parse_batch_opts` and `hc_generate_words`, and with them the binary result format and `HcStr`.
 

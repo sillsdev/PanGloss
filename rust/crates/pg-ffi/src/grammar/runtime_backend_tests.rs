@@ -7,14 +7,14 @@ const XML: &str = r#"<HermitCrabInput><Language><Name>BackendTest</Name><PartsOf
 #[test]
 fn foma_initialization_failure_explicitly_falls_back_to_official_morpher_analysis() {
     let handle = GrammarHandle::new_with_foma_result(XML, Err("forced".into()));
-    let result = handle.analyze_word("a", false);
+    let result = handle.analyze_word("a");
     assert!(result
         .structured
         .iter()
         .any(|analysis| matches!(analysis.provenance, pg_parse::AnalysisProvenance::Grammar)));
     assert_eq!(handle.backend_kind(), "morpherFallback");
     assert_eq!(
-        handle.runtime.engine_config(),
+        *handle.session.config(),
         pg_parse::EngineConfig::native_abi()
     );
 }
@@ -60,21 +60,26 @@ fn injected_analyzer_panic_is_scoped_to_one_handle() {
     let first = GrammarHandle::new(XML).unwrap();
     let second = GrammarHandle::new(XML).unwrap();
     first.force_next_foma_panic();
-    assert!(!second.analyze_word("a", false).structured.is_empty());
-    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-        || first.analyze_word("a", false)
-    ))
-    .is_err());
-    assert!(!first.analyze_word("a", false).structured.is_empty());
+    assert!(!second.analyze_word("a").structured.is_empty());
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| first.analyze_word("a"))).is_err()
+    );
+    assert!(!first.analyze_word("a").structured.is_empty());
 }
 
 #[test]
 fn mutation_panic_is_structured_and_same_handle_remains_mutable_and_analyzable() {
     let handle = GrammarHandle::new(XML).unwrap();
-    let signature = handle.runtime.catalog().signatures()[0].id.as_str();
+    let signature = handle.session.lexicon().unwrap().catalog().signatures()[0]
+        .id
+        .as_str();
     let request = serde_json::json!({"stem":"a", "gloss":"", "signatures":[signature]});
     let bytes = serde_json::to_vec(&request).unwrap();
-    handle.runtime.force_next_mutation_panic_for_test();
+    handle
+        .session
+        .lexicon()
+        .unwrap()
+        .force_next_mutation_panic_for_test();
     let raw = Box::into_raw(handle).cast();
     let mut out = HcResultBuf::EMPTY;
     assert_eq!(
@@ -116,7 +121,9 @@ fn wide_mpr_native_json_round_trips_supplied_generation() {
     let xml = fixture.load_grammar_xml();
     let handle = GrammarHandle::new(&xml).unwrap();
     let signature = handle
-        .runtime
+        .session
+        .lexicon()
+        .unwrap()
         .catalog()
         .signatures()
         .iter()
@@ -125,7 +132,9 @@ fn wide_mpr_native_json_round_trips_supplied_generation() {
         .id
         .clone();
     handle
-        .runtime
+        .session
+        .lexicon()
+        .unwrap()
         .add(pg_lexicon::AddRequest {
             stem: "pala".into(),
             gloss: String::new(),
@@ -220,7 +229,8 @@ fn host_generation_rejects_out_of_inventory_mpr_in_every_payload_before_expansio
     let xml = fixture.load_grammar_xml();
     let handle = GrammarHandle::new(&xml).unwrap();
     assert_eq!(handle.grammar().mpr_features.len(), 303);
-    let revision = serde_json::to_value(handle.runtime.snapshot().revision()).unwrap();
+    let revision =
+        serde_json::to_value(handle.session.lexicon().unwrap().snapshot().revision()).unwrap();
     let raw = Box::into_raw(handle).cast();
     for id in [303, 67_108_863, 268_435_455, u32::MAX] {
         for location in 0..3 {
@@ -253,11 +263,11 @@ fn a_stopped_official_confirmation_sets_its_flag_on_the_single_word_path() {
     let handle = GrammarHandle::new(XML).unwrap();
     assert_eq!(handle.backend_kind(), "foma");
 
-    let calm = handle.analyze_word("a", false);
+    let calm = handle.analyze_word("a");
     assert!(!calm.word_mem_capped && !calm.structured.is_empty());
 
     handle.arm_confirm_word_mem_cap(1);
-    let single = handle.analyze_word("a", false);
+    let single = handle.analyze_word("a");
     assert!(
         single.word_mem_capped,
         "single word: memory stop must keep its own flag"
@@ -281,11 +291,11 @@ fn the_confirming_parser_carries_the_native_work_cap_not_unbounded() {
 fn a_runaway_official_confirmation_stops_at_the_work_cap_on_the_single_word_path() {
     let handle = GrammarHandle::new(XML).unwrap();
 
-    let calm = handle.analyze_word("a", false);
+    let calm = handle.analyze_word("a");
     assert!(!calm.capped && !calm.structured.is_empty());
 
     handle.arm_confirm_work_cap(1);
-    let single = handle.analyze_word("a", false);
+    let single = handle.analyze_word("a");
     assert!(
         single.capped,
         "single word: the work cap must stop confirmation and say so"

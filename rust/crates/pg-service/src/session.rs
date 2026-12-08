@@ -1,10 +1,11 @@
 //! What the core holds between requests, and the `ready` record it announces.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use pg_analyzer::SegmentationProfile;
 use pg_grammar::model::Grammar;
 use pg_grammar::stats_identity::StatsIdentityCatalog;
+use pg_lexicon::{Revision, StructuredError, SuppliedLexiconRuntime};
 use pg_parse::{EngineConfig, Morpher, ParseOptions};
 use serde::Serialize;
 use serde_json::Value;
@@ -110,7 +111,13 @@ pub struct LoadReport {
 pub struct Session {
     grammar: Arc<Grammar>,
     /// Built on the first request that parses, so a host that only uses the session's identity never pays for it.
-    morpher: OnceLock<Morpher>,
+    morpher: OnceLock<Arc<Morpher>>,
+    /// The supplied-lexicon overlay every adapter shares, built on first use. Its error is a grammar that cannot carry one.
+    lexicon: OnceLock<Result<SuppliedLexiconRuntime, StructuredError>>,
+    /// What the lexicon's source fingerprint is taken from: the semantic hash of the grammar.
+    lexicon_source: String,
+    /// Word verdicts for the lexicon revision they were computed at; see [`crate::verdict`].
+    pub(crate) verdicts: Mutex<crate::verdict::VerdictCache>,
     config: EngineConfig,
     opts: ParseOptions,
     report: LoadReport,
@@ -204,6 +211,9 @@ impl Session {
             opts: ParseOptions::default().with_guess_root(guess_roots),
             grammar,
             morpher: OnceLock::new(),
+            lexicon: OnceLock::new(),
+            lexicon_source: source.semantic_hash,
+            verdicts: Mutex::new(crate::verdict::VerdictCache::default()),
             config,
             report,
             engine,
@@ -302,13 +312,53 @@ impl Session {
         self.grammar
             .final_template_prune_facts()
             .map_err(|e| format!("grammar cannot build its parser: {e}"))?;
-        self.morpher();
+        self.grammar_morpher();
         Ok(())
     }
 
-    pub fn morpher(&self) -> &Morpher {
+    /// The parser over the grammar alone, blind to the supplied lexicon: only inventory, match, effects and generate, which read the grammar's own roots, use it. Anything that parses a word goes through [`check_word`](Self::check_word) or `parse_morpher`.
+    pub(crate) fn grammar_morpher(&self) -> &Arc<Morpher> {
         self.morpher
-            .get_or_init(|| self.config.build(Arc::clone(&self.grammar)))
+            .get_or_init(|| Arc::new(self.config.build(Arc::clone(&self.grammar))))
+    }
+
+    /// The supplied-lexicon overlay of this session: the one place a root added through any adapter lives.
+    pub fn lexicon(&self) -> Result<&SuppliedLexiconRuntime, StructuredError> {
+        self.lexicon
+            .get_or_init(|| {
+                SuppliedLexiconRuntime::with_policy(
+                    Arc::clone(&self.grammar),
+                    &self.lexicon_source,
+                    self.config,
+                )
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// The parser for the lexicon's current revision, and that revision. With no supplied root it is the grammar's own
+    /// parser, so a session nobody added a root to parses exactly as before.
+    pub(crate) fn parse_view(&self) -> (Revision, Arc<Morpher>, Vec<String>) {
+        if let Some(Ok(lexicon)) = self.lexicon.get() {
+            let snapshot = lexicon.snapshot();
+            let morpher = if snapshot.has_roots() {
+                lexicon.morpher(&snapshot)
+            } else {
+                Arc::clone(self.grammar_morpher())
+            };
+            let overridden = pg_lexicon::active_override_ids(snapshot.entries());
+            return (snapshot.revision().clone(), morpher, overridden);
+        }
+        (
+            Revision::initial(),
+            Arc::clone(self.grammar_morpher()),
+            Vec::new(),
+        )
+    }
+
+    /// The parser a `parse` request runs on: the grammar's, plus every supplied root added so far.
+    pub(crate) fn parse_morpher(&self) -> Arc<Morpher> {
+        self.parse_view().1
     }
 
     /// The identity of the loaded grammar: `pg1:<semantic>:<writing systems>:<engine build>`.
