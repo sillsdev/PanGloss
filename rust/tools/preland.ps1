@@ -32,7 +32,7 @@
                   structures, shape, fst, analyzer, cost) because an analysis or work-counter change moves what it
                   grades; -Full widens the triggers to pg-cli, docs/formats and the shared build inputs.
     pg-cli-gates  the package set of CI's `FST nextest (ci profile)` and its doctests: pg-foma,
-                  pg-foma-runtime, pg-foma-backend, pg-cascade-gates and pg-cli with `--features pg-cli/foma-tools`, nextest
+                  pg-foma-runtime, pg-foma-backend, pg-cascade-gates, pg-cli, pg-service, pg-ffi and pg-wasm with `--features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen`, nextest
                   `ci` profile, pg-test-opt, --locked, conformance scope all (#351). Path-gated on the
                   union of those five crates' closures (`cargo metadata`, optional deps included), the
                   non-crate inputs pg-cli tests read, and the shared build inputs. The pg-foma*
@@ -147,8 +147,8 @@ function Get-WorkspaceCrateClosure {
 }
 
 # Mirrors the fst-build archive and fst-shard jobs in rust-gates.yml (`--package=x`: pg.ps1 binds -p and --package to its own -Package); pg.ps1 adds --locked, pg-test-opt, the doctests and the conformance scope.
-$script:PgCliGatePackages = @('pg-foma', 'pg-foma-runtime', 'pg-foma-backend', 'pg-cascade-gates', 'pg-cli')
-$script:PgCliGateArgs = @('-Mode', 'test') + @($script:PgCliGatePackages | ForEach-Object { "--package=$_" }) + @('--features', 'pg-cli/foma-tools', '--profile', 'ci')
+$script:PgCliGatePackages = @('pg-foma', 'pg-foma-runtime', 'pg-foma-backend', 'pg-cascade-gates', 'pg-cli', 'pg-service', 'pg-ffi', 'pg-wasm')
+$script:PgCliGateArgs = @('-Mode', 'test') + @($script:PgCliGatePackages | ForEach-Object { "--package=$_" }) + @('--features', 'pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen', '--profile', 'ci')
 # Files pg-cli's tests read from outside the crate closure.
 $script:PgCliGateInputs = @('samples/data/', 'conformance-staging/underdefined/', 'docs/divergences/', 'docs/formats/', 'rust/tools/fixtures/', 'rust/.config/nextest.toml')
 

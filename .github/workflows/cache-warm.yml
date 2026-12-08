@@ -58,7 +58,7 @@ jobs:
           shared-key: gate-lint
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: clippy (as the lint job runs it)
-        run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/foma-tools --locked -- -D warnings
+        run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen --locked -- -D warnings
       - name: clippy (FST crates,  and feature-gated tools)
         run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --all-targets --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen,pg-foma/examples --locked -- -D warnings
 

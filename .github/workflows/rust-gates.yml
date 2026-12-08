@@ -248,7 +248,7 @@ jobs:
       - name: clippy
         if: ${{ !cancelled() }}
         working-directory: rust
-        run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/foma-tools --locked -- -D warnings
+        run: cargo clippy --all-targets --features pg-cli/examples,pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen --locked -- -D warnings
       # The foma crates sit outside default-members and pg-cli's screen behind `foma-tools`; the stderr lints must see them too.
       # The quarantined proposer (`old-fst`, ADR 0019) is not built or linted here.
       # Here, not in fst-build: lint is off the critical path, and fst-build's archive is the head of the FST chain.

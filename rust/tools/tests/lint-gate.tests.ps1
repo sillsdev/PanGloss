@@ -9,7 +9,7 @@ Test-Case 'the local clippy invocation denies warnings over every target and exa
     Assert-Equal 'clippy' $inv[0] 'clippy must be the cargo verb'
     Assert-Contains $inv '--all-targets' 'tests and examples must be linted'
     Assert-False ($inv -contains '--workspace') 'an ordinary run must honor Cargo default-members'
-    Assert-Contains $inv 'pg-foma/examples,pg-cli/examples,pg-cli/foma-tools' 'every examples feature and the gated foma-tools feature must be on'
+    Assert-Contains $inv 'pg-foma/examples,pg-cli/examples,pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen' 'every examples feature and the gated foma-tools feature must be on'
     $sep = [array]::IndexOf($inv, '--')
     Assert-True ($sep -gt 0) 'clippy flags must follow a -- separator'
     Assert-Equal '-D warnings' (($inv[($sep + 1)..($inv.Count - 1)]) -join ' ') 'warnings must be denied, last'

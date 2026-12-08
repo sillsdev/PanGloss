@@ -187,7 +187,7 @@ Test-Case 'a change to any crate pg-cli depends on runs the pg-cli gates; an unr
     foreach ($crate in 'pg-cli', 'pg-foma', 'pg-foma-runtime', 'pg-foma-backend', 'pg-cascade-gates', 'pg-cascade', 'pg-rules', 'pg-parse') {
         Assert-Contains $closure "rust/crates/$crate/" "pg-cli closure must contain $crate"
     }
-    Assert-False ($closure -contains 'rust/crates/pg-wasm/') 'a crate pg-cli does not depend on must not trigger the gates'
+    Assert-False ($closure -contains 'rust/crates/pg-comment-hygiene/') 'a crate pg-cli does not depend on must not trigger the gates'
     $dep = Get-PrelandGateDecision -ChangedPaths @('rust/crates/pg-foma/src/lib.rs') -Roots $closure
     Assert-True $dep.Run 'a pg-foma-only diff must run the pg-cli gates'
     foreach ($input in $script:PgCliGateInputs) {
@@ -328,11 +328,11 @@ Test-Case 'the pg-cli gate runs with the features and nextest profile of CI FST 
     $fst = [regex]::Match($workflow, '(?s)name: FST test archive.*?run: >-\s*(.*?)\s*-\s+name:').Groups[1].Value
     $shard = [regex]::Match($workflow, '(?s)name: FST nextest \(ci-fst profile.*?run: >-\s*(.*?)\s*-\s+name:').Groups[1].Value
     Assert-True ($shard -match '--profile ci-fst') 'CI FST shard profile changed; update the preland pg-cli gate'
-    Assert-True ($fst -match '--cargo-profile pg-test-opt' -and $fst -match '--locked' -and $fst -match '-p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cascade-gates -p pg-cli') 'CI FST job shape changed; update the preland pg-cli gate'
-    Assert-True ($fst -match '--features pg-cli/foma-tools') 'CI FST job features changed; update the preland pg-cli gate'
+    Assert-True ($fst -match '--cargo-profile pg-test-opt' -and $fst -match '--locked' -and $fst -match '-p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm') 'CI FST job shape changed; update the preland pg-cli gate'
+    Assert-True ($fst -match '--features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen') 'CI FST job features changed; update the preland pg-cli gate'
     $a = $script:PgCliGateArgs -join ' '
-    Assert-Equal '-Mode test --package=pg-foma --package=pg-foma-runtime --package=pg-foma-backend --package=pg-cascade-gates --package=pg-cli --features pg-cli/foma-tools --profile ci' $a
-    Assert-True ($workflow -match '(?s)name: FST doctests.*?--locked.*?-p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cascade-gates -p pg-cli --features pg-cli/foma-tools') 'CI FST doctest step changed; update the preland pg-cli gate'
+    Assert-Equal '-Mode test --package=pg-foma --package=pg-foma-runtime --package=pg-foma-backend --package=pg-cascade-gates --package=pg-cli --package=pg-service --package=pg-ffi --package=pg-wasm --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen --profile ci' $a
+    Assert-True ($workflow -match '(?s)name: FST doctests.*?--locked.*?-p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen') 'CI FST doctest step changed; update the preland pg-cli gate'
     $pg = Get-Content -Raw (Join-Path $PSScriptRoot '..\pg.ps1')
     Assert-True ($pg.Contains("PANGLOSS_CONFORMANCE_SCOPE = $claimedScope") -and $pg.Contains("'--locked'") -or (Get-Content -Raw (Join-Path $PSScriptRoot '..\_common.ps1')).Contains("'--locked'")) 'pg.ps1 must still supply --locked and the conformance scope'
     $plan = @(Get-PrelandPlan -Gates @([PSCustomObject]@{ Check = 'pg-cli-gates'; Run = $true; Reason = 'changed: rust/crates/pg-foma/src/lib.rs'; PgArgs = $script:PgCliGateArgs }))
