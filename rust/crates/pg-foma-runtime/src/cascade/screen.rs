@@ -47,6 +47,9 @@ mod tests;
 
 const EPS: u32 = u32::MAX;
 
+/// Most cells of the dense node index of one pre-image.
+const DENSE_LIMIT: usize = 1 << 22;
+
 /// The longest run of layers tried as one repeating unit.
 const MAX_UNIT: usize = 4;
 
@@ -229,11 +232,23 @@ fn preimage(
     if a.is_empty() {
         return Ok(TokenNfa::empty());
     }
+    let (nq, na) = (t.finals.len(), a.states());
+    // a dense (layer state, automaton state) index when it is small; otherwise a hash map
+    let mut dense: Vec<u32> = if nq * na <= DENSE_LIMIT {
+        vec![u32::MAX; nq * na]
+    } else {
+        Vec::new()
+    };
     let mut ids: FxHashMap<(u32, u32), u32> = FxHashMap::default();
     let mut nodes: Vec<(u32, u32)> = vec![(t.start, 0)];
-    ids.insert((t.start, 0), 0);
+    if dense.is_empty() {
+        ids.insert((t.start, 0), 0);
+    } else {
+        dense[t.start as usize * na] = 0;
+    }
     let mut eps: Vec<Vec<u32>> = Vec::new();
     let mut arcs: Vec<Vec<(u32, u32)>> = Vec::new();
+    let mut r: Vec<(u32, (u32, u32))> = Vec::new();
     let mut i = 0;
     while i < nodes.len() {
         if *steps > caps.max_steps {
@@ -244,7 +259,7 @@ fn preimage(
         }
         let (q, s) = nodes[i];
         i += 1;
-        let mut r: Vec<(u32, (u32, u32))> = Vec::new();
+        r.clear();
         for &s2 in &a.eps[s as usize] {
             r.push((EPS, (q, s2)));
         }
@@ -264,12 +279,21 @@ fn preimage(
         *steps += r.len() as u64 + 1;
         let mut ev = Vec::new();
         let mut av = Vec::new();
-        for (inp, nn) in r {
+        for &(inp, nn) in &r {
             let n = nodes.len() as u32;
-            let id = *ids.entry(nn).or_insert_with(|| {
-                nodes.push(nn);
-                n
-            });
+            let id = if dense.is_empty() {
+                *ids.entry(nn).or_insert_with(|| {
+                    nodes.push(nn);
+                    n
+                })
+            } else {
+                let slot = &mut dense[nn.0 as usize * na + nn.1 as usize];
+                if *slot == u32::MAX {
+                    *slot = n;
+                    nodes.push(nn);
+                }
+                *slot
+            };
             if inp == EPS {
                 ev.push(id);
             } else {
@@ -473,13 +497,14 @@ impl Screen {
     fn unit_step(
         &mut self,
         unit: &[usize],
-        mut a: TokenNfa,
+        a: &TokenNfa,
         steps: &mut u64,
     ) -> Result<TokenNfa, Stop> {
-        for &id in unit {
-            a = self.step(id, &a, steps)?;
+        let mut out = self.step(unit[0], a, steps)?;
+        for &id in &unit[1..] {
+            out = self.step(id, &out, steps)?;
         }
-        Ok(a)
+        Ok(out)
     }
 
     /// The repeating unit (at most `MAX_UNIT` layers) that ends at layer `k` and covers the most layers.
@@ -525,7 +550,7 @@ impl Screen {
         steps: &mut u64,
     ) -> Result<TokenNfa, Stop> {
         if len == 1 {
-            return self.unit_step(unit, a, steps);
+            return self.unit_step(unit, &a, steps);
         }
         let mut bytes = self.stats.table_bytes + a.bytes();
         let mut index: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
@@ -533,7 +558,7 @@ impl Screen {
         let mut seen: Vec<TokenNfa> = vec![a];
         loop {
             let t = seen.len();
-            let next = self.unit_step(unit, seen[t - 1].clone(), steps)?;
+            let next = self.unit_step(unit, &seen[t - 1], steps)?;
             if next.is_empty() || t == len {
                 return Ok(next);
             }
