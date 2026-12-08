@@ -2,6 +2,7 @@
 
 use std::sync::OnceLock;
 
+use pg_analyzer::SegmentationProfile;
 use pg_grammar::model::Grammar;
 use pg_grammar::stats_identity::StatsIdentityCatalog;
 use pg_parse::{Morpher, ParseOptions};
@@ -9,7 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::envelope::{Limits, Op, SCHEMA, SCHEMA_VERSION};
+use crate::envelope::{ErrorBody, ErrorCode, Limits, Op, SCHEMA, SCHEMA_VERSION};
 use crate::rich_trace::TraceMetadata;
 
 /// The engine that answers: its release and the build it came from.
@@ -122,6 +123,45 @@ pub struct Session<'a> {
     grammar_id_parts: GrammarIdParts,
     grammar_id: String,
     config_hash: String,
+    segmentation: Segmentation,
+}
+
+/// The writing systems a `segment` request may name, each with the profile that decides its word-forming characters.
+struct Segmentation {
+    /// Vernacular tags then analysis tags, the default first. Empty for a grammar with no writing systems.
+    systems: Vec<(String, SegmentationProfile)>,
+    /// What a grammar with no writing systems answers with: the Unicode word categories alone.
+    baseline: SegmentationProfile,
+}
+
+impl Segmentation {
+    fn new(metadata: &TraceMetadata) -> Self {
+        let baseline = SegmentationProfile::from_word_forming("unicode-14", []);
+        let mut systems: Vec<(String, SegmentationProfile)> = Vec::new();
+        let tags = metadata
+            .vernacular_writing_systems
+            .iter()
+            .chain(&metadata.analysis_writing_systems);
+        for (i, tag) in tags.enumerate() {
+            if systems
+                .iter()
+                .any(|(known, _)| known.eq_ignore_ascii_case(tag))
+            {
+                continue;
+            }
+            // Only the default vernacular writing system's LDML exemplars are in the snapshot.
+            let profile = if i == 0 && !metadata.exemplar_characters.is_empty() {
+                SegmentationProfile::from_word_forming(
+                    &format!("writing-system:{tag}"),
+                    metadata.exemplar_characters.iter().flat_map(|e| e.chars()),
+                )
+            } else {
+                baseline.clone()
+            };
+            systems.push((tag.clone(), profile));
+        }
+        Self { systems, baseline }
+    }
 }
 
 impl<'a> Session<'a> {
@@ -133,6 +173,7 @@ impl<'a> Session<'a> {
             remove_redundant_deletion_unapplications: morpher
                 .remove_redundant_deletion_unapplications(),
         };
+        let segmentation = Segmentation::new(&load.metadata);
         let config_bytes = serde_json::to_vec(&config).expect("config identity serializes");
         let config_hash: String = Sha256::digest(config_bytes)
             .iter()
@@ -148,6 +189,44 @@ impl<'a> Session<'a> {
             grammar_id: grammar_id_parts.id(),
             grammar_id_parts,
             config_hash,
+            segmentation,
+        }
+    }
+
+    /// The writing system `lang` names (absent means the default) and its segmentation profile. A grammar with no
+    /// writing systems takes any tag and answers with the Unicode baseline; one with writing systems refuses a tag it
+    /// does not have, naming the ones it does.
+    pub(crate) fn segmentation_profile(
+        &self,
+        lang: Option<&str>,
+    ) -> Result<(Option<&str>, &SegmentationProfile), ErrorBody> {
+        let seg = &self.segmentation;
+        let Some(tag) = lang else {
+            return Ok(match seg.systems.first() {
+                Some((tag, profile)) => (Some(tag.as_str()), profile),
+                None => (None, &seg.baseline),
+            });
+        };
+        if seg.systems.is_empty() {
+            return Ok((None, &seg.baseline));
+        }
+        match seg
+            .systems
+            .iter()
+            .find(|(known, _)| known.eq_ignore_ascii_case(tag))
+        {
+            Some((known, profile)) => Ok((Some(known.as_str()), profile)),
+            None => {
+                let known: Vec<&str> = seg.systems.iter().map(|(t, _)| t.as_str()).collect();
+                Err(ErrorBody::new(
+                    ErrorCode::BadRequest,
+                    format!(
+                        "unknown writing system {tag:?}; this project has: {}",
+                        known.join(", ")
+                    ),
+                )
+                .with_field("writingSystems", known))
+            }
         }
     }
 

@@ -199,6 +199,9 @@ pub struct TraceMetadata {
     pub writing_system_digest: Option<String>,
     /// LDML display settings for the tags above that have an LDML (see `pg_snapshot::WritingSystem`).
     pub writing_systems: Vec<pg_snapshot::WritingSystem>,
+    /// The default vernacular writing system's word-forming text elements (`project.exemplarCharacters`); empty is
+    /// "unknown", never "none".
+    pub exemplar_characters: Vec<String>,
     pub snapshot: Option<TraceSnapshot>,
 }
 
@@ -214,6 +217,7 @@ impl Default for TraceMetadata {
             analysis_writing_systems: Vec::new(),
             writing_system_digest: None,
             writing_systems: Vec::new(),
+            exemplar_characters: Vec::new(),
             snapshot: None,
         }
     }
@@ -251,6 +255,7 @@ pub fn metadata_from_snapshot(snapshot: Snapshot, source_kind: &str) -> TraceMet
         analysis_writing_systems: snapshot.project.analysis_writing_systems.clone(),
         writing_system_digest: Some(snapshot.writing_system_digest()),
         writing_systems: snapshot.project.writing_systems.clone(),
+        exemplar_characters: snapshot.project.exemplar_characters.clone(),
         snapshot: Some(snapshot.into()),
     }
 }

@@ -137,6 +137,23 @@
             "op"
           ],
           "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/SegmentAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "segment",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -1918,6 +1935,93 @@
             "id"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `segment` request. `isWordForming` and `joinsWords` take `chars` and optionally `lang`; `words` takes `text` and\noptionally `spans` and `offsetMap`. A field of the other mode is refused.",
+          "properties": {
+            "chars": {
+              "default": null,
+              "description": "One Unicode scalar value per string, at most 4096.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "lang": {
+              "default": null,
+              "description": "A writing system tag of the project; absent means the default vernacular one. Not with `words`, whose spans carry theirs.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mode": {
+              "$ref": "#/definitions/SegmentMode"
+            },
+            "offsetMap": {
+              "default": null,
+              "description": "Sorted `[decodedIndex, rawOffset]` checkpoints; with it the answer's offsets are raw, without it decoded.",
+              "items": {
+                "items": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "segment",
+              "type": "string"
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "spans": {
+              "description": "Decoded UTF-16 ranges of `text` to segment, in order, not overlapping. Absent means all of `text`.",
+              "items": {
+                "$ref": "#/definitions/SpanRequest"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "text": {
+              "default": null,
+              "description": "The decoded text, at most 1,048,576 UTF-8 bytes.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "mode",
+            "id"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -2116,6 +2220,65 @@
       ],
       "type": "object"
     },
+    "SegmentAnswer": {
+      "description": "The answer to `segment`: `results` for the character modes, `words` for `words`.",
+      "properties": {
+        "lang": {
+          "description": "The writing system the characters were judged in; absent for a grammar with no writing systems.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/definitions/SegmentMode"
+        },
+        "results": {
+          "description": "One boolean per `chars` entry, in order.",
+          "items": {
+            "type": "boolean"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "words": {
+          "description": "The words of the spans, in text order.",
+          "items": {
+            "$ref": "#/definitions/Word"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "type": "object"
+    },
+    "SegmentMode": {
+      "description": "What a `segment` request asks.",
+      "oneOf": [
+        {
+          "const": "isWordForming",
+          "description": "Is each character in `chars` a word-forming character of the writing system?",
+          "type": "string"
+        },
+        {
+          "const": "joinsWords",
+          "description": "Does each character in `chars` stay inside a word when word-forming characters are on both sides?",
+          "type": "string"
+        },
+        {
+          "const": "words",
+          "description": "The words of `text`, with UTF-16 ranges.",
+          "type": "string"
+        }
+      ]
+    },
     "SegmentTest": {
       "description": "How a segment is tested against a pattern.",
       "oneOf": [
@@ -2130,6 +2293,37 @@
           "type": "string"
         }
       ]
+    },
+    "SpanRequest": {
+      "additionalProperties": false,
+      "description": "One stretch of the decoded text and the writing system it is in.",
+      "properties": {
+        "end": {
+          "description": "End, exclusive.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lang": {
+          "default": null,
+          "description": "A writing system tag of the project; absent means the default vernacular one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start": {
+          "description": "Start, in UTF-16 code units of the decoded text.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "type": "object"
     },
     "Step": {
       "description": "One rule application of a derivation.",
@@ -2255,6 +2449,39 @@
       "required": [
         "charIndex",
         "offset"
+      ],
+      "type": "object"
+    },
+    "Word": {
+      "description": "One word, in the coordinates the request asked for.",
+      "properties": {
+        "end": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lang": {
+          "description": "The writing system of the span the word is in; absent for a grammar with no writing systems.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start": {
+          "description": "UTF-16 start; raw when the request had an `offsetMap`, decoded otherwise.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "description": "The word as it is in the decoded text, not normalized.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "text"
       ],
       "type": "object"
     },

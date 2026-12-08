@@ -462,6 +462,7 @@ function Get-TestSourceCrateSpecs {
             'dependency_graph.rs'
             'handle.rs'
             'schema_drift.rs'
+            'segment.rs'
         )
     }
 )

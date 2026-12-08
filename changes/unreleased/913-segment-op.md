@@ -1,0 +1,1 @@
+- `serve` and the C ABI answer a `segment` op: `isWordForming` and `joinsWords` per writing system, and the words of a decoded text with UTF-16 ranges mapped back to raw text through an offset map; apostrophes and zero-width joiners between letters stay in a word (Motif ADR 0026) (#913)

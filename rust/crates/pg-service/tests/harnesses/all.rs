@@ -5,3 +5,5 @@ mod dependency_graph;
 mod handle;
 #[path = "../schema_drift.rs"]
 mod schema_drift;
+#[path = "../segment.rs"]
+mod segment;

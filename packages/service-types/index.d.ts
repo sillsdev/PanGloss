@@ -200,6 +200,39 @@ export type Request =
        * Wall-clock deadline for the scan in milliseconds; 0 takes the server's.
        */
       wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
+       * One Unicode scalar value per string, at most 4096.
+       */
+      chars?: string[] | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * A writing system tag of the project; absent means the default vernacular one. Not with `words`, whose spans carry theirs.
+       */
+      lang?: string | null;
+      mode: SegmentMode;
+      /**
+       * Sorted `[decodedIndex, rawOffset]` checkpoints; with it the answer's offsets are raw, without it decoded.
+       */
+      offsetMap?: [number, number][] | null;
+      op: "segment";
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Decoded UTF-16 ranges of `text` to segment, in order, not overlapping. Absent means all of `text`.
+       */
+      spans?: SpanRequest[] | null;
+      /**
+       * The decoded text, at most 1,048,576 UTF-8 bytes.
+       */
+      text?: string | null;
     };
 /**
  * How a segment is tested against a pattern.
@@ -209,6 +242,10 @@ export type SegmentTest = "engine" | "identity";
  * Which end of the morpheme a rule is read against.
  */
 export type Edge = "left" | "right";
+/**
+ * What a `segment` request asks.
+ */
+export type SegmentMode = "isWordForming" | "joinsWords" | "words";
 /**
  * One line the server writes after `ready`, tagged by `type`.
  */
@@ -251,6 +288,9 @@ export type Answer1 =
     })
   | (EffectsAnswer & {
       op: "effects";
+    })
+  | (SegmentAnswer & {
+      op: "segment";
     });
 /**
  * The `status` of a parse. Timeout counts are wall-clock dependent, so a `TIMEOUT` word is not reproducible.
@@ -449,6 +489,23 @@ export interface MorphemeRef {
    * The morphosyntactic analysis's GUID in lowercase textual form.
    */
   msaGuid: string;
+}
+/**
+ * One stretch of the decoded text and the writing system it is in.
+ */
+export interface SpanRequest {
+  /**
+   * End, exclusive.
+   */
+  end: number;
+  /**
+   * A writing system tag of the project; absent means the default vernacular one.
+   */
+  lang?: string | null;
+  /**
+   * Start, in UTF-16 code units of the decoded text.
+   */
+  start: number;
 }
 /**
  * A `parse` answer.
@@ -857,6 +914,42 @@ export interface MorphemeEcho {
    */
   msaClass: string;
   msaGuid: string;
+}
+/**
+ * The answer to `segment`: `results` for the character modes, `words` for `words`.
+ */
+export interface SegmentAnswer {
+  /**
+   * The writing system the characters were judged in; absent for a grammar with no writing systems.
+   */
+  lang?: string | null;
+  mode: SegmentMode;
+  /**
+   * One boolean per `chars` entry, in order.
+   */
+  results?: boolean[] | null;
+  /**
+   * The words of the spans, in text order.
+   */
+  words?: Word[] | null;
+}
+/**
+ * One word, in the coordinates the request asked for.
+ */
+export interface Word {
+  end: number;
+  /**
+   * The writing system of the span the word is in; absent for a grammar with no writing systems.
+   */
+  lang?: string | null;
+  /**
+   * UTF-16 start; raw when the request had an `offsetMap`, decoded otherwise.
+   */
+  start: number;
+  /**
+   * The word as it is in the decoded text, not normalized.
+   */
+  text: string;
 }
 /**
  * A refusal or a failure. A stopped but honest run is a `result`, never this.

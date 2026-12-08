@@ -1,0 +1,45 @@
+# Vern acceptance transcript for #913, replayed against the trace-family grammar (plain HC XML: no writing systems, so the Unicode baseline).
+# Offsets are UTF-16 code units. Spans and offsetMap indexes are into the decoded text; answers are raw when an offsetMap is sent.
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
+
+# requires: segment
+# letters, digits, a combining mark and an astral letter form words; an apostrophe, a hyphen and a space do not
+> {"id":"1","op":"segment","mode":"isWordForming","chars":["a","7","́","𝒜","'","-"," "]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"segment","mode":"isWordForming","results":[true,true,true,true,false,false,false]}
+
+# the joiners are the apostrophes and the zero-width joiners, whatever the grammar says
+> {"id":"2","op":"segment","mode":"joinsWords","chars":["'","’","‍","‌","-","a"]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"segment","mode":"joinsWords","results":[true,true,true,true,false,false]}
+
+# a joiner stays only between word-forming characters; a hyphen ends the word
+> {"id":"3","op":"segment","mode":"words","text":"don't well-known 'tis dogs'"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"3","op":"segment","mode":"words","words":[{"start":0,"end":5,"text":"don't"},{"start":6,"end":10,"text":"well"},{"start":11,"end":16,"text":"known"},{"start":18,"end":21,"text":"tis"},{"start":22,"end":26,"text":"dogs"}]}
+
+# astral characters are two UTF-16 units, a combining mark is one
+> {"id":"4","op":"segment","mode":"words","text":"é𝒜x 😀y"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4","op":"segment","mode":"words","words":[{"start":0,"end":5,"text":"é𝒜x"},{"start":8,"end":9,"text":"y"}]}
+
+# a JSON escape is six raw units and one decoded unit: the extractor sends the checkpoint after it
+> {"id":"5","op":"segment","mode":"words","text":"abé cd &ef","offsetMap":[[3,8],[7,12],[8,17]]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"5","op":"segment","mode":"words","words":[{"start":0,"end":8,"text":"abé"},{"start":9,"end":11,"text":"cd"},{"start":17,"end":19,"text":"ef"}]}
+
+# spans pick the text; text outside every span is not segmented
+> {"id":"6","op":"segment","mode":"words","text":"ab cd ef","spans":[{"start":0,"end":2},{"start":6,"end":8}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"segment","mode":"words","words":[{"start":0,"end":2,"text":"ab"},{"start":6,"end":8,"text":"ef"}]}
+
+# empty and whitespace-only text have no words
+> {"id":"7","op":"segment","mode":"words","text":""}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"7","op":"segment","mode":"words","words":[]}
+> {"id":"8","op":"segment","mode":"words","text":" \n\t "}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"8","op":"segment","mode":"words","words":[]}
+
+# refusals name the field
+> {"id":"9","op":"segment","mode":"words","text":"😀","spans":[{"start":0,"end":1}]}
+< {"type":"error","id":"9","code":"bad_request","message":"\"spans\"[0]: 0..1 splits a surrogate pair"}
+> {"id":"10","op":"segment","mode":"isWordForming","chars":["ab"]}
+< {"type":"error","id":"10","code":"bad_request","message":"\"chars\"[0] must be exactly one Unicode scalar value, not \"ab\""}
+> {"id":"11","op":"segment","mode":"words","text":"ab","offsetMap":[[1,1],[1,2]]}
+< {"type":"error","id":"11","code":"bad_request","message":"\"offsetMap\"[1]: decoded indexes must increase (1 after 1)"}
+> {"id":"12","op":"segment","mode":"tokens"}
+< {"type":"error","id":"12","code":"bad_request","message":"$any"}
+# end

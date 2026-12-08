@@ -1,0 +1,265 @@
+//! `segment`: which characters form words, which join them, and where the words of a text are. Wire shape and the
+//! offset rules: `docs/formats/serve-protocol.md`, "Op `segment`".
+
+use pg_analyzer::{is_word_forming, joins_words, segment_words};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::session::Session;
+use crate::wire::{OffsetMap, Utf16Index};
+
+const VERSION: u32 = 1;
+const REQUEST_FIELDS: [&str; 6] = ["mode", "lang", "chars", "text", "spans", "offsetMap"];
+const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
+const MODES: [&str; 3] = ["isWordForming", "joinsWords", "words"];
+/// Characters one `isWordForming` or `joinsWords` request may ask about.
+pub const MAX_CHARS: usize = 4096;
+/// The longest `text`, in UTF-8 bytes: the line limit `serve` applies, held here so every adapter has it.
+pub const MAX_TEXT_BYTES: usize = 1 << 20;
+/// Spans one `words` request may carry.
+pub const MAX_SPANS: usize = 65_536;
+
+/// What a `segment` request asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum SegmentMode {
+    /// Is each character in `chars` a word-forming character of the writing system?
+    IsWordForming,
+    /// Does each character in `chars` stay inside a word when word-forming characters are on both sides?
+    JoinsWords,
+    /// The words of `text`, with UTF-16 ranges.
+    Words,
+}
+
+/// A `segment` request. `isWordForming` and `joinsWords` take `chars` and optionally `lang`; `words` takes `text` and
+/// optionally `spans` and `offsetMap`. A field of the other mode is refused.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct SegmentRequest {
+    pub mode: SegmentMode,
+    /// A writing system tag of the project; absent means the default vernacular one. Not with `words`, whose spans carry theirs.
+    #[serde(default)]
+    pub lang: Option<String>,
+    /// One Unicode scalar value per string, at most 4096.
+    #[serde(default)]
+    pub chars: Option<Vec<String>>,
+    /// The decoded text, at most 1,048,576 UTF-8 bytes.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// Decoded UTF-16 ranges of `text` to segment, in order, not overlapping. Absent means all of `text`.
+    #[serde(default)]
+    pub spans: Option<Vec<SpanRequest>>,
+    /// Sorted `[decodedIndex, rawOffset]` checkpoints; with it the answer's offsets are raw, without it decoded.
+    #[serde(default)]
+    pub offset_map: Option<Vec<[u64; 2]>>,
+}
+
+/// One stretch of the decoded text and the writing system it is in.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct SpanRequest {
+    /// Start, in UTF-16 code units of the decoded text.
+    pub start: u64,
+    /// End, exclusive.
+    pub end: u64,
+    /// A writing system tag of the project; absent means the default vernacular one.
+    #[serde(default)]
+    pub lang: Option<String>,
+}
+
+impl OpRequest for SegmentRequest {
+    fn validate(&self) -> Result<(), String> {
+        let char_mode = self.mode != SegmentMode::Words;
+        let mode = match self.mode {
+            SegmentMode::IsWordForming => "isWordForming",
+            SegmentMode::JoinsWords => "joinsWords",
+            SegmentMode::Words => "words",
+        };
+        let refuse = |field: &str, present: bool, wanted: bool| match (present, wanted) {
+            (true, false) => Err(format!("\"{field}\" does not go with mode \"{mode}\"")),
+            (false, true) => Err(format!("mode \"{mode}\" needs \"{field}\"")),
+            _ => Ok(()),
+        };
+        refuse("chars", self.chars.is_some(), char_mode)?;
+        refuse("text", self.text.is_some(), !char_mode)?;
+        // `lang` goes with the character modes; a span carries its own.
+        refuse("lang", self.lang.is_some() && !char_mode, false)?;
+        refuse("spans", self.spans.is_some() && char_mode, false)?;
+        refuse("offsetMap", self.offset_map.is_some() && char_mode, false)?;
+        if let Some(chars) = &self.chars {
+            if chars.len() > MAX_CHARS {
+                return Err(format!(
+                    "\"chars\" has {} entries; the most is {MAX_CHARS}",
+                    chars.len()
+                ));
+            }
+            for (i, c) in chars.iter().enumerate() {
+                if c.chars().count() != 1 {
+                    return Err(format!(
+                        "\"chars\"[{i}] must be exactly one Unicode scalar value, not {c:?}"
+                    ));
+                }
+            }
+        }
+        if let Some(text) = &self.text {
+            if text.len() > MAX_TEXT_BYTES {
+                return Err(format!(
+                    "\"text\" is {} bytes; the most is {MAX_TEXT_BYTES}",
+                    text.len()
+                ));
+            }
+        }
+        if self.spans.as_ref().is_some_and(|s| s.len() > MAX_SPANS) {
+            return Err(format!("\"spans\" has more than {MAX_SPANS} entries"));
+        }
+        Ok(())
+    }
+}
+
+/// One word, in the coordinates the request asked for.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Word {
+    /// UTF-16 start; raw when the request had an `offsetMap`, decoded otherwise.
+    pub start: usize,
+    pub end: usize,
+    /// The writing system of the span the word is in; absent for a grammar with no writing systems.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    /// The word as it is in the decoded text, not normalized.
+    pub text: String,
+}
+
+/// The answer to `segment`: `results` for the character modes, `words` for `words`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SegmentAnswer {
+    pub mode: SegmentMode,
+    /// The writing system the characters were judged in; absent for a grammar with no writing systems.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    /// One boolean per `chars` entry, in order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub results: Option<Vec<bool>>,
+    /// The words of the spans, in text order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub words: Option<Vec<Word>>,
+}
+
+/// The `interfaces.serveOps.segment` capability object.
+pub fn describe() -> Value {
+    json!({
+        "version": VERSION,
+        "readOnly": true,
+        "request": REQUEST_FIELDS,
+        "modes": MODES,
+        "errors": ERROR_CODES,
+        "units": "UTF-16 code units, half-open; spans and offsetMap indexes are into the decoded text, answers are raw when offsetMap is sent",
+        "limits": {"chars": MAX_CHARS, "textBytes": MAX_TEXT_BYTES, "spans": MAX_SPANS},
+        "joiners": ["U+0027", "U+2019", "U+200D", "U+200C"],
+        "profile": "the project's writing system, never the request: the default vernacular writing system's LDML exemplar characters plus the Unicode letters, marks and numbers; any other writing system gets the Unicode set alone",
+    })
+}
+
+fn bad(message: impl Into<String>) -> ErrorBody {
+    ErrorBody::new(ErrorCode::BadRequest, message)
+}
+
+/// Answers one `segment` request.
+pub(crate) fn run(
+    session: &Session<'_>,
+    request: &SegmentRequest,
+) -> Result<SegmentAnswer, ErrorBody> {
+    match request.mode {
+        SegmentMode::Words => words(session, request),
+        mode => {
+            let (lang, profile) = session.segmentation_profile(request.lang.as_deref())?;
+            let chars = request.chars.as_deref().unwrap_or_default();
+            let results = chars
+                .iter()
+                .map(|c| {
+                    let ch = c.chars().next().expect("validated to be one scalar value");
+                    match mode {
+                        SegmentMode::IsWordForming => is_word_forming(profile, ch),
+                        _ => joins_words(ch),
+                    }
+                })
+                .collect();
+            Ok(SegmentAnswer {
+                mode,
+                lang: lang.map(str::to_string),
+                results: Some(results),
+                words: None,
+            })
+        }
+    }
+}
+
+fn words(session: &Session<'_>, request: &SegmentRequest) -> Result<SegmentAnswer, ErrorBody> {
+    let text = request.text.as_deref().unwrap_or_default();
+    let index = Utf16Index::new(text);
+    let map = match &request.offset_map {
+        Some(checkpoints) => OffsetMap::new(checkpoints, index.len()).map_err(bad)?,
+        None => OffsetMap::IDENTITY,
+    };
+    let whole = [SpanRequest {
+        start: 0,
+        end: index.len() as u64,
+        lang: None,
+    }];
+    let spans = request
+        .spans
+        .as_deref()
+        .unwrap_or(if index.len() == 0 { &[] } else { &whole });
+    let mut out = Vec::new();
+    let mut floor = 0usize;
+    for (i, span) in spans.iter().enumerate() {
+        let (start, end) = (
+            usize::try_from(span.start).unwrap_or(usize::MAX),
+            usize::try_from(span.end).unwrap_or(usize::MAX),
+        );
+        if start >= end || end > index.len() || start < floor {
+            return Err(bad(format!(
+                "\"spans\"[{i}]: {start}..{end} must be non-empty, in order, not overlapping and within the text's {} UTF-16 units",
+                index.len()
+            )));
+        }
+        let (Some(from), Some(to)) = (index.byte(start), index.byte(end)) else {
+            return Err(bad(format!(
+                "\"spans\"[{i}]: {start}..{end} splits a surrogate pair"
+            )));
+        };
+        floor = end;
+        let (lang, profile) = session.segmentation_profile(span.lang.as_deref())?;
+        for word in segment_words(&text[from..to], profile) {
+            out.push(Word {
+                start: map.raw(start + word.utf16[0]),
+                end: map.raw(start + word.utf16[1]),
+                lang: lang.map(str::to_string),
+                text: word.text,
+            });
+        }
+    }
+    Ok(SegmentAnswer {
+        mode: SegmentMode::Words,
+        lang: None,
+        results: None,
+        words: Some(out),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn describe_lists_the_request_fields_the_schema_has() {
+        super::super::tests_support::assert_request_fields::<super::SegmentRequest>(
+            &super::REQUEST_FIELDS,
+        );
+    }
+}

@@ -5,6 +5,7 @@ mod detect;
 mod dictionary;
 mod occurrence;
 mod profile;
+mod segment;
 mod statistics;
 mod text;
 mod unicode;
@@ -14,6 +15,7 @@ pub use detect::{
     MIN_NGRAM_COVERAGE_PERCENT, MIN_NGRAM_MARGIN_PERCENT,
 };
 pub use dictionary::{DictionaryIdentity, DictionaryPack};
+pub use segment::{is_word_forming, joins_words, segment_words, JOINERS};
 use serde::{Deserialize, Serialize};
 pub use statistics::{LanguageCounts, Pair, Statistics};
 pub use text::{
@@ -112,10 +114,7 @@ pub fn analyze(
             .filter(|r| r.start <= cp)
             .and_then(|r| r.profile.as_ref())
             .unwrap_or(&profile);
-        let word = byte < text.len()
-            && !label
-            && ch != '\u{200b}'
-            && (active_profile.word_forming.contains(&ch) || unicode::word_category(ch));
+        let word = byte < text.len() && !label && is_word_forming(active_profile, ch);
         if word && start.is_none() {
             start = Some((cp, byte, utf16));
         }
@@ -149,4 +148,28 @@ fn validate_profile(profile: &SegmentationProfile) -> Result<(), String> {
         return Err("invalid segmentation profile version, source identity, or SHA-256".into());
     }
     Ok(())
+}
+
+impl SegmentationProfile {
+    /// A profile whose word-forming set is `chars`, for a writing system whose letters came from somewhere other than
+    /// an LDML file. `source_id` names that source and, with the set, fixes the SHA-256.
+    pub fn from_word_forming(source_id: &str, chars: impl IntoIterator<Item = char>) -> Self {
+        use sha2::{Digest, Sha256};
+        let word_forming: Vec<char> = chars
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut hasher = Sha256::new();
+        hasher.update(source_id.as_bytes());
+        for c in &word_forming {
+            hasher.update(u32::from(*c).to_le_bytes());
+        }
+        Self {
+            version: 1,
+            source_id: source_id.into(),
+            source_sha256: format!("{:x}", hasher.finalize()),
+            word_forming,
+        }
+    }
 }

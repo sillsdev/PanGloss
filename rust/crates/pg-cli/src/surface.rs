@@ -361,6 +361,7 @@ fn interfaces() -> InterfacesDescribe {
             "effects": pg_service::ops::effects::describe(),
             "inventory": pg_service::ops::inventory::describe(),
             "match": pg_service::ops::match_::describe(),
+            "segment": pg_service::ops::segment::describe(),
         }),
         error: serde_json::json!({
             "schema": "pangloss.error",

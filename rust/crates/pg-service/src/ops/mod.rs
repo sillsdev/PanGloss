@@ -5,6 +5,7 @@ pub mod generate;
 pub mod inventory;
 pub mod match_;
 pub mod parse;
+pub mod segment;
 
 mod budget;
 

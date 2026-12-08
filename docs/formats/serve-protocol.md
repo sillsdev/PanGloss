@@ -126,7 +126,7 @@ The process keeps running after every `error`.
 |---|---|
 | `malformed_json` | the line is not valid JSON, or not valid UTF-8; `id` is `null` |
 | `bad_request` | not an object, or `id`, `op` or `word` (empty counts) missing or of the wrong type, `schemaVersion` not a non-negative integer, any field of the op present and mistyped, an unknown field, `morphSpans` without `analyses`, `analyses` with `traceDetails`, `ruleTrace` or `ruleCosts`, or `ruleCosts` present and not a boolean or positive integer; the message names the field; `id` is `null` when it could not be read |
-| `unknown_op` | `op` is a string other than `parse`, `generate`, `inventory`, `match`, `effects` or `shutdown` |
+| `unknown_op` | `op` is a string other than `parse`, `generate`, `inventory`, `match`, `effects`, `segment` or `shutdown` |
 | `unsupported_version` | the request's `schemaVersion` is greater than the server's |
 | `request_too_large` | the line exceeds 1,048,576 bytes (newline excluded); the line is discarded, `id` is `null` |
 | `render_failed` | the trace document could not be built (the cold command would exit 1 with no output) |
@@ -271,6 +271,28 @@ Result:
   - `outputMayBeAltered` says the pattern is the output right after this rule, not at the end of the derivation: later rules can rewrite those segments or split them. It is `true` when the rule is `nonLocal` (`nonLocal`), a rule that runs later, after it in its stratum or in a later stratum, has a target that can match a segment the pattern covers (`laterRewrite`, `rule` names it) or can insert between them (`laterInsertion`), or the pattern holds a word edge and a later stratum can add material beyond it (`wordEdgeLaterStratum`), or the rule's own written or rewritten segments can satisfy or overlap its own environment, or an insertion or length change has an environment side of two or more nodes, so one site's edit changes another site's (`selfInteraction`, `rule` names it, iterative or simultaneous), or a later stratum has a morphological rule that is not a plain prefix or suffix (a modified or split copy, an infix, compounding, a realizational rule) and can rewrite or split what this rule wrote (`laterMorphology`); `outputMayBeAlteredReasons` lists `{reason, rule}` and `--describe` lists `outputAlteredReasons`. The test is conservative: it asks only whether a later target can overlap a covered node, not whether the rule would apply. It is `true` in the common case; `false` means no later rule, later morphology or self interaction can touch the pattern's segments. It is `null` when there is no pattern.
 - **Out of scope.** Test roots (`testRoots`) are not reported yet. Bleeding is not analysed, and feeding is only answered conservatively (`may_be_fed`): nothing says how rules interact beyond their stratum and ordinal.
 - Errors (the request never ran): `bad_request`, `unknown_morpheme` (unknown entry, MSA not of the entry, or an `allomorphId` the morpheme does not own), `ambiguous_identity`, `authored_identity_unavailable`, `form_not_segmentable` (an allomorph form does not segment against its table; never reported as empty segments), `internal`. A work or deadline stop is a `result` with `complete:false`, never an error.
+
+## Op `segment`: word-forming characters, joiners and the words of a text
+
+`interfaces.serveOps.segment` in `pangloss --describe` declares the op; a binary without that key lacks it. It is read-only, additive, and runs in the service dispatcher, so `serve` and the C ABI answer it alike. One op with a `mode`:
+
+```json
+{"id":"1","op":"segment","mode":"isWordForming","lang":"swh","chars":["a","'","7"]}
+{"id":"1","type":"result","op":"segment","mode":"isWordForming","lang":"swh","results":[true,false,true]}
+{"id":"2","op":"segment","mode":"joinsWords","chars":["'","-"]}
+{"id":"3","op":"segment","mode":"words","text":"don't e\u0301","spans":[{"start":0,"end":8,"lang":"swh"}],"offsetMap":[[3,9]]}
+{"id":"3","type":"result","op":"segment","mode":"words","words":[{"start":0,"end":5,"lang":"swh","text":"don't"},{"start":6,"end":8,"lang":"swh","text":"e\u0301"}]}
+```
+
+- `isWordForming` and `joinsWords` take `chars`, an array of strings of exactly one Unicode scalar value each (at most 4096), and optionally `lang`. The answer is `results`, one boolean per entry, and `lang`, the writing system that judged them.
+- `words` takes `text` (at most 1,048,576 UTF-8 bytes), optionally `spans` and `offsetMap`, and answers `words`: `{start, end, lang, text}` in text order. Empty or whitespace-only text answers `[]`. A field that belongs to the other mode is `bad_request`, as is a missing one.
+- `lang` is a writing system tag of the project (vernacular or analysis, any case; the answer spells it as the project does). Absent means the default vernacular writing system. A project that has writing systems refuses another tag with `bad_request`, listing its tags in `writingSystems`; a grammar with none (HC XML) accepts any tag, judges by the Unicode set alone and answers no `lang`. The profile always comes from the project, never from the request.
+- **Word-forming** is one decision shared with `analyze-text`: a character the writing system's profile lists (today the default vernacular writing system's LDML exemplar characters, `project.exemplarCharacters`; an empty list means "unknown", not "none"), or a Unicode letter, mark or number, and never U+200B. Other writing systems get the Unicode set alone until the project carries their LDML (#898).
+- **Joiners** (`joinsWords`): U+0027, U+2019, U+200D and U+200C, whatever the profile. A joiner stays inside a word only directly between two word-forming characters, so `don't` is one word, `'tis` and `dogs'` are `tis` and `dogs`, and `a''b` is two words. Hyphens end a word. This is Motif ADR 0026's default; FieldWorks (and `analyze-text`, ADR 0011) join an apostrophe only when the writing system makes it a letter, and a writing system that does so gets the same result here, because the character is then word-forming.
+- **Units.** Every position is a UTF-16 code unit, half-open. `spans` (`{start, end, lang?}`, in order, not overlapping, not empty, not splitting a surrogate pair) and `offsetMap` indexes are into the decoded `text`; text outside every span is not segmented, and no `spans` means one span over all of `text`. Words never cross a span.
+- **offsetMap.** Sorted `[decodedIndex, rawOffset]` checkpoints: decoded indexes strictly increasing and at most the text's length, raw offsets not decreasing. The raw position of decoded index `d` is the raw offset of the last checkpoint at or before `d`, plus the distance from that checkpoint's decoded index; before the first checkpoint it is `d`. A word's range is `[raw(start), raw(end)]`, so a checkpoint at a word's end puts any raw text before it, an escape or skipped syntax, inside the word. An extractor that skips syntax beside a word writes a decoded separator there. Without `offsetMap` the ranges are decoded UTF-16.
+- **Normalization.** None: the text is read as sent, ranges index it as sent and `words[].text` is a slice of it. Normalize a word before spell checking it (NFC for Motif, NFD for a parse).
+- Refusals, not truncation: more than 4096 `chars`, a larger `text`, more than 65,536 `spans`, an unknown field, a bad span or checkpoint are `bad_request` and the message names the field. No new error code.
 
 ## Closing stdin
 
