@@ -274,12 +274,17 @@ function Invoke-BuildSeedProduce {
     param([string]$Root, [string]$File = '')
     $modes = Get-ProducerModes -Root $Root -File $File
     $env:PANGLOSS_BUILD_SEED_MODES = ($modes -join ';')
+    # A producer builds a commit CI already gated and must leave the tree clean: pg.ps1 skips rustfmt and hygiene on this flag.
+    $env:STILE_SEED_PRODUCER = '1'
+    $produceClock = [Diagnostics.Stopwatch]::StartNew()
     Push-Location $Root
     try {
         foreach ($m in $modes) {
-            Write-Host "[build-seed] pg.ps1 $m"
+            Write-Host ("[build-seed] {0:HH:mm:ss}Z +{1:N0}s start pg.ps1 {2}" -f [DateTime]::UtcNow, $produceClock.Elapsed.TotalSeconds, $m)
+            $stepClock = [Diagnostics.Stopwatch]::StartNew()
             $args = @($m -split '\s+')
             & pwsh -NoProfile -File (Join-Path $Root 'rust/tools/pg.ps1') @args
+            Write-Host ("[build-seed] {0:HH:mm:ss}Z +{1:N0}s end pg.ps1 {2} ({3:N0} s, exit {4}; admit and slot waits are in the pg-runs.jsonl receipt)" -f [DateTime]::UtcNow, $produceClock.Elapsed.TotalSeconds, $m, $stepClock.Elapsed.TotalSeconds, $LASTEXITCODE)
             if ($LASTEXITCODE -eq 30) {
                 # pg.ps1 exit 30: `stile admit` timed out waiting for capacity. Not a failure; stile follow-main retries later.
                 $deferred = [System.Exception]::new("produce DEFERRED: pg.ps1 $m exited 30 (no capacity yet); no seed was saved")
@@ -289,7 +294,10 @@ function Invoke-BuildSeedProduce {
             if ($LASTEXITCODE -ne 0) { throw "produce FAILED: pg.ps1 $m exited $LASTEXITCODE; no seed was saved (the list is rust/tools/build-seed-modes.txt)" }
         }
     } finally { Pop-Location }
-    return (Save-BuildSeed -Root $Root)
+    $saveClock = [Diagnostics.Stopwatch]::StartNew()
+    $saved = Save-BuildSeed -Root $Root
+    Write-Host ("[build-seed] {0:HH:mm:ss}Z +{1:N0}s save took {2:N0} s" -f [DateTime]::UtcNow, $produceClock.Elapsed.TotalSeconds, $saveClock.Elapsed.TotalSeconds)
+    return $saved
 }
 
 if ($MyInvocation.InvocationName -eq '.') { return }
