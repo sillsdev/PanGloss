@@ -1,6 +1,7 @@
 //! Stems, variants, root allomorphs, and the per-entry dispatch into affix rules; mirrors HCLoader's `LexEntry`-per-MSA fan-out, so an LCM entry with two stem MSAs becomes two `Grammar` lexical entries sharing the same root-allomorph list.
 
 use hashbrown::HashMap;
+use pg_snapshot::ImportWarningCode;
 
 use pg_snapshot::lexicon::{Allomorph, EntryRef, LexEntry, Msa, Sense};
 use pg_snapshot::morphology::{LexEntryInflType, MorphType};
@@ -14,7 +15,7 @@ use crate::model::{
 use crate::GrammarError;
 
 use super::gates::{AllomorphGateEffect, AllomorphGateKind, AllomorphGateOutcome};
-use super::{affixes, issue_codes, roles, Acc, Ctx};
+use super::{affixes, roles, Acc, Ctx};
 
 /// Whether `entry` has no senses of its own, so its `EntryRef::Variant`s get walked for a main-entry link.
 pub(crate) fn entry_yields_variant_refs(entry: &LexEntry) -> bool {
@@ -459,7 +460,7 @@ fn build_stem_entry(
         Err(e) => {
             ctx.reject(
                 msa_key,
-                issue_codes::MSA_BUILD_FAILED,
+                ImportWarningCode::MsaBuildFailed,
                 IssueClass::UnrepresentableForHc,
                 format!("MSA {guid:?}: {e}; entry skipped"),
             );
@@ -484,7 +485,7 @@ fn build_stem_entry(
         ctx.record_attachment(
             attachment,
             resolved.is_some(),
-            issue_codes::MSA_INFLECTION_CLASS_UNRESOLVED,
+            ImportWarningCode::MsaInflectionClassUnresolved,
             IssueClass::InvalidSource,
             format!("MSA {guid:?}: inflection class {ic:?} does not resolve"),
         );
@@ -503,7 +504,7 @@ fn build_stem_entry(
         ctx.record_attachment(
             attachment,
             resolved.is_some(),
-            issue_codes::MSA_EXCEPTION_FEATURE_UNRESOLVED,
+            ImportWarningCode::MsaExceptionFeatureUnresolved,
             IssueClass::InvalidSource,
             format!("MSA {guid:?}: exception feature {f:?} does not resolve"),
         );
@@ -522,7 +523,7 @@ fn build_stem_entry(
         ctx.record_attachment(
             attachment,
             resolved.is_some(),
-            issue_codes::MSA_LEX_ENTRY_INFL_TYPE_UNRESOLVED,
+            ImportWarningCode::MsaLexEntryInflTypeUnresolved,
             IssueClass::InvalidSource,
             format!(
                 "lexEntryInflType {:?} does not resolve in the MPR registry",
@@ -573,7 +574,7 @@ fn build_stem_entry(
             }
             Err(e) => ctx.reject(
                 allo_key,
-                issue_codes::ALLOMORPH_UNSEGMENTABLE,
+                ImportWarningCode::AllomorphUnsegmentable,
                 IssueClass::UnrepresentableForHc,
                 format!("allomorph {:?}: {e}; skipped", allo.guid),
             ),
@@ -584,7 +585,7 @@ fn build_stem_entry(
             .unwrap_or("unnamed lexical entry");
         ctx.reject_with_source(
             msa_key,
-            issue_codes::MSA_NO_ALLOMORPHS,
+            ImportWarningCode::MsaNoAllomorphs,
             IssueClass::UnrepresentableForHc,
             Some(pg_snapshot::SourceRef {
                 kind: pg_snapshot::FwClass::LexEntry,
@@ -767,7 +768,7 @@ fn build_variant<'a>(
                 ctx.record_attachment(
                     attachment,
                     false,
-                    issue_codes::VARIANT_COMPONENT_UNRESOLVED,
+                    ImportWarningCode::VariantComponentUnresolved,
                     IssueClass::InvalidSource,
                     format!(
                 "variant entry {:?}: component {component:?} does not resolve to an entry or sense",
@@ -940,7 +941,7 @@ fn build_variant_stem_entry(
         Err(e) => {
             ctx.reject(
                 variant_key,
-                issue_codes::MSA_BUILD_FAILED,
+                ImportWarningCode::MsaBuildFailed,
                 IssueClass::UnrepresentableForHc,
                 format!("MSA {guid:?}: {e}; variant entry skipped"),
             );
@@ -1008,7 +1009,7 @@ fn build_variant_stem_entry(
             }
             Err(e) => ctx.reject(
                 allo_key,
-                issue_codes::ALLOMORPH_UNSEGMENTABLE,
+                ImportWarningCode::AllomorphUnsegmentable,
                 IssueClass::UnrepresentableForHc,
                 format!("allomorph {:?}: {e}; skipped", allo.guid),
             ),
@@ -1020,7 +1021,7 @@ fn build_variant_stem_entry(
                 .unwrap_or("unnamed variant entry");
         ctx.reject_with_source(
             variant_key,
-            issue_codes::MSA_NO_ALLOMORPHS,
+            ImportWarningCode::MsaNoAllomorphs,
             IssueClass::UnrepresentableForHc,
             Some(pg_snapshot::SourceRef {
                 kind: pg_snapshot::FwClass::LexEntry,

@@ -56,7 +56,7 @@ pub enum EmissionSubject {
 /// Compiler-owned finding data; author diagnostics are constructed only when requested.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmissionGrammarFinding {
-    pub code: pg_grammar::grammar_health::GrammarHealthCode,
+    pub code: pg_grammar::grammar_health::code::GrammarHealthCode,
     pub subject: EmissionSubject,
 }
 
@@ -66,8 +66,11 @@ impl EmissionGrammarFinding {
         self,
         grammar: &pg_grammar::model::Grammar,
         message: String,
-    ) -> Result<pg_grammar::grammar_health::GrammarHealthDiagnostic, pg_grammar::GrammarError> {
-        use pg_grammar::grammar_health::GrammarHealthDiagnostic;
+    ) -> Result<
+        pg_grammar::grammar_health::diagnostic::GrammarHealthDiagnostic,
+        pg_grammar::GrammarError,
+    > {
+        use pg_grammar::grammar_health::diagnostic::GrammarHealthDiagnostic;
         match self.subject {
             EmissionSubject::LexicalEntry(id) => {
                 GrammarHealthDiagnostic::for_lexical_entry(grammar, id, self.code, message)

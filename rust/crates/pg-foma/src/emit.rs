@@ -219,7 +219,7 @@ pub use pg_foma_runtime::emit_report::{
     ClosureRefusalCode, EmissionGrammarFinding, EmissionHealth, EmissionSubject, EmitCounts,
     EmitReport, EmitResult, EnumBudgetExceeded, FomaTier, UncoveredItem,
 };
-use pg_grammar::grammar_health::GrammarHealthCode;
+use pg_grammar::grammar_health::code::GrammarHealthCode;
 
 /// Floor for a derivation layer chain's depth (the actual depth is the rule count routed to that
 /// side, but never less than trie's `deriv_depth = 2` — staying >= trie's language is the

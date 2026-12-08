@@ -1,6 +1,7 @@
 //! Phonological rules: rewrite rules placed on the stratum `NotOnClitics` selects. Unsupported active rules produce fatal conversion issues rather than silently changing the cascade.
 
 use pg_snapshot::phonology::{PhonContext, PhonologicalRule, RewriteRhs, RewriteRule};
+use pg_snapshot::ImportWarningCode;
 use pg_snapshot::{InventoryKey, InventoryKind, IssueClass, Snapshot};
 
 use crate::model::{
@@ -9,7 +10,7 @@ use crate::model::{
 };
 use crate::GrammarError;
 
-use super::{issue_codes, roles, Ctx};
+use super::{roles, Ctx};
 
 /// Greek-letter alpha-variable names, in assignment order (`HCLoader.VariableNames`).
 const VAR_NAMES: [&str; 24] = [
@@ -69,7 +70,7 @@ pub(crate) fn build(snapshot: &Snapshot, ctx: &Ctx) -> Result<RuleBuild, Grammar
                         });
                         ctx.refuse(
                             key,
-                            issue_codes::RULE_BUILD_FAILED,
+                            ImportWarningCode::RuleBuildFailed,
                             IssueClass::UnrepresentableForHc,
                             format!("phonological rule {:?}: {e}; skipped", r.guid),
                         )
@@ -127,7 +128,7 @@ pub(crate) fn build(snapshot: &Snapshot, ctx: &Ctx) -> Result<RuleBuild, Grammar
                         });
                         ctx.refuse(
                             key,
-                            issue_codes::RULE_BUILD_FAILED,
+                            ImportWarningCode::RuleBuildFailed,
                             IssueClass::UnrepresentableForHc,
                             format!("metathesis rule {:?}: {e}; skipped", r.guid),
                         )
@@ -177,7 +178,7 @@ fn build_var_table(guids: &[String], snapshot: &Snapshot, ctx: &Ctx) -> VarTable
         else {
             ctx.refuse(
                 key,
-                issue_codes::FEATURE_CONSTRAINT_UNRESOLVED,
+                ImportWarningCode::FeatureConstraintUnresolved,
                 IssueClass::InvalidSource,
                 format!("feature constraint {g:?} does not resolve"),
             );
@@ -186,7 +187,7 @@ fn build_var_table(guids: &[String], snapshot: &Snapshot, ctx: &Ctx) -> VarTable
         let Some(flat) = ctx.phon.flat_index(&fc.feature) else {
             ctx.refuse(
                 key,
-                issue_codes::FEATURE_CONSTRAINT_PHON_FEATURE_UNRESOLVED,
+                ImportWarningCode::FeatureConstraintPhonFeatureUnresolved,
                 IssueClass::InvalidSource,
                 format!(
                     "feature constraint {g:?}: unknown phonological feature {:?}",
@@ -321,7 +322,7 @@ fn build_subrule(
         ctx.record_attachment(
             attachment,
             resolved.is_some(),
-            issue_codes::RULE_FEATURE_UNRESOLVED,
+            ImportWarningCode::RuleFeatureUnresolved,
             IssueClass::InvalidSource,
             format!("rule feature {f:?} does not resolve"),
         );
@@ -341,7 +342,7 @@ fn build_subrule(
         ctx.record_attachment(
             attachment,
             resolved.is_some(),
-            issue_codes::RULE_FEATURE_UNRESOLVED,
+            ImportWarningCode::RuleFeatureUnresolved,
             IssueClass::InvalidSource,
             format!("rule feature {f:?} does not resolve"),
         );
@@ -428,7 +429,7 @@ fn report_dropped_nodes(ctx: &Ctx, kind: pg_snapshot::FwClass, guid: &str, kept:
     }
     for (index, msg) in dropped.into_iter().enumerate() {
         ctx.note(
-            issue_codes::RULE_NODE_DROPPED,
+            ImportWarningCode::RuleNodeDropped,
             IssueClass::AmbiguousSource,
             pg_snapshot::SourceRef {
                 kind,

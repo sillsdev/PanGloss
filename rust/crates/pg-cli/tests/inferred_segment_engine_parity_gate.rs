@@ -488,7 +488,7 @@ fn cli_reports_provisional_boundary_info_without_polluting_parse_stdout() {
         ImportWarningCode::from_wire(&finding.code).expect("finding code must be registered");
     assert_eq!(code, ImportWarningCode::ProvisionalBoundary);
     assert_eq!(
-        pg_snapshot::warning_metadata::import_warning_metadata(code).level,
+        pg_grammar::grammar_health::import_catalog::import_warning_metadata(code).level,
         DiagnosticLevel::Info
     );
     assert_eq!(inferred.substrate.inferred_boundaries.len(), 1);

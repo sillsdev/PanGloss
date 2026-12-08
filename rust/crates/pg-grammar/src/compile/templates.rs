@@ -1,6 +1,7 @@
 //! Affix templates and null-affix synthesis for irregular-form slots. A template is skipped entirely if none of its slots end up with at least one loaded affix rule.
 
 use hashbrown::HashMap;
+use pg_snapshot::ImportWarningCode;
 
 use pg_snapshot::morphology::{AffixSlot, AffixTemplate, LexEntryInflType, PartOfSpeech};
 use pg_snapshot::{InventoryKey, InventoryKind, IssueClass, Snapshot};
@@ -13,7 +14,7 @@ use crate::model::{
 use crate::GrammarError;
 
 use super::inventory::LineageTarget;
-use super::{environment, issue_codes, roles, Acc, Ctx};
+use super::{environment, roles, Acc, Ctx};
 
 pub(crate) fn build(
     snapshot: &Snapshot,
@@ -178,7 +179,7 @@ fn build_template(
                 "SuffixSlots"
             };
             let warning = pg_snapshot::Warning::new(
-                issue_codes::TEMPLATE_SLOT_UNRESOLVED,
+                ImportWarningCode::TemplateSlotUnresolved,
                 "Affix template references a slot that does not resolve; the slot was skipped.",
             )
             .with_subject(
@@ -195,7 +196,7 @@ fn build_template(
             );
             ctx.reject_with_subjects(
                 attachment,
-                issue_codes::TEMPLATE_SLOT_UNRESOLVED,
+                ImportWarningCode::TemplateSlotUnresolved,
                 IssueClass::InvalidSource,
                 warning,
             );
@@ -209,7 +210,7 @@ fn build_template(
             // No loaded affix at all references this slot — HCLoader drops it entirely.
             ctx.reject(
                 slot_key,
-                issue_codes::TEMPLATE_SLOT_NO_RULES,
+                ImportWarningCode::TemplateSlotNoRules,
                 IssueClass::UnrepresentableForHc,
                 format!(
                     "Affix template slot '{}' has no loaded inflectional affixes.",
@@ -218,7 +219,7 @@ fn build_template(
             );
             ctx.reject_with_source(
                 attachment,
-                issue_codes::TEMPLATE_SLOT_NO_RULES,
+                ImportWarningCode::TemplateSlotNoRules,
                 IssueClass::UnrepresentableForHc,
                 Some(pg_snapshot::SourceRef {
                     kind: pg_snapshot::FwClass::MoInflAffixSlot,
@@ -290,7 +291,7 @@ fn build_template(
     if slot_defs.is_empty() {
         ctx.reject(
             template_key,
-            issue_codes::TEMPLATE_NO_SLOTS,
+            ImportWarningCode::TemplateNoSlots,
             IssueClass::UnrepresentableForHc,
             "affix template has no slots with any loaded affix rule",
         );
@@ -305,7 +306,7 @@ fn build_template(
         Err(e) => {
             ctx.reject(
                 template_key,
-                issue_codes::TEMPLATE_BUILD_FAILED,
+                ImportWarningCode::TemplateBuildFailed,
                 IssueClass::UnrepresentableForHc,
                 format!("affix template {:?}: {e}; skipped", tmpl.guid),
             );
@@ -372,7 +373,7 @@ fn build_null_affix_rule(
         ctx.selected(key.clone());
         ctx.reject_with_source(
             key,
-            issue_codes::NULL_AFFIX_MPR_UNRESOLVED,
+            ImportWarningCode::NullAffixMprUnresolved,
             IssueClass::InvalidSource,
             Some(pg_snapshot::SourceRef {
                 kind: pg_snapshot::FwClass::LexEntryInflType,
@@ -394,7 +395,7 @@ fn build_null_affix_rule(
                 Err(e) => {
                     ctx.reject_with_source(
                         key,
-                        issue_codes::NULL_AFFIX_SYN_FS_FAILED,
+                        ImportWarningCode::NullAffixSynFsFailed,
                         IssueClass::UnrepresentableForHc,
                         Some(pg_snapshot::SourceRef {
                             kind: pg_snapshot::FwClass::LexEntryInflType,
@@ -419,7 +420,7 @@ fn build_null_affix_rule(
     let Ok(insert) = insert_segments(null_ins, ctx) else {
         ctx.reject_with_source(
             key,
-            issue_codes::NULL_AFFIX_SEGMENT_FAILED,
+            ImportWarningCode::NullAffixSegmentFailed,
             IssueClass::UnrepresentableForHc,
             Some(pg_snapshot::SourceRef {
                 kind: pg_snapshot::FwClass::LexEntryInflType,

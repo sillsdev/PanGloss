@@ -143,7 +143,7 @@ fn compile_and_report(project_dir_name: &str, max_ambiguous: usize, max_unresolv
                 })
                 .unwrap_or_else(|| panic!("environment {id} must reach the authoring report"));
             let finding =
-                pg_grammar::grammar_health::GrammarHealthDiagnostic::from_import_warning(warning);
+                pg_grammar::grammar_health::diagnostic::GrammarHealthDiagnostic::from_import_warning(warning);
             assert_eq!(finding.level, pg_snapshot::DiagnosticLevel::Warning);
             assert!(finding
                 .guidance

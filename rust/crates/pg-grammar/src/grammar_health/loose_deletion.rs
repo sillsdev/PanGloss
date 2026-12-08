@@ -1,6 +1,8 @@
 //! `grammar.rule.loose-deletion`: a deletion whose input class is no tighter than its neighbour.
 
-use super::{make_subject, GrammarHealthCode, GrammarHealthDiagnostic};
+use super::code::GrammarHealthCode;
+use super::diagnostic::GrammarHealthDiagnostic;
+use super::subject_builders::make_subject;
 use crate::chardef::{CharDef, CharDefId, CharDefKind, CharDefTable};
 use crate::model::{
     Grammar, NatClassId, NaturalClass, NaturalClassKind, PatternNode, PhonRuleDef, RewriteRuleDef,
@@ -144,7 +146,7 @@ fn rule_subject(
     index: u32,
     rule: &RewriteRuleDef,
     fieldworks_project: Option<&str>,
-) -> crate::grammar_health::GrammarHealthSubject {
+) -> crate::grammar_health::subject::GrammarHealthSubject {
     let title = rule
         .name
         .as_deref()

@@ -1464,10 +1464,10 @@ fn phoneme_set_warning_variant(
 }
 
 fn warning_json(warning: &pg_snapshot::Warning) -> serde_json::Value {
-    use pg_grammar::grammar_health::{
-        render_json, FieldWorksProject, FieldWorksProjectSource, GrammarHealthDiagnostic,
-        GrammarHealthReport,
-    };
+    use pg_grammar::grammar_health::diagnostic::GrammarHealthDiagnostic;
+    use pg_grammar::grammar_health::link::{FieldWorksProject, FieldWorksProjectSource};
+    use pg_grammar::grammar_health::render::render_json;
+    use pg_grammar::grammar_health::report::GrammarHealthReport;
 
     let report =
         GrammarHealthReport::new(vec![GrammarHealthDiagnostic::from_import_warning(warning)])

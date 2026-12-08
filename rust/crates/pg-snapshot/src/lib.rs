@@ -54,7 +54,6 @@ pub mod phonology;
 pub mod project;
 pub mod validate;
 mod warning;
-pub mod warning_metadata;
 
 pub use common::{Guid, WsForm};
 pub use conversion::{
@@ -86,10 +85,6 @@ pub use project::{Direction, Project, WritingSystem};
 pub use warning::{
     canonical_guid, DiagnosticLevel, FwClass, FwObjectRef, FwOpenTarget, FwSubjectStatus,
     ImportWarningCode, Warning,
-};
-pub use warning_metadata::{
-    import_diagnostic_advice, import_warning_metadata, DiagnosticAdvice, FieldWorksPlace,
-    ImportWarningMetadata,
 };
 
 use serde::{Deserialize, Serialize};

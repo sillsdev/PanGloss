@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use pg_grammar::grammar_health::GrammarHealthDiagnostic;
+use pg_grammar::grammar_health::diagnostic::GrammarHealthDiagnostic;
 use pg_snapshot::{
     ConversionProvenance, DiagnosticLevel, FwClass, ImportWarningCode, IssueClass, Snapshot,
     SourceInventoryStatus, Warning,

@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use pg_grammar::grammar_health::GrammarHealthDiagnostic;
+use pg_grammar::grammar_health::diagnostic::GrammarHealthDiagnostic;
 use pg_snapshot::DiagnosticLevel;
 use serde_json::{json, Value};
 

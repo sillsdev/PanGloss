@@ -104,7 +104,7 @@ pub(crate) fn finalize(
             recorder.revoke_represented(
                 key,
                 ConversionIssue {
-                    code: super::issue_codes::MRULE_UNREACHABLE_COMPACTED,
+                    code: ImportWarningCode::MruleUnreachableCompacted,
                     class: IssueClass::UnreachableInGrammar,
                     source,
                     fatal: false,
@@ -139,7 +139,7 @@ pub(crate) fn finalize(
         recorder.revoke_represented(
             key,
             ConversionIssue {
-                code: super::issue_codes::COOCCURRENCE_TARGET_UNREACHABLE,
+                code: ImportWarningCode::CooccurrenceTargetUnreachable,
                 class: IssueClass::UnreachableInGrammar,
                 source,
                 fatal: false,
@@ -175,7 +175,7 @@ pub(crate) fn finalize(
             recorder.revoke_represented(
                 key,
                 ConversionIssue {
-                    code: super::issue_codes::COOCCURRENCE_TARGET_UNREACHABLE,
+                    code: ImportWarningCode::CooccurrenceTargetUnreachable,
                     class: IssueClass::UnreachableInGrammar,
                     source,
                     fatal: false,
@@ -195,7 +195,7 @@ pub(crate) fn finalize(
             recorder.revoke_represented(
                 key,
                 ConversionIssue {
-                    code: super::issue_codes::NATURAL_CLASS_UNREFERENCED_COMPACTED,
+                    code: ImportWarningCode::NaturalClassUnreferencedCompacted,
                     class: IssueClass::UnreachableInGrammar,
                     source,
                     fatal: false,

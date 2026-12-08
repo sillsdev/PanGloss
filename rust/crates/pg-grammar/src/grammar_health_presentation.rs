@@ -1,5 +1,5 @@
 use crate::chardef::{CharDefId, CharDefKind};
-use crate::grammar_health::{FieldWorksLink, FieldWorksUnavailableReason};
+use crate::grammar_health::link::{FieldWorksLink, FieldWorksUnavailableReason};
 use crate::model::{Grammar, LexEntryId, MRuleId, MorphRuleDef, TableId};
 use pg_snapshot::{FwClass, FwObjectRef, FwOpenTarget};
 

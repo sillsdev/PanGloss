@@ -1,6 +1,7 @@
 //! Projects compiler-owned refusals and emission gaps into grammar-health's author vocabulary.
 
-use pg_grammar::grammar_health::{GrammarHealthCode, GrammarHealthDiagnostic};
+use pg_grammar::grammar_health::code::GrammarHealthCode;
+use pg_grammar::grammar_health::diagnostic::GrammarHealthDiagnostic;
 use pg_grammar::model::{Grammar, LexEntryId, MRuleId};
 use pg_grammar::GrammarError;
 use pg_snapshot::{FwClass, FwObjectRef};

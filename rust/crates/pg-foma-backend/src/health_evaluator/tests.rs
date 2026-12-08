@@ -22,7 +22,7 @@ fn compile_measurements<'a>(
 
 fn synthetic_grammar_finding() -> crate::emit::EmissionHealth {
     crate::emit::EmissionHealth::Grammar(crate::emit::EmissionGrammarFinding {
-        code: pg_grammar::grammar_health::GrammarHealthCode::FstProcessNotEmittable,
+        code: pg_grammar::grammar_health::code::GrammarHealthCode::FstProcessNotEmittable,
         subject: crate::emit::EmissionSubject::MorphRule(pg_grammar::model::MRuleId(0)),
     })
 }

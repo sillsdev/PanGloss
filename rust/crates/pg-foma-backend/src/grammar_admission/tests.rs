@@ -80,7 +80,7 @@ fn an_unlabelled_error_does_not_block_fst_publication() {
         pg_grammar::grammar_health::check_grammar_health_diagnostics(&grammar).unwrap();
     assert!(diagnostics
         .iter()
-        .any(|d| d.code == pg_grammar::grammar_health::GrammarHealthCode::DuplicateFeatureBundle));
+        .any(|d| d.code == pg_grammar::grammar_health::code::GrammarHealthCode::DuplicateFeatureBundle));
     let admission = assess_completed_fst(&grammar, EmissionStrategy::TunedSurfaceProbed).unwrap();
     assert!(!admission.blocks_publication());
 }

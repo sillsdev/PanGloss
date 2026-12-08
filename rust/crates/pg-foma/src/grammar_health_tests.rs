@@ -1,4 +1,5 @@
-use pg_grammar::grammar_health::{GrammarHealthCode, GrammarHealthReport};
+use pg_grammar::grammar_health::code::GrammarHealthCode;
+use pg_grammar::grammar_health::report::GrammarHealthReport;
 
 #[test]
 fn retained_reduplication_refusal_uses_grammar_health() {

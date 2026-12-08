@@ -37,7 +37,6 @@ mod features;
 mod gates;
 mod hc_xml_export;
 pub(crate) mod inventory;
-pub(crate) mod issue_codes;
 pub mod issues;
 mod lexicon;
 #[cfg(test)]
@@ -690,7 +689,7 @@ pub(crate) fn compile_project_recording_with(
         } else {
             ctx.reject(
                 strata_key,
-                issue_codes::STRATA_UNKNOWN_RULE,
+                ImportWarningCode::StrataUnknownRule,
                 IssueClass::UnrepresentableForHc,
                 format!("Unknown rule in Strata: {}.", unknown.join(", ")),
             );
@@ -878,7 +877,7 @@ fn strata_assign_co_occurrence(snapshot: &Snapshot, ctx: &Ctx, acc: &mut Acc) {
                 else {
                     ctx.reject(
                         key,
-                        issue_codes::ADHOC_PROHIBITION_UNRESOLVED,
+                        ImportWarningCode::AdhocProhibitionUnresolved,
                         IssueClass::InvalidSource,
                         format!(
                             "ad-hoc allomorph prohibition: primary allomorph {primary:?} does not \
@@ -902,7 +901,7 @@ fn strata_assign_co_occurrence(snapshot: &Snapshot, ctx: &Ctx, acc: &mut Acc) {
                     // HCLoader finds no `m_allomorphs` entry for a circumfix half and silently emits no rule; warn and drop instead of refusing.
                     ctx.reject(
                         key,
-                        issue_codes::ADHOC_PROHIBITION_UNRESOLVED,
+                        ImportWarningCode::AdhocProhibitionUnresolved,
                         IssueClass::InvalidSource,
                         format!(
                             "ad-hoc allomorph prohibition: 'others' names circumfix half \
@@ -929,14 +928,14 @@ fn strata_assign_co_occurrence(snapshot: &Snapshot, ctx: &Ctx, acc: &mut Acc) {
                     if affix_mrules.len() < primary_ids.len() {
                         ctx.refuse(
                             key,
-                            issue_codes::ADHOC_PROHIBITION_UNRESOLVED,
+                            ImportWarningCode::AdhocProhibitionUnresolved,
                             IssueClass::InvalidSource,
                             message,
                         );
                     } else {
                         ctx.defer_cooccurrence_refusal(
                             key,
-                            issue_codes::ADHOC_PROHIBITION_UNRESOLVED,
+                            ImportWarningCode::AdhocProhibitionUnresolved,
                             IssueClass::InvalidSource,
                             message,
                             affix_mrules,
@@ -947,7 +946,7 @@ fn strata_assign_co_occurrence(snapshot: &Snapshot, ctx: &Ctx, acc: &mut Acc) {
                 if other_copies.is_empty() {
                     ctx.reject(
                         key,
-                        issue_codes::ADHOC_PROHIBITION_UNRESOLVED,
+                        ImportWarningCode::AdhocProhibitionUnresolved,
                         IssueClass::InvalidSource,
                         "ad-hoc allomorph prohibition: 'others' is empty, nothing to prohibit",
                     );
@@ -1021,7 +1020,7 @@ fn strata_assign_co_occurrence(snapshot: &Snapshot, ctx: &Ctx, acc: &mut Acc) {
                 else {
                     ctx.reject(
                         key,
-                        issue_codes::ADHOC_PROHIBITION_UNRESOLVED,
+                        ImportWarningCode::AdhocProhibitionUnresolved,
                         IssueClass::InvalidSource,
                         format!(
                             "ad-hoc morpheme prohibition: primary morpheme {primary:?} does not \
@@ -1053,14 +1052,14 @@ fn strata_assign_co_occurrence(snapshot: &Snapshot, ctx: &Ctx, acc: &mut Acc) {
                     if affix_mrules.len() < primary_ids.len() {
                         ctx.refuse(
                             key,
-                            issue_codes::ADHOC_PROHIBITION_UNRESOLVED,
+                            ImportWarningCode::AdhocProhibitionUnresolved,
                             IssueClass::InvalidSource,
                             message,
                         );
                     } else {
                         ctx.defer_cooccurrence_refusal(
                             key,
-                            issue_codes::ADHOC_PROHIBITION_UNRESOLVED,
+                            ImportWarningCode::AdhocProhibitionUnresolved,
                             IssueClass::InvalidSource,
                             message,
                             affix_mrules,
@@ -1071,7 +1070,7 @@ fn strata_assign_co_occurrence(snapshot: &Snapshot, ctx: &Ctx, acc: &mut Acc) {
                 if other_copies.is_empty() {
                     ctx.reject(
                         key,
-                        issue_codes::ADHOC_PROHIBITION_UNRESOLVED,
+                        ImportWarningCode::AdhocProhibitionUnresolved,
                         IssueClass::InvalidSource,
                         "ad-hoc morpheme prohibition: 'others' is empty, nothing to prohibit",
                     );

@@ -22,7 +22,7 @@ Roots: `FW` = `/mnt/c/Users/johnm/Documents/repos/FieldWorks`; `LCM` = `/mnt/c/U
 - **RULE**: FW `Configuration/Grammar/Edit/toolConfiguration.xml:258`; `Configuration/Parts/Morphology.fwlayout:581,617` (Rule Formula); `Configuration/Parts/MorphologyParts.xml:2905-2955` (Required/Excluded Properties). HELP conceptual introduction `:4350-4365`; LCM model `:5037-5112` (StrucDesc, RightHandSides, StrucChange); HCLoader `:2033-2160`.
 - **ADHOC**: FW `Configuration/Grammar/Edit/toolConfiguration.xml:292`; `Configuration/Parts/MorphologyParts.xml:2318,2330,2510,2522` (Key/Other Allomorph(s), Key/Other Morpheme(s)). HELP conceptual introduction `:2558-2590,3448-3475`. LCM model `:4540-4578`; HCLoader `:2163-2255`.
 - **SETTINGS**: FW `Configuration/Words/areaConfiguration.xml:9,26-30,277-305` (Words area's **Parser** menu, Choose Parser, Edit Parser Parameters...); `Configuration/Main.xml:126-129` (writing systems and Restore a Project...). LCM model `:3537,5249-5267,5303` (ParserParameters, writing systems); FW `Src/LexText/ParserCore/ParserWorker.cs:63` (ActiveParser); HCLoader `:92-104` (settings and strata). HELP conceptual introduction `:3550-3558` confirms the Parser menu; HELP `tools/out/pdf/FieldWorks_Writing_Systems.md:299-303` explains writing-system specification files; current editing paths come from the UI XML.
-- **INTEGRITY**: LCM `src/SIL.LCModel/MasterLCModel.xml:5233-5359` (project roots and references); PG `rust/crates/pg-fwdata/src/extract/codes.rs:15`, `rust/crates/pg-snapshot/src/validate.rs:43`, `rust/crates/pg-grammar/src/compile/issue_codes.rs:5-90`, and `rust/crates/pg-grammar/src/compile/issues.rs:14` (source/snapshot/compiler findings). These do not establish a universal editable FLEx field. No speculative menu path is proposed.
+- **INTEGRITY**: LCM `src/SIL.LCModel/MasterLCModel.xml:5233-5359` (project roots and references); PG `rust/crates/pg-fwdata/src/extract/codes.rs:15`, `rust/crates/pg-snapshot/src/validate.rs:43`, `rust/crates/pg-snapshot/src/warning.rs`, and `rust/crates/pg-grammar/src/compile/issues.rs:14` (source/snapshot/compiler findings). These do not establish a universal editable FLEx field. No speculative menu path is proposed.
 
 Existing technical titles are not evidence of an editable UI field. In particular boundary Codes exist in the model but that alone does not prove a boundary editor exists. Unsupported accurate data should be preserved and reported, not changed to silence a parser limitation. A known inspection location is distinguished below from a guaranteed correction.
 
@@ -36,7 +36,7 @@ Cause: A loaded form or rule inserts a segment absent from the declared inventor
 
 Location and action: Lexicon > Lexicon Edit > Form: correct unintended spelling. For intended phonemes, Grammar > Phonemes > In Orthography as: insert their graphemes. For compound output, inspect Grammar > Compound Rules.
 
-Sources: PG `rust/crates/pg-grammar/src/grammar_health.rs:101`; LEX, PHON, COMPOUND.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/code.rs:60`; LEX, PHON, COMPOUND.
 
 ### `hc-duplicate-feature-bundle`
 
@@ -44,7 +44,7 @@ Cause: Declared phonemes have identical feature values while a phonological feat
 
 Location and action: Grammar > Phonemes > Phonological Features: use the chooser to correct missing or unintended values when the sounds must be distinguished. Preserve intentional identical bundles and report a parser limitation if the distinction is needed.
 
-Sources: PG `rust/crates/pg-grammar/src/grammar_health.rs:107`; PHON.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/code.rs:61`; PHON.
 
 ### `hc-stem-no-grammatical-category`
 
@@ -52,7 +52,7 @@ Cause: The stem analysis has no Category and is marked partial.
 
 Location and action: Lexicon > Lexicon Edit > Grammatical Info. > Category: select the intended stem category.
 
-Sources: PG `rust/crates/pg-grammar/src/grammar_health.rs:113`; LEX, MSA.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/code.rs:62`; LEX, MSA.
 
 ### `hc-inflectional-affix-missing-template-slot`
 
@@ -60,7 +60,7 @@ Cause: The inflectional analysis has no Slots and is marked partial.
 
 Location and action: Grammar > Category Edit > Affix Templates: right-click the intended slot and add the existing inflectional affix. Check Lexicon > Lexicon Edit > Grammatical Info. > Category and Slots.
 
-Sources: PG `rust/crates/pg-grammar/src/grammar_health.rs:119`; TEMPLATE, MSA.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/code.rs:63`; TEMPLATE, MSA.
 
 ### `hc-unclassified-affix`
 
@@ -68,7 +68,7 @@ Cause: The affix analysis is unclassified and is marked partial.
 
 Location and action: Lexicon > Lexicon Edit > Grammatical Info.: choose the intended inflectional or derivational analysis, then supply that analysis's category and restrictions.
 
-Sources: PG `rust/crates/pg-grammar/src/grammar_health.rs:125`; LEX, MSA.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/code.rs:66`; LEX, MSA.
 
 ### `hc-partial-reason-unspecified`
 
@@ -76,7 +76,7 @@ Cause: A morpheme is marked partial without a recorded cause.
 
 Location and action: No verified FieldWorks correction: the kind does not identify a missing field. Keep the analysis and report the finding if it is complete.
 
-Sources: PG `rust/crates/pg-grammar/src/grammar_health.rs:131`; LEX, MSA.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/code.rs:67`; LEX, MSA.
 
 ### `fwdata.dangling-reference`
 
@@ -86,7 +86,7 @@ Correction status: **no verified grammar correction for this kind**. The code co
 
 Location and action: Use the finding description to identify the affected item and field. No single FieldWorks correction is known for this kind. If the project opens and shows the intended data, report the finding and PanGloss version to PanGloss; ask FieldWorks support for help if the project data is damaged.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:90`; INTEGRITY.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:97`; INTEGRITY.
 
 ### `fwdata.unexpected-class`
 
@@ -96,7 +96,7 @@ Correction status: **no verified grammar correction for this kind**. The code co
 
 Location and action: Use the finding description to identify the affected item and field. No single FieldWorks correction is known for this kind. If the project opens and shows the intended data, report the finding and PanGloss version to PanGloss; ask FieldWorks support for help if the project data is damaged.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:97`; INTEGRITY.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:105`; INTEGRITY.
 
 ### `fwdata.missing-required-field`
 
@@ -106,7 +106,7 @@ Correction status: **no verified grammar correction for this kind**. The require
 
 Location and action: Use the finding description to identify the affected item and field. No single FieldWorks correction is known for this kind. If the project opens and shows the intended data, report the finding and PanGloss version to PanGloss; ask FieldWorks support for help if the project data is damaged.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:104`; INTEGRITY.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:113`; INTEGRITY.
 
 ### `fwdata.missing-lang-project`
 
@@ -114,7 +114,7 @@ Cause: The imported project data does not contain its required language project.
 
 Location and action: Open the intended project in FieldWorks and save it. If FieldWorks cannot open it, use File > Restore a Project... with a known good backup; if it opens normally, report the reading failure to PanGloss.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:111`; SETTINGS.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:121`; SETTINGS.
 
 ### `fwdata.only-first-used`
 
@@ -124,7 +124,7 @@ Location and action: In Grammar > Phonemes, check that the intended inventory ap
 
 Verified inspection destinations: Grammar > Phonemes (tool verified; no specific editable field established).
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:118`; PHON.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:129`; PHON.
 
 ### `fwdata.empty-representation`
 
@@ -132,7 +132,7 @@ Cause: A phoneme, boundary marker, or terminal mapping has no usable text repres
 
 Location and action: For a phoneme, inspect In Orthography as in Grammar > Phonemes. For an affix process terminal mapping, inspect Allomorphs > Affix Process Rule in Lexicon > Lexicon Edit and correct an unintended phoneme reference or spelling. No editable boundary field has been verified; report that case.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:125`; INTEGRITY, PHON, PROCESS.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:137`; INTEGRITY, PHON, PROCESS.
 
 ### `fwdata.unrecognized-enum-value`
 
@@ -142,7 +142,7 @@ Correction status: **no verified grammar correction for this kind**. The enum an
 
 Location and action: Use the finding description to identify the affected item and field. No single FieldWorks correction is known for this kind. If the project opens and shows the intended data, report the finding and PanGloss version to PanGloss; ask FieldWorks support for help if the project data is damaged.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:132`; INTEGRITY.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:145`; INTEGRITY.
 
 ### `fwdata.stale-adhoc-prohibition`
 
@@ -152,7 +152,7 @@ Location and action: In Grammar > Ad hoc Rules, inspect Key Morpheme and Other M
 
 Verified inspection destinations: Grammar > Ad hoc Rules > Key Morpheme; Grammar > Ad hoc Rules > Other Morpheme(s); Grammar > Category Edit > Affix Templates.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:146`; TEMPLATE, ADHOC.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:153`; TEMPLATE, ADHOC.
 
 ### `fwdata.no-usable-allomorphs`
 
@@ -162,7 +162,7 @@ Location and action: In Lexicon > Lexicon Edit, inspect Lexeme Form and Allomorp
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Lexeme Form; Lexicon > Lexicon Edit > Allomorphs.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:153`; LEX.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:161`; LEX.
 
 ### `fwdata.unknown-morph-type-guid`
 
@@ -172,7 +172,7 @@ Location and action: In Lexicon > Lexicon Edit, inspect the named form's Morph T
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Morph Type.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:167`; LEX.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:169`; LEX.
 
 ### `fwdata.reference-not-in-scope`
 
@@ -182,7 +182,7 @@ Location and action: In Lexicon > Lexicon Edit, inspect Allomorphs > Affix Proce
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Allomorphs > Affix Process Rule.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:174`; LEX.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:177`; LEX.
 
 ### `fwdata.invalid-parser-parameter`
 
@@ -190,7 +190,7 @@ Cause: A parser parameter has a value this importer cannot use.
 
 Location and action: In the Words area, open Parser > Edit Parser Parameters... and correct the named setting if it is malformed. If the saved setting is valid, report the reading failure to PanGloss.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:181`; SETTINGS.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:185`; SETTINGS.
 
 ### `invalid-source.active-parser`
 
@@ -198,7 +198,7 @@ Cause: PanGloss could not determine a supported active parser from the saved pro
 
 Location and action: In the Words area, open Parser > Choose Parser and check the selected parser. If FieldWorks shows the intended parser, save the project and retry; report the reading failure to PanGloss if it persists.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:188`; SETTINGS.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:193`; SETTINGS.
 
 ### `invalid-source.duplicate-guid`
 
@@ -208,7 +208,7 @@ Correction status: **no verified grammar correction for this kind**. Object iden
 
 Location and action: Report the named records to FieldWorks support and PanGloss. Internal identities are not editable grammar fields. Restore a known good backup if FieldWorks cannot open the project.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:195`; INTEGRITY.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:201`; INTEGRITY.
 
 ### `invalid-source.missing-guid`
 
@@ -218,7 +218,7 @@ Correction status: **no verified grammar correction for this kind**. Object iden
 
 Location and action: Report the record details to FieldWorks support and PanGloss. No verified editable identity field repairs this finding; restore a known good backup if the project cannot open.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:202`; INTEGRITY.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:209`; INTEGRITY.
 
 ### `fwdata.writing-system-store-unreadable`
 
@@ -226,7 +226,7 @@ Cause: The project writing-system data could not be read.
 
 Location and action: In Tools > Configure > Set up Vernacular Writing Systems... and Set up Analysis Writing Systems..., check the project data and retry the import.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:209`; SETTINGS.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:217`; SETTINGS.
 
 ### `snapshot.dangling-reference`
 
@@ -236,7 +236,7 @@ Correction status: **no verified grammar correction for this kind**. This is an 
 
 Location and action: Use the finding description to identify the affected item and field. No single FieldWorks correction is known for this kind. If the project opens and shows the intended data, report the finding and PanGloss version to PanGloss; ask FieldWorks support for help if the project data is damaged.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:216`; INTEGRITY.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:225`; INTEGRITY.
 
 ### `snapshot.feature-structure-unresolved`
 
@@ -246,7 +246,7 @@ Correction status: **no verified grammar correction for this kind**. Feature str
 
 Location and action: Use the finding description to identify the affected item and field. No single FieldWorks correction is known for this kind. If the project opens and shows the intended data, report the finding and PanGloss version to PanGloss; ask FieldWorks support for help if the project data is damaged.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:223`; INTEGRITY.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:233`; INTEGRITY.
 
 ### `snapshot.rule-feature-unresolved`
 
@@ -256,7 +256,7 @@ Location and action: In Grammar > Phonological Rules, inspect the named rule's r
 
 Verified inspection destinations: Grammar > Phonological Rules (tool verified; no specific editable field established).
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:230`; RULE.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:241`; RULE.
 
 ### `snapshot.reference-out-of-scope`
 
@@ -266,7 +266,7 @@ Location and action: In Lexicon > Lexicon Edit, inspect the sense's Grammatical 
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Grammatical Info..
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:237`; LEX.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:249`; LEX.
 
 ### `grammar.phoneme.no-representation`
 
@@ -276,7 +276,7 @@ Location and action: In Grammar > Phonemes, select the named phoneme. Under In O
 
 Verified inspection destinations: Grammar > Phonemes > In Orthography as.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:244`; PHON.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:257`; PHON.
 
 ### `grammar.phoneme.nfd-collision`
 
@@ -286,7 +286,7 @@ Location and action: In Grammar > Phonemes, compare the named phoneme's In Ortho
 
 Verified inspection destinations: Grammar > Phonemes > In Orthography as.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:251`; PHON.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:265`; PHON.
 
 ### `grammar.phoneme.feature-unresolved`
 
@@ -296,7 +296,7 @@ Location and action: In Grammar > Phonemes, select the named phoneme and open th
 
 Verified inspection destinations: Grammar > Phonemes > Phonological Features; Grammar > Phonological Features (tool verified; no specific editable field established).
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:258`; PHON.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:273`; PHON.
 
 ### `grammar.phoneme.complex-feature-unsupported`
 
@@ -306,7 +306,7 @@ Location and action: In Grammar > Phonemes, keep the intended analysis and repor
 
 Verified inspection destinations: Grammar > Phonemes > Phonological Features; Grammar > Phonological Features (tool verified; no specific editable field established).
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:265`; PHON.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:281`; PHON.
 
 ### `grammar.boundary.nfd-collision`
 
@@ -316,7 +316,7 @@ Correction status: **no verified grammar correction for this kind**. The model d
 
 Location and action: Compare any named phoneme's In Orthography as values in Grammar > Phonemes. No editable FieldWorks boundary field has been verified; report an intentional collision to PanGloss or FieldWorks support.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:272`; PHON, INTEGRITY.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:289`; PHON, INTEGRITY.
 
 ### `grammar.boundary.no-representation`
 
@@ -326,7 +326,7 @@ Correction status: **no verified grammar correction for this kind**. The model d
 
 Location and action: Use the description to identify the marker. No editable FieldWorks boundary field has been verified; report the missing representation to PanGloss or FieldWorks support.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:279`; PHON, INTEGRITY.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:297`; PHON, INTEGRITY.
 
 ### `grammar.boundary.morph-marker-unresolved`
 
@@ -336,7 +336,7 @@ Correction status: **no verified grammar correction for this kind**. The compile
 
 Location and action: Report the project and boundary details to PanGloss. No configurable FieldWorks parser setting or verified editable field selects this compiler boundary.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:286`; PHON, INTEGRITY.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:305`; PHON, INTEGRITY.
 
 ### `grammar.natclass.segments-member-unresolved`
 
@@ -346,7 +346,7 @@ Location and action: In Grammar > Natural Classes, select the named class and op
 
 Verified inspection destinations: Grammar > Natural Classes > Phonemes.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:293`; NC.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:313`; NC.
 
 ### `grammar.natclass.feature-constraint-unresolved`
 
@@ -356,7 +356,7 @@ Location and action: In Grammar > Natural Classes, select the named class and op
 
 Verified inspection destinations: Grammar > Natural Classes > Phonological Features; Grammar > Phonological Features (tool verified; no specific editable field established).
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:300`; NC, PHON.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:321`; NC, PHON.
 
 ### `grammar.natclass.complex-feature-unsupported`
 
@@ -366,7 +366,7 @@ Location and action: In Grammar > Natural Classes, keep valid feature data and r
 
 Verified inspection destinations: Grammar > Natural Classes > Phonological Features.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:307`; NC.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:329`; NC.
 
 ### `grammar.feature.phon-complex-unsupported`
 
@@ -376,7 +376,7 @@ Location and action: In Grammar > Phonological Features, preserve the intended f
 
 Verified inspection destinations: Grammar > Phonological Features (tool verified; no specific editable field established).
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:314`; PHON.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:337`; PHON.
 
 ### `grammar.stem-name.build-failed`
 
@@ -386,7 +386,7 @@ Location and action: In Grammar > Category Edit, inspect Stem Allomorph Labels a
 
 Verified inspection destinations: Grammar > Category Edit > Stem Allomorph Labels > Feature Sets.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:321`; TEMPLATE, STEMLABEL, MSA.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:353`; TEMPLATE, STEMLABEL, MSA.
 
 ### `grammar.stem-name.empty-regions`
 
@@ -396,7 +396,7 @@ Location and action: In Grammar > Category Edit, inspect Stem Allomorph Labels >
 
 Verified inspection destinations: Grammar > Category Edit > Stem Allomorph Labels > Feature Sets.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:328`; TEMPLATE, STEMLABEL, MSA.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:361`; TEMPLATE, STEMLABEL, MSA.
 
 ### `grammar.compound-rule.build-failed`
 
@@ -406,7 +406,7 @@ Location and action: In Grammar > Compound Rules, check the rule's constituent c
 
 Verified inspection destinations: Grammar > Compound Rules (tool verified; no specific editable field established).
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:335`; COMPOUND.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:369`; COMPOUND.
 
 ### `grammar.compound-rule.side-pos-unresolved`
 
@@ -416,7 +416,7 @@ Location and action: In Grammar > Compound Rules, inspect Category on the named 
 
 Verified inspection destinations: Grammar > Compound Rules > Category.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:342`; COMPOUND.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:377`; COMPOUND.
 
 ### `grammar.compound-rule.side-exception-feature-unresolved`
 
@@ -426,7 +426,7 @@ Location and action: In Grammar > Compound Rules, repair the named exception fea
 
 Verified inspection destinations: Grammar > Compound Rules > Exception "Features".
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:349`; COMPOUND.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:385`; COMPOUND.
 
 ### `grammar.msa.build-failed`
 
@@ -436,7 +436,7 @@ Location and action: In Lexicon > Lexicon Edit, inspect the named sense's Gramma
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Grammatical Info..
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:356`; LEX, MSA.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:401`; LEX, MSA.
 
 ### `grammar.msa.no-allomorphs`
 
@@ -446,7 +446,7 @@ Location and action: In Lexicon > Lexicon Edit, inspect Lexeme Form, Allomorphs 
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Lexeme Form; Lexicon > Lexicon Edit > Allomorphs.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:363`; LEX, MSA.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:409`; LEX, MSA.
 
 ### `grammar.msa.no-rule-form-allomorphs`
 
@@ -456,7 +456,7 @@ Location and action: In Lexicon > Lexicon Edit, inspect Allomorphs, their forms,
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Allomorphs.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:370`; LEX, MSA.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:417`; LEX, MSA.
 
 ### `grammar.msa.exception-feature-unresolved`
 
@@ -466,7 +466,7 @@ Location and action: In Lexicon > Lexicon Edit, inspect Grammatical Info. Detail
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Exception "Features"; Lexicon > Lexicon Edit > From Exception "Features"; Lexicon > Lexicon Edit > To Exception "Features".
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:377`; LEX, MSA.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:425`; LEX, MSA.
 
 ### `grammar.msa.inflection-class-unresolved`
 
@@ -476,7 +476,7 @@ Location and action: In Lexicon > Lexicon Edit, inspect Grammatical Info. Detail
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Inflection Class; Lexicon > Lexicon Edit > From Inflection Class; Lexicon > Lexicon Edit > To Inflection Class; Grammar > Category Edit > Inflection Class Info.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:384`; LEX, TEMPLATE, MSA.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:433`; LEX, TEMPLATE, MSA.
 
 ### `grammar.msa.stem-name-unresolved`
 
@@ -486,7 +486,7 @@ Location and action: In Lexicon > Lexicon Edit, inspect From Stem Allomorph Labe
 
 Verified inspection destinations: Lexicon > Lexicon Edit > From Stem Allomorph Label; Grammar > Category Edit > Stem Allomorph Labels.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:391`; LEX, TEMPLATE, STEMLABEL, MSA.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:441`; LEX, TEMPLATE, STEMLABEL, MSA.
 
 ### `grammar.msa.lex-entry-infl-type-unresolved`
 
@@ -496,7 +496,7 @@ Location and action: In Lexicon > Lexicon Edit, check Variant Type on the varian
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Variant Type; Lists > Variant Types (tool verified; no specific editable field established).
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:398`; LEX, VARIANT, MSA.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:449`; LEX, VARIANT, MSA.
 
 ### `grammar.variant.component-unresolved`
 
@@ -506,7 +506,7 @@ Location and action: In Lexicon > Lexicon Edit, inspect Variant of and select th
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Variant of.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:405`; LEX, VARIANT.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:457`; LEX, VARIANT.
 
 ### `grammar.allomorph.unsegmentable`
 
@@ -516,7 +516,7 @@ Location and action: In Lexicon > Lexicon Edit, check Lexeme Form or Allomorphs 
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Allomorphs > Form.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:412`; LEX.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:465`; LEX.
 
 ### `grammar.allomorph.morph-type-unsupported`
 
@@ -526,7 +526,7 @@ Location and action: In Lexicon > Lexicon Edit, check the named morph type and r
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Morph Type.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:419`; LEX.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:473`; LEX.
 
 ### `grammar.allomorph.morph-type-unsupported-as-rule-form`
 
@@ -536,7 +536,7 @@ Location and action: In Lexicon > Lexicon Edit, no change is needed when the sep
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Morph Type.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:426`; LEX.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:481`; LEX.
 
 ### `grammar.allomorph.not-a-rule-form`
 
@@ -546,7 +546,7 @@ Location and action: In Lexicon > Lexicon Edit, inspect Allomorphs > Form or Inf
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Allomorphs > Form; Lexicon > Lexicon Edit > Allomorphs > Infix Positions.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:433`; LEX.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:489`; LEX.
 
 ### `grammar.allomorph.reduplication-invalid`
 
@@ -556,7 +556,7 @@ Location and action: In Lexicon > Lexicon Edit, correct the pattern in Allomorph
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Allomorphs > Form.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:440`; LEX.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:497`; LEX.
 
 ### `grammar.allomorph.process-build-failed`
 
@@ -566,7 +566,7 @@ Location and action: In Lexicon > Lexicon Edit, open Allomorphs > Affix Process 
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Allomorphs > Affix Process Rule.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:447`; LEX, PROCESS.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:505`; LEX, PROCESS.
 
 ### `grammar.allomorph.inflection-class-unresolved`
 
@@ -576,7 +576,7 @@ Location and action: In Lexicon > Lexicon Edit, open the named form's Inflection
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Allomorphs > Inflection Classes; Grammar > Category Edit > Inflection Class Info.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:454`; LEX, TEMPLATE.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:513`; LEX, TEMPLATE.
 
 ### `grammar.allomorph.feature-build-failed`
 
@@ -586,7 +586,7 @@ Location and action: In Lexicon > Lexicon Edit, inspect Allomorphs > Required Fe
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Allomorphs > Required Features.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:461`; LEX.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:521`; LEX.
 
 ### `grammar.allomorph.environment-build-failed`
 
@@ -596,7 +596,7 @@ Location and action: In Lexicon > Lexicon Edit, inspect Environments on the name
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Allomorphs > Environments; Grammar > Environments > String Representation.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:468`; LEX, ENV.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:529`; LEX, ENV.
 
 ### `grammar.circumfix.missing-half`
 
@@ -606,7 +606,7 @@ Location and action: In Lexicon > Lexicon Edit, check that Lexeme Form has Morph
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Allomorphs; Lexicon > Lexicon Edit > Morph Type.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:475`; LEX, CIRCUMFIX.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:537`; LEX, CIRCUMFIX.
 
 ### `grammar.circumfix.environment-combination-skipped`
 
@@ -616,7 +616,7 @@ Location and action: In Lexicon > Lexicon Edit, inspect Environments on both par
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Allomorphs > Environments; Grammar > Environments > String Representation.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:482`; LEX, ENV, CIRCUMFIX.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:545`; LEX, ENV, CIRCUMFIX.
 
 ### `grammar.environment.invalid`
 
@@ -626,7 +626,7 @@ Location and action: In Grammar > Environments, check String Representation for 
 
 Verified inspection destinations: Grammar > Environments > String Representation.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:496`; ENV.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:593`; ENV.
 
 ### `grammar.template.slot-unresolved`
 
@@ -636,7 +636,7 @@ Location and action: In Grammar > Category Edit, select the category and inspect
 
 Verified inspection destinations: Grammar > Category Edit > Affix Templates; Grammar > Category Edit > Affix Slots.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:503`; TEMPLATE.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:601`; TEMPLATE.
 
 ### `grammar.template.slot-no-rules`
 
@@ -646,7 +646,7 @@ Location and action: In Grammar > Category Edit > Affix Templates, right-click t
 
 Verified inspection destinations: Grammar > Category Edit > Affix Templates; Grammar > Category Edit > Affix Slots.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:510`; TEMPLATE.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:609`; TEMPLATE.
 
 ### `grammar.template.no-slots`
 
@@ -656,7 +656,7 @@ Location and action: In Grammar > Category Edit > Affix Templates, inspect the n
 
 Verified inspection destinations: Grammar > Category Edit > Affix Templates; Grammar > Category Edit > Affix Slots.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:517`; TEMPLATE.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:617`; TEMPLATE.
 
 ### `grammar.template.build-failed`
 
@@ -666,7 +666,7 @@ Location and action: In Grammar > Category Edit, check the template and its refe
 
 Verified inspection destinations: Grammar > Category Edit > Affix Templates; Grammar > Category Edit > Affix Slots.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:524`; TEMPLATE.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:625`; TEMPLATE.
 
 ### `grammar.null-affix.mpr-unresolved`
 
@@ -676,7 +676,7 @@ Location and action: In Lists > Variant Types, inspect the named type. No editab
 
 Verified inspection destinations: Lists > Variant Types (tool verified; no specific editable field established).
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:531`; VARIANT.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:633`; VARIANT.
 
 ### `grammar.null-affix.syn-fs-failed`
 
@@ -686,7 +686,7 @@ Location and action: In Lists > Variant Types, inspect Inflection Features and c
 
 Verified inspection destinations: Lists > Variant Types > Inflection Features.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:538`; VARIANT.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:641`; VARIANT.
 
 ### `grammar.null-affix.segment-failed`
 
@@ -696,7 +696,7 @@ Correction status: **no verified grammar correction for this kind**. The failing
 
 Location and action: Report the type and marker details to PanGloss. The failing marker is generated internally; no verified FieldWorks form correction is known.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:545`; VARIANT, INTEGRITY.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:649`; VARIANT, INTEGRITY.
 
 ### `grammar.rule.build-failed`
 
@@ -706,7 +706,7 @@ Location and action: In Grammar > Phonological Rules, select the named rule and 
 
 Verified inspection destinations: Grammar > Phonological Rules (tool verified; no specific editable field established).
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:559`; RULE.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:657`; RULE.
 
 ### `grammar.rule.feature-constraint-unresolved`
 
@@ -716,7 +716,7 @@ Location and action: In Grammar > Phonological Rules, inspect the named rule par
 
 Verified inspection destinations: Grammar > Phonological Rules (tool verified; no specific editable field established).
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:566`; RULE.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:673`; RULE.
 
 ### `grammar.rule.feature-constraint-phon-feature-unresolved`
 
@@ -726,7 +726,7 @@ Location and action: In Grammar > Phonological Rules, inspect the named constrai
 
 Verified inspection destinations: Grammar > Phonological Rules (tool verified; no specific editable field established); Grammar > Phonological Features (tool verified; no specific editable field established).
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:573`; RULE, PHON.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:681`; RULE, PHON.
 
 ### `grammar.rule.rule-feature-unresolved`
 
@@ -736,7 +736,7 @@ Location and action: In Grammar > Phonological Rules, inspect Required Propertie
 
 Verified inspection destinations: Grammar > Phonological Rules (tool verified; no specific editable field established).
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:580`; RULE.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:689`; RULE.
 
 ### `grammar.strata.unknown-rule`
 
@@ -756,7 +756,7 @@ Location and action: In Grammar > Ad hoc Rules, inspect Key Morpheme and Other M
 
 Verified inspection destinations: Grammar > Ad hoc Rules (tool verified; no specific editable field established).
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:594`; ADHOC.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:705`; ADHOC.
 
 ### `grammar.mrule.unreachable-compacted`
 
@@ -766,7 +766,7 @@ Location and action: No change is needed if the affix is intentionally unused. O
 
 Verified inspection destinations: Grammar > Category Edit > Affix Templates; Lexicon > Lexicon Edit > Grammatical Info..
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:601`; LEX, TEMPLATE.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:713`; LEX, TEMPLATE.
 
 ### `grammar.cooccurrence.target-unreachable`
 
@@ -776,7 +776,7 @@ Location and action: No change is needed if the rule is intentionally unused. Ot
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Grammatical Info.; Grammar > Category Edit > Affix Templates; Grammar > Ad hoc Rules (tool verified; no specific editable field established).
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:608`; LEX, TEMPLATE, ADHOC.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:721`; LEX, TEMPLATE, ADHOC.
 
 ### `grammar.natclass.unreferenced-compacted`
 
@@ -786,7 +786,7 @@ Location and action: No change is needed if the class is intentionally unused. I
 
 Verified inspection destinations: Grammar > Phonological Rules (tool verified; no specific editable field established); Grammar > Environments > String Representation.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:615`; ENV, RULE.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:729`; ENV, RULE.
 
 ### `conversion.source-provenance-unknown`
 
@@ -796,7 +796,7 @@ Correction status: **no verified grammar correction for this kind**. Missing con
 
 Location and action: Report the project and diagnostic details to PanGloss. No FieldWorks identity field can repair this finding; preserve source provenance when regenerating an intermediate grammar.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:622`; INTEGRITY.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:737`; INTEGRITY.
 
 ### `conversion.unsegmentable-form`
 
@@ -806,7 +806,7 @@ Location and action: In Lexicon > Lexicon Edit, check the named Lexeme Form or A
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Allomorphs > Form.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:629`; LEX.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:745`; LEX.
 
 ### `migration.inferred-segment-with-feature-rule`
 
@@ -816,7 +816,7 @@ Location and action: If the character is a language phoneme, define its In Ortho
 
 Verified inspection destinations: Grammar > Phonemes > In Orthography as; Grammar > Phonemes > Phonological Features; Lexicon > Lexicon Edit > Allomorphs > Form.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:643`; LEX, PHON.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:761`; LEX, PHON.
 
 ### `substrate.position-unmapped`
 
@@ -826,7 +826,7 @@ Location and action: In Lexicon > Lexicon Edit, inspect the named position in th
 
 Verified inspection destinations: Lexicon > Lexicon Edit > Allomorphs > Form.
 
-Sources: PG `rust/crates/pg-snapshot/src/warning_metadata.rs:657`; LEX.
+Sources: PG `rust/crates/pg-grammar/src/grammar_health/import_catalog.rs:769`; LEX.
 
 ## Implementation decisions
 
