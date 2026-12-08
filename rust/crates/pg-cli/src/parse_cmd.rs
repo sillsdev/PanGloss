@@ -1,4 +1,4 @@
-//! `parse <grammar> <word>`: one word, answered by the service `parse` op over a session the command opens.
+//! `parse <grammar> <word>`: one word, answered by the service `parse` op over a session the command opens. The text `--trace` and the rejection trace are the two paths that still read the morpher directly (#1018).
 
 use std::fs;
 use std::sync::Arc;
@@ -6,11 +6,9 @@ use std::time::Duration;
 
 use pg_grammar::model::Grammar;
 use pg_parse::WordAnalysis;
-use pg_service::ops::parse::{ParseAnswer, ParseRequest, RuleCosts};
+use pg_service::ops::parse::{Document, ParseParts, ParseRequest, RuleCosts};
 use pg_service::session::{GrammarSource, LoadReport, Session};
-use pg_service::{
-    rich_trace, trace_render, Answer, AnswerBody, CallCtx, CancelToken, Op, Request, Response,
-};
+use pg_service::{rich_trace, trace_render, CallCtx, CancelToken};
 use pg_stats::WorkCap;
 
 use crate::{
@@ -226,7 +224,7 @@ fn run_parse_impl(
         return Ok(());
     }
 
-    let answer = ask(
+    let parts = ask(
         &session,
         ParseRequest {
             word: word.clone(),
@@ -237,16 +235,15 @@ fn run_parse_impl(
             morph_spans: false,
         },
     )?;
-    let parts = answer.in_process;
-    if trace_details {
+    if let Document::Details(text) = parts.document {
         let dest = trace_dest.expect("--trace-details requires --trace");
-        return write_document(&dest, parts.document);
+        return write_document(&dest, text);
     }
     print!("{}", parts.head);
-    if !guess && answer.guessed {
+    if !guess && parts.guessed {
         eprintln!("{GUESSED_NOTE}");
     }
-    if let Some(costs) = &answer.rule_costs {
+    if let Some(costs) = &parts.rule_costs {
         println!("ruleCosts:\t{costs}");
     }
     print_realize_lines(
@@ -256,8 +253,8 @@ fn run_parse_impl(
         gloss,
         natural.as_ref(),
     );
-    if let Some(dest) = trace_dest {
-        write_document(&dest, parts.document)?;
+    if let (Some(dest), Document::Tree(tree)) = (trace_dest, parts.document) {
+        write_document(&dest, tree)?;
     }
     if let Some(note) = incomplete_parse_note(parts.stops) {
         eprintln!("pangloss parse: {note}");
@@ -286,25 +283,17 @@ fn open_session(
     )
 }
 
-/// Answers one `parse` through the service dispatcher, as `serve` does, with no cancel.
-fn ask(session: &Session, request: ParseRequest) -> Result<ParseAnswer, String> {
+/// Answers one `parse` through the service, as `serve` does, with no cancel.
+fn ask(session: &Session, request: ParseRequest) -> Result<ParseParts, String> {
     let cancel = CancelToken::new();
-    let request = Request {
-        id: "parse".to_string(),
-        schema_version: None,
-        max_work: None,
-        word_timeout_ms: None,
-        max_mem_mib: None,
-        op: Op::Parse(request),
-    };
-    match pg_service::handle(session, request, &CallCtx { cancel: &cancel }) {
-        Response::Result(Answer {
-            body: AnswerBody::Parse(answer),
-            ..
-        }) => Ok(answer),
-        Response::Error(error) => Err(error.message),
-        other => unreachable!("a parse request answers with a parse or an error, got {other:?}"),
-    }
+    pg_service::handle_parse(
+        session,
+        "parse",
+        request,
+        None,
+        &CallCtx { cancel: &cancel },
+    )
+    .map_err(|error| error.message)
 }
 
 /// Writes a trace document to stdout, or to `dest` when `--trace` named a file.
@@ -435,19 +424,70 @@ mod tests {
         assert_eq!(limits.work_steps, Some(7));
         assert_eq!(limits.time_ms, Some(250));
         assert_eq!(limits.mem_mib, Some(3));
-        let answer = ask(
-            &session,
-            ParseRequest {
-                word: "kat".to_string(),
-                trace_details: false,
-                rule_trace: false,
-                rule_costs: RuleCosts::Off,
-                analyses: false,
-                morph_spans: false,
+        let parts =
+            ask(&session, request("kat", RequestMode::Plain)).expect("a stopped word is an answer");
+        assert_eq!(parts.status.as_str(), "CAP");
+        assert!(parts.stops.capped);
+    }
+
+    enum RequestMode {
+        Plain,
+        Tree,
+        Details,
+        Costs,
+        Readings,
+    }
+
+    fn request(word: &str, mode: RequestMode) -> ParseRequest {
+        ParseRequest {
+            word: word.to_string(),
+            trace_details: matches!(mode, RequestMode::Details),
+            rule_trace: matches!(mode, RequestMode::Tree),
+            rule_costs: if matches!(mode, RequestMode::Costs) {
+                RuleCosts::Top(3)
+            } else {
+                RuleCosts::Off
             },
-        )
-        .expect("a stopped word is an answer");
-        assert_eq!(answer.status.as_str(), "CAP");
-        assert!(answer.in_process.stops.capped);
+            analyses: matches!(mode, RequestMode::Readings),
+            morph_spans: false,
+        }
+    }
+
+    /// The bytes the command prints (`head` then `document`) are the serialized `result`, in every mode.
+    #[test]
+    fn command_bytes_equal_the_wire_result() {
+        let grammar =
+            Arc::new(pg_grammar::load(crate::tests::MINI_GRAMMAR_XML).expect("mini grammar loads"));
+        let config = crate::engine_config(WorkCap::Unbounded, None, None);
+        let session = open_session(grammar, rich_trace::TraceMetadata::default(), config);
+        for mode in [
+            RequestMode::Plain,
+            RequestMode::Tree,
+            RequestMode::Details,
+            RequestMode::Costs,
+            RequestMode::Readings,
+        ] {
+            let parts = ask(&session, request("kat", mode)).expect("parses");
+            let (head, document) = (parts.head.clone(), parts.document.clone());
+            let answer = parts.into_answer().expect("serializes");
+            match document {
+                Document::Details(text) => {
+                    assert_eq!(head, "");
+                    assert_eq!(
+                        answer.result,
+                        serde_json::from_str::<serde_json::Value>(&text).unwrap()
+                    );
+                }
+                Document::Tree(tree) => {
+                    assert_eq!(
+                        answer.result,
+                        serde_json::Value::String(format!("{head}{tree}"))
+                    );
+                }
+                Document::None => {
+                    assert_eq!(answer.result, serde_json::Value::String(head));
+                }
+            }
+        }
     }
 }

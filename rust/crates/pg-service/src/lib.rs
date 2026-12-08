@@ -77,42 +77,88 @@ pub fn handle(session: &Session, request: Request, ctx: &CallCtx<'_>) -> Respons
             }),
         );
     }
-    let Some(_flight) = session.inflight().begin(&id, ctx.cancel) else {
-        let refusal = ErrorBody::new(
+    let work_ceiling = request.op.work_ceiling();
+    let outcome = bounded(
+        session,
+        &id,
+        limits.as_ref(),
+        work_ceiling,
+        ctx,
+        panicked,
+        |bounds| match request.op {
+            Op::Parse(parse) => ops::parse::run(session, parse, bounds)
+                .and_then(ops::parse::ParseParts::into_answer)
+                .map(AnswerBody::Parse),
+            Op::Generate(generate) => {
+                ops::generate::run(session, &generate, bounds).map(AnswerBody::Generate)
+            }
+            Op::Inventory(inventory) => {
+                ops::inventory::run(session, &inventory, bounds).map(AnswerBody::Inventory)
+            }
+            Op::Match(matching) => {
+                ops::match_::run(session, &matching, bounds).map(AnswerBody::Match)
+            }
+            Op::Effects(effects) => {
+                ops::effects::run(session, &effects, bounds).map(AnswerBody::Effects)
+            }
+            Op::Segment(segment) => {
+                ops::segment::run(session, &segment, bounds).map(AnswerBody::Segment)
+            }
+            Op::Check(check) => ops::check::run(session, &check, bounds).map(AnswerBody::Check),
+            #[cfg(feature = "screen")]
+            Op::Screen(screen) => {
+                ops::screen::run(session, &screen, bounds).map(AnswerBody::Screen)
+            }
+            Op::Cancel(_) => unreachable!("answered above"),
+        },
+    );
+    match outcome {
+        Ok(body) => answer(session, id, body),
+        Err(error) => Response::Error(error.with_id(id)),
+    }
+}
+
+/// [`handle`] for a `parse` whose caller lays the output out itself: the same registration under `id`, bounds, cancel
+/// and panic catch, and the [`ops::parse::ParseParts`] before they are serialized.
+pub fn handle_parse(
+    session: &Session,
+    id: &str,
+    request: ops::parse::ParseRequest,
+    limits: Option<Limits>,
+    ctx: &CallCtx<'_>,
+) -> Result<ops::parse::ParseParts, ErrorBody> {
+    bounded(
+        session,
+        id,
+        limits.as_ref(),
+        None,
+        ctx,
+        "parser panicked; see stderr",
+        |bounds| ops::parse::run(session, request, bounds),
+    )
+    .map_err(|error| error.with_id(id.to_string()))
+}
+
+/// Runs `op` registered under `id`, within the session's ceilings, with a panic turned into an `internal` error.
+fn bounded<T>(
+    session: &Session,
+    id: &str,
+    limits: Option<&Limits>,
+    work_ceiling: Option<u64>,
+    ctx: &CallCtx<'_>,
+    panicked: &'static str,
+    op: impl FnOnce(&Bounds) -> Result<T, ErrorBody>,
+) -> Result<T, ErrorBody> {
+    let Some(_flight) = session.inflight().begin(id, ctx.cancel) else {
+        return Err(ErrorBody::new(
             ErrorCode::BadRequest,
             format!("a request with id {id:?} is already running"),
-        );
-        return Response::Error(refusal.with_id(id));
+        ));
     };
-    let work_ceiling = request.op.work_ceiling();
-    let bounds = match Bounds::of_session(session, limits.as_ref(), work_ceiling, ctx.cancel) {
-        Ok(bounds) => bounds,
-        Err(refusal) => return Response::Error(refusal.with_id(id)),
-    };
-    let outcome = catch_unwind(AssertUnwindSafe(|| match request.op {
-        Op::Parse(parse) => ops::parse::run(session, parse, &bounds).map(AnswerBody::Parse),
-        Op::Generate(generate) => {
-            ops::generate::run(session, &generate, &bounds).map(AnswerBody::Generate)
-        }
-        Op::Inventory(inventory) => {
-            ops::inventory::run(session, &inventory, &bounds).map(AnswerBody::Inventory)
-        }
-        Op::Match(matching) => ops::match_::run(session, &matching, &bounds).map(AnswerBody::Match),
-        Op::Effects(effects) => {
-            ops::effects::run(session, &effects, &bounds).map(AnswerBody::Effects)
-        }
-        Op::Segment(segment) => {
-            ops::segment::run(session, &segment, &bounds).map(AnswerBody::Segment)
-        }
-        Op::Check(check) => ops::check::run(session, &check, &bounds).map(AnswerBody::Check),
-        #[cfg(feature = "screen")]
-        Op::Screen(screen) => ops::screen::run(session, &screen, &bounds).map(AnswerBody::Screen),
-        Op::Cancel(_) => unreachable!("answered above"),
-    }));
-    match outcome {
-        Ok(Ok(body)) => answer(session, id, body),
-        Ok(Err(error)) => Response::Error(error.with_id(id)),
-        Err(_) => Response::Error(ErrorBody::new(ErrorCode::Internal, panicked).with_id(id)),
+    let bounds = Bounds::of_session(session, limits, work_ceiling, ctx.cancel)?;
+    match catch_unwind(AssertUnwindSafe(|| op(&bounds))) {
+        Ok(result) => result,
+        Err(_) => Err(ErrorBody::new(ErrorCode::Internal, panicked)),
     }
 }
 
