@@ -404,7 +404,7 @@ fn an_environment_runs_under_the_work_budget() {
     let long = long_word();
     let r = s.ask(json!({"id": "m", "op": "match",
         "pattern": "[V] / ([V])*([V])*([V])*([V])*([V])*[Stop] _ [Stop]",
-        "words": [long, "abab"], "limits": {"workSteps": 100000}}));
+        "words": [long, "abab"], "maxWork": 100000}));
     assert_eq!(r["type"], "result", "{r}");
     assert_eq!(r["complete"], false, "{r}");
     assert_eq!(r["stopReason"], "work_limit");
@@ -413,7 +413,7 @@ fn an_environment_runs_under_the_work_budget() {
     assert_eq!(r["words"][1]["status"], "ok", "{r}");
     let r = s.ask(json!({"id": "m", "op": "match",
         "pattern": "[V] / ([V])*([V])*([V])*([V])*([V])*[Stop] _ [Stop]",
-        "words": [very_long_word()], "limits": {"workSteps": 4_000_000_000u64, "timeMs": 200}}));
+        "words": [very_long_word()], "maxWork": 4_000_000_000u64, "wordTimeoutMs": 200}));
     assert_eq!(r["stopReason"], "deadline", "{r}");
 }
 
@@ -424,14 +424,14 @@ fn a_side_alone_exhausts_the_work_budget_where_the_plain_target_does_not() {
     let cap = 100_000;
     // The same target with no sides stops at the match cap, not the work cap, so the work limit below is the side's.
     let plain = s.ask(json!({"id": "m", "op": "match", "pattern": "[V]",
-        "words": [long.clone()], "limits": {"workSteps": cap}}));
+        "words": [long.clone()], "maxWork": cap}));
     assert_eq!(plain["stopReason"], "match_cap", "{plain}");
     for pattern in [
         "[V] / _ ([V])*([V])*([V])*([V])*([V])*[Stop] #",
         "[V] / # ([V])*([V])*([V])*([V])*([V])*[Stop] _",
     ] {
         let r = s.ask(json!({"id": "m", "op": "match", "pattern": pattern,
-            "words": [long.clone(), "ab"], "limits": {"workSteps": cap}}));
+            "words": [long.clone(), "ab"], "maxWork": cap}));
         assert_eq!(r["complete"], false, "{pattern}: {r}");
         assert_eq!(r["words"][0]["stop"], "work_limit", "{pattern}: {r}");
         assert_eq!(r["words"][1]["status"], "ok", "{pattern}: {r}");
@@ -567,7 +567,7 @@ fn an_alpha_pattern_runs_under_the_work_budget() {
     let long = long_word();
     let r = s.ask(json!({"id": "m", "op": "match",
         "pattern": "([αvoice])*([αvoice])*([αvoice])*([αvoice])*[Stop][Stop]",
-        "words": [long, "aba"], "limits": {"workSteps": 100000}}));
+        "words": [long, "aba"], "maxWork": 100000}));
     assert_eq!(r["complete"], false, "{r}");
     assert_eq!(r["stopReason"], "work_limit", "{r}");
     assert_eq!(r["words"][0]["matches"], json!([]));
@@ -642,13 +642,47 @@ fn very_long_word() -> String {
     format!("{}b", "a".repeat(20000))
 }
 
+/// Writes one request line without waiting for its answer.
+fn send(s: &mut Server, request: Value) {
+    let stdin = s.stdin.as_mut().expect("stdin open");
+    writeln!(stdin, "{request}").unwrap();
+    stdin.flush().unwrap();
+}
+
+#[test]
+fn a_cancel_line_stops_a_running_match_with_the_cancelled_reason() {
+    let mut s = Server::start();
+    let started = std::time::Instant::now();
+    send(
+        &mut s,
+        json!({"id": "slow", "op": "match", "pattern": PATHOLOGICAL, "words": [very_long_word()],
+            "maxWork": 4_000_000_000u64, "wordTimeoutMs": 60_000}),
+    );
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    send(
+        &mut s,
+        json!({"id": "stop", "op": "cancel", "target": "slow"}),
+    );
+    let mut answers = [s.read_line(), s.read_line()];
+    answers.sort_by_key(|a| a["id"].as_str().unwrap().to_string());
+    let [slow, stop] = answers;
+    assert_eq!(stop["state"], "running", "{stop}");
+    assert_eq!(slow["type"], "result", "{slow}");
+    assert_eq!(slow["stopReason"], "cancelled", "{slow}");
+    assert_eq!(slow["complete"], false, "{slow}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(30),
+        "the cancel, not the 60 s deadline, ended it"
+    );
+}
+
 #[test]
 fn a_pathological_pattern_gets_a_typed_work_stop_and_the_other_words_still_run() {
     let started = std::time::Instant::now();
     let mut s = Server::start();
     let long = long_word();
     let r = s.ask(json!({"id": "m", "op": "match", "pattern": PATHOLOGICAL,
-        "words": [long, "aba"], "limits": {"workSteps": 100000}}));
+        "words": [long, "aba"], "maxWork": 100000}));
     assert_eq!(r["type"], "result", "{r}");
     assert_eq!(r["complete"], false, "{r}");
     assert_eq!(r["stopReason"], "work_limit");
@@ -687,7 +721,7 @@ fn a_pathological_pattern_with_default_limits_returns_a_typed_stop() {
 fn a_word_timeout_stops_the_word_with_a_deadline() {
     let mut s = Server::start();
     let r = s.ask(json!({"id": "m", "op": "match", "pattern": PATHOLOGICAL,
-        "words": [very_long_word()], "limits": {"workSteps": 4_000_000_000u64, "timeMs": 200}}));
+        "words": [very_long_word()], "maxWork": 4_000_000_000u64, "wordTimeoutMs": 200}));
     assert_eq!(r["stopReason"], "deadline", "{r}");
     assert_eq!(r["words"][0]["stop"], "deadline");
 }
@@ -879,10 +913,10 @@ fn describe_declares_exactly_what_is_emitted() {
         }
     };
     note(&s.ask(json!({"id": "m", "op": "match", "pattern": "[V]", "words": ["aba", "axa", "b"], "maxMatchesPerWord": 1})));
-    note(&s.ask(json!({"id": "m", "op": "match", "pattern": PATHOLOGICAL, "words": [long_word()], "limits": {"workSteps": 100000}})));
+    note(&s.ask(json!({"id": "m", "op": "match", "pattern": PATHOLOGICAL, "words": [long_word()], "maxWork": 100000})));
     note(&s.ask(
         json!({"id": "m", "op": "match", "pattern": PATHOLOGICAL, "words": [very_long_word()],
-        "limits": {"workSteps": 4_000_000_000u64, "timeMs": 300}}),
+        "maxWork": 4_000_000_000u64, "wordTimeoutMs": 300}),
     ));
     // `total_match_cap` needs a million matches, which a test cannot afford.
     stops.insert("total_match_cap".into());

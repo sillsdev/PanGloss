@@ -67,7 +67,7 @@ const STOP_REASONS: [StopReason; 6] = [
 /// What a segment is tested by: `engine` as rule application does (features), `identity` by exact segment and class membership.
 const SEGMENT_TESTS: [&str; 2] = ["engine", "identity"];
 const DEFAULT_SEGMENT_TEST: &str = "engine";
-const REQUEST_FIELDS: [&str; 8] = [
+const REQUEST_FIELDS: [&str; 11] = [
     "pattern",
     "words",
     "wordsFile",
@@ -75,7 +75,10 @@ const REQUEST_FIELDS: [&str; 8] = [
     "boundaryMarkers",
     "maxWords",
     "maxMatchesPerWord",
+    "maxWork",
+    "wordTimeoutMs",
     "segmentTest",
+    "maxMemMib",
 ];
 
 /// The `interfaces.serveOps.match` capability object; derived from the same constants the handler uses.

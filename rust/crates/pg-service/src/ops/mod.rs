@@ -18,7 +18,12 @@ mod tests_support {
             .map(|p| p.keys().map(String::as_str).collect())
             .unwrap_or_default();
         fields.sort_unstable();
-        let mut described = described.to_vec();
+        // The envelope's bounds belong to every request, not to one op's struct.
+        let mut described: Vec<&str> = described
+            .iter()
+            .copied()
+            .filter(|name| !["maxWork", "wordTimeoutMs", "maxMemMib"].contains(name))
+            .collect();
         described.sort_unstable();
         assert_eq!(fields, described);
     }

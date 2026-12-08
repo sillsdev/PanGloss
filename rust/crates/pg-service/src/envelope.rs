@@ -27,9 +27,12 @@ pub struct Request {
     /// The contract version the caller was written against. Absent means current; greater than the server's is
     /// `unsupported_version`.
     pub schema_version: Option<u32>,
-    /// Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except
-    /// `cancel` takes them.
-    pub limits: Option<Limits>,
+    /// Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+    pub max_work: Option<u64>,
+    /// Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.
+    pub word_timeout_ms: Option<u64>,
+    /// Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+    pub max_mem_mib: Option<u64>,
     #[cfg_attr(feature = "schema", serde(flatten))]
     pub op: Op,
 }
@@ -212,16 +215,15 @@ impl Request {
         for key in ["id", "schemaVersion", "op"] {
             object.remove(key);
         }
-        let limits = match object.remove("limits") {
-            None => None,
-            Some(value) => Some(limits_of(value).map_err(|m| with_id(ErrorCode::BadRequest, m))?),
-        };
+        let bounds = bound_fields(&mut object).map_err(|m| with_id(ErrorCode::BadRequest, m))?;
         let op = Op::from_fields(&name, Value::Object(object))
             .map_err(|message| with_id(ErrorCode::BadRequest, message))?;
         Ok(Request {
             id,
             schema_version,
-            limits,
+            max_work: bounds.work_steps,
+            word_timeout_ms: bounds.time_ms,
+            max_mem_mib: bounds.mem_mib,
             op,
         })
     }
@@ -237,17 +239,28 @@ fn id_of(object: &serde_json::Map<String, Value>) -> Result<String, &'static str
     }
 }
 
-/// The request's `limits` object, or the `bad_request` message for it.
-fn limits_of(value: Value) -> Result<Limits, String> {
-    serde_path_to_error::deserialize(value).map_err(|e: serde_path_to_error::Error<_>| {
-        let path = e.path().to_string();
-        let inner = e.inner().to_string();
-        let inner = inner.split(" at line ").next().unwrap_or(&inner);
-        if path == "." {
-            format!("\"limits\": {inner}")
-        } else {
-            format!("\"limits.{path}\": {inner}")
+/// An op's own request fields followed by the envelope's three bounds, as `describe` lists them.
+pub fn with_bounds<'a>(own: &[&'a str]) -> Vec<&'a str> {
+    own.iter()
+        .copied()
+        .chain(["maxWork", "wordTimeoutMs", "maxMemMib"])
+        .collect()
+}
+
+/// Takes the envelope bounds out of a request object; `null` counts as absent. `Err` is the `bad_request` message.
+pub fn bound_fields(object: &mut serde_json::Map<String, Value>) -> Result<Limits, String> {
+    let mut take = |name: &str| -> Result<Option<u64>, String> {
+        match object.remove(name) {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => value.as_u64().map(Some).ok_or_else(|| {
+                format!("\"{name}\": invalid type: expected a non-negative integer")
+            }),
         }
+    };
+    Ok(Limits {
+        work_steps: take("maxWork")?,
+        time_ms: take("wordTimeoutMs")?,
+        mem_mib: take("maxMemMib")?,
     })
 }
 
@@ -449,6 +462,20 @@ pub struct Limits {
     /// Retained memory per word, in MiB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mem_mib: Option<u64>,
+}
+
+impl Request {
+    /// The request's bounds as one value, `None` when it names none.
+    pub fn limits(&self) -> Option<Limits> {
+        let named = [self.max_work, self.word_timeout_ms, self.max_mem_mib]
+            .iter()
+            .any(Option::is_some);
+        named.then_some(Limits {
+            work_steps: self.max_work,
+            time_ms: self.word_timeout_ms,
+            mem_mib: self.max_mem_mib,
+        })
+    }
 }
 
 impl Limits {

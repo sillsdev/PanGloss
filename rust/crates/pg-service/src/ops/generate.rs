@@ -106,13 +106,16 @@ pub const TARGET_ERROR_CODES: [&str; 2] = ["unknown_sense", "sense_not_owned_by_
 
 /// The request fields the op takes.
 #[cfg(test)]
-const REQUEST_FIELDS: [&str; 6] = [
+const REQUEST_FIELDS: [&str; 9] = [
     "request",
     "trace",
     "maxSeeds",
     "maxTraceSteps",
+    "maxWork",
+    "wordTimeoutMs",
     "attestedWords",
     "attestedWordsFile",
+    "maxMemMib",
 ];
 
 /// The `interfaces.serveOps.generate` capability document.
@@ -128,6 +131,9 @@ pub fn describe() -> Value {
             "trace": "boolean, default false; true records each surface's rule steps",
             "maxSeeds": "integer >= 1",
             "maxTraceSteps": "integer >= 1; counts retained trace nodes across every seed",
+            "maxWork": "integer >= 1; lowers the generation cap for this request",
+            "wordTimeoutMs": "integer >= 0; wall-clock deadline for this request",
+            "maxMemMib": "integer >= 1; most retained memory for this request, at most the server's --word-mem-cap-mib",
         },
         "limits": {
             "generationCap": DEFAULT_GENERATION_WORK_CAP,
@@ -152,7 +158,7 @@ pub fn describe() -> Value {
             "requestFields": {
                 "target": "{entryGuid (required), senseGuid?, msaGuid?}; without an msaGuid every stem MSA of the entry is generated, each row naming the msaGuid used; exclusive with request",
                 "cell": "{msas: [ref, ...] | [[ref, ...], ...]}; ref is {entryGuid, msaGuid, msaClass} of an inflectional, derivational or unclassified affix MSA (or stem); an array of refs is one combination, an array of arrays one each",
-                "maxWorkPerCombo": "integer >= 1; most work one combination may use; limits.workSteps is the total for the whole row, shared by every combination",
+                "maxWorkPerCombo": "integer >= 1; most work one combination may use; maxWork is the total for the whole row, shared by every combination",
             },
             "rowFields": ["status", "cause", "target", "cellIndex", "comboKey", "trace"],
             "statuses": ["ok", "none", "error"],

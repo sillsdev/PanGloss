@@ -154,6 +154,7 @@ pub struct Bounds {
     server_work: Option<usize>,
     server_time: Option<Duration>,
     cancel: CancelToken,
+    started: std::time::Instant,
 }
 
 fn out_of_range(field: &str, least: u64, hard: Option<u64>) -> ErrorBody {
@@ -163,7 +164,7 @@ fn out_of_range(field: &str, least: u64, hard: Option<u64>) -> ErrorBody {
     };
     ErrorBody::new(
         ErrorCode::BadRequest,
-        format!("\"limits.{field}\" must be an integer {range}"),
+        format!("\"{field}\" must be an integer {range}"),
     )
 }
 
@@ -183,14 +184,14 @@ impl Bounds {
             Some(n) if n >= least && hard.is_none_or(|hard| n <= hard) => Ok(Some(n)),
             Some(_) => Err(out_of_range(field, least, hard)),
         };
-        let work_steps = check("workSteps", requested.work_steps, 1, work_ceiling)?;
+        let work_steps = check("maxWork", requested.work_steps, 1, work_ceiling)?;
         let time_ms = check(
-            "timeMs",
+            "wordTimeoutMs",
             requested.time_ms,
             0,
-            Some(ceilings.time_ms.unwrap_or(MAX_WORD_TIMEOUT_MS)),
+            Some(MAX_WORD_TIMEOUT_MS),
         )?;
-        let mem_mib = check("memMib", requested.mem_mib, 1, ceilings.mem_mib)?;
+        let mem_mib = check("maxMemMib", requested.mem_mib, 1, ceilings.mem_mib)?;
         Ok(Self {
             work_steps: work_steps.map(|n| n as usize),
             time: time_ms.map(Duration::from_millis),
@@ -198,6 +199,7 @@ impl Bounds {
             server_work: ceilings.work_steps.map(|n| n as usize),
             server_time: ceilings.time_ms.map(Duration::from_millis),
             cancel: cancel.clone(),
+            started: std::time::Instant::now(),
         })
     }
 
@@ -220,6 +222,20 @@ impl Bounds {
             work_ceiling.or(ceilings.work_steps),
             cancel,
         )
+    }
+
+    /// Why an op that does its own counting should stop now, given `steps` it has used: a cancel, the request's
+    /// deadline or its work bound. For ops whose work the engine does not meter.
+    pub fn stop_now(&self, steps: usize) -> Option<crate::StopReason> {
+        if self.cancel.is_cancelled() {
+            Some(crate::StopReason::Cancelled)
+        } else if self.time.is_some_and(|t| self.started.elapsed() >= t) {
+            Some(crate::StopReason::Deadline)
+        } else if self.work_steps.is_some_and(|w| steps > w) {
+            Some(crate::StopReason::WorkLimit)
+        } else {
+            None
+        }
     }
 
     /// Whether a cancel has been asked for, before or while the op runs.
@@ -337,7 +353,7 @@ mod tests {
                 ..Limits::default()
             },
             Limits {
-                time_ms: Some(51),
+                time_ms: Some(MAX_WORD_TIMEOUT_MS + 1),
                 ..Limits::default()
             },
             Limits {

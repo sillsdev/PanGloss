@@ -1583,16 +1583,23 @@
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
             },
-            "limits": {
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/Limits"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except\n`cancel` takes them."
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "morphSpans": {
               "default": false,
@@ -1638,6 +1645,15 @@
             "word": {
               "description": "The word to parse; not empty.",
               "type": "string"
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -1674,16 +1690,14 @@
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
             },
-            "limits": {
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/Limits"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except\n`cancel` takes them."
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "maxSeeds": {
               "default": null,
@@ -1698,6 +1712,15 @@
             "maxTraceSteps": {
               "default": null,
               "description": "Most trace nodes kept across every seed, 1 to 5000000; default 50000.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -1726,6 +1749,15 @@
               "default": false,
               "description": "Record each surface's rule steps. Default false.",
               "type": "boolean"
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -1742,16 +1774,23 @@
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
             },
-            "limits": {
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/Limits"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except\n`cancel` takes them."
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "op": {
               "const": "inventory",
@@ -1760,6 +1799,15 @@
             "schemaVersion": {
               "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
               "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.",
+              "format": "uint64",
               "minimum": 0,
               "type": [
                 "integer",
@@ -1797,17 +1845,6 @@
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
             },
-            "limits": {
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/Limits"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except\n`cancel` takes them."
-            },
             "maxMatchesPerWord": {
               "default": null,
               "description": "Most spans kept for one word, 1 to 100000; default 1000.",
@@ -1818,9 +1855,27 @@
                 "null"
               ]
             },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "maxWords": {
               "default": null,
               "description": "Most words one request may carry, 1 to 1000000; default 100000.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -1855,6 +1910,15 @@
                 }
               ],
               "description": "`engine` (default) or `identity`."
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "words": {
               "default": null,
@@ -1902,16 +1966,23 @@
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
             },
-            "limits": {
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/Limits"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except\n`cancel` takes them."
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "morpheme": {
               "$ref": "#/definitions/MorphemeRef"
@@ -1933,6 +2004,15 @@
             "schemaVersion": {
               "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
               "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.",
+              "format": "uint64",
               "minimum": 0,
               "type": [
                 "integer",
@@ -1974,16 +2054,23 @@
                 "null"
               ]
             },
-            "limits": {
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/Limits"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except\n`cancel` takes them."
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "mode": {
               "$ref": "#/definitions/SegmentMode"
@@ -2034,6 +2121,15 @@
                 "string",
                 "null"
               ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -2051,16 +2147,23 @@
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
             },
-            "limits": {
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/Limits"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except\n`cancel` takes them."
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "op": {
               "const": "cancel",
@@ -2078,6 +2181,15 @@
             "target": {
               "description": "The `id` of the request to stop. A request that has not started yet is stopped as it starts.",
               "type": "string"
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -2306,6 +2418,17 @@
             "array",
             "null"
           ]
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the answer is partial: the words (or results) finished so far are kept. Absent when it ran to the end."
         },
         "words": {
           "description": "The words of the spans, in text order.",

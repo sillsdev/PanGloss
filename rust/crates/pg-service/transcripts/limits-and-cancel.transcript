@@ -4,21 +4,21 @@
 < {"type":"ready","schema":"pangloss.serve","schemaVersion":"$any","loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
 
 # the work bound stops a parse with the work_limit reason
-> {"id":"l1","op":"parse","word":"vem","limits":{"workSteps":5}}
+> {"id":"l1","op":"parse","word":"vem","maxWork":5}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"l1","op":"parse","exitCode":0,"status":"CAP","stopReason":"work_limit","guessed":false,"workSteps":"$any","result":"$any"}
 
 # a deadline that has already passed stops the same parse with deadline
-> {"id":"l2","op":"parse","word":"vem","limits":{"timeMs":0}}
+> {"id":"l2","op":"parse","word":"vem","wordTimeoutMs":0}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"l2","op":"parse","exitCode":0,"status":"TIMEOUT","stopReason":"deadline","guessed":false,"workSteps":"$any","result":"$any"}
 
 # an op's own ceiling still holds: generate refuses a work bound above its cap
-> {"id":"l5","op":"generate","request":{"schemaVersion":1},"limits":{"workSteps":999999999999}}
+> {"id":"l5","op":"generate","request":{"schemaVersion":1},"maxWork":999999999999}
 < {"type":"error","id":"l5","code":"bad_request","message":"$any"}
 
 # a bound that is zero, unknown or mistyped is a refusal that names it
-> {"id":"l6","op":"parse","word":"vem","limits":{"workSteps":0}}
+> {"id":"l6","op":"parse","word":"vem","maxWork":0}
 < {"type":"error","id":"l6","code":"bad_request","message":"$any"}
-> {"id":"l7","op":"parse","word":"vem","limits":{"memMib":"big"}}
+> {"id":"l7","op":"parse","word":"vem","maxMemMib":"big"}
 < {"type":"error","id":"l7","code":"bad_request","message":"$any"}
 
 # a cancel before its request is held, and the request then stops as it starts
@@ -36,5 +36,21 @@
 # a cancel takes a target and no limits
 > {"id":"c3","op":"cancel"}
 < {"type":"error","id":"c3","code":"bad_request","message":"$any"}
-> {"id":"c4","op":"cancel","target":"p1","limits":{"workSteps":1}}
+> {"id":"c4","op":"cancel","target":"p1","maxWork":1}
 < {"type":"error","id":"c4","code":"bad_request","message":"$any"}
+
+# the request shapes Motif sends keep working: its bounds are the same two fields, on inventory, match and generate rows
+> {"id":"m1","op":"inventory","maxWork":5000000,"wordTimeoutMs":30000}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"m1","op":"inventory","classes":"$any","features":"$any","complete":true,"stopReason":null}
+> {"id":"m2","op":"match","pattern":"[Any]","words":["vem"],"maxWork":5000000,"wordTimeoutMs":30000}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"m2","op":"match","complete":"$any","stopReason":"$any","words":"$any","wordsTotal":"$any","maxMatchesPerWord":"$any","status":"$any"}
+> {"id":"m3","op":"inventory","maxWork":"1","wordTimeoutMs":30000}
+< {"type":"error","id":"m3","code":"bad_request","message":"$any"}
+
+# segment takes the same bounds and the same cancel
+> {"id":"s1","op":"segment","mode":"words","text":"vem tagaka","wordTimeoutMs":0}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"s1","op":"segment","mode":"words","words":[],"stopReason":"deadline"}
+> {"id":"c5","op":"cancel","target":"s2"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"c5","op":"cancel","target":"s2","state":"pending"}
+> {"id":"s2","op":"segment","mode":"isWordForming","chars":["a","b"]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"s2","op":"segment","mode":"isWordForming","results":[],"stopReason":"cancelled"}

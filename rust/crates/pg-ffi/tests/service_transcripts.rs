@@ -195,3 +195,44 @@ fn the_c_abi_has_the_identity_parse_and_caps_the_session_gives_the_same_grammar(
         serde_json::to_value(&expected).unwrap()
     );
 }
+
+fn call(service: usize, request: &str) -> serde_json::Value {
+    let mut out = HcResultBuf::EMPTY;
+    let code = unsafe {
+        hc_service_call(
+            service as HcServiceHandle,
+            request.as_ptr(),
+            request.len(),
+            &mut out,
+        )
+    };
+    assert_eq!(code, HC_OK, "hc_service_call failed for {request}");
+    serde_json::from_str(&take(&mut out)).unwrap()
+}
+
+#[test]
+fn a_cancel_from_a_second_thread_stops_a_running_call() {
+    let xml = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-cli/tests/data/match-fixture.xml"),
+    )
+    .unwrap();
+    let ffi = Ffi::open(&xml);
+    let service = ffi.service as usize;
+    let slow = serde_json::json!({
+        "id": "slow", "op": "match", "pattern": "([V])*([V])*([V])*([V])*([V])*[Stop][Stop]",
+        "words": [format!("{}b", "a".repeat(20000))],
+        "maxWork": 50_000_000u64, "wordTimeoutMs": 60_000,
+    })
+    .to_string();
+    let started = std::time::Instant::now();
+    let worker = std::thread::spawn(move || call(service, &slow));
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let stop = call(service, r#"{"id":"stop","op":"cancel","target":"slow"}"#);
+    assert_eq!(stop["state"], "running", "{stop}");
+    let slow = worker.join().unwrap();
+    assert_eq!(slow["stopReason"], "cancelled", "{slow}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(30),
+        "the cancel, not the deadline, ended it"
+    );
+}

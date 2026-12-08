@@ -381,7 +381,7 @@ fn seed_limit_returns_the_seeds_found_so_far() {
 fn seed_product_over_the_work_limit_is_refused_before_enumeration() {
     let project = Project::new("kat2.fwdata", &two_allomorph_fwdata());
     let mut server = Server::start(&project);
-    let r = server.generate(&[AFFIX], json!({"limits": {"workSteps": 1}}));
+    let r = server.generate(&[AFFIX], json!({"maxWork": 1}));
     assert_eq!(r["type"], "result", "{r}");
     assert_eq!(r["complete"], false);
     assert_eq!(r["stopReason"], "seed_product_exceeds_budget");
@@ -393,7 +393,7 @@ fn work_limit_stops_with_the_partial_result() {
     let project = Project::new("kat2.fwdata", &two_allomorph_fwdata());
     let mut server = Server::start(&project);
     // The seed product (2) fits, but synthesis needs more than two work units.
-    let r = server.generate(&[AFFIX], json!({"limits": {"workSteps": 2}}));
+    let r = server.generate(&[AFFIX], json!({"maxWork": 2}));
     assert_eq!(r["complete"], false, "{r}");
     assert_eq!(r["stopReason"], "work_limit");
 }
@@ -402,7 +402,7 @@ fn work_limit_stops_with_the_partial_result() {
 fn deadline_stops_with_a_typed_reason() {
     let project = Project::new("kat.fwdata", FWDATA);
     let mut server = Server::start(&project);
-    let r = server.generate(&[AFFIX], json!({"limits": {"timeMs": 0}}));
+    let r = server.generate(&[AFFIX], json!({"wordTimeoutMs": 0}));
     assert_eq!(r["complete"], false, "{r}");
     assert_eq!(r["stopReason"], "deadline");
 }
@@ -543,9 +543,9 @@ fn describe_matches_what_the_op_emits() {
     let stops = declared("stopReasons");
     let emitted: Vec<Value> = vec![
         server.generate(&[AFFIX], json!({"maxSeeds": 1})),
-        server.generate(&[AFFIX], json!({"limits": {"workSteps": 1}})),
-        server.generate(&[AFFIX], json!({"limits": {"workSteps": 2}})),
-        server.generate(&[AFFIX], json!({"limits": {"timeMs": 0}})),
+        server.generate(&[AFFIX], json!({"maxWork": 1})),
+        server.generate(&[AFFIX], json!({"maxWork": 2})),
+        server.generate(&[AFFIX], json!({"wordTimeoutMs": 0})),
         server.generate(&[AFFIX], json!({"trace": true, "maxTraceSteps": 2})),
     ];
     let mut seen: Vec<String> = emitted

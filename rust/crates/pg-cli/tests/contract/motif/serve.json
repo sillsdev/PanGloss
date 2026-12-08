@@ -27,7 +27,6 @@
               }
             ],
             "complete": "boolean",
-            "configHash": "string",
             "effects": [
               {
                 "allomorphId": "integer",
@@ -58,7 +57,6 @@
                 "unprintable": []
               }
             ],
-            "grammarId": "string",
             "id": "string",
             "limits": {
               "maxWork": "integer",
@@ -77,8 +75,6 @@
           },
           "generate": {
             "complete": "boolean",
-            "configHash": "string",
-            "grammarId": "string",
             "id": "string",
             "limits": {
               "generationCap": "integer",
@@ -111,24 +107,18 @@
             "workUnits": "integer"
           },
           "parse": {
-            "configHash": "string",
             "exitCode": "integer",
-            "grammarId": "string",
             "guessed": "boolean",
             "id": "string",
-            "op": "parse",
             "result": "string",
             "status": "string",
             "type": "result",
             "workSteps": "integer"
           },
           "parse-trace-details": {
-            "configHash": "string",
             "exitCode": "integer",
-            "grammarId": "string",
             "guessed": "boolean",
             "id": "string",
-            "op": "parse",
             "result": {
               "categories": {
                 "guesser": {
@@ -424,10 +414,6 @@
             "workSteps": "integer"
           },
           "ready": {
-            "capabilities": [
-              "string"
-            ],
-            "configHash": "string",
             "diagnostics": [
               {
                 "blocks_fst": "boolean",
@@ -468,38 +454,10 @@
                 "title": "string"
               }
             ],
-            "engine": {
-              "build": "string",
-              "version": "string"
-            },
-            "grammarId": "string",
-            "grammarIdParts": {
-              "engineBuild": "string",
-              "semantic": "string",
-              "writingSystems": "string"
-            },
-            "limits": {
-              "memMib": "integer",
-              "workSteps": "integer"
-            },
             "loadMs": "integer",
             "schema": "pangloss.serve",
             "schemaVersion": 4,
-            "type": "ready",
-            "writingSystems": {
-              "analysis": [
-                {
-                  "default": "boolean",
-                  "tag": "string"
-                }
-              ],
-              "vernacular": [
-                {
-                  "default": "boolean",
-                  "tag": "string"
-                }
-              ]
-            }
+            "type": "ready"
           }
         }
       },
@@ -546,7 +504,6 @@
               }
             ],
             "complete": "boolean",
-            "configHash": "string",
             "features": [
               {
                 "id": "string",
@@ -556,7 +513,6 @@
                 ]
               }
             ],
-            "grammarId": "string",
             "id": "string",
             "op": "inventory",
             "stopReason": "null",
@@ -564,8 +520,6 @@
           },
           "match": {
             "complete": "boolean",
-            "configHash": "string",
-            "grammarId": "string",
             "id": "string",
             "op": "match",
             "stopReason": "null",
@@ -594,25 +548,7 @@
             ]
           },
           "ready": {
-            "capabilities": [
-              "string"
-            ],
-            "configHash": "string",
             "diagnostics": [],
-            "engine": {
-              "build": "string",
-              "version": "string"
-            },
-            "grammarId": "string",
-            "grammarIdParts": {
-              "engineBuild": "string",
-              "semantic": "string",
-              "writingSystems": "string"
-            },
-            "limits": {
-              "memMib": "integer",
-              "workSteps": "integer"
-            },
             "loadMs": "integer",
             "schema": "pangloss.serve",
             "schemaVersion": 4,

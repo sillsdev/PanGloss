@@ -10,8 +10,8 @@
 > {"id":"2","op":"parse","word":"vem","analyses":true,"schemaVersion":4,"zzz":true}
 < {"type":"error","id":"2","code":"bad_request","message":"$any"}
 
-# an unknown field inside limits, with a numeric value
-> {"id":"3","op":"parse","word":"vem","limits":{"wrong":10}}
+# an unknown field on an op that is otherwise valid, with a numeric value
+> {"id":"3","op":"parse","word":"vem","limits":{"workSteps":10}}
 < {"type":"error","id":"3","code":"bad_request","message":"$any"}
 
 # the server keeps answering after each error

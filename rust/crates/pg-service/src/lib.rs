@@ -51,15 +51,16 @@ pub fn handle_line(session: &Session, line: &str, ctx: &CallCtx<'_>) -> Response
 /// Answers one request. Every refusal, error and non-answer is a [`Response`]; nothing here panics out, because a
 /// panic in an op is caught once, here, and becomes an `internal` error.
 ///
-/// Bounds and cancel are applied here, to every op alike: the request's `limits` are checked against the session's
+/// Bounds and cancel are applied here, to every op alike: the request's `maxWork`, `wordTimeoutMs` and `maxMemMib` are checked against the session's
 /// ceilings, the request is registered under its `id` so a `cancel` can name it, and the op runs under both. An op
 /// that stops early says why with a [`StopReason`].
 pub fn handle(session: &Session, request: Request, ctx: &CallCtx<'_>) -> Response {
+    let limits = request.limits();
     let id = request.id;
     let panicked = request.op.panic_message();
     if let Op::Cancel(cancel) = request.op {
-        if request.limits.is_some() {
-            let refusal = ErrorBody::new(ErrorCode::BadRequest, "\"cancel\" takes no \"limits\"");
+        if limits.is_some() {
+            let refusal = ErrorBody::new(ErrorCode::BadRequest, "\"cancel\" takes no bounds");
             return Response::Error(refusal.with_id(id));
         }
         let state = session.inflight().cancel(&cancel.target);
@@ -80,11 +81,10 @@ pub fn handle(session: &Session, request: Request, ctx: &CallCtx<'_>) -> Respons
         return Response::Error(refusal.with_id(id));
     };
     let work_ceiling = request.op.work_ceiling();
-    let bounds =
-        match Bounds::of_session(session, request.limits.as_ref(), work_ceiling, ctx.cancel) {
-            Ok(bounds) => bounds,
-            Err(refusal) => return Response::Error(refusal.with_id(id)),
-        };
+    let bounds = match Bounds::of_session(session, limits.as_ref(), work_ceiling, ctx.cancel) {
+        Ok(bounds) => bounds,
+        Err(refusal) => return Response::Error(refusal.with_id(id)),
+    };
     let outcome = catch_unwind(AssertUnwindSafe(|| match request.op {
         Op::Parse(parse) => ops::parse::run(session, parse, &bounds).map(AnswerBody::Parse),
         Op::Generate(generate) => {
@@ -97,7 +97,9 @@ pub fn handle(session: &Session, request: Request, ctx: &CallCtx<'_>) -> Respons
         Op::Effects(effects) => {
             ops::effects::run(session, &effects, &bounds).map(AnswerBody::Effects)
         }
-        Op::Segment(segment) => ops::segment::run(session, &segment).map(AnswerBody::Segment),
+        Op::Segment(segment) => {
+            ops::segment::run(session, &segment, &bounds).map(AnswerBody::Segment)
+        }
         Op::Cancel(_) => unreachable!("answered above"),
     }));
     match outcome {

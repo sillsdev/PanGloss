@@ -42,13 +42,8 @@ fn row_options(
     for key in ["id", "op"].into_iter().chain(BATCH_ONLY_FIELDS) {
         shared.remove(key);
     }
-    let limits: Option<pg_service::Limits> = match shared.remove("limits") {
-        None => None,
-        Some(value) => {
-            Some(serde_json::from_value(value).map_err(|e| bad(format!("\"limits\": {e}")))?)
-        }
-    };
-    let bounds = pg_service::ops::generate::batch_bounds(limits.as_ref())
+    let limits = pg_service::envelope::bound_fields(&mut shared).map_err(bad)?;
+    let bounds = pg_service::ops::generate::batch_bounds(Some(&limits))
         .map_err(|e| (e.code.wire(), e.message))?;
     let request: GenerateRequest =
         serde_json::from_value(Value::Object(shared)).map_err(|e| bad(e.to_string()))?;

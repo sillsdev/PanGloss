@@ -259,7 +259,7 @@ fn answer(
             "generate --requests accepts only op \"generate\"",
         )];
     };
-    let bounds = match pg_service::ops::generate::batch_bounds(request.limits.as_ref()) {
+    let bounds = match pg_service::ops::generate::batch_bounds(request.limits().as_ref()) {
         Ok(bounds) => bounds,
         Err(refused) => return vec![row(Response::Error(refused.with_id(id)))],
     };

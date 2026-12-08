@@ -13,7 +13,7 @@ use crate::session::Session;
 use crate::stop::StopReason;
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 0] = [];
+const REQUEST_FIELDS: [&str; 3] = ["maxWork", "wordTimeoutMs", "maxMemMib"];
 const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
 const STOP_REASONS: [StopReason; 3] = [
     StopReason::WorkLimit,

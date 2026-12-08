@@ -269,13 +269,10 @@ fn a_null_optional_field_counts_as_absent() {
     with_session(false, |session| {
         let answer = ask(
             session,
-            r#"{"id":"n","op":"inventory","limits":{"workSteps":null,"timeMs":null}}"#,
+            r#"{"id":"n","op":"inventory","maxWork":null,"wordTimeoutMs":null}"#,
         );
         assert_eq!(answer["type"], "result", "{answer}");
-        let wrong = ask(
-            session,
-            r#"{"id":"n","op":"inventory","limits":{"workSteps":"7"}}"#,
-        );
+        let wrong = ask(session, r#"{"id":"n","op":"inventory","maxWork":"7"}"#);
         assert_eq!(wrong["code"], "bad_request", "{wrong}");
     });
 }

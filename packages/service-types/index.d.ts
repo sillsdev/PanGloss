@@ -25,10 +25,13 @@ export type Request =
        */
       id: string;
       /**
-       * Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except
-       * `cancel` takes them.
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
        */
-      limits?: Limits | null;
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
       /**
        * With `analyses`, add each reading's `morphSpans` (null where no sound span exists, with a typed reason per morph).
        */
@@ -57,6 +60,10 @@ export type Request =
        * The word to parse; not empty.
        */
       word: string;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.
+       */
+      wordTimeoutMs?: number | null;
     }
   | {
       /**
@@ -72,10 +79,9 @@ export type Request =
        */
       id: string;
       /**
-       * Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except
-       * `cancel` takes them.
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
        */
-      limits?: Limits | null;
+      maxMemMib?: number | null;
       /**
        * Most allomorph choices tried, 1 to 1000000; default 10000.
        */
@@ -84,6 +90,10 @@ export type Request =
        * Most trace nodes kept across every seed, 1 to 5000000; default 50000.
        */
       maxTraceSteps?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
       op: "generate";
       /**
        * The `generate --request` v1 object (`docs/generation.md`); a root or stem morpheme may carry `formGuid` to run
@@ -101,6 +111,10 @@ export type Request =
        * Record each surface's rule steps. Default false.
        */
       trace?: boolean;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.
+       */
+      wordTimeoutMs?: number | null;
     }
   | {
       /**
@@ -108,16 +122,23 @@ export type Request =
        */
       id: string;
       /**
-       * Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except
-       * `cancel` takes them.
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
        */
-      limits?: Limits | null;
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
       op: "inventory";
       /**
        * The contract version the caller was written against. Absent means current; greater than the server's is
        * `unsupported_version`.
        */
       schemaVersion?: number | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.
+       */
+      wordTimeoutMs?: number | null;
     }
   | {
       /**
@@ -133,18 +154,21 @@ export type Request =
        */
       id: string;
       /**
-       * Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except
-       * `cancel` takes them.
-       */
-      limits?: Limits | null;
-      /**
        * Most spans kept for one word, 1 to 100000; default 1000.
        */
       maxMatchesPerWord?: number | null;
       /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
        * Most words one request may carry, 1 to 1000000; default 100000.
        */
       maxWords?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
       op: "match";
       /**
        * HermitCrab pattern text, at most 4096 bytes, with natural classes in brackets.
@@ -159,6 +183,10 @@ export type Request =
        * `engine` (default) or `identity`.
        */
       segmentTest?: SegmentTest | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.
+       */
+      wordTimeoutMs?: number | null;
       /**
        * The words, in the order the answer returns them.
        */
@@ -178,10 +206,13 @@ export type Request =
        */
       id: string;
       /**
-       * Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except
-       * `cancel` takes them.
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
        */
-      limits?: Limits | null;
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
       morpheme: MorphemeRef;
       op: "effects";
       /**
@@ -193,6 +224,10 @@ export type Request =
        * `unsupported_version`.
        */
       schemaVersion?: number | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.
+       */
+      wordTimeoutMs?: number | null;
     }
   | {
       /**
@@ -208,10 +243,13 @@ export type Request =
        */
       lang?: string | null;
       /**
-       * Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except
-       * `cancel` takes them.
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
        */
-      limits?: Limits | null;
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
       mode: SegmentMode;
       /**
        * Sorted `[decodedIndex, rawOffset]` or `[decodedIndex, rawOffset, skippedBefore]` checkpoints; with it the answer's offsets are raw, without it decoded.
@@ -231,6 +269,10 @@ export type Request =
        * The decoded text, at most 1,048,576 UTF-8 bytes.
        */
       text?: string | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.
+       */
+      wordTimeoutMs?: number | null;
     }
   | {
       /**
@@ -238,10 +280,13 @@ export type Request =
        */
       id: string;
       /**
-       * Bounds for this request alone, each at or below the session's ceiling in `ready.limits`. Every op except
-       * `cancel` takes them.
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
        */
-      limits?: Limits | null;
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
       op: "cancel";
       /**
        * The contract version the caller was written against. Absent means current; greater than the server's is
@@ -252,6 +297,10 @@ export type Request =
        * The `id` of the request to stop. A request that has not started yet is stopped as it starts.
        */
       target: string;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 is a deadline already passed.
+       */
+      wordTimeoutMs?: number | null;
     };
 /**
  * How a segment is tested against a pattern.
@@ -963,6 +1012,10 @@ export interface SegmentAnswer {
    * One boolean per `chars` entry, in order.
    */
   results?: boolean[] | null;
+  /**
+   * Why the answer is partial: the words (or results) finished so far are kept. Absent when it ran to the end.
+   */
+  stopReason?: StopReason | null;
   /**
    * The words of the spans, in text order.
    */

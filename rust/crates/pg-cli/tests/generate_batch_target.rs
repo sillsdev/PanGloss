@@ -298,7 +298,7 @@ fn an_empty_result_is_a_none_row_with_a_cause_and_a_trace_by_default() {
     let (_, rows) = run.generate(
         &[
             json!({"id": "cap", "op": "generate", "target": {"entryGuid": ENTRY, "msaGuid": MSA},
-            "cell": {"msas": [infl()]}, "limits": {"workSteps": 1}}),
+            "cell": {"msas": [infl()]}, "maxWork": 1}),
         ],
         &[],
     );
@@ -413,7 +413,7 @@ fn work_is_one_budget_across_combinations_and_a_per_combo_cap_binds_each() {
     let (_, rows) = run.generate(
         &[
             json!({"id": "free", "op": "generate", "target": target, "cell": cell}),
-            json!({"id": "total", "op": "generate", "target": target, "cell": cell, "limits": {"workSteps": 3}}),
+            json!({"id": "total", "op": "generate", "target": target, "cell": cell, "maxWork": 3}),
             json!({"id": "each", "op": "generate", "target": target, "cell": cell, "maxWorkPerCombo": 1}),
         ],
         &[],
