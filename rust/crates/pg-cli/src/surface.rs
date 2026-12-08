@@ -91,7 +91,7 @@ fn dispatch_why_not(args: &[String]) -> ExitCode {
     dispatch("why-not", args, crate::why_not_cmd::run_why_not)
 }
 fn dispatch_parse(args: &[String]) -> ExitCode {
-    dispatch("parse", args, crate::run_parse)
+    dispatch("parse", args, crate::parse_cmd::run_parse)
 }
 fn dispatch_serve(args: &[String]) -> ExitCode {
     crate::serve::run_serve(args)

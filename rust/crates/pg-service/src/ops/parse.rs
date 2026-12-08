@@ -216,6 +216,22 @@ pub struct ParseAnswer {
     /// Phase timings, present only when the server was started with `--timing`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timing: Option<ParseTiming>,
+    /// What a caller in the same process reads beyond the wire answer; never serialized.
+    #[serde(skip)]
+    pub in_process: Box<InProcess>,
+}
+
+/// The parts of one parse that an in-process caller (the `parse` command) lays out itself and the wire does not carry.
+#[derive(Debug, Clone, Default)]
+pub struct InProcess {
+    /// The word's readings, the input of the command's `--gloss` lines.
+    pub structured: Vec<pg_parse::WordAnalysis>,
+    /// Which limits stopped the search.
+    pub stops: pg_parse::StopReasons,
+    /// The text before the document: `<word>\t<signature>\n` and the `guessed:` line.
+    pub head: String,
+    /// The document after the head, byte for byte as the cold command writes it: the trace-details document, the rule-trace tree, or empty.
+    pub document: String,
 }
 
 /// Wall-clock milliseconds, so never compared across runs.
@@ -275,6 +291,7 @@ pub(crate) fn run(
             analyses: None,
             unavailable: None,
             timing: None,
+            in_process: Box::default(),
         });
     }
     let budget = session
@@ -297,7 +314,7 @@ pub(crate) fn run(
             .trace(&sink)
             .stats(&stats)
             .budget(&budget);
-        let (outcome, _) =
+        let (mut outcome, _) =
             session
                 .parse_morpher()
                 .parse_word_run(word, session.parse_options(), &run);
@@ -330,6 +347,12 @@ pub(crate) fn run(
             analyses: None,
             unavailable: None,
             timing: timing(parse_ms, render_ms),
+            in_process: Box::new(InProcess {
+                structured: std::mem::take(&mut outcome.structured),
+                stops: outcome.stop_reasons(),
+                head: String::new(),
+                document: rendered,
+            }),
         });
     }
     if request.analyses {
@@ -352,7 +375,7 @@ pub(crate) fn run(
     if let Some(stats) = stats.as_ref() {
         run = run.stats(stats);
     }
-    let (outcome, _) = session.parse_morpher().parse_word_run(word, opts, &run);
+    let (mut outcome, _) = session.parse_morpher().parse_word_run(word, opts, &run);
     let rows = stats.as_ref().map(|s| s.rows()).unwrap_or_default();
     let rule_costs = match rule_costs {
         Some(top_n) => Some(
@@ -369,14 +392,12 @@ pub(crate) fn run(
     };
     let parse_ms = started.elapsed().as_millis() as u64;
     let render_started = Instant::now();
-    let mut stdout = signature_text(session, word, &outcome);
-    if let Some(root) = sink.root().filter(|_| request.rule_trace) {
-        stdout.push_str(&crate::trace_render::render_json(
-            session.grammar(),
-            &sink,
-            root,
-        ));
-    }
+    let head = signature_text(session, word, &outcome);
+    let tree = match sink.root().filter(|_| request.rule_trace) {
+        Some(root) => crate::trace_render::render_json(session.grammar(), &sink, root),
+        None => String::new(),
+    };
+    let stdout = format!("{head}{tree}");
     let status = status_of(&outcome, &budget);
     Ok(ParseAnswer {
         exit_code: 0,
@@ -389,6 +410,12 @@ pub(crate) fn run(
         analyses: None,
         unavailable: None,
         timing: timing(parse_ms, render_started.elapsed().as_millis() as u64),
+        in_process: Box::new(InProcess {
+            structured: std::mem::take(&mut outcome.structured),
+            stops: outcome.stop_reasons(),
+            head,
+            document: tree,
+        }),
     })
 }
 
@@ -412,24 +439,31 @@ fn parse_readings(
     let started = Instant::now();
     let opts = session.parse_options().with_morph_spans(morph_spans);
     let run = pg_parse::ParseRun::default().budget(budget);
-    let (outcome, reports) = session.parse_morpher().parse_word_run(word, &opts, &run);
+    let (mut outcome, reports) = session.parse_morpher().parse_word_run(word, &opts, &run);
     let parse_ms = started.elapsed().as_millis() as u64;
     let render_started = Instant::now();
     let (analyses, unavailable) =
         readings::project_readings(word, &outcome, session.grammar(), &reports, morph_spans);
     let render_err = |e: serde_json::Error| ErrorBody::new(ErrorCode::RenderFailed, e.to_string());
     let status = status_of(&outcome, budget);
+    let head = signature_text(session, word, &outcome);
     Ok(ParseAnswer {
         exit_code: 0,
         status,
         stop_reason: status.stop_reason(),
         work_steps: outcome.work_steps,
         guessed: outcome.guessed,
-        result: Value::String(signature_text(session, word, &outcome)),
+        result: Value::String(head.clone()),
         rule_costs: None,
         analyses: Some(serde_json::to_value(analyses).map_err(render_err)?),
         unavailable: Some(unavailable),
         timing: timing(parse_ms, render_started.elapsed().as_millis() as u64),
+        in_process: Box::new(InProcess {
+            structured: std::mem::take(&mut outcome.structured),
+            stops: outcome.stop_reasons(),
+            head,
+            document: String::new(),
+        }),
     })
 }
 

@@ -918,8 +918,8 @@ fn the_removed_step_cap_flag_is_refused_like_any_unknown_option() {
     let refusals = [
         run_batch(&to_args(&["g.xml", "w.txt", "o.tsv", "--step-cap", "5"])),
         run_batch(&to_args(&["g.xml", "w.txt", "o.tsv", "--step-cap=5"])),
-        super::run_parse(&to_args(&["g.xml", "kat", "--step-cap", "5"])),
-        super::run_parse(&to_args(&["g.xml", "kat", "--step-cap=5"])),
+        crate::parse_cmd::run_parse(&to_args(&["g.xml", "kat", "--step-cap", "5"])),
+        crate::parse_cmd::run_parse(&to_args(&["g.xml", "kat", "--step-cap=5"])),
         super::stats_cmd::run_stats(&to_args(&["g.xml", "--step-cap", "5"]))
             .map_err(|e| e.to_string()),
         super::serve::parse_args(&to_args(&["--project", "p.fwdata", "--step-cap", "5"]))
@@ -1606,7 +1606,7 @@ mod guess_tests {
 fn plain_parse_reports_invalid_shape_instead_of_complete_rejection() {
     let path = scratch_dir("parse-invalid-shape").join("grammar.xml");
     fs::write(&path, MINI_GRAMMAR_XML).unwrap();
-    super::run_parse(&[path.to_string_lossy().into_owned(), "q".into()])
+    crate::parse_cmd::run_parse(&[path.to_string_lossy().into_owned(), "q".into()])
         .expect("an unsegmentable word is an honest non-answer, not a failure");
 }
 
@@ -1620,9 +1620,10 @@ fn plain_parse_reports_capped_search_and_preserves_complete_controls() {
         "--work-cap".into(),
         "50000".into(),
     ];
-    super::run_parse(&args).expect("a capped search is an honest non-answer, not a failure");
+    crate::parse_cmd::run_parse(&args)
+        .expect("a capped search is an honest non-answer, not a failure");
     for word in ["kad", "dak"] {
-        super::run_parse(&[path.to_string_lossy().into_owned(), word.into()]).unwrap();
+        crate::parse_cmd::run_parse(&[path.to_string_lossy().into_owned(), word.into()]).unwrap();
     }
 }
 
@@ -1648,9 +1649,9 @@ fn work_cap_flag_binds_plain_parse_and_accepts_unbounded() {
     for flags in [vec!["--work-cap", "1"], vec!["--work-cap=1"]] {
         let mut args = vec![path.to_string_lossy().into_owned(), "kat".to_string()];
         args.extend(flags.into_iter().map(str::to_string));
-        super::run_parse(&args).expect("a capped parse is an honest non-answer");
+        crate::parse_cmd::run_parse(&args).expect("a capped parse is an honest non-answer");
     }
-    super::run_parse(&[
+    crate::parse_cmd::run_parse(&[
         path.to_string_lossy().into_owned(),
         "kat".into(),
         "--work-cap=unbounded".into(),
