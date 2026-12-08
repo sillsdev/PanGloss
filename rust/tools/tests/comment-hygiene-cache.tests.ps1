@@ -196,8 +196,7 @@ Test-CaseIsolated 'bootstrap target dir is outside the worktree and outside the 
     try {
         $target = Get-HygieneBootstrapTargetDir
         $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
-        Assert-False ($target.StartsWith((Join-Path $repoRoot 'rust/target'))) "bootstrap target $target must not be under rust/target"
-        Assert-False ($target.StartsWith($repoRoot)) "bootstrap target $target must not be inside the worktree"
+        Assert-False ($target.StartsWith($repoRoot)) "bootstrap target $target must not be inside the worktree (so not under rust/target)"
         Assert-False ($target.StartsWith("$(Get-HygieneStoreRoot)/")) 'eviction would treat a store child as a fingerprint dir'
     } finally { Remove-Item Env:PANGLOSS_HYGIENE_STORE -ErrorAction SilentlyContinue }
 }
