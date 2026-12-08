@@ -80,4 +80,10 @@ Test-Case 'pg.ps1 refuses an unlisted test source with exit 44 before rustfmt an
     Assert-Equal 44 $script:ExitCodeTestInventory 'the documented exit code'
 }
 
+Test-Case 'the oversized-file ratchet is fatal in every compile mode with exit 45' {
+    Assert-True ($pgScript -match "(?s)oversized-gate\.ps1'\) -RepoRoot \`$repoRoot\s*if \(\`$LASTEXITCODE -ne 0\) \{.{0,400}exit \`$script:ExitCodeOversizedFile") `
+        'an oversized-file violation must exit with ExitCodeOversizedFile before cargo starts'
+    Assert-Equal 45 $script:ExitCodeOversizedFile 'oversized-file exit code'
+}
+
 Write-TestSummary
