@@ -1,8 +1,7 @@
 # 127: hc.dll drops the middle context of a metathesis rule in analysis; PanGloss keeps it
 
 Kind: behavioural (PanGloss is correct; hc.dll has a C# defect).
-Status: temporary-permanent: remove when sillsdev/machine#619 lands and the oracle pin moves. Then delete this entry, the `forward-synthesis` marker in the staged fixture and its `oracle-conformance-known-divergences.json` row. Issue #162 (ledger rows 122 and 123).
-Reference-defect rows: `edge-cases/metathesis-middle-context` (`kita`), `edge-cases/metathesis-middle-context-emptied-edges` (`tps`, `tp+s`, `t+ps`; sillsdev/machine#619). The gate grades those words on the rows' `intended` answer, not hc.dll's `expect_fail`; delete this line when the rows close.
+Status: closed. Machine fixed the defect (sillsdev/machine#619); the conformance pin bump to fpc 790536a1 (reference.commit e6b8651a) moved both `reference-defect` rows to their intended answers, so this entry names no fixtures. Issue #162 (ledger rows 122 and 123).
 
 ## Decision
 
