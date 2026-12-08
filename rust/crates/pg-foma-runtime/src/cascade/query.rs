@@ -2,7 +2,7 @@
 //!
 //! A query names the tags whose arcs count and the layers in which a changed token counts. Each
 //! layer that has such an arc is replaced, in a copy of the screen's layer stack, by its marked
-//! copy; the stack is reduced and run through the ordinary memoised [`Screen`]. `Maybe` means some
+//! copy; the stack is reduced and run through the ordinary backward [`Screen`]. `Maybe` means some
 //! accepting path crosses a marked arc; `No` means none does, so no derivation of the word uses
 //! any member of the query. One screen per carrier layer, so memory grows with the number of
 //! queries held at once: hold one at a time.
