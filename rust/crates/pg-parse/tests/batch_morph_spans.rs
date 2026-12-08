@@ -4,32 +4,51 @@ use std::collections::HashSet;
 
 use pg_conformance_fixtures::require_fixture;
 use pg_featstruct::FeatureStruct;
-use pg_grammar_model::model::{AllomorphOwner, Grammar, LexEntryId, MRuleId, MorphRuleDef};
+use pg_grammar_model::model::{
+    AllomorphOwner, Grammar, LexEntryId, MRuleId, MorphRuleDef, OutputAction,
+};
 use pg_parse::morpher::{ParseSpans, TracedGenerateLimits};
 use pg_parse::{project_parse_analysis_with_morphemes, GenMorpheme, Morpher, ParseOptions};
 use unicode_normalization::UnicodeNormalization;
 
 /// The fixture's grammar with synthetic source GUIDs, which an XML grammar lacks and the FieldWorks projection needs; circumfix allomorphs get two forms.
 fn load(fixture: (&str, &str)) -> Grammar {
-    guid_grammar(&require_fixture(fixture.0, fixture.1), &[])
+    guid_grammar(&require_fixture(fixture.0, fixture.1))
 }
 
-/// `words` find the circumfix allomorphs: one that two records of one reading share.
-fn guid_grammar(fixture: &pg_conformance_fixtures::FixtureRef, words: &[String]) -> Grammar {
+/// The circumfix allomorphs are the affix allomorphs whose output inserts a half on each side of what it copies and nothing inside it (one that also infixes is a single record); the form GUIDs the FieldWorks projection needs follow from that, never from how often an allomorph occurs in a reading (a root repeated in a compound and an affix applied twice both occur twice).
+fn guid_grammar(fixture: &pg_conformance_fixtures::FixtureRef) -> Grammar {
     let one_form = with_guids(fixture.load_grammar(), &HashSet::new());
-    let morpher = Morpher::new(&one_form, usize::MAX);
-    let mut two_form = HashSet::new();
-    for word in words {
-        for analysis in morpher.parse_word(word).structured {
-            let mut seen = HashSet::new();
-            for o in &analysis.morph_occurrences {
-                if !seen.insert((o.allomorph_id, o.morpheme_id)) {
-                    two_form.insert(o.allomorph_id as usize);
-                }
-            }
-        }
-    }
+    let two_form = circumfix_allomorphs(&one_form);
     with_guids(fixture.load_grammar(), &two_form)
+}
+
+fn circumfix_allomorphs(g: &Grammar) -> HashSet<usize> {
+    let inserts = |a: &OutputAction| {
+        matches!(
+            a,
+            OutputAction::InsertSegments { .. } | OutputAction::InsertContext(_)
+        )
+    };
+    g.mrules
+        .iter()
+        .filter_map(MorphRuleDef::affix_allomorphs)
+        .flatten()
+        .filter(|a| {
+            let copy = |x: &OutputAction| matches!(x, OutputAction::Copy(_));
+            match (a.rhs.iter().position(copy), a.rhs.iter().rposition(copy)) {
+                (Some(first), Some(last)) => {
+                    first > 0
+                        && last + 1 < a.rhs.len()
+                        && a.rhs[..first].iter().all(inserts)
+                        && a.rhs[last + 1..].iter().all(inserts)
+                        && a.rhs[first..=last].iter().all(|x| !inserts(x))
+                }
+                _ => false,
+            }
+        })
+        .map(|a| a.id.0 as usize)
+        .collect()
 }
 
 fn with_guids(mut g: Grammar, two_form: &HashSet<usize>) -> Grammar {
@@ -63,6 +82,8 @@ struct Reading {
     morph_ids: Vec<String>,
     /// The grammar morpheme behind each of `morph_ids`.
     morphemes: Vec<u32>,
+    /// The grammar morpheme of every occurrence in the analysis, one per record: the projection lists a morph once however often it occurs, so a root repeated in a compound shows here twice and in `morphemes` once.
+    occurrence_morphemes: Vec<u32>,
     spans: ParseSpans,
 }
 
@@ -164,7 +185,21 @@ impl Reading {
     }
 }
 
+/// Every reading of `word` that projects, and a line for each that does not.
+fn readings_counting_failures(g: &Grammar, word: &str) -> (Vec<Reading>, Vec<String>) {
+    let mut failures = Vec::new();
+    let found = readings_with(g, word, &mut failures);
+    (found, failures)
+}
+
+/// Every reading of `word`; one that fails projection is a test failure.
 fn readings(g: &Grammar, word: &str) -> Vec<Reading> {
+    let (found, failures) = readings_counting_failures(g, word);
+    assert!(failures.is_empty(), "{word}: {failures:?}");
+    found
+}
+
+fn readings_with(g: &Grammar, word: &str, failures: &mut Vec<String>) -> Vec<Reading> {
     let morpher = Morpher::new(g, usize::MAX);
     let opts = ParseOptions::default().with_morph_spans(true);
     let (outcome, reports) = morpher.parse_word_reports(word, &opts);
@@ -179,11 +214,20 @@ fn readings(g: &Grammar, word: &str) -> Vec<Reading> {
         .iter()
         .zip(spans)
         .filter_map(|(analysis, spans)| {
-            let ids = project_parse_analysis_with_morphemes(analysis, g)
-                .ok()?
-                .morphemes;
+            let ids = match project_parse_analysis_with_morphemes(analysis, g) {
+                Ok(projected) => projected.morphemes,
+                Err(e) => {
+                    failures.push(format!("{word}: {e:?}"));
+                    return None;
+                }
+            };
             Some(Reading {
                 morphemes: ids.clone(),
+                occurrence_morphemes: analysis
+                    .morph_occurrences
+                    .iter()
+                    .map(|o| o.morpheme_id)
+                    .collect(),
                 morph_ids: ids
                     .iter()
                     .map(|&id| {
@@ -305,7 +349,7 @@ fn an_epenthetic_segment_is_unattributed_to_its_rule() {
 #[test]
 fn an_xml_circumfix_gives_each_half_its_own_run() {
     let fixture = require_fixture("edge-cases", "circumfix-cross-product-and-infix-drop");
-    let g = guid_grammar(&fixture, &["pabatidan".to_string()]);
+    let g = guid_grammar(&fixture);
     let all = readings(&g, "pabatidan");
     let r = all
         .iter()
@@ -414,6 +458,10 @@ fn seed_of(g: &Grammar, r: &Reading) -> Option<(LexEntryId, Vec<GenMorpheme>, Se
     if let Some((root, seed)) = derivation_seed(g, r) {
         return Some((root, seed, SeedOrder::Derivation));
     }
+    // The positional order knows no compounding step, so its seed would generate the uncompounded word and read as a missing surface.
+    if compounding_steps(g, r) > 0 {
+        return None;
+    }
     let entry_of = |m: u32| g.entries.iter().position(|e| e.morpheme.0 == m);
     let roots: Vec<usize> = (0..r.morphemes.len())
         .filter(|&i| entry_of(r.morphemes[i]).is_some())
@@ -463,7 +511,7 @@ fn non_head_roots(
     steps: usize,
 ) -> Option<Vec<LexEntryId>> {
     let mut roots: Vec<LexEntryId> = r
-        .morphemes
+        .occurrence_morphemes
         .iter()
         .filter_map(|&m| g.entries.iter().position(|e| e.morpheme.0 == m))
         .map(|e| LexEntryId(e as u32))
@@ -596,7 +644,7 @@ struct GenerateAnswers {
 /// Why the gate cannot compare a reading, each with a ratchet pinned to the suite at `conformance.commit`: a new one fails the gate.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Exclusion {
-    /// The trail names the non-head roots of two or more compounding steps in no order.
+    /// The trail names the non-head roots of two or more compounding steps in no order, so a reading whose non-head roots are not all one entry has no seed. Every one of the 246 is unseedable, in the `depth*`, `depth-limit` and `junction-mark` fixtures; 75 of them showed before the circumfix guess stopped dropping readings (#937), 171 were dropped unseen.
     OrderedCompounds,
     /// A realizational rule fires only for a seed carrying its realizational features, and this gate seeds none.
     Realizational,
@@ -605,7 +653,7 @@ enum Exclusion {
 impl Exclusion {
     const fn bound(self) -> usize {
         match self {
-            Exclusion::OrderedCompounds => 75,
+            Exclusion::OrderedCompounds => 246,
             Exclusion::Realizational => 3,
         }
     }
@@ -637,11 +685,17 @@ struct Sweep {
     /// `generate` produced the word but gave no spans for it.
     surface_without_spans: Vec<String>,
     excluded: std::collections::BTreeMap<Exclusion, usize>,
+    /// A reading whose projection failed, so it was never compared.
+    projection_failures: Vec<String>,
 }
 
 /// Compares every reading of `word` with `generate`'s answers; a reading it cannot reproduce is counted, not dropped.
 fn compare_word(label: &str, g: &Grammar, word: &str, sweep: &mut Sweep) {
-    for r in readings(g, word) {
+    let (found, failures) = readings_counting_failures(g, word);
+    sweep
+        .projection_failures
+        .extend(failures.into_iter().map(|f| format!("{label}: {f}")));
+    for r in found {
         r.assert_invariants(&format!("{label}: {word}"));
         let found = generate_answers(g, &r);
         let line = format!(
@@ -686,8 +740,7 @@ fn batch_spans_equal_generate_spans_on_every_fixture_parse() {
         if yaml.skip_in_generic_replay().is_some() {
             continue;
         }
-        let words: Vec<String> = yaml.words.iter().map(|e| e.word.clone()).collect();
-        let g = guid_grammar(&fixture, &words);
+        let g = guid_grammar(&fixture);
         for entry in &yaml.words {
             if entry.parses.iter().any(|p| !p.guess) {
                 compare_word(&fixture.label(), &g, &entry.word, &mut sweep);
@@ -695,14 +748,15 @@ fn batch_spans_equal_generate_spans_on_every_fixture_parse() {
         }
     }
     eprintln!(
-        "compared {} ({} with a typed null, {} positional seeds); excluded {:?}; unexplained: {} unseedable, {} no surface, {} surface without spans",
+        "compared {} ({} with a typed null, {} positional seeds); excluded {:?}; unexplained: {} unseedable, {} no surface, {} surface without spans, {} projection failures",
         sweep.compared,
         sweep.nulls,
         sweep.position_seeds.len(),
         sweep.excluded,
         sweep.unseedable.len(),
         sweep.no_surface.len(),
-        sweep.surface_without_spans.len()
+        sweep.surface_without_spans.len(),
+        sweep.projection_failures.len()
     );
     let unexplained = |name: &str, list: &[String]| {
         assert!(
@@ -719,6 +773,7 @@ fn batch_spans_equal_generate_spans_on_every_fixture_parse() {
     unexplained("unseedable", &sweep.unseedable);
     unexplained("generate made no such surface", &sweep.no_surface);
     unexplained("surface without spans", &sweep.surface_without_spans);
+    unexplained("projection failures", &sweep.projection_failures);
     for (exclusion, count) in &sweep.excluded {
         assert!(
             *count <= exclusion.bound(),
@@ -815,6 +870,23 @@ fn a_prefix_applied_before_a_suffix_is_seeded_by_derivation_order() {
     );
     assert!(sweep.unseedable.is_empty() && sweep.no_surface.is_empty());
     assert_eq!(sweep.compared, 1);
+}
+
+/// A root repeated in a compound is one morph id in the projection; the reading is still compared, with the non-head seeded from the analysis's own occurrences.
+#[test]
+fn a_root_repeated_in_a_compound_is_compared_not_dropped() {
+    let g = load(("edge-cases", "spelling-coverage-compound-multirule-affixes"));
+    let mut sweep = Sweep::default();
+    compare_word("repeated-root", &g, "aa", &mut sweep);
+    assert!(
+        sweep.projection_failures.is_empty(),
+        "{:?}",
+        sweep.projection_failures
+    );
+    assert!(sweep.unseedable.is_empty() && sweep.no_surface.is_empty());
+    assert!(sweep.position_seeds.is_empty());
+    // X+SUF, and the root doubled by each of the two compounding rules.
+    assert_eq!(sweep.compared, 3);
 }
 
 fn check(
