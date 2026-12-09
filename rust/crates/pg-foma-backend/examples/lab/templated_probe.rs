@@ -1,5 +1,7 @@
 //! Reports cheap composite characterization counts without constructing the large surface network.
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -37,7 +39,7 @@ fn load_grammar(path: &Path) -> Grammar {
             pg_snapshot::Snapshot::from_json(&json)
                 .unwrap_or_else(|e| panic!("parse snapshot {}: {e}", path.display()))
         };
-        let (grammar, warnings) = pg_grammar::compile_project(&snapshot)
+        let (grammar, warnings) = compile_grammar(&snapshot)
             .unwrap_or_else(|e| panic!("compile_project {}: {e}", path.display()));
         if !warnings.is_empty() {
             step(&format!("  ({} compile_project warnings)", warnings.len()));

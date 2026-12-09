@@ -1136,10 +1136,9 @@ fn every_measured_underdefined_case_preserves_xample_stored_keys() {
 
         let (snapshot, report) = pg_fwdata::import_file(&path.join("fieldworks/project.fwdata"))
             .expect("import saved project");
-        let compiled = pg_grammar::compile::compile_project_with_options_and_import_warnings(
+        let compiled = pg_grammar::compile_project(
             &snapshot,
-            pg_grammar::compile::CompileOptions::default(),
-            report.warnings,
+            &pg_grammar::compile::CompileOptions::default().with_import_warnings(report.warnings),
         )
         .expect("saved underdefined project must compile without a semantic-loss override");
         let grammar = std::sync::Arc::new(compiled.grammar);

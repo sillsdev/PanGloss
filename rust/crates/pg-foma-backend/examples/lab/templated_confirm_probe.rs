@@ -1,4 +1,5 @@
 //! Diagnostic: builds `FomaAnalyzer` once, then calls `analyze_word` on every corpus word in sequence, printing+flushing before each call so the last printed word is the culprit if the process aborts — Rust's alloc-error handler is not catchable, so this is the only way to localize a crash without a rebuild per word.
+use pg_grammar::compile::test_support::compile_grammar;
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -26,7 +27,7 @@ fn run(args: Vec<String>) {
     eprintln!("loading grammar from {}", path.display());
     let json = std::fs::read_to_string(&path).expect("read grammar json");
     let snapshot = pg_snapshot::Snapshot::from_json(&json).expect("parse snapshot");
-    let (g, _warnings) = pg_grammar::compile_project(&snapshot).expect("compile project");
+    let (g, _warnings) = compile_grammar(&snapshot).expect("compile project");
 
     eprintln!("building FomaAnalyzer (compile step)...");
     let t0 = std::time::Instant::now();

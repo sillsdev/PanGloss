@@ -1,5 +1,7 @@
 //! Ad-hoc allomorph prohibitions naming an affix allomorph of an entry with two MSAs must hold on every morphological rule copy, as HCLoader.LoadAllomorphCoOccurrenceRules attaches them (data/adhoc-affix-copies/README.md).
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use pg_parse::{Morpher, ParseOptions};
 
 const PROJECT: &str = include_str!("data/adhoc-affix-copies/project.fwdata");
@@ -27,7 +29,7 @@ fn observe_in(project: &str, rule: Option<String>) -> ((usize, usize), (usize, u
     let path = dir.path().join("project.fwdata");
     std::fs::write(&path, source).unwrap();
     let (snapshot, _report) = pg_fwdata::import_file(&path).unwrap();
-    let (grammar, _warnings) = pg_grammar::compile_project(&snapshot).unwrap();
+    let (grammar, _warnings) = compile_grammar(&snapshot).unwrap();
     let grammar = std::sync::Arc::new(grammar);
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let run = |word: &str| {

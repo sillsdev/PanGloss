@@ -1,5 +1,6 @@
 //! `compile` and `load` share one self-opaquing computation: a simultaneous feature-changing subrule whose environment contradicts its output compiles self-opaquing, as it does from `load` and C# `AnalysisRewriteRule` (the old compile path reported false for every such rule).
 
+use pg_grammar::compile::test_support::compile_grammar;
 use pg_snapshot::feature::{
     ClosedFeature, FeatureStructure, FeatureValue, FeatureValueKind, FeatureValueSymbol,
 };
@@ -199,7 +200,7 @@ fn voicing_rule(
 
 /// The compiled `self_opaquing` of each rule's one subrule.
 fn compiled_flags(rules: Vec<PhonologicalRule>) -> Vec<bool> {
-    let (grammar, _warnings) = pg_grammar::compile_project(&snapshot(rules)).expect("compiles");
+    let (grammar, _warnings) = compile_grammar(&snapshot(rules)).expect("compiles");
     grammar
         .prules
         .iter()
@@ -266,8 +267,7 @@ fn a_compiled_self_opaquing_subrule_lets_analysis_reach_the_root_behind_a_chain(
         Some("nc-voiceless"),
         None,
     );
-    let (grammar, _warnings) =
-        pg_grammar::compile_project(&snapshot(vec![rule])).expect("compiles");
+    let (grammar, _warnings) = compile_grammar(&snapshot(vec![rule])).expect("compiles");
     let grammar = std::sync::Arc::new(grammar);
     let parses = |word: &str| {
         pg_parse::Morpher::new(std::sync::Arc::clone(&grammar), usize::MAX)

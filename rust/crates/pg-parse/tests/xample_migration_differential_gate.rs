@@ -1,10 +1,12 @@
 #![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! The XAMPLE migration differential gate: real XAmple vs real HC-Rust over the checked-in FieldWorks witness, before and after its empty-phoneme-inventory mutation.
 
+use pg_grammar::compile::test_support::compile_output;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use pg_grammar::compile::{CompileOptions, CompileOutput};
+use pg_grammar::compile::CompileOutput;
 use pg_grammar_model::model::Grammar;
 use pg_parse::Morpher;
 use pg_xample_oracle::fieldworks::{self, MutateResponse, ProjectResponse, Projector};
@@ -55,8 +57,7 @@ fn copy_witness_project(witness_dir: &Path, dest_dir: &Path) -> PathBuf {
 fn import_and_compile(fwdata_path: &Path) -> Result<CompileOutput, String> {
     let (snapshot, _report) =
         pg_fwdata::import_file(fwdata_path).map_err(|e| format!("import_file: {e}"))?;
-    pg_grammar::compile_project_with(&snapshot, CompileOptions::default())
-        .map_err(|e| format!("compile_project_with: {e}"))
+    compile_output(&snapshot).map_err(|e| format!("compile_project: {e}"))
 }
 
 // Every accepted word's HC result, in the same XampleResult shape a parse capture reads into.

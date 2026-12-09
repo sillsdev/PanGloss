@@ -45,6 +45,7 @@ use crate::health_evaluator::{evaluate, AttemptedPhases, CompileMeasurements};
 /// wire-incompatible change to either type.
 pub const WORKER_PROTOCOL_VERSION: u32 = crate::worker_contract::PROTOCOL_VERSION;
 
+use pg_grammar::compile::CompileOptions;
 use pg_worker_containment::ExecutionLimits;
 
 /// Versioned, hard-coded ceilings for this protocol (design discipline shared with
@@ -301,16 +302,16 @@ fn load_grammar_for_worker(
             let json = std::fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?;
             let snapshot = pg_snapshot::Snapshot::from_json(&json)
                 .map_err(|e| format!("parse snapshot {path}: {e}"))?;
-            let (grammar, _warnings) = pg_grammar::compile_project(&snapshot)
+            let output = pg_grammar::compile_project(&snapshot, &CompileOptions::default())
                 .map_err(|e| format!("compile {path}: {e:?}"))?;
-            Ok(grammar)
+            Ok(output.grammar)
         }
         GrammarFormat::Fwdata => {
             let (snapshot, _report) = pg_fwdata::import_file(Path::new(path))
                 .map_err(|e| format!("import {path}: {e}"))?;
-            let (grammar, _warnings) = pg_grammar::compile_project(&snapshot)
+            let output = pg_grammar::compile_project(&snapshot, &CompileOptions::default())
                 .map_err(|e| format!("compile {path}: {e:?}"))?;
-            Ok(grammar)
+            Ok(output.grammar)
         }
     }
 }

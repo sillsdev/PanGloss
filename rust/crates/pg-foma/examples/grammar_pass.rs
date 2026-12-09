@@ -3,6 +3,7 @@
 use pg_foma::construction::FstCompileConfig;
 use pg_foma::proposer_differential::measure_word;
 use pg_foma_runtime::compose_budget::ApplyBudget;
+use pg_grammar::compile::test_support::compile_output;
 use pg_grammar::model::Grammar;
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -20,10 +21,9 @@ fn load(path: &str) -> Result<Grammar, String> {
                 pg_fwdata::import_file(Path::new(path)).map_err(|e| e.to_string())?;
             let mut warnings = report.warnings;
             warnings.extend(snapshot.validate());
-            pg_grammar::compile_project_with_options_and_import_warnings(
+            pg_grammar::compile_project(
                 &snapshot,
-                Default::default(),
-                warnings,
+                &pg_grammar::compile::CompileOptions::default().with_import_warnings(warnings),
             )
             .map(|out| out.grammar)
             .map_err(|error| format!("{error:?}"))
@@ -33,7 +33,7 @@ fn load(path: &str) -> Result<Grammar, String> {
                 &fs::read_to_string(path).map_err(|e| e.to_string())?,
             )
             .map_err(|e| e.to_string())?;
-            pg_grammar::compile_project_with(&snapshot, Default::default())
+            compile_output(&snapshot)
                 .map(|out| out.grammar)
                 .map_err(|error| format!("{error:?}"))
         }

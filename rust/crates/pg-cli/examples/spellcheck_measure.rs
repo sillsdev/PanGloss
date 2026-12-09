@@ -2,6 +2,8 @@
 //! DEV-ONLY measurement harness for `docs/research/spellcheck/13-first-measurements.md`; usage
 //! and design notes: docs/research/predict-census-design-notes.md.
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use std::collections::HashMap;
 use std::fs;
 use std::time::Duration;
@@ -21,8 +23,8 @@ fn load_grammar(path: &str) -> (Grammar, Vec<pg_snapshot::Warning>) {
             let json = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
             let snapshot = pg_snapshot::Snapshot::from_json(&json)
                 .unwrap_or_else(|e| panic!("parse snapshot {path}: {e}"));
-            let (grammar, warnings) = pg_grammar::compile_project(&snapshot)
-                .unwrap_or_else(|e| panic!("compile {path}: {e:?}"));
+            let (grammar, warnings) =
+                compile_grammar(&snapshot).unwrap_or_else(|e| panic!("compile {path}: {e:?}"));
             (grammar, warnings)
         }
         "fwdata" => {
@@ -31,8 +33,8 @@ fn load_grammar(path: &str) -> (Grammar, Vec<pg_snapshot::Warning>) {
             // Flattens coded `pg_snapshot::Warning`s to prose alongside plain-`String` compile warnings; see docs/research/predict-census-design-notes.md.
             let mut warnings = report.warnings;
             warnings.extend(snapshot.validate());
-            let (grammar, compile_warnings) = pg_grammar::compile_project(&snapshot)
-                .unwrap_or_else(|e| panic!("compile {path}: {e:?}"));
+            let (grammar, compile_warnings) =
+                compile_grammar(&snapshot).unwrap_or_else(|e| panic!("compile {path}: {e:?}"));
             warnings.extend(compile_warnings);
             (grammar, deduplicate_warnings(warnings))
         }

@@ -1,5 +1,7 @@
 //! CEB-14: a left environment on a suffix allomorph holds on a featureless grammar with over 64 letters (synthetic).
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use pg_parse::Morpher;
 use pg_snapshot::lexicon::{Allomorph, LexEntry, Lexicon, Msa, Sense};
 use pg_snapshot::morphology::{AffixSlot, AffixTemplate, MorphType, Morphology, PartOfSpeech};
@@ -181,7 +183,7 @@ fn parses(morpher: &Morpher, word: &str) -> bool {
 
 fn check(slotted: bool, extra_letters: u32) {
     let snapshot = snapshot(slotted, extra_letters);
-    let (grammar, _) = pg_grammar::compile_project(&snapshot).expect("fixture compiles");
+    let (grammar, _) = compile_grammar(&snapshot).expect("fixture compiles");
     let morpher = Morpher::new(std::sync::Arc::new(grammar), usize::MAX);
     assert!(parses(&morpher, "kuma"), "bare vowel stem");
     assert!(parses(&morpher, "kumahun"), "hun after a vowel");
@@ -236,7 +238,7 @@ fn analysis_outputs(morpher: &Morpher, rule: u32, word: &str) -> u64 {
 
 fn check_analysis_literal(extra_letters: u32) {
     let snapshot = snapshot(false, extra_letters);
-    let (grammar, _) = pg_grammar::compile_project(&snapshot).expect("fixture compiles");
+    let (grammar, _) = compile_grammar(&snapshot).expect("fixture compiles");
     let grammar = std::sync::Arc::new(grammar);
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let rule = suffix_rule(&grammar);
@@ -265,7 +267,7 @@ fn analysis_suffix_literal_matches_only_itself_on_a_large_letter_inventory() {
 
 #[test]
 fn wide_featureless_suffix_requires_both_literal_segments() {
-    let (grammar, _) = pg_grammar::compile_project(&snapshot(false, 80)).unwrap();
+    let (grammar, _) = compile_grammar(&snapshot(false, 80)).unwrap();
     let grammar = std::sync::Arc::new(grammar);
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let rule = suffix_rule(&grammar);

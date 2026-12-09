@@ -1,5 +1,6 @@
 //! HCLoader applies a process allomorph's classes only under an inflectional MSA (HCLoader.cs:1094-1097).
 
+use pg_grammar::compile::test_support::compile_grammar;
 use pg_snapshot::lexicon::{AffixProcess, Allomorph, LexEntry, Lexicon, Msa, RuleMapping};
 use pg_snapshot::morphology::{InflectionClass, MorphType, Morphology, PartOfSpeech};
 use pg_snapshot::phonology::{BoundaryMarker, PhonContext, Phoneme, Phonology};
@@ -170,7 +171,7 @@ fn snapshot(process: bool, derivational: bool) -> Snapshot {
 
 fn parse_count(process: bool, derivational: bool, word: &str) -> usize {
     let (grammar, _warnings) =
-        pg_grammar::compile_project(&snapshot(process, derivational)).expect("must compile");
+        compile_grammar(&snapshot(process, derivational)).expect("must compile");
     let morpher = pg_parse::Morpher::new(std::sync::Arc::new(grammar), usize::MAX);
     morpher.parse_word(word).analyses.len()
 }

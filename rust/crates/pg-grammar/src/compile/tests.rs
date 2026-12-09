@@ -32,7 +32,8 @@ use crate::model::{
 };
 use crate::GrammarError;
 
-use super::test_support::assert_grammars_equal;
+use super::pipeline::compile_project_recording;
+use super::test_support::{assert_grammars_equal, compile_grammar, compile_output};
 use super::{CompiledAllomorphOrder, CompiledMapping};
 
 mod dropped_class_tests;
@@ -68,9 +69,10 @@ fn bucket_of_row<'a>(output: &'a CompileOutput, row: &CompiledAllomorphOrder) ->
         output.compiled_outputs[owner as usize - 1].bucket.as_str()
     })
 }
+use super::entry::{check_recorder_invariants, CompiledProject};
+use super::snapshot_text::entry_headword;
 use super::{
-    compile_project, compile_project_measured, compile_project_recording, compile_project_with,
-    environment, CompileOptions, CompileOutput, SemanticLossPolicy,
+    compile_project, environment, CompileDetail, CompileOptions, CompileOutput, SemanticLossPolicy,
 };
 
 fn warning_metadata(warning: &pg_snapshot::Warning) -> ImportWarningMetadata {
@@ -96,7 +98,7 @@ fn missing_natural_class_reports_info_and_drops_the_entire_environment() {
                 .push("missing-class-environment".into());
         }
     }
-    let compiled = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let compiled = compile_output(&snapshot).unwrap();
     let resolution = compiled
         .environment_resolutions
         .iter()
@@ -137,7 +139,7 @@ fn missing_natural_class_reports_info_and_drops_the_entire_environment() {
         "the surviving literal k restriction must also be dropped"
     );
     snapshot.phonology.environments[0].representation = "/ k _".into();
-    let repaired = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let repaired = compile_output(&snapshot).unwrap();
     assert!(!repaired
         .warnings
         .iter()
@@ -173,7 +175,7 @@ fn featureless_phoneme_info_requires_a_feature_condition() {
             *name = "Second".into();
             snapshot.phonology.natural_classes.push(second);
         }
-        let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        let output = compile_output(&snapshot).unwrap();
         let report = crate::grammar_health::check_grammar_health(&output.grammar, None).unwrap();
         let findings: Vec<_> = report
             .diagnostics()
@@ -231,7 +233,7 @@ fn unconstrained_feature_classes_match_provisional_and_featureless_stems() {
         snapshot.lexicon.entries[1].allomorphs[0]
             .environments
             .push("env-wildcard".into());
-        let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        let output = compile_output(&snapshot).unwrap();
         let wildcard = output
             .grammar
             .natural_classes
@@ -263,7 +265,7 @@ fn provisional_letters_are_enabled_for_every_project_without_parser_policy() {
                 .parser_parameters
                 .accept_unspecified_graphemes = accept;
             snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "quma")];
-            let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+            let output = compile_output(&snapshot).unwrap();
             assert_eq!(output.substrate.inferred_segments[0].representation, "q");
             assert_eq!(output.grammar.entries[0].allomorphs.len(), 1);
             let warning = output
@@ -305,7 +307,7 @@ fn provisional_multigraph_exemplars_preserve_root_and_prefix_analyses() {
     noun.affix_slots[0].optional = true;
     noun.affix_templates[0].suffix_slots.clear();
     noun.affix_templates[0].prefix_slots = vec![fixture.slot];
-    let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let output = compile_output(&snapshot).unwrap();
     let output_grammar_arc = std::sync::Arc::new(output.grammar);
     let result = pg_parse::Morpher::new(output_grammar_arc.clone(), usize::MAX).parse_word("chuma");
     assert_eq!(result.structured.len(), 2, "{}", result.signature());
@@ -320,7 +322,7 @@ fn provisional_letter_units_keep_a_composed_or_decomposed_grapheme_together() {
         let (mut snapshot, _) = fixture();
         snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", &format!("s{letter}m"))];
         snapshot.project.exemplar_characters = vec!["a".into()];
-        let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        let output = compile_output(&snapshot).unwrap();
         assert_eq!(output.substrate.inferred_segments.len(), 1);
         assert_eq!(
             output.substrate.inferred_segments[0].representation,
@@ -344,7 +346,7 @@ fn provisional_letter_units_keep_a_composed_or_decomposed_grapheme_together() {
 fn provisional_letter_control_drop_names_the_owners_allomorph() {
     let (mut snapshot, _) = fixture();
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "ku\u{0001}ma")];
-    let error = compile_project_with(&snapshot, CompileOptions::default())
+    let error = compile_output(&snapshot)
         .expect("an unsegmentable form is dropped and warned, never a refusal (ADR 0018)");
     assert!(error.issues.iter().all(|issue| !issue.fatal));
     assert!(error.issues.iter().any(|issue| issue.code
@@ -367,7 +369,7 @@ fn provisional_letter_overlap_with_an_authored_multigraph_drops_the_allomorph_by
     let (mut snapshot, _) = fixture();
     snapshot.phonology.phonemes.push(phoneme("ph-ch", "ch"));
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "ch\u{0301}uma")];
-    let error = compile_project_with(&snapshot, CompileOptions::default())
+    let error = compile_output(&snapshot)
         .expect("an unsegmentable form is dropped and warned, never a refusal (ADR 0018)");
     assert!(error.issues.iter().all(|issue| !issue.fatal));
     assert!(error.issues.iter().any(|issue| issue.code
@@ -384,7 +386,7 @@ fn provisional_letter_has_no_membership_in_feature_or_segment_classes() {
     let (mut snapshot, _) = fixture();
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "quma")];
     add_front_feature_class_and_rewrite_rule(&mut snapshot);
-    let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let output = compile_output(&snapshot).unwrap();
     let table = &output.grammar.char_tables[0];
     let q = table.lookup_nfd("q").unwrap();
     let feature = output
@@ -412,7 +414,7 @@ fn featureless_authored_phoneme_keeps_list_membership_but_no_feature_class_membe
     let (mut snapshot, _) = fixture();
     add_explicit_featureless_segment(&mut snapshot, "q");
     add_front_feature_class_and_rewrite_rule(&mut snapshot);
-    let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let output = compile_output(&snapshot).unwrap();
     let table = &output.grammar.char_tables[0];
     let q = table.lookup_nfd("q").unwrap();
     let feature = output
@@ -475,7 +477,7 @@ fn provisional_and_featureless_letters_do_not_match_a_runtime_feature_environmen
         snapshot.lexicon.entries[1].allomorphs[0]
             .environments
             .push("env-front-final".into());
-        let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        let output = compile_output(&snapshot).unwrap();
         let parser = pg_parse::Morpher::new(std::sync::Arc::new(output.grammar), usize::MAX);
         assert!(
             !parser.parse_word("kumaq").analyses.is_empty(),
@@ -505,7 +507,7 @@ fn provisional_and_featureless_letters_do_not_match_a_runtime_feature_environmen
             .value = FeatureValueKind::Closed {
             value: "val-front".into(),
         };
-        let valued = compile_project_with(&valued, CompileOptions::default()).unwrap();
+        let valued = compile_output(&valued).unwrap();
         assert!(
             !pg_parse::Morpher::new(std::sync::Arc::new(valued.grammar), usize::MAX)
                 .parse_word("kumaqta")
@@ -526,7 +528,7 @@ fn boundary_inference_uses_only_the_owners_preferred_writing_system_forms() {
     });
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "kuma-")];
 
-    let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let output = compile_output(&snapshot).unwrap();
     assert!(output.substrate.inferred_boundaries.is_empty());
     let table = &output.grammar.char_tables[0];
     assert!(table.lookup_nfd("+").is_some());
@@ -540,7 +542,7 @@ fn affix_validity_and_construction_use_the_same_preferred_writing_system_form() 
     for other in ["", "[C]"] {
         let (mut snapshot, _) = fixture();
         snapshot.lexicon.entries[1].allomorphs[0].forms = vec![ws("en", other), ws("sen", "ta")];
-        let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        let output = compile_output(&snapshot).unwrap();
         assert_eq!(
             output
                 .grammar
@@ -562,7 +564,7 @@ fn affix_validity_and_construction_use_the_same_preferred_writing_system_form() 
         let (mut snapshot, _) = fixture();
         snapshot.lexicon.entries[1].allomorphs[0].forms =
             vec![ws("en", "ta"), ws("sen", preferred)];
-        let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        let output = compile_output(&snapshot).unwrap();
         assert!(
             output
                 .grammar
@@ -638,9 +640,12 @@ fn import_and_compile_warnings_deduplicate_at_the_compile_boundary() {
                 .field("MorphType"),
         );
 
-    let (_, warnings) =
-        super::compile_project_with_import_warnings(&snapshot, [importer_warning.clone()])
-            .expect("snapshot compiles");
+    let warnings = compile_project(
+        &snapshot,
+        &CompileOptions::default().with_import_warnings(vec![importer_warning.clone()]),
+    )
+    .expect("snapshot compiles")
+    .warnings;
     let matching: Vec<_> = warnings
         .into_iter()
         .filter(|warning| warning.code == importer_warning.code)
@@ -712,7 +717,7 @@ fn compacted_natural_class_and_msa_without_usable_allomorphs_reach_grammar_healt
         },
     ]);
 
-    let (grammar, warnings) = compile_project(&snapshot).expect("snapshot compiles");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("snapshot compiles");
     assert_eq!(grammar.entries[0].allomorphs.len(), 1);
     let provisional = warnings
         .iter()
@@ -749,13 +754,7 @@ fn compacted_natural_class_and_msa_without_usable_allomorphs_reach_grammar_healt
         Some("nc-unreferenced-compacted")
     );
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "\u{0001}")];
-    let refused = compile_project_with(
-        &snapshot,
-        CompileOptions {
-            semantic_loss: SemanticLossPolicy::MeasureOnly,
-        },
-    )
-    .unwrap();
+    let refused = compile_project(&snapshot, &CompileOptions::measure_only()).unwrap();
     assert!(refused
         .issues
         .iter()
@@ -780,8 +779,13 @@ pub(super) fn compile_recording_ok(
     pg_snapshot::ConversionInventory,
     Vec<pg_snapshot::ConversionIssue>,
 ) {
-    let (grammar, recorder, _substrate, substrate_issues, owner_warnings, _, _) =
-        compile_project_recording(snapshot).expect("must compile");
+    let CompiledProject {
+        grammar,
+        recorder,
+        substrate_issues,
+        owner_warnings,
+        ..
+    } = compile_project_recording(snapshot).expect("must compile");
     recorder
         .check_invariants()
         .expect("recorder invariants must hold");
@@ -888,12 +892,9 @@ fn entry_headword_falls_back_to_the_lexeme_form_like_fieldworks() {
     let mut entry = snapshot.lexicon.entries[0].clone();
     let lexeme_form = entry.allomorphs.last().unwrap().forms[0].form.clone();
     entry.citation_form = vec![ws("sen", " ")];
-    assert_eq!(
-        super::entry_headword(&entry, None),
-        Some(lexeme_form.as_str())
-    );
+    assert_eq!(entry_headword(&entry, None), Some(lexeme_form.as_str()));
     entry.citation_form = vec![ws("sen", "cited")];
-    assert_eq!(super::entry_headword(&entry, None), Some("cited"));
+    assert_eq!(entry_headword(&entry, None), Some("cited"));
 }
 
 #[test]
@@ -1215,7 +1216,7 @@ pub(super) fn fixture_snapshot() -> Snapshot {
 #[test]
 fn stem_and_inflectional_affix_and_template_compile_into_expected_grammar() {
     let (snapshot, f) = fixture();
-    let (grammar, warnings) = compile_project(&snapshot).expect("fixture must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("fixture must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
 
     assert_eq!(grammar.entries.len(), 1, "one stem entry expected");
@@ -1271,7 +1272,7 @@ fn template_slot_occurrences_preserve_suffix_then_reversed_prefix_layout() {
     template.suffix_slots = vec![f.slot.clone()];
     template.prefix_slots = vec![f.slot.clone()];
 
-    let (grammar, warnings) = compile_project(&snapshot).expect("fixture must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("fixture must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     let zones: Vec<_> = grammar.templates[0]
         .slots
@@ -1318,7 +1319,7 @@ fn sample_invalid_environments_compile_with_warnings_and_preserve_parses() {
     {
         for entry_index in [0, 1] {
             let (mut snapshot, _) = fixture();
-            let baseline = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+            let baseline = compile_output(&snapshot).unwrap();
             let env_guid = format!("env-bad-{case}");
             snapshot
                 .phonology
@@ -1332,8 +1333,7 @@ fn sample_invalid_environments_compile_with_warnings_and_preserve_parses() {
             allo.guid = format!("seeded-allo-{entry_index}-{case}");
             allo.environments.push(env_guid.clone());
             let allo_guid = allo.guid.clone();
-            let out = compile_project_with(&snapshot, CompileOptions::default())
-                .unwrap_or_else(|error| panic!("{text:?}: {error}"));
+            let out = compile_output(&snapshot).unwrap_or_else(|error| panic!("{text:?}: {error}"));
             assert!(out
                 .issues
                 .iter()
@@ -1392,14 +1392,14 @@ fn invalid_environment_does_not_widen_valid_root_restrictions() {
             },
         ]);
         snapshot.lexicon.entries[entry_index].allomorphs[0].environments = vec!["valid-env".into()];
-        let valid = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        let valid = compile_output(&snapshot).unwrap();
         assert!(parse_word_of(valid.grammar, 10_000_000, "kumata")
             .analyses
             .is_empty());
         snapshot.lexicon.entries[entry_index].allomorphs[0]
             .environments
             .push("bad-env".into());
-        let mixed = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        let mixed = compile_output(&snapshot).unwrap();
         let parses = parse_word_of(mixed.grammar, 10_000_000, "kumata");
         assert_eq!(
             parses.analyses.is_empty(),
@@ -1433,7 +1433,7 @@ fn invalid_infix_positions_skip_the_allomorph_without_refusing_the_grammar() {
             *guid = "infix-msa".into();
         }
         snapshot.lexicon.entries.push(infix);
-        let out = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        let out = compile_output(&snapshot).unwrap();
         assert!(out
             .warnings
             .iter()
@@ -1445,7 +1445,7 @@ fn invalid_infix_positions_skip_the_allomorph_without_refusing_the_grammar() {
             "invalid infix must not become freely insertable"
         );
         snapshot.phonology.environments[0].representation = "/ku_m".into();
-        let repaired = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        let repaired = compile_output(&snapshot).unwrap();
         let repaired = parse_word_of(repaired.grammar, 10_000_000, "kutama");
         assert!(
             !repaired.analyses.is_empty(),
@@ -1464,8 +1464,8 @@ fn unresolved_affix_environment_keeps_identifier_out_of_linguist_warning() {
         .environments
         .push(dangling_guid.to_string());
 
-    let output = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("an unresolved environment never refuses the load");
+    let output =
+        compile_output(&snapshot).expect("an unresolved environment never refuses the load");
     let issue = output
         .issues
         .iter()
@@ -1519,7 +1519,7 @@ fn compile_project_returns_structured_warnings() {
         .environments
         .push("env-bad".to_string());
 
-    let output = compile_project_with(&snapshot, CompileOptions::default())
+    let output = compile_output(&snapshot)
         .expect("FieldWorks ignores invalid root restrictions with a warning");
     let resolution = output
         .environment_resolutions
@@ -1611,7 +1611,7 @@ fn valid_bracket_environment_compiles_without_warnings() {
         .environments
         .push("env-v".to_string());
 
-    let output = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let output = compile_output(&snapshot).expect("must compile");
     let resolution = output
         .environment_resolutions
         .iter()
@@ -1690,8 +1690,12 @@ fn stem_msa_without_its_own_inflection_class_defaults_up_the_pos_chain() {
         _ => panic!("expected the fixture's stem MSA"),
     }
 
-    let (grammar, recorder, _, _, warnings, _, _) =
-        compile_project_recording(&snapshot).expect("must compile");
+    let CompiledProject {
+        grammar,
+        recorder,
+        owner_warnings: warnings,
+        ..
+    } = compile_project_recording(&snapshot).expect("must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     let class_bit = grammar
         .mpr_names
@@ -1750,8 +1754,11 @@ fn unsupported_affix_process_arity_is_published_without_changing_compilation_war
         output: vec![RuleMapping::CopyFromInput { part: 1 }],
     });
 
-    let (_, recorder, _, _, warnings, _, _) =
-        compile_project_recording(&snapshot).expect("must compile");
+    let CompiledProject {
+        recorder,
+        owner_warnings: warnings,
+        ..
+    } = compile_project_recording(&snapshot).expect("must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     let (_, _, decisions) = recorder.finish_with_load_decisions();
     let decision = decisions
@@ -1944,7 +1951,7 @@ fn variant_entry_appends_infl_type_gloss_to_the_base_sense_gloss() {
     };
     snapshot.lexicon.entries.push(variant_entry);
 
-    let output = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let output = compile_output(&snapshot).expect("must compile");
     let grammar = &output.grammar;
     assert!(
         output.warnings.is_empty(),
@@ -2045,8 +2052,8 @@ fn variant_affix_order_joins_variant_entry_to_the_main_entry_msa() {
         }],
     });
 
-    let output = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("variant affix must compile through its main MSA");
+    let output =
+        compile_output(&snapshot).expect("variant affix must compile through its main MSA");
     assert!(output.compiled_allomorph_order.iter().any(|row| {
         row.source_entry_guid.as_deref() == Some("entry-variant-affix")
             && row.source_msa_guid.as_deref() == Some("msa-suffix")
@@ -2081,7 +2088,7 @@ fn variant_affix_sharing_main_msa(snapshot: &mut Snapshot, f: &Fixture) {
 fn variant_affix_and_main_affix_sharing_an_msa_have_distinct_rule_keys() {
     let (mut snapshot, f) = fixture();
     variant_affix_sharing_main_msa(&mut snapshot, &f);
-    let output = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let output = compile_output(&snapshot).expect("must compile");
 
     let rule_keys: BTreeSet<&str> = output
         .compiled_mappings
@@ -2148,7 +2155,7 @@ fn variant_stem_with_two_inflection_types_has_two_entry_keys() {
             variant_entry_types: infl_types.iter().map(|g| g.to_string()).collect(),
         }],
     });
-    let output = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let output = compile_output(&snapshot).expect("must compile");
 
     let entry_keys: BTreeSet<&str> = output
         .compiled_mappings
@@ -2187,7 +2194,7 @@ fn variant_stem_with_two_inflection_types_has_two_entry_keys() {
 fn compiled_mapping_rows_equal_compiled_outputs() {
     let (mut snapshot, f) = fixture();
     variant_affix_sharing_main_msa(&mut snapshot, &f);
-    let output = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let output = compile_output(&snapshot).expect("must compile");
 
     let mut sources_by_key: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for row in &output.compiled_allomorph_order {
@@ -2222,7 +2229,7 @@ fn stem_msa_without_a_part_of_speech_is_partial() {
         _ => panic!("expected the fixture's stem MSA"),
     }
 
-    let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     assert_eq!(grammar.entries.len(), 1);
     assert!(
@@ -2243,8 +2250,7 @@ fn empty_template_slot_reaches_one_linguist_warning() {
         _ => panic!("expected the fixture's inflectional MSA"),
     }
 
-    let output =
-        super::compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let output = compile_output(&snapshot).expect("must compile");
     let grammar = output.grammar;
     let warnings = output.warnings;
     let slot_warnings: Vec<_> = warnings
@@ -2321,8 +2327,7 @@ fn empty_required_template_slot_is_skipped_and_warned_once() {
             is_final: true,
         });
 
-    let required =
-        super::compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let required = compile_output(&snapshot).expect("must compile");
     let control = parse_word_of(required.grammar, 10_000_000, "kuma");
     assert!(!control.capped && !control.timed_out && !control.invalid_shape);
     assert!(
@@ -2331,8 +2336,7 @@ fn empty_required_template_slot_is_skipped_and_warned_once() {
     );
 
     snapshot.morphology.parts_of_speech[0].affix_slots[0].optional = true;
-    let output =
-        super::compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let output = compile_output(&snapshot).expect("must compile");
     let grammar = std::sync::Arc::new(output.grammar);
     let warnings = output.warnings;
     let slot_warnings: Vec<_> = warnings
@@ -2420,7 +2424,7 @@ fn missing_morph_boundary_marker_is_recorded_with_its_structured_warning() {
 fn no_default_compounding_suppresses_the_synthesized_default_rules() {
     let (mut snapshot, _f) = fixture();
     snapshot.morphology.parser_parameters.no_default_compounding = true;
-    let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     let compound_count = grammar
         .mrules
@@ -2433,7 +2437,7 @@ fn no_default_compounding_suppresses_the_synthesized_default_rules() {
 #[test]
 fn deletion_reapplications_parser_parameter_reaches_the_grammar() {
     let (default_snapshot, _f) = fixture();
-    let (default_grammar, _) = compile_project(&default_snapshot).expect("must compile");
+    let (default_grammar, _) = compile_grammar(&default_snapshot).expect("must compile");
     assert_eq!(default_grammar.deletion_reapplications, 0);
 
     let (mut snapshot, _f) = fixture();
@@ -2441,7 +2445,7 @@ fn deletion_reapplications_parser_parameter_reaches_the_grammar() {
         .morphology
         .parser_parameters
         .deletion_reapplications = 2;
-    let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     assert_eq!(grammar.deletion_reapplications, 2);
 }
@@ -2449,12 +2453,12 @@ fn deletion_reapplications_parser_parameter_reaches_the_grammar() {
 #[test]
 fn max_roots_parser_parameter_reaches_the_grammar_and_defaults_to_two() {
     let (default_snapshot, _f) = fixture();
-    let (default_grammar, _) = compile_project(&default_snapshot).expect("must compile");
+    let (default_grammar, _) = compile_grammar(&default_snapshot).expect("must compile");
     assert_eq!(default_grammar.max_stem_count, 2);
 
     let (mut snapshot, _f) = fixture();
     snapshot.morphology.parser_parameters.max_roots = Some(4);
-    let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     assert_eq!(grammar.max_stem_count, 4);
 }
@@ -2462,12 +2466,12 @@ fn max_roots_parser_parameter_reaches_the_grammar_and_defaults_to_two() {
 #[test]
 fn make_partials_final_parser_parameter_reaches_the_grammar() {
     let (default_snapshot, _f) = fixture();
-    let (default_grammar, _) = compile_project(&default_snapshot).expect("must compile");
+    let (default_grammar, _) = compile_grammar(&default_snapshot).expect("must compile");
     assert!(!default_grammar.always_enforce_final_templates);
 
     let (mut snapshot, _f) = fixture();
     snapshot.morphology.parser_parameters.make_partials_final = true;
-    let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     assert!(grammar.always_enforce_final_templates);
 }
@@ -2475,12 +2479,12 @@ fn make_partials_final_parser_parameter_reaches_the_grammar() {
 #[test]
 fn merge_analyses_parser_parameter_reaches_the_grammar() {
     let (default_snapshot, _f) = fixture();
-    let (default_grammar, _) = compile_project(&default_snapshot).expect("must compile");
+    let (default_grammar, _) = compile_grammar(&default_snapshot).expect("must compile");
     assert!(default_grammar.merge_equivalent_analyses);
 
     let (mut snapshot, _f) = fixture();
     snapshot.morphology.parser_parameters.merge_analyses = false;
-    let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     assert!(!grammar.merge_equivalent_analyses);
 }
@@ -2488,12 +2492,12 @@ fn merge_analyses_parser_parameter_reaches_the_grammar() {
 #[test]
 fn guess_roots_parser_parameter_reaches_the_grammar_and_defaults_to_true() {
     let (default_snapshot, _f) = fixture();
-    let (default_grammar, _) = compile_project(&default_snapshot).expect("must compile");
+    let (default_grammar, _) = compile_grammar(&default_snapshot).expect("must compile");
     assert!(default_grammar.guess_roots, "FieldWorks guesses by default");
 
     let (mut snapshot, _f) = fixture();
     snapshot.morphology.parser_parameters.guess_roots = false;
-    let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     assert!(!grammar.guess_roots);
 }
@@ -2501,7 +2505,7 @@ fn guess_roots_parser_parameter_reaches_the_grammar_and_defaults_to_true() {
 #[test]
 fn absent_compound_rules_synthesize_the_two_defaults_when_not_suppressed() {
     let (snapshot, _f) = fixture();
-    let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     let compound_count = grammar
         .mrules
@@ -2521,7 +2525,7 @@ fn compounding_over_a_table_with_no_phonemes_or_boundary_refuses_instead_of_pani
     snapshot.phonology.phonemes.clear();
     snapshot.phonology.boundary_markers.clear();
 
-    let err = compile_project(&snapshot)
+    let err = compile_grammar(&snapshot)
         .expect_err("a table that cannot segment '+' must be a typed refusal, not a panic");
     match err {
         crate::GrammarError::UnsegmentableBoundary(msg) => {
@@ -2540,7 +2544,7 @@ fn compounding_over_a_table_with_no_phonemes_or_boundary_refuses_instead_of_pani
 fn custom_strata_move_a_named_entry_and_fold_the_predefined_names() {
     let (mut snapshot, f) = fixture();
     snapshot.morphology.parser_parameters.strata = Some("kuma , Morphology".to_string());
-    let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     assert!(warnings.is_empty(), "{warnings:?}");
     let names: Vec<_> = grammar.strata.iter().map(|s| s.name.as_deref()).collect();
     assert_eq!(names, [Some("kuma"), Some("Morphology")]);
@@ -2566,12 +2570,12 @@ fn custom_strata_move_a_named_entry_and_fold_the_predefined_names() {
 #[test]
 fn custom_strata_drop_empty_strata_and_default_layout_is_unchanged() {
     let (snapshot, _f) = fixture();
-    let (default, _) = compile_project(&snapshot).expect("must compile");
+    let (default, _) = compile_grammar(&snapshot).expect("must compile");
     assert_eq!(default.strata.len(), 3);
 
     let (mut snapshot, _f) = fixture();
     snapshot.morphology.parser_parameters.strata = Some("Morphology,(Clitics)".to_string());
-    let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(grammar.strata.len(), 1);
     assert_eq!(grammar.strata[0].name.as_deref(), Some("Morphology"));
@@ -2602,7 +2606,7 @@ fn custom_strata_place_phonological_rules_like_createstrata() {
         snapshot.morphology.parser_parameters.not_on_clitics = not_on_clitics;
         snapshot.morphology.parser_parameters.strata = Some(strata.to_string());
         snapshot.phonology.rules.push(rule());
-        let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
+        let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
         assert!(warnings.is_empty(), "{strata}: {warnings:?}");
         let holders: Vec<_> = grammar
             .strata
@@ -2656,7 +2660,7 @@ fn not_on_clitics_false_places_rewrite_rules_on_the_clitic_stratum() {
         },
     ));
 
-    let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     assert_eq!(grammar.prules.len(), 1);
     assert!(
@@ -2708,7 +2712,7 @@ fn metathesis_rule_maps_switch_indices_onto_pattern_nodes() {
         1,
         3,
     ));
-    let (grammar, warnings) = compile_project(&snapshot).expect("metathesis must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("metathesis must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     let [PhonRuleDef::Metathesis(def)] = grammar.prules.as_slice() else {
         panic!(
@@ -2739,7 +2743,7 @@ fn metathesis_rule_with_unset_switch_is_skipped_like_hcloader() {
         .phonology
         .rules
         .push(metathesis_rule(vec![seg("ph-k"), seg("ph-t")], -1, 0));
-    let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     assert!(grammar.prules.is_empty());
     assert_eq!(
@@ -2760,22 +2764,15 @@ fn malformed_metathesis_switches_refuse_and_remain_measurable() {
             .phonology
             .rules
             .push(metathesis_rule(vec![seg("ph-k"), seg("ph-t")], left, right));
-        let Err(GrammarError::Conversion(refused)) =
-            compile_project_with(&snapshot, CompileOptions::default())
-        else {
+        let Err(GrammarError::Conversion(refused)) = compile_output(&snapshot) else {
             panic!("metathesis switches {left}/{right} must refuse production")
         };
         assert!(refused
             .issues
             .iter()
             .any(|i| i.code == ImportWarningCode::RuleBuildFailed && i.fatal));
-        let out = compile_project_with(
-            &snapshot,
-            CompileOptions {
-                semantic_loss: SemanticLossPolicy::MeasureOnly,
-            },
-        )
-        .expect("measure-only records the refusal");
+        let out = compile_project(&snapshot, &CompileOptions::measure_only())
+            .expect("measure-only records the refusal");
         assert!(out.grammar.prules.is_empty());
     }
 }
@@ -2824,7 +2821,7 @@ fn circumfix_snapshot(
 fn an_unconditioned_circumfix_entry_builds_the_half_cross_product() {
     let (snapshot, _f) = circumfix_snapshot(&[], &[]);
     let (grammar, warnings) =
-        compile_project(&snapshot).expect("circumfix must not be a hard error");
+        compile_grammar(&snapshot).expect("circumfix must not be a hard error");
     assert!(
         warnings.iter().all(|warning| {
             warning.code != ImportWarningCode::CircumfixEnvironmentCombinationSkipped.wire()
@@ -2895,7 +2892,7 @@ fn circumfix_missing_half_names_the_entry_and_the_missing_side_once() {
         .allomorphs
         .pop();
 
-    let (_, warnings) = compile_project(&snapshot).expect("a missing half is reported");
+    let (_, warnings) = compile_grammar(&snapshot).expect("a missing half is reported");
     let findings: Vec<_> = warnings
         .iter()
         .filter(|warning| warning.code == ImportWarningCode::CircumfixMissingHalf.wire())
@@ -2952,7 +2949,7 @@ fn a_circumfix_half_carrying_an_environment_builds_with_it_unioned_in() {
             representation: "/[V]_".to_string(),
         });
 
-    let (grammar, warnings) = compile_project(&snapshot).expect("must not be a hard error");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must not be a hard error");
     assert!(
         warnings.iter().all(|warning| {
             warning.code != ImportWarningCode::CircumfixEnvironmentCombinationSkipped.wire()
@@ -2994,7 +2991,7 @@ fn a_circumfix_with_environments_on_both_halves_combines_the_outer_contexts_into
             representation: "/_[V]".to_string(),
         });
 
-    let (grammar, warnings) = compile_project(&snapshot).expect("must not be a hard error");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must not be a hard error");
     assert!(warnings.iter().all(|warning| {
         warning.code != ImportWarningCode::CircumfixEnvironmentCombinationSkipped.wire()
     }));
@@ -3031,7 +3028,7 @@ fn a_circumfix_half_carrying_a_position_builds_with_it_unioned_in() {
         .push("env-after-vowel".to_string());
     let _ = f;
 
-    let (grammar, warnings) = compile_project(&snapshot).expect("must not be a hard error");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must not be a hard error");
     assert!(warnings.iter().all(|warning| {
         warning.code != ImportWarningCode::CircumfixEnvironmentCombinationSkipped.wire()
     }));
@@ -3111,7 +3108,7 @@ fn circumfix_cross_product_embeds_each_halfs_context_in_lhs_not_environment_unio
         entry_refs: Vec::new(),
     });
 
-    let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     assert!(
         warnings.iter().all(|warning| {
             warning.code != ImportWarningCode::CircumfixEnvironmentCombinationSkipped.wire()
@@ -3178,7 +3175,7 @@ fn morphosyntactic_closed_feature_compiles_into_the_syntactic_feature_system() {
         _ => panic!("expected the fixture's stem MSA"),
     }
 
-    let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     let feature_id = grammar
         .syn_features
@@ -3304,7 +3301,7 @@ fn assert_grammar_ids_are_internally_consistent(grammar: &crate::model::Grammar)
 #[test]
 fn fixture_grammar_dense_ids_are_internally_consistent() {
     let (snapshot, _f) = fixture();
-    let (grammar, warnings) = compile_project(&snapshot).expect("fixture must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("fixture must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     // Sanity: the fixture carries the 2 default compounding rules ahead of the 1 affix rule in `mrules`, so this exercises a non-trivial index offset, not just the identity case.
     assert_eq!(grammar.mrules.len(), 3);
@@ -3386,7 +3383,7 @@ fn variant_entry_grammar_dense_ids_are_internally_consistent() {
     };
     snapshot.lexicon.entries.push(variant_entry);
 
-    let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     assert_eq!(
         grammar.entries.len(),
@@ -3426,8 +3423,7 @@ fn enclitic_entry_compiles_to_clitic_stratum_lex_entry_and_affix_rule() {
     };
     snapshot.lexicon.entries.push(clitic_entry);
 
-    let output = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("clitic entries must not be a hard error");
+    let output = compile_output(&snapshot).expect("clitic entries must not be a hard error");
     let grammar = &output.grammar;
     assert!(
         output.warnings.iter().all(|warning| {
@@ -3874,12 +3870,12 @@ fn variant_entry_expansion_atom_is_synthesized_and_represented() {
     );
 }
 
-/// `compile_project` returns the structured warnings produced by `compile_project_with`; the recorder helper reconstructs the same issue set for the same snapshot.
+/// `compile_project` returns the structured warnings it produces; the recorder helper reconstructs the same issue set for the same snapshot.
 #[test]
 fn compile_project_delegates_to_compile_project_recording_and_discards_the_recorder() {
     let (snapshot, _f) = fixture();
     let (_grammar_plain, warnings_plain) =
-        compile_project(&snapshot).expect("fixture must compile");
+        compile_grammar(&snapshot).expect("fixture must compile");
     let (_grammar_recorded, warnings_recorded, _inventory, _issues) =
         compile_recording_ok(&snapshot);
     assert_eq!(warnings_plain, warnings_recorded);
@@ -3978,7 +3974,7 @@ fn an_unsegmentable_environment_form_drops_the_environment_and_keeps_the_allomor
         .environments
         .push("env-unsegmentable".to_string());
 
-    let out = compile_project_with(&snapshot, CompileOptions::default())
+    let out = compile_output(&snapshot)
         .expect("an unsegmentable environment form never refuses the load (ADR 0018)");
     assert!(
         out.issues.iter().all(|issue| !issue.fatal),
@@ -4016,8 +4012,8 @@ fn an_unsegmentable_insert_text_drops_the_process_allomorph_with_one_process_bui
             },
         ],
     });
-    let out = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("an unsegmentable insert text never refuses the load");
+    let out =
+        compile_output(&snapshot).expect("an unsegmentable insert text never refuses the load");
     assert!(out.issues.iter().all(|i| !i.fatal), "{:?}", out.issues);
     let count = |code: pg_snapshot::ImportWarningCode| {
         out.warnings
@@ -4046,8 +4042,8 @@ fn an_unsegmentable_affix_form_with_two_environments_notes_each_and_warns_once()
     allo.process = None;
     allo.forms = vec![ws("sen", "k\u{1}a")];
     allo.environments = vec![first, "env-second".to_string()];
-    let out = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("an unsegmentable affix form never refuses the load");
+    let out =
+        compile_output(&snapshot).expect("an unsegmentable affix form never refuses the load");
     assert!(out.issues.iter().all(|i| !i.fatal), "{:?}", out.issues);
     let count = |code: pg_snapshot::ImportWarningCode| {
         out.warnings
@@ -4099,8 +4095,9 @@ fn circumfix_suffix_half_is_not_silently_omitted() {
         ),
     ] {
         let (snapshot, _f) = circumfix_snapshot(prefix_env, suffix_env);
-        let (_grammar, _warnings, delta) =
-            compile_project_measured(&snapshot).expect("circumfix must compile");
+        let delta = compile_project(&snapshot, &CompileOptions::measure_only())
+            .expect("circumfix must compile")
+            .inventory;
         assert!(
             delta.silently_omitted.is_empty(),
             "{label}: silently_omitted must be empty, found {:?}",
@@ -4119,8 +4116,7 @@ fn circumfix_suffix_half_is_not_silently_omitted() {
 fn default_compounding_synthesizes_exactly_two_compound_rule_atoms_only_when_none_are_authored() {
     let (snapshot, _f) = fixture();
     let (_grammar, _warnings, inventory, _issues) = compile_recording_ok(&snapshot);
-    let output = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("default compounds must compile");
+    let output = compile_output(&snapshot).expect("default compounds must compile");
     let synthesized_compound_rules = inventory
         .synthesized
         .iter()
@@ -4207,8 +4203,7 @@ fn exocentric_compound_outputs_each_map_to_the_authored_rule() {
             },
         });
 
-    let output = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("the exocentric compound must compile");
+    let output = compile_output(&snapshot).expect("the exocentric compound must compile");
     let mappings: Vec<_> = output
         .compiled_mappings
         .iter()
@@ -4255,8 +4250,7 @@ fn null_affix_output_has_synthetic_order_and_optional_slots_omit_it() {
                 inflection_features: None,
             });
 
-        let output = compile_project_with(&snapshot, CompileOptions::default())
-            .expect("null-affix fixture must compile");
+        let output = compile_output(&snapshot).expect("null-affix fixture must compile");
         let null_mappings: Vec<_> = output
             .compiled_mappings
             .iter()
@@ -4488,7 +4482,7 @@ fn complex_phonological_feature_warning_is_registered_and_names_the_feature() {
             feature_type: None,
         });
 
-    let out = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let out = compile_output(&snapshot).expect("must compile");
 
     assert!(out
         .issues
@@ -4555,8 +4549,7 @@ fn template_only_mrule_orphaned_by_no_template_is_revoked_unreachable_after_comp
         "the orphaned mrule must not survive compaction: {:?}",
         grammar.mrules
     );
-    let output = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("the compacted rule fixture must compile");
+    let output = compile_output(&snapshot).expect("the compacted rule fixture must compile");
     assert!(!output.compiled_mappings.iter().any(|mapping| {
         mapping.source_kind == "msa"
             && mapping.source_guid.as_deref() == Some("msa-orphan")
@@ -4574,8 +4567,7 @@ fn affix_allomorph_unsegmentable_text_is_a_recall_gap_not_a_project_refusal() {
     let (mut snapshot, _f) = fixture();
     snapshot.lexicon.entries[1].allomorphs[0].forms = vec![ws("sen", "qa")];
 
-    let out = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("a provisional letter keeps the affix allomorph");
+    let out = compile_output(&snapshot).expect("a provisional letter keeps the affix allomorph");
     assert!(out.grammar.mrules.iter().any(|rule| matches!(rule, MorphRuleDef::AffixProcess(definition) if !definition.allomorphs.is_empty())));
     let warning = out
         .warnings
@@ -4595,7 +4587,7 @@ fn affix_allomorph_unsegmentable_text_is_a_recall_gap_not_a_project_refusal() {
             "allo-suffix"
         )));
     snapshot.lexicon.entries[1].allomorphs[0].forms = vec![ws("sen", "q\u{0001}a")];
-    let error = compile_project_with(&snapshot, CompileOptions::default())
+    let error = compile_output(&snapshot)
         .expect("an unsegmentable form is dropped and warned, never a refusal (ADR 0018)");
     assert!(error.issues.iter().all(|issue| !issue.fatal));
     assert!(error.issues.iter().any(|issue| issue.code
@@ -4605,13 +4597,7 @@ fn affix_allomorph_unsegmentable_text_is_a_recall_gap_not_a_project_refusal() {
             .source
             .as_ref()
             .is_some_and(|source| source.id == "allo-suffix")));
-    let out = compile_project_with(
-        &snapshot,
-        CompileOptions {
-            semantic_loss: SemanticLossPolicy::MeasureOnly,
-        },
-    )
-    .unwrap();
+    let out = compile_project(&snapshot, &CompileOptions::measure_only()).unwrap();
     assert!(out
         .issues
         .iter()
@@ -4639,8 +4625,7 @@ fn natclass_segments_member_unresolved_is_non_fatal() {
             phonemes: vec!["ph-does-not-exist".to_string()],
         });
 
-    let out =
-        compile_project_with(&snapshot, CompileOptions::default()).expect("must still compile");
+    let out = compile_output(&snapshot).expect("must still compile");
     assert!(
         out.issues
             .iter()
@@ -4672,8 +4657,7 @@ fn compound_rule_side_pos_unresolved_is_non_fatal() {
             overriding: CompoundOutcome::default(),
         });
 
-    let out =
-        compile_project_with(&snapshot, CompileOptions::default()).expect("must still compile");
+    let out = compile_output(&snapshot).expect("must still compile");
     assert!(
         out.issues
             .iter()
@@ -4713,8 +4697,7 @@ fn a_rule_naming_an_undefined_item_loses_only_that_node_and_warns_per_drop() {
         },
     ));
 
-    let out = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("an undefined reference never refuses the load");
+    let out = compile_output(&snapshot).expect("an undefined reference never refuses the load");
     assert!(
         out.issues
             .iter()
@@ -4747,8 +4730,7 @@ fn a_metathesis_rule_with_an_undefined_switch_node_is_dropped_whole_and_warns_on
         0,
         1,
     ));
-    let out = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("a dropped metathesis rule never refuses the load");
+    let out = compile_output(&snapshot).expect("a dropped metathesis rule never refuses the load");
     assert!(out.issues.iter().all(|i| !i.fatal), "{:?}", out.issues);
     assert!(out.grammar.prules.is_empty());
     assert_eq!(out.grammar.skipped_prules.len(), 1);
@@ -4775,7 +4757,7 @@ fn an_insert_phones_step_with_no_representation_drops_the_allomorph() {
             },
         ],
     });
-    let out = compile_project_with(&snapshot, CompileOptions::default())
+    let out = compile_output(&snapshot)
         .expect("an empty insert-phones representation never refuses the load");
     assert!(out.issues.iter().any(|i| {
         i.code == ImportWarningCode::AllomorphProcessBuildFailed
@@ -4818,7 +4800,7 @@ fn cooccurrence_refusal_on_a_primary_whose_own_mrule_is_pruned_by_reachability_i
             adjacency: Adjacency::Anywhere,
         });
 
-    let out = compile_project_with(&snapshot, CompileOptions::default()).expect(
+    let out = compile_output(&snapshot).expect(
         "a co-occurrence refusal over a primary that reachability prunes as dead code must not \
          refuse the whole project",
     );
@@ -4844,7 +4826,7 @@ fn cooccurrence_refusal_on_a_reachable_affix_owned_primary_still_refuses() {
             adjacency: Adjacency::Anywhere,
         });
 
-    let err = compile_project_with(&snapshot, CompileOptions::default()).expect_err(
+    let err = compile_output(&snapshot).expect_err(
         "a co-occurrence refusal over a primary that survives reachability compaction must still refuse",
     );
     assert!(err
@@ -4936,8 +4918,7 @@ fn unreferenced_unnamed_natural_class_is_revoked_but_referenced_and_any_survive(
     let any_key = InventoryKey::synthetic(InventoryKind::NaturalClass, "__any__");
     assert!(inventory.represented.contains(&any_key));
 
-    let output = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("the compacted class fixture must compile");
+    let output = compile_output(&snapshot).expect("the compacted class fixture must compile");
     assert!(!output.compiled_mappings.iter().any(|mapping| {
         mapping.source_kind == "naturalClass" && mapping.source_guid.as_deref() == Some("nc-orphan")
     }));
@@ -5542,13 +5523,14 @@ fn owner_with_two_cooccurrence_rules_revokes_only_the_one_whose_target_is_compac
     );
 }
 
-/// `compile_project_measured` must change no behaviour versus `compile_project`: same `Grammar`, same warnings.
+/// `MeasureOnly` must change no behaviour versus the default options: same `Grammar`, same warnings.
 #[test]
-fn compile_project_measured_changes_no_behaviour_versus_compile_project() {
+fn measure_only_changes_no_behaviour_versus_default_options() {
     let (snapshot, _f) = fixture();
-    let (grammar_plain, warnings_plain) = compile_project(&snapshot).expect("fixture must compile");
-    let (grammar_measured, warnings_measured, _delta) =
-        compile_project_measured(&snapshot).expect("fixture must compile");
+    let (grammar_plain, warnings_plain) = compile_grammar(&snapshot).expect("fixture must compile");
+    let measured =
+        compile_project(&snapshot, &CompileOptions::measure_only()).expect("fixture must compile");
+    let (grammar_measured, warnings_measured) = (measured.grammar, measured.warnings);
 
     assert_eq!(
         warnings_plain.len(),
@@ -5566,11 +5548,17 @@ fn compile_project_measured_changes_no_behaviour_versus_compile_project() {
 /// No `..` rest pattern: a new field on either type fails to compile until named here too.
 #[test]
 fn compile_options_and_output_carry_exactly_their_declared_fields() {
-    let CompileOptions { semantic_loss } = CompileOptions::default();
+    let CompileOptions {
+        semantic_loss,
+        detail,
+        import_warnings,
+    } = CompileOptions::default();
     assert_eq!(semantic_loss, SemanticLossPolicy::Refuse);
+    assert_eq!(detail, CompileDetail::Full);
+    assert!(import_warnings.is_empty());
 
     let (snapshot, _f) = fixture();
-    let out = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let out = compile_output(&snapshot).expect("must compile");
     let CompileOutput {
         grammar,
         issues,
@@ -5598,7 +5586,7 @@ fn compiled_lineage_and_order_follow_final_root_allomorphs() {
         .allomorphs
         .push(simple_allomorph("allo-stem-alt", MorphType::Stem, "kita"));
 
-    let output = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let output = compile_output(&snapshot).expect("must compile");
     let entry = output
         .grammar
         .entries
@@ -5631,7 +5619,7 @@ fn compiled_lineage_and_order_follow_final_root_allomorphs() {
 #[test]
 fn circumfix_source_halves_map_only_to_final_compiled_products() {
     let (snapshot, _f) = circumfix_snapshot(&[], &[]);
-    let output = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let output = compile_output(&snapshot).expect("must compile");
     let product_keys: std::collections::BTreeSet<_> = output
         .compiled_mappings
         .iter()
@@ -5679,22 +5667,12 @@ fn circumfix_source_halves_map_only_to_final_compiled_products() {
     }
 }
 
-/// `compile_project_with` under default options must match `compile_project` message-for-message.
-#[test]
-fn compile_project_with_default_options_matches_compile_project() {
-    let (snapshot, _f) = fixture();
-    let (grammar_tuple, warnings_tuple) = compile_project(&snapshot).expect("must compile");
-    let out = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
-    assert_eq!(out.warnings, warnings_tuple);
-    assert_grammars_equal(&grammar_tuple, &out.grammar);
-}
-
 /// Every compile-stage warning arrives as a non-fatal issue, on a snapshot that actually warns.
 #[test]
 fn every_compile_stage_warning_becomes_a_non_fatal_conversion_issue() {
     let (mut snapshot, _f) = fixture();
     snapshot.morphology.parser_parameters.strata = Some("Morphology,(NoSuchRule)".to_string());
-    let (_grammar, warnings) = compile_project(&snapshot).expect("must compile");
+    let (_grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     assert!(
         warnings
             .iter()
@@ -5702,7 +5680,7 @@ fn every_compile_stage_warning_becomes_a_non_fatal_conversion_issue() {
         "fixture must still produce the legacy Strata warning; got {warnings:?}"
     );
 
-    let out = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let out = compile_output(&snapshot).expect("must compile");
     assert_eq!(
         out.issues.len(),
         warnings.len(),
@@ -5736,28 +5714,24 @@ fn refuse_rejects_a_fatal_imported_issue_but_measure_only_retains_it() {
             message: "A referenced FieldWorks object does not exist.".to_string(),
         });
 
-    let err = compile_project_with(&snapshot, CompileOptions::default())
-        .expect_err("a fatal imported issue must refuse under Refuse");
+    let err =
+        compile_output(&snapshot).expect_err("a fatal imported issue must refuse under Refuse");
     assert!(matches!(err, GrammarError::Conversion(_)));
     assert!(err
         .issues()
         .iter()
         .any(|i| { i.code == ImportWarningCode::FwdataDanglingReference }));
 
-    let (_, warnings, _) = compile_project_measured(&snapshot)
-        .expect("inventory measurement must preserve the fatal issue without refusing");
+    let warnings = compile_project(&snapshot, &CompileOptions::measure_only())
+        .expect("inventory measurement must preserve the fatal issue without refusing")
+        .warnings;
     assert!(warnings.iter().any(|warning| {
         warning.code == ImportWarningCode::FwdataDanglingReference.wire()
             && warning_metadata(warning).level == pg_snapshot::DiagnosticLevel::Warning
     }));
 
-    let measured = compile_project_with(
-        &snapshot,
-        CompileOptions {
-            semantic_loss: SemanticLossPolicy::MeasureOnly,
-        },
-    )
-    .expect("MeasureOnly must never refuse");
+    let measured = compile_project(&snapshot, &CompileOptions::measure_only())
+        .expect("MeasureOnly must never refuse");
     assert!(measured
         .issues
         .iter()
@@ -5770,20 +5744,15 @@ fn refuse_rejects_unknown_source_provenance_but_measure_only_retains_it() {
     let (mut snapshot, _f) = fixture();
     snapshot.conversion_provenance.source_inventory_status = SourceInventoryStatus::Unknown;
 
-    let err = compile_project_with(&snapshot, CompileOptions::default())
-        .expect_err("unknown source provenance must refuse under Refuse");
+    let err =
+        compile_output(&snapshot).expect_err("unknown source provenance must refuse under Refuse");
     assert!(err
         .issues()
         .iter()
         .any(|i| i.code == ImportWarningCode::SourceProvenanceUnknown && i.fatal));
 
-    let measured = compile_project_with(
-        &snapshot,
-        CompileOptions {
-            semantic_loss: SemanticLossPolicy::MeasureOnly,
-        },
-    )
-    .expect("MeasureOnly must never refuse");
+    let measured = compile_project(&snapshot, &CompileOptions::measure_only())
+        .expect("MeasureOnly must never refuse");
     assert!(measured
         .issues
         .iter()
@@ -5806,7 +5775,7 @@ fn xample_authored_project_infers_missing_exemplar_segment() {
     snapshot.project.exemplar_characters.push("q".to_string());
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "quma")];
 
-    let out = compile_project_with(&snapshot, CompileOptions::default()).expect("lossless compile");
+    let out = compile_output(&snapshot).expect("lossless compile");
     assert_eq!(out.substrate.inferred_segments.len(), 1);
     assert_eq!(out.substrate.inferred_segments[0].representation, "q");
     assert_eq!(out.grammar.entries[0].allomorphs.len(), 1);
@@ -5818,7 +5787,7 @@ fn provisional_letter_keeps_the_missing_segment_allomorph() {
     let (mut snapshot, _) = fixture();
     snapshot.morphology.parser_parameters.active_parser = ActiveParser::Hc;
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "quma")];
-    let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let output = compile_output(&snapshot).unwrap();
     assert_eq!(output.grammar.entries[0].allomorphs.len(), 1);
     assert_eq!(output.substrate.inferred_segments[0].representation, "q");
     let warning = output
@@ -5837,7 +5806,7 @@ fn provisional_letter_keeps_the_missing_segment_allomorph() {
 fn provisional_grapheme_keeps_a_symbol_without_ldml() {
     let (mut snapshot, _) = fixture();
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "ku§ma")];
-    let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let output = compile_output(&snapshot).unwrap();
     assert_eq!(output.grammar.entries.len(), 1);
     assert_eq!(output.substrate.inferred_segments[0].representation, "§");
 }
@@ -5846,7 +5815,7 @@ fn provisional_grapheme_keeps_a_symbol_without_ldml() {
 fn provisional_letter_keeps_the_allomorph_and_control_refusal_agrees_with_owner() {
     let (mut snapshot, _) = fixture();
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "quma")];
-    let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let output = compile_output(&snapshot).unwrap();
     let owner = InventoryKey::object(InventoryKind::Allomorph, "allo-stem");
     assert!(output.inventory.inventory.represented.contains(&owner));
     assert!(!output.inventory.inventory.rejected.contains(&owner));
@@ -5855,7 +5824,7 @@ fn provisional_letter_keeps_the_allomorph_and_control_refusal_agrees_with_owner(
         .iter()
         .any(|warning| warning.code == "provisional.letter" && warning.message.contains("'q'")));
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "ku\u{0001}ma")];
-    let error = compile_project_with(&snapshot, CompileOptions::default())
+    let error = compile_output(&snapshot)
         .expect("an unsegmentable form is dropped and warned, never a refusal (ADR 0018)");
     assert!(error.issues.iter().all(|issue| !issue.fatal));
     assert!(error.issues.iter().any(|issue| issue.code
@@ -5880,7 +5849,7 @@ fn a_literal_authored_boundary_marker_inside_a_root_form_is_not_a_false_substrat
     snapshot.morphology.parser_parameters.active_parser = ActiveParser::Hc;
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "ku+ma")];
 
-    let out = compile_project_with(&snapshot, CompileOptions::default())
+    let out = compile_output(&snapshot)
         .expect("a literal authored boundary marker must segment, not misfire a substrate refusal");
     assert!(
         out.issues
@@ -5908,7 +5877,7 @@ fn accept_unspecified_graphemes_changes_the_effect_not_just_the_message() {
     snapshot.project.exemplar_characters.push("q".to_string());
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "quma")];
 
-    let out = compile_project_with(&snapshot, CompileOptions::default()).expect("flag must act");
+    let out = compile_output(&snapshot).expect("flag must act");
     assert_eq!(out.grammar.entries[0].allomorphs.len(), 1);
     assert!(out.grammar.char_tables[0].lookup_nfd("q").is_some());
 }
@@ -6013,8 +5982,8 @@ fn provisional_and_authored_featureless_segments_keep_unspecified_phonological_l
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "quma")];
     let feature_guid = add_front_feature_class_and_rewrite_rule(&mut snapshot);
 
-    let inferred = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("ordinary HC unspecified-feature semantics is defined");
+    let inferred =
+        compile_output(&snapshot).expect("ordinary HC unspecified-feature semantics is defined");
     assert!(inferred
         .issues
         .iter()
@@ -6030,7 +5999,7 @@ fn provisional_and_authored_featureless_segments_keep_unspecified_phonological_l
 
     let mut explicit_snapshot = snapshot.clone();
     add_explicit_featureless_segment(&mut explicit_snapshot, "q");
-    let explicit = compile_project_with(&explicit_snapshot, CompileOptions::default()).unwrap();
+    let explicit = compile_output(&explicit_snapshot).unwrap();
     let explicit_id = explicit.grammar.char_tables[0].lookup_nfd("q").unwrap();
     let explicit_lanes = explicit.grammar.char_tables[0]
         .get(explicit_id)
@@ -6043,7 +6012,7 @@ fn provisional_and_authored_featureless_segments_keep_unspecified_phonological_l
 
     let mut valued_snapshot = snapshot;
     add_explicit_feature_valued_segment(&mut valued_snapshot, "q", &feature_guid);
-    let valued = compile_project_with(&valued_snapshot, CompileOptions::default()).unwrap();
+    let valued = compile_output(&valued_snapshot).unwrap();
     let valued_id = valued.grammar.char_tables[0].lookup_nfd("q").unwrap();
     let valued_lanes = valued.grammar.char_tables[0].get(valued_id).feature_lanes();
     assert_ne!(
@@ -6060,8 +6029,7 @@ fn provisional_letter_finding_names_the_letter_and_has_guidance() {
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "quma")];
     add_front_feature_class_and_rewrite_rule(&mut snapshot);
 
-    let output = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("the inferred segment remains representable");
+    let output = compile_output(&snapshot).expect("the inferred segment remains representable");
     let warning = output
         .warnings
         .iter()
@@ -6102,7 +6070,7 @@ fn phoneme_collision_warning_names_the_other_phoneme() {
         basic_ipa_symbol: None,
     });
 
-    let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let output = compile_output(&snapshot).unwrap();
     let warning = output
         .warnings
         .iter()
@@ -6116,7 +6084,7 @@ fn phoneme_collision_warning_names_the_other_phoneme() {
 #[test]
 fn duplicate_phoneme_and_boundary_representations_load_with_a_warning_and_the_first_wins() {
     let (clean, _) = fixture();
-    let baseline = compile_project_with(&clean, CompileOptions::default()).unwrap();
+    let baseline = compile_output(&clean).unwrap();
 
     let (mut snapshot, _) = fixture();
     snapshot
@@ -6127,8 +6095,8 @@ fn duplicate_phoneme_and_boundary_representations_load_with_a_warning_and_the_fi
         .phonology
         .boundary_markers
         .push(boundary("bd-plus-duplicate", "+"));
-    let output = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("a duplicate representation must not fail the load");
+    let output =
+        compile_output(&snapshot).expect("a duplicate representation must not fail the load");
 
     for code in [
         ImportWarningCode::PhonemeNfdCollision,
@@ -6189,18 +6157,12 @@ fn a_reference_to_a_skipped_boundary_fails_visibly_instead_of_resolving_to_the_f
         marker: "bd-plus-duplicate".to_string(),
     }];
 
-    let strict = compile_project_with(&snapshot, CompileOptions::default());
+    let strict = compile_output(&snapshot);
     assert!(
         strict.is_ok(),
         "a duplicate-caused loss never refuses the load"
     );
-    let output = compile_project_with(
-        &snapshot,
-        CompileOptions {
-            semantic_loss: SemanticLossPolicy::MeasureOnly,
-        },
-    )
-    .unwrap();
+    let output = compile_project(&snapshot, &CompileOptions::measure_only()).unwrap();
     let text = format!("{:?} {:?}", output.issues, output.warnings);
     assert!(text.contains("boundary marker"), "{text}");
     assert!(text.contains("bd-plus-duplicate"), "{text}");
@@ -6234,13 +6196,7 @@ fn a_rule_or_class_naming_a_skipped_phoneme_is_reported_not_resolved_to_the_firs
             phonemes: vec!["ph-k".to_string(), "ph-k-duplicate".to_string()],
         });
 
-    let output = compile_project_with(
-        &snapshot,
-        CompileOptions {
-            semantic_loss: SemanticLossPolicy::MeasureOnly,
-        },
-    )
-    .unwrap();
+    let output = compile_project(&snapshot, &CompileOptions::measure_only()).unwrap();
     let text = format!("{:?}", output.issues);
     assert!(text.contains("phoneme"), "{text}");
     assert!(text.contains("ph-k-duplicate"), "{text}");
@@ -6266,7 +6222,7 @@ fn the_standard_morpheme_boundary_wins_a_shared_spelling_in_either_order() {
         snapshot.phonology.boundary_markers = markers;
         snapshot.phonology.phonemes.push(phoneme("ph-plus", "+"));
 
-        let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        let output = compile_output(&snapshot).unwrap();
         let table = &output.grammar.char_tables[0];
         let owner = table.get(table.lookup_nfd("+").unwrap());
         assert_eq!(owner.xml_id(), SYSTEM, "custom_first={custom_first}");
@@ -6305,7 +6261,7 @@ fn the_built_in_null_and_syllable_boundaries_win_their_spellings_in_either_order
         snapshot.phonology.phonemes.extend(phonemes);
         snapshot.phonology.boundary_markers.extend(markers);
 
-        let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        let output = compile_output(&snapshot).unwrap();
         let table = &output.grammar.char_tables[0];
         for (rep, owner) in [
             (".", "__dot__"),
@@ -6334,13 +6290,8 @@ fn empty_stem_bucket_is_reported_with_a_linguist_warning() {
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "\u{0001}")];
     snapshot.morphology.parser_parameters.active_parser = ActiveParser::Hc;
 
-    let output = compile_project_with(
-        &snapshot,
-        CompileOptions {
-            semantic_loss: SemanticLossPolicy::MeasureOnly,
-        },
-    )
-    .expect("an entry with no loadable allomorph is dropped with a warning");
+    let output = compile_project(&snapshot, &CompileOptions::measure_only())
+        .expect("an entry with no loadable allomorph is dropped with a warning");
     assert!(output
         .warnings
         .iter()
@@ -6356,8 +6307,7 @@ fn empty_affix_form_reaches_a_linguist_warning() {
     let (mut snapshot, _) = fixture();
     snapshot.lexicon.entries[1].allomorphs[0].forms.clear();
 
-    let output = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("an empty affix form is dropped with a warning");
+    let output = compile_output(&snapshot).expect("an empty affix form is dropped with a warning");
     assert!(output
         .warnings
         .iter()
@@ -6383,8 +6333,7 @@ fn pattern_bearing_root_form_is_not_treated_as_an_undeclared_literal() {
         });
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "k[V]t")];
 
-    let out = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("a pattern-bearing root form must still compile");
+    let out = compile_output(&snapshot).expect("a pattern-bearing root form must still compile");
     assert!(out.substrate.ambiguous_uses.is_empty());
     assert!(out.substrate.inferred_segments.is_empty());
     assert!(out.substrate.inferred_boundaries.is_empty());
@@ -6401,7 +6350,7 @@ fn xample_authored_project_infers_a_missing_exemplar_segment_from_a_suffix_form(
     snapshot.project.exemplar_characters.push("q".to_string());
     snapshot.lexicon.entries[1].allomorphs[0].forms = vec![ws("sen", "qta")];
 
-    let out = compile_project_with(&snapshot, CompileOptions::default()).expect("lossless compile");
+    let out = compile_output(&snapshot).expect("lossless compile");
     assert_eq!(out.substrate.inferred_segments.len(), 1);
     assert_eq!(out.substrate.inferred_segments[0].representation, "q");
     assert!(out.grammar.char_tables[0].lookup_nfd("q").is_some());
@@ -6429,8 +6378,7 @@ fn bracket_pattern_affix_form_publishes_no_literal_text() {
     snapshot.morphology.parser_parameters.active_parser = ActiveParser::XAmple;
     snapshot.lexicon.entries[1].allomorphs[0].forms = vec![ws("sen", "[X]")];
 
-    let out =
-        compile_project_with(&snapshot, CompileOptions::default()).expect("must still compile");
+    let out = compile_output(&snapshot).expect("must still compile");
     assert!(
         !out.issues
             .iter()
@@ -6489,7 +6437,7 @@ fn provisional_diacritic_mid_word_keeps_the_whole_grapheme() {
     let (mut snapshot, _) = fixture();
     snapshot.phonology.phonemes.push(phoneme("ph-b", "b"));
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "sáb")];
-    let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let output = compile_output(&snapshot).unwrap();
     assert_eq!(output.grammar.entries[0].allomorphs.len(), 1);
     assert_eq!(output.substrate.inferred_segments.len(), 1);
     assert_eq!(
@@ -6508,7 +6456,7 @@ fn provisional_diacritic_word_final_keeps_the_whole_grapheme() {
     let (mut snapshot, _) = fixture();
     snapshot.phonology.phonemes.push(phoneme("ph-b", "b"));
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "sá")];
-    let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let output = compile_output(&snapshot).unwrap();
     assert_eq!(output.grammar.entries[0].allomorphs.len(), 1);
     assert_eq!(output.substrate.inferred_segments.len(), 1);
     assert_eq!(
@@ -6528,7 +6476,7 @@ fn provisional_diacritic_word_final_is_enabled_for_hc_projects() {
     snapshot.morphology.parser_parameters.active_parser = ActiveParser::Hc;
     snapshot.phonology.phonemes.push(phoneme("ph-b", "b"));
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "sá")];
-    let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let output = compile_output(&snapshot).unwrap();
     assert_eq!(output.grammar.entries[0].allomorphs.len(), 1);
     assert_eq!(output.substrate.inferred_segments.len(), 1);
     assert_eq!(
@@ -6560,7 +6508,7 @@ fn environment_only_undeclared_exemplar_is_completed_from_usage() {
         .environments
         .push("env-q".to_string());
 
-    let out = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let out = compile_output(&snapshot).expect("must compile");
     assert_eq!(
         out.substrate.inferred_segments.len(),
         1,
@@ -6576,7 +6524,7 @@ fn environment_only_undeclared_exemplar_is_completed_from_usage() {
     snapshot.lexicon.entries[1].allomorphs[0]
         .environments
         .clear();
-    let control = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let control = compile_output(&snapshot).unwrap();
     let unconstrained = parse_word_of(control.grammar, 1_000_000, "kumata");
     assert!(
         !unconstrained.analyses.is_empty(),
@@ -6594,7 +6542,7 @@ fn unsupported_provenance_never_claims_clean_conversion() {
         let (mut snapshot, _) = fixture();
         snapshot.conversion_provenance.schema_version = version;
         snapshot.conversion_provenance.source_inventory_status = status;
-        let error = compile_project_with(&snapshot, CompileOptions::default())
+        let error = compile_output(&snapshot)
             .expect_err("invalid provenance must refuse production conversion");
         let GrammarError::Conversion(error) = error else {
             panic!("expected conversion refusal")
@@ -6603,13 +6551,8 @@ fn unsupported_provenance_never_claims_clean_conversion() {
             .issues
             .iter()
             .any(|issue| issue.fatal && issue.code == super::issues::SOURCE_PROVENANCE_UNKNOWN));
-        let measured = compile_project_with(
-            &snapshot,
-            CompileOptions {
-                semantic_loss: SemanticLossPolicy::MeasureOnly,
-            },
-        )
-        .expect("measurement remains explicit");
+        let measured = compile_project(&snapshot, &CompileOptions::measure_only())
+            .expect("measurement remains explicit");
         assert!(measured
             .issues
             .iter()
@@ -6628,7 +6571,7 @@ fn unreferenced_invalid_environment_does_not_refuse_production() {
             name: String::new(),
             representation: "invalid".into(),
         });
-    let out = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let out = compile_output(&snapshot).unwrap();
     assert!(!out
         .issues
         .iter()
@@ -6655,7 +6598,7 @@ fn unreachable_affix_environment_is_nonfatal_and_root_positions_are_not_inferred
         *slots = vec!["slot-never-templated".into()];
     }
     snapshot.lexicon.entries.push(orphan);
-    let out = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let out = compile_output(&snapshot).unwrap();
     assert!(out
         .issues
         .iter()
@@ -6675,7 +6618,7 @@ fn unreachable_affix_environment_is_nonfatal_and_root_positions_are_not_inferred
     snapshot.lexicon.entries[0].allomorphs[0]
         .positions
         .push("unused-position".into());
-    let out = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let out = compile_output(&snapshot).unwrap();
     assert!(
         out.substrate.inferred_segments.is_empty(),
         "root positions are not an execution input"
@@ -6698,7 +6641,7 @@ fn discarded_affix_environment_does_not_refuse_a_surviving_sibling() {
     discarded.forms = vec![ws("sen", "qa")];
     discarded.environments = vec!["discarded-env".into()];
     snapshot.lexicon.entries[1].allomorphs.push(discarded);
-    let out = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let out = compile_output(&snapshot).unwrap();
     assert!(out
         .issues
         .iter()
@@ -6734,13 +6677,7 @@ fn discarded_affix_environment_does_not_refuse_a_surviving_sibling() {
         "valid sibling must remain executable"
     );
     snapshot.lexicon.entries[1].allomorphs[1].forms = vec![ws("sen", "q\u{0001}a")];
-    let refused = compile_project_with(
-        &snapshot,
-        CompileOptions {
-            semantic_loss: SemanticLossPolicy::MeasureOnly,
-        },
-    )
-    .unwrap();
+    let refused = compile_project(&snapshot, &CompileOptions::measure_only()).unwrap();
     assert!(refused
         .issues
         .iter()
@@ -6763,12 +6700,12 @@ fn imported_validated_and_compiled_fixture_warnings_have_reportable_subjects() {
     let (snapshot, imported) = pg_fwdata::import_file(&path).expect("fixture imports");
     let mut inputs = imported.warnings;
     inputs.extend(pg_snapshot::validate::validate(&snapshot));
-    let output = super::compile_project_with_options_and_import_warnings(
+    let output = compile_project(
         &snapshot,
-        CompileOptions {
-            semantic_loss: SemanticLossPolicy::MeasureOnly,
+        &CompileOptions {
+            import_warnings: inputs,
+            ..CompileOptions::measure_only()
         },
-        inputs,
     )
     .expect("fixture compiles permissively");
     assert!(
@@ -7020,7 +6957,7 @@ fn prerelease_missing_template_slots_have_owner_fields_and_unavailable_targets()
             "../../../../../docs/formats/examples/trace-details-v2-sample.snapshot.json"
         ))
         .unwrap();
-        let baseline = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        let baseline = compile_output(&snapshot).unwrap();
         let missing = "11111111-1111-1111-1111-111111111111";
         let template = &mut snapshot.morphology.parts_of_speech[0].affix_templates[0];
         let owner_guid = template.guid.clone();
@@ -7029,7 +6966,7 @@ fn prerelease_missing_template_slots_have_owner_fields_and_unavailable_targets()
         } else {
             template.suffix_slots.push(missing.into());
         }
-        let mut output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+        let mut output = compile_output(&snapshot).unwrap();
         // the dangling slot is the one difference: the recorder rejected it, and the grammar says so
         assert!(output
             .grammar
@@ -7105,7 +7042,7 @@ fn prerelease_missing_template_slot_in_both_fields_keeps_distinct_facts() {
     let missing = "11111111-1111-1111-1111-111111111111";
     template.prefix_slots.push(missing.into());
     template.suffix_slots.push(missing.into());
-    let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let output = compile_output(&snapshot).unwrap();
     let warnings: Vec<_> = output
         .warnings
         .iter()
@@ -7180,7 +7117,7 @@ fn duplicate_variant_inflection_types_keep_unique_output_keys() {
             variant_entry_types: vec!["infl-plural".to_string(), "infl-plural".to_string()],
         }],
     });
-    let output = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let output = compile_output(&snapshot).expect("must compile");
 
     assert_output_keys_unique(&output);
     assert_eq!(
@@ -7207,7 +7144,7 @@ fn repeated_variant_component_keeps_unique_output_keys() {
             variant_entry_types: Vec::new(),
         }],
     });
-    let output = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let output = compile_output(&snapshot).expect("must compile");
 
     assert_output_keys_unique(&output);
     assert_eq!(
@@ -7289,9 +7226,9 @@ fn compound_non_head_required(grammar: &crate::model::Grammar) -> pg_featstruct:
 fn a_member_that_states_features_carries_them_into_the_required_structure() {
     let (stated, _) = rule_stating_member_number(true);
     let (silent, _) = rule_stating_member_number(false);
-    let (grammar_stated, warnings) = compile_project(&stated).expect("compiles");
+    let (grammar_stated, warnings) = compile_grammar(&stated).expect("compiles");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
-    let (grammar_silent, _) = compile_project(&silent).expect("compiles");
+    let (grammar_silent, _) = compile_grammar(&silent).expect("compiles");
     assert_ne!(
         compound_non_head_required(&grammar_stated),
         compound_non_head_required(&grammar_silent),
@@ -7359,8 +7296,8 @@ fn stated_member_features_on_a_head_or_an_exocentric_rule_are_ignored_with_a_war
         }
         s
     };
-    let (grammar, warnings) = compile_project(&make_head(&stated)).expect("compiles");
-    let (baseline, quiet) = compile_project(&make_head(&silent)).expect("compiles");
+    let (grammar, warnings) = compile_grammar(&make_head(&stated)).expect("compiles");
+    let (baseline, quiet) = compile_grammar(&make_head(&silent)).expect("compiles");
     assert!(quiet.is_empty(), "{quiet:?}");
     let named: Vec<_> = warnings
         .iter()
@@ -7394,7 +7331,7 @@ fn stated_member_features_on_a_head_or_an_exocentric_rule_are_ignored_with_a_war
         };
         s
     };
-    let (exo_grammar, warnings) = compile_project(&exo(&stated)).expect("compiles");
+    let (exo_grammar, warnings) = compile_grammar(&exo(&stated)).expect("compiles");
     let named: Vec<_> = warnings
         .iter()
         .filter(|w| w.code == "grammar.compound-rule.side-features-ignored")
@@ -7405,7 +7342,7 @@ fn stated_member_features_on_a_head_or_an_exocentric_rule_are_ignored_with_a_war
         "{}",
         named[0].message
     );
-    let (exo_baseline, quiet) = compile_project(&exo(&silent)).expect("compiles");
+    let (exo_baseline, quiet) = compile_grammar(&exo(&silent)).expect("compiles");
     assert!(quiet.is_empty(), "{quiet:?}");
     assert_eq!(
         format!("{:?}", exo_grammar.mrules),
@@ -7434,7 +7371,7 @@ fn same_named_compound_rules_have_distinct_output_keys() {
         .morphology
         .compound_rules
         .push(endocentric_rule("cr-two", "Same"));
-    let output = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let output = compile_output(&snapshot).expect("must compile");
 
     assert_output_keys_unique(&output);
     assert_eq!(compound_keys_for(&output, "cr-one").len(), 1);
@@ -7449,8 +7386,7 @@ fn renaming_a_compound_rule_keeps_its_output_key() {
             .morphology
             .compound_rules
             .push(endocentric_rule("cr-stable", name));
-        let output =
-            compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+        let output = compile_output(&snapshot).expect("must compile");
         let keys = compound_keys_for(&output, "cr-stable");
         assert_eq!(keys.len(), 1, "one output for the rule under {name}");
         keys[0].clone()
@@ -7487,7 +7423,7 @@ fn allomorph_conditioning_flags() {
             .expect("the allomorph must have a compiled output")
     };
 
-    let plain = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let plain = compile_output(&snapshot).expect("must compile");
     let plain_suffix = allomorph_output(&plain, "allo-suffix");
     let plain_flags = plain_suffix
         .conditioning
@@ -7524,8 +7460,7 @@ fn allomorph_conditioning_flags() {
         .expect("allo-suffix")
         .environments
         .push("env-after-t".into());
-    let conditioned =
-        compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let conditioned = compile_output(&snapshot).expect("must compile");
     let flags = allomorph_output(&conditioned, "allo-suffix")
         .conditioning
         .expect("conditioning");
@@ -7587,7 +7522,7 @@ fn gated_allomorph_has_morph_gate_and_a_canonical_gate_signature() {
         .allomorphs
         .push(gated("allo-gate-other", "class-b"));
 
-    let output = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let output = compile_output(&snapshot).expect("must compile");
     let gated_flags = allomorph_output_for(&output, "allo-suffix")
         .conditioning
         .expect("conditioning");
@@ -7657,7 +7592,7 @@ fn template_slot_surface_ordinals_count_outward_from_the_stem() {
         });
     }
 
-    let output = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let output = compile_output(&snapshot).expect("must compile");
     let mut surface_by_slot = BTreeMap::new();
     for decision in &output.load_decisions {
         let Some(value) = &decision.effective_value_json else {
@@ -7910,7 +7845,7 @@ fn cooccurrence_refusal_on_a_multi_copy_affix_primary_is_fatal_while_any_copy_su
             "allo-multi",
             &["allo-does-not-exist"],
         ));
-        compile_project_with(&snapshot, CompileOptions::default())
+        compile_output(&snapshot)
     };
     let err = build(&["slot-never-templated", "slot-pl"])
         .expect_err("a surviving second copy must still make the refusal fatal");
@@ -8077,8 +8012,8 @@ fn adhoc_morpheme_refusal_on_a_variant_stem_primary_is_fatal() {
         &f.stem_msa,
         &["msa-does-not-exist"],
     ));
-    let err = compile_project_with(&snapshot, CompileOptions::default())
-        .expect_err("an unresolved 'others' on a stem primary refuses");
+    let err =
+        compile_output(&snapshot).expect_err("an unresolved 'others' on a stem primary refuses");
     assert!(err
         .issues()
         .iter()
@@ -8177,7 +8112,7 @@ fn adhoc_allomorph_prohibition_on_a_circumfix_covers_every_pairing_under_the_lex
         adhoc_allomorph("coocc-half", "allo-circ-prefix", &["allo-stem"]),
     ]);
 
-    let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     let pairings = circumfix_rule_allomorphs(&grammar);
     assert_eq!(pairings.len(), 2, "two prefix halves x one suffix half");
     let stem = &grammar.entries[0].allomorphs[0];
@@ -8229,7 +8164,7 @@ fn adhoc_allomorph_prohibition_naming_a_circumfix_half_in_others_warns_and_emits
     ));
 
     let (grammar, warnings) =
-        compile_project(&snapshot).expect("a half-named prohibition must not refuse the grammar");
+        compile_grammar(&snapshot).expect("a half-named prohibition must not refuse the grammar");
     let stem = &grammar.entries[0].allomorphs[0];
     assert!(stem.co_occurrence.is_empty(), "no rule is emitted");
     assert!(
@@ -8297,7 +8232,7 @@ fn only_affix_allomorphs(grammar: &crate::model::Grammar) -> Vec<&crate::model::
 #[test]
 fn suffix_reduplication_pattern_loads_as_a_process_allomorph() {
     let snapshot = reduplication_snapshot("[C^1][V^1]", Some("/ [C^1][V^1] _"));
-    let output = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let output = compile_output(&snapshot).expect("must compile");
     assert!(output.warnings.is_empty(), "{:?}", output.warnings);
     let allomorphs = only_affix_allomorphs(&output.grammar);
     assert_eq!(allomorphs.len(), 1);
@@ -8327,7 +8262,7 @@ fn suffix_reduplication_pattern_loads_as_a_process_allomorph() {
 fn prefix_reduplication_pattern_loads_as_a_process_allomorph() {
     let mut snapshot = reduplication_snapshot("[C^1][V^1]", Some("/ _ [C^1][V^1]"));
     snapshot.lexicon.entries[1].allomorphs[0].morph_type = MorphType::Prefix;
-    let output = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let output = compile_output(&snapshot).expect("must compile");
     let allomorphs = only_affix_allomorphs(&output.grammar);
     assert_eq!(allomorphs.len(), 1);
     let allomorph = allomorphs[0];
@@ -8351,7 +8286,7 @@ fn prefix_reduplication_pattern_loads_as_a_process_allomorph() {
 fn stem_copy_form_loads_without_an_environment() {
     let mut snapshot = reduplication_snapshot("ta[...]", None);
     snapshot.lexicon.entries[1].allomorphs[0].morph_type = MorphType::Prefix;
-    let output = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let output = compile_output(&snapshot).expect("must compile");
     assert!(output.warnings.is_empty(), "{:?}", output.warnings);
     let allomorphs = only_affix_allomorphs(&output.grammar);
     assert_eq!(allomorphs.len(), 1);
@@ -8399,7 +8334,7 @@ fn unmatched_reduplication_index_drops_the_copy_and_warns() {
 #[test]
 fn non_digit_class_index_is_invalid_for_a_literal_form_environment() {
     let snapshot = reduplication_snapshot("ta", Some("/ [C^x] _"));
-    let output = compile_project_with(&snapshot, CompileOptions::default()).expect("compiles");
+    let output = compile_output(&snapshot).expect("compiles");
     let resolution = output
         .environment_resolutions
         .iter()
@@ -8426,7 +8361,7 @@ fn form_token_without_an_index_is_skipped_with_a_warning() {
 #[test]
 fn class_index_must_be_digits() {
     let snapshot = reduplication_snapshot("[C^1]", Some("/ [C^x] _"));
-    let output = compile_project_with(&snapshot, CompileOptions::default()).expect("compiles");
+    let output = compile_output(&snapshot).expect("compiles");
     let resolution = output
         .environment_resolutions
         .iter()
@@ -8488,9 +8423,7 @@ fn a_snapshot_that_sets_a_before_compounding_option_is_refused_for_either_rule_s
                 .parser_parameters
                 .compound_rule_before_compounding
                 .push(before_compounding_entry("cr-opt", inflect, derive));
-            let text = compile_project_with(&snapshot, CompileOptions::default())
-                .expect_err("refused")
-                .to_string();
+            let text = compile_output(&snapshot).expect_err("refused").to_string();
             assert!(text.contains("Opt") && text.contains(own), "{text}");
             assert!(!text.contains(other), "{text}");
             assert!(
@@ -8604,7 +8537,7 @@ fn abstract_main_with_variant() -> (Snapshot, Fixture) {
 fn variant_of_abstract_only_main_entry_selects_the_main_msa_and_builds_the_variant() {
     let (snapshot, f) = abstract_main_with_variant();
     // The full recorder (what `explain` uses) must not violate represented ⊆ selected.
-    let output = compile_project_with(&snapshot, CompileOptions::default())
+    let output = compile_output(&snapshot)
         .expect("full recorder must compile a variant of an abstract-only main entry");
     let grammar = &output.grammar;
     let variant = grammar
@@ -8627,12 +8560,8 @@ fn variant_of_abstract_only_main_entry_selects_the_main_msa_and_builds_the_varia
         "the abstract-only main entry builds no stem of its own"
     );
     // The lean recorder (what `parse` uses) builds the same grammar.
-    let lean = super::compile_project_grammar_only_with_import_warnings(
-        &snapshot,
-        CompileOptions::default(),
-        std::iter::empty(),
-    )
-    .expect("lean recorder compiles");
+    let lean = compile_project(&snapshot, &CompileOptions::grammar_only(Vec::new()))
+        .expect("lean recorder compiles");
     assert_eq!(lean.grammar.entries.len(), grammar.entries.len());
 }
 
@@ -8644,7 +8573,7 @@ fn recorder_invariant_failure_is_a_grammar_error_naming_the_entry() {
     recorder.authored(key.clone());
     recorder.considered(key.clone());
     recorder.represented(key);
-    let error = super::check_recorder_invariants(&snapshot, &recorder)
+    let error = check_recorder_invariants(&snapshot, &recorder)
         .expect_err("represented-but-not-selected must be an error, not a panic");
     let text = error.to_string();
     assert!(

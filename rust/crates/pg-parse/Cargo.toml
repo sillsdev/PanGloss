@@ -28,7 +28,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-pg-grammar.workspace = true
+pg-grammar = { workspace = true, features = ["test-support"] }
 pg-conformance-fixtures.workspace = true
 # `tests/xample_migration_differential_gate.rs`.
 pg-xample-oracle.workspace = true

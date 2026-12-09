@@ -16,6 +16,8 @@ use crate::model::{
     SourceMorphPlacement, StratumId,
 };
 
+use super::acc::Acc;
+use super::ctx::Ctx;
 use super::environment;
 use super::gates::{
     AllomorphGateEffect as Effect, AllomorphGateKind as Kind, AllomorphGateOutcome,
@@ -23,7 +25,7 @@ use super::gates::{
 use super::inventory::LineageTarget;
 use super::reduplication;
 use super::roles;
-use super::{Acc, Ctx};
+use super::snapshot_text::{default_ws_form, entry_headword, format_form, source_form_text};
 
 /// Which concatenative shape an affix morph type implies; `None` for a type this compiler does not build a rule for (circumfix, bare clitic/particle, phrase-shaped).
 #[derive(Copy, Clone)]
@@ -423,9 +425,7 @@ pub(crate) fn build_affix_rule(
                         .allomorphs
                         .iter()
                         .find(|a| a.guid == *guid)
-                        .and_then(|a| {
-                            super::source_form_text(a, ctx.default_vernacular_ws.as_deref())
-                        })
+                        .and_then(|a| source_form_text(a, ctx.default_vernacular_ws.as_deref()))
                 })
                 .collect(),
             form_guids: source_guids.into_iter().map(Some).collect(),
@@ -561,7 +561,7 @@ fn build_circumfix_allomorphs(
     }
 
     if prefixes.is_empty() || suffixes.is_empty() {
-        let entry_name = super::entry_headword(entry, ctx.default_vernacular_ws.as_deref())
+        let entry_name = entry_headword(entry, ctx.default_vernacular_ws.as_deref())
             .unwrap_or_else(|| {
                 crate::grammar_health::import_catalog::fieldworks_missing_name_fallback(
                     pg_snapshot::FwClass::LexEntry,
@@ -600,9 +600,8 @@ fn build_circumfix_allomorphs(
 
     let mut out = Vec::new();
     for prefix in &prefixes {
-        let prefix_form = super::format_form(
-            super::default_ws_form(&prefix.forms, ctx.default_vernacular_ws.as_deref())
-                .unwrap_or(""),
+        let prefix_form = format_form(
+            default_ws_form(&prefix.forms, ctx.default_vernacular_ws.as_deref()).unwrap_or(""),
         );
         // HCLoader.cs:1055-1069: only the prefix half's classes, and only under an inflectional MSA.
         let (prefix_infl_mpr, mut prefix_outcomes) =
@@ -621,9 +620,8 @@ fn build_circumfix_allomorphs(
             ctx.synthesized(expansion.clone());
             ctx.considered(expansion.clone());
             ctx.selected(expansion.clone());
-            let suffix_form = super::format_form(
-                super::default_ws_form(&suffix.forms, ctx.default_vernacular_ws.as_deref())
-                    .unwrap_or(""),
+            let suffix_form = format_form(
+                default_ws_form(&suffix.forms, ctx.default_vernacular_ws.as_deref()).unwrap_or(""),
             );
             let lead = match insert_segments(&format!("{prefix_form}+"), ctx) {
                 Ok(a) => a,
@@ -890,7 +888,7 @@ pub(crate) fn collect_text_uses(snapshot: &Snapshot, recorder: &mut SelectionRec
 }
 
 fn literal_form(allo: &Allomorph, preferred_ws: Option<&str>) -> String {
-    super::format_form(super::default_ws_form(&allo.forms, preferred_ws).unwrap_or(""))
+    format_form(default_ws_form(&allo.forms, preferred_ws).unwrap_or(""))
 }
 
 /// Checks the selected affix form and reports why a selected allomorph cannot become a rule form.
@@ -1188,7 +1186,7 @@ fn build_affix_allomorphs_for(
         .collect();
 
     // C# reads the form as written (HCLoader.cs:1493), not through `FormatForm`.
-    let raw_form = super::default_ws_form(&allo.forms, ctx.default_vernacular_ws.as_deref())
+    let raw_form = default_ws_form(&allo.forms, ctx.default_vernacular_ws.as_deref())
         .unwrap_or("")
         .trim();
     let bracket_form = !matches!(shape, Shape::Infix) && reduplication::is_bracket_form(raw_form);

@@ -7,7 +7,7 @@ use pg_snapshot::{FeatureStructure, FeatureSystem, FeatureValueKind, LexEntry, P
 
 use super::text::{esc, xml_id};
 use super::Exporter;
-use crate::compile::best_ws;
+use crate::compile::snapshot_text::best_ws;
 
 #[derive(Default)]
 pub(super) struct FeatureIds {

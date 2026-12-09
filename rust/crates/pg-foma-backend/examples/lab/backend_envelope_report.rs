@@ -1,5 +1,7 @@
 //! Each `EmissionStrategy`'s capability verdict per grammar path, with the typed diagnostics behind a refusal; takes arbitrary paths where `conf_matrix` walks discovered fixtures. Envelope only -- compiles no artifact, so it cannot say a build would succeed.
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use std::path::Path;
 
 use pg_foma::grammar_semantics::GrammarSemantics;
@@ -17,14 +19,14 @@ fn load(path: &str) -> Result<Grammar, String> {
             let json = std::fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?;
             let snapshot = pg_snapshot::Snapshot::from_json(&json)
                 .map_err(|e| format!("parse snapshot {path}: {e}"))?;
-            pg_grammar::compile_project(&snapshot)
+            compile_grammar(&snapshot)
                 .map(|(g, _)| g)
                 .map_err(|e| format!("compile {path}: {e:?}"))
         }
         "fwdata" => {
             let (snapshot, _) = pg_fwdata::import_file(Path::new(path))
                 .map_err(|e| format!("import {path}: {e}"))?;
-            pg_grammar::compile_project(&snapshot)
+            compile_grammar(&snapshot)
                 .map(|(g, _)| g)
                 .map_err(|e| format!("compile {path}: {e:?}"))
         }

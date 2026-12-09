@@ -2,6 +2,7 @@ use super::{
     assert_lookup_result, filter_pass_xml, nodes_of_type, parse_identity_multiset,
     trace_details_for, trace_details_for_grammar, FAMILY_XML,
 };
+use pg_grammar::compile::test_support::compile_grammar;
 use serde_json::json;
 
 #[test]
@@ -165,7 +166,7 @@ fn prerelease_suffix_environment_source_reaches_failure_trace_for_snapshot_guid(
     let form_guid = suffix.guid.clone();
     suffix.environments.push(env_guid.into());
 
-    let (grammar, _) = pg_grammar::compile_project(&snapshot).unwrap();
+    let (grammar, _) = compile_grammar(&snapshot).unwrap();
     let grammar = std::sync::Arc::new(grammar);
     let details = trace_details_for_grammar(&grammar, "kumata", &pg_parse::ParseOptions::default());
     let mut failed = Vec::new();
@@ -219,7 +220,7 @@ fn prerelease_circumfix_environment_conjunction_has_no_single_source() {
     entry["allomorphs"] = serde_json::json!([prefix, suffix]);
 
     let snapshot: pg_snapshot::Snapshot = serde_json::from_value(snapshot).unwrap();
-    let (grammar, _) = pg_grammar::compile_project(&snapshot).unwrap();
+    let (grammar, _) = compile_grammar(&snapshot).unwrap();
     let grammar = std::sync::Arc::new(grammar);
     let details =
         trace_details_for_grammar(&grammar, "kakumata", &pg_parse::ParseOptions::default());
@@ -270,7 +271,7 @@ fn prerelease_blank_snapshot_environment_guid_keeps_text_without_authored_identi
                 &mut snapshot.lexicon.entries[0].allomorphs[0]
             };
             form.environments.push(guid.into());
-            let (grammar, _) = pg_grammar::compile_project(&snapshot).unwrap();
+            let (grammar, _) = compile_grammar(&snapshot).unwrap();
             let grammar = std::sync::Arc::new(grammar);
             let details =
                 trace_details_for_grammar(&grammar, "kumata", &pg_parse::ParseOptions::default());

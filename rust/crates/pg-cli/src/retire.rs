@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::sync::Arc;
 
+use pg_grammar::compile::CompileOptions;
 use pg_grammar::model::Grammar;
 use pg_parse::{project_parse_analysis_with_morphemes, ParseMorph};
 use serde::Serialize;
@@ -309,12 +310,9 @@ pub(crate) fn load_without(
     if ext_json {
         warnings = Vec::new();
     }
-    let output = pg_grammar::compile_project_grammar_only_with_import_warnings(
-        &snapshot,
-        Default::default(),
-        warnings.clone(),
-    )
-    .map_err(|e| format!("compile {path} without the {flag} ids: {e}"))?;
+    let output =
+        pg_grammar::compile_project(&snapshot, &CompileOptions::grammar_only(warnings.clone()))
+            .map_err(|e| format!("compile {path} without the {flag} ids: {e}"))?;
     Ok((Arc::new(output.grammar), warnings))
 }
 
@@ -347,19 +345,12 @@ fn load_retired(
         warnings = Vec::new();
     }
     let after = without_lexicon(&snapshot);
-    let baseline = pg_grammar::compile_project_grammar_only_with_import_warnings(
-        &unmodified,
-        Default::default(),
-        warnings.clone(),
-    )
-    .map_err(|e| format!("compile {path}: {e}"))?
-    .grammar;
-    let output = pg_grammar::compile_project_grammar_only_with_import_warnings(
-        &snapshot,
-        Default::default(),
-        warnings,
-    )
-    .map_err(|e| format!("compile {path} without the retired ids: {e}"))?;
+    let baseline =
+        pg_grammar::compile_project(&unmodified, &CompileOptions::grammar_only(warnings.clone()))
+            .map_err(|e| format!("compile {path}: {e}"))?
+            .grammar;
+    let output = pg_grammar::compile_project(&snapshot, &CompileOptions::grammar_only(warnings))
+        .map_err(|e| format!("compile {path} without the retired ids: {e}"))?;
     let reparse_all =
         allomorph || rest_of_grammar_changed(&before, &after, &baseline, &output.grammar);
     Ok((output.grammar, reparse_all, form_owner))

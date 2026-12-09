@@ -1,9 +1,11 @@
 #![allow(clippy::print_stderr, clippy::disallowed_methods)]
-//! Compiles the real Sena 3 / Amharic FieldWorks projects through `compile_project_with`, unlike `real_projects.rs` which only imports.
+//! Compiles the real Sena 3 / Amharic FieldWorks projects through `compile_project`, unlike `real_projects.rs` which only imports.
+
+use pg_grammar::compile::test_support::compile_output;
 
 use std::path::PathBuf;
 
-use pg_grammar::compile::{CompileOptions, SemanticLossPolicy};
+use pg_grammar::compile::CompileOptions;
 
 fn project_fwdata(project_dir_name: &str) -> Option<PathBuf> {
     let base = std::env::var("PANGLOSS_FW_PROJECTS_DIR")
@@ -24,13 +26,8 @@ fn compile_and_report(project_dir_name: &str, max_ambiguous: usize, max_unresolv
         return;
     };
     let (snap, _report) = pg_fwdata::import_file(&path).expect("must import");
-    let out = pg_grammar::compile_project_with(
-        &snap,
-        CompileOptions {
-            semantic_loss: SemanticLossPolicy::MeasureOnly,
-        },
-    )
-    .expect("MeasureOnly never refuses");
+    let out = pg_grammar::compile_project(&snap, &CompileOptions::measure_only())
+        .expect("MeasureOnly never refuses");
 
     eprintln!(
         "{project_dir_name}: inferred_segments={} inferred_boundaries={} unresolved_uses={} \
@@ -111,7 +108,7 @@ fn compile_and_report(project_dir_name: &str, max_ambiguous: usize, max_unresolv
             .inferred_segments
             .iter()
             .any(|segment| segment.representation == "~"));
-        let production = pg_grammar::compile_project_with(&snap, CompileOptions::default()).expect(
+        let production = compile_output(&snap).expect(
             "FieldWorks ignores invalid environment expressions without refusing the language",
         );
         assert!(production.issues.iter().all(|issue| !issue.fatal));
@@ -171,12 +168,12 @@ fn compile_and_report(project_dir_name: &str, max_ambiguous: usize, max_unresolv
 }
 
 #[test]
-fn sena3_compiles_through_compile_project_with() {
+fn sena3_compiles_through_compile_project() {
     // Ratchet baseline (post substrate-probe/builder segmenter-agreement fix): 9 of the previous 18 were false positives from `substrate::complete`'s probe skipping Boundary-kind matches a real builder accepts (see `substrate`'s module doc); the remaining 9 ambiguous are `:` (LDML's separate "punctuation" exemplar type, never the main set) and `_` (not in any LDML exemplar type), 0 unresolved.
     compile_and_report("Sena 3", 9, 0);
 }
 
 #[test]
-fn amharic_compiles_through_compile_project_with() {
+fn amharic_compiles_through_compile_project() {
     compile_and_report("Amharic", 0, 0);
 }

@@ -1,5 +1,7 @@
 //! End-to-end Rust conformance for FieldWorks `<HC><MergeMSAs>` from project import through parse identity.
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -167,7 +169,7 @@ fn observe(setting: MergeSetting) -> RunExpectation {
         "{} MergeMSAs value must be applied before import",
         setting.name()
     );
-    let (grammar, _warnings) = pg_grammar::compile_project(&snapshot)
+    let (grammar, _warnings) = compile_grammar(&snapshot)
         .unwrap_or_else(|e| panic!("{} compile failed: {e}", setting.name()));
     let grammar = std::sync::Arc::new(grammar);
     let morpher = Morpher::new(grammar.clone(), usize::MAX);

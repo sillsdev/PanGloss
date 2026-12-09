@@ -11,10 +11,10 @@ name = "all"
 path = "tests/harnesses/all.rs"
 
 [features]
-# `compile::test_support::assert_grammars_equal` is a field-for-field `Grammar` comparison with no
-# construction authority, unlike pg-foma's `candidate_filter::test_support` (which can build a
-# filter that deletes candidates) -- still feature-gated so no production build carries test-only
-# comparison code, following the same self-dev-dependency pattern.
+# `compile::test_support` holds `assert_grammars_equal`, a field-for-field `Grammar` comparison, and the
+# `compile_grammar` / `compile_output` helpers tests use; none has construction authority, unlike pg-foma's
+# `candidate_filter::test_support` (which can build a filter that deletes candidates). Feature-gated so no
+# production build carries test-only code.
 test-support = []
 
 [dependencies]
@@ -33,8 +33,8 @@ serde_json.workspace = true
 
 [dev-dependencies]
 pg-conformance-fixtures.workspace = true
-# Enables this crate's own `test-support` feature for its test targets without offering it to any
-# other crate -- same pattern as pg-foma's own self dev-dependency (see that crate's Cargo.toml).
+# Enables this crate's own `test-support` feature for its test targets; other crates enable it on their
+# own dev-dependency, so no production build carries it.
 pg-grammar = { path = ".", features = ["test-support"] }
 # tests/conversion_inventory_gate.rs: measures the FieldWorks conversion-loss delta end to end
 # (import through compile). No cycle: pg-fwdata depends only on pg-snapshot, never on pg-grammar.

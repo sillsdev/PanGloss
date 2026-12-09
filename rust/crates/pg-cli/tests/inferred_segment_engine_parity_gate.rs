@@ -1,7 +1,7 @@
 //! Checks provisional segment parser parity, typed FST refusal, CLI diagnostics and completion status.
 
-use pg_grammar::compile::CompileOptions;
-use pg_grammar::compile_project_with;
+use pg_grammar::compile::test_support::compile_output;
+
 use pg_snapshot::feature::{
     ClosedFeature, FeatureStructure, FeatureValue, FeatureValueKind, FeatureValueSymbol,
 };
@@ -258,7 +258,7 @@ fn base_snapshot() -> Snapshot {
 }
 
 fn compile(snapshot: &Snapshot) -> pg_grammar::model::Grammar {
-    compile_project_with(snapshot, CompileOptions::default())
+    compile_output(snapshot)
         .expect("fixture must compile")
         .grammar
 }
@@ -434,7 +434,7 @@ fn cli_reports_successful_inference_without_polluting_parse_stdout() {
             allomorph.environments.clear();
         }
     }
-    let inferred = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let inferred = compile_output(&snapshot).unwrap();
     assert_eq!(inferred.substrate.inferred_segments.len(), 1);
     let directory = crate::scratch_support::dir("pangloss-inference");
     let path = directory.join("grammar.json");
@@ -481,7 +481,7 @@ fn cli_reports_provisional_boundary_info_without_polluting_parse_stdout() {
         }
     }
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "ku\u{00a0}ma")];
-    let inferred = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let inferred = compile_output(&snapshot).unwrap();
     assert_eq!(inferred.warnings.len(), 1, "{:?}", inferred.warnings);
     let finding = &inferred.warnings[0];
     let code =

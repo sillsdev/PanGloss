@@ -1,5 +1,7 @@
 //! Why-not reports on the snapshot (.fwdata) route carry the FieldWorks targets an author can edit: MoForm, environment and prohibition guids, the environment text and every member morph.
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use pg_grammar_model::model::Grammar;
 use pg_parse::why_not::{
     expand_guid, why_not, Candidate, ExpectedMorph, FailureKind, FirstFailure, GuidRef,
@@ -15,7 +17,7 @@ fn grammar() -> Grammar {
     let path = dir.path().join("project.fwdata");
     std::fs::write(&path, PROJECT).unwrap();
     let (snapshot, _report) = pg_fwdata::import_file(&path).unwrap();
-    pg_grammar::compile_project(&snapshot).unwrap().0
+    compile_grammar(&snapshot).unwrap().0
 }
 
 fn key_of_msa(g: &Grammar, msa: &str) -> String {

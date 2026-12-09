@@ -2,8 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use pg_grammar::compile::{CompileOptions, SemanticLossPolicy};
-use pg_grammar::{compile_project, compile_project_measured, compile_project_with};
+use pg_grammar::compile::test_support::compile_grammar;
+use pg_grammar::compile::CompileOptions;
+use pg_grammar::compile_project;
 use pg_snapshot::IssueClass;
 
 /// `git rev-parse --show-toplevel`, run from this crate's own manifest dir.
@@ -87,9 +88,9 @@ fn compile_project_refusal_differential_gate() {
             pg_fwdata::import_file(&path).unwrap_or_else(|e| panic!("{name}: must import: {e}"));
 
         // Untouched by the new refusal, so this stands in for what compile_project did before it.
-        let before_ok = compile_project_measured(&snapshot).is_ok();
-        let after_ok = compile_project(&snapshot).is_ok();
-        println!("{name}: before(compile_project_measured)={before_ok} after(compile_project)={after_ok}");
+        let before_ok = compile_project(&snapshot, &CompileOptions::measure_only()).is_ok();
+        let after_ok = compile_grammar(&snapshot).is_ok();
+        println!("{name}: before(measure_only)={before_ok} after(compile_project)={after_ok}");
 
         match (before_ok, after_ok) {
             (true, false) => newly_refusing.push(name),
@@ -110,8 +111,8 @@ fn compile_project_refusal_differential_gate() {
             Some(path) => {
                 let (snapshot, _report) = pg_fwdata::import_file(&path)
                     .unwrap_or_else(|e| panic!("{project}: must import: {e}"));
-                let before_ok = compile_project_measured(&snapshot).is_ok();
-                let after_ok = compile_project(&snapshot).is_ok();
+                let before_ok = compile_project(&snapshot, &CompileOptions::measure_only()).is_ok();
+                let after_ok = compile_grammar(&snapshot).is_ok();
                 println!(
                     "{project} (reported only -- outside this repo, environment-dependent, never a gate input): \
                      before={before_ok} after={after_ok}"
@@ -153,7 +154,7 @@ fn real_corpus_refusal_baseline_gate() {
         found_any = true;
         let (snapshot, _report) =
             pg_fwdata::import_file(&path).unwrap_or_else(|e| panic!("{project}: must import: {e}"));
-        let compiles = compile_project(&snapshot).is_ok();
+        let compiles = compile_grammar(&snapshot).is_ok();
         println!(
             "{project}: production Refuse compiles={compiles} (baseline expects \
              {expected_compiles})"
@@ -204,13 +205,9 @@ fn a_dangling_environment_reference_is_fatal_at_import_and_a_drop_at_compile() {
     );
     assert_eq!(import_verdict.class, IssueClass::InvalidSource);
 
-    let measure_only = compile_project_with(
-        &snapshot,
-        CompileOptions {
-            semantic_loss: SemanticLossPolicy::MeasureOnly,
-        },
-    )
-    .expect("MeasureOnly must never refuse, so the compile layer's own verdict stays observable");
+    let measure_only = compile_project(&snapshot, &CompileOptions::measure_only()).expect(
+        "MeasureOnly must never refuse, so the compile layer's own verdict stays observable",
+    );
     let compile_verdict = measure_only
         .issues
         .iter()
@@ -231,7 +228,7 @@ fn a_dangling_environment_reference_is_fatal_at_import_and_a_drop_at_compile() {
     assert_eq!(source.kind, pg_snapshot::FwClass::MoForm);
     assert_eq!(source.id, "00000000-0000-0000-0000-000000000051");
 
-    let refuse = compile_project(&snapshot);
+    let refuse = compile_grammar(&snapshot);
     assert!(
         refuse.is_err(),
         "the import layer's fatal verdict (a corrupt fwdata, ADR 0018 Scope) still governs compile_project's default outcome"

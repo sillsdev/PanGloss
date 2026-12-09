@@ -1,9 +1,7 @@
 //! Compare the complete grammar and diagnostics for FieldWorks conformance projects.
 use pg_grammar::compile::test_support::assert_grammars_equal;
-use pg_grammar::{
-    compile_project_grammar_only_with_import_warnings as lean,
-    compile_project_with_options_and_import_warnings as full, GrammarError,
-};
+use pg_grammar::compile::{CompileDetail, CompileOptions};
+use pg_grammar::{compile_project, GrammarError};
 use std::path::{Path, PathBuf};
 
 fn projects(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -24,8 +22,13 @@ fn projects(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn compare(snapshot: &pg_snapshot::Snapshot, warnings: &[pg_snapshot::Warning]) -> bool {
-    let a = full(snapshot, Default::default(), warnings.iter().cloned());
-    let b = lean(snapshot, Default::default(), warnings.iter().cloned());
+    let options = |detail| CompileOptions {
+        detail,
+        import_warnings: warnings.to_vec(),
+        ..Default::default()
+    };
+    let a = compile_project(snapshot, &options(CompileDetail::Full));
+    let b = compile_project(snapshot, &options(CompileDetail::GrammarOnly));
     match (a, b) {
         (Ok(a), Ok(b)) => {
             assert_grammars_equal(&a.grammar, &b.grammar);

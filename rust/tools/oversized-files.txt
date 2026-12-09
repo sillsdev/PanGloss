@@ -9,12 +9,11 @@ rust/crates/pg-facts/src/phonology.rs	1593
 rust/crates/pg-facts/src/stats.rs	2267
 rust/crates/pg-foma/src/emit.rs	4616
 rust/crates/pg-grammar-model/src/model.rs	2069
-rust/crates/pg-grammar/src/compile/affixes.rs	1766
-rust/crates/pg-grammar/src/compile/mod.rs	1657
-rust/crates/pg-grammar/src/compile/tests.rs	8654
+rust/crates/pg-grammar/src/compile/affixes.rs	1764
+rust/crates/pg-grammar/src/compile/tests.rs	8583
 rust/crates/pg-grammar/src/load.rs	2471
 rust/crates/pg-parse/src/morpher.rs	1937
 rust/crates/pg-parse/src/why_not/engine.rs	1731
 rust/crates/pg-rules/src/word.rs	1541
-rust/crates/pg-service/src/ops/effects.rs	1842
+rust/crates/pg-service/src/ops/effects.rs	1841
 rust/crates/pg-stats/src/cache.rs	1522

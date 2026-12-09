@@ -933,10 +933,9 @@ mod tests {
         let path = dir.path().join("kat.fwdata");
         std::fs::write(&path, FWDATA).unwrap();
         let (snapshot, _) = pg_fwdata::import_file_lean(&path).expect("the fixture imports");
-        pg_grammar::compile_project_grammar_only_with_import_warnings(
+        pg_grammar::compile_project(
             &snapshot,
-            Default::default(),
-            std::iter::empty(),
+            &pg_grammar::compile::CompileOptions::grammar_only(Vec::new()),
         )
         .expect("the fixture compiles")
         .grammar

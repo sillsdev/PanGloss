@@ -1,5 +1,7 @@
 //! Per grammar on the command line: how many root allomorphs enumerate past `REP_VARIANT_CAP`, how far past, and how many are unbounded (`pg_foma::emit::root_variant_census`, which multiplies counts instead of materializing strings).
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use std::path::Path;
 
 use pg_foma::emit::{
@@ -18,14 +20,14 @@ fn load(path: &str) -> Result<Grammar, String> {
             let json = std::fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?;
             let snapshot = pg_snapshot::Snapshot::from_json(&json)
                 .map_err(|e| format!("parse snapshot {path}: {e}"))?;
-            pg_grammar::compile_project(&snapshot)
+            compile_grammar(&snapshot)
                 .map(|(g, _)| g)
                 .map_err(|e| format!("compile {path}: {e:?}"))
         }
         "fwdata" => {
             let (snapshot, _) = pg_fwdata::import_file(Path::new(path))
                 .map_err(|e| format!("import {path}: {e}"))?;
-            pg_grammar::compile_project(&snapshot)
+            compile_grammar(&snapshot)
                 .map(|(g, _)| g)
                 .map_err(|e| format!("compile {path}: {e:?}"))
         }

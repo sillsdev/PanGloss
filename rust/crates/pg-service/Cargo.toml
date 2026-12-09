@@ -41,6 +41,8 @@ unicode-normalization.workspace = true
 schemars = { workspace = true, optional = true }
 
 [dev-dependencies]
+# Tests compile fixtures through the shared `compile::test_support` helpers.
+pg-grammar = { workspace = true, features = ["test-support"] }
 # The tests read the schema, so they build the crate with its `schema` feature on. `screen` stays off here: a dev-dependency feature would put `pg-foma` in the wasm32 graph the dependency tests read.
 pg-service = { path = ".", features = ["schema"] }
 # The moved trace-details tests read FieldWorks fixtures and the conformance suite.

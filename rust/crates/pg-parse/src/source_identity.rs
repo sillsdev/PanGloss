@@ -221,6 +221,7 @@ fn has_authored_identity(grammar: &Grammar) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pg_grammar::compile::test_support::compile_grammar;
     use pg_grammar_model::model::MorphemeOwner;
 
     const ROOT_ENTRY: &str = "00000000-0000-0000-0000-000000000030";
@@ -235,7 +236,7 @@ mod tests {
             "../../../../docs/divergences/evidence/071/kat-snapshot.json"
         ))
         .expect("committed synthetic snapshot parses");
-        pg_grammar::compile_project(&snapshot)
+        compile_grammar(&snapshot)
             .expect("committed synthetic snapshot compiles")
             .0
     }

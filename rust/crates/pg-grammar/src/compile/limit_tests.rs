@@ -4,7 +4,7 @@ use pg_snapshot::feature::{ClosedFeature, FeatureSystem, FeatureValueSymbol};
 use pg_snapshot::morphology::{ExceptionFeature, InflectionClass, Morphology, PartOfSpeech};
 use pg_snapshot::{ImportWarningCode, Snapshot};
 
-use super::compile_project;
+use super::test_support::compile_grammar;
 use crate::GrammarError;
 
 use super::tests::fixture_snapshot;
@@ -73,7 +73,7 @@ fn with_morphology(f: impl FnOnce(&mut Morphology)) -> Snapshot {
 }
 
 fn limit_code(snapshot: &Snapshot) -> Option<(ImportWarningCode, String)> {
-    match compile_project(snapshot) {
+    match compile_grammar(snapshot) {
         Err(GrammarError::Limit { code, message }) => Some((code, message)),
         Err(other) => panic!("expected a limit error or success, got {other}"),
         Ok(_) => None,
@@ -151,7 +151,7 @@ fn mpr_morphology(n: usize) -> impl FnOnce(&mut Morphology) {
 #[test]
 fn mpr_inventory_spans_the_former_word_and_byte_boundaries() {
     for count in [64, 65, 256, 300] {
-        let (grammar, _) = compile_project(&with_morphology(mpr_morphology(count))).unwrap();
+        let (grammar, _) = compile_grammar(&with_morphology(mpr_morphology(count))).unwrap();
         assert_eq!(grammar.mpr_features.len(), count);
     }
 }
@@ -192,7 +192,7 @@ fn mpr_wide_nested_sibling_classes_share_the_inventory_with_exceptions_and_entry
         }];
     });
     let (grammar, _) =
-        compile_project(&snapshot).expect("303 features must compile without aliasing");
+        compile_grammar(&snapshot).expect("303 features must compile without aliasing");
     assert_eq!(grammar.mpr_features.len(), 303);
     let classes = &grammar.mpr_groups[0].members;
     for id in [0, 63, 64, 127, 128, 255, 256, 299] {

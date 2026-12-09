@@ -1,3 +1,4 @@
+use pg_grammar::compile::test_support::compile_output;
 use pg_snapshot::Snapshot;
 use rusqlite::Connection;
 use std::path::Path;
@@ -213,7 +214,7 @@ fn uppercase_guid_snapshot_compiles_like_the_parser() {
     assert_eq!(result.compile_status, "completed");
     assert_eq!(result.grammar_hash, parsed.grammar_hash());
 
-    let compiled = pg_grammar::compile_project_with(&parsed, Default::default()).unwrap();
+    let compiled = compile_output(&parsed).unwrap();
     let mut expected: Vec<(String, String)> = compiled
         .compiled_mappings
         .iter()

@@ -1,5 +1,7 @@
 //! Measures Aweti enumeration breadth across builders, depths, rules, and roots.
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use super::*;
 use crate::morphotactics::{ExploreMode, MorphotacticIndex};
 use pg_conformance_fixtures::corpus;
@@ -28,8 +30,8 @@ fn load_aweti() -> Option<std::sync::Arc<Grammar>> {
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     let snapshot = pg_snapshot::Snapshot::from_json(&json)
         .unwrap_or_else(|e| panic!("parse aweti.json snapshot: {e}"));
-    let (g, _warnings) = pg_grammar::compile_project(&snapshot)
-        .unwrap_or_else(|e| panic!("compile aweti project: {e}"));
+    let (g, _warnings) =
+        compile_grammar(&snapshot).unwrap_or_else(|e| panic!("compile aweti project: {e}"));
     Some(std::sync::Arc::new(g))
 }
 

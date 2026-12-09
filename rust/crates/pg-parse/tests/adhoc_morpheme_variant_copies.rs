@@ -1,5 +1,7 @@
 //! Ad-hoc morpheme prohibitions naming a main entry's MSA must also hold on every variant entry that borrows it, as HCLoader registers variants in `m_morphemes[mainMsa]` (data/adhoc-morpheme-variant-copies/README.md).
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use pg_parse::{Morpher, ParseOptions};
 
 const PROJECT: &str = include_str!("data/adhoc-morpheme-variant-copies/project.fwdata");
@@ -26,7 +28,7 @@ fn observe(rules: &[String]) -> Vec<usize> {
     let path = dir.path().join("project.fwdata");
     std::fs::write(&path, source).unwrap();
     let (snapshot, _report) = pg_fwdata::import_file(&path).unwrap();
-    let (grammar, _warnings) = pg_grammar::compile_project(&snapshot).unwrap();
+    let (grammar, _warnings) = compile_grammar(&snapshot).unwrap();
     let grammar = std::sync::Arc::new(grammar);
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
     WORDS

@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use pg_grammar::compile::{compile_project_with, CompileOptions};
+use pg_grammar::compile::{compile_project, CompileOptions};
 use pg_snapshot::{ConversionIssue, InventoryDelta, LoadDecision, Snapshot};
 use rusqlite::{params, Connection, TransactionBehavior};
 use tempfile::NamedTempFile;
@@ -171,8 +171,11 @@ type FreshCompile = (
     &'static str,
 );
 
-fn compile_fresh(snapshot: &Snapshot, options: CompileOptions) -> Result<FreshCompile, FactsError> {
-    match compile_project_with(snapshot, options) {
+fn compile_fresh(
+    snapshot: &Snapshot,
+    options: &CompileOptions,
+) -> Result<FreshCompile, FactsError> {
+    match compile_project(snapshot, options) {
         Ok(output) => Ok((
             CompiledParts {
                 inventory: output.inventory,
@@ -268,7 +271,7 @@ where
     let (parts, grammar, compile_status) = match precompiled {
         Some((parts, grammar)) => (parts, Some(grammar), "completed"),
         None => {
-            fresh = compile_fresh(&snapshot, options)?;
+            fresh = compile_fresh(&snapshot, &options)?;
             (&fresh.0, fresh.1.as_ref(), fresh.2)
         }
     };
@@ -734,7 +737,7 @@ mod tests {
         let source = fixture_source();
         let snapshot = Snapshot::from_json(std::str::from_utf8(&source).unwrap()).unwrap();
         let (parts, grammar, _) =
-            super::compile_fresh(&snapshot, pg_grammar::compile::CompileOptions::default())
+            super::compile_fresh(&snapshot, &pg_grammar::compile::CompileOptions::default())
                 .unwrap();
         let grammar = grammar.expect("fixture compiles");
         let temporary = tempdir().unwrap();

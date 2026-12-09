@@ -20,6 +20,8 @@ thiserror.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
+# Tests compile fixtures through the shared `compile::test_support` helpers.
+pg-grammar = { workspace = true, features = ["test-support"] }
 pg-fwdata.workspace = true
 pg-parse.workspace = true
 rusqlite = { workspace = true, features = ["hooks"] }

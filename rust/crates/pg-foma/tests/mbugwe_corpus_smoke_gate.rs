@@ -1,5 +1,7 @@
 //! Corpus-presence and oracle-recall smoke gate for the Mbugwe fwdata grammar: the grammar compiles, and at least one word of a small deterministic sample gets a definite analysis from the full engine (never a panic). Corpus-blocked (needs gitignored `samples/data/mbugwe.*`), so this is `#[ignore]`d unconditionally; run with `--include-ignored`.
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use std::time::Duration;
 
 use pg_conformance_fixtures::corpus;
@@ -10,7 +12,7 @@ fn load_grammar() -> Grammar {
     let path = corpus::require("mbugwe.fwdata");
     let (snapshot, _) =
         pg_fwdata::import_file(&path).unwrap_or_else(|e| panic!("import {}: {e}", path.display()));
-    pg_grammar::compile_project(&snapshot)
+    compile_grammar(&snapshot)
         .map(|(g, _)| g)
         .unwrap_or_else(|e| panic!("compile mbugwe.fwdata: {e:?}"))
 }

@@ -38,10 +38,9 @@ fn load(path: &str) -> Result<Grammar, String> {
                 pg_fwdata::import_file(Path::new(path)).map_err(|error| error.to_string())?;
             let mut warnings = report.warnings;
             warnings.extend(snapshot.validate());
-            pg_grammar::compile_project_with_options_and_import_warnings(
+            pg_grammar::compile_project(
                 &snapshot,
-                Default::default(),
-                warnings,
+                &pg_grammar::compile::CompileOptions::default().with_import_warnings(warnings),
             )
             .map(|out| out.grammar)
             .map_err(|error| format!("{error:?}"))

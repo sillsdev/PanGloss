@@ -41,6 +41,8 @@ pg-fwdata.workspace = true
 pg-worker-containment.workspace = true
 
 [dev-dependencies]
+# Tests compile fixtures through the shared `compile::test_support` helpers.
+pg-grammar = { workspace = true, features = ["test-support"] }
 pg-foma-backend = { path = ".", features = ["test-support", "developer-tools", "test-concurrency-hook"] }
 pg-grammar-gen = { workspace = true, features = ["oracle"] }
 pg-fst.workspace = true

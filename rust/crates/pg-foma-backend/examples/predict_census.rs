@@ -1,6 +1,8 @@
 //! DEV-ONLY census of the prefix-constrained FST word-completion idea over a compiled foma
 //! proposer network; see docs/research/predict-census-design-notes.md for detail and usage.
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -41,9 +43,7 @@ fn load_grammar(path: &Path) -> Grammar {
         "json" => {
             let json = std::fs::read_to_string(path).expect("read snapshot");
             let snapshot = pg_snapshot::Snapshot::from_json(&json).expect("parse snapshot");
-            pg_grammar::compile_project(&snapshot)
-                .expect("compile snapshot")
-                .0
+            compile_grammar(&snapshot).expect("compile snapshot").0
         }
         _ => {
             let xml = std::fs::read_to_string(path).expect("read grammar xml");

@@ -374,6 +374,7 @@ impl WitnessIndex {
 mod tests {
     //! The witness on small grammars built in code: each case holds, and the planted mutation that drops its path fails it.
 
+    use pg_grammar::compile::test_support::compile_grammar;
     use pg_snapshot::feature::{
         ClosedFeature, FeatureStructure, FeatureSystems, FeatureValue, FeatureValueKind,
         FeatureValueSymbol,
@@ -536,9 +537,7 @@ mod tests {
             },
         );
         edit(&mut snapshot);
-        pg_grammar::compile_project(&snapshot)
-            .expect("the fixture compiles")
-            .0
+        compile_grammar(&snapshot).expect("the fixture compiles").0
     }
 
     fn compiled(g: &Grammar) -> EnvironmentDef {

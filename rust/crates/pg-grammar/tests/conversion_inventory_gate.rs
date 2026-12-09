@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use pg_grammar::compile::test_support::assert_grammars_equal;
-use pg_grammar::compile_project_measured;
+use pg_grammar::compile::CompileOptions;
+use pg_grammar::compile_project;
 use pg_snapshot::{ConversionInventory, InventoryDelta, RawSourceCensus, Snapshot};
 
 fn fixture_fwdata_path() -> PathBuf {
@@ -186,8 +187,10 @@ fn conversion_inventory_gate() {
             &import_ratchet(fixture.name),
         );
 
-        let (grammar, compile_warnings, compile_delta) = compile_project_measured(&snapshot)
+        let measured = compile_project(&snapshot, &CompileOptions::measure_only())
             .unwrap_or_else(|e| panic!("{}: must compile: {e}", fixture.name));
+        let (grammar, compile_warnings, compile_delta) =
+            (measured.grammar, measured.warnings, measured.inventory);
 
         print_inventory("compile", &compile_delta.inventory);
         print_delta("compile", &compile_delta);
@@ -202,10 +205,10 @@ fn conversion_inventory_gate() {
         let json = snapshot.to_json();
         let reloaded = Snapshot::from_json(&json)
             .unwrap_or_else(|e| panic!("{}: reloaded snapshot must parse: {e}", fixture.name));
-        let (grammar_reloaded, warnings_reloaded, _reloaded_delta) =
-            compile_project_measured(&reloaded).unwrap_or_else(|e| {
-                panic!("{}: reloaded snapshot must compile: {e}", fixture.name)
-            });
+        let reloaded_output = compile_project(&reloaded, &CompileOptions::measure_only())
+            .unwrap_or_else(|e| panic!("{}: reloaded snapshot must compile: {e}", fixture.name));
+        let (grammar_reloaded, warnings_reloaded) =
+            (reloaded_output.grammar, reloaded_output.warnings);
         assert_grammars_equal(&grammar, &grammar_reloaded);
         assert_eq!(
             compile_warnings.len(),

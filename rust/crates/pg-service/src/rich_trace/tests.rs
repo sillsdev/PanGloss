@@ -1,3 +1,4 @@
+use pg_grammar::compile::test_support::compile_grammar;
 use std::time::Duration;
 
 use super::{render_envelope_v2, TraceMetadata};
@@ -396,7 +397,7 @@ fn snapshot_environment_guid_text_and_form_identity_reach_json() {
     let root = &mut snapshot.lexicon.entries[0].allomorphs[0];
     let form_guid = root.guid.clone();
     root.environments.push(env_guid.into());
-    let (grammar, _) = pg_grammar::compile_project(&snapshot).unwrap();
+    let (grammar, _) = compile_grammar(&snapshot).unwrap();
     let grammar = std::sync::Arc::new(grammar);
     let details = trace_details_for_grammar(&grammar, "kumata", &pg_parse::ParseOptions::default());
     let mut failed = Vec::new();
