@@ -96,3 +96,27 @@ fn a_pack_for_the_grammars_own_language_refuses_the_start() {
     assert_eq!(value["language"], tag.as_str());
     assert_eq!(code, Some(1));
 }
+
+#[test]
+fn editing_only_the_manifests_edit_distance_changes_the_config_hash() {
+    let project = data("pg-parse/tests/data/trace-family.xml");
+    let dir = tempfile::tempdir().unwrap();
+    let hash = |manifest: &str| {
+        for ext in ["aff", "dic"] {
+            std::fs::copy(
+                data(&format!("pg-service/tests/data/dict/xx.{ext}")),
+                dir.path().join(format!("p.{ext}")),
+            )
+            .unwrap();
+        }
+        std::fs::write(dir.path().join("p.pgdict.json"), manifest).unwrap();
+        let flag = format!("xx={}", dir.path().join("p").display());
+        let (out, _) = start(&project, &[flag]);
+        let ready: Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
+        ready["configHash"].as_str().unwrap().to_string()
+    };
+    let base = r#"{"version":"t","licence":"CC0-1.0"}"#;
+    let wider = r#"{"version":"t","licence":"CC0-1.0","max_edit_distance":1}"#;
+    assert_eq!(hash(base), hash(base));
+    assert_ne!(hash(base), hash(wider));
+}

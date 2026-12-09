@@ -157,7 +157,7 @@ struct DictionaryManifest {
     max_edit_distance: Option<usize>,
 }
 
-/// Loads `<prefix>.aff`, `.dic` and `.pgdict.json`; the identity hash covers all pack bytes.
+/// Loads `<prefix>.aff`, `.dic` and `.pgdict.json`; the identity hash covers the bytes of all of them and of a word list, since the manifest sets `maxEditDistance`.
 pub(crate) fn load_dictionary(language: &str, prefix: &str) -> Result<DictionaryPack, String> {
     let read = |path: &str| std::fs::read(path).map_err(|e| format!("read {path}: {e}"));
     let text = |bytes: Vec<u8>, path: &str| {
@@ -165,10 +165,11 @@ pub(crate) fn load_dictionary(language: &str, prefix: &str) -> Result<Dictionary
     };
     let (aff_path, dic_path) = (format!("{prefix}.aff"), format!("{prefix}.dic"));
     let manifest_path = format!("{prefix}.pgdict.json");
-    let manifest: DictionaryManifest = serde_json::from_slice(&read(&manifest_path)?)
-        .map_err(|e| format!("{manifest_path}: {e}"))?;
+    let manifest_bytes = read(&manifest_path)?;
+    let manifest: DictionaryManifest =
+        serde_json::from_slice(&manifest_bytes).map_err(|e| format!("{manifest_path}: {e}"))?;
     let (aff, dic) = (read(&aff_path)?, read(&dic_path)?);
-    let mut hashed = [aff.as_slice(), dic.as_slice()].concat();
+    let mut hashed = [aff.as_slice(), dic.as_slice(), manifest_bytes.as_slice()].concat();
     let mut words = Vec::new();
     if let Some(name) = &manifest.word_list {
         let list_path = std::path::Path::new(&manifest_path)
