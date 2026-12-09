@@ -5,7 +5,8 @@
 use std::collections::BTreeMap;
 
 use pg_conformance_fixtures::discover;
-use pg_foma::capability::{characterize, CharacteristicKind};
+use pg_foma::capability::characterizer::characterize;
+use pg_foma::capability::CharacteristicKind;
 use pg_foma::enumerate::EmissionStrategy;
 use pg_foma_backend::scoreboard::{self, CellOutcome};
 use pg_grammar::model::Grammar;

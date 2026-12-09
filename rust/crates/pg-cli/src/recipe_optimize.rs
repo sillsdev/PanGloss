@@ -12,7 +12,8 @@ use crate::backend_report::{
     BackendOptimizationReport, CandidateReport, PruningWaterfall, SearchAccounting,
     BACKEND_REPORT_SCHEMA, BACKEND_REPORT_SCHEMA_VERSION, DETERMINISTIC_SCORE_SCHEMA_VERSION,
 };
-use pg_foma::capability::{compose_envelope, default_registry, CompileDecision};
+use pg_foma::capability::envelope::compose_envelope;
+use pg_foma::capability::{default_registry, CompileDecision};
 use pg_foma::enumerate::{CandidateRole, LoweredCandidate};
 use pg_foma::grammar_semantics::GrammarSemantics;
 use pg_foma_backend::backend_optimizer::{

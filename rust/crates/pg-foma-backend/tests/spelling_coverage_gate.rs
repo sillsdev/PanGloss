@@ -790,7 +790,7 @@ fn many_rule_xml(rules: usize) -> String {
 }
 
 fn ceiling(g: &pg_grammar::model::Grammar) -> usize {
-    pg_foma::capability::characterize(g)
+    pg_foma::capability::characterizer::characterize(g)
         .compounding_details()
         .map(|d| d.max_depth)
         .max()

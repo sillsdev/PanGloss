@@ -669,7 +669,7 @@ pub(crate) fn compile_rewrite_rule_subset_inner(
         }
         // Alpha slots are numbered fresh per subrule (HC's variable scoping is per-subrule), so `lhs_slots` is recomputed here, not hoisted above the loop.
         let mut next_occurrence = 0usize;
-        // `crate::capability::rtl_reversal_construction_attempted` must pass this same scope value, or the capability predicate and this compiler could silently diverge on which rules are admitted.
+        // `crate::capability::characterizer::rtl_reversal_construction_attempted` must pass this same scope value, or the capability predicate and this compiler could silently diverge on which rules are admitted.
         let scope = crate::lower::PatternLowerScope::RewriteRuleCompile;
         let mut lower = |pattern: &pg_grammar::model::Pattern, scope| match bundles {
             Some(bundles) => bundles.slots(g, pattern),
@@ -1116,7 +1116,7 @@ pub fn compile_metathesis_rule(
         .expect("owning_table_id_for_metathesis shares owning_table_for_metathesis's own lookup, which just resolved Some");
     let alias_map = RepresentationAliasMap::build(g);
     let mut next_occurrence = 0usize;
-    // Must stay in lockstep with `capability::metathesis_swap_construction_attempted`'s own scope, or the two could admit different rule sets.
+    // Must stay in lockstep with `capability::characterizer::metathesis_swap_construction_attempted`'s own scope, or the two could admit different rule sets.
     let scope = crate::lower::PatternLowerScope::RewriteRuleCompile;
     let slots = pattern_slots(g, table, &rule.pattern, &mut next_occurrence, scope)?;
     let left_idx = rule.left_switch as usize;

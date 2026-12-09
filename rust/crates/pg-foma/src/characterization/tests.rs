@@ -122,7 +122,8 @@ fn rule_interaction_product_finding_fires_above_threshold_not_below() {
 /// A grammar one compiler accepts and another refuses is not refused as a whole, yet used to produce no finding at all (G15); the finding now names the declining compilers.
 #[test]
 fn a_partly_refused_envelope_yields_an_aggregate_finding() {
-    use crate::capability::{CapabilityDiagnostic, StrategyVerdict};
+    use crate::capability::envelope::StrategyVerdict;
+    use crate::capability::CapabilityDiagnostic;
     use crate::strategy_coverage::ALL_STRATEGIES;
     let diagnostic = CapabilityDiagnostic {
         refusal: pg_health::capability::CapabilityRefusal::StrategyCoverage,

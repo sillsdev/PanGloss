@@ -4,9 +4,8 @@
 use std::sync::Mutex;
 
 use crate::backend_selection::best_case_envelope;
-use crate::capability::{
-    CharacteristicsProfile, CompileDecision, ObservationDetail, StrategyEnvelope,
-};
+use crate::capability::envelope::StrategyEnvelope;
+use crate::capability::{CharacteristicsProfile, CompileDecision, ObservationDetail};
 use crate::grammar_semantics::GrammarSemantics;
 use crate::health::{
     FindingCode, HealthFinding, Metric, MetricValue, Phase, Severity, ValueProvenance,

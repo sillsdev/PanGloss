@@ -82,7 +82,7 @@ pub struct CapabilityDiagnostic {
     pub witness: String,
 }
 
-/// The overall, whole-plan compile decision `pg_foma::capability::compose_envelope` returns: a
+/// The overall, whole-plan compile decision `pg_foma::capability::envelope::compose_envelope` returns: a
 /// node verdict is the meet of its children's verdicts and its own predicate, with `Refuse`
 /// dominating and any `ConfirmOnly` demoting the subtree. Distinct from `pg_foma::capability::
 /// PredicateVerdict` (a PER-PREDICATE, single-node verdict, carrying at most one
@@ -100,7 +100,7 @@ pub enum CompileDecision {
     /// refused. Propose the superset, no admission-filtering — first-class, not a failure.
     ConfirmOnly,
     /// At least one construct is refused. Carries EVERY `CapabilityDiagnostic` collected while
-    /// composing the plan (content-deduplicated — see `pg_foma::capability::meet`'s own doc), not
+    /// composing the plan (content-deduplicated — see `pg_foma::capability::envelope::meet`'s own doc), not
     /// just the first, so a caller sees every problem in one pass rather than one compile attempt
     /// at a time.
     Refuse(Vec<CapabilityDiagnostic>),

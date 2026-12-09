@@ -47,14 +47,14 @@ fn compounding_is_representable_by_every_strategy_now() {
     }
 }
 
-// The premise `crate::capability::StrategyEnvelope::global` rests on: one compiler with no gap.
+// The premise `crate::capability::envelope::StrategyEnvelope::global` rests on: one compiler with no gap.
 #[test]
 fn some_strategy_represents_every_kind() {
     assert_eq!(
         strategies_representing_every_kind(),
         vec![EmissionStrategy::TunedSurfaceProbed],
         "the mainline compiler is the one with no recorded gap; if that changes, \
-         capability::StrategyEnvelope::global's identity to the compiler-blind verdict changes \
+         capability::envelope::StrategyEnvelope::global's identity to the compiler-blind verdict changes \
          with it"
     );
 }

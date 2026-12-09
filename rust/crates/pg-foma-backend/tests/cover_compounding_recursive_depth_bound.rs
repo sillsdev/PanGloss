@@ -25,7 +25,7 @@ fn load() -> Grammar {
 #[test]
 fn characterize_reports_the_computed_depth_bound_for_the_staged_fixture() {
     let g = load();
-    let max_depth = pg_foma::capability::characterize(&g)
+    let max_depth = pg_foma::capability::characterizer::characterize(&g)
         .compounding_details()
         .map(|d| d.max_depth)
         .max()
@@ -286,7 +286,7 @@ fn max_depth_cannot_distinguish_four_ways_to_compound_from_four_levels_of_nestin
 
     let depth_of = |xml: &str, what: &str| -> usize {
         let g = pg_grammar::load(xml).unwrap_or_else(|e| panic!("{what} fixture must load: {e}"));
-        pg_foma::capability::characterize(&g)
+        pg_foma::capability::characterizer::characterize(&g)
             .compounding_details()
             .map(|d| d.max_depth)
             .max()
@@ -333,7 +333,7 @@ fn depth_bound_is_respected_a_k_plus_one_stem_word_is_never_proposed() {
     let xml = small_bound_grammar_xml(2, &roots);
     let g = pg_grammar::load(&xml).unwrap_or_else(|e| panic!("fixture failed to load: {e}\n{xml}"));
 
-    let max_depth = pg_foma::capability::characterize(&g)
+    let max_depth = pg_foma::capability::characterizer::characterize(&g)
         .compounding_details()
         .map(|d| d.max_depth)
         .max()

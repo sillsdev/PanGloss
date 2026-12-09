@@ -4,7 +4,9 @@ mod common;
 
 use std::collections::HashSet;
 
-use pg_foma::capability::{compose_envelope, default_registry, CompileDecision};
+use pg_foma::capability::{default_registry, CompileDecision};
+
+use pg_foma::capability::envelope::compose_envelope;
 use pg_foma::composite::FomaAnalyzer;
 use pg_foma::enumerate::enumerate_default;
 use pg_foma::junctions::PhonologyProbe;

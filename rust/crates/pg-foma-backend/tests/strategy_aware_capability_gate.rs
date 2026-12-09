@@ -1,10 +1,9 @@
 //! Strategy-aware capability accounting: a compiler that cannot represent a construct must not be offered as selectable for a grammar that uses it.
 //! See docs/research/pg-foma-strategy-aware-capability-gate-notes.md for the defect this pins and why.
 
-use pg_foma::capability::{
-    compose_envelope, compose_envelope_for_strategy, default_registry, CharacteristicKind,
-    CompileDecision,
-};
+use pg_foma::capability::{default_registry, CharacteristicKind, CompileDecision};
+
+use pg_foma::capability::envelope::{compose_envelope, compose_envelope_for_strategy};
 use pg_foma::enumerate::{enumerate_default, prules_in_order, EmissionStrategy};
 use pg_foma::grammar_semantics::GrammarSemantics;
 use pg_foma::junctions::PhonologyProbe;

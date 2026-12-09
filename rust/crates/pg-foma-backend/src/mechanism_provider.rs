@@ -21,9 +21,9 @@
 //!
 //! **Inert hints create nothing, for free.** The repo's standing trap here is the
 //! `ReduplicationHint` shortcut: an allomorph may carry a non-`Implicit` hint and not reduplicate
-//! at all. `crate::capability::characterize` already refuses to raise
+//! at all. `crate::capability::characterizer::characterize` already refuses to raise
 //! `CharacteristicKind::Reduplication` for such an allomorph (it uses the structural
-//! `crate::capability::rhs_has_true_reduplication` test, the single authority for the fact), so
+//! `crate::capability::characterizer::rhs_has_true_reduplication` test, the single authority for the fact), so
 //! an inert hint produces no observation, therefore no source, therefore no `CopyProcess` node.
 //! This module does not re-decide the question, which is precisely why it cannot get it wrong.
 //! Pinned by `an_inert_reduplication_hint_creates_no_copy_process_mechanism`, both halves: inert

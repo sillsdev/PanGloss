@@ -50,9 +50,9 @@
 //! Each tuple is TAGGED with the `crate::capability::CharacteristicKind`s its endpoints carry,
 //! via the Leaf provenance and the profile: a `crate::plan::PlanNodeKind::Leaf` tagged
 //! `crate::plan::FragmentSpec::RewriteRule` carries every characteristic
-//! `crate::capability::characterize` observed at that rule's own [`crate::capability::
+//! `crate::capability::characterizer::characterize` observed at that rule's own [`crate::capability::
 //! ModelLocation::PhonRule`]/`crate::capability::ModelLocation::RewriteSubrule` (mirrors
-//! `crate::capability::compose_envelope`'s own documented mapping for
+//! `crate::capability::envelope::compose_envelope`'s own documented mapping for
 //! `CharacteristicKind::SimultaneousRewrite`); every OTHER non-`Proven` characteristic — the same
 //! "no distinct `PlanNodeKind`" list `compose_envelope`'s own doc names (`Compounding`,
 //! `UnorderedMorphRuleApplication`, `MprGroupAppend`, `MprGroupOverwrite`, `CircumfixOutputAction`,
@@ -335,7 +335,7 @@ pub fn retired_interactions() -> Vec<RetiredInteraction> {
                 for free once both reach ConfirmOnly (\"a rare case of two Stage-2 predicates being \
                 genuinely orthogonal by construction\", design.md's own words, citing ADR 0001 D4). \
                 Both characteristics fold onto the SAME representative Gate node (neither has its own \
-                PlanNodeKind, per crate::capability::compose_envelope's own doc) -- this retires their \
+                PlanNodeKind, per crate::capability::envelope::compose_envelope's own doc) -- this retires their \
                 CO-OCCURRENCE there, not a distinct node-kind adjacency: no case crosses these \
                 two characteristics.",
         },

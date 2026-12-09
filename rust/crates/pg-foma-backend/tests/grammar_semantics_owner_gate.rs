@@ -3,7 +3,7 @@
 
 use pg_grammar::model::{Grammar, PhonRuleDef};
 
-use pg_foma::capability::{characterize_call_count, reset_characterize_call_count};
+use pg_foma::capability::characterizer::{characterize_call_count, reset_characterize_call_count};
 use pg_foma::characterization::characterization_findings;
 use pg_foma::enumerate::enumerate_candidates;
 use pg_foma::grammar_semantics::GrammarSemantics;

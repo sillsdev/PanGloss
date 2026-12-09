@@ -3,9 +3,11 @@
 use pg_grammar::model::Grammar;
 
 use crate::capability::{
-    baseline_envelope_with_semantics, compose_envelope_across_strategies,
     default_grammar_wide_checks, default_registry, CapabilityContributions, CompileDecision,
-    StrategyEnvelope,
+};
+
+use crate::capability::envelope::{
+    baseline_envelope_with_semantics, compose_envelope_across_strategies, StrategyEnvelope,
 };
 use crate::enumerate::{enumerate_default, EmissionStrategy};
 use crate::grammar_semantics::GrammarSemantics;
@@ -60,7 +62,7 @@ fn build_backend_selection(envelope: &StrategyEnvelope) -> BackendSelection {
 }
 
 /// The ADVISORY-ONLY, best-of-every-backend `CompileDecision` -- the BEST verdict any compiler
-/// offers, joined via `crate::capability::StrategyEnvelope::global`. A free function, not a method
+/// offers, joined via `crate::capability::envelope::StrategyEnvelope::global`. A free function, not a method
 /// on `pg_health::backend_selection::BackendSelection`: it composes its OWN envelope over
 /// `crate::capability::baseline_grammar_wide_checks` rather than reading an existing selection's
 /// reports (which are composed over the richer `default_grammar_wide_checks` a real per-backend
@@ -86,7 +88,7 @@ pub fn best_case_for_grammar(g: &Grammar) -> CompileDecision {
 }
 
 /// Selects over an already-derived `crate::grammar_semantics::GrammarSemantics` — the primary form,
-/// since deriving one runs the whole `crate::capability::characterize` walk and a caller that
+/// since deriving one runs the whole `crate::capability::characterizer::characterize` walk and a caller that
 /// already holds a semantics should never pay for a second.
 pub fn select_backends(semantics: &GrammarSemantics<'_>) -> BackendSelection {
     let g = semantics.grammar();

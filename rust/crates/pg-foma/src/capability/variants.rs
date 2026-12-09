@@ -1,5 +1,6 @@
 //! Predicate-owned identities for reachable construct variants and their observed verdicts.
 
+use super::characterizer::characterize;
 use super::*;
 
 /// A concrete admission outcome, independent of the kind's default predicate requirement.

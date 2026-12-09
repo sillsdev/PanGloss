@@ -8,7 +8,7 @@
 //! prose: a citation can name a strategy nobody ever ran, and an unwitnessed count derived from
 //! citations measures how the citations were written rather than what the compilers can do. This
 //! module removes the reviewer from the loop for the POSITIVE half — `observe_grammar` calls
-//! `crate::capability::characterize` for the constructs a grammar contains, then invokes each
+//! `crate::capability::characterizer::characterize` for the constructs a grammar contains, then invokes each
 //! backend's real compile entry point, and credits a `(kind, backend)` pair only when that
 //! backend's own compile returned `Ok`.
 //!

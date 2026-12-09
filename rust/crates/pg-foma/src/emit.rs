@@ -1590,9 +1590,9 @@ fn compound_chain_depth_and_budget_check(
     }
 }
 
-/// The grammar-wide total-stem bound `crate::capability::characterize` already computed for every `CompoundingRuleDef`, defaulting to 2 (head + one non-head) for a grammar whose rules declare nothing deeper.
+/// The grammar-wide total-stem bound `crate::capability::characterizer::characterize` already computed for every `CompoundingRuleDef`, defaulting to 2 (head + one non-head) for a grammar whose rules declare nothing deeper.
 pub(crate) fn compound_depth_bound(g: &Grammar) -> usize {
-    crate::capability::characterize(g)
+    crate::capability::characterizer::characterize(g)
         .compounding_details()
         .map(|d| d.max_depth)
         .max()
