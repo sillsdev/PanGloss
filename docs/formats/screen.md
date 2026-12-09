@@ -45,7 +45,7 @@ goes to stderr.
 - `morphemes`: `none`.
 - `guessRoots`: `effective` (bool, the `GuessRoots` setting the answers are relative to) and `source` (`flag` for `--guess[=bool]`, `project` otherwise).
 - `budgets`: `build.{bytes,steps}` and `screen.{maxStates,maxBytes,maxSteps}`, each per wordform: the most states of one pre-image, the bytes of the layer tables plus the automata kept to find a repeated layer block, and the arc visits.
-- `build`: `status` `built` or `refused`; a refusal carries `reason` and `detail`. `refused` covers both a cascade that was not built and a built cascade whose layer tables the screen refused to read (the table bytes pass `budgets.screen.maxBytes`, `reason` `budget.screen-bytes`); in both every word is `undecided` with that `reason`.
+- `build`: `status` `built` or `refused`; a refusal carries `reason` and `detail`; for `budget.construction` the detail is free text (branch on `reason`) naming the phonology rule whose net tripped the budget, what tripped it (the units spent, one operation charged over the per-operation cap, or a net over the arc cap) and the alphabet it was built over (closure rows and how many are attested). The cascade build meters each operation before it runs, so a grammar whose alphabet has blown up is refused in about a second. `refused` covers both a cascade that was not built and a built cascade whose layer tables the screen refused to read (the table bytes pass `budgets.screen.maxBytes`, `reason` `budget.screen-bytes`); in both every word is `undecided` with that `reason`.
 - `grammarWarnings`: `count`, at most 20 `listed`, `truncated`.
 - `loadSeconds`, `buildSeconds`, `runSeconds`.
 - `wordforms`: `rows`, `distinct`, `blankLinesSkipped`.

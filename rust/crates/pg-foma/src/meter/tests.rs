@@ -44,6 +44,37 @@ fn an_operation_that_does_not_fit_is_not_run_and_ends_the_build() {
 }
 
 #[test]
+fn an_operation_charged_over_the_per_operation_cap_is_refused_before_it_runs_and_says_so() {
+    let opts = FomaOptions::default();
+    let probe = Meter::default();
+    probe.symbol("a");
+    let symbol = probe.units();
+    let meter = Meter::default().with_caps(symbol, u64::MAX);
+    let (a, b) = (meter.symbol("a"), meter.symbol("b"));
+    let both = meter.union(&opts, a, b);
+    assert_eq!(both.arccount, 0, "the union was not made");
+    assert!(meter.refused());
+    let why = meter.stopped_by().expect("a reason");
+    assert!(why.contains("per-operation cap") && why.contains("MB"), "{why}");
+    assert!(matches!(
+        meter.check(0),
+        Err(AdmissionRefusal::ConstructionBudget { .. })
+    ));
+}
+
+#[test]
+fn a_net_over_the_arc_cap_ends_the_build_and_the_reason_names_its_size() {
+    let opts = FomaOptions::default();
+    let meter = Meter::default().with_caps(u64::MAX, 1);
+    let (a, b) = (meter.symbol("a"), meter.symbol("b"));
+    let both = meter.union(&opts, a, b);
+    assert_eq!(both.arccount, 0, "the oversized net is dropped");
+    assert!(meter.refused());
+    let why = meter.stopped_by().expect("a reason");
+    assert!(why.contains("arcs") && why.contains("cap of 1 arcs"), "{why}");
+}
+
+#[test]
 fn an_operation_that_fits_runs_and_counts_its_operands_and_result() {
     let opts = FomaOptions::default();
     let meter = Meter::default();

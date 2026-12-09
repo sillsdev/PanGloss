@@ -69,6 +69,18 @@ pub struct CascadeParts {
     pub tokens: UpperTokens,
     pub reports: Vec<(String, Vec<TupleReport>)>,
     bundles: IntermediateBundles,
+    /// The rule whose net the meter refused, with the alphabet it was built over; `None` when no rule was refused.
+    pub(crate) refused_at: Option<RefusedAt>,
+}
+
+/// Where a metered build stopped.
+#[derive(Debug, Clone)]
+pub(crate) struct RefusedAt {
+    pub rule: String,
+    /// Closure rows, the alphabet every rule net is laid over.
+    pub rows: usize,
+    /// Rows attested in the table, before the closure added its own.
+    pub attested: usize,
 }
 
 /// The parts of a cascade that the admission and tiled stages read, shared so one gate decision builds the cascade once.
@@ -168,6 +180,7 @@ impl CascadeParts {
         };
         let mut rules = Vec::new();
         let mut reports = Vec::new();
+        let mut refused_at = None;
         for rule in rewrites {
             if meter.refused() {
                 break;
@@ -204,6 +217,13 @@ impl CascadeParts {
                 block_tuples: part.2,
                 block_widened: part.3,
             });
+            if refused_at.is_none() && meter.refused() {
+                refused_at = Some(RefusedAt {
+                    rule: rule.xml_id.clone(),
+                    rows: bundles.row_table().len(),
+                    attested: bundles.evidence.attested_rows,
+                });
+            }
         }
         let spelling = bundles.spelling(meter, opts, g).ok_or_else(|| {
             PhonologyLoweringError::UnsupportedRewrite("final bundle spelling".to_owned())
@@ -225,6 +245,7 @@ impl CascadeParts {
             tokens,
             reports,
             bundles,
+            refused_at,
         })
     }
 

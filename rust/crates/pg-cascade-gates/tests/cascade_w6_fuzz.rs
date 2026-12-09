@@ -330,6 +330,10 @@ fn a_tight_foma_budget_refuses_the_build_by_naming_the_rule_and_never_returns_fe
                         b.what.starts_with("foma phase of phonology rule pr"),
                         "seed {seed}: {b:?}"
                     );
+                    assert!(
+                        b.what.contains("construction units") && b.what.contains("alphabet rows"),
+                        "seed {seed}: the detail names what tripped and the alphabet: {b:?}"
+                    );
                 }
                 Err(other) => panic!("seed {seed} units {units}: {}", other.text()),
             }
