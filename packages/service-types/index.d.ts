@@ -276,6 +276,42 @@ export type Request =
     }
   | {
       /**
+       * How case is treated; absent is `written-then-lower`.
+       */
+      casePolicy?: CasePolicy & string;
+      /**
+       * What to check, at most 65,536. The answer has one result per check, in order.
+       */
+      checks: CheckItem[];
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * The ordered language set of every check that names none. Absent means the session's own language.
+       */
+      languages?: string[] | null;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "check";
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
@@ -347,6 +383,10 @@ export type Edge = "left" | "right";
  */
 export type SegmentMode = "isWordForming" | "joinsWords" | "words";
 /**
+ * How a word's case is treated before the grammar sees it. The engine itself is case-exact.
+ */
+export type CasePolicy = "written-then-lower" | "exact";
+/**
  * One line the server writes after `ready`, tagged by `type`.
  */
 export type Response =
@@ -392,6 +432,9 @@ export type Answer1 =
   | (SegmentAnswer & {
       op: "segment";
     })
+  | (CheckAnswer & {
+      op: "check";
+    })
   | (CancelAnswer & {
       op: "cancel";
     })
@@ -433,6 +476,15 @@ export type WordStatus = "ok" | "unsegmentable" | "incomplete";
  * Whether a rule can apply to the morpheme's form; never a claim that it cannot change it.
  */
 export type MayApply = "unknown" | "notOnForm";
+/**
+ * The form of the word the grammar accepted.
+ */
+export type CaseForm = "written" | "lowercase";
+/**
+ * What a check concludes. The vocabulary is the resident `check` op's (#911): a word verdict produces `accepted`,
+ * `misspelled` and `incomplete`; the others describe a span or a text, and are the vocabulary's, not this module's.
+ */
+export type Status = "accepted" | "misspelled" | "unknown-language" | "mixed" | "incomplete" | "skipped";
 /**
  * What became of a `cancel`.
  */
@@ -624,6 +676,34 @@ export interface SpanRequest {
    * Start, in UTF-16 code units of the decoded text.
    */
   start: number;
+}
+/**
+ * One check: a word, or the runs of one word that are in different languages.
+ */
+export interface CheckItem {
+  /**
+   * The language the sentence was detected to be in; it is tried first and must be one of the check's languages.
+   */
+  detectedLanguage?: string | null;
+  /**
+   * The ordered language set of this check, first is preferred; replaces the request's. Not with `runs`.
+   */
+  languages?: string[] | null;
+  /**
+   * The pieces of one word and the language each is in. Two languages make the check `mixed` and nothing is parsed.
+   */
+  runs?: CheckRun[] | null;
+  /**
+   * The word as written, not normalised; not empty. Exactly one of `word` and `runs`.
+   */
+  word?: string | null;
+}
+/**
+ * One stretch of a word in one language.
+ */
+export interface CheckRun {
+  language: string;
+  text: string;
 }
 /**
  * One query: a name and the grammar objects whose use it asks about.
@@ -1104,6 +1184,41 @@ export interface Word {
    * The word as it is in the decoded text, not normalized.
    */
   text: string;
+}
+/**
+ * The answer to `check`.
+ */
+export interface CheckAnswer {
+  /**
+   * One per check, in request order.
+   */
+  results: CheckResult[];
+  /**
+   * Why the answer is partial: the checks after the stop are `skipped`. Absent when it ran to the end.
+   */
+  stopReason?: StopReason | null;
+  /**
+   * The distinct wordforms the grammar was asked about; a word repeated in the request is asked once.
+   */
+  wordforms: number;
+}
+/**
+ * One check's answer.
+ */
+export interface CheckResult {
+  /**
+   * For `accepted`: which form of the word the grammar accepted.
+   */
+  form?: CaseForm | null;
+  /**
+   * The language that decided: the accepting one for `accepted`, else the first of the set this session holds. Absent for `mixed`, `unknown-language` and `skipped`, and for a grammar with no writing systems when the check named none.
+   */
+  language?: string | null;
+  /**
+   * For `incomplete`: why the search could not say (`capped`, `capture_capped`, `timed_out`, `invalid_shape`); absent when a cancel stopped it.
+   */
+  limits: string[];
+  status: Status;
 }
 /**
  * The answer to `cancel`.

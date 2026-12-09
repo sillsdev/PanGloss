@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::bounds::CancelState;
+use crate::ops::check::{CheckAnswer, CheckRequest};
 use crate::ops::effects::{EffectsAnswer, EffectsRequest};
 use crate::ops::generate::{GenerateAnswer, GenerateRequest};
 use crate::ops::inventory::{InventoryAnswer, InventoryRequest};
@@ -50,6 +51,7 @@ pub enum Op {
     Match(MatchRequest),
     Effects(EffectsRequest),
     Segment(SegmentRequest),
+    Check(CheckRequest),
     Cancel(CancelRequest),
     #[cfg(feature = "screen")]
     Screen(ScreenRequest),
@@ -103,6 +105,7 @@ impl Op {
         "match",
         "effects",
         "segment",
+        "check",
         "cancel",
         #[cfg(feature = "screen")]
         "screen",
@@ -117,6 +120,7 @@ impl Op {
             Self::Match(_) => "matcher panicked; see stderr",
             Self::Effects(_) => "effects scan panicked; see stderr",
             Self::Segment(_) => "segmenter panicked; see stderr",
+            Self::Check(_) => "checker panicked; see stderr",
             Self::Cancel(_) => "cancel panicked; see stderr",
             #[cfg(feature = "screen")]
             Self::Screen(_) => "screen panicked; see stderr",
@@ -140,6 +144,7 @@ impl Op {
             "match" => Self::Match(read(fields)?),
             "effects" => Self::Effects(read(fields)?),
             "segment" => Self::Segment(read(fields)?),
+            "check" => Self::Check(read(fields)?),
             "cancel" => Self::Cancel(read(fields)?),
             #[cfg(feature = "screen")]
             "screen" => Self::Screen(read(fields)?),
@@ -334,6 +339,7 @@ pub enum AnswerBody {
     Match(MatchAnswer),
     Effects(EffectsAnswer),
     Segment(SegmentAnswer),
+    Check(CheckAnswer),
     Cancel(CancelAnswer),
     #[cfg(feature = "screen")]
     Screen(ScreenAnswer),

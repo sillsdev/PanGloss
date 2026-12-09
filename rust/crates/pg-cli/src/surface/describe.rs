@@ -187,6 +187,7 @@ pub(super) fn interfaces() -> InterfacesDescribe {
                 "inventory": pg_service::ops::inventory::describe(),
                 "match": pg_service::ops::match_::describe(),
                 "segment": pg_service::ops::segment::describe(),
+            "check": pg_service::ops::check::describe(),
             });
             #[cfg(feature = "foma-tools")]
             {

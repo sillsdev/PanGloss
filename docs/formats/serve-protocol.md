@@ -126,7 +126,7 @@ The process keeps running after every `error`.
 |---|---|
 | `malformed_json` | the line is not valid JSON, or not valid UTF-8; `id` is `null` |
 | `bad_request` | not an object, or `id`, `op` or `word` (empty counts) missing or of the wrong type, `schemaVersion` not a non-negative integer, any field of the op present and mistyped, an unknown field, `morphSpans` without `analyses`, `analyses` with `traceDetails`, `ruleTrace` or `ruleCosts`, or `ruleCosts` present and not a boolean or positive integer; the message names the field; `id` is `null` when it could not be read |
-| `unknown_op` | `op` is a string other than `parse`, `generate`, `inventory`, `match`, `effects`, `segment`, `screen` (a server built with it) or `shutdown` |
+| `unknown_op` | `op` is a string other than `parse`, `generate`, `inventory`, `match`, `effects`, `segment`, `check`, `screen` (a server built with it) or `shutdown` |
 | `unsupported_version` | the request's `schemaVersion` is greater than the server's |
 | `request_too_large` | the line exceeds 1,048,576 bytes (newline excluded); the line is discarded, `id` is `null` |
 | `render_failed` | the trace document could not be built (the cold command would exit 1 with no output) |
@@ -294,6 +294,25 @@ Result:
 - **Lone surrogates.** A lone surrogate escape such as `\ud800` in a request makes the line `malformed_json` (it is not valid JSON text for a UTF-8 server); an extractor replaces it before sending.
 - **Normalization.** None: the text is read as sent, ranges index it as sent and `words[].text` is a slice of it. Normalize a word before spell checking it (NFC for Motif, NFD for a parse).
 - Refusals, not truncation: more than 4096 `chars`, a larger `text`, more than 65,536 `spans`, an unknown field, a bad span or checkpoint are `bad_request` and the message names the field. No new error code.
+
+## Op `check`: one status per word, with the language that decided
+
+`interfaces.serveOps.check` in `pangloss --describe` declares the op; a binary without that key lacks it. It is read-only, additive and runs in the service dispatcher, so `serve`, the C ABI and the browser binding answer it alike. It asks the session's word verdict (`Session::check_word_bounded`, the one place a word is checked) for each check.
+
+```json
+{"id":"1","op":"check","languages":["swh","eng"],"checks":[{"word":"vem"},{"word":"Vem"},{"word":"vem","detectedLanguage":"eng"},{"runs":[{"text":"ve","language":"swh"},{"text":"m","language":"eng"}]}]}
+{"id":"1","type":"result","op":"check","results":[{"status":"accepted","language":"swh","form":"written"},{"status":"accepted","language":"swh","form":"lowercase"},{"status":"accepted","language":"swh","form":"written"},{"status":"mixed"}],"wordforms":2}
+```
+
+- `checks` (at most 65,536) holds one check each; `results` has one entry per check, in order. A check is `word` (as written, not empty) or `runs` (`{text, language}` pieces of one word), never both.
+- **Statuses**, never a boolean: `accepted` (the grammar analyses the word), `misspelled` (the search finished and found nothing), `incomplete` (the search stopped, or the orthography cannot hold the word; `limits` lists `capped`, `capture_capped`, `timed_out` or `invalid_shape`), `unknown-language` (no language of the check's set is one this session holds), `mixed` (`runs` name more than one language; nothing is parsed, as Motif ADR 0026 does not ask the dictionary), `skipped` (a cancel stopped the request before this check). The check never asks the parser to guess.
+- **Languages.** `languages`, on the request or on a check (the check's replaces the request's), is an ordered set; the first language this session holds and that accepts the word decides, and `language` names it. Absent means the session's own language. A session holds one grammar, so one language: the default vernacular writing system's tag (any case; the answer spells it as the project does), or, for a grammar with no writing systems, whatever tag the host gives. Another tag is passed over, so a set with none of the session's is `unknown-language`. `detectedLanguage` is the language the sentence was detected in: it must be one of the check's languages, and it is tried first (it overrides the order). Multi-pack sessions (#914) extend this by holding more languages; the request does not change.
+- **casePolicy**: `written-then-lower` (the default, Motif ADR 0019 D9) accepts a word when it, or its lowercase when that differs (Rust's Unicode lowercase, not ICU locale tailoring), is accepted; the lowercase form is asked only when the written one is not accepted, and `form` says which was. `exact` asks the written form alone. The verdict cache holds one verdict per exact wordform, so the policy only chooses which forms are asked and is never part of a cache key.
+- **Dedupe.** Each distinct wordform (written or lowercase) is asked of the grammar once per request, whatever its repeats and languages; `wordforms` counts them.
+- **Bounds and cancel.** `maxWork`, `wordTimeoutMs` and `maxMemMib` are per word. A word a bound stops is `incomplete`. A cancel stops the request; the checks it did not reach are `skipped` and `stopReason` is `cancelled`. A verdict computed under a bound the request named is kept in the session cache only when no limit stopped it.
+- **The word verdict** the C ABI (`hc_analyze_word_json`) and the browser (`analyzeWord`, `analyzeText`) return carries `cancelled`, present and `true` only when a cancel stopped that word's search; its `status` is then `incomplete`, and a cancelled or timed-out verdict is never cached, so asking again recomputes it.
+- **No suggestions.** `check` carries none and `suggestions` is an unknown field (`bad_request`); a lazy `suggest` op is separate work.
+- Refusals: an empty `checks` word, `word` with `runs`, an empty or repeating language set, `detectedLanguage` outside the set, `languages` with `runs`, more than 65,536 checks, an unknown field; each is `bad_request` naming the field. No new error code.
 
 ## Bounds and cancel
 

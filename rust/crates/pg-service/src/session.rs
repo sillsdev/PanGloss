@@ -144,6 +144,8 @@ struct Segmentation {
     systems: Vec<(String, SegmentationProfile)>,
     /// What a grammar with no writing systems answers with: the Unicode word categories alone.
     baseline: SegmentationProfile,
+    /// The default vernacular writing system: the one language this session's grammar checks. `None` for a grammar with no writing systems.
+    vernacular: Option<String>,
 }
 
 impl Segmentation {
@@ -175,7 +177,11 @@ impl Segmentation {
             };
             systems.push((tag.clone(), profile));
         }
-        Self { systems, baseline }
+        Self {
+            systems,
+            baseline,
+            vernacular: metadata.vernacular_writing_systems.first().cloned(),
+        }
     }
 }
 
@@ -265,6 +271,19 @@ impl Session {
                 )
                 .with_field("writingSystems", known))
             }
+        }
+    }
+
+    /// The language `check` answers for when a check names none: the default vernacular writing system, absent for a grammar with no writing systems.
+    pub(crate) fn check_language(&self) -> Option<&str> {
+        self.segmentation.vernacular.as_deref()
+    }
+
+    /// The language of this session that `tag` names, as the session writes it, if this session can check it. A session holds one grammar, so one language; a grammar with no writing systems stands for whichever tag the host gives it.
+    pub(crate) fn held_language<'a>(&'a self, tag: &'a str) -> Option<&'a str> {
+        match self.check_language() {
+            None => Some(tag),
+            Some(own) => own.eq_ignore_ascii_case(tag).then_some(own),
         }
     }
 

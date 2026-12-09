@@ -238,6 +238,11 @@ impl Bounds {
         }
     }
 
+    /// Whether the request named a work, time or memory bound of its own.
+    pub fn names_a_bound(&self) -> bool {
+        self.work_steps.is_some() || self.time.is_some() || self.mem_bytes.is_some()
+    }
+
     /// Whether a cancel has been asked for, before or while the op runs.
     pub fn is_cancelled(&self) -> bool {
         self.cancel.is_cancelled()

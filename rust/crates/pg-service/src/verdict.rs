@@ -18,6 +18,7 @@ use crate::{Bounds, CallCtx, Session};
 /// What a check concludes. The vocabulary is the resident `check` op's (#911): a word verdict produces `accepted`,
 /// `misspelled` and `incomplete`; the others describe a span or a text, and are the vocabulary's, not this module's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum Status {
     /// The grammar analyses the word.
@@ -60,6 +61,16 @@ pub struct WordVerdict {
 }
 
 impl WordVerdict {
+    /// Whether a limit or a cancel cut the search short, so the word's absence of analyses proves nothing. A word the
+    /// orthography cannot hold (`invalid_shape`) was never searched and is not a stop.
+    pub fn stopped(&self) -> bool {
+        self.capped
+            || self.capture_capped
+            || self.word_mem_capped
+            || self.timed_out
+            || self.cancelled
+    }
+
     /// The limits that stopped the search, in the order the text analysis reports them.
     pub fn limits(&self) -> Vec<LimitReason> {
         [
@@ -128,6 +139,12 @@ impl Session {
     /// The verdict on `word`, exact as written (the engine is case-exact and writing-system aware), computed once per
     /// lexicon revision under the call's cancel. A word that stopped on its deadline or a cancel is recomputed each time.
     pub fn check_word(&self, word: &str, ctx: &CallCtx) -> Arc<WordVerdict> {
+        self.check_word_bounded(word, &Bounds::unbounded(ctx.cancel))
+    }
+
+    /// [`check_word`](Self::check_word) under a request's own per-word bounds and cancel. A verdict computed under a
+    /// bound the request named is kept only when no limit stopped it, since a larger bound could have finished it.
+    pub fn check_word_bounded(&self, word: &str, bounds: &Bounds) -> Arc<WordVerdict> {
         let (revision, morpher, overridden) = self.parse_view();
         let key = VerdictKey {
             grammar_id: self.grammar_id().to_string(),
@@ -143,7 +160,7 @@ impl Session {
             return Arc::clone(hit);
         }
         drop(cache);
-        let budget = morpher.bounded_word_budget(&Bounds::unbounded(ctx.cancel).run_bounds());
+        let budget = morpher.bounded_word_budget(&bounds.run_bounds());
         let run = pg_parse::ParseRun::default().budget(&budget);
         let (normal, _) = morpher.parse_word_run(word, &ParseOptions::default(), &run);
         let mut verdict = self.union(normal, None, &overridden, key.revision.clone());
@@ -152,7 +169,8 @@ impl Session {
             verdict.status = Status::Incomplete;
         }
         let verdict = Arc::new(verdict);
-        if !verdict.timed_out && !verdict.cancelled {
+        let stopped_by_request = bounds.names_a_bound() && verdict.stopped();
+        if !verdict.timed_out && !verdict.cancelled && !stopped_by_request {
             self.verdicts
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
