@@ -65,3 +65,27 @@ fn the_schema_refuses_what_the_parser_refuses() {
         .expect_err("an unknown field is refused");
     assert!(format!("{refused:?}").contains("wrod"), "{refused:?}");
 }
+
+#[test]
+fn a_real_ready_line_without_packs_carries_every_member_the_schema_requires() {
+    let xml = std::fs::read_to_string(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../pg-parse/tests/data/trace-family.xml"),
+    )
+    .unwrap();
+    let session = pg_service::Session::open_hc_xml(&xml, pg_parse::EngineConfig::cli()).unwrap();
+    let line = serde_json::to_value(session.ready()).unwrap();
+    let schema = service_schema();
+    let required = schema["definitions"]["Ready"]["required"]
+        .as_array()
+        .unwrap();
+    for name in required {
+        let name = name.as_str().unwrap();
+        assert!(
+            line.get(name).is_some(),
+            "ready lacks required member {name}: {line}"
+        );
+    }
+    assert!(line.get("dictionaries").is_none());
+    assert!(!required.iter().any(|name| name == "dictionaries"));
+}

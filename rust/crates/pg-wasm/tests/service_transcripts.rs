@@ -38,8 +38,16 @@ impl transcript::Adapter for Wasm {
     }
 }
 
+#[allow(clippy::print_stderr)]
 fn grammar_xml(text: &str) -> Option<String> {
     let service = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service");
+    // These hosts hold one grammar and no packs (`pangloss serve --dictionary` is the host that does).
+    if !transcript::dictionaries_of(text).is_empty() {
+        eprintln!(
+            "skipped: the transcript loads packs, and this host has no startup flag for them"
+        );
+        return None;
+    }
     let path = match transcript::project_of(text) {
         Some(named) if !named.ends_with(".xml") => return None,
         Some(named) => service.join(named),

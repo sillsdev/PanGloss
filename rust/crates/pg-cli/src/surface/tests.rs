@@ -239,3 +239,23 @@ fn describe_json_publishes_the_why_not_capability_and_its_answered_kinds() {
         ])
     );
 }
+
+#[test]
+fn describe_json_lists_the_serve_dictionary_flag_for_hosts_that_probe_it() {
+    let value: serde_json::Value =
+        serde_json::to_value(super::describe_doc()).expect("Describe must serialize");
+    let serve = value["commands"]
+        .as_array()
+        .expect("commands must be an array")
+        .iter()
+        .find(|c| c["name"] == "serve")
+        .expect("serve must be listed");
+    let flag = serve["flags"]
+        .as_array()
+        .expect("flags must be an array")
+        .iter()
+        .find(|f| f["name"] == "--dictionary")
+        .expect("serve must list --dictionary");
+    assert_eq!(flag["repeatable"], true, "{flag}");
+    assert_eq!(flag["valueForm"], "required", "{flag}");
+}

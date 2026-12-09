@@ -51,7 +51,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | batch diagnostics | `--cost-column`, `--no-flush`, `--phase-marks`, `--word-phase-marks` | 0.13+ | D, L | experimental |
 | rejection trace (`parse`, `batch`) | `--trace-rejections`, `--trace-options`, `--trace-max-paths`, `--trace-max-events`, `--trace-max-bytes`, `--trace-max-depth` | 0.3.0 | M (parse) | stable |
 | parse | `--trace[=file]`, `--json`, `--trace-details`, `--rule-costs[=N]` (0.35.4), `--gloss`, `--natural-gloss`, `--realize-map`, `--guess`, `--without` | | M for the trace trio; `--rule-costs`: frozen; `--without`: supported; rest none | stable (`--rule-costs` frozen) |
-| serve | `--project`, `--work-cap`, `--word-timeout-ms`, `--word-mem-cap-mib`, `--guess`, `--timing` | 0.3.1 | M | stable |
+| serve | `--project`, `--work-cap`, `--word-timeout-ms`, `--word-mem-cap-mib`, `--guess`, `--timing`; `--dictionary <language>=<prefix>` (repeatable; unreleased, #914) | 0.3.1 | M; `--dictionary`: V | stable; `--dictionary` experimental |
 | grammar-health | `--fw-project`, `--stored-analyses`, `--snapshot-out`, `--facts-out`, `--facts-context`, `--facts-light`, `--shadowed`, `--include-selectable` (0.35.1), `--log-guids` | | M for the first group; `--shadowed` planned (motif#438); `--include-selectable`: frozen | stable (`--include-selectable` frozen) |
 | generate | `--request`, `--requests`, `--attested`, `--out`, `--append`, `--max-rows`, `--start-line`, `--trace-all` | 0.29.0 to 0.35.3 | M | stable; `--out`, `--append`, `--max-rows`, `--start-line`, `--trace-all` experimental |
 | analyze-text | `--profile`, `--pack`, `--dictionary`, `--max-suggestion-chars`, `--max-checked-occurrences`, `--max-alternatives`, `--all-readings` | 0.17.0 | none | experimental |
@@ -75,11 +75,11 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `effects` (`outputMatchPattern` 0.35.0; answered by `pg-service`) | 0.29.0 | none | M | stable |
 | `segment` (`isWordForming`, `joinsWords`, `words`; unreleased; answered by `pg-service`) | unreleased | none | V | experimental |
 | `screen` (`words`, `queries`; unreleased; answered by `pg-service` on a build with the `screen` feature: `pangloss` with foma-tools, optional in the C ABI and the browser grammar; `pangloss screen` is an adapter over it) | unreleased | `screen` | V (subprocess today), M | experimental |
-| `check` (statuses, `languages`, `casePolicy`; unreleased; answered by `pg-service`) | unreleased | none | V | experimental |
+| `check` (statuses, `languages`, `casePolicy`, `source`; unreleased; answered by `pg-service`; one spelling source per language, a grammar or a `--dictionary` pack) | unreleased | none | V | experimental |
 | `suggest` (`word`, `languages`, `maxSuggestions`, `maxEdits`, `timeoutMs`; unreleased; answered by `pg-service`) | unreleased | none | V | experimental |
 | `shutdown` | 0.3.1 | n/a | none; keep | stable |
 
-The `ready` line also carries optional `writingSystems` (next release, #898; vernacular and analysis writing systems with direction and default font; no schemaVersion bump), caller L (vern), stable.
+The `ready` line also carries optional `dictionaries` (unreleased, #914; the Hunspell packs a session holds, with licences) and the `dictionaries` capability, present only when a pack is loaded; no schemaVersion bump. It also carries optional `writingSystems` (next release, #898; vernacular and analysis writing systems with direction and default font; no schemaVersion bump), caller L (vern), stable.
 
 ## Formats and schemas alive
 
@@ -123,7 +123,7 @@ Every command exits by the table in [error.md](error.md): 0 ran (honest non-answ
 | Command | Exits | `--json` error codes |
 |---|---|---|
 | `batch`, `generate`, `import`, `grammar-health`, `analyze-text`, `stats-cache`, `phonology-examples` | 0, 1, 2 | none (stderr text; `grammar-health` and `import` print `pangloss.compile-error` on stderr for a grammar that cannot compile) |
-| `parse`, `serve`, `why-not` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `internal`; `serve` startup `fatal` line uses `usage` and `grammar_load_failed` |
+| `parse`, `serve`, `why-not` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `internal`; `serve` startup `fatal` line uses `usage`, `grammar_load_failed` and `bad_request` (a `--dictionary` pack that does not load, or a second spelling source for a language) |
 | `stats` | 0, 1, 2, 3 (3: the cache holds no per-object facts) | `usage`, `missing_prerequisite`, `internal` |
 | `facts` | 0, 1, 2, 3 | `usage`, `missing_prerequisite`, plus its typed codes (`invalid_context`, `output_exists`, `model_mismatch`, ...; see `--describe`) |
 | `export-hc-xml` | 0, 1, 2 | `usage`, `bad_request`, plus its typed refusal codes (`snapshot_unreadable`, `affix_process_unsupported`, ...; see `--describe`) |

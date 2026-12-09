@@ -37,8 +37,8 @@ pub use envelope::{
     OpRequest, Request, Response, SCHEMA, SCHEMA_VERSION,
 };
 pub use session::{
-    Direction, Engine, GrammarIdParts, GrammarSource, LoadReport, LoadTiming, Ready, Session,
-    WritingSystemEntry, WritingSystems,
+    DictionaryEntry, Direction, Engine, GrammarIdParts, GrammarSource, LoadReport, LoadTiming,
+    Ready, Session, Source, WritingSystemEntry, WritingSystems,
 };
 pub use stop::StopReason;
 pub use verdict::{OfficialOutcome, Status, WordVerdict};

@@ -10,8 +10,9 @@ use serde_json::{json, Value};
 
 use crate::bounds::Bounds;
 use crate::envelope::{ErrorBody, OpRequest};
-use crate::session::Session;
+use crate::session::{Session, SpellingSource};
 use crate::verdict::{Status, WordVerdict};
+use crate::Source;
 use crate::StopReason;
 
 const VERSION: u32 = 1;
@@ -174,6 +175,9 @@ pub struct CheckResult {
     /// The language that decided: the accepting one for `accepted`, else the first of the set this session holds. Absent for `mixed`, `unknown-language` and `skipped`, and for a grammar with no writing systems when the check named none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// Which kind of resource decided: the language's one spelling source, a grammar or a dictionary. Absent for `mixed`, `unknown-language` and `skipped`, where nothing was asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
     /// For `accepted`: which form of the word the grammar accepted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub form: Option<CaseForm>,
@@ -203,6 +207,7 @@ pub fn describe() -> Value {
         "readOnly": true,
         "request": REQUEST_FIELDS,
         "check": CHECK_FIELDS,
+        "sources": ["grammar", "dictionary"],
         "statuses": ["accepted", "misspelled", "unknown-language", "mixed", "incomplete", "skipped"],
         "casePolicies": ["written-then-lower", "exact"],
         "errors": ERROR_CODES,
@@ -317,7 +322,29 @@ fn result(status: Status) -> CheckResult {
     CheckResult {
         status,
         language: None,
+        source: None,
         form: None,
+        limits: Vec::new(),
+    }
+}
+
+/// One dictionary's verdict on a word under the case policy; a dictionary never stops short.
+fn judge_dictionary(pack: &pg_analyzer::DictionaryPack, word: &str, policy: CasePolicy) -> Judged {
+    let lower = word.to_lowercase();
+    let form = if pack.accepts(word) {
+        Some(CaseForm::Written)
+    } else if policy == CasePolicy::WrittenThenLower && lower != word && pack.accepts(&lower) {
+        Some(CaseForm::Lowercase)
+    } else {
+        None
+    };
+    Judged {
+        status: if form.is_some() {
+            Status::Accepted
+        } else {
+            Status::Misspelled
+        },
+        form,
         limits: Vec::new(),
     }
 }
@@ -364,13 +391,17 @@ fn check_one(
         Some(tag) => vec![Some(tag)],
         None => language_order(request, check),
     };
-    let mut held: Vec<Option<String>> = Vec::new();
+    // Each language goes to its one spelling source; the order and the any-accept rule hold across different languages.
+    let mut held: Vec<(Option<String>, SpellingSource<'_>)> = Vec::new();
     for tag in order {
         match tag {
-            None => held.push(session.check_language().map(str::to_string)),
+            None => held.push((
+                session.check_language().map(str::to_string),
+                SpellingSource::Grammar,
+            )),
             Some(tag) => {
-                if let Some(own) = session.held_language(tag) {
-                    held.push(Some(own.to_string()));
+                if let Some((own, source)) = session.spelling_source(tag) {
+                    held.push((Some(own.to_string()), source));
                 }
             }
         }
@@ -378,13 +409,22 @@ fn check_one(
     if held.is_empty() {
         return result(Status::UnknownLanguage);
     }
-    let mut undecided: Option<(Option<String>, Judged)> = None;
-    for language in held {
-        let judged = judge(verdicts, word, request.case_policy);
+    let mut undecided: Option<(Option<String>, Source, Judged)> = None;
+    for (language, spelling_source) in held {
+        let (source, judged) = match spelling_source {
+            SpellingSource::Grammar => {
+                (Source::Grammar, judge(verdicts, word, request.case_policy))
+            }
+            SpellingSource::Dictionary(pack) => (
+                Source::Dictionary,
+                judge_dictionary(pack, word, request.case_policy),
+            ),
+        };
         if judged.status == Status::Accepted {
             return CheckResult {
                 status: Status::Accepted,
                 language,
+                source: Some(source),
                 form: judged.form,
                 limits: Vec::new(),
             };
@@ -392,18 +432,19 @@ fn check_one(
         // An incomplete language outranks a misspelling: the next one may have been the one that accepts.
         let better = match &undecided {
             None => true,
-            Some((_, kept)) => {
+            Some((_, _, kept)) => {
                 kept.status == Status::Misspelled && judged.status == Status::Incomplete
             }
         };
         if better {
-            undecided = Some((language, judged));
+            undecided = Some((language, source, judged));
         }
     }
-    let (language, judged) = undecided.expect("at least one language was held");
+    let (language, source, judged) = undecided.expect("at least one language was held");
     CheckResult {
         status: judged.status,
         language,
+        source: Some(source),
         form: None,
         limits: judged.limits,
     }

@@ -430,6 +430,17 @@
           },
           "type": "array"
         },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which kind of resource decided: the language's one spelling source, a grammar or a dictionary. Absent for `mixed`, `unknown-language` and `skipped`, where nothing was asked."
+        },
         "status": {
           "$ref": "#/definitions/Status"
         }
@@ -501,6 +512,39 @@
         "feature"
       ],
       "type": "string"
+    },
+    "DictionaryEntry": {
+      "description": "One Hunspell pack a session holds, as its manifest names it.",
+      "properties": {
+        "language": {
+          "description": "The language tag the pack answers for.",
+          "type": "string"
+        },
+        "licence": {
+          "description": "The pack's licence, from its manifest, for a host to show.",
+          "type": "string"
+        },
+        "sourceId": {
+          "description": "Where the pack was loaded from (the `--dictionary` prefix).",
+          "type": "string"
+        },
+        "sourceSha256": {
+          "description": "SHA-256 hex of the pack's bytes (`.aff`, `.dic` and the word list).",
+          "type": "string"
+        },
+        "version": {
+          "description": "The pack's version, from its manifest.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "language",
+        "sourceId",
+        "sourceSha256",
+        "version",
+        "licence"
+      ],
+      "type": "object"
     },
     "Direction": {
       "description": "Script direction of a writing system.",
@@ -1691,6 +1735,13 @@
         },
         "diagnostics": {
           "description": "The load's diagnostics, `pangloss.diagnostics`."
+        },
+        "dictionaries": {
+          "description": "The Hunspell packs this session holds, one per language, in load order; absent when it holds none. A language here has no grammar: each language has one spelling source.",
+          "items": {
+            "$ref": "#/definitions/DictionaryEntry"
+          },
+          "type": "array"
         },
         "engine": {
           "$ref": "#/definitions/Engine"
@@ -3213,6 +3264,21 @@
         {
           "const": "identity",
           "description": "By exact segment and class membership.",
+          "type": "string"
+        }
+      ]
+    },
+    "Source": {
+      "description": "Which kind of resource answered a check: the language's one spelling source.",
+      "oneOf": [
+        {
+          "const": "grammar",
+          "description": "The loaded grammar.",
+          "type": "string"
+        },
+        {
+          "const": "dictionary",
+          "description": "A Hunspell dictionary pack.",
           "type": "string"
         }
       ]

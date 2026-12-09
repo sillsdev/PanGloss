@@ -67,6 +67,8 @@ mod screen_queries_schema;
 #[cfg(feature = "foma-tools")]
 #[path = "../screen_query_cli.rs"]
 mod screen_query_cli;
+#[path = "../serve_dictionary_refusal.rs"]
+mod serve_dictionary_refusal;
 #[path = "../serve_effects.rs"]
 mod serve_effects;
 #[path = "../serve_generate.rs"]

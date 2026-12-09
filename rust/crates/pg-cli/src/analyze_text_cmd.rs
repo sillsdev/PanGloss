@@ -29,13 +29,7 @@ pub(crate) fn run_analyze_text(args: &[String]) -> Result<(), String> {
                     .ok_or(format!("--pack expects <language>=<grammar>, got {v}"))?;
                 pack_args.push((language.into(), path.into()));
             }
-            "--dictionary" => {
-                let (language, prefix) = v
-                    .split_once('=')
-                    .filter(|(l, p)| !l.is_empty() && !p.is_empty())
-                    .ok_or(format!("--dictionary expects <language>=<prefix>, got {v}"))?;
-                dictionary_args.push((language.into(), prefix.into()));
-            }
+            "--dictionary" => dictionary_args.push(parse_dictionary_arg(v)?),
             "--max-suggestion-chars" => {
                 options.max_suggestion_chars = Some(integer("--max-suggestion-chars")?);
             }
@@ -141,6 +135,17 @@ pub(crate) fn run_analyze_text(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// One `--dictionary <language>=<prefix>` value, shared by `analyze-text` and `serve`.
+pub(crate) fn parse_dictionary_arg(value: &str) -> Result<(String, String), String> {
+    let (language, prefix) = value
+        .split_once('=')
+        .filter(|(l, p)| !l.is_empty() && !p.is_empty())
+        .ok_or(format!(
+            "--dictionary expects <language>=<prefix>, got {value}"
+        ))?;
+    Ok((language.into(), prefix.into()))
+}
+
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DictionaryManifest {
@@ -152,18 +157,19 @@ struct DictionaryManifest {
     max_edit_distance: Option<usize>,
 }
 
-/// Loads `<prefix>.aff`, `.dic` and `.pgdict.json`; the identity hash covers all pack bytes.
-fn load_dictionary(language: &str, prefix: &str) -> Result<DictionaryPack, String> {
+/// Loads `<prefix>.aff`, `.dic` and `.pgdict.json`; the identity hash covers the bytes of all of them and of a word list, since the manifest sets `maxEditDistance`.
+pub(crate) fn load_dictionary(language: &str, prefix: &str) -> Result<DictionaryPack, String> {
     let read = |path: &str| std::fs::read(path).map_err(|e| format!("read {path}: {e}"));
     let text = |bytes: Vec<u8>, path: &str| {
         String::from_utf8(bytes).map_err(|_| format!("{path} is not UTF-8"))
     };
     let (aff_path, dic_path) = (format!("{prefix}.aff"), format!("{prefix}.dic"));
     let manifest_path = format!("{prefix}.pgdict.json");
-    let manifest: DictionaryManifest = serde_json::from_slice(&read(&manifest_path)?)
-        .map_err(|e| format!("{manifest_path}: {e}"))?;
+    let manifest_bytes = read(&manifest_path)?;
+    let manifest: DictionaryManifest =
+        serde_json::from_slice(&manifest_bytes).map_err(|e| format!("{manifest_path}: {e}"))?;
     let (aff, dic) = (read(&aff_path)?, read(&dic_path)?);
-    let mut hashed = [aff.as_slice(), dic.as_slice()].concat();
+    let mut hashed = [aff.as_slice(), dic.as_slice(), manifest_bytes.as_slice()].concat();
     let mut words = Vec::new();
     if let Some(name) = &manifest.word_list {
         let list_path = std::path::Path::new(&manifest_path)

@@ -18,7 +18,7 @@ Each text file is one text, identified by its path. A pack is a grammar the `par
 | --- | --- |
 | `schema` | `pangloss-text-analysis/v2` |
 | `profile` | The Segmentation profile used, as a JSON profile (source identity and SHA-256 of the LDML bytes). |
-| `resources` | The profile first, then each pack, then each Dictionary pack, in request order: `kind` (`segmentation_profile`, `language_pack`, `dictionary_pack`), `source_id`, `source_sha256` (a Dictionary pack hashes its `.aff`, `.dic` and word list), `language` for a pack, and `version`, `licence` and `max_edit_distance` for a Dictionary pack. |
+| `resources` | The profile first, then each pack, then each Dictionary pack, in request order: `kind` (`segmentation_profile`, `language_pack`, `dictionary_pack`), `source_id`, `source_sha256` (a Dictionary pack hashes its `.aff`, `.dic`, `.pgdict.json` manifest and word list), `language` for a pack, and `version`, `licence` and `max_edit_distance` for a Dictionary pack. |
 | `texts[]` | One per input text: `id`, `occurrences[]`, `statistics`. |
 | `corpus` | `statistics` over every text. |
 | `detection` | Language detection over every text together; see below. Each `texts[]` entry carries its own `detection`. |

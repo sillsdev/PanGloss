@@ -29,6 +29,19 @@ pub fn project_of(text: &str) -> Option<&str> {
         .map(str::trim)
 }
 
+/// The packs a transcript names in its header, one `# dictionary: <language>=<prefix>` per pack, the prefix relative to the `pg-service` crate (`<prefix>.aff`, `.dic` and `.pgdict.json`).
+pub fn dictionaries_of(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .map_while(|line| {
+            let line = line.trim();
+            (line.is_empty() || line.starts_with('#')).then_some(line)
+        })
+        .filter_map(|line| line.strip_prefix("# dictionary:"))
+        .filter_map(|spec| spec.trim().split_once('='))
+        .map(|(language, prefix)| (language.to_string(), prefix.to_string()))
+        .collect()
+}
+
 /// Replays `text` against `adapter`. `Err` names the file line and both sides of the first mismatch.
 pub fn run_transcript(adapter: &mut dyn Adapter, name: &str, text: &str) -> Result<(), String> {
     let ready_line = adapter.ready();

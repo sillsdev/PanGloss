@@ -1,0 +1,296 @@
+//! One grammar plus Hunspell packs in one session: one source per language, `source` on every answer, no poisoning.
+
+use pg_analyzer::{DictionaryIdentity, DictionaryPack};
+use pg_parse::EngineConfig;
+use pg_service::rich_trace::TraceMetadata;
+use pg_service::{CallCtx, CancelToken, GrammarSource, LoadReport, Request, Session};
+use serde_json::{json, Value};
+
+const GRAMMAR: &str = include_str!("../../pg-parse/tests/data/trace-family.xml");
+const XX_AFF: &str = include_str!("data/dict/xx.aff");
+const XX_DIC: &str = include_str!("data/dict/xx.dic");
+const YY_DIC: &str = include_str!("data/dict/yy.dic");
+
+fn pack(language: &str, dic: &str) -> DictionaryPack {
+    pack_with_sha(language, dic, &"ab".repeat(32))
+}
+
+fn pack_with_sha(language: &str, dic: &str, sha: &str) -> DictionaryPack {
+    DictionaryPack::new(
+        DictionaryIdentity {
+            language: language.into(),
+            source_id: format!("tests/data/dict/{language}"),
+            source_sha256: sha.into(),
+            version: "test-1".into(),
+            licence: "CC0-1.0".into(),
+        },
+        XX_AFF,
+        dic,
+    )
+    .expect("the fixture pack loads")
+}
+
+fn open(vernacular: &[&str]) -> Session {
+    let grammar = std::sync::Arc::new(pg_grammar::load(GRAMMAR).expect("fixture grammar loads"));
+    Session::open(
+        grammar,
+        GrammarSource {
+            semantic_hash: "ab".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::cli().with_work_cap(5_000_000),
+        LoadReport {
+            metadata: TraceMetadata {
+                vernacular_writing_systems: vernacular.iter().map(|t| (*t).to_string()).collect(),
+                ..TraceMetadata::default()
+            },
+            ..LoadReport::default()
+        },
+    )
+}
+
+fn ask_with(session: &Session, token: &CancelToken, fields: Value) -> Value {
+    let mut line = fields;
+    line["id"] = json!("c");
+    line["op"] = json!("check");
+    let response = match Request::from_value(line) {
+        Ok(request) => pg_service::handle(session, request, &CallCtx { cancel: token }),
+        Err(refused) => *refused,
+    };
+    serde_json::to_value(response).unwrap()
+}
+
+fn ask(session: &Session, fields: Value) -> Value {
+    ask_with(session, &CancelToken::new(), fields)
+}
+
+#[test]
+fn a_second_source_for_a_language_is_refused_naming_the_language() {
+    // The grammar checks `qaa`: a pack for it is a second source, whatever the case of the tag.
+    let refused = open(&["qaa"])
+        .with_dictionaries(vec![pack("QAA", XX_DIC)])
+        .err()
+        .expect("a pack for the grammar's language is refused");
+    let refused = serde_json::to_value(pg_service::Response::Error(refused)).unwrap();
+    assert_eq!(refused["code"], "bad_request");
+    assert_eq!(refused["language"], "QAA");
+    assert!(refused["message"].as_str().unwrap().contains("QAA"));
+    // Two packs for one language.
+    let refused = open(&["qaa"])
+        .with_dictionaries(vec![pack("xx", XX_DIC), pack("XX", YY_DIC)])
+        .err()
+        .expect("a second pack for a language is refused");
+    assert_eq!(refused.fields["language"], "XX");
+    // Different languages are fine, and the session lists them in load order.
+    let session = open(&["qaa"])
+        .with_dictionaries(vec![pack("xx", XX_DIC), pack("yy", YY_DIC)])
+        .expect("two languages, two sources");
+    let ready = serde_json::to_value(session.ready()).unwrap();
+    assert_eq!(ready["dictionaries"][0]["language"], "xx");
+    assert_eq!(ready["dictionaries"][0]["licence"], "CC0-1.0");
+    assert_eq!(ready["dictionaries"][1]["language"], "yy");
+    assert!(ready["capabilities"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("dictionaries")));
+}
+
+#[test]
+fn a_session_with_no_pack_says_nothing_new_in_ready() {
+    let ready = serde_json::to_value(open(&[]).ready()).unwrap();
+    assert!(ready.get("dictionaries").is_none(), "{ready}");
+    assert!(!ready["capabilities"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("dictionaries")));
+}
+
+#[test]
+fn each_language_goes_to_its_one_source_and_the_answer_names_it() {
+    let session = open(&["qaa"])
+        .with_dictionaries(vec![pack("xx", XX_DIC)])
+        .unwrap();
+    let answer = ask(
+        &session,
+        json!({"checks": [
+            {"word": "zzaqs", "languages": ["xx"]},
+            {"word": "zzaqz", "languages": ["xx"]},
+            {"word": "vem", "languages": ["qaa"]},
+            {"word": "zzzz", "languages": ["qaa"]},
+            {"word": "zzaqs", "languages": ["qaa"]},
+            {"word": "vem", "languages": ["xx"]},
+            {"word": "zzaqs", "languages": ["yy"]},
+        ]}),
+    );
+    let rows: Vec<(String, Option<String>, Option<String>)> = answer["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["status"].as_str().unwrap().to_string(),
+                r["language"].as_str().map(str::to_string),
+                r["source"].as_str().map(str::to_string),
+            )
+        })
+        .collect();
+    let row = |status: &str, language: Option<&str>, source: Option<&str>| {
+        (
+            status.to_string(),
+            language.map(str::to_string),
+            source.map(str::to_string),
+        )
+    };
+    assert_eq!(
+        rows,
+        [
+            row("accepted", Some("xx"), Some("dictionary")),
+            row("misspelled", Some("xx"), Some("dictionary")),
+            row("accepted", Some("qaa"), Some("grammar")),
+            row("misspelled", Some("qaa"), Some("grammar")),
+            // `qaa` has no dictionary: the grammar alone answers, and its orthography cannot hold the word.
+            row("incomplete", Some("qaa"), Some("grammar")),
+            // `xx` has no grammar: a grammar word is not accepted for it either.
+            row("misspelled", Some("xx"), Some("dictionary")),
+            row("unknown-language", None, None),
+        ],
+        "{answer}"
+    );
+}
+
+#[test]
+fn the_order_and_any_accept_rule_hold_across_different_languages() {
+    let session = open(&["qaa"])
+        .with_dictionaries(vec![pack("xx", XX_DIC)])
+        .unwrap();
+    let answer = ask(
+        &session,
+        json!({"languages": ["qaa", "xx"], "checks": [
+            {"word": "zzaqs"},
+            {"word": "vem"},
+            {"word": "zzaqs", "detectedLanguage": "xx"},
+            {"word": "zzzz"},
+        ]}),
+    );
+    let results = answer["results"].as_array().unwrap();
+    assert_eq!(results[0]["language"], "xx", "{answer}");
+    assert_eq!(results[0]["source"], "dictionary");
+    assert_eq!(results[1]["language"], "qaa");
+    assert_eq!(results[1]["source"], "grammar");
+    assert_eq!(results[2]["language"], "xx");
+    // Nothing accepts: the first language of the order is the one named.
+    assert_eq!(results[3]["status"], "misspelled");
+    assert_eq!(results[3]["language"], "qaa");
+    assert_eq!(results[3]["source"], "grammar");
+}
+
+#[test]
+fn a_dictionary_takes_the_case_policy_and_the_grammar_with_no_writing_systems_keeps_every_other_tag(
+) {
+    let session = open(&[])
+        .with_dictionaries(vec![pack("xx", XX_DIC)])
+        .unwrap();
+    let answer = ask(
+        &session,
+        json!({"languages": ["xx"], "checks": [{"word": "Word"}, {"word": "WORD"}]}),
+    );
+    assert_eq!(answer["results"][0]["status"], "accepted", "{answer}");
+    let exact = ask(
+        &session,
+        json!({"languages": ["xx"], "casePolicy": "exact", "checks": [{"word": "word"}, {"word": "wordz"}]}),
+    );
+    assert_eq!(exact["results"][0]["form"], "written", "{exact}");
+    assert_eq!(exact["results"][1]["status"], "misspelled");
+    // A tag the pack does not hold still reaches the grammar, which stands for any tag it is given.
+    let other = ask(
+        &session,
+        json!({"languages": ["qaa"], "checks": [{"word": "vem"}]}),
+    );
+    assert_eq!(other["results"][0]["source"], "grammar", "{other}");
+}
+
+#[test]
+fn a_cancelled_or_capped_grammar_parse_does_not_poison_the_session() {
+    let session = open(&["qaa"])
+        .with_dictionaries(vec![pack("xx", XX_DIC)])
+        .unwrap();
+    let words = json!({"languages": ["qaa", "xx"], "casePolicy": "exact", "checks": [
+        {"word": "vem"}, {"word": "zzaqs"}, {"word": "zzzz"}
+    ]});
+    let reference = ask(&session, words.clone());
+    let fresh_capped = open(&["qaa"])
+        .with_dictionaries(vec![pack("xx", XX_DIC)])
+        .unwrap();
+    // A cancel before the request runs: nothing is checked, and nothing is kept.
+    let token = CancelToken::new();
+    token.cancel();
+    let cancelled = ask_with(&session, &token, words.clone());
+    assert_eq!(cancelled["stopReason"], "cancelled", "{cancelled}");
+    // A work cap the grammar cannot meet: the grammar words are incomplete, the dictionary word is still decided.
+    let capped = ask(
+        &fresh_capped,
+        json!({"languages": ["qaa", "xx"], "casePolicy": "exact", "maxWork": 5, "checks": [
+            {"word": "vem"}, {"word": "zzaqs"}, {"word": "zzzz"}
+        ]}),
+    );
+    assert_eq!(capped["results"][0]["status"], "incomplete", "{capped}");
+    assert_eq!(capped["results"][1]["status"], "accepted");
+    assert_eq!(capped["results"][1]["source"], "dictionary");
+    // The stopped verdict was not kept: the same session now finishes the word.
+    let freed = ask(&fresh_capped, words.clone());
+    assert_eq!(freed["results"][0]["status"], "accepted", "{freed}");
+    // The session answers as it did before, from a warm cache and from a fresh one.
+    assert_eq!(ask(&session, words.clone()), reference);
+    let fresh = open(&["qaa"])
+        .with_dictionaries(vec![pack("xx", XX_DIC)])
+        .unwrap();
+    assert_eq!(ask(&fresh, words), reference);
+}
+
+#[test]
+fn the_config_hash_changes_with_the_dictionary_set_and_only_then() {
+    let none = open(&["qaa"]);
+    let bare = none.config_hash().to_string();
+    assert_eq!(open(&["qaa"]).config_hash(), bare);
+    let one = open(&["qaa"])
+        .with_dictionaries(vec![pack("xx", XX_DIC)])
+        .unwrap();
+    let two = open(&["qaa"])
+        .with_dictionaries(vec![pack("xx", XX_DIC), pack("yy", YY_DIC)])
+        .unwrap();
+    assert_ne!(one.config_hash(), bare);
+    assert_ne!(two.config_hash(), one.config_hash());
+    assert_ne!(two.config_hash(), bare);
+    let again = open(&["qaa"])
+        .with_dictionaries(vec![pack("xx", XX_DIC), pack("yy", YY_DIC)])
+        .unwrap();
+    assert_eq!(again.config_hash(), two.config_hash());
+    let ready = serde_json::to_value(two.ready()).unwrap();
+    assert_eq!(ready["configHash"], two.config_hash());
+}
+
+#[test]
+fn the_config_hash_ignores_flag_order_and_follows_each_packs_bytes() {
+    let hash = |packs: Vec<DictionaryPack>| {
+        open(&["qaa"])
+            .with_dictionaries(packs)
+            .unwrap()
+            .config_hash()
+            .to_string()
+    };
+    let (a, b) = ("a1".repeat(32), "b2".repeat(32));
+    let forward = hash(vec![
+        pack_with_sha("xx", XX_DIC, &a),
+        pack_with_sha("yy", YY_DIC, &b),
+    ]);
+    let reversed = hash(vec![
+        pack_with_sha("yy", YY_DIC, &b),
+        pack_with_sha("xx", XX_DIC, &a),
+    ]);
+    assert_eq!(forward, reversed);
+    let changed = hash(vec![
+        pack_with_sha("xx", XX_DIC, &b),
+        pack_with_sha("yy", YY_DIC, &b),
+    ]);
+    assert_ne!(forward, changed);
+}
