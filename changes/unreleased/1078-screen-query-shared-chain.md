@@ -1,0 +1,2 @@
+- `pangloss screen --query` computes each word's plain pre-image chain once for all the queries of a run instead of once per query (#1078)
+  - Answers are unchanged. Each query's `screen` counters (`preimages`, `cycleSkips`) now count its marked chain only, and its `runSeconds` is its share of the set it ran in.

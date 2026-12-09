@@ -59,6 +59,7 @@ pub mod chain;
 mod nfa_tests;
 #[cfg(test)]
 mod tests;
+pub mod trace;
 
 const EPS: u32 = u32::MAX;
 

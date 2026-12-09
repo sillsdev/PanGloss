@@ -18,6 +18,7 @@ use super::layer::{
     LayerMark, MarkFault, NfaBuilder, NfaLayer, ReduceCaps, ScreenLayers, Tag, TagKind, Token,
 };
 use super::screen::chain::CarrierLayers;
+use super::screen::trace::UTrace;
 use super::screen::{Screen, ScreenCaps, ScreenReason, ScreenStats, Screened};
 
 /// What a query counts as a use of its members.
@@ -100,27 +101,43 @@ impl Default for QueryCaps {
     }
 }
 
-/// The running chain of one query: one screen that carries a plain and a marked automaton (see [`Screen::query`]).
-pub struct QueryScreen {
+/// The marked layers of one query: one screen that carries the marked automaton up the stack (see [`Screen::query`]).
+pub struct MarkedQuery {
     screen: Option<Screen>,
     refused: Option<QueryReason>,
     carriers: usize,
 }
 
-impl QueryScreen {
-    /// Does some derivation of the word use a member? `Undecided` when either automaton hit a cap.
-    pub fn answer(&mut self, word: &[Token]) -> QueryAnswer {
+impl MarkedQuery {
+    /// Does some derivation of the word use a member? `Undecided` when a cap was hit.
+    /// `trace` is the word's plain chain, built to [`QueryScreen::trace_depth`].
+    pub(super) fn answer(&mut self, word: &[Token], trace: &UTrace) -> QueryAnswer {
         if let Some(reason) = self.refused {
             return QueryAnswer::Undecided(reason);
         }
         let Some(screen) = &mut self.screen else {
             return QueryAnswer::No;
         };
-        match screen.query(word) {
+        match screen.query(word, trace) {
             Screened::Yes => QueryAnswer::Maybe,
             Screened::No => QueryAnswer::No,
             Screened::Undecided(r) => QueryAnswer::Undecided(QueryReason::Screen(r)),
         }
+    }
+
+    /// Whether the query needs the word's plain chain: it is neither refused nor without carriers.
+    pub(super) fn needs_trace(&self) -> bool {
+        self.refused.is_none() && self.screen.as_ref().is_some_and(|s| s.refusal().is_none())
+    }
+
+    /// How far down the plain chain the query reads.
+    pub(super) fn trace_depth(&self) -> Option<usize> {
+        self.screen.as_ref().and_then(Screen::first_carrier)
+    }
+
+    /// Accounted bytes of the tables this query holds.
+    pub fn table_bytes(&self) -> u64 {
+        self.stats().table_bytes
     }
 
     /// The chain's counters: `table_bytes` of the plain and marked tables (each distinct table once), and the
@@ -148,7 +165,7 @@ fn empty_layer(universe: u32, meter: &mut BuildMeter) -> Option<NfaLayer> {
     Some(b.finish())
 }
 
-/// Builds the marked screens of `spec` over the source `layers` and runs `f` on them.
+/// Builds the marked screens of `spec` over the source `layers` and runs `f` on them, one word at a time.
 pub fn with_query_screen<R>(
     layers: &[NfaLayer],
     spec: &MarkSpec,
@@ -156,6 +173,11 @@ pub fn with_query_screen<R>(
     f: impl FnOnce(&mut QueryScreen) -> R,
 ) -> R {
     with_query_screen_fault(layers, spec, caps, MarkFault::None, f)
+}
+
+/// The marked layers of `spec` over the source `layers`, ready to join a [`QuerySet`].
+pub fn build_marked_query(layers: &[NfaLayer], spec: &MarkSpec, caps: QueryCaps) -> MarkedQuery {
+    query_screen(layers, spec, caps, MarkFault::None)
 }
 
 /// [`with_query_screen`] with a planted defect.
@@ -167,6 +189,16 @@ pub fn with_query_screen_fault<R>(
     fault: MarkFault,
     f: impl FnOnce(&mut QueryScreen) -> R,
 ) -> R {
+    let marked = query_screen(layers, spec, caps, fault);
+    f(&mut QueryScreen::of(layers, caps, marked))
+}
+
+fn query_screen(
+    layers: &[NfaLayer],
+    spec: &MarkSpec,
+    caps: QueryCaps,
+    fault: MarkFault,
+) -> MarkedQuery {
     let tag = |t: Tag| spec.tag_marks(t);
     let mut meter = BuildMeter::default_limits();
     let mut marked: Vec<(usize, NfaLayer, Option<NfaLayer>)> = Vec::new();
@@ -222,13 +254,15 @@ pub fn with_query_screen_fault<R>(
         .collect();
     let screen =
         (carriers > 0).then(|| Screen::with_carriers(&plain.refs(), &carrier_layers, screen_caps));
-    let mut qs = QueryScreen {
+    MarkedQuery {
         screen,
         refused,
         carriers,
-    };
-    f(&mut qs)
+    }
 }
 
 #[cfg(test)]
 mod tests;
+
+mod set;
+pub use set::{QueryScreen, QuerySet};
