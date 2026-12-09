@@ -274,13 +274,15 @@ fn every_admitted_grammar_has_a_complete_accounting() {
     assert!(admitted > 0);
 }
 
-/// The nightly sweeps (#753) found seeds whose grammar draws a simultaneous multi-token rule with no refusal planned; the backend refuses it by name, so W9 must count it undecided, never refused-by-the-generator.
+/// The nightly sweeps (#753) found seeds whose grammar draws a simultaneous multi-token rule with no refusal planned. Its sites cannot overlap, so the cascade now admits it: no such seed is refused by name, and the named ones build. The speller alphabet's marks and hyphen author no feature, so the screen counts them as able to satisfy both nodes of a consonant-then-vowel focus (HC never matches a featureless segment to a feature class, so this is over-conservative): those seeds may be refused for overlap and answer `undecided`, which ADR 0017 allows.
 #[test]
-fn an_unplanned_overlapping_focus_refusal_is_undecided_not_a_failure() {
-    let mut undecided = 0;
+fn an_unplanned_disjoint_simultaneous_multi_token_focus_is_admitted() {
+    let mut admitted = 0;
     let named = [370418u64, 372898, 370038, 371731];
     for seed in named.into_iter().chain(0..600) {
-        let generated = cascade_fuzz::gen::generate(&cascade_fuzz::gen::Plan::for_seed(seed));
+        let plan = cascade_fuzz::gen::Plan::for_seed(seed);
+        let unset_segments = matches!(plan.alphabet, cascade_fuzz::gen::AlphabetKind::SpellerKinds);
+        let generated = cascade_fuzz::gen::generate(&plan);
         let c = CascadeCandidate::build(&generated).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
         match c.admission() {
             Admission::Refused(t) if generated.refusal.is_none() => {
@@ -288,19 +290,21 @@ fn an_unplanned_overlapping_focus_refusal_is_undecided_not_a_failure() {
             }
             Admission::NotModelled(t)
                 if generated.refusal.is_none()
+                    && !unset_segments
                     && t.contains("overlapping simultaneous multi-token focus") =>
             {
-                assert!(
-                    generated.features.contains(&Feature::ModeSimultaneous),
-                    "seed {seed}: {:?}",
-                    generated.features
-                );
-                undecided += 1;
+                panic!("seed {seed}: a disjoint focus was refused for overlap: {t}")
+            }
+            Admission::Admitted
+                if generated.features.contains(&Feature::ModeSimultaneous)
+                    && generated.features.contains(&Feature::FocusMultiToken) =>
+            {
+                admitted += 1
             }
             _ => {}
         }
     }
-    assert!(undecided > 0, "no seed draws the unplanned shape any more");
+    assert!(admitted > 0, "no seed draws the shape any more");
 }
 
 // Named cases: small hand-written grammars compared with plain HC word by word.

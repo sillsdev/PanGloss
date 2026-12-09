@@ -43,7 +43,7 @@ fn synthesis_view(r: &RewriteRuleDef) -> RewriteRuleDef {
 }
 
 /// Why a rewrite rule is outside this backend's phonology, from the grammar alone.
-pub fn rewrite_refusal(r: &RewriteRuleDef) -> Option<Refusal> {
+pub fn rewrite_refusal(g: &Grammar, r: &RewriteRuleDef) -> Option<Refusal> {
     let view = synthesis_view(r);
     let r = &view;
     let simple = |nodes: &[PatternNode]| {
@@ -57,7 +57,10 @@ pub fn rewrite_refusal(r: &RewriteRuleDef) -> Option<Refusal> {
             format!("rule {}: {why}", r.xml_id),
         ))
     };
-    if r.mode == RewriteMode::Simultaneous && r.lhs.nodes.len() >= 2 {
+    if r.mode == RewriteMode::Simultaneous
+        && r.lhs.nodes.len() >= 2
+        && crate::lower::focus_may_self_overlap(g, r)
+    {
         return Some(Refusal::new(
             construct::OVERLAPPING_FOCUS,
             format!(
@@ -69,7 +72,7 @@ pub fn rewrite_refusal(r: &RewriteRuleDef) -> Option<Refusal> {
     if !simple(&r.lhs.nodes) || r.subrules.iter().any(|s| !simple(&s.rhs.nodes)) {
         return shape("quantified or grouped focus or replacement");
     }
-    // One-token simultaneous rules are parallel replaces that offer every matching branch, so overlap needs no check.
+    // One-token simultaneous rules are parallel replaces that offer every matching branch, so overlap needs no check; a multi-token focus that cannot overlap itself is a block rule, an optional any-value replace with its environments dropped.
     None
 }
 
@@ -161,7 +164,7 @@ fn rewrites_of(g: &Grammar) -> Vec<(usize, usize, &RewriteRuleDef)> {
 pub(crate) fn closure_rules(g: &Grammar) -> Result<Vec<RewriteRuleDef>, BuildError> {
     let list = rewrites_of(g);
     for (_, _, r) in &list {
-        if let Some(refusal) = rewrite_refusal(r) {
+        if let Some(refusal) = rewrite_refusal(g, r) {
             return Err(refusal.into());
         }
     }

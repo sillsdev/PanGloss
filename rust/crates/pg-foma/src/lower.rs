@@ -20,7 +20,7 @@ mod block;
 mod insertion;
 mod intermediate;
 pub(crate) use block::{
-    compile_block, compile_free_insertion, is_block_rule, is_free_insertion_rule, pair_filter,
+    compile_block, compile_free_insertion, focus_may_self_overlap, is_block_rule, is_free_insertion_rule, pair_filter,
 };
 pub(crate) use insertion::{compile_fed_insertion, render_branch, replacement_rows};
 pub(crate) use intermediate::IntermediateBundles;

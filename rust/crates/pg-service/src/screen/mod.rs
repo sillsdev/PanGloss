@@ -101,7 +101,7 @@ impl ScreenSession {
                 None,
                 Some(BuildRefusal {
                     code: GUESS_ROOTS_REASON.to_string(),
-                    detail: "the grammar guesses roots, so HermitCrab parses words whose root is not in the lexicon; the cascade has no lexicon for them".to_string(),
+                    detail: "the grammar guesses roots, so HermitCrab parses words whose root is not in the lexicon; the cascade has no lexicon for them; pass --guess=false to screen it with guessing off (a `no` then means no reading without a guessed root)".to_string(),
                 }),
             )
         } else {

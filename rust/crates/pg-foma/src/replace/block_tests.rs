@@ -543,7 +543,7 @@ fn without_features_an_expansion_keeps_every_synthesis_output() {
 }
 
 #[test]
-fn without_features_a_simultaneous_contraction_is_refused_rather_than_filtered() {
+fn without_features_a_simultaneous_contraction_with_disjoint_foci_is_a_block_relation() {
     let g = featureless_grammar();
     let result = compile_proposing_cascade(
         &FomaOptions::default(),
@@ -551,10 +551,7 @@ fn without_features_a_simultaneous_contraction_is_refused_rather_than_filtered()
         &[&g.prules[3]],
         &mut Vec::new(),
     );
-    assert!(matches!(
-        result,
-        Err(PhonologyLoweringError::SimultaneousMultiTokenFocusUnavailable(_))
-    ));
+    assert!(result.is_ok(), "{result:?}");
 }
 
 #[test]

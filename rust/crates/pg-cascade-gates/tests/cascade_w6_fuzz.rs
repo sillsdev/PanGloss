@@ -340,24 +340,37 @@ fn a_tight_foma_budget_refuses_the_build_by_naming_the_rule_and_never_returns_fe
 }
 
 #[test]
-fn a_simultaneous_two_token_focus_the_generator_keeps_apart_is_still_refused_by_name() {
-    // The sites cannot overlap, yet no simultaneous multi-token construction exists.
-    let found = (0..6000u64).find_map(|seed| {
+fn a_simultaneous_two_token_focus_the_generator_keeps_apart_is_admitted() {
+    // The sites cannot overlap, so the focus is a block rule: no seed with such a focus is refused for overlap, and some build.
+    let (mut admitted, mut refused) = (0, 0);
+    for seed in 0..6000u64 {
         let generated = cascade_fuzz::gen::generate(&cascade_fuzz::gen::Plan::for_seed(seed));
-        if generated.refusal.is_some() || !generated.features.contains(&Feature::FocusMultiToken) {
-            return None;
+        if generated.refusal.is_some()
+            || !generated.features.contains(&Feature::FocusMultiToken)
+            || !generated.features.contains(&Feature::ModeSimultaneous)
+        {
+            continue;
         }
-        let c = CascadeCandidate::build(&generated).ok()?;
+        let Ok(c) = CascadeCandidate::build(&generated) else {
+            continue;
+        };
         match c.admission() {
-            Admission::NotModelled(t) => t
-                .contains("overlapping simultaneous multi-token focus")
-                .then_some(seed),
-            _ => None,
+            Admission::NotModelled(t)
+                if t.contains("overlapping simultaneous multi-token focus") =>
+            {
+                refused += 1
+            }
+            Admission::Admitted => admitted += 1,
+            _ => {}
         }
-    });
+    }
+    assert_eq!(
+        refused, 0,
+        "a disjoint multi-token focus was refused for overlap"
+    );
     assert!(
-        found.is_some(),
-        "no generated grammar has the refused focus"
+        admitted > 0,
+        "no generated grammar has a simultaneous multi-token focus"
     );
 }
 
@@ -2113,4 +2126,216 @@ fn build_cascade_limits_the_foma_phase_to_the_named_budget() {
         checked += 1;
     }
     assert!(checked > 0, "no grammar with rewrite rules was built");
+}
+
+// A simultaneous multi-token focus whose sites cannot share a segment is a block rule; one that can stays refused.
+
+const SIMULTANEOUS: &str = "simultaneous";
+
+#[test]
+fn simul_two_token_disjoint_focus_substitution_matches_hc() {
+    let roots = ["taat", "tata", "ttaa", "tatata", "kta", "atak", "tat"];
+    for env in ENVS {
+        for out in [
+            &["ncK", "ncA"][..],
+            &["ncK"][..],
+            &[][..],
+            &["ncK", "ncK", "ncA"][..],
+        ] {
+            let rule = rewrite_n("prW", SIMULTANEOUS, &["ncT", "ncA"], out, env);
+            let analysed = agree_rule(rule, &roots, 5);
+            assert!(analysed >= 2, "{env:?} -> {out:?}: {analysed}");
+        }
+    }
+}
+
+#[test]
+fn simul_multi_member_disjoint_focus_matches_hc() {
+    let roots = ["kat", "tka", "kakat", "taka", "akta", "atka", "kta"];
+    for env in W6B_ENVS {
+        for (focus, out) in [
+            (&["ncTK", "ncA"][..], &[][..]),
+            (&["ncA", "ncTK"][..], &["ncK"][..]),
+            (&["ncC", "ncA"][..], &["ncK", "ncA"][..]),
+            (&["ncTK", "ncA"][..], &["ncT"][..]),
+        ] {
+            let rule = rewrite_n("prW", SIMULTANEOUS, focus, out, env);
+            let analysed = w6b_agree(&[rule], &["prW"], &roots, None, 5);
+            assert!(analysed >= 2, "{env:?} {focus:?}->{out:?}: {analysed}");
+        }
+    }
+}
+
+#[test]
+fn simul_three_token_disjoint_focus_matches_hc() {
+    let roots = ["tkatak", "tkatkat", "ttkaa", "tkatk", "tkakat"];
+    for out in [&[][..], &["ncA"][..], &["ncK", "ncA", "ncT"][..]] {
+        let rule = rewrite_n(
+            "prW",
+            SIMULTANEOUS,
+            &["ncT", "ncK", "ncA"],
+            out,
+            (None, Some("ncT")),
+        );
+        let analysed = agree_rule(rule, &roots, 6);
+        assert!(analysed >= 1, "{out:?}: {analysed}");
+    }
+}
+
+#[test]
+fn simul_two_token_focus_that_can_overlap_itself_is_refused_by_name() {
+    for focus in [
+        &["ncT", "ncT"][..],
+        &["ncTK", "ncT"][..],
+        &["ncT", "ncTK"][..],
+        &["ncA", "ncA", "ncA"][..],
+        &["ncT", "ncA", "ncT"][..],
+    ] {
+        let rule = rewrite_n("prW", SIMULTANEOUS, focus, &["ncK"], (None, None));
+        let strata = [linear(vec![], &["tat", "taat"])];
+        let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
+        let x = with_rules(&base, &w6b_classes(), &[rule], &["prW"]);
+        let grammar = pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}"));
+        let texts: Vec<String> = check_all(&grammar, false)
+            .iter()
+            .map(|r| r.text())
+            .collect();
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.contains("overlapping simultaneous multi-token focus")),
+            "{focus:?}: {texts:?}"
+        );
+    }
+}
+
+#[test]
+fn simul_two_token_disjoint_focus_across_a_boundary_matches_hc() {
+    let roots = ["t+at", "ka+t", "ta+t", "tat", "t+ta", "at+t", "atta"];
+    let rule = rewrite_n(
+        "prW",
+        SIMULTANEOUS,
+        &["ncT", "ncA"],
+        &["ncK", "ncA"],
+        (None, None),
+    );
+    let n = w6b_agree(&[rule], &["prW"], &roots, Some("+"), 5);
+    assert!(n >= 3, "{n}");
+}
+
+// A segment that leaves a feature unset matches both values of it, so lane-disjoint pattern nodes can still share it.
+
+fn feature_class(id: &str, values: &[(&str, &str)]) -> String {
+    let values: String = values
+        .iter()
+        .map(|(f, v)| format!("<FeatureValue feature=\"{f}\" symbolValues=\"{f}{v}\" />"))
+        .collect();
+    format!("<FeatureNaturalClass id=\"{id}\"><Name>{id}</Name>{values}</FeatureNaturalClass>")
+}
+
+/// The a/t/k grammar plus `n`, which authors only `f2` (so `f0` and `f1` are unset on it) or, when `full`, all four lanes.
+fn partly_specified_grammar(
+    rule: String,
+    roots: &[&'static str],
+    n_values: &str,
+) -> (String, Grammar) {
+    let strata = [linear(vec![], roots)];
+    let base = xml(&[&["a"], &["t"], &["k"], &["x"]], None, &strata).replace(
+        "<Representation>x</Representation></Representations>",
+        "<Representation>n</Representation></Representations>",
+    );
+    let (head, tail) = base.split_once("<SegmentDefinition id=\"c3\">").unwrap();
+    let (_, tail) = tail.split_once("</SegmentDefinition>").unwrap();
+    let n = format!(
+        "<SegmentDefinition id=\"c3\"><Representations><Representation>n</Representation></Representations>{n_values}</SegmentDefinition>"
+    );
+    let base = format!("{head}{n}{tail}");
+    let mut classes = tak_classes().to_vec();
+    classes.push(feature_class("ncFA", &[("f0", "P"), ("f1", "M")]));
+    classes.push(feature_class("ncFT", &[("f0", "M"), ("f1", "P")]));
+    let x = with_rules(&base, &classes, &[rule], &["prW"]);
+    let grammar = pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}"));
+    (x, grammar)
+}
+
+const N_UNSET: &str = "<FeatureValue feature=\"f2\" symbolValues=\"f2P\" />";
+const N_FULL: &str = "<FeatureValue feature=\"f0\" symbolValues=\"f0M\" /><FeatureValue feature=\"f1\" symbolValues=\"f1M\" /><FeatureValue feature=\"f2\" symbolValues=\"f2M\" /><FeatureValue feature=\"f3\" symbolValues=\"f3P\" />";
+
+#[test]
+fn simul_focus_disjoint_on_lanes_a_partly_specified_segment_leaves_unset_is_refused() {
+    // `n` matches both `[f0+ f1-]` and `[f0- f1+]`, so `kantk` has overlapping sites `a n` and `n t`.
+    for out in [
+        &["ncK"][..],
+        &["ncK", "ncK"][..],
+        &["ncK", "ncK", "ncK"][..],
+        &[][..],
+    ] {
+        let rule = rewrite_n("prW", SIMULTANEOUS, &["ncFA", "ncFT"], out, (None, None));
+        let (_, grammar) = partly_specified_grammar(rule, &["kantk", "kat", "kan", "knt"], N_UNSET);
+        let texts: Vec<String> = check_all(&grammar, false)
+            .iter()
+            .map(|r| r.text())
+            .collect();
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.contains("overlapping simultaneous multi-token focus")),
+            "{out:?}: {texts:?}"
+        );
+    }
+}
+
+#[test]
+fn simul_focus_disjoint_on_lanes_with_every_segment_fully_specified_is_admitted_and_matches_hc() {
+    for out in [&["ncK"][..], &["ncK", "ncK"][..], &[][..]] {
+        let rule = rewrite_n("prW", SIMULTANEOUS, &["ncFA", "ncFT"], out, (None, None));
+        let (x, grammar) = partly_specified_grammar(rule, &["kantk", "kat", "kan", "knt"], N_FULL);
+        let refusals = check_all(&grammar, false);
+        assert!(
+            refusals.is_empty(),
+            "{out:?}: {:?}",
+            refusals.iter().map(|r| r.text()).collect::<Vec<_>>()
+        );
+        let words = all_words(&["a", "t", "k", "n"], 5);
+        let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+        assert!(agree(&x, &refs) >= 1, "{out:?}");
+    }
+}
+
+#[test]
+fn simul_focus_disjoint_on_lanes_a_rule_created_segment_leaves_unset_is_refused() {
+    // Every table segment is fully specified, but `prI` inserts `[f2+]`, which leaves `f0` and `f1` unset: the inserted segment matches both `ncFA` and `ncFT`.
+    for out in [
+        &[][..],
+        &["ncK"][..],
+        &["ncK", "ncK"][..],
+        &["ncT", "ncA"][..],
+    ] {
+        let strata = [linear(vec![], &["kat", "katk", "kaat"])];
+        let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
+        let mut classes = tak_classes().to_vec();
+        classes.push(feature_class("ncFA", &[("f0", "P"), ("f1", "M")]));
+        classes.push(feature_class("ncFT", &[("f0", "M"), ("f1", "P")]));
+        classes.push(feature_class("ncFK", &[("f2", "P")]));
+        let ins = rewrite_n(
+            "prI",
+            SIMULTANEOUS,
+            &[],
+            &["ncFK"],
+            (Some("ncA"), Some("ncT")),
+        );
+        let rule = rewrite_n("prW", SIMULTANEOUS, &["ncFA", "ncFT"], out, (None, None));
+        let x = with_rules(&base, &classes, &[ins, rule], &["prI", "prW"]);
+        let grammar = pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}"));
+        let texts: Vec<String> = check_all(&grammar, false)
+            .iter()
+            .map(|r| r.text())
+            .collect();
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.contains("overlapping simultaneous multi-token focus")),
+            "{out:?}: {texts:?}"
+        );
+    }
 }
