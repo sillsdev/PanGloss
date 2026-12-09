@@ -694,6 +694,11 @@ const SCREEN_FLAGS: &[FlagSpec] = &[
         summary: "screen the word list on this many threads, one screen each; the rows are the same in the same order (default: logical CPUs, at most 8)",
     },
     FlagSpec {
+        name: "--deadline-ms",
+        takes_value: true,
+        summary: "total wall-clock budget in milliseconds for the build and the run, counted from the start of the command (default: none); SIGTERM and SIGINT stop it the same way with stopReason cancelled. A stop during the build writes no rows; a stop during the run keeps the rows already written and the summary says how many words are done; never a no for an unscreened word; exit 0",
+    },
+    FlagSpec {
         name: "--query",
         takes_value: true,
         summary: "a pangloss.screen-queries JSON file: each named query of objects (kind, id, mayBeAbsent) adds maybe, no or undecided, uses and affected to every row",

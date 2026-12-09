@@ -253,3 +253,140 @@ fn guess_true_refuses_and_guess_false_screens_and_both_are_recorded() {
     assert_eq!(s["guessRoots"]["source"], "flag");
     assert_eq!(s["counts"]["yes"], 1);
 }
+
+/// A word list the screen cannot finish within a test: `lines` copies of a word the grammar accepts.
+fn long_list(lines: usize) -> String {
+    "kat\t1\n".repeat(lines)
+}
+
+/// The stopped summary's invariants: both files exist, the count of rows written equals `wordforms.done`, and no unscreened word is a row.
+fn assert_stopped_shape(dir: &Path, reason: &str, input_rows: usize) -> Value {
+    assert!(dir.join("rows.jsonl").exists(), "rows file missing");
+    let summary = summary(dir);
+    assert_eq!(summary["stopReason"], reason, "{summary}");
+    let written = rows(dir).len() as u64;
+    assert_eq!(summary["wordforms"]["done"], written, "{summary}");
+    assert_eq!(summary["wordforms"]["rows"], input_rows);
+    let counts = &summary["counts"];
+    let total = counts["yes"].as_u64().unwrap()
+        + counts["no"].as_u64().unwrap()
+        + counts["undecided"].as_u64().unwrap();
+    assert_eq!(total, written, "counts cover the rows written only");
+    summary
+}
+
+#[test]
+fn a_deadline_that_expires_before_the_build_ends_stops_it_with_no_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run(
+        dir.path(),
+        GRAMMAR,
+        "kat\t1\nmbwa\t1\n",
+        &["--deadline-ms", "1"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let summary = assert_stopped_shape(dir.path(), "deadline", 2);
+    assert_eq!(summary["build"]["status"], "stopped", "{summary}");
+    assert_eq!(summary["build"]["reason"], "deadline");
+    assert_eq!(summary["wordforms"]["done"], 0);
+    assert!(rows(dir.path()).is_empty());
+}
+
+#[test]
+fn a_deadline_in_the_word_loop_keeps_the_rows_written_and_counts_the_words_done() {
+    let dir = tempfile::tempdir().unwrap();
+    let lines = 4_000_000;
+    let out = run(
+        dir.path(),
+        GRAMMAR,
+        &long_list(lines),
+        &["--deadline-ms", "3000", "--threads", "1"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let summary = assert_stopped_shape(dir.path(), "deadline", lines);
+    if summary["build"]["status"] == "built" {
+        assert!(rows(dir.path()).iter().all(|r| r["outcome"] == "yes"));
+    }
+    assert!(summary["wordforms"]["done"].as_u64().unwrap() < lines as u64);
+}
+
+#[cfg(target_os = "linux")]
+fn sigterm_mid_run(threads: &str, signal: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let lines = 6_000_000;
+    std::fs::write(dir.path().join("grammar.xml"), GRAMMAR).unwrap();
+    std::fs::write(dir.path().join("words.tsv"), long_list(lines)).unwrap();
+    let mut child = Command::new(BIN)
+        .arg("screen")
+        .arg(dir.path().join("grammar.xml"))
+        .arg(dir.path().join("words.tsv"))
+        .arg("--out")
+        .arg(dir.path().join("rows.jsonl"))
+        .arg("--summary-out")
+        .arg(dir.path().join("summary.json"))
+        .args(["--threads", threads])
+        .spawn()
+        .expect("spawn pangloss screen");
+    let started = std::time::Instant::now();
+    if threads == "1" {
+        // rows reach the file once the word loop is running
+        while std::fs::metadata(dir.path().join("rows.jsonl")).map_or(0, |m| m.len()) == 0 {
+            assert!(
+                started.elapsed().as_secs() < 120,
+                "the word loop never started"
+            );
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "screen ended before the signal"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    } else {
+        // the threads answer before any row is written, so the signal lands while they work
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "screen ended before the signal"
+        );
+    }
+    let sent = Command::new("kill")
+        .args([signal, &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    let signalled = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            signalled.elapsed().as_secs() < 20,
+            "the process did not exit promptly"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(status.code(), Some(0));
+    let summary = assert_stopped_shape(dir.path(), "cancelled", lines);
+    // on several threads the signal can land during a slow build, which is a stop too
+    assert!(threads != "1" || summary["build"]["status"] == "built");
+    assert!(summary["wordforms"]["done"].as_u64().unwrap() < lines as u64);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn sigterm_mid_run_stops_cleanly_with_a_summary_and_rows() {
+    sigterm_mid_run("1", "-TERM");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn sigint_mid_run_on_several_threads_stops_cleanly_too() {
+    sigterm_mid_run("4", "-INT");
+}
+
+#[test]
+fn a_bad_deadline_is_a_usage_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run(dir.path(), GRAMMAR, "kat\n", &["--deadline-ms", "0"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+}

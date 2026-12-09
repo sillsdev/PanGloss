@@ -6,6 +6,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+pub mod stop_signal;
+
 #[cfg(windows)]
 mod windows;
 
