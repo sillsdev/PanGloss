@@ -302,21 +302,28 @@ struct SArc {
 }
 
 #[derive(Default)]
-struct Skel {
+pub(super) struct Skel {
     /// Free copies already built, by `(exit, bound)`: any source may enter the one chain.
     copies: std::collections::HashMap<(usize, FreeBound), usize>,
     finals: Vec<bool>,
     arcs: Vec<SArc>,
-    eps: Vec<(usize, usize)>,
+    pub(super) eps: Vec<(usize, usize)>,
 }
 
 impl Skel {
-    fn state(&mut self, is_final: bool) -> usize {
+    pub(super) fn state(&mut self, is_final: bool) -> usize {
         self.finals.push(is_final);
         self.finals.len() - 1
     }
 
-    fn arc(&mut self, from: usize, input: Input, output: Output, to: usize, tags: &[Tag]) {
+    pub(super) fn arc(
+        &mut self,
+        from: usize,
+        input: Input,
+        output: Output,
+        to: usize,
+        tags: &[Tag],
+    ) {
         self.arcs.push(SArc {
             from,
             input,
@@ -327,7 +334,7 @@ impl Skel {
     }
 
     /// Emits `tokens` from `from` to `to`, the tag on the first arc.
-    fn path(&mut self, from: usize, to: usize, tokens: &[u32], tag: Tag) {
+    pub(super) fn path(&mut self, from: usize, to: usize, tokens: &[u32], tag: Tag) {
         let mut cur = from;
         for (k, &t) in tokens.iter().enumerate() {
             let last = k + 1 == tokens.len();
@@ -339,7 +346,7 @@ impl Skel {
     }
 
     /// Writes `pieces` (never empty) from `from` to `to`; `tag` is on a first epsilon arc.
-    fn block(
+    pub(super) fn block(
         &mut self,
         from: usize,
         to: usize,
@@ -469,10 +476,10 @@ impl Skel {
 }
 
 /// Trie copies already placed in a zone, by `(after, to, candidate set)`; the root of each.
-type TrieCache = std::collections::HashMap<(Vec<u32>, usize, usize), usize>;
+pub(super) type TrieCache = std::collections::HashMap<(Vec<u32>, usize, usize), usize>;
 
 /// A non-head block from `from` to `to`: tagged entering arc, `before`, a trie, `after`.
-fn nh_block(
+pub(super) fn nh_block(
     sk: &mut Skel,
     from: usize,
     to: usize,
@@ -517,7 +524,7 @@ fn nh_block(
     Ok(())
 }
 
-fn is_null(a: &Alt) -> bool {
+pub(super) fn is_null(a: &Alt) -> bool {
     a.nonhead.is_none() && a.redup.is_none() && a.pre.is_empty() && a.suf.is_empty()
 }
 
@@ -650,7 +657,7 @@ pub fn build_zone(
 }
 
 /// Epsilon-removes the skeleton by copying closure arcs (no subset construction).
-fn emit(sk: Skel, start: usize, b: &mut NfaBuilder) -> Result<(), BuildRefused> {
+pub(super) fn emit(sk: Skel, start: usize, b: &mut NfaBuilder) -> Result<(), BuildRefused> {
     let mut by_from: Vec<Vec<usize>> = vec![Vec::new(); sk.finals.len()];
     for (i, a) in sk.arcs.iter().enumerate() {
         by_from[a.from].push(i);

@@ -3,8 +3,13 @@
 mod cascade_fuzz;
 
 use cascade_fuzz::hc::{self, Outcome, Status};
+use pg_cascade::screen::{Screen, ScreenCaps, Screened};
 use pg_cascade::BuildMeter;
-use pg_foma::cascade_intersect::build_cascade;
+use pg_cascade::ReduceCaps;
+use pg_foma::cascade_intersect::chain::ChainStatus;
+use pg_foma::cascade_intersect::{
+    build_cascade, build_cascade_passes, Accounting, OpCaps, FOMA_BUILD_UNITS,
+};
 use pg_foma::differential::multiset;
 use pg_foma_runtime::cascade_analyzer::{CascadeAnalyzer, CascadeStatus};
 use pg_grammar::model::Grammar;
@@ -14,6 +19,8 @@ struct Rule {
     suf: &'static str,
     max_apps: u32,
     in_list: bool,
+    /// Non-empty: an infix rule that writes these segments between two parts of the stem.
+    infix: &'static str,
 }
 
 /// A rule that only a template slot reaches.
@@ -23,6 +30,7 @@ fn slot_rule(pre: &'static str, suf: &'static str) -> Rule {
         suf,
         max_apps: 1,
         in_list: false,
+        infix: "",
     }
 }
 
@@ -32,6 +40,7 @@ fn list_rule(pre: &'static str, suf: &'static str) -> Rule {
         suf,
         max_apps: 1,
         in_list: true,
+        infix: "",
     }
 }
 
@@ -119,6 +128,19 @@ fn xml(strata: &[Stratum]) -> String {
                     format!("<InsertSegments><PhoneticShape>{t}</PhoneticShape></InsertSegments>")
                 }
             };
+            if !r.infix.is_empty() {
+                x += &format!(
+                    "<MorphologicalRule id=\"{id}\" requiredPartsOfSpeech=\"posV\" outputPartOfSpeech=\"posV\" multipleApplication=\"{}\"><Name>{id}</Name><MorphologicalSubrules>\
+<MorphologicalSubrule id=\"{id}s0\"><MorphologicalInput><PhoneticSequence id=\"{id}in0\">\
+<OptionalSegmentSequence min=\"1\" max=\"-1\"><SimpleContext naturalClass=\"ncAny\" /></OptionalSegmentSequence></PhoneticSequence>\
+<PhoneticSequence id=\"{id}in1\"><OptionalSegmentSequence min=\"1\" max=\"-1\"><SimpleContext naturalClass=\"ncAny\" /></OptionalSegmentSequence>\
+</PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index=\"{id}in0\" />{}<CopyFromInput index=\"{id}in1\" />\
+</MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><MorphemeId>M{id}</MorphemeId></MorphologicalRule>",
+                    r.max_apps,
+                    ins(r.infix)
+                );
+                continue;
+            }
             x += &format!(
                 "<MorphologicalRule id=\"{id}\" requiredPartsOfSpeech=\"posV\" outputPartOfSpeech=\"posV\" multipleApplication=\"{}\"><Name>{id}</Name><MorphologicalSubrules>\
 <MorphologicalSubrule id=\"{id}s0\"><MorphologicalInput><PhoneticSequence id=\"{id}in0\">\
@@ -358,4 +380,305 @@ fn final_and_non_final_templates_agree_with_and_without_always_enforce() {
         }
     }
     assert!(runs.iter().any(|(_, c)| *c != runs[0].1));
+}
+
+// Template chains in an Unordered stratum (#1083): the screen is a superset of HC, and tighter than the pool.
+
+struct Screened1 {
+    word: String,
+    screen: Screened,
+    hc: usize,
+}
+
+/// The screen's answer and HC's analysis count for every word, and the build's accounting.
+fn screen_rows(xml: &str, pass_cap: usize, words: &[String]) -> (Vec<Screened1>, Accounting) {
+    let grammar: &'static std::sync::Arc<Grammar> = Box::leak(Box::new(std::sync::Arc::new(
+        pg_grammar::load(xml).unwrap_or_else(|e| panic!("{e}\n{xml}")),
+    )));
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(2_000_000)
+        .build(grammar.clone());
+    let mut meter = BuildMeter::default_limits();
+    let (layers, acct) = build_cascade_passes(
+        grammar,
+        false,
+        &mut meter,
+        FOMA_BUILD_UNITS,
+        OpCaps::SCREEN,
+        pass_cap,
+    )
+    .unwrap_or_else(|e| panic!("{}", e.text()));
+    let analyzer = CascadeAnalyzer::new(layers);
+    let reduced = analyzer.layers().screen_layers(ReduceCaps::default());
+    let refs = reduced.refs();
+    let mut screen = Screen::new(&refs, ScreenCaps::default());
+    let mut rows = Vec::new();
+    for w in words {
+        let ids = &analyzer.layers().char_ids;
+        let tokens: Vec<u32> = pg_grammar::nfd::nfd(w).chars().map(|c| ids[&c]).collect();
+        let hc = hc::parse(&morpher, grammar, w).analysis_count();
+        rows.push(Screened1 {
+            word: w.clone(),
+            screen: screen.screen(&tokens),
+            hc,
+        });
+    }
+    (rows, acct)
+}
+
+/// No word HC analyses may be screened out; returns how many words HC analyses.
+fn assert_superset(rows: &[Screened1]) -> usize {
+    let mut accepted = 0;
+    for r in rows {
+        if r.hc > 0 {
+            accepted += 1;
+            assert!(
+                matches!(r.screen, Screened::Yes),
+                "HC analyses {:?} but the screen says {:?}",
+                r.word,
+                r.screen
+            );
+        }
+    }
+    accepted
+}
+
+fn yes(rows: &[Screened1], word: &str) -> bool {
+    let r = rows.iter().find(|r| r.word == word).expect(word);
+    matches!(r.screen, Screened::Yes)
+}
+
+fn words_around(root: &str, len: usize) -> Vec<String> {
+    around(root, len)
+}
+
+fn chained(acct: &Accounting) -> Option<usize> {
+    match acct.template_chains.first().map(|c| &c.status) {
+        Some(ChainStatus::Chained { passes, .. }) => Some(*passes),
+        _ => None,
+    }
+}
+
+fn reason(acct: &Accounting) -> Option<&'static str> {
+    match acct.template_chains.first().map(|c| &c.status) {
+        Some(ChainStatus::Fallback { reason, .. }) => Some(*reason),
+        _ => None,
+    }
+}
+
+/// A non-final template A (`k`), a non-template rule (`m`), a final template B (`s`): HC reads `takms` as two passes.
+fn two_pass_grammar() -> String {
+    let a = Template {
+        is_final: false,
+        slots: vec![slot(true, &[0])],
+    };
+    let b = Template {
+        is_final: true,
+        slots: vec![slot(true, &[2])],
+    };
+    xml(&[stratum(
+        "unordered",
+        vec![slot_rule("", "k"), list_rule("", "m"), slot_rule("", "s")],
+        vec![a, b],
+    )])
+}
+
+#[test]
+fn a_two_pass_reading_survives_the_chains() {
+    let x = two_pass_grammar();
+    let (rows, acct) = screen_rows(&x, 6, &words_around("ta", 4));
+    assert!(yes(&rows, "takms"));
+    assert!(rows.iter().find(|r| r.word == "takms").unwrap().hc > 0);
+    assert!(assert_superset(&rows) >= 4);
+    assert_eq!(chained(&acct), Some(2), "{:?}", acct.template_chains);
+}
+
+#[test]
+fn chains_reject_a_slot_order_and_a_slot_repeat_no_template_can_make() {
+    let t = Template {
+        is_final: true,
+        slots: vec![slot(true, &[0]), slot(true, &[1])],
+    };
+    let x = xml(&[stratum(
+        "unordered",
+        vec![slot_rule("", "k"), slot_rule("", "s")],
+        vec![t],
+    )]);
+    let (rows, acct) = screen_rows(&x, 6, &words_around("ta", 3));
+    assert!(assert_superset(&rows) >= 4);
+    assert_eq!(chained(&acct), Some(1), "{:?}", acct.template_chains);
+    assert!(yes(&rows, "taks") && yes(&rows, "tak") && yes(&rows, "tas") && yes(&rows, "ta"));
+    assert!(!yes(&rows, "task"), "slot 1 before slot 0");
+    assert!(!yes(&rows, "takk"), "slot 0 twice in one pass");
+}
+
+#[test]
+fn a_template_no_stem_can_open_is_left_out() {
+    let t = Template {
+        is_final: true,
+        slots: vec![slot(true, &[0])],
+    };
+    let live = Template {
+        is_final: true,
+        slots: vec![slot(true, &[1])],
+    };
+    let x = xml(&[stratum(
+        "unordered",
+        vec![slot_rule("", "k"), slot_rule("", "s")],
+        vec![t, live],
+    )])
+    .replace(
+        "<AffixTemplate final=\"true\"><Name>t0</Name>",
+        "<AffixTemplate final=\"true\" requiredPartsOfSpeech=\"posN\"><Name>t0</Name>",
+    )
+    .replace(
+        "<PartsOfSpeech>",
+        "<PartsOfSpeech><PartOfSpeech id=\"posN\"><Name>n</Name></PartOfSpeech>",
+    );
+    let (rows, acct) = screen_rows(&x, 6, &words_around("ta", 2));
+    assert!(assert_superset(&rows) >= 2);
+    assert_eq!(acct.gated_templates.len(), 1);
+    assert!(yes(&rows, "tas"));
+    assert!(
+        !yes(&rows, "tak"),
+        "the gated template's slot rule is not pooled"
+    );
+}
+
+#[test]
+fn a_k_cap_hit_falls_back_to_the_pooled_shape_and_never_says_no() {
+    let x = two_pass_grammar();
+    let (rows, acct) = screen_rows(&x, 1, &words_around("ta", 4));
+    assert_eq!(reason(&acct), Some("k-cap"), "{:?}", acct.template_chains);
+    assert!(assert_superset(&rows) >= 4);
+    assert!(yes(&rows, "takms"));
+}
+
+#[test]
+fn an_interior_slot_rule_makes_the_stratum_fall_back() {
+    let t = Template {
+        is_final: true,
+        slots: vec![slot(true, &[0]), slot(true, &[1]), slot(true, &[2])],
+    };
+    let mut infix = slot_rule("", "");
+    infix.infix = "m";
+    let x = xml(&[stratum(
+        "unordered",
+        vec![slot_rule("", "k"), infix, slot_rule("", "s")],
+        vec![t],
+    )]);
+    let (rows, acct) = screen_rows(&x, 6, &words_around("ta", 3));
+    assert_eq!(
+        reason(&acct),
+        Some("interior-slot"),
+        "{:?}",
+        acct.template_chains
+    );
+    assert!(assert_superset(&rows) >= 4);
+}
+
+#[test]
+fn an_interior_rule_before_the_final_pass_still_reaches_the_pass() {
+    // K = 1 and one interior rule: HC may infix the stem and then apply the final template, so the pass must be allowed after the interior layer.
+    let t = Template {
+        is_final: true,
+        slots: vec![slot(true, &[1])],
+    };
+    let mut infix = list_rule("", "");
+    infix.infix = "m";
+    let x = xml(&[stratum(
+        "unordered",
+        vec![infix, slot_rule("", "s")],
+        vec![t],
+    )]);
+    let mut words = words_around("ta", 2);
+    words.extend(["tma", "tmas", "tmaa", "tmmas", "tmasa"].map(String::from));
+    let (rows, acct) = screen_rows(&x, 6, &words);
+    assert_eq!(chained(&acct), Some(1), "{:?}", acct.template_chains);
+    let accepted = assert_superset(&rows);
+    assert!(accepted >= 2, "{accepted}");
+    assert!(
+        rows.iter().any(|r| r.word == "tmas" && r.hc > 0),
+        "infix then the final pass; HC accepts {:?}",
+        rows.iter()
+            .filter(|r| r.hc > 0)
+            .map(|r| r.word.as_str())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_non_final_pass_a_clitic_rule_then_a_second_pass_survives() {
+    let a = Template {
+        is_final: false,
+        slots: vec![slot(true, &[0])],
+    };
+    let b = Template {
+        is_final: true,
+        slots: vec![slot(true, &[2])],
+    };
+    let x = xml(&[stratum(
+        "unordered",
+        vec![slot_rule("", "k"), list_rule("", "m"), slot_rule("", "s")],
+        vec![a, b],
+    )])
+    .replace(
+        "id=\"mr1\" requiredPartsOfSpeech",
+        "id=\"mr1\" isCliticRule=\"true\" requiredPartsOfSpeech",
+    );
+    let (rows, _) = screen_rows(&x, 6, &words_around("ta", 4));
+    assert_superset(&rows);
+    assert!(yes(&rows, "takms"));
+}
+
+#[test]
+fn a_rule_applied_twice_across_two_passes_survives() {
+    let a = Template {
+        is_final: false,
+        slots: vec![slot(true, &[0])],
+    };
+    let b = Template {
+        is_final: true,
+        slots: vec![slot(true, &[0])],
+    };
+    let mut twice = slot_rule("", "k");
+    twice.max_apps = 2;
+    let x = xml(&[stratum(
+        "unordered",
+        vec![twice, list_rule("", "m")],
+        vec![a, b],
+    )]);
+    let (rows, _) = screen_rows(&x, 6, &words_around("ta", 4));
+    assert_superset(&rows);
+}
+
+#[test]
+fn passes_are_counted_per_stratum() {
+    let t = Template {
+        is_final: false,
+        slots: vec![slot(true, &[0])],
+    };
+    let u = Template {
+        is_final: true,
+        slots: vec![slot(true, &[0])],
+    };
+    let s0 = stratum(
+        "unordered",
+        vec![slot_rule("", "k"), list_rule("", "m")],
+        vec![t],
+    );
+    let mut s1 = stratum("unordered", vec![slot_rule("", "s")], vec![u]);
+    s1.entries = vec!["ka"];
+    let x = xml(&[s0, s1]);
+    let (rows, acct) = screen_rows(&x, 6, &words_around("ta", 3));
+    assert_superset(&rows);
+    let passes: Vec<usize> = acct
+        .template_chains
+        .iter()
+        .filter_map(|c| match c.status {
+            ChainStatus::Chained { passes, .. } => Some(passes),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(passes, vec![2, 1], "{:?}", acct.template_chains);
 }

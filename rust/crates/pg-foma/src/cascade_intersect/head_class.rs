@@ -191,6 +191,68 @@ fn closure(
     (rules, false)
 }
 
+/// Which affix templates some root can ever open (#1083): `result.0[t]` is false only when no feature structure reachable from any entry unifies with template `t`'s required structure, so HC never applies `t` (`SynthesisAffixTemplatesRule.cs:94`). The closure is the head-class one (every affix, realizational and compounding rule as a step, every entry a start, order and counts ignored, so a stem-swap relative is a start too). `.1` counts starts whose closure passed [`CLOSURE_CAP`] and keep every template.
+pub fn reachable_templates(g: &Grammar) -> (Vec<bool>, usize) {
+    let n = g.templates.len();
+    if n == 0 {
+        return (Vec::new(), 0);
+    }
+    let mut gates: BTreeSet<FeatId> = BTreeSet::new();
+    for r in &g.mrules {
+        match r {
+            MorphRuleDef::AffixProcess(a) => {
+                mention(g.fs_interner.get(a.required_syn_fs), &mut gates)
+            }
+            MorphRuleDef::Realizational(a) => {
+                mention(g.fs_interner.get(a.required_syn_fs), &mut gates)
+            }
+            MorphRuleDef::Compounding(c) => {
+                mention(g.fs_interner.get(c.head_required_syn_fs), &mut gates)
+            }
+        }
+    }
+    for t in &g.templates {
+        mention(g.fs_interner.get(t.required_syn_fs), &mut gates);
+    }
+    let proj = |id| project(g.fs_interner.get(id), &gates);
+    let mut steps: Vec<(FeatureStruct, FeatureStruct)> = Vec::new();
+    for r in &g.mrules {
+        match r {
+            MorphRuleDef::AffixProcess(a) => {
+                steps.push((proj(a.required_syn_fs), proj(a.out_syn_fs)));
+            }
+            MorphRuleDef::Realizational(a) => {
+                steps.push((proj(a.required_syn_fs), proj(a.real_fs)));
+            }
+            MorphRuleDef::Compounding(c) => {
+                steps.push((proj(c.head_required_syn_fs), proj(c.out_syn_fs)));
+            }
+        }
+    }
+    let heads: Vec<(u32, FeatureStruct)> = g
+        .templates
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (i as u32, proj(t.required_syn_fs)))
+        .collect();
+    let all: BTreeSet<u32> = (0..n as u32).collect();
+    let mut seen_starts: HashSet<FeatureStruct> = HashSet::new();
+    let mut open = vec![false; n];
+    let mut capped = 0;
+    for e in &g.entries {
+        let start = proj(e.syn_fs);
+        if !seen_starts.insert(start.clone()) {
+            continue;
+        }
+        let (reached, was_capped) = closure(&start, &steps, &heads, &all, CLOSURE_CAP);
+        capped += usize::from(was_capped);
+        for t in reached {
+            open[t as usize] = true;
+        }
+    }
+    (open, capped)
+}
+
 /// The cascade's layers with `Lex` replaced by one holding only the roots `keep` marks. `None` when it
 /// cannot be built within the default budget: the caller then runs the full stack, which is wider.
 pub fn restricted_layers(

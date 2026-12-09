@@ -15,7 +15,9 @@ use pg_cascade::{Layer, LayerScratch, NfaLayer, TagKind};
 use pg_grammar::chardef::CharDefKind;
 use pg_grammar::model::{Grammar, MRuleId, MorphRuleDef, MorphRuleOrder, PRuleId};
 
+use super::chain::{build_chain_stratum, ChainStratum, Env, Outcome, PASS_CAP};
 use super::compound::classify_subrule;
+use super::head_class::reachable_templates;
 use super::lex::{build_lex, non_head_lexicon, non_head_sets, NonHeadSets};
 use super::phon::{self, OpCaps};
 use super::recipe::{recipe_t, RecipeCtx};
@@ -59,6 +61,12 @@ pub struct Accounting {
     pub private_member_sets: usize,
     /// Image and `InsertContext` rows that gained an epsilon spelling because HC may drop the node.
     pub epsilon_widened_rows: usize,
+    /// Per Unordered-or-Linear stratum with templates: chained, or the pooled shape and why.
+    pub template_chains: Vec<ChainStratum>,
+    /// Templates of Unordered strata that no root can ever open; they take no part in the build.
+    pub gated_templates: BTreeSet<usize>,
+    /// Starts whose template-reach closure passed its cap and kept every template.
+    pub template_closure_fallbacks: usize,
 }
 
 fn rule_parts(
@@ -77,7 +85,7 @@ fn rule_parts(
 }
 
 /// The bound of a rule: `max_apps`, and 1 for a realizational rule.
-fn rule_bound(g: &Grammar, id: MRuleId) -> Result<u32, BuildError> {
+pub(super) fn rule_bound(g: &Grammar, id: MRuleId) -> Result<u32, BuildError> {
     match &g.mrules[id.0 as usize] {
         MorphRuleDef::Compounding(c) => Ok(u32::from(c.max_apps).max(1)),
         _ => Ok(rule_parts(g, id)?.1.max(1)),
@@ -85,7 +93,7 @@ fn rule_bound(g: &Grammar, id: MRuleId) -> Result<u32, BuildError> {
 }
 
 /// A rule is interior iff at least one allomorph is (plan 2.4.2); a compounding rule never is.
-fn rule_interior(g: &Grammar, id: MRuleId) -> Result<bool, BuildError> {
+pub(super) fn rule_interior(g: &Grammar, id: MRuleId) -> Result<bool, BuildError> {
     if matches!(g.mrules[id.0 as usize], MorphRuleDef::Compounding(_)) {
         return Ok(false);
     }
@@ -96,7 +104,7 @@ fn rule_interior(g: &Grammar, id: MRuleId) -> Result<bool, BuildError> {
 }
 
 /// The zone alternatives of a rule: its edge-only allomorphs, or its compounding subrules.
-fn rule_alts(
+pub(super) fn rule_alts(
     g: &Grammar,
     id: MRuleId,
     units: &Arc<[u32]>,
@@ -178,7 +186,7 @@ fn redup_alts(
 }
 
 /// Recipe T machines of a rule: every allomorph but reduplication, or only the interior ones.
-fn rule_h(
+pub(super) fn rule_h(
     ctx: &RecipeCtx,
     g: &Grammar,
     id: MRuleId,
@@ -202,7 +210,7 @@ fn rule_h(
 }
 
 /// Whether `before_repr` layers plus the closing `Repr` layer exceed the one layer limit.
-fn over_layer_limit(before_repr: usize) -> bool {
+pub(super) fn over_layer_limit(before_repr: usize) -> bool {
     before_repr + 1 > MAX_LAYERS
 }
 
@@ -282,6 +290,19 @@ pub fn build_cascade_capped(
     foma_units: u64,
     caps: OpCaps,
 ) -> Result<(CascadeLayers, Accounting), BuildError> {
+    build_cascade_passes(g, supplied_roots, meter, foma_units, caps, PASS_CAP)
+}
+
+/// [`build_cascade_capped`] with the most pass zones a stratum's template chains may hold, for a test that forces the fallback.
+#[doc(hidden)]
+pub fn build_cascade_passes(
+    g: &Grammar,
+    supplied_roots: bool,
+    meter: &mut BuildMeter,
+    foma_units: u64,
+    caps: OpCaps,
+    pass_cap: usize,
+) -> Result<(CascadeLayers, Accounting), BuildError> {
     check(g, supplied_roots)?;
     let table = &g.char_tables[0];
     let nets = phon::compile_nets(g, foma_units, caps, meter.interrupt())?;
@@ -310,9 +331,22 @@ pub fn build_cascade_capped(
         .map(|(id, _)| id.0)
         .collect();
 
+    let (open, closure_fallbacks) = reachable_templates(g);
+    let mut gated_templates = BTreeSet::new();
+    for stratum in &g.strata {
+        if stratum.mrule_order == MorphRuleOrder::Unordered {
+            for &tid in &stratum.templates {
+                if !open[tid.0 as usize] {
+                    gated_templates.insert(tid.0 as usize);
+                }
+            }
+        }
+    }
     let mut acct = Accounting {
         epsilon_only_tokens: spelling.epsilon_only,
         foma_budget: foma_units,
+        gated_templates,
+        template_closure_fallbacks: closure_fallbacks,
         ..Accounting::default()
     };
     // The unit tokens a free copy may write: table rows, plus private rows once a rule can write them (phonology of an earlier stratum, or a Modify or InsertContext).
@@ -352,7 +386,9 @@ pub fn build_cascade_capped(
         for &tid in &stratum.templates {
             for (k, slot) in g.templates[tid.0 as usize].slots.iter().enumerate() {
                 acct.slots.insert((tid.0 as usize, k));
-                slot_rules.push(slot.rules.clone());
+                if !acct.gated_templates.contains(&(tid.0 as usize)) {
+                    slot_rules.push(slot.rules.clone());
+                }
             }
         }
         let mut st = Stratum {
@@ -475,53 +511,100 @@ pub fn build_cascade_capped(
                 zone(&mut st, &mut acct, ZoneKind::Ordered, &run, meter)?;
             }
             MorphRuleOrder::Unordered => {
-                let mut positions = Vec::new();
-                let mut interior: Vec<MRuleId> = Vec::new();
-                let mut roles: Vec<MRuleId> = stratum.mrules.clone();
-                roles.extend(slot_rules.iter().flatten().copied());
-                for &id in &roles {
-                    let (alts, max_apps) = rule_alts(g, id, units, &nh_sets)?;
-                    positions.push(Position::new(max_apps, alts));
-                    if rule_interior(g, id)? && !interior.contains(&id) {
-                        interior.push(id);
+                let chain = if stratum.templates.is_empty() {
+                    None
+                } else {
+                    let env = Env {
+                        g,
+                        si,
+                        stratum,
+                        units,
+                        nh_sets: &nh_sets,
+                        ctx: &ctx,
+                        universe,
+                        boundaries: &boundaries,
+                        layers_now: st.layers.len(),
+                        reserve: later_layers(g, si),
+                        open: &open,
+                        pass_cap,
+                    };
+                    Some(build_chain_stratum(&env, meter)?)
+                };
+                let chained = match chain {
+                    Some(Outcome::Built(built)) => {
+                        acct.emitted_rules.extend(built.emitted.iter().copied());
+                        acct.zone_allomorphs
+                            .extend(built.zone_allomorphs.iter().copied());
+                        acct.h_allomorphs.extend(built.h_allomorphs.iter().copied());
+                        acct.h_layers += built.h_layers;
+                        acct.a_s.extend(built.a_s);
+                        acct.template_chains.push(ChainStratum {
+                            stratum: si,
+                            status: built.status.clone(),
+                        });
+                        for (name, layer) in built.layers {
+                            st.push(name, layer)?;
+                        }
+                        true
                     }
-                }
-                let mut a_s = 0u32;
-                for &id in &interior {
-                    a_s += rule_bound(g, id)?;
-                }
-                zone(&mut st, &mut acct, ZoneKind::Pool, &positions, meter)?;
-                if a_s > 0 {
-                    if over_layer_limit(st.layers.len() + 2 * a_s as usize) {
-                        return Err(too_many_layers(st.layers.len() + 2 * a_s as usize + 1));
+                    Some(Outcome::Fallback(status)) => {
+                        acct.template_chains.push(ChainStratum {
+                            stratum: si,
+                            status,
+                        });
+                        false
                     }
-                    let mut hrules = Vec::new();
+                    None => false,
+                };
+                if !chained {
+                    let mut positions = Vec::new();
+                    let mut interior: Vec<MRuleId> = Vec::new();
+                    let mut roles: Vec<MRuleId> = stratum.mrules.clone();
+                    roles.extend(slot_rules.iter().flatten().copied());
+                    for &id in &roles {
+                        let (alts, max_apps) = rule_alts(g, id, units, &nh_sets)?;
+                        positions.push(Position::new(max_apps, alts));
+                        if rule_interior(g, id)? && !interior.contains(&id) {
+                            interior.push(id);
+                        }
+                    }
+                    let mut a_s = 0u32;
                     for &id in &interior {
-                        hrules.push(rule_h(&ctx, g, id, true)?);
+                        a_s += rule_bound(g, id)?;
                     }
-                    let h = build_h(&format!("H {si}"), universe, &boundaries, &hrules, meter)?;
-                    // The build assertion: A_s recomputed from the layer must equal the repeat count.
-                    let mut from_layer = 0u32;
-                    for &id in &h.members {
-                        from_layer += rule_bound(g, id)?;
-                    }
-                    acct.a_s.push((si, a_s, from_layer));
-                    if from_layer != a_s {
-                        return Err(BuildError::Accounting(format!(
+                    zone(&mut st, &mut acct, ZoneKind::Pool, &positions, meter)?;
+                    if a_s > 0 {
+                        if over_layer_limit(st.layers.len() + 2 * a_s as usize) {
+                            return Err(too_many_layers(st.layers.len() + 2 * a_s as usize + 1));
+                        }
+                        let mut hrules = Vec::new();
+                        for &id in &interior {
+                            hrules.push(rule_h(&ctx, g, id, true)?);
+                        }
+                        let h = build_h(&format!("H {si}"), universe, &boundaries, &hrules, meter)?;
+                        // The build assertion: A_s recomputed from the layer must equal the repeat count.
+                        let mut from_layer = 0u32;
+                        for &id in &h.members {
+                            from_layer += rule_bound(g, id)?;
+                        }
+                        acct.a_s.push((si, a_s, from_layer));
+                        if from_layer != a_s {
+                            return Err(BuildError::Accounting(format!(
                             "stratum {si}: A_s is {a_s} from the grammar but {from_layer} from the interior layer"
                         )));
-                    }
-                    acct.emitted_rules.extend(rule_tags(&h.layer));
-                    acct.h_allomorphs.extend(h.placed.iter().copied());
-                    // Z_s is built once per copy; the layers are immutable and cloned.
-                    let z = st.layers.pop().expect("the pool zone was just pushed");
-                    let zname = st.names.pop().expect("the pool zone was just pushed");
-                    st.layers.push(z.clone());
-                    st.names.push(zname);
-                    for c in 0..a_s {
-                        acct.h_layers += 1;
-                        st.push(format!("H {si} copy {c}"), h.layer.clone())?;
-                        st.push(format!("Zone {si}.{}", c + 1), z.clone())?;
+                        }
+                        acct.emitted_rules.extend(rule_tags(&h.layer));
+                        acct.h_allomorphs.extend(h.placed.iter().copied());
+                        // Z_s is built once per copy; the layers are immutable and cloned.
+                        let z = st.layers.pop().expect("the pool zone was just pushed");
+                        let zname = st.names.pop().expect("the pool zone was just pushed");
+                        st.layers.push(z.clone());
+                        st.names.push(zname);
+                        for c in 0..a_s {
+                            acct.h_layers += 1;
+                            st.push(format!("H {si} copy {c}"), h.layer.clone())?;
+                            st.push(format!("Zone {si}.{}", c + 1), z.clone())?;
+                        }
                     }
                 }
             }
@@ -564,7 +647,7 @@ pub fn build_cascade_capped(
     acct.layers = layers.len();
     acct.private_member_sets = ctx.private_member_sets.get();
 
-    let (reachable, _) = reachable_parts(g);
+    let (reachable, _) = reachable_parts(g, &acct.gated_templates);
     for (i, rule) in g.mrules.iter().enumerate() {
         let id = MRuleId(i as u32);
         if !reachable.contains(&id) && part_count(rule).is_some() {
@@ -584,6 +667,30 @@ pub fn build_cascade_capped(
     ))
 }
 
+/// An upper bound on the layers strata after `si`, their phonology and `Repr` can still need.
+fn later_layers(g: &Grammar, si: usize) -> usize {
+    let mut n = 1 + g
+        .prules
+        .iter()
+        .filter(|p| matches!(p, pg_grammar::model::PhonRuleDef::Rewrite(_)))
+        .count();
+    for stratum in g.strata.iter().skip(si + 1) {
+        let mut apps = 0usize;
+        for &id in &stratum.mrules {
+            apps += rule_bound(g, id).unwrap_or(1) as usize;
+        }
+        for &tid in &stratum.templates {
+            for slot in &g.templates[tid.0 as usize].slots {
+                for &id in &slot.rules {
+                    apps += rule_bound(g, id).unwrap_or(1) as usize;
+                }
+            }
+        }
+        n += 1 + 2 * apps + stratum.mrules.len() + 2;
+    }
+    n
+}
+
 /// How many allomorphs (affix, realizational) or subrules (compounding) a rule has.
 fn part_count(rule: &MorphRuleDef) -> Option<usize> {
     match rule {
@@ -593,11 +700,17 @@ fn part_count(rule: &MorphRuleDef) -> Option<usize> {
 }
 
 /// The rules and template slots a grammar's strata can reach, read from the grammar alone.
-fn reachable_parts(g: &Grammar) -> (BTreeSet<MRuleId>, BTreeSet<(usize, usize)>) {
+fn reachable_parts(
+    g: &Grammar,
+    gated: &BTreeSet<usize>,
+) -> (BTreeSet<MRuleId>, BTreeSet<(usize, usize)>) {
     let (mut rules, mut slots) = (BTreeSet::new(), BTreeSet::new());
     for stratum in &g.strata {
         rules.extend(stratum.mrules.iter().copied());
         for &tid in &stratum.templates {
+            if gated.contains(&(tid.0 as usize)) {
+                continue;
+            }
             for (k, slot) in g.templates[tid.0 as usize].slots.iter().enumerate() {
                 slots.insert((tid.0 as usize, k));
                 rules.extend(slot.rules.iter().copied());
@@ -608,7 +721,7 @@ fn reachable_parts(g: &Grammar) -> (BTreeSet<MRuleId>, BTreeSet<(usize, usize)>)
 }
 
 /// The rule ids tagged on any arc of `layer`, read back from the built arcs.
-fn rule_tags(layer: &NfaLayer) -> BTreeSet<MRuleId> {
+pub(super) fn rule_tags(layer: &NfaLayer) -> BTreeSet<MRuleId> {
     let mut scratch = LayerScratch::default();
     let mut out = BTreeSet::new();
     for s in 0..layer.state_count() as u32 {
@@ -625,7 +738,7 @@ fn rule_tags(layer: &NfaLayer) -> BTreeSet<MRuleId> {
 
 /// The accounting check: the grammar's parts, read from the grammar, against what was built.
 fn verify(g: &Grammar, acct: &Accounting) -> Result<(), BuildError> {
-    let (reachable, expected_slots) = reachable_parts(g);
+    let (reachable, expected_slots) = reachable_parts(g, &acct.gated_templates);
     let mut missing = Vec::new();
     for (ei, entry) in g.entries.iter().enumerate() {
         for ai in 0..entry.allomorphs.len() {

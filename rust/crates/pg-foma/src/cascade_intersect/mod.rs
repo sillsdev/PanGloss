@@ -7,6 +7,7 @@
 //! foma, and every table is built under a [`BuildMeter`](pg_cascade::BuildMeter).
 
 pub mod build;
+pub mod chain;
 pub mod compound;
 pub mod head_class;
 pub mod lex;
@@ -20,7 +21,8 @@ pub mod spell;
 pub mod zone;
 
 pub use build::{
-    build_cascade, build_cascade_capped, build_cascade_within, Accounting, FOMA_BUILD_UNITS,
+    build_cascade, build_cascade_capped, build_cascade_passes, build_cascade_within, Accounting,
+    FOMA_BUILD_UNITS,
 };
 pub use phon::OpCaps;
 pub use refusal::{check_all, BuildError, Refusal};
