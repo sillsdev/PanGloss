@@ -3,8 +3,9 @@ use crate::root_search_cache::{test_disable, test_last_hits};
 
 #[test]
 fn actual_hit_preserves_parse_and_saves_work_without_cross_word_state() {
-    let grammar =
-        std::sync::Arc::new(pg_grammar::load(include_str!("root_cache_test_grammar.xml")).unwrap());
+    let grammar = std::sync::Arc::new(
+        pg_grammar::load(include_str!("../parse/root_cache_test_grammar.xml")).unwrap(),
+    );
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
     test_disable(true);
     let uncached = morpher.parse_word("zudzit");
@@ -43,8 +44,9 @@ fn answers() -> std::cell::RefCell<crate::root_answers::RootAnswers> {
 
 #[test]
 fn the_early_root_check_prunes_a_shape_with_no_root_while_it_has_steps() {
-    let grammar =
-        std::sync::Arc::new(pg_grammar::load(include_str!("root_cache_test_grammar.xml")).unwrap());
+    let grammar = std::sync::Arc::new(
+        pg_grammar::load(include_str!("../parse/root_cache_test_grammar.xml")).unwrap(),
+    );
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let (word, answers) = (unrooted_word(), answers());
     assert!(!morpher.has_root(&word, None, &answers));
@@ -53,8 +55,9 @@ fn the_early_root_check_prunes_a_shape_with_no_root_while_it_has_steps() {
 
 #[test]
 fn the_early_root_check_answers_yes_and_keeps_nothing_once_its_steps_are_spent() {
-    let grammar =
-        std::sync::Arc::new(pg_grammar::load(include_str!("root_cache_test_grammar.xml")).unwrap());
+    let grammar = std::sync::Arc::new(
+        pg_grammar::load(include_str!("../parse/root_cache_test_grammar.xml")).unwrap(),
+    );
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let (word, answers) = (unrooted_word(), answers());
     answers
@@ -66,8 +69,9 @@ fn the_early_root_check_answers_yes_and_keeps_nothing_once_its_steps_are_spent()
 
 #[test]
 fn the_early_root_check_stops_at_the_words_deadline_and_keeps_nothing() {
-    let grammar =
-        std::sync::Arc::new(pg_grammar::load(include_str!("root_cache_test_grammar.xml")).unwrap());
+    let grammar = std::sync::Arc::new(
+        pg_grammar::load(include_str!("../parse/root_cache_test_grammar.xml")).unwrap(),
+    );
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let (word, answers) = (unrooted_word(), answers());
     let budget =

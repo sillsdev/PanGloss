@@ -626,7 +626,9 @@ fn a_parser_cap_past_four_stems_trips_the_proposer_guard() {
     assert_eq!(analyzer.stem_bound_trip(), None);
     let (proposer, peeler, owners, _, filter) = analyzer.into_parts_with_morpher();
     let g = std::sync::Arc::new(g);
-    let raised = Morpher::new(g.clone(), usize::MAX).with_max_stem_count(5);
+    let mut raised_grammar = fixture("depth-limit").load_grammar();
+    raised_grammar.max_stem_count = 5;
+    let raised = Morpher::new(std::sync::Arc::new(raised_grammar), usize::MAX);
     assert!(!raised.parse_word("aaaaa").analyses.is_empty());
     let mut analyzer =
         FomaAnalyzer::from_cached_with_morpher(&g, proposer, peeler, owners, raised, filter);
@@ -654,7 +656,9 @@ fn a_cached_singleton_artifact_trips_at_three_stems() {
     assert_eq!(analyzer.stem_bound_trip(), None);
     let (proposer, peeler, owners, _, filter) = analyzer.into_parts_with_morpher();
     let g = std::sync::Arc::new(g);
-    let raised = Morpher::new(g.clone(), usize::MAX).with_max_stem_count(3);
+    let mut raised_grammar = medial.load_grammar();
+    raised_grammar.max_stem_count = 3;
+    let raised = Morpher::new(std::sync::Arc::new(raised_grammar), usize::MAX);
     assert_eq!(
         proposer
             .report

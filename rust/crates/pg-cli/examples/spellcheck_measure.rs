@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use pg_featstruct::FeatureValue;
 use pg_grammar::model::Grammar;
-use pg_parse::{hc_parse_batch, Morpher, WordAnalysis};
+use pg_parse::{hc_parse_batch, WordAnalysis};
 
 /// Mirrors `pg-cli`'s `load_grammar` dispatch exactly (`src/main.rs`) so this harness accepts the same three grammar-path shapes.
 fn load_grammar(path: &str) -> (Grammar, Vec<pg_snapshot::Warning>) {
@@ -149,8 +149,10 @@ fn main() {
         .collect();
     eprintln!("\nloaded {} wordforms from {words_path}", words.len());
 
-    let morpher = Morpher::new(grammar.clone(), work_cap)
-        .with_word_timeout(Some(Duration::from_millis(word_timeout_ms)));
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(work_cap)
+        .with_word_timeout(Some(Duration::from_millis(word_timeout_ms)))
+        .build(grammar.clone());
 
     eprintln!(
         "parsing {} words (threads={threads}, work_cap={work_cap}, word_timeout_ms={word_timeout_ms}) ...",

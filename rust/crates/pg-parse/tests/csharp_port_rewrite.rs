@@ -503,8 +503,10 @@ fn deletion_rules_multi_position_reinsertion() {
         "",
         "",
     ));
-    let m1 =
-        Morpher::new(g1.clone(), usize::MAX).with_remove_redundant_deletion_unapplications(false);
+    let m1 = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_redundant_deletions(Some(false))
+        .build(g1.clone());
     assert_morphs_eq(&m1.parse_word("bubu"), &["24", "25", "26", "19"]);
 
     // (2) delete before a consonant (RightEnvironment only).
@@ -520,8 +522,10 @@ fn deletion_rules_multi_position_reinsertion() {
         "",
         "",
     ));
-    let m2 =
-        Morpher::new(g2.clone(), usize::MAX).with_remove_redundant_deletion_unapplications(false);
+    let m2 = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_redundant_deletions(Some(false))
+        .build(g2.clone());
     assert_morphs_eq(&m2.parse_word("bubu"), &["25", "19"]);
 
     // (3) two-segment deletion target (same RightEnvironment).
@@ -537,8 +541,10 @@ fn deletion_rules_multi_position_reinsertion() {
         "",
         "",
     ));
-    let m3 =
-        Morpher::new(g3.clone(), usize::MAX).with_remove_redundant_deletion_unapplications(false);
+    let m3 = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_redundant_deletions(Some(false))
+        .build(g3.clone());
     assert_morphs_eq(&m3.parse_word("bubu"), &["29", "19"]);
 
     // (4) two-segment deletion target gated on a preceding back-round vowel.
@@ -554,8 +560,10 @@ fn deletion_rules_multi_position_reinsertion() {
         "",
         "",
     ));
-    let m4 =
-        Morpher::new(g4.clone(), usize::MAX).with_remove_redundant_deletion_unapplications(false);
+    let m4 = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_redundant_deletions(Some(false))
+        .build(g4.clone());
     assert_morphs_eq(&m4.parse_word("bubu"), &["27", "19"]);
 }
 
@@ -574,8 +582,10 @@ fn deletion_rules_deletion_reapplications() {
         "HC XML cannot carry the setting"
     );
     assert_morphs_eq(
-        &Morpher::new(g.clone(), usize::MAX)
-            .with_remove_redundant_deletion_unapplications(false)
+        &pg_parse::EngineConfig::cli()
+            .with_work_cap(usize::MAX)
+            .with_redundant_deletions(Some(false))
+            .build(g.clone())
             .parse_word("bubu"),
         &["24", "25", "26", "19"],
     );
@@ -584,8 +594,10 @@ fn deletion_rules_deletion_reapplications() {
         .expect("no parser holds the grammar")
         .deletion_reapplications = 1;
     assert_morphs_eq(
-        &Morpher::new(g.clone(), usize::MAX)
-            .with_remove_redundant_deletion_unapplications(false)
+        &pg_parse::EngineConfig::cli()
+            .with_work_cap(usize::MAX)
+            .with_redundant_deletions(Some(false))
+            .build(g.clone())
             .parse_word("bubu"),
         &["24", "25", "26", "27", "19"],
     );

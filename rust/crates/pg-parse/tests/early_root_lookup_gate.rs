@@ -13,8 +13,20 @@ fn every_conformance_word_parses_the_same_with_and_without_the_early_lookup() {
             continue;
         }
         let grammar = std::sync::Arc::new(fixture.load_grammar_with_settings(&yaml.morpher));
-        let early = Morpher::new(grammar.clone(), usize::MAX).with_early_root_check_from(0);
-        let late = Morpher::new(grammar.clone(), usize::MAX).with_early_root_lookup(false);
+        let early = pg_parse::EngineConfig::cli()
+            .with_work_cap(usize::MAX)
+            .with_switches(pg_parse::engine_config::EngineSwitches {
+                early_root_check_from: Some(0),
+                ..Default::default()
+            })
+            .build(grammar.clone());
+        let late = pg_parse::EngineConfig::cli()
+            .with_work_cap(usize::MAX)
+            .with_switches(pg_parse::engine_config::EngineSwitches {
+                early_root_check_from: None,
+                ..Default::default()
+            })
+            .build(grammar.clone());
         fixtures += 1;
         for entry in &yaml.words {
             for guess_root in [false, true] {
@@ -86,11 +98,21 @@ fn a_capped_word_gives_the_same_partial_result_either_way() {
             let near =
                 (full.saturating_sub(3)..full + 2).chain([1, 8, 40, 200, full / 2, full * 3 / 4]);
             for cap in near.filter(|&cap| cap > 0) {
-                let a = Morpher::new(grammar.clone(), cap)
-                    .with_early_root_check_from(0)
+                let a = pg_parse::EngineConfig::cli()
+                    .with_work_cap(cap)
+                    .with_switches(pg_parse::engine_config::EngineSwitches {
+                        early_root_check_from: Some(0),
+                        ..Default::default()
+                    })
+                    .build(grammar.clone())
                     .parse_word(&entry.word);
-                let b = Morpher::new(grammar.clone(), cap)
-                    .with_early_root_lookup(false)
+                let b = pg_parse::EngineConfig::cli()
+                    .with_work_cap(cap)
+                    .with_switches(pg_parse::engine_config::EngineSwitches {
+                        early_root_check_from: None,
+                        ..Default::default()
+                    })
+                    .build(grammar.clone())
                     .parse_word(&entry.word);
                 let at = format!("{} `{}` cap {cap}", fixture.label(), entry.word);
                 assert_eq!(a.capped, b.capped, "{at}");
@@ -119,12 +141,14 @@ fn a_trace_keeps_every_node_whatever_the_setting() {
         for entry in yaml.words.iter().take(2) {
             let run = |early: bool| {
                 let sink = TreeTraceSink::new();
-                let morpher = Morpher::new(grammar.clone(), usize::MAX);
-                let morpher = if early {
-                    morpher.with_early_root_check_from(0)
-                } else {
-                    morpher.with_early_root_lookup(false)
+                let switches = pg_parse::engine_config::EngineSwitches {
+                    early_root_check_from: early.then_some(0),
+                    ..Default::default()
                 };
+                let morpher = pg_parse::EngineConfig::cli()
+                    .with_work_cap(usize::MAX)
+                    .with_switches(switches)
+                    .build(grammar.clone());
                 let outcome = morpher
                     .parse_word_run(
                         &entry.word,
@@ -163,7 +187,13 @@ fn rejection_observer_keeps_the_early_root_gate_and_ordinary_cost() {
             continue;
         }
         let grammar = std::sync::Arc::new(fixture.load_grammar_with_settings(&cases.morpher));
-        let morpher = Morpher::new(grammar.clone(), usize::MAX).with_early_root_check_from(0);
+        let morpher = pg_parse::EngineConfig::cli()
+            .with_work_cap(usize::MAX)
+            .with_switches(pg_parse::engine_config::EngineSwitches {
+                early_root_check_from: Some(0),
+                ..Default::default()
+            })
+            .build(grammar.clone());
         for case in &cases.words {
             let ordinary = morpher.parse_word_opts(&case.word, &options);
             let (observed, stopped) = {

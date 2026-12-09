@@ -1,0 +1,855 @@
+//! Generation, `Morpher.GenerateWords`: the synthesis-only counterpart to `parse_word`, its budget and its seeds.
+
+use super::*;
+
+/// Shared instrumentation and hard limits for bounded synthesis across multiple derivations.
+pub struct SynthesisBudget {
+    work: pg_rules::stratum::WordBudget,
+    candidate_cap: usize,
+    candidates: Cell<usize>,
+    candidates_capped: Cell<bool>,
+}
+
+impl SynthesisBudget {
+    pub fn new(work_cap: usize, candidate_cap: usize, timeout: Duration) -> Self {
+        Self {
+            work: pg_rules::stratum::WordBudget::without_reserve(work_cap)
+                .with_timeout(Some(timeout)),
+            candidate_cap,
+            candidates: Cell::new(0),
+            candidates_capped: Cell::new(false),
+        }
+    }
+    pub(super) fn admit_candidate(&self) -> bool {
+        if self.candidates.get() >= self.candidate_cap {
+            self.candidates_capped.set(true);
+            return false;
+        }
+        self.candidates.set(self.candidates.get() + 1);
+        true
+    }
+    pub fn work_steps(&self) -> usize {
+        self.work.work_steps()
+    }
+    pub fn candidates(&self) -> usize {
+        self.candidates.get()
+    }
+    pub fn work_capped(&self) -> bool {
+        self.work.capped()
+    }
+    pub fn candidate_capped(&self) -> bool {
+        self.candidates_capped.get()
+    }
+    pub fn timed_out(&self) -> bool {
+        self.work.timed_out()
+    }
+}
+
+/// Why `Morpher::generate_words_bounded` stopped before visiting every seed chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GenerateWordsStopReason {
+    /// The exact root/allomorph seed product is larger than the owner's finite allowance.
+    SeedProductExceedsBudget { limit: usize },
+    /// Lazy traversal or synthesis exhausted the shared generation allowance.
+    WorkLimitReached { limit: usize },
+    /// The configured per-word generation deadline expired.
+    TimedOut,
+}
+
+/// Generated surfaces together with whether every authored seed chain was examined.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GenerateWordsOutcome {
+    pub surfaces: Vec<String>,
+    pub stop_reason: Option<GenerateWordsStopReason>,
+    /// Seed choices admitted before synthesis, including root and non-head allomorph selections.
+    pub seed_choices: usize,
+    /// Work charged to the one generation allowance across seed selection and synthesis.
+    pub work_units: usize,
+}
+
+impl std::fmt::Display for GenerateWordsStopReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SeedProductExceedsBudget { limit } => write!(
+                f,
+                "allomorph seed product exceeds the finite {limit}-unit generation allowance"
+            ),
+            Self::WorkLimitReached { limit } => {
+                write!(f, "generation reached its {limit}-unit work allowance")
+            }
+            Self::TimedOut => write!(f, "generation reached its configured deadline"),
+        }
+    }
+}
+
+/// One "other morpheme" in `Morpher::generate_words`'s direct API: an entry or an affix/realizational rule, never a bare `CompoundingRule` (not a `Morpheme` in C#).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GenMorpheme {
+    /// A known morphological rule to unapply (`AffixProcessRule`/`RealizationalAffixProcessRule`).
+    Rule(MRuleId),
+    /// A bare compounding non-head root entry; its owning `CompoundingRule` is discovered by the synthesis confirmation gate, not specified here (see `Word::trail`).
+    NonHead(LexEntryId),
+}
+
+/// One resolved slot of a `permute_rules` permutation: a known rule, or a specific non-head root allomorph — every allomorph of a `NonHead` entry is tried.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum PermItem {
+    Rule(MRuleId),
+    NonHead(AllomorphId),
+}
+
+/// Visit `Morpher.PermuteRules`'s allomorph product lazily, preserving selector and allomorph order.
+pub(super) fn visit_permute_rules(
+    g: &Grammar,
+    morphemes: &[GenMorpheme],
+    selected: &mut Vec<PermItem>,
+    visit: &mut impl FnMut(&[PermItem]) -> bool,
+) -> bool {
+    let Some((&morpheme, rest)) = morphemes.split_first() else {
+        return visit(selected);
+    };
+    match morpheme {
+        GenMorpheme::Rule(id) => {
+            selected.push(PermItem::Rule(id));
+            let keep_going = visit_permute_rules(g, rest, selected, visit);
+            selected.pop();
+            keep_going
+        }
+        GenMorpheme::NonHead(le) => {
+            for allomorph in &g.entries[le.0 as usize].allomorphs {
+                selected.push(PermItem::NonHead(allomorph.id));
+                let keep_going = visit_permute_rules(g, rest, selected, visit);
+                selected.pop();
+                if !keep_going {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+}
+
+/// Which allomorphs a generation may use: the root's, and each requested morpheme's by position. `None` admits every allomorph, which is what `Morpher.GenerateWords` does. A filter only skips seeds; a seed it admits is synthesized exactly as the unfiltered run does.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AllomorphFilter {
+    /// Admitted root allomorphs; `None` admits all.
+    pub root: Option<Vec<AllomorphId>>,
+    /// Aligned with the `others` slice; a missing or `None` slot admits all. Only a `NonHead` slot is consulted.
+    pub others: Vec<Option<Vec<AllomorphId>>>,
+}
+
+impl AllomorphFilter {
+    pub(super) fn admits_root(&self, allomorph: AllomorphId) -> bool {
+        self.root
+            .as_ref()
+            .is_none_or(|admitted| admitted.contains(&allomorph))
+    }
+
+    pub(super) fn admits(&self, selection: &[PermItem]) -> bool {
+        selection.iter().enumerate().all(|(index, item)| {
+            match (item, self.others.get(index).and_then(Option::as_ref)) {
+                (PermItem::NonHead(allomorph), Some(admitted)) => admitted.contains(allomorph),
+                _ => true,
+            }
+        })
+    }
+}
+
+/// Seed product size; rules add one choice, zero stays zero, and overflow returns `None`.
+pub(super) fn generation_seed_product(
+    g: &Grammar,
+    root: LexEntryId,
+    morphemes: &[GenMorpheme],
+) -> Option<usize> {
+    let root_choices = g.entries[root.0 as usize].allomorphs.len();
+    if root_choices == 0
+        || morphemes.iter().any(|morpheme| {
+            matches!(morpheme, GenMorpheme::NonHead(entry) if g.entries[entry.0 as usize].allomorphs.is_empty())
+        })
+    {
+        return Some(0);
+    }
+
+    let mut product = root_choices;
+    for morpheme in morphemes {
+        let choices = match morpheme {
+            GenMorpheme::Rule(_) => 1,
+            GenMorpheme::NonHead(entry) => g.entries[entry.0 as usize].allomorphs.len(),
+        };
+        product = product.checked_mul(choices)?;
+    }
+    Some(product)
+}
+
+/// `mrule is RealizationalAffixProcessRule`: the one rule kind that never occupies a trail slot.
+fn is_realizational_rule(g: &Grammar, id: MRuleId) -> bool {
+    matches!(&g.mrules[id.0 as usize], MorphRuleDef::Realizational(_))
+}
+
+/// Which kind of `Morpheme` a grammar-tier `MorphemeId` names; `Compounding` rules are never `Morpheme`s in C#, so they don't resolve here.
+pub(super) enum MorphemeOwner {
+    Root(LexEntryId),
+    Rule(MRuleId),
+}
+
+/// Linear scan over `entries` + `mrules`; fine for generation, a rare caller-initiated call, not the per-word hot path.
+pub(super) fn resolve_morpheme(g: &Grammar, id: MorphemeId) -> Option<MorphemeOwner> {
+    if let Some(idx) = g.entries.iter().position(|e| e.morpheme == id) {
+        return Some(MorphemeOwner::Root(LexEntryId(idx as u32)));
+    }
+    for (idx, r) in g.mrules.iter().enumerate() {
+        let m = match r {
+            MorphRuleDef::AffixProcess(d) => Some(d.morpheme),
+            MorphRuleDef::Realizational(d) => Some(d.morpheme),
+            MorphRuleDef::Compounding(_) => None,
+        };
+        if m == Some(id) {
+            return Some(MorphemeOwner::Rule(MRuleId(idx as u32)));
+        }
+    }
+    None
+}
+
+/// `resolve_morpheme` projected to `GenMorpheme`; `None` if `id` cannot be resolved (malformed caller input).
+fn resolve_other(g: &Grammar, id: MorphemeId) -> Option<GenMorpheme> {
+    match resolve_morpheme(g, id)? {
+        MorphemeOwner::Root(le) => Some(GenMorpheme::NonHead(le)),
+        MorphemeOwner::Rule(r) => Some(GenMorpheme::Rule(r)),
+    }
+}
+
+/// Every order-preserving merge of `left` and `right`; `left` must arrive root-outward (adjacent-to-root first) — callers reverse it before calling.
+fn interleavings<T: Clone>(left: &[T], right: &[T]) -> Vec<Vec<T>> {
+    fn go<T: Clone>(left: &[T], right: &[T], acc: &mut Vec<T>, out: &mut Vec<Vec<T>>) {
+        if left.is_empty() && right.is_empty() {
+            out.push(acc.clone());
+            return;
+        }
+        if let Some((head, rest)) = left.split_first() {
+            acc.push(head.clone());
+            go(rest, right, acc, out);
+            acc.pop();
+        }
+        if let Some((head, rest)) = right.split_first() {
+            acc.push(head.clone());
+            go(left, rest, acc, out);
+            acc.pop();
+        }
+    }
+    let mut out = Vec::new();
+    go(left, right, &mut Vec::new(), &mut out);
+    out
+}
+
+/// Visit merges lazily; `false` stops once synthesis cannot continue.
+fn visit_interleavings<T: Clone>(
+    left: &[T],
+    right: &[T],
+    acc: &mut Vec<T>,
+    visit: &mut impl FnMut(&[T]) -> bool,
+) -> bool {
+    if left.is_empty() && right.is_empty() {
+        return visit(acc);
+    }
+    if let Some((head, rest)) = left.split_first() {
+        acc.push(head.clone());
+        let keep_going = visit_interleavings(rest, right, acc, visit);
+        acc.pop();
+        if !keep_going {
+            return false;
+        }
+    }
+    if let Some((head, rest)) = right.split_first() {
+        acc.push(head.clone());
+        let keep_going = visit_interleavings(left, rest, acc, visit);
+        acc.pop();
+        if !keep_going {
+            return false;
+        }
+    }
+    true
+}
+
+impl Morpher {
+    /// The surfaces of `Self::generate_words_bounded`, sorted (only the set is guaranteed); use that method to tell a complete result from a budget-stopped one.
+    pub fn generate_words(
+        &self,
+        root: LexEntryId,
+        others: &[GenMorpheme],
+        real_fs: FeatureStruct,
+    ) -> Vec<String> {
+        self.generate_words_bounded(root, others, real_fs).surfaces
+    }
+
+    /// Synthesizes every selected seed chain under one allowance shared by root choices, non-head selection and the synthesis pipeline; an oversized seed product is refused before traversal.
+    pub fn generate_words_bounded(
+        &self,
+        root: LexEntryId,
+        others: &[GenMorpheme],
+        real_fs: FeatureStruct,
+    ) -> GenerateWordsOutcome {
+        self.generate_words_bounded_filtered(root, others, real_fs, &AllomorphFilter::default())
+    }
+
+    /// `Self::generate_words_bounded` over only the seeds `filter` admits; the seed product is still the unfiltered one, so the budget check is the same.
+    pub fn generate_words_bounded_filtered(
+        &self,
+        root: LexEntryId,
+        others: &[GenMorpheme],
+        real_fs: FeatureStruct,
+        filter: &AllomorphFilter,
+    ) -> GenerateWordsOutcome {
+        let g = self.g.as_ref();
+        let n_allomorphs = g.entries[root.0 as usize].allomorphs.len();
+        let limit = self.generation_cap;
+        let seed_product = match generation_seed_product(g, root, others) {
+            Some(seed_product) if seed_product <= limit => seed_product,
+            Some(_) | None => {
+                return GenerateWordsOutcome {
+                    surfaces: Vec::new(),
+                    stop_reason: Some(GenerateWordsStopReason::SeedProductExceedsBudget { limit }),
+                    seed_choices: 0,
+                    work_units: 0,
+                };
+            }
+        };
+        if seed_product == 0 {
+            return GenerateWordsOutcome {
+                surfaces: Vec::new(),
+                stop_reason: None,
+                seed_choices: 0,
+                work_units: 0,
+            };
+        }
+
+        let budget =
+            pg_rules::stratum::WordBudget::without_reserve(limit).with_timeout(self.word_timeout);
+        let _work_scope = budget.enter();
+        let mut words: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut selected = Vec::with_capacity(others.len());
+        let mut seed_choices = 0usize;
+        for allo_idx in 0..n_allomorphs {
+            if !filter.admits_root(g.entries[root.0 as usize].allomorphs[allo_idx].id) {
+                continue;
+            }
+            let keep_going = visit_permute_rules(g, others, &mut selected, &mut |perm| {
+                if !filter.admits(perm) {
+                    return true;
+                }
+                if !pg_fst::work::consume() {
+                    return false;
+                }
+                seed_choices = seed_choices.saturating_add(1);
+                let seed = self.build_generation_seed(root, allo_idx, perm, real_fs.clone());
+                let generated = self.synthesis_pipeline_selected_with_policy(
+                    seed,
+                    &NoopSink,
+                    TraceHandle::DUMMY,
+                    None,
+                    &budget,
+                    None,
+                    FinalTemplateSynthesisPolicy {
+                        always_enforce: self.always_enforce_final_templates,
+                    },
+                    None,
+                );
+                self.collect_valid_surfaces(generated, &mut words);
+                !budget.capped() && !budget.timed_out()
+            });
+            if !keep_going {
+                break;
+            }
+        }
+        let stop_reason = if budget.timed_out() {
+            Some(GenerateWordsStopReason::TimedOut)
+        } else if budget.capped() {
+            Some(GenerateWordsStopReason::WorkLimitReached { limit })
+        } else {
+            None
+        };
+        GenerateWordsOutcome {
+            surfaces: words.into_iter().collect(),
+            stop_reason,
+            seed_choices,
+            work_units: budget.work_steps(),
+        }
+    }
+
+    /// C# `Morpher.GenerateWords(WordAnalysis)`: `Self::generate_words` over every left/right interleaving; a malformed or foreign `WordAnalysis` yields no words.
+    pub fn generate_words_from_analysis(&self, wa: &WordAnalysis) -> Vec<String> {
+        if wa.morpheme_ids.is_empty() {
+            return Vec::new();
+        }
+        let g = self.g.as_ref();
+        if wa.root_morpheme_index < 0 || wa.root_morpheme_index as usize >= wa.morpheme_ids.len() {
+            return Vec::new();
+        }
+        let root_idx = wa.root_morpheme_index as usize;
+        if wa
+            .morpheme_roots
+            .iter()
+            .enumerate()
+            .any(|(i, root)| i != root_idx && root.is_some())
+        {
+            return self.generate_analysis_with_runtime_non_heads(wa, root_idx);
+        }
+        let resolve_side = |ids: &[u32]| -> Option<Vec<GenMorpheme>> {
+            ids.iter()
+                .map(|&id| resolve_other(g, MorphemeId(id)))
+                .collect()
+        };
+        // `left` resolves outermost-prefix-first, but `interleavings` requires root-outward order — hence the reversal below.
+        let Some(mut left) = resolve_side(&wa.morpheme_ids[..root_idx]) else {
+            return Vec::new();
+        };
+        left.reverse();
+        let Some(right) = resolve_side(&wa.morpheme_ids[root_idx + 1..]) else {
+            return Vec::new();
+        };
+
+        let mut words: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for others in interleavings(&left, &right) {
+            if let Some(root) = &wa.supplied_root {
+                let Some(mut seed) = self.supplied_root_seed(root.to_data()) else {
+                    continue;
+                };
+                for other in &others {
+                    self.queue_other_morpheme(&mut seed, *other);
+                }
+                self.collect_valid_surfaces(self.synthesis_pipeline(seed), &mut words);
+            } else {
+                let Some(MorphemeOwner::Root(root_entry)) =
+                    resolve_morpheme(g, MorphemeId(wa.morpheme_ids[root_idx]))
+                else {
+                    continue;
+                };
+                for w in self.generate_words(root_entry, &others, FeatureStruct::EMPTY) {
+                    words.insert(w);
+                }
+            }
+        }
+        words.into_iter().collect()
+    }
+
+    /// Synthesizes one structured analysis through the rule pipeline, recording each applied phonological rule's input and output words.
+    pub fn generate_words_from_analysis_traced(
+        &self,
+        wa: &WordAnalysis,
+        trace: &TreeTraceSink,
+    ) -> Result<TracedSynthesisOutcome, String> {
+        if wa.morpheme_ids.is_empty()
+            || wa.root_morpheme_index < 0
+            || wa.root_morpheme_index as usize >= wa.morpheme_ids.len()
+        {
+            return Err("stored analysis has no valid root morpheme".to_string());
+        }
+        let g = self.g.as_ref();
+        let root_idx = wa.root_morpheme_index as usize;
+        let root_morpheme = MorphemeId(wa.morpheme_ids[root_idx]);
+        let root_allomorph = wa
+            .morph_occurrences
+            .iter()
+            .find(|occurrence| occurrence.morpheme_id == root_morpheme.0)
+            .map(|occurrence| AllomorphId(occurrence.allomorph_id));
+        let Some(root_allomorph) = root_allomorph else {
+            return Err("stored analysis has no root allomorph occurrence".to_string());
+        };
+        let Some(MorphemeOwner::Root(root_entry)) = resolve_morpheme(g, root_morpheme) else {
+            return Err("stored analysis root does not resolve to a lexical entry".to_string());
+        };
+        let Some(AllomorphOwner::Root(owner_entry, _)) =
+            g.allomorph_owners.get(root_allomorph.0 as usize).copied()
+        else {
+            return Err(
+                "stored analysis root allomorph does not resolve to a lexical entry".to_string(),
+            );
+        };
+        if owner_entry != root_entry {
+            return Err(
+                "stored analysis root allomorph belongs to a different lexical entry".to_string(),
+            );
+        }
+
+        let exact_other = |index: usize| -> Option<PermItem> {
+            let morpheme = MorphemeId(wa.morpheme_ids[index]);
+            match resolve_morpheme(g, morpheme)? {
+                MorphemeOwner::Rule(rule) => Some(PermItem::Rule(rule)),
+                MorphemeOwner::Root(_) => {
+                    let allomorph = wa
+                        .morph_occurrences
+                        .iter()
+                        .find(|occurrence| occurrence.morpheme_id == morpheme.0)?
+                        .allomorph_id;
+                    let id = AllomorphId(allomorph);
+                    matches!(
+                        g.allomorph_owners.get(id.0 as usize),
+                        Some(AllomorphOwner::Root(_, _))
+                    )
+                    .then_some(PermItem::NonHead(id))
+                }
+            }
+        };
+        let mut left = (0..root_idx).map(exact_other).collect::<Option<Vec<_>>>();
+        let Some(mut left) = left.take() else {
+            return Err(
+                "stored analysis has a non-root morpheme without its exact allomorph".to_string(),
+            );
+        };
+        left.reverse();
+        let Some(right) = (root_idx + 1..wa.morpheme_ids.len())
+            .map(exact_other)
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Err(
+                "stored analysis has a non-root morpheme without its exact allomorph".to_string(),
+            );
+        };
+        let root = if trace.is_tracing() {
+            trace.generate_words()
+        } else {
+            TraceHandle::DUMMY
+        };
+        let mut words = std::collections::BTreeSet::new();
+        let mut renderer_notes = std::collections::BTreeSet::new();
+        let budget = pg_rules::stratum::WordBudget::without_reserve(self.work_cap)
+            .with_timeout(self.word_timeout);
+        let mut permutation_count = 0usize;
+        let mut permutation_capped = false;
+        visit_interleavings(&left, &right, &mut Vec::new(), &mut |permutation| {
+            if budget.capped() || budget.timed_out() {
+                return false;
+            }
+            if permutation_count >= self.work_cap {
+                permutation_capped = true;
+                return false;
+            }
+            permutation_count = permutation_count.saturating_add(1);
+            let mut seed = self.build_allomorph_seed(root_allomorph, FeatureStruct::EMPTY);
+            for item in permutation {
+                match *item {
+                    PermItem::Rule(id) => {
+                        seed.morphological_rule_unapplied(is_realizational_rule(g, id), Some(id));
+                    }
+                    PermItem::NonHead(allomorph) => {
+                        seed.morphological_rule_unapplied(false, None);
+                        seed.non_head_unapplied(
+                            self.build_allomorph_seed(allomorph, FeatureStruct::EMPTY),
+                        );
+                    }
+                }
+            }
+            let generated = self.synthesis_pipeline_traced(
+                seed,
+                trace,
+                root,
+                &budget,
+                None,
+                FinalTemplateSynthesisPolicy {
+                    always_enforce: self.always_enforce_final_templates,
+                },
+            );
+            self.collect_valid_traced_surfaces(generated, trace, &mut words, &mut renderer_notes);
+            !budget.capped() && !budget.timed_out()
+        });
+        let incomplete_reason = if budget.capped() || permutation_capped {
+            Some("synthesis work cap reached")
+        } else if budget.timed_out() {
+            Some("synthesis timed out")
+        } else {
+            None
+        };
+        Ok(TracedSynthesisOutcome {
+            surfaces: words.into_iter().collect(),
+            incomplete_reason,
+            renderer_notes: renderer_notes.into_iter().collect(),
+        })
+    }
+
+    /// `Self::generate_words_from_analysis` for runtime-rooted non-root slots, which have no `LexEntryId` to permute; replays the single recorded derivation instead.
+    fn generate_analysis_with_runtime_non_heads(
+        &self,
+        wa: &WordAnalysis,
+        root_idx: usize,
+    ) -> Vec<String> {
+        let g = self.g.as_ref();
+        let mut seed = if let Some(root) = wa.morpheme_roots.get(root_idx).and_then(Option::as_ref)
+        {
+            let Some(word) = self.supplied_root_seed(root.to_data()) else {
+                return Vec::new();
+            };
+            word
+        } else {
+            let Some(MorphemeOwner::Root(entry)) =
+                resolve_morpheme(g, MorphemeId(wa.morpheme_ids[root_idx]))
+            else {
+                return Vec::new();
+            };
+            self.build_root_seed(entry, 0, FeatureStruct::EMPTY)
+        };
+
+        let mut indices: Vec<usize> = (0..root_idx).rev().collect();
+        indices.extend(root_idx + 1..wa.morpheme_ids.len());
+        for i in indices {
+            if let Some(root) = wa.morpheme_roots.get(i).and_then(Option::as_ref) {
+                let Some(non_head) = self.supplied_root_seed(root.to_data()) else {
+                    return Vec::new();
+                };
+                seed.morphological_rule_unapplied(false, None);
+                seed.non_head_unapplied(non_head);
+            } else {
+                let Some(other) = resolve_other(g, MorphemeId(wa.morpheme_ids[i])) else {
+                    return Vec::new();
+                };
+                self.queue_other_morpheme(&mut seed, other);
+            }
+        }
+        let mut words = std::collections::BTreeSet::new();
+        self.collect_valid_surfaces(self.synthesis_pipeline(seed), &mut words);
+        words.into_iter().collect()
+    }
+
+    /// Seeds a `Word` on a runtime-supplied root (a `GUESSED` sentinel morph); `None` if segmentation fails, which callers treat as contributing nothing.
+    fn supplied_root_seed(&self, data: pg_rules::word::SuppliedRootData) -> Option<Word> {
+        let g = self.g.as_ref();
+        let table = &g.char_tables[g.strata[data.stratum.0 as usize].table.0 as usize];
+        let shape = segment_with_features(g, table, &data.lexical_spelling).ok()?;
+        let mut w = Word::new(shape, data.stratum);
+        w.syn_fs = data.syn_fs.clone();
+        w.mpr = data.mpr.clone();
+        w.root_allomorph = Some(AllomorphId::GUESSED);
+        w.set_root_runtime_id(Some(data.realization_id.clone()));
+        w.morphs = vec![
+            MorphRecord::new(AllomorphId::GUESSED, MorphemeId::GUESSED, 0)
+                .with_runtime_root(RuntimeRoot::Supplied(data)),
+        ];
+        Some(w)
+    }
+
+    /// Queues one resolved "other morpheme" onto a generation seed; a non-head takes a wildcard (`None`) trail slot so synthesis discovers its owning rule.
+    fn queue_other_morpheme(&self, seed: &mut Word, other: GenMorpheme) {
+        match other {
+            GenMorpheme::Rule(id) => {
+                seed.morphological_rule_unapplied(is_realizational_rule(&self.g, id), Some(id));
+            }
+            GenMorpheme::NonHead(le) => {
+                seed.morphological_rule_unapplied(false, None);
+                seed.non_head_unapplied(self.build_root_seed(le, 0, FeatureStruct::EMPTY));
+            }
+        }
+    }
+
+    /// Keeps every `Self::is_word_valid` survivor's rendered surface; generation has no surface-match gate.
+    fn collect_valid_surfaces(
+        &self,
+        generated: Vec<Word>,
+        out: &mut std::collections::BTreeSet<String>,
+    ) {
+        for w in generated {
+            if self.is_word_valid(&w) {
+                out.insert(self.generated_surface_of(&w));
+            }
+        }
+    }
+
+    fn collect_valid_traced_surfaces(
+        &self,
+        generated: Vec<Word>,
+        trace: &TreeTraceSink,
+        out: &mut std::collections::BTreeSet<String>,
+        renderer_notes: &mut std::collections::BTreeSet<String>,
+    ) {
+        for word in generated {
+            if !self.is_word_valid(&word) {
+                continue;
+            }
+            let (surface, notes) = diagnostic_surface(&self.g, &word, trace);
+            out.insert(surface);
+            renderer_notes.extend(notes);
+        }
+    }
+
+    /// The seed `Word` for one `visit_permute_rules` selection: the root at `allo_idx` with each selected rule or non-head allomorph queued, in selector order.
+    pub(super) fn build_generation_seed(
+        &self,
+        root: LexEntryId,
+        allo_idx: usize,
+        perm: &[PermItem],
+        real_fs: FeatureStruct,
+    ) -> Word {
+        let g = self.g.as_ref();
+        let mut seed = self.build_root_seed(root, allo_idx, real_fs);
+        for item in perm {
+            match *item {
+                PermItem::Rule(id) => {
+                    seed.morphological_rule_unapplied(is_realizational_rule(g, id), Some(id));
+                }
+                PermItem::NonHead(allo_id) => {
+                    // The non-head gets a fresh empty realizational FS, never the outer `real_fs` this call was given.
+                    seed.morphological_rule_unapplied(false, None);
+                    let nh = self.build_allomorph_seed(allo_id, FeatureStruct::EMPTY);
+                    seed.non_head_unapplied(nh);
+                }
+            }
+        }
+        seed
+    }
+
+    /// A fresh root-level seed `Word` at `allo_idx`; explicit (unlike `pg_rules::morph::seed_from_entry`'s always-primary allomorph) because generation tries every allomorph.
+    pub(crate) fn build_root_seed(
+        &self,
+        le: LexEntryId,
+        allo_idx: usize,
+        real_fs: FeatureStruct,
+    ) -> Word {
+        let g = self.g.as_ref();
+        let entry = &g.entries[le.0 as usize];
+        let allo = &entry.allomorphs[allo_idx];
+        let stratum = g.morphemes[entry.morpheme.0 as usize].stratum;
+        let table = &g.char_tables[g.strata[stratum.0 as usize].table.0 as usize];
+        let shape = segment_with_features(g, table, &allo.shape.text)
+            .unwrap_or_else(|_| allo.shape.shape.clone());
+        let mut w = Word::new(shape, stratum);
+        w.syn_fs = g.fs_interner.get(entry.syn_fs).clone();
+        w.mpr = entry.mpr.clone();
+        w.flags.set_is_partial(entry.is_partial());
+        w.root_allomorph = Some(allo.id);
+        w.real_fs = real_fs;
+        w.morphs = vec![MorphRecord::new(allo.id, entry.morpheme, 0)];
+        w
+    }
+
+    /// `Self::build_root_seed` for an `AllomorphId` already known to be a root allomorph, resolved via `Grammar::allomorph_owners`.
+    fn build_allomorph_seed(&self, allo_id: AllomorphId, real_fs: FeatureStruct) -> Word {
+        let g = self.g.as_ref();
+        let AllomorphOwner::Root(le, idx) = g.allomorph_owners[allo_id.0 as usize] else {
+            unreachable!(
+                "PermItem::NonHead is only ever built from a root allomorph (permute_rules)"
+            )
+        };
+        self.build_root_seed(le, idx as usize, real_fs)
+    }
+
+    /// `Self::surface_of`'s sibling for generation output: the plain first-matching-representation renderer, not the bracket-alternation one.
+    pub(crate) fn generated_surface_of(&self, w: &Word) -> String {
+        let g = self.g.as_ref();
+        let table = &g.char_tables[g.strata[w.stratum.0 as usize].table.0 as usize];
+        surface::to_plain_string(table, &w.shape, false)
+    }
+
+    /// Synthesizes a supplied root whose grammatical class is resolved, replaying a whole multi-rule derivation; bounding is the caller's.
+    pub fn synthesize_resolved_stem(
+        &self,
+        shape_text: &str,
+        syn_fs: FsId,
+        mpr: &MprSet,
+        stratum: StratumId,
+        rules: &[MRuleId],
+    ) -> Vec<String> {
+        self.synthesize_resolved_stem_impl(shape_text, syn_fs, mpr, stratum, rules, None)
+    }
+
+    /// `Self::synthesize_resolved_stem` under a caller-owned `SynthesisBudget`, which reports which limit truncated the run.
+    pub fn synthesize_resolved_stem_bounded(
+        &self,
+        shape_text: &str,
+        syn_fs: FsId,
+        mpr: &MprSet,
+        stratum: StratumId,
+        rules: &[MRuleId],
+        budget: &SynthesisBudget,
+    ) -> Vec<String> {
+        self.synthesize_resolved_stem_impl(shape_text, syn_fs, mpr, stratum, rules, Some(budget))
+    }
+
+    fn synthesize_resolved_stem_impl(
+        &self,
+        shape_text: &str,
+        syn_fs: FsId,
+        mpr: &MprSet,
+        stratum: StratumId,
+        rules: &[MRuleId],
+        work_budget: Option<&SynthesisBudget>,
+    ) -> Vec<String> {
+        let g = self.g.as_ref();
+        if stratum.0 as usize >= g.strata.len() {
+            return Vec::new();
+        }
+        let realization_id = format!("classification:{shape_text}");
+        let supplied = pg_rules::word::SuppliedRootData {
+            entry_id: realization_id.clone(),
+            realization_id,
+            authority: pg_rules::word::SuppliedAuthorityData::Supplied,
+            lexical_spelling: shape_text.to_string(),
+            gloss: String::new(),
+            syn_fs: g.fs_interner.get(syn_fs).clone(),
+            mpr: mpr.clone(),
+            stratum,
+        };
+        let Some(mut word) = self.supplied_root_seed(supplied) else {
+            return Vec::new();
+        };
+        for &rule in rules {
+            if rule.0 as usize >= g.mrules.len() {
+                return Vec::new();
+            }
+            word.morphological_rule_unapplied(is_realizational_rule(g, rule), Some(rule));
+        }
+        let generated = if let Some(work) = work_budget {
+            let sink = NoopSink;
+            self.synthesis_pipeline_selected(
+                word,
+                &sink,
+                TraceHandle::DUMMY,
+                None,
+                &work.work,
+                None,
+                Some(work),
+            )
+        } else {
+            self.synthesis_pipeline(word)
+        };
+        let mut out = std::collections::BTreeSet::new();
+        self.collect_valid_surfaces(generated, &mut out);
+        out.into_iter().collect()
+    }
+}
+
+pub(super) fn insert_candidate(
+    candidates: &mut WordSet,
+    candidate: Word,
+    collect_stats: bool,
+    recorder: Option<&dyn pg_rules::observations::Recorder>,
+) {
+    let key = candidate.dedup_key();
+    if let Some(recorder) = recorder {
+        let Some(at) = candidates.position(&key) else {
+            candidates.insert_with(key, || candidate);
+            return;
+        };
+        recorder.merged(&candidate, candidates.get(at).trace, false);
+        if !collect_stats {
+            return;
+        }
+    }
+    let Some(at) = candidates.position(&key).filter(|_| collect_stats) else {
+        candidates.insert_with(key, || candidate);
+        return;
+    };
+    let stored = candidates.get_mut(at);
+    for rule in candidate.applied_phonological_rules() {
+        if !stored.applied_phonological_rules().contains(rule) {
+            stored.applied_phonological_rules_mut().push(*rule);
+        }
+    }
+}
+
+/// C# `Morpher.ContainsFeature`: true if the feature is present at the top level or inside any nested feature value.
+pub(super) fn contains_feature(fs: &FeatureStruct, feat: FeatId) -> bool {
+    if fs.get(feat).is_some() {
+        return true;
+    }
+    fs.entries().iter().any(|(_, v)| match v {
+        FeatureValue::Complex(inner) => contains_feature(inner, feat),
+        FeatureValue::Symbolic(_) => false,
+    })
+}

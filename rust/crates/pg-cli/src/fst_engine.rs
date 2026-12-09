@@ -17,10 +17,12 @@ impl<'g> Session<'g> {
     pub(crate) fn compile(grammar: &'g Grammar) -> Result<Self, String> {
         let proposer = pg_foma::analyzer::compile_proposer(grammar)
             .map_err(|error| format!("FST compile refusal: {error:?}: {error}"))?;
-        let morpher = Morpher::new(grammar, usize::MAX)
+        let morpher = pg_parse::EngineConfig::cli()
+            .with_work_cap(usize::MAX)
             .with_word_mem_cap(None)
             .with_capture_cap(None)
-            .with_guess_roots(false);
+            .with_guess(Some(false))
+            .build(grammar);
         let analyzer = FomaAnalyzer::from_cached_with_morpher(
             grammar,
             proposer,
@@ -102,10 +104,12 @@ mod tests {
             "shared-template-unconstrained-suffix",
         );
         let grammar = std::sync::Arc::new(fixture.load_grammar());
-        let morpher = Morpher::new(grammar.clone(), usize::MAX)
+        let morpher = pg_parse::EngineConfig::cli()
+            .with_work_cap(usize::MAX)
             .with_capture_cap(None)
             .with_word_mem_cap(None)
-            .with_guess_roots(false);
+            .with_guess(Some(false))
+            .build(grammar.clone());
         let mut session = Session::compile(&grammar).unwrap();
         let cases = fixture.load_words_yaml();
         assert!(!cases.words.is_empty());

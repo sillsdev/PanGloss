@@ -90,8 +90,20 @@ fn syncope_reduplication_keeps_only_the_true_split() {
 fn syncope_reduplication_reading_is_unchanged() {
     let g = std::sync::Arc::new(grammar());
     for word in ["salumsalm", "salumsalum", "salum", "salsal"] {
-        let on = Morpher::new(g.clone(), usize::MAX).with_prune_disagreeing_copies(true);
-        let off = Morpher::new(g.clone(), usize::MAX).with_prune_disagreeing_copies(false);
+        let on = pg_parse::EngineConfig::cli()
+            .with_work_cap(usize::MAX)
+            .with_switches(pg_parse::engine_config::EngineSwitches {
+                prune_disagreeing_copies: true,
+                ..Default::default()
+            })
+            .build(g.clone());
+        let off = pg_parse::EngineConfig::cli()
+            .with_work_cap(usize::MAX)
+            .with_switches(pg_parse::engine_config::EngineSwitches {
+                prune_disagreeing_copies: false,
+                ..Default::default()
+            })
+            .build(g.clone());
         assert_eq!(
             on.parse_word(word).signature(),
             off.parse_word(word).signature(),

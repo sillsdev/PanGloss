@@ -92,6 +92,9 @@ struct ConfigIdentity<'a> {
     limits: &'a Limits,
     guess_roots: bool,
     remove_redundant_deletion_unapplications: bool,
+    /// Present only when a configuration sets what no host request can: an experiment switch, a capture cap or the final-template override.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    engine_overrides: Option<String>,
 }
 
 /// What the adapter observed while loading the grammar; every field is empty for an adapter that observed nothing.
@@ -205,6 +208,7 @@ impl Session {
             limits: &ceilings,
             guess_roots,
             remove_redundant_deletion_unapplications: config.redundant_deletions.unwrap_or(true),
+            engine_overrides: config.identity_overrides(),
         };
         let segmentation = Segmentation::new(&report.metadata);
         let config_bytes = serde_json::to_vec(&identity).expect("config identity serializes");

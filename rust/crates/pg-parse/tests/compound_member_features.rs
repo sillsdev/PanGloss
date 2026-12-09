@@ -301,8 +301,10 @@ fn left_headed_rule_gives_the_same_choices() {
 #[test]
 fn three_member_compounds_check_every_non_head() {
     let xml = grammar_xml(&[rule("r", true, pl(), "", 2)], "r");
-    let grammar = std::sync::Arc::new(load(&xml).expect("load grammar"));
-    let morpher = Morpher::new(grammar.clone(), usize::MAX).with_max_stem_count(3);
+    let mut grammar = load(&xml).expect("load grammar");
+    grammar.max_stem_count = 3;
+    let grammar = std::sync::Arc::new(grammar);
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     assert_eq!(readings(&morpher, "kiltimpet"), 1, "both plural stems");
     assert_eq!(
         readings(&morpher, "kaltimpet"),
@@ -382,8 +384,10 @@ fn the_same_root_twice_gives_each_member_its_own_stated_form() {
         &[linking_rule("rA", sg(), "a"), linking_rule("rB", pl(), "o")],
         "rA rB",
     );
-    let grammar = std::sync::Arc::new(load(&xml).expect("load grammar"));
-    let morpher = Morpher::new(grammar.clone(), usize::MAX).with_max_stem_count(3);
+    let mut grammar = load(&xml).expect("load grammar");
+    grammar.max_stem_count = 3;
+    let grammar = std::sync::Arc::new(grammar);
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
     for word in ["tumatumapet", "tumatimopet", "timotumapet", "timotimopet"] {
         assert!(
             readings(&morpher, word) > 0,

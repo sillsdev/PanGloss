@@ -58,8 +58,10 @@ fn build_side(flavor: &Flavor, xml: &str) -> Option<Side> {
     let (layers, _) = build_cascade(grammar, supplied, &mut meter).ok()?;
     let morpher = match flavor {
         Flavor::Fuzz(g) => hc::morpher(grammar, &g.morpher),
-        Flavor::Conformance { .. } => pg_parse::Morpher::new(grammar.clone(), 2_000_000)
-            .with_word_timeout(Some(std::time::Duration::from_millis(500))),
+        Flavor::Conformance { .. } => pg_parse::EngineConfig::cli()
+            .with_work_cap(2_000_000)
+            .with_word_timeout(Some(std::time::Duration::from_millis(500)))
+            .build(grammar.clone()),
     };
     Some(Side {
         grammar,

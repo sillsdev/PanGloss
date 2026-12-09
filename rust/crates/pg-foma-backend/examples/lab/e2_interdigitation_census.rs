@@ -193,8 +193,10 @@ pub fn main(_args: &[String]) {
         .collect();
     println!("\ncorpus words: {}", words.len());
 
-    let morpher = Morpher::new(g.clone(), usize::MAX)
-        .with_word_timeout(Some(std::time::Duration::from_secs(5)));
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_word_timeout(Some(std::time::Duration::from_secs(5)))
+        .build(g.clone());
     let opts = ParseOptions::default();
 
     let mut n_words_analyzed = 0usize;

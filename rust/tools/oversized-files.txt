@@ -3,7 +3,7 @@
 rust/crates/pg-cli/src/diagnostic/evidence.rs	2694
 rust/crates/pg-cli/src/main.rs	2533
 rust/crates/pg-cli/src/stats_cmd.rs	3067
-rust/crates/pg-cli/src/stats_cmd/tests.rs	4380
+rust/crates/pg-cli/src/stats_cmd/tests.rs	4289
 rust/crates/pg-conformance-fixtures/src/lib.rs	2226
 rust/crates/pg-facts/src/phonology.rs	1593
 rust/crates/pg-facts/src/stats.rs	2267
@@ -13,7 +13,6 @@ rust/crates/pg-grammar/src/compile/affixes.rs	1766
 rust/crates/pg-grammar/src/compile/mod.rs	1657
 rust/crates/pg-grammar/src/compile/tests.rs	8654
 rust/crates/pg-grammar/src/load.rs	2471
-rust/crates/pg-parse/src/morpher.rs	1937
 rust/crates/pg-parse/src/why_not/engine.rs	1731
 rust/crates/pg-rules/src/word.rs	1541
 rust/crates/pg-service/src/ops/effects.rs	1842

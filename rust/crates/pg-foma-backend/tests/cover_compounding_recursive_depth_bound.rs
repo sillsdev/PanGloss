@@ -99,7 +99,7 @@ fn raised_cap_oracle_finds_the_recursive_analysis_confirm_at_default_would_miss(
     );
 
     // Raised cap (3): the oracle DOES accept the 3-stem analysis once non-vacuous.
-    let raised_morpher = Morpher::new(g.clone(), usize::MAX).with_max_stem_count(3);
+    let raised_morpher = raised_morpher_over(3);
     let raised_outcome = raised_morpher.parse_word_opts("tevimaflisra", &ParseOptions::default());
     assert_eq!(
         raised_outcome.analyses.len(),
@@ -123,7 +123,7 @@ fn depth_budgeted_compound_loop_contains_the_raised_cap_oracle_analysis() {
          depth-budgeted"
     );
 
-    let raised_morpher = Morpher::new(g.clone(), usize::MAX).with_max_stem_count(3);
+    let raised_morpher = raised_morpher_over(3);
     let outcome = raised_morpher.parse_word_opts("tevimaflisra", &ParseOptions::default());
     assert_eq!(
         outcome.structured.len(),
@@ -410,4 +410,11 @@ fn compound_chain_depth_budget_trips_before_any_lexc_emitted() {
         evidence.terminal,
         ClosureTerminal::Incomplete(ClosureStopReason::ResourceBudgetReached)
     );
+}
+
+/// A parser over the fixture grammar with its stem cap raised, the cap a grammar carries.
+fn raised_morpher_over(max_stem_count: u32) -> Morpher {
+    let mut raised = load();
+    raised.max_stem_count = max_stem_count;
+    Morpher::new(std::sync::Arc::new(raised), usize::MAX)
 }

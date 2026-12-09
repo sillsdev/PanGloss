@@ -80,7 +80,13 @@ fn run(morpher: &Morpher) -> Run {
 fn a_final_template_after_an_ordinary_rule_is_pruned_by_default_and_no_parse_changes() {
     let g = std::sync::Arc::new(grammar(false));
     let on = run(&Morpher::new(g.clone(), usize::MAX));
-    let off = run(&Morpher::new(g.clone(), usize::MAX).with_final_template_pruning(false));
+    let off = run(&pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            final_template_pruning: false,
+            ..Default::default()
+        })
+        .build(g.clone()));
     assert!(on.skipped > 0, "the default prunes the template after `o`");
     assert_eq!(off.skipped, 0);
     assert_eq!(on.analyses, off.analyses);
@@ -107,7 +113,13 @@ fn a_partial_lexical_entry_alone_keeps_pruning_on() {
     g.entries[0].partial_reason = Some(PartialMorphemeReason::StemWithoutCategory);
     let g = std::sync::Arc::new(g);
     let on = run(&Morpher::new(g.clone(), usize::MAX));
-    let off = run(&Morpher::new(g.clone(), usize::MAX).with_final_template_pruning(false));
+    let off = run(&pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            final_template_pruning: false,
+            ..Default::default()
+        })
+        .build(g.clone()));
     assert!(
         on.skipped > 0,
         "only the entry is partial, so no rescue rule exists"
@@ -119,8 +131,10 @@ fn a_partial_lexical_entry_alone_keeps_pruning_on() {
 fn a_rule_in_both_roles_turns_default_pruning_off_and_forcing_it_on_changes_no_parse() {
     let g = std::sync::Arc::new(grammar(true));
     let default = run(&Morpher::new(g.clone(), usize::MAX));
-    let forced =
-        run(&Morpher::new(g.clone(), usize::MAX).with_always_enforce_final_templates(true));
+    let forced = run(&pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_always_enforce_final_templates(Some(true))
+        .build(g.clone()));
     assert_eq!(
         default.skipped, 0,
         "a template rule that is also an ordinary rule is not pruned by default"
@@ -138,8 +152,10 @@ fn a_partial_affix_rule_turns_default_pruning_off_because_pruning_would_lose_a_p
     def.partial_reason = Some(PartialMorphemeReason::InflectionalAffixWithoutTemplateSlot);
     let g = std::sync::Arc::new(g);
     let default = run(&Morpher::new(g.clone(), usize::MAX));
-    let forced =
-        run(&Morpher::new(g.clone(), usize::MAX).with_always_enforce_final_templates(true));
+    let forced = run(&pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_always_enforce_final_templates(Some(true))
+        .build(g.clone()));
     assert_eq!(
         default.skipped, 0,
         "a partial rule may rescue what pruning would drop"
@@ -164,7 +180,13 @@ fn a_lower_stratum_state_prunes_the_upper_strata_template_and_no_parse_changes()
     let (mut on, mut off) = (0, 0);
     for word in ["sagdt", "sagds"] {
         let default = Morpher::new(g.clone(), usize::MAX);
-        let unpruned = Morpher::new(g.clone(), usize::MAX).with_final_template_pruning(false);
+        let unpruned = pg_parse::EngineConfig::cli()
+            .with_work_cap(usize::MAX)
+            .with_switches(pg_parse::engine_config::EngineSwitches {
+                final_template_pruning: false,
+                ..Default::default()
+            })
+            .build(g.clone());
         let (a, _, prunes) = {
             let stats = default.stats_collector();
             let out = default

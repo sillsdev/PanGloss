@@ -199,8 +199,10 @@ fn realize_never_panics_on_a_subsampled_full_corpus_sweep() {
         let map = corpus.toml.map(load_map).unwrap_or_else(RealizeMap::empty);
         let empty_map = RealizeMap::empty();
 
-        let m =
-            Morpher::new(g.clone(), 10_000_000).with_word_timeout(Some(Duration::from_millis(50)));
+        let m = pg_parse::EngineConfig::cli()
+            .with_work_cap(10_000_000)
+            .with_word_timeout(Some(Duration::from_millis(50)))
+            .build(g.clone());
 
         let mut checked = 0usize;
         for word in words_text

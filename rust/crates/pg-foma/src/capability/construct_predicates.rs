@@ -498,7 +498,7 @@ impl CapabilityPredicate for ReduplicationPeelSupportedPredicate {
 /// every level (`crate::emit::compound_license`, no new precision, only depth), and consumes THIS
 /// predicate's own precomputed `max_depth` bound directly (one source of truth: the construction
 /// never re-derives it). Containment (propose ⊇ confirm, non-vacuously) is checked against
-/// `pg_parse::Morpher::with_max_stem_count` raised past its hardcoded default
+/// a `pg_parse::Morpher` whose grammar's `max_stem_count` is raised past its default
 /// (`tests/cover_compounding_recursive_depth_bound.rs`'s own containment test). The over-counting
 /// direction `compounding_max_depth`'s own doc already establishes ("this over-counts, never
 /// under-counts") means the construction's unrolled depth is always AT LEAST the grammar's real

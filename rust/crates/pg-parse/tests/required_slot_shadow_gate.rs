@@ -1,7 +1,6 @@
 //! Every conformance fixture replayed in shadow mode: a `violated` or `completed_under_fired` count means the look-ahead would have pruned a real parse.
 
 use pg_conformance_fixtures::{discover, replay_against_oracle};
-use pg_parse::Morpher;
 use pg_rules::required_slots::{take_shadow, RequiredSlotLookahead};
 
 #[test]
@@ -22,8 +21,13 @@ fn shadow_replay_of_every_conformance_fixture_has_no_violation() {
             .collect::<Vec<_>>();
         for words in std::iter::once(&words_yaml).chain(variants.iter()) {
             let grammar = std::sync::Arc::new(f.load_grammar_with_settings(&words.morpher));
-            let morpher = Morpher::new(grammar.clone(), usize::MAX)
-                .with_required_slot_lookahead(RequiredSlotLookahead::Shadow);
+            let morpher = pg_parse::EngineConfig::cli()
+                .with_work_cap(usize::MAX)
+                .with_switches(pg_parse::engine_config::EngineSwitches {
+                    required_slot_lookahead: Some(RequiredSlotLookahead::Shadow),
+                    ..Default::default()
+                })
+                .build(grammar.clone());
             let replay = replay_against_oracle(words, &morpher);
             let shadow = take_shadow();
             assert_eq!(

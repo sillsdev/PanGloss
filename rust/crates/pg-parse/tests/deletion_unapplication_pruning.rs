@@ -10,8 +10,10 @@ fn roots_of(xml: &str, word: &str, delreapps: u32, prune: bool) -> Vec<String> {
     let mut grammar = pg_grammar::load(xml).expect("probe grammar loads");
     grammar.deletion_reapplications = delreapps;
     let grammar = std::sync::Arc::new(grammar);
-    let morpher = Morpher::new(grammar.clone(), usize::MAX)
-        .with_remove_redundant_deletion_unapplications(prune);
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_redundant_deletions(Some(prune))
+        .build(grammar.clone());
     let mut roots: Vec<String> = morpher
         .parse_word(word)
         .analyses
@@ -104,8 +106,10 @@ fn root_ids(
     word: &str,
     default: bool,
 ) -> Vec<String> {
-    let morpher = Morpher::new(std::sync::Arc::clone(grammar), usize::MAX)
-        .with_remove_redundant_deletion_unapplications(default);
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_redundant_deletions(Some(default))
+        .build(std::sync::Arc::clone(grammar));
     let mut ids: Vec<String> = morpher
         .parse_word(word)
         .analyses

@@ -68,8 +68,20 @@ fn events(sink: &TreeTraceSink) -> Vec<String> {
 #[test]
 fn the_prefilter_keeps_every_analysis_and_trace_and_saves_matcher_work() {
     let g = std::sync::Arc::new(grammar());
-    let on = Morpher::new(g.clone(), usize::MAX).with_edge_prefilter(true);
-    let off = Morpher::new(g.clone(), usize::MAX).with_edge_prefilter(false);
+    let on = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            edge_prefilter: true,
+            ..Default::default()
+        })
+        .build(g.clone());
+    let off = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            edge_prefilter: false,
+            ..Default::default()
+        })
+        .build(g.clone());
     let (mut steps_on, mut steps_off) = (0, 0);
     for word in WORDS {
         let a = on.parse_word(word);
@@ -111,7 +123,13 @@ fn the_prefilter_keeps_every_analysis_and_trace_and_saves_matcher_work() {
 fn the_index_skips_rules_and_uses_each_intermediate_form() {
     let g = std::sync::Arc::new(grammar());
     let on = Morpher::new(g.clone(), usize::MAX);
-    let off = Morpher::new(g.clone(), usize::MAX).with_edge_index(false);
+    let off = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            edge_index: false,
+            ..Default::default()
+        })
+        .build(g.clone());
     let plain_on = on.parse_word("sag");
     let plain_off = off.parse_word("sag");
     assert_eq!(sorted(plain_on.analyses), sorted(plain_off.analyses));
@@ -134,8 +152,13 @@ fn the_index_uses_the_shape_restored_by_a_deletion_rule() {
     let rules = format!("{}{delete}", suffix("sufU", "u"));
     let g = std::sync::Arc::new(build_grammar("", "", &rules, "sufU del", ""));
     let on = Morpher::new(g.clone(), usize::MAX).parse_word("tag");
-    let off = Morpher::new(g.clone(), usize::MAX)
-        .with_edge_index(false)
+    let off = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            edge_index: false,
+            ..Default::default()
+        })
+        .build(g.clone())
         .parse_word("tag");
     assert_eq!(sorted(on.analyses.clone()), sorted(off.analyses.clone()));
     assert!(csharp_port_common::morphs_set(&off).contains("47 sufUM PRES"));
@@ -166,7 +189,13 @@ fn the_prefilter_keeps_reference_corpus_analyses_and_reports_work_steps() {
             std::sync::Arc::new(pg_grammar::load(&xml).unwrap_or_else(|e| panic!("{name}: {e}")));
         let words = std::fs::read_to_string(corpus::words_for(name)).unwrap();
         let on = Morpher::new(g.clone(), cap);
-        let off = Morpher::new(g.clone(), cap).with_edge_prefilter(false);
+        let off = pg_parse::EngineConfig::cli()
+            .with_work_cap(cap)
+            .with_switches(pg_parse::engine_config::EngineSwitches {
+                edge_prefilter: false,
+                ..Default::default()
+            })
+            .build(g.clone());
         let (mut steps_on, mut steps_off, mut compared) = (0, 0, 0);
         let (mut capped, mut invalid) = (0, 0);
         for word in words.lines().skip(skip).take(sample).map(str::trim) {
@@ -216,7 +245,13 @@ fn the_lookup_replay_keeps_reference_corpus_analyses_and_reports_work_steps() {
             std::sync::Arc::new(pg_grammar::load(&xml).unwrap_or_else(|e| panic!("{name}: {e}")));
         let words = std::fs::read_to_string(corpus::words_for(name)).unwrap();
         let on = Morpher::new(g.clone(), cap);
-        let off = Morpher::new(g.clone(), cap).with_lookup_replay(false);
+        let off = pg_parse::EngineConfig::cli()
+            .with_work_cap(cap)
+            .with_switches(pg_parse::engine_config::EngineSwitches {
+                lookup_replay: false,
+                ..Default::default()
+            })
+            .build(g.clone());
         let (mut steps_on, mut steps_off, mut compared) = (0, 0, 0);
         for word in words.lines().skip(skip).take(sample).map(str::trim) {
             let (a, b) = (on.parse_word(word), off.parse_word(word));

@@ -6,7 +6,7 @@ use std::time::Duration;
 use pg_foma::differential::{multiset, IdentityMultiplicity};
 use pg_grammar::model::{Grammar, LexEntryId, MRuleId, MorphRuleDef};
 use pg_parse::morpher::GenMorpheme;
-use pg_parse::{AnalysisIdentity, Morpher, ParseOptions};
+use pg_parse::{AnalysisIdentity, EngineConfig, Morpher, ParseOptions};
 use pg_rules::stats::{Direction, ObjectKind};
 use pg_rules::stratum::RuleRef;
 
@@ -58,16 +58,20 @@ impl Outcome {
 }
 
 pub fn morpher(grammar: &std::sync::Arc<Grammar>, cfg: &MorpherConfig) -> Morpher {
-    Morpher::new(grammar.clone(), WORK_CAP)
+    EngineConfig::cli()
+        .with_work_cap(WORK_CAP)
         .with_word_timeout(Some(WORD_TIMEOUT))
         .with_generation_cap(GENERATION_CAP)
-        .with_max_stem_count(cfg.max_stem_count)
-        .with_merge_equivalent_analyses(cfg.merge_equivalent_analyses)
-        .with_always_enforce_final_templates(cfg.always_enforce_final_templates)
+        .with_always_enforce_final_templates(Some(cfg.always_enforce_final_templates))
+        .build(grammar.clone())
 }
 
+/// The grammar with the generated morpher settings the parser runs under.
 pub fn load(generated: &Generated) -> Result<Grammar, String> {
-    pg_grammar::load(&generated.xml).map_err(|e| e.to_string())
+    let mut grammar = pg_grammar::load(&generated.xml).map_err(|e| e.to_string())?;
+    grammar.max_stem_count = generated.morpher.max_stem_count;
+    grammar.merge_equivalent_analyses = generated.morpher.merge_equivalent_analyses;
+    Ok(grammar)
 }
 
 pub fn status_of(outcome: &pg_parse::ParseOutcome) -> Status {

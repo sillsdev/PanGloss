@@ -363,7 +363,7 @@ fn parse_work_cap(value: &str) -> Result<WorkCap, String> {
     value.parse::<WorkCap>().map_err(cli_error::usage)
 }
 
-/// `--capture-cap-mib N|unbounded`: MiB of matcher capture state one word may hold at once, as the byte ceiling `Morpher::with_capture_cap` takes.
+/// `--capture-cap-mib N|unbounded`: MiB of matcher capture state one word may hold at once, as the byte ceiling `EngineConfig::capture_cap` takes.
 fn parse_capture_cap(value: &str) -> Result<Option<usize>, String> {
     if value == "unbounded" {
         return Ok(None);
@@ -1745,9 +1745,9 @@ fn run_batch_impl(
     )
     .with_redundant_deletions(redundant_deletions_arg)
     .with_guess(Some(guess))
-    .build(Arc::clone(&grammar))
     .with_capture_cap(capture_cap)
-    .with_always_enforce_final_templates(always_enforce_final_templates);
+    .with_always_enforce_final_templates(Some(always_enforce_final_templates))
+    .build(Arc::clone(&grammar));
     let morpher_build_ms = t_morpher.elapsed().as_secs_f64() * 1e3;
     let timing_engine = if engine.is_some() { "hc" } else { "default" };
     eprintln!(

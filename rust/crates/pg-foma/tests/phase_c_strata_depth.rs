@@ -89,8 +89,10 @@ fn strata_depth_recall_parity_via_generator_and_oracle() {
     assert_net_size_within(&net, 2_000, 20_000);
 
     // Recall: re-parse each oracle word via an independent Morpher to recover its tag sequence, then check that sequence is reachable in `net`; 100% required, no known compiler gap for this construct.
-    let morpher =
-        Morpher::new(g.clone(), oracle_opts.work_cap).with_word_timeout(oracle_opts.word_timeout);
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(oracle_opts.work_cap)
+        .with_word_timeout(oracle_opts.word_timeout)
+        .build(g.clone());
     let popts = ParseOptions::default();
     let width = tags::tag_width(g.morphemes.len());
 

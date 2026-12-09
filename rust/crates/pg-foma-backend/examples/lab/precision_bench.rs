@@ -367,7 +367,10 @@ fn run_grammar(spec: &GrammarSpec) {
     let catalog = ConstraintCatalog::build(&g);
     let peeler = ReduplicationPeeler::new(&g);
     let owners = confirm::build_morpheme_owners(&g);
-    let morpher = Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(ENGINE_TIMEOUT));
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_word_timeout(Some(ENGINE_TIMEOUT))
+        .build(g.clone());
 
     let rows: Vec<PresetRow> = PRESETS
         .iter()

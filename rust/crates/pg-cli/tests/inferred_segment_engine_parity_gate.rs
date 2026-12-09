@@ -539,8 +539,10 @@ fn cli_plain_and_ordinary_trace_report_owner_completion_status() {
             Some("timed_out"),
         ),
     ] {
-        let expected = pg_parse::Morpher::new(grammar.clone(), cap)
+        let expected = pg_parse::EngineConfig::cli()
+            .with_work_cap(cap)
             .with_word_timeout(timeout)
+            .build(grammar.clone())
             .parse_word(word);
         assert_eq!(
             expected.capped || expected.timed_out || expected.invalid_shape,

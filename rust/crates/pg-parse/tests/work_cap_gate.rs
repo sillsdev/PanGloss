@@ -76,7 +76,10 @@ fn ordinary_words_keep_their_analyses_and_work_when_the_bound_does_not_fire() {
 #[test]
 fn word_memory_cap_stops_one_word_and_does_not_affect_the_next() {
     let grammar = std::sync::Arc::new(suffix_grammar());
-    let tiny = Morpher::new(grammar.clone(), 10_000_000).with_word_mem_cap(Some(1));
+    let tiny = pg_parse::EngineConfig::cli()
+        .with_work_cap(10_000_000)
+        .with_word_mem_cap(Some(1))
+        .build(grammar.clone());
     let stopped = tiny.parse_word("sagn");
     assert!(stopped.capped && stopped.word_mem_capped);
     assert!(!stopped.capture_capped && !stopped.timed_out);
@@ -96,7 +99,10 @@ fn retained_trace_cannot_steal_a_later_words_memory_budget() {
     use pg_rules::trace::TreeTraceSink;
     let grammar = std::sync::Arc::new(suffix_grammar());
     let sink = TreeTraceSink::new();
-    let first = Morpher::new(grammar.clone(), 10_000_000).with_word_mem_cap(None);
+    let first = pg_parse::EngineConfig::cli()
+        .with_work_cap(10_000_000)
+        .with_word_mem_cap(None)
+        .build(grammar.clone());
     let outcome = first
         .parse_word_run(
             "sagn",
@@ -106,7 +112,10 @@ fn retained_trace_cannot_steal_a_later_words_memory_budget() {
         .0;
     assert!(!outcome.capped);
     assert!(!outcome.analyses.is_empty());
-    let bounded = Morpher::new(grammar.clone(), 10_000_000).with_word_mem_cap(Some(1024 * 1024));
+    let bounded = pg_parse::EngineConfig::cli()
+        .with_work_cap(10_000_000)
+        .with_word_mem_cap(Some(1024 * 1024))
+        .build(grammar.clone());
     let second = bounded.parse_word("sagn");
     assert!(
         second.word_mem_capped,
@@ -128,7 +137,10 @@ fn default_word_memory_budget_preserves_complete_conformance_words() {
         };
         let grammar = std::sync::Arc::new(grammar);
         let bounded = Morpher::new(grammar.clone(), 20_000_000);
-        let unlimited = Morpher::new(grammar.clone(), 20_000_000).with_word_mem_cap(None);
+        let unlimited = pg_parse::EngineConfig::cli()
+            .with_work_cap(20_000_000)
+            .with_word_mem_cap(None)
+            .build(grammar.clone());
         for entry in fixture.load_words_yaml().words {
             if !entry.adapter_visible() {
                 continue;
@@ -265,14 +277,20 @@ fn generation_reads_its_own_cap_not_the_parse_work_cap() {
     let grammar = std::sync::Arc::new(suffix_grammar());
     let root = csharp_port_common::lex_entry_id(&grammar, "ROOT");
 
-    let tight = Morpher::new(grammar.clone(), 10_000_000).with_generation_cap(1);
+    let tight = pg_parse::EngineConfig::cli()
+        .with_work_cap(10_000_000)
+        .with_generation_cap(1)
+        .build(grammar.clone());
     let outcome = tight.generate_words_bounded(root, &[], FeatureStruct::EMPTY);
     assert_eq!(
         outcome.stop_reason,
         Some(GenerateWordsStopReason::WorkLimitReached { limit: 1 })
     );
 
-    let roomy = Morpher::new(grammar.clone(), 1).with_generation_cap(10_000_000);
+    let roomy = pg_parse::EngineConfig::cli()
+        .with_work_cap(1)
+        .with_generation_cap(10_000_000)
+        .build(grammar.clone());
     let outcome = roomy.generate_words_bounded(root, &[], FeatureStruct::EMPTY);
     assert_eq!(outcome.stop_reason, None);
     assert!(!outcome.surfaces.is_empty());

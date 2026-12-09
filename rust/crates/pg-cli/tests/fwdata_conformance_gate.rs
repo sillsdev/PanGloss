@@ -413,10 +413,14 @@ fn run_conformance(
     known_drift: &[(&str, &str)],
     max_mismatches_to_print: usize,
 ) -> usize {
-    let new_morpher = Morpher::new(std::sync::Arc::clone(new_grammar), usize::MAX)
-        .with_word_timeout(Some(WORD_TIMEOUT));
-    let legacy_morpher = Morpher::new(std::sync::Arc::clone(legacy_grammar), usize::MAX)
-        .with_word_timeout(Some(WORD_TIMEOUT));
+    let new_morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_word_timeout(Some(WORD_TIMEOUT))
+        .build(std::sync::Arc::clone(new_grammar));
+    let legacy_morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_word_timeout(Some(WORD_TIMEOUT))
+        .build(std::sync::Arc::clone(legacy_grammar));
 
     let mut matched = 0usize;
     let mut timed_out = 0usize;

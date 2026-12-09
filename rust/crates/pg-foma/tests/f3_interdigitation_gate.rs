@@ -225,7 +225,10 @@ fn b_recall_first_100_words_is_100_percent_impl() {
          re-derive the denominator exclusion rule (plan P1d gate item b)"
     );
     let mut proposer = pg_foma::analyzer::compile_proposer(&g).expect("Amharic compiles");
-    let morpher = Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(ENGINE_TIMEOUT));
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_word_timeout(Some(ENGINE_TIMEOUT))
+        .build(g.clone());
     let opts = ParseOptions::default();
 
     let words = corpus_words();
@@ -332,7 +335,10 @@ fn c_end_to_end_multiset_parity() {
 fn c_end_to_end_multiset_parity_impl() {
     let g = std::sync::Arc::new(load_grammar());
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("Amharic compiles");
-    let morpher = Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(ENGINE_TIMEOUT));
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_word_timeout(Some(ENGINE_TIMEOUT))
+        .build(g.clone());
     let opts = ParseOptions::default();
 
     let words = corpus_words();

@@ -358,7 +358,10 @@ fn run_grammar(
 
     let peeler = ReduplicationPeeler::new(&g);
     let owners = confirm::build_morpheme_owners(&g);
-    let morpher = Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(ENGINE_TIMEOUT));
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_word_timeout(Some(ENGINE_TIMEOUT))
+        .build(g.clone());
 
     let mut total_candidates = 0usize;
     let mut total_confirming = 0usize;

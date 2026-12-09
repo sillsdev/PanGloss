@@ -104,7 +104,10 @@ fn the_grammar_guess_roots_setting_is_the_morpher_default_and_parse_word_never_g
         "parse_word is C#'s ParseWord(word)"
     );
 
-    let off = Morpher::new(project.clone(), usize::MAX).with_guess_roots(false);
+    let off = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_guess(Some(false))
+        .build(project.clone());
     assert!(!off.project_parse_options().guess_root);
     assert_eq!(
         off.parse_word_opts("gag", &off.project_parse_options())

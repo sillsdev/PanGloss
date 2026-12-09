@@ -48,15 +48,17 @@ impl Default for Options {
 
 impl Options {
     fn morpher<'g>(&self, grammar: &'g pg_grammar::model::Grammar) -> Morpher {
-        Morpher::new(grammar, self.work_cap.as_morpher_cap())
+        pg_parse::EngineConfig::cli()
+            .with_work_cap(self.work_cap.as_morpher_cap())
             .with_word_timeout(self.word_timeout_ms.map(Duration::from_millis))
             .with_word_mem_cap(self.word_mem_cap_bytes)
             .with_capture_cap(self.capture_cap_bytes)
-            .with_guess_roots(false)
-            .with_always_enforce_final_templates(
+            .with_guess(Some(false))
+            .with_always_enforce_final_templates(Some(
                 self.always_enforce_final_templates
                     .unwrap_or(grammar.always_enforce_final_templates),
-            )
+            ))
+            .build(grammar)
     }
 }
 

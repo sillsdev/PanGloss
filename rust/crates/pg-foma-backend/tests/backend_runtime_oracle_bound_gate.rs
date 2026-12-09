@@ -109,8 +109,10 @@ fn a_mixed_complete_and_capped_oracle_cannot_certify_the_complete_subset() {
     let words = vec!["tulik".to_string(), "menulik".to_string()];
     let cap = 500;
 
-    let morpher = pg_parse::Morpher::new(grammar.clone(), cap)
-        .with_word_timeout(Some(Duration::from_secs(2)));
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(cap)
+        .with_word_timeout(Some(Duration::from_secs(2)))
+        .build(grammar.clone());
     let complete = morpher.parse_word(&words[0]);
     let capped = morpher.parse_word(&words[1]);
     assert!(

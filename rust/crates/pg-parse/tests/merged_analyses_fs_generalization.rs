@@ -302,12 +302,4 @@ fn merge_analyses_off_from_the_grammar_keeps_the_analyses_and_stops_folding() {
         merged.work_steps,
         unmerged.work_steps
     );
-
-    let overridden = Morpher::new(unmerged_grammar.clone(), usize::MAX)
-        .with_merge_equivalent_analyses(true)
-        .parse_word("pasagd");
-    assert_eq!(
-        overridden.work_steps, merged.work_steps,
-        "the builder overrides the grammar"
-    );
 }

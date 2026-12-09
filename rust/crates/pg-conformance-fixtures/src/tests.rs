@@ -509,8 +509,10 @@ fn hc_rust_matches_the_oracle_on_a_fixture_run_with_its_morpher_block() {
     assert_eq!(words.morpher.del_reapps, Some(1));
     let grammar = std::sync::Arc::new(fixture.load_grammar());
     assert_eq!(grammar.deletion_reapplications, 1);
-    let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX)
-        .with_remove_redundant_deletion_unapplications(false);
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_redundant_deletions(Some(false))
+        .build(grammar.clone());
     let replay = replay_against_oracle(&words, &morpher);
     assert!(replay.mismatches.is_empty(), "{:?}", replay.mismatches);
     assert_eq!(replay.checked, 3);
@@ -1011,8 +1013,10 @@ fn replay_local_fixture_unpruned(name: &str) -> usize {
     let fixture = local_edge_case_fixture(name);
     let words = fixture.load_words_yaml();
     let grammar = std::sync::Arc::new(fixture.load_grammar());
-    let morpher = pg_parse::Morpher::new(grammar.clone(), usize::MAX)
-        .with_remove_redundant_deletion_unapplications(false);
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_redundant_deletions(Some(false))
+        .build(grammar.clone());
     let replay = replay_against_oracle(&words, &morpher);
     assert!(
         replay.mismatches.is_empty(),
