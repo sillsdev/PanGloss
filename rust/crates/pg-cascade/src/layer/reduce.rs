@@ -556,7 +556,6 @@ pub(crate) struct RefineBufs {
 /// `None` when `work` passes `max_work` at the end of a round.
 pub(super) fn refine<F: Fn(usize, &mut Vec<(u64, u32)>)>(
     bufs: &mut RefineBufs,
-    n: usize,
     push_arcs: F,
     finals: &[bool],
     live: &[bool],
@@ -573,6 +572,7 @@ pub(super) fn refine<F: Fn(usize, &mut Vec<(u64, u32)>)>(
         span,
         sorted,
     } = bufs;
+    let n = live.len();
     states.clear();
     states.extend((0..n as u32).filter(|&q| live[q as usize]));
     let m = states.len();
@@ -715,7 +715,6 @@ fn minimise_pairs(
     let mut bufs = RefineBufs::default();
     let nblocks = refine(
         &mut bufs,
-        n,
         |q, out| {
             out.extend(
                 arcs[q]

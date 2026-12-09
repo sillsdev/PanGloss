@@ -167,8 +167,10 @@ fn the_dense_and_the_hash_index_give_the_same_pre_image() {
     let layers = [identity(), identity()];
     let table = Table::read(&layers[1], u64::MAX).unwrap();
     let run = |limit: usize, word: &[u32]| {
-        let mut scratch = Scratch::default();
-        scratch.dense_limit = limit;
+        let mut scratch = Scratch {
+            dense_limit: limit,
+            ..Scratch::default()
+        };
         let mut steps = 0;
         let out = preimage(
             &table,
@@ -197,7 +199,7 @@ fn a_reused_scratch_gives_the_answer_of_a_fresh_one_and_still_trips_the_byte_cap
     let layers = [identity(), identity()];
     let table = Table::read(&layers[1], u64::MAX).unwrap();
     let mut shared = Scratch::default();
-    let mut go = |scratch: &mut Scratch, word: &[u32], max_bytes: u64| {
+    let go = |scratch: &mut Scratch, word: &[u32], max_bytes: u64| {
         let mut steps = 0;
         let out = preimage(
             &table,

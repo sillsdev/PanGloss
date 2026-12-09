@@ -294,7 +294,6 @@ impl ReduceScratch {
         all_live.resize(m, true);
         let blocks = refine(
             refine_bufs,
-            m,
             |q, out| {
                 out.extend(
                     rows[row_off[q] as usize..row_off[q + 1] as usize]
@@ -323,8 +322,8 @@ impl ReduceScratch {
         fill.extend_from_slice(member_start);
         members.clear();
         members.resize(m, 0);
-        for k in 0..m {
-            let b = block[k] as usize;
+        for (k, &b) in block.iter().enumerate().take(m) {
+            let b = b as usize;
             members[fill[b] as usize] = k as u32;
             fill[b] += 1;
         }
