@@ -233,7 +233,8 @@ _Avoid_: Checker, speller (for the resource), engine
 The answer to whether a word is spelled correctly in a language, named for the Spelling source that
 decided it: accepted, not recognized (a grammar did not accept it), misspelled (a dictionary rejected
 it), or wrong-script. A grammar suggests and never accuses, so only a dictionary says misspelled. A
-not-recognized or misspelled verdict is a Misspelled language word; unchecked is an Unknown word.
+not-recognized or misspelled verdict is a Misspelled language word. A language with no Spelling source
+runs no check, so it gets no verdict and is not an Unknown word.
 _Avoid_: Spelling error, invalid word
 
 **Suggestion**:

@@ -20,7 +20,7 @@ Selection rule, per language:
 
 1. the project's grammar, if it has one;
 2. else a Hunspell dictionary;
-3. else unchecked, which is quiet (no diagnostics).
+3. else no source, which is quiet (no diagnostics) and answers `unknown-language`.
 
 vern can override the choice per language (`vern.spell.sources`). A session rejects a second source for a
 language it already holds. Across different languages the existing order and any-accept rule stand.
@@ -31,24 +31,27 @@ Hunspell packs:
 
 - one `serve` holds one grammar plus M dictionary packs (multi-pack session, #914);
 - vern downloads packs on demand from a pinned list of wooorm/dictionaries releases and shows each licence;
-  users may supply their own packs; PanGloss never bundles them (most are GPL, LGPL or MPL);
+  users may supply their own packs; PanGloss never bundles them (most are GPL or LGPL);
 - the Hunspell engine is Spellbook (alpha, MPL-2.0), accepted behind a gate: a benchmark plus an accuracy
   check on en, fr, es, pt, id and sw. Spellbook bugs go upstream as issues and PRs; fork only if the
   maintainer is unresponsive.
 
 ## Verdicts and wording
 
-| Verdict | Shown when | Wording |
-|---|---|---|
-| accepted | the source accepts the word | none |
-| not recognized | a grammar source does not accept it | "not recognized by the grammar" |
-| misspelled | a dictionary source rejects it | "misspelled" |
-| wrong-script | letters from another script, and the fixed word is accepted | names the letters, for example "Cyrillic а in a Latin word" |
-| unchecked | no source for the language | nothing |
+| Verdict | Wire status | Shown when | Wording (vern, from the status and `source`) |
+|---|---|---|---|
+| accepted | `accepted` | the source accepts the word | none |
+| not recognized | `misspelled`, `source: grammar` | a grammar does not accept it | "not recognized by the grammar" |
+| misspelled | `misspelled`, `source: dictionary` | a dictionary rejects it | "misspelled" |
+| wrong-script | `wrong-script` (new, #1051) | look-alike letters, and the fixed word is accepted | names the letters, for example "Cyrillic а in a Latin word" |
+| no source | `unknown-language` | no source for the language; quiet | nothing |
 
-A grammar is the project's own account of its words, so a grammar language suggests and never accuses. A
-published dictionary does accuse. A wrong-script word is its own verdict and carries its fix
-(ADR 0021, [#1051](https://github.com/sillsdev/PanGloss/issues/1051)).
+The other wire statuses in `docs/formats/serve-protocol.md` are unchanged: `incomplete` (the search
+stopped), `mixed` (more than one language) and `skipped` (a cancel). PanGloss keeps `misspelled` on the wire
+for both sources and adds `source`; "not recognized" is vern's display wording, not a wire status. A grammar
+is the project's own account of its words, so a grammar language suggests and never accuses; a published
+dictionary does accuse. A wrong-script word carries its fix (ADR 0021,
+[#1051](https://github.com/sillsdev/PanGloss/issues/1051)).
 
 Two overlays apply after the source decides:
 
@@ -59,7 +62,7 @@ Two overlays apply after the source decides:
 ## Normalization
 
 Input in any form (NFC, NFD or mixed) is normalized once at the operation boundary, the verdict cache is
-keyed on the normalized form, and every returned form is NFC. Only NFC and NFD are used, never NFKC or
+keyed on the normalized form, and every returned form is NFC. Matching and the cache use NFD internally. Only NFC and NFD are used, never NFKC or
 NFKD ([#1057](https://github.com/sillsdev/PanGloss/issues/1057)).
 
 ## Candidates and ranking
@@ -98,7 +101,7 @@ PanGloss one cost table per project.
   uses US QWERTY.
 - The user can import a Keyman keyboard; vern reads base, Shift and AltGr layers from the compiled `.kmx`
   in the package.
-- Diacritic slips get a low cost, with no keyboard needed.
+- Diacritic variants are not in the table: PanGloss generates them itself, with their own built-in low cost (zero today).
 - The default, US QWERTY when nothing is known, is shown in status and can be overridden. The keyboard
   actually in use cannot be detected, so the override stays visible.
 
@@ -113,8 +116,8 @@ grammar, suggest runs in slow mode (edit 1 only, labelled) instead of failing.
 All in vern; PanGloss keeps no settings.
 
 - `vern.spell.sources`: per-language source override.
-- `vern.spell.severity.<category>`: severity per category (not-recognized, misspelled, wrong-script and
-  others). Default Information, so these show blue and apart from other lint. The Problems panel is kept
+- `vern.spell.severity.<category>`: severity per category (`notRecognized`, `misspelled`, `wrongScript` and
+  `incomplete`). The default for not-recognized and misspelled is Information, so they show blue and apart from other lint. The Problems panel is kept
   and the theme sets the colour; no custom decorations.
 - Suggestion budget and count.
 - Keyboard override.
@@ -151,5 +154,4 @@ The vern-only items run in parallel throughout. Measurement (#1059) runs against
   explicit plain-text export. Design only, in an issue; not built now.
 - Harvesting words people approve in FieldWorks back into Motif.
 - N-grams and frequency ranking.
-- A bulk "approve and replace across the project" action.
-- An invalid-character verdict from the character inventory.
+- A bulk "approve and replace across the project" action and an invalid-character verdict (both listed as later in the #1051 design comment).

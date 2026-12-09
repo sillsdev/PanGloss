@@ -16,13 +16,13 @@ different matter and is always done (it changes no letters).
 ## Decision
 
 - A look-alike is never silently folded or accepted. A word that holds characters outside the language's
-  inventory (exemplar characters plus the grammar's character tables) is only repaired by a candidate.
+  inventory (exemplar characters plus the grammar's character tables, per the #1051 design comment) is only repaired by a candidate.
 - Each such character is mapped to the inventory character with the same UTS #39 skeleton. If the mapped
   word is accepted by the language's Spelling source, the verdict is `wrong-script`, its own status, with a
   `fix` listing the word and each change (position, from, to).
 - `suggest` returns the same fix first, with kind `script` and zero cost.
 - A character outside the inventory with no look-alike leaves the word misspelled or not recognized.
-- Only NFC and NFD are used for normalization, never NFKC or NFKD.
+- Matching uses NFD internally; only NFC and NFD are used for normalization, never NFKC or NFKD.
 - The fix is applied by the client, one word at a time or all at once. The fix is only offered when verified.
 
 ## Alternatives considered
