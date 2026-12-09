@@ -70,6 +70,7 @@ pub struct ScreenSession {
     build_limits: (u64, u64),
     caps: ScreenCaps,
     query_caps: QueryCaps,
+    template_chains: Option<Value>,
 }
 
 /// A stable code from a construct's name: `phonology rules` is `construct.phonology-rules`.
@@ -79,6 +80,42 @@ fn construct_code(construct: &str) -> String {
         .filter(|part| !part.is_empty())
         .collect();
     format!("construct.{}", slug.join("-").to_ascii_lowercase())
+}
+
+/// The `templateChains` object of the build summary (docs/formats/screen.md, "Template chains"): per stratum with templates how it was built, and the totals; `None` when no stratum has a template.
+fn template_chains_json(acct: &pg_foma::cascade_intersect::Accounting) -> Option<Value> {
+    use pg_foma::cascade_intersect::chain::ChainStatus;
+    if acct.template_chains.is_empty() {
+        return None;
+    }
+    let mut pass_layers = 0usize;
+    let mut fallbacks = 0usize;
+    let strata: Vec<Value> = acct
+        .template_chains
+        .iter()
+        .map(|c| match &c.status {
+            ChainStatus::Chained {
+                passes,
+                zones,
+                interior,
+            } => {
+                pass_layers += zones + interior;
+                json!({"stratum": c.stratum, "status": "chained", "passes": passes, "passLayers": zones + interior})
+            }
+            ChainStatus::Fallback { reason, passes } => {
+                fallbacks += 1;
+                json!({"stratum": c.stratum, "status": "fallback", "reason": reason, "passes": passes})
+            }
+            ChainStatus::NoTemplate => json!({"stratum": c.stratum, "status": "no-reachable-template"}),
+        })
+        .collect();
+    Some(json!({
+        "strata": strata,
+        "passLayers": pass_layers,
+        "templateChainFallbacks": fallbacks,
+        "unreachableTemplates": acct.gated_templates.len(),
+        "closureCapFallbacks": acct.template_closure_fallbacks,
+    }))
 }
 
 fn refusal_of(error: &BuildError) -> BuildRefusal {
@@ -151,6 +188,7 @@ impl ScreenSession {
         let mut meter = BuildMeter::new(limits.bytes, BuildMeter::default_limits().limits().1)
             .with_interrupt(interrupt.clone());
         let build_limits = meter.limits();
+        let mut template_chains = None;
         let (analyzer, refusal) = if guess_roots {
             (
                 None,
@@ -161,7 +199,10 @@ impl ScreenSession {
             )
         } else {
             match build_cascade(&grammar, false, &mut meter) {
-                Ok((layers, _)) => (Some(layers), None),
+                Ok((layers, acct)) => {
+                    template_chains = template_chains_json(&acct);
+                    (Some(layers), None)
+                }
                 Err(error) => match error.interrupted() {
                     Some(reason) => return Err(reason),
                     None => (None, Some(refusal_of(&error))),
@@ -200,13 +241,17 @@ impl ScreenSession {
             build_limits,
             caps,
             query_caps,
+            template_chains,
         })
     }
 
     /// The summary's `build` object: `refused` for a refused cascade or a refused screen.
     pub fn build_json(&self) -> Value {
         match &self.refusal {
-            None => json!({"status": "built"}),
+            None => match &self.template_chains {
+                None => json!({"status": "built"}),
+                Some(chains) => json!({"status": "built", "templateChains": chains}),
+            },
             Some(refusal) => {
                 json!({"status": "refused", "reason": refusal.code, "detail": refusal.detail})
             }

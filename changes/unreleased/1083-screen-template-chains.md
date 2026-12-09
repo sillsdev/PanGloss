@@ -1,0 +1,1 @@
+- The screen builds affix templates as ordered slot chains with a bounded number of passes, so its `yes` is more precise on grammars with templates; a `no` still means no reading (#1083)
