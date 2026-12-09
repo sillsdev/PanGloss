@@ -23,7 +23,6 @@ pub(crate) fn run_parse(args: &[String]) -> Result<(), String> {
     diagnostic::with_options(&parsed, run_parse_impl)
 }
 
-#[allow(clippy::print_stderr, clippy::disallowed_methods)]
 fn run_parse_impl(
     parsed: &cli_args::Parsed,
     diagnostic: Option<diagnostic::Options<'_>>,
@@ -184,7 +183,7 @@ fn run_parse_impl(
         };
         write_document(dest, rendered)?;
         if let Some(note) = incomplete_parse_note(outcome.stop_reasons()) {
-            eprintln!("pangloss parse: {note}");
+            crate::grammar_health::echo_note(&format!("pangloss parse: {note}"));
         }
         return Ok(());
     }
@@ -220,7 +219,7 @@ fn run_parse_impl(
         print_guessed_line(guess, outcome.guessed);
         print_realize_lines(&grammar, &outcome.structured, word, gloss, natural.as_ref());
         if let Some(note) = incomplete_parse_note(outcome.stop_reasons()) {
-            eprintln!("pangloss parse: {note}");
+            crate::grammar_health::echo_note(&format!("pangloss parse: {note}"));
         }
         return Ok(());
     }
@@ -242,7 +241,7 @@ fn run_parse_impl(
     }
     print!("{}", parts.head);
     if !guess && parts.guessed {
-        eprintln!("{GUESSED_NOTE}");
+        crate::grammar_health::echo_note(GUESSED_NOTE);
     }
     if let Some(costs) = &parts.rule_costs {
         println!("ruleCosts:\t{costs}");
@@ -258,7 +257,7 @@ fn run_parse_impl(
         write_document(&dest, tree)?;
     }
     if let Some(note) = incomplete_parse_note(parts.stops) {
-        eprintln!("pangloss parse: {note}");
+        crate::grammar_health::echo_note(&format!("pangloss parse: {note}"));
     }
     Ok(())
 }
@@ -334,12 +333,11 @@ fn incomplete_parse_note(stops: pg_parse::StopReasons) -> Option<String> {
 }
 
 /// Marks a guessed result so it is never indistinguishable from a confirmed one: a stdout `guessed:` line right after the parity line when `--guess` was passed, otherwise a stderr note, so stdout keeps the layout of a run without `--guess`.
-#[allow(clippy::print_stderr, clippy::disallowed_methods)]
 fn print_guessed_line(guess_requested: bool, guessed: bool) {
     if guess_requested {
         println!("guessed:\t{guessed}");
     } else if guessed {
-        eprintln!("{GUESSED_NOTE}");
+        crate::grammar_health::echo_note(GUESSED_NOTE);
     }
 }
 
