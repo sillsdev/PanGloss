@@ -184,7 +184,10 @@ fn the_dense_and_the_hash_index_give_the_same_pre_image() {
     for word in [&[0, 1, 1, 0][..], &[1][..], &[0; 40][..]] {
         let dense = run(DENSE_LIMIT, word);
         let hashed = run(0, word);
-        assert!(dense.0 == hashed.0, "the two indexes built different automata");
+        assert!(
+            dense.0 == hashed.0,
+            "the two indexes built different automata"
+        );
         assert_eq!(dense.1, hashed.1, "the two indexes counted different steps");
     }
 }

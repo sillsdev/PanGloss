@@ -285,7 +285,11 @@ fn preimage(
         return Ok(TokenNfa::empty());
     }
     let (nq, na) = (t.finals.len(), a.states());
-    let dense_cells = if nq * na <= scratch.dense_limit { nq * na } else { 0 };
+    let dense_cells = if nq * na <= scratch.dense_limit {
+        nq * na
+    } else {
+        0
+    };
     if scratch.dense.len() < dense_cells {
         scratch.dense.resize(dense_cells, u32::MAX);
     }

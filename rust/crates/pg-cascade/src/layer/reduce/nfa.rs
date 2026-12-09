@@ -65,9 +65,7 @@ impl TokenNfa {
     }
 }
 
-/// A raw pre-image (states with epsilon arcs and token arcs, in flat rows) and every buffer its reduction
-/// needs. One per screen, reused by each pre-image of each word; the product refills the raw part and
-/// [`ReduceScratch::reduce`] leaves nothing a later call reads.
+/// A raw pre-image in flat rows plus the buffers its reduction needs; one per screen, refilled by every pre-image.
 #[derive(Default)]
 pub(crate) struct ReduceScratch {
     pub(crate) finals: Vec<bool>,
@@ -124,8 +122,7 @@ impl ReduceScratch {
         self.arcs.clear();
     }
 
-    /// Closes the row of the node the product just wrote: sorts and dedups what it pushed since `eps_from` and `arcs_from`.
-    /// Returns the accounted bytes of the two rows.
+    /// Closes the node just pushed: sorts its rows from `eps_from`, `arcs_from` and returns their accounted bytes.
     pub(crate) fn close_node(&mut self, fin: bool, eps_from: usize, arcs_from: usize) -> u64 {
         sort_dedup_tail(&mut self.eps, eps_from);
         sort_dedup_tail(&mut self.arcs, arcs_from);
