@@ -1,0 +1,32 @@
+schema = 1
+
+# The commands a build runs, by name. Only the [seed] producer runs automatically.
+[build.modes]
+seed-produce = ["pwsh", "-NoProfile", "-File", "rust/tools/build-seed.ps1", "-Action", "produce"]
+
+[seed]
+producer = "seed-produce"
+worktree = "seed-main"
+jobs = 4
+producer_admits = true
+# NOT docs/** or **/*.md: pg-cli tests include_str! docs/formats/screen.md, docs/divergences/evidence/** and a schema from docs/, and crates carry include_str!'d .md goldens.
+ignore_paths = [".github/**", "reports/**", ".codex/**", "*.md"]
+quiet_seconds = 300
+max_stale_seconds = 1200
+
+[[tools]]
+name = "pwsh"
+why = "pg.ps1 and the seed producer run through PowerShell"
+fix = "install PowerShell 7 (pwsh)"
+placements = ["wsl"]
+
+[[tools]]
+name = "cargo"
+why = "Rust build"
+fix = "install rustup"
+
+[[tools]]
+name = "sccache"
+why = "compiler cache for the seed build"
+fix = "cargo install sccache"
+placements = ["wsl"]
