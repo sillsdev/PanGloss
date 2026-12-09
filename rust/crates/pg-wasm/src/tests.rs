@@ -241,7 +241,6 @@ mod transcript;
 
 /// The binding's session answers every service transcript, a root added to it included, as serve and the C ABI do.
 #[test]
-#[allow(clippy::print_stderr)]
 fn every_service_transcript_replays_on_the_browser_session() {
     let service = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service");
     let mut paths: Vec<_> = std::fs::read_dir(service.join("transcripts"))
@@ -251,11 +250,12 @@ fn every_service_transcript_replays_on_the_browser_session() {
         .collect();
     paths.sort();
     let mut replayed = 0;
+    let mut skipped = Vec::new();
     for path in paths {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
         let text = std::fs::read_to_string(&path).unwrap();
         if !transcript::dictionaries_of(&text).is_empty() {
-            eprintln!("{name} skipped: it loads packs, and this host has no startup flag for them");
+            skipped.push(name);
             continue;
         }
         let project = match transcript::project_of(&text) {
@@ -273,4 +273,9 @@ fn every_service_transcript_replays_on_the_browser_session() {
         replayed += 1;
     }
     assert!(replayed >= 8, "only {replayed} transcripts replayed");
+    assert_eq!(
+        skipped,
+        ["dictionaries"],
+        "transcripts that load packs are skipped here: this host has no startup flag for them"
+    );
 }
