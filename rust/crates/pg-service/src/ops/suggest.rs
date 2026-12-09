@@ -1,5 +1,5 @@
 //! `suggest`: spelling suggestions for one word, each one verified by the grammar. Wire shape and the search rules:
-//! `docs/formats/serve-protocol.md`, "Op `suggest`". The candidates are made by [`crate::candidates`]; the verdict on
+//! `docs/formats/serve-protocol.md`, "Op `suggest`". The candidates are made by `crate::candidates`; the verdict on
 //! each is [`Session::check_word_bounded`] (so its verdict cache), and, on a build with `screen`, a candidate the
 //! screen proves unparsable is skipped without a parse. This module owns the request, the language order, the
 //! total deadline and what the answer says about how far the search got.
