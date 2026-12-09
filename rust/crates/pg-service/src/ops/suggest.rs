@@ -49,7 +49,7 @@ const CHUNK: usize = 64;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SuggestRequest {
-    /// The misspelled word as written, not normalised; not empty, at most 64 characters.
+    /// The misspelled word in NFC, NFD or a mix, answered in NFC; not empty, at most 64 characters.
     pub word: String,
     /// The ordered language set, as in `check`. Absent means the session's own language.
     #[serde(default)]
@@ -468,6 +468,11 @@ pub(crate) fn run(
     bounds: &Bounds,
 ) -> Result<SuggestAnswer, ErrorBody> {
     let started = Instant::now();
+    let normalized = SuggestRequest {
+        word: request.word.nfd().collect(),
+        ..request.clone()
+    };
+    let request = &normalized;
     let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
     let order: Vec<Option<&str>> = match &request.languages {
         None => vec![None],
@@ -504,7 +509,7 @@ pub(crate) fn run(
         ));
     }
     Ok(SuggestAnswer {
-        word: request.word.clone(),
+        word: request.word.nfc().collect(),
         results,
     })
 }

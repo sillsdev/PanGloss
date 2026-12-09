@@ -68,7 +68,7 @@ fn suggestions_come_cheapest_kind_first_then_fewest_edits() {
 }
 
 #[test]
-fn suggestions_are_nfc_and_the_word_is_echoed_as_sent() {
+fn suggestions_are_nfc_and_the_word_is_echoed_in_nfc() {
     let session = session();
     let answer = ask(&session, json!({"word": "kem", "maxEdits": 0}));
     assert_eq!(answer["word"], "kem");
@@ -215,4 +215,37 @@ fn measure() {
             millis[(millis.len() * 99 / 100).min(millis.len() - 1)]
         );
     }
+}
+
+#[test]
+fn nfc_nfd_and_mixed_spellings_of_a_word_answer_alike() {
+    let session = session();
+    let ask_with = |word: &str| ask(&session, json!({"word": word, "maxEdits": 1}));
+    let nfc = ask_with("k\u{e9}\u{e9}");
+    for other in ["ke\u{301}e\u{301}", "k\u{e9}e\u{301}"] {
+        assert_eq!(ask_with(other), nfc, "{other:?}");
+    }
+    assert_eq!(nfc["word"], "k\u{e9}\u{e9}");
+    assert_eq!(words(&nfc), ["k\u{e9}m"], "{nfc}");
+}
+
+/// `check` already reads an NFC and an NFD spelling alike, which `suggest` relies on.
+#[test]
+fn check_reads_an_nfc_and_an_nfd_word_alike() {
+    let session = session();
+    let status = |word: &str| {
+        let request =
+            Request::from_value(json!({"id": "c", "op": "check", "checks": [{"word": word}]}))
+                .unwrap();
+        let response = pg_service::handle(
+            &session,
+            request,
+            &CallCtx {
+                cancel: &CancelToken::new(),
+            },
+        );
+        serde_json::to_value(response).unwrap()["results"][0]["status"].clone()
+    };
+    assert_eq!(status("k\u{e9}m"), "accepted");
+    assert_eq!(status("ke\u{301}m"), "accepted");
 }

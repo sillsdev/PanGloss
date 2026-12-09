@@ -316,6 +316,50 @@ export type Request =
        */
       id: string;
       /**
+       * The ordered language set, as in `check`. Absent means the session's own language.
+       */
+      languages?: string[] | null;
+      /**
+       * Most edits from the word, 0 to 2; absent is 2. 0 is case and diacritic variants only.
+       */
+      maxEdits?: number | null;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most suggestions to return, 1 to 50; absent is 10.
+       */
+      maxSuggestions?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "suggest";
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Total wall clock for the whole request in milliseconds, 1 to 10000; absent is 1000.
+       */
+      timeoutMs?: number | null;
+      /**
+       * The misspelled word in NFC, NFD or a mix, answered in NFC; not empty, at most 64 characters.
+       */
+      word: string;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
        * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
        */
       maxMemMib?: number | null;
@@ -435,6 +479,9 @@ export type Answer1 =
   | (CheckAnswer & {
       op: "check";
     })
+  | (SuggestAnswer & {
+      op: "suggest";
+    })
   | (CancelAnswer & {
       op: "cancel";
     })
@@ -459,7 +506,8 @@ export type StopReason =
   | "total_match_cap"
   | "seed_product_exceeds_budget"
   | "trace_limit"
-  | "seed_limit";
+  | "seed_limit"
+  | "max_suggestions";
 /**
  * What a natural class lists.
  */
@@ -485,6 +533,14 @@ export type CaseForm = "written" | "lowercase";
  * `misspelled` and `incomplete`; the others describe a span or a text, and are the vocabulary's, not this module's.
  */
 export type Status = "accepted" | "misspelled" | "unknown-language" | "mixed" | "incomplete" | "skipped";
+/**
+ * What one language's search came to.
+ */
+export type SuggestStatus = "suggestions" | "none" | "accepted" | "unknown-language";
+/**
+ * What kind of change a suggestion is.
+ */
+export type SuggestionKind = "case" | "diacritic" | "edit";
 /**
  * What became of a `cancel`.
  */
@@ -1219,6 +1275,71 @@ export interface CheckResult {
    */
   limits: string[];
   status: Status;
+}
+/**
+ * The answer to `suggest`.
+ */
+export interface SuggestAnswer {
+  /**
+   * One group per language tried, in language order.
+   */
+  results: SuggestGroup[];
+  /**
+   * The word as the request sent it.
+   */
+  word: string;
+}
+/**
+ * One language's answer.
+ */
+export interface SuggestGroup {
+  /**
+   * Candidates the search reached, screened out or verified.
+   */
+  candidatesTried: number;
+  /**
+   * True when every candidate the request allowed was tried.
+   */
+  complete: boolean;
+  /**
+   * The language searched; for `unknown-language`, the first tag the request named. Absent for a grammar with no writing systems when the request named none.
+   */
+  language?: string | null;
+  /**
+   * What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`.
+   */
+  limits: string[];
+  /**
+   * Candidates the screen proved unparsable; 0 on a build without it.
+   */
+  screenedOut: number;
+  status: SuggestStatus;
+  /**
+   * Why the search stopped early: `deadline`, `cancelled` or `max_suggestions`.
+   */
+  stopReason?: StopReason | null;
+  /**
+   * Cheapest first: case, diacritic, edit; then fewest edits; then generation order.
+   */
+  suggestions: Suggestion[];
+  /**
+   * Candidates asked of the word verdict.
+   */
+  verified: number;
+}
+/**
+ * One suggestion: a word the grammar accepts.
+ */
+export interface Suggestion {
+  /**
+   * Damerau-Levenshtein distance over base letters; case and diacritic variants are 0.
+   */
+  edits: number;
+  kind: SuggestionKind;
+  /**
+   * The suggested word, in NFC.
+   */
+  word: string;
 }
 /**
  * The answer to `cancel`.

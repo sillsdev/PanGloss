@@ -17,7 +17,15 @@
 
 # an extra mark is stripped at cost 0
 > {"id":"4","op":"suggest","word":"veḿ","maxEdits":0}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"4","op":"suggest","word":"veḿ","results":[{"status":"suggestions","suggestions":[{"word":"vem","kind":"diacritic","edits":0}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4","op":"suggest","word":"veḿ","results":[{"status":"suggestions","suggestions":[{"word":"vem","kind":"diacritic","edits":0}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+
+# NFC, NFD and mixed spellings of one word give identical answers, and the word is echoed in NFC
+> {"id":"4a","op":"suggest","word":"k\u00e9\u00e9","maxEdits":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4a","op":"suggest","word":"k\u00e9\u00e9","results":[{"status":"suggestions","suggestions":[{"word":"k\u00e9m","kind":"edit","edits":1}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+> {"id":"4b","op":"suggest","word":"ke\u0301e\u0301","maxEdits":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4b","op":"suggest","word":"k\u00e9\u00e9","results":[{"status":"suggestions","suggestions":[{"word":"k\u00e9m","kind":"edit","edits":1}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+> {"id":"4c","op":"suggest","word":"k\u00e9e\u0301","maxEdits":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4c","op":"suggest","word":"k\u00e9\u00e9","results":[{"status":"suggestions","suggestions":[{"word":"k\u00e9m","kind":"edit","edits":1}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
 
 # edit 1: one letter wrong, and the answer is cheapest first
 > {"id":"5","op":"suggest","word":"zxd","maxEdits":1}
