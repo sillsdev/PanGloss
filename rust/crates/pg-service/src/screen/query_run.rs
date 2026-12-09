@@ -116,6 +116,22 @@ pub(super) fn affected(cells: impl Iterator<Item = Cell>, screen_no: bool) -> &'
 /// Accounted table bytes a set of queries may hold before the words are run over it and the next set is built.
 const SET_TABLE_BYTES: u64 = 1 << 30;
 
+/// A row's answer when no screen is needed for it, or `None` when it is screened.
+fn fixed(t: &Option<Tokenized>, reasons: &mut Reasons) -> Option<(Cell, Option<u32>)> {
+    match t {
+        Some(Tokenized::Tokens(_)) => None,
+        Some(Tokenized::InvalidShape) => Some((Cell::No, None)),
+        Some(Tokenized::NoLayers) => Some((
+            Cell::Undecided,
+            Some(reasons.id(ScreenReason::NoLayers.code())),
+        )),
+        Some(Tokenized::UnknownCharacter) | None => Some((
+            Cell::Undecided,
+            Some(reasons.id(ScreenReason::TokenOutsideAlphabet.code())),
+        )),
+    }
+}
+
 /// Which layers and which marks one pass of a query runs.
 #[derive(Clone, Copy)]
 enum Pass {
@@ -158,7 +174,7 @@ impl Plan {
 
 /// One query's answers, or the plan to screen it.
 enum Slot {
-    Done(QueryRun),
+    Done(Box<QueryRun>),
     Screen(Box<Plan>),
 }
 
@@ -186,18 +202,6 @@ pub(super) fn run_queries(
     let mut cell_bytes: u64 = 0;
     let row_bytes =
         (words.len() as u64).saturating_mul(std::mem::size_of::<(Cell, Option<u32>)>() as u64);
-    let fixed = |t: &Option<Tokenized>, reasons: &mut Reasons| match t {
-        Some(Tokenized::Tokens(_)) => None,
-        Some(Tokenized::InvalidShape) => Some((Cell::No, None)),
-        Some(Tokenized::NoLayers) => Some((
-            Cell::Undecided,
-            Some(reasons.id(ScreenReason::NoLayers.code())),
-        )),
-        Some(Tokenized::UnknownCharacter) | None => Some((
-            Cell::Undecided,
-            Some(reasons.id(ScreenReason::TokenOutsideAlphabet.code())),
-        )),
-    };
     let mut slots: Vec<Slot> = Vec::with_capacity(specs.len());
     for (spec_index, (spec, query)) in specs.iter().zip(resolved).enumerate() {
         let uniform = |query: ResolvedQuery,
@@ -205,7 +209,7 @@ pub(super) fn run_queries(
                        cell: Cell,
                        code: Option<&str>,
                        reasons: &mut Reasons| {
-            Slot::Done(QueryRun {
+            Slot::Done(Box::new(QueryRun {
                 name: spec.name.clone(),
                 resolved: query,
                 refusal: refusal.map(str::to_string),
@@ -216,7 +220,7 @@ pub(super) fn run_queries(
                 stats: None,
                 env_gate: None,
                 head: None,
-            })
+            }))
         };
         if let Some(code) = query.code {
             slots.push(uniform(
@@ -308,7 +312,7 @@ pub(super) fn run_queries(
                 .iter()
                 .map(|t| fixed(t, reasons).unwrap_or((Cell::No, None)))
                 .collect();
-            slots.push(Slot::Done(QueryRun {
+            slots.push(Slot::Done(Box::new(QueryRun {
                 name: spec.name.clone(),
                 resolved: query,
                 refusal: None,
@@ -319,7 +323,7 @@ pub(super) fn run_queries(
                 stats: None,
                 env_gate,
                 head: None,
-            }));
+            })));
             continue;
         }
         // A compound-rule query runs its compounding rules on a stack whose `Lex` holds only the roots that can head them (#832).
@@ -358,10 +362,10 @@ pub(super) fn run_queries(
     slots
         .into_iter()
         .map(|slot| match slot {
-            Slot::Done(run) => run,
+            Slot::Done(run) => *run,
             Slot::Screen(plan) => {
                 let spec = &specs[plan.spec_index];
-                finish(*plan, spec, &tokenized, &fixed, reasons)
+                finish(*plan, spec, &tokenized, reasons)
             }
         })
         .collect()
@@ -522,7 +526,6 @@ fn finish(
     plan: Plan,
     spec: &QuerySpec,
     tokenized: &[Option<Tokenized>],
-    fixed: &dyn Fn(&Option<Tokenized>, &mut Reasons) -> Option<(Cell, Option<u32>)>,
     reasons: &mut Reasons,
 ) -> QueryRun {
     let restricted = plan.was_restricted;

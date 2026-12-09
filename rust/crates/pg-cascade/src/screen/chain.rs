@@ -198,7 +198,7 @@ impl Screen {
         let Some(mark) = self.marks[0] else {
             return Ok(false);
         };
-        let u = trace.into_layer(0)?;
+        let u = trace.fed_to(0)?;
         if u.is_empty() {
             return Ok(false);
         }
@@ -264,7 +264,7 @@ impl Screen {
             ..at
         };
         if let Some(mark) = at.mark {
-            let u = trace.into_layer(layer)?;
+            let u = trace.fed_to(layer)?;
             if !u.is_empty() {
                 let mut term = self.step(mark.marked, u, steps)?;
                 if let Some(sites) = mark.sites {
@@ -330,7 +330,7 @@ impl Screen {
         let reads = unit.iter().any(|p| p.mark.is_some());
         let u_at = |t: usize| -> Result<Option<&TokenNfa>, Stop> {
             if reads {
-                trace.into_layer(first - t * unit_len).map(Some)
+                trace.fed_to(first - t * unit_len).map(Some)
             } else {
                 Ok(None)
             }

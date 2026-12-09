@@ -53,7 +53,7 @@ impl UTrace {
     }
 
     /// The automaton fed to layer `k` (`k == 0` is the result after layer 1), or why it is unknown.
-    pub(super) fn into_layer(&self, k: usize) -> Result<&TokenNfa, Stop> {
+    pub(super) fn fed_to(&self, k: usize) -> Result<&TokenNfa, Stop> {
         if k == self.top {
             return Ok(&self.word);
         }
