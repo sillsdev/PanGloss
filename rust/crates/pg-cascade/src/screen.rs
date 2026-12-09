@@ -464,7 +464,13 @@ impl Screen {
             Arc::get_mut(&mut self.tables).expect("the tables are unshared while they are read");
         let ids = Arc::get_mut(&mut self.ids).expect("the ids are unshared while they are read");
         let mut by_key: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
+        // a layer handed over twice is the same object: its table is read once
+        let mut by_layer: FxHashMap<*const (), usize> = FxHashMap::default();
         for l in layers {
+            if let Some(&id) = by_layer.get(&(*l as *const dyn Layer as *const ())) {
+                ids.push(id);
+                continue;
+            }
             let t = Table::read(*l, self.caps.max_bytes)?;
             let mut h = FxHasher::default();
             t.hash(&mut h);
@@ -478,6 +484,7 @@ impl Screen {
                     tables.len() - 1
                 }
             };
+            by_layer.insert(*l as *const dyn Layer as *const (), id);
             ids.push(id);
             if self.stats.table_bytes > self.caps.max_bytes {
                 return Err(ScreenReason::ByteCap);

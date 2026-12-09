@@ -124,3 +124,24 @@ fn two_part_answers_combine_maybe_over_undecided_over_no() {
     assert_eq!(QueryAnswer::No.or(u()), u());
     assert_eq!(u().or(QueryAnswer::No), u());
 }
+
+#[test]
+fn carriers_over_equal_layers_answer_as_each_would_alone() {
+    let mut ls = layers();
+    let l3 = ls[3].clone();
+    ls.extend([l3.clone(), l3]);
+    let mut spec = MarkSpec::default();
+    spec.tags.insert(Tag::rule(0));
+    let (one, three) = (
+        with_query_screen(&layers(), &spec, QueryCaps::default(), |q| {
+            (q.answer(&[1]), q.answer(&[0]), q.stats().table_bytes)
+        }),
+        with_query_screen(&ls, &spec, QueryCaps::default(), |q| {
+            assert_eq!(q.carriers(), 3);
+            (q.answer(&[1]), q.answer(&[0]), q.stats().table_bytes / 3)
+        }),
+    );
+    assert_eq!(one.0, QueryAnswer::Maybe);
+    assert_eq!((one.0, one.1), (three.0, three.1));
+    assert!(three.2 > 0);
+}

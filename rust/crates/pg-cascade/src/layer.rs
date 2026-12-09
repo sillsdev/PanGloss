@@ -15,7 +15,9 @@ pub mod reduce;
 pub use mark::{LayerMark, MarkFault};
 #[cfg(test)]
 pub(crate) use reduce::MINIMAL_RUNS;
-pub use reduce::{QuotientLayer, ReduceCaps, ReducedLayer, Reduction, ScreenLayers, TableLayer};
+pub use reduce::{
+    LayerPool, QuotientLayer, ReduceCaps, ReducedLayer, Reduction, ScreenLayers, TableLayer,
+};
 pub(crate) use reduce::{ReduceMutation, ReduceStop, TokenNfa};
 
 pub type Token = u32;
@@ -270,7 +272,7 @@ pub enum Output {
 
 const NO_IMAGE: Token = Token::MAX;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct TableArc {
     input: Input,
     output: Output,
@@ -280,7 +282,7 @@ struct TableArc {
     edits: u8,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 struct NState {
     is_final: bool,
     eps: Vec<u32>,
@@ -289,7 +291,7 @@ struct NState {
 }
 
 /// An eager NFA layer in the backend's own tables. Never determinised.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct NfaLayer {
     universe: u32,
     start: StateId,
