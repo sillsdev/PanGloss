@@ -172,10 +172,7 @@ pub enum ScreenState {
 /// Most edits a search makes without the screen.
 const MAX_EDITS_WITHOUT_SCREEN: u64 = 1;
 
-/// The screen's state for this session, on this build.
-///
-/// A first build that the request's cancel or deadline stops is `Unavailable` for this request, which the search's own
-/// stop then ends; the build is not kept, so the next request builds again.
+/// The screen's state on this build; a first build the request stops is `Unavailable`, unkept.
 fn screen_state(session: &Session, bounds: &Bounds, timeout: Duration) -> ScreenState {
     // The screen knows the grammar's own roots only; a supplied root would be screened out of a word it makes valid.
     if session.lexicon_has_roots() {

@@ -181,7 +181,8 @@ fn measure() {
         let refused = session
             .screen(&pg_cascade::Interrupt::never())
             .unwrap()
-            .refusal().is_some();
+            .refusal()
+            .is_some();
         println!(
             "first screen build: {:.0} ms refused {refused}",
             started.elapsed().as_secs_f64() * 1000.0

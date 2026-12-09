@@ -128,7 +128,13 @@ impl ScreenSession {
         caps: ScreenCaps,
         query_caps: QueryCaps,
     ) -> Self {
-        match Self::build_inner(grammar, guess_roots, caps, query_caps, BuildLimits::default()) {
+        match Self::build_inner(
+            grammar,
+            guess_roots,
+            caps,
+            query_caps,
+            BuildLimits::default(),
+        ) {
             Ok(session) => session,
             Err(reason) => unreachable!("a build that is never interrupted stopped: {reason:?}"),
         }
