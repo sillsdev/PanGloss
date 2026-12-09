@@ -7,6 +7,8 @@ use pg_service::Session;
 
 #[path = "support/in_process.rs"]
 mod in_process;
+#[path = "support/packs.rs"]
+mod packs;
 #[path = "support/transcript.rs"]
 mod transcript;
 
@@ -34,7 +36,7 @@ fn every_service_transcript_replays_in_process() {
         let mut session = Session::open_hc_xml(&xml, EngineConfig::cli()).unwrap();
         let packs: Vec<_> = transcript::dictionaries_of(&text)
             .iter()
-            .map(|(language, prefix)| in_process::load_pack(&crate_dir, language, prefix))
+            .map(|(language, prefix)| packs::load_pack(&crate_dir, language, prefix))
             .collect();
         if !packs.is_empty() {
             session = session.with_dictionaries(packs).unwrap();
