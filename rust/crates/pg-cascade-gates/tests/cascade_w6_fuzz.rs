@@ -2301,3 +2301,41 @@ fn simul_focus_disjoint_on_lanes_with_every_segment_fully_specified_is_admitted_
         assert!(agree(&x, &refs) >= 1, "{out:?}");
     }
 }
+
+#[test]
+fn simul_focus_disjoint_on_lanes_a_rule_created_segment_leaves_unset_is_refused() {
+    // Every table segment is fully specified, but `prI` inserts `[f2+]`, which leaves `f0` and `f1` unset: the inserted segment matches both `ncFA` and `ncFT`.
+    for out in [
+        &[][..],
+        &["ncK"][..],
+        &["ncK", "ncK"][..],
+        &["ncT", "ncA"][..],
+    ] {
+        let strata = [linear(vec![], &["kat", "katk", "kaat"])];
+        let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
+        let mut classes = tak_classes().to_vec();
+        classes.push(feature_class("ncFA", &[("f0", "P"), ("f1", "M")]));
+        classes.push(feature_class("ncFT", &[("f0", "M"), ("f1", "P")]));
+        classes.push(feature_class("ncFK", &[("f2", "P")]));
+        let ins = rewrite_n(
+            "prI",
+            SIMULTANEOUS,
+            &[],
+            &["ncFK"],
+            (Some("ncA"), Some("ncT")),
+        );
+        let rule = rewrite_n("prW", SIMULTANEOUS, &["ncFA", "ncFT"], out, (None, None));
+        let x = with_rules(&base, &classes, &[ins, rule], &["prI", "prW"]);
+        let grammar = pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}"));
+        let texts: Vec<String> = check_all(&grammar, false)
+            .iter()
+            .map(|r| r.text())
+            .collect();
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.contains("overlapping simultaneous multi-token focus")),
+            "{out:?}: {texts:?}"
+        );
+    }
+}

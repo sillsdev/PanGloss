@@ -274,7 +274,7 @@ fn every_admitted_grammar_has_a_complete_accounting() {
     assert!(admitted > 0);
 }
 
-/// The nightly sweeps (#753) found seeds whose grammar draws a simultaneous multi-token rule with no refusal planned. Its sites cannot overlap, so the cascade now admits it: no such seed is refused by name, and the named ones build. The speller alphabet's marks and hyphen leave every feature unset, so one of them can satisfy both nodes of a consonant-then-vowel focus; those seeds are refused for overlap, rightly.
+/// The nightly sweeps (#753) found seeds whose grammar draws a simultaneous multi-token rule with no refusal planned. Its sites cannot overlap, so the cascade now admits it: no such seed is refused by name, and the named ones build. The speller alphabet's marks and hyphen author no feature, so the screen counts them as able to satisfy both nodes of a consonant-then-vowel focus (HC never matches a featureless segment to a feature class, so this is over-conservative): those seeds may be refused for overlap and answer `undecided`, which ADR 0017 allows.
 #[test]
 fn an_unplanned_disjoint_simultaneous_multi_token_focus_is_admitted() {
     let mut admitted = 0;

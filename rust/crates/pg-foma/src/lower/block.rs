@@ -68,14 +68,62 @@ pub(crate) fn focus_may_self_overlap(g: &Grammar, rule: &RewriteRuleDef) -> bool
         return true;
     };
     let table = &g.char_tables[table_id.0 as usize];
-    let may_share = |a: &PatternNode, b: &PatternNode| nodes_may_share(g, table, a, b);
+    let created = created_unset_lanes(g, table);
+    let may_share = |a: &PatternNode, b: &PatternNode| nodes_may_share(g, table, &created, a, b);
     (1..nodes.len()).any(|shift| (0..nodes.len() - shift).all(|i| may_share(&nodes[i], &nodes[i + shift])))
+}
+
+/// Lanes a rule can leave unset on a segment it creates: a class written where a rule inserts, narrows or expands, and an affix process that inserts a class. A later rule's node matches such a segment on either value of the lane, like a table segment that leaves it unset.
+fn created_unset_lanes(g: &Grammar, table: &pg_grammar::chardef::CharDefTable) -> Vec<bool> {
+    use pg_grammar::model::{MorphRuleDef, OutputAction, PhonRuleDef};
+    let mut created = vec![false; g.phon_features.len()];
+    let mut mark = |sc: &pg_grammar::model::SimpleContext| {
+        let node = PatternNode::Context(sc.clone());
+        let lanes = pg_rules::rewrite::mut_shape::node_full_lanes(g, table, &node);
+        for (f, lane) in lanes.iter().enumerate() {
+            if f < created.len() && *lane == g.phon_features.mask(pg_grammar::featsys::FlatIndex(f as u32)) {
+                created[f] = true;
+            }
+        }
+    };
+    for prule in &g.prules {
+        let PhonRuleDef::Rewrite(rule) = prule else {
+            continue;
+        };
+        for subrule in &rule.subrules {
+            // A one-for-one rule modifies the matched segment, which keeps the lanes the class leaves alone.
+            if subrule.rhs.nodes.len() == rule.lhs.nodes.len() {
+                continue;
+            }
+            for node in &subrule.rhs.nodes {
+                if let PatternNode::Context(sc) = node {
+                    mark(sc);
+                }
+            }
+        }
+    }
+    let mut actions = |rhs: &[OutputAction]| {
+        for action in rhs {
+            if let OutputAction::InsertContext(sc) = action {
+                mark(sc);
+            }
+        }
+    };
+    for mrule in &g.mrules {
+        match mrule {
+            MorphRuleDef::AffixProcess(rule) => rule.allomorphs.iter().for_each(|a| actions(&a.rhs)),
+            MorphRuleDef::Compounding(rule) => rule.subrules.iter().for_each(|s| actions(&s.rhs)),
+            MorphRuleDef::Realizational(rule) => rule.allomorphs.iter().for_each(|a| actions(&a.rhs)),
+        }
+    }
+    created
 }
 
 /// Whether one segment may satisfy both nodes: by spelling when the grammar has no phonological features, else by compatible feature lanes.
 fn nodes_may_share(
     g: &Grammar,
     table: &pg_grammar::chardef::CharDefTable,
+    created: &[bool],
     a: &PatternNode,
     b: &PatternNode,
 ) -> bool {
@@ -133,10 +181,12 @@ fn nodes_may_share(
     };
     // HC matches by unification: a segment that leaves a feature unset (or authors every value) matches either value, so a lane also lets the nodes share when some segment is unconstrained on it.
     let unconstrained = |f: usize| {
+        created.get(f) == Some(&true) || {
         let full = g.phon_features.mask(pg_grammar::featsys::FlatIndex(f as u32));
         table
             .iter()
             .any(|(_, def)| def.kind() == CharDefKind::Segment && def.feature_lanes().get(f) == Some(&full))
+        }
     };
     lanes(a)
         .iter()
