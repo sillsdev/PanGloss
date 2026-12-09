@@ -81,6 +81,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- parser-tests is its own project (net10, parser sources only); the SDK glob must not compile it in here. -->
+    <Compile Remove="parser-tests\**" />
     <Reference Include="System.Xml.Linq" />
     <Reference Include="SIL.Core">
       <HintPath>$(FieldWorksDir)\SIL.Core.dll</HintPath>

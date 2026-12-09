@@ -357,7 +357,18 @@ Supported:
   construction, a slot/inflectional affix, and FieldWorks has no field for an inflectional affix to
   SET an MPR feature (only `MoDerivAffMsa`'s `ToProdRestrictRC` can, and derivational rules are out of
   scope here). A `MorphologicalRule` not referenced by any slot is refused (derivational back-out is
-  a later expansion), and so is `requiredPartsOfSpeech != outputPartOfSpeech` on a slot rule.
+  a later expansion). On a slot rule an empty or absent `outputPartOfSpeech` means no part-of-speech change
+  (`HCLoader.LoadInflAffixProcessRule`, `HCLoader.cs:1025-1048`, sets only the required part of speech, and
+  `XmlLanguageWriter.cs:654` then writes no output attribute); an `outputPartOfSpeech` that differs from
+  `requiredPartsOfSpeech` is refused.
+- A subrule's stem pattern is either the any-stem pattern or the stem-side context of its allomorph environment folded
+  into it, as `HCLoader.LoadFormAffixProcessAllomorph` writes it (`HCLoader.cs:1600-1655`): a prefix's right context
+  followed by `OptionalSegmentSequence[min=0,max=-1]` over a featureless class, a suffix's mirror image (left context
+  after it). The context is segment classes, literal segments and `OptionalSegmentSequence[min=0,max=1]` terms. `author`
+  reads it back as that side of the subrule's one `IPhEnvironment` (merged with a `RequiredEnvironments` entry that
+  holds the other side); a pattern with no any-star is anchored at that word edge (`#`). Refused: a featured or
+  featureless class as a context term, other bounds, context on a circumfix, context on both the pattern and the
+  same side of a `RequiredEnvironments` entry, and context with more than one `RequiredEnvironments` entry.
 - A `Slot` with no `morphologicalRules` is authored when it carries the author-only `direction="prefix"|"suffix"` attribute (the DTD has none; it never reaches a fixture's `grammar.xml`). HCLoader drops such a slot, so `project` omits it (`testdata/empty-required-slot-probe.grammar.xml`).
 - `AffixTemplate` -> `IMoInflAffixTemplate`; each `Slot` -> `IMoInflAffixSlot` in
   `pos.AffixSlotsOC`, added to `PrefixSlotsRS` if every referenced rule is a prefix, `SuffixSlotsRS`
@@ -382,7 +393,7 @@ Supported:
   `--msa-copies`/`--variant-of` member; an ordinary stem entry declared in the `Clitics` stratum; a proclitic
   (prefix) clitic rule, or one with a part of speech, an environment or a slot; the `isCliticRule` attribute; a
   clitic rule missing from the `Clitics` `morphologicalRules`, or that list naming an id that is not one of its
-  rules; and a second stratum under any other name, an inactive `Clitics` stratum, one with a different character
+  rules; and a second stratum under any other name (the conformance suite's merged-cell form `Clitics_<suffix>` counts as `Clitics`; HCLoader builds its own strata, `HCLoader.cs:240-246`), an inactive `Clitics` stratum, one with a different character
   table, with `phonologicalRules` or `cyclicity="cyclic"`, or with affix templates. `--msa-copies` and
   `--variant-of` compose with it for the stems the prohibition names.
 - `Gloss` -> the LexSense gloss FieldWorks' `HCLoader.GetGloss` reads; when the fixture gives none,
@@ -482,7 +493,7 @@ from a live run rather than assuming it.
 
 ```powershell
 & .\tools\xample-projector\build.ps1 -Mode check   # restore + build only
-& .\tools\xample-projector\build.ps1 -Mode test    # build, --validate-capture every checked-in
+& .\tools\xample-projector\build.ps1 -Mode test    # build, parser-tests (dotnet run, Linux ok), --validate-capture every checked-in
                                                     # testdata capture, and (whichever of these are
                                                     # reachable) a live 'project' run against a
                                                     # throwaway copy of Sena 3; three GrammarParser

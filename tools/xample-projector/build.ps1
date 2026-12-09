@@ -758,6 +758,15 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Host '--validate-capture (author) OK.'
 
+# --- GrammarParser shape tests (#1091): the refusal pass touches no FieldWorks type, so this net10 project
+#     compiles the parser sources alone; it needs only the dotnet SDK. ---
+Write-Host 'Running parser-tests (GrammarParser shapes)'
+& dotnet run --project (Join-Path $root 'parser-tests\ParserShapeTests.csproj') -c Release
+if ($LASTEXITCODE -ne 0) {
+	Write-Error "parser-tests failed (exit $LASTEXITCODE)."
+	exit $LASTEXITCODE
+}
+
 # --- phonology-mutations.yaml version-refusal probe: needs no FieldWorks/exe at all, so it runs
 #     unconditionally rather than only when a live witness happens to be reachable. ---
 $badVersionManifestPath = Join-Path ([System.IO.Path]::GetTempPath()) ("xample-projector-bad-version-manifest-" + [System.Guid]::NewGuid().ToString('N') + '.yaml')
