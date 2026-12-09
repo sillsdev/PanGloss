@@ -227,7 +227,7 @@ pub(crate) fn node_segments(
         PatternNode::Context(_) => {}
         _ => return None,
     }
-    let pins = pg_rules::rewrite::node_pins(g, table, node);
+    let pins = pg_rules::rewrite::mut_shape::node_pins(g, table, node);
     let mut out = HashSet::new();
     for (id, def) in table.iter() {
         if def.kind() == CharDefKind::Boundary {

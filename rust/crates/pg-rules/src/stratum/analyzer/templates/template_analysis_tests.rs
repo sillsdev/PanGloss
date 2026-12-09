@@ -127,7 +127,8 @@ fn edge_index_falls_back_for_optional_and_unknown_intermediate_edges() {
         .edge_candidates(&word(&g, "mid"), [id].into_iter())
         .is_none());
     assert_eq!(budget.work_steps(), 1);
-    let (segments, _) = morph::segs_of(&g, pg_grammar_model::model::TableId(0), &plain, false);
+    let (segments, _) =
+        morph::transfer::segs_of(&g, pg_grammar_model::model::TableId(0), &plain, false);
     let allos = g.mrules[0].affix_allomorphs().unwrap();
     assert!(allos.iter().all(|allo| cache
         .allomorph(allo.id)
@@ -172,7 +173,14 @@ fn syntactic_rejection_does_not_charge_the_edge_index() {
     let MorphRuleDef::AffixProcess(rule) = &g.mrules[id.0 as usize] else {
         panic!("fixture must contain an affix rule");
     };
-    assert!(morph::ana_syn_fs(&g, rule.required_syn_fs, rule.out_syn_fs, &input, None).is_none());
+    assert!(morph::analysis_syntactic::ana_syn_fs(
+        &g,
+        rule.required_syn_fs,
+        rule.out_syn_fs,
+        &input,
+        None
+    )
+    .is_none());
     let budget = WordBudget::new(10_000);
     let _scope = budget.enter();
     let values = crate::shared_values::SharedValues::default();
@@ -290,7 +298,7 @@ fn indexed_feature_rejections_imply_compiled_rejections_on_intermediate_shapes()
                         }
                         let shape = shape.freeze();
                         let candidates = cache.edge_candidates(&g, table, &shape);
-                        let (segments, _) = morph::segs_of(&g, table, &shape, false);
+                        let (segments, _) = morph::transfer::segs_of(&g, table, &shape, false);
                         for (r, rule) in g.mrules.iter().enumerate() {
                             if candidates
                                 .as_ref()

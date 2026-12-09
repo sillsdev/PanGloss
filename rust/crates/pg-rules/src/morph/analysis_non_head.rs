@@ -1,0 +1,291 @@
+use super::analysis_affix::AnalysisLhs;
+use super::analysis_compound::pattern_min_segments;
+use super::analysis_syntactic::{compound_gate, observed_syn_unifiable};
+use super::lanes::{cd_set_of, fit_cow, group_name};
+use super::transfer::{freeze_out, Origin, OutNode};
+use crate::stats::{MRuleStatsCtx, ObjectKind, OverlayPhase};
+use crate::stratum::NonHeadRootFilter;
+use crate::word::{MorphRecord, Word};
+use pg_fst::{Fst, FstResult, Segment};
+use pg_grammar_model::model::{
+    AllomorphId, CompoundingRuleDef, CompoundingSubruleDef, Grammar, LexEntryDef, MorphemeId,
+    OutputAction, PartRef, RootAllomorphDef, StratumId, TableId,
+};
+use pg_shape::Shape;
+
+/// A single non-head part, copied first and nowhere else, that cannot capture nothing: every match's non-head is then a verbatim left-edge copy of input segments.
+pub(super) fn non_head_is_left_edge_copy(
+    sr: &CompoundingSubruleDef,
+    lhs: &AnalysisLhs,
+    g: &Grammar,
+    table: TableId,
+) -> bool {
+    sr.non_head_lhs.len() == 1
+        && matches!(
+            sr.rhs.first(),
+            Some(OutputAction::Copy(PartRef::NonHead(0)))
+        )
+        && sr.rhs.iter().skip(1).all(|a| {
+            !matches!(
+                a,
+                OutputAction::Copy(PartRef::NonHead(_))
+                    | OutputAction::Modify(PartRef::NonHead(_), _)
+            )
+        })
+        && lhs.captured.get("n0") == Some(&1)
+        && !lhs.modify.contains_key("n0")
+        && lhs.merged.is_empty()
+        && pattern_min_segments(g, table, &sr.non_head_lhs[0].nodes) >= 1
+}
+
+/// The input span `[start, end)` of this split's first member when it is a verbatim copy of input segments after only optional ones, within `len` prefix ends; computed once per split for the skip check and the walk.
+pub(super) fn first_member_span(
+    fst: &Fst,
+    result: &FstResult,
+    segs: &[Segment],
+    len: usize,
+) -> Option<(usize, usize)> {
+    let (start, end) = fst.get_offsets(&group_name("n0", 0), &result.registers)?;
+    let (start, end) = (start as usize, end as usize);
+    (start <= end && end < len && segs.get(..start)?.iter().all(|s| s.optional))
+        .then_some((start, end))
+}
+
+/// What the left-anchored walk of one compounding rule application's input knows about its first members; discarded with the application.
+pub(super) struct NonHeadPrefix<'f> {
+    /// Element `k`: some root the rule would keep can match a verbatim copy of the first `k` segments (after optional ones skipped).
+    pub(super) ends: Vec<bool>,
+    /// Without the rule's non-head productivity restriction: the ends a recorded parse names its dropped splits from. `None` when the restriction is empty or the parse is not recorded.
+    pub(super) report_ends: Option<Vec<bool>>,
+    pub(super) filter: NonHeadRootFilter<'f>,
+    pub(super) first_members: std::cell::RefCell<FirstMembers<'f>>,
+    /// The input's segments as the non-head search sees any prefix of them.
+    pub(super) probe: Shape,
+}
+
+/// The first-member walks of one application: the input's segments as the non-head search sees any copy of them, until a split first asks, then the lookup's answer (`None` when it gave none).
+pub(super) enum FirstMembers<'f> {
+    Probe(Shape),
+    Walks(Option<Box<dyn crate::stratum::PrefixRoots + 'f>>),
+}
+
+impl<'f> NonHeadPrefix<'f> {
+    /// The same input answered without the productivity restriction, for the recorded replay.
+    pub(super) fn report_view(&self) -> Option<NonHeadPrefix<'f>> {
+        Some(NonHeadPrefix {
+            ends: self.report_ends.clone()?,
+            report_ends: None,
+            filter: self.filter,
+            first_members: std::cell::RefCell::new(FirstMembers::Probe(self.probe.clone())),
+            probe: self.probe.clone(),
+        })
+    }
+}
+
+impl NonHeadPrefix<'_> {
+    /// The roots the search would return on this split's first member `nh_shape`, whose span `first_member_span` gave; `None` sends the split to the search.
+    pub(super) fn roots_of_split(
+        &self,
+        start: usize,
+        end: usize,
+        stratum: StratumId,
+        nh_shape: &Shape,
+    ) -> Option<Vec<crate::word::ResolvedRoot>> {
+        let mut first_members = self.first_members.borrow_mut();
+        if let FirstMembers::Probe(_) = &*first_members {
+            let FirstMembers::Probe(probe) =
+                std::mem::replace(&mut *first_members, FirstMembers::Walks(None))
+            else {
+                unreachable!("matched above")
+            };
+            *first_members = FirstMembers::Walks(self.filter.prefix_roots(stratum, probe));
+        }
+        let FirstMembers::Walks(walks) = &mut *first_members else {
+            unreachable!("made above")
+        };
+        walks.as_mut()?.roots_at(start, end, nh_shape)
+    }
+}
+
+/// Which input prefix lengths can end a first member the rule would keep; `None` leaves every subrule on the per-split search.
+pub(super) fn non_head_prefix_walk<'f>(
+    g: &Grammar,
+    word: &Word,
+    rule: &CompoundingRuleDef,
+    node_of: &[usize],
+    root_filter: Option<NonHeadRootFilter<'f>>,
+    recorded: bool,
+) -> Option<NonHeadPrefix<'f>> {
+    let filter = root_filter?;
+    if !rule.subrules.iter().any(|sr| {
+        sr.non_head_lhs.len() == 1
+            && matches!(
+                sr.rhs.first(),
+                Some(OutputAction::Copy(PartRef::NonHead(0)))
+            )
+    }) {
+        return None;
+    }
+    // The input's segments as the non-head search will see any prefix of them: the same copy `generate_shape` makes of each, frozen once.
+    let nodes: Vec<OutNode<'_>> = node_of
+        .iter()
+        .map(|&p| OutNode {
+            kind: word.shape.kind(p),
+            char_def: word.shape.char_def(p),
+            lanes: fit_cow(g, word.shape.node_lanes(p)),
+            optional: word.shape.flags(p).is_optional(),
+            origin: Origin::Head(p - 1),
+            cd_set: cd_set_of(&word.shape, p),
+            unresolved_variables: Vec::new(),
+            generated_full: Vec::new(),
+        })
+        .collect();
+    let probe = freeze_out(g, &nodes);
+    // A first member whose root fails the rule's productivity restriction is dropped after the search, so the walk drops it too.
+    let ends = filter.eligible_prefix_ends(
+        word.stratum,
+        rule.non_head_required_syn_fs,
+        &rule.non_head_prod_restrictions_mpr,
+        &probe,
+    )?;
+    // A recorded parse names those drops, with its work suspended so it spends what an unrecorded one does.
+    let report_ends = if recorded && !rule.non_head_prod_restrictions_mpr.is_empty() {
+        let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
+        filter.eligible_prefix_ends(
+            word.stratum,
+            rule.non_head_required_syn_fs,
+            &pg_grammar_model::model::MprSet::EMPTY,
+            &probe,
+        )
+    } else {
+        None
+    };
+    Some(NonHeadPrefix {
+        ends,
+        report_ends,
+        filter,
+        first_members: std::cell::RefCell::new(FirstMembers::Probe(probe.clone())),
+        probe,
+    })
+}
+
+/// C#'s root-allomorph gates and pin, past the search: builds a resolved non-head `Word` per surviving root allomorph so `attribute_morphs` and `synth_compound`'s non-head gate see real data; an empty result meaningfully discards the whole split. The gates, pin and resolved `Word` for each root found, in order.
+pub(super) fn resolve_found_non_head_roots(
+    g: &Grammar,
+    rule: &CompoundingRuleDef,
+    found: Vec<crate::word::ResolvedRoot>,
+    stratum: StratumId,
+    mstats: Option<MRuleStatsCtx>,
+    mut prod_rejected: Option<&mut Vec<Word>>,
+) -> Vec<Word> {
+    let mut out = Vec::new();
+    for resolved in found {
+        if !pg_fst::work::consume() {
+            return Vec::new();
+        }
+        let crate::word::ResolvedRoot::Grammar(allo_id, le_id) = resolved else {
+            let crate::word::ResolvedRoot::Supplied(root) = resolved else {
+                unreachable!()
+            };
+            let admitted = {
+                if let Some(m) = mstats {
+                    m.stats
+                        .record_overlay_attempt(stratum, OverlayPhase::Gate, 0);
+                }
+                let _gate_time = mstats.map(|m| m.stats.time_overlay(stratum, OverlayPhase::Gate));
+                observed_syn_unifiable(g, mstats, rule.non_head_required_syn_fs, &root.syn_fs)
+                    && compound_gate(mstats, &rule.non_head_prod_restrictions_mpr, &root.mpr)
+            };
+            if !admitted {
+                continue;
+            }
+            let _materialize_time =
+                mstats.map(|m| m.stats.time_overlay(stratum, OverlayPhase::Materialize));
+            let table = &g.char_tables[g.strata[root.stratum.0 as usize].table.0 as usize];
+            let Ok(shape) =
+                crate::shape_feat::segment_with_features(g, table, &root.lexical_spelling)
+            else {
+                continue;
+            };
+            if let Some(m) = mstats {
+                m.stats.record_overlay_attempt(
+                    stratum,
+                    OverlayPhase::Materialize,
+                    shape.len() as u64,
+                );
+            }
+            let mut nh = Word::new(shape, root.stratum);
+            nh.syn_fs = root.syn_fs.clone();
+            nh.mpr = root.mpr.clone();
+            nh.root_allomorph = Some(AllomorphId::GUESSED);
+            nh.set_root_runtime_id(Some(root.realization_id.clone()));
+            nh.morphs = vec![
+                MorphRecord::new(AllomorphId::GUESSED, MorphemeId::GUESSED, 0)
+                    .with_runtime_root(crate::word::RuntimeRoot::Supplied(root)),
+            ];
+            out.push(nh);
+            continue;
+        };
+        let entry = &g.entries[le_id.0 as usize];
+        if !observed_syn_unifiable(
+            g,
+            mstats,
+            rule.non_head_required_syn_fs,
+            g.fs_interner.get(entry.syn_fs),
+        ) {
+            continue;
+        }
+        if !compound_gate(mstats, &rule.non_head_prod_restrictions_mpr, &entry.mpr) {
+            // C# `AnalysisCompoundingRule` reports each such root allomorph (`NonHeadProdRestrictMprFeatures`); only a traced caller asks to see them.
+            if let Some(rejected) = prod_rejected.as_deref_mut() {
+                if let Some(allo) = entry.allomorphs.iter().find(|allo| allo.id == allo_id) {
+                    rejected.push(lexicon_non_head_word(g, entry, allo_id, allo));
+                }
+            }
+            continue;
+        }
+        let Some((allo_idx, allo)) = entry
+            .allomorphs
+            .iter()
+            .enumerate()
+            .find(|(_, allo)| allo.id == allo_id)
+        else {
+            continue;
+        };
+        if let Some(m) = mstats {
+            m.stats
+                .record_lex_entry_attempt(stratum, le_id, allo_idx as u32 + 1);
+        }
+        let _lex_time = mstats.map(|m| {
+            m.stats.time_enter(
+                ObjectKind::LexEntry,
+                stratum,
+                le_id.0,
+                allo_idx as u32 + 1,
+                crate::stats::Direction::Analysis,
+            )
+        });
+        out.push(lexicon_non_head_word(g, entry, allo_id, allo));
+    }
+    out
+}
+
+/// The resolved non-head `Word` for one lexicon root allomorph.
+fn lexicon_non_head_word(
+    g: &Grammar,
+    entry: &LexEntryDef,
+    allo_id: AllomorphId,
+    allo: &RootAllomorphDef,
+) -> Word {
+    let root_stratum = g.morphemes[entry.morpheme.0 as usize].stratum;
+    let table = &g.char_tables[g.strata[root_stratum.0 as usize].table.0 as usize];
+    let shape = crate::shape_feat::segment_with_features(g, table, &allo.shape.text)
+        .unwrap_or_else(|_| allo.shape.shape.clone());
+    let mut nh = Word::new(shape, root_stratum);
+    nh.syn_fs = g.fs_interner.get(entry.syn_fs).clone();
+    nh.mpr = entry.mpr.clone();
+    nh.flags.set_is_partial(entry.is_partial());
+    nh.root_allomorph = Some(allo_id);
+    nh.morphs = vec![MorphRecord::new(allo_id, entry.morpheme, 0)];
+    nh
+}

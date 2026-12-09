@@ -74,7 +74,7 @@
 //! MPR/POS gating in this prototype's scope is **root-only** (see the caveat below): a lexical
 //! entry's own `pg_grammar::model::LexEntryDef::mpr` and part of speech are fixed at grammar-load
 //! time and never change before the trailing per-stratum phonological-rule cascade runs (the ONLY
-//! place `pg_rules::rewrite::subrule_applicable` is ever consulted, `pg-rules/src/stratum.rs`'s
+//! place `pg_rules::rewrite::gating::subrule_applicable` is ever consulted, `pg-rules/src/stratum.rs`'s
 //! `synth_apply_stratum`). So the gate/no-gate decision for every (entry, gated subrule) pair is
 //! fully static — computable once in Rust, at compile time, with NO runtime FST mechanism at all:
 //!
@@ -82,7 +82,7 @@
 //!    `required_pos`/`required_mpr`/`excluded_mpr` (Indonesian: exactly 1, `prule5`'s own subrule;
 //!    the synthetic POS fixture: exactly 1).
 //! 2. `entry_gate_key` computes, per lexical entry, the vector of booleans "is this gated subrule
-//!    applicable to this entry" — by calling `pg_rules::rewrite::subrule_applicable` DIRECTLY (now
+//!    applicable to this entry" — by calling `pg_rules::rewrite::gating::subrule_applicable` DIRECTLY (now
 //!    `pub`, see that function's doc), the exact function the real engine's trailing-prule cascade
 //!    calls. This is the guarantee this design rests on: the partition can never disagree with the
 //!    oracle about which entries are gated, because it IS the oracle's own predicate, not a
@@ -188,7 +188,7 @@ pub fn find_gated_subrules(g: &Grammar, prules_in_order: &[&PhonRuleDef]) -> Vec
 }
 
 /// The gating KEY for one lexical entry: one bool per `gated` subrule, in the same order, `true`
-/// iff `pg_rules::rewrite::subrule_applicable` (the REAL engine's own predicate — see that
+/// iff `pg_rules::rewrite::gating::subrule_applicable` (the REAL engine's own predicate — see that
 /// function's doc for why this module calls it directly rather than re-deriving it) says this
 /// entry's own syntactic FS / MPR set satisfies that subrule's restriction.
 pub fn entry_gate_key(
@@ -207,7 +207,7 @@ pub fn entry_gate_key(
                 )
             };
             let sr = &rule.subrules[gs.sub_idx];
-            pg_rules::rewrite::subrule_applicable(g, sr, syn_fs, &entry.mpr)
+            pg_rules::rewrite::gating::subrule_applicable(g, sr, syn_fs, &entry.mpr)
         })
         .collect()
 }

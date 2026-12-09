@@ -47,7 +47,7 @@ fn effective_analysis_target_synthesis_matches_recorded_csharp_traces() {
             let word = pair[0].as_str().unwrap();
             let expected = pair[1].as_str().unwrap();
             let input = pg_rules::shape_feat::segment_with_features(&grammar, table, word).unwrap();
-            let output = pg_rules::rewrite::synthesize(&grammar, rule, &input);
+            let output = pg_rules::rewrite::synthesis::synthesize(&grammar, rule, &input);
             assert!(output.len() <= 1, "{name}: nondeterministic synthesis");
             let surface =
                 pg_rules::surface_probe::render_shape(table, output.first().unwrap_or(&input));

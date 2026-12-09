@@ -37,7 +37,7 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
             let j = j as usize;
             if !slot_optional(&tmpl.slots[j]) && !fired.contains(&j) {
                 let rows = segs.get_or_insert_with(|| {
-                    crate::morph::segs_of(self.g, self.stratum.table, &w.shape, false).0
+                    crate::morph::transfer::segs_of(self.g, self.stratum.table, &w.shape, false).0
                 });
                 if material.cannot_unapply(j, rows, &mut walk) {
                     if mode == RequiredSlotLookahead::On {

@@ -72,14 +72,14 @@ fn a_reinserted_class_node_looks_up_only_class_members_on_a_featureless_grammar(
     let fixture = require_fixture("edge-cases", "class-deletion-reinsertion-strrep");
     let grammar = std::sync::Arc::new(pg_grammar::load(&fixture.load_grammar_xml()).unwrap());
     pg_parse::root_trie::take_identity_refusals();
-    pg_rules::rewrite::take_class_identity_nodes();
+    pg_rules::rewrite::mut_shape::take_class_identity_nodes();
     assert!(
         grammar.phon_features.is_empty(),
         "the fixture is featureless"
     );
     // The stem after am- is (p|b)?ili: kili has k where the deleted labial would sit.
     let found = looked_up_entries(&grammar, "amili");
-    let inserted = pg_rules::rewrite::take_class_identity_nodes();
+    let inserted = pg_rules::rewrite::mut_shape::take_class_identity_nodes();
     let refused = pg_parse::root_trie::take_identity_refusals();
     assert!(inserted > 0, "no re-inserted node carried the class");
     assert!(
@@ -125,14 +125,14 @@ fn strrep_rewrite_tracks_membership_when_a_provisional_literal_changes_identity(
     };
     let underlying = segment("xmuma");
     let surface = segment("xpuma");
-    let analyzed = rewrite::analyze(&grammar, rule, &surface, None);
+    let analyzed = rewrite::analysis::analyze(&grammar, rule, &surface, None);
     assert_eq!(analyzed.len(), 1);
     assert!(
         pg_featstruct::flat_unifiable(underlying.node_lanes(2), analyzed[0].node_lanes(2)),
         "unapplication must retain the provisional input as an eligible literal"
     );
     assert_eq!(
-        rewrite::synthesize(&grammar, rule, &underlying),
+        rewrite::synthesis::synthesize(&grammar, rule, &underlying),
         vec![surface],
         "the authored output must carry its own definition's membership"
     );
@@ -168,8 +168,8 @@ fn strrep_rewrite_preserves_provisional_named_class_exclusion() {
         };
         let segment = |text| segment_with_features(grammar, &grammar.char_tables[0], text).unwrap();
         (
-            rewrite::synthesize(grammar, rule, &segment("xmuma")),
-            rewrite::analyze(grammar, rule, &segment("xpuma"), None),
+            rewrite::synthesis::synthesize(grammar, rule, &segment("xmuma")),
+            rewrite::analysis::analyze(grammar, rule, &segment("xpuma"), None),
             segment("xpuma"),
         )
     };
@@ -220,10 +220,10 @@ fn strrep_rewrite_preserves_literal_identity_and_rejects_vacuous_unapplication()
                 let underlying = segment("xmuma");
                 let surface = segment("xpuma");
                 assert_eq!(
-                    rewrite::synthesize(&grammar, rule, &underlying),
+                    rewrite::synthesis::synthesize(&grammar, rule, &underlying),
                     vec![surface.clone()]
                 );
-                let widened = rewrite::analyze(&grammar, rule, &surface, None);
+                let widened = rewrite::analysis::analyze(&grammar, rule, &surface, None);
                 assert_eq!(widened.len(), 1);
                 let table = &grammar.char_tables[0];
                 for spelling in ["m", "p"] {
@@ -236,8 +236,10 @@ fn strrep_rewrite_preserves_literal_identity_and_rejects_vacuous_unapplication()
                         .node_cd_set(2)
                         .contains(table.lookup_nfd(spelling).unwrap().0));
                 }
-                assert!(rewrite::analyze(&grammar, rule, &widened[0], None).is_empty());
-                assert!(rewrite::analyze(&grammar, rule, &segment("puma"), None).is_empty());
+                assert!(rewrite::analysis::analyze(&grammar, rule, &widened[0], None).is_empty());
+                assert!(
+                    rewrite::analysis::analyze(&grammar, rule, &segment("puma"), None).is_empty()
+                );
                 let shared = std::sync::Arc::new(grammar);
                 let signature = Morpher::new(shared.clone(), usize::MAX)
                     .parse_word("xpuma")

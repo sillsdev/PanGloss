@@ -1,6 +1,6 @@
 //! Pattern search over one shape: the seam `pangloss serve` op `match` and later rule-effect queries share.
 //!
-//! It compiles a model [`Pattern`] with the synthesis environment compiler (`rewrite::compile_env`'s
+//! It compiles a model [`Pattern`] with the synthesis environment compiler (`rewrite::env::compile_env`'s
 //! matcher: subsumption matching, `#` anchors, optional boundary nodes) and lists every span the
 //! pattern matches, anywhere in the word. Spans are in segment indices: boundary nodes are
 //! optional inside the matcher but are not segments, so they are not counted.
@@ -22,10 +22,8 @@ use pg_grammar_model::model::{AnchorSide, Grammar, Pattern, PatternNode, TableId
 use crate::pattern_text::ParsedPattern;
 use pg_shape::{NodeKind, Shape};
 
-use crate::rewrite::{
-    bind_exact_span, environment_holds, try_compile_env, try_compile_env_as_engine, Bindings,
-    EnvFst,
-};
+use crate::rewrite::agreement::{bind_exact_span, Bindings};
+use crate::rewrite::env::{environment_holds, try_compile_env, try_compile_env_as_engine, EnvFst};
 
 /// A pattern compiled once and applied to many shapes.
 pub struct CompiledMatch {
@@ -141,7 +139,7 @@ fn compile_match_with(
 impl CompiledMatch {
     /// Every match in `shape`, sorted ascending and deduplicated. For an environment pattern, the target spans whose sides hold.
     pub fn matches(&self, g: &Grammar, shape: &Shape) -> Vec<ShapeMatch> {
-        let (segs, node_of) = crate::morph::segs_of(g, self.table, shape, true);
+        let (segs, node_of) = crate::morph::transfer::segs_of(g, self.table, shape, true);
         // before[p] = segments among the first p matcher positions.
         let mut before = Vec::with_capacity(node_of.len() + 1);
         let mut n = 0usize;

@@ -23,7 +23,7 @@ use pg_grammar::chardef::CharDefKind;
 use pg_grammar::model::{
     AffixAllomorphDef, EnvironmentDef, Grammar, Pattern, PatternNode, RootAllomorphDef,
 };
-use pg_rules::morph::constraints_equal;
+use pg_rules::morph::synthesis_affix::constraints_equal;
 use pg_rules::validity::root_constraints_equal;
 use pg_shape::NodeKind;
 

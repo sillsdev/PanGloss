@@ -1,13 +1,18 @@
-//! Compound non-head resolution on the real Sena grammar: `pg_rules::morph::resolve_non_head_roots` mirrors C#'s `AnalysisCompoundingRule.Apply`, replacing the non-head's shape/syntactic-FS/root-morph with the matched `LexEntry`'s own values, and this exercises `pg_rules::morph::{analyze_with_root_filter, synthesize}` directly (not full `Morpher::parse_word`) since Sena's boundary-inserting compounding rules make an unconstrained full-word search combinatorially explode.
+//! Compound non-head resolution on the real Sena grammar: `pg_rules::morph::resolve_non_head_roots` mirrors C#'s `AnalysisCompoundingRule.Apply`, replacing the non-head's shape/syntactic-FS/root-morph with the matched `LexEntry`'s own values. Analysis runs through `analyze_last_stratum` on a stratum holding only `mrule1`, and synthesis through `pg_rules::morph::synthesize`; neither is a full `Morpher::parse_word`, since Sena's boundary-inserting compounding rules make an unconstrained full-word search combinatorially explode.
 
 use pg_grammar_model::chardef::CharDefId;
 use pg_grammar_model::model::{
-    AllomorphId, CompoundingRuleDef, Grammar, LexEntryId, MorphRuleDef, StratumId,
+    AllomorphId, CompoundingRuleDef, Grammar, LexEntryId, MRuleId, MorphRuleDef, MorphRuleOrder,
+    StratumDef, StratumId, TableId,
 };
-use pg_rules::morph::{analyze_with_root_filter, synthesize};
-use pg_rules::stratum::NonHeadRootFilter;
+use pg_rules::morph::synthesize;
+use pg_rules::stratum::{AnalyzerConfig, NonHeadRootFilter, WordBudget};
 use pg_rules::{MorphRecord, Word};
 use pg_shape::{NodeKind, Shape, ShapeBuilder};
+use stratum_helpers::{analysis_with, AnalysisOpts};
+
+#[path = "common/stratum_helpers.rs"]
+mod stratum_helpers;
 
 fn sena_path() -> String {
     format!(
@@ -71,11 +76,11 @@ fn find_mrule1(g: &Grammar) -> (usize, &CompoundingRuleDef) {
 #[test]
 #[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-rules"]
 fn nonhead_resolution_replaces_shape_and_syntactic_fs() {
-    let Some(g) = load_sena() else {
+    let Some(mut g) = load_sena() else {
         eprintln!("skipping: sena-hc.xml not present on disk");
         return;
     };
-    let (_, rule_def) = find_mrule1(&g);
+    let (mrule_index, _) = find_mrule1(&g);
 
     let (sine_entry, sine_allo) = find_entry_by_surface(&g, "sine"); // pos69519 (non-head POS)
     let (ico_entry, ico_allo) = find_entry_by_surface(&g, "ico"); // pos97023 (head POS)
@@ -100,8 +105,29 @@ fn nonhead_resolution_replaces_shape_and_syntactic_fs() {
     });
     let filter: NonHeadRootFilter = &filter_lookup;
 
-    let rule = MorphRuleDef::Compounding(clone_def(rule_def));
-    let out = analyze_with_root_filter(&g, &input, &rule, filter);
+    // Analysed through a stratum holding only this rule, so the other rules' unapplications stay out of the search.
+    let stratum = StratumId(g.strata.len() as u8);
+    g.strata.push(StratumDef {
+        name: None,
+        table: TableId(0),
+        mrule_order: MorphRuleOrder::Linear,
+        prules: vec![],
+        mrules: vec![MRuleId(mrule_index as u32)],
+        templates: vec![],
+        entries: vec![],
+    });
+    let out = analysis_with(
+        &g,
+        stratum,
+        input,
+        &AnalyzerConfig::default(),
+        &WordBudget::new(usize::MAX),
+        AnalysisOpts {
+            non_head_root_filter: Some(filter),
+            ..Default::default()
+        },
+    )
+    .words;
 
     let want_head_cds = ico_cds.clone();
     let hit = out
@@ -142,7 +168,7 @@ fn nonhead_resolution_replaces_shape_and_syntactic_fs() {
         "non-head must carry a single order-0 ROOT MorphRecord"
     );
 
-    // The head half of the split is untouched raw material; lexical lookup on the head is a separate step this rule-level test does not model.
+    // The head half of the split is untouched raw material; this test's stratum holds only the compounding rule, so lexical lookup on the head is not modelled.
     assert_eq!(char_defs(&hit.shape), ico_cds);
 }
 

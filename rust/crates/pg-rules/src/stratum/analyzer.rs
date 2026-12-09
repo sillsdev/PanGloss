@@ -531,7 +531,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             let result = match &self.g.prules[pid.0 as usize] {
                 pg_grammar_model::model::PhonRuleDef::Rewrite(r) => {
                     let rewritten = match self.cache {
-                        Some(cache) => rewrite::analyze_cached_traced(
+                        Some(cache) => rewrite::analysis::analyze_cached_traced(
                             self.g,
                             pid,
                             r,
@@ -542,7 +542,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                             self.parent,
                             self.cfg.remove_redundant_deletion_unapplications,
                         ),
-                        None => rewrite::analyze_traced(
+                        None => rewrite::analysis::analyze_traced(
                             self.g,
                             pid,
                             r,

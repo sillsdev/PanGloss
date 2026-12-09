@@ -4,8 +4,57 @@
 mod common;
 
 use common::*;
-use pg_grammar_model::model::{Dir, MetathesisRuleDef, Pattern, PatternNode};
+use pg_grammar_model::model::{
+    Dir, Grammar, MetathesisRuleDef, MorphRuleOrder, PRuleId, Pattern, PatternNode, PhonRuleDef,
+    StratumDef, StratumId, TableId,
+};
+use pg_rules::cache::RuleCache;
+use pg_rules::metathesis::analyze_traced;
+use pg_rules::stratum::phonological_stratum::synthesize_phonological_stratum_traced;
+use pg_rules::stratum::WordBudget;
+use pg_rules::trace::{NoopSink, TraceHandle};
+use pg_rules::Word;
 use pg_shape::{NodeKind, Shape};
+
+/// `input` through the metathesis rule registered in its own stratum, the way the stratum's phonological pass applies it; empty when the rule did not apply.
+fn synthesize_registered(g: &mut Grammar, rule: MetathesisRuleDef, input: &Shape) -> Vec<Shape> {
+    let pid = PRuleId(g.prules.len() as u32);
+    g.prules.push(PhonRuleDef::Metathesis(rule));
+    let stratum = StratumId(g.strata.len() as u8);
+    g.strata.push(StratumDef {
+        name: None,
+        table: TableId(0),
+        mrule_order: MorphRuleOrder::Linear,
+        prules: vec![pid],
+        mrules: vec![],
+        templates: vec![],
+        entries: vec![],
+    });
+    let cache = RuleCache::build(g);
+    let outcome = synthesize_phonological_stratum_traced(
+        g,
+        stratum,
+        Word::new(input.clone(), stratum),
+        &cache,
+        &WordBudget::without_reserve(1_000_000),
+        None,
+        &NoopSink,
+        TraceHandle::DUMMY,
+    );
+    match outcome.output {
+        Some(word) if !outcome.applied_prule_ids.is_empty() => vec![word.shape],
+        _ => Vec::new(),
+    }
+}
+
+/// `input` un-applied through the rule `synthesize_registered` registered last.
+fn analyze_registered(g: &Grammar, input: &Shape) -> Vec<Shape> {
+    let pid = PRuleId(g.prules.len() as u32 - 1);
+    let PhonRuleDef::Metathesis(rule) = &g.prules[pid.0 as usize] else {
+        panic!("not a metathesis rule")
+    };
+    analyze_traced(g, pid, rule, input, &NoopSink, TraceHandle::DUMMY)
+}
 
 fn seg(g: &pg_grammar_model::model::Grammar, word: &str) -> Shape {
     pg_rules::shape_feat::segment_with_features(g, table(g), word).unwrap()
@@ -54,11 +103,11 @@ fn reversed_tag_rule(g: &pg_grammar_model::model::Grammar) -> MetathesisRuleDef 
 
 #[test]
 fn metathesis_reversed_switch_tag_order_round_trips() {
-    let g = load_probe_grammar();
+    let mut g = load_probe_grammar();
     let r = reversed_tag_rule(&g);
     let input = seg(&g, "ta");
 
-    let synth = pg_rules::metathesis::synthesize(&g, &r, &input);
+    let synth = synthesize_registered(&mut g, r, &input);
     assert_eq!(synth.len(), 1, "rule applies obligatorily");
     assert_eq!(
         char_defs(&synth[0]),
@@ -68,7 +117,7 @@ fn metathesis_reversed_switch_tag_order_round_trips() {
          assignment"
     );
 
-    let ana = pg_rules::metathesis::analyze(&g, &r, &synth[0]);
+    let ana = analyze_registered(&g, &synth[0]);
     assert_eq!(
         ana.len(),
         1,
@@ -109,11 +158,11 @@ fn middle_context_rule(g: &pg_grammar_model::model::Grammar) -> MetathesisRuleDe
 
 #[test]
 fn metathesis_middle_context_node_round_trips() {
-    let g = load_probe_grammar();
+    let mut g = load_probe_grammar();
     let r = middle_context_rule(&g);
     let input = seg(&g, "tda"); // Q=t, M=d, P=a
 
-    let synth = pg_rules::metathesis::synthesize(&g, &r, &input);
+    let synth = synthesize_registered(&mut g, r, &input);
     assert_eq!(synth.len(), 1, "rule applies obligatorily");
     assert_eq!(
         char_defs(&synth[0]),
@@ -126,7 +175,7 @@ fn metathesis_middle_context_node_round_trips() {
          untouched (synthesis_reorder's own doc)"
     );
 
-    let ana = pg_rules::metathesis::analyze(&g, &r, &synth[0]);
+    let ana = analyze_registered(&g, &synth[0]);
     assert_eq!(
         ana.len(),
         1,

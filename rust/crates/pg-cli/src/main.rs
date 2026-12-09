@@ -1490,13 +1490,13 @@ fn per_word_diagnostics_requested() -> bool {
 fn reset_per_word_diagnostics() {
     pg_fst::profile::reset();
     pg_fst::profile::enable();
-    pg_rules::morph::dedup_profile::reset();
+    pg_rules::morph::analysis_affix::dedup_profile::reset();
     pg_rules::stratum::frontier_profile::reset();
     pg_rules::word_stats::reset();
     pg_parse::alt_yield::reset();
     pg_rules::branch_census::reset();
     pg_parse::root_trie::take_identity_refusals();
-    pg_rules::rewrite::take_class_identity_nodes();
+    pg_rules::rewrite::mut_shape::take_class_identity_nodes();
     #[cfg(feature = "alloc-trace")]
     alloc_trace::reset_peak();
 }
@@ -2278,7 +2278,7 @@ fn run_batch_impl(
                 );
                 eprintln!(
                     "CLASS_IDENTITY_NODES\t{i}\t{word}\t{}",
-                    pg_rules::rewrite::take_class_identity_nodes()
+                    pg_rules::rewrite::mut_shape::take_class_identity_nodes()
                 );
             }
             // Permanent profiling diagnostic dumping pg_fst::traverse and pg_rules::morph timing/size stats accumulated over this word's whole parse.
@@ -2312,7 +2312,7 @@ fn run_batch_impl(
                     distinct_ns as f64 / 1e6,
                 );
                 let (dedup_calls, dedup_ns, dedup_max_out_len, dedup_total_out_len) =
-                    pg_rules::morph::dedup_profile::snapshot();
+                    pg_rules::morph::analysis_affix::dedup_profile::snapshot();
                 eprintln!(
                     "DEDUPPROF\t{i}\t{word}\tcalls={dedup_calls}\tms={:.3}\tmax_out_len={dedup_max_out_len}\ttotal_out_len={dedup_total_out_len}",
                     dedup_ns as f64 / 1e6,

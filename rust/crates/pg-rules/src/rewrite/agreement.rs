@@ -1,0 +1,711 @@
+use super::env::{env_input, left_env_ok, right_env_ok, EnvFst};
+use super::mut_shape::{full_mask, generated_full, MutNode, MutShape};
+use crate::bridge::{AgreementNode, VarOccur};
+use pg_fst::{FstResult, Segment, ENTIRE_MATCH};
+use pg_grammar_model::featsys::FlatIndex;
+use pg_grammar_model::model::Grammar;
+use rustc_hash::FxHashMap as HashMap;
+
+/// Bindings carry symbol bits, their feature index, and full-set matching provenance.
+pub(crate) type Bindings = HashMap<u16, (u64, usize, bool)>;
+
+/// Bind or check an alpha variable using synthesis subsumption or analysis unification.
+pub(super) fn bind_or_check(
+    g: &Grammar,
+    bindings: &mut Bindings,
+    occ: &VarOccur,
+    node_bits: u64,
+    synthesis: bool,
+    permissive_full: bool,
+) -> bool {
+    let mask = full_mask(g, occ.feature);
+    match bindings.get(&occ.var) {
+        None => {
+            // GetVariableValue(Agree): agree → the node's set; disagree → its negation within mask.
+            let bound = if occ.plus {
+                node_bits
+            } else {
+                mask & !node_bits
+            };
+            bindings.insert(occ.var, (bound, occ.feature, !permissive_full));
+            true
+        }
+        Some(&(b, _, _)) => {
+            // A disagreeing occurrence uses the complement of the binding.
+            let eff = if occ.plus { b } else { mask & !b };
+            if synthesis && !permissive_full {
+                node_bits & !eff == 0
+            } else {
+                eff & node_bits != 0
+            }
+        }
+    }
+}
+
+pub(super) fn rewrite_variable_bits(g: &Grammar, occ: &VarOccur, node: &MutNode) -> u64 {
+    let bits = node.lanes[occ.feature];
+    if bits == full_mask(g, occ.feature) && !node.is_explicit_full(occ.feature) {
+        g.phon_features
+            .default_bits(FlatIndex(occ.feature as u32))
+            .unwrap_or(bits)
+    } else {
+        bits
+    }
+}
+
+/// Bind the focus nodes' alpha variables in match order (reversed for a right-to-left rule); `None` when a bound variable is violated.
+pub(super) fn bind_target_nodes<'a>(
+    g: &Grammar,
+    target: impl Fn(usize) -> &'a MutNode,
+    lhs_vars: &[Vec<VarOccur>],
+    synthesis: bool,
+    reverse_target: bool,
+) -> Option<Bindings> {
+    let mut bindings: Bindings = HashMap::default();
+    for k in (0..lhs_vars.len()).map(|i| {
+        if reverse_target {
+            lhs_vars.len() - 1 - i
+        } else {
+            i
+        }
+    }) {
+        let node = target(k);
+        for occ in &lhs_vars[k] {
+            let bits = rewrite_variable_bits(g, occ, node);
+            let permissive_full = bits == full_mask(g, occ.feature)
+                && !node.generated_full.contains(&(occ.feature as u32));
+            if !bind_or_check(g, &mut bindings, occ, bits, synthesis, permissive_full) {
+                return None;
+            }
+        }
+    }
+    Some(bindings)
+}
+
+/// Resolve alpha-variable bindings for a candidate in C#'s `MatchSubrule` order (target, then left env, then right env); `None` means a bound variable was violated and the candidate must be rejected.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn resolve_bindings(
+    g: &Grammar,
+    ms: &MutShape,
+    node_of: &[usize],
+    target_nodes: &[usize],
+    segs: &[Segment],
+    s: usize,
+    e: usize,
+    lhs_vars: &[Vec<VarOccur>],
+    left: &Option<EnvFst>,
+    left_match: &Option<Vec<FstResult>>,
+    right: &Option<EnvFst>,
+    right_match: &Option<Vec<FstResult>>,
+    synthesis: bool,
+    reverse_target: bool,
+) -> Option<Bindings> {
+    // (1) target nodes, in match order.
+    let target = |k: usize| &ms.nodes[target_nodes[k]];
+    let mut bindings = bind_target_nodes(g, target, lhs_vars, synthesis, reverse_target)?;
+
+    if let Some(env) = left {
+        if let Some(nodes) = &env.binding_nodes {
+            bindings = match_binding_environment(g, env, nodes, &segs[..s], true, &bindings)?;
+        } else if let Some(matches) = left_match {
+            bindings = bind_environment(g, ms, node_of, env, matches, (0, true), &bindings)?;
+        }
+    }
+    if let Some(env) = right {
+        if let Some(nodes) = &env.binding_nodes {
+            bindings = match_binding_environment(g, env, nodes, &segs[e..], false, &bindings)?;
+        } else if let Some(matches) = right_match {
+            bindings = bind_environment(g, ms, node_of, env, matches, (e, false), &bindings)?;
+        }
+    }
+
+    Some(bindings)
+}
+
+pub(super) fn environment_bindings(
+    g: &Grammar,
+    segs: &[Segment],
+    s: usize,
+    e: usize,
+    left: &Option<EnvFst>,
+    right: &Option<EnvFst>,
+    mut bindings: Bindings,
+) -> Option<Bindings> {
+    if let Some(env) = left {
+        if let Some(nodes) = &env.binding_nodes {
+            bindings = match_binding_environment(g, env, nodes, &segs[..s], true, &bindings)?;
+        } else if !left_env_ok(left, segs, s) {
+            return None;
+        }
+    }
+    if let Some(env) = right {
+        if let Some(nodes) = &env.binding_nodes {
+            bindings = match_binding_environment(g, env, nodes, &segs[e..], false, &bindings)?;
+        } else if !right_env_ok(right, segs, e) {
+            return None;
+        }
+    }
+    Some(bindings)
+}
+
+/// The alpha-variable bindings with which `env` matches all of `span` and nothing else, found by the walk a rule's environment runs; `None` when no assignment of the variables lets it. A pattern with no variables binds nothing and matches when its constraints hold. The span's own anchors are the caller's concern.
+pub(crate) fn bind_exact_span(g: &Grammar, env: &EnvFst, span: &[Segment]) -> Option<Bindings> {
+    let nodes = env.binding_nodes.as_ref()?;
+    let defaulted = env_input(env, span);
+    let input: Vec<&Segment> = defaulted.iter().collect();
+    let mut tasks = Vec::new();
+    push_binding_nodes(&mut tasks, nodes, false);
+    walk_binding_environment(
+        g,
+        &input,
+        false,
+        true,
+        input.len(),
+        env.synthesis,
+        tasks,
+        0,
+        Bindings::default(),
+    )
+    .map(|(_, bindings)| bindings)
+}
+
+pub(super) fn apply_variable_bindings(
+    g: &Grammar,
+    node: &mut MutNode,
+    vars: &[VarOccur],
+    bindings: &Bindings,
+) {
+    for occ in vars {
+        if let Some(&(bits, _, present)) = bindings.get(&occ.var) {
+            let mask = full_mask(g, occ.feature);
+            node.unresolved_variables
+                .retain(|&f| f as usize != occ.feature);
+            node.lanes[occ.feature] = if occ.plus { bits } else { mask & !bits };
+            node.generated_full.retain(|&f| f as usize != occ.feature);
+            if present && node.lanes[occ.feature] == mask {
+                node.generated_full.push(occ.feature as u32);
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) enum BindingTask<'a> {
+    Node(&'a AgreementNode),
+    Repeat {
+        children: &'a [AgreementNode],
+        min: u32,
+        max: Option<u32>,
+        count: u32,
+        stalled: bool,
+    },
+    RepeatAfter {
+        children: &'a [AgreementNode],
+        min: u32,
+        max: Option<u32>,
+        count: u32,
+        previous: usize,
+    },
+}
+
+fn push_binding_nodes<'a>(
+    tasks: &mut Vec<BindingTask<'a>>,
+    nodes: &'a [AgreementNode],
+    reverse: bool,
+) {
+    if reverse {
+        tasks.extend(nodes.iter().map(BindingTask::Node));
+    } else {
+        tasks.extend(nodes.iter().rev().map(BindingTask::Node));
+    }
+}
+
+pub(super) fn synthesis_constraint_matches(g: &Grammar, segment: &Segment, lanes: &[u64]) -> bool {
+    pg_featstruct::flat_unifiable(&segment.lanes, lanes)
+        && (0..g.phon_features.len()).all(|f| {
+            let actual = segment.lanes.get(f).copied().unwrap_or(u64::MAX);
+            let wanted = lanes.get(f).copied().unwrap_or(u64::MAX);
+            // Absent and legacy authored full values remain permissive.
+            (actual == full_mask(g, f) && !generated_full(segment, f)) || actual & wanted == actual
+        })
+}
+
+fn binding_constraint_can_match(
+    g: &Grammar,
+    nodes: &[AgreementNode],
+    segment: &Segment,
+    bindings: &Bindings,
+    synthesis: bool,
+) -> bool {
+    nodes.iter().any(|node| {
+        if !pg_fst::work::consume() {
+            return false;
+        }
+        match node {
+            AgreementNode::Constraint { lanes, vars } => {
+                let mut candidate = bindings.clone();
+                (if synthesis {
+                    synthesis_constraint_matches(g, segment, lanes)
+                } else {
+                    pg_featstruct::flat_unifiable(&segment.lanes, lanes)
+                }) && vars.iter().all(|occ| {
+                    bind_or_check(
+                        g,
+                        &mut candidate,
+                        occ,
+                        segment.lanes[occ.feature],
+                        synthesis,
+                        segment.lanes[occ.feature] == full_mask(g, occ.feature)
+                            && !generated_full(segment, occ.feature),
+                    )
+                })
+            }
+            AgreementNode::Alternation(branches) => {
+                binding_constraint_can_match(g, branches, segment, bindings, synthesis)
+            }
+            AgreementNode::Group(children) | AgreementNode::Repeat { children, .. } => {
+                binding_constraint_can_match(g, children, segment, bindings, synthesis)
+            }
+        }
+    })
+}
+
+pub(super) fn match_binding_environment(
+    g: &Grammar,
+    env: &EnvFst,
+    nodes: &[AgreementNode],
+    segs: &[Segment],
+    reverse: bool,
+    bindings: &Bindings,
+) -> Option<Bindings> {
+    let defaulted = env_input(env, segs);
+    let input: Vec<&Segment> = if reverse {
+        defaulted.iter().rev().collect()
+    } else {
+        defaulted.iter().collect()
+    };
+    let mut tasks = Vec::new();
+    push_binding_nodes(&mut tasks, nodes, reverse);
+    let anchored = if reverse {
+        env.anchor_start
+    } else {
+        env.anchor_end
+    };
+    // A mandatory segment no constraint can match bounds the endpoint.
+    let furthest = input
+        .iter()
+        .position(|segment| {
+            !segment.optional
+                && !binding_constraint_can_match(g, nodes, segment, bindings, env.synthesis)
+        })
+        .unwrap_or(input.len());
+    if pg_fst::work::stopped() {
+        return None;
+    }
+    walk_binding_environment(
+        g,
+        &input,
+        reverse,
+        anchored,
+        furthest,
+        env.synthesis,
+        tasks,
+        0,
+        bindings.clone(),
+    )
+    .map(|(_, bindings)| bindings)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn walk_binding_environment<'a>(
+    g: &Grammar,
+    input: &[&Segment],
+    reverse: bool,
+    anchored: bool,
+    furthest: usize,
+    synthesis: bool,
+    mut tasks: Vec<BindingTask<'a>>,
+    pos: usize,
+    bindings: Bindings,
+) -> Option<(usize, Bindings)> {
+    if !pg_fst::work::consume() {
+        return None;
+    }
+    let Some(task) = tasks.pop() else {
+        return (!anchored || input[pos..].iter().all(|segment| segment.optional))
+            .then_some((pos, bindings));
+    };
+    match task {
+        BindingTask::Node(AgreementNode::Constraint { lanes, vars }) => {
+            let mut candidate = pos;
+            let mut best: Option<(usize, Bindings)> = None;
+            while let Some(segment) = input.get(candidate) {
+                if !pg_fst::work::consume() {
+                    return None;
+                }
+                let mut next = bindings.clone();
+                if (if synthesis {
+                    synthesis_constraint_matches(g, segment, lanes)
+                } else {
+                    pg_featstruct::flat_unifiable(&segment.lanes, lanes)
+                }) && vars.iter().all(|occ| {
+                    bind_or_check(
+                        g,
+                        &mut next,
+                        occ,
+                        segment.lanes[occ.feature],
+                        synthesis,
+                        segment.lanes[occ.feature] == full_mask(g, occ.feature)
+                            && !generated_full(segment, occ.feature),
+                    )
+                }) {
+                    if let Some(found) = walk_binding_environment(
+                        g,
+                        input,
+                        reverse,
+                        anchored,
+                        furthest,
+                        synthesis,
+                        tasks.clone(),
+                        candidate + 1,
+                        next,
+                    ) {
+                        if found.0 == furthest {
+                            return Some(found);
+                        }
+                        if best.as_ref().is_none_or(|current| found.0 > current.0) {
+                            best = Some(found);
+                        }
+                    }
+                }
+                if !segment.optional {
+                    break;
+                }
+                candidate += 1;
+            }
+            if pg_fst::work::stopped() {
+                None
+            } else {
+                best
+            }
+        }
+        BindingTask::Node(AgreementNode::Alternation(branches)) => {
+            let mut best: Option<(usize, Bindings)> = None;
+            for branch in branches {
+                let mut next = tasks.clone();
+                next.push(BindingTask::Node(branch));
+                if let Some(found) = walk_binding_environment(
+                    g,
+                    input,
+                    reverse,
+                    anchored,
+                    furthest,
+                    synthesis,
+                    next,
+                    pos,
+                    bindings.clone(),
+                ) {
+                    if found.0 == furthest {
+                        return Some(found);
+                    }
+                    if best.as_ref().is_none_or(|current| found.0 > current.0) {
+                        best = Some(found);
+                    }
+                }
+            }
+            if pg_fst::work::stopped() {
+                None
+            } else {
+                best
+            }
+        }
+        BindingTask::Node(AgreementNode::Group(children)) => {
+            push_binding_nodes(&mut tasks, children, reverse);
+            walk_binding_environment(
+                g, input, reverse, anchored, furthest, synthesis, tasks, pos, bindings,
+            )
+        }
+        BindingTask::Node(AgreementNode::Repeat { min, max, children }) => {
+            tasks.push(BindingTask::Repeat {
+                children,
+                min: *min,
+                max: *max,
+                count: 0,
+                stalled: false,
+            });
+            walk_binding_environment(
+                g, input, reverse, anchored, furthest, synthesis, tasks, pos, bindings,
+            )
+        }
+        BindingTask::Repeat {
+            children,
+            min,
+            max,
+            count,
+            stalled,
+        } => {
+            let mut best: Option<(usize, Bindings)> = None;
+            if max.is_none_or(|max| count < max) && (!stalled || count < min) {
+                let mut next = tasks.clone();
+                next.push(BindingTask::RepeatAfter {
+                    children,
+                    min,
+                    max,
+                    count: count + 1,
+                    previous: pos,
+                });
+                push_binding_nodes(&mut next, children, reverse);
+                if let Some(found) = walk_binding_environment(
+                    g,
+                    input,
+                    reverse,
+                    anchored,
+                    furthest,
+                    synthesis,
+                    next,
+                    pos,
+                    bindings.clone(),
+                ) {
+                    if found.0 == furthest {
+                        return Some(found);
+                    }
+                    best = Some(found);
+                }
+            }
+            if count >= min {
+                if let Some(found) = walk_binding_environment(
+                    g, input, reverse, anchored, furthest, synthesis, tasks, pos, bindings,
+                ) {
+                    if found.0 == furthest {
+                        return Some(found);
+                    }
+                    if best.as_ref().is_none_or(|current| found.0 > current.0) {
+                        best = Some(found);
+                    }
+                }
+            }
+            if pg_fst::work::stopped() {
+                None
+            } else {
+                best
+            }
+        }
+        BindingTask::RepeatAfter {
+            children,
+            min,
+            max,
+            count,
+            previous,
+        } => {
+            tasks.push(BindingTask::Repeat {
+                children,
+                min,
+                max,
+                count,
+                stalled: previous == pos,
+            });
+            walk_binding_environment(
+                g, input, reverse, anchored, furthest, synthesis, tasks, pos, bindings,
+            )
+        }
+    }
+}
+
+fn bind_environment(
+    g: &Grammar,
+    ms: &MutShape,
+    node_of: &[usize],
+    env: &EnvFst,
+    matches: &[FstResult],
+    location: (usize, bool),
+    bindings: &Bindings,
+) -> Option<Bindings> {
+    let (offset, reverse) = location;
+    if matches.is_empty() {
+        return Some(bindings.clone()); // The nullable environment consumed no variable occurrences.
+    }
+    for result in matches {
+        if let Some(nodes) = &env.agreement {
+            let (a, b) = env.fst.get_offsets(ENTIRE_MATCH, &result.registers)?;
+            let start = offset + a as usize;
+            let end = offset + b as usize;
+            let mut input: Vec<&MutNode> = node_of
+                .get(start..end)?
+                .iter()
+                .map(|&i| &ms.nodes[i])
+                .collect();
+            if reverse {
+                input.reverse();
+            }
+            if let Some((_, found)) =
+                agreement_sequence(g, nodes, &input, reverse, vec![(0, bindings.clone())])
+                    .into_iter()
+                    .find(|(pos, _)| input[*pos..].iter().all(|n| n.optional))
+            {
+                return Some(found);
+            }
+        } else {
+            let mut found = bindings.clone();
+            for (i, occs) in env.node_vars.iter().enumerate() {
+                if occs.is_empty() {
+                    continue;
+                }
+                let name = env.group_names[i]
+                    .as_deref()
+                    .expect("variable capture installed");
+                let Some((a, _)) = env.fst.get_offsets(name, &result.registers) else {
+                    continue;
+                };
+                let Some(&node) = node_of.get(offset + a as usize) else {
+                    continue;
+                };
+                for occ in occs {
+                    if !bind_or_check(
+                        g,
+                        &mut found,
+                        occ,
+                        ms.nodes[node].lanes[occ.feature],
+                        false,
+                        ms.nodes[node].lanes[occ.feature] == full_mask(g, occ.feature)
+                            && !ms.nodes[node]
+                                .generated_full
+                                .contains(&(occ.feature as u32)),
+                    ) {
+                        return None;
+                    }
+                }
+            }
+            return Some(found);
+        }
+    }
+    None
+}
+
+type AgreementState = (usize, Bindings);
+
+fn agreement_sequence(
+    g: &Grammar,
+    nodes: &[AgreementNode],
+    input: &[&MutNode],
+    reverse: bool,
+    mut states: Vec<AgreementState>,
+) -> Vec<AgreementState> {
+    for i in 0..nodes.len() {
+        let node = &nodes[if reverse { nodes.len() - 1 - i } else { i }];
+        states = states
+            .into_iter()
+            .flat_map(|state| agreement_node(g, node, input, reverse, state))
+            .collect();
+        if pg_fst::work::stopped() {
+            return Vec::new();
+        }
+    }
+    states
+}
+
+fn agreement_node(
+    g: &Grammar,
+    node: &AgreementNode,
+    input: &[&MutNode],
+    reverse: bool,
+    state: AgreementState,
+) -> Vec<AgreementState> {
+    if !pg_fst::work::consume() {
+        return Vec::new();
+    }
+    match node {
+        AgreementNode::Group(children) => {
+            agreement_sequence(g, children, input, reverse, vec![state])
+        }
+        AgreementNode::Alternation(branches) => branches
+            .iter()
+            .flat_map(|branch| agreement_node(g, branch, input, reverse, state.clone()))
+            .collect(),
+        AgreementNode::Constraint { lanes, vars } => {
+            let (mut pos, bindings) = state;
+            let mut matched = Vec::new();
+            while let Some(segment) = input.get(pos) {
+                let mut found = bindings.clone();
+                if pg_featstruct::flat_unifiable(&segment.lanes, lanes)
+                    && vars.iter().all(|occ| {
+                        bind_or_check(
+                            g,
+                            &mut found,
+                            occ,
+                            segment.lanes[occ.feature],
+                            false,
+                            segment.lanes[occ.feature] == full_mask(g, occ.feature)
+                                && !segment.generated_full.contains(&(occ.feature as u32)),
+                        )
+                    })
+                {
+                    matched.push((pos + 1, found));
+                }
+                if !segment.optional {
+                    break;
+                }
+                pos += 1;
+            }
+            matched
+        }
+        AgreementNode::Repeat { min, max, children } => {
+            let limit =
+                max.map_or_else(|| input.len().saturating_add(*min as usize), |m| m as usize);
+            let mut layers = vec![vec![state]];
+            for count in 1..=limit {
+                let previous = layers.last().expect("initial repetition layer");
+                let next = agreement_sequence(g, children, input, reverse, previous.clone());
+                if pg_fst::work::stopped() {
+                    return Vec::new();
+                }
+                if next.is_empty() {
+                    break;
+                }
+                let unchanged = next.iter().all(|s| previous.contains(s));
+                layers.push(next);
+                if unchanged && count >= *min as usize {
+                    break;
+                }
+            }
+            layers
+                .into_iter()
+                .enumerate()
+                .rev()
+                .filter(|(count, _)| *count >= *min as usize)
+                .flat_map(|(_, states)| states)
+                .collect()
+        }
+    }
+}
+
+/// docs/research/rewrite-usedefaults-confirm.md
+/// Confirm C#'s `UseDefaults` matcher flag on a matched target.
+pub(super) fn pattern_defaults_ok(
+    g: &Grammar,
+    ms: &MutShape,
+    target_nodes: &[usize],
+    pattern_lanes: &[Vec<u64>],
+) -> bool {
+    for (k, row) in pattern_lanes.iter().enumerate() {
+        let node = target_nodes[k];
+        for (f, &bits) in row.iter().take(g.phon_features.len()).enumerate() {
+            let mask = full_mask(g, f);
+            if bits == mask {
+                continue; // unpinned at this position -- nothing for UseDefaults to confirm
+            }
+            if f < g.phon_features.len()
+                && ms.nodes[node].lanes[f] == mask
+                && !ms.nodes[node].is_explicit_full(f)
+            {
+                if let Some(default_bits) = g.phon_features.default_bits(FlatIndex(f as u32)) {
+                    if default_bits & bits == 0 {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+// Subrule dispatch (C# LHS-vs-RHS child-count rule).

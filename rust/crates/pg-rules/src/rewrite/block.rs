@@ -1,5 +1,14 @@
 //! Applies one rewrite subrule to a bare focus with the synthesis code the parser runs.
-use super::*;
+use super::agreement::{bind_target_nodes, Bindings};
+use super::dir_of;
+use super::gating::Kind;
+use super::mut_shape::{full_mask, MutNode, MutShape};
+use super::synthesis::{apply_synthesis_site, prepare_synthesis_subrule, SynthesisSite};
+use crate::bridge::{pattern_var_occurrences, VarOccur};
+use pg_fst::Direction;
+use pg_grammar_model::chardef::{CharDefId, CharDefTable};
+use pg_grammar_model::model::{Grammar, RewriteMode, RewriteRuleDef, TableId};
+use pg_shape::{CdSet, NodeKind};
 
 /// One node of a rule's focus or of its output: a segment's feature lanes or a boundary char-def.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

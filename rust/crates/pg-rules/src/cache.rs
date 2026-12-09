@@ -29,10 +29,15 @@ use pg_grammar_model::model::{
 };
 
 use crate::metathesis::{self, MetaCache};
+use crate::morph;
+use crate::morph::analysis_affix::AnalysisLhs;
+use crate::morph::analysis_compound::CompoundCache;
 use crate::morph::edge_index::EdgeIndex;
-use crate::morph::{self, AnalysisLhs, CompoundCache};
+
 use crate::required_slots::RequiredSlotMaterial;
-use crate::rewrite::{self, EnvFst, PruleCache};
+use crate::rewrite;
+use crate::rewrite::env::EnvFst;
+use crate::rewrite::prule_cache::PruleCache;
 
 // Owning-table resolution: table zero is never an implicit default, mirroring `pg_foma::replace::owning_table`'s precedent on the compiled-net side.
 
@@ -50,7 +55,7 @@ pub(crate) fn owning_table_for_prule(g: &Grammar, pid: PRuleId) -> Option<TableI
 }
 
 /// `owning_table_for_prule`'s sibling for a caller that holds a `MetathesisRuleDef` value but not
-/// its `PRuleId` (a standalone, non-`_cached` call site -- `metathesis::synthesize`/`analyze`,
+/// its `PRuleId` (a standalone, non-`_cached` call site -- `metathesis::analyze_traced`,
 /// this crate's own "recompiles every call, also exercised by non-grammar-resident test fixtures"
 /// convention, `crate::cache`'s own module doc). Finds the rule's own position in `g.prules` by
 /// `xml_id`, then resolves as above. `None` both when the rule isn't grammar-resident at all (never
@@ -125,8 +130,8 @@ pub(crate) fn owning_table_for_mrule(g: &Grammar, mrid: MRuleId) -> Option<Table
 /// not its `MRuleId` -- `morph::synth_compound`/`ana_compound`, the standalone (uncached,
 /// non-grammar-resident-fixture-friendly) entry points reached via `morph::synthesize`/`analyze`
 /// with no `MRuleId` in scope at all, exactly mirroring `owning_table_for_metathesis_rule`'s own
-/// "resolve by `xml_id`, then delegate" shape for the identical reason (`metathesis::synthesize`/
-/// `analyze` have the same no-id-in-scope shape one crate module over). `None` both when `rule`
+/// "resolve by `xml_id`, then delegate" shape for the identical reason (`metathesis::analyze_traced`
+/// has the same no-id-in-scope shape one crate module over). `None` both when `rule`
 /// isn't grammar-resident (a hand-built fixture) and when it is resident but orphaned; callers fall
 /// back to `TableId(0)` only in that non-resident case, matching every other standalone entry point
 /// in this crate.
@@ -207,9 +212,9 @@ impl RuleCache {
                 // `None` means either an orphaned prule (provably dead code, never walked by `crate::stratum`) or a no-strata test fixture, where `TableId(0)` is the correct, not-a-guess answer.
                 let table = owning_table_for_prule(g, pid).unwrap_or(TableId(0));
                 match rule {
-                    PhonRuleDef::Rewrite(r) => {
-                        PruleCacheEntry::Rewrite(rewrite::build_prule_cache(g, table, r))
-                    }
+                    PhonRuleDef::Rewrite(r) => PruleCacheEntry::Rewrite(
+                        rewrite::prule_cache::build_prule_cache(g, table, r),
+                    ),
                     PhonRuleDef::Metathesis(r) => PruleCacheEntry::Metathesis(Box::new(
                         metathesis::build_meta_cache(g, table, r),
                     )),
@@ -230,7 +235,9 @@ impl RuleCache {
                     // Compounding mints no `AllomorphOwner` for `owning_table_for_allomorph` to resolve through.
                     let table =
                         owning_table_for_mrule(g, MRuleId(idx as u32)).unwrap_or(TableId(0));
-                    Some(morph::build_compound_cache(g, table, def))
+                    Some(morph::analysis_compound::build_compound_cache(
+                        g, table, def,
+                    ))
                 }
                 MorphRuleDef::AffixProcess(_) | MorphRuleDef::Realizational(_) => None,
             })
@@ -349,7 +356,7 @@ fn build_allomorph_cache(g: &Grammar, owner: &AllomorphOwner) -> AllomorphCache 
                 .affix_allomorphs()
                 .expect("compounding rules mint no AllomorphId (no per-allomorph registry entry)");
             let def = &allos[idx as usize];
-            let lhs = morph::build_allomorph_lhs_cache(g, table, def);
+            let lhs = morph::analysis_affix::build_allomorph_lhs_cache(g, table, def);
             AllomorphCache {
                 envs: build_env_cache(g, table, &def.environments),
                 synth_lhs: lhs.synth_lhs.map(Box::new),
@@ -367,8 +374,8 @@ fn build_env_cache(
     envs.iter()
         .map(|env| {
             (
-                rewrite::compile_env_allomorph(g, table, env.left.as_ref()),
-                rewrite::compile_env_allomorph(g, table, env.right.as_ref()),
+                rewrite::env::compile_env_allomorph(g, table, env.left.as_ref()),
+                rewrite::env::compile_env_allomorph(g, table, env.right.as_ref()),
             )
         })
         .collect()

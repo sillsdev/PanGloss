@@ -513,7 +513,7 @@ pub struct MetathesisRuleDef {
     /// What ends up FIRST in the synthesized output is whichever of `left_switch`/`right_switch`
     /// is physically LAST in `pattern.nodes` — tag-name-agnostic, driven purely by document-order
     /// position and NOT by which member carries which tag (verified by direct trace of
-    /// `pg_rules::metathesis::synthesize`'s own `synthesis_reorder`/`move_nodes_after` algorithm).
+    /// `pg_rules::metathesis::synthesize_cached_traced`'s own `synthesis_reorder`/`move_nodes_after` algorithm).
     /// Every attested grammar tags the physically-last of the two `left_switch` — the only
     /// convention any real HermitCrab fixture this repo has seen uses, e.g.
     /// `conformance/languages/metathesis-phase-isolation`'s `mrSimpleMeta`/`mrComplexMeta`

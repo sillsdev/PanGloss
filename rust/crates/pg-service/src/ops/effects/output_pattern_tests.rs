@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use pg_grammar::chardef::CharDefKind;
 use pg_grammar::model::{Grammar, PRuleId, PhonRuleDef};
 use pg_parse::Morpher;
+use pg_rules::rewrite::synthesis::synthesize as rewrite_synthesize;
 use pg_rules::rule_text::{rule_text, RuleText};
 use pg_rules::shape_feat::segment_with_features_load as segment_with_features;
 use pg_rules::surface_probe::render_shape_marked;
@@ -217,7 +218,7 @@ fn sweep(
                                     };
                                     let Ok(outputs) =
                                         std::panic::catch_unwind(AssertUnwindSafe(|| {
-                                            pg_rules::rewrite::synthesize(&ug, alone, &input)
+                                            rewrite_synthesize(&ug, alone, &input)
                                         }))
                                     else {
                                         continue;

@@ -128,7 +128,7 @@ impl<'g> RecipeCtx<'g> {
     /// Whether HC spells a node with the lanes of closure row `row` made by `context`: some segment of the class's char-def set unifies with it.
     fn hc_spells(&self, context: &SimpleContext, lanes: &[u64]) -> bool {
         let table = &self.g.char_tables[0];
-        let members = pg_rules::morph::ctx_cd_members(self.g, TableId(0), context);
+        let members = pg_rules::morph::lanes::ctx_cd_members(self.g, TableId(0), context);
         table.iter().any(|(id, cd)| {
             cd.kind() == CharDefKind::Segment
                 && members.as_ref().is_none_or(|m| m.contains(&id))
@@ -231,7 +231,7 @@ impl<'g> RecipeCtx<'g> {
                 }
             }
             PatternNode::CharDef(_) | PatternNode::Context(_) => {
-                let mut lanes = pg_rules::rewrite::node_full_lanes(self.g, table, node);
+                let mut lanes = pg_rules::rewrite::mut_shape::node_full_lanes(self.g, table, node);
                 if let PatternNode::Context(context) = node {
                     for var in &context.vars {
                         lanes[var.feature.0 as usize] = self.g.phon_features.mask(var.feature);

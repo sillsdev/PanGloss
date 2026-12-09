@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::pattern_text::parse_pattern;
-use crate::rewrite::synthesize;
+use crate::rewrite::synthesis::synthesize;
 use crate::shape_feat::segment_with_features;
 use pg_grammar_model::model::PhonRuleDef;
 

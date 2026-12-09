@@ -103,7 +103,7 @@ pub struct SemanticEntryGroup {
 /// afford to build gets bypassed, and then it owns nothing. The eager facts are all O(rules +
 /// strata + entries) scans over already-loaded vectors. The two expensive lazy facts are not:
 /// `crate::gate::partition_entries` is O(entries x gated subrules) and evaluates the engine's own
-/// `pg_rules::rewrite::subrule_applicable` predicate for each pair, and
+/// `pg_rules::rewrite::gating::subrule_applicable` predicate for each pair, and
 /// `crate::capability::characterize` builds real `foma` networks for `Simultaneous`-mode subrules.
 /// A registry applicability check that only needs "does this grammar have templates" must not pay
 /// for either. The proposal-recall report is also memoized so admission and reporting share its scan.

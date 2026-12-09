@@ -1,4 +1,4 @@
-//! The cancel half of a [`WordBudget`](crate::stratum::WordBudget): a host flag that stops the search like a cap.
+//! The cancel half of a [`WordBudget`]: a host flag that stops the search like a cap.
 
 use crate::stratum::WordBudget;
 

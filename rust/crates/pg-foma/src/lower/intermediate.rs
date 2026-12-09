@@ -4,15 +4,15 @@ use std::collections::{HashMap, HashSet};
 
 use super::block::{self, BlockPlan};
 use super::Slot;
-use crate::replace::{BundleClosureEvidence, PhonologyLoweringError, SegAlphabet};
 use crate::meter::Meter;
+use crate::replace::{BundleClosureEvidence, PhonologyLoweringError, SegAlphabet};
 use foma::{options::FomaOptions, types::Fsm};
 use pg_grammar::{
     chardef::{CharDefId, CharDefKind, CharDefTable},
     featsys::TYPE_SEGMENT_BITS,
     model::{
-        Grammar, MorphRuleDef, NaturalClassKind, OutputAction, Pattern, PatternNode, RewriteRuleDef,
-        TableId,
+        Grammar, MorphRuleDef, NaturalClassKind, OutputAction, Pattern, PatternNode,
+        RewriteRuleDef, TableId,
     },
 };
 
@@ -59,7 +59,12 @@ impl RhsUpdate {
 }
 
 /// `base` with a `Modify`'s pins written over it and its alpha lanes left unconstrained: the row the closure interns.
-fn modified_row(base: &[u64], pins: &[(usize, u64)], alpha: &[usize], type_lane: usize) -> Vec<u64> {
+fn modified_row(
+    base: &[u64],
+    pins: &[(usize, u64)],
+    alpha: &[usize],
+    type_lane: usize,
+) -> Vec<u64> {
     let mut row = base.to_vec();
     for &(lane, bits) in pins {
         row[lane] = bits;
@@ -130,8 +135,10 @@ impl IntermediateBundles {
                     result.intern(update.apply(&base, type_lane), &rule.xml_id)?;
                 }
             }
-            result.evidence.widened_alpha_outputs +=
-                updates.iter().map(|update| update.alpha_lanes.len()).sum::<usize>();
+            result.evidence.widened_alpha_outputs += updates
+                .iter()
+                .map(|update| update.alpha_lanes.len())
+                .sum::<usize>();
         }
         result.evidence.private_rows = result.rows.len() - result.evidence.attested_rows;
         Ok(result)
@@ -169,7 +176,9 @@ impl IntermediateBundles {
         // A block rule's relation is the any-value widening: its rows come from the updates above, not from running synthesis on each focus tuple.
         for rule in rules {
             if block::is_block_rule(rule) {
-                result.blocks.insert(rule.xml_id.clone(), BlockPlan::Widened);
+                result
+                    .blocks
+                    .insert(rule.xml_id.clone(), BlockPlan::Widened);
             }
         }
         let (modifies, inserts) = Self::morphology_actions(g, table_id, width, type_lane);
@@ -192,8 +201,10 @@ impl IntermediateBundles {
                 result.intern(modified_row(&base, pins, alpha, type_lane), first_rule)?;
             }
         }
-        result.evidence.widened_alpha_outputs +=
-            updates.iter().map(|(_, update)| update.alpha_lanes.len()).sum::<usize>();
+        result.evidence.widened_alpha_outputs += updates
+            .iter()
+            .map(|(_, update)| update.alpha_lanes.len())
+            .sum::<usize>();
         result.evidence.private_rows = result.rows.len() - result.evidence.attested_rows;
         Ok(result)
     }
@@ -226,11 +237,15 @@ impl IntermediateBundles {
                 OutputAction::Modify(_, context) | OutputAction::InsertContext(context) => context,
                 _ => continue,
             };
-            let pins: Vec<_> = pg_rules::morph::ctx_pins(g, table_id, context)
+            let pins: Vec<_> = pg_rules::morph::lanes::ctx_pins(g, table_id, context)
                 .into_iter()
                 .filter(|(lane, _)| *lane < width)
                 .collect();
-            let alpha: Vec<usize> = context.vars.iter().map(|var| var.feature.0 as usize).collect();
+            let alpha: Vec<usize> = context
+                .vars
+                .iter()
+                .map(|var| var.feature.0 as usize)
+                .collect();
             if matches!(action, OutputAction::Modify(..)) {
                 modifies.push((pins, alpha));
             } else {
@@ -275,11 +290,15 @@ impl IntermediateBundles {
                 OutputAction::Modify(_, context) | OutputAction::InsertContext(context) => context,
                 _ => continue,
             };
-            let pins: Vec<_> = pg_rules::morph::ctx_pins(g, table_id, context)
+            let pins: Vec<_> = pg_rules::morph::lanes::ctx_pins(g, table_id, context)
                 .into_iter()
                 .filter(|(lane, _)| *lane < width)
                 .collect();
-            let alpha: Vec<usize> = context.vars.iter().map(|var| var.feature.0 as usize).collect();
+            let alpha: Vec<usize> = context
+                .vars
+                .iter()
+                .map(|var| var.feature.0 as usize)
+                .collect();
             if matches!(action, OutputAction::Modify(..)) {
                 modifies.push((pins, alpha));
             } else {
@@ -314,11 +333,15 @@ impl IntermediateBundles {
     ) -> Result<Vec<(CharDefId, CharDefId)>, CharDefId> {
         let width = g.phon_features.len();
         let type_lane = g.phon_features.type_flat().0 as usize;
-        let pins: Vec<_> = pg_rules::morph::ctx_pins(g, self.table, context)
+        let pins: Vec<_> = pg_rules::morph::lanes::ctx_pins(g, self.table, context)
             .into_iter()
             .filter(|(lane, _)| *lane < width)
             .collect();
-        let alpha: Vec<usize> = context.vars.iter().map(|var| var.feature.0 as usize).collect();
+        let alpha: Vec<usize> = context
+            .vars
+            .iter()
+            .map(|var| var.feature.0 as usize)
+            .collect();
         self.rows
             .iter()
             .map(|(id, base)| {
@@ -339,7 +362,7 @@ impl IntermediateBundles {
         let width = g.phon_features.len();
         let type_lane = g.phon_features.type_flat().0 as usize;
         let mut row = vec![0; width];
-        for (lane, bits) in pg_rules::morph::ctx_pins(g, self.table, context) {
+        for (lane, bits) in pg_rules::morph::lanes::ctx_pins(g, self.table, context) {
             if lane < width {
                 row[lane] = bits;
             }
@@ -389,9 +412,9 @@ impl IntermediateBundles {
                     }
                 };
                 updates.push(RhsUpdate {
-                    pins: pg_rules::rewrite::node_pins(g, table, node),
+                    pins: pg_rules::rewrite::mut_shape::node_pins(g, table, node),
                     alpha_lanes,
-                    fresh: pg_rules::rewrite::node_full_lanes(g, table, node)
+                    fresh: pg_rules::rewrite::mut_shape::node_full_lanes(g, table, node)
                         [..g.phon_features.len()]
                         .to_vec(),
                 });
@@ -502,7 +525,7 @@ impl IntermediateBundles {
         if let Some(rows) = self.spelled_rows(g, source, node, limit) {
             return rows;
         }
-        let mut lanes = pg_rules::rewrite::node_full_lanes(g, source, node);
+        let mut lanes = pg_rules::rewrite::mut_shape::node_full_lanes(g, source, node);
         if let PatternNode::Context(context) = node {
             for var in &context.vars {
                 lanes[var.feature.0 as usize] = g.phon_features.mask(var.feature);
@@ -775,7 +798,8 @@ mod tests {
             .get(table.lookup_nfd("a").unwrap())
             .feature_lanes()
             .to_vec();
-        let pins = pg_rules::rewrite::node_pins(&g, table, &rules[0].subrules[0].rhs.nodes[0]);
+        let pins =
+            pg_rules::rewrite::mut_shape::node_pins(&g, table, &rules[0].subrules[0].rhs.nodes[0]);
         for (lane, value) in pins {
             if lane < wanted.len() {
                 wanted[lane] = value;
@@ -791,7 +815,9 @@ mod tests {
         assert!(!table.iter().any(|(_, cd)| cd.feature_lanes() == wanted));
         let next_target = closure.slots(&g, &rules[1].lhs).unwrap();
         assert!(matches!(&next_target[0], Slot::Union(members) if members.contains(&id)));
-        let spelling = closure.spelling(&Meter::default(), &FomaOptions::default(), &g).unwrap();
+        let spelling = closure
+            .spelling(&Meter::default(), &FomaOptions::default(), &g)
+            .unwrap();
         let input = SegAlphabet::new(table).token(id).to_string();
         let spelled: Vec<String> = foma::apply::apply_init(&spelling).down(&input).collect();
         assert_eq!(

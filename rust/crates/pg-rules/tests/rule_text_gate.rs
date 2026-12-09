@@ -341,7 +341,7 @@ fn hand_built_bundles_alpha_variables_and_groups_read_back_to_the_same_pattern()
 /// Every rewrite rule's output pattern parses, compiles, keeps the rule's environment and reads back, node by node, as the features the engine's rewrite leaves (lhs overlaid by rhs), or is refused with a typed reason.
 #[test]
 fn every_output_pattern_reads_back_as_the_features_the_rewrite_leaves() {
-    use pg_rules::rewrite::node_full_lanes;
+    use pg_rules::rewrite::mut_shape::node_full_lanes;
     let mut tally: BTreeMap<String, usize> = BTreeMap::new();
     let mut failures = Vec::new();
     for fixture in

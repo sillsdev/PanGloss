@@ -195,7 +195,7 @@ pub(super) fn hc_output(g: &Grammar, rule: usize, input: &str) -> Option<String>
     };
     let shape = lane_shape(g, input)?;
     Some(
-        match pg_rules::rewrite::synthesize(g, rule, &shape).first() {
+        match pg_rules::rewrite::synthesis::synthesize(g, rule, &shape).first() {
             Some(output) => shape_tokens(g, output),
             None => shape_tokens(g, &shape),
         },

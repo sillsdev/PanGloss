@@ -67,8 +67,8 @@ use pg_grammar_model::model::{
 use pg_shape::Shape;
 
 use crate::cache::RuleCache;
-use crate::morph::segs_of;
-use crate::rewrite::{compile_env_allomorph, independent_env_ok, EnvFst};
+use crate::morph::transfer::segs_of;
+use crate::rewrite::env::{compile_env_allomorph, independent_env_ok, EnvFst};
 use crate::stats::{Direction, ObjectKind, StatsCollector};
 use crate::trace::{
     EnvironmentResult, EnvironmentSide, FailureReason, NoopSink, RejectionEvidence, TraceHandle,
@@ -287,7 +287,8 @@ impl EnvCheck<'_> {
 /// need this exact relation (e.g. a static characterization of a grammar's constructs) reuse it
 /// rather than keeping a second copy that could drift from it.
 pub fn root_constraints_equal(a: &RootAllomorphDef, b: &RootAllomorphDef) -> bool {
-    crate::morph::env_set_equal(&a.environments, &b.environments) && a.is_bound == b.is_bound
+    crate::morph::synthesis_affix::env_set_equal(&a.environments, &b.environments)
+        && a.is_bound == b.is_bound
 }
 
 /// Matches iff at least one of `sn`'s regions subsumes `fs`, mirroring C# `StemName.IsRequiredMatch`.
@@ -1289,7 +1290,7 @@ fn allomorphs_valid_impl(
                     }
                     let cand = &allos[ci];
                     if free_fluctuates(allos, ci, idx as usize, |a, b| {
-                        crate::morph::constraints_equal(g, a, b)
+                        crate::morph::synthesis_affix::constraints_equal(g, a, b)
                     }) {
                         continue;
                     }

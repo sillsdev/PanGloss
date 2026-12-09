@@ -1,0 +1,916 @@
+use super::analysis_syntactic::ana_syn_fs;
+use super::lanes::{
+    cd_lanes, ctx_lanes, ctx_pins, group_name, input_part_name, part_name, to_fst, to_fst_lane,
+};
+use super::synthesis_process::{has_repeated_part_action_group, repeated_part_action_groups};
+use super::transfer::{
+    apply_ctx_to_nodes, compile_parts, freeze_out, generate_shape, segs_of, strip_boundaries,
+};
+use super::{
+    merge_captures, optional_runs, record_analysis_reach, record_analysis_segs_of,
+    record_interrupted_mrule_attempt, record_mrule_invocation_end, record_mrule_none_residual,
+    record_mrule_reach,
+};
+use crate::bridge::{BridgeError, PatternBridge, StrRepMatcher};
+use crate::observations::{Decision, Recorder};
+use crate::shape_graph::{consult, Consult, ShapeGraph};
+use crate::stats::MRuleStatsCtx;
+use crate::trace::{FailureReason, TraceHandle, TraceSink};
+use crate::word::Word;
+use pg_featstruct::{flat_unifiable, FeatureStruct};
+use pg_fst::{CompileInput, CompileNode, Direction, Fst, FstResult, Segment, Transduce};
+use pg_grammar_model::model::{
+    AffixAllomorphDef, AffixProcessRuleDef, Grammar, MRuleId, NaturalClassKind, OutputAction,
+    PartRef, Pattern, SimpleContext, TableId,
+};
+use pg_shape::{EffectiveCdSet, NodeKind, Shape, NO_CHAR_DEF};
+use rustc_hash::FxHashMap as HashMap;
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn ana_affix_cached_traced<const COLLECT_STATS: bool>(
+    g: &Grammar,
+    word: &Word,
+    rule: &AffixProcessRuleDef,
+    mrid: MRuleId,
+    cache: &crate::cache::RuleCache,
+    mstats: Option<MRuleStatsCtx>,
+    trace: &dyn TraceSink,
+    parent: TraceHandle,
+    prune_disagreeing_copies: bool,
+    graph: Option<&ShapeGraph>,
+) -> Vec<Word> {
+    let mstats = if COLLECT_STATS { mstats } else { None };
+    let new_syn = ana_syn_fs(g, rule.required_syn_fs, rule.out_syn_fs, word, mstats);
+    let Some(new_syn) = new_syn else {
+        trace.morphological_rule_not_unapplied(
+            parent,
+            mrid,
+            -1,
+            word,
+            FailureReason::RequiredSyntacticFeatureStruct,
+        );
+        record_mrule_none_residual(mstats, word.shape.len() as u64);
+        return Vec::new();
+    };
+    // A trace reads every allomorph's events, so a stored row only sets the charge here.
+    let run = match consult(graph, mrid, prune_disagreeing_copies, &word.shape, true) {
+        Consult::Run(run) => run,
+        Consult::Stopped => {
+            record_interrupted_mrule_attempt(mstats, 0);
+            return Vec::new();
+        }
+        Consult::Replay(_) => unreachable!("an observed application re-runs the match"),
+    };
+    let table = crate::cache::owning_table_for_morpheme(g, rule.morpheme).unwrap_or(TableId(0));
+    let (segs, node_of) = segs_of(g, table, &word.shape, false);
+    record_analysis_segs_of(mstats);
+    let mut output = Vec::new();
+    let mut reached: u32 = 0;
+    for (i, allo) in rule.allomorphs.iter().enumerate() {
+        if !pg_fst::work::consume() {
+            record_interrupted_mrule_attempt(mstats, reached);
+            return Vec::new();
+        }
+        let Some((fst, lhs)) = cache.allomorph(allo.id).ana_lhs.as_deref() else {
+            continue;
+        };
+        if cache.edge_prefilter() && lhs.edge_rejects(&segs) {
+            record_mrule_reach(mstats, i as u32, 0, 0, &mut reached);
+            trace.morphological_rule_not_unapplied(
+                parent,
+                mrid,
+                i as i32,
+                word,
+                FailureReason::Pattern,
+            );
+            continue;
+        }
+        let before = output.len();
+        let matches = {
+            let _allo_time = mstats.map(|m| m.time_allomorph(i));
+            ana_affix_allomorph(
+                g,
+                table,
+                word,
+                allo,
+                lhs,
+                fst,
+                &segs,
+                &node_of,
+                &new_syn,
+                prune_disagreeing_copies,
+                None,
+            )
+        };
+        for mut w in matches {
+            w.trace = Some(trace.morphological_rule_unapplied(parent, mrid, i as i32, &w));
+            output.push(w);
+        }
+        let n = (output.len() - before) as u64;
+        record_analysis_reach(mstats, i as u32, segs.len() as u64, n, &mut reached);
+        if output.len() == before {
+            trace.morphological_rule_not_unapplied(
+                parent,
+                mrid,
+                i as i32,
+                word,
+                FailureReason::Pattern,
+            );
+        }
+    }
+    record_mrule_invocation_end(mstats, reached, output.len() as u64, segs.len() as u64);
+    run.finish(&mut output);
+    output
+}
+
+/// The analysis LHS built from RHS actions, plus capture bookkeeping. `pub(crate)` so
+/// `crate::cache::RuleCache` can store the compiled `(Fst, AnalysisLhs)` pair per allomorph/subrule.
+pub(crate) struct AnalysisLhs {
+    pub(super) nodes: Vec<CompileNode>,
+    /// part name → number of capture groups generated for it.
+    pub(super) captured: HashMap<String, usize>,
+    /// part name -> (capture-group index, ctx) for a `ModifyFromInput`, underspecified on `GenerateShape`.
+    pub(super) modify: HashMap<String, (usize, SimpleContext)>,
+    /// Runs of adjacent plain copies folded into one capture group, keyed by their first part's name; see `merge_captures`.
+    pub(super) merged: HashMap<String, MergedRun>,
+}
+
+/// Consecutive input parts captured by one group: `generate_shape` emits the group's nodes where the first part would go and nothing for the others.
+pub(crate) struct MergedRun {
+    pub(super) group: String,
+    pub(super) parts: Vec<String>,
+}
+
+/// The material an affix inserts, as the analysis LHS requires it, with its position among the copied parts.
+pub(crate) struct InsertedMaterial {
+    /// One constraint's lanes per inserted segment, in right-hand-side order.
+    pub(crate) sequence: Vec<Vec<u64>>,
+    /// How many of them come before the first copied part, and how many after the last.
+    pub(crate) pre: usize,
+    pub(crate) post: usize,
+    /// Some insertion lies between copied parts, or there is no copied part at all.
+    pub(crate) infix: bool,
+}
+
+impl AnalysisLhs {
+    /// The inserted segments' constraints: the only top-level constraints, since copied and modified parts are capture groups.
+    pub(crate) fn inserted_material(&self) -> InsertedMaterial {
+        let is_part = |n: &CompileNode| !matches!(n, CompileNode::Constraint(_));
+        let first = self.nodes.iter().position(is_part);
+        let last = self.nodes.iter().rposition(is_part);
+        let mut material = InsertedMaterial {
+            sequence: Vec::new(),
+            pre: 0,
+            post: 0,
+            infix: false,
+        };
+        for (i, node) in self.nodes.iter().enumerate() {
+            let CompileNode::Constraint(lanes) = node else {
+                continue;
+            };
+            material.sequence.push(lanes.clone());
+            match (first, last) {
+                (Some(f), _) if i < f => material.pre += 1,
+                (_, Some(l)) if i > l => material.post += 1,
+                _ => material.infix = true,
+            }
+        }
+        material
+    }
+}
+
+/// The analysis LHS of one affix allomorph without compiling its FST (the required-slot look-ahead reads only the inserted constraints).
+pub(crate) fn build_analysis_lhs_for(
+    g: &Grammar,
+    table: TableId,
+    allo: &AffixAllomorphDef,
+) -> Result<AnalysisLhs, BridgeError> {
+    let parts: Vec<(String, &Pattern)> = allo
+        .lhs
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (format!("p{i}"), p))
+        .collect();
+    build_analysis_lhs(g, table, &parts, &allo.rhs, false)
+}
+
+pub(super) fn build_analysis_lhs(
+    g: &Grammar,
+    table: TableId,
+    lhs_parts: &[(String, &Pattern)],
+    rhs: &[OutputAction],
+    merge_adjacent_copies: bool,
+) -> Result<AnalysisLhs, BridgeError> {
+    // Same `StrRep` identity lane as `compile_parts`; inputs come from `segs_of` either way.
+    let bridge = PatternBridge::new(g)
+        .with_table(table)
+        .deterministic(false)
+        .id_lane(true);
+    let id_width = crate::bridge::id_lane_width(g, table);
+    // Featureless only: C# gives a segment a `StrRep` only when it has no features, and a featured node lacking one unifies with any literal.
+    let wide_strrep = id_width
+        .is_none()
+        .then(|| StrRepMatcher::new(g, &g.char_tables[table.0 as usize]))
+        .flatten();
+    let lookup: HashMap<&str, &Pattern> = lhs_parts.iter().map(|(n, p)| (n.as_str(), *p)).collect();
+    let mut lhs = AnalysisLhs {
+        nodes: Vec::new(),
+        captured: HashMap::default(),
+        modify: HashMap::default(),
+        merged: HashMap::default(),
+    };
+    let runs = if merge_adjacent_copies {
+        merge_captures::runs(g, table, lhs_parts, rhs)
+    } else {
+        Vec::new()
+    };
+    let mut action_index = 0;
+    while action_index < rhs.len() {
+        let action = &rhs[action_index];
+        if let Some(run) = runs.iter().find(|r| r.start == action_index) {
+            let mut children = Vec::new();
+            let mut parts = Vec::new();
+            for action in &rhs[run.start..run.start + run.len] {
+                let OutputAction::Copy(pr) = action else {
+                    unreachable!("a merged run holds only plain copies")
+                };
+                let name = part_name(pr);
+                let part = strip_boundaries(g, table, lookup[name.as_str()]);
+                children.extend(bridge.compile_pattern(&part)?.input.nodes);
+                parts.push(name);
+            }
+            let group = group_name(&parts[0], 0);
+            lhs.nodes.push(CompileNode::Group {
+                name: group.clone(),
+                children,
+            });
+            lhs.captured.insert(parts[0].clone(), 1);
+            lhs.merged
+                .insert(parts[0].clone(), MergedRun { group, parts });
+            action_index += run.len;
+            continue;
+        }
+        action_index += 1;
+        match action {
+            OutputAction::Copy(pr) => {
+                let name = part_name(pr);
+                let part = strip_boundaries(g, table, lookup[name.as_str()]);
+                let children = bridge.compile_pattern(&part)?.input.nodes;
+                let count = *lhs.captured.get(&name).unwrap_or(&0);
+                lhs.nodes.push(CompileNode::Group {
+                    name: group_name(&name, count),
+                    children,
+                });
+                lhs.captured.insert(name, count + 1);
+            }
+            OutputAction::Modify(pr, ctx) => {
+                let name = part_name(pr);
+                let part = strip_boundaries(g, table, lookup[name.as_str()]);
+                let mut children = bridge.compile_pattern(&part)?.input.nodes;
+                let pins: Vec<(usize, u64)> = ctx_pins(g, table, ctx)
+                    .into_iter()
+                    .map(|(f, b)| (f, to_fst_lane(g, f, b)))
+                    .collect();
+                apply_ctx_to_nodes(&mut children, &pins);
+                let count = *lhs.captured.get(&name).unwrap_or(&0);
+                lhs.nodes.push(CompileNode::Group {
+                    name: group_name(&name, count),
+                    children,
+                });
+                lhs.modify.insert(name.clone(), (count, ctx.clone()));
+                lhs.captured.insert(name, count + 1);
+            }
+            OutputAction::InsertSegments {
+                table: shape_table,
+                shape,
+            } => {
+                // Identity bits index the inserted shape's own table, so they constrain only when it is the matched one.
+                let wide_strrep = wide_strrep.filter(|_| *shape_table == table);
+                for (_, kind, char_def, _) in shape.shape.interior() {
+                    if kind == NodeKind::Segment {
+                        let mut lanes = to_fst(g, &cd_lanes(g, table, char_def));
+                        if char_def != NO_CHAR_DEF
+                            && StrRepMatcher::new(g, &g.char_tables[table.0 as usize]).is_some()
+                        {
+                            if let Some(w) = id_width {
+                                crate::bridge::push_id_lane(&mut lanes, w, 1u64 << char_def);
+                            } else if let Some(strrep) = wide_strrep {
+                                strrep.constrain(&mut lanes, char_def);
+                            }
+                        }
+                        lhs.nodes.push(CompileNode::Constraint(lanes));
+                    }
+                }
+            }
+            OutputAction::InsertContext(ctx) => {
+                // Known residual: this is an FST match constraint, not an output node, so there is no shape for a `cd_set`; the id lane below closes it for narrow tables, but wider tables still over-match on lane-union alone.
+                let mut lanes = to_fst(g, &ctx_lanes(g, table, ctx));
+                if let Some(w) = id_width {
+                    if let NaturalClassKind::Segments(segs) =
+                        &g.natural_classes[ctx.nat_class.0 as usize].kind
+                    {
+                        let bits = segs.iter().fold(0u64, |acc, cd| acc | (1u64 << cd.0));
+                        crate::bridge::push_id_lane(&mut lanes, w, bits);
+                    }
+                }
+                lhs.nodes.push(CompileNode::Constraint(lanes));
+            }
+        }
+    }
+    Ok(lhs)
+}
+
+/// Build the analysis LHS and its compiled FST for one affix allomorph — C#'s
+/// `AnalysisMorphologicalTransform` applied to `allo.rhs`. A pure function of grammar-static data,
+/// so `crate::cache::RuleCache::build` calls it once per allomorph; the uncached `ana_affix` calls
+/// it per application for standalone fixtures that have no grammar-resident index.
+pub(crate) fn build_ana_affix_lhs(
+    g: &Grammar,
+    table: TableId,
+    allo: &AffixAllomorphDef,
+) -> Result<(Fst, AnalysisLhs), BridgeError> {
+    let parts: Vec<(String, &Pattern)> = allo
+        .lhs
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (format!("p{i}"), p))
+        .collect();
+    let lhs = build_analysis_lhs(g, table, &parts, &allo.rhs, true)?;
+    let fst = CompileInput::new(lhs.nodes.clone())
+        .deterministic(false)
+        .compile_with_direction(Direction::LeftToRight);
+    Ok((fst, lhs))
+}
+
+pub(super) fn ana_affix<const COLLECT_STATS: bool>(
+    g: &Grammar,
+    word: &Word,
+    rule: &AffixProcessRuleDef,
+    mstats: Option<MRuleStatsCtx>,
+    prune_disagreeing_copies: bool,
+) -> Vec<Word> {
+    let mstats = if COLLECT_STATS { mstats } else { None };
+    let new_syn = ana_syn_fs(g, rule.required_syn_fs, rule.out_syn_fs, word, mstats);
+    let Some(new_syn) = new_syn else {
+        record_mrule_none_residual(mstats, word.shape.len() as u64);
+        return Vec::new();
+    };
+    // Resolved once per call — see `synth_affix`'s twin site.
+    let table = crate::cache::owning_table_for_morpheme(g, rule.morpheme).unwrap_or(TableId(0));
+    let (segs, node_of) = segs_of(g, table, &word.shape, false);
+    record_analysis_segs_of(mstats);
+    let mut output = Vec::new();
+    let mut reached: u32 = 0;
+    for (i, allo) in rule.allomorphs.iter().enumerate() {
+        if !pg_fst::work::consume() {
+            return Vec::new();
+        }
+        let Ok((fst, lhs)) = build_ana_affix_lhs(g, table, allo) else {
+            continue;
+        };
+        let before = output.len();
+        output.extend(ana_affix_allomorph(
+            g,
+            table,
+            word,
+            allo,
+            &lhs,
+            &fst,
+            &segs,
+            &node_of,
+            &new_syn,
+            prune_disagreeing_copies,
+            None,
+        ));
+        let n = (output.len() - before) as u64;
+        record_analysis_reach(mstats, i as u32, segs.len() as u64, n, &mut reached);
+    }
+    record_mrule_invocation_end(mstats, reached, output.len() as u64, segs.len() as u64);
+    output
+}
+
+/// `crate::cache::RuleCache`-aware sibling of `ana_affix`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn ana_affix_cached<const COLLECT_STATS: bool>(
+    g: &Grammar,
+    mrid: MRuleId,
+    word: &Word,
+    rule: &AffixProcessRuleDef,
+    cache: &crate::cache::RuleCache,
+    mstats: Option<MRuleStatsCtx>,
+    prune_disagreeing_copies: bool,
+    recorder: Option<&dyn Recorder>,
+    graph: Option<&ShapeGraph>,
+) -> Vec<Word> {
+    let mstats = if COLLECT_STATS { mstats } else { None };
+    let new_syn = ana_syn_fs(g, rule.required_syn_fs, rule.out_syn_fs, word, mstats);
+    let Some(new_syn) = new_syn else {
+        record_mrule_none_residual(mstats, word.shape.len() as u64);
+        return Vec::new();
+    };
+    let observed = recorder.is_some() || mstats.is_some();
+    let run = match consult(graph, mrid, prune_disagreeing_copies, &word.shape, observed) {
+        Consult::Replay(row) => {
+            return row.words(word, |w, allomorph| {
+                w.syn_fs = new_syn.clone();
+                w.analysis_allomorph = allomorph;
+            });
+        }
+        Consult::Stopped => {
+            record_interrupted_mrule_attempt(mstats, 0);
+            return Vec::new();
+        }
+        Consult::Run(run) => run,
+    };
+    let table = crate::cache::owning_table_for_morpheme(g, rule.morpheme).unwrap_or(TableId(0));
+    let (segs, node_of) = segs_of(g, table, &word.shape, false);
+    record_analysis_segs_of(mstats);
+    let mut output = Vec::new();
+    let mut reached: u32 = 0;
+    for (i, allo) in rule.allomorphs.iter().enumerate() {
+        if !pg_fst::work::consume() {
+            record_interrupted_mrule_attempt(mstats, reached);
+            return Vec::new();
+        }
+        let Some((fst, lhs)) = cache.allomorph(allo.id).ana_lhs.as_deref() else {
+            continue;
+        };
+        if cache.edge_prefilter() && lhs.edge_rejects(&segs) {
+            record_mrule_reach(mstats, i as u32, 0, 0, &mut reached);
+            if let Some(recorder) = recorder {
+                recorder.record_at(
+                    word,
+                    Decision::MorphPatternNoMatch {
+                        allomorph: allo.id,
+                        table,
+                        analysis: true,
+                    },
+                );
+            }
+            continue;
+        }
+        let before = output.len();
+        // Tier-1: this allomorph's own self time, keyed apart from the rule's `ALLOMORPH_NONE` row (+1 matches `record_mrule_reach`'s convention).
+        let _allo_time = mstats.map(|m| m.time_allomorph(i));
+        output.extend(ana_affix_allomorph(
+            g,
+            table,
+            word,
+            allo,
+            lhs,
+            fst,
+            &segs,
+            &node_of,
+            &new_syn,
+            prune_disagreeing_copies,
+            recorder,
+        ));
+        drop(_allo_time);
+        let n = (output.len() - before) as u64;
+        record_analysis_reach(mstats, i as u32, segs.len() as u64, n, &mut reached);
+    }
+    record_mrule_invocation_end(mstats, reached, output.len() as u64, segs.len() as u64);
+    run.finish(&mut output);
+    output
+}
+
+/// Can two segment nodes stand for the same character? A concrete node is one character definition; a class-derived node is the set it was born with, or any character when unrestricted. Mirrors `StrRep` unification, which is a non-empty intersection of spelling sets.
+fn identities_may_agree(left: EffectiveCdSet<'_>, right: EffectiveCdSet<'_>) -> bool {
+    match (left, right) {
+        (EffectiveCdSet::Singleton(id), other) | (other, EffectiveCdSet::Singleton(id)) => {
+            other.contains(id)
+        }
+        (EffectiveCdSet::Unrestricted, _) | (_, EffectiveCdSet::Unrestricted) => true,
+        (EffectiveCdSet::Members(a), EffectiveCdSet::Members(b)) => a.intersect(b).count() > 0,
+    }
+}
+
+/// True when two copies of an unmodified part differ in length or fail to unify; unsure cases keep the match. `compare_characters` is true only for a grammar with no phonological features: C# then keeps the segment spelling (`StrRep`) on every segment node, so `FeatureStruct.IsUnifiable` in `CanAlign` compares characters, while with features only feature lanes are compared. C# decides per segment (HCLoader.cs:2723-2742 gives `StrRep` to featureless phonemes even when features are declared) and PanGloss per grammar, so a mixed grammar is not pruned on spelling: wasted work only, never a lost parse.
+fn copy_agreement_refuses_match(
+    compare_characters: bool,
+    shape: &Shape,
+    node_of: &[usize],
+    fst: &Fst,
+    result: &FstResult,
+    rhs: &[OutputAction],
+    repeated_parts: &HashMap<u16, Vec<usize>>,
+) -> bool {
+    for (&part, occurrences) in repeated_parts {
+        // A modified copy can legitimately differ, so its part is undecidable.
+        if occurrences.iter().any(|&rhs_idx| {
+            !matches!(&rhs[rhs_idx], OutputAction::Copy(PartRef::Input(index)) if *index == part)
+        }) {
+            continue;
+        }
+
+        let name = format!("p{part}");
+        let mut copies: Vec<Vec<usize>> = Vec::with_capacity(occurrences.len());
+        let mut undecidable = false;
+        let mut ranges: Vec<Option<(usize, usize)>> = Vec::with_capacity(occurrences.len());
+        for capture_idx in 0..occurrences.len() {
+            match copy_node_range(fst, &name, capture_idx, result, shape, node_of) {
+                Ok(range) => ranges.push(range),
+                Err(()) => {
+                    undecidable = true;
+                    break;
+                }
+            }
+        }
+        if !undecidable {
+            // An empty group the matcher left unplaced sits against its neighbour in the output; the same is true of no optional node in the word, where nothing can be absorbed.
+            for k in 0..ranges.len() {
+                if ranges[k].is_some() {
+                    continue;
+                }
+                let after_previous = k > 0 && occurrences[k - 1] + 1 == occurrences[k];
+                let before_next = k + 1 < ranges.len() && occurrences[k] + 1 == occurrences[k + 1];
+                ranges[k] = match (after_previous, before_next) {
+                    (true, _) if ranges[k - 1].is_some() => ranges[k - 1].map(|(_, hi)| (hi, hi)),
+                    (_, true) if ranges[k + 1].is_some() => ranges[k + 1].map(|(lo, _)| (lo, lo)),
+                    _ if (0..shape.len()).all(|n| !shape.flags(n).is_optional()) => Some((0, 0)),
+                    _ => {
+                        undecidable = true;
+                        break;
+                    }
+                };
+            }
+        }
+        if !undecidable {
+            for range in ranges.iter().flatten() {
+                match copy_with_boundary_optionals(shape, *range) {
+                    Some(nodes) => copies.push(nodes),
+                    None => {
+                        undecidable = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if undecidable {
+            continue;
+        }
+
+        // C# skips optional nodes at a group's edge, so a copy made only of optional nodes can be an empty capture there, and an empty capture keeps the match (`GroupCapture.Success` is false). Such a part is never refused here.
+        if copies
+            .iter()
+            .any(|nodes| !nodes.is_empty() && nodes.iter().all(|&n| shape.flags(n).is_optional()))
+        {
+            continue;
+        }
+
+        let agree = |a: usize, b: usize| {
+            flat_unifiable(shape.node_lanes(a), shape.node_lanes(b))
+                && (!compare_characters
+                    || identities_may_agree(shape.node_cd_set(a), shape.node_cd_set(b)))
+        };
+        for left in 0..copies.len() {
+            for right in (left + 1)..copies.len() {
+                if !copies_can_align(shape, &copies[left], &copies[right], &agree) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// The shape nodes a capture covers, as the half-open node interval `[lo, hi)`; an empty capture is the empty interval at its position. `Ok(None)` is an empty capture the matcher left no position for; `Err` is a capture that cannot be read.
+fn copy_node_range(
+    fst: &Fst,
+    name: &str,
+    capture_idx: usize,
+    result: &FstResult,
+    shape: &Shape,
+    node_of: &[usize],
+) -> Result<Option<(usize, usize)>, ()> {
+    let group = group_name(name, capture_idx);
+    if let Some((start, end)) = fst.get_offsets(&group, &result.registers) {
+        if start < 0 || end < 0 || end as usize > node_of.len() || start >= end {
+            return Err(());
+        }
+        let first = node_of[start as usize];
+        let last = node_of[end as usize - 1];
+        if last >= shape.len() {
+            return Err(());
+        }
+        return Ok(Some((first, last + 1)));
+    }
+    // An empty capture: both register halves hold the same offset when the group was entered.
+    let Some(at) = fst.empty_capture_offset(&group, &result.registers) else {
+        return Ok(None);
+    };
+    if at < 0 || at as usize > node_of.len() {
+        return Err(());
+    }
+    let at = at as usize;
+    let node = if at == node_of.len() {
+        node_of.last().map_or(shape.len(), |&n| n + 1)
+    } else {
+        node_of[at]
+    };
+    Ok(Some((node, node)))
+}
+
+/// A copy as the segment nodes C# `TryGetSegmentCopies` would see under any partition of the optional nodes next to its boundaries: the nodes of `[lo, hi)` plus the unbroken runs of optional nodes just before `lo` and just after `hi`, since the capture enumeration may have given those to the neighbouring copy (divergence 049). `None` when an optional node that is not a segment lies in that span, which C# never reports as disagreeing.
+fn copy_with_boundary_optionals(shape: &Shape, (lo, hi): (usize, usize)) -> Option<Vec<usize>> {
+    let mut start = lo;
+    while start > 1 && shape.flags(start - 1).is_optional() {
+        start -= 1;
+    }
+    let mut end = hi;
+    while end + 1 < shape.len() && shape.flags(end).is_optional() {
+        end += 1;
+    }
+    let mut nodes = Vec::with_capacity(end - start);
+    for node in start..end {
+        if shape.kind(node) == NodeKind::Segment {
+            nodes.push(node);
+        } else if shape.flags(node).is_optional() {
+            return None;
+        }
+    }
+    Some(nodes)
+}
+
+/// C# `CanAlign`: without optional nodes the copies must have equal length and agree position by position; with them an optional node is passed over, or absorbs a node of the other copy and stays available.
+fn copies_can_align(
+    shape: &Shape,
+    first: &[usize],
+    second: &[usize],
+    agree: &impl Fn(usize, usize) -> bool,
+) -> bool {
+    let optional = |n: usize| shape.flags(n).is_optional();
+    if !first.iter().chain(second).any(|&n| optional(n)) {
+        return first.len() == second.len() && first.iter().zip(second).all(|(&a, &b)| agree(a, b));
+    }
+    let mut reachable = vec![vec![false; second.len() + 1]; first.len() + 1];
+    reachable[0][0] = true;
+    for i in 0..=first.len() {
+        for j in 0..=second.len() {
+            if !reachable[i][j] {
+                continue;
+            }
+            let first_optional = i < first.len() && optional(first[i]);
+            let second_optional = j < second.len() && optional(second[j]);
+            if first_optional {
+                reachable[i + 1][j] = true;
+            }
+            if second_optional {
+                reachable[i][j + 1] = true;
+            }
+            if i < first.len() && j < second.len() && agree(first[i], second[j]) {
+                reachable[i + 1][j + 1] = true;
+                if first_optional {
+                    reachable[i][j + 1] = true;
+                }
+                if second_optional {
+                    reachable[i + 1][j] = true;
+                }
+            }
+        }
+    }
+    reachable[first.len()][second.len()]
+}
+
+/// One allomorph's analysis-side match, `GenerateShape`, and dedup; `carry` writes whichever feature structure the rule kind propagates, and the dedup scope resets per allomorph, never shared across the rule.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn ana_allomorph_matches(
+    g: &Grammar,
+    table: TableId,
+    word: &Word,
+    allo: &AffixAllomorphDef,
+    lhs: &AnalysisLhs,
+    fst: &Fst,
+    segs: &[Segment],
+    node_of: &[usize],
+    carry: impl Fn(&mut Word),
+    prune_disagreeing_copies: bool,
+    recorder: Option<&dyn Recorder>,
+) -> Vec<Word> {
+    // Named once, and only for an allomorph that matches at all: most never do.
+    let mut parts: Option<Vec<(std::borrow::Cow<'static, str>, &Pattern)>> = None;
+    let mut allo_out: Vec<Word> = Vec::new();
+    let check_repeated_parts =
+        prune_disagreeing_copies && has_repeated_part_action_group(&allo.rhs);
+    // Grouped on the first match only: an allomorph whose FST never matches never needs them.
+    let mut repeated_parts: Option<HashMap<u16, Vec<usize>>> = None;
+    // Featureless grammar: no static unifiability closure (see `CharDefTable::unif_closure`), so character identity decides.
+    let compare_characters = g.char_tables[table.0 as usize]
+        .unif_closure_rows()
+        .is_none();
+    let mut transduce = Transduce::new(fst, segs).anchored(true, true);
+    if let Some(plan) = optional_runs::plan(g, table, (&word.shape, segs, node_of), allo, lhs, fst)
+    {
+        transduce = transduce.interchangeable_runs(plan.run_end, plan.arc_ok);
+    }
+    // Register-free acceptance pass first, charged by its own work count: a rejection proves the traversal would find nothing, so it is skipped.
+    let (accepts, pass_work) = transduce.may_accept();
+    let mut paid = true;
+    for _ in 0..pass_work {
+        if !pg_fst::work::consume() {
+            paid = false;
+            break;
+        }
+    }
+    let matches = if paid && accepts {
+        transduce.all_matches()
+    } else {
+        Vec::new()
+    };
+    if let Some(recorder) = recorder {
+        if matches.is_empty() {
+            crate::observations::record_or_cut(
+                recorder,
+                word,
+                Decision::MorphPatternNoMatch {
+                    allomorph: allo.id,
+                    table,
+                    analysis: true,
+                },
+            );
+        }
+    }
+    for result in matches {
+        if !pg_fst::work::consume() {
+            return Vec::new();
+        }
+        if check_repeated_parts {
+            let groups =
+                repeated_parts.get_or_insert_with(|| repeated_part_action_groups(&allo.rhs));
+            if copy_agreement_refuses_match(
+                compare_characters,
+                &word.shape,
+                node_of,
+                fst,
+                &result,
+                &allo.rhs,
+                groups,
+            ) {
+                continue;
+            }
+        }
+        let parts = parts.get_or_insert_with(|| {
+            allo.lhs
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (input_part_name('p', i), p))
+                .collect()
+        });
+        let out = generate_shape(g, table, parts, lhs, fst, &result, node_of, &word.shape);
+        let mut w = word.clone();
+        w.shape = freeze_out(g, &out);
+        carry(&mut w);
+        push_remove_duplicates(&mut allo_out, w);
+    }
+    allo_out
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn ana_affix_allomorph(
+    g: &Grammar,
+    table: TableId,
+    word: &Word,
+    allo: &AffixAllomorphDef,
+    lhs: &AnalysisLhs,
+    fst: &Fst,
+    segs: &[Segment],
+    node_of: &[usize],
+    new_syn: &FeatureStruct,
+    prune_disagreeing_copies: bool,
+    recorder: Option<&dyn Recorder>,
+) -> Vec<Word> {
+    ana_allomorph_matches(
+        g,
+        table,
+        word,
+        allo,
+        lhs,
+        fst,
+        segs,
+        node_of,
+        |w| {
+            w.syn_fs = new_syn.clone();
+            w.analysis_allomorph = Some(allo.id);
+        },
+        prune_disagreeing_copies,
+        recorder,
+    )
+}
+
+// Realizational affix process — analysis.
+
+/// C# `RemoveDuplicates`: inserts `w` unless `out` holds a candidate with an identical **non-Optional** sequence, keeping the longer shape — not cosmetic, since Optional-segment proliferation is otherwise a combinatorial blow-up nothing downstream ever unifies away.
+pub(super) fn push_remove_duplicates(out: &mut Vec<Word>, w: Word) {
+    // `web_time::Instant`, since std's `Instant` panics on wasm32-unknown-unknown, which this crate is built for.
+    let start = web_time::Instant::now();
+    let out_len = out.len();
+    push_keep_longer(out, w, |a, b| shape_duplicates(&a.shape, &b.shape));
+    dedup_profile::record(start.elapsed().as_nanos(), out_len);
+}
+
+/// The shared body of the three dedup passes: replace the first `dup`-matching candidate only when `w`'s shape is strictly longer, else append.
+pub(super) fn push_keep_longer(out: &mut Vec<Word>, w: Word, dup: impl Fn(&Word, &Word) -> bool) {
+    for existing in out.iter_mut() {
+        if !pg_fst::work::consume() {
+            return;
+        }
+        if dup(&w, existing) {
+            if w.shape.len() > existing.shape.len() {
+                *existing = w;
+            }
+            return;
+        }
+    }
+    out.push(w);
+}
+
+// Measures `push_remove_duplicates`'s own cost separately from pg-fst's `Transduce` dedup, since both are linear scans that can explode on Optional-flooded shapes and only a split measurement says which dominates.
+pub mod dedup_profile {
+    use std::cell::Cell;
+
+    thread_local! {
+        static CALLS: Cell<u64> = const { Cell::new(0) };
+        static NANOS: Cell<u128> = const { Cell::new(0) };
+        static MAX_OUT_LEN: Cell<usize> = const { Cell::new(0) };
+        static TOTAL_OUT_LEN: Cell<u64> = const { Cell::new(0) };
+    }
+
+    pub(super) fn record(elapsed_nanos: u128, out_len_before: usize) {
+        CALLS.with(|c| c.set(c.get() + 1));
+        NANOS.with(|c| c.set(c.get() + elapsed_nanos));
+        MAX_OUT_LEN.with(|c| c.set(c.get().max(out_len_before)));
+        TOTAL_OUT_LEN.with(|c| c.set(c.get() + out_len_before as u64));
+    }
+
+    /// (calls, total_ns, max_out_len_seen, total_out_len_seen) -- snapshot only, never reset.
+    pub fn snapshot() -> (u64, u128, usize, u64) {
+        (
+            CALLS.with(|c| c.get()),
+            NANOS.with(|c| c.get()),
+            MAX_OUT_LEN.with(|c| c.get()),
+            TOTAL_OUT_LEN.with(|c| c.get()),
+        )
+    }
+
+    /// Clear profiling counters on this thread before measuring another word.
+    pub fn reset() {
+        CALLS.with(|c| c.set(0));
+        NANOS.with(|c| c.set(0));
+        MAX_OUT_LEN.with(|c| c.set(0));
+        TOTAL_OUT_LEN.with(|c| c.set(0));
+    }
+}
+
+/// C# `Duplicates`: two shapes duplicate each other iff their **non-Optional** nodes carry an identical feature structure (lanes AND `StrRep`, load-bearing since it is a boundary's only identity); this port is deliberately finer than C# here, so err toward finer, never coarser, if you touch it.
+pub(super) fn shape_duplicates(a: &Shape, b: &Shape) -> bool {
+    let idx = |s: &Shape| -> Vec<usize> {
+        (0..s.len())
+            .filter(|&i| !s.flags(i).is_optional())
+            .collect()
+    };
+    let ia = idx(a);
+    let ib = idx(b);
+    ia.len() == ib.len()
+        && ia.iter().zip(&ib).all(|(&x, &y)| {
+            a.node_lanes(x) == b.node_lanes(y)
+                && effective_cd_sets_eq(a.node_cd_set(x), b.node_cd_set(y))
+        })
+}
+
+/// Set-equality over `EffectiveCdSet` — `shape_duplicates`'s `StrRep` dimension; `Unrestricted` equals only `Unrestricted`, since a node with `StrRep` and one without are different feature structures.
+fn effective_cd_sets_eq(a: EffectiveCdSet, b: EffectiveCdSet) -> bool {
+    match (a, b) {
+        (EffectiveCdSet::Singleton(x), EffectiveCdSet::Singleton(y)) => x == y,
+        (EffectiveCdSet::Unrestricted, EffectiveCdSet::Unrestricted) => true,
+        (EffectiveCdSet::Members(x), EffectiveCdSet::Members(y)) => x == y,
+        (EffectiveCdSet::Singleton(x), EffectiveCdSet::Members(m))
+        | (EffectiveCdSet::Members(m), EffectiveCdSet::Singleton(x)) => {
+            m.count() == 1 && m.contains(x)
+        }
+        _ => false,
+    }
+}
+
+// Compounding — synthesis.
+
+/// One allomorph's precompiled matchers. Root allomorphs never populate these — only an
+/// `AffixAllomorphDef` has an LHS and RHS to compile.
+pub(crate) struct AllomorphLhsCache {
+    pub(crate) synth_lhs: Option<(Fst, Vec<String>)>,
+    pub(crate) ana_lhs: Option<(Fst, AnalysisLhs)>,
+}
+
+/// Build the LHS/RHS half of one affix allomorph's cache entry; the caller pairs it with the
+/// environment-gate half. `table` must be the allomorph's own owning table — compiling against a
+/// `TableId(0)` default here leaves the allomorph's pattern table-blind even when the environment
+/// half is correct.
+pub(crate) fn build_allomorph_lhs_cache(
+    g: &Grammar,
+    table: TableId,
+    allo: &AffixAllomorphDef,
+) -> AllomorphLhsCache {
+    AllomorphLhsCache {
+        synth_lhs: compile_parts(g, table, &allo.lhs, "p", true).ok(),
+        ana_lhs: build_ana_affix_lhs(g, table, allo).ok(),
+    }
+}

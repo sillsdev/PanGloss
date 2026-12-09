@@ -3,7 +3,7 @@
 use pg_featstruct::flat_unifiable;
 use pg_fst::{CompileNode, Segment};
 
-use super::AnalysisLhs;
+use super::analysis_affix::AnalysisLhs;
 
 /// The constraint every match must meet at the first (last) pattern position, or `None` when the edge can match empty or branch.
 fn edge_constraint(nodes: &[CompileNode], first: bool) -> Option<&[u64]> {

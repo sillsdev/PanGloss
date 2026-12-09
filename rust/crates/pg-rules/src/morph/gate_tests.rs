@@ -1,9 +1,38 @@
 //! Telemetry-only regressions; these synthetic probes assert observed checks, not C# parse results.
 
+use super::analysis_compound::build_ana_compound_lhs;
+use super::analysis_non_head::non_head_is_left_edge_copy;
+use super::analysis_syntactic::ana_syn_fs;
 use super::*;
 use crate::cache::RuleCache;
+use crate::stats::MRuleStatsCtx;
 use crate::stats::{Direction as StatsDirection, GateFeature, StatsCollector};
-use crate::trace::{TraceSink, TreeTraceSink};
+use crate::stratum::FinalTemplateSynthesisPolicy;
+use crate::trace::TraceSink;
+use crate::trace::TreeTraceSink;
+use crate::word::Word;
+use pg_grammar_model::model::{
+    CompoundingRuleDef, CompoundingSubruleDef, Grammar, MRuleId, MorphRuleDef, OutputAction,
+    PartRef, Pattern, PatternNode, SimpleContext, StratumId, TableId,
+};
+use pg_shape::ShapeBuilder;
+
+/// Synthesis with a `--stats` context, the default policy and the rule's own invocation role.
+fn synthesize_with_stats_ctx(
+    g: &Grammar,
+    word: &Word,
+    rule: &MorphRuleDef,
+    mstats: Option<MRuleStatsCtx>,
+) -> Vec<Word> {
+    synthesize_stats_with_policy_and_role(
+        g,
+        word,
+        rule,
+        mstats,
+        FinalTemplateSynthesisPolicy::default(),
+        legacy_invocation_role(rule),
+    )
+}
 
 const REAL_XML: &str = r#"<HermitCrabInput><Language><Name>PruneCounterFixture</Name>
   <HeadFeatures><SymbolicFeature id="tense"><Name>Tense</Name><Symbols><Symbol id="past">Past</Symbol><Symbol id="present">Present</Symbol></Symbols></SymbolicFeature></HeadFeatures><PartsOfSpeech><PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech></PartsOfSpeech>
@@ -228,7 +257,7 @@ fn forward_and_inverse_comparisons_are_not_aggregated_as_one_predicate() {
         id: MRuleId(0),
         direction: StatsDirection::Synthesis,
     });
-    synthesize_stats(&g, &word, &g.mrules[0], ctx);
+    synthesize_with_stats_ctx(&g, &word, &g.mrules[0], ctx);
     let rows = stats.gate_rows();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows.iter().map(|r| r.passed).sum::<u64>(), 1);
@@ -251,7 +280,7 @@ fn realizational_unification_and_subsumption_remain_distinct() {
         id: MRuleId(0),
         direction: StatsDirection::Synthesis,
     });
-    synthesize_stats(&g, &word, &g.mrules[0], ctx);
+    synthesize_with_stats_ctx(&g, &word, &g.mrules[0], ctx);
     let rows = stats.gate_rows();
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|row| (row.passed, row.blocked) == (1, 0)));

@@ -34,7 +34,7 @@ pub use self::cover::{hosting_templates, target_unreachable, unfillable_required
 pub(crate) use self::embed::SlotWalk;
 use self::embed::{all_present, embeds, AllomorphSummary, UNBOUNDED};
 use crate::cache::{owning_table_for_morpheme, RuleCache};
-use crate::morph::{build_analysis_lhs_for, InsertedMaterial};
+use crate::morph::analysis_affix::{build_analysis_lhs_for, InsertedMaterial};
 
 /// How the analysis template walk uses the look-ahead (C# `RequiredSlotLookaheadMode`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

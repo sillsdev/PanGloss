@@ -922,8 +922,8 @@ mod output_pattern_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pg_grammar::chardef::CharDefKind;
-    use pg_grammar::model::SkippedPhonRule;
+    use pg_grammar::{chardef::CharDefKind, model::SkippedPhonRule};
+    use pg_rules::rewrite::synthesis::synthesize as rewrite_synthesize;
 
     const FWDATA: &str =
         include_str!("../../../../../docs/divergences/evidence/071/kat-fixture-with-k.fwdata");
@@ -1248,7 +1248,7 @@ mod tests {
                                 .expect("the parts segmented");
                                 let Ok(outputs) =
                                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                        pg_rules::rewrite::synthesize(g, rule, &input)
+                                        rewrite_synthesize(g, rule, &input)
                                     }))
                                 else {
                                     continue;
@@ -1438,7 +1438,7 @@ mod tests {
                                     };
                                     let Ok(outputs) =
                                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                                            || pg_rules::rewrite::synthesize(&g, rule, &input),
+                                            || rewrite_synthesize(&g, rule, &input),
                                         ))
                                     else {
                                         continue;
@@ -1461,7 +1461,7 @@ mod tests {
                                         }
                                         if let Ok(other) =
                                             std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                                                || pg_rules::rewrite::synthesize(&g, sim, &input),
+                                                || rewrite_synthesize(&g, sim, &input),
                                             ))
                                         {
                                             *tally

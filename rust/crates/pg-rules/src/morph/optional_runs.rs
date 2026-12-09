@@ -6,7 +6,7 @@ use pg_fst::{Fst, Segment};
 use pg_grammar_model::model::{AffixAllomorphDef, Grammar, TableId};
 use pg_shape::{EffectiveCdSet, Shape};
 
-use super::AnalysisLhs;
+use super::analysis_affix::AnalysisLhs;
 use crate::required_slots::min_segments;
 
 /// The arguments of `Transduce::interchangeable_runs` for one shape and allomorph.

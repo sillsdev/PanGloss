@@ -129,8 +129,8 @@ fn defaults_reject_unspecified_rewrite_environment() {
             None,
         ),
     );
-    assert!(pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "at")).is_empty());
-    assert!(!pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "dt")).is_empty());
+    assert!(pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "at")).is_empty());
+    assert!(!pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "dt")).is_empty());
 }
 
 #[test]
@@ -142,8 +142,8 @@ fn defaults_reject_unspecified_narrow_synthesis_target() {
     );
     for mode in [RewriteMode::Iterative, RewriteMode::Simultaneous] {
         r.mode = mode;
-        assert!(pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "a")).is_empty());
-        assert!(!pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "d")).is_empty());
+        assert!(pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "a")).is_empty());
+        assert!(!pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "d")).is_empty());
     }
 }
 
@@ -156,9 +156,9 @@ fn defaults_reject_unspecified_epenthesis_analysis_target() {
     );
     for mode in [RewriteMode::Iterative, RewriteMode::Simultaneous] {
         r.mode = mode;
-        let out = pg_rules::rewrite::analyze(&g, &r, &seg(&g, "a"), None);
+        let out = pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "a"), None);
         assert!(out.is_empty());
-        let out = pg_rules::rewrite::analyze(&g, &r, &seg(&g, "d"), None);
+        let out = pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "d"), None);
         assert!(out.iter().any(|shape| interior(shape)[0].3));
     }
 }
@@ -175,9 +175,9 @@ fn defaults_reject_unspecified_narrow_analysis_target() {
         },
         subrule(pat_ctx(nat_class(&g, "nc_voi")), None, None),
     );
-    let out = pg_rules::rewrite::analyze(&g, &r, &seg(&g, "a"), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "a"), None);
     assert!(out.is_empty());
-    let out = pg_rules::rewrite::analyze(&g, &r, &seg(&g, "d"), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "d"), None);
     assert!(out.iter().any(|shape| interior(shape).len() > 1));
 }
 
@@ -194,10 +194,10 @@ fn defaults_apply_when_target_binds_an_alpha_variable() {
             Some(Pattern { nodes: vec![var()] }),
         ),
     );
-    assert!(pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "ad")).is_empty());
-    assert!(!pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "at")).is_empty());
-    assert!(pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "da")).is_empty());
-    assert!(!pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "dd")).is_empty());
+    assert!(pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "ad")).is_empty());
+    assert!(!pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "at")).is_empty());
+    assert!(pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "da")).is_empty());
+    assert!(!pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "dd")).is_empty());
 }
 
 #[test]
@@ -214,9 +214,9 @@ fn defaults_apply_to_quantified_right_environment_in_analysis() {
         pat_char(char_def(&g, "char_t")),
         subrule(Pattern::default(), None, Some(env)),
     );
-    let out = pg_rules::rewrite::analyze(&g, &r, &seg(&g, "a"), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "a"), None);
     assert!(out.is_empty());
-    let out = pg_rules::rewrite::analyze(&g, &r, &seg(&g, "d"), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "d"), None);
     assert!(out.iter().any(|shape| interior(shape).len() > 1));
 }
 
@@ -236,17 +236,22 @@ fn defaults_allow_matching_the_declared_default_and_absent_default() {
         pat_ctx(nat_class(&with_default, "nc_voi")),
         subrule(Pattern::default(), None, None),
     );
-    assert!(!pg_rules::rewrite::synthesize(&with_default, &r, &seg(&with_default, "a")).is_empty());
+    assert!(
+        !pg_rules::rewrite::synthesis::synthesize(&with_default, &r, &seg(&with_default, "a"))
+            .is_empty()
+    );
     let without_default = pg_grammar::load(&xml).unwrap();
     let r = rule(
         pat_ctx(nat_class(&without_default, "nc_voi")),
         subrule(Pattern::default(), None, None),
     );
     // Divergence 129 (partial-feature grammars): a pinned feature the node lacks, with no default, still matches (unification); hc.dll's synthesis subsumption would fail it.
-    assert!(
-        !pg_rules::rewrite::synthesize(&without_default, &r, &seg(&without_default, "a"))
-            .is_empty()
-    );
+    assert!(!pg_rules::rewrite::synthesis::synthesize(
+        &without_default,
+        &r,
+        &seg(&without_default, "a")
+    )
+    .is_empty());
 }
 
 /// `default_probe_grammar` with `a` authoring `voi` as the full set {+,-} instead of omitting it, a present value C# `UseDefaults` leaves alone; C# verdicts are in docs/research/rewrite-explicit-full-set-csharp-probe.md.
@@ -285,10 +290,16 @@ fn explicit_full_set_unifies_with_environment_and_target_pins_that_an_absent_def
             ),
         )
     };
+    assert!(pg_rules::rewrite::synthesis::synthesize(
+        &absent,
+        &env_rule(&absent),
+        &seg(&absent, "at")
+    )
+    .is_empty());
     assert!(
-        pg_rules::rewrite::synthesize(&absent, &env_rule(&absent), &seg(&absent, "at")).is_empty()
+        !pg_rules::rewrite::synthesis::synthesize(&full, &env_rule(&full), &seg(&full, "at"))
+            .is_empty()
     );
-    assert!(!pg_rules::rewrite::synthesize(&full, &env_rule(&full), &seg(&full, "at")).is_empty());
     // Target unification: delete a voi=+ segment, both modes.
     for mode in [RewriteMode::Iterative, RewriteMode::Simultaneous] {
         let target_rule = |g: &Grammar| {
@@ -299,13 +310,18 @@ fn explicit_full_set_unifies_with_environment_and_target_pins_that_an_absent_def
             r.mode = mode;
             r
         };
-        assert!(
-            pg_rules::rewrite::synthesize(&absent, &target_rule(&absent), &seg(&absent, "a"))
-                .is_empty()
-        );
-        assert!(
-            !pg_rules::rewrite::synthesize(&full, &target_rule(&full), &seg(&full, "a")).is_empty()
-        );
+        assert!(pg_rules::rewrite::synthesis::synthesize(
+            &absent,
+            &target_rule(&absent),
+            &seg(&absent, "a")
+        )
+        .is_empty());
+        assert!(!pg_rules::rewrite::synthesis::synthesize(
+            &full,
+            &target_rule(&full),
+            &seg(&full, "a")
+        )
+        .is_empty());
     }
     // Analysis target unification: an epenthesised voi=+ node.
     let ana_rule = |g: &Grammar| {
@@ -314,12 +330,16 @@ fn explicit_full_set_unifies_with_environment_and_target_pins_that_an_absent_def
             subrule(pat_ctx(nat_class(g, "nc_voi")), None, None),
         )
     };
+    assert!(pg_rules::rewrite::analysis::analyze(
+        &absent,
+        &ana_rule(&absent),
+        &seg(&absent, "a"),
+        None
+    )
+    .is_empty());
     assert!(
-        pg_rules::rewrite::analyze(&absent, &ana_rule(&absent), &seg(&absent, "a"), None)
+        !pg_rules::rewrite::analysis::analyze(&full, &ana_rule(&full), &seg(&full, "a"), None)
             .is_empty()
-    );
-    assert!(
-        !pg_rules::rewrite::analyze(&full, &ana_rule(&full), &seg(&full, "a"), None).is_empty()
     );
 }
 
@@ -340,14 +360,26 @@ fn explicit_full_set_keeps_its_whole_set_when_binding_an_alpha_variable() {
         )
     };
     // Absent `a` binds the default -, which disagrees with + on d; explicit {+,-} binds the whole set, which agrees with both.
+    assert!(pg_rules::rewrite::synthesis::synthesize(
+        &absent,
+        &rule_for(&absent),
+        &seg(&absent, "ad")
+    )
+    .is_empty());
+    assert!(!pg_rules::rewrite::synthesis::synthesize(
+        &absent,
+        &rule_for(&absent),
+        &seg(&absent, "at")
+    )
+    .is_empty());
     assert!(
-        pg_rules::rewrite::synthesize(&absent, &rule_for(&absent), &seg(&absent, "ad")).is_empty()
+        !pg_rules::rewrite::synthesis::synthesize(&full, &rule_for(&full), &seg(&full, "ad"))
+            .is_empty()
     );
     assert!(
-        !pg_rules::rewrite::synthesize(&absent, &rule_for(&absent), &seg(&absent, "at")).is_empty()
+        !pg_rules::rewrite::synthesis::synthesize(&full, &rule_for(&full), &seg(&full, "at"))
+            .is_empty()
     );
-    assert!(!pg_rules::rewrite::synthesize(&full, &rule_for(&full), &seg(&full, "ad")).is_empty());
-    assert!(!pg_rules::rewrite::synthesize(&full, &rule_for(&full), &seg(&full, "at")).is_empty());
 }
 
 /// Pins current behaviour (GH#85): a rule re-derives `explicit_full` from `char_def`, so a featured rewrite's node reads as absent to the next rule; C# keeps it present; docs/research/rewrite-explicit-full-set-csharp-probe.md.
@@ -365,10 +397,10 @@ fn explicit_full_set_is_dropped_between_rules_once_a_featured_rewrite_cleared_th
         subrule(Pattern::default(), None, None),
     );
     let input = seg(&full, "a");
-    assert!(!pg_rules::rewrite::synthesize(&full, &reads_default, &input).is_empty());
-    let after = pg_rules::rewrite::synthesize(&full, &featured, &input);
+    assert!(!pg_rules::rewrite::synthesis::synthesize(&full, &reads_default, &input).is_empty());
+    let after = pg_rules::rewrite::synthesis::synthesize(&full, &featured, &input);
     assert_eq!(after.len(), 1);
-    assert!(pg_rules::rewrite::synthesize(&full, &reads_default, &after[0]).is_empty());
+    assert!(pg_rules::rewrite::synthesis::synthesize(&full, &reads_default, &after[0]).is_empty());
 }
 
 // Feature-change: t -> [+voice] / V _ V (C# FeatureSynthesisRewriteSubruleSpec.ApplyRhs / FeatureAnalysisRewriteRuleSpec.Unapply)
@@ -389,7 +421,7 @@ fn feature_change_synthesis_voices_t_between_vowels() {
     let g = load_probe_grammar();
     let r = voicing_rule(&g);
     // "ata": the medial t is voiced to d's lanes; char_def resets to NO_CHAR_DEF since a feature-changed node's literal identity is no longer authoritative, matching C#'s GetMatchingStrReps re-deriving from FeatureStruct rather than trusting a stale identity.
-    let out = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "ata"));
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "ata"));
     assert_eq!(out.len(), 1, "rule applied");
     let got = interior(&out[0]);
     assert_eq!(got.len(), 3);
@@ -417,7 +449,7 @@ fn feature_change_synthesis_iterates_over_all_targets() {
     let g = load_probe_grammar();
     let r = voicing_rule(&g);
     // "atata": both medial t's are between vowels -> both voiced (iterative application).
-    let out = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "atata"));
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "atata"));
     let got = interior(&out[0]);
     let lanes: Vec<Vec<u64>> = got
         .iter()
@@ -440,7 +472,7 @@ fn feature_change_synthesis_needs_both_environments() {
     let g = load_probe_grammar();
     let r = voicing_rule(&g);
     // "at": t has a left vowel but no right vowel -> right env fails -> rule does not apply.
-    let out = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "at"));
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "at"));
     assert!(out.is_empty(), "no right-hand vowel: rule must not fire");
 }
 
@@ -449,7 +481,7 @@ fn feature_change_analysis_underspecifies_voice() {
     let g = load_probe_grammar();
     let r = voicing_rule(&g);
     // Analyze "ada": Unapply underspecifies the changed voice feature to the full mask (0b11) so lexical lookup can match either t or d.
-    let out = pg_rules::rewrite::analyze(&g, &r, &seg(&g, "ada"), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "ada"), None);
     assert_eq!(out.len(), 1, "unapplied");
     let got = interior(&out[0]);
     assert_eq!(
@@ -464,8 +496,10 @@ fn feature_change_round_trip_recovers_superset() {
     let g = load_probe_grammar();
     let r = voicing_rule(&g);
     let orig = seg(&g, "ata");
-    let synth = pg_rules::rewrite::synthesize(&g, &r, &orig).pop().unwrap();
-    let ana = pg_rules::rewrite::analyze(&g, &r, &synth, None)
+    let synth = pg_rules::rewrite::synthesis::synthesize(&g, &r, &orig)
+        .pop()
+        .unwrap();
+    let ana = pg_rules::rewrite::analysis::analyze(&g, &r, &synth, None)
         .pop()
         .unwrap();
     // The analyzed medial node must unify with the original t (superset containment).
@@ -492,7 +526,7 @@ fn feature_change_analysis_reversal_excludes_the_third_symbol() {
     let g = common::load_anti_fs_grammar();
     let r = place_rule(&g);
     // Analyze "k": reversal sets place to {lab, vel} (L ∪ R), never the full-unconstrained {lab, cor, vel} — "cor" was never a possible value on either side and must stay excluded.
-    let out = pg_rules::rewrite::analyze(&g, &r, &seg(&g, "k"), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "k"), None);
     assert_eq!(out.len(), 1, "unapplied");
     let place = feat(&g, "feat_place").0 as usize;
     let lab = 0b001u64;
@@ -529,7 +563,7 @@ fn deletion_synthesis_removes_t_between_vowels() {
     let g = load_probe_grammar();
     let r = deletion_rule(&g);
     // "ata" -> "aa": the medial t (RHS empty) is deleted.
-    let out = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "ata"));
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "ata"));
     let got = interior(&out[0]);
     assert_eq!(got.len(), 2, "t deleted");
     assert_eq!(
@@ -548,7 +582,7 @@ fn deletion_analysis_reinserts_optional_t() {
     let g = load_probe_grammar();
     let r = deletion_rule(&g);
     // Analyze "aa": NarrowAnalysis re-inserts the deleted t as OPTIONAL, so lexical lookup can recover both "aa" and "ata".
-    let out = pg_rules::rewrite::analyze(&g, &r, &seg(&g, "aa"), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "aa"), None);
     let got = interior(&out[0]);
     assert_eq!(got.len(), 3, "optional t re-inserted");
     assert_eq!(
@@ -564,10 +598,10 @@ fn deletion_analysis_reinserts_optional_t() {
 fn deletion_round_trip_recovers_original() {
     let g = load_probe_grammar();
     let r = deletion_rule(&g);
-    let synth = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "ata"))
+    let synth = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "ata"))
         .pop()
         .unwrap(); // "aa"
-    let ana = pg_rules::rewrite::analyze(&g, &r, &synth, None)
+    let ana = pg_rules::rewrite::analysis::analyze(&g, &r, &synth, None)
         .pop()
         .unwrap(); // "a(t)a"
                    // Taking the optional t recovers the original interior a t a.
@@ -600,7 +634,7 @@ fn word_initial_deletion_synthesis_removes_leading_t() {
     let g = load_probe_grammar();
     let r = word_initial_deletion_rule(&g);
     // "ta" -> "a": the word-initial t (before the vowel a) is deleted.
-    let out = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "ta"));
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "ta"));
     assert_eq!(out.len(), 1, "rule applied");
     let got = interior(&out[0]);
     assert_eq!(got.len(), 1, "t deleted");
@@ -615,7 +649,7 @@ fn word_initial_deletion_analysis_reinserts_optional_t_at_word_start() {
     let g = load_probe_grammar();
     let r = word_initial_deletion_rule(&g);
     // Analyze "a": ana_narrow treats the shape's own left-anchor node as a legitimate deletion-unapply site, matching C#'s RewriteRuleSpec.MatchSubrule _isTargetEmpty branch.
-    let out = pg_rules::rewrite::analyze(&g, &r, &seg(&g, "a"), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "a"), None);
     assert_eq!(out.len(), 1, "unapplied");
     let got = interior(&out[0]);
     assert_eq!(got.len(), 2, "optional t re-inserted before the vowel");
@@ -636,10 +670,10 @@ fn word_initial_deletion_analysis_reinserts_optional_t_at_word_start() {
 fn word_initial_deletion_round_trip_recovers_original() {
     let g = load_probe_grammar();
     let r = word_initial_deletion_rule(&g);
-    let synth = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "ta"))
+    let synth = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "ta"))
         .pop()
         .unwrap(); // "a"
-    let ana = pg_rules::rewrite::analyze(&g, &r, &synth, None)
+    let ana = pg_rules::rewrite::analysis::analyze(&g, &r, &synth, None)
         .pop()
         .unwrap(); // "(t)a"
     let got = interior(&ana);
@@ -674,7 +708,7 @@ fn narrow_synthesis_replacement_segment_is_not_optional() {
     let g = load_probe_grammar();
     let r = narrowing_rule(&g);
     // "atta" -> "ana": genuine narrowing (2 LHS nodes to 1 RHS node) via the RHS insertion path; the coalesced "n" must not be OPTIONAL, matching C#'s AddAfter/SetDirty split which never conflates the two flags.
-    let out = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "atta"));
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "atta"));
     assert_eq!(out.len(), 1, "rule applied");
     let got = interior(&out[0]);
     assert_eq!(got.len(), 3, "tt coalesced to a single n");
@@ -732,7 +766,7 @@ fn narrow_synthesis_resolves_rhs_alpha_variable_from_lhs() {
     let g = load_probe_grammar();
     let r = merge_with_alpha_voice_rule(&g);
     // "td" -> coalesces to one consonant whose voice comes from the captured first LHS node via alpha var 1, not the unresolved full-mask default nc_cons alone would leave it at.
-    let out = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "td"));
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "td"));
     assert_eq!(out.len(), 1, "rule applied");
     let got = interior(&out[0]);
     assert_eq!(got.len(), 1, "coalesced to a single consonant");
@@ -761,7 +795,7 @@ fn epenthesis_synthesis_inserts_t_between_vowels() {
     let g = load_probe_grammar();
     let r = epenthesis_rule(&g);
     // "aa" -> "ata": a t is inserted in the vowel-vowel gap.
-    let out = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "aa"));
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "aa"));
     let got = interior(&out[0]);
     assert_eq!(got.len(), 3, "one segment epenthesized");
     assert_eq!(
@@ -792,7 +826,7 @@ fn epenthesis_synthesis_word_initial_site() {
         ),
     );
     // "aa" -> "taa": fires only at the word-initial gap; elsewhere the left/right environments can't both hold, so there's no medial double-firing.
-    let out = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "aa"));
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "aa"));
     assert_eq!(out.len(), 1, "rule applied");
     let got = interior(&out[0]);
     assert_eq!(
@@ -813,7 +847,7 @@ fn epenthesis_analysis_marks_epenthetic_segment_optional() {
     let g = load_probe_grammar();
     let r = epenthesis_rule(&g);
     // Analyze "ata": the medial t is marked OPTIONAL (EpenthesisAnalysis.Unapply) rather than deleted.
-    let out = pg_rules::rewrite::analyze(&g, &r, &seg(&g, "ata"), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "ata"), None);
     let got = interior(&out[0]);
     assert_eq!(got.len(), 3);
     assert!(got[1].3, "epenthetic t marked OPTIONAL on unapply");
@@ -841,7 +875,7 @@ fn epenthesis_analysis_multi_node_target_matches_document_order() {
         ),
     );
     // "tda": the document-order substring t,d at (0,2) is marked optional; the final a is not.
-    let out = pg_rules::rewrite::analyze(&g, &r, &seg(&g, "tda"), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "tda"), None);
     assert_eq!(out.len(), 1, "unapply fired on the document-order match");
     let got = interior(&out[0]);
     assert_eq!(
@@ -850,7 +884,7 @@ fn epenthesis_analysis_multi_node_target_matches_document_order() {
         "t,d marked optional (document order), a untouched"
     );
     // "dta" contains only the REVERSED sequence d,t — C# would not match it, and neither may we.
-    let out = pg_rules::rewrite::analyze(&g, &r, &seg(&g, "dta"), None);
+    let out = pg_rules::rewrite::analysis::analyze(&g, &r, &seg(&g, "dta"), None);
     assert!(
         out.is_empty(),
         "reversed physical sequence must NOT match the analysis target"
@@ -861,10 +895,10 @@ fn epenthesis_analysis_multi_node_target_matches_document_order() {
 fn epenthesis_round_trip_recovers_superset() {
     let g = load_probe_grammar();
     let r = epenthesis_rule(&g);
-    let synth = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "aa"))
+    let synth = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "aa"))
         .pop()
         .unwrap(); // "ata"
-    let ana = pg_rules::rewrite::analyze(&g, &r, &synth, None)
+    let ana = pg_rules::rewrite::analysis::analyze(&g, &r, &synth, None)
         .pop()
         .unwrap(); // "a(t)a"
                    // Skipping the optional t recovers the original "aa".
@@ -920,7 +954,7 @@ fn feature_change_synthesis_rejects_an_over_wide_optional_skip_span() {
     // "tat" with the medial 'a' re-flagged OPTIONAL: pg_fst's Optional-skip mechanism (Transduce::advance) can skip a real Segment-kind Optional node exactly as it would a boundary, so the only span all_spans reports is the over-wide [0,3), with no width-correct "tt" span at all.
     let base = seg(&g, "tat");
     let input = mark_optional(&base, 1);
-    let out = pg_rules::rewrite::synthesize(&g, &r, &input);
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &input);
     // No width-correct "tt" span exists once 'a' is excluded, so the guard rejects the only (over-wide) candidate; the regression check is that this returns instead of panicking.
     assert!(
         out.is_empty(),
@@ -948,7 +982,7 @@ fn narrow_synthesis_rejects_an_over_wide_optional_skip_span() {
     // Same fixture as the feature rewrite sibling above; without the width guard, narrowing deletion would swallow the over-wide [0,3) span's extra node ('a') along with the two real targets.
     let base = seg(&g, "tat");
     let input = mark_optional(&base, 1);
-    let out = pg_rules::rewrite::synthesize(&g, &r, &input);
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &input);
     assert!(
         out.is_empty(),
         "no width-correct match exists; the over-wide span must be rejected, not applied"
@@ -975,7 +1009,7 @@ fn narrow_synthesis_pick_order_witness_leftmost_then_rightmost() {
     // tt -> n on "ttt": the raw FST reports two overlapping candidates sharing the middle node, (t0,t1) and (t1,t2), so which one an Iterative loop merges first determines which single t survives unmerged.
     let g = load_probe_grammar();
 
-    let ltr = pg_rules::rewrite::synthesize(
+    let ltr = pg_rules::rewrite::synthesis::synthesize(
         &g,
         &double_t_narrow_rule_dir(&g, Dir::LeftToRight),
         &seg(&g, "ttt"),
@@ -989,7 +1023,7 @@ fn narrow_synthesis_pick_order_witness_leftmost_then_rightmost() {
         "LtR merges the LEFTMOST pair (t0,t1) -> n t"
     );
 
-    let rtl = pg_rules::rewrite::synthesize(
+    let rtl = pg_rules::rewrite::synthesis::synthesize(
         &g,
         &double_t_narrow_rule_dir(&g, Dir::RightToLeft),
         &seg(&g, "ttt"),
@@ -1027,7 +1061,8 @@ fn narrow_synthesis_pick_order_with_environment_changes_final_result() {
     };
     let cds = |shape: &Shape| -> Vec<u32> { interior(shape).iter().map(|n| n.1).collect() };
 
-    let ltr = pg_rules::rewrite::synthesize(&g, &env_rule(Dir::LeftToRight), &seg(&g, "tttt"));
+    let ltr =
+        pg_rules::rewrite::synthesis::synthesize(&g, &env_rule(Dir::LeftToRight), &seg(&g, "tttt"));
     assert_eq!(ltr.len(), 1, "LtR: rule applied");
     assert_eq!(
         cds(&ltr[0]),
@@ -1039,7 +1074,8 @@ fn narrow_synthesis_pick_order_with_environment_changes_final_result() {
         "LtR merges the LEFTMOST env-satisfying pair (t0,t1) -> n t t"
     );
 
-    let rtl = pg_rules::rewrite::synthesize(&g, &env_rule(Dir::RightToLeft), &seg(&g, "tttt"));
+    let rtl =
+        pg_rules::rewrite::synthesis::synthesize(&g, &env_rule(Dir::RightToLeft), &seg(&g, "tttt"));
     assert_eq!(rtl.len(), 1, "RtL: rule applied");
     assert_eq!(
         cds(&rtl[0]),
@@ -1084,7 +1120,7 @@ fn feature_change_analysis_pick_order_depends_on_direction() {
     let g = load_probe_grammar();
     let unconstrained_voi = vec![0b01u64, 0b11, 0b01]; // cons+ (from d), voi now full-mask (t|d)
 
-    let out_ltr = pg_rules::rewrite::analyze(
+    let out_ltr = pg_rules::rewrite::analysis::analyze(
         &g,
         &double_t_feature_change_rule_dir(&g, Dir::LeftToRight),
         &seg(&g, "ddd"),
@@ -1109,7 +1145,7 @@ fn feature_change_analysis_pick_order_depends_on_direction() {
         "rightmost d unapplied (part of the rightmost pair)"
     );
 
-    let out_rtl = pg_rules::rewrite::analyze(
+    let out_rtl = pg_rules::rewrite::analysis::analyze(
         &g,
         &double_t_feature_change_rule_dir(&g, Dir::RightToLeft),
         &seg(&g, "ddd"),
@@ -1152,7 +1188,7 @@ fn feature_change_word_final_anchor_environment() {
         ),
     );
     // "at": t is word-final and preceded by a vowel -> voiced.
-    let out = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "at"));
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "at"));
     assert_eq!(out.len(), 1, "word-final t voiced");
     let got = interior(&out[0]);
     assert_eq!(
@@ -1161,7 +1197,7 @@ fn feature_change_word_final_anchor_environment() {
     );
 
     // "ata": the t is NOT word-final (an a follows) -> rule must not fire.
-    let out2 = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "ata"));
+    let out2 = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "ata"));
     assert!(
         out2.is_empty(),
         "medial t is not word-final: no application"
@@ -1191,7 +1227,7 @@ fn simultaneous_multi_subrule_disjunction_first_subrule_wins_at_overlapping_posi
     let g = load_probe_grammar();
     let r = disjunctive_simultaneous_rule(&g);
     // Both subrules match the first position; C# selects the first one.
-    let out = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "td"));
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "td"));
     assert_eq!(out.len(), 1, "rule applied");
     let got = interior(&out[0]);
     assert_eq!(
@@ -1237,7 +1273,7 @@ fn simultaneous_narrow_synthesis_merges_two_non_overlapping_sites_in_one_pass() 
     let g = load_probe_grammar();
     let r = simultaneous_narrowing_rule(&g);
     // Both non-overlapping targets are selected before either is changed.
-    let out = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "attatta"));
+    let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "attatta"));
     assert_eq!(out.len(), 1, "rule applied");
     let got = interior(&out[0]);
     assert_eq!(
@@ -1289,7 +1325,7 @@ fn traced_synthesis_pattern_fallback_when_nothing_matches() {
     let sink = TreeTraceSink::new();
     let root = sink.generate_words();
     // "aaa": no "t" anywhere, so subrule 0's LHS never matches — the generic Pattern fallback, since this rule declares no MPR/POS restriction.
-    let out = pg_rules::rewrite::synthesize_with_mpr_traced(
+    let out = pg_rules::rewrite::synthesis::synthesize_with_mpr_traced(
         &g,
         PRuleId(0),
         &r,
@@ -1318,7 +1354,7 @@ fn traced_synthesis_applied_carries_no_reason_and_the_rewritten_output() {
     let r = voicing_rule(&g);
     let sink = TreeTraceSink::new();
     let root = sink.generate_words();
-    let out = pg_rules::rewrite::synthesize_with_mpr_traced(
+    let out = pg_rules::rewrite::synthesis::synthesize_with_mpr_traced(
         &g,
         PRuleId(0),
         &r,
@@ -1363,7 +1399,7 @@ fn traced_synthesis_required_mpr_gate_reports_reason_before_the_pattern_is_tried
     let root = sink.generate_words();
     let budget = pg_fst::work::WorkBudget::new(usize::MAX);
     let guard = budget.enter();
-    let out = pg_rules::rewrite::synthesize_with_mpr_traced(
+    let out = pg_rules::rewrite::synthesis::synthesize_with_mpr_traced(
         &g,
         PRuleId(1),
         &r,
@@ -1400,7 +1436,7 @@ fn traced_synthesis_retains_indices_when_an_earlier_subrule_is_gated() {
     );
     let sink = TreeTraceSink::new();
     let root = sink.generate_words();
-    let out = pg_rules::rewrite::synthesize_with_mpr_traced(
+    let out = pg_rules::rewrite::synthesis::synthesize_with_mpr_traced(
         &g,
         PRuleId(0),
         &r,
@@ -1448,7 +1484,7 @@ fn traced_synthesis_excluded_mpr_gate_reports_reason() {
     let root = sink.generate_words();
     let mut have = MprSet::EMPTY;
     have.insert(MprId(0)); // the synthesizing word HAS the excluded feature
-    let out = pg_rules::rewrite::synthesize_with_mpr_traced(
+    let out = pg_rules::rewrite::synthesis::synthesize_with_mpr_traced(
         &g,
         PRuleId(2),
         &r,
@@ -1487,7 +1523,7 @@ fn traced_synthesis_multi_subrule_readout_reports_failure_then_applied_in_order(
     );
     let sink = TreeTraceSink::new();
     let root = sink.generate_words();
-    let out = pg_rules::rewrite::synthesize_with_mpr_traced(
+    let out = pg_rules::rewrite::synthesis::synthesize_with_mpr_traced(
         &g,
         PRuleId(3),
         &r,
@@ -1524,7 +1560,7 @@ fn traced_analysis_reports_unapplied_and_not_unapplied() {
     // "aa": the deleted t round-trips (analysis re-inserts it optionally) — Unapplied.
     let sink = TreeTraceSink::new();
     let root = sink.generate_words();
-    let out = pg_rules::rewrite::analyze_traced(
+    let out = pg_rules::rewrite::analysis::analyze_traced(
         &g,
         PRuleId(4),
         &r,
@@ -1548,7 +1584,7 @@ fn traced_analysis_reports_unapplied_and_not_unapplied() {
     // "at": no vowel-t-vowel deletion site exists at all -- NotUnapplied.
     let sink2 = TreeTraceSink::new();
     let root2 = sink2.generate_words();
-    let out2 = pg_rules::rewrite::analyze_traced(
+    let out2 = pg_rules::rewrite::analysis::analyze_traced(
         &g,
         PRuleId(4),
         &r,
@@ -1578,7 +1614,7 @@ fn traced_analysis_cached_matches_uncached() {
 
     let sink = TreeTraceSink::new();
     let root = sink.generate_words();
-    let out = pg_rules::rewrite::analyze_cached_traced(
+    let out = pg_rules::rewrite::analysis::analyze_cached_traced(
         &g,
         PRuleId(0),
         &r,
@@ -1613,7 +1649,7 @@ fn quantifier_as_whole_lhs_ignores_its_own_multiplicity_but_never_crashes_or_mis
 
     // One, two, and three a's: every single a is independently rewritten to t — the quantifier's 1..2 bound is never enforced as a group.
     for (word, want_len) in [("a", 1), ("aa", 2), ("aaa", 3)] {
-        let out = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, word));
+        let out = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, word));
         assert_eq!(
             out.len(),
             1,
@@ -1656,7 +1692,7 @@ fn epenthesis_natural_class_rhs_round_trips_with_environment() {
         let r = ctx_epenthesis_rule(&g, dir);
 
         // "at" -> "ant": obligatory insertion of the nc_n-class segment between the vowel and t.
-        let synth = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "at"));
+        let synth = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "at"));
         assert_eq!(synth.len(), 1, "{dir:?}: epenthesis must fire (env holds)");
         let got = interior(&synth[0]);
         assert_eq!(got.len(), 3, "{dir:?}: one segment epenthesized");
@@ -1687,7 +1723,7 @@ fn epenthesis_natural_class_rhs_round_trips_with_environment() {
         );
 
         // Analysis must recover the pre-insertion form: the medial inserted segment is marked OPTIONAL (never deleted), flanking a/t untouched, round-tripping correctly in both directions.
-        let ana = pg_rules::rewrite::analyze(&g, &r, &synth[0], None);
+        let ana = pg_rules::rewrite::analysis::analyze(&g, &r, &synth[0], None);
         assert_eq!(
             ana.len(),
             1,
@@ -1725,7 +1761,7 @@ fn mixed_subrules_feed_at_the_next_site_but_simultaneous_reads_the_original() {
         (RewriteMode::Simultaneous, "taaaa"),
     ] {
         let r = rule_multi(pat_char(t), rules(), mode);
-        let actual = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "ttt"));
+        let actual = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "ttt"));
         assert_eq!(actual.len(), 1);
         let lanes = |s: &Shape| {
             interior(s)
@@ -1751,7 +1787,7 @@ fn multiple_epenthesis_subrules_select_by_site() {
     };
     for mode in [RewriteMode::Iterative, RewriteMode::Simultaneous] {
         let r = rule_multi(Pattern::default(), rules(), mode);
-        let actual = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "aata"));
+        let actual = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "aata"));
         assert_eq!(actual.len(), 1);
         let lanes = |s: &Shape| {
             interior(s)
@@ -1776,7 +1812,7 @@ fn multiple_epenthesis_subrules_select_by_site() {
             mode,
         );
         r.dir = dir;
-        let actual = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "aa"));
+        let actual = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "aa"));
         assert_eq!(actual.len(), 1);
         let lanes = |s: &Shape| {
             interior(s)
@@ -1804,7 +1840,7 @@ fn simultaneous_overlapping_narrow_matches_keep_original_node_references() {
         vec![subrule(pat_char(a), None, None)],
         RewriteMode::Simultaneous,
     );
-    let actual = pg_rules::rewrite::synthesize(&g, &r, &seg(&g, "ttt"));
+    let actual = pg_rules::rewrite::synthesis::synthesize(&g, &r, &seg(&g, "ttt"));
     assert_eq!(actual.len(), 1);
     let got = interior(&actual[0]);
     assert_eq!(got.len(), 1);
@@ -1826,7 +1862,7 @@ fn expansion_cascade_preserves_symbolic_captured_output() {
         let pg_grammar_model::model::PhonRuleDef::Rewrite(rule) = def else {
             panic!("rewrite")
         };
-        let results = pg_rules::rewrite::analyze(&grammar, rule, &shape, None);
+        let results = pg_rules::rewrite::analysis::analyze(&grammar, rule, &shape, None);
         shape = results.into_iter().next().expect("rule applies");
     }
     assert_eq!(shape.len(), 12, "C# retains ten segments and two anchors");
@@ -1861,7 +1897,7 @@ fn t_optional_d_shape(g: &Grammar, with_boundary: bool) -> Shape {
 
 fn reinserted_a_count(g: &Grammar, prune: bool, with_boundary: bool) -> usize {
     let a = char_def(g, "char_a").0;
-    let out = pg_rules::rewrite::analyze_with(
+    let out = pg_rules::rewrite::analysis::analyze_with(
         g,
         &after_t_deletion_rule(g),
         &t_optional_d_shape(g, with_boundary),

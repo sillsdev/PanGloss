@@ -390,7 +390,7 @@ impl<'g> PatternBridge<'g> {
     }
 
     /// Opt in to the allomorph `StrRep` identity lane (see the field doc). Callers must feed the
-    /// resulting FSTs inputs built with the same lane (`crate::morph::segs_of`).
+    /// resulting FSTs inputs built with the same lane (`crate::morph::transfer::segs_of`).
     pub fn id_lane(mut self, on: bool) -> Self {
         self.id_lane = on;
         self
