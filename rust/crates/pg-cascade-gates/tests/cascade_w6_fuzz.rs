@@ -344,7 +344,7 @@ fn a_tight_foma_budget_refuses_the_build_by_naming_the_rule_and_never_returns_fe
     assert!(built > 0, "no grammar built");
 }
 
-/// A grammar whose alphabet has blown up (2,335 rows, 16 attested; the build takes 17 s and 566 MB uncapped) is refused by the per-operation caps within seconds, with the rule, the cause and the alphabet in the detail.
+/// A grammar whose alphabet has blown up (2,335 rows, 16 attested; the build takes 17 s and 566 MB uncapped) is refused by the per-operation caps before the net grows past a few million arcs, with the rule, the cause and the alphabet in the detail.
 #[test]
 fn a_blown_up_alphabet_is_refused_fast_naming_the_rule_the_cause_and_the_alphabet() {
     let fixture =
@@ -353,7 +353,6 @@ fn a_blown_up_alphabet_is_refused_fast_naming_the_rule_the_cause_and_the_alphabe
             .find(|f| f.label() == HEAVY_CONFORMANCE[0])
             .expect("the heavy fixture is in the suite");
     let grammar = pg_grammar::load(&fixture.load_grammar_xml()).unwrap();
-    let started = std::time::Instant::now();
     let mut meter = BuildMeter::default_limits();
     let refused = match build_cascade(&grammar, false, &mut meter) {
         Err(BuildError::Budget(b)) => b,
@@ -374,10 +373,17 @@ fn a_blown_up_alphabet_is_refused_fast_naming_the_rule_the_cause_and_the_alphabe
         refused.what.contains("over the cap of"),
         "the cap, not the unit budget, stopped it: {refused:?}"
     );
+    // The work bound: the net that tripped the cap is far smaller than the uncapped build (17 s, 566 MB), whatever the load.
+    let made: u64 = refused
+        .what
+        .split("a net of ")
+        .nth(1)
+        .and_then(|t| t.split(' ').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("the refusal names the net size: {refused:?}"));
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(10),
-        "refused after {:?}",
-        started.elapsed()
+        made < 5_000_000,
+        "the refused net had {made} arcs: {refused:?}"
     );
 }
 
