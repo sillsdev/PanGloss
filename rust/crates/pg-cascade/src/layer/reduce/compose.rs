@@ -171,9 +171,7 @@ fn in_repeated_block(tables: &[Option<&TableLayer>]) -> Vec<bool> {
 }
 
 impl<'l> LayerPool<'l> {
-    /// `order` with each eligible run of adjacent layers replaced by its composition (see the module
-    /// docs), and the (first, last) positions of `order` of every composed run. Composed layers are
-    /// interned: a run that another order already built is the same pool id.
+    /// `order` with each eligible run composed, and the composed runs' positions.
     pub(crate) fn compose_order(&mut self, order: &[usize]) -> (Vec<usize>, Vec<(usize, usize)>) {
         let n = order.len();
         if self.caps.max_compose_states == 0 {
@@ -214,8 +212,7 @@ impl<'l> LayerPool<'l> {
         (out, composed)
     }
 
-    /// The pool id of layer `a` composed with layer `b`, or `None` when a cap or the keep rule
-    /// refuses the step. Each (a, b) is composed once.
+    /// The pool id of `a` composed with `b`, or `None` when refused; each pair is composed once.
     fn join(&mut self, a: usize, b: usize) -> Option<usize> {
         if let Some(&done) = self.joined.get(&(a, b)) {
             return done;
