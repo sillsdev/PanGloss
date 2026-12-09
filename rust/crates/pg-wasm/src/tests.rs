@@ -241,6 +241,7 @@ mod transcript;
 
 /// The binding's session answers every service transcript, a root added to it included, as serve and the C ABI do.
 #[test]
+#[allow(clippy::print_stderr)]
 fn every_service_transcript_replays_on_the_browser_session() {
     let service = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service");
     let mut paths: Vec<_> = std::fs::read_dir(service.join("transcripts"))

@@ -82,6 +82,7 @@ impl Drop for Ffi {
 }
 
 /// The HC XML a transcript names, or `None` for a project `hc_grammar_load` cannot read (a FieldWorks one).
+#[allow(clippy::print_stderr)]
 fn grammar_xml(text: &str) -> Option<String> {
     let service = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service");
     // These hosts hold one grammar and no packs (`pangloss serve --dictionary` is the host that does).
