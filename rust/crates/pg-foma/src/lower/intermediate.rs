@@ -29,6 +29,8 @@ pub(crate) struct IntermediateBundles {
     /// How each block rule's relation is built, by rule id.
     pub(crate) blocks: HashMap<String, BlockPlan>,
     pub(crate) evidence: BundleClosureEvidence,
+    /// Times a plan pass added rows and the joint fixpoint reopened.
+    pub(super) reopens: usize,
 }
 
 /// One RHS node's effect on a row: authored pins, then any-value alpha lanes.
@@ -76,6 +78,9 @@ fn modified_row(
     row
 }
 
+/// Plan passes the joint fixpoint reopens for before it stops building exact plans.
+const MAX_REOPENS: usize = 16;
+
 impl IntermediateBundles {
     fn empty(table: TableId, next_id: u32) -> Self {
         Self {
@@ -86,6 +91,7 @@ impl IntermediateBundles {
             charge: 0,
             blocks: HashMap::new(),
             evidence: BundleClosureEvidence::default(),
+            reopens: 0,
         }
     }
 
@@ -112,7 +118,7 @@ impl IntermediateBundles {
         result.seed_morphology(g, table_id, first_rule)?;
         for rule in rules {
             if block::is_block_rule(g, rule) || block::is_pair_rule(g, rule) {
-                let plan = block::close_rule(&mut result, g, table_id, rule)?;
+                let plan = block::close_rule(&mut result, g, table_id, rule, false)?;
                 let exact = matches!(plan, BlockPlan::Exact { .. });
                 result.blocks.insert(rule.xml_id.clone(), plan);
                 if exact {
@@ -144,7 +150,7 @@ impl IntermediateBundles {
         Ok(result)
     }
 
-    /// Rows closed under every rule, `Modify` and `InsertContext` to one joint fixpoint, with no `Exact` block plan.
+    /// Rows closed under every rule, `Modify` and `InsertContext` to one joint fixpoint, then each pair rule's `Exact` plan (`Widened` over the tuple cap) over the closed rows. A pass that adds no row ends the loop and every pass that does not adds at least one row; plan building is not metered, so after `MAX_REOPENS` passes every plan is `Widened` and the loop ends once the rows close.
     pub(crate) fn build_joint(
         g: &Grammar,
         table_id: TableId,
@@ -190,16 +196,34 @@ impl IntermediateBundles {
             result.intern(row, first_rule)?;
         }
         let mut next = 0;
-        while next < result.rows.len() {
-            let base = result.rows[next].1.clone();
-            next += 1;
-            for (rule, update) in &updates {
-                result.evidence.transfer_visits += 1;
-                result.intern(update.apply(&base, type_lane), rule)?;
+        loop {
+            while next < result.rows.len() {
+                let base = result.rows[next].1.clone();
+                next += 1;
+                for (rule, update) in &updates {
+                    result.evidence.transfer_visits += 1;
+                    result.intern(update.apply(&base, type_lane), rule)?;
+                }
+                for (pins, alpha) in &modifies {
+                    result.intern(modified_row(&base, pins, alpha, type_lane), first_rule)?;
+                }
             }
-            for (pins, alpha) in &modifies {
-                result.intern(modified_row(&base, pins, alpha, type_lane), first_rule)?;
+            // Plans are built over the closed rows; a row a plan adds reopens the fixpoint and every plan is rebuilt.
+            let closed = result.rows.len();
+            for rule in rules {
+                if block::is_pair_rule(g, rule) {
+                    let plan = if result.reopens >= MAX_REOPENS {
+                        BlockPlan::Widened
+                    } else {
+                        block::close_rule(&mut result, g, table_id, rule, true)?
+                    };
+                    result.blocks.insert(rule.xml_id.clone(), plan);
+                }
             }
+            if result.rows.len() == closed {
+                break;
+            }
+            result.reopens += 1;
         }
         result.evidence.widened_alpha_outputs += updates
             .iter()

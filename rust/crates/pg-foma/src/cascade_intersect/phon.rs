@@ -212,8 +212,8 @@ impl OpCaps {
 /// Most foma construction units one operation of the phonology build may be charged, checked before it runs (about 185 MB). The largest operation of any grammar that builds is 0.17M (sme); Mbugwe's first rule asks for 2.9M and held 527 MB, because every rule net is laid over its 5,333-row alphabet.
 pub const OP_UNIT_CAP: u64 = 1_000_000;
 
-/// Most arcs one net of the phonology build may hold (about 1.6 MB). The largest net any grammar that builds makes has 651.
-pub const NET_ARC_CAP: u64 = 100_000;
+/// Most arcs one net of the phonology build may hold (about 16 MB). Memory is bounded by the operation cap, which is what refuses Mbugwe (at its first rule, 2,855,085 units); this cap only stops a net a rule's cross product would make before its per-row filter is laid.
+pub const NET_ARC_CAP: u64 = 1_000_000;
 
 /// Builds the nets of every rewrite rule of every stratum under a foma budget of `units`; a grammar with only `Modify` or `InsertContext` still gets the closure.
 pub fn compile_nets(

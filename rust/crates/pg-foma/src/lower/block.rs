@@ -283,15 +283,20 @@ pub(crate) fn pair_filter(
         .ok_or_else(|| PhonologyLoweringError::UnsupportedRewrite(rule.xml_id.clone()))
 }
 
-/// Interns the rows `rule`'s focus tuples produce, to a fixpoint; `Widened` leaves the generic update to the caller.
+/// Interns the rows `rule`'s focus tuples produce, to a fixpoint; `Widened` leaves the generic update to the caller; with `widen_variables` a rule that declares an alpha variable gets it.
 pub(super) fn close_rule(
     bundles: &mut IntermediateBundles,
     g: &Grammar,
     table_id: TableId,
     rule: &RewriteRuleDef,
+    widen_variables: bool,
 ) -> Result<BlockPlan, PhonologyLoweringError> {
     // Without features a row cannot tell segments apart, so tuples carry no exact outputs.
     if g.phon_features.is_empty() {
+        return Ok(BlockPlan::Widened);
+    }
+    // The joint closure holds "any value" rows, which synthesis reads as a concrete empty value; a variable's lane then yields no exact block.
+    if widen_variables && !rule.vars.vars.is_empty() {
         return Ok(BlockPlan::Widened);
     }
     let table = &g.char_tables[table_id.0 as usize];

@@ -909,4 +909,6 @@ pub fn spans_overlap(opts: &FomaOptions, a: &(Fsm, Fsm), b: &(Fsm, Fsm)) -> bool
 }
 
 #[cfg(test)]
+mod joint_close_tests;
+#[cfg(test)]
 mod tests;

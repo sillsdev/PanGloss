@@ -148,6 +148,7 @@ function Get-TestSourceCrateSpecs {
             'cascade_admission_census.rs'
             'cascade_env_witness_gate.rs'
             'cascade_fuzz_gate.rs'
+            'cascade_joint_close.rs'
             'cascade_phon_edit_differential.rs'
             'cascade_query_gate.rs'
             'cascade_query_head_conformance_sweep.rs'
