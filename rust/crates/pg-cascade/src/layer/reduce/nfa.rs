@@ -176,7 +176,9 @@ impl TokenNfa {
             &all_live,
             usize::MAX,
             work,
-        );
+            max_steps,
+        )
+        .ok_or(ReduceStop::Steps)?;
         let mut merged: Vec<Vec<(u32, u32)>> = vec![Vec::new(); blocks];
         let mut block_final = vec![false; blocks];
         for k in 0..m {

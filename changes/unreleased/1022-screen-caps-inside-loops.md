@@ -1,0 +1,2 @@
+- `screen` now charges and checks its step and byte caps inside Moore refinement, the top-layer search, the raw pre-image and the layer-table read, so a word that passes a cap there ends `undecided` (`budget.screen-steps` or `budget.screen-bytes`) instead of running on (#1022)
+  - Rows are unchanged on tam, swh and sme; the summary's `screen.steps` now also counts the top-layer search (up to 1.1% more on the lane samples).
