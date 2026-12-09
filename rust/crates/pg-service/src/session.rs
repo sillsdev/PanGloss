@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use pg_analyzer::SegmentationProfile;
+use pg_analyzer::{DictionaryPack, SegmentationProfile};
 use pg_grammar::model::Grammar;
 use pg_grammar::stats_identity::StatsIdentityCatalog;
 use pg_lexicon::{Revision, StructuredError, SuppliedLexiconRuntime};
@@ -95,6 +95,18 @@ struct ConfigIdentity<'a> {
     /// Present only when a configuration sets what no host request can: an experiment switch, a capture cap or the final-template override.
     #[serde(skip_serializing_if = "Option::is_none")]
     engine_overrides: Option<String>,
+    /// The packs the session holds (language and content hash); absent with none, so a session without packs keeps its hash.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    dictionaries: Vec<(&'a str, &'a str)>,
+}
+
+fn hash_config(identity: &ConfigIdentity<'_>) -> String {
+    let config_bytes = serde_json::to_vec(identity).expect("config identity serializes");
+    Sha256::digest(config_bytes)
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// What the adapter observed while loading the grammar; every field is empty for an adapter that observed nothing.
@@ -133,6 +145,8 @@ pub struct Session {
     grammar_id: String,
     config_hash: String,
     segmentation: Segmentation,
+    /// The Hunspell packs this session holds, one per language, none for the grammar's language. See [`Session::with_dictionaries`].
+    dictionaries: Vec<DictionaryPack>,
     /// Built on the first `screen` request, then kept for the life of the session.
     #[cfg(feature = "screen")]
     screen: OnceLock<crate::screen::ScreenSession>,
@@ -209,14 +223,10 @@ impl Session {
             guess_roots,
             remove_redundant_deletion_unapplications: config.redundant_deletions.unwrap_or(true),
             engine_overrides: config.identity_overrides(),
+            dictionaries: Vec::new(),
         };
         let segmentation = Segmentation::new(&report.metadata);
-        let config_bytes = serde_json::to_vec(&identity).expect("config identity serializes");
-        let config_hash: String = Sha256::digest(config_bytes)
-            .iter()
-            .take(8)
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let config_hash = hash_config(&identity);
         Self {
             opts: ParseOptions::default().with_guess_root(guess_roots),
             grammar,
@@ -234,6 +244,7 @@ impl Session {
             grammar_id_parts,
             config_hash,
             segmentation,
+            dictionaries: Vec::new(),
             #[cfg(feature = "screen")]
             screen: OnceLock::new(),
             #[cfg(feature = "screen")]
@@ -289,6 +300,88 @@ impl Session {
             None => Some(tag),
             Some(own) => own.eq_ignore_ascii_case(tag).then_some(own),
         }
+    }
+
+    /// Gives the session its Hunspell packs. Each language has ONE spelling source (ADR 0020): a second pack for a
+    /// language, or a pack for the language the grammar checks, is refused with a `bad_request` that names the language
+    /// in its `language` member. A grammar with no writing systems stands for whichever tag the host gives it, so it
+    /// holds no language a pack could clash with; a pack's own tag wins over it.
+    ///
+    /// Thread safety: a pack is `Send + Sync` (asserted at compile time in `pg-analyzer`; Spellbook 0.4.2 has no
+    /// interior mutability and `check`/`suggest` take `&self`), so concurrent requests read it without a lock.
+    pub fn with_dictionaries(mut self, packs: Vec<DictionaryPack>) -> Result<Self, ErrorBody> {
+        for pack in packs {
+            let language = pack.identity().language.clone();
+            let clash = if self
+                .check_language()
+                .is_some_and(|own| own.eq_ignore_ascii_case(&language))
+            {
+                Some("the grammar")
+            } else if self
+                .dictionaries
+                .iter()
+                .any(|held| held.identity().language.eq_ignore_ascii_case(&language))
+            {
+                Some("another dictionary")
+            } else {
+                None
+            };
+            if let Some(holder) = clash {
+                return Err(ErrorBody::new(
+                    ErrorCode::BadRequest,
+                    format!(
+                        "language {language:?} already has a spelling source ({holder}); a language has one source, a grammar or a dictionary, never both"
+                    ),
+                )
+                .with_field("language", language));
+            }
+            self.dictionaries.push(pack);
+        }
+        let identity = ConfigIdentity {
+            limits: &self.ceilings,
+            guess_roots: self.config.guess.unwrap_or(self.grammar.guess_roots),
+            remove_redundant_deletion_unapplications: self
+                .config
+                .redundant_deletions
+                .unwrap_or(true),
+            engine_overrides: self.config.identity_overrides(),
+            dictionaries: self
+                .dictionaries
+                .iter()
+                .map(|p| {
+                    (
+                        p.identity().language.as_str(),
+                        p.identity().source_sha256.as_str(),
+                    )
+                })
+                .collect(),
+        };
+        self.config_hash = hash_config(&identity);
+        Ok(self)
+    }
+
+    /// The Hunspell packs this session holds.
+    pub fn dictionaries(&self) -> &[DictionaryPack] {
+        &self.dictionaries
+    }
+
+    /// The one spelling source for `tag`, with the language as the session writes it: a held dictionary, else the grammar when it checks that language.
+    pub(crate) fn spelling_source<'a>(
+        &'a self,
+        tag: &'a str,
+    ) -> Option<(&'a str, SpellingSource<'a>)> {
+        if let Some(pack) = self
+            .dictionaries
+            .iter()
+            .find(|pack| pack.identity().language.eq_ignore_ascii_case(tag))
+        {
+            return Some((
+                pack.identity().language.as_str(),
+                SpellingSource::Dictionary(pack),
+            ));
+        }
+        self.held_language(tag)
+            .map(|own| (own, SpellingSource::Grammar))
     }
 
     /// Opens a session on HermitCrab XML: the loader for hosts that hand over the document's text. A load that fails
@@ -411,9 +504,28 @@ impl Session {
             grammar_id: self.grammar_id.clone(),
             grammar_id_parts: self.grammar_id_parts.clone(),
             config_hash: self.config_hash.clone(),
-            capabilities: Op::NAMES.iter().map(|name| (*name).to_string()).collect(),
+            capabilities: Op::NAMES
+                .iter()
+                .copied()
+                .chain((!self.dictionaries.is_empty()).then_some("dictionaries"))
+                .map(str::to_string)
+                .collect(),
             limits: self.ceilings,
             writing_systems: WritingSystems::from_metadata(&self.report.metadata),
+            dictionaries: self
+                .dictionaries
+                .iter()
+                .map(|pack| {
+                    let identity = pack.identity();
+                    DictionaryEntry {
+                        language: identity.language.clone(),
+                        source_id: identity.source_id.clone(),
+                        source_sha256: identity.source_sha256.clone(),
+                        version: identity.version.clone(),
+                        licence: identity.licence.clone(),
+                    }
+                })
+                .collect(),
             timing: self.report.timing,
         }
     }
@@ -493,8 +605,46 @@ pub struct Ready {
     /// The project's current vernacular and analysis writing systems, for display. Not part of `grammarId`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub writing_systems: Option<WritingSystems>,
+    /// The Hunspell packs this session holds, one per language, in load order; absent when it holds none. A language here has no grammar: each language has one spelling source.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dictionaries: Vec<DictionaryEntry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timing: Option<LoadTiming>,
+}
+
+/// One Hunspell pack a session holds, as its manifest names it.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct DictionaryEntry {
+    /// The language tag the pack answers for.
+    pub language: String,
+    /// Where the pack was loaded from (the `--dictionary` prefix).
+    pub source_id: String,
+    /// SHA-256 hex of the pack's bytes (`.aff`, `.dic` and the word list).
+    pub source_sha256: String,
+    /// The pack's version, from its manifest.
+    pub version: String,
+    /// The pack's licence, from its manifest, for a host to show.
+    pub licence: String,
+}
+
+/// What decides whether a word is spelled correctly in one language.
+#[derive(Clone, Copy)]
+pub(crate) enum SpellingSource<'a> {
+    Grammar,
+    Dictionary(&'a DictionaryPack),
+}
+
+/// Which kind of resource answered a check: the language's one spelling source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum Source {
+    /// The loaded grammar.
+    Grammar,
+    /// A Hunspell dictionary pack.
+    Dictionary,
 }
 
 /// The project's writing systems in project order, the first of each list marked `default`.

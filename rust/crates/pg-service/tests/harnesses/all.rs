@@ -3,6 +3,8 @@
 mod check;
 #[path = "../dependency_graph.rs"]
 mod dependency_graph;
+#[path = "../dictionaries.rs"]
+mod dictionaries;
 #[path = "../handle.rs"]
 mod handle;
 #[path = "../schema_drift.rs"]

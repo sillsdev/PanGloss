@@ -18,8 +18,18 @@ struct Serve {
 
 impl Serve {
     fn start(project: &str) -> Self {
-        let mut child = Command::new(BIN)
-            .args(["serve", "--project", project])
+        Self::start_with(project, &[])
+    }
+
+    fn start_with(project: &str, dictionaries: &[(String, String)]) -> Self {
+        let mut command = Command::new(BIN);
+        command.args(["serve", "--project", project]);
+        for (language, prefix) in dictionaries {
+            command
+                .arg("--dictionary")
+                .arg(format!("{language}={prefix}"));
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -72,7 +82,16 @@ fn replay(name: &str, text: &str) {
         Some(named) => service.join(named),
         None => service.join("../pg-parse/tests/data/trace-family.xml"),
     };
-    let mut serve = Serve::start(&project.to_string_lossy());
+    let packs: Vec<(String, String)> = transcript::dictionaries_of(text)
+        .into_iter()
+        .map(|(language, prefix)| {
+            (
+                language,
+                service.join(prefix).to_string_lossy().into_owned(),
+            )
+        })
+        .collect();
+    let mut serve = Serve::start_with(&project.to_string_lossy(), &packs);
     if let Err(failure) = transcript::run_transcript(&mut serve, name, text) {
         panic!("{failure}");
     }

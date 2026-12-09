@@ -32,6 +32,8 @@ pub(crate) struct ServeArgs {
     word_timeout: Option<Duration>,
     guess_arg: Option<bool>,
     timing: bool,
+    /// `(language, prefix)` of each `--dictionary`, in order given.
+    dictionaries: Vec<(String, String)>,
 }
 
 pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
@@ -43,6 +45,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
     let mut guess_arg = None;
     let mut redundant_deletions_arg = None;
     let mut timing = false;
+    let mut dictionaries = Vec::new();
     for flag in cli.flags() {
         let value = flag.value.as_deref().unwrap_or_default();
         match flag.name {
@@ -52,6 +55,9 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
                 redundant_deletions_arg = cli.boolean("--remove-redundant-deletion-unapplications");
             }
             "--timing" => timing = true,
+            "--dictionary" => {
+                dictionaries.push(crate::analyze_text_cmd::parse_dictionary_arg(value)?)
+            }
             "--work-cap" => work_cap = crate::parse_work_cap(value)?,
             "--word-mem-cap-mib" => word_mem_cap = crate::parse_word_mem_cap(value)?,
             "--word-timeout-ms" => {
@@ -70,6 +76,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
         word_timeout,
         guess_arg,
         timing,
+        dictionaries,
     })
 }
 
@@ -117,7 +124,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             .expect("serve captures the grammar hash with the trace metadata"),
         writing_system_digest: metadata.writing_system_digest.clone(),
     };
-    let session = Arc::new(Session::open(
+    let session = Session::open(
         grammar,
         source,
         config,
@@ -130,7 +137,14 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             }),
             metadata,
         },
-    ));
+    );
+    let session = match hold_dictionaries(session, &parsed.dictionaries) {
+        Ok(session) => Arc::new(session),
+        Err(refused) => {
+            eprintln!("pangloss serve: {}", refused.message);
+            return fatal_refusal(&refused);
+        }
+    };
     if let Err(message) = session.check_loadable() {
         eprintln!("pangloss serve: {message}");
         return fatal(crate::cli_error::GRAMMAR_LOAD_FAILED, &message);
@@ -168,6 +182,40 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             return ExitCode::SUCCESS;
         }
     }
+}
+
+/// Loads each `--dictionary` pack and gives them to `session`; a pack that does not load, or a second source for a language, is a refusal that names it.
+fn hold_dictionaries(
+    session: Session,
+    dictionaries: &[(String, String)],
+) -> Result<Session, ErrorBody> {
+    if dictionaries.is_empty() {
+        return Ok(session);
+    }
+    let packs = dictionaries
+        .iter()
+        .map(|(language, prefix)| {
+            crate::analyze_text_cmd::load_dictionary(language, prefix).map_err(|message| {
+                ErrorBody::new(ErrorCode::BadRequest, message)
+                    .with_field("language", language.as_str())
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    session.with_dictionaries(packs)
+}
+
+/// A `fatal` line for a refusal, with its members (the `language` a second source was refused for) beside the code.
+fn fatal_refusal(refused: &ErrorBody) -> ExitCode {
+    let mut line =
+        json!({"type": "fatal", "code": crate::cli_error::BAD_REQUEST, "message": refused.message});
+    for (key, value) in &refused.fields {
+        line[key] = value.clone();
+    }
+    let _ = emit(&line);
+    ExitCode::from(
+        crate::cli_error::CliError::new(crate::cli_error::BAD_REQUEST, &refused.message)
+            .exit_status(),
+    )
 }
 
 /// The longest accepted request line, newline excluded.

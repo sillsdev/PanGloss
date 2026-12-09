@@ -471,6 +471,7 @@ function Get-TestSourceCrateSpecs {
         ExpectedSourceNames = @(
             'check.rs'
             'dependency_graph.rs'
+            'dictionaries.rs'
             'handle.rs'
             'schema_drift.rs'
             'segment.rs'

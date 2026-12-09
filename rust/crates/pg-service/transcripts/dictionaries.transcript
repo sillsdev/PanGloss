@@ -1,0 +1,12 @@
+# One grammar plus one Hunspell pack (#914): each language has one spelling source, and every check answer names it.
+# project: ../pg-parse/tests/data/trace-family.xml
+# dictionary: xx=tests/data/dict/xx
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any","dictionaries":[{"language":"xx","sourceId":"$str","sourceSha256":"$str","version":"test-1","licence":"CC0-1.0"}]}
+
+# the pack's language goes to the pack; the grammar's tag (this grammar has no writing systems, so any other tag) goes to the grammar
+> {"id":"1","op":"check","checks":[{"word":"zzaqs","languages":["xx"]},{"word":"zzaqz","languages":["xx"]},{"word":"vem","languages":["qaa"]},{"word":"zzaqs","languages":["qaa"]}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"check","results":[{"status":"accepted","language":"xx","source":"dictionary","form":"written"},{"status":"misspelled","language":"xx","source":"dictionary"},{"status":"accepted","language":"qaa","source":"grammar","form":"written"},{"status":"incomplete","language":"qaa","source":"grammar","limits":["invalid_shape"]}],"wordforms":2}
+
+# across different languages the order and the any-accept rule hold: the grammar misses the word, the pack accepts it
+> {"id":"2","op":"check","languages":["qaa","xx"],"checks":[{"word":"zzaqs"},{"word":"vem"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"check","results":[{"status":"accepted","language":"xx","source":"dictionary","form":"written"},{"status":"accepted","language":"qaa","source":"grammar","form":"written"}],"wordforms":2}

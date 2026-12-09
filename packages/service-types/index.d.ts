@@ -529,6 +529,10 @@ export type MayApply = "unknown" | "notOnForm";
  */
 export type CaseForm = "written" | "lowercase";
 /**
+ * Which kind of resource answered a check: the language's one spelling source.
+ */
+export type Source = "grammar" | "dictionary";
+/**
  * What a check concludes. The vocabulary is the resident `check` op's (#911): a word verdict produces `accepted`,
  * `misspelled` and `incomplete`; the others describe a span or a text, and are the vocabulary's, not this module's.
  */
@@ -612,6 +616,10 @@ export interface Ready {
   diagnostics: {
     [k: string]: unknown;
   };
+  /**
+   * The Hunspell packs this session holds, one per language, in load order; absent when it holds none. A language here has no grammar: each language has one spelling source.
+   */
+  dictionaries: DictionaryEntry[];
   engine: Engine;
   /**
    * The loaded grammar's identity, `pg1:<semantic>:<writing systems>:<engine build>`: a hash of the data the
@@ -636,6 +644,31 @@ export interface Ready {
    * The project's current vernacular and analysis writing systems, for display. Not part of `grammarId`.
    */
   writingSystems?: WritingSystems | null;
+}
+/**
+ * One Hunspell pack a session holds, as its manifest names it.
+ */
+export interface DictionaryEntry {
+  /**
+   * The language tag the pack answers for.
+   */
+  language: string;
+  /**
+   * The pack's licence, from its manifest, for a host to show.
+   */
+  licence: string;
+  /**
+   * Where the pack was loaded from (the `--dictionary` prefix).
+   */
+  sourceId: string;
+  /**
+   * SHA-256 hex of the pack's bytes (`.aff`, `.dic` and the word list).
+   */
+  sourceSha256: string;
+  /**
+   * The pack's version, from its manifest.
+   */
+  version: string;
 }
 /**
  * The engine that answers: its release and the build it came from.
@@ -1278,6 +1311,10 @@ export interface CheckResult {
    * For `incomplete`: why the search could not say (`capped`, `capture_capped`, `timed_out`, `invalid_shape`); absent when a cancel stopped it.
    */
   limits: string[];
+  /**
+   * Which kind of resource decided: the language's one spelling source, a grammar or a dictionary. Absent for `mixed`, `unknown-language` and `skipped`, where nothing was asked.
+   */
+  source?: Source | null;
   status: Status;
 }
 /**

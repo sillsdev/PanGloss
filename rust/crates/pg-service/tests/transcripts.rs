@@ -31,7 +31,14 @@ fn every_service_transcript_replays_in_process() {
             None => crate_dir.join("../pg-parse/tests/data/trace-family.xml"),
         };
         let xml = std::fs::read_to_string(project).expect("the transcript's grammar");
-        let session = Session::open_hc_xml(&xml, EngineConfig::cli()).unwrap();
+        let mut session = Session::open_hc_xml(&xml, EngineConfig::cli()).unwrap();
+        let packs: Vec<_> = transcript::dictionaries_of(&text)
+            .iter()
+            .map(|(language, prefix)| in_process::load_pack(&crate_dir, language, prefix))
+            .collect();
+        if !packs.is_empty() {
+            session = session.with_dictionaries(packs).unwrap();
+        }
         if let Err(failure) = transcript::run_transcript(&mut InProcess(&session), &name, &text) {
             panic!("{failure}");
         }

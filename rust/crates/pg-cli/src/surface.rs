@@ -501,6 +501,11 @@ const GENERATE_FLAGS: &[FlagSpec] = &[
 ];
 
 const SERVE_FLAGS: &[FlagSpec] = &[
+    FlagSpec {
+        name: "--dictionary",
+        takes_value: true,
+        summary: "<language>=<prefix>: a Hunspell Dictionary pack (<prefix>.aff, .dic and .pgdict.json) the session checks that language with; repeatable. A language has one spelling source: a second pack for it, or one for the grammar's language, refuses the start (bad_request naming the language)",
+    },
     FlagSpec { name: "--word-mem-cap-mib", takes_value: true, summary: "counted MiB of retained per-word parser state (default 100; 0 unbounded)" },
     FlagSpec {
         name: "--project",
