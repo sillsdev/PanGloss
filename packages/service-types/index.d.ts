@@ -1293,7 +1293,7 @@ export interface ScreenRow {
   index: number;
   outcome: Verdict;
   /**
-   * The reason code of each undecided query the run answered; a refused query is in the summary only.
+   * The reason code of each undecided query the run answered; a refused query (every query, when the build is refused) is in the summary only.
    */
   queryReasons?: {
     [k: string]: string;

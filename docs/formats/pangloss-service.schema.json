@@ -2887,7 +2887,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "The reason code of each undecided query the run answered; a refused query is in the summary only.",
+          "description": "The reason code of each undecided query the run answered; a refused query (every query, when the build is refused) is in the summary only.",
           "type": [
             "object",
             "null"
