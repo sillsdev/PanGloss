@@ -155,6 +155,17 @@ pub struct StemsAnswer {
     pub limits: Vec<String>,
 }
 
+const CHOICE_FIELDS: [&str; 3] = ["stem", "class", "parse"];
+const CLASS_FIELDS: [&str; 6] = [
+    "id",
+    "pos",
+    "features",
+    "mpr",
+    "canonicalEncoding",
+    "entryCount",
+];
+const PARSE_FIELDS: [&str; 2] = ["morphemes", "rootIndex"];
+
 /// The `interfaces.serveOps.stems` capability object.
 pub fn describe() -> Value {
     json!({
@@ -162,6 +173,7 @@ pub fn describe() -> Value {
         "readOnly": true,
         "request": REQUEST_FIELDS,
         "statuses": ["choices", "none", "accepted", "unavailable"],
+        "choice": {"fields": CHOICE_FIELDS, "class": CLASS_FIELDS, "parse": PARSE_FIELDS},
         "errors": ERROR_CODES,
         "stopReasons": StopReason::codes(&[
             StopReason::Deadline,
