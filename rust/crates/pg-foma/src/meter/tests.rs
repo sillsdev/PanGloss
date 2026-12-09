@@ -167,3 +167,22 @@ fn a_self_opaquing_one_token_simultaneous_rule_builds_for_the_cascade() {
     let built = CascadeParts::build_within(&FomaOptions::default(), &g, &prules, &Meter::default());
     assert!(built.is_ok(), "{:?}", built.err());
 }
+
+#[test]
+fn an_interrupt_refuses_the_next_operation_and_names_the_reason() {
+    let opts = FomaOptions::default();
+    let fired = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = std::sync::Arc::clone(&fired);
+    let meter = Meter::default().with_interrupt(Interrupt::from_poll(move || {
+        flag.load(Relaxed).then_some(InterruptReason::Deadline)
+    }));
+    let a = meter.symbol("a");
+    assert!(meter.interrupted().is_none());
+    assert!(meter.allows(1));
+    fired.store(true, Relaxed);
+    let star = meter.star(&opts, a);
+    assert_eq!(star.arccount, 0, "the operation was not run");
+    assert_eq!(meter.interrupted(), Some(InterruptReason::Deadline));
+    assert!(meter.refused());
+    assert!(meter.stopped_by().unwrap().contains("stopped"));
+}

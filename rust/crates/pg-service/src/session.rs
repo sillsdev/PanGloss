@@ -165,6 +165,9 @@ pub struct Session {
     /// Built on the first `screen` request, then kept for the life of the session.
     #[cfg(feature = "screen")]
     screen: OnceLock<crate::screen::ScreenSession>,
+    /// Held while a request builds the screen, so two requests do not build it twice.
+    #[cfg(feature = "screen")]
+    screen_build: Mutex<()>,
     /// The `GuessRoots` setting the answers are relative to: the configured override, else the grammar's own.
     #[cfg(feature = "screen")]
     guess_roots: bool,
@@ -262,6 +265,8 @@ impl Session {
             dictionaries: Vec::new(),
             #[cfg(feature = "screen")]
             screen: OnceLock::new(),
+            #[cfg(feature = "screen")]
+            screen_build: Mutex::new(()),
             #[cfg(feature = "screen")]
             guess_roots,
         }
@@ -553,12 +558,46 @@ impl Session {
         }
     }
 
-    /// The cascade the `screen` op reads, built on first use with the session's effective `GuessRoots` setting.
+    /// The cascade the `screen` op reads, built on the first call with the session's effective `GuessRoots` setting.
+    ///
+    /// The build asks `interrupt` between its construction operations. When it fires, nothing is kept: the stopped
+    /// build says nothing about the grammar, so the next call builds again. A request that waits for another request's
+    /// build asks `interrupt` too.
     #[cfg(feature = "screen")]
-    pub fn screen(&self) -> &crate::screen::ScreenSession {
-        self.screen.get_or_init(|| {
-            crate::screen::ScreenSession::build(Arc::clone(&self.grammar), self.guess_roots)
-        })
+    pub fn screen(
+        &self,
+        interrupt: &pg_cascade::Interrupt,
+    ) -> Result<&crate::screen::ScreenSession, pg_cascade::InterruptReason> {
+        if let Some(built) = self.screen.get() {
+            return Ok(built);
+        }
+        let _building = loop {
+            match self.screen_build.try_lock() {
+                Ok(guard) => break guard,
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if let Some(built) = self.screen.get() {
+                        return Ok(built);
+                    }
+                    if let Some(reason) = interrupt.why() {
+                        return Err(reason);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+        };
+        if let Some(built) = self.screen.get() {
+            return Ok(built);
+        }
+        let built = crate::screen::ScreenSession::build_within(
+            Arc::clone(&self.grammar),
+            self.guess_roots,
+            crate::screen::BuildLimits {
+                interrupt: interrupt.clone(),
+                ..Default::default()
+            },
+        )?;
+        Ok(self.screen.get_or_init(|| built))
     }
 
     pub(crate) fn guess(&self) -> bool {

@@ -77,9 +77,27 @@ impl From<BuildRefused> for BuildError {
 }
 
 impl BuildError {
+    /// Why the request, not the grammar, stopped the build; `None` for every other error.
+    pub fn interrupted(&self) -> Option<pg_cascade::InterruptReason> {
+        match self {
+            BuildError::Budget(b) => match b.dim {
+                pg_cascade::BuildStop::Cancelled => Some(pg_cascade::InterruptReason::Cancelled),
+                pg_cascade::BuildStop::Deadline => Some(pg_cascade::InterruptReason::Deadline),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub fn text(&self) -> String {
         match self {
             BuildError::Refused(r) => r.text(),
+            BuildError::Budget(b) if b.dim.is_interrupt() => {
+                format!(
+                    "the request stopped the build ({:?}) while building {}",
+                    b.dim, b.what
+                )
+            }
             BuildError::Budget(b) => {
                 format!("construction budget: {:?} while building {}", b.dim, b.what)
             }

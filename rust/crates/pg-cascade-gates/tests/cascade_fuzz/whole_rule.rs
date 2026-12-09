@@ -372,7 +372,12 @@ fn whole_rule(g: &Grammar, label: &str, shard: Option<usize>, tally: &mut Tally)
     if g.char_tables.len() != 1 {
         return;
     }
-    let nets = match phon::compile_nets(g, u64::MAX, phon::OpCaps::NONE) {
+    let nets = match phon::compile_nets(
+        g,
+        u64::MAX,
+        phon::OpCaps::NONE,
+        &pg_cascade::Interrupt::never(),
+    ) {
         Ok(Some(n)) => n,
         Ok(None) => return,
         Err(e) => {

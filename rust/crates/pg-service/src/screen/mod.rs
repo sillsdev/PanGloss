@@ -16,9 +16,9 @@ use std::sync::{Arc, Mutex};
 
 use pg_cascade::layer::ReduceCaps;
 use pg_cascade::screen::{Screen, ScreenCaps};
-use pg_cascade::BuildMeter;
 use pg_cascade::CascadeLayers;
 use pg_cascade::QueryCaps;
+use pg_cascade::{BuildMeter, Interrupt, InterruptReason};
 use pg_foma::cascade_intersect::{build_cascade, BuildError};
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
@@ -35,6 +35,23 @@ const GUESS_ROOTS_REASON: &str = "construct.guess-roots";
 pub struct BuildRefusal {
     pub code: String,
     pub detail: String,
+}
+
+/// What bounds one cascade build: the bytes it may charge, and what stops it for the request that wanted it.
+#[derive(Debug, Clone)]
+pub struct BuildLimits {
+    pub bytes: u64,
+    /// Asked between construction operations; the default never stops a build.
+    pub interrupt: Interrupt,
+}
+
+impl Default for BuildLimits {
+    fn default() -> Self {
+        BuildLimits {
+            bytes: BuildMeter::default_limits().limits().0,
+            interrupt: Interrupt::never(),
+        }
+    }
 }
 
 /// What answers a wordform: the built screen, or the code every wordform is undecided with.
@@ -88,13 +105,51 @@ impl ScreenSession {
         )
     }
 
+    /// [`Self::build`] under `limits`: its byte ceiling, and the `interrupt` it checks between construction operations,
+    /// stopping with that reason. A stopped build says nothing about the grammar, so there is no session to keep: the
+    /// next request builds again (ADR 0017).
+    pub fn build_within(
+        grammar: Arc<Grammar>,
+        guess_roots: bool,
+        limits: BuildLimits,
+    ) -> Result<Self, InterruptReason> {
+        Self::build_inner(
+            grammar,
+            guess_roots,
+            ScreenCaps::default(),
+            QueryCaps::default(),
+            limits,
+        )
+    }
+
     fn build_capped(
         grammar: Arc<Grammar>,
         guess_roots: bool,
         caps: ScreenCaps,
         query_caps: QueryCaps,
     ) -> Self {
-        let mut meter = BuildMeter::default_limits();
+        match Self::build_inner(
+            grammar,
+            guess_roots,
+            caps,
+            query_caps,
+            BuildLimits::default(),
+        ) {
+            Ok(session) => session,
+            Err(reason) => unreachable!("a build that is never interrupted stopped: {reason:?}"),
+        }
+    }
+
+    fn build_inner(
+        grammar: Arc<Grammar>,
+        guess_roots: bool,
+        caps: ScreenCaps,
+        query_caps: QueryCaps,
+        limits: BuildLimits,
+    ) -> Result<Self, InterruptReason> {
+        let interrupt = &limits.interrupt;
+        let mut meter = BuildMeter::new(limits.bytes, BuildMeter::default_limits().limits().1)
+            .with_interrupt(interrupt.clone());
         let build_limits = meter.limits();
         let (analyzer, refusal) = if guess_roots {
             (
@@ -107,7 +162,10 @@ impl ScreenSession {
         } else {
             match build_cascade(&grammar, false, &mut meter) {
                 Ok((layers, _)) => (Some(layers), None),
-                Err(error) => (None, Some(refusal_of(&error))),
+                Err(error) => match error.interrupted() {
+                    Some(reason) => return Err(reason),
+                    None => (None, Some(refusal_of(&error))),
+                },
             }
         };
         let mut screen_refusal = None;
@@ -115,7 +173,7 @@ impl ScreenSession {
             (_, Some(refusal)) => Answerer::Refused(refusal.code.clone()),
             (Some(analyzer), None) => {
                 // the screen reads each layer determinised, trimmed and minimised once, not the raw NFAs (#669)
-                let reduced = analyzer.screen_layers(ReduceCaps::default());
+                let reduced = analyzer.screen_layers_until(ReduceCaps::default(), interrupt)?;
                 let screen = Screen::new(&reduced.refs(), caps);
                 match screen.refusal() {
                     Some(reason) => {
@@ -134,7 +192,7 @@ impl ScreenSession {
             (None, None) => unreachable!("a build either yields layers or a refusal"),
         };
         let refusal = refusal.or(screen_refusal);
-        Self {
+        Ok(Self {
             grammar,
             analyzer,
             refusal,
@@ -142,7 +200,7 @@ impl ScreenSession {
             build_limits,
             caps,
             query_caps,
-        }
+        })
     }
 
     /// The summary's `build` object: `refused` for a refused cascade or a refused screen.

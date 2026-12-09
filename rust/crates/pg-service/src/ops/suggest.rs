@@ -172,23 +172,23 @@ pub enum ScreenState {
 /// Most edits a search makes without the screen.
 const MAX_EDITS_WITHOUT_SCREEN: u64 = 1;
 
-/// The screen's state for this session, on this build.
-fn screen_state(session: &Session) -> ScreenState {
+/// The screen's state on this build; a first build the request stops is `Unavailable`, unkept.
+fn screen_state(session: &Session, bounds: &Bounds, timeout: Duration) -> ScreenState {
     // The screen knows the grammar's own roots only; a supplied root would be screened out of a word it makes valid.
     if session.lexicon_has_roots() {
         return ScreenState::Unavailable;
     }
     #[cfg(feature = "screen")]
     {
-        if session.screen().refusal().is_some() {
-            ScreenState::Refused
-        } else {
-            ScreenState::Used
+        match session.screen(&bounds.interrupt_within(timeout)) {
+            Ok(screen) if screen.refusal().is_some() => ScreenState::Refused,
+            Ok(_) => ScreenState::Used,
+            Err(_) => ScreenState::Unavailable,
         }
     }
     #[cfg(not(feature = "screen"))]
     {
-        let _ = session;
+        let _ = (session, bounds, timeout);
         ScreenState::Unavailable
     }
 }
@@ -313,7 +313,10 @@ impl Search<'_> {
             })
             .collect();
         let mut rejected = vec![false; chunk.len()];
-        let ran = self.session.screen().run(
+        let Ok(screen) = self.session.screen(&pg_cascade::Interrupt::never()) else {
+            return rejected;
+        };
+        let ran = screen.run(
             &words,
             &[],
             1,
@@ -519,7 +522,8 @@ pub(crate) fn run(
         word: request.word.nfd().collect(),
         ..request.clone()
     };
-    let screen = screen_state(session);
+    let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
+    let screen = screen_state(session, bounds, timeout);
     let applied = request.max_edits.unwrap_or(MAX_EDITS);
     let applied = if screen == ScreenState::Used {
         applied
@@ -531,7 +535,6 @@ pub(crate) fn run(
         ..normalized
     };
     let request = &normalized;
-    let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
     let order: Vec<Option<&str>> = match &request.languages {
         None => vec![None],
         Some(set) => set.iter().map(|tag| Some(tag.as_str())).collect(),

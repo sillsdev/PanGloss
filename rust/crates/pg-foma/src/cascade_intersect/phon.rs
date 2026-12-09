@@ -19,7 +19,7 @@ use foma::options::FomaOptions;
 use foma::types::{Fsm, EPSILON, IDENTITY, UNKNOWN};
 use pg_cascade::layer::{Layer, LayerScratch};
 use pg_cascade::{
-    BuildMeter, BuildRefused, BuildStop, Input, NfaBuilder, NfaLayer, Output, TokenSet,
+    BuildMeter, BuildRefused, BuildStop, Input, Interrupt, NfaBuilder, NfaLayer, Output, TokenSet,
 };
 use pg_grammar::model::{
     Grammar, MorphRuleDef, OutputAction, PatternNode, PhonRuleDef, RewriteMode, RewriteRuleDef,
@@ -216,7 +216,12 @@ pub const OP_UNIT_CAP: u64 = 1_000_000;
 pub const NET_ARC_CAP: u64 = 100_000;
 
 /// Builds the nets of every rewrite rule of every stratum under a foma budget of `units`; a grammar with only `Modify` or `InsertContext` still gets the closure.
-pub fn compile_nets(g: &Grammar, units: u64, caps: OpCaps) -> Result<Option<PhonNets>, BuildError> {
+pub fn compile_nets(
+    g: &Grammar,
+    units: u64,
+    caps: OpCaps,
+    interrupt: &Interrupt,
+) -> Result<Option<PhonNets>, BuildError> {
     let list = rewrites_of(g);
     if list.is_empty() && !has_morphology_rows(g) {
         return Ok(None);
@@ -226,7 +231,9 @@ pub fn compile_nets(g: &Grammar, units: u64, caps: OpCaps) -> Result<Option<Phon
         .map(PhonRuleDef::Rewrite)
         .collect();
     let refs: Vec<&PhonRuleDef> = widened.iter().collect();
-    let meter = Meter::within(units).with_caps(caps.op_units, caps.arcs);
+    let meter = Meter::within(units)
+        .with_caps(caps.op_units, caps.arcs)
+        .with_interrupt(interrupt.clone());
     let opts = FomaOptions::default();
     let built = CascadeParts::build_joint_within(&opts, g, &refs, &meter);
     let names = || {
@@ -236,6 +243,12 @@ pub fn compile_nets(g: &Grammar, units: u64, caps: OpCaps) -> Result<Option<Phon
             .join(", ")
     };
     if meter.check(0).is_err() {
+        if let Some(reason) = meter.interrupted() {
+            return Err(BuildError::Budget(Interrupt::refusal(
+                reason,
+                "the foma phase of the phonology rules",
+            )));
+        }
         let why = meter.stopped_by().unwrap_or_default();
         let detail = match built.as_ref().ok().and_then(|p| p.refused_at.as_ref()) {
             Some(at) => format!(
@@ -257,7 +270,7 @@ pub fn compile_nets(g: &Grammar, units: u64, caps: OpCaps) -> Result<Option<Phon
     }
     let private = parts.private_rows(g);
     // A separate meter, so the whole phase may spend up to twice `units`: a rule whose site net does not fit keeps its wide layer.
-    let site_meter = Meter::within(units);
+    let site_meter = Meter::within(units).with_interrupt(interrupt.clone());
     let sites = list
         .iter()
         .map(|(_, _, r)| {
@@ -266,6 +279,12 @@ pub fn compile_nets(g: &Grammar, units: u64, caps: OpCaps) -> Result<Option<Phon
                 .flatten()
         })
         .collect();
+    if let Some(reason) = site_meter.interrupted() {
+        return Err(BuildError::Budget(Interrupt::refusal(
+            reason,
+            "the site nets of the phonology rules",
+        )));
+    }
     let order = list
         .iter()
         .map(|(s, p, r)| (*s, r.xml_id.clone(), *p))

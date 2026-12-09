@@ -82,6 +82,16 @@ impl StopReason {
     }
 }
 
+#[cfg(feature = "screen")]
+impl From<pg_cascade::InterruptReason> for StopReason {
+    fn from(reason: pg_cascade::InterruptReason) -> Self {
+        match reason {
+            pg_cascade::InterruptReason::Cancelled => Self::Cancelled,
+            pg_cascade::InterruptReason::Deadline => Self::Deadline,
+        }
+    }
+}
+
 impl From<pg_parse::morpher::TracedStopReason> for StopReason {
     fn from(reason: pg_parse::morpher::TracedStopReason) -> Self {
         use pg_parse::morpher::TracedStopReason as T;

@@ -9,6 +9,9 @@ mod dictionaries;
 mod handle;
 #[path = "../schema_drift.rs"]
 mod schema_drift;
+#[cfg(feature = "screen")]
+#[path = "../screen_stop.rs"]
+mod screen_stop;
 #[path = "../segment.rs"]
 mod segment;
 #[path = "../suggest.rs"]

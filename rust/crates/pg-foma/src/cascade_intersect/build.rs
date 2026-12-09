@@ -284,7 +284,7 @@ pub fn build_cascade_capped(
 ) -> Result<(CascadeLayers, Accounting), BuildError> {
     check(g, supplied_roots)?;
     let table = &g.char_tables[0];
-    let nets = phon::compile_nets(g, foma_units, caps)?;
+    let nets = phon::compile_nets(g, foma_units, caps, meter.interrupt())?;
     let mut spelling = spell_table(table, meter)?;
     let private = nets.as_ref().map_or(&[][..], |n| &n.private[..]);
     for (k, row) in private.iter().enumerate() {

@@ -36,4 +36,13 @@ impl CascadeLayers {
     pub fn screen_layers(&self, caps: ReduceCaps) -> ScreenLayers<'_> {
         ScreenLayers::build_per_layer(&self.layers, caps)
     }
+
+    /// [`Self::screen_layers`] that stops with the reason when `interrupt` fires between two layers.
+    pub fn screen_layers_until(
+        &self,
+        caps: ReduceCaps,
+        interrupt: &crate::Interrupt,
+    ) -> Result<ScreenLayers<'_>, crate::InterruptReason> {
+        ScreenLayers::build_until(&self.layers, caps, interrupt)
+    }
 }

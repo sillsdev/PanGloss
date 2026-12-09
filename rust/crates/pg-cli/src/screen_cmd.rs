@@ -207,7 +207,14 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
     let load_seconds = load_started.elapsed().as_secs_f64();
 
     let build_started = Instant::now();
-    let screen = session.screen();
+    let screen = session
+        .screen(&pg_cascade::Interrupt::never())
+        .map_err(|reason| {
+            cli_error::typed(
+                "internal",
+                format!("the screen build stopped ({reason:?}) with no interrupt"),
+            )
+        })?;
     let build_seconds = build_started.elapsed().as_secs_f64();
     let (build_bytes, build_steps) = screen.build_limits();
     let caps = screen.caps();

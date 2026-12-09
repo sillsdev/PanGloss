@@ -14,6 +14,7 @@ use foma::regex::fsm_parse_regex;
 use foma::reverse::fsm_reverse;
 use foma::structures::fsm_empty_set;
 use foma::types::{Fsm, Tern, OP_IGNORE_ALL};
+use pg_cascade::{Interrupt, InterruptReason};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::Mutex;
 
@@ -151,6 +152,10 @@ pub(crate) struct Meter {
     /// Most units one operation may be charged before it runs.
     op_cap: u64,
     refused: AtomicBool,
+    /// Asked before every operation; a request that was cancelled or ran out of time stops the build here.
+    interrupt: Interrupt,
+    /// Set when the interrupt, not a budget or a cap, refused the build.
+    interrupted: Mutex<Option<InterruptReason>>,
     /// What first stopped the build, for the refusal detail.
     stopped_by: Mutex<Option<String>>,
 }
@@ -170,8 +175,21 @@ impl Meter {
             arc_cap: u64::MAX,
             op_cap: u64::MAX,
             refused: AtomicBool::new(false),
+            interrupt: Interrupt::never(),
+            interrupted: Mutex::new(None),
             stopped_by: Mutex::new(None),
         }
+    }
+
+    /// This meter refusing every operation once `interrupt` fires, and naming the reason in [`Self::interrupted`].
+    pub(crate) fn with_interrupt(mut self, interrupt: Interrupt) -> Self {
+        self.interrupt = interrupt;
+        self
+    }
+
+    /// Why the request stopped this build, when it did.
+    pub(crate) fn interrupted(&self) -> Option<InterruptReason> {
+        self.interrupted.lock().ok().and_then(|g| *g)
     }
 
     /// This meter refusing the build as soon as one operation is charged more than `op_units` units (about [`BYTES_PER_UNIT`] bytes each, charged before it runs) or makes a net of more than `arcs` arcs (about [`BYTES_PER_ARC`] bytes each), so a build that is about to run away stops in about a second, not after it holds gigabytes.
@@ -197,6 +215,14 @@ impl Meter {
     /// Whether `next` more units fit; a build that is refused answers false to every operation after, and each returns an empty net.
     pub(crate) fn allows(&self, next: u64) -> bool {
         if self.refused.load(Relaxed) {
+            return false;
+        }
+        if let Some(reason) = self.interrupt.why() {
+            if let Ok(mut slot) = self.interrupted.lock() {
+                slot.get_or_insert(reason);
+            }
+            self.stop(|| format!("the request was stopped ({reason:?})"));
+            self.refused.store(true, Relaxed);
             return false;
         }
         let spent = self.units.load(Relaxed);

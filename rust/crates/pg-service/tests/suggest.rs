@@ -178,7 +178,11 @@ fn measure() {
     #[cfg(feature = "screen")]
     {
         let started = std::time::Instant::now();
-        let refused = session.screen().refusal().is_some();
+        let refused = session
+            .screen(&pg_cascade::Interrupt::never())
+            .unwrap()
+            .refusal()
+            .is_some();
         println!(
             "first screen build: {:.0} ms refused {refused}",
             started.elapsed().as_secs_f64() * 1000.0
