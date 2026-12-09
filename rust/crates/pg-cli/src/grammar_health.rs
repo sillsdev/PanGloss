@@ -274,6 +274,11 @@ pub(crate) fn run_checks(
     })
 }
 
+/// One note line on stderr, the echo of a note the command also carries in its answer.
+pub(crate) fn echo_note(line: &str) {
+    eprintln!("{line}");
+}
+
 /// One `warning: ...` line per load warning, the echo of what `load_diagnostics` returns.
 pub(crate) fn echo_load_warnings(warnings: &[pg_snapshot::Warning]) {
     for w in warnings {

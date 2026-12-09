@@ -256,26 +256,92 @@ fn status_of(
     }
 }
 
+/// The document a parse writes after its head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Document {
+    /// Nothing follows the head.
+    None,
+    /// The JSON rule-trace tree, appended to the head.
+    Tree(String),
+    /// The `pangloss.trace-details` document, which is the whole output.
+    Details(String),
+}
+
+/// One parse before it is laid out: the exact cold-command bytes (`head` then `document`) and the parts the command
+/// reads for its `--gloss` lines and its stop note. [`ParseParts::into_answer`] is the wire form.
+#[derive(Debug, Clone)]
+pub struct ParseParts {
+    pub status: ParseStatus,
+    pub work_steps: usize,
+    pub guessed: bool,
+    /// `<word>\t<signature>\n`, then the `guessed:` line when the session asked for guessing.
+    pub head: String,
+    pub document: Document,
+    pub rule_costs: Option<Value>,
+    /// The `analyses` and `unavailable` members, when `analyses` was asked for.
+    pub readings: Option<(Value, Vec<String>)>,
+    /// The word's readings, the input of `--gloss`.
+    pub structured: Vec<pg_parse::WordAnalysis>,
+    pub stops: pg_parse::StopReasons,
+    pub timing: Option<ParseTiming>,
+}
+
+impl ParseParts {
+    fn cancelled() -> Self {
+        Self {
+            status: ParseStatus::Cancelled,
+            work_steps: 0,
+            guessed: false,
+            head: String::new(),
+            document: Document::None,
+            rule_costs: None,
+            readings: None,
+            structured: Vec::new(),
+            stops: pg_parse::StopReasons::default(),
+            timing: None,
+        }
+    }
+
+    /// The wire answer: `result` is the details document as JSON, else `head` followed by `document`.
+    pub fn into_answer(self) -> Result<ParseAnswer, ErrorBody> {
+        let result = match self.document {
+            Document::Details(text) => serde_json::from_str(&text)
+                .map_err(|e| ErrorBody::new(ErrorCode::RenderFailed, e.to_string()))?,
+            Document::Tree(tree) => {
+                let mut text = self.head;
+                text.push_str(&tree);
+                Value::String(text)
+            }
+            Document::None => Value::String(self.head),
+        };
+        let (analyses, unavailable) = match self.readings {
+            Some((analyses, unavailable)) => (Some(analyses), Some(unavailable)),
+            None => (None, None),
+        };
+        Ok(ParseAnswer {
+            exit_code: 0,
+            status: self.status,
+            work_steps: self.work_steps,
+            stop_reason: self.status.stop_reason(),
+            guessed: self.guessed,
+            result,
+            rule_costs: self.rule_costs,
+            analyses,
+            unavailable,
+            timing: self.timing,
+        })
+    }
+}
+
 /// Runs one parse under `bounds`: the request's work, time and memory limits replace the session's, and a cancel,
 /// asked for before the word starts or while it runs, stops it with `CANCELLED`.
 pub(crate) fn run(
     session: &Session,
     request: ParseRequest,
     bounds: &Bounds,
-) -> Result<ParseAnswer, ErrorBody> {
+) -> Result<ParseParts, ErrorBody> {
     if bounds.is_cancelled() {
-        return Ok(ParseAnswer {
-            exit_code: 0,
-            status: ParseStatus::Cancelled,
-            stop_reason: Some(StopReason::Cancelled),
-            work_steps: 0,
-            guessed: false,
-            result: Value::String(String::new()),
-            rule_costs: None,
-            analyses: None,
-            unavailable: None,
-            timing: None,
-        });
+        return Ok(ParseParts::cancelled());
     }
     let budget = session
         .parse_morpher()
@@ -297,7 +363,7 @@ pub(crate) fn run(
             .trace(&sink)
             .stats(&stats)
             .budget(&budget);
-        let (outcome, _) =
+        let (mut outcome, _) =
             session
                 .parse_morpher()
                 .parse_word_run(word, session.parse_options(), &run);
@@ -316,19 +382,17 @@ pub(crate) fn run(
         )
         .map_err(render_err)?;
         let render_ms = (started.elapsed().as_millis() as u64).saturating_sub(parse_ms);
-        let value = serde_json::from_str(&rendered).map_err(|e| render_err(e.to_string()))?;
         // The document carries ruleCosts itself (v6), so the answer does not repeat it.
-        let status = status_of(&outcome, &budget);
-        return Ok(ParseAnswer {
-            exit_code: 0,
-            status,
-            stop_reason: status.stop_reason(),
+        return Ok(ParseParts {
+            status: status_of(&outcome, &budget),
             work_steps: outcome.work_steps,
             guessed: outcome.guessed,
-            result: value,
+            head: String::new(),
+            document: Document::Details(rendered),
             rule_costs: None,
-            analyses: None,
-            unavailable: None,
+            readings: None,
+            structured: std::mem::take(&mut outcome.structured),
+            stops: outcome.stop_reasons(),
             timing: timing(parse_ms, render_ms),
         });
     }
@@ -352,7 +416,7 @@ pub(crate) fn run(
     if let Some(stats) = stats.as_ref() {
         run = run.stats(stats);
     }
-    let (outcome, _) = session.parse_morpher().parse_word_run(word, opts, &run);
+    let (mut outcome, _) = session.parse_morpher().parse_word_run(word, opts, &run);
     let rows = stats.as_ref().map(|s| s.rows()).unwrap_or_default();
     let rule_costs = match rule_costs {
         Some(top_n) => Some(
@@ -369,25 +433,24 @@ pub(crate) fn run(
     };
     let parse_ms = started.elapsed().as_millis() as u64;
     let render_started = Instant::now();
-    let mut stdout = signature_text(session, word, &outcome);
-    if let Some(root) = sink.root().filter(|_| request.rule_trace) {
-        stdout.push_str(&crate::trace_render::render_json(
+    let document = match sink.root().filter(|_| request.rule_trace) {
+        Some(root) => Document::Tree(crate::trace_render::render_json(
             session.grammar(),
             &sink,
             root,
-        ));
-    }
-    let status = status_of(&outcome, &budget);
-    Ok(ParseAnswer {
-        exit_code: 0,
-        status,
-        stop_reason: status.stop_reason(),
+        )),
+        None => Document::None,
+    };
+    Ok(ParseParts {
+        status: status_of(&outcome, &budget),
         work_steps: outcome.work_steps,
         guessed: outcome.guessed,
-        result: Value::String(stdout),
+        head: signature_text(session, word, &outcome),
+        document,
         rule_costs,
-        analyses: None,
-        unavailable: None,
+        readings: None,
+        structured: std::mem::take(&mut outcome.structured),
+        stops: outcome.stop_reasons(),
         timing: timing(parse_ms, render_started.elapsed().as_millis() as u64),
     })
 }
@@ -401,34 +464,36 @@ fn signature_text(session: &Session, word: &str, outcome: &pg_parse::ParseOutcom
     stdout
 }
 
-/// An untraced parse with each reading projected as `batch --analyses` does; `result` is the plain text.
+/// An untraced parse with each reading projected as `batch --analyses` does; the text is the plain head.
 fn parse_readings(
     session: &Session,
     word: &str,
     morph_spans: bool,
     budget: &pg_rules::stratum::WordBudget,
     timing: impl Fn(u64, u64) -> Option<ParseTiming>,
-) -> Result<ParseAnswer, ErrorBody> {
+) -> Result<ParseParts, ErrorBody> {
     let started = Instant::now();
     let opts = session.parse_options().with_morph_spans(morph_spans);
     let run = pg_parse::ParseRun::default().budget(budget);
-    let (outcome, reports) = session.parse_morpher().parse_word_run(word, &opts, &run);
+    let (mut outcome, reports) = session.parse_morpher().parse_word_run(word, &opts, &run);
     let parse_ms = started.elapsed().as_millis() as u64;
     let render_started = Instant::now();
     let (analyses, unavailable) =
         readings::project_readings(word, &outcome, session.grammar(), &reports, morph_spans);
     let render_err = |e: serde_json::Error| ErrorBody::new(ErrorCode::RenderFailed, e.to_string());
-    let status = status_of(&outcome, budget);
-    Ok(ParseAnswer {
-        exit_code: 0,
-        status,
-        stop_reason: status.stop_reason(),
+    Ok(ParseParts {
+        status: status_of(&outcome, budget),
         work_steps: outcome.work_steps,
         guessed: outcome.guessed,
-        result: Value::String(signature_text(session, word, &outcome)),
+        head: signature_text(session, word, &outcome),
+        document: Document::None,
         rule_costs: None,
-        analyses: Some(serde_json::to_value(analyses).map_err(render_err)?),
-        unavailable: Some(unavailable),
+        readings: Some((
+            serde_json::to_value(analyses).map_err(render_err)?,
+            unavailable,
+        )),
+        structured: std::mem::take(&mut outcome.structured),
+        stops: outcome.stop_reasons(),
         timing: timing(parse_ms, render_started.elapsed().as_millis() as u64),
     })
 }

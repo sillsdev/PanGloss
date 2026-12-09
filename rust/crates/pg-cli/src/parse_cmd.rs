@@ -1,0 +1,492 @@
+//! `parse <grammar> <word>`: one word, answered by the service `parse` op over a session the command opens. The text `--trace` and the rejection trace are the two paths that still read the morpher directly (#1018).
+
+use std::fs;
+use std::sync::Arc;
+use std::time::Duration;
+
+use pg_grammar::model::Grammar;
+use pg_parse::WordAnalysis;
+use pg_service::ops::parse::{Document, ParseParts, ParseRequest, RuleCosts};
+use pg_service::session::{GrammarSource, LoadReport, Session};
+use pg_service::{rich_trace, trace_render, CallCtx, CancelToken};
+use pg_stats::WorkCap;
+
+use crate::{
+    cli_args, diagnostic, grammar_health, load_diagnostic_grammar, load_grammar,
+    load_grammar_with_trace_metadata, parse_word_mem_cap, parse_work_cap, retire, validate_details,
+    DEFAULT_WORK_CAP,
+};
+
+/// `parse <grammar> <word> [flags...]`: traces, glosses, and/or realizes exactly one word's analyses. Flag semantics are detailed in the top-level usage banner; `--gloss`/`--natural-gloss` never touch the `word\tsignature` parity line, and a missing default-resolved realize-map sidecar degrades to empty while an explicitly named one failing is a hard error.
+pub(crate) fn run_parse(args: &[String]) -> Result<(), String> {
+    let parsed = cli_args::parse("parse", args)?;
+    diagnostic::with_options(&parsed, run_parse_impl)
+}
+
+fn run_parse_impl(
+    parsed: &cli_args::Parsed,
+    diagnostic: Option<diagnostic::Options<'_>>,
+) -> Result<(), String> {
+    let mut trace_dest: Option<Option<String>> = None; // None = --trace not given; Some(None) = stdout; Some(Some(path)) = file
+    let mut json_trace = false;
+    let mut trace_details = false;
+    let mut gloss = false;
+    let mut natural_gloss: Option<String> = None;
+    let mut realize_map_arg: Option<String> = None;
+    let mut guess_arg: Option<bool> = None;
+    let mut redundant_deletions_arg: Option<bool> = None;
+    let mut work_cap = DEFAULT_WORK_CAP;
+    let mut word_mem_cap = Some(pg_parse::morpher::DEFAULT_WORD_MEM_CAP_BYTES);
+    let mut word_timeout = None;
+    let mut without_arg: Option<Vec<String>> = None;
+    let mut rule_costs: Option<usize> = None;
+
+    for flag in parsed.flags() {
+        match flag.name {
+            "--rule-costs" => {
+                rule_costs = Some(match flag.value.as_deref() {
+                    None => rich_trace::DEFAULT_RULE_COSTS,
+                    Some(n) => n.parse::<usize>().ok().filter(|n| *n >= 1).ok_or_else(|| {
+                        crate::cli_error::usage("--rule-costs must be a positive integer")
+                    })?,
+                });
+            }
+            "--without" => {
+                retire::merge_ids(
+                    &mut without_arg,
+                    retire::parse_ids(flag.arg(), "--without")?,
+                );
+            }
+            "--trace" => trace_dest = Some(flag.value.clone()),
+            "--json" => json_trace = true,
+            "--trace-details" => trace_details = true,
+            "--gloss" => gloss = true,
+            "--natural-gloss" => natural_gloss = Some(flag.arg().to_string()),
+            "--realize-map" => realize_map_arg = Some(flag.arg().to_string()),
+            "--guess" => guess_arg = parsed.boolean("--guess"),
+            "--remove-redundant-deletion-unapplications" => {
+                redundant_deletions_arg =
+                    parsed.boolean("--remove-redundant-deletion-unapplications");
+            }
+            "--work-cap" => work_cap = parse_work_cap(flag.arg())?,
+            "--word-mem-cap-mib" => word_mem_cap = parse_word_mem_cap(flag.arg())?,
+            "--word-timeout-ms" => {
+                word_timeout = Some(Duration::from_millis(flag.arg().parse::<u64>().map_err(
+                    |_| crate::cli_error::usage("--word-timeout-ms must be an integer"),
+                )?));
+            }
+            // The rejection-trace flags are read by `diagnostic::with_options`.
+            _ => {}
+        }
+    }
+    if diagnostic.is_some() && (trace_dest.is_some() || trace_details) {
+        return Err(diagnostic::error(
+            "unsupported",
+            "legacy trace cannot be combined with rejection trace",
+        ));
+    }
+    if without_arg.is_some() && (diagnostic.is_some() || trace_details) {
+        return Err(crate::cli_error::usage(
+            "--without cannot be combined with --trace-details or a rejection trace",
+        ));
+    }
+    if rule_costs.is_some()
+        && (diagnostic.is_some()
+            || (trace_dest.is_some() && !trace_details)
+            || without_arg.is_some())
+    {
+        return Err(crate::cli_error::usage(
+            "--rule-costs cannot be combined with --trace without --trace-details, --without or a rejection trace"
+                ));
+    }
+    if json_trace && trace_dest.is_none() {
+        return Err(crate::cli_error::usage(
+            "--json writes the trace as JSON, so it needs --trace",
+        ));
+    }
+    validate_details(
+        trace_dest.is_some(),
+        json_trace,
+        trace_details,
+        gloss || natural_gloss.is_some(),
+    )?;
+    if let Some(v) = &natural_gloss {
+        if v != "eng" {
+            return Err(format!(
+                "unsupported --natural-gloss value: {v} (supported: eng)"
+            ));
+        }
+    }
+    let [grammar_path, word] = parsed.positionals() else {
+        unreachable!("the parser enforces parse's two positionals");
+    };
+
+    let mut diagnostic_slots = None;
+    let (grammar, warnings, trace_metadata) = if let Some(options) = &diagnostic {
+        options.distinct_from(
+            std::iter::once(grammar_path.as_str()).chain(realize_map_arg.as_deref()),
+        )?;
+        let (loaded, slots) = load_diagnostic_grammar(grammar_path)?;
+        diagnostic_slots = Some(slots);
+        (
+            loaded.grammar,
+            loaded.warnings,
+            loaded.metadata.expect("diagnostic grammar identity"),
+        )
+    } else if trace_details {
+        load_grammar_with_trace_metadata(grammar_path)?
+    } else if let Some(ids) = &without_arg {
+        let (grammar, warnings) = retire::load_without(grammar_path, ids, "--without")?;
+        (grammar, warnings, rich_trace::TraceMetadata::default())
+    } else {
+        let (grammar, warnings) = load_grammar(grammar_path)?;
+        (grammar, warnings, rich_trace::TraceMetadata::default())
+    };
+    grammar_health::echo_load_warnings(&warnings);
+    // --natural-gloss=eng setup built once up front, since neither the embedded table nor the sidecar map depends on the word being parsed.
+    let natural: Option<(pg_realize::TableRealizer, pg_realize::RealizeMap)> = match &natural_gloss
+    {
+        None => None,
+        Some(_) => {
+            let realizer = pg_realize::TableRealizer::new()
+                .map_err(|e| format!("load embedded natural-gloss assets: {e}"))?;
+            let map = load_realize_map(grammar_path, realize_map_arg.as_deref())?;
+            Some((realizer, map))
+        }
+    };
+
+    let config = crate::engine_config(work_cap, word_mem_cap, word_timeout)
+        .with_redundant_deletions(redundant_deletions_arg)
+        .with_guess(guess_arg);
+    let session = open_session(Arc::clone(&grammar), trace_metadata.clone(), config);
+    let guess = guess_arg == Some(true);
+
+    if let (Some(dest), false, false) = (&trace_dest, json_trace, trace_details) {
+        let morpher = session.parse_morpher();
+        let opts = morpher.project_parse_options();
+        let sink = pg_rules::trace::TreeTraceSink::new();
+        let (outcome, _) =
+            morpher.parse_word_run(word, &opts, &pg_parse::ParseRun::default().trace(&sink));
+        println!("{}\t{}", word, outcome.signature());
+        print_guessed_line(guess, outcome.guessed);
+        println!("{}", work_line(outcome.work_steps, work_cap));
+        print_realize_lines(
+            session.grammar(),
+            &outcome.structured,
+            word,
+            gloss,
+            natural.as_ref(),
+        );
+        let rendered = match sink.root() {
+            Some(root) => trace_render::render_text(session.grammar(), &sink, root),
+            None => String::new(), // no strata / invalid shape: nothing was ever traced
+        };
+        write_document(dest, rendered)?;
+        if let Some(note) = incomplete_parse_note(outcome.stop_reasons()) {
+            crate::grammar_health::echo_note(&format!("pangloss parse: {note}"));
+        }
+        return Ok(());
+    }
+    if let Some(options) = diagnostic {
+        let morpher = session.parse_morpher();
+        let opts = morpher.project_parse_options();
+        let identity = diagnostic::identity(
+            &grammar,
+            &trace_metadata,
+            diagnostic_slots.as_ref().expect("diagnostic slot bindings"),
+        )?;
+        let mut trace = diagnostic::Run::begin(
+            options,
+            identity,
+            diagnostic::SearchOptions {
+                guess: opts.guess_root,
+                final_templates: grammar.always_enforce_final_templates,
+                work_cap,
+                timeout_ms: word_timeout.map(|time| time.as_millis() as u64),
+                memory_bytes: word_mem_cap,
+                capture_bytes: None,
+            },
+            diagnostic::Scope {
+                source: word,
+                row_count: 1,
+                start: 0,
+            },
+        )?;
+        let (outcome, row) = trace.parse(&morpher, &opts, 0, word);
+        trace.write_row(row)?;
+        trace.finish()?;
+        println!("{}\t{}", word, outcome.signature());
+        print_guessed_line(guess, outcome.guessed);
+        print_realize_lines(&grammar, &outcome.structured, word, gloss, natural.as_ref());
+        if let Some(note) = incomplete_parse_note(outcome.stop_reasons()) {
+            crate::grammar_health::echo_note(&format!("pangloss parse: {note}"));
+        }
+        return Ok(());
+    }
+
+    let parts = ask(
+        &session,
+        ParseRequest {
+            word: word.clone(),
+            trace_details,
+            rule_trace: trace_dest.is_some() && !trace_details,
+            rule_costs: rule_costs.map_or(RuleCosts::Off, RuleCosts::Top),
+            analyses: false,
+            morph_spans: false,
+        },
+    )?;
+    if let Document::Details(text) = parts.document {
+        let dest = trace_dest.expect("--trace-details requires --trace");
+        return write_document(&dest, text);
+    }
+    print!("{}", parts.head);
+    if !guess && parts.guessed {
+        crate::grammar_health::echo_note(GUESSED_NOTE);
+    }
+    if let Some(costs) = &parts.rule_costs {
+        println!("ruleCosts:\t{costs}");
+    }
+    print_realize_lines(
+        session.grammar(),
+        &parts.structured,
+        word,
+        gloss,
+        natural.as_ref(),
+    );
+    if let (Some(dest), Document::Tree(tree)) = (trace_dest, parts.document) {
+        write_document(&dest, tree)?;
+    }
+    if let Some(note) = incomplete_parse_note(parts.stops) {
+        crate::grammar_health::echo_note(&format!("pangloss parse: {note}"));
+    }
+    Ok(())
+}
+
+/// A session over a grammar the command loaded: the command's flags are its engine configuration, so they bound the word as `serve`'s do.
+fn open_session(
+    grammar: Arc<Grammar>,
+    metadata: rich_trace::TraceMetadata,
+    config: pg_parse::EngineConfig,
+) -> Session {
+    let source = GrammarSource {
+        semantic_hash: metadata.grammar_hash.clone().unwrap_or_default(),
+        writing_system_digest: metadata.writing_system_digest.clone(),
+    };
+    Session::open(
+        grammar,
+        source,
+        config,
+        LoadReport {
+            metadata,
+            ..LoadReport::default()
+        },
+    )
+}
+
+/// Answers one `parse` through the service, as `serve` does, with no cancel.
+fn ask(session: &Session, request: ParseRequest) -> Result<ParseParts, String> {
+    let cancel = CancelToken::new();
+    pg_service::handle_parse(
+        session,
+        "parse",
+        request,
+        None,
+        &CallCtx { cancel: &cancel },
+    )
+    .map_err(|error| error.message)
+}
+
+/// Writes a trace document to stdout, or to `dest` when `--trace` named a file.
+#[allow(clippy::print_stdout)]
+fn write_document(dest: &Option<String>, text: String) -> Result<(), String> {
+    match dest {
+        None => print!("{text}"),
+        Some(path) => fs::write(path, text).map_err(|e| format!("write {path}: {e}"))?,
+    }
+    Ok(())
+}
+
+/// The text-trace `work:` line: the word's work steps, the same count `--work-cap` bounds and `batch --work-columns` writes.
+fn work_line(work_steps: usize, work_cap: WorkCap) -> String {
+    match work_cap {
+        WorkCap::Finite(cap) => format!("work:\t{work_steps} of {cap}"),
+        WorkCap::Unbounded => format!("work:\t{work_steps} of unbounded"),
+    }
+}
+
+/// The stderr note for a parse the search stopped on: an honest non-answer, so the exit stays 0.
+fn incomplete_parse_note(stops: pg_parse::StopReasons) -> Option<String> {
+    let flags: Vec<_> = [
+        (stops.capped, "capped"),
+        (stops.timed_out, "timed_out"),
+        (stops.invalid_shape, "invalid_shape"),
+    ]
+    .into_iter()
+    .filter_map(|(present, flag)| present.then_some(flag))
+    .collect();
+    (!flags.is_empty()).then(|| {
+        format!(
+            "parse incomplete: {}; stdout is diagnostic, not a confirmed result",
+            flags.join(", ")
+        )
+    })
+}
+
+/// Marks a guessed result so it is never indistinguishable from a confirmed one: a stdout `guessed:` line right after the parity line when `--guess` was passed, otherwise a stderr note, so stdout keeps the layout of a run without `--guess`.
+fn print_guessed_line(guess_requested: bool, guessed: bool) {
+    if guess_requested {
+        println!("guessed:\t{guessed}");
+    } else if guessed {
+        crate::grammar_health::echo_note(GUESSED_NOTE);
+    }
+}
+
+/// The stderr marker for analyses guessed because the project, not the command line, enabled guessing.
+const GUESSED_NOTE: &str = "note: these analyses were guessed from a lexical pattern, not found in the lexicon; the project's GuessRoots setting enabled guessing, and --guess=false turns it off";
+
+/// For each analysis, optionally prints a `gloss:` line then an `eng:` line, interleaved per analysis (not two separate passes) so a reader can tell which `eng:` line goes with which `gloss:` line; reads `.structured`, not `.analyses`, since `gloss_bundle` needs numeric morpheme ordinals.
+fn print_realize_lines(
+    grammar: &Grammar,
+    structured: &[WordAnalysis],
+    word: &str,
+    gloss: bool,
+    natural: Option<&(pg_realize::TableRealizer, pg_realize::RealizeMap)>,
+) {
+    for analysis in structured {
+        let bundle = pg_realize::gloss_bundle(grammar, analysis);
+        if gloss {
+            println!("gloss:\t{}", pg_realize::leipzig(&bundle, word));
+        }
+        if let Some((realizer, map)) = natural {
+            let ir = pg_realize::to_ir(&bundle, map, word);
+            let realization = pg_realize::Realizer::realize(realizer, &ir);
+            if realization.residue.is_empty() {
+                println!("eng:\t{}", realization.text);
+            } else {
+                println!(
+                    "eng:\t{} ({})",
+                    realization.text,
+                    realization.residue.join("-")
+                );
+            }
+        }
+    }
+}
+
+/// Resolves and loads the `--natural-gloss=eng` sidecar map: an explicit `--realize-map` path wins when given, else the default is derived from the grammar path's stem; an explicit path or a parse failure is a hard error, but a missing default-resolved path degrades to `RealizeMap::empty()`.
+fn load_realize_map(
+    grammar_path: &str,
+    explicit_arg: Option<&str>,
+) -> Result<pg_realize::RealizeMap, String> {
+    let (path, explicit) = match explicit_arg {
+        Some(p) => (std::path::PathBuf::from(p), true),
+        None => (default_realize_map_path(grammar_path), false),
+    };
+    if !path.exists() {
+        if explicit {
+            return Err(crate::cli_error::usage(format!(
+                "--realize-map file not found: {}",
+                path.display()
+            )));
+        }
+        return Ok(pg_realize::RealizeMap::empty());
+    }
+    let text = fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    pg_realize::RealizeMap::parse(&text).map_err(|e| format!("parse {}: {e}", path.display()))
+}
+
+/// `<grammar-dir>/<grammar-stem-with-"-hc"-suffix-stripped>-realize.toml`.
+fn default_realize_map_path(grammar_path: &str) -> std::path::PathBuf {
+    let path = std::path::Path::new(grammar_path);
+    let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let stem = stem.strip_suffix("-hc").unwrap_or(stem);
+    dir.join(format!("{stem}-realize.toml"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The flags that bound a word are the session's ceilings, the same `limits` `serve` announces in `ready`.
+    #[test]
+    fn bound_flags_become_the_sessions_envelope_ceilings() {
+        let grammar =
+            Arc::new(pg_grammar::load(crate::tests::MINI_GRAMMAR_XML).expect("mini grammar loads"));
+        let config = crate::engine_config(
+            WorkCap::Finite(std::num::NonZeroU64::new(7).unwrap()),
+            Some(3 * 1024 * 1024),
+            Some(Duration::from_millis(250)),
+        );
+        let session = open_session(grammar, rich_trace::TraceMetadata::default(), config);
+        let limits = session.ceilings();
+        assert_eq!(limits.work_steps, Some(7));
+        assert_eq!(limits.time_ms, Some(250));
+        assert_eq!(limits.mem_mib, Some(3));
+        let parts =
+            ask(&session, request("kat", RequestMode::Plain)).expect("a stopped word is an answer");
+        assert_eq!(parts.status.as_str(), "CAP");
+        assert!(parts.stops.capped);
+    }
+
+    enum RequestMode {
+        Plain,
+        Tree,
+        Details,
+        Costs,
+        Readings,
+    }
+
+    fn request(word: &str, mode: RequestMode) -> ParseRequest {
+        ParseRequest {
+            word: word.to_string(),
+            trace_details: matches!(mode, RequestMode::Details),
+            rule_trace: matches!(mode, RequestMode::Tree),
+            rule_costs: if matches!(mode, RequestMode::Costs) {
+                RuleCosts::Top(3)
+            } else {
+                RuleCosts::Off
+            },
+            analyses: matches!(mode, RequestMode::Readings),
+            morph_spans: false,
+        }
+    }
+
+    /// The bytes the command prints (`head` then `document`) are the serialized `result`, in every mode.
+    #[test]
+    fn command_bytes_equal_the_wire_result() {
+        let grammar =
+            Arc::new(pg_grammar::load(crate::tests::MINI_GRAMMAR_XML).expect("mini grammar loads"));
+        let config = crate::engine_config(WorkCap::Unbounded, None, None);
+        let session = open_session(grammar, rich_trace::TraceMetadata::default(), config);
+        for mode in [
+            RequestMode::Plain,
+            RequestMode::Tree,
+            RequestMode::Details,
+            RequestMode::Costs,
+            RequestMode::Readings,
+        ] {
+            let parts = ask(&session, request("kat", mode)).expect("parses");
+            let (head, document) = (parts.head.clone(), parts.document.clone());
+            let answer = parts.into_answer().expect("serializes");
+            match document {
+                Document::Details(text) => {
+                    assert_eq!(head, "");
+                    assert_eq!(
+                        answer.result,
+                        serde_json::from_str::<serde_json::Value>(&text).unwrap()
+                    );
+                }
+                Document::Tree(tree) => {
+                    assert_eq!(
+                        answer.result,
+                        serde_json::Value::String(format!("{head}{tree}"))
+                    );
+                }
+                Document::None => {
+                    assert_eq!(answer.result, serde_json::Value::String(head));
+                }
+            }
+        }
+    }
+}
