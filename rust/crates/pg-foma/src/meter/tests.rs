@@ -55,7 +55,10 @@ fn an_operation_charged_over_the_per_operation_cap_is_refused_before_it_runs_and
     assert_eq!(both.arccount, 0, "the union was not made");
     assert!(meter.refused());
     let why = meter.stopped_by().expect("a reason");
-    assert!(why.contains("per-operation cap") && why.contains("MB"), "{why}");
+    assert!(
+        why.contains("per-operation cap") && why.contains("MB"),
+        "{why}"
+    );
     assert!(matches!(
         meter.check(0),
         Err(AdmissionRefusal::ConstructionBudget { .. })
@@ -71,7 +74,10 @@ fn a_net_over_the_arc_cap_ends_the_build_and_the_reason_names_its_size() {
     assert_eq!(both.arccount, 0, "the oversized net is dropped");
     assert!(meter.refused());
     let why = meter.stopped_by().expect("a reason");
-    assert!(why.contains("arcs") && why.contains("cap of 1 arcs"), "{why}");
+    assert!(
+        why.contains("arcs") && why.contains("cap of 1 arcs"),
+        "{why}"
+    );
 }
 
 #[test]
