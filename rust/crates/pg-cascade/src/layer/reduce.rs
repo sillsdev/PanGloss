@@ -27,8 +27,28 @@
 //! [`ReduceCaps::max_work`]; past that, or when the quotient removes no state, to the raw layer.
 //! Every rung accepts the same pair strings.
 //!
+//! # Composed runs
 //!
-//! Each distinct layer is reduced on its own, once, and the stack keeps one reduced layer per source layer.
+//! [`ScreenLayers::build`] reduces each distinct layer once (a [`LayerPool`]), then composes each
+//! maximal run of adjacent minimal layers that write no tags and have no edit arcs into one layer,
+//! left to right, reducing after every step. The top layer, which the screen reads as a free input
+//! tape, and the layers of a repeated block (a unit of at most `MAX_UNIT` layers whose tables repeat
+//! back to back, the shape the screen's cycle detection skips) stay apart. The screen reads the
+//! relation of the whole stack, so replacing a run by its composition changes no answer, and the
+//! many small phonology layers of a grammar stop costing one pre-image each. Epsilon moves are
+//! sequenced by a one-bit filter (Mohri, Pereira and Riley 2002): between two matched moves every
+//! move of the first layer that writes nothing precedes every move of the second that reads nothing.
+//!
+//! Composition runs over the order, the sequence of pool ids, and a composed run is itself put in the
+//! pool, keyed by the layer it extends and the layer it adds. A run shared by several orders (the
+//! carrier stacks of one query share every unmarked layer) is composed once; deduplicated layers stay
+//! shared.
+//!
+//! A step ends the run, leaving the layers composed so far and starting the next run at the layer
+//! that did not fit, when it passes a compose cap ([`ReduceCaps::max_compose_states`] and its
+//! siblings) or when its table is more than [`ReduceCaps::compose_keep_percent`] per cent of the
+//! layers it replaces. A cap hit never gives an answer; it only leaves layers separate. Zero
+//! compose states compose nothing ([`ScreenLayers::build_per_layer`] is that reference).
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -36,6 +56,7 @@ use std::rc::Rc;
 use rustc_hash::FxHashMap;
 
 mod labels;
+mod compose;
 mod nfa;
 
 pub(crate) use labels::LabelTable;
@@ -68,6 +89,15 @@ pub struct ReduceCaps {
     pub max_work: u64,
     /// Subset construction work: members stored in subsets plus member arcs scanned, summed.
     pub max_subset_work: u64,
+    /// States of a composed layer before it is reduced. Zero turns composition off.
+    pub max_compose_states: usize,
+    /// Pair arcs of a composed layer before it is reduced.
+    pub max_compose_arcs: usize,
+    /// Composition work: arcs scanned and pairs matched, summed over one step.
+    pub max_compose_work: u64,
+    /// A composition is kept only when its states plus arcs are at most this per cent of the
+    /// layers it replaces.
+    pub compose_keep_percent: usize,
 }
 
 impl Default for ReduceCaps {
@@ -77,6 +107,10 @@ impl Default for ReduceCaps {
             max_arcs: 20_000_000,
             max_work: 400_000_000,
             max_subset_work: 100_000_000,
+            max_compose_states: 50_000,
+            max_compose_arcs: 500_000,
+            max_compose_work: 50_000_000,
+            compose_keep_percent: 300,
         }
     }
 }
@@ -116,6 +150,14 @@ pub(crate) enum ReduceMutation {
     SetInternCollision,
     /// Arcs of a row merge into one arc whatever their targets.
     SetMergeIgnoresTarget,
+    /// A composed layer is final when its first operand is, not when both are.
+    ComposeFinalsFromFirstOnly,
+    /// First-operand moves that write nothing are dropped from a composition.
+    ComposeSkipsEpsilonOutput,
+    /// After a first-operand move that writes nothing, second-operand moves that read nothing are blocked.
+    ComposeBlocksEpsilonInputAfterEpsilonOutput,
+    /// A layer that writes tags may join a composed run.
+    ComposeAdmitsTaggedLayer,
 }
 
 type Mutation = Option<ReduceMutation>;
@@ -239,6 +281,12 @@ pub struct LayerPool<'l> {
     mutation: Mutation,
     reduced: Vec<ReducedLayer<'l>>,
     seen: FxHashMap<u64, Vec<(&'l NfaLayer, usize)>>,
+    /// Per id: whether the layer may join a composed run (minimal, no tags, no edit arcs).
+    eligible: Vec<bool>,
+    /// Per id: the table size of the source layers it replaces (its own size for a source layer).
+    weight: Vec<usize>,
+    /// Compositions already tried, by (layer extended, layer added); `None` when the step was refused.
+    joined: FxHashMap<(usize, usize), Option<usize>>,
 }
 
 impl<'l> LayerPool<'l> {
@@ -252,6 +300,9 @@ impl<'l> LayerPool<'l> {
             mutation,
             reduced: Vec::new(),
             seen: FxHashMap::default(),
+            eligible: Vec::new(),
+            weight: Vec::new(),
+            joined: FxHashMap::default(),
         }
     }
 
@@ -262,8 +313,19 @@ impl<'l> LayerPool<'l> {
             return id;
         }
         let id = self.reduced.len();
-        self.reduced
-            .push(layer.reduced_with(self.caps, self.mutation));
+        let reduced = layer.reduced_with(self.caps, self.mutation);
+        let admit_tagged = mutated(self.mutation, ReduceMutation::ComposeAdmitsTaggedLayer);
+        let table_size = match &reduced {
+            ReducedLayer::Minimal(t) => Some(t.size()),
+            _ => None,
+        };
+        self.eligible.push(
+            table_size.is_some()
+                && !layer.has_edits
+                && (admit_tagged || !layer.writes_tags()),
+        );
+        self.weight.push(table_size.unwrap_or(0));
+        self.reduced.push(reduced);
         slot.push((layer, id));
         id
     }
@@ -272,9 +334,9 @@ impl<'l> LayerPool<'l> {
         &self.reduced[id]
     }
 
-    /// How many distinct layers were reduced.
+    /// How many distinct source layers were reduced (composed runs not counted).
     pub fn distinct(&self) -> usize {
-        self.reduced.len()
+        self.reduced.len() - self.joined.values().flatten().count()
     }
 }
 
@@ -284,15 +346,22 @@ impl<'l> LayerPool<'l> {
 pub struct ScreenLayers<'l> {
     pool: LayerPool<'l>,
     order: Vec<usize>,
+    /// Source layer ranges (first, last) that were composed into one layer, in layer order.
+    composed: Vec<(usize, usize)>,
 }
 
 impl<'l> ScreenLayers<'l> {
-    /// Reduce every distinct layer once.
-    pub fn build_per_layer(layers: &'l [NfaLayer], caps: ReduceCaps) -> Self {
-        Self::build_with(layers, caps, None)
+    /// Reduce every distinct layer once, then compose each maximal run of adjacent untagged layers.
+    pub fn build(layers: &'l [NfaLayer], caps: ReduceCaps) -> Self {
+        Self::build_with(layers, caps, None, true)
     }
 
-    /// [`Self::build_per_layer`] that asks `interrupt` before each layer it reduces and stops with the reason, so a request's cancel or deadline waits for one layer's reduction at most.
+    /// Reduce every distinct layer once and compose nothing.
+    pub fn build_per_layer(layers: &'l [NfaLayer], caps: ReduceCaps) -> Self {
+        Self::build_with(layers, caps, None, false)
+    }
+
+    /// [`Self::build`] that asks `interrupt` before each layer it reduces and stops with the reason, so a request's cancel or deadline waits for one layer's reduction at most.
     pub fn build_until(
         layers: &'l [NfaLayer],
         caps: ReduceCaps,
@@ -306,7 +375,15 @@ impl<'l> ScreenLayers<'l> {
             }
             order.push(pool.intern(layer));
         }
-        Ok(ScreenLayers { pool, order })
+        if let Some(reason) = interrupt.why() {
+            return Err(reason);
+        }
+        let (order, composed) = pool.compose_order(&order);
+        Ok(ScreenLayers {
+            pool,
+            order,
+            composed,
+        })
     }
 
     #[cfg(test)]
@@ -315,13 +392,44 @@ impl<'l> ScreenLayers<'l> {
         caps: ReduceCaps,
         mutation: Mutation,
     ) -> Self {
-        Self::build_with(layers, caps, mutation)
+        Self::build_with(layers, caps, mutation, false)
     }
 
-    fn build_with(layers: &'l [NfaLayer], caps: ReduceCaps, mutation: Mutation) -> Self {
+    #[cfg(test)]
+    pub(crate) fn build_composed_mutated(
+        layers: &'l [NfaLayer],
+        caps: ReduceCaps,
+        mutation: Mutation,
+    ) -> Self {
+        Self::build_with(layers, caps, mutation, true)
+    }
+
+    fn build_with(
+        layers: &'l [NfaLayer],
+        caps: ReduceCaps,
+        mutation: Mutation,
+        compose: bool,
+    ) -> Self {
         let mut pool = LayerPool::with_mutation(caps, mutation);
-        let order = layers.iter().map(|l| pool.intern(l)).collect();
-        ScreenLayers { pool, order }
+        let order: Vec<usize> = layers.iter().map(|l| pool.intern(l)).collect();
+        if !compose {
+            return ScreenLayers {
+                pool,
+                order,
+                composed: Vec::new(),
+            };
+        }
+        let (order, composed) = pool.compose_order(&order);
+        ScreenLayers {
+            pool,
+            order,
+            composed,
+        }
+    }
+
+    /// The (first, last) source layer of every composed run, in layer order.
+    pub fn composed_runs(&self) -> &[(usize, usize)] {
+        &self.composed
     }
 
     pub fn layers(&self) -> Vec<&ReducedLayer<'l>> {
@@ -347,6 +455,11 @@ fn minimal_state_allowance(raw: usize) -> usize {
 }
 
 impl NfaLayer {
+    /// True when some arc writes a tag.
+    fn writes_tags(&self) -> bool {
+        self.arcs.iter().any(|a| !a.tags.is_empty())
+    }
+
     /// The cheapest equivalent form of this layer for the screen (see the module docs).
     pub fn reduced(&self, caps: ReduceCaps) -> ReducedLayer<'_> {
         self.reduced_with(caps, None)

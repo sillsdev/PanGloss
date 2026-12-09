@@ -72,7 +72,7 @@ const PAIR_BYTES: u64 = 24;
 const NODE_BYTES: u64 = 8 + 48 + 1;
 
 /// The longest run of layers tried as one repeating unit.
-const MAX_UNIT: usize = 4;
+pub(crate) const MAX_UNIT: usize = 4;
 
 /// Why the screen could not decide a word. [`ScreenReason::code`] is the stable code for
 /// `undecided(reason)`.
