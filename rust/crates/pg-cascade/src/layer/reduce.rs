@@ -35,8 +35,10 @@ use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
 
+mod labels;
 mod nfa;
 
+pub(crate) use labels::LabelTable;
 pub(crate) use nfa::{ReduceScratch, ReduceStop, TokenNfa};
 
 use super::{Arc, Input, Layer, LayerScratch, NfaLayer, StateId, Tag, Token};
@@ -107,6 +109,12 @@ pub(crate) enum ReduceMutation {
     NfaEpsRemovalLosesFinal,
     /// The quotient of a token NFA starts from one block, so final and non-final states merge.
     NfaQuotientIgnoresFinals,
+    /// A union of set labels drops one of its tokens.
+    SetUnionDropsToken,
+    /// Two different set labels intern to one id when they have as many members.
+    SetInternCollision,
+    /// Arcs of a row merge into one arc whatever their targets.
+    SetMergeIgnoresTarget,
 }
 
 type Mutation = Option<ReduceMutation>;
@@ -548,20 +556,22 @@ pub(crate) struct RefineBufs {
     buf: Vec<(u64, u32)>,
     span: Vec<(u32, u32)>,
     sorted: Vec<u32>,
+    merge: Vec<(u32, u32)>,
 }
 
 /// Moore refinement of the live states: block ids (`u32::MAX` for a dead state, left in `bufs.block`) and their count,
 /// in at most `max_rounds` rounds. `push_arcs(q, out)` appends the `(symbol, target)` arcs of state
 /// `q`; block ids are ranks of the sorted signatures, so isomorphic automata get identical ids.
-/// `None` when `work` passes `max_work` at the end of a round.
+/// `None` when `work` passes `max_work` at the end of a round, or when the label table passes its byte cap. With `labels` the symbols are set labels: a state's arcs to one
+/// block merge into one arc labelled with the union, so equal behaviour gives equal signatures.
 pub(super) fn refine<F: Fn(usize, &mut Vec<(u64, u32)>)>(
     bufs: &mut RefineBufs,
     push_arcs: F,
+    mut labels: Option<(&mut LabelTable, u64)>,
     finals: &[bool],
     live: &[bool],
     max_rounds: usize,
-    work: &mut u64,
-    max_work: u64,
+    (work, max_work): (&mut u64, u64),
 ) -> Option<usize> {
     let RefineBufs {
         block,
@@ -571,6 +581,7 @@ pub(super) fn refine<F: Fn(usize, &mut Vec<(u64, u32)>)>(
         buf,
         span,
         sorted,
+        merge,
     } = bufs;
     let n = live.len();
     states.clear();
@@ -597,20 +608,29 @@ pub(super) fn refine<F: Fn(usize, &mut Vec<(u64, u32)>)>(
             push_arcs(q as usize, arcs);
             *work += arcs.len() as u64 + 1;
             let s = buf.len();
-            buf.extend(
-                arcs.iter()
-                    .filter(|&&(_, t)| live[t as usize])
-                    .map(|&(x, t)| (x, block[t as usize])),
-            );
-            buf[s..].sort_unstable();
-            let mut w = s;
-            for r in s..buf.len() {
-                if r == s || buf[r] != buf[w - 1] {
-                    buf[w] = buf[r];
-                    w += 1;
+            let live_arcs = arcs.iter().filter(|&&(_, t)| live[t as usize]);
+            let w = if let Some((labels, max_bytes)) = labels.as_mut() {
+                merge.clear();
+                merge.extend(live_arcs.map(|&(x, t)| (x as u32, block[t as usize])));
+                labels.merge_arcs(merge, 0, work);
+                if labels.bytes() > *max_bytes {
+                    return None;
                 }
-            }
-            buf.truncate(w);
+                buf.extend(merge.iter().map(|&(x, b)| (u64::from(x), b)));
+                buf.len()
+            } else {
+                buf.extend(live_arcs.map(|&(x, t)| (x, block[t as usize])));
+                buf[s..].sort_unstable();
+                let mut w = s;
+                for r in s..buf.len() {
+                    if r == s || buf[r] != buf[w - 1] {
+                        buf[w] = buf[r];
+                        w += 1;
+                    }
+                }
+                buf.truncate(w);
+                w
+            };
             span[i] = (s as u32, w as u32);
         }
         sorted.clear();
@@ -722,6 +742,7 @@ fn minimise_pairs(
                     .map(|&(a, b, t)| ((u64::from(a) << 32) | u64::from(b), t)),
             )
         },
+        None,
         &finals,
         &live,
         if mutated(mutation, ReduceMutation::StopRefinementEarly) {
@@ -729,8 +750,7 @@ fn minimise_pairs(
         } else {
             usize::MAX
         },
-        &mut 0,
-        u64::MAX,
+        (&mut 0, u64::MAX),
     )?;
     let block = bufs.block;
     let mut m_arcs: Vec<Vec<Pair>> = vec![Vec::new(); nblocks];
