@@ -52,9 +52,9 @@ use super::layer::{
     LabelTable, Layer, LayerScratch, ReduceMutation, ReduceScratch, ReduceStop, Token, TokenNfa,
 };
 
-pub mod chain;
 #[cfg(test)]
 mod cap_tests;
+pub mod chain;
 #[cfg(test)]
 mod nfa_tests;
 #[cfg(test)]
