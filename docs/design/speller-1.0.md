@@ -156,7 +156,7 @@ keep a plain word-list add. Decisions of 2026-12-09 (owner rounds 3 and R4).
   live parse preview. The form refuses to save unless the original word parses with that stem.
 - **Gloss.** Blank unless typed. A name's gloss is the name.
 - **One file.** Added stems live in one file per grammar: the existing PanGloss `LexiconDocument` (`pg-lexicon`
-  schema 1, the roots file vern reads, vern #119). That file is what is handed to Motif. It holds Added stems
+  schema 1, the roots file vern reads, [vern #119](https://github.com/johnml1135/vern/issues/119)). That file is what is handed to Motif. It holds Added stems
   only: Fix-to changes the text, and Ignore stays per document.
 - **Client menu order** (vern): Fix to... (up to 5), Add stem... (up to 3), Other..., Ignore word, Edit added
   words... (opens the file).

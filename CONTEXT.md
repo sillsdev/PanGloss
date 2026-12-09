@@ -720,7 +720,5 @@ The invariant that a Runtime's provided feature set only ever grows and an exist
 _Avoid_: Semver compatibility, breaking patch
 
 **Added stem**:
-A stem a person adds for a word the grammar does not recognize, stored with a word class from the grammar
-and an optional gloss. A name is an Added stem in a proper-noun class. Added stems are kept in one
-`LexiconDocument` per grammar, the file handed to Motif. In code the stem is a supplied root.
+A stem a person adds for a word the grammar does not recognize, stored with a word class from the grammar and an optional gloss. A name is an Added stem in a proper-noun class. Added stems are kept in one `LexiconDocument` per grammar, the file handed to Motif. In code the stem is a supplied root.
 _Avoid_: Name list, supplied root (outside code), user dictionary
