@@ -251,7 +251,7 @@ fn alphabet_of(session: &Session) -> Alphabet {
     Alphabet::new(entries)
 }
 
-fn limit_code(reason: pg_analyzer::LimitReason) -> String {
+pub(crate) fn limit_code(reason: pg_analyzer::LimitReason) -> String {
     serde_json::to_value(reason)
         .ok()
         .and_then(|v| v.as_str().map(str::to_string))

@@ -356,6 +356,46 @@ export type Request =
     }
   | {
       /**
+       * The class to preview the stem in: a `class.id` from an earlier answer (`sig_` and 64 hex digits); with `stem`.
+       */
+      class?: string | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "stems";
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * The stem to preview, as typed; with `class`, and not without it.
+       */
+      stem?: string | null;
+      /**
+       * Total wall clock for the whole request in milliseconds, 1 to 10000; absent is 1000.
+       */
+      timeoutMs?: number | null;
+      /**
+       * The unknown word in NFC, NFD or a mix; not empty, at most 64 characters, no whitespace.
+       */
+      word: string;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
@@ -482,6 +522,9 @@ export type Answer1 =
   | (SuggestAnswer & {
       op: "suggest";
     })
+  | (StemsAnswer & {
+      op: "stems";
+    })
   | (CancelAnswer & {
       op: "cancel";
     })
@@ -507,7 +550,8 @@ export type StopReason =
   | "seed_product_exceeds_budget"
   | "trace_limit"
   | "seed_limit"
-  | "max_suggestions";
+  | "max_suggestions"
+  | "max_choices";
 /**
  * What a natural class lists.
  */
@@ -549,6 +593,17 @@ export type SuggestionKind = "case" | "diacritic" | "edit";
  * Whether the candidate screen backed the search.
  */
 export type ScreenState = "used" | "unavailable" | "refused";
+export type CanonicalFeatureValue =
+  | {
+      symbolic: AuthoredRef[];
+    }
+  | {
+      complex: CanonicalFeature[];
+    };
+/**
+ * What a proposal came to.
+ */
+export type StemsStatus = "choices" | "none" | "accepted" | "unavailable";
 /**
  * What became of a `cancel`.
  */
@@ -1389,6 +1444,90 @@ export interface Suggestion {
    * The suggested word, in NFC.
    */
   word: string;
+}
+/**
+ * The answer to `stems`: mode 1 carries `status` and `choices`, mode 2 carries `parses` and `parse`.
+ */
+export interface StemsAnswer {
+  /**
+   * Mode 1 only: at most 3, best first: fewest morphemes, then the guessing pattern's own class, then the class most entries have.
+   */
+  choices?: StemChoice[] | null;
+  /**
+   * True when the search finished.
+   */
+  complete: boolean;
+  /**
+   * The form of the word that was searched: as written, or its lowercase when the written form is outside the orthography.
+   */
+  form: CaseForm;
+  /**
+   * What cut a parse short or the search list: `capped`, `capture_capped`, `timed_out`, `invalid_shape`, `classes_capped`, `stems_capped`.
+   */
+  limits: string[];
+  /**
+   * Mode 2 only, when `parses`: the first reading that uses the stem.
+   */
+  parse?: StemParse | null;
+  /**
+   * Mode 2 only: whether the word parses with the stem added in the class.
+   */
+  parses?: boolean | null;
+  /**
+   * Mode 1 only.
+   */
+  status?: StemsStatus | null;
+  /**
+   * Why the search stopped early: `deadline`, `cancelled`, `work_limit`, `memory_limit` or `max_choices`.
+   */
+  stopReason?: StopReason | null;
+  /**
+   * The word in NFC.
+   */
+  word: string;
+}
+/**
+ * One way to store the word: a stem, its class and the parse the word gets with it.
+ */
+export interface StemChoice {
+  /**
+   * The class, as the roots file (`LexiconDocument.signatures`) holds it, so the entry can be written as it is.
+   */
+  class: ClassSignature;
+  parse: StemParse;
+  /**
+   * The stem, in NFC.
+   */
+  stem: string;
+}
+export interface ClassSignature {
+  canonical_encoding: string;
+  entry_count: number;
+  features: CanonicalFeature[];
+  id: string;
+  mpr: AuthoredRef[];
+  pos?: AuthoredRef | null;
+}
+export interface CanonicalFeature {
+  feature: AuthoredRef;
+  value: CanonicalFeatureValue;
+}
+export interface AuthoredRef {
+  id: string;
+  label: string;
+}
+/**
+ * The parse a stem yields, in surface order.
+ */
+export interface StemParse {
+  /**
+   * The morphemes of the reading: each affix by its morpheme id, the added stem as written.
+   */
+  morphemes: string[];
+  /**
+   * The position of the added stem in `morphemes`; absent when the parser names none.
+   */
+  rootIndex?: number | null;
 }
 /**
  * The answer to `cancel`.

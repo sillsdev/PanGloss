@@ -14,6 +14,8 @@ mod schema_drift;
 mod screen_stop;
 #[path = "../segment.rs"]
 mod segment;
+#[path = "../stems.rs"]
+mod stems;
 #[path = "../suggest.rs"]
 mod suggest;
 #[path = "../transcripts.rs"]

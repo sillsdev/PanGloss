@@ -189,6 +189,7 @@ pub(super) fn interfaces() -> InterfacesDescribe {
                 "segment": pg_service::ops::segment::describe(),
             "check": pg_service::ops::check::describe(),
                 "suggest": pg_service::ops::suggest::describe(),
+                "stems": pg_service::ops::stems::describe(),
             });
             #[cfg(feature = "foma-tools")]
             {

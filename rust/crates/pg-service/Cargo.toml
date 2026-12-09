@@ -17,7 +17,7 @@ required-features = ["schema", "screen"]
 
 [features]
 # The JSON Schema of the contract (`docs/formats/pangloss-service.schema.json`). Off for the wasm build, which carries no derive code for it.
-schema = ["dep:schemars"]
+schema = ["dep:schemars", "pg-lexicon/schema"]
 # The `screen` op: the FST-only yes/no/undecided answer, which needs the cascade builder and so `foma`. Off for the wasm build; hosts that want it turn it on.
 screen = ["dep:pg-foma", "dep:pg-cascade"]
 

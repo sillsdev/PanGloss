@@ -138,7 +138,7 @@ The process keeps running after every `error`.
 |---|---|
 | `malformed_json` | the line is not valid JSON, or not valid UTF-8; `id` is `null` |
 | `bad_request` | not an object, or `id`, `op` or `word` (empty counts) missing or of the wrong type, `schemaVersion` not a non-negative integer, any field of the op present and mistyped, an unknown field, `morphSpans` without `analyses`, `analyses` with `traceDetails`, `ruleTrace` or `ruleCosts`, or `ruleCosts` present and not a boolean or positive integer; the message names the field; `id` is `null` when it could not be read |
-| `unknown_op` | `op` is a string other than `parse`, `generate`, `inventory`, `match`, `effects`, `segment`, `check`, `suggest`, `screen` (a server built with it) or `shutdown` |
+| `unknown_op` | `op` is a string other than `parse`, `generate`, `inventory`, `match`, `effects`, `segment`, `check`, `suggest`, `stems`, `screen` (a server built with it) or `shutdown` |
 | `unsupported_version` | the request's `schemaVersion` is greater than the server's |
 | `request_too_large` | the line exceeds 1,048,576 bytes (newline excluded); the line is discarded, `id` is `null` |
 | `render_failed` | the trace document could not be built (the cold command would exit 1 with no output) |
@@ -350,6 +350,24 @@ Result:
 - **Stopping.** The search stops at the first of: `maxSuggestions` found (`stopReason` `max_suggestions`, `complete` false, only when candidates or tiers remained), the total deadline (`deadline`) or a cancel (`cancelled`). A stop is a `result` with `complete: false`, never an error, and the suggestions found so far are in it. `candidatesTried` counts candidates reached, screened out or verified; `verified` counts those asked of the word verdict.
 - Refusals: an empty word, one over 64 characters or with whitespace, an empty or repeating language set, a field out of range, an unknown field; each is `bad_request` naming the field. No new error code.
 
+## Op `stems`: how an unknown word could be stored as an added stem
+
+`interfaces.serveOps.stems` in `pangloss --describe` declares the op; a binary without that key lacks it, and `ready.capabilities` lists `stems`. It is read-only and additive, and runs in the service dispatcher. It is separate from `suggest` because it asks the opposite question: not "which spelling did you mean" but "how could this word parse if its root existed". A client opens its menu with `suggest` and `stems` in one batch. The op reads the session and changes nothing in it: `configHash`, `check` verdicts, the verdict cache and the supplied lexicon are untouched, and nothing is cached.
+
+```json
+{"id":"8","op":"stems","word":"kitabuni"}
+{"id":"8","type":"result","op":"stems","word":"kitabuni","form":"written","status":"choices","choices":[{"stem":"kitabu","class":{"id":"sig_...","pos":{"id":"n","label":"N"},"features":[],"mpr":[],"canonical_encoding":"...","entry_count":412},"parse":{"morphemes":["kitabu","LOC"],"rootIndex":0}}],"complete":true}
+{"id":"9","op":"stems","word":"kitabuni","stem":"kitabu","class":"sig_..."}
+{"id":"9","type":"result","op":"stems","word":"kitabuni","form":"written","parses":true,"parse":{"morphemes":["kitabu","LOC"],"rootIndex":0},"complete":true}
+```
+
+- **Mode 1, `word` alone.** Up to 3 `choices`, each a `stem` (NFC), the `class` and the `parse` the word gets. Stems come from the engine's root-guessing path, run for this request only (guessing is a per-call parse option; the session's own setting is not read or changed). Each guessed stem is then tried in the grammar's classes with the guessing pattern's part of speech, the pattern's own class first (at most 64 classes per stem, at most 8 stems), and only a stem and class under which the word really parses is a choice. Order: fewest morphemes (the whole word as a stem needs no affix, so a name falls out first), then the pattern's own class, then the class with most entries, then `class.id`. There is no name mark: a name is a stem in a noun or proper-noun class like any other.
+- **`class`** is a `ClassSignature` exactly as the roots file (`LexiconDocument.signatures`, `pg-lexicon` schema 1) holds it, so a client writes the chosen entry as it is. Its fields keep the roots file's spelling (`canonical_encoding`, `entry_count`).
+- **`status`** is `choices`, `none` (no stem makes the word parse; `complete` says whether the search finished), `accepted` (the grammar already accepts the word) or `unavailable` (the grammar has no lexical pattern to guess a root from). `form` is `written`, or `lowercase` when the written form is outside the orthography.
+- **Mode 2, `word` with `stem` and `class`.** The "Other..." preview. The word is parsed over the session's lexicon plus that one stem in that class, added for this request only. `parses` says whether a reading uses the stem; `parse` is the first such reading (`morphemes` in surface order, the stem as written and each affix by its morpheme id; `rootIndex` is the stem's position). A stem outside the grammar's orthography does not parse and carries `limits: ["invalid_shape"]`. A client that wants to refuse a save checks `parses`.
+- `timeoutMs` is 1 to 10000 (default 1000), the wall clock of the whole request; `maxWork`, `wordTimeoutMs` and `maxMemMib` bound each parse as everywhere. A stop is a `result` with `complete: false` and a `stopReason` (`deadline`, `cancelled`, `work_limit`, `memory_limit`, or `max_choices` when more than 3 qualified and the rest were dropped); choices found so far are kept.
+- Refusals, each `bad_request` naming the field: an empty word, one over 64 characters or with whitespace, `stem` without `class` or `class` without `stem`, a `class` that is not a `sig_` id or not a class of this grammar, `timeoutMs` out of range, an unknown field. A grammar that cannot hold added stems (no name) is `internal`. No new error code.
+
 ## Bounds and cancel
 
 Every op takes the same three optional bounds, as top-level request fields: `maxWork` (work steps; at least 1, at most the op's ceiling, which is the server's `--work-cap` and for `generate` its own 50,000,000 cap), `wordTimeoutMs` (wall clock in milliseconds, at most 600000; 0 means the server's default, on every op) and `maxMemMib` (retained memory in MiB, at least 1, at most `--word-mem-cap-mib`). `maxWork` 0 and `maxMemMib` 0 are `bad_request`; only `wordTimeoutMs` takes 0. `null` counts as absent. A value outside its range or of the wrong type is `bad_request` naming the field. An op that already took `maxWork` and `wordTimeoutMs` (`generate`, `inventory`, `match`, `effects`, and the `generate --requests` rows) keeps their meaning; `parse`, `segment` and `screen` gain them. A bound can only tighten the server's ceilings, never lift them. A stopped run is a `result`, never an `error`, and names why with one `stopReason`. `segment` keeps the words or results finished so far and adds `stopReason` when a bound or a cancel ended it; `screen` does the same with its rows.
@@ -361,6 +379,7 @@ Every op takes the same three optional bounds, as top-level request fields: `max
 | `memory_limit` | the memory bound ran out |
 | `cancelled` | a `cancel` stopped it |
 | `max_suggestions` | `suggest`: `maxSuggestions` were found and candidates were left untried |
+| `max_choices` | `stems`: more than 3 choices qualified and the rest were dropped |
 | `seed_product_exceeds_budget`, `trace_limit`, `seed_limit`, `match_cap`, `total_match_cap` | the op's own caps, unchanged |
 
 The codes are stable: a code is never renamed, reused or removed. They are plain snake_case nouns like `work_limit` and `deadline`, so a `generate` or `match` client that already reads those two reads the new ones the same way. They are not the dotted `budget.*` reasons ADR 0017 gives screen's `undecided` verdicts, which are a separate vocabulary.

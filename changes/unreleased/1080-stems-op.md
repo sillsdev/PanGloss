@@ -1,0 +1,1 @@
+- `serve`, the C ABI and the browser binding answer a `stems` op: up to 3 stem and class choices for an unknown word from the root-guessing path (classes as roots-file `ClassSignature`s), and a one-stem preview of whether the word parses with a typed stem; it changes no session state and caches nothing (#1080)
