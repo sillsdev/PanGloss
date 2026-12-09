@@ -157,7 +157,7 @@ command is meant to run against any grammar `author` can accept, not only the pi
   of the pilot's own `author-response.json` in `build.ps1 -Mode test` (swapped slot guids; an emptied
   `guidMap`), both asserted to exit 8.
 
-On success it prints a JSON report (structural counts, `slotOrder`, `slotOrderingRule`,
+On success it prints a JSON report (structural counts, `slotCount` and a `templateOrders` entry per AffixTemplate with its `slotOrder` and `slotOrderingRule`,
 `guidMapVerifiedCount`, engine counts) to stdout and exits 0; on the first mismatch it exits 8
 naming that mismatch.
 
@@ -362,7 +362,7 @@ Supported:
   `XmlLanguageWriter.cs:654` then writes no output attribute); an `outputPartOfSpeech` that differs from
   `requiredPartsOfSpeech` is refused.
 - A subrule's stem pattern is either the any-stem pattern or the stem-side context of its allomorph environment folded
-  into it, as `HCLoader.LoadFormAffixProcessAllomorph` writes it (`HCLoader.cs:1600-1655`): a prefix's right context
+  into it, as `HCLoader.LoadFormAffixProcessAllomorph` builds it (`HCLoader.cs:1600-1655`), in the conformance suite's normalised form that omits the `PrefixNull`/`SuffixNull` boundary runs (`HCLoader.cs:2332-2347`) the XML writer would emit as `OptionalSegmentSequence` nodes of `BoundaryMarker`s (raw writer output with those is refused): a prefix's right context
   followed by `OptionalSegmentSequence[min=0,max=-1]` over a featureless class, a suffix's mirror image (left context
   after it). The context is segment classes, literal segments and `OptionalSegmentSequence[min=0,max=1]` terms. `author`
   reads it back as that side of the subrule's one `IPhEnvironment` (merged with a `RequiredEnvironments` entry that
@@ -380,7 +380,7 @@ Supported:
   anywhere else in the document, is refused.
 - An enclitic: a `MorphologicalRule` of the second `Stratum`, the one named `Clitics` (one suffix subrule, no
   part of speech, no environments, listed in that stratum's `morphologicalRules`) plus the stem `LexicalEntry`
-  copy that HCLoader emits beside it (also in the `Clitics` stratum), paired with `--enclitic-of entryId=ruleId`,
+  copy that HCLoader emits beside it (also in the `Clitics` stratum), paired by `author` from the grammar (the one unpaired `Clitics` entry whose single allomorph has the rule's shape; `EncliticPairing.cs`) or by `--enclitic-of entryId=ruleId`, which overrides the derivation and is required when two rules or entries share a shape (refused otherwise, naming the rule),
   is authored as ONE `LexEntry` of the enclitic morph type with one `IMoStemMsa` (part of speech from the entry)
   and one `IMoStemAllomorph`. HCLoader makes three strata (Morphology, Clitics, Surface) and designates a clitic
   rule by its stratum's name, never by `isCliticRule`; a grammar here has the first stratum plus `Clitics` and
@@ -470,7 +470,7 @@ So `author`ing the pilot fixture's 12 declared prefix slots `slot1..slot12` (mrP
 declaration order reproduces, via that reversal, the outward highest-slot-first order
 `words.yaml`'s own oracle-confirmed analyses already expect (e.g. `xxxxxxk`'s
 `P10+P5+P4+P3+P2+P1+K` rule chain lists the fired slots in descending P-number) with NO reversal on
-`author`'s own side -- `verify-parity`'s `slotOrder`/`slotOrderingRule` fields report this directly
+`author`'s own side -- `verify-parity`'s `templateOrders[].slotOrder`/`slotOrderingRule` fields report this directly
 from a live run rather than assuming it.
 
 ## Exit codes

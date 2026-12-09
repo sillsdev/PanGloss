@@ -1,0 +1,214 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Xml.Linq;
+
+namespace XampleProjector
+{
+	internal sealed class ParityMismatchException : Exception
+	{
+		internal ParityMismatchException(string message) : base(message)
+		{
+		}
+	}
+
+	/// <summary>
+	/// The structural checks of verify-parity that read only the produced HC XML and the re-parsed grammar.xml (no
+	/// LibLCM type), so they run on Linux in parser-tests. HCLoader spreads a project over several strata (Morphology,
+	/// Clitics, Surface; HCLoader.cs:240-246) and an enclitic's rule and stem copy live in Clitics, so rules, entries and
+	/// templates are read from every stratum, not the first.
+	/// </summary>
+	internal static class ParityStructure
+	{
+		private static IEnumerable<XElement> Strata(XDocument hcDoc) => hcDoc.Root.Element("Language").Element("Strata").Elements("Stratum");
+
+		private static List<XElement> AllRules(XDocument hcDoc) =>
+			Strata(hcDoc).SelectMany(s => s.Element("MorphologicalRuleDefinitions")?.Elements("MorphologicalRule") ?? Enumerable.Empty<XElement>()).ToList();
+
+		private static List<XElement> AllEntries(XDocument hcDoc) =>
+			Strata(hcDoc).SelectMany(s => s.Element("LexicalEntries")?.Elements("LexicalEntry") ?? Enumerable.Empty<XElement>()).ToList();
+
+		/// <summary>
+		/// Expected InsertSegments is derived from each traced-back fixture subrule's own
+		/// InsertShape, not hardcoded: HCLoader represents an affix's underlying shape with a
+		/// literal "+" marking where it attaches (HCLoader.cs:2712) -- a PREFIX's shape round-trips
+		/// with the marker trailing (fixture "x" -> "x+", confirmed empirically via a live
+		/// author+project run). No suffix fixture has been round-tripped yet (see README's coverage
+		/// table), so a leading marker ("+x") is this command's best-understood but UNCONFIRMED
+		/// mirror of that same convention for a suffix: when a suffix subrule is checked,
+		/// <c>report["insertConventionConfirmed"]</c> is set false and a console line names the
+		/// gap, rather than a match reporting success indistinguishable from the confirmed prefix case.
+		/// </summary>
+		internal static void CheckMorphologicalRules(XDocument hcDoc, GrammarModel grammar, IDictionary<string, object> report)
+		{
+			var rules = AllRules(hcDoc);
+			var expectedCount = grammar.MorphologicalRules.Count;
+			if (rules.Count != expectedCount)
+				throw new ParityMismatchException($"expected {expectedCount} MorphologicalRule elements, found {rules.Count}");
+
+			var insertConventionConfirmed = true;
+			foreach (var rule in rules)
+			{
+				var ruleIdAttr = (string)rule.Attribute("id");
+				var gloss = (string)rule.Element("Gloss");
+				var fixtureRule = gloss != null ? grammar.MorphologicalRules.Values.FirstOrDefault(r => r.MorphemeId == gloss) : null;
+				if (fixtureRule == null)
+					throw new ParityMismatchException($"MorphologicalRule id=\"{ruleIdAttr}\": Gloss \"{gloss}\" does not trace back to a fixture MorphemeId");
+
+				var producedSubrules = rule.Element("MorphologicalSubrules").Elements("MorphologicalSubrule").ToList();
+				if (producedSubrules.Count != fixtureRule.Subrules.Count)
+				{
+					throw new ParityMismatchException(
+						$"MorphologicalRule id=\"{ruleIdAttr}\" (fixture \"{fixtureRule.Id}\"): expected {fixtureRule.Subrules.Count} subrule(s), found {producedSubrules.Count}");
+				}
+				for (var i = 0; i < producedSubrules.Count; i++)
+				{
+					var fixtureSubrule = fixtureRule.Subrules[i];
+					if (!fixtureSubrule.IsPrefix && insertConventionConfirmed)
+					{
+						insertConventionConfirmed = false;
+						Console.WriteLine("verify-parity: suffix InsertSegments convention (\"+\" + shape) is UNCONFIRMED -- no suffix fixture has been round-tripped against a live author+project run yet (see README).");
+					}
+					var expectedInsert = fixtureSubrule.IsPrefix ? fixtureSubrule.InsertShape + "+" : "+" + fixtureSubrule.InsertShape;
+					var insertShape = (string)producedSubrules[i].Element("MorphologicalOutput").Element("InsertSegments")?.Element("PhoneticShape");
+					if (insertShape != expectedInsert)
+					{
+						throw new ParityMismatchException(
+							$"MorphologicalRule id=\"{ruleIdAttr}\" subrule {i}: expected InsertSegments \"{expectedInsert}\" (fixture shape \"{fixtureSubrule.InsertShape}\" plus the morph-boundary marker), found \"{insertShape}\"");
+					}
+				}
+			}
+			report["morphologicalRuleCount"] = rules.Count;
+			report["insertConventionConfirmed"] = insertConventionConfirmed;
+		}
+
+		internal static void CheckLexicalEntries(XDocument hcDoc, GrammarModel grammar, IDictionary<string, object> report)
+		{
+			var entries = AllEntries(hcDoc);
+			if (entries.Count != grammar.LexicalEntries.Count)
+				throw new ParityMismatchException($"expected {grammar.LexicalEntries.Count} LexicalEntry elements, found {entries.Count}");
+			foreach (var expected in grammar.LexicalEntries)
+			{
+				var expectedShape = expected.Allomorphs[expected.Allomorphs.Count - 1].Shape;
+				var found = entries.Any(e => (string)e.Element("Allomorphs").Elements("Allomorph").First().Element("PhoneticShape") == expectedShape);
+				if (!found)
+					throw new ParityMismatchException($"no produced LexicalEntry has the expected shape \"{expectedShape}\"");
+			}
+			report["lexicalEntryCount"] = entries.Count;
+		}
+
+		/// <summary>
+		/// Confirms the slot order HCLoader.LoadAffixTemplate produces from PrefixSlotsRS: adding
+		/// slots to PrefixSlotsRS in the fixture's own declaration order (innermost-first: P1..P12)
+		/// comes back REVERSED in the produced AffixTemplate.Slots list -- proved directly by
+		/// FieldWorks\Src\LexText\ParserCore\ParserCoreTests\HCLoaderTests.cs's own `AffixTemplate`
+		/// test (:729-768): PrefixSlotsRS is built there as [prefixSlot1 (added 1st), prefixSlot2
+		/// (added 2nd)], yet the loaded Language.Strata[0].AffixTemplates[0].Slots comes back as
+		/// [suffixSlot, prefixSlot2, prefixSlot1] -- prefix slots present in the EXACT REVERSE of
+		/// their PrefixSlotsRS insertion order. Each produced rule's Gloss is the traceable
+		/// identifier here because HCLoader never lets a fixture force a literal HC MorphemeId (see
+		/// docs research on liblcm authoring) -- `author` sets Gloss = the fixture's own MorphemeId
+		/// whenever grammar.xml gives no separate Gloss, which is exactly this pilot's shape.
+		/// </summary>
+		internal static void CheckSlotOrder(XDocument hcDoc, GrammarModel grammar, IDictionary<string, object> report)
+		{
+			// One produced AffixTemplate per fixture template (HCLoader builds one per part of speech); each is
+			// matched by the glosses of its rules, then its slots are compared with the declared order or its reverse.
+			var rulesById = AllRules(hcDoc).ToDictionary(r => (string)r.Attribute("id"), r => (string)r.Element("Gloss"));
+			var produced = Strata(hcDoc).SelectMany(s => s.Element("AffixTemplates")?.Elements("AffixTemplate") ?? Enumerable.Empty<XElement>()).ToList();
+			if (produced.Count != grammar.AffixTemplates.Count)
+				throw new ParityMismatchException($"expected {grammar.AffixTemplates.Count} AffixTemplate elements, found {produced.Count}");
+
+			var producedSlots = produced.Select(t => t.Elements("Slot").Select(s =>
+			{
+				if ((string)s.Attribute("optional") != "true")
+					throw new ParityMismatchException($"slot \"{(string)s.Element("Name")}\" is not optional=\"true\"");
+				return SlotKey(((string)s.Attribute("morphologicalRules") ?? "").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(id => rulesById[id]));
+			}).ToList()).ToList();
+
+			var unmatched = new List<List<string>>(producedSlots);
+			var orderings = new List<Dictionary<string, object>>();
+			var slotCount = 0;
+			foreach (var expectedTemplate in grammar.AffixTemplates)
+			{
+				var declared = expectedTemplate.Slots.Select(s => SlotKey(s.RuleIds.Select(id => grammar.MorphologicalRules[id].MorphemeId))).ToList();
+				var reversed = declared.AsEnumerable().Reverse().ToList();
+				var match = unmatched.FirstOrDefault(p => p.SequenceEqual(declared) || p.SequenceEqual(reversed));
+				if (match == null)
+				{
+					throw new ParityMismatchException(
+						$"AffixTemplate \"{expectedTemplate.Name}\": no produced template has slot order [{string.Join(",", declared)}] or its reverse [{string.Join(",", reversed)}]; " +
+						$"produced: {string.Join(" | ", unmatched.Select(p => "[" + string.Join(",", p) + "]"))}");
+				}
+				unmatched.Remove(match);
+				slotCount += match.Count;
+				orderings.Add(new Dictionary<string, object>
+				{
+					["template"] = expectedTemplate.Name,
+					["slotOrder"] = match.ToList(),
+					["slotOrderingRule"] = match.SequenceEqual(declared)
+						? "declaration order (unreversed)"
+						: "exact reverse of declaration order (HCLoader reverses PrefixSlotsRS -- HCLoaderTests.cs:729-768)",
+				});
+			}
+
+			report["slotCount"] = slotCount;
+			report["templateOrders"] = orderings;
+		}
+
+		/// <summary>A slot's rules as one comparable key: HCLoader gives a slot no rule order, so the glosses are sorted.</summary>
+		private static string SlotKey(IEnumerable<string> glosses) => string.Join("+", glosses.OrderBy(g => g, StringComparer.Ordinal));
+
+		/// <summary>What the lexicon export writes per LexEntry depends on these facts about the authored entry.</summary>
+		internal sealed class LexEntryShape
+		{
+			/// <summary>MorphoSyntaxAnalysesOC.Count.</summary>
+			internal int MsaCount { get; set; }
+			/// <summary>The lexeme form's morph type is circumfix.</summary>
+			internal bool IsCircumfix { get; set; }
+			/// <summary>Morph types among the lexeme form and alternate forms (the halves of a circumfix).</summary>
+			internal bool HasPrefixForm { get; set; }
+			internal bool HasSuffixForm { get; set; }
+			internal bool HasInfixForm { get; set; }
+			/// <summary>A form of the entry has the enclitic morph type.</summary>
+			internal bool IsEnclitic { get; set; }
+			/// <summary>For an entry with no MSA: the MSA counts of each component lexeme of each typed variant or complex-form reference.</summary>
+			internal IReadOnlyList<int> TypedReferenceComponentMsaCounts { get; set; } = new int[0];
+		}
+
+		/// <summary>
+		/// How many \lx records XAMPLE's lex.txt holds, derived as Src/Transforms/Application/FxtM3ParserToXAmpleLex.xsl
+		/// writes them from the authored LexEntries, not from grammar.xml (env and msa copies are allomorphs and MSAs of one
+		/// entry, so they are not extra records):
+		/// one record per (LexEntry, MSA) (:116);
+		/// a circumfix MSA adds one for its suffix half (:261, MoInflAffMsa) and one for an infix half written after a prefix half (:241);
+		/// an enclitic MSA adds a second record, the enclitic written as a root (:587-610, CliticAsRoot with bOutputLxField=Y, :1004);
+		/// an entry with no MSA writes one record per MSA of each component lexeme of a reference that carries a variant or
+		/// complex-form type (:139, :189; an untyped reference writes none).
+		/// </summary>
+		internal static int ExpectedXampleLexRecords(IEnumerable<LexEntryShape> entries)
+		{
+			var total = 0;
+			foreach (var entry in entries)
+			{
+				if (entry.MsaCount == 0)
+				{
+					total += entry.TypedReferenceComponentMsaCounts.Sum();
+					continue;
+				}
+				var perMsa = 1;
+				if (entry.IsCircumfix)
+				{
+					if (entry.HasSuffixForm)
+						perMsa++;
+					if (entry.HasInfixForm && entry.HasPrefixForm)
+						perMsa++;
+				}
+				if (entry.IsEnclitic)
+					perMsa++;
+				total += entry.MsaCount * perMsa;
+			}
+			return total;
+		}
+	}
+}
