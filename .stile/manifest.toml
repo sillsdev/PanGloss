@@ -30,3 +30,9 @@ name = "sccache"
 why = "compiler cache for the seed build"
 fix = "cargo install sccache"
 placements = ["wsl"]
+
+[[tools]]
+name = "bwrap"
+why = "pg.ps1 builds under a bwrap stable path so the seed is valid in every worktree"
+fix = "apt install bubblewrap"
+placements = ["wsl"]
