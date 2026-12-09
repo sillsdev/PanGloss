@@ -22,7 +22,7 @@
     lock-refresh cargo update --workspace --offline. The release script uses this managed mode after
                   stamping a workspace version and before its locked check; it accepts no Cargo
                   passthrough arguments, so the offline workspace update cannot be widened.
-    check         cargo clippy --all-targets -- -D warnings. The fast inner loop: it type-checks TEST
+    check         cargo clippy --all-targets -- -D warnings, then (un-narrowed only) CI's second clippy over the foma/cascade/screen crates, read from rust-gates.yml. The fast inner loop: it type-checks TEST
                   and EXAMPLE code, which `build` never touches, lints it exactly as CI does, and stops
                   before codegen and linking. That matters because linking is where the time is --
                   pg-foma has 12 integration test targets and pg-foma-backend has 7, and a green
@@ -1068,6 +1068,7 @@ if (($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) -and -not 
 }
 
 $cargoArgs = @()
+$ciLintArgs = $null
 # A test file absorbed into a consolidated harness is still addressable by its own stem, in every mode.
 $harnessModule = $null
 if ($TestTarget -and $Package) {
@@ -1119,6 +1120,8 @@ if ($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) {
         'check' {
             # Clippy is cargo check plus lints: all targets and examples, no codegen, `-D warnings` as in CI.
             $cargoArgs = @(Get-ClippyInvocation -Package $Package -DebugProfile:$DebugProfile -TestTarget $TestTarget -ExtraArgs $ExtraArgs)
+            # CI's lint job runs a second clippy over the foma/cascade/screen crates with their features; an un-narrowed check runs it too.
+            if (-not $Package -and -not $TestTarget -and -not $ExtraArgs) { $ciLintArgs = @(Get-CiFeatureClippyInvocation -DebugProfile:$DebugProfile) }
         }
         'build' {
             $cargoArgs += 'build'
@@ -1191,7 +1194,7 @@ if ($warmHit) {
     $freshTree = $true
     $lintArgs = $null
 } elseif ($IsLinux -and -not $inCi -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootstrap -and (Get-Command stile -ErrorAction SilentlyContinue)) {
-    $probeCommands = if ($Mode -eq 'check') { @(,$cargoArgs) } elseif ($lintArgs) { @(,$lintArgs; ,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) } else { @(,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) }
+    $probeCommands = if ($Mode -eq 'check') { if ($ciLintArgs) { @(,$cargoArgs; ,$ciLintArgs) } else { @(,$cargoArgs) } } elseif ($lintArgs) { @(,$lintArgs; ,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) } else { @(,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) }
     $freshTree = Test-FreshBuildTree -Commands $probeCommands -WorkingDirectory $rustRoot
     if ($freshTree) { $lintArgs = $null; Save-PgWarmStamp -ExitCodes @(0) }
 }
@@ -1362,6 +1365,15 @@ try {
             }
         } else {
             $code = Invoke-ManagedProcess @invokeArgs
+        }
+        if ($Mode -eq 'check' -and $code -eq 0 -and $ciLintArgs) {
+            $ciLintClock = [Diagnostics.Stopwatch]::StartNew()
+            Write-Host "[pg] CI feature-set lint (rust-gates.yml's second clippy): cargo $($ciLintArgs -join ' ')" -ForegroundColor Cyan
+            $ciLintInvoke = $invokeArgs.Clone()
+            $ciLintInvoke['CmdArgs'] = $ciLintArgs
+            $code = Invoke-ManagedProcess @ciLintInvoke
+            Write-Host "[pg] CI feature-set lint: $([math]::Round($ciLintClock.Elapsed.TotalSeconds, 1))s, exit $code" -ForegroundColor $(if ($code -eq 0) { 'Green' } else { 'Red' })
+            if ($code -ne 0) { $code = $script:ExitCodeLint }
         }
         if ($Mode -eq 'check' -and -not $freshTree) { Save-PgWarmStamp -ExitCodes @($lintCode, $code) }
         # nextest does not run doctests; without this step they would silently stop being tested.

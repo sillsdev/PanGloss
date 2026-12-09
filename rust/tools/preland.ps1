@@ -13,7 +13,9 @@
   conformance for any other trigger. The step-to-CI map is in CLAUDE.md under `-Mode preland`.
 
   Checks, each named in the summary with its duration, or SKIPPED with the reason:
-    clippy        `pg.ps1 -Mode check` (rustfmt, comment hygiene, CI's clippy). Always.
+    clippy        `pg.ps1 -Mode check` (rustfmt, comment hygiene, both of CI's clippy runs). Always.
+    ci-doc-gate   rust/tools/ci-doc-gate.sh, the script CI's lint job runs (comment hygiene, rustdoc, stderr ratchet,
+                  oversized files, service types). Always.
     source-guards the complete pg-cli source_guards Cargo target, also discovered by CI. Always.
     focused-tests `pg.ps1 -Mode test --package=<crate>...` for each workspace crate the diff touches, except
                   the FST crates (pg-foma*, queue-owned: their cascade fuzz tests are the CI critical path).
@@ -584,6 +586,18 @@ $compiles = ($check.ExitCode -eq 0)
 $checkTimedOut = Test-PrelandTimeoutExit $check.ExitCode
 $notRunStatus = if ($checkTimedOut) { 'SKIPPED' } else { 'FAIL' }
 $notRunCause = if ($checkTimedOut) { 'clippy timed out waiting for a build slot (a TIMEOUT, not a check failure)' } else { 'clippy failed' }
+
+# CI's lint job also runs rust/tools/ci-doc-gate.sh (comment hygiene, rustdoc, stderr ratchet, oversized files, service types); one script, run here as CI runs it.
+$sw = [Diagnostics.Stopwatch]::StartNew()
+if ($compiles) {
+    $docGateLines = [System.Collections.Generic.List[string]]::new()
+    Write-Host '[preland] bash rust/tools/ci-doc-gate.sh' -ForegroundColor Cyan
+    & bash (Join-Path $PSScriptRoot 'ci-doc-gate.sh') 2>&1 | ForEach-Object { $s = "$_"; Write-Host $s; $docGateLines.Add($s) }
+    $docGateExit = $LASTEXITCODE
+    Add-Result 'ci-doc-gate' $(if ($docGateExit -eq 0) { 'PASS' } else { 'FAIL' }) $sw.Elapsed.TotalSeconds "rust/tools/ci-doc-gate.sh, the script CI's lint job runs, exit $docGateExit"
+} else {
+    Add-Result 'ci-doc-gate' $notRunStatus 0 "not attempted: $notRunCause"
+}
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
 if ($compiles) {

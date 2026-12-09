@@ -933,6 +933,32 @@ function Get-ClippyInvocation {
     $cargoArgs + @('--', '-D', 'warnings')
 }
 
+function Get-CiFeatureClippyInvocation {
+    <#
+      .DESCRIPTION
+      The second clippy run of CI's lint job (the foma/cascade/screen crates, outside default-members, with the
+      `foma-tools`, `screen` and `examples` features on), read from rust-gates.yml so the local gate and CI cannot
+      drift: the workflow line is the only definition. Returns the cargo arguments with the local test profile in
+      place of CI's dev profile (lint results do not depend on the profile). Throws when the workflow has no such
+      line, because a gate that silently stops running is the failure this exists to prevent.
+    #>
+    param(
+        [string]$WorkflowPath = (Join-Path $PSScriptRoot '..\..\.github\workflows\rust-gates.yml'),
+        [bool]$DebugProfile = $false
+    )
+    $line = Get-Content -LiteralPath $WorkflowPath | Where-Object { $_ -match '^\s*run:\s*cargo clippy -p ' } | Select-Object -First 1
+    if (-not $line) { throw "no 'run: cargo clippy -p ...' line in $WorkflowPath; the feature-set lint gate cannot be mirrored locally" }
+    $tokens = @(($line -replace '^\s*run:\s*', '') -split '\s+' | Where-Object { $_ })
+    $inv = @($tokens[2..($tokens.Count - 1)])
+    if (-not $DebugProfile) {
+        $at = [array]::IndexOf($inv, '--all-targets')
+        if ($at -lt 0) { throw "the CI feature-set clippy line has no --all-targets: $line" }
+        $profileName = if ($script:TestOptProfile) { $script:TestOptProfile } else { 'pg-test-opt' }
+        $inv = @($inv[0..$at]) + @('--profile', $profileName) + @($inv[($at + 1)..($inv.Count - 1)])
+    }
+    @('clippy') + $inv
+}
+
 function Get-GatedExamplePackage {
     <#
       .DESCRIPTION
