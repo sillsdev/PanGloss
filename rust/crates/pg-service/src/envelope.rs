@@ -13,6 +13,7 @@ use crate::ops::parse::{ParseAnswer, ParseRequest};
 #[cfg(feature = "screen")]
 use crate::ops::screen::{ScreenAnswer, ScreenRequest};
 use crate::ops::segment::{SegmentAnswer, SegmentRequest};
+use crate::ops::suggest::{SuggestAnswer, SuggestRequest};
 
 /// The contract's `schema` id.
 pub const SCHEMA: &str = "pangloss.serve";
@@ -52,6 +53,7 @@ pub enum Op {
     Effects(EffectsRequest),
     Segment(SegmentRequest),
     Check(CheckRequest),
+    Suggest(SuggestRequest),
     Cancel(CancelRequest),
     #[cfg(feature = "screen")]
     Screen(ScreenRequest),
@@ -106,6 +108,7 @@ impl Op {
         "effects",
         "segment",
         "check",
+        "suggest",
         "cancel",
         #[cfg(feature = "screen")]
         "screen",
@@ -121,6 +124,7 @@ impl Op {
             Self::Effects(_) => "effects scan panicked; see stderr",
             Self::Segment(_) => "segmenter panicked; see stderr",
             Self::Check(_) => "checker panicked; see stderr",
+            Self::Suggest(_) => "suggester panicked; see stderr",
             Self::Cancel(_) => "cancel panicked; see stderr",
             #[cfg(feature = "screen")]
             Self::Screen(_) => "screen panicked; see stderr",
@@ -145,6 +149,7 @@ impl Op {
             "effects" => Self::Effects(read(fields)?),
             "segment" => Self::Segment(read(fields)?),
             "check" => Self::Check(read(fields)?),
+            "suggest" => Self::Suggest(read(fields)?),
             "cancel" => Self::Cancel(read(fields)?),
             #[cfg(feature = "screen")]
             "screen" => Self::Screen(read(fields)?),
@@ -340,6 +345,7 @@ pub enum AnswerBody {
     Effects(EffectsAnswer),
     Segment(SegmentAnswer),
     Check(CheckAnswer),
+    Suggest(SuggestAnswer),
     Cancel(CancelAnswer),
     #[cfg(feature = "screen")]
     Screen(ScreenAnswer),

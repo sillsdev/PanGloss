@@ -474,6 +474,7 @@ function Get-TestSourceCrateSpecs {
             'handle.rs'
             'schema_drift.rs'
             'segment.rs'
+            'suggest.rs'
             'transcripts.rs'
             'verdict.rs'
         )

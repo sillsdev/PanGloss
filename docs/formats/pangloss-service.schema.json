@@ -175,6 +175,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/SuggestAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "suggest",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/CancelAnswer"
             }
           ],
@@ -2414,6 +2431,107 @@
         },
         {
           "additionalProperties": false,
+          "description": "A `suggest` request.",
+          "properties": {
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "languages": {
+              "default": null,
+              "description": "The ordered language set, as in `check`. Absent means the session's own language.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "maxEdits": {
+              "default": null,
+              "description": "Most edits from the word, 0 to 2; absent is 2. 0 is case and diacritic variants only.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxSuggestions": {
+              "default": null,
+              "description": "Most suggestions to return, 1 to 50; absent is 10.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "suggest",
+              "type": "string"
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "timeoutMs": {
+              "default": null,
+              "description": "Total wall clock for the whole request in milliseconds, 1 to 10000; absent is 1000.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "word": {
+              "description": "The misspelled word in NFC, NFD or a mix, answered in NFC; not empty, at most 64 characters.",
+              "type": "string"
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "word",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "`cancel`: stop the request named `target`. A cancel is answered at once and the stop is the target's own answer.",
           "properties": {
             "id": {
@@ -2933,6 +3051,15 @@
       ],
       "type": "object"
     },
+    "ScreenState": {
+      "description": "Whether the candidate screen backed the search.",
+      "enum": [
+        "used",
+        "unavailable",
+        "refused"
+      ],
+      "type": "string"
+    },
     "Seed": {
       "description": "One choice of allomorphs and the surfaces it generated.",
       "properties": {
@@ -3243,6 +3370,190 @@
         {
           "const": "seed_limit",
           "description": "`generate`: `maxSeeds` seeds were tried.",
+          "type": "string"
+        },
+        {
+          "const": "max_suggestions",
+          "description": "`suggest`: `maxSuggestions` suggestions were found, and cheaper or later candidates were left untried.",
+          "type": "string"
+        }
+      ]
+    },
+    "SuggestAnswer": {
+      "description": "The answer to `suggest`.",
+      "properties": {
+        "maxEditsApplied": {
+          "description": "The most edits the search made: `maxEdits` (default 2), at most 1 without the screen.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "results": {
+          "description": "One group per language tried, in language order.",
+          "items": {
+            "$ref": "#/definitions/SuggestGroup"
+          },
+          "type": "array"
+        },
+        "screen": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ScreenState"
+            }
+          ],
+          "description": "`used`, or `unavailable` (a build without the screen) or `refused` (the grammar's layers); the last two cap edits at 1."
+        },
+        "word": {
+          "description": "The word in NFC.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "word",
+        "screen",
+        "maxEditsApplied",
+        "results"
+      ],
+      "type": "object"
+    },
+    "SuggestGroup": {
+      "description": "One language's answer.",
+      "properties": {
+        "candidatesTried": {
+          "description": "Candidates the search reached, screened out or verified.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "complete": {
+          "description": "True when every candidate the request allowed was tried.",
+          "type": "boolean"
+        },
+        "language": {
+          "description": "The language searched; for `unknown-language`, the first tag the request named. Absent for a grammar with no writing systems when the request named none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limits": {
+          "description": "What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "screenedOut": {
+          "description": "Candidates the screen proved unparsable; 0 on a build without it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/definitions/SuggestStatus"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the search stopped early: `deadline`, `cancelled` or `max_suggestions`."
+        },
+        "suggestions": {
+          "description": "Cheapest first: case, diacritic, edit; then fewest edits; then generation order.",
+          "items": {
+            "$ref": "#/definitions/Suggestion"
+          },
+          "type": "array"
+        },
+        "verified": {
+          "description": "Candidates asked of the word verdict.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "suggestions",
+        "complete",
+        "limits",
+        "candidatesTried",
+        "verified",
+        "screenedOut"
+      ],
+      "type": "object"
+    },
+    "SuggestStatus": {
+      "description": "What one language's search came to.",
+      "oneOf": [
+        {
+          "const": "suggestions",
+          "description": "At least one suggestion.",
+          "type": "string"
+        },
+        {
+          "const": "none",
+          "description": "No suggestion; `complete` says whether the search finished.",
+          "type": "string"
+        },
+        {
+          "const": "accepted",
+          "description": "The grammar accepts the word, so there is nothing to suggest.",
+          "type": "string"
+        },
+        {
+          "const": "unknown-language",
+          "description": "No language of the request is one this session holds.",
+          "type": "string"
+        }
+      ]
+    },
+    "Suggestion": {
+      "description": "One suggestion: a word the grammar accepts.",
+      "properties": {
+        "edits": {
+          "description": "Damerau-Levenshtein distance over base letters; case and diacritic variants are 0.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/definitions/SuggestionKind"
+        },
+        "word": {
+          "description": "The suggested word, in NFC.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "word",
+        "kind",
+        "edits"
+      ],
+      "type": "object"
+    },
+    "SuggestionKind": {
+      "description": "What kind of change a suggestion is.",
+      "oneOf": [
+        {
+          "const": "case",
+          "description": "The word in another case.",
+          "type": "string"
+        },
+        {
+          "const": "diacritic",
+          "description": "The word with other diacritics.",
+          "type": "string"
+        },
+        {
+          "const": "edit",
+          "description": "One to two base-letter edits.",
           "type": "string"
         }
       ]

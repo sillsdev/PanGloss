@@ -126,7 +126,7 @@ The process keeps running after every `error`.
 |---|---|
 | `malformed_json` | the line is not valid JSON, or not valid UTF-8; `id` is `null` |
 | `bad_request` | not an object, or `id`, `op` or `word` (empty counts) missing or of the wrong type, `schemaVersion` not a non-negative integer, any field of the op present and mistyped, an unknown field, `morphSpans` without `analyses`, `analyses` with `traceDetails`, `ruleTrace` or `ruleCosts`, or `ruleCosts` present and not a boolean or positive integer; the message names the field; `id` is `null` when it could not be read |
-| `unknown_op` | `op` is a string other than `parse`, `generate`, `inventory`, `match`, `effects`, `segment`, `check`, `screen` (a server built with it) or `shutdown` |
+| `unknown_op` | `op` is a string other than `parse`, `generate`, `inventory`, `match`, `effects`, `segment`, `check`, `suggest`, `screen` (a server built with it) or `shutdown` |
 | `unsupported_version` | the request's `schemaVersion` is greater than the server's |
 | `request_too_large` | the line exceeds 1,048,576 bytes (newline excluded); the line is discarded, `id` is `null` |
 | `render_failed` | the trace document could not be built (the cold command would exit 1 with no output) |
@@ -311,8 +311,30 @@ Result:
 - **Dedupe.** Each distinct wordform (written or lowercase) is asked of the grammar once per request, whatever its repeats and languages; `wordforms` counts them.
 - **Bounds and cancel.** `maxWork`, `wordTimeoutMs` and `maxMemMib` are per word. A word a bound stops is `incomplete`. A cancel stops the request; the checks it did not reach are `skipped` and `stopReason` is `cancelled`. A verdict computed under a bound the request named is kept in the session cache only when no limit stopped it.
 - **The word verdict** the C ABI (`hc_analyze_word_json`) and the browser (`analyzeWord`, `analyzeText`) return carries `cancelled`, present and `true` only when a cancel stopped that word's search; its `status` is then `incomplete`, and a cancelled or timed-out verdict is never cached, so asking again recomputes it.
-- **No suggestions.** `check` carries none and `suggestions` is an unknown field (`bad_request`); a lazy `suggest` op is separate work.
+- **No suggestions.** `check` carries none and `suggestions` is an unknown field (`bad_request`); use `suggest` for corrections.
 - Refusals: an empty `checks` word, `word` with `runs`, an empty or repeating language set, `detectedLanguage` outside the set, `languages` with `runs`, more than 65,536 checks, an unknown field; each is `bad_request` naming the field. No new error code.
+
+## Op `suggest`: spelling suggestions for one word, each one verified by the grammar
+
+`interfaces.serveOps.suggest` in `pangloss --describe` declares the op; a binary without that key lacks it, and `ready.capabilities` lists `suggest`. It is read-only, additive and runs in the service dispatcher, so `serve`, the C ABI and the browser binding answer it alike. It makes candidate spellings of the word, asks the session's word verdict (`Session::check_word_bounded`, the same one `check` uses, with its cache) about each, and returns the ones the grammar accepts. There is no frequency or n-gram ranking: a suggestion is a word the grammar parses.
+
+```json
+{"id":"7","op":"suggest","word":"kitabo","languages":["swh"],"maxSuggestions":10,"maxEdits":2,"timeoutMs":1000}
+{"id":"7","type":"result","op":"suggest","word":"kitabo","screen":"used","maxEditsApplied":2,"results":[{"language":"swh","status":"suggestions","suggestions":[{"word":"kitabu","kind":"edit","edits":1}],"complete":true,"candidatesTried":312,"verified":40,"screenedOut":272}]}
+```
+
+- `word` is required: one word, not empty, at most 64 characters, no whitespace. It may be NFC, NFD or a mix: the op normalizes it to NFD before any candidate is made, and answers `word` in NFC. `languages` is the ordered set of `check`: absent means the session's own language, and a set with none this session holds answers one group with status `unknown-language` naming the first tag.
+- `maxSuggestions` is 1 to 50 (default 10), `maxEdits` 0 to 2 (default 2; 0 is case and diacritic variants only) and `timeoutMs` 1 to 10000 (default 1000), the wall clock of the whole request. Outside its range, or mistyped, a field is `bad_request` naming it, as is an unknown field. `maxWork`, `wordTimeoutMs` and `maxMemMib` bound each candidate's verification, never the request; `timeoutMs` is the request's total, and a candidate's parse never runs past what remains of it.
+- `results` has one group per language tried, in order. `status` is `suggestions`, `none` (nothing found; `complete` says whether the search finished), `accepted` (the grammar accepts the word, by the `check` rules with its default case policy `written-then-lower`, so a client never shows a fix for a correct word) or `unknown-language`.
+- **Candidates**, cheapest tier first and in a fixed generation order inside each (that order is the tie-break; nothing else ranks): (1) `case`: the lowercase form, and for an all-lowercase word its capitalised form. (2) `diacritic`, cost 0: the word with its combining marks stripped, then forms where a letter takes another mark-variant of the same base letter from the alphabet, fewest changed letters first, at most 512 forms (`limits` then holds `diacritic_variants_capped`). (3) `edit` with `edits` 1: delete, insert, substitute and transpose adjacent letters. (4) `edit` with `edits` 2: edit 1 of the edit-1 candidates, deduplicated, generated lazily so the deadline only costs what it reads. A letter is an NFD base character with its combining marks: a mark is never inserted or deleted alone, and `edits` counts base letters, so case and diacritic variants are 0. A candidate is never repeated across tiers.
+- **The alphabet** is the project's: the segment representations of every character table of the grammar plus the project's exemplar characters (a lexicon form is segmented against those tables, so its letters are already in them), lowercased. A letter the grammar cannot hold is never proposed.
+- **Verification.** Each candidate is asked of `Session::check_word_bounded`; only an `accepted` candidate is suggested. A verdict that a work, memory or time bound cut short is never cached and never suggests; its reason (`capped`, `capture_capped`, `timed_out`) is added to the group's `limits`. On a build with `screen`, candidates are screened in batches of 64 first and one the screen proves unparsable (ADR 0017: a `no` is never a wordform HermitCrab parses) skips the parse; `screenedOut` counts them, and is 0 on a build without it.
+- **Suggestions are NFC**, the form a text field holds. `suggestions[].kind` is `case`, `diacritic` or `edit`; the list is ordered by kind, then `edits`, then generation order.
+- **Screen and the edit cap.** The answer carries `screen` (`used`, `unavailable` for a build without the screen, or `refused` when the screen refused this grammar's layers) and `maxEditsApplied`, the effective cap. Without a used screen edit 2 cannot finish in a keystroke budget, so the search is capped at edit distance 1 whatever `maxEdits` asks: `maxEditsApplied` is `min(maxEdits, 1)` then, and `maxEdits` otherwise. A caller needs no probe: read these two fields on any answer.
+- **Supplied roots.** The screen knows only the grammar's own roots. Once a supplied root has been added or an official one hidden (the `lexicon` ops), the screen is not used: `screen` is `unavailable`, the search is capped at edit 1, and a word that only a supplied root accepts is still suggested.
+- **Order and deadline.** Candidates are tried in one fixed order: case, diacritic and edit 0, then every edit-1 candidate, then edit 2. Edit 2 is best effort: the first call on a session builds the screen before the request's clock is checked, and a `deadline` or `cancelled` stop leaves the front of that order (the complete edit-1 set whenever the stop came during edit 2) with `complete: false`.
+- **Stopping.** The search stops at the first of: `maxSuggestions` found (`stopReason` `max_suggestions`, `complete` false, only when candidates or tiers remained), the total deadline (`deadline`) or a cancel (`cancelled`). A stop is a `result` with `complete: false`, never an error, and the suggestions found so far are in it. `candidatesTried` counts candidates reached, screened out or verified; `verified` counts those asked of the word verdict.
+- Refusals: an empty word, one over 64 characters or with whitespace, an empty or repeating language set, a field out of range, an unknown field; each is `bad_request` naming the field. No new error code.
 
 ## Bounds and cancel
 
@@ -324,6 +346,7 @@ Every op takes the same three optional bounds, as top-level request fields: `max
 | `deadline` | the time bound ran out |
 | `memory_limit` | the memory bound ran out |
 | `cancelled` | a `cancel` stopped it |
+| `max_suggestions` | `suggest`: `maxSuggestions` were found and candidates were left untried |
 | `seed_product_exceeds_budget`, `trace_limit`, `seed_limit`, `match_cap`, `total_match_cap` | the op's own caps, unchanged |
 
 The codes are stable: a code is never renamed, reused or removed. They are plain snake_case nouns like `work_limit` and `deadline`, so a `generate` or `match` client that already reads those two reads the new ones the same way. They are not the dotted `budget.*` reasons ADR 0017 gives screen's `undecided` verdicts, which are a separate vocabulary.

@@ -1,0 +1,59 @@
+# project: tests/data/suggest-diacritic.xml
+# Acceptance transcript for the `suggest` op (#912): a grammar whose roots are kib, zod, vem, fom, tay and one with an acute e, k(e acute)m.
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
+
+# requires: suggest
+# a word the grammar accepts gets no suggestions, so a client never shows a fix for a correct word
+> {"id":"1","op":"suggest","word":"vem"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"suggest","word":"vem","screen":"$any","maxEditsApplied":"$any","results":[{"status":"accepted","suggestions":[],"complete":true,"candidatesTried":0,"verified":0,"screenedOut":0,"language":"$any"}]}
+
+# the capital is a case variant: the word is accepted by the check's own case policy, so nothing is suggested
+> {"id":"2","op":"suggest","word":"Vem"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"suggest","word":"Vem","screen":"$any","maxEditsApplied":"$any","results":[{"status":"accepted","suggestions":[],"complete":true,"candidatesTried":0,"verified":0,"screenedOut":0,"language":"$any"}]}
+
+# a missing mark is restored at cost 0: kem is not a word, k(e acute)m is, and the suggestion is NFC
+> {"id":"3","op":"suggest","word":"kem","maxEdits":0}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"3","op":"suggest","word":"kem","screen":"$any","maxEditsApplied":0,"results":[{"status":"suggestions","suggestions":[{"word":"kém","kind":"diacritic","edits":0}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+
+# an extra mark is stripped at cost 0
+> {"id":"4","op":"suggest","word":"veḿ","maxEdits":0}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4","op":"suggest","word":"veḿ","screen":"$any","maxEditsApplied":0,"results":[{"status":"suggestions","suggestions":[{"word":"vem","kind":"diacritic","edits":0}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+
+# NFC, NFD and mixed spellings of one word give identical answers, and the word is echoed in NFC
+> {"id":"4a","op":"suggest","word":"k\u00e9\u00e9","maxEdits":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4a","op":"suggest","word":"k\u00e9\u00e9","screen":"$any","maxEditsApplied":1,"results":[{"status":"suggestions","suggestions":[{"word":"k\u00e9m","kind":"edit","edits":1}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+> {"id":"4b","op":"suggest","word":"ke\u0301e\u0301","maxEdits":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4b","op":"suggest","word":"k\u00e9\u00e9","screen":"$any","maxEditsApplied":1,"results":[{"status":"suggestions","suggestions":[{"word":"k\u00e9m","kind":"edit","edits":1}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+> {"id":"4c","op":"suggest","word":"k\u00e9e\u0301","maxEdits":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4c","op":"suggest","word":"k\u00e9\u00e9","screen":"$any","maxEditsApplied":1,"results":[{"status":"suggestions","suggestions":[{"word":"k\u00e9m","kind":"edit","edits":1}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+
+# edit 1: one letter wrong, and the answer is cheapest first
+> {"id":"5","op":"suggest","word":"zxd","maxEdits":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"5","op":"suggest","word":"zxd","screen":"$any","maxEditsApplied":1,"results":[{"status":"suggestions","suggestions":[{"word":"zod","kind":"edit","edits":1}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+
+# the edit-2 word is not reachable at edit 1: a finished search with nothing found says none, complete
+> {"id":"7","op":"suggest","word":"zoxdd","maxEdits":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"7","op":"suggest","word":"zoxdd","screen":"$any","maxEditsApplied":1,"results":[{"status":"none","suggestions":[],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+
+# a grammar with no writing systems holds any language tag, so a tag is never unknown here
+> {"id":"8","op":"suggest","word":"zxd","languages":["qaa"],"maxEdits":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"8","op":"suggest","word":"zxd","screen":"$any","maxEditsApplied":1,"results":[{"language":"qaa","status":"suggestions","suggestions":[{"word":"zod","kind":"edit","edits":1}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any"}]}
+
+# a cancel that arrives first stops the request as it starts: an incomplete none, never an error
+> {"id":"c1","op":"cancel","target":"9"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"c1","op":"cancel","target":"9","state":"pending"}
+> {"id":"9","op":"suggest","word":"zxd"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"suggest","word":"zxd","screen":"$any","maxEditsApplied":"$any","results":[{"status":"none","suggestions":[],"complete":false,"stopReason":"cancelled","candidatesTried":0,"verified":"$any","screenedOut":0,"language":"$any"}]}
+
+# refusals name the field
+> {"id":"10","op":"suggest","word":""}
+< {"type":"error","id":"10","code":"bad_request","message":"$any"}
+> {"id":"11","op":"suggest","word":"zxd","maxEdits":3}
+< {"type":"error","id":"11","code":"bad_request","message":"$any"}
+> {"id":"12","op":"suggest","word":"zxd","maxSuggestions":0}
+< {"type":"error","id":"12","code":"bad_request","message":"$any"}
+> {"id":"13","op":"suggest","word":"zxd","timeoutMs":10001}
+< {"type":"error","id":"13","code":"bad_request","message":"$any"}
+> {"id":"14","op":"suggest","word":"zxd","suggestions":true}
+< {"type":"error","id":"14","code":"bad_request","message":"$any"}
+# end

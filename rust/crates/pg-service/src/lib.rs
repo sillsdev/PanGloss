@@ -16,6 +16,7 @@ pub const ENGINE_BUILD: &str = env!("PANGLOSS_BUILD_INFO");
 pub const BUILD_REVISION: &str = env!("PANGLOSS_BUILD_REVISION");
 
 pub mod bounds;
+mod candidates;
 pub mod envelope;
 pub mod ops;
 pub mod readings;
@@ -105,6 +106,9 @@ pub fn handle(session: &Session, request: Request, ctx: &CallCtx<'_>) -> Respons
                 ops::segment::run(session, &segment, bounds).map(AnswerBody::Segment)
             }
             Op::Check(check) => ops::check::run(session, &check, bounds).map(AnswerBody::Check),
+            Op::Suggest(suggest) => {
+                ops::suggest::run(session, &suggest, bounds).map(AnswerBody::Suggest)
+            }
             #[cfg(feature = "screen")]
             Op::Screen(screen) => {
                 ops::screen::run(session, &screen, bounds).map(AnswerBody::Screen)
