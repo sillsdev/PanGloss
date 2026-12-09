@@ -208,7 +208,7 @@ Per query the summary gives `status`:
   and, when the query's marked layers could not be built or more than 16 layers carry it, `budget.query-build` and `budget.query-carriers`
   (a word a built part of the query answers `maybe` stays `maybe`; no row is `no`).
 
-A refused build or screen (`build.status` `refused`) makes every query `refused` with the build's `reason` as its `code`, whatever the query names.
+A refused build or screen (`build.status` `refused`) makes every query `refused` with the build's `reason` as its `code`, whatever the query names. Rows stay one per input line (`outcome` `undecided`, `reason` the build's) and carry no `queryReasons`: the summary's `build.status` and `queriesRefused` say it once.
 
 ### Rows and summary
 
@@ -216,7 +216,7 @@ Rows gain, when `--query` is given:
 
 - `uses`: the names that are `maybe`, in file order; absent when none. A followed query in neither `uses` nor `queryReasons` answered `no`.
 - `affected`: `maybe` if any query is `maybe`, else `undecided` if any is, else `no`; a row the screen answers `no` is `no`.
-- `queryReasons`: for each `undecided` query that was not refused, its reason code (the screen's own codes, `budget.query-build`, `budget.query-carriers`, `construct.phonology-rule-not-modelled`, `construct.phonology-deletion-with-partial-rules`).
+- `queryReasons`: for each `undecided` query that was not refused, in a run whose build was not refused, its reason code (the screen's own codes, `budget.query-build`, `budget.query-carriers`, `construct.phonology-rule-not-modelled`, `construct.phonology-deletion-with-partial-rules`).
 
 Rows version 2 (#1035) drops the `queries` map (query name to `maybe`, `no` or `undecided` for every query, on every row) of version 1: `uses` lists the `maybe` names and `queryReasons` the `undecided` ones, so the map repeated what they say and cost one entry per query per word.
 

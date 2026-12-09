@@ -851,10 +851,15 @@ fn a_natural_class_in_an_affix_process_output_is_refused_so_no_mutation_reaches_
     assert_keys_survive(&case, "before", &snapshot);
     let run = run(dir.path(), "before", &snapshot, &case);
     for row in &run.rows {
-        assert_eq!(row_answer(row, "q"), "undecided", "{row}");
+        assert_eq!(row["outcome"], "undecided", "{row}");
         assert_eq!(
-            row["queryReasons"]["q"], "construct.class-modify-without-feature-lanes",
+            row["reason"], "construct.class-modify-without-feature-lanes",
             "{row}"
+        );
+        assert_eq!(row["affected"], "undecided", "{row}");
+        assert!(
+            row.get("queryReasons").is_none(),
+            "a refused build says it once: {row}"
         );
     }
 }
