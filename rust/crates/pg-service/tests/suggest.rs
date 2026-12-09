@@ -164,7 +164,7 @@ fn refusals_name_the_field() {
 
 /// Times one suggest call per typo on the grammar and word list named by PG_SUGGEST_GRAMMAR and PG_SUGGEST_WORDS.
 #[test]
-#[ignore = "a measurement, not a check"]
+#[ignore = "a timing measurement that needs PG_SUGGEST_GRAMMAR and PG_SUGGEST_WORDS; runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-service -Filter measure"]
 fn measure() {
     let (Ok(grammar), Ok(words)) = (
         std::env::var("PG_SUGGEST_GRAMMAR"),
@@ -248,4 +248,25 @@ fn check_reads_an_nfc_and_an_nfd_word_alike() {
     };
     assert_eq!(status("k\u{e9}m"), "accepted");
     assert_eq!(status("ke\u{301}m"), "accepted");
+}
+
+#[test]
+fn without_a_screen_the_search_stops_at_edit_one_and_says_so() {
+    let session = session();
+    let answer = ask(
+        &session,
+        json!({"word": "zoxdd", "maxEdits": 2, "timeoutMs": 10000}),
+    );
+    let screen = answer["screen"].as_str().unwrap();
+    if screen == "used" {
+        assert_eq!(answer["maxEditsApplied"], 2, "{answer}");
+        assert_eq!(words(&answer), ["zod"], "{answer}");
+    } else {
+        assert!(["unavailable", "refused"].contains(&screen), "{answer}");
+        assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
+        assert_eq!(answer["results"][0]["status"], "none", "{answer}");
+        assert_eq!(answer["results"][0]["complete"], true, "{answer}");
+    }
+    let zero = ask(&session, json!({"word": "kem", "maxEdits": 0}));
+    assert_eq!(zero["maxEditsApplied"], 0, "{zero}");
 }

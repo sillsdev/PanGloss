@@ -159,12 +159,47 @@ pub struct SuggestGroup {
     pub screened_out: u64,
 }
 
+/// Whether the candidate screen backed the search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum ScreenState {
+    Used,
+    Unavailable,
+    Refused,
+}
+
+/// Most edits a search makes without the screen.
+const MAX_EDITS_WITHOUT_SCREEN: u64 = 1;
+
+/// The screen's state for this session, on this build.
+fn screen_state(session: &Session) -> ScreenState {
+    #[cfg(feature = "screen")]
+    {
+        if session.screen().refusal().is_some() {
+            ScreenState::Refused
+        } else {
+            ScreenState::Used
+        }
+    }
+    #[cfg(not(feature = "screen"))]
+    {
+        let _ = session;
+        ScreenState::Unavailable
+    }
+}
+
 /// The answer to `suggest`.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct SuggestAnswer {
-    /// The word as the request sent it.
+    /// The word in NFC.
     pub word: String,
+    /// `used`, or `unavailable` (a build without the screen) or `refused` (the grammar's layers); the last two cap edits at 1.
+    pub screen: ScreenState,
+    /// The most edits the search made: `maxEdits` (default 2), at most 1 without the screen.
+    pub max_edits_applied: u64,
     /// One group per language tried, in language order.
     pub results: Vec<SuggestGroup>,
 }
@@ -185,6 +220,7 @@ pub fn describe() -> Value {
             "timeoutMs": MAX_TIMEOUT_MS,
             "wordChars": MAX_WORD_CHARS,
             "diacriticVariants": candidates::DIACRITIC_CAP,
+            "maxEditsWithoutScreen": MAX_EDITS_WITHOUT_SCREEN,
         },
         "defaults": {"maxSuggestions": DEFAULT_SUGGESTIONS, "maxEdits": MAX_EDITS, "timeoutMs": DEFAULT_TIMEOUT_MS},
         "screenPrefilter": cfg!(feature = "screen"),
@@ -472,6 +508,17 @@ pub(crate) fn run(
         word: request.word.nfd().collect(),
         ..request.clone()
     };
+    let screen = screen_state(session);
+    let applied = request.max_edits.unwrap_or(MAX_EDITS);
+    let applied = if screen == ScreenState::Used {
+        applied
+    } else {
+        applied.min(MAX_EDITS_WITHOUT_SCREEN)
+    };
+    let normalized = SuggestRequest {
+        max_edits: Some(applied),
+        ..normalized
+    };
     let request = &normalized;
     let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
     let order: Vec<Option<&str>> = match &request.languages {
@@ -510,6 +557,8 @@ pub(crate) fn run(
     }
     Ok(SuggestAnswer {
         word: request.word.nfc().collect(),
+        screen,
+        max_edits_applied: applied,
         results,
     })
 }

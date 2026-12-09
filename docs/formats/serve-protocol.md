@@ -320,7 +320,7 @@ Result:
 
 ```json
 {"id":"7","op":"suggest","word":"kitabo","languages":["swh"],"maxSuggestions":10,"maxEdits":2,"timeoutMs":1000}
-{"id":"7","type":"result","op":"suggest","word":"kitabo","results":[{"language":"swh","status":"suggestions","suggestions":[{"word":"kitabu","kind":"edit","edits":1}],"complete":true,"candidatesTried":312,"verified":40,"screenedOut":272}]}
+{"id":"7","type":"result","op":"suggest","word":"kitabo","screen":"used","maxEditsApplied":2,"results":[{"language":"swh","status":"suggestions","suggestions":[{"word":"kitabu","kind":"edit","edits":1}],"complete":true,"candidatesTried":312,"verified":40,"screenedOut":272}]}
 ```
 
 - `word` is required: one word, not empty, at most 64 characters, no whitespace. It may be NFC, NFD or a mix: the op normalizes it to NFD before any candidate is made, and answers `word` in NFC. `languages` is the ordered set of `check`: absent means the session's own language, and a set with none this session holds answers one group with status `unknown-language` naming the first tag.
@@ -330,6 +330,7 @@ Result:
 - **The alphabet** is the project's: the segment representations of every character table of the grammar plus the project's exemplar characters (a lexicon form is segmented against those tables, so its letters are already in them), lowercased. A letter the grammar cannot hold is never proposed.
 - **Verification.** Each candidate is asked of `Session::check_word_bounded`; only an `accepted` candidate is suggested. A verdict that a work, memory or time bound cut short is never cached and never suggests; its reason (`capped`, `capture_capped`, `timed_out`) is added to the group's `limits`. On a build with `screen`, candidates are screened in batches of 64 first and one the screen proves unparsable (ADR 0017: a `no` is never a wordform HermitCrab parses) skips the parse; `screenedOut` counts them, and is 0 on a build without it.
 - **Suggestions are NFC**, the form a text field holds. `suggestions[].kind` is `case`, `diacritic` or `edit`; the list is ordered by kind, then `edits`, then generation order.
+- **Screen and the edit cap.** The answer carries `screen` (`used`, `unavailable` for a build without the screen, or `refused` when the screen refused this grammar's layers) and `maxEditsApplied`, the effective cap. Without a used screen edit 2 cannot finish in a keystroke budget, so the search is capped at edit distance 1 whatever `maxEdits` asks: `maxEditsApplied` is `min(maxEdits, 1)` then, and `maxEdits` otherwise. A caller needs no probe: read these two fields on any answer.
 - **Stopping.** The search stops at the first of: `maxSuggestions` found (`stopReason` `max_suggestions`, `complete` false, only when candidates or tiers remained), the total deadline (`deadline`) or a cancel (`cancelled`). A stop is a `result` with `complete: false`, never an error, and the suggestions found so far are in it. `candidatesTried` counts candidates reached, screened out or verified; `verified` counts those asked of the word verdict.
 - Refusals: an empty word, one over 64 characters or with whitespace, an empty or repeating language set, a field out of range, an unknown field; each is `bad_request` naming the field. No new error code.
 
