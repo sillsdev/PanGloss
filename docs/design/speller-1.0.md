@@ -1,7 +1,7 @@
 # Speller 1.0
 
 Design of the Speller 1.0 release: vernacular and Hunspell spell checking in vern, with suggestions.
-Terms (Check verdict, Suggestion, Spelling source, Wrong-script word, Cost table) are in `CONTEXT.md`.
+Terms (Check verdict, Suggestion, Spelling source, Wrong-script word, Cost table, Added stem) are in `CONTEXT.md`.
 Owner decisions of 2026-12-09, epic [#1056](https://github.com/sillsdev/PanGloss/issues/1056), parent
 [#908](https://github.com/sillsdev/PanGloss/issues/908). Decisions are recorded in ADRs 0020, 0021 and 0022.
 
@@ -137,13 +137,39 @@ Reported, not gated ([#1059](https://github.com/sillsdev/PanGloss/issues/1059)):
 a synthetic typo set of about 500 words per rig grammar (edit 1 and 2, keyboard-weighted when a table is
 given), p50 and p99 latency, the incomplete rate, and the screen rejection rate.
 
+## Added stems
+
+Every unknown word in a grammar language can get "Add stem..." beside "Fix to...". Dictionary languages
+keep a plain word-list add. Decisions of 2026-12-09 (owner rounds 3 and R4).
+
+- **Names are not special.** A name is an Added stem in a proper-noun class. If the grammar has none, PanGloss
+  offers the grammar's noun classes, ranked by which make the word parse. When Motif imports the file it asks
+  whether to create a proper-noun class.
+- **Stem proposals.** For a word the grammar does not recognize, PanGloss proposes up to 3 ways to store it:
+  a stem and a word-class signature taken from the grammar, each with the parse it yields. It strips
+  inflection and guesses roots, then ranks the choices by which make the word parse.
+- **Lazy, same deadline.** Proposals are computed when the menu opens, with the Suggestions, under the same
+  deadline and cancel. A stopped computation is never cached.
+- **Placement is the PanGloss lead's call.** The function takes a word and a language and returns ranked
+  choices; it need not be a new serve op. ([#1080](https://github.com/sillsdev/PanGloss/issues/1080) tracks it.)
+- **"Other..." form.** The person types a stem and picks a word class, optionally adds a gloss, and sees a
+  live parse preview. The form refuses to save unless the original word parses with that stem.
+- **Gloss.** Blank unless typed. A name's gloss is the name.
+- **One file.** Added stems live in one file per grammar: the existing PanGloss `LexiconDocument` (`pg-lexicon`
+  schema 1, the roots file vern reads, vern #119). That file is what is handed to Motif. It holds Added stems
+  only: Fix-to changes the text, and Ignore stays per document.
+- **Client menu order** (vern): Fix to... (up to 5), Add stem... (up to 3), Other..., Ignore word, Edit added
+  words... (opens the file).
+
 ## Build order
 
 1. #912 suggest v1 (lands first; cost, source and the script kind are additive after it);
 2. #1057 check normalization, SpellingStatus overlay and `source`;
 3. #914 multi-source session, Hunspell and the Spellbook gate;
 4. #1051 wrong-script;
-5. #1058 cost table, in parallel with vern keyboards (#1052).
+5. #1058 cost table, in parallel with vern keyboards (#1052);
+6. Added stems (the stem-proposal function and the vern menu), after the core pieces above and still in 1.0;
+   it moves to 1.1 only if it would delay the demo.
 
 The vern-only items run in parallel throughout. Measurement (#1059) runs against the rig grammar set.
 
