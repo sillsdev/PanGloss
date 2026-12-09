@@ -166,7 +166,8 @@ fn run_parse_impl(
         let morpher = session.morpher();
         let opts = morpher.project_parse_options();
         let sink = pg_rules::trace::TreeTraceSink::new();
-        let outcome = morpher.parse_word_traced(word, &opts, &sink);
+        let (outcome, _) =
+            morpher.parse_word_run(word, &opts, &pg_parse::ParseRun::default().trace(&sink));
         println!("{}\t{}", word, outcome.signature());
         print_guessed_line(guess, outcome.guessed);
         println!("{}", work_line(outcome.work_steps, work_cap));
