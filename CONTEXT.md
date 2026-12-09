@@ -718,3 +718,7 @@ _Avoid_: Engine version (as the compatibility key), API level
 **Append-only runtime compatibility**:
 The invariant that a Runtime's provided feature set only ever grows and an existing behavior is never altered in place, so every older pack's required set stays contained and old packs run unchanged on newer engines forever. Forward incompatibility is allowed — a new pack needing a feature an older engine lacks yields a typed upgrade request. A genuine non-additive change is a rare, carefully staged major-version event that recompiles grammars, never a silent in-place behavior swap.
 _Avoid_: Semver compatibility, breaking patch
+
+**Added stem**:
+A stem a person adds for a word the grammar does not recognize, stored with a word class from the grammar and an optional gloss. A name is an Added stem in a proper-noun class. Added stems are kept in one `LexiconDocument` per grammar, the file handed to Motif. In code the stem is a supplied root.
+_Avoid_: Name list, supplied root (outside code), user dictionary
