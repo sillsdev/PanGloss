@@ -9,6 +9,8 @@ mod handle;
 mod schema_drift;
 #[path = "../segment.rs"]
 mod segment;
+#[path = "../suggest.rs"]
+mod suggest;
 #[path = "../transcripts.rs"]
 mod transcripts;
 #[path = "../verdict.rs"]

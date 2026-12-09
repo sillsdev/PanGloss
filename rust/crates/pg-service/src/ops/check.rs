@@ -85,7 +85,7 @@ pub struct CheckRun {
     pub language: String,
 }
 
-fn validate_languages(field: &str, languages: &[String]) -> Result<(), String> {
+pub(crate) fn validate_languages(field: &str, languages: &[String]) -> Result<(), String> {
     if languages.is_empty() {
         return Err(format!(
             "{field} must not be empty; leave it out for the session's own language"
@@ -237,11 +237,11 @@ fn outcome_of(verdict: &WordVerdict) -> Outcome {
 }
 
 /// The verdicts of one request, one per distinct wordform.
-struct Verdicts<'a> {
-    session: &'a Session,
-    bounds: &'a Bounds,
-    seen: HashMap<String, Arc<WordVerdict>>,
-    cancelled: bool,
+pub(crate) struct Verdicts<'a> {
+    pub(crate) session: &'a Session,
+    pub(crate) bounds: &'a Bounds,
+    pub(crate) seen: HashMap<String, Arc<WordVerdict>>,
+    pub(crate) cancelled: bool,
 }
 
 impl Verdicts<'_> {
@@ -257,13 +257,13 @@ impl Verdicts<'_> {
 }
 
 /// One language's verdict on a word under the case policy: the combined status, the form accepted and the verdicts' limits.
-struct Judged {
-    status: Status,
+pub(crate) struct Judged {
+    pub(crate) status: Status,
     form: Option<CaseForm>,
-    limits: Vec<String>,
+    pub(crate) limits: Vec<String>,
 }
 
-fn judge(verdicts: &mut Verdicts<'_>, word: &str, policy: CasePolicy) -> Judged {
+pub(crate) fn judge(verdicts: &mut Verdicts<'_>, word: &str, policy: CasePolicy) -> Judged {
     let written = verdicts.of(word);
     let mut outcomes = vec![(CaseForm::Written, outcome_of(&written), written)];
     let lower = word.to_lowercase();

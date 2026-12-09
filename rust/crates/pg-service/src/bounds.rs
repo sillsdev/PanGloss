@@ -271,6 +271,15 @@ impl Bounds {
             .unwrap_or(Duration::from_millis(default_ms))
     }
 
+    /// These bounds with the wall clock of one step cut to `remaining`: the step's own limit (the request's, else the
+    /// server's) still applies when it is shorter. For an op that spends one total deadline over many parses.
+    pub fn within(&self, remaining: Duration) -> Bounds {
+        let own = self.time.or(self.server_time);
+        let mut narrowed = self.clone();
+        narrowed.time = Some(own.map_or(remaining, |t| t.min(remaining)));
+        narrowed
+    }
+
     /// The shared cancel flag, for a scan that reads it itself.
     pub fn cancel_flag(&self) -> pg_fst::work::CancelFlag {
         self.cancel.flag()
