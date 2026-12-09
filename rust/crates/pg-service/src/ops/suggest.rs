@@ -174,6 +174,10 @@ const MAX_EDITS_WITHOUT_SCREEN: u64 = 1;
 
 /// The screen's state for this session, on this build.
 fn screen_state(session: &Session) -> ScreenState {
+    // The screen knows the grammar's own roots only; a supplied root would be screened out of a word it makes valid.
+    if session.lexicon_has_roots() {
+        return ScreenState::Unavailable;
+    }
     #[cfg(feature = "screen")]
     {
         if session.screen().refusal().is_some() {
@@ -258,6 +262,7 @@ fn limit_code(reason: pg_analyzer::LimitReason) -> String {
 struct Search<'a> {
     session: &'a Session,
     bounds: &'a Bounds,
+    screen: ScreenState,
     started: Instant,
     timeout: Duration,
     max: usize,
@@ -368,7 +373,11 @@ impl Search<'_> {
             if self.stop_now() {
                 return false;
             }
-            let rejected = self.screen_rejects(&chunk);
+            let rejected = if self.screen == ScreenState::Used {
+                self.screen_rejects(&chunk)
+            } else {
+                vec![false; chunk.len()]
+            };
             for (at, candidate) in chunk.iter().enumerate() {
                 if rejected[at] {
                     self.tried += 1;
@@ -405,6 +414,7 @@ fn search_language(
     session: &Session,
     request: &SuggestRequest,
     bounds: &Bounds,
+    screen: ScreenState,
     started: Instant,
     timeout: Duration,
     language: Option<String>,
@@ -414,6 +424,7 @@ fn search_language(
     let mut search = Search {
         session,
         bounds,
+        screen,
         started,
         timeout,
         max,
@@ -531,7 +542,10 @@ pub(crate) fn run(
             None => held.push(session.check_language().map(str::to_string)),
             Some(tag) => {
                 if let Some(own) = session.held_language(tag) {
-                    held.push(Some(own.to_string()));
+                    let own = Some(own.to_string());
+                    if !held.contains(&own) {
+                        held.push(own);
+                    }
                 }
             }
         }
@@ -552,7 +566,7 @@ pub(crate) fn run(
     }
     for language in held {
         results.push(search_language(
-            session, request, bounds, started, timeout, language,
+            session, request, bounds, screen, started, timeout, language,
         ));
     }
     Ok(SuggestAnswer {

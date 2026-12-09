@@ -379,6 +379,11 @@ impl Session {
         )
     }
 
+    /// Whether a supplied root has been added or an official one hidden: the grammar-only screen no longer describes the parse.
+    pub(crate) fn lexicon_has_roots(&self) -> bool {
+        matches!(self.lexicon.get(), Some(Ok(lexicon)) if lexicon.snapshot().has_roots())
+    }
+
     /// The parser a `parse` request runs on: the grammar's, plus every supplied root added so far.
     pub fn parse_morpher(&self) -> Arc<Morpher> {
         self.parse_view().1

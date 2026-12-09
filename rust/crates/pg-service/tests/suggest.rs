@@ -175,6 +175,15 @@ fn measure() {
     let xml = std::fs::read_to_string(grammar).unwrap();
     let session = Session::open_hc_xml(&xml, EngineConfig::cli().with_work_cap(5_000_000)).unwrap();
     let words = std::fs::read_to_string(words).unwrap();
+    #[cfg(feature = "screen")]
+    {
+        let started = std::time::Instant::now();
+        let refused = session.screen().refusal().is_some();
+        println!(
+            "first screen build: {:.0} ms refused {refused}",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
     for (edits, timeout) in [(1u64, 10_000u64), (2, 10_000), (2, 1_000)] {
         let mut millis: Vec<f64> = Vec::new();
         let mut complete = 0;
@@ -269,4 +278,50 @@ fn without_a_screen_the_search_stops_at_edit_one_and_says_so() {
     }
     let zero = ask(&session, json!({"word": "kem", "maxEdits": 0}));
     assert_eq!(zero["maxEditsApplied"], 0, "{zero}");
+}
+
+#[test]
+fn a_word_only_a_supplied_root_accepts_is_still_suggested_and_the_screen_stands_down() {
+    let session = session();
+    let lexicon = session.lexicon().unwrap();
+    let signature = lexicon.catalog().signatures()[0].id.clone();
+    lexicon
+        .add(pg_lexicon::AddRequest {
+            stem: "boda".into(),
+            gloss: String::new(),
+            signatures: vec![signature],
+            expected_revision: None,
+        })
+        .unwrap();
+    let answer = ask(&session, json!({"word": "bodo"}));
+    assert_eq!(words(&answer), ["boda"], "{answer}");
+    assert_eq!(answer["screen"], "unavailable", "{answer}");
+    assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
+}
+
+#[test]
+fn a_deadline_leaves_the_front_of_the_one_ordered_list_and_says_so() {
+    let session = session();
+    let full = ask(
+        &session,
+        json!({"word": "zxd", "maxEdits": 2, "timeoutMs": 10000}),
+    );
+    let tiny = ask(
+        &session,
+        json!({"word": "zxd", "maxEdits": 2, "timeoutMs": 1}),
+    );
+    let (full, tiny) = (words(&full), words(&tiny));
+    assert_eq!(
+        tiny[..],
+        full[..tiny.len()],
+        "a stop leaves a prefix of the full list"
+    );
+    let answer = ask(
+        &session,
+        json!({"word": "zxd", "maxEdits": 2, "timeoutMs": 1}),
+    );
+    let group = &answer["results"][0];
+    if group["complete"] == false {
+        assert_eq!(group["stopReason"], "deadline", "{answer}");
+    }
 }
