@@ -452,3 +452,78 @@ fn a_query_stopped_by_the_carrier_limit_is_refused_in_the_summary() {
     assert_eq!(refused, 1);
     assert!(whole_corpus);
 }
+
+#[test]
+fn a_refused_query_adds_nothing_to_any_row() {
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let spec = |name: &str, id: &str| QuerySpec {
+        name: name.to_string(),
+        objects: vec![QueryObject {
+            kind: "root".to_string(),
+            id: Some(id.to_string()),
+            may_be_absent: false,
+        }],
+    };
+    // `nope` names no entry, so its query is refused whole (`mark.unknown-id`); `le1` is followed.
+    let specs = vec![spec("gone", "nope"), spec("kept", "le1")];
+    let mut rows = Vec::new();
+    let run = session
+        .run(
+            &words(&["kat", "tak"]),
+            &specs,
+            1,
+            None,
+            |_| false,
+            |row| {
+                rows.push(serde_json::to_value(&row).unwrap());
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(run.queries_refused, 1);
+    for row in &rows {
+        let text = row.to_string();
+        assert!(
+            !text.contains("gone"),
+            "a refused query is in no row: {text}"
+        );
+        assert!(row.get("queries").is_none(), "{text}");
+        if row["outcome"] != "no" {
+            assert_eq!(row["affected"], "maybe", "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_refused_build_gives_rows_with_no_query_reasons() {
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), true);
+    let specs = vec![QuerySpec {
+        name: "q".to_string(),
+        objects: vec![QueryObject {
+            kind: "root".to_string(),
+            id: Some("le1".to_string()),
+            may_be_absent: false,
+        }],
+    }];
+    let mut rows = Vec::new();
+    let run = session
+        .run(
+            &words(&["kat", "tak"]),
+            &specs,
+            1,
+            None,
+            |_| false,
+            |row| {
+                rows.push(serde_json::to_value(&row).unwrap());
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert!(run.whole_corpus);
+    assert_eq!(rows.len(), 2, "one row per input line");
+    for row in &rows {
+        assert_eq!(row["outcome"], "undecided");
+        assert!(row["reason"].is_string(), "{row}");
+        assert!(row.get("queryReasons").is_none(), "{row}");
+    }
+}

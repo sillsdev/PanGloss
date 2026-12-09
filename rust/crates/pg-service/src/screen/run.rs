@@ -57,7 +57,7 @@ pub struct ScreenRow {
     /// `maybe` if any query is, else `undecided` if any is, else `no`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub affected: Option<&'static str>,
-    /// The reason code of each undecided query the run answered; a refused query, or every query of a refused build, is in the summary only.
+    /// The reason code of each undecided query the run answered; a refused query (every query, when the build is refused) is in the summary only.
     #[serde(skip_serializing_if = "Option::is_none", rename = "queryReasons")]
     #[cfg_attr(
         feature = "schema",
@@ -167,7 +167,6 @@ impl ScreenSession {
                 &query_runs,
                 &interned,
                 row_index,
-                self.refusal.is_some(),
             ))?;
         }
         drop(answers);
@@ -293,10 +292,8 @@ fn row_of(
     query_runs: &[QueryRun],
     interned: &Reasons,
     row_index: usize,
-    build_refused: bool,
 ) -> ScreenRow {
-    // A refused build is said once, by the row's own `reason` and the summary's `build`.
-    let query_reasons = (!query_runs.is_empty() && !build_refused)
+    let query_reasons = (!query_runs.is_empty())
         .then(|| {
             query_runs
                 .iter()
