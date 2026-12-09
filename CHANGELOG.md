@@ -5,6 +5,32 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.24
+
+Released 2026-12-08.
+
+### Parse results may change
+
+- One word verdict now answers "is this word right" for the CLI text loop, the C ABI and the browser: the same statuses (`accepted`, `misspelled`, `incomplete`; `unknown-language`, `mixed` and `skipped` are named for the resident check), never a guess, and a lexicon root added through any adapter is seen by `parse` on every other (#961)
+  - Browser: `analyzeWord` and `analyzeText` never return guessed analyses (they did when the grammar enabled root guessing); `analyzeText(text, profile)` no longer takes or returns a caller cache (`newCacheEntries` is gone, as are `fromCache`, `candidatesAccepted` and `parseMs`, replaced by `checkMs`); each word token carries the full verdict (`status`, `analyses`, `structured`, the stop flags, `revision`) plus `glosses`, in place of its own `analyses` array
+  - C ABI: `hc_analyze_word_json` no longer retries with guessing when a word has no analysis, and its answer gains `status` and `captureCapped`; a grammar whose supplied lexicon cannot be built now fails `hc_grammar_load` with `HC_ERR_GRAMMAR_LOAD` rather than `HC_ERR_PANIC`
+  - Supplied-lexicon export: `sourceGrammarFingerprint` is now derived from the grammar's semantic hash, so an export made before this release no longer matches exactly
+
+### Changes
+
+- `pangloss screen --threads N` screens a word list on N threads (default the logical CPUs, at most 8), one screen per thread over shared layer tables; rows and counts are identical to one thread and in input order (#1000)
+  - A `screen` request now also honours `maxMemMib`: a word whose working automata pass it is `undecided` with `budget.screen-bytes`.
+- `screen` now charges and checks its step and byte caps inside Moore refinement, the top-layer search, the raw pre-image and the layer-table read, so a word that passes a cap there ends `undecided` (`budget.screen-steps` or `budget.screen-bytes`) instead of running on (#1022)
+  - Rows are unchanged on tam, swh and sme; the summary's `screen.steps` now also counts the top-layer search (up to 1.1% more on the lane samples).
+- `screen` summaries no longer say `built` or `followed` for what was refused: a screen that refuses its layer tables (`budget.screen-bytes`) is `build.status` `refused` with `wholeCorpus` true, and a query stopped by the carrier limit, an unbuildable marked layer or a refused build is `queries.<name>.status` `refused` with its `code`, counted in `queriesRefused` (#1026)
+  - Only the values change: rows, field names and schema versions are as before.
+  - Motif: these `refused` values now reach readers that branch on `status == "refused"` (`MarkedScreenSource.cs`, lines 83-94), so its fallbacks now fire for a screen refused after build and for a query stopped by the carrier limit, where they saw `built` and `followed` before.
+- `serve`, the C ABI and the browser binding answer a `check` op: one status per check (`accepted`, `misspelled`, `unknown-language`, `mixed`, `incomplete`, `skipped`) with the language that decided, each distinct wordform asked once per request, an ordered language set with the sentence's detected language first, and a `casePolicy` that defaults to the written form then its lowercase (Motif ADR 0019 D9); it carries no suggestions (#911)
+- `screen` is now a service op: `pangloss serve`, the C ABI and the browser grammar answer `{"op":"screen","words":[...],"queries":[...]}` with the rows `pangloss screen` writes, from a cascade built once per session (#958)
+  - The outcome rules and reason codes (ADR 0017) moved out of `pangloss screen` into one module in `pg-service`; the command is an adapter over it and its rows and summary are unchanged on tam, swh and sme.
+  - `ready.capabilities` lists `screen` only on a build that has it: `pangloss` with foma-tools (every released binary), and the C ABI and `pg-wasm` when built with their `screen` feature.
+  - The `ScreenRow` and `ScreenAnswer` types are in the service schema and `packages/service-types`; the op is experimental.
+
 ## 0.39.23
 
 Released 2026-12-08.

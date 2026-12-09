@@ -1,2 +1,0 @@
-- `pangloss screen --threads N` screens a word list on N threads (default the logical CPUs, at most 8), one screen per thread over shared layer tables; rows and counts are identical to one thread and in input order (#1000)
-  - A `screen` request now also honours `maxMemMib`: a word whose working automata pass it is `undecided` with `budget.screen-bytes`.
