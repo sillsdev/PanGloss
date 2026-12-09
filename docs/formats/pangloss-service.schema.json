@@ -1815,8 +1815,7 @@
         "grammarIdParts",
         "configHash",
         "capabilities",
-        "limits",
-        "dictionaries"
+        "limits"
       ],
       "type": "object"
     },

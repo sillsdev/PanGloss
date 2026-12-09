@@ -97,7 +97,22 @@ struct ConfigIdentity<'a> {
     engine_overrides: Option<String>,
     /// The packs the session holds (language and content hash); absent with none, so a session without packs keeps its hash.
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    dictionaries: Vec<(&'a str, &'a str)>,
+    dictionaries: Vec<(String, &'a str)>,
+}
+
+/// The packs as (lowercased language, content hash) sorted, so the hash does not depend on `--dictionary` order.
+fn packs_by_language(packs: &[DictionaryPack]) -> Vec<(String, &str)> {
+    let mut named: Vec<(String, &str)> = packs
+        .iter()
+        .map(|p| {
+            (
+                p.identity().language.to_ascii_lowercase(),
+                p.identity().source_sha256.as_str(),
+            )
+        })
+        .collect();
+    named.sort();
+    named
 }
 
 fn hash_config(identity: &ConfigIdentity<'_>) -> String {
@@ -345,16 +360,7 @@ impl Session {
                 .redundant_deletions
                 .unwrap_or(true),
             engine_overrides: self.config.identity_overrides(),
-            dictionaries: self
-                .dictionaries
-                .iter()
-                .map(|p| {
-                    (
-                        p.identity().language.as_str(),
-                        p.identity().source_sha256.as_str(),
-                    )
-                })
-                .collect(),
+            dictionaries: packs_by_language(&self.dictionaries),
         };
         self.config_hash = hash_config(&identity);
         Ok(self)
@@ -606,7 +612,7 @@ pub struct Ready {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub writing_systems: Option<WritingSystems>,
     /// The Hunspell packs this session holds, one per language, in load order; absent when it holds none. A language here has no grammar: each language has one spelling source.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dictionaries: Vec<DictionaryEntry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timing: Option<LoadTiming>,

@@ -359,6 +359,7 @@ function Get-TestSourceCrateSpecs {
             'screen_cli.rs'
             'screen_queries_schema.rs'
             'screen_query_cli.rs'
+            'serve_dictionary_refusal.rs'
             'serve_effects.rs'
             'serve_generate.rs'
             'serve_grammar_id.rs'

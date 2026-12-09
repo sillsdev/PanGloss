@@ -12,11 +12,15 @@ const XX_DIC: &str = include_str!("data/dict/xx.dic");
 const YY_DIC: &str = include_str!("data/dict/yy.dic");
 
 fn pack(language: &str, dic: &str) -> DictionaryPack {
+    pack_with_sha(language, dic, &"ab".repeat(32))
+}
+
+fn pack_with_sha(language: &str, dic: &str, sha: &str) -> DictionaryPack {
     DictionaryPack::new(
         DictionaryIdentity {
             language: language.into(),
             source_id: format!("tests/data/dict/{language}"),
-            source_sha256: "ab".repeat(32),
+            source_sha256: sha.into(),
             version: "test-1".into(),
             licence: "CC0-1.0".into(),
         },
@@ -263,4 +267,30 @@ fn the_config_hash_changes_with_the_dictionary_set_and_only_then() {
     assert_eq!(again.config_hash(), two.config_hash());
     let ready = serde_json::to_value(two.ready()).unwrap();
     assert_eq!(ready["configHash"], two.config_hash());
+}
+
+#[test]
+fn the_config_hash_ignores_flag_order_and_follows_each_packs_bytes() {
+    let hash = |packs: Vec<DictionaryPack>| {
+        open(&["qaa"])
+            .with_dictionaries(packs)
+            .unwrap()
+            .config_hash()
+            .to_string()
+    };
+    let (a, b) = ("a1".repeat(32), "b2".repeat(32));
+    let forward = hash(vec![
+        pack_with_sha("xx", XX_DIC, &a),
+        pack_with_sha("yy", YY_DIC, &b),
+    ]);
+    let reversed = hash(vec![
+        pack_with_sha("yy", YY_DIC, &b),
+        pack_with_sha("xx", XX_DIC, &a),
+    ]);
+    assert_eq!(forward, reversed);
+    let changed = hash(vec![
+        pack_with_sha("xx", XX_DIC, &b),
+        pack_with_sha("yy", YY_DIC, &b),
+    ]);
+    assert_ne!(forward, changed);
 }

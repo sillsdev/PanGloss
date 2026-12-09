@@ -619,7 +619,7 @@ export interface Ready {
   /**
    * The Hunspell packs this session holds, one per language, in load order; absent when it holds none. A language here has no grammar: each language has one spelling source.
    */
-  dictionaries: DictionaryEntry[];
+  dictionaries?: DictionaryEntry[];
   engine: Engine;
   /**
    * The loaded grammar's identity, `pg1:<semantic>:<writing systems>:<engine build>`: a hash of the data the

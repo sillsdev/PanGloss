@@ -254,6 +254,7 @@ fn every_service_transcript_replays_on_the_browser_session() {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
         let text = std::fs::read_to_string(&path).unwrap();
         if !transcript::dictionaries_of(&text).is_empty() {
+            eprintln!("{name} skipped: it loads packs, and this host has no startup flag for them");
             continue;
         }
         let project = match transcript::project_of(&text) {

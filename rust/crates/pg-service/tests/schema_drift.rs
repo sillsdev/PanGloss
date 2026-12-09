@@ -65,3 +65,16 @@ fn the_schema_refuses_what_the_parser_refuses() {
         .expect_err("an unknown field is refused");
     assert!(format!("{refused:?}").contains("wrod"), "{refused:?}");
 }
+
+#[test]
+fn a_ready_line_without_packs_validates_because_dictionaries_is_optional() {
+    let schema = service_schema();
+    let required = schema["definitions"]["Ready"]["required"]
+        .as_array()
+        .expect("Ready lists its required members");
+    assert!(
+        !required.iter().any(|name| name == "dictionaries"),
+        "{required:?}"
+    );
+    assert!(schema["definitions"]["Ready"]["properties"]["dictionaries"].is_object());
+}
