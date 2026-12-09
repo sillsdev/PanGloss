@@ -276,8 +276,10 @@ pub(crate) fn why_not_morpher(
     work_cap: WorkCap,
     word_timeout: Option<Duration>,
 ) -> Morpher {
-    Morpher::new(std::sync::Arc::clone(grammar), work_cap.as_morpher_cap())
+    pg_parse::EngineConfig::cli()
+        .with_work_cap(work_cap.as_morpher_cap())
         .with_word_timeout(word_timeout)
+        .build(std::sync::Arc::clone(grammar))
 }
 
 pub(crate) fn run_why_not(args: &[String]) -> Result<(), String> {

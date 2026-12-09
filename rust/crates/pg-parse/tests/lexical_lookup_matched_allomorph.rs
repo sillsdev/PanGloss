@@ -45,8 +45,10 @@ fn reasons_of(word: &str) -> (Vec<String>, Vec<FailureReason>) {
 fn a_sibling_allomorph_the_search_did_not_match_is_not_synthesized() {
     let fixture = require_fixture("edge-cases", FIXTURE);
     let grammar = std::sync::Arc::new(pg_grammar::load(&fixture.load_grammar_xml()).unwrap());
-    let morpher = Morpher::new(grammar.clone(), usize::MAX)
-        .with_remove_redundant_deletion_unapplications(false);
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_redundant_deletions(Some(false))
+        .build(grammar.clone());
     let analyses: Vec<_> = morpher
         .parse_word_run(
             "bu",

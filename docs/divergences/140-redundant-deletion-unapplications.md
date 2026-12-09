@@ -5,7 +5,7 @@ Status: superseded in effect by [141](141-deletion-star.md): with the star the p
 
 ## Decision
 
-`Morpher::with_remove_redundant_deletion_unapplications` and the CLI flag `--remove-redundant-deletion-unapplications[=true|false]` (default true) implement Machine's `RemoveRedundantDeletionUnapplications`. With it on, PanGloss gives the answer a Machine that has merged #655 gives, ahead of that merge. With it off, PanGloss gives the answer of Machine before #655 (`hc.dll` at the current pin).
+`EngineConfig::redundant_deletions` and the CLI flag `--remove-redundant-deletion-unapplications[=true|false]` (default true) implement Machine's `RemoveRedundantDeletionUnapplications`. With it on, PanGloss gives the answer a Machine that has merged #655 gives, ahead of that merge. With it off, PanGloss gives the answer of Machine before #655 (`hc.dll` at the current pin).
 
 HermitCrab unapplies a deletion rule once per position (`AnalysisRewriteRule`: a `Simultaneous` pass, repeated `1 + DeletionReapplications` times). The number of positions depends on the optional nodes other rules' unapplications created, so an unrelated rule can add the position that lets one root come back with a deleted segment doubled: `ti` also reads as `taai` (`a -> 0 / t _ V`) only when a rule such as `p -> 0 / _ i` is in the grammar. The HermitCrab maintainer calls that "just an accident" (machine#655, comment of 2026-11-30). FieldWorks' intent is the one-per-position bound plus `DeletionReapplications` for repeats (fpc ADR 0011 grades on the intended answer, not on the accident). PanGloss drops the accident readings, as #655 does.
 
@@ -28,7 +28,7 @@ The readings lost are the quirk's: root `taai` for `ti`, `kaniia` for `kana` (R6
 
 ## Rust site
 
-`pg-rules/src/rewrite.rs`: `redundant_deletion_gap`, called from `ana_narrow_deletion`; `AnalyzerConfig::remove_redundant_deletion_unapplications` (default on); `pg-parse` `Morpher::with_remove_redundant_deletion_unapplications`; CLI `batch`, `parse`, `serve`.
+`pg-rules/src/rewrite.rs`: `redundant_deletion_gap`, called from `ana_narrow_deletion`; `AnalyzerConfig::remove_redundant_deletion_unapplications` (default on); `pg-parse` `EngineConfig::redundant_deletions`; CLI `batch`, `parse`, `serve`.
 
 ## Boundary nodes
 

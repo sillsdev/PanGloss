@@ -961,7 +961,7 @@ fn a_parser_cap_above_the_proposers_stem_bound_is_incomplete_on_every_word() {
     let analyzer = pg_foma::composite::compile_analyzer(&g).unwrap();
     assert_eq!(analyzer.stem_bound_trip(), None);
     let (proposer, peeler, owners, _morpher, filter) = analyzer.into_parts_with_morpher();
-    let raised = pg_parse::Morpher::new(g.clone(), usize::MAX).with_max_stem_count(3);
+    let raised = morpher_with_stem_cap(&multirule, 3);
     let mut raised_analyzer = pg_foma::composite::FomaAnalyzer::from_cached_with_morpher(
         &g, proposer, peeler, owners, raised, filter,
     );
@@ -1004,7 +1004,7 @@ fn a_parser_cap_above_the_proposers_stem_bound_is_incomplete_on_every_word() {
         proposer,
         peeler,
         owners,
-        pg_parse::Morpher::new(g.clone(), usize::MAX).with_max_stem_count(2),
+        morpher_with_stem_cap(&multirule, 2),
         filter,
     );
     assert_eq!(at_cap.stem_bound_trip(), None);
@@ -1017,9 +1017,16 @@ fn the_unbudgeted_analysis_panics_on_a_parser_cap_above_the_proposers_stem_bound
     let g = std::sync::Arc::new(multirule.load_grammar());
     let analyzer = pg_foma::composite::compile_analyzer(&g).unwrap();
     let (proposer, peeler, owners, _morpher, filter) = analyzer.into_parts_with_morpher();
-    let raised = pg_parse::Morpher::new(g.clone(), usize::MAX).with_max_stem_count(3);
+    let raised = morpher_with_stem_cap(&multirule, 3);
     let mut raised_analyzer = pg_foma::composite::FomaAnalyzer::from_cached_with_morpher(
         &g, proposer, peeler, owners, raised, filter,
     );
     let _ = raised_analyzer.analyze_word(&multirule.word("a"));
+}
+
+/// A parser over the fixture's grammar with its stem cap set, the cap a grammar carries.
+fn morpher_with_stem_cap(fixture: &CaseRef, max_stem_count: u32) -> pg_parse::Morpher {
+    let mut grammar = fixture.load_grammar();
+    grammar.max_stem_count = max_stem_count;
+    pg_parse::Morpher::new(std::sync::Arc::new(grammar), usize::MAX)
 }

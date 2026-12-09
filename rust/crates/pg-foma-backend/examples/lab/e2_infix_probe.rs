@@ -256,7 +256,10 @@ fn run() {
     let mut handle = apply_init(&composed);
 
     // 4. Corpus parity gate, split by infix-bearing vs non-infix-bearing, vs the real engine.
-    let morpher = Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(ENGINE_TIMEOUT));
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_word_timeout(Some(ENGINE_TIMEOUT))
+        .build(g.clone());
     let popts = ParseOptions::default();
     let words_text =
         std::fs::read_to_string(sample_path("amharic-words.txt")).expect("read amharic-words.txt");

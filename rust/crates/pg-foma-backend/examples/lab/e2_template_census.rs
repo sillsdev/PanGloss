@@ -184,8 +184,10 @@ pub fn main(_args: &[String]) {
         .filter(|w| !w.is_empty())
         .take(300)
         .collect();
-    let morpher = pg_parse::Morpher::new(g.clone(), usize::MAX)
-        .with_word_timeout(Some(std::time::Duration::from_secs(5)));
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_word_timeout(Some(std::time::Duration::from_secs(5)))
+        .build(g.clone());
     let opts = pg_parse::ParseOptions::default();
     let mut used_morphemes: std::collections::HashSet<u32> = Default::default();
     let mut max_analysis_len = 0usize;

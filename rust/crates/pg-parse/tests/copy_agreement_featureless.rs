@@ -356,8 +356,20 @@ fn parses_do_not_change() {
     for word in [
         "tatasi", "pasa", "tasi", "tutúka", "tutuka", "pasapa", "tatika", "pasasa",
     ] {
-        let on = Morpher::new(g.clone(), usize::MAX).with_prune_disagreeing_copies(true);
-        let off = Morpher::new(g.clone(), usize::MAX).with_prune_disagreeing_copies(false);
+        let on = pg_parse::EngineConfig::cli()
+            .with_work_cap(usize::MAX)
+            .with_switches(pg_parse::engine_config::EngineSwitches {
+                prune_disagreeing_copies: true,
+                ..Default::default()
+            })
+            .build(g.clone());
+        let off = pg_parse::EngineConfig::cli()
+            .with_work_cap(usize::MAX)
+            .with_switches(pg_parse::engine_config::EngineSwitches {
+                prune_disagreeing_copies: false,
+                ..Default::default()
+            })
+            .build(g.clone());
         assert_eq!(
             on.parse_word(word).signature(),
             off.parse_word(word).signature(),

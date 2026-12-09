@@ -770,7 +770,13 @@ fn reduplication_rules() {
     "#;
     let g1 = std::sync::Arc::new(build_grammar("", "", mrules, "mrRed", ""));
     for prune in [false, true] {
-        let m1 = Morpher::new(g1.clone(), usize::MAX).with_prune_disagreeing_copies(prune);
+        let m1 = pg_parse::EngineConfig::cli()
+            .with_work_cap(usize::MAX)
+            .with_switches(pg_parse::engine_config::EngineSwitches {
+                prune_disagreeing_copies: prune,
+                ..Default::default()
+            })
+            .build(g1.clone());
         assert_morphs_eq(&m1.parse_word("sasag"), &["RED 32"]);
     }
 
@@ -790,7 +796,13 @@ fn reduplication_rules() {
     "#;
     let g2 = std::sync::Arc::new(build_grammar(prules, "pr_voi", mrules, "mrRed", ""));
     for prune in [false, true] {
-        let m2 = Morpher::new(g2.clone(), usize::MAX).with_prune_disagreeing_copies(prune);
+        let m2 = pg_parse::EngineConfig::cli()
+            .with_work_cap(usize::MAX)
+            .with_switches(pg_parse::engine_config::EngineSwitches {
+                prune_disagreeing_copies: prune,
+                ..Default::default()
+            })
+            .build(g2.clone());
         assert_morphs_eq(&m2.parse_word("sazag"), &["RED 32"]);
     }
 }
@@ -917,7 +929,10 @@ fn partial_rule() {
     assert_morphs_eq(&m.parse_word("sagvup"), &["32 DERIV PART_NOUN TEMP_NOUN"]);
 
     // The explicit policy bypasses the default path's inner partial-rule rescue.
-    let enforced = Morpher::new(g.clone(), usize::MAX).with_always_enforce_final_templates(true);
+    let enforced = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_always_enforce_final_templates(Some(true))
+        .build(g.clone());
     assert_empty(&enforced.parse_word("sagds"));
 
     // Identity multisets pin the actual difference: enforced suppresses both final-slot rescues (sagds, sagstv) but agrees with default where no rescue is ever reached (sagst, sags).
@@ -1021,8 +1036,10 @@ fn partial_rule() {
             what,
         );
     }
-    let flag_off = Morpher::new(project_enforced.clone(), usize::MAX)
-        .with_always_enforce_final_templates(false);
+    let flag_off = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_always_enforce_final_templates(Some(false))
+        .build(project_enforced.clone());
     assert_identity_multiset_eq(
         &project_enforced,
         &flag_off.parse_word("sagds"),
@@ -1242,7 +1259,13 @@ fn modify_from_input_rules() {
     "#;
     let g = std::sync::Arc::new(build_grammar("", "", mrules, "mrS", ""));
     for prune in [false, true] {
-        let m = Morpher::new(g.clone(), usize::MAX).with_prune_disagreeing_copies(prune);
+        let m = pg_parse::EngineConfig::cli()
+            .with_work_cap(usize::MAX)
+            .with_switches(pg_parse::engine_config::EngineSwitches {
+                prune_disagreeing_copies: prune,
+                ..Default::default()
+            })
+            .build(g.clone());
         assert_morphs_eq(&m.parse_word("puso"), &["52 PL"]);
     }
 }

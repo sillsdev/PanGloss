@@ -80,7 +80,10 @@ fn a_spent_work_budget_records_the_path_it_abandoned() {
 fn a_spent_word_memory_ceiling_records_the_path_it_abandoned() {
     let grammar = std::sync::Arc::new(load(GRAMMAR).expect("grammar"));
     let recorded = (1..4096usize).step_by(64).any(|bytes| {
-        let morpher = Morpher::new(grammar.clone(), usize::MAX).with_word_mem_cap(Some(bytes));
+        let morpher = pg_parse::EngineConfig::cli()
+            .with_work_cap(usize::MAX)
+            .with_word_mem_cap(Some(bytes))
+            .build(grammar.clone());
         let (cuts, _) = observe(&morpher, "kibes");
         cuts.count(CutCause::PathCap) > 0
     });

@@ -303,8 +303,10 @@ const AMHARIC_ENGINE_TIMEOUT: Duration = Duration::from_secs(10);
 fn amharic_corpus_words_multiset_parity_impl() {
     let g = std::sync::Arc::new(load_grammar("amharic-hc.xml"));
     let mut analyzer = pg_foma::composite::compile_analyzer(&g).expect("amharic compiles");
-    let morpher =
-        Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(AMHARIC_ENGINE_TIMEOUT));
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_word_timeout(Some(AMHARIC_ENGINE_TIMEOUT))
+        .build(g.clone());
     let opts = ParseOptions::default();
 
     let words = read_words("amharic-words.txt");

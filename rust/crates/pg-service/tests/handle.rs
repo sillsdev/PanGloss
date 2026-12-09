@@ -330,3 +330,80 @@ fn an_engine_build_keeps_its_version_and_a_short_revision() {
     );
     assert!(parts("pangloss/0.39.19+unknown").ends_with(":0.39.19+unknown"));
 }
+
+fn config_hash_under(config: EngineConfig) -> String {
+    let grammar = std::sync::Arc::new(pg_grammar::load(GRAMMAR).expect("fixture grammar loads"));
+    let source = GrammarSource {
+        semantic_hash: "ab".repeat(32),
+        writing_system_digest: None,
+    };
+    Session::open(grammar, source, config, LoadReport::default())
+        .config_hash()
+        .to_string()
+}
+
+/// A configuration that sets what no request can (a switch, the capture cap, the final-template override) answers under another `configHash`.
+#[test]
+fn an_engine_override_no_request_can_set_changes_the_config_hash() {
+    use pg_parse::engine_config::EngineSwitches;
+    let base = EngineConfig::cli().with_work_cap(5_000_000);
+    let default_hash = config_hash_under(base);
+    assert_eq!(
+        default_hash,
+        config_hash_under(base.with_switches(EngineSwitches::default()))
+    );
+    let off = |switches: EngineSwitches| config_hash_under(base.with_switches(switches));
+    let production = EngineSwitches::default();
+    let variants = [
+        off(EngineSwitches {
+            edge_prefilter: false,
+            ..production
+        }),
+        off(EngineSwitches {
+            edge_index: false,
+            ..production
+        }),
+        off(EngineSwitches {
+            mpr_pair_gate: false,
+            ..production
+        }),
+        off(EngineSwitches {
+            lookup_replay: false,
+            ..production
+        }),
+        off(EngineSwitches {
+            final_template_pruning: false,
+            ..production
+        }),
+        off(EngineSwitches {
+            early_root_check_from: None,
+            ..production
+        }),
+        off(EngineSwitches {
+            prune_disagreeing_copies: false,
+            ..production
+        }),
+        off(EngineSwitches {
+            required_slot_lookahead: Some(pg_rules::required_slots::RequiredSlotLookahead::Off),
+            ..production
+        }),
+        config_hash_under(base.with_capture_cap(None)),
+        config_hash_under(base.with_always_enforce_final_templates(Some(true))),
+    ];
+    for (n, hash) in variants.iter().enumerate() {
+        assert_ne!(*hash, default_hash, "override {n}");
+    }
+    let distinct: std::collections::HashSet<_> = variants.iter().collect();
+    assert_eq!(distinct.len(), variants.len());
+}
+
+#[test]
+fn a_request_cannot_carry_an_engine_switch() {
+    with_session(false, |session| {
+        for field in ["edgePrefilter", "switches", "captureCap", "lookupReplay"] {
+            let line = format!(r#"{{"id":"1","op":"parse","word":"vem","{field}":false}}"#);
+            let r = ask(session, &line);
+            assert_eq!(r["type"], "error", "{field}: {r}");
+        }
+    });
+}

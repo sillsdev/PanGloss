@@ -11,7 +11,7 @@ use pg_foma::cascade_intersect::build_cascade;
 use pg_foma_runtime::cascade_analyzer::CascadeAnalyzer;
 use pg_foma_runtime::pin_confirm::{confirm_pin_groups, PinGroup};
 use pg_grammar::model::Grammar;
-use pg_parse::{AnalysisIdentity, Morpher, ParseOptions, WordAnalysis};
+use pg_parse::{AnalysisIdentity, ParseOptions, WordAnalysis};
 use serde_json::{json, Value};
 
 fn sets_of(analyses: &[WordAnalysis], g: &Grammar) -> BTreeSet<Vec<String>> {
@@ -162,8 +162,10 @@ fn sena_recall_against_hc() {
     let screen_stats = screen.stats();
     let (mut s_yes, mut s_no, mut s_mismatch, mut s_loss) = (0u64, 0u64, 0u64, 0u64);
     let mut s_undecided: std::collections::BTreeMap<String, u64> = Default::default();
-    let morpher =
-        Morpher::new(grammar.clone(), 20_000_000).with_word_timeout(Some(Duration::from_secs(120)));
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(20_000_000)
+        .with_word_timeout(Some(Duration::from_secs(120)))
+        .build(grammar.clone());
 
     let (mut yes, mut no) = (0u64, 0u64);
     let mut undecided: std::collections::BTreeMap<String, u64> = Default::default();

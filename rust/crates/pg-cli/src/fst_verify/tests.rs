@@ -277,9 +277,11 @@ fn fst_confirmation_stop_cannot_be_reported_as_a_missing_analysis() {
     for stop in ["work", "time", "memory"] {
         let analyzer = pg_foma::composite::compile_analyzer(&grammar).unwrap();
         let (proposer, peeler, owners, _, filter) = analyzer.into_parts_with_morpher();
-        let morpher = Morpher::new(grammar.clone(), if stop == "work" { 1 } else { usize::MAX })
+        let morpher = pg_parse::EngineConfig::cli()
+            .with_work_cap(if stop == "work" { 1 } else { usize::MAX })
             .with_word_timeout((stop == "time").then_some(Duration::ZERO))
-            .with_word_mem_cap((stop == "memory").then_some(1));
+            .with_word_mem_cap((stop == "memory").then_some(1))
+            .build(grammar.clone());
         let mut analyzer = pg_foma::composite::FomaAnalyzer::from_cached_with_morpher(
             &grammar, proposer, peeler, owners, morpher, filter,
         );
@@ -303,7 +305,10 @@ fn fst_confirmation_stop_cannot_be_reported_as_a_missing_analysis() {
 fn hc_memory_stop_is_incomparable_even_when_fst_completes() {
     let grammar = std::sync::Arc::new(pg_grammar::load(crate::tests::MINI_GRAMMAR_XML).unwrap());
     let mut analyzer = pg_foma::composite::compile_analyzer(&grammar).unwrap();
-    let morpher = Morpher::new(grammar.clone(), usize::MAX).with_word_mem_cap(Some(1));
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_word_mem_cap(Some(1))
+        .build(grammar.clone());
     let row = measure_word(
         &grammar,
         &morpher,

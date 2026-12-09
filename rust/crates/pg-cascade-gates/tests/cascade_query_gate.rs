@@ -1113,8 +1113,10 @@ fn conformance_phon_tally(fault: MarkFault, only: Option<&str>) -> ConformanceTa
             continue;
         }
         layered += 1;
-        let morpher = pg_parse::Morpher::new(grammar.clone(), 2_000_000)
-            .with_word_timeout(Some(std::time::Duration::from_secs(2)));
+        let morpher = pg_parse::EngineConfig::cli()
+            .with_work_cap(2_000_000)
+            .with_word_timeout(Some(std::time::Duration::from_secs(2)))
+            .build(grammar.clone());
         let words: Vec<(String, Vec<Token>, Truth)> = listed
             .words
             .iter()
@@ -1284,8 +1286,10 @@ fn lane_measurement() {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let morpher = pg_parse::Morpher::new(grammar.clone(), 20_000_000)
-        .with_word_timeout(Some(std::time::Duration::from_secs(120)));
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(20_000_000)
+        .with_word_timeout(Some(std::time::Duration::from_secs(120)))
+        .build(grammar.clone());
     let started = std::time::Instant::now();
     let mut corpus: Vec<(String, Vec<Token>, Option<Truth>)> = Vec::new();
     for w in &words {

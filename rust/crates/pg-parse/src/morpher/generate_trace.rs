@@ -12,16 +12,16 @@ use pg_rules::trace::{NoopSink, TraceHandle, TraceSink, TraceSource, TraceType, 
 use pg_rules::word::Word;
 use unicode_normalization::UnicodeNormalization;
 
-use super::{
-    generation_seed_product, visit_permute_rules, AllomorphFilter, FinalTemplateSynthesisPolicy,
-    GenMorpheme, Morpher, PermItem,
+use super::generate::{
+    generation_seed_product, visit_permute_rules, AllomorphFilter, GenMorpheme, PermItem,
 };
+use super::{FinalTemplateSynthesisPolicy, Morpher};
 use crate::surface;
 
 /// The caller's bounds on one traced generation; every field is explicit so a serve process's parse cap can never become the generation cap by accident.
 #[derive(Debug, Clone, Copy)]
 pub struct TracedGenerateLimits {
-    /// Work units shared by seed selection and synthesis, as `Morpher::with_generation_cap`.
+    /// Work units shared by seed selection and synthesis, as `EngineConfig::generation_cap`.
     pub work_limit: usize,
     /// Wall-clock deadline for the whole call; `None` is unbounded.
     pub timeout: Option<Duration>,

@@ -8,7 +8,62 @@ use std::time::Duration;
 
 use pg_grammar_model::model::Grammar;
 
-use crate::morpher::{Morpher, DEFAULT_WORD_MEM_CAP_BYTES};
+use pg_rules::required_slots::RequiredSlotLookahead;
+
+use crate::morpher::{Morpher, DEFAULT_WORD_MEM_CAP_BYTES, EARLY_ROOT_CHECK_WORDS};
+
+/// The experiment switches: each turns one optimisation or one C# toggle off (or, for the lookahead, to another mode)
+/// so a gate test can prove it never changes an analysis. `Default` is production.
+///
+/// These are for gate tests and measurements. No host request carries them: `serve`, the C ABI and WebAssembly take
+/// their configuration from a named [`EngineConfig`] constructor, which holds the defaults. A configuration that
+/// differs from the defaults changes `configHash`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EngineSwitches {
+    /// The analysis edge-segment prefilter; it never changes an analysis, only matcher work.
+    pub edge_prefilter: bool,
+    /// The rule-level edge index, independent of the allomorph prefilter.
+    pub edge_index: bool,
+    /// The adjacent-rule MPR pair gate; it never changes an analysis, only search work.
+    pub mpr_pair_gate: bool,
+    /// The lookup-time stem-name and MPR replay; it never changes an analysis.
+    pub lookup_replay: bool,
+    /// The grammar-derived final-template pruning of analysis; `always_enforce_final_templates` still forces it.
+    pub final_template_pruning: bool,
+    /// The output size from which the last-analysed stratum drops the alternatives of a word no root matches; `None` never does.
+    pub early_root_check_from: Option<usize>,
+    /// C# `Morpher.PruneDisagreeingCopies` for repeated affix-process copies.
+    pub prune_disagreeing_copies: bool,
+    /// C# `Morpher.RequiredSlotLookahead`; `None` keeps the parser's own (`On`, or what `HC_RSL=off|shadow|on` names).
+    pub required_slot_lookahead: Option<RequiredSlotLookahead>,
+}
+
+impl EngineSwitches {
+    /// Production: every optimisation on.
+    pub const fn production() -> Self {
+        Self {
+            edge_prefilter: true,
+            edge_index: true,
+            mpr_pair_gate: true,
+            lookup_replay: true,
+            final_template_pruning: true,
+            early_root_check_from: Some(EARLY_ROOT_CHECK_WORDS),
+            prune_disagreeing_copies: true,
+            required_slot_lookahead: None,
+        }
+    }
+
+    /// Whether these are the production values.
+    pub fn is_production(&self) -> bool {
+        *self == Self::production()
+    }
+}
+
+impl Default for EngineSwitches {
+    fn default() -> Self {
+        Self::production()
+    }
+}
 
 /// The per-word bounds and parser switches that change an answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +80,12 @@ pub struct EngineConfig {
     pub guess: Option<bool>,
     /// An explicit redundant-deletion-unapplication switch; `None` keeps Machine's default, on.
     pub redundant_deletions: Option<bool>,
+    /// Bound on the capture state one word's affix matching may hold at once, in estimated bytes; `None` is unbounded. A word that reaches it stops with `ParseOutcome::capture_capped`.
+    pub capture_cap: Option<usize>,
+    /// An explicit `AlwaysEnforceFinalTemplates` switch; `None` keeps the grammar's own (FieldWorks `<HC><MakePartialsFinal>`).
+    pub always_enforce_final_templates: Option<bool>,
+    /// The experiment switches; production values in every named constructor.
+    pub switches: EngineSwitches,
 }
 
 impl EngineConfig {
@@ -42,6 +103,9 @@ impl EngineConfig {
             word_timeout: None,
             guess: None,
             redundant_deletions: None,
+            capture_cap: Some(pg_fst::work::DEFAULT_RETAINED_CAP_BYTES),
+            always_enforce_final_templates: None,
+            switches: EngineSwitches::production(),
         }
     }
 
@@ -88,6 +152,28 @@ impl EngineConfig {
         self
     }
 
+    /// Sets the limit on one bounded generation run on its own; [`with_work_cap`](Self::with_work_cap) sets both.
+    pub const fn with_generation_cap(mut self, generation_cap: usize) -> Self {
+        self.generation_cap = generation_cap;
+        self
+    }
+
+    pub const fn with_capture_cap(mut self, cap: Option<usize>) -> Self {
+        self.capture_cap = cap;
+        self
+    }
+
+    pub const fn with_always_enforce_final_templates(mut self, enforce: Option<bool>) -> Self {
+        self.always_enforce_final_templates = enforce;
+        self
+    }
+
+    /// For gate tests and measurements; see [`EngineSwitches`].
+    pub const fn with_switches(mut self, switches: EngineSwitches) -> Self {
+        self.switches = switches;
+        self
+    }
+
     pub const fn with_word_mem_cap(mut self, cap: Option<usize>) -> Self {
         self.word_mem_cap = cap;
         self
@@ -108,9 +194,27 @@ impl EngineConfig {
         self
     }
 
+    /// What changes an answer beyond the limits, guess and deletion switches `configHash` already names: the capture cap, the final-template override and the experiment switches. `None` for a named constructor, so only a configuration that sets one of them changes the hash.
+    pub fn identity_overrides(&self) -> Option<String> {
+        let named = Self::cli();
+        (self.capture_cap != named.capture_cap
+            || self.always_enforce_final_templates.is_some()
+            || !self.switches.is_production())
+        .then(|| {
+            format!(
+                "{:?}",
+                (
+                    self.capture_cap,
+                    self.always_enforce_final_templates,
+                    self.switches
+                )
+            )
+        })
+    }
+
     /// The one chain that makes a parser from a grammar under this configuration.
     pub fn build(&self, grammar: Arc<Grammar>) -> Morpher {
-        self.configure(Morpher::new(grammar, self.work_cap))
+        Morpher::new(grammar, self.work_cap).configure(self)
     }
 
     /// [`build`](Self::build) for a parser that also sees a supplied-root overlay.
@@ -119,21 +223,7 @@ impl EngineConfig {
         grammar: Arc<Grammar>,
         overlay: Arc<crate::SuppliedRootOverlay>,
     ) -> Morpher {
-        self.configure(Morpher::new_with_overlay(grammar, self.work_cap, overlay))
-    }
-
-    fn configure(&self, morpher: Morpher) -> Morpher {
-        let mut morpher = morpher
-            .with_generation_cap(self.generation_cap)
-            .with_word_mem_cap(self.word_mem_cap)
-            .with_word_timeout(self.word_timeout);
-        if let Some(guess) = self.guess {
-            morpher = morpher.with_guess_roots(guess);
-        }
-        if let Some(on) = self.redundant_deletions {
-            morpher = morpher.with_remove_redundant_deletion_unapplications(on);
-        }
-        morpher
+        Morpher::new_with_overlay(grammar, self.work_cap, overlay).configure(self)
     }
 }
 
@@ -159,6 +249,24 @@ mod tests {
             assert_eq!(config.word_mem_cap, Some(DEFAULT_WORD_MEM_CAP_BYTES));
             assert_eq!(config.word_timeout, None);
         }
+    }
+
+    #[test]
+    fn a_named_configuration_carries_only_production_switches() {
+        for config in [
+            EngineConfig::cli(),
+            EngineConfig::native_abi(),
+            EngineConfig::browser(),
+            EngineConfig::without_limits(),
+        ] {
+            assert!(config.switches.is_production());
+            assert_eq!(config.identity_overrides(), None);
+        }
+        let off = EngineConfig::cli().with_switches(EngineSwitches {
+            lookup_replay: false,
+            ..EngineSwitches::default()
+        });
+        assert!(off.identity_overrides().is_some());
     }
 
     #[test]

@@ -212,6 +212,7 @@ fn scratch_dir(tag: &str) -> PathBuf {
 }
 
 mod flag_spec_drives_the_parser;
+mod gate_exclusions;
 
 /// One conformance fixture's grammar plus a word guaranteed not `expect_skip`.
 fn fixture_grammar_and_word(category: &str, name: &str) -> (String, String) {
@@ -1114,9 +1115,11 @@ fn batch_stats_preserves_legacy_cache_and_tsv_across_thread_counts_and_options()
     let legacy_grammar_path = &legacy_args[0];
     let legacy_cache_path = dir_legacy.join("legacy.sqlite3");
     let (grammar, _warnings) = crate::load_grammar(legacy_grammar_path).expect("load grammar");
-    let morpher = pg_parse::Morpher::new(grammar.clone(), work_cap.as_morpher_cap())
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(work_cap.as_morpher_cap())
         .with_word_timeout(timeout_ms.map(Duration::from_millis))
-        .with_always_enforce_final_templates(true);
+        .with_always_enforce_final_templates(Some(true))
+        .build(grammar.clone());
     let opts = pg_parse::ParseOptions::default().with_guess_root(true);
     let expected_words = legacy_stats_words(&grammar, &morpher, &opts, &words);
     run_batch_stats_hc(
@@ -3816,100 +3819,6 @@ fn packed_stats_corruption_emits_error_before_touching_report_output() {
     .unwrap_err()
     .contains("output_exists"));
     assert_eq!(fs::read(report).unwrap(), b"preserve prior report");
-}
-
-#[test]
-fn gate_stats_observe_real_exclusions_and_preserve_parse_results() {
-    let declarations = r#"<MorphologicalPhonologicalRuleFeatures><MorphologicalPhonologicalRuleFeature id="exception-tag">Exception</MorphologicalPhonologicalRuleFeature></MorphologicalPhonologicalRuleFeatures>"#;
-    for tagged in [false, true] {
-        let mut xml = PRUNE_FIRING_GRAMMAR
-            .replace("<PartsOfSpeech>", &format!("{declarations}<PartsOfSpeech>"))
-            .replace(
-                "<MorphologicalInput>",
-                "<MorphologicalInput excludedMPRFeatures=\"exception-tag\">",
-            );
-        let template_start = xml.find("<AffixTemplates>").unwrap();
-        let template_end = xml.find("</AffixTemplates>").unwrap() + "</AffixTemplates>".len();
-        xml.replace_range(template_start..template_end, "");
-        if tagged {
-            xml = xml.replace(
-                "id=\"e1\" partOfSpeech",
-                "id=\"e1\" ruleFeatures=\"exception-tag\" partOfSpeech",
-            );
-        }
-        let g = std::sync::Arc::new(pg_grammar::load(&xml).unwrap());
-        for replay in [false, true] {
-            let morpher = pg_parse::Morpher::new(g.clone(), usize::MAX).with_lookup_replay(replay);
-            let opts = pg_parse::ParseOptions::default();
-            let baseline = morpher.parse_word_opts("as", &opts);
-            let (outcome, _, _, gates) = {
-                let stats = morpher.stats_collector();
-                let out = morpher
-                    .parse_word_run("as", &opts, &pg_parse::ParseRun::default().stats(&stats))
-                    .0;
-                (out, stats.rows(), stats.prune_rows(), stats.gate_rows())
-            };
-            assert_eq!(outcome.work_steps, baseline.work_steps);
-            assert_eq!(outcome.analyses, baseline.analyses);
-            assert_eq!(baseline.analyses.is_empty(), tagged);
-            let exclusions: Vec<_> = gates
-                .iter()
-                .filter(|r| matches!(r.feature, pg_rules::stats::GateFeature::Mpr(0, true)))
-                .collect();
-            assert!(!exclusions.is_empty());
-            let blocked: u64 = exclusions.iter().map(|r| r.blocked).sum();
-            let passed: u64 = exclusions.iter().map(|r| r.passed).sum();
-            if tagged {
-                assert!(blocked > 0);
-            } else {
-                assert_eq!(blocked, 0);
-                assert!(passed > 0);
-            }
-        }
-        let dir = scratch_dir("gate-layout");
-        let grammar_path = dir.join("grammar.xml");
-        fs::write(&grammar_path, &xml).unwrap();
-        for compact in [false, true] {
-            let cache_path = dir.join(if compact {
-                "compact.sqlite"
-            } else {
-                "full.sqlite"
-            });
-            let cache_str = cache_path.to_str().unwrap();
-            let extra = if compact {
-                vec![
-                    "--stats",
-                    "--stats-compact",
-                    "--cache-pack",
-                    "--cache",
-                    cache_str,
-                ]
-            } else {
-                vec!["--stats", "--cache-pack", "--cache", cache_str]
-            };
-            let (args, _) = run_batch_args(&dir, &xml, "as\n", &extra);
-            crate::run_batch(&args).unwrap();
-            let cache_pos = args.iter().position(|a| a == "--cache").unwrap();
-            let cache = pg_stats::pack::open_read(Path::new(&args[cache_pos + 1])).unwrap();
-            let replay = render_gate(&cache, &Filters::default(), OutputFormat::Jsonl).unwrap();
-            let json: Vec<Value> = replay
-                .lines()
-                .map(|line| serde_json::from_str(line).unwrap())
-                .collect();
-            assert_eq!(json[0]["measured_words"], 1);
-            assert_eq!(json[0]["unmeasured_words"], 0);
-            assert!(json
-                .iter()
-                .any(|row| row["feature_key"] == "exception-tag" && row["mode"] == "excluded"));
-            let blocked: u64 = json
-                .iter()
-                .filter(|row| row["mode"] == "excluded")
-                .map(|row| row["blocked"].as_u64().unwrap())
-                .sum();
-            assert_eq!(blocked > 0, tagged);
-        }
-        let _ = fs::remove_dir_all(dir);
-    }
 }
 
 #[test]

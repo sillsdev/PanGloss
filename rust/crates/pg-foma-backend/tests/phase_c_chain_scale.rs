@@ -125,8 +125,10 @@ fn chain_recall_parity_via_generator_and_oracle() {
         .unwrap_or_else(|| panic!("emitted lexc must compile:\n{}", emit_result.lexc_source));
     assert_net_size_within(&net, 500, 2_000);
 
-    let morpher =
-        Morpher::new(g.clone(), oracle_opts.work_cap).with_word_timeout(oracle_opts.word_timeout);
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(oracle_opts.work_cap)
+        .with_word_timeout(oracle_opts.word_timeout)
+        .build(g.clone());
     let popts = ParseOptions::default();
     let width = pg_foma::tags::tag_width(g.morphemes.len());
     let tag_sequences_for = |surface: &str| -> Vec<Vec<String>> {

@@ -331,7 +331,7 @@ fn prod_restrict_rule_traces_non_head_rejections_as_csharp_does() {
     assert!(hits.is_empty());
 }
 
-// `Morpher::with_max_stem_count` (previously a hardcoded `2`, no public knob) enables `SimpleRules`' final reconfiguration (cs:76-108); see docs/research/csharp-port-compounding-divergences.md.
+// A grammar's `max_stem_count` (set before the `Morpher` is built) enables `SimpleRules`' final reconfiguration (cs:76-108); see docs/research/csharp-port-compounding-divergences.md.
 
 const RULE1_HEAD_NONHEAD_MAX_APP_2: &str = r#"
   <CompoundingRule id="mrC" multipleApplication="2">
@@ -347,15 +347,11 @@ const RULE1_HEAD_NONHEAD_MAX_APP_2: &str = r#"
 /// Ports `SimpleRules` cs:76-90: a self-recursive rule (`MaxApplicationCount = 2`) over a 3-root word, exercising the `MaxStemCount(3)` depth gate that lets a second unapplication through.
 #[test]
 fn simple_rules_4_three_root_compound_single_rule() {
-    let g = std::sync::Arc::new(build_grammar(
-        "",
-        "",
-        RULE1_HEAD_NONHEAD_MAX_APP_2,
-        "mrC",
-        "",
-    ));
-    let m = Morpher::new(g.clone(), usize::MAX).with_max_stem_count(3);
-    assert_empty(&Morpher::new(g.clone(), usize::MAX).parse_word("pʰutdatpip")); // default (2) still refuses -- unaffected
+    let build = || build_grammar("", "", RULE1_HEAD_NONHEAD_MAX_APP_2, "mrC", "");
+    let mut raised = build();
+    raised.max_stem_count = 3;
+    let m = Morpher::new(std::sync::Arc::new(raised), usize::MAX);
+    assert_empty(&Morpher::new(std::sync::Arc::new(build()), usize::MAX).parse_word("pʰutdatpip")); // default (2) still refuses -- unaffected
     let out = m.parse_word("pʰutdatpip");
     assert_morphs_eq(&out, &["5 8 41", "5 9 41"]);
     assert_eq!(root_gloss_set(&out), BTreeSet::from(["5".to_string()]));
@@ -373,8 +369,6 @@ fn simple_rules_4_three_root_compound_from_grammar_max_stem_count() {
     let g = std::sync::Arc::new(g);
     let out = Morpher::new(g.clone(), usize::MAX).parse_word("pʰutdatpip");
     assert_morphs_eq(&out, &["5 8 41", "5 9 41"]);
-    let overridden = Morpher::new(g.clone(), usize::MAX).with_max_stem_count(2);
-    assert_empty(&overridden.parse_word("pʰutdatpip"));
 }
 
 const TWO_RULES_HEAD_NONHEAD_AND_NONHEAD_HEAD: &str = r#"
@@ -400,14 +394,16 @@ const TWO_RULES_HEAD_NONHEAD_AND_NONHEAD_HEAD: &str = r#"
 /// Assertion semantics (set-membership, not count): docs/research/csharp-port-compounding-divergences.md.
 #[test]
 fn simple_rules_5_three_root_compound_two_rules() {
-    let g = std::sync::Arc::new(build_grammar(
+    let mut g = build_grammar(
         "",
         "",
         TWO_RULES_HEAD_NONHEAD_AND_NONHEAD_HEAD,
         "mrC mrC2",
         "",
-    ));
-    let m = Morpher::new(g.clone(), usize::MAX).with_max_stem_count(3);
+    );
+    g.max_stem_count = 3;
+    let g = std::sync::Arc::new(g);
+    let m = Morpher::new(g.clone(), usize::MAX);
     let out = m.parse_word("pʰutdatpip");
     assert_morphs_eq(&out, &["5 8 41", "5 9 41"]);
 

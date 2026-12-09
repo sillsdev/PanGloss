@@ -12,7 +12,7 @@ use std::path::Path;
 
 const DEFAULT_WORK_CAP: usize = 2_000_000;
 
-// `--capture-cap-mib N|unbounded`, as the byte ceiling `Morpher::with_capture_cap` takes.
+// `--capture-cap-mib N|unbounded`, as the byte ceiling `EngineConfig::capture_cap` takes.
 fn parse_capture_cap(value: &str) -> Result<Option<usize>, String> {
     if value == "unbounded" {
         return Ok(None);

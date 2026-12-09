@@ -132,8 +132,14 @@ fn a_no_under_guess_false_is_never_a_word_hc_parses_with_guessing_off() {
     let g = Arc::new(g);
     let session = ScreenSession::build(Arc::clone(&g), false);
     assert!(session.refusal().is_none());
-    let off = Morpher::new(Arc::clone(&g), usize::MAX).with_guess_roots(false);
-    let on = Morpher::new(Arc::clone(&g), usize::MAX).with_guess_roots(true);
+    let off = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_guess(Some(false))
+        .build(Arc::clone(&g));
+    let on = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_guess(Some(true))
+        .build(Arc::clone(&g));
     let list = ["kat", "tak", "zzz", "ka", "katk", "a"];
     let mut nos = 0;
     for (word, (verdict, _)) in list.iter().zip(answers(&session, &list)) {

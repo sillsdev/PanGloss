@@ -8,7 +8,6 @@ use pg_foma::cascade_intersect::build_cascade;
 use pg_foma::differential::multiset;
 use pg_foma_runtime::cascade_analyzer::{CascadeAnalyzer, CascadeStatus};
 use pg_grammar::model::Grammar;
-use pg_parse::Morpher;
 
 struct Rule {
     pre: &'static str,
@@ -176,8 +175,10 @@ fn agree_with(xml: &str, always_enforce: bool, words: &[&str]) -> Vec<usize> {
     let grammar: &'static std::sync::Arc<Grammar> = Box::leak(Box::new(std::sync::Arc::new(
         pg_grammar::load(xml).unwrap_or_else(|e| panic!("{e}\n{xml}")),
     )));
-    let morpher = Morpher::new(grammar.clone(), 2_000_000)
-        .with_always_enforce_final_templates(always_enforce);
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(2_000_000)
+        .with_always_enforce_final_templates(Some(always_enforce))
+        .build(grammar.clone());
     let mut meter = BuildMeter::default_limits();
     let (layers, _) =
         build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));

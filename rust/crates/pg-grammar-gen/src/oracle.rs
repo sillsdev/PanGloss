@@ -17,8 +17,8 @@
 //! 1. Never `Morpher::new(g, usize::MAX)` -- a bounded work cap (`OracleOpts::work_cap`,
 //!    default 2,000,000, the same default the P6/Aweti investigation settled on after `usize::MAX`
 //!    hung >10 minutes on a real corpus word).
-//! 2. `OracleOpts::word_timeout` as the ORTHOGONAL wall-clock bound (`Morpher::
-//!    with_word_timeout`) -- the work cap alone under-bounds a bulk sweep because synthesis-side
+//! 2. `OracleOpts::word_timeout` as the ORTHOGONAL wall-clock bound (`EngineConfig::
+//!    word_timeout`) -- the work cap alone under-bounds a bulk sweep because synthesis-side
 //!    `WordBudget` is per-(stratum, candidate), not cumulative across the whole sweep.
 //! 3. The sweep itself is bounded: `OracleOpts::max_rules_per_root` caps how many single-rule
 //!    "other morphemes" combinations are tried per root (depth 1 -- bare root, plus each
@@ -33,7 +33,6 @@ use std::time::Duration;
 
 use pg_grammar::model::{Grammar, LexEntryId, MRuleId, MorphRuleDef};
 use pg_parse::morpher::GenMorpheme;
-use pg_parse::Morpher;
 
 /// Bounds for `sweep` (module doc's numbered list).
 #[derive(Debug, Clone, Copy)]
@@ -42,7 +41,7 @@ pub struct OracleOpts {
     pub work_cap: usize,
     /// Bound 1b: the limit on one `generate_words` call, in work steps and seed choices.
     pub generation_cap: usize,
-    /// Bound 2: `Morpher::with_word_timeout`'s wall-clock deadline.
+    /// Bound 2: `EngineConfig::word_timeout`'s wall-clock deadline.
     pub word_timeout: Option<Duration>,
     /// Bound 3a: how many single-rule combinations to try per root (depth 1 -- see module doc).
     pub max_rules_per_root: usize,
@@ -98,9 +97,11 @@ pub fn sweep(
     rules: &[MRuleId],
     opts: &OracleOpts,
 ) -> Vec<OracleWord> {
-    let morpher = Morpher::new(g.clone(), opts.work_cap)
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(opts.work_cap)
         .with_generation_cap(opts.generation_cap)
-        .with_word_timeout(opts.word_timeout);
+        .with_word_timeout(opts.word_timeout)
+        .build(g.clone());
 
     let mut out: Vec<OracleWord> = Vec::new();
     for &root in roots {

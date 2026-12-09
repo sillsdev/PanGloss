@@ -226,9 +226,11 @@ pub(crate) fn run_cost_calibrate(args: &[String]) -> Result<(), String> {
         return Err(format!("{words_path}: no words"));
     }
     let targets = targets_path.map(read_targets).transpose()?;
-    let morpher = Morpher::new(grammar.clone(), work_cap.as_morpher_cap())
-        .with_always_enforce_final_templates(grammar.always_enforce_final_templates)
-        .with_guess_roots(grammar.guess_roots);
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(work_cap.as_morpher_cap())
+        .with_always_enforce_final_templates(Some(grammar.always_enforce_final_templates))
+        .with_guess(Some(grammar.guess_roots))
+        .build(grammar.clone());
     let opts = morpher.project_parse_options();
     let mut gate = match prefilter_mode {
         PrefilterMode::Off => None,

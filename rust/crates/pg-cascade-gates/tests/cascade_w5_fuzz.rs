@@ -415,7 +415,9 @@ fn agree_with_stems(xml: &str, words: &[&str], max_stem_count: u32) -> usize {
     let grammar: &'static std::sync::Arc<Grammar> = Box::leak(Box::new(std::sync::Arc::new(
         pg_grammar::load(xml).unwrap_or_else(|e| panic!("{e}\n{xml}")),
     )));
-    let morpher = Morpher::new(grammar.clone(), 2_000_000).with_max_stem_count(max_stem_count);
+    let mut stem_grammar = pg_grammar::load(xml).unwrap_or_else(|e| panic!("{e}\n{xml}"));
+    stem_grammar.max_stem_count = max_stem_count;
+    let morpher = Morpher::new(std::sync::Arc::new(stem_grammar), 2_000_000);
     let mut meter = BuildMeter::default_limits();
     let (layers, _) =
         build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));

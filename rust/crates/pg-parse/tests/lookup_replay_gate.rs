@@ -3,8 +3,6 @@
 #[path = "csharp_port_common/mod.rs"]
 mod csharp_port_common;
 
-use pg_parse::Morpher;
-
 fn suffix(id: &str, gate: &str, input_attrs: &str, shape: &str, pers: &str) -> String {
     format!(
         r#"<MorphologicalRule id="{id}" requiredPartsOfSpeech="posV" outputPartOfSpeech="posV" {gate}><Name>{id}</Name>
@@ -70,8 +68,20 @@ const WORDS: [&str; 10] = [
 #[test]
 fn the_replay_keeps_every_analysis_and_saves_synthesis_work() {
     let g = std::sync::Arc::new(grammar());
-    let on = Morpher::new(g.clone(), usize::MAX).with_lookup_replay(true);
-    let off = Morpher::new(g.clone(), usize::MAX).with_lookup_replay(false);
+    let on = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            lookup_replay: true,
+            ..Default::default()
+        })
+        .build(g.clone());
+    let off = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            lookup_replay: false,
+            ..Default::default()
+        })
+        .build(g.clone());
     let (mut steps_on, mut steps_off, mut parsed) = (0, 0, 0);
     for word in WORDS {
         let (a, b) = (on.parse_word(word), off.parse_word(word));

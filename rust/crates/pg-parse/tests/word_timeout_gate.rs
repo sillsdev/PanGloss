@@ -39,7 +39,10 @@ fn no_word_timeout_is_unaffected() {
 #[test]
 fn zero_ms_word_timeout_fires_and_reports_no_analyses() {
     let g = std::sync::Arc::new(simple_grammar());
-    let m = Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(Duration::from_millis(0)));
+    let m = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_word_timeout(Some(Duration::from_millis(0)))
+        .build(g.clone());
 
     let start = Instant::now();
     let outcome = m.parse_word("sagd");
@@ -69,8 +72,10 @@ fn zero_ms_word_timeout_fires_and_reports_no_analyses() {
 fn generous_word_timeout_matches_no_timeout() {
     let g = std::sync::Arc::new(simple_grammar());
     let plain = Morpher::new(g.clone(), usize::MAX);
-    let generous =
-        Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(Duration::from_secs(60)));
+    let generous = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_word_timeout(Some(Duration::from_secs(60)))
+        .build(g.clone());
 
     let a = plain.parse_word("sagd");
     let b = generous.parse_word("sagd");

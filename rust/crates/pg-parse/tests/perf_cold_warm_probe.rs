@@ -3,8 +3,6 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use pg_parse::Morpher;
-
 fn sample_path(name: &str) -> Option<PathBuf> {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let path = manifest_dir.join("../../../samples/data").join(name);
@@ -37,8 +35,10 @@ fn sena_cold_vs_warm() {
     ];
 
     // A generous but finite deadline, so a pathological word cannot hang the probe.
-    let morpher = Morpher::new(g.clone(), usize::MAX)
-        .with_word_timeout(Some(std::time::Duration::from_secs(20)));
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_word_timeout(Some(std::time::Duration::from_secs(20)))
+        .build(g.clone());
 
     for word in words {
         eprintln!("\n=== word {word:?} ===");

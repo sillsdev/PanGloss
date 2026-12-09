@@ -363,9 +363,9 @@ fn parse_all(grammar: &Arc<Grammar>, s: &Settings<'_>, words: &[&String]) -> Vec
         .with_word_timeout(s.word_timeout)
         .with_redundant_deletions(s.redundant_deletions)
         .with_guess(Some(s.guess))
-        .build(Arc::clone(grammar))
         .with_capture_cap(s.capture_cap)
-        .with_always_enforce_final_templates(s.always_enforce_final_templates);
+        .with_always_enforce_final_templates(Some(s.always_enforce_final_templates))
+        .build(Arc::clone(grammar));
     let opts = morpher.project_parse_options();
     let owned: Vec<String> = words.iter().map(|w| (*w).clone()).collect();
     crate::parse_batch_in_order(&owned, s.threads, |_, word| {

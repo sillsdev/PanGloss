@@ -622,6 +622,4 @@ impl Morpher {
 #[cfg(test)]
 mod partial_tests;
 #[cfg(test)]
-mod root_cache_tests;
-#[cfg(test)]
 mod run_tests;

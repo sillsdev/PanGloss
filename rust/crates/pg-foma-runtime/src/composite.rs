@@ -1148,23 +1148,6 @@ impl<'g> FomaAnalyzer<'g> {
             .collect()
     }
 
-    /// Arm (or leave unarmed) the internal confirming `Morpher`'s `--word-timeout-ms` deadline
-    /// (`pg_parse::Morpher::with_word_timeout`). `None` (also `Self::new`/`Self::from_cached`'s
-    /// implicit default) is a complete no-op — behavior stays byte-identical to before this
-    /// existed. NOTE: this only threads through the `Morpher` `Self::new`/`Self::from_cached`
-    /// just built for THIS instance — `Self::into_parts`/`Self::from_cached`'s cached-pieces
-    /// round trip does not persist the timeout (the `Morpher` it rebuilds is never one of the
-    /// cached pieces, per that method's own doc), so a caller using that path must call this again
-    /// after every `from_cached`. The `Self::into_parts_with_morpher`/
-    /// `Self::from_cached_with_morpher` round trip DOES persist it, precisely because it carries
-    /// the same `Morpher` across instead of rebuilding one.
-    pub fn with_word_timeout(self, timeout: Option<Duration>) -> Self {
-        FomaAnalyzer {
-            morpher: self.morpher.with_word_timeout(timeout),
-            ..self
-        }
-    }
-
     /// Rehydrate a `FomaAnalyzer` from previously-built OWNED pieces (a compiled `FomaProposer`
     /// — the expensive `emit`+foma-compile step — a `ReduplicationPeeler`, and an owners map)
     /// plus a fresh borrow of `g` for this call. `PanGlossGrammar::new` builds `FomaAnalyzer`: a long-lived host (`pg-wasm`'s

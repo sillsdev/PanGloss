@@ -118,8 +118,20 @@ fn sorted(mut v: Vec<(String, String)>) -> Vec<(String, String)> {
 
 /// Parses every word with the gate on and off: analyses must agree, and the gate must not add work. Returns `(on, off)` work totals and the number of words that have an analysis.
 fn identical(g: &std::sync::Arc<Grammar>, letters: &[&str], depth: usize) -> (u64, u64, usize) {
-    let on = Morpher::new(std::sync::Arc::clone(g), usize::MAX).with_mpr_pair_gate(true);
-    let off = Morpher::new(std::sync::Arc::clone(g), usize::MAX).with_mpr_pair_gate(false);
+    let on = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            mpr_pair_gate: true,
+            ..Default::default()
+        })
+        .build(std::sync::Arc::clone(g));
+    let off = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            mpr_pair_gate: false,
+            ..Default::default()
+        })
+        .build(std::sync::Arc::clone(g));
     let (mut son, mut soff, mut parsed) = (0, 0, 0);
     for w in words(letters, depth) {
         let a = on.parse_word(&w);
@@ -283,8 +295,20 @@ fn a_second_stratum_does_not_hide_a_class_written_in_between() {
         </Strata>"#
     );
     let g = std::sync::Arc::new(build_grammar_mpr(MPR, &strata));
-    let on = Morpher::new(g.clone(), usize::MAX).with_mpr_pair_gate(true);
-    let off = Morpher::new(g.clone(), usize::MAX).with_mpr_pair_gate(false);
+    let on = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            mpr_pair_gate: true,
+            ..Default::default()
+        })
+        .build(g.clone());
+    let off = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            mpr_pair_gate: false,
+            ..Default::default()
+        })
+        .build(g.clone());
     for (_, shape, _) in ROOTS {
         for suffix in ["", "z", "s", "zs", "sz", "zz", "ss", "zss", "szs"] {
             let w = format!("{shape}{suffix}");
@@ -314,8 +338,20 @@ fn blowup_rules() -> Vec<String> {
 #[test]
 fn several_msas_per_affix_do_not_multiply_the_search() {
     let g = std::sync::Arc::new(grammar(&blowup_rules()));
-    let on = Morpher::new(g.clone(), usize::MAX).with_mpr_pair_gate(true);
-    let off = Morpher::new(g.clone(), usize::MAX).with_mpr_pair_gate(false);
+    let on = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            mpr_pair_gate: true,
+            ..Default::default()
+        })
+        .build(g.clone());
+    let off = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            mpr_pair_gate: false,
+            ..Default::default()
+        })
+        .build(g.clone());
     let word = "patszdf";
     let a = on.parse_word(word);
     let b = off.parse_word(word);
@@ -335,8 +371,20 @@ fn several_msas_per_affix_do_not_multiply_the_search() {
 
 /// Parses each word with the gate on and off and asserts equal analyses; returns the number of words that have one.
 fn same(g: &std::sync::Arc<Grammar>, words: &[String]) -> usize {
-    let on = Morpher::new(std::sync::Arc::clone(g), usize::MAX).with_mpr_pair_gate(true);
-    let off = Morpher::new(std::sync::Arc::clone(g), usize::MAX).with_mpr_pair_gate(false);
+    let on = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            mpr_pair_gate: true,
+            ..Default::default()
+        })
+        .build(std::sync::Arc::clone(g));
+    let off = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            mpr_pair_gate: false,
+            ..Default::default()
+        })
+        .build(std::sync::Arc::clone(g));
     let mut parsed = 0;
     for w in words {
         let (a, b) = (on.parse_word(w), off.parse_word(w));

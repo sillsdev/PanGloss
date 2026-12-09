@@ -219,9 +219,11 @@ fn unfiltered_call_equals_plain_hc() {
 }
 
 fn stopping_morpher(g: &std::sync::Arc<Grammar>, stop: &str) -> Morpher {
-    Morpher::new(g.clone(), if stop == "work" { 1 } else { usize::MAX })
+    pg_parse::EngineConfig::cli()
+        .with_work_cap(if stop == "work" { 1 } else { usize::MAX })
         .with_word_timeout((stop == "time").then_some(std::time::Duration::ZERO))
         .with_word_mem_cap((stop == "memory").then_some(1))
+        .build(g.clone())
 }
 
 /// C29-style: a stopped confirmation must carry its flag, from both entries, identically.

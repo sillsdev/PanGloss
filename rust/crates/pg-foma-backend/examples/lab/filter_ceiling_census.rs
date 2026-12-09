@@ -865,7 +865,10 @@ fn run_census(corpus: &Corpus, word_count: usize, word_timeout: Duration) {
     let peeler = ReduplicationPeeler::new(&g);
     let owners = confirm::build_morpheme_owners(&g);
     let volatile = volatile_chars(&g);
-    let morpher = Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(word_timeout));
+    let morpher = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_word_timeout(Some(word_timeout))
+        .build(g.clone());
     let stage = Instant::now();
     let index = Arc::new(FilterIndex::build(&g));
     let filter = filter_of(production_passes(&index));

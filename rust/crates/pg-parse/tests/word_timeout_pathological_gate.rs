@@ -51,7 +51,10 @@ fn homophonous_suffix_fixture_is_genuinely_heavy_under_a_small_work_cap() {
 fn fifty_ms_word_timeout_fires_promptly_on_a_genuinely_slow_parse() {
     let g = std::sync::Arc::new(homophonous_suffix_grammar(7));
     let word = format!("sag{}", "n".repeat(7));
-    let m = Morpher::new(g.clone(), usize::MAX).with_word_timeout(Some(Duration::from_millis(50)));
+    let m = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_word_timeout(Some(Duration::from_millis(50)))
+        .build(g.clone());
 
     let start = Instant::now();
     let outcome = m.parse_word(&word);

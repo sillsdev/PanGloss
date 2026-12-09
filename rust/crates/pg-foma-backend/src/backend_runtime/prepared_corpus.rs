@@ -28,7 +28,10 @@ impl PreparedCorpus {
         let cap = budget.resolved_oracle_work_cap();
         let net = budget.resolved_oracle_liveness_net();
         let ceiling = budget.resolved_oracle_memory_ceiling();
-        let morpher = pg_parse::Morpher::new(Arc::clone(grammar), cap).with_word_timeout(Some(net));
+        let config = pg_parse::EngineConfig::cli().with_work_cap(cap);
+        let morpher = config
+            .with_word_timeout(Some(net))
+            .build(Arc::clone(grammar));
         let mut sampler = RssSampler::new();
         let mut records = Vec::with_capacity(words.len());
         for (requested_ordinal, word) in words.iter().enumerate() {

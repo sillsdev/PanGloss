@@ -94,7 +94,7 @@ burn arbitrary step count within the time window). `--word-timeout-ms N` adds th
 
 **Mechanism.** `pg_rules::stratum::StepBudget` (the same shared, per-`parse_word` counter
 `--step-cap` already uses) optionally carries an absolute deadline, armed via
-`StepBudget::with_timeout(Some(Duration))` at construction (`Morpher::with_word_timeout` threads a
+`StepBudget::with_timeout(Some(Duration))` at construction (`EngineConfig::word_timeout` threads a
 `Duration` down from `pg-cli`'s `--word-timeout-ms N` flag, ms → `Duration::from_millis(N)`).
 `over_budget()` — already consulted at every (un)application attempt and every recursion entry —
 checks the step cap first (unchanged), then, only if a deadline was armed, samples
