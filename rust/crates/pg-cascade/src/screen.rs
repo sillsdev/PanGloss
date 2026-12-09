@@ -41,7 +41,9 @@ use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
-use super::layer::{Layer, LayerScratch, ReduceMutation, ReduceStop, Token, TokenNfa};
+use super::layer::{
+    Layer, LayerScratch, ReduceMutation, ReduceScratch, ReduceStop, Token, TokenNfa,
+};
 
 #[cfg(test)]
 mod cap_tests;
@@ -242,6 +244,33 @@ impl Table {
 /// Why one word stopped.
 type Stop = ScreenReason;
 
+/// Scratch of one screen: the raw pre-image, its reduction and the dense node index. It is reused by every
+/// pre-image of every word and keeps nothing a later one reads: the index is all `u32::MAX` between
+/// pre-images (each one resets the cells it set), and every other buffer is cleared before it is filled.
+pub(crate) struct Scratch {
+    reduce: ReduceScratch,
+    /// `dense[q * na + s]` is the node of `(q, s)`, or `u32::MAX`.
+    dense: Vec<u32>,
+    /// Most cells of the dense index; a pre-image over more cells uses the hash map.
+    dense_limit: usize,
+    nodes: Vec<(u32, u32)>,
+    ids: FxHashMap<(u32, u32), u32>,
+    r: Vec<(u32, (u32, u32))>,
+}
+
+impl Default for Scratch {
+    fn default() -> Self {
+        Scratch {
+            reduce: ReduceScratch::default(),
+            dense: Vec::new(),
+            dense_limit: DENSE_LIMIT,
+            nodes: Vec::new(),
+            ids: FxHashMap::default(),
+            r: Vec::new(),
+        }
+    }
+}
+
 /// `{ x : (x, y) in t, y in a }` as a trimmed NFA over `(layer state, a state)`.
 fn preimage(
     t: &Table,
@@ -250,31 +279,69 @@ fn preimage(
     held: u64,
     steps: &mut u64,
     fault: Option<ReduceMutation>,
+    scratch: &mut Scratch,
 ) -> Result<TokenNfa, Stop> {
     if a.is_empty() {
         return Ok(TokenNfa::empty());
     }
     let (nq, na) = (t.finals.len(), a.states());
-    let held = held + a.bytes();
-    // a dense (layer state, automaton state) index when it is small; otherwise a hash map
-    let mut dense: Vec<u32> = if nq * na <= DENSE_LIMIT {
-        vec![u32::MAX; nq * na]
+    let dense_cells = if nq * na <= scratch.dense_limit {
+        nq * na
     } else {
-        Vec::new()
+        0
     };
-    let node_bytes = NODE_BYTES + if dense.is_empty() { PAIR_BYTES } else { 0 };
-    let fixed = held + dense.len() as u64 * 4;
-    let mut entry_bytes = 0u64;
-    let mut ids: FxHashMap<(u32, u32), u32> = FxHashMap::default();
-    let mut nodes: Vec<(u32, u32)> = vec![(t.start, 0)];
-    if dense.is_empty() {
-        ids.insert((t.start, 0), 0);
-    } else {
-        dense[t.start as usize * na] = 0;
+    if scratch.dense.len() < dense_cells {
+        scratch.dense.resize(dense_cells, u32::MAX);
     }
-    let mut eps: Vec<Vec<u32>> = Vec::new();
-    let mut arcs: Vec<Vec<(u32, u32)>> = Vec::new();
-    let mut r: Vec<(u32, (u32, u32))> = Vec::new();
+    #[cfg(test)]
+    assert!(
+        scratch.dense.iter().all(|&c| c == u32::MAX),
+        "a pre-image left cells in the dense index"
+    );
+    let out = product(t, a, caps, held, steps, fault, scratch, dense_cells);
+    // put back the cells this pre-image set, so the next one starts from an all-empty index
+    if dense_cells > 0 {
+        for &(q, s) in &scratch.nodes {
+            scratch.dense[q as usize * na + s as usize] = u32::MAX;
+        }
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn product(
+    t: &Table,
+    a: &TokenNfa,
+    caps: ScreenCaps,
+    held: u64,
+    steps: &mut u64,
+    fault: Option<ReduceMutation>,
+    scratch: &mut Scratch,
+    dense_cells: usize,
+) -> Result<TokenNfa, Stop> {
+    let na = a.states();
+    let held = held + a.bytes();
+    let Scratch {
+        reduce,
+        dense,
+        nodes,
+        ids,
+        r,
+        ..
+    } = scratch;
+    let use_dense = dense_cells > 0;
+    let node_bytes = NODE_BYTES + if use_dense { 0 } else { PAIR_BYTES };
+    let fixed = held + dense_cells as u64 * 4;
+    let mut entry_bytes = 0u64;
+    ids.clear();
+    nodes.clear();
+    nodes.push((t.start, 0));
+    if use_dense {
+        dense[t.start as usize * na] = 0;
+    } else {
+        ids.insert((t.start, 0), 0);
+    }
+    reduce.begin();
     let mut i = 0;
     while i < nodes.len() {
         if *steps > caps.max_steps {
@@ -289,14 +356,11 @@ fn preimage(
         let (q, s) = nodes[i];
         i += 1;
         r.clear();
-        for &s2 in &a.eps[s as usize] {
-            r.push((EPS, (q, s2)));
-        }
         for &(inp, to) in &t.eps_out[q as usize] {
             r.push((inp, (to, s)));
         }
         let row = &t.by_out[q as usize];
-        for &(o, s2) in &a.arcs[s as usize] {
+        for &(o, s2) in a.row(s) {
             let lo = row.partition_point(|&(k, _, _)| k < o);
             for &(k, inp, to) in &row[lo..] {
                 if k != o {
@@ -306,46 +370,36 @@ fn preimage(
             }
         }
         *steps += r.len() as u64 + 1;
-        let mut ev = Vec::new();
-        let mut av = Vec::new();
-        for &(inp, nn) in &r {
+        let (eps_from, arcs_from) = (reduce.eps.len(), reduce.arcs.len());
+        for &(inp, nn) in r.iter() {
             let n = nodes.len() as u32;
-            let id = if dense.is_empty() {
-                *ids.entry(nn).or_insert_with(|| {
-                    nodes.push(nn);
-                    n
-                })
-            } else {
+            let id = if use_dense {
                 let slot = &mut dense[nn.0 as usize * na + nn.1 as usize];
                 if *slot == u32::MAX {
                     *slot = n;
                     nodes.push(nn);
                 }
                 *slot
+            } else {
+                *ids.entry(nn).or_insert_with(|| {
+                    nodes.push(nn);
+                    n
+                })
             };
             if inp == EPS {
-                ev.push(id);
+                reduce.eps.push(id);
             } else {
-                av.push((inp, id));
+                reduce.arcs.push((inp, id));
             }
         }
-        ev.sort_unstable();
-        ev.dedup();
-        av.sort_unstable();
-        av.dedup();
-        entry_bytes += ev.len() as u64 * 4 + av.len() as u64 * 8;
-        eps.push(ev);
-        arcs.push(av);
+        let fin = t.finals[q as usize] && a.finals[s as usize];
+        entry_bytes += reduce.close_node(fin, eps_from, arcs_from);
     }
     if fixed + nodes.len() as u64 * node_bytes + entry_bytes > caps.max_bytes {
         return Err(ScreenReason::ByteCap);
     }
-    let finals: Vec<bool> = nodes
-        .iter()
-        .map(|&(q, s)| t.finals[q as usize] && a.finals[s as usize])
-        .collect();
-    let raw = TokenNfa { finals, eps, arcs };
-    raw.reduced(steps, (caps.max_steps, caps.max_bytes), fault)
+    reduce
+        .reduce(steps, (caps.max_steps, caps.max_bytes), fault)
         .map_err(|stop| match stop {
             ReduceStop::Steps => ScreenReason::StepCap,
             ReduceStop::Bytes => ScreenReason::ByteCap,
@@ -388,7 +442,7 @@ fn top_writes_into(
             next.push((to, s));
         }
         let row = &t.by_out[q as usize];
-        for &(o, s2) in &a.arcs[s as usize] {
+        for &(o, s2) in a.row(s) {
             let lo = row.partition_point(|&(k, _, _)| k < o);
             for &(k, _, to) in &row[lo..] {
                 if k != o {
@@ -407,12 +461,22 @@ fn top_writes_into(
     Ok(false)
 }
 
+/// A run of layers `run` applies as one step: `unit` (bottom to top) repeated `reps` times.
+struct Block {
+    unit: Vec<usize>,
+    reps: usize,
+}
+
 /// The backward screen over one layer stack. One per thread; it owns its tables and keeps nothing
 /// between words but counters.
 pub struct Screen {
     tables: Arc<Vec<Table>>,
     /// Table index per layer: layers with equal tables share one.
     ids: Arc<Vec<usize>>,
+    /// The blocks of the layer stack from the top down, fixed by the tables: computed once.
+    plan: Arc<Vec<Block>>,
+    /// The scratch every pre-image of this screen reuses; each thread's fork has its own.
+    scratch: Scratch,
     universe: usize,
     refusal: Option<ScreenReason>,
     caps: ScreenCaps,
@@ -429,6 +493,8 @@ impl Screen {
         let mut me = Screen {
             tables: Arc::new(Vec::new()),
             ids: Arc::new(Vec::new()),
+            plan: Arc::new(Vec::new()),
+            scratch: Scratch::default(),
             universe,
             refusal: Self::admit(layers, universe),
             caps,
@@ -440,6 +506,7 @@ impl Screen {
         if me.refusal.is_none() {
             me.refusal = me.read(layers).err();
         }
+        me.plan = Arc::new(me.block_plan());
         me
     }
 
@@ -498,6 +565,8 @@ impl Screen {
         Screen {
             tables: Arc::clone(&self.tables),
             ids: Arc::clone(&self.ids),
+            plan: Arc::clone(&self.plan),
+            scratch: Scratch::default(),
             universe: self.universe,
             refusal: self.refusal,
             caps: self.caps,
@@ -575,23 +644,33 @@ impl Screen {
 
     fn run(&mut self, word: &[Token], steps: &mut u64) -> Result<bool, Stop> {
         let mut a = TokenNfa::word(word);
-        let mut k = self.ids.len() - 1;
+        let plan = Arc::clone(&self.plan);
+        for b in plan.iter() {
+            a = self.block(&b.unit, a, b.reps, steps)?;
+            if a.is_empty() {
+                return Ok(false);
+            }
+        }
+        let held = self.stats.table_bytes;
+        top_writes_into(&self.tables[self.ids[0]], &a, self.caps, held, steps)
+    }
+
+    /// The blocks, from the top layer down, that `run` applies to every word.
+    fn block_plan(&self) -> Vec<Block> {
+        let mut plan = Vec::new();
+        let mut k = self.ids.len().saturating_sub(1);
         while k >= 1 {
             let (unit, reps) = self.repeat_at(k);
             let from = k - unit * reps;
-            let layers: Vec<usize> = (from + 1..=k)
+            let layers = (from + 1..=k)
                 .rev()
                 .take(unit)
                 .map(|j| self.ids[j])
                 .collect();
-            a = self.block(&layers, a, reps, steps)?;
-            if a.is_empty() {
-                return Ok(false);
-            }
+            plan.push(Block { unit: layers, reps });
             k = from;
         }
-        let held = self.stats.table_bytes;
-        top_writes_into(&self.tables[self.ids[0]], &a, self.caps, held, steps)
+        plan
     }
 
     fn unit_step(
@@ -633,7 +712,15 @@ impl Screen {
         #[cfg(not(test))]
         let fault = None;
         let held = self.stats.table_bytes;
-        let next = preimage(&self.tables[id], a, self.caps, held, steps, fault)?;
+        let next = preimage(
+            &self.tables[id],
+            a,
+            self.caps,
+            held,
+            steps,
+            fault,
+            &mut self.scratch,
+        )?;
         if *steps > self.caps.max_steps {
             return Err(ScreenReason::StepCap);
         }

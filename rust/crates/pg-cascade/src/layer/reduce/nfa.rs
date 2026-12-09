@@ -1,6 +1,6 @@
-//! A token NFA with epsilon arcs, reduced by the passes that reduce a layer: `live_states` and `refine`.
+//! The screen's token automaton (epsilon-free, flat rows) and the scratch that reduces a raw pre-image with epsilon arcs into one: `live_states` and `refine` passes over reused buffers.
 
-use super::{mutated, refine, Mutation, ReduceMutation};
+use super::{mutated, refine, Mutation, ReduceMutation, RefineBufs};
 
 /// Which cap stopped a reduction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,19 +12,20 @@ pub(crate) enum ReduceStop {
 /// Bytes one epsilon-closed row entry costs.
 const ENTRY_BYTES: u64 = 12;
 
-/// An NFA over tokens; state 0 is the start and the empty language has no states.
+/// An epsilon-free NFA over tokens in flat rows; state 0 is the start and the empty language has no states.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct TokenNfa {
     pub(crate) finals: Vec<bool>,
-    pub(crate) eps: Vec<Vec<u32>>,
-    pub(crate) arcs: Vec<Vec<(u32, u32)>>,
+    /// `off[s]..off[s + 1]` is the row of `arcs` that belongs to state `s`; empty for the empty language.
+    pub(crate) off: Vec<u32>,
+    pub(crate) arcs: Vec<(u32, u32)>,
 }
 
 impl TokenNfa {
     pub(crate) fn empty() -> TokenNfa {
         TokenNfa {
             finals: Vec::new(),
-            eps: Vec::new(),
+            off: Vec::new(),
             arcs: Vec::new(),
         }
     }
@@ -32,16 +33,16 @@ impl TokenNfa {
     /// The language holding only `w`.
     pub(crate) fn word(w: &[u32]) -> TokenNfa {
         let n = w.len() + 1;
-        let mut arcs = vec![Vec::new(); n];
-        for (i, &t) in w.iter().enumerate() {
-            arcs[i].push((t, i as u32 + 1));
-        }
         let mut finals = vec![false; n];
         finals[n - 1] = true;
         TokenNfa {
             finals,
-            eps: vec![Vec::new(); n],
-            arcs,
+            off: (0..=w.len() as u32).chain([w.len() as u32]).collect(),
+            arcs: w
+                .iter()
+                .enumerate()
+                .map(|(i, &t)| (t, i as u32 + 1))
+                .collect(),
         }
     }
 
@@ -53,53 +54,168 @@ impl TokenNfa {
         self.finals.len()
     }
 
+    /// The arcs `(token, to)` of state `s`.
+    pub(crate) fn row(&self, s: u32) -> &[(u32, u32)] {
+        &self.arcs[self.off[s as usize] as usize..self.off[s as usize + 1] as usize]
+    }
+
     /// Accounted bytes, an estimate of the allocation.
     pub(crate) fn bytes(&self) -> u64 {
-        let arcs: usize = self.arcs.iter().map(Vec::len).sum::<usize>() * 8
-            + self.eps.iter().map(Vec::len).sum::<usize>() * 4;
-        (arcs + self.finals.len() * 49) as u64
+        (self.arcs.len() * 8 + self.finals.len() * 49) as u64
+    }
+}
+
+/// A raw pre-image in flat rows plus the buffers its reduction needs; one per screen, refilled by every pre-image.
+#[derive(Default)]
+pub(crate) struct ReduceScratch {
+    pub(crate) finals: Vec<bool>,
+    /// `eps_off[s]..eps_off[s + 1]` is the row of `eps` of state `s`.
+    pub(crate) eps_off: Vec<u32>,
+    pub(crate) eps: Vec<u32>,
+    /// `arc_off[s]..arc_off[s + 1]` is the row of `arcs` of state `s`.
+    pub(crate) arc_off: Vec<u32>,
+    pub(crate) arcs: Vec<(u32, u32)>,
+    start_of: Vec<u32>,
+    fill: Vec<u32>,
+    rev: Vec<u32>,
+    live: Vec<bool>,
+    stack: Vec<u32>,
+    idx: Vec<u32>,
+    order: Vec<u32>,
+    mark: Vec<u32>,
+    row_finals: Vec<bool>,
+    row_off: Vec<u32>,
+    rows: Vec<(u32, u32)>,
+    split: Vec<bool>,
+    all_live: Vec<bool>,
+    refine: RefineBufs,
+    member_start: Vec<u32>,
+    members: Vec<u32>,
+    block_final: Vec<bool>,
+    merged_off: Vec<u32>,
+    merged: Vec<(u32, u32)>,
+    number: Vec<u32>,
+}
+
+/// Sorts `v[from..]` and removes equal neighbours there.
+fn sort_dedup_tail<T: Ord + Copy>(v: &mut Vec<T>, from: usize) {
+    v[from..].sort_unstable();
+    let mut w = from;
+    for r in from..v.len() {
+        if r == from || v[r] != v[w - 1] {
+            v[w] = v[r];
+            w += 1;
+        }
+    }
+    v.truncate(w);
+}
+
+impl ReduceScratch {
+    /// Empties the raw part for a new pre-image.
+    pub(crate) fn begin(&mut self) {
+        self.finals.clear();
+        self.eps_off.clear();
+        self.eps_off.push(0);
+        self.eps.clear();
+        self.arc_off.clear();
+        self.arc_off.push(0);
+        self.arcs.clear();
+    }
+
+    /// Closes the node just pushed: sorts its rows from `eps_from`, `arcs_from` and returns their accounted bytes.
+    pub(crate) fn close_node(&mut self, fin: bool, eps_from: usize, arcs_from: usize) -> u64 {
+        sort_dedup_tail(&mut self.eps, eps_from);
+        sort_dedup_tail(&mut self.arcs, arcs_from);
+        self.finals.push(fin);
+        self.eps_off.push(self.eps.len() as u32);
+        self.arc_off.push(self.arcs.len() as u32);
+        (self.eps.len() - eps_from) as u64 * 4 + (self.arcs.len() - arcs_from) as u64 * 8
+    }
+
+    /// The raw part from owned rows, for tests.
+    #[cfg(test)]
+    pub(crate) fn load(&mut self, finals: &[bool], eps: &[Vec<u32>], arcs: &[Vec<(u32, u32)>]) {
+        self.begin();
+        for k in 0..finals.len() {
+            self.eps.extend(&eps[k]);
+            self.arcs.extend(&arcs[k]);
+            self.finals.push(finals[k]);
+            self.eps_off.push(self.eps.len() as u32);
+            self.arc_off.push(self.arcs.len() as u32);
+        }
     }
 
     /// The same language without epsilon arcs, trimmed and bisimulation-merged; `work` counts arcs visited.
-    pub(crate) fn reduced(
-        &self,
+    pub(crate) fn reduce(
+        &mut self,
         work: &mut u64,
         caps: (u64, u64),
         mutation: Mutation,
     ) -> Result<TokenNfa, ReduceStop> {
         let (max_steps, max_bytes) = caps;
-        let n = self.states();
+        let n = self.finals.len();
         if n == 0 {
             return Ok(TokenNfa::empty());
         }
+        let ReduceScratch {
+            finals,
+            eps_off,
+            eps,
+            arc_off,
+            arcs,
+            start_of,
+            fill,
+            rev,
+            live,
+            stack,
+            idx,
+            order,
+            mark,
+            row_finals,
+            row_off,
+            rows,
+            split,
+            all_live,
+            refine: refine_bufs,
+            member_start,
+            members,
+            block_final,
+            merged_off,
+            merged,
+            number,
+        } = self;
+        let eps_row = |c: usize| &eps[eps_off[c] as usize..eps_off[c + 1] as usize];
+        let arc_row = |c: usize| &arcs[arc_off[c] as usize..arc_off[c + 1] as usize];
         let mut row_bytes = 0u64;
         let lose_final = mutated(mutation, ReduceMutation::NfaEpsRemovalLosesFinal);
         // co-reachable states, by a reverse walk over epsilon and token arcs
-        let mut start_of = vec![0u32; n + 1];
+        start_of.clear();
+        start_of.resize(n + 1, 0);
         for c in 0..n {
-            for &t in &self.eps[c] {
+            for &t in eps_row(c) {
                 start_of[t as usize + 1] += 1;
             }
-            for &(_, t) in &self.arcs[c] {
+            for &(_, t) in arc_row(c) {
                 start_of[t as usize + 1] += 1;
             }
         }
         for i in 0..n {
             start_of[i + 1] += start_of[i];
         }
-        let mut fill = start_of.clone();
-        let mut rev = vec![0u32; start_of[n] as usize];
+        fill.clear();
+        fill.extend_from_slice(start_of);
+        rev.clear();
+        rev.resize(start_of[n] as usize, 0);
         for c in 0..n {
-            for &t in self.eps[c]
-                .iter()
-                .chain(self.arcs[c].iter().map(|(_, t)| t))
-            {
+            for &t in eps_row(c).iter().chain(arc_row(c).iter().map(|(_, t)| t)) {
                 rev[fill[t as usize] as usize] = c as u32;
                 fill[t as usize] += 1;
             }
         }
-        let mut live: Vec<bool> = self.finals.clone();
-        let mut stack: Vec<u32> = (0..n as u32).filter(|&q| live[q as usize]).collect();
+        live.clear();
+        live.extend_from_slice(finals);
+        stack.clear();
+        stack.extend((0..n as u32).filter(|&q| live[q as usize]));
         while let Some(t) = stack.pop() {
             for &f in &rev[start_of[t as usize] as usize..start_of[t as usize + 1] as usize] {
                 if !live[f as usize] {
@@ -113,34 +229,40 @@ impl TokenNfa {
             return Ok(TokenNfa::empty());
         }
         // only the start and the targets of token arcs survive epsilon removal
-        let mut idx = vec![u32::MAX; n];
-        let mut order: Vec<u32> = vec![0];
+        idx.clear();
+        idx.resize(n, u32::MAX);
+        order.clear();
+        order.push(0);
         idx[0] = 0;
-        let mut finals: Vec<bool> = Vec::new();
-        let mut rows: Vec<Vec<(u32, u32)>> = Vec::new();
-        let mut mark = vec![u32::MAX; n];
+        row_finals.clear();
+        row_off.clear();
+        row_off.push(0);
+        rows.clear();
+        mark.clear();
+        mark.resize(n, u32::MAX);
         let mut i = 0;
         while i < order.len() {
             let k = order[i];
             i += 1;
             let mut fin = false;
-            let mut row: Vec<(u32, u32)> = Vec::new();
-            let mut stack = vec![k];
+            let from = rows.len();
+            stack.clear();
+            stack.push(k);
             mark[k as usize] = k;
             while let Some(c) = stack.pop() {
                 if !(lose_final && c != k) {
-                    fin |= self.finals[c as usize];
+                    fin |= finals[c as usize];
                 }
-                for &(x, t) in &self.arcs[c as usize] {
+                for &(x, t) in arc_row(c as usize) {
                     if live[t as usize] {
                         if idx[t as usize] == u32::MAX {
                             idx[t as usize] = order.len() as u32;
                             order.push(t);
                         }
-                        row.push((x, idx[t as usize]));
+                        rows.push((x, idx[t as usize]));
                     }
                 }
-                let added = self.arcs[c as usize].len() as u64;
+                let added = arc_row(c as usize).len() as u64;
                 *work += added + 1;
                 row_bytes += added * ENTRY_BYTES;
                 if *work > max_steps {
@@ -149,56 +271,89 @@ impl TokenNfa {
                 if row_bytes > max_bytes {
                     return Err(ReduceStop::Bytes);
                 }
-                for &m in &self.eps[c as usize] {
+                for &m in eps_row(c as usize) {
                     if live[m as usize] && mark[m as usize] != k {
                         mark[m as usize] = k;
                         stack.push(m);
                     }
                 }
             }
-            row.sort_unstable();
-            row.dedup();
-            *work += row.len() as u64 + 1;
-            finals.push(fin);
-            rows.push(row);
+            sort_dedup_tail(rows, from);
+            *work += (rows.len() - from) as u64 + 1;
+            row_finals.push(fin);
+            row_off.push(rows.len() as u32);
         }
-        let m = rows.len();
-        let split: Vec<bool> = if mutated(mutation, ReduceMutation::NfaQuotientIgnoresFinals) {
-            vec![false; m]
+        let m = row_finals.len();
+        split.clear();
+        if mutated(mutation, ReduceMutation::NfaQuotientIgnoresFinals) {
+            split.resize(m, false);
         } else {
-            finals.clone()
-        };
-        let all_live = vec![true; m];
-        let (block, blocks) = refine(
-            m,
-            |q, out| out.extend(rows[q].iter().map(|&(x, t)| (u64::from(x), t))),
-            &split,
-            &all_live,
+            split.extend_from_slice(row_finals);
+        }
+        all_live.clear();
+        all_live.resize(m, true);
+        let blocks = refine(
+            refine_bufs,
+            |q, out| {
+                out.extend(
+                    rows[row_off[q] as usize..row_off[q + 1] as usize]
+                        .iter()
+                        .map(|&(x, t)| (u64::from(x), t)),
+                )
+            },
+            split,
+            all_live,
             usize::MAX,
             work,
             max_steps,
         )
         .ok_or(ReduceStop::Steps)?;
-        let mut merged: Vec<Vec<(u32, u32)>> = vec![Vec::new(); blocks];
-        let mut block_final = vec![false; blocks];
+        let block = &refine_bufs.block;
+        // group the states by block, then merge each block's rows
+        member_start.clear();
+        member_start.resize(blocks + 1, 0);
         for k in 0..m {
-            let b = block[k] as usize;
-            block_final[b] |= finals[k];
-            for &(x, t) in &rows[k] {
-                merged[b].push((x, block[t as usize]));
-            }
+            member_start[block[k] as usize + 1] += 1;
         }
-        for row in &mut merged {
-            row.sort_unstable();
-            row.dedup();
+        for b in 0..blocks {
+            member_start[b + 1] += member_start[b];
+        }
+        fill.clear();
+        fill.extend_from_slice(member_start);
+        members.clear();
+        members.resize(m, 0);
+        for (k, &b) in block.iter().enumerate().take(m) {
+            let b = b as usize;
+            members[fill[b] as usize] = k as u32;
+            fill[b] += 1;
+        }
+        block_final.clear();
+        block_final.resize(blocks, false);
+        merged_off.clear();
+        merged_off.push(0);
+        merged.clear();
+        for b in 0..blocks {
+            let from = merged.len();
+            for &k in &members[member_start[b] as usize..member_start[b + 1] as usize] {
+                let k = k as usize;
+                block_final[b] |= row_finals[k];
+                for &(x, t) in &rows[row_off[k] as usize..row_off[k + 1] as usize] {
+                    merged.push((x, block[t as usize]));
+                }
+            }
+            sort_dedup_tail(merged, from);
+            merged_off.push(merged.len() as u32);
         }
         // number the blocks by a walk from the start, so equal automata built the same way compare equal
-        let mut number = vec![u32::MAX; blocks];
-        let mut order = vec![block[0]];
+        number.clear();
+        number.resize(blocks, u32::MAX);
+        order.clear();
+        order.push(block[0]);
         number[block[0] as usize] = 0;
         let mut i = 0;
         while i < order.len() {
-            for &(_, t) in &merged[order[i] as usize] {
+            let b = order[i] as usize;
+            for &(_, t) in &merged[merged_off[b] as usize..merged_off[b + 1] as usize] {
                 if number[t as usize] == u32::MAX {
                     number[t as usize] = order.len() as u32;
                     order.push(t);
@@ -208,17 +363,21 @@ impl TokenNfa {
         }
         let mut out = TokenNfa {
             finals: Vec::with_capacity(order.len()),
-            eps: vec![Vec::new(); order.len()],
-            arcs: Vec::with_capacity(order.len()),
+            off: Vec::with_capacity(order.len() + 1),
+            arcs: Vec::with_capacity(merged.len()),
         };
-        for &b in &order {
-            out.finals.push(block_final[b as usize]);
-            let mut row: Vec<(u32, u32)> = merged[b as usize]
-                .iter()
-                .map(|&(x, t)| (x, number[t as usize]))
-                .collect();
-            row.sort_unstable();
-            out.arcs.push(row);
+        out.off.push(0);
+        for &b in order.iter() {
+            let b = b as usize;
+            out.finals.push(block_final[b]);
+            let from = out.arcs.len();
+            out.arcs.extend(
+                merged[merged_off[b] as usize..merged_off[b + 1] as usize]
+                    .iter()
+                    .map(|&(x, t)| (x, number[t as usize])),
+            );
+            out.arcs[from..].sort_unstable();
+            out.off.push(out.arcs.len() as u32);
         }
         Ok(out)
     }

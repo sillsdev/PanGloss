@@ -29,3 +29,4 @@ Tags: VERIFIED (code read), MEASURED (real runs), PROPOSED (not built).
 - **Issues:** conflicts with sillsdev/PanGloss#1000 (each thread's fork needs its own arena; do this after #1000 lands) and #1009 (same file). No issue of its own yet.
 - **Next step:** a callgrind before and after on 150 words of T and 20 of Aweti for change (1) alone; keep it only above a 10% instruction cut.
 - **History:** 2026-12-08 idea; 2026-12-08 measured (time split).
+  2026-12-09 built as a draft (#1042): one scratch arena per screen, flat rows, dense index reset by touched cells, block plan once. MEASURED (callgrind, 150 words of Tamil, 20 of Aweti, release): about 16% fewer instructions per word on T, about 1% on Aweti; rows and steps identical. The fused epsilon removal is not built: liveness needs the whole raw graph first.
