@@ -213,6 +213,8 @@ pub(crate) fn run(
         .run(
             &words,
             &specs,
+            1,
+            bounds.mem_bytes().map(|bytes| bytes as u64),
             |steps| {
                 stop_reason = bounds.stop_now(usize::try_from(steps).unwrap_or(usize::MAX));
                 stop_reason.is_some()

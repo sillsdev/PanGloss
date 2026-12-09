@@ -37,6 +37,7 @@
 //! each mutation there must turn that comparison red.
 
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
@@ -363,12 +364,14 @@ fn top_writes_into(t: &Table, a: &TokenNfa) -> bool {
 /// The backward screen over one layer stack. One per thread; it owns its tables and keeps nothing
 /// between words but counters.
 pub struct Screen {
-    tables: Vec<Table>,
+    tables: Arc<Vec<Table>>,
     /// Table index per layer: layers with equal tables share one.
-    ids: Vec<usize>,
+    ids: Arc<Vec<usize>>,
     universe: usize,
     refusal: Option<ScreenReason>,
     caps: ScreenCaps,
+    /// The byte cap the screen was built with; a run may lower `caps.max_bytes` but not raise it.
+    ceiling: u64,
     stats: ScreenStats,
     #[cfg(test)]
     pub(crate) mutation: Option<Mutation>,
@@ -378,11 +381,12 @@ impl Screen {
     pub fn new(layers: &[&dyn Layer], caps: ScreenCaps) -> Self {
         let universe = layers.first().map_or(0, |x| x.universe() as usize);
         let mut me = Screen {
-            tables: Vec::new(),
-            ids: Vec::new(),
+            tables: Arc::new(Vec::new()),
+            ids: Arc::new(Vec::new()),
             universe,
             refusal: Self::admit(layers, universe),
             caps,
+            ceiling: caps.max_bytes,
             stats: ScreenStats::default(),
             #[cfg(test)]
             mutation: None,
@@ -413,23 +417,55 @@ impl Screen {
     }
 
     fn read(&mut self, layers: &[&dyn Layer]) {
+        let tables =
+            Arc::get_mut(&mut self.tables).expect("the tables are unshared while they are read");
+        let ids = Arc::get_mut(&mut self.ids).expect("the ids are unshared while they are read");
         let mut by_key: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
         for l in layers {
             let t = Table::read(*l);
             let mut h = FxHasher::default();
             t.hash(&mut h);
             let slot = by_key.entry(h.finish()).or_default();
-            let id = match slot.iter().copied().find(|&i| self.tables[i] == t) {
+            let id = match slot.iter().copied().find(|&i| tables[i] == t) {
                 Some(i) => i,
                 None => {
                     self.stats.table_bytes += t.bytes();
-                    self.tables.push(t);
-                    slot.push(self.tables.len() - 1);
-                    self.tables.len() - 1
+                    tables.push(t);
+                    slot.push(tables.len() - 1);
+                    tables.len() - 1
                 }
             };
-            self.ids.push(id);
+            ids.push(id);
         }
+    }
+
+    /// Another screen over the same tables with its own counters, for a second thread; the tables are shared, not copied.
+    pub fn fork(&self) -> Screen {
+        Screen {
+            tables: Arc::clone(&self.tables),
+            ids: Arc::clone(&self.ids),
+            universe: self.universe,
+            refusal: self.refusal,
+            caps: self.caps,
+            ceiling: self.ceiling,
+            stats: ScreenStats {
+                table_bytes: self.stats.table_bytes,
+                ..ScreenStats::default()
+            },
+            #[cfg(test)]
+            mutation: self.mutation,
+        }
+    }
+
+    /// Adds `other`'s per-word counters to this screen's, as if it had screened those words too.
+    pub fn absorb(&mut self, other: &ScreenStats) {
+        self.stats.preimages += other.preimages;
+        self.stats.cycle_skips += other.cycle_skips;
+        self.stats.peak_states = self.stats.peak_states.max(other.peak_states);
+        self.stats.steps += other.steps;
+        self.stats.yes += other.yes;
+        self.stats.no += other.no;
+        self.stats.undecided += other.undecided;
     }
 
     /// Why every word is `Undecided`, if the layers are not supported.
@@ -441,8 +477,9 @@ impl Screen {
         self.stats
     }
 
-    /// Zeroes every counter but `table_bytes`, so the next words are counted alone.
-    pub fn reset_run_stats(&mut self) {
+    /// Starts a run: zeroes every counter but `table_bytes` so the next words are counted alone, and holds each word's automata to `max_bytes` (never above the construction cap).
+    pub fn begin_run(&mut self, max_bytes: Option<u64>) {
+        self.caps.max_bytes = max_bytes.map_or(self.ceiling, |bytes| bytes.min(self.ceiling));
         self.stats = ScreenStats {
             table_bytes: self.stats.table_bytes,
             ..ScreenStats::default()

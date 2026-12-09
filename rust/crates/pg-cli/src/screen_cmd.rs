@@ -15,6 +15,9 @@ use crate::cli_args::usage;
 use crate::cli_error;
 use crate::formats::SCREEN;
 
+/// The default for `--threads` is the logical CPUs up to this: each thread's working state adds to the peak memory, as in `batch`.
+const DEFAULT_THREAD_CAP: usize = 8;
+
 /// Grammar warnings the summary lists before it only counts them.
 const MAX_LISTED_WARNINGS: usize = 20;
 
@@ -158,6 +161,14 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
         ));
     }
 
+    let threads = match cli.value("--threads") {
+        Some(text) => match text.parse::<usize>() {
+            Ok(0) | Err(_) => return Err(usage("--threads must be a whole number >= 1")),
+            Ok(n) => n,
+        },
+        None => std::thread::available_parallelism().map_or(1, |n| n.get().min(DEFAULT_THREAD_CAP)),
+    };
+
     let specs = match cli.value("--query") {
         Some(path) => {
             let text = fs::read_to_string(path)
@@ -210,6 +221,8 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
     let run: ScreenRun = screen.run(
         &input.entries,
         &specs,
+        threads,
+        None,
         |_| false,
         |row| {
             serde_json::to_writer(&mut rows, &row).map_err(|e| e.to_string())?;

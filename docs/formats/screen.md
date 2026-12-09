@@ -61,7 +61,9 @@ written; it is never ignored. A failure is also a `pangloss.error` document (`co
 `not_implemented`, `output_unwritable`, `internal`; exit codes are the shared table in
 [error.md](error.md). The rows are bounded by the input: one per line.
 
-Run one thread, one screen. Each wordform is screened on its own, backward from the surface word:
+`--threads N` (default: the logical CPUs, at most 8) screens the wordforms on N threads, each on its own screen: the layer tables are shared read-only, and each thread keeps only its own per-word state, so the rows and the summary's counts are the same as with `--threads 1`, in input order. Wordforms are taken in blocks of 32 and written in input order once screened. The `screen` serve op is single-threaded. Peak resident memory grows by about the per-thread working state, which measured 0 to 6 MB per thread on tam, swh and sme (a 2,000-word list: tam 80 MB at 1 thread and 124 MB at 8; swh and sme unchanged at 93 and 149 MB); `--threads 1` gives the smallest footprint. `--query` matching runs before the wordforms and is not threaded.
+
+Each wordform is screened on its own, backward from the surface word:
 the pre-image of every layer, bottom to top, each reduced by a bisimulation quotient, so the cost
 of a wordform does not depend on the words before it. Within one wordform the copies of an unordered
 stratum (identical adjacent layers) stop at the first automaton that repeats; what was kept is dropped

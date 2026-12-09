@@ -32,6 +32,8 @@ fn answers(session: &ScreenSession, list: &[&str]) -> Vec<(Verdict, Option<Strin
         .run(
             &words(list),
             &[],
+            1,
+            None,
             |_| false,
             |row| {
                 out.push((row.outcome, row.reason));
@@ -200,6 +202,8 @@ fn a_session_answers_the_same_list_the_same_way_each_time_and_counts_each_run_al
             .run(
                 &words(&list),
                 &[],
+                1,
+                None,
                 |_| false,
                 |row| {
                     rows.push(serde_json::to_string(&row).unwrap());
@@ -221,4 +225,128 @@ fn a_session_answers_the_same_list_the_same_way_each_time_and_counts_each_run_al
         3,
         "the shape-invalid word never reaches the screen"
     );
+}
+
+#[test]
+fn threads_give_the_rows_and_counters_of_one_thread_in_the_same_order() {
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let pool = ["kat", "tak", "zzz", "ka", "kat", "kax", "tat"];
+    let list: Vec<&str> = (0..300)
+        .map(|i| pool[(i * 7 + i / 3) % pool.len()])
+        .collect();
+    let run = |threads: usize| {
+        let mut rows = Vec::new();
+        let run = session
+            .run(
+                &words(&list),
+                &[],
+                threads,
+                None,
+                |_| false,
+                |row| {
+                    rows.push(serde_json::to_string(&row).unwrap());
+                    Ok(())
+                },
+            )
+            .unwrap();
+        (rows, run.stats.unwrap())
+    };
+    let (one, one_stats) = run(1);
+    for threads in [2, 4, 8] {
+        let (many, stats) = run(threads);
+        assert_eq!(many, one, "{threads} threads");
+        assert_eq!(stats, one_stats, "{threads} threads");
+    }
+}
+
+#[test]
+fn a_run_holds_its_words_to_the_memory_bound_and_the_next_run_is_unbound() {
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let run = |mem_bytes| {
+        let mut out = Vec::new();
+        session
+            .run(
+                &words(&["kat", "tak"]),
+                &[],
+                1,
+                mem_bytes,
+                |_| false,
+                |row| {
+                    out.push(row.reason);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        out
+    };
+    let bound = run(Some(1));
+    assert!(
+        bound
+            .iter()
+            .all(|reason| reason.as_deref() == Some("budget.screen-bytes")),
+        "{bound:?}"
+    );
+    let free = run(None);
+    assert!(
+        free.iter()
+            .all(|reason| reason.as_deref() != Some("budget.screen-bytes")),
+        "{free:?}"
+    );
+}
+
+#[test]
+fn a_stop_after_some_rows_keeps_them_and_ends_the_run() {
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let emitted = std::cell::Cell::new(0usize);
+    let run = session
+        .run(
+            &words(&["kat", "tak", "zzz", "ka", "kat"]),
+            &[],
+            1,
+            None,
+            |_| emitted.get() >= 2,
+            |_| {
+                emitted.set(emitted.get() + 1);
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert!(run.stopped);
+    assert_eq!(emitted.get(), 2);
+}
+
+#[test]
+fn a_stop_on_several_threads_ends_the_run_at_the_same_word_as_on_one() {
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let pool = ["kat", "tak", "zzz", "ka", "kat", "kax", "tat"];
+    let list: Vec<&str> = (0..300)
+        .map(|i| pool[(i * 5 + i / 3) % pool.len()])
+        .collect();
+    let run = |threads: usize| {
+        let mut rows = Vec::new();
+        let emitted = std::cell::Cell::new(0usize);
+        let run = session
+            .run(
+                &words(&list),
+                &[],
+                threads,
+                None,
+                |_| emitted.get() >= 100,
+                |row| {
+                    rows.push(serde_json::to_string(&row).unwrap());
+                    emitted.set(rows.len());
+                    Ok(())
+                },
+            )
+            .unwrap();
+        (rows, run.stopped)
+    };
+    let (one, one_stopped) = run(1);
+    assert!(one_stopped);
+    assert_eq!(one.len(), 100);
+    for threads in [2, 4] {
+        let (many, stopped) = run(threads);
+        assert!(stopped, "{threads} threads");
+        assert_eq!(many, one, "{threads} threads");
+    }
 }
