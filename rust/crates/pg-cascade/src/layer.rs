@@ -15,7 +15,9 @@ pub mod reduce;
 pub use mark::{LayerMark, MarkFault};
 #[cfg(test)]
 pub(crate) use reduce::MINIMAL_RUNS;
-pub use reduce::{QuotientLayer, ReduceCaps, ReducedLayer, Reduction, ScreenLayers, TableLayer};
+pub use reduce::{
+    LayerPool, QuotientLayer, ReduceCaps, ReducedLayer, Reduction, ScreenLayers, TableLayer,
+};
 pub(crate) use reduce::{ReduceMutation, ReduceStop, TokenNfa};
 
 pub type Token = u32;
@@ -270,7 +272,7 @@ pub enum Output {
 
 const NO_IMAGE: Token = Token::MAX;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct TableArc {
     input: Input,
     output: Output,
@@ -280,7 +282,7 @@ struct TableArc {
     edits: u8,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 struct NState {
     is_final: bool,
     eps: Vec<u32>,
@@ -289,7 +291,7 @@ struct NState {
 }
 
 /// An eager NFA layer in the backend's own tables. Never determinised.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct NfaLayer {
     universe: u32,
     start: StateId,
@@ -303,6 +305,26 @@ pub struct NfaLayer {
 }
 
 impl NfaLayer {
+    /// A cheap key that equal layers share: sizes and a few sampled arcs, not the whole layer. Layers with one key are then compared in full.
+    pub(crate) fn shape_key(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = rustc_hash::FxHasher::default();
+        (self.universe, self.start, self.has_edits).hash(&mut h);
+        (
+            self.sets.len(),
+            self.images.len(),
+            self.states.len(),
+            self.arcs.len(),
+        )
+            .hash(&mut h);
+        let n = self.arcs.len();
+        for i in [0, n / 4, n / 2, n * 3 / 4, n.saturating_sub(1)] {
+            self.arcs.get(i).hash(&mut h);
+        }
+        self.sites.as_ref().map(|s| s.shape_key()).hash(&mut h);
+        h.finish()
+    }
+
     /// This layer with the identity layer of the inputs a query may mark attached.
     pub fn with_sites(mut self, sites: NfaLayer) -> Self {
         self.sites = Some(std::sync::Arc::new(sites));

@@ -16,8 +16,7 @@ use rustc_hash::FxHashSet;
 
 use super::budget::BuildMeter;
 use super::layer::{
-    Layer, LayerMark, MarkFault, NfaBuilder, NfaLayer, ReduceCaps, ScreenLayers, Tag, TagKind,
-    Token,
+    Layer, LayerMark, LayerPool, MarkFault, NfaBuilder, NfaLayer, ReduceCaps, Tag, TagKind, Token,
 };
 use super::screen::{Screen, ScreenCaps, ScreenReason, ScreenStats, Screened};
 
@@ -216,31 +215,52 @@ pub fn with_query_screen_fault<R>(
             .max_bytes
             .min(caps.total_table_bytes / marked.len() as u64);
     }
-    // Reduce each whole source stack: composition shortens it, so source indices do not apply.
-    let sources: Vec<Vec<NfaLayer>> = marked
-        .into_iter()
-        .map(|(li, m)| {
-            let mut stack = layers.to_vec();
-            stack[li] = m;
-            // A rule built without its environments fires only where its first site is; the marked copy reads only those inputs.
-            if spec.changed_layers.contains(&li) {
-                if let Some(sites) = layers[li].sites() {
-                    let sites = match fault {
-                        MarkFault::EmptySites => empty_layer(sites.universe(), &mut meter),
-                        MarkFault::OneSiteLess => sites.without_a_final_arc(),
-                        _ => Some(sites.clone()),
-                    };
-                    stack.insert(li, sites.expect("a planted sites fault must build: an unbuildable plant is a harness error"));
-                }
+    // A rule built without its environments fires only where its first site is; the marked copy reads only those inputs.
+    let sites: Vec<Option<NfaLayer>> = marked
+        .iter()
+        .map(|(li, _)| {
+            if !spec.changed_layers.contains(li) {
+                return None;
             }
-            stack
+            let sites = layers[*li].sites()?;
+            let sites = match fault {
+                MarkFault::EmptySites => empty_layer(sites.universe(), &mut meter),
+                MarkFault::OneSiteLess => sites.without_a_final_arc(),
+                _ => Some(sites.clone()),
+            };
+            Some(sites.expect(
+                "a planted sites fault must build: an unbuildable plant is a harness error",
+            ))
         })
         .collect();
-    let reduced: Vec<ScreenLayers<'_>> = sources
+    // Each distinct layer is reduced once for the whole query: a carrier's stack shares every unmarked layer.
+    let mut pool = LayerPool::new(caps.reduce);
+    let mut base: Vec<Option<usize>> = vec![None; layers.len()];
+    let orders: Vec<Vec<usize>> = marked
         .iter()
-        .map(|stack| ScreenLayers::build_per_layer(stack, caps.reduce))
+        .zip(&sites)
+        .map(|((li, m), site)| {
+            let mut order: Vec<usize> = (0..layers.len())
+                .map(|j| match (j == *li, base[j]) {
+                    (true, _) => pool.intern(m),
+                    (false, Some(id)) => id,
+                    (false, None) => {
+                        let id = pool.intern(&layers[j]);
+                        base[j] = Some(id);
+                        id
+                    }
+                })
+                .collect();
+            if let Some(site) = site {
+                order.insert(*li, pool.intern(site));
+            }
+            order
+        })
         .collect();
-    let stacks: Vec<Vec<&dyn Layer>> = reduced.iter().map(ScreenLayers::refs).collect();
+    let stacks: Vec<Vec<&dyn Layer>> = orders
+        .iter()
+        .map(|o| o.iter().map(|&i| pool.layer(i) as &dyn Layer).collect())
+        .collect();
     let screens: Vec<Screen> = stacks.iter().map(|s| Screen::new(s, screen_caps)).collect();
     let mut qs = QueryScreen { screens, refused };
     f(&mut qs)

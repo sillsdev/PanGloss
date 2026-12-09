@@ -28,10 +28,12 @@
 //! Every rung accepts the same pair strings.
 //!
 //!
-//! Each layer is reduced on its own and the stack keeps one reduced layer per source layer.
+//! Each distinct layer is reduced on its own, once, and the stack keeps one reduced layer per source layer.
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
+
+use rustc_hash::FxHashMap;
 
 mod nfa;
 
@@ -221,15 +223,62 @@ impl ReducedLayer<'_> {
     }
 }
 
-/// The layers of one grammar, one reduced layer per source layer, for the screen to borrow through
-/// [`ScreenLayers::refs`].
+/// Reduced layers interned by content: a layer equal to one already reduced is not reduced again.
+#[derive(Debug)]
+pub struct LayerPool<'l> {
+    caps: ReduceCaps,
+    mutation: Mutation,
+    reduced: Vec<ReducedLayer<'l>>,
+    seen: FxHashMap<u64, Vec<(&'l NfaLayer, usize)>>,
+}
+
+impl<'l> LayerPool<'l> {
+    pub fn new(caps: ReduceCaps) -> Self {
+        Self::with_mutation(caps, None)
+    }
+
+    fn with_mutation(caps: ReduceCaps, mutation: Mutation) -> Self {
+        LayerPool {
+            caps,
+            mutation,
+            reduced: Vec::new(),
+            seen: FxHashMap::default(),
+        }
+    }
+
+    /// The id of the reduced form of `layer`, reducing it only when no equal layer was interned.
+    pub fn intern(&mut self, layer: &'l NfaLayer) -> usize {
+        let slot = self.seen.entry(layer.shape_key()).or_default();
+        if let Some(&(_, id)) = slot.iter().find(|(l, _)| *l == layer) {
+            return id;
+        }
+        let id = self.reduced.len();
+        self.reduced
+            .push(layer.reduced_with(self.caps, self.mutation));
+        slot.push((layer, id));
+        id
+    }
+
+    pub fn layer(&self, id: usize) -> &ReducedLayer<'l> {
+        &self.reduced[id]
+    }
+
+    /// How many distinct layers were reduced.
+    pub fn distinct(&self) -> usize {
+        self.reduced.len()
+    }
+}
+
+/// The layers of one grammar, one reduced layer per source layer (equal source layers share one),
+/// for the screen to borrow through [`ScreenLayers::refs`].
 #[derive(Debug)]
 pub struct ScreenLayers<'l> {
-    layers: Vec<ReducedLayer<'l>>,
+    pool: LayerPool<'l>,
+    order: Vec<usize>,
 }
 
 impl<'l> ScreenLayers<'l> {
-    /// Reduce every layer on its own.
+    /// Reduce every distinct layer once.
     pub fn build_per_layer(layers: &'l [NfaLayer], caps: ReduceCaps) -> Self {
         Self::build_with(layers, caps, None)
     }
@@ -244,20 +293,25 @@ impl<'l> ScreenLayers<'l> {
     }
 
     fn build_with(layers: &'l [NfaLayer], caps: ReduceCaps, mutation: Mutation) -> Self {
-        ScreenLayers {
-            layers: layers
-                .iter()
-                .map(|l| l.reduced_with(caps, mutation))
-                .collect(),
-        }
+        let mut pool = LayerPool::with_mutation(caps, mutation);
+        let order = layers.iter().map(|l| pool.intern(l)).collect();
+        ScreenLayers { pool, order }
     }
 
-    pub fn layers(&self) -> &[ReducedLayer<'l>] {
-        &self.layers
+    pub fn layers(&self) -> Vec<&ReducedLayer<'l>> {
+        self.order.iter().map(|&i| self.pool.layer(i)).collect()
+    }
+
+    /// How many distinct layers were reduced.
+    pub fn distinct(&self) -> usize {
+        self.pool.distinct()
     }
 
     pub fn refs(&self) -> Vec<&dyn Layer> {
-        self.layers.iter().map(|l| l as &dyn Layer).collect()
+        self.order
+            .iter()
+            .map(|&i| self.pool.layer(i) as &dyn Layer)
+            .collect()
     }
 }
 

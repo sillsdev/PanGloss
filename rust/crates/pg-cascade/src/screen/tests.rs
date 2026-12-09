@@ -849,7 +849,7 @@ fn minimal_runs() -> u64 {
 
 #[test]
 fn a_layer_that_hit_a_cap_is_determinised_once() {
-    let layers = vec![plain_identity(), plain_identity(), plain_identity()];
+    let layers = vec![plain_identity(), nfa_swap(), lex_ab()];
     // the subset cap stops every determinisation: nothing may retry it to find a run member
     let capped = ReduceCaps {
         max_subset_work: 0,
@@ -862,6 +862,26 @@ fn a_layer_that_hit_a_cap_is_determinised_once() {
         3,
         "a capped layer was determinised again"
     );
+}
+
+#[test]
+fn equal_layers_are_reduced_once_and_read_once() {
+    let layers = swap_stack(9);
+    let before = minimal_runs();
+    let reduced = ScreenLayers::build_per_layer(&layers, ReduceCaps::default());
+    assert_eq!(minimal_runs() - before, 2, "one run per distinct layer");
+    assert_eq!(reduced.distinct(), 2);
+    assert_eq!(reduced.layers().len(), layers.len());
+    let refs = reduced.refs();
+    let raw: Vec<&dyn Layer> = layers.iter().map(|l| l as &dyn Layer).collect();
+    let (mut shared, mut plain) = (
+        Screen::new(&refs, ScreenCaps::default()),
+        Screen::new(&raw, ScreenCaps::default()),
+    );
+    for w in [vec![0, 1], vec![1, 0], vec![0, 0], vec![1]] {
+        assert_eq!(shared.screen(&w), plain.screen(&w), "{w:?}");
+    }
+    assert_eq!(shared.stats().table_bytes, plain.stats().table_bytes);
 }
 
 // ---------------------------------------------------------------- the token NFA reduction
