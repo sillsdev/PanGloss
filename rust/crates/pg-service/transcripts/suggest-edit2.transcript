@@ -1,0 +1,9 @@
+# project: tests/data/suggest-diacritic.xml
+# The edit-2 search of `suggest` (#912): it runs only on a build with the screen, which lifts the edit-1 cap without it.
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
+
+# requires: screen
+# edit 2, stopped at the one suggestion asked for: the search says it left candidates untried
+> {"id":"6","op":"suggest","word":"zoxdd","maxSuggestions":1,"timeoutMs":10000}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"zoxdd","screen":"used","maxEditsApplied":2,"results":[{"status":"suggestions","suggestions":[{"word":"zod","kind":"edit","edits":2}],"complete":false,"stopReason":"max_suggestions","candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+# end

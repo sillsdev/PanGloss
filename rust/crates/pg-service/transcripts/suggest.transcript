@@ -31,10 +31,6 @@
 > {"id":"5","op":"suggest","word":"zxd","maxEdits":1}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"5","op":"suggest","word":"zxd","screen":"$any","maxEditsApplied":1,"results":[{"status":"suggestions","suggestions":[{"word":"zod","kind":"edit","edits":1}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
 
-# edit 2, stopped at the one suggestion asked for: the search says it left candidates untried
-> {"id":"6","op":"suggest","word":"zoxdd","maxSuggestions":1,"timeoutMs":10000}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"zoxdd","screen":"$any","maxEditsApplied":"$any","results":[{"status":"suggestions","suggestions":[{"word":"zod","kind":"edit","edits":2}],"complete":false,"stopReason":"max_suggestions","candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
-
 # the edit-2 word is not reachable at edit 1: a finished search with nothing found says none, complete
 > {"id":"7","op":"suggest","word":"zoxdd","maxEdits":1}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"7","op":"suggest","word":"zoxdd","screen":"$any","maxEditsApplied":1,"results":[{"status":"none","suggestions":[],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
