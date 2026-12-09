@@ -162,8 +162,7 @@ fn refusals_name_the_field() {
     }
 }
 
-/// Timing of one suggest call per misspelled word on a grammar named by the environment; run by hand, never in CI:
-/// `PG_SUGGEST_GRAMMAR=<grammar.xml> PG_SUGGEST_WORDS=<words.txt> cargo test -- --ignored --nocapture measure`.
+/// Times one suggest call per typo on the grammar and word list named by PG_SUGGEST_GRAMMAR and PG_SUGGEST_WORDS.
 #[test]
 #[ignore = "a measurement, not a check"]
 fn measure() {
