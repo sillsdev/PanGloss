@@ -17,7 +17,7 @@ use pg_grammar::model::{Grammar, MRuleId, MorphRuleDef, MorphRuleOrder, PRuleId}
 
 use super::compound::classify_subrule;
 use super::lex::{build_lex, non_head_lexicon, non_head_sets, NonHeadSets};
-use super::phon;
+use super::phon::{self, OpCaps};
 use super::recipe::{recipe_t, RecipeCtx};
 use super::refusal::{check, construct, BuildError, Refusal, MAX_LAYERS};
 use super::repr::build_repr;
@@ -270,9 +270,21 @@ pub fn build_cascade_within(
     meter: &mut BuildMeter,
     foma_units: u64,
 ) -> Result<(CascadeLayers, Accounting), BuildError> {
+    build_cascade_capped(g, supplied_roots, meter, foma_units, OpCaps::SCREEN)
+}
+
+/// [`build_cascade_within`] with the per-operation caps `caps`, for a test that builds a grammar the screen caps refuse.
+#[doc(hidden)]
+pub fn build_cascade_capped(
+    g: &Grammar,
+    supplied_roots: bool,
+    meter: &mut BuildMeter,
+    foma_units: u64,
+    caps: OpCaps,
+) -> Result<(CascadeLayers, Accounting), BuildError> {
     check(g, supplied_roots)?;
     let table = &g.char_tables[0];
-    let nets = phon::compile_nets(g, foma_units)?;
+    let nets = phon::compile_nets(g, foma_units, caps)?;
     let mut spelling = spell_table(table, meter)?;
     let private = nets.as_ref().map_or(&[][..], |n| &n.private[..]);
     for (k, row) in private.iter().enumerate() {
