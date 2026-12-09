@@ -542,6 +542,10 @@ export type SuggestStatus = "suggestions" | "none" | "accepted" | "unknown-langu
  */
 export type SuggestionKind = "case" | "diacritic" | "edit";
 /**
+ * Whether the candidate screen backed the search.
+ */
+export type ScreenState = "used" | "unavailable" | "refused";
+/**
  * What became of a `cancel`.
  */
 export type CancelState = "running" | "pending" | "finished";
@@ -1281,11 +1285,19 @@ export interface CheckResult {
  */
 export interface SuggestAnswer {
   /**
+   * The most edits the search made: `maxEdits` (default 2), at most 1 without the screen.
+   */
+  maxEditsApplied: number;
+  /**
    * One group per language tried, in language order.
    */
   results: SuggestGroup[];
   /**
-   * The word as the request sent it.
+   * `used`, or `unavailable` (a build without the screen) or `refused` (the grammar's layers); the last two cap edits at 1.
+   */
+  screen: ScreenState;
+  /**
+   * The word in NFC.
    */
   word: string;
 }

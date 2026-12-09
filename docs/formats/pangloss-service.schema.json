@@ -3051,6 +3051,15 @@
       ],
       "type": "object"
     },
+    "ScreenState": {
+      "description": "Whether the candidate screen backed the search.",
+      "enum": [
+        "used",
+        "unavailable",
+        "refused"
+      ],
+      "type": "string"
+    },
     "Seed": {
       "description": "One choice of allomorphs and the surfaces it generated.",
       "properties": {
@@ -3373,6 +3382,12 @@
     "SuggestAnswer": {
       "description": "The answer to `suggest`.",
       "properties": {
+        "maxEditsApplied": {
+          "description": "The most edits the search made: `maxEdits` (default 2), at most 1 without the screen.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "results": {
           "description": "One group per language tried, in language order.",
           "items": {
@@ -3380,13 +3395,23 @@
           },
           "type": "array"
         },
+        "screen": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ScreenState"
+            }
+          ],
+          "description": "`used`, or `unavailable` (a build without the screen) or `refused` (the grammar's layers); the last two cap edits at 1."
+        },
         "word": {
-          "description": "The word as the request sent it.",
+          "description": "The word in NFC.",
           "type": "string"
         }
       },
       "required": [
         "word",
+        "screen",
+        "maxEditsApplied",
         "results"
       ],
       "type": "object"
