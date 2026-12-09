@@ -150,8 +150,10 @@ keep a plain word-list add. Decisions of 2026-12-09 (owner rounds 3 and R4).
   inflection and guesses roots, then ranks the choices by which make the word parse.
 - **Lazy, same deadline.** Proposals are computed when the menu opens, with the Suggestions, under the same
   deadline and cancel. A stopped computation is never cached.
-- **Placement is the PanGloss lead's call.** The function takes a word and a language and returns ranked
-  choices; it need not be a new serve op. ([#1080](https://github.com/sillsdev/PanGloss/issues/1080) tracks it.)
+- **Placement is decided: the `stems` serve op,** separate from `suggest`, with two modes. Mode 1 is proposals:
+  given a word, it returns up to 3 stem, word-class and parse choices. Mode 2 is the "Other..." preview: given a
+  word, a stem and a class, it shows whether the word parses with that one root added, and with which affixes.
+  ([#1080](https://github.com/sillsdev/PanGloss/issues/1080) tracks it.)
 - **"Other..." form.** The person types a stem and picks a word class, optionally adds a gloss, and sees a
   live parse preview. The form refuses to save unless the original word parses with that stem.
 - **Gloss.** Blank unless typed. A name's gloss is the name.
