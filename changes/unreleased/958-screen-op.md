@@ -1,4 +1,0 @@
-- `screen` is now a service op: `pangloss serve`, the C ABI and the browser grammar answer `{"op":"screen","words":[...],"queries":[...]}` with the rows `pangloss screen` writes, from a cascade built once per session (#958)
-  - The outcome rules and reason codes (ADR 0017) moved out of `pangloss screen` into one module in `pg-service`; the command is an adapter over it and its rows and summary are unchanged on tam, swh and sme.
-  - `ready.capabilities` lists `screen` only on a build that has it: `pangloss` with foma-tools (every released binary), and the C ABI and `pg-wasm` when built with their `screen` feature.
-  - The `ScreenRow` and `ScreenAnswer` types are in the service schema and `packages/service-types`; the op is experimental.
