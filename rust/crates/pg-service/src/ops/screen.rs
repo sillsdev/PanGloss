@@ -10,7 +10,7 @@ use crate::screen::{ScreenRow, Verdict, Word, QUERIES_SCHEMA, QUERIES_VERSION};
 use crate::session::Session;
 use crate::StopReason;
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const REQUEST_FIELDS: [&str; 2] = ["words", "queries"];
 const ERROR_CODES: [&str; 3] = ["bad_request", "too_many_words", "internal"];
 /// Wordforms one request may carry; a longer list is several requests, which cost nothing extra on a resident session.
@@ -168,7 +168,7 @@ pub fn describe() -> Value {
         "errors": ERROR_CODES,
         "outcomes": ["yes", "no", "undecided"],
         "queryAnswers": ["maybe", "no", "undecided"],
-        "rowFields": ["type", "index", "wordform", "outcome", "reason", "queries", "uses", "affected", "queryReasons"],
+        "rowFields": ["type", "index", "wordform", "outcome", "reason", "uses", "affected", "queryReasons"],
         "queriesDocument": {"schema": QUERIES_SCHEMA, "schemaVersion": QUERIES_VERSION},
         "stopReasons": StopReason::codes(&[StopReason::WorkLimit, StopReason::Deadline, StopReason::Cancelled]),
         "limits": {"words": MAX_WORDS},

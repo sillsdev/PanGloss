@@ -32,6 +32,23 @@ const GRAMMAR: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 
 const WORDS: &str = "muma\nmumam\nmu\nmux\nmuxx\nmumx\n";
 
+/// A row's answer to one query: `uses` is `maybe`, `queryReasons` `undecided`, anything else `no`.
+fn answer(row: &Value, query: &str) -> &'static str {
+    if row["uses"]
+        .as_array()
+        .is_some_and(|u| u.iter().any(|n| n == query))
+    {
+        "maybe"
+    } else if row
+        .get("queryReasons")
+        .is_some_and(|r| r.get(query).is_some())
+    {
+        "undecided"
+    } else {
+        "no"
+    }
+}
+
 fn queries(list: Value) -> String {
     json!({"schema": "pangloss.screen-queries", "schemaVersion": 1, "queries": list}).to_string()
 }
@@ -72,7 +89,7 @@ fn answers(rows: &[Value], query: &str) -> Vec<(String, String)> {
         .map(|r| {
             (
                 r["wordform"].as_str().unwrap().to_string(),
-                r["queries"][query].as_str().unwrap().to_string(),
+                answer(r, query).to_string(),
             )
         })
         .collect()
@@ -133,7 +150,7 @@ fn roots_and_rules_answer_per_word_and_rows_carry_uses_and_affected() {
             .unwrap_or_default();
         let expected: Vec<&str> = ["r0", "r1", "affix", "either", "default"]
             .into_iter()
-            .filter(|q| r["queries"][*q] == "maybe")
+            .filter(|q| answer(r, q) == "maybe")
             .collect();
         assert_eq!(
             uses, expected,
@@ -144,7 +161,7 @@ fn roots_and_rules_answer_per_word_and_rows_carry_uses_and_affected() {
         if r["outcome"] == "no" {
             assert_eq!(affected, "no", "a screen no is not affected");
             for q in ["r0", "r1", "affix", "either", "default"] {
-                assert_eq!(r["queries"][q], "no");
+                assert_eq!(answer(r, q), "no");
             }
         }
         assert!(r.get("queryReasons").is_none());
@@ -188,10 +205,13 @@ fn an_absent_id_is_refused_unless_flagged_and_never_run_fatal() {
     assert_eq!(gone["members"][0]["status"], "refused");
     assert_eq!(gone["members"][0]["code"], "mark.unknown-id");
     for r in &rows {
-        assert_eq!(r["queries"]["gone"], "undecided");
-        assert_eq!(r["queryReasons"]["gone"], "mark.unknown-id");
+        assert!(
+            r["queryReasons"].get("gone").is_none(),
+            "a refused query writes no per-row entry: {r}"
+        );
         assert_eq!(
-            r["queries"]["added"], "no",
+            answer(r, "added"),
+            "no",
             "an absent object is used by no derivation"
         );
         assert!(r["queryReasons"].get("added").is_none());
@@ -238,8 +258,10 @@ fn a_refused_member_refuses_the_whole_query() {
         assert_eq!(q["status"], "refused", "{name}");
         assert_eq!(q["code"], code, "{name}");
         for r in rows(dir.path()) {
-            assert_eq!(r["queries"][name], "undecided", "{name}");
-            assert_eq!(r["queryReasons"][name], code, "{name}");
+            assert!(
+                r.get("queryReasons").is_none_or(|q| q.get(name).is_none()),
+                "{name}: a refused query writes no per-row entry: {r}"
+            );
         }
     }
     let mix = query_summary(&s, "kind");
@@ -257,13 +279,16 @@ fn more_than_sixty_four_queries_are_answered() {
     let o = run(dir.path(), Some(&queries(json!(many))));
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let rows = rows(dir.path());
-    assert_eq!(rows[0]["queries"].as_object().unwrap().len(), 200);
+    assert!(
+        rows[0].get("queries").is_none(),
+        "version 2 rows carry no queries map"
+    );
     assert_eq!(
         summary(dir.path())["queries"].as_object().unwrap().len(),
         200
     );
-    assert_eq!(rows[0]["queries"]["q198"], "maybe");
-    assert_eq!(rows[0]["queries"]["q199"], "no");
+    assert_eq!(answer(&rows[0], "q198"), "maybe");
+    assert_eq!(answer(&rows[0], "q199"), "no");
 }
 
 #[test]
@@ -381,7 +406,7 @@ fn a_fwdata_root_query_on_a_clitic_entry_answers_maybe_for_the_word_its_rule_bui
         .expect("run pangloss screen");
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let rows = rows(dir.path());
-    assert_eq!(rows[0]["queries"]["clitic"], "maybe", "{}", rows[0]);
+    assert_eq!(answer(&rows[0], "clitic"), "maybe", "{}", rows[0]);
     let q = query_summary(&summary(dir.path()), "clitic").clone();
     assert_eq!(q["status"], "followed");
     assert!(q["expands"]["rules"].as_u64().unwrap() > 0, "{q}");
@@ -463,11 +488,12 @@ fn a_fwdata_environment_or_class_used_by_an_affix_allomorph_marks_the_word_that_
         assert_eq!(q["status"], "followed", "{name}: {q}");
         assert!(q["expands"]["rules"].as_u64().unwrap() > 0, "{name}: {q}");
         assert_eq!(
-            rows[0]["queries"][name], "maybe",
+            answer(&rows[0], name),
+            "maybe",
             "{name} on tada: {}",
             rows[0]
         );
-        assert_eq!(rows[1]["queries"][name], "no", "{name} on da: {}", rows[1]);
+        assert_eq!(answer(&rows[1], name), "no", "{name} on da: {}", rows[1]);
     }
 }
 
@@ -485,7 +511,7 @@ fn a_fwdata_class_a_phonological_rule_also_names_marks_the_rule_layer_and_an_unk
     let q = query_summary(&summary, "class");
     assert_eq!(q["status"], "followed");
     assert_eq!(q["expands"]["phonRules"], 1);
-    assert_ne!(rows[0]["queries"]["class"], "undecided");
-    assert_eq!(rows[0]["queries"]["env"], "maybe");
+    assert_ne!(answer(&rows[0], "class"), "undecided");
+    assert_eq!(answer(&rows[0], "env"), "maybe");
     assert_eq!(query_summary(&summary, "ghost")["code"], "mark.unknown-id");
 }

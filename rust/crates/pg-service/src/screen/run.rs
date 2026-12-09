@@ -24,20 +24,6 @@ pub struct Word {
     pub count: u64,
 }
 
-/// A row's `queries` object: query name to `maybe`, `no` or `undecided`, in query order.
-#[derive(Debug, Clone)]
-pub struct RowQueries(pub Vec<(String, &'static str)>);
-
-impl Serialize for RowQueries {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(self.0.len()))?;
-        for (name, label) in &self.0 {
-            map.serialize_entry(name, label)?;
-        }
-        map.end()
-    }
-}
-
 /// A row's `queryReasons` object: the reason code of each undecided query.
 #[derive(Debug, Clone)]
 pub struct RowReasons(pub Vec<(String, String)>);
@@ -52,7 +38,7 @@ impl Serialize for RowReasons {
     }
 }
 
-/// One `screen-row`: the screen's answer for one wordform, and each query's.
+/// One `screen-row`: the screen's answer for one wordform and what its queries say of it.
 #[derive(Debug, Clone, SerializeDerive)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -65,20 +51,13 @@ pub struct ScreenRow {
     /// Why the outcome is not `yes`: a stable code (`docs/formats/screen.md`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// Query name to `maybe`, `no` or `undecided`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(
-        feature = "schema",
-        schemars(with = "Option<BTreeMap<String, String>>")
-    )]
-    pub queries: Option<RowQueries>,
     /// The queries this word may use.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub uses: Vec<String>,
     /// `maybe` if any query is, else `undecided` if any is, else `no`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub affected: Option<&'static str>,
-    /// The reason code of each undecided query.
+    /// The reason code of each undecided query the run answered; a refused query (every query, when the build is refused) is in the summary only.
     #[serde(skip_serializing_if = "Option::is_none", rename = "queryReasons")]
     #[cfg_attr(
         feature = "schema",
@@ -314,18 +293,11 @@ fn row_of(
     interned: &Reasons,
     row_index: usize,
 ) -> ScreenRow {
-    let queries = (!query_runs.is_empty()).then(|| {
-        RowQueries(
-            query_runs
-                .iter()
-                .map(|run| (run.name.clone(), run.cell(row_index).0.label()))
-                .collect(),
-        )
-    });
     let query_reasons = (!query_runs.is_empty())
         .then(|| {
             query_runs
                 .iter()
+                .filter(|run| !run.refused())
                 .filter_map(|run| {
                     run.cell(row_index)
                         .1
@@ -352,7 +324,6 @@ fn row_of(
         wordform: word.wordform.clone(),
         outcome: verdict,
         reason,
-        queries,
         uses,
         affected: row_affected,
         query_reasons,
