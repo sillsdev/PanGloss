@@ -30,12 +30,28 @@ fn dead_chain(n: u32) -> crate::NfaLayer {
     nfa(2, &vec![false; n as usize], &arcs)
 }
 
+fn identity_table() -> Table {
+    Table::read(&identity(), u64::MAX).unwrap()
+}
+
 #[test]
 fn refinement_stops_at_the_step_cap() {
     let word = TokenNfa::word(&[0; 300]);
-    let run = |max_steps| word.reduced(&mut 0, (max_steps, u64::MAX), None);
+    let mut scratch = Scratch::default();
+    let mut run = |max_steps| {
+        let mut steps = 0;
+        preimage(
+            &identity_table(),
+            &word,
+            caps(u64::MAX, max_steps),
+            0,
+            &mut steps,
+            None,
+            &mut scratch,
+        )
+    };
     assert!(run(u64::MAX).is_ok());
-    assert!(matches!(run(5_000), Err(ReduceStop::Steps)));
+    assert_eq!(run(5_000).err(), Some(ScreenReason::StepCap));
 }
 
 #[test]
@@ -84,7 +100,8 @@ fn the_raw_preimage_charges_its_dense_index() {
     let layer = nfa(2, &vec![true; 1000], &arcs);
     let table = Table::read(&layer, u64::MAX).unwrap();
     let word = TokenNfa::word(&[0; 1000]);
-    let run = |max_bytes| {
+    let mut scratch = Scratch::default();
+    let mut run = |max_bytes| {
         let mut steps = 0;
         preimage(
             &table,
@@ -93,6 +110,7 @@ fn the_raw_preimage_charges_its_dense_index() {
             0,
             &mut steps,
             None,
+            &mut scratch,
         )
     };
     assert!(run(u64::MAX).is_ok());
@@ -111,7 +129,16 @@ fn the_raw_preimage_charges_its_rows() {
     let mut steps = 0;
     let room = caps(tables + held + 20_000, u64::MAX);
     assert_eq!(
-        preimage(&table, &word, room, tables, &mut steps, None).err(),
+        preimage(
+            &table,
+            &word,
+            room,
+            tables,
+            &mut steps,
+            None,
+            &mut Scratch::default()
+        )
+        .err(),
         Some(ScreenReason::ByteCap)
     );
 }
@@ -133,4 +160,60 @@ fn a_table_read_stops_inside_one_wide_state() {
         screen.screen(&[0]),
         Screened::Undecided(ScreenReason::ByteCap)
     );
+}
+
+#[test]
+fn the_dense_and_the_hash_index_give_the_same_pre_image() {
+    let layers = [identity(), identity()];
+    let table = Table::read(&layers[1], u64::MAX).unwrap();
+    let run = |limit: usize, word: &[u32]| {
+        let mut scratch = Scratch::default();
+        scratch.dense_limit = limit;
+        let mut steps = 0;
+        let out = preimage(
+            &table,
+            &TokenNfa::word(word),
+            ScreenCaps::default(),
+            0,
+            &mut steps,
+            None,
+            &mut scratch,
+        );
+        (out.ok().unwrap(), steps)
+    };
+    for word in [&[0, 1, 1, 0][..], &[1][..], &[0; 40][..]] {
+        let dense = run(DENSE_LIMIT, word);
+        let hashed = run(0, word);
+        assert!(dense.0 == hashed.0, "the two indexes built different automata");
+        assert_eq!(dense.1, hashed.1, "the two indexes counted different steps");
+    }
+}
+
+#[test]
+fn a_reused_scratch_gives_the_answer_of_a_fresh_one_and_still_trips_the_byte_cap() {
+    let layers = [identity(), identity()];
+    let table = Table::read(&layers[1], u64::MAX).unwrap();
+    let mut shared = Scratch::default();
+    let mut go = |scratch: &mut Scratch, word: &[u32], max_bytes: u64| {
+        let mut steps = 0;
+        let out = preimage(
+            &table,
+            &TokenNfa::word(word),
+            caps(max_bytes, u64::MAX),
+            0,
+            &mut steps,
+            None,
+            scratch,
+        );
+        (out.ok(), steps)
+    };
+    // a big word first fills the arena; a cap stops a second one half way; then small words follow
+    assert!(go(&mut shared, &[0; 500], u64::MAX).0.is_some());
+    assert!(go(&mut shared, &[0; 500], 20_000).0.is_none());
+    for word in [&[1, 0][..], &[][..], &[0, 0, 1][..]] {
+        let reused = go(&mut shared, word, u64::MAX);
+        let fresh = go(&mut Scratch::default(), word, u64::MAX);
+        assert!(reused.0 == fresh.0 && reused.1 == fresh.1);
+    }
+    assert!(go(&mut shared, &[0; 500], 20_000).0.is_none());
 }

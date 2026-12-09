@@ -37,7 +37,7 @@ use rustc_hash::FxHashMap;
 
 mod nfa;
 
-pub(crate) use nfa::{ReduceStop, TokenNfa};
+pub(crate) use nfa::{ReduceScratch, ReduceStop, TokenNfa};
 
 use super::{Arc, Input, Layer, LayerScratch, NfaLayer, StateId, Tag, Token};
 
@@ -537,11 +537,25 @@ fn live_states(arcs: &[Vec<Pair>], finals: &[bool]) -> Vec<bool> {
     live
 }
 
-/// Moore refinement of the live states: block ids (`u32::MAX` for a dead state) and their count,
+/// Buffers of [`refine`], kept by a caller that refines many automata so none allocates per round.
+#[derive(Default)]
+pub(crate) struct RefineBufs {
+    /// The block id of each state after the last round (`u32::MAX` for a dead state).
+    pub(crate) block: Vec<u32>,
+    next: Vec<u32>,
+    states: Vec<u32>,
+    arcs: Vec<(u64, u32)>,
+    buf: Vec<(u64, u32)>,
+    span: Vec<(u32, u32)>,
+    sorted: Vec<u32>,
+}
+
+/// Moore refinement of the live states: block ids (`u32::MAX` for a dead state, left in `bufs.block`) and their count,
 /// in at most `max_rounds` rounds. `push_arcs(q, out)` appends the `(symbol, target)` arcs of state
 /// `q`; block ids are ranks of the sorted signatures, so isomorphic automata get identical ids.
 /// `None` when `work` passes `max_work` at the end of a round.
 pub(super) fn refine<F: Fn(usize, &mut Vec<(u64, u32)>)>(
+    bufs: &mut RefineBufs,
     n: usize,
     push_arcs: F,
     finals: &[bool],
@@ -549,31 +563,38 @@ pub(super) fn refine<F: Fn(usize, &mut Vec<(u64, u32)>)>(
     max_rounds: usize,
     work: &mut u64,
     max_work: u64,
-) -> Option<(Vec<u32>, usize)> {
-    let states: Vec<u32> = (0..n as u32).filter(|&q| live[q as usize]).collect();
+) -> Option<usize> {
+    let RefineBufs {
+        block,
+        next,
+        states,
+        arcs,
+        buf,
+        span,
+        sorted,
+    } = bufs;
+    states.clear();
+    states.extend((0..n as u32).filter(|&q| live[q as usize]));
     let m = states.len();
-    let mut block: Vec<u32> = (0..n)
-        .map(|q| {
-            if live[q] {
-                u32::from(finals[q])
-            } else {
-                u32::MAX
-            }
-        })
-        .collect();
+    block.clear();
+    block.extend((0..n).map(|q| {
+        if live[q] {
+            u32::from(finals[q])
+        } else {
+            u32::MAX
+        }
+    }));
     // the initial blocks, counted: a guess of two stops a refinement that splits a single block
     let mut count = usize::from(states.iter().any(|&q| !finals[q as usize]))
         + usize::from(states.iter().any(|&q| finals[q as usize]));
     let mut rounds = 0usize;
-    let mut arcs: Vec<(u64, u32)> = Vec::new();
-    let mut buf: Vec<(u64, u32)> = Vec::new();
-    let mut span: Vec<(u32, u32)> = vec![(0, 0); m];
-    let mut sorted: Vec<u32> = Vec::new();
+    span.clear();
+    span.resize(m, (0, 0));
     loop {
         buf.clear();
         for (i, &q) in states.iter().enumerate() {
             arcs.clear();
-            push_arcs(q as usize, &mut arcs);
+            push_arcs(q as usize, arcs);
             *work += arcs.len() as u64 + 1;
             let s = buf.len();
             buf.extend(
@@ -597,7 +618,8 @@ pub(super) fn refine<F: Fn(usize, &mut Vec<(u64, u32)>)>(
         let sig = |i: u32| &buf[span[i as usize].0 as usize..span[i as usize].1 as usize];
         let blk = |i: u32| block[states[i as usize] as usize];
         sorted.sort_unstable_by(|&x, &y| blk(x).cmp(&blk(y)).then_with(|| sig(x).cmp(sig(y))));
-        let mut next = vec![u32::MAX; n];
+        next.clear();
+        next.resize(n, u32::MAX);
         let mut distinct = 0u32;
         for i in 0..m {
             if i > 0 {
@@ -609,13 +631,13 @@ pub(super) fn refine<F: Fn(usize, &mut Vec<(u64, u32)>)>(
             next[states[sorted[i] as usize] as usize] = distinct;
         }
         let c = if m == 0 { 0 } else { distinct as usize + 1 };
-        block = next;
+        std::mem::swap(block, next);
         rounds += 1;
         if *work > max_work {
             return None;
         }
         if c == count || rounds >= max_rounds {
-            return Some((block, c));
+            return Some(c);
         }
         count = c;
     }
@@ -690,7 +712,9 @@ fn minimise_pairs(
         // the empty relation: one non-final state with no arc
         return Some(TableLayer::new(universe, 0, vec![false], vec![Vec::new()]));
     }
-    let (block, nblocks) = refine(
+    let mut bufs = RefineBufs::default();
+    let nblocks = refine(
+        &mut bufs,
         n,
         |q, out| {
             out.extend(
@@ -709,6 +733,7 @@ fn minimise_pairs(
         &mut 0,
         u64::MAX,
     )?;
+    let block = bufs.block;
     let mut m_arcs: Vec<Vec<Pair>> = vec![Vec::new(); nblocks];
     let mut m_fin = vec![false; nblocks];
     let mut done = vec![false; nblocks];

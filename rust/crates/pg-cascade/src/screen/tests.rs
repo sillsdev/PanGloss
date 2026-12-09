@@ -886,12 +886,41 @@ fn equal_layers_are_reduced_once_and_read_once() {
 
 // ---------------------------------------------------------------- the token NFA reduction
 
-use crate::layer::{ReduceStop, TokenNfa};
+use crate::layer::{ReduceScratch, ReduceStop, TokenNfa};
 use std::collections::BTreeSet;
 
-fn random_token_nfa(rng: &mut Rng) -> TokenNfa {
+/// A token NFA with epsilon arcs as owned rows: the input of a reduction test.
+struct RawNfa {
+    finals: Vec<bool>,
+    eps: Vec<Vec<u32>>,
+    arcs: Vec<Vec<(u32, u32)>>,
+}
+
+impl RawNfa {
+    fn reduced(
+        &self,
+        scratch: &mut ReduceScratch,
+        work: &mut u64,
+        caps: (u64, u64),
+        mutation: Option<ReduceMutation>,
+    ) -> Result<TokenNfa, ReduceStop> {
+        scratch.load(&self.finals, &self.eps, &self.arcs);
+        scratch.reduce(work, caps, mutation)
+    }
+
+    /// The rows of an epsilon-free automaton.
+    fn of(m: &TokenNfa) -> RawNfa {
+        RawNfa {
+            finals: m.finals.clone(),
+            eps: vec![Vec::new(); m.states()],
+            arcs: (0..m.states() as u32).map(|s| m.row(s).to_vec()).collect(),
+        }
+    }
+}
+
+fn random_token_nfa(rng: &mut Rng) -> RawNfa {
     let n = 1 + rng.below(6) as usize;
-    let mut m = TokenNfa {
+    let mut m = RawNfa {
         finals: (0..n).map(|_| rng.chance(35)).collect(),
         eps: vec![Vec::new(); n],
         arcs: vec![Vec::new(); n],
@@ -908,7 +937,7 @@ fn random_token_nfa(rng: &mut Rng) -> TokenNfa {
 }
 
 /// Every string of at most `max` tokens the NFA accepts.
-fn token_language(m: &TokenNfa, max: usize) -> BTreeSet<Vec<u32>> {
+fn token_language(m: &RawNfa, max: usize) -> BTreeSet<Vec<u32>> {
     let close = |set: &mut BTreeSet<u32>| {
         let mut stack: Vec<u32> = set.iter().copied().collect();
         while let Some(k) = stack.pop() {
@@ -920,7 +949,7 @@ fn token_language(m: &TokenNfa, max: usize) -> BTreeSet<Vec<u32>> {
         }
     };
     let mut out = BTreeSet::new();
-    if m.is_empty() {
+    if m.finals.is_empty() {
         return out;
     }
     let mut frontier: Vec<(Vec<u32>, BTreeSet<u32>)> = vec![(Vec::new(), BTreeSet::from([0]))];
@@ -956,12 +985,24 @@ fn token_language(m: &TokenNfa, max: usize) -> BTreeSet<Vec<u32>> {
 fn reduction_mismatches(mutation: Option<ReduceMutation>) -> (u64, u64) {
     let mut rng = Rng(0x0949_7e57_0001);
     let (mut bad, mut smaller) = (0, 0);
+    // one scratch for every automaton: nothing of an earlier reduction may reach the next
+    let mut scratch = ReduceScratch::default();
     for _ in 0..400 {
         let m = random_token_nfa(&mut rng);
-        let r = m.reduced(&mut 0, (u64::MAX, u64::MAX), mutation).unwrap();
-        assert!(r.eps.iter().all(Vec::is_empty), "epsilon arcs left");
-        bad += u64::from(token_language(&m, 5) != token_language(&r, 5));
-        smaller += u64::from(r.states() < m.states());
+        let r = m
+            .reduced(&mut scratch, &mut 0, (u64::MAX, u64::MAX), mutation)
+            .unwrap();
+        let fresh = m
+            .reduced(
+                &mut ReduceScratch::default(),
+                &mut 0,
+                (u64::MAX, u64::MAX),
+                mutation,
+            )
+            .unwrap();
+        assert!(r == fresh, "a reused scratch changed the result");
+        bad += u64::from(token_language(&m, 5) != token_language(&RawNfa::of(&r), 5));
+        smaller += u64::from(r.states() < m.finals.len());
     }
     (bad, smaller)
 }
@@ -988,24 +1029,26 @@ fn mutation_a_quotient_ignoring_finals_changes_the_language() {
 
 #[test]
 fn reduced_automata_that_accept_alike_are_numbered_alike() {
-    let swapped = TokenNfa {
+    let swapped = RawNfa {
         finals: vec![false, true, true],
         eps: vec![Vec::new(); 3],
         arcs: vec![vec![(1, 2), (0, 1)], Vec::new(), Vec::new()],
     };
-    let plain = TokenNfa {
+    let plain = RawNfa {
         finals: vec![false, true],
         eps: vec![Vec::new(); 2],
         arcs: vec![vec![(0, 1), (1, 1)], Vec::new()],
     };
     let whole = (u64::MAX, u64::MAX);
-    assert!(swapped.reduced(&mut 0, whole, None) == plain.reduced(&mut 0, whole, None));
+    let mut scratch = ReduceScratch::default();
+    let a = swapped.reduced(&mut scratch, &mut 0, whole, None);
+    assert!(a == plain.reduced(&mut scratch, &mut 0, whole, None));
 }
 
 #[test]
 fn a_tiny_cap_stops_inside_epsilon_removal() {
     let n = 40usize;
-    let chain = TokenNfa {
+    let chain = RawNfa {
         finals: vec![true; n],
         eps: (0..n)
             .map(|k| {
@@ -1019,15 +1062,22 @@ fn a_tiny_cap_stops_inside_epsilon_removal() {
         arcs: (0..n).map(|k| vec![(0, k as u32)]).collect(),
     };
     let whole = (u64::MAX, u64::MAX);
-    assert!(chain.reduced(&mut 0, whole, None).is_ok());
+    let mut scratch = ReduceScratch::default();
+    assert!(chain.reduced(&mut scratch, &mut 0, whole, None).is_ok());
     let mut work = 0;
     assert_eq!(
-        chain.reduced(&mut work, (10, u64::MAX), None).err(),
+        chain
+            .reduced(&mut scratch, &mut work, (10, u64::MAX), None)
+            .err(),
         Some(ReduceStop::Steps)
     );
     assert!(work < 100, "ran on past the cap: {work}");
     assert_eq!(
-        chain.reduced(&mut 0, (u64::MAX, 100), None).err(),
+        chain
+            .reduced(&mut scratch, &mut 0, (u64::MAX, 100), None)
+            .err(),
         Some(ReduceStop::Bytes)
     );
+    // a cap that stopped a reduction leaves nothing that spoils the next one
+    assert!(chain.reduced(&mut scratch, &mut 0, whole, None).is_ok());
 }

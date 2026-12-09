@@ -18,7 +18,7 @@ pub(crate) use reduce::MINIMAL_RUNS;
 pub use reduce::{
     LayerPool, QuotientLayer, ReduceCaps, ReducedLayer, Reduction, ScreenLayers, TableLayer,
 };
-pub(crate) use reduce::{ReduceMutation, ReduceStop, TokenNfa};
+pub(crate) use reduce::{ReduceMutation, ReduceScratch, ReduceStop, TokenNfa};
 
 pub type Token = u32;
 pub type StateId = u32;
