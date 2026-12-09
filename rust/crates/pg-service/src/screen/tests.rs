@@ -7,7 +7,7 @@ use pg_grammar::model::Grammar;
 use pg_parse::{Morpher, ParseOptions};
 
 use super::query_run::{run_queries, Cell, Reasons, CELLS_BUDGET};
-use super::{ScreenSession, Verdict, Word};
+use super::{BuildLimits, ScreenSession, Verdict, Word};
 
 const ROOTS_GRAMMAR: &str = include_str!("../../tests/data/screen-guess-roots-grammar.xml");
 const PATTERN_GRAMMAR: &str = include_str!("../../tests/data/screen-guess-pattern-grammar.xml");
@@ -425,6 +425,27 @@ fn a_screen_refused_after_a_good_build_is_refused_in_the_summary() {
             (Verdict::Undecided, Some("budget.screen-bytes"))
         );
     }
+}
+
+#[test]
+fn a_build_over_its_byte_limit_is_refused_never_a_no_and_the_default_builds() {
+    assert_eq!(BuildLimits::default().bytes, 4096 << 20);
+    let g = Arc::new(grammar(ROOTS_GRAMMAR));
+    let over = ScreenSession::build_within(
+        Arc::clone(&g),
+        false,
+        BuildLimits {
+            bytes: 1,
+            ..BuildLimits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        over.refusal().expect("a 1-byte build").code,
+        "budget.construction"
+    );
+    let fits = ScreenSession::build_within(g, false, BuildLimits::default()).unwrap();
+    assert!(fits.refusal().is_none());
 }
 
 #[test]
