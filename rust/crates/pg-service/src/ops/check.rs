@@ -1,0 +1,458 @@
+//! `check`: does the loaded grammar accept each of many words, one status per check. Wire shape and the status
+//! rules: `docs/formats/serve-protocol.md`, "Op `check`". The verdict on a word is [`Session::check_word_bounded`];
+//! this module owns the request's shape, the dedupe, the language order and the case policy.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::bounds::Bounds;
+use crate::envelope::{ErrorBody, OpRequest};
+use crate::session::Session;
+use crate::verdict::{Status, WordVerdict};
+use crate::StopReason;
+
+const VERSION: u32 = 1;
+const REQUEST_FIELDS: [&str; 3] = ["checks", "languages", "casePolicy"];
+const CHECK_FIELDS: [&str; 4] = ["word", "runs", "languages", "detectedLanguage"];
+const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
+/// Checks one request may carry.
+pub const MAX_CHECKS: usize = 65_536;
+
+/// How a word's case is treated before the grammar sees it. The engine itself is case-exact.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum CasePolicy {
+    /// The word as written, then its lowercase when that differs (Motif ADR 0019 D9): the check is `accepted` when either form is.
+    #[default]
+    WrittenThenLower,
+    /// The word as written and nothing else.
+    Exact,
+}
+
+/// The form of the word the grammar accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum CaseForm {
+    Written,
+    Lowercase,
+}
+
+/// A `check` request.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct CheckRequest {
+    /// What to check, at most 65,536. The answer has one result per check, in order.
+    pub checks: Vec<CheckItem>,
+    /// The ordered language set of every check that names none. Absent means the session's own language.
+    #[serde(default)]
+    pub languages: Option<Vec<String>>,
+    /// How case is treated; absent is `written-then-lower`.
+    #[serde(default)]
+    pub case_policy: CasePolicy,
+}
+
+/// One check: a word, or the runs of one word that are in different languages.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct CheckItem {
+    /// The word as written, not normalised; not empty. Exactly one of `word` and `runs`.
+    #[serde(default)]
+    pub word: Option<String>,
+    /// The pieces of one word and the language each is in. Two languages make the check `mixed` and nothing is parsed.
+    #[serde(default)]
+    pub runs: Option<Vec<CheckRun>>,
+    /// The ordered language set of this check, first is preferred; replaces the request's. Not with `runs`.
+    #[serde(default)]
+    pub languages: Option<Vec<String>>,
+    /// The language the sentence was detected to be in; it is tried first and must be one of the check's languages.
+    #[serde(default)]
+    pub detected_language: Option<String>,
+}
+
+/// One stretch of a word in one language.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct CheckRun {
+    pub text: String,
+    pub language: String,
+}
+
+fn validate_languages(field: &str, languages: &[String]) -> Result<(), String> {
+    if languages.is_empty() {
+        return Err(format!(
+            "{field} must not be empty; leave it out for the session's own language"
+        ));
+    }
+    for (i, tag) in languages.iter().enumerate() {
+        if tag.is_empty() {
+            return Err(format!("{field}[{i}] must not be empty"));
+        }
+        if languages[..i].iter().any(|t| t.eq_ignore_ascii_case(tag)) {
+            return Err(format!("{field}[{i}] repeats {tag:?}"));
+        }
+    }
+    Ok(())
+}
+
+impl OpRequest for CheckRequest {
+    fn validate(&self) -> Result<(), String> {
+        if self.checks.len() > MAX_CHECKS {
+            return Err(format!(
+                "\"checks\" has {} entries; the most is {MAX_CHECKS}",
+                self.checks.len()
+            ));
+        }
+        if let Some(languages) = &self.languages {
+            validate_languages("\"languages\"", languages)?;
+        }
+        for (i, check) in self.checks.iter().enumerate() {
+            let at = format!("\"checks\"[{i}]");
+            match (&check.word, &check.runs) {
+                (Some(_), Some(_)) => {
+                    return Err(format!("{at}: \"word\" and \"runs\" are exclusive"))
+                }
+                (None, None) => return Err(format!("{at}: needs \"word\" or \"runs\"")),
+                (Some(word), None) if word.is_empty() => {
+                    return Err(format!("{at}: \"word\" must not be empty"))
+                }
+                (None, Some(runs)) => {
+                    if runs.is_empty() {
+                        return Err(format!("{at}: \"runs\" must not be empty"));
+                    }
+                    for (r, run) in runs.iter().enumerate() {
+                        if run.text.is_empty() || run.language.is_empty() {
+                            return Err(format!(
+                                "{at}: \"runs\"[{r}] needs a non-empty \"text\" and \"language\""
+                            ));
+                        }
+                    }
+                    if check.languages.is_some() {
+                        return Err(format!(
+                            "{at}: \"languages\" does not go with \"runs\", whose runs name theirs"
+                        ));
+                    }
+                    if check.detected_language.is_some() {
+                        return Err(format!(
+                            "{at}: \"detectedLanguage\" does not go with \"runs\""
+                        ));
+                    }
+                }
+                _ => {}
+            }
+            if let Some(languages) = &check.languages {
+                validate_languages(&format!("{at}: \"languages\""), languages)?;
+            }
+            if let Some(detected) = &check.detected_language {
+                let set = check.languages.as_ref().or(self.languages.as_ref());
+                let known =
+                    set.is_some_and(|set| set.iter().any(|t| t.eq_ignore_ascii_case(detected)));
+                if !known {
+                    return Err(format!(
+                        "{at}: \"detectedLanguage\" {detected:?} is not one of the check's \"languages\"; name the set it was detected among"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One check's answer.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CheckResult {
+    pub status: Status,
+    /// The language that decided: the accepting one for `accepted`, else the first of the set this session holds. Absent for `mixed`, `unknown-language` and `skipped`, and for a grammar with no writing systems when the check named none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    /// For `accepted`: which form of the word the grammar accepted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub form: Option<CaseForm>,
+    /// For `incomplete`: why the search could not say (`capped`, `capture_capped`, `timed_out`, `invalid_shape`); absent when a cancel stopped it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub limits: Vec<String>,
+}
+
+/// The answer to `check`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CheckAnswer {
+    /// One per check, in request order.
+    pub results: Vec<CheckResult>,
+    /// The distinct wordforms the grammar was asked about; a word repeated in the request is asked once.
+    pub wordforms: usize,
+    /// Why the answer is partial: the checks after the stop are `skipped`. Absent when it ran to the end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_reason: Option<StopReason>,
+}
+
+/// The `interfaces.serveOps.check` capability object.
+pub fn describe() -> Value {
+    json!({
+        "version": VERSION,
+        "readOnly": true,
+        "request": REQUEST_FIELDS,
+        "check": CHECK_FIELDS,
+        "statuses": ["accepted", "misspelled", "unknown-language", "mixed", "incomplete", "skipped"],
+        "casePolicies": ["written-then-lower", "exact"],
+        "errors": ERROR_CODES,
+        "stopReasons": StopReason::codes(&[StopReason::Cancelled]),
+        "limits": {"checks": MAX_CHECKS},
+        "suggestions": "none; a check never asks the parser to guess and carries no suggestions",
+    })
+}
+
+/// What one form of a word came to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Accepted,
+    /// The search was cut short.
+    Stopped,
+    /// The search finished and found nothing.
+    Rejected,
+    /// The orthography cannot hold the word, so it was never searched.
+    Unsearchable,
+}
+
+fn outcome_of(verdict: &WordVerdict) -> Outcome {
+    if verdict.status == Status::Accepted {
+        Outcome::Accepted
+    } else if verdict.stopped() {
+        Outcome::Stopped
+    } else if verdict.invalid_shape {
+        Outcome::Unsearchable
+    } else {
+        Outcome::Rejected
+    }
+}
+
+/// The verdicts of one request, one per distinct wordform.
+struct Verdicts<'a> {
+    session: &'a Session,
+    bounds: &'a Bounds,
+    seen: HashMap<String, Arc<WordVerdict>>,
+    cancelled: bool,
+}
+
+impl Verdicts<'_> {
+    fn of(&mut self, form: &str) -> Arc<WordVerdict> {
+        if let Some(seen) = self.seen.get(form) {
+            return Arc::clone(seen);
+        }
+        let verdict = self.session.check_word_bounded(form, self.bounds);
+        self.cancelled |= verdict.cancelled;
+        self.seen.insert(form.to_string(), Arc::clone(&verdict));
+        verdict
+    }
+}
+
+/// One language's verdict on a word under the case policy: the combined status, the form accepted and the verdicts' limits.
+struct Judged {
+    status: Status,
+    form: Option<CaseForm>,
+    limits: Vec<String>,
+}
+
+fn judge(verdicts: &mut Verdicts<'_>, word: &str, policy: CasePolicy) -> Judged {
+    let written = verdicts.of(word);
+    let mut outcomes = vec![(CaseForm::Written, outcome_of(&written), written)];
+    let lower = word.to_lowercase();
+    if policy == CasePolicy::WrittenThenLower
+        && lower != word
+        && outcomes[0].1 != Outcome::Accepted
+        && !verdicts.cancelled
+    {
+        let verdict = verdicts.of(&lower);
+        outcomes.push((CaseForm::Lowercase, outcome_of(&verdict), verdict));
+    }
+    if let Some((form, ..)) = outcomes.iter().find(|(_, o, _)| *o == Outcome::Accepted) {
+        return Judged {
+            status: Status::Accepted,
+            form: Some(*form),
+            limits: Vec::new(),
+        };
+    }
+    let any = |wanted: Outcome| outcomes.iter().any(|(_, o, _)| *o == wanted);
+    // A stop on either form leaves the word undecided; a form the orthography cannot hold defers to the other.
+    let status = if any(Outcome::Stopped) || !any(Outcome::Rejected) {
+        Status::Incomplete
+    } else {
+        Status::Misspelled
+    };
+    let limits = if status == Status::Incomplete {
+        let mut reasons: Vec<String> = Vec::new();
+        for (_, _, verdict) in &outcomes {
+            for reason in verdict.limits() {
+                let code = serde_json::to_value(reason)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .expect("a limit reason serializes to a string");
+                if !reasons.contains(&code) {
+                    reasons.push(code);
+                }
+            }
+        }
+        reasons
+    } else {
+        Vec::new()
+    };
+    Judged {
+        status,
+        form: None,
+        limits,
+    }
+}
+
+fn result(status: Status) -> CheckResult {
+    CheckResult {
+        status,
+        language: None,
+        form: None,
+        limits: Vec::new(),
+    }
+}
+
+/// The languages a check is asked in, preferred first: the detected one, then the rest of the set in its order. `None` is the session's own language.
+fn language_order<'a>(request: &'a CheckRequest, check: &'a CheckItem) -> Vec<Option<&'a str>> {
+    let Some(set) = check.languages.as_ref().or(request.languages.as_ref()) else {
+        return vec![None];
+    };
+    let detected = check.detected_language.as_deref();
+    detected
+        .into_iter()
+        .chain(
+            set.iter()
+                .map(String::as_str)
+                .filter(|tag| detected.is_none_or(|d| !d.eq_ignore_ascii_case(tag))),
+        )
+        .map(Some)
+        .collect()
+}
+
+fn check_one(
+    session: &Session,
+    request: &CheckRequest,
+    check: &CheckItem,
+    verdicts: &mut Verdicts<'_>,
+) -> CheckResult {
+    let mut run_language: Option<&str> = None;
+    let joined;
+    let word: &str = match (&check.word, &check.runs) {
+        (Some(word), _) => word,
+        (None, Some(runs)) => {
+            let first = runs[0].language.as_str();
+            if runs.iter().any(|r| !r.language.eq_ignore_ascii_case(first)) {
+                return result(Status::Mixed);
+            }
+            run_language = Some(first);
+            joined = runs.iter().map(|r| r.text.as_str()).collect::<String>();
+            &joined
+        }
+        (None, None) => unreachable!("validated to carry a word or runs"),
+    };
+    let order: Vec<Option<&str>> = match run_language {
+        Some(tag) => vec![Some(tag)],
+        None => language_order(request, check),
+    };
+    let mut held: Vec<Option<String>> = Vec::new();
+    for tag in order {
+        match tag {
+            None => held.push(session.check_language().map(str::to_string)),
+            Some(tag) => {
+                if let Some(own) = session.held_language(tag) {
+                    held.push(Some(own.to_string()));
+                }
+            }
+        }
+    }
+    if held.is_empty() {
+        return result(Status::UnknownLanguage);
+    }
+    let mut undecided: Option<(Option<String>, Judged)> = None;
+    for language in held {
+        let judged = judge(verdicts, word, request.case_policy);
+        if judged.status == Status::Accepted {
+            return CheckResult {
+                status: Status::Accepted,
+                language,
+                form: judged.form,
+                limits: Vec::new(),
+            };
+        }
+        // An incomplete language outranks a misspelling: the next one may have been the one that accepts.
+        let better = match &undecided {
+            None => true,
+            Some((_, kept)) => {
+                kept.status == Status::Misspelled && judged.status == Status::Incomplete
+            }
+        };
+        if better {
+            undecided = Some((language, judged));
+        }
+    }
+    let (language, judged) = undecided.expect("at least one language was held");
+    CheckResult {
+        status: judged.status,
+        language,
+        form: None,
+        limits: judged.limits,
+    }
+}
+
+/// Answers one `check` request. Words are checked in request order; a cancel stops the run and the checks it did not
+/// reach are `skipped`. The request's work, time and memory bounds are per word, as everywhere.
+pub(crate) fn run(
+    session: &Session,
+    request: &CheckRequest,
+    bounds: &Bounds,
+) -> Result<CheckAnswer, ErrorBody> {
+    let mut verdicts = Verdicts {
+        session,
+        bounds,
+        seen: HashMap::new(),
+        cancelled: false,
+    };
+    let mut results = Vec::with_capacity(request.checks.len());
+    let mut stop_reason = None;
+    for check in &request.checks {
+        if bounds.is_cancelled() || verdicts.cancelled {
+            stop_reason = Some(StopReason::Cancelled);
+            results.push(result(Status::Skipped));
+            continue;
+        }
+        let one = check_one(session, request, check, &mut verdicts);
+        // A cancel that cut this word short makes its answer undecided, which `incomplete` already says.
+        results.push(one);
+    }
+    if stop_reason.is_none() && verdicts.cancelled {
+        stop_reason = Some(StopReason::Cancelled);
+    }
+    if request.checks.is_empty() && bounds.is_cancelled() {
+        stop_reason = Some(StopReason::Cancelled);
+    }
+    Ok(CheckAnswer {
+        results,
+        wordforms: verdicts.seen.len(),
+        stop_reason,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn describe_lists_the_request_fields_the_schema_has() {
+        super::super::tests_support::assert_request_fields::<super::CheckRequest>(
+            &super::REQUEST_FIELDS,
+        );
+    }
+}

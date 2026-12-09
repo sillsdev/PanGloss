@@ -1,0 +1,50 @@
+# Vern acceptance transcript for #911, replayed against the trace-family grammar (plain HC XML: no writing systems, so any language tag names the session's grammar).
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
+
+# requires: check
+# one status per check, in order; a repeated wordform is asked of the grammar once
+> {"id":"1","op":"check","checks":[{"word":"vem"},{"word":"zzzz"},{"word":"vem"},{"word":"vem"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"check","results":[{"status":"accepted","form":"written"},{"status":"misspelled"},{"status":"accepted","form":"written"},{"status":"accepted","form":"written"}],"wordforms":2}
+
+# the default case policy tries the lowercase form: a capitalised word is no longer incomplete
+> {"id":"2","op":"check","checks":[{"word":"Vem"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"check","results":[{"status":"accepted","form":"lowercase"}],"wordforms":2}
+
+# exact checks the word as written only: the grammar cannot hold the capital, so this is the old incomplete
+> {"id":"3","op":"check","casePolicy":"exact","checks":[{"word":"Vem"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"3","op":"check","results":[{"status":"incomplete","limits":["invalid_shape"]}],"wordforms":1}
+
+# the ordered language set: the first language the session holds decides; one it does not hold is passed over
+> {"id":"4","op":"check","languages":["xx","qaa","qab"],"checks":[{"word":"vem"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4","op":"check","results":[{"status":"accepted","language":"xx","form":"written"}],"wordforms":1}
+
+# the sentence's detected language is tried first and overrides the order
+> {"id":"5","op":"check","checks":[{"word":"vem","languages":["xx","qaa"],"detectedLanguage":"qaa"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"5","op":"check","results":[{"status":"accepted","language":"qaa","form":"written"}],"wordforms":1}
+
+# a detected language outside the set is a refusal that says what to name
+> {"id":"6","op":"check","checks":[{"word":"vem","languages":["xx"],"detectedLanguage":"qaa"}]}
+< {"type":"error","id":"6","code":"bad_request","message":"$any"}
+
+# runs in two languages make the check mixed, and nothing is parsed
+> {"id":"7","op":"check","checks":[{"runs":[{"text":"ve","language":"xx"},{"text":"m","language":"qaa"}]},{"runs":[{"text":"ve","language":"xx"},{"text":"m","language":"xx"}]}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"7","op":"check","results":[{"status":"mixed"},{"status":"accepted","language":"xx","form":"written"}],"wordforms":1}
+
+# a work bound too small to finish the search is incomplete, with its reason (a word already cached complete would answer from the cache, so this one is new)
+> {"id":"8","op":"check","casePolicy":"exact","maxWork":5,"checks":[{"word":"tagaka"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"8","op":"check","results":[{"status":"incomplete","language":"$any","limits":["capped"]}],"wordforms":1}
+
+# a cancel that arrives first stops the request as it starts: every check is skipped
+> {"id":"c1","op":"cancel","target":"9"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"c1","op":"cancel","target":"9","state":"pending"}
+> {"id":"9","op":"check","checks":[{"word":"vem"},{"word":"zzzz"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"check","results":[{"status":"skipped"},{"status":"skipped"}],"wordforms":0,"stopReason":"cancelled"}
+
+# suggestions are not part of check; the field is refused
+> {"id":"10","op":"check","suggestions":true,"checks":[{"word":"vem"}]}
+< {"type":"error","id":"10","code":"bad_request","message":"$any"}
+> {"id":"11","op":"check","checks":[{"word":""}]}
+< {"type":"error","id":"11","code":"bad_request","message":"$any"}
+> {"id":"12","op":"check","checks":[{"word":"vem","runs":[{"text":"a","language":"xx"}]}]}
+< {"type":"error","id":"12","code":"bad_request","message":"$any"}
+# end

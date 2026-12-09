@@ -75,6 +75,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `effects` (`outputMatchPattern` 0.35.0; answered by `pg-service`) | 0.29.0 | none | M | stable |
 | `segment` (`isWordForming`, `joinsWords`, `words`; unreleased; answered by `pg-service`) | unreleased | none | V | experimental |
 | `screen` (`words`, `queries`; unreleased; answered by `pg-service` on a build with the `screen` feature: `pangloss` with foma-tools, optional in the C ABI and the browser grammar; `pangloss screen` is an adapter over it) | unreleased | `screen` | V (subprocess today), M | experimental |
+| `check` (statuses, `languages`, `casePolicy`; unreleased; answered by `pg-service`) | unreleased | none | V | experimental |
 | `shutdown` | 0.3.1 | n/a | none; keep | stable |
 
 The `ready` line also carries optional `writingSystems` (next release, #898; vernacular and analysis writing systems with direction and default font; no schemaVersion bump), caller L (vern), stable.
@@ -160,7 +161,7 @@ Header: `rust/crates/pg-ffi/include/pangloss.h`. Callers: none confirmed (FieldW
 | `hc_grammar_load`, `hc_grammar_free` | load an HC XML grammar into an owned session, free it; the grammar handle may be freed before a service opened on it, because the service shares the session |
 | `hc_service_open`, `hc_service_call`, `hc_service_free` | the one way to parse (a `cancel` request sent from a second thread stops an in-flight call by id; `maxWork`, `wordTimeoutMs` and `maxMemMib` bound every op): open a service on a grammar (it returns the `ready` record), send it request JSON, read response JSON; every request goes through `pg_service::handle`, so it is the `pangloss.service` contract of [serve-protocol.md](serve-protocol.md) |
 | `hc_buf_free` | free any buffer the library returned |
-| `hc_lexicon_*_json`, `hc_classification_*_json`, `hc_analyze_word_json`, `hc_generate_words_json` | the supplied-lexicon JSON calls on the session's lexicon; `hc_analyze_word_json` answers with the session's word verdict (`status`, `analyses`, `structured` and the stop flags; it never guesses), and the service's `parse` sees a root added through any of them; `hc_lexicon_*` stay until #915 adds the `lexicon.*` serve ops |
+| `hc_lexicon_*_json`, `hc_classification_*_json`, `hc_analyze_word_json`, `hc_generate_words_json` | the supplied-lexicon JSON calls on the session's lexicon; `hc_analyze_word_json` answers with the session's word verdict (`status`, `analyses`, `structured` and the stop flags, plus `cancelled`, true only when a cancel stopped the search, in which case the status is `incomplete` and the verdict is never cached; it never guesses), and the service's `parse` sees a root added through any of them; `hc_lexicon_*` stay until #915 adds the `lexicon.*` serve ops |
 
 ABI 5 removed `hc_parse_word`, `hc_parse_batch`, `hc_parse_word_opts`, `hc_parse_batch_opts` and `hc_generate_words`, and with them the binary result format and `HcStr`.
 

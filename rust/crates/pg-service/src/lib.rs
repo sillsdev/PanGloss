@@ -104,6 +104,7 @@ pub fn handle(session: &Session, request: Request, ctx: &CallCtx<'_>) -> Respons
         Op::Segment(segment) => {
             ops::segment::run(session, &segment, &bounds).map(AnswerBody::Segment)
         }
+        Op::Check(check) => ops::check::run(session, &check, &bounds).map(AnswerBody::Check),
         #[cfg(feature = "screen")]
         Op::Screen(screen) => ops::screen::run(session, &screen, &bounds).map(AnswerBody::Screen),
         Op::Cancel(_) => unreachable!("answered above"),

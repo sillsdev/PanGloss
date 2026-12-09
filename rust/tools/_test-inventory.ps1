@@ -469,6 +469,7 @@ function Get-TestSourceCrateSpecs {
         MinTargets = 1
         MaxTargets = 1
         ExpectedSourceNames = @(
+            'check.rs'
             'dependency_graph.rs'
             'handle.rs'
             'schema_drift.rs'

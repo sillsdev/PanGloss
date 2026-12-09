@@ -158,6 +158,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/CheckAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "check",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/CancelAnswer"
             }
           ],
@@ -266,6 +283,162 @@
           "type": "string"
         }
       ]
+    },
+    "CaseForm": {
+      "description": "The form of the word the grammar accepted.",
+      "enum": [
+        "written",
+        "lowercase"
+      ],
+      "type": "string"
+    },
+    "CasePolicy": {
+      "description": "How a word's case is treated before the grammar sees it. The engine itself is case-exact.",
+      "oneOf": [
+        {
+          "const": "written-then-lower",
+          "description": "The word as written, then its lowercase when that differs (Motif ADR 0019 D9): the check is `accepted` when either form is.",
+          "type": "string"
+        },
+        {
+          "const": "exact",
+          "description": "The word as written and nothing else.",
+          "type": "string"
+        }
+      ]
+    },
+    "CheckAnswer": {
+      "description": "The answer to `check`.",
+      "properties": {
+        "results": {
+          "description": "One per check, in request order.",
+          "items": {
+            "$ref": "#/definitions/CheckResult"
+          },
+          "type": "array"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the answer is partial: the checks after the stop are `skipped`. Absent when it ran to the end."
+        },
+        "wordforms": {
+          "description": "The distinct wordforms the grammar was asked about; a word repeated in the request is asked once.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "results",
+        "wordforms"
+      ],
+      "type": "object"
+    },
+    "CheckItem": {
+      "additionalProperties": false,
+      "description": "One check: a word, or the runs of one word that are in different languages.",
+      "properties": {
+        "detectedLanguage": {
+          "default": null,
+          "description": "The language the sentence was detected to be in; it is tried first and must be one of the check's languages.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "languages": {
+          "default": null,
+          "description": "The ordered language set of this check, first is preferred; replaces the request's. Not with `runs`.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "runs": {
+          "description": "The pieces of one word and the language each is in. Two languages make the check `mixed` and nothing is parsed.",
+          "items": {
+            "$ref": "#/definitions/CheckRun"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "word": {
+          "default": null,
+          "description": "The word as written, not normalised; not empty. Exactly one of `word` and `runs`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "CheckResult": {
+      "description": "One check's answer.",
+      "properties": {
+        "form": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CaseForm"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For `accepted`: which form of the word the grammar accepted."
+        },
+        "language": {
+          "description": "The language that decided: the accepting one for `accepted`, else the first of the set this session holds. Absent for `mixed`, `unknown-language` and `skipped`, and for a grammar with no writing systems when the check named none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limits": {
+          "description": "For `incomplete`: why the search could not say (`capped`, `capture_capped`, `timed_out`, `invalid_shape`); absent when a cancel stopped it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/definitions/Status"
+        }
+      },
+      "required": [
+        "status",
+        "limits"
+      ],
+      "type": "object"
+    },
+    "CheckRun": {
+      "additionalProperties": false,
+      "description": "One stretch of a word in one language.",
+      "properties": {
+        "language": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "language"
+      ],
+      "type": "object"
     },
     "ClassEntry": {
       "description": "One natural class.",
@@ -2158,6 +2331,89 @@
         },
         {
           "additionalProperties": false,
+          "description": "A `check` request.",
+          "properties": {
+            "casePolicy": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/CasePolicy"
+                }
+              ],
+              "default": "written-then-lower",
+              "description": "How case is treated; absent is `written-then-lower`."
+            },
+            "checks": {
+              "description": "What to check, at most 65,536. The answer has one result per check, in order.",
+              "items": {
+                "$ref": "#/definitions/CheckItem"
+              },
+              "type": "array"
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "languages": {
+              "default": null,
+              "description": "The ordered language set of every check that names none. Absent means the session's own language.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "check",
+              "type": "string"
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "checks",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "`cancel`: stop the request named `target`. A cancel is answered at once and the stop is the target's own answer.",
           "properties": {
             "id": {
@@ -2874,6 +3130,41 @@
         "end"
       ],
       "type": "object"
+    },
+    "Status": {
+      "description": "What a check concludes. The vocabulary is the resident `check` op's (#911): a word verdict produces `accepted`,\n`misspelled` and `incomplete`; the others describe a span or a text, and are the vocabulary's, not this module's.",
+      "oneOf": [
+        {
+          "const": "accepted",
+          "description": "The grammar analyses the word.",
+          "type": "string"
+        },
+        {
+          "const": "misspelled",
+          "description": "The search finished and the grammar has no analysis for the word.",
+          "type": "string"
+        },
+        {
+          "const": "unknown-language",
+          "description": "No language of the span accepts the word, and none was chosen for it.",
+          "type": "string"
+        },
+        {
+          "const": "mixed",
+          "description": "Different parts of the span are accepted by different languages.",
+          "type": "string"
+        },
+        {
+          "const": "incomplete",
+          "description": "The search stopped (a cap, a timeout, a word outside the orthography) before it could say.",
+          "type": "string"
+        },
+        {
+          "const": "skipped",
+          "description": "The word was not checked.",
+          "type": "string"
+        }
+      ]
     },
     "Step": {
       "description": "One rule application of a derivation.",
