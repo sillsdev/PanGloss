@@ -31,10 +31,9 @@
 //! Each distinct layer is reduced on its own, once, and the stack keeps one reduced layer per source layer.
 
 use std::collections::{BTreeMap, HashMap};
-use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use rustc_hash::{FxHashMap, FxHasher};
+use rustc_hash::FxHashMap;
 
 mod nfa;
 
@@ -249,9 +248,7 @@ impl<'l> LayerPool<'l> {
 
     /// The id of the reduced form of `layer`, reducing it only when no equal layer was interned.
     pub fn intern(&mut self, layer: &'l NfaLayer) -> usize {
-        let mut h = FxHasher::default();
-        layer.hash(&mut h);
-        let slot = self.seen.entry(h.finish()).or_default();
+        let slot = self.seen.entry(layer.shape_key()).or_default();
         if let Some(&(_, id)) = slot.iter().find(|(l, _)| *l == layer) {
             return id;
         }
