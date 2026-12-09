@@ -2222,3 +2222,82 @@ fn simul_two_token_disjoint_focus_across_a_boundary_matches_hc() {
     let n = w6b_agree(&[rule], &["prW"], &roots, Some("+"), 5);
     assert!(n >= 3, "{n}");
 }
+
+// A segment that leaves a feature unset matches both values of it, so lane-disjoint pattern nodes can still share it.
+
+fn feature_class(id: &str, values: &[(&str, &str)]) -> String {
+    let values: String = values
+        .iter()
+        .map(|(f, v)| format!("<FeatureValue feature=\"{f}\" symbolValues=\"{f}{v}\" />"))
+        .collect();
+    format!("<FeatureNaturalClass id=\"{id}\"><Name>{id}</Name>{values}</FeatureNaturalClass>")
+}
+
+/// The a/t/k grammar plus `n`, which authors only `f2` (so `f0` and `f1` are unset on it) or, when `full`, all four lanes.
+fn partly_specified_grammar(
+    rule: String,
+    roots: &[&'static str],
+    n_values: &str,
+) -> (String, Grammar) {
+    let strata = [linear(vec![], roots)];
+    let base = xml(&[&["a"], &["t"], &["k"], &["x"]], None, &strata).replace(
+        "<Representation>x</Representation></Representations>",
+        "<Representation>n</Representation></Representations>",
+    );
+    let (head, tail) = base.split_once("<SegmentDefinition id=\"c3\">").unwrap();
+    let (_, tail) = tail.split_once("</SegmentDefinition>").unwrap();
+    let n = format!(
+        "<SegmentDefinition id=\"c3\"><Representations><Representation>n</Representation></Representations>{n_values}</SegmentDefinition>"
+    );
+    let base = format!("{head}{n}{tail}");
+    let mut classes = tak_classes().to_vec();
+    classes.push(feature_class("ncFA", &[("f0", "P"), ("f1", "M")]));
+    classes.push(feature_class("ncFT", &[("f0", "M"), ("f1", "P")]));
+    let x = with_rules(&base, &classes, &[rule], &["prW"]);
+    let grammar = pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}"));
+    (x, grammar)
+}
+
+const N_UNSET: &str = "<FeatureValue feature=\"f2\" symbolValues=\"f2P\" />";
+const N_FULL: &str = "<FeatureValue feature=\"f0\" symbolValues=\"f0M\" /><FeatureValue feature=\"f1\" symbolValues=\"f1M\" /><FeatureValue feature=\"f2\" symbolValues=\"f2M\" /><FeatureValue feature=\"f3\" symbolValues=\"f3P\" />";
+
+#[test]
+fn simul_focus_disjoint_on_lanes_a_partly_specified_segment_leaves_unset_is_refused() {
+    // `n` matches both `[f0+ f1-]` and `[f0- f1+]`, so `kantk` has overlapping sites `a n` and `n t`.
+    for out in [
+        &["ncK"][..],
+        &["ncK", "ncK"][..],
+        &["ncK", "ncK", "ncK"][..],
+        &[][..],
+    ] {
+        let rule = rewrite_n("prW", SIMULTANEOUS, &["ncFA", "ncFT"], out, (None, None));
+        let (_, grammar) = partly_specified_grammar(rule, &["kantk", "kat", "kan", "knt"], N_UNSET);
+        let texts: Vec<String> = check_all(&grammar, false)
+            .iter()
+            .map(|r| r.text())
+            .collect();
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.contains("overlapping simultaneous multi-token focus")),
+            "{out:?}: {texts:?}"
+        );
+    }
+}
+
+#[test]
+fn simul_focus_disjoint_on_lanes_with_every_segment_fully_specified_is_admitted_and_matches_hc() {
+    for out in [&["ncK"][..], &["ncK", "ncK"][..], &[][..]] {
+        let rule = rewrite_n("prW", SIMULTANEOUS, &["ncFA", "ncFT"], out, (None, None));
+        let (x, grammar) = partly_specified_grammar(rule, &["kantk", "kat", "kan", "knt"], N_FULL);
+        let refusals = check_all(&grammar, false);
+        assert!(
+            refusals.is_empty(),
+            "{out:?}: {:?}",
+            refusals.iter().map(|r| r.text()).collect::<Vec<_>>()
+        );
+        let words = all_words(&["a", "t", "k", "n"], 5);
+        let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+        assert!(agree(&x, &refs) >= 1, "{out:?}");
+    }
+}

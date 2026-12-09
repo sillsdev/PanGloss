@@ -82,6 +82,19 @@ fn nodes_may_share(
     let boundary = |n: &PatternNode| {
         matches!(n, PatternNode::CharDef(id) if table.get(*id).kind() == CharDefKind::Boundary)
     };
+    // A segment class may list a boundary member, so a class beside a boundary may share.
+    let class_has_boundary = |n: &PatternNode| match n {
+        PatternNode::Context(c) => match &g.natural_classes[c.nat_class.0 as usize].kind {
+            pg_grammar::model::NaturalClassKind::Segments(m) => {
+                m.iter().any(|id| table.get(*id).kind() == CharDefKind::Boundary)
+            }
+            pg_grammar::model::NaturalClassKind::Feature(_) => false,
+        },
+        _ => false,
+    };
+    if class_has_boundary(a) || class_has_boundary(b) {
+        return true;
+    }
     if boundary(a) || boundary(b) {
         return boundary(a) && boundary(b);
     }
@@ -110,7 +123,7 @@ fn nodes_may_share(
         };
     }
     let lanes = |n: &PatternNode| {
-        let mut lanes = pg_rules::rewrite::node_full_lanes(g, table, n);
+        let mut lanes = pg_rules::rewrite::mut_shape::node_full_lanes(g, table, n);
         if let PatternNode::Context(context) = n {
             for var in &context.vars {
                 lanes[var.feature.0 as usize] = g.phon_features.mask(var.feature);
@@ -118,10 +131,18 @@ fn nodes_may_share(
         }
         lanes
     };
+    // HC matches by unification: a segment that leaves a feature unset (or authors every value) matches either value, so a lane also lets the nodes share when some segment is unconstrained on it.
+    let unconstrained = |f: usize| {
+        let full = g.phon_features.mask(pg_grammar::featsys::FlatIndex(f as u32));
+        table
+            .iter()
+            .any(|(_, def)| def.kind() == CharDefKind::Segment && def.feature_lanes().get(f) == Some(&full))
+    };
     lanes(a)
         .iter()
         .zip(lanes(b).iter())
-        .all(|(x, y)| *x == 0 || *y == 0 || x & y != 0)
+        .enumerate()
+        .all(|(f, (x, y))| *x == 0 || *y == 0 || x & y != 0 || unconstrained(f))
 }
 
 /// Whether the site construction's one-node focus can be limited to the rows synthesis makes of each focus row.

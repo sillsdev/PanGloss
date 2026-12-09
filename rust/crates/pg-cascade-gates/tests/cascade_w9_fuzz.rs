@@ -274,13 +274,15 @@ fn every_admitted_grammar_has_a_complete_accounting() {
     assert!(admitted > 0);
 }
 
-/// The nightly sweeps (#753) found seeds whose grammar draws a simultaneous multi-token rule with no refusal planned. Its sites cannot overlap, so the cascade now admits it: no such seed is refused by name, and the named ones build.
+/// The nightly sweeps (#753) found seeds whose grammar draws a simultaneous multi-token rule with no refusal planned. Its sites cannot overlap, so the cascade now admits it: no such seed is refused by name, and the named ones build. The speller alphabet's marks and hyphen leave every feature unset, so one of them can satisfy both nodes of a consonant-then-vowel focus; those seeds are refused for overlap, rightly.
 #[test]
 fn an_unplanned_disjoint_simultaneous_multi_token_focus_is_admitted() {
     let mut admitted = 0;
     let named = [370418u64, 372898, 370038, 371731];
     for seed in named.into_iter().chain(0..600) {
-        let generated = cascade_fuzz::gen::generate(&cascade_fuzz::gen::Plan::for_seed(seed));
+        let plan = cascade_fuzz::gen::Plan::for_seed(seed);
+        let unset_segments = matches!(plan.alphabet, cascade_fuzz::gen::AlphabetKind::SpellerKinds);
+        let generated = cascade_fuzz::gen::generate(&plan);
         let c = CascadeCandidate::build(&generated).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
         match c.admission() {
             Admission::Refused(t) if generated.refusal.is_none() => {
@@ -288,6 +290,7 @@ fn an_unplanned_disjoint_simultaneous_multi_token_focus_is_admitted() {
             }
             Admission::NotModelled(t)
                 if generated.refusal.is_none()
+                    && !unset_segments
                     && t.contains("overlapping simultaneous multi-token focus") =>
             {
                 panic!("seed {seed}: a disjoint focus was refused for overlap: {t}")

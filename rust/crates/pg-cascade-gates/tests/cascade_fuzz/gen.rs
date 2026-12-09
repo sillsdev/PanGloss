@@ -205,6 +205,7 @@ enum Role {
     Fric,
     Voiced,
     BackVowel,
+    FrontVowel,
 }
 
 struct Builder<'a> {
@@ -237,12 +238,14 @@ fn nc_id(role: Role, by_segments: bool) -> &'static str {
         (Role::Fric, false) => "ncFric",
         (Role::Voiced, false) => "ncVoiced",
         (Role::BackVowel, false) => "ncBack",
+        (Role::FrontVowel, false) => "ncFront",
         (Role::Cons, true) => "sC",
         (Role::Vowel, true) => "sV",
         (Role::Stop, true) => "sStop",
         (Role::Fric, true) => "sFric",
         (Role::Voiced, true) => "sVoiced",
         (Role::BackVowel, true) => "sBack",
+        (Role::FrontVowel, true) => "sFront",
     }
 }
 
@@ -260,6 +263,7 @@ fn members(alpha: &Alphabet, role: Role) -> Vec<usize> {
                 Role::Fric => f[0] == Some(true) && f[2] == Some(true),
                 Role::Voiced => f[0] == Some(true) && f[1] == Some(true),
                 Role::BackVowel => s.vowel && f[3] == Some(true),
+                Role::FrontVowel => s.vowel && f[3] == Some(false),
             }
         })
         .map(|(i, _)| i)
@@ -1043,11 +1047,27 @@ impl Builder<'_> {
                 nodes += 2;
             }
             Kind::Delete => {
-                let c = self.class(Role::Cons, &mut feats);
+                // Every seventh seed pairs `back-` with `back+`: consonants leave `back` unset, so one segment can satisfy both nodes of a feature-class pair.
+                let split_on_unset_lane = spec.focus == Focus::Multi && self.plan.seed % 7 == 3;
+                let c = self.class(
+                    if split_on_unset_lane {
+                        Role::FrontVowel
+                    } else {
+                        Role::Cons
+                    },
+                    &mut feats,
+                );
                 let mut focus = sc(&c);
                 if spec.focus == Focus::Multi {
                     feats.extend([Feature::FocusMultiToken, Feature::MultiTokenDelete]);
-                    let v = self.class(Role::Vowel, &mut feats);
+                    let v = self.class(
+                        if split_on_unset_lane {
+                            Role::BackVowel
+                        } else {
+                            Role::Vowel
+                        },
+                        &mut feats,
+                    );
                     focus.push_str(&sc(&v));
                     nodes += 1;
                 }
@@ -1906,13 +1926,14 @@ fn classes_xml(alpha: &Alphabet, table: &str, featured: bool) -> String {
         )
     };
     if featured {
-        let defs: [(&str, Vec<String>); 6] = [
+        let defs: [(&str, Vec<String>); 7] = [
             ("ncC", vec![value(0, true)]),
             ("ncV", vec![value(0, false)]),
             ("ncStop", vec![value(0, true), value(2, false)]),
             ("ncFric", vec![value(0, true), value(2, true)]),
             ("ncVoiced", vec![value(0, true), value(1, true)]),
             ("ncBack", vec![value(3, true)]),
+            ("ncFront", vec![value(3, false)]),
         ];
         for (id, values) in defs {
             xml.push_str(&format!(
@@ -1928,6 +1949,7 @@ fn classes_xml(alpha: &Alphabet, table: &str, featured: bool) -> String {
         Role::Fric,
         Role::Voiced,
         Role::BackVowel,
+        Role::FrontVowel,
     ] {
         let segs: String = members(alpha, role)
             .into_iter()
