@@ -1,0 +1,421 @@
+//! The compile pipeline: builds every table in dependency order, runs the owners over the snapshot, assembles the `Grammar`, and compacts what nothing references.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashSet};
+
+use hashbrown::HashMap;
+
+use pg_featstruct::{FeatureStruct, Interner};
+use pg_snapshot::{ConversionIssue, InventoryKey, SelectionRecorder, Snapshot};
+
+use crate::model::*;
+use crate::GrammarError;
+
+use super::acc::Acc;
+use super::ctx::Ctx;
+use super::entry::CompiledProject;
+use super::gates::GateOutcomes;
+use super::inventory::{self, Lineage};
+use super::options::CompileDetail;
+use super::pending_refusal::resolve_pending_rule_refusals;
+use super::{
+    affixes, chardef, co_occurrence, compounding, environment, features, lexicon, mpr, msa_merge,
+    natclass, reachability, rules, strata_assign, substrate, templates, DEFAULT_MAX_STEM_COUNT,
+    MORPHER_SETTINGS,
+};
+
+/// As [`compile_project_recording_with`] at full detail, for the tests that read the recorder.
+#[cfg(test)]
+pub(crate) fn compile_project_recording(
+    snapshot: &Snapshot,
+) -> Result<CompiledProject, GrammarError> {
+    compile_project_recording_with(snapshot, CompileDetail::Full)
+}
+
+/// Compile with the full or the grammar-only recorder; `represented` is recorded before reachability compaction, so it is a pre-compaction claim.
+pub(crate) fn compile_project_recording_with(
+    snapshot: &Snapshot,
+    detail: CompileDetail,
+) -> Result<CompiledProject, GrammarError> {
+    let lean = detail == CompileDetail::GrammarOnly;
+    let stage = pg_snapshot::LoadPipelineStage::Compile;
+    let mut recorder = if lean {
+        SelectionRecorder::lean_for_stage(stage)
+    } else {
+        SelectionRecorder::for_stage(stage)
+    };
+    let mut lineage = Lineage::default();
+    if !lean {
+        inventory::seed_authored_from_snapshot(&mut recorder, snapshot);
+    }
+
+    // --- MPR feature groups: inflection classes, exception features, lexEntryInflTypes --------
+    let mpr = mpr::build(snapshot, &mut recorder)?;
+
+    // --- POS + syntactic feature system (POS = feature 0; head = feature 1, always present) ---
+    let (syn, pos) = features::build_syn_features(snapshot, &mut recorder)?;
+
+    // --- phonological feature system -----------------------------------------------------------
+    let phon_features = features::build_phon_features(snapshot, &mut recorder)?;
+
+    // --- text usage: owners publish literal text they already selected, for substrate inference -
+    let mut substrate_issues: Vec<ConversionIssue> = Vec::new();
+    lexicon::collect_text_uses(snapshot, &mut recorder);
+    affixes::collect_text_uses(snapshot, &mut recorder);
+
+    // Authored definitions take precedence over provisional definitions.
+    let raw = chardef::build_raw(snapshot, &phon_features, &mut recorder)?;
+    let authored_boundary_reps: hashbrown::HashSet<String> = snapshot
+        .phonology
+        .boundary_markers
+        .iter()
+        .flat_map(|b| {
+            chardef::boundary_representations(
+                b,
+                snapshot
+                    .project
+                    .vernacular_writing_systems
+                    .first()
+                    .map(String::as_str),
+            )
+        })
+        .map(|representation| crate::nfd::nfd(&representation))
+        .collect();
+    let substrate::SubstrateCompletion {
+        raw: completed_raw,
+        report: substrate_report,
+        issues: complete_issues,
+    } = substrate::complete(
+        recorder.text_uses(),
+        &snapshot.project.exemplar_characters,
+        &authored_boundary_reps,
+        raw,
+        &phon_features,
+    );
+    substrate_issues.extend(complete_issues);
+    let chardef::CharDefBuild {
+        table: mut char_table,
+        phoneme_of,
+        boundary_of,
+        null_bdry,
+        morph_bdry,
+        duplicate_skipped,
+    } = chardef::finalize(snapshot, completed_raw, &phon_features, &mut recorder)?;
+    let table_id = TableId(0);
+    for definition in substrate_report
+        .inferred_segments
+        .iter()
+        .chain(&substrate_report.inferred_boundaries)
+    {
+        let id = char_table
+            .lookup_nfd(&crate::nfd::nfd(&definition.representation))
+            .expect("provisional definition was finalized");
+        char_table.mark_provisional(id);
+    }
+
+    // --- natural classes (+ synthetic "Any") ----------------------------------------------------
+    let natclass::NatClassBuild {
+        defs: natural_classes,
+        by_guid: natclass_by_guid,
+        by_name: natclass_by_name,
+        any: any_nc,
+        last_unnamed: natclass_last_unnamed,
+        dropped: dropped_classes,
+    } = natclass::build(
+        snapshot,
+        &phon_features,
+        &phoneme_of,
+        &duplicate_skipped,
+        &mut recorder,
+        &mut lineage,
+    );
+
+    // --- grammar-tier FS interner: the empty FS is interned first (FsId 0) ---------------------
+    let mut fs_interner: Interner<FeatureStruct> = Interner::with_capacity(64);
+    let empty = fs_interner.intern(FeatureStruct::EMPTY);
+    debug_assert_eq!(empty, pg_featstruct::FsId(0));
+
+    // --- stem names ------------------------------------------------------------------------------
+    let (stem_names, stem_name_by_guid) =
+        features::build_stem_names(snapshot, &syn, &pos, &mut fs_interner, &mut recorder);
+
+    let mut env_by_guid = HashMap::new();
+    for e in &snapshot.phonology.environments {
+        env_by_guid.insert(e.guid.as_str(), e);
+    }
+
+    // Every reference to a skipped or unloadable definition, or to a dropped class, is a skip-caused loss.
+    let mut skipped_references = duplicate_skipped.clone();
+    skipped_references.extend(dropped_classes);
+    // HCLoader.cs 2744-2756: a phoneme without a representation, or a boundary marker left out, has no `m_charDefs` entry either.
+    skipped_references.extend(
+        snapshot
+            .phonology
+            .phonemes
+            .iter()
+            .filter(|p| !phoneme_of.contains_key(&p.guid))
+            .map(|p| p.guid.clone()),
+    );
+    skipped_references.extend(
+        snapshot
+            .phonology
+            .boundary_markers
+            .iter()
+            .filter(|b| !boundary_of.contains_key(&b.guid))
+            .map(|b| b.guid.clone()),
+    );
+    let msa_merge = msa_merge::MsaMerge::new(snapshot)?;
+    let ctx = Ctx {
+        snapshot,
+        phon: &phon_features,
+        table: &char_table,
+        table_id,
+        natclass_by_guid: &natclass_by_guid,
+        natclass_by_name: &natclass_by_name,
+        natural_class_defs: &natural_classes,
+        any_nc,
+        null_bdry,
+        morph_bdry,
+        phoneme_of: &phoneme_of,
+        boundary_of: &boundary_of,
+        duplicate_skipped: &skipped_references,
+        skip_reference_pending: std::cell::Cell::new(false),
+        dropped_nodes: RefCell::new(Vec::new()),
+        syn: &syn,
+        pos: &pos,
+        stem_name_by_guid: &stem_name_by_guid,
+        mpr: &mpr,
+        env_by_guid: &env_by_guid,
+        default_vernacular_ws: snapshot.project.vernacular_writing_systems.first().cloned(),
+        default_analysis_ws: snapshot.project.analysis_writing_systems.first().cloned(),
+        recorder: RefCell::new(recorder),
+        environment_resolutions: RefCell::new(BTreeMap::new()),
+        owner_warnings: RefCell::new(Vec::new()),
+        lineage: RefCell::new(lineage),
+        pending_rule_refusals: RefCell::new(Vec::new()),
+        allomorph_gates: RefCell::new(GateOutcomes::default()),
+        msa_merge: &msa_merge,
+    };
+
+    let mut acc = Acc {
+        fs_interner,
+        mrules: Vec::new(),
+        morphemes: Vec::new(),
+        allomorph_owners: Vec::new(),
+        allomorph_sources: Vec::new(),
+        templates: Vec::new(),
+        entries: Vec::new(),
+        allomorph_guid_index: HashMap::new(),
+        allomorph_key_counts: HashMap::new(),
+        circumfix_half_guids: HashSet::new(),
+        msa_guid_index: HashMap::new(),
+        slot_rules: HashMap::new(),
+    };
+
+    // Strata come from the `Strata` parser parameter when one is set (`strata_assign`); the setting is recorded as selected before any owner runs.
+    let strata_config = strata_assign::StrataConfig::select(snapshot, &ctx);
+    {
+        let not_on_clitics_key =
+            InventoryKey::setting(pg_snapshot::InventoryKind::ParserSetting, "notOnClitics");
+        ctx.considered(not_on_clitics_key.clone());
+        ctx.selected(not_on_clitics_key.clone());
+        ctx.represented(not_on_clitics_key);
+        let no_default_compounding_key = InventoryKey::setting(
+            pg_snapshot::InventoryKind::ParserSetting,
+            "noDefaultCompounding",
+        );
+        ctx.considered(no_default_compounding_key.clone());
+        ctx.selected(no_default_compounding_key.clone());
+        ctx.represented(no_default_compounding_key);
+        let deletion_reapplications_key = InventoryKey::setting(
+            pg_snapshot::InventoryKind::ParserSetting,
+            "deletionReapplications",
+        );
+        ctx.considered(deletion_reapplications_key.clone());
+        ctx.selected(deletion_reapplications_key.clone());
+        ctx.represented(deletion_reapplications_key);
+        let merge_msas_key =
+            InventoryKey::setting(pg_snapshot::InventoryKind::ParserSetting, "mergeMsas");
+        ctx.considered(merge_msas_key.clone());
+        ctx.selected(merge_msas_key.clone());
+        ctx.represented(merge_msas_key);
+        for setting in MORPHER_SETTINGS {
+            let key = InventoryKey::setting(pg_snapshot::InventoryKind::ParserSetting, *setting);
+            ctx.considered(key.clone());
+            ctx.selected(key.clone());
+            ctx.represented(key);
+        }
+    }
+    // --- compound rules (defaults if none authored) ----------------------------------------------
+    let mut morphology_mrules: Vec<MRuleId> = Vec::new();
+    compounding::build(snapshot, &ctx, &mut acc, &mut morphology_mrules)?;
+
+    // --- lexicon: stems + variants + affix rules -------------------------------------------------
+    let mut clitic_mrules: Vec<MRuleId> = Vec::new();
+    let mut morphology_entries: Vec<LexEntryId> = Vec::new();
+    let mut clitic_entries: Vec<LexEntryId> = Vec::new();
+    lexicon::build(
+        &ctx,
+        &mut acc,
+        &mut morphology_mrules,
+        &mut clitic_mrules,
+        &mut morphology_entries,
+        &mut clitic_entries,
+    )?;
+
+    // --- affix templates (+ null-affix synthesis for irregular-form slots) ---------------------
+    let morphology_templates = templates::build(snapshot, &ctx, &mut acc)?;
+    templates::record_unconsidered_slots(snapshot, &ctx);
+
+    // --- phonological rules ----------------------------------------------------------------------
+    let (prules, morphology_prules, clitic_prules, skipped_prules) = rules::build(snapshot, &ctx)?;
+    rules::record_unreferenced_feature_constraints(snapshot, &ctx);
+
+    // Ad-hoc co-occurrence rules: post-hoc, run after every entry/rule is loaded so the guid -> registry maps are fully populated. A morpheme is registered under the MSA it was built from (`source_msa_guid`), so a variant entry's copy sits beside its main entry's, as HCLoader's `m_morphemes[msa]`; synthetic morphemes with no MSA fall back to their `xml_key`.
+    for (i, m) in acc.morphemes.iter().enumerate() {
+        let guid = m.source_msa_guid.as_ref().unwrap_or(&m.xml_key);
+        acc.msa_guid_index
+            .entry(guid.clone())
+            .or_default()
+            .push(MorphemeId(i as u32));
+    }
+    co_occurrence::resolve_co_occurrence(snapshot, &ctx, &mut acc);
+    environment::record_unattempted(snapshot, &ctx);
+    let strata = strata_assign::assign(
+        strata_config,
+        snapshot,
+        &ctx,
+        &mut acc,
+        &prules,
+        strata_assign::StratumMembers {
+            table: table_id,
+            morphology_prules,
+            clitic_prules,
+            morphology_mrules,
+            clitic_mrules,
+            morphology_templates,
+            morphology_entries,
+            clitic_entries,
+        },
+    );
+
+    // The recorder and lineage must leave `ctx` before `Grammar` takes ownership of what `ctx` borrows.
+    let owner_warnings = ctx.owner_warnings.into_inner();
+    let environment_resolutions = ctx
+        .environment_resolutions
+        .into_inner()
+        .into_values()
+        .collect();
+    let mut recorder = ctx.recorder.into_inner();
+    let lineage = ctx.lineage.into_inner();
+    let pending_rule_refusals = ctx.pending_rule_refusals.into_inner();
+    let allomorph_gates = ctx.allomorph_gates.into_inner().into_outcomes();
+
+    // `IsTemplateRule` post-pass, exactly mirroring `crate::load::load`'s own post-pass.
+    let mut is_template_rule = vec![false; acc.mrules.len()];
+    for t in &acc.templates {
+        for slot in &t.slots {
+            for &mid in &slot.rules {
+                is_template_rule[mid.0 as usize] = true;
+            }
+        }
+    }
+    for (mid, flag) in is_template_rule.into_iter().enumerate() {
+        if let MorphRuleDef::AffixProcess(def) = &mut acc.mrules[mid] {
+            def.is_template_rule = flag;
+        }
+    }
+
+    let mut grammar = Grammar {
+        name: Some(snapshot.project.name.clone()),
+        phon_features,
+        char_tables: vec![char_table],
+        syn_features: syn,
+        fs_interner: acc.fs_interner,
+        mpr_names: mpr.mpr_names,
+        mpr_features: mpr.mpr_features,
+        mpr_groups: mpr.mpr_groups,
+        stem_names,
+        families: Vec::new(),
+        natural_classes,
+        morphemes: acc.morphemes,
+        allomorph_owners: acc.allomorph_owners,
+        allomorph_sources: acc.allomorph_sources,
+        prules,
+        skipped_prules,
+        skipped_class_members: Vec::new(),
+        skipped_pattern_nodes: Vec::new(),
+        skipped_allomorph_parts: Vec::new(),
+        rejected_kinds: Default::default(),
+        unplaced_environments: Default::default(),
+        class_names_collide: false,
+        mrules: acc.mrules,
+        templates: acc.templates,
+        entries: acc.entries,
+        strata,
+        deletion_reapplications: snapshot
+            .morphology
+            .parser_parameters
+            .deletion_reapplications,
+        max_stem_count: snapshot
+            .morphology
+            .parser_parameters
+            .max_roots
+            .unwrap_or(DEFAULT_MAX_STEM_COUNT),
+        always_enforce_final_templates: snapshot.morphology.parser_parameters.make_partials_final,
+        merge_equivalent_analyses: snapshot.morphology.parser_parameters.merge_analyses,
+        representative_msas: msa_merge.into_representatives(),
+        sense_msas: snapshot
+            .lexicon
+            .entries
+            .iter()
+            .flat_map(|entry| {
+                entry.senses.iter().filter_map(|sense| {
+                    Some((
+                        sense.guid.clone(),
+                        (entry.guid.clone(), sense.msa.as_ref()?.clone()),
+                    ))
+                })
+            })
+            .collect(),
+        guess_roots: snapshot.morphology.parser_parameters.guess_roots,
+    };
+
+    // Mrule + morpheme-co-occurrence reachability compaction (see `reachability::compact_mrules`'s own doc); runs before the natural-class compaction below so an orphan rule's class is correctly treated as unreferenced too.
+    let (removed_mrules, removed_allomorph_cooccurrence) =
+        reachability::compact_mrules(&mut grammar);
+    resolve_pending_rule_refusals(&mut recorder, pending_rule_refusals, &removed_mrules);
+    let removed_cooccurrence = reachability::trim_unreachable_morpheme_coocurrence(&mut grammar);
+
+    // `pg-fwdata` extracts every declared natural class unconditionally, so compact to only those actually referenced now that every other compile step has had its chance to resolve one (see `natclass::compact_to_referenced`'s own doc).
+    let removed_natclasses =
+        natclass::compact_to_referenced(&mut grammar, any_nc, natclass_last_unnamed);
+
+    // Revokes exactly what the four finalizers above report they dropped, via the lineage every owner published at push time -- see `inventory::finalize`'s own doc.
+    inventory::finalize(
+        snapshot,
+        &mut recorder,
+        &lineage,
+        removed_mrules,
+        removed_allomorph_cooccurrence,
+        removed_cooccurrence,
+        removed_natclasses,
+    );
+
+    grammar.rejected_kinds = recorder.rejected_kinds().clone();
+    grammar.unplaced_environments = environment::unplaced_environments(snapshot, &grammar);
+    grammar.class_names_collide = natclass::source_names_collide(snapshot);
+
+    grammar.shrink_to_fit();
+    grammar.final_template_prune_facts()?;
+
+    Ok(CompiledProject {
+        grammar,
+        recorder,
+        substrate: substrate_report,
+        substrate_issues,
+        owner_warnings,
+        environment_resolutions,
+        allomorph_gates,
+    })
+}

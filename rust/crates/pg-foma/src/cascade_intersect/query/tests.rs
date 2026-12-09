@@ -1,5 +1,7 @@
 //! The id rules of docs/formats/screen.md "Queries", on a grammar compiled from a code-built FieldWorks snapshot.
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use pg_grammar::model::{Grammar, MorphRuleDef};
 use pg_snapshot::feature::FeatureSystems;
 use pg_snapshot::lexicon::{Allomorph, EntryRef, LexEntry, Lexicon, Msa, RefType, Sense};
@@ -226,9 +228,7 @@ fn build_with(
             },
         },
     );
-    pg_grammar::compile_project(&snapshot)
-        .expect("the fixture compiles")
-        .0
+    compile_grammar(&snapshot).expect("the fixture compiles").0
 }
 
 fn obj(kind: &str, id: Option<&str>, may_be_absent: bool) -> QueryObject {

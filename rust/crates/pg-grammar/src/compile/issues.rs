@@ -1,4 +1,4 @@
-//! Typed output of [`super::compile_project_with`]: the compiled `Grammar` alongside every
+//! Typed output of [`super::compile_project`]: the compiled `Grammar` alongside every
 //! conversion issue and substrate inference the compile produced, plus the error returned when a
 //! fatal issue is found under `Refuse`. `IssueClass`/`SourceRef`/`ConversionIssue` themselves live
 //! in `pg_snapshot::conversion`; only the compiler-specific constructors and error live here.
@@ -43,8 +43,8 @@ pub enum InferenceEvidence {
     SafeBoundaryTable { version: u16 },
 }
 
-/// [`super::compile_project_with`]'s successful result: the compiled `Grammar`, the substrate
-/// inference report, and the same measurement [`super::compile_project_measured`] returns (`inventory`,
+/// [`super::compile_project`]'s successful result: the compiled `Grammar`, the substrate
+/// inference report, and the conversion-loss measurement (`inventory`,
 /// not merged with the import stage's own inventory). `issues` is every conversion issue collected
 /// across the import and compile stages -- import-stage issues, every owner's own recorder issue,
 /// and substrate issues; `inventory.issues` carries the recorder's own subset again, unmerged with
@@ -95,7 +95,7 @@ pub struct CompiledAllomorphOrder {
     pub compiled_order: Option<u32>,
 }
 
-/// Returned by [`super::compile_project_with`] under `Refuse` when any collected issue is fatal:
+/// Returned by [`super::compile_project`] under `Refuse` when any collected issue is fatal:
 /// an imported fatal issue, or `source_inventory_status == Unknown` (via
 /// `SOURCE_PROVENANCE_UNKNOWN`).
 #[derive(Debug, thiserror::Error)]

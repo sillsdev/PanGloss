@@ -1,5 +1,6 @@
 //! `<HC><AffixRules>` maxApps loads into an affix rule's `multipleApplication` (C# `AffixProcessRule.MaxApplicationCount`, default 1).
 
+use pg_grammar::compile::test_support::compile_grammar;
 use pg_snapshot::lexicon::{Allomorph, EqualMsas, LexEntry, Lexicon, Msa, Sense};
 use pg_snapshot::morphology::{
     AffixRuleMaxApplications, AffixSlot, AffixTemplate, MorphType, Morphology, PartOfSpeech,
@@ -138,11 +139,7 @@ fn snapshot(counts: &[(&str, u32)]) -> Snapshot {
 }
 
 fn parse_count(counts: &[(&str, u32)], word: &str) -> usize {
-    let grammar = std::sync::Arc::new(
-        pg_grammar::compile_project(&snapshot(counts))
-            .expect("must compile")
-            .0,
-    );
+    let grammar = std::sync::Arc::new(compile_grammar(&snapshot(counts)).expect("must compile").0);
     pg_parse::Morpher::new(grammar.clone(), usize::MAX)
         .parse_word(word)
         .structured
@@ -180,11 +177,7 @@ fn a_count_applies_only_to_its_own_msa() {
 }
 
 fn parse_snapshot(snapshot: &Snapshot, word: &str) -> usize {
-    let grammar = std::sync::Arc::new(
-        pg_grammar::compile_project(snapshot)
-            .expect("must compile")
-            .0,
-    );
+    let grammar = std::sync::Arc::new(compile_grammar(snapshot).expect("must compile").0);
     pg_parse::Morpher::new(grammar.clone(), usize::MAX)
         .parse_word(word)
         .structured
@@ -271,7 +264,7 @@ fn a_template_slot_rule_is_visited_once_whatever_its_count() {
 #[test]
 fn a_count_above_ten_is_clamped_to_ten() {
     let max_of = |count: u32| {
-        pg_grammar::compile_project(&snapshot(&[("msa-caus", count)]))
+        compile_grammar(&snapshot(&[("msa-caus", count)]))
             .expect("must compile")
             .0
             .mrules
@@ -368,8 +361,8 @@ mod duplicate_skip_never_refuses {
     #[test]
     fn a_class_is_dropped_whole_and_rules_naming_skipped_copies_lose_only_the_node() {
         let snapshot = with_duplicates();
-        let (grammar, warnings) = pg_grammar::compile_project(&snapshot)
-            .expect("a duplicate-caused loss must not refuse the load");
+        let (grammar, warnings) =
+            compile_grammar(&snapshot).expect("a duplicate-caused loss must not refuse the load");
         let codes: Vec<&str> = warnings.iter().map(|w| w.code.as_str()).collect();
         for code in [
             "grammar.phoneme.nfd-collision",
@@ -418,6 +411,6 @@ mod duplicate_skip_never_refuses {
                 phoneme: "ph-never-existed".to_string(),
             },
         ));
-        pg_grammar::compile_project(&s).expect("ADR 0018: an undefined reference drops its node");
+        compile_grammar(&s).expect("ADR 0018: an undefined reference drops its node");
     }
 }

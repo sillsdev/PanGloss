@@ -1,3 +1,4 @@
+use pg_grammar::compile::test_support::compile_grammar;
 use pg_snapshot::lexicon::{LexEntry, Msa};
 use pg_snapshot::morphology::{CompoundOutcome, CompoundRule, MorphType};
 use pg_stats::{
@@ -79,7 +80,7 @@ fn write_exported_stats_run_mode(compact: bool) -> ExportedStatsRun {
     let output = temp.path().join("facts.sqlite");
     let cache_path = temp.path().join("stats.sqlite");
     let manifest_path = temp.path().join("stats.json");
-    let (grammar, _) = pg_grammar::compile_project(&snapshot).unwrap();
+    let (grammar, _) = compile_grammar(&snapshot).unwrap();
     let work_cap = "20000000".parse::<WorkCap>().unwrap();
     let options = serde_json::json!({
         "engine": "hc",

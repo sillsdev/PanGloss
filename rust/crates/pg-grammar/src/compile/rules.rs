@@ -10,7 +10,8 @@ use crate::model::{
 };
 use crate::GrammarError;
 
-use super::{roles, Ctx};
+use super::ctx::Ctx;
+use super::roles;
 
 /// Greek-letter alpha-variable names, in assignment order (`HCLoader.VariableNames`).
 const VAR_NAMES: [&str; 24] = [

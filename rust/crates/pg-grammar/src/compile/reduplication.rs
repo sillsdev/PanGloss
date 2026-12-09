@@ -3,8 +3,8 @@
 use crate::model::{OutputAction, PartRef, Pattern, PatternNode, SimpleContext};
 
 use super::affixes::{insert_segments, Shape};
+use super::ctx::Ctx;
 use super::environment;
-use super::Ctx;
 
 /// What a bracket-pattern form builds: LHS patterns, RHS actions, and the warnings C# logs without dropping the allomorph (`UnmatchedReduplicationIndexedClass`).
 pub(super) type Built = (Vec<Pattern>, Vec<OutputAction>, Vec<String>);

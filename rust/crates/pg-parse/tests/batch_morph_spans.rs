@@ -1,5 +1,7 @@
 //! `ParseOptions::morph_spans` through `parse_word_run`: each parse reading's per-morph surface spans, on conformance fixtures and against `generate`'s.
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use std::collections::HashSet;
 
 use pg_conformance_fixtures::require_fixture;
@@ -385,7 +387,7 @@ fn a_fieldworks_circumfix_gives_each_half_its_own_run() {
     let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/data/adhoc-prohibition-circumfix-pairings/project.fwdata");
     let (snapshot, _report) = pg_fwdata::import_file(&project).unwrap();
-    let (g, _warnings) = pg_grammar::compile_project(&snapshot).unwrap();
+    let (g, _warnings) = compile_grammar(&snapshot).unwrap();
     let g = std::sync::Arc::new(g);
     let morpher = Morpher::new(g.clone(), usize::MAX);
     let opts = ParseOptions::default().with_morph_spans(true);

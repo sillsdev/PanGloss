@@ -8,6 +8,8 @@
 
 //! Usage: `pg.ps1 -Mode run -Example lab -- filter_ceiling_census <grammar> [--words N] [--word-timeout-ms M]`.
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -89,13 +91,13 @@ fn load_grammar(relative: &str) -> Grammar {
             let json = std::fs::read_to_string(&path).expect("read grammar snapshot");
             let snapshot =
                 pg_snapshot::Snapshot::from_json(&json).expect("parse the grammar snapshot");
-            pg_grammar::compile_project(&snapshot)
+            compile_grammar(&snapshot)
                 .map(|(g, _)| g)
                 .unwrap_or_else(|e| panic!("compile {display}: {e:?}"))
         }
         "fwdata" => {
             let (snapshot, _) = pg_fwdata::import_file(&path).expect("import fwdata");
-            pg_grammar::compile_project(&snapshot)
+            compile_grammar(&snapshot)
                 .map(|(g, _)| g)
                 .unwrap_or_else(|e| panic!("compile {display}: {e:?}"))
         }

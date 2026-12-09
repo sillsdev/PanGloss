@@ -1,6 +1,8 @@
 //! `compile` (snapshot) and `load` (HC XML) build the same `Grammar`, checked on every project both can read.
 #![allow(clippy::print_stderr)]
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -85,8 +87,8 @@ fn pairs() -> Vec<Pair> {
 fn disagreements(pair: &Pair) -> Vec<String> {
     let (snapshot, _) = pg_fwdata::import_file(&pair.fwdata)
         .unwrap_or_else(|e| panic!("{}: import: {e}", pair.label));
-    let (mut compiled, _) = pg_grammar::compile_project(&snapshot)
-        .unwrap_or_else(|e| panic!("{}: compile: {e}", pair.label));
+    let (mut compiled, _) =
+        compile_grammar(&snapshot).unwrap_or_else(|e| panic!("{}: compile: {e}", pair.label));
     let words = pair.fixture.load_words_yaml();
     words.morpher.apply_to(&mut compiled);
     let loaded = pair.fixture.load_grammar();
@@ -289,7 +291,7 @@ fn lane_parses_under_old_and_shared_compile_flags() {
     .unwrap();
     for (lane, fwdata) in lane_fwdata() {
         let (snapshot, _) = pg_fwdata::import_file(&fwdata).unwrap();
-        let (compiled, _) = pg_grammar::compile_project(&snapshot).unwrap();
+        let (compiled, _) = compile_grammar(&snapshot).unwrap();
         let mut compiled = Arc::new(compiled);
         let exact = rewrite_flags(&compiled);
         let old = old_compile_flags(&compiled);

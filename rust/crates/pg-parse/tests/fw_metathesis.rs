@@ -1,5 +1,7 @@
 //! A FieldWorks `PhMetathesisRule` is imported and run as HCLoader loads it (data/fw-metathesis/README.md).
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use pg_parse::{Morpher, ParseOptions};
 
 const PROJECT: &str = include_str!("data/fw-metathesis/project.fwdata");
@@ -30,7 +32,7 @@ fn imported_metathesis_rule_matches_hc_dll_on_the_same_project() {
         "a well-formed metathesis rule imports without warnings: {:?}",
         report.warnings
     );
-    let (grammar, warnings) = pg_grammar::compile_project(&snapshot).unwrap();
+    let (grammar, warnings) = compile_grammar(&snapshot).unwrap();
     let grammar = std::sync::Arc::new(grammar);
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     assert_eq!(

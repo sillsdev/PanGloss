@@ -42,7 +42,7 @@ same table (steps 3-4 in `compact_mrules`).
 ## Morpheme co-occurrence rules
 
 Separately, `MorphemeCoOccurrenceRuleDef`s live on `Grammar::morphemes[i].co_occurrence`
-(`strata_assign_co_occurrence` in `compile/mod.rs` populates them from the snapshot's
+(`resolve_co_occurrence` in `compile/co_occurrence.rs` populates them from the snapshot's
 `MoMorphAdhocProhib` ad-hoc rules, keyed by MSA guid via `acc.msa_guid_index`) — entirely
 independent of the `mrules`/`allomorph_owners` cascade above. `Grammar::morphemes` is never
 compacted (nothing else needs `MorphemeId` to stay dense — the gate's own multiset comparisons

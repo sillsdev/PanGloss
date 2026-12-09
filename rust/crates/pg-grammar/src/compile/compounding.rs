@@ -10,8 +10,10 @@ use crate::model::{
 };
 use crate::GrammarError;
 
+use super::acc::Acc;
+use super::ctx::Ctx;
 use super::inventory::LineageTarget;
-use super::{environment, roles, Acc, Ctx};
+use super::{environment, roles};
 
 pub(crate) fn build(
     snapshot: &Snapshot,

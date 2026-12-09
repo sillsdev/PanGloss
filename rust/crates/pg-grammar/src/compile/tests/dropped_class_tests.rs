@@ -55,8 +55,7 @@ fn rewrite_rule_over_class(guid: &str, class_guid: &str) -> PhonologicalRule {
 #[test]
 fn a_natural_class_with_a_skipped_phoneme_is_dropped_whole() {
     let snapshot = snapshot_with_class_over_a_skipped_phoneme();
-    let output = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("a dropped class never fails the load");
+    let output = compile_output(&snapshot).expect("a dropped class never fails the load");
     let ids: Vec<&str> = output
         .grammar
         .natural_classes
@@ -78,8 +77,8 @@ fn a_rule_naming_a_dropped_class_keeps_its_other_nodes_and_loses_only_that_node(
         .phonology
         .rules
         .push(rewrite_rule_over_class("prule-over-intact", "nc-intact"));
-    let output = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("a node lost to a dropped class never refuses the load");
+    let output =
+        compile_output(&snapshot).expect("a node lost to a dropped class never refuses the load");
     assert!(output.grammar.skipped_prules.is_empty());
     assert_eq!(output.grammar.prules.len(), 2);
     let crate::model::PhonRuleDef::Rewrite(rule) = &output.grammar.prules[0] else {
@@ -97,7 +96,7 @@ fn every_drop_gets_exactly_one_structured_warning() {
         "prule-over-dropped",
         "nc-with-skipped",
     ));
-    let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let output = compile_output(&snapshot).unwrap();
     let count = |code: pg_snapshot::ImportWarningCode, guid: &str| {
         output
             .warnings
@@ -159,7 +158,7 @@ fn rewrite_node_drops_follow_sequence_iteration_and_boundary_rules() {
     rule.right_hand_sides[0].right_context = Some(PhonContext::Boundary {
         marker: "bd-plus-duplicate".to_string(),
     });
-    let output = compile_project_with(&snapshot, CompileOptions::default()).unwrap();
+    let output = compile_output(&snapshot).unwrap();
     let crate::model::PhonRuleDef::Rewrite(rule) = &output.grammar.prules[0] else {
         panic!("rewrite rule expected");
     };
@@ -205,8 +204,8 @@ fn a_metathesis_rule_losing_a_switch_node_is_dropped_whole() {
             right_switch_index: 1,
         },
     ));
-    let output = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("a rule lost to a dropped class never refuses the load");
+    let output =
+        compile_output(&snapshot).expect("a rule lost to a dropped class never refuses the load");
     assert!(output.grammar.prules.is_empty());
     assert_eq!(output.grammar.skipped_prules[0].guid, "prule-meta");
     assert!(output.warnings.iter().any(|w| {
@@ -251,8 +250,7 @@ fn an_environment_naming_a_dropped_class_is_dropped_whole() {
             representation: "/ _ [WithSkipped]".into(),
         });
     snapshot.lexicon.entries[1].allomorphs[0].environments = vec!["env-dropped".into()];
-    let out = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("a dropped environment never refuses the load");
+    let out = compile_output(&snapshot).expect("a dropped environment never refuses the load");
     assert!(out
         .issues
         .iter()
@@ -280,8 +278,7 @@ fn an_affix_process_input_naming_a_dropped_class_drops_the_allomorph() {
             RuleMapping::CopyFromInput { part: 2 },
         ],
     });
-    let out = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("a dropped allomorph never refuses the load");
+    let out = compile_output(&snapshot).expect("a dropped allomorph never refuses the load");
     assert!(
         out.issues
             .iter()
@@ -304,8 +301,7 @@ fn an_affix_process_output_naming_a_dropped_class_drops_the_allomorph() {
             },
         ],
     });
-    let out = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("a dropped allomorph never refuses the load");
+    let out = compile_output(&snapshot).expect("a dropped allomorph never refuses the load");
     assert!(out
         .issues
         .iter()
@@ -353,8 +349,8 @@ fn a_rule_naming_a_phoneme_with_no_representation_loses_only_that_node() {
             },
         ],
     }];
-    let output = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("a phoneme with no representation never refuses the load");
+    let output =
+        compile_output(&snapshot).expect("a phoneme with no representation never refuses the load");
     assert_eq!(output.grammar.prules.len(), 2);
     let crate::model::PhonRuleDef::Rewrite(rule) = &output.grammar.prules[1] else {
         panic!("rewrite rule expected");

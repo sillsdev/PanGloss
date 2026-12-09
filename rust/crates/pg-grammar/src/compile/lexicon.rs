@@ -14,8 +14,13 @@ use crate::model::{
 };
 use crate::GrammarError;
 
+use super::acc::Acc;
+use super::ctx::Ctx;
 use super::gates::{AllomorphGateEffect, AllomorphGateKind, AllomorphGateOutcome};
-use super::{affixes, roles, Acc, Ctx};
+use super::snapshot_text::{
+    best_ws, default_ws_form, entry_headword, format_form, source_form_text,
+};
+use super::{affixes, roles};
 
 /// Whether `entry` has no senses of its own, so its `EntryRef::Variant`s get walked for a main-entry link.
 pub(crate) fn entry_yields_variant_refs(entry: &LexEntry) -> bool {
@@ -34,10 +39,10 @@ pub(crate) fn collect_text_uses(snapshot: &Snapshot, recorder: &mut SelectionRec
             if !is_lex_entry_form(allo, false) && !is_lex_entry_form(allo, true) {
                 continue;
             }
-            let Some(form) = super::default_ws_form(&allo.forms, default_ws) else {
+            let Some(form) = default_ws_form(&allo.forms, default_ws) else {
                 continue;
             };
-            let form = super::format_form(form);
+            let form = format_form(form);
             super::environment::collect_text_uses(snapshot, &allo.environments, recorder);
             if super::reduplication::is_bracket_form(&form) {
                 continue;
@@ -317,7 +322,7 @@ fn has_valid_rule_form(
         if let Some(process) = &allo.process {
             return process.input.len() > 1 || process.output.len() > 1;
         }
-        let has_text = super::default_ws_form(&allo.forms, ctx.default_vernacular_ws.as_deref())
+        let has_text = default_ws_form(&allo.forms, ctx.default_vernacular_ws.as_deref())
             .is_some_and(|form| form.chars().any(|c| c != '\u{25CC}'));
         !allo.is_abstract
             && has_text
@@ -358,7 +363,7 @@ fn sense_gloss<'a>(entry: &'a LexEntry, msa: &str, ctx: &Ctx) -> Option<&'a str>
         .senses
         .iter()
         .find(|s| s.msa.as_deref() == Some(msa))
-        .and_then(|s| super::best_ws(&s.gloss, ctx.default_analysis_ws.as_deref()))
+        .and_then(|s| best_ws(&s.gloss, ctx.default_analysis_ws.as_deref()))
 }
 
 /// Whether an allomorph is a valid "lex entry form" for the given stratum bucket: non-abstract, non-empty, and stem-typed or clitic-typed matching the caller's bucket.
@@ -553,10 +558,7 @@ fn build_stem_entry(
                     ));
                 acc.allomorph_sources.push(crate::model::AllomorphSource {
                     form_guids: vec![Some(allo.guid.clone())],
-                    form_texts: vec![super::source_form_text(
-                        allo,
-                        ctx.default_vernacular_ws.as_deref(),
-                    )],
+                    form_texts: vec![source_form_text(allo, ctx.default_vernacular_ws.as_deref())],
                     omitted: false,
                     placement: crate::model::SourceMorphPlacement::Append,
                 });
@@ -581,7 +583,7 @@ fn build_stem_entry(
         }
     }
     if allomorphs.is_empty() {
-        let entry_name = super::entry_headword(entry, ctx.default_vernacular_ws.as_deref())
+        let entry_name = entry_headword(entry, ctx.default_vernacular_ws.as_deref())
             .unwrap_or("unnamed lexical entry");
         ctx.reject_with_source(
             msa_key,
@@ -653,9 +655,8 @@ fn build_root_allomorph(allo: &Allomorph, ctx: &Ctx) -> Result<RootAllomorphDef,
 
 /// Uses the pattern-aware segmenter since a root form may carry a lexical lookup pattern (`[C]`-style underspecified segments).
 fn build_root_allomorph_shape(allo: &Allomorph, ctx: &Ctx) -> Result<RootAllomorphDef, String> {
-    let form =
-        super::default_ws_form(&allo.forms, ctx.default_vernacular_ws.as_deref()).unwrap_or("");
-    let form = super::format_form(form);
+    let form = default_ws_form(&allo.forms, ctx.default_vernacular_ws.as_deref()).unwrap_or("");
+    let form = format_form(form);
     let shape = crate::segment::segment_with_patterns(ctx.table, natural_class_defs(ctx), &form)
         .map_err(|e| e.to_string())?;
     if shape
@@ -988,10 +989,7 @@ fn build_variant_stem_entry(
                     ));
                 acc.allomorph_sources.push(crate::model::AllomorphSource {
                     form_guids: vec![Some(allo.guid.clone())],
-                    form_texts: vec![super::source_form_text(
-                        allo,
-                        ctx.default_vernacular_ws.as_deref(),
-                    )],
+                    form_texts: vec![source_form_text(allo, ctx.default_vernacular_ws.as_deref())],
                     omitted: false,
                     placement: crate::model::SourceMorphPlacement::Append,
                 });
@@ -1016,9 +1014,8 @@ fn build_variant_stem_entry(
         }
     }
     if allomorphs.is_empty() {
-        let variant_name =
-            super::entry_headword(variant_entry, ctx.default_vernacular_ws.as_deref())
-                .unwrap_or("unnamed variant entry");
+        let variant_name = entry_headword(variant_entry, ctx.default_vernacular_ws.as_deref())
+            .unwrap_or("unnamed variant entry");
         ctx.reject_with_source(
             variant_key,
             ImportWarningCode::MsaNoAllomorphs,

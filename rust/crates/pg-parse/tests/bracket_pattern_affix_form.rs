@@ -1,5 +1,7 @@
 //! Issue 148: affix forms written as reduplication bracket patterns (`[C^1][V^1]`) load as process allomorphs, as C# HermitCrab loads them (synthetic). The same words, accepted and rejected, are pinned for the HC-XML grammar by `conformance-staging/edge-cases/bracket-pattern-reduplication-affix`, whose accept set was replayed on hc.dll.
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use pg_parse::Morpher;
 use pg_snapshot::lexicon::{Allomorph, LexEntry, Lexicon, Msa, Sense};
 use pg_snapshot::morphology::{MorphType, Morphology, PartOfSpeech};
@@ -168,7 +170,7 @@ fn snapshot() -> Snapshot {
 
 #[test]
 fn bracket_pattern_affix_forms_load_and_copy_the_matched_segments() {
-    let (grammar, warnings) = pg_grammar::compile_project(&snapshot()).expect("fixture compiles");
+    let (grammar, warnings) = compile_grammar(&snapshot()).expect("fixture compiles");
     let grammar = std::sync::Arc::new(grammar);
     assert!(
         !warnings

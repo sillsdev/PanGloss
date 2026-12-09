@@ -2,6 +2,8 @@
 //! Oracle conformance gate: imports a real FieldWorks project through the new pipeline, loads the committed HC-XML oracle through the legacy one, and compares `Morpher` behavior across both.
 //! Why behavioral (not ID) comparison, self-skipping, why every test is `#[ignore]`d, the hang investigation, and verified Sena oracle drift: docs/research/pg-cli-fwdata-conformance-gate-notes.md.
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -266,13 +268,12 @@ fn grouped_fwdata_adhoc_rules_match_flat_hcloader_semantics() {
         Some(pg_snapshot::AdhocProhibition::Morpheme { others, .. }) if others.is_empty()
     ));
 
-    let (base_grammar, _) = pg_grammar::compile_project(&base_snapshot).expect("baseline compiles");
+    let (base_grammar, _) = compile_grammar(&base_snapshot).expect("baseline compiles");
     let base_grammar = std::sync::Arc::new(base_grammar);
     let (grouped_grammar, _) =
-        pg_grammar::compile_project(&grouped_snapshot).expect("grouped project compiles");
+        compile_grammar(&grouped_snapshot).expect("grouped project compiles");
     let grouped_grammar = std::sync::Arc::new(grouped_grammar);
-    let (flat_grammar, _) =
-        pg_grammar::compile_project(&flat_snapshot).expect("flat project compiles");
+    let (flat_grammar, _) = compile_grammar(&flat_snapshot).expect("flat project compiles");
     let flat_grammar = std::sync::Arc::new(flat_grammar);
     for word in ["k", "xxxxxxxxxxxxk"] {
         let baseline = behavioral_result(
@@ -309,11 +310,11 @@ fn grouped_fwdata_adhoc_rules_match_flat_hcloader_semantics() {
         pg_fwdata::import_file(&disabled_grouped_path).expect("disabled grouped project imports");
     let (disabled_flat_snapshot, _) =
         pg_fwdata::import_file(&disabled_flat_path).expect("disabled flat project imports");
-    let (disabled_grouped_grammar, _) = pg_grammar::compile_project(&disabled_grouped_snapshot)
-        .expect("disabled grouped project compiles");
+    let (disabled_grouped_grammar, _) =
+        compile_grammar(&disabled_grouped_snapshot).expect("disabled grouped project compiles");
     let disabled_grouped_grammar = std::sync::Arc::new(disabled_grouped_grammar);
-    let (disabled_flat_grammar, _) = pg_grammar::compile_project(&disabled_flat_snapshot)
-        .expect("disabled flat project compiles");
+    let (disabled_flat_grammar, _) =
+        compile_grammar(&disabled_flat_snapshot).expect("disabled flat project compiles");
     let disabled_flat_grammar = std::sync::Arc::new(disabled_flat_grammar);
     let disabled_grouped = behavioral_result(
         &disabled_grouped_grammar,
@@ -531,7 +532,7 @@ fn import_and_compile(
         pg_fwdata::import_file(fwdata_path).expect("import must succeed, not hard-error");
     let validate_warnings = snapshot.validate();
     let (grammar, compile_warnings) =
-        pg_grammar::compile_project(&snapshot).expect("compile_project must succeed");
+        compile_grammar(&snapshot).expect("compile_project must succeed");
 
     // Keep this legacy conformance map prose-only; production callers carry the typed warnings.
     let mut warnings = HashMap::new();

@@ -1,5 +1,6 @@
 //! End-to-end pin for retired divergence 039 (docs/divergences/README.md, Retired entries): all four cross-product cells of a conditioned-halves circumfix must parse (HCLoader.cs:1273-1332).
 
+use pg_grammar::compile::test_support::compile_grammar;
 use pg_snapshot::lexicon::{Allomorph, LexEntry, Lexicon, Msa};
 use pg_snapshot::morphology::{MorphType, Morphology, PartOfSpeech};
 use pg_snapshot::phonology::{BoundaryMarker, Environment, NaturalClass, Phoneme, Phonology};
@@ -214,7 +215,7 @@ fn circumfix_rule_allomorph_count(grammar: &Grammar) -> usize {
 #[test]
 fn circumfix_cross_product_with_conditioned_halves_parses_all_four_cells() {
     let snapshot = snapshot();
-    let (grammar, warnings) = pg_grammar::compile_project(&snapshot).expect("must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     assert!(
         !warnings.iter().any(|w| w.contains("circumfix")),
         "unexpected circumfix warnings: {warnings:?}"

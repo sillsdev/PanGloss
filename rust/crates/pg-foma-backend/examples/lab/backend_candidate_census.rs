@@ -1,5 +1,7 @@
 //! For each grammar named on the command line, reports the seeded backend families offered and how many distinct candidate plans they materialize (content-addressed plan roots, so semantics-preserving rewrites count once), using only `enumerate_default` + `Registry::seeded` + `backend_space::characterize` — no foma compile, word list, or runtime evaluation.
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -21,14 +23,14 @@ fn load(path: &str) -> Result<Grammar, String> {
             let json = std::fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?;
             let snapshot = pg_snapshot::Snapshot::from_json(&json)
                 .map_err(|e| format!("parse snapshot {path}: {e}"))?;
-            pg_grammar::compile_project(&snapshot)
+            compile_grammar(&snapshot)
                 .map(|(g, _)| g)
                 .map_err(|e| format!("compile {path}: {e:?}"))
         }
         "fwdata" => {
             let (snapshot, _) = pg_fwdata::import_file(Path::new(path))
                 .map_err(|e| format!("import {path}: {e}"))?;
-            pg_grammar::compile_project(&snapshot)
+            compile_grammar(&snapshot)
                 .map(|(g, _)| g)
                 .map_err(|e| format!("compile {path}: {e:?}"))
         }

@@ -115,6 +115,7 @@ use std::time::{Duration, Instant};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
+use pg_grammar::compile::{CompileDetail, CompileOptions};
 use pg_grammar::model::{Grammar, LexEntryId, MRuleId, MorphRuleDef};
 use pg_parse::{
     hc_parse_batch,
@@ -620,22 +621,21 @@ fn load_grammar_unrecorded(
                 ),
             };
             let t_compile = Instant::now();
-            let output = if capture
+            let detail = if capture
                 .as_ref()
                 .is_some_and(|capture| capture.capture_diagnostic_slots)
             {
-                pg_grammar::compile_project_with_options_and_import_warnings(
-                    &snapshot,
-                    Default::default(),
-                    std::iter::empty(),
-                )
+                CompileDetail::Full
             } else {
-                pg_grammar::compile_project_grammar_only_with_import_warnings(
-                    &snapshot,
-                    Default::default(),
-                    std::iter::empty(),
-                )
-            }
+                CompileDetail::GrammarOnly
+            };
+            let output = pg_grammar::compile_project(
+                &snapshot,
+                &CompileOptions {
+                    detail,
+                    ..Default::default()
+                },
+            )
             .map_err(|error| {
                 compile_failure::GrammarLoadError::Compile(Box::new(
                     compile_failure::CompileFailure::new(path, error, Some(&snapshot)),
@@ -723,22 +723,22 @@ fn load_grammar_unrecorded(
             let mut import_warnings = report.warnings;
             import_warnings.extend(snapshot.validate());
             let t_compile = Instant::now();
-            let compiled = if capture
+            let detail = if capture
                 .as_ref()
                 .is_some_and(|capture| capture.reuse_compile || capture.capture_diagnostic_slots)
             {
-                pg_grammar::compile_project_with_options_and_import_warnings(
-                    &snapshot,
-                    Default::default(),
-                    import_warnings,
-                )
+                CompileDetail::Full
             } else {
-                pg_grammar::compile_project_grammar_only_with_import_warnings(
-                    &snapshot,
-                    Default::default(),
-                    import_warnings,
-                )
+                CompileDetail::GrammarOnly
             };
+            let compiled = pg_grammar::compile_project(
+                &snapshot,
+                &CompileOptions {
+                    detail,
+                    import_warnings,
+                    ..Default::default()
+                },
+            );
             let output = compiled.map_err(|error| {
                 compile_failure::GrammarLoadError::Compile(Box::new(
                     compile_failure::CompileFailure::new(path, error, Some(&snapshot)),

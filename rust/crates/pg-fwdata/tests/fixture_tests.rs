@@ -1,5 +1,7 @@
 //! Unit tests over the hand-written synthetic fixture `tests/data/fixture.fwdata`, covering the full extraction surface plus dangling-reference and unknown-morph-type warnings.
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use std::path::{Path, PathBuf};
 
 use pg_snapshot::{
@@ -262,7 +264,7 @@ fn assert_negated_value_refused(path: &Path, spec_suffix: &str, structure_guid: 
         .import_load_decisions
         .iter()
         .any(|d| d.subject == key && d.disposition == LoadDisposition::Rejected));
-    let err = pg_grammar::compile_project(&snapshot).expect_err("compile_project must refuse");
+    let err = compile_grammar(&snapshot).expect_err("compile_project must refuse");
     assert!(
         err.issues()
             .iter()
@@ -582,7 +584,7 @@ fn dangling_environment_reference_does_not_crash_import() {
 #[test]
 fn compile_project_refuses_this_fixture_over_the_dangling_environment_reference() {
     let (snap, _) = pg_fwdata::import_file(&fixture_path()).unwrap();
-    let err = pg_grammar::compile_project(&snap).expect_err(
+    let err = compile_grammar(&snap).expect_err(
         "this fixture's dangling PhEnvironment reference is a fatal import issue; \
          compile_project must refuse it under the default SemanticLossPolicy::Refuse",
     );
@@ -2217,7 +2219,12 @@ fn imported_equal_msas_merge_into_the_sense_bearing_one() {
         ]
     );
     assert!(snapshot.morphology.parser_parameters.merge_msas);
-    let (grammar, _, _) = pg_grammar::compile_project_measured(&snapshot).expect("compiles");
+    let grammar = pg_grammar::compile_project(
+        &snapshot,
+        &pg_grammar::compile::CompileOptions::measure_only(),
+    )
+    .expect("compiles")
+    .grammar;
     assert_eq!(
         grammar.representative_msa("00000000-0000-0000-0000-0000000000e4"),
         "00000000-0000-0000-0000-000000000042",

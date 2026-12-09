@@ -1,5 +1,7 @@
 //! A literal segment in an allomorph environment or a rewrite-rule environment keeps its identity whatever the char-def count, featured or featureless (synthetic).
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use pg_parse::Morpher;
 use pg_snapshot::lexicon::{Allomorph, LexEntry, Lexicon, Msa, Sense};
 use pg_snapshot::morphology::{AffixSlot, AffixTemplate, MorphType, Morphology, PartOfSpeech};
@@ -310,12 +312,10 @@ fn compile(
     featured: bool,
     target: Option<usize>,
 ) -> (pg_grammar::model::Grammar, usize) {
-    let (base, _) =
-        pg_grammar::compile_project(&snapshot(scenario, featured, 0)).expect("compiles");
+    let (base, _) = compile_grammar(&snapshot(scenario, featured, 0)).expect("compiles");
     let base_len = base.char_tables[0].len();
     let extra = target.map_or(0, |t| t.checked_sub(base_len).expect("target above base"));
-    let (grammar, _) =
-        pg_grammar::compile_project(&snapshot(scenario, featured, extra)).expect("compiles");
+    let (grammar, _) = compile_grammar(&snapshot(scenario, featured, extra)).expect("compiles");
     // The filler stem adds exactly its own letters, so a request for `target` defs must land on it.
     let len = grammar.char_tables[0].len();
     if let Some(t) = target {

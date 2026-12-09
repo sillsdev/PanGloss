@@ -51,7 +51,7 @@ Alongside the legacy HermitCrab-XML-export path, PanGloss can ingest a FieldWork
   references, unrecognized morph types, and stale ad-hoc rules become `ImportReport` warnings,
   never a hard error or a panic (a real motivating case: FieldWorks' own C# HC exporter crashes on
   a stale `MoMorphAdhocProhib` that this importer just logs and skips).
-- `pg_grammar::compile_project(&Snapshot) -> Result<(Grammar, Vec<String>), GrammarError>` compiles
+- `pg_grammar::compile_project(&Snapshot, &CompileOptions) -> Result<CompileOutput, GrammarError>` compiles
   a snapshot into the same `Grammar` the legacy XML loader (`pg_grammar::load`) produces — a Rust
   port of FieldWorks' `HCLoader.cs` (LCM → HermitCrab semantics), sibling to `load.rs` and reusing
   its char-def/feature-system/segment machinery.

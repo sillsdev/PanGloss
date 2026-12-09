@@ -160,7 +160,7 @@ immutable SQLite contract is in [Grammar facts format](grammar-facts-format.md);
 From Rust, the FST path is `pg_foma::composite::FomaAnalyzer`:
 
 ```rust
-let grammar = pg_grammar::load(&xml)?;                  // or compile_project(&snapshot)
+let grammar = pg_grammar::load(&xml)?;                  // or compile_project(&snapshot, &options).map(|o| o.grammar)
 let mut analyzer = pg_foma::composite::compile_analyzer(&grammar)?;
 let outcome = analyzer.analyze_word("kufuna");          // propose + confirm
 let outcomes = analyzer.analyze_words(&words);          // parallel confirm across words

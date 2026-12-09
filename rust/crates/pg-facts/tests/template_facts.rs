@@ -1,3 +1,4 @@
+use pg_grammar::compile::test_support::compile_grammar;
 use pg_snapshot::lexicon::Msa;
 use pg_snapshot::morphology::{AffixSlot, AffixTemplate, MorphType};
 use pg_snapshot::Snapshot;
@@ -21,7 +22,7 @@ const ALLO_ROOT_ABSTRACT: &str = "00000000-0000-0000-0000-000000000034";
 const ALLO_ROOT_EMPTY: &str = "00000000-0000-0000-0000-000000000035";
 
 fn t2_parse_signatures(snapshot: &Snapshot) -> BTreeMap<String, String> {
-    let (grammar, _) = pg_grammar::compile_project(snapshot).expect("T2 snapshot compiles");
+    let (grammar, _) = compile_grammar(snapshot).expect("T2 snapshot compiles");
     let morpher = pg_parse::Morpher::new(std::sync::Arc::new(grammar), usize::MAX);
     [
         "kuma",

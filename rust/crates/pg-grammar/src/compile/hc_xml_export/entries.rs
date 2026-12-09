@@ -6,7 +6,7 @@ use pg_snapshot::*;
 
 use super::text::*;
 use super::Exporter;
-use crate::compile::{best_ws, format_form, ws_forms};
+use crate::compile::snapshot_text::{best_ws, format_form, ws_forms};
 use crate::nfd::nfd;
 
 impl<'a> Exporter<'a> {

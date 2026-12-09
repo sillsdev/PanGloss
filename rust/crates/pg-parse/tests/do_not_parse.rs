@@ -1,5 +1,7 @@
 //! FieldWorks ignores DoNotUseForParsing (#154): flagged entries import and parse like unflagged ones.
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use pg_parse::{Morpher, ParseOptions};
 
 const PROJECT: &str = include_str!("data/merge-msas/project.fwdata");
@@ -69,7 +71,7 @@ fn observe(flag: Option<bool>) -> (usize, usize, Vec<usize>) {
         .iter()
         .filter(|d| d.reason_code.as_str() == "doNotUseForParsing")
         .count();
-    let (grammar, warnings) = pg_grammar::compile_project(&snapshot).unwrap();
+    let (grammar, warnings) = compile_grammar(&snapshot).unwrap();
     let grammar = std::sync::Arc::new(grammar);
     assert!(!format!("{warnings:?}").contains("does not resolve to an entry or sense"));
     let morpher = Morpher::new(grammar.clone(), usize::MAX);

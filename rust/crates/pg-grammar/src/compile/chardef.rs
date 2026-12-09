@@ -13,7 +13,8 @@ use crate::featsys::PhonFeatureSystem;
 use crate::nfd::nfd;
 use crate::GrammarError;
 
-use super::{default_ws_forms, inventory, ws_forms};
+use super::inventory;
+use super::snapshot_text::{default_ws_forms, ws_forms};
 
 pub(crate) struct CharDefBuild {
     pub table: CharDefTable,

@@ -1,6 +1,23 @@
 //! Shared `Grammar` comparison for this crate's own unit tests and its integration test targets --
 //! feature-gated (see this crate's `Cargo.toml`) so no production build carries comparison-only code.
 
+use pg_snapshot::{Snapshot, Warning};
+
+use super::{compile_project, CompileOptions, CompileOutput};
+use crate::model::Grammar;
+use crate::GrammarError;
+
+/// Compiles under the default options and returns the grammar and its warnings.
+pub fn compile_grammar(snapshot: &Snapshot) -> Result<(Grammar, Vec<Warning>), GrammarError> {
+    let output = compile_output(snapshot)?;
+    Ok((output.grammar, output.warnings))
+}
+
+/// Compiles under the default options and returns the full report.
+pub fn compile_output(snapshot: &Snapshot) -> Result<CompileOutput, GrammarError> {
+    compile_project(snapshot, &CompileOptions::default())
+}
+
 /// Field-for-field `Grammar` equality; `phon_features`/`char_tables`/`fs_interner` own a private HashMap whose iteration order (not content) can differ between two identical builds, so those three go through deterministic public accessors instead of `Debug`. Destructured exhaustively (no `..`) so a field added to `Grammar` later breaks this build instead of going uncompared.
 pub fn assert_grammars_equal(a: &crate::model::Grammar, b: &crate::model::Grammar) {
     let crate::model::Grammar {

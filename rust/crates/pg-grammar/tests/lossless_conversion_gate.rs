@@ -6,8 +6,9 @@ use pg_snapshot::phonology::{BoundaryMarker, Phoneme, Phonology};
 use pg_snapshot::project::Project;
 use pg_snapshot::{FeatureSystems, MorphType, Snapshot, WsForm};
 
-use pg_grammar::compile::{CompileOptions, SemanticLossPolicy};
-use pg_grammar::compile_project_with;
+use pg_grammar::compile::test_support::compile_output;
+use pg_grammar::compile::CompileOptions;
+use pg_grammar::compile_project;
 
 fn ws(ws: &str, form: &str) -> WsForm {
     WsForm {
@@ -168,7 +169,7 @@ fn dangling_cooccurrence_target_on_an_active_allomorph_refuses() {
             vec!["allo-does-not-exist".to_string()],
         ));
 
-    let err = compile_project_with(&snapshot, CompileOptions::default())
+    let err = compile_output(&snapshot)
         .expect_err("a dropped prohibition on an active allomorph must refuse the compile");
     assert!(err
         .issues()
@@ -189,9 +190,9 @@ fn dangling_cooccurrence_whose_primary_never_resolves_is_ignored_not_refused() {
             vec!["allo-does-not-exist-either".to_string()],
         ));
 
-    let out = compile_project_with(&snapshot, CompileOptions::default())
+    let out = compile_output(&snapshot)
         .expect("an unresolved primary attaches to nothing real, so this must not refuse");
-    // Non-fatal recorder issues live in `inventory.issues`, never the top-level `issues` (that field folds in only the fatal half -- see `compile_project_with`'s own doc).
+    // Non-fatal recorder issues live in `inventory.issues`, never the top-level `issues` (that field folds in only the fatal half -- see `compile_project`'s own doc).
     assert!(out
         .inventory
         .issues
@@ -214,7 +215,7 @@ fn disabled_cooccurrence_rule_with_a_dangling_target_does_not_refuse() {
             adjacency: Adjacency::Anywhere,
         });
 
-    let out = compile_project_with(&snapshot, CompileOptions::default())
+    let out = compile_output(&snapshot)
         .expect("a disabled rule's own dangling reference must never refuse the compile");
     assert!(!out
         .issues
@@ -235,8 +236,7 @@ fn a_representable_cooccurrence_rule_between_two_active_allomorphs_compiles() {
             vec!["allo-b".to_string()],
         ));
 
-    let out = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("a fully-resolved co-occurrence rule must compile");
+    let out = compile_output(&snapshot).expect("a fully-resolved co-occurrence rule must compile");
     assert!(out
         .issues
         .iter()
@@ -258,8 +258,7 @@ fn provisional_letter_keeps_the_stem_and_control_preserves_the_owner_drop() {
     let mut snapshot = two_stem_fixture();
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "kuqa")]; // "q" is not declared anywhere in this fixture's phonology
 
-    let out = compile_project_with(&snapshot, CompileOptions::default())
-        .expect("a provisional letter keeps the stem runnable");
+    let out = compile_output(&snapshot).expect("a provisional letter keeps the stem runnable");
     assert_eq!(out.grammar.entries.len(), 2, "kuqa and sipi both survive");
     let kept = out
         .grammar
@@ -288,13 +287,8 @@ fn provisional_letter_keeps_the_stem_and_control_preserves_the_owner_drop() {
         .all(|issue| { issue.code != pg_snapshot::ImportWarningCode::AllomorphUnsegmentable }));
 
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "ku\u{0001}a")];
-    let out = compile_project_with(
-        &snapshot,
-        CompileOptions {
-            semantic_loss: SemanticLossPolicy::MeasureOnly,
-        },
-    )
-    .expect("measurement exposes the owner's control-character drop");
+    let out = compile_project(&snapshot, &CompileOptions::measure_only())
+        .expect("measurement exposes the owner's control-character drop");
     assert_eq!(
         out.grammar.entries.len(),
         1,
@@ -325,8 +319,7 @@ fn provisional_letter_keeps_the_stem_and_control_preserves_the_owner_drop() {
 #[test]
 fn both_stems_compile_when_nothing_is_unrepresentable() {
     let snapshot = two_stem_fixture();
-    let out =
-        compile_project_with(&snapshot, CompileOptions::default()).expect("fixture must compile");
+    let out = compile_output(&snapshot).expect("fixture must compile");
     assert_eq!(out.grammar.entries.len(), 2);
 }
 
@@ -343,13 +336,8 @@ fn measure_only_still_reports_the_fatal_cooccurrence_issue() {
             vec!["allo-does-not-exist".to_string()],
         ));
 
-    let out = compile_project_with(
-        &snapshot,
-        CompileOptions {
-            semantic_loss: SemanticLossPolicy::MeasureOnly,
-        },
-    )
-    .expect("MeasureOnly never refuses");
+    let out = compile_project(&snapshot, &CompileOptions::measure_only())
+        .expect("MeasureOnly never refuses");
     assert!(out
         .issues
         .iter()

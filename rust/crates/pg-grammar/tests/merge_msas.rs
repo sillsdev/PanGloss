@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use pg_grammar::compile::test_support::{compile_grammar, compile_output};
 use pg_snapshot::lexicon::{
     Allomorph, EntryRef, EqualMsas, LexEntry, Lexicon, Msa, RefType, Sense,
 };
@@ -248,7 +249,7 @@ fn snapshot_with_tap_equality(candidate: &str, lookup: &str) -> Snapshot {
 
 fn compile(merge: bool) -> std::sync::Arc<pg_grammar::model::Grammar> {
     std::sync::Arc::new(
-        pg_grammar::compile_project(&snapshot(merge, true))
+        compile_grammar(&snapshot(merge, true))
             .expect("must compile")
             .0,
     )
@@ -374,7 +375,7 @@ fn the_grammar_maps_every_merged_msa_to_its_representative() {
 fn representative_selection_uses_the_candidate_equals_lookup_direction() {
     // The extracted row means t1.EqualsMsa(t2), so t2 resolves to the earlier, sense-bearing t1.
     let t1_equals_t2 = std::sync::Arc::new(
-        pg_grammar::compile_project(&snapshot_with_tap_equality("t1", "t2"))
+        compile_grammar(&snapshot_with_tap_equality("t1", "t2"))
             .expect("must compile")
             .0,
     );
@@ -383,7 +384,7 @@ fn representative_selection_uses_the_candidate_equals_lookup_direction() {
 
     // Reversing only that one-way fact means t2 is not equal to the candidate t1 when t2 is looked up.
     let t2_equals_t1 = std::sync::Arc::new(
-        pg_grammar::compile_project(&snapshot_with_tap_equality("t2", "t1"))
+        compile_grammar(&snapshot_with_tap_equality("t2", "t1"))
             .expect("must compile")
             .0,
     );
@@ -393,11 +394,7 @@ fn representative_selection_uses_the_candidate_equals_lookup_direction() {
 
 #[test]
 fn a_merged_msa_records_a_merged_load_decision() {
-    let out = pg_grammar::compile_project_with(
-        &snapshot(true, true),
-        pg_grammar::compile::CompileOptions::default(),
-    )
-    .expect("must compile");
+    let out = compile_output(&snapshot(true, true)).expect("must compile");
     let decision = out
         .load_decisions
         .iter()
@@ -412,11 +409,11 @@ fn a_merged_msa_records_a_merged_load_decision() {
 
 #[test]
 fn a_snapshot_without_msa_equality_is_refused_only_when_merging_could_matter() {
-    let err = pg_grammar::compile_project(&snapshot(true, false))
+    let err = compile_grammar(&snapshot(true, false))
         .expect_err("merging is on and the snapshot cannot say which MSAs are equal");
     let message = err.to_string();
     assert!(message.contains("MergeMSAs"), "{message}");
     assert!(message.contains("re-import"), "{message}");
     assert!(message.contains("kat"), "{message}");
-    assert!(pg_grammar::compile_project(&snapshot(false, false)).is_ok());
+    assert!(compile_grammar(&snapshot(false, false)).is_ok());
 }

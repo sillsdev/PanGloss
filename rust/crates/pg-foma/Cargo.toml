@@ -94,6 +94,8 @@ pg-fwdata.workspace = true
 pg-worker-containment.workspace = true
 
 [dev-dependencies]
+# Tests compile fixtures through the shared `compile::test_support` helpers.
+pg-grammar = { workspace = true, features = ["test-support"] }
 # Enables this crate's own `test-support` feature for its test targets without offering it to any
 # other crate. A package dev-depending on itself is cargo's supported way to scope a feature to a
 # crate's own tests; the resolver keeps a dev-only feature out of an ordinary build.

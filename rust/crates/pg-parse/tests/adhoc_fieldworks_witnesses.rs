@@ -1,5 +1,7 @@
 //! Each staged ad hoc prohibition case carries a LibLCM-authored `fieldworks/project.fwdata`; importing it and compiling it must give the analysis counts `words.yaml` records from C# `hc.dll` on the case's `grammar.xml`, because the FieldWorks compile step is where the ad hoc prohibition copies were lost (#99, #100).
 
+use pg_grammar::compile::test_support::{compile_grammar, compile_output};
+
 use pg_conformance_fixtures::require_fixture;
 use pg_parse::{Morpher, ParseOptions};
 
@@ -24,7 +26,7 @@ fn witness_counts_of(case: &str, project: &std::path::Path) -> Vec<(String, usiz
     let fixture = require_fixture("edge-cases", case);
     assert!(project.is_file(), "{case}: missing {}", project.display());
     let (snapshot, _report) = pg_fwdata::import_file(project).unwrap();
-    let (grammar, _warnings) = pg_grammar::compile_project(&snapshot).unwrap();
+    let (grammar, _warnings) = compile_grammar(&snapshot).unwrap();
     let grammar = std::sync::Arc::new(grammar);
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
     fixture
@@ -125,7 +127,7 @@ fn phoneme_with_only_a_non_default_representation_is_dropped_as_hcloader_drops_i
     )
     .unwrap();
     let (snapshot, _report) = pg_fwdata::import_file(&path).unwrap();
-    let out = pg_grammar::compile_project_with(&snapshot, Default::default()).unwrap();
+    let out = compile_output(&snapshot).unwrap();
     let dropped: Vec<_> = out
         .issues
         .iter()
@@ -149,9 +151,7 @@ fn project_without_a_vernacular_writing_system_is_refused() {
     .replace("<Uni>fx</Uni>\n<Uni>fs</Uni>", "");
     std::fs::write(&path, project).unwrap();
     let (snapshot, _report) = pg_fwdata::import_file(&path).unwrap();
-    let error = pg_grammar::compile_project(&snapshot)
-        .map(|_| ())
-        .expect_err("refused");
+    let error = compile_grammar(&snapshot).map(|_| ()).expect_err("refused");
     assert!(
         error.to_string().contains("no vernacular writing system"),
         "{error}"
@@ -216,7 +216,7 @@ fn fieldworks_witness_of_empty_required_template_slot_parses_like_the_oracle() {
     };
 
     let (snapshot, _report) = pg_fwdata::import_file(&project).unwrap();
-    let (grammar, warnings) = pg_grammar::compile_project(&snapshot).unwrap();
+    let (grammar, warnings) = compile_grammar(&snapshot).unwrap();
     let grammar = std::sync::Arc::new(grammar);
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let actual: std::collections::BTreeMap<_, _> = ["amonu", "monu", "monua"]

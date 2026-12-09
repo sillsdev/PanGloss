@@ -25,7 +25,7 @@ fn unsegmentable_allomorph_is_rejected_with_a_structured_warning() {
         );
     }
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "xy\u{0001}z")];
-    let error = compile_project_with(&snapshot, CompileOptions::default())
+    let error = compile_output(&snapshot)
         .expect("an unsegmentable form is dropped and warned, never a refusal (ADR 0018)");
     assert!(error.issues.iter().all(|issue| !issue.fatal));
     assert!(error.issues.iter().any(|issue| issue.code
@@ -67,7 +67,7 @@ fn unsegmentable_warning_names_the_fieldworks_form_and_action() {
     let (mut snapshot, _f) = fixture();
     snapshot.lexicon.entries[0].allomorphs[0].forms = vec![ws("sen", "xyz")];
 
-    let (grammar, warnings) = compile_project(&snapshot).unwrap();
+    let (grammar, warnings) = compile_grammar(&snapshot).unwrap();
     assert_eq!(grammar.entries[0].allomorphs.len(), 1);
     assert!(warnings
         .iter()

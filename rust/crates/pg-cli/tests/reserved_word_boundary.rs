@@ -1,3 +1,4 @@
+use pg_grammar::compile::test_support::compile_grammar;
 use std::path::{Path, PathBuf};
 
 use pg_parse::Morpher;
@@ -240,7 +241,7 @@ fn reserved_word_boundary_record_is_a_word_anchor_and_literal_hash_remains_liter
             Some(PhonContext::NaturalClass { .. })
         ));
 
-        let (grammar, _) = pg_grammar::compile_project(&snapshot).expect("fixture compiles");
+        let (grammar, _) = compile_grammar(&snapshot).expect("fixture compiles");
         let outcome = Morpher::new(std::sync::Arc::new(grammar), usize::MAX).parse_word("ta");
         if literal_hash_context {
             assert!(
@@ -345,7 +346,12 @@ fn insert_phones_without_a_default_vernacular_form_is_rejected_not_borrowed() {
         std::fs::write(&path, text).expect("write variant");
         let (snapshot, report) = pg_fwdata::import_file(&path).expect("imports");
         // The phoneme itself is now dropped as well (HCLoader.cs:2729), which a phonological rule names, so measure rather than refuse.
-        let (grammar, _, _) = pg_grammar::compile_project_measured(&snapshot).expect("compiles");
+        let grammar = pg_grammar::compile_project(
+            &snapshot,
+            &pg_grammar::compile::CompileOptions::measure_only(),
+        )
+        .expect("compiles")
+        .grammar;
         let n = grammar
             .mrules
             .iter()

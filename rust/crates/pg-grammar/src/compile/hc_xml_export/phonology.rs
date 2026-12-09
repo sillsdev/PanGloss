@@ -8,7 +8,7 @@ use pg_snapshot::*;
 use super::text::*;
 use super::Exporter;
 use crate::compile::environment::{split_environment_string, tokenize};
-use crate::compile::ws_forms;
+use crate::compile::snapshot_text::ws_forms;
 use crate::nfd::nfd;
 
 impl<'a> Exporter<'a> {

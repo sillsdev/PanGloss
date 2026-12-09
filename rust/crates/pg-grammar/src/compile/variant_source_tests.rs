@@ -4,8 +4,8 @@ use pg_snapshot::lexicon::{EntryRef, LexEntry, RefType};
 use pg_snapshot::morphology::MorphType;
 use pg_snapshot::Snapshot;
 
+use super::test_support::{compile_grammar, compile_output};
 use super::tests::{compile_recording_ok, fixture, simple_allomorph, ws};
-use super::{compile_project, compile_project_with, CompileOptions};
 use crate::model::{Grammar, StratumId};
 
 fn variant_entry(guid: &str, morph_type: MorphType, form: &str, er: EntryRef) -> LexEntry {
@@ -59,7 +59,7 @@ fn complex_form_ref_on_a_senseless_entry_builds_a_variant_like_hcloader() {
         "kumi",
         complex_ref(&f.stem_entry),
     ));
-    let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     assert_eq!(
         grammar.entries.len(),
@@ -80,8 +80,8 @@ fn complex_form_ref_builds_the_same_grammar_as_an_untyped_variant_ref() {
     ));
     let mut with_variant: Snapshot = with_complex.clone();
     with_variant.lexicon.entries.last_mut().unwrap().entry_refs = vec![variant_ref(&f.stem_entry)];
-    let a = compile_project(&with_complex).expect("complex").0;
-    let b = compile_project(&with_variant).expect("variant").0;
+    let a = compile_grammar(&with_complex).expect("complex").0;
+    let b = compile_grammar(&with_variant).expect("variant").0;
     assert_eq!(a.entries.len(), b.entries.len());
     assert_eq!(a.morphemes.len(), b.morphemes.len());
 }
@@ -102,7 +102,7 @@ fn complex_form_ref_on_an_entry_with_senses_builds_nothing() {
         msa: None,
     });
     snapshot.lexicon.entries.push(entry);
-    let (grammar, _) = compile_project(&snapshot).expect("must compile");
+    let (grammar, _) = compile_grammar(&snapshot).expect("must compile");
     assert_eq!(
         grammar.entries.len(),
         1,
@@ -138,7 +138,7 @@ fn clitic_typed_variant_of_a_stem_is_a_clitic_stratum_entry() {
         "mi",
         variant_ref(&f.stem_entry),
     ));
-    let (grammar, warnings) = compile_project(&snapshot).expect("must compile");
+    let (grammar, warnings) = compile_grammar(&snapshot).expect("must compile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     assert_eq!(
         entry_stratum(&grammar, "entry-clitic-variant"),
@@ -157,7 +157,7 @@ fn clitic_typed_variant_of_a_stem_also_gets_a_clitic_stratum_rule() {
         "mi",
         variant_ref(&f.stem_entry),
     ));
-    let output = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let output = compile_output(&snapshot).expect("must compile");
     let grammar = &output.grammar;
     let rule_ids: Vec<crate::model::MRuleId> = grammar
         .allomorph_sources
@@ -196,7 +196,7 @@ fn suffix_typed_variant_of_a_stem_is_a_rule_in_the_morphology_stratum_and_no_ste
         "mi",
         variant_ref(&f.stem_entry),
     ));
-    let output = compile_project_with(&snapshot, CompileOptions::default()).expect("must compile");
+    let output = compile_output(&snapshot).expect("must compile");
     let grammar = &output.grammar;
     assert!(
         output.warnings.is_empty(),

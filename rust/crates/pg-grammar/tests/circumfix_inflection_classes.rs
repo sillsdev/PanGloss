@@ -1,5 +1,6 @@
 //! HCLoader applies only the prefix half's classes, and only under an inflectional MSA (HCLoader.cs:1055-1069).
 
+use pg_grammar::compile::test_support::compile_grammar;
 use pg_snapshot::lexicon::{Allomorph, LexEntry, Lexicon, Msa};
 use pg_snapshot::morphology::{InflectionClass, MorphType, Morphology, PartOfSpeech};
 use pg_snapshot::phonology::{BoundaryMarker, Phoneme, Phonology};
@@ -158,7 +159,7 @@ fn snapshot_typed(
 
 fn parse_count(prefix_class: &[&str], suffix_class: &[&str], word: &str) -> usize {
     let (grammar, _warnings) =
-        pg_grammar::compile_project(&snapshot(prefix_class, suffix_class)).expect("must compile");
+        compile_grammar(&snapshot(prefix_class, suffix_class)).expect("must compile");
     let morpher = pg_parse::Morpher::new(std::sync::Arc::new(grammar), usize::MAX);
     morpher.parse_word(word).analyses.len()
 }
@@ -201,7 +202,7 @@ fn interfix_and_clitic_halves_are_not_paired() {
         (MorphType::Prefix, MorphType::Enclitic),
     ] {
         let (grammar, warnings) =
-            pg_grammar::compile_project(&snapshot_typed(prefix_type, &[], suffix_type, &[]))
+            compile_grammar(&snapshot_typed(prefix_type, &[], suffix_type, &[]))
                 .expect("must compile");
         let morpher = pg_parse::Morpher::new(std::sync::Arc::new(grammar), usize::MAX);
         assert_eq!(

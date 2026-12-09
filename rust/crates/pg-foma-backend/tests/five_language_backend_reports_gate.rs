@@ -1,6 +1,8 @@
 #![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Static backend reports for the five private reference grammars.
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use pg_conformance_fixtures::corpus;
 use pg_foma::enumerate::EmissionStrategy;
 use pg_foma::strategy_coverage::ALL_STRATEGIES;
@@ -16,7 +18,7 @@ fn load(logical_name: &str) -> Grammar {
     let path = corpus::grammar_for(logical_name);
     let (snapshot, _) = pg_fwdata::import_file(&path)
         .unwrap_or_else(|error| panic!("import {}: {error}", path.display()));
-    pg_grammar::compile_project(&snapshot)
+    compile_grammar(&snapshot)
         .map(|(grammar, _)| grammar)
         .unwrap_or_else(|error| panic!("compile {}: {error:?}", path.display()))
 }

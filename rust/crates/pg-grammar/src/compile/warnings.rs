@@ -1,3 +1,4 @@
+use super::snapshot_text::{best_ws, default_ws_forms, entry_headword};
 use pg_snapshot::{ConversionIssue, ImportWarningCode, Snapshot, Warning};
 
 pub(super) fn from_issues(snapshot: &Snapshot, issues: &[ConversionIssue]) -> Vec<Warning> {
@@ -98,10 +99,8 @@ pub(super) fn from_issue(snapshot: &Snapshot, issue: &ConversionIssue) -> Warnin
                         if allo.environments.contains(&environment.guid)
                             || allo.positions.contains(&environment.guid)
                         {
-                            let form =
-                                super::best_ws(&allo.forms, None).unwrap_or("unnamed allomorph");
-                            let headword =
-                                super::entry_headword(entry, None).unwrap_or("unnamed entry");
+                            let form = best_ws(&allo.forms, None).unwrap_or("unnamed allomorph");
+                            let headword = entry_headword(entry, None).unwrap_or("unnamed entry");
                             warning.message.push_str(&format!(
                                 " Ignored for allomorph '{form}' of entry '{headword}'."
                             ));
@@ -678,7 +677,7 @@ fn name_for_source(snapshot: &Snapshot, source: &pg_snapshot::SourceRef) -> Opti
             .flat_map(|entry| &entry.allomorphs)
             .find(|allomorph| allomorph.guid == source.id)
             .and_then(|allomorph| {
-                super::best_ws(
+                best_ws(
                     &allomorph.forms,
                     snapshot
                         .project
@@ -694,7 +693,7 @@ fn name_for_source(snapshot: &Snapshot, source: &pg_snapshot::SourceRef) -> Opti
             .iter()
             .find(|entry| entry.guid == source.id)
             .and_then(|entry| {
-                super::entry_headword(
+                entry_headword(
                     entry,
                     snapshot
                         .project
@@ -743,7 +742,7 @@ fn name_for_source(snapshot: &Snapshot, source: &pg_snapshot::SourceRef) -> Opti
             .find(|phoneme| phoneme.guid == source.id)
             .map(|phoneme| {
                 if phoneme.name.is_empty() {
-                    super::best_ws(
+                    best_ws(
                         &phoneme.representations,
                         snapshot
                             .project
@@ -768,7 +767,7 @@ fn name_for_source(snapshot: &Snapshot, source: &pg_snapshot::SourceRef) -> Opti
             .find(|marker| marker.guid == source.id)
             .map(|marker| {
                 if marker.name.is_empty() {
-                    super::best_ws(
+                    best_ws(
                         &marker.representations,
                         snapshot
                             .project
@@ -826,7 +825,7 @@ fn name_for_source(snapshot: &Snapshot, source: &pg_snapshot::SourceRef) -> Opti
                     .iter()
                     .find(|msa| msa.guid() == source.id && msa.fw_class() == source.kind)
                     .and_then(|_| {
-                        super::entry_headword(
+                        entry_headword(
                             entry,
                             snapshot
                                 .project
@@ -906,12 +905,12 @@ fn other_phoneme_name_for_collision(
         .vernacular_writing_systems
         .first()
         .map(String::as_str);
-    let current_representations = super::default_ws_forms(&current.representations, preferred_ws);
+    let current_representations = default_ws_forms(&current.representations, preferred_ws);
     snapshot.phonology.phonemes[..current_index]
         .iter()
         .find(|previous| {
             let previous_representations =
-                super::default_ws_forms(&previous.representations, preferred_ws);
+                default_ws_forms(&previous.representations, preferred_ws);
             previous_representations.iter().any(|representation| {
                 current_representations
                     .iter()
@@ -920,7 +919,7 @@ fn other_phoneme_name_for_collision(
         })
         .map(|previous| {
             if previous.name.trim().is_empty() {
-                super::best_ws(&previous.representations, preferred_ws)
+                best_ws(&previous.representations, preferred_ws)
                     .unwrap_or_else(|| {
                         crate::grammar_health::import_catalog::fieldworks_missing_name_fallback(
                             pg_snapshot::FwClass::PhPhoneme,
@@ -977,7 +976,7 @@ fn adhoc_prohibition_name(snapshot: &Snapshot, guid: &str) -> Option<String> {
             .any(|allomorph| allomorph.guid == primary)
             || entry.msas.iter().any(|msa| msa.guid() == primary);
         refers_to_primary.then(|| {
-            super::entry_headword(
+            entry_headword(
                 entry,
                 snapshot
                     .project

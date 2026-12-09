@@ -2,6 +2,8 @@
 //! The T4 grammar-equivalence gate for the `.fwdata` import pipeline: imports Sena 3/Amharic through the new pipeline, independently loads the committed HC-XML oracle through the legacy pipeline, and compares the two `Grammar` structs for semantic equivalence with no `Morpher`, analysis, or parsing at all.
 //! Method, comparison strategy, and known drift: docs/research/pg-cli-fwdata-conformance-gate-notes.md.
 
+use pg_grammar::compile::test_support::compile_grammar;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -56,7 +58,7 @@ fn import_and_compile(fwdata_path: &Path) -> Grammar {
         pg_fwdata::import_file(fwdata_path).expect("import must succeed, not hard-error");
     let validate_warnings = snapshot.validate();
     let (grammar, compile_warnings) =
-        pg_grammar::compile_project(&snapshot).expect("compile_project must succeed");
+        compile_grammar(&snapshot).expect("compile_project must succeed");
     // `compile_warnings` no longer shares an iterator Item type with the other two, so print separately rather than through one `.chain()`.
     for w in report.warnings.iter().chain(&validate_warnings) {
         eprintln!("  (new pipeline) {w}");
