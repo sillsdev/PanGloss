@@ -86,4 +86,23 @@ Test-Case 'the oversized-file ratchet is fatal in every compile mode with exit 4
     Assert-Equal 45 $script:ExitCodeOversizedFile 'oversized-file exit code'
 }
 
+
+Test-Case 'the CI feature-set clippy is read from rust-gates.yml, not copied' {
+    $inv = @(Get-CiFeatureClippyInvocation)
+    $gates = Get-Content -Raw -LiteralPath (Join-Path $repoRoot '.github\workflows\rust-gates.yml')
+    $ciLine = [regex]::Match($gates, '(?m)^\s*run:\s*(cargo clippy -p .+)$').Groups[1].Value
+    Assert-True $ciLine 'rust-gates.yml must contain the feature-set clippy line'
+    $ciTokens = @($ciLine -split '\s+' | Select-Object -Skip 1)
+    $without = @($inv | Where-Object { $_ -ne '--profile' -and $_ -ne $script:TestOptProfile -and $_ -ne 'pg-test-opt' })
+    Assert-Equal ($ciTokens -join ' ') ($without -join ' ') 'the local command must be the workflow command plus only the profile'
+    Assert-True ($inv -join ' ' -match 'pg-foma/examples') 'the pg-foma examples feature must be linted'
+    Assert-Equal 'warnings' $inv[-1] 'warnings must be denied, last'
+}
+
+Test-Case 'an un-narrowed check runs the CI feature-set clippy and preland runs the doc gate' {
+    Assert-True ($pgScript -match 'Get-CiFeatureClippyInvocation') 'pg.ps1 must build the second lint from the workflow'
+    $preland = Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'rust\tools\preland.ps1')
+    Assert-True ($preland -match 'ci-doc-gate\.sh') 'preland must run the script CI runs'
+}
+
 Write-TestSummary
