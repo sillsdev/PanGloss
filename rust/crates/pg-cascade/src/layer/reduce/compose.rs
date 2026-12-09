@@ -171,8 +171,12 @@ fn in_repeated_block(tables: &[Option<&TableLayer>]) -> Vec<bool> {
 }
 
 impl<'l> LayerPool<'l> {
-    /// `order` with each eligible run composed, and the composed runs' positions.
-    pub(crate) fn compose_order(&mut self, order: &[usize]) -> (Vec<usize>, Vec<(usize, usize)>) {
+    /// `order` with each eligible run composed, and the composed runs' positions; a pinned position never joins a run.
+    pub(crate) fn compose_order(
+        &mut self,
+        order: &[usize],
+        pinned: &[bool],
+    ) -> (Vec<usize>, Vec<(usize, usize)>) {
         let n = order.len();
         if self.caps.max_compose_states == 0 {
             return (order.to_vec(), Vec::new());
@@ -186,7 +190,12 @@ impl<'l> LayerPool<'l> {
             .collect();
         let repeated = in_repeated_block(&tables);
         let eligible: Vec<bool> = (0..n)
-            .map(|i| i > 0 && self.eligible[order[i]] && !repeated[i])
+            .map(|i| {
+                i > 0
+                    && self.eligible[order[i]]
+                    && !repeated[i]
+                    && !pinned.get(i).copied().unwrap_or(false)
+            })
             .collect();
         let mut out = Vec::with_capacity(n);
         let mut composed = Vec::new();

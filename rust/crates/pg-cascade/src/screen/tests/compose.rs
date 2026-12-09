@@ -709,8 +709,8 @@ fn a_composed_run_shared_by_two_orders_is_one_pool_layer() {
         pool.intern(&a),
         pool.intern(&b),
     ];
-    let first = pool.compose_order(&[ids[0], ids[2], ids[3]]);
-    let second = pool.compose_order(&[ids[1], ids[2], ids[3]]);
+    let first = pool.compose_order(&[ids[0], ids[2], ids[3]], &[]);
+    let second = pool.compose_order(&[ids[1], ids[2], ids[3]], &[]);
     assert_eq!(first.1, &[(1, 2)]);
     assert_eq!(first.0.len(), 2);
     // The run is one pool id in both orders, and the source layers stay shared.

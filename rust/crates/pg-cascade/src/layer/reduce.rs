@@ -356,12 +356,18 @@ pub struct ScreenLayers<'l> {
 impl<'l> ScreenLayers<'l> {
     /// Reduce every distinct layer once, then compose each maximal run of adjacent untagged layers.
     pub fn build(layers: &'l [NfaLayer], caps: ReduceCaps) -> Self {
-        Self::build_with(layers, caps, None, true)
+        Self::build_with(layers, caps, None, Some(&[]))
+    }
+
+    /// Like [`ScreenLayers::build`], with the layers marked in `pinned` never composed: a query reads
+    /// a carrier layer on its own. [`ScreenLayers::position`] maps a source index to the built one.
+    pub fn build_pinned(layers: &'l [NfaLayer], caps: ReduceCaps, pinned: &[bool]) -> Self {
+        Self::build_with(layers, caps, None, Some(pinned))
     }
 
     /// Reduce every distinct layer once and compose nothing.
     pub fn build_per_layer(layers: &'l [NfaLayer], caps: ReduceCaps) -> Self {
-        Self::build_with(layers, caps, None, false)
+        Self::build_with(layers, caps, None, None)
     }
 
     /// [`Self::build`] that asks `interrupt` before each layer it reduces and stops with the reason, so a request's cancel or deadline waits for one layer's reduction at most.
@@ -395,7 +401,7 @@ impl<'l> ScreenLayers<'l> {
         caps: ReduceCaps,
         mutation: Mutation,
     ) -> Self {
-        Self::build_with(layers, caps, mutation, false)
+        Self::build_with(layers, caps, mutation, None)
     }
 
     #[cfg(test)]
@@ -404,30 +410,42 @@ impl<'l> ScreenLayers<'l> {
         caps: ReduceCaps,
         mutation: Mutation,
     ) -> Self {
-        Self::build_with(layers, caps, mutation, true)
+        Self::build_with(layers, caps, mutation, Some(&[]))
     }
 
     fn build_with(
         layers: &'l [NfaLayer],
         caps: ReduceCaps,
         mutation: Mutation,
-        compose: bool,
+        pinned: Option<&[bool]>,
     ) -> Self {
         let mut pool = LayerPool::with_mutation(caps, mutation);
         let order: Vec<usize> = layers.iter().map(|l| pool.intern(l)).collect();
-        if !compose {
+        let Some(pinned) = pinned else {
             return ScreenLayers {
                 pool,
                 order,
                 composed: Vec::new(),
             };
-        }
-        let (order, composed) = pool.compose_order(&order);
+        };
+        let (order, composed) = pool.compose_order(&order, pinned);
         ScreenLayers {
             pool,
             order,
             composed,
         }
+    }
+
+    /// Where source layer `source` sits in the built stack: each composed run before it is one layer.
+    /// A layer inside a run has no position of its own; pin the layers that must keep one.
+    pub fn position(&self, source: usize) -> usize {
+        let folded: usize = self
+            .composed
+            .iter()
+            .filter(|&&(_, last)| last < source)
+            .map(|&(first, last)| last - first)
+            .sum();
+        source - folded
     }
 
     /// The (first, last) source layer of every composed run, in layer order.
