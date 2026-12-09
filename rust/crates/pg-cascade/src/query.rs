@@ -96,6 +96,8 @@ pub struct QueryCaps {
     pub reduce: ReduceCaps,
     pub screen: ScreenCaps,
     pub total_table_bytes: u64,
+    /// Most layers one query may mark; more refuses the query with [`QueryReason::Carriers`].
+    pub max_carriers: usize,
 }
 
 impl Default for QueryCaps {
@@ -104,6 +106,7 @@ impl Default for QueryCaps {
             reduce: ReduceCaps::default(),
             screen: ScreenCaps::default(),
             total_table_bytes: TOTAL_TABLE_BYTES,
+            max_carriers: MAX_CARRIERS,
         }
     }
 }
@@ -146,6 +149,11 @@ impl QueryScreen {
             sum.steps += t.steps;
         }
         sum
+    }
+
+    /// Why the whole query is refused: its marked layers did not build, or more layers carry it than the cap allows. Every word is then `Undecided` with this reason.
+    pub fn refusal(&self) -> Option<QueryReason> {
+        self.refused
     }
 
     /// How many layers carry the query; zero means no derivation can use it.
@@ -196,7 +204,7 @@ pub fn with_query_screen_fault<R>(
             Err(_) => refused = Some(QueryReason::Build),
         }
     }
-    if marked.len() > MAX_CARRIERS && refused.is_none() {
+    if marked.len() > caps.max_carriers && refused.is_none() {
         refused = Some(QueryReason::Carriers);
     }
     if refused.is_some() {

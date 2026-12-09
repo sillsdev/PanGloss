@@ -1270,7 +1270,7 @@ export interface ScreenBuild {
   detail?: string | null;
   reason?: string | null;
   /**
-   * `built`, or `refused`, in which case every word is `undecided` with `reason`.
+   * `built`, or `refused` (the cascade was not built, or the screen refused its layer tables), in which case every word is `undecided` with `reason`.
    */
   status: string;
 }

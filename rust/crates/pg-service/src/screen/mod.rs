@@ -18,6 +18,7 @@ use pg_cascade::layer::ReduceCaps;
 use pg_cascade::screen::{Screen, ScreenCaps};
 use pg_cascade::BuildMeter;
 use pg_cascade::CascadeLayers;
+use pg_cascade::QueryCaps;
 use pg_foma::cascade_intersect::{build_cascade, BuildError};
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
@@ -51,6 +52,7 @@ pub struct ScreenSession {
     answerer: Answerer,
     build_limits: (u64, u64),
     caps: ScreenCaps,
+    query_caps: QueryCaps,
 }
 
 /// A stable code from a construct's name: `phonology rules` is `construct.phonology-rules`.
@@ -78,9 +80,22 @@ impl ScreenSession {
     /// Builds the cascade of `grammar` and reads it into a screen. `guess_roots` is the effective setting: with it on
     /// the build is refused before it starts, since HermitCrab then parses words whose root is not in the lexicon.
     pub fn build(grammar: Arc<Grammar>, guess_roots: bool) -> Self {
+        Self::build_capped(
+            grammar,
+            guess_roots,
+            ScreenCaps::default(),
+            QueryCaps::default(),
+        )
+    }
+
+    fn build_capped(
+        grammar: Arc<Grammar>,
+        guess_roots: bool,
+        caps: ScreenCaps,
+        query_caps: QueryCaps,
+    ) -> Self {
         let mut meter = BuildMeter::default_limits();
         let build_limits = meter.limits();
-        let caps = ScreenCaps::default();
         let (analyzer, refusal) = if guess_roots {
             (
                 None,
@@ -95,6 +110,7 @@ impl ScreenSession {
                 Err(error) => (None, Some(refusal_of(&error))),
             }
         };
+        let mut screen_refusal = None;
         let answerer = match (&analyzer, &refusal) {
             (_, Some(refusal)) => Answerer::Refused(refusal.code.clone()),
             (Some(analyzer), None) => {
@@ -102,12 +118,22 @@ impl ScreenSession {
                 let reduced = analyzer.screen_layers(ReduceCaps::default());
                 let screen = Screen::new(&reduced.refs(), caps);
                 match screen.refusal() {
-                    Some(reason) => Answerer::Refused(reason.code().to_string()),
+                    Some(reason) => {
+                        screen_refusal = Some(BuildRefusal {
+                            code: reason.code().to_string(),
+                            detail: format!(
+                                "the screen cannot read the cascade layers ({})",
+                                reason.code()
+                            ),
+                        });
+                        Answerer::Refused(reason.code().to_string())
+                    }
                     None => Answerer::Screen(Mutex::new(screen)),
                 }
             }
             (None, None) => unreachable!("a build either yields layers or a refusal"),
         };
+        let refusal = refusal.or(screen_refusal);
         Self {
             grammar,
             analyzer,
@@ -115,10 +141,11 @@ impl ScreenSession {
             answerer,
             build_limits,
             caps,
+            query_caps,
         }
     }
 
-    /// The summary's `build` object.
+    /// The summary's `build` object: `refused` for a refused cascade or a refused screen.
     pub fn build_json(&self) -> Value {
         match &self.refusal {
             None => json!({"status": "built"}),
@@ -128,7 +155,7 @@ impl ScreenSession {
         }
     }
 
-    /// Why the cascade was not built, when it was not.
+    /// Why every word is undecided before it is read: the cascade was not built, or the screen refused its layers.
     pub fn refusal(&self) -> Option<&BuildRefusal> {
         self.refusal.as_ref()
     }

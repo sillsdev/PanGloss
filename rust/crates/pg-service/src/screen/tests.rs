@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use pg_cascade::screen::ScreenCaps;
+use pg_cascade::QueryCaps;
 use pg_foma::cascade_intersect::query::{resolve, QueryObject, QuerySpec, ResolvedQuery};
 use pg_grammar::model::Grammar;
 use pg_parse::{Morpher, ParseOptions};
@@ -184,7 +186,7 @@ fn answers_past_the_budget_are_undecided_with_a_code_never_no() {
         one_query,
     );
     assert!(runs[0].refusal.is_none());
-    assert_eq!(runs[1].refusal, Some(CELLS_BUDGET));
+    assert_eq!(runs[1].refusal.as_deref(), Some(CELLS_BUDGET));
     for row in 0..2 {
         let (cell, reason) = runs[1].cell(row);
         assert_eq!(cell, Cell::Undecided);
@@ -349,4 +351,98 @@ fn a_stop_on_several_threads_ends_the_run_at_the_same_word_as_on_one() {
         assert!(stopped, "{threads} threads");
         assert_eq!(many, one, "{threads} threads");
     }
+}
+
+fn root_query(name: &str) -> QuerySpec {
+    QuerySpec {
+        name: name.to_string(),
+        objects: vec![QueryObject {
+            kind: "root".to_string(),
+            id: Some("le1".to_string()),
+            may_be_absent: false,
+        }],
+    }
+}
+
+/// The summary's view of one run: the `queries` object, the refused count and `wholeCorpus`, and each row's outcome and reason.
+fn queried(
+    session: &ScreenSession,
+) -> (
+    serde_json::Value,
+    usize,
+    bool,
+    Vec<(Verdict, Option<String>)>,
+) {
+    let mut rows = Vec::new();
+    let run = session
+        .run(
+            &words(&["kat", "tak"]),
+            &[root_query("q")],
+            1,
+            None,
+            |_| false,
+            |row| {
+                rows.push((row.outcome, row.reason));
+                Ok(())
+            },
+        )
+        .unwrap();
+    (
+        run.queries.unwrap(),
+        run.queries_refused,
+        run.whole_corpus,
+        rows,
+    )
+}
+
+#[test]
+fn a_screen_refused_after_a_good_build_is_refused_in_the_summary() {
+    let caps = ScreenCaps {
+        max_bytes: 1,
+        ..ScreenCaps::default()
+    };
+    let g = Arc::new(grammar(ROOTS_GRAMMAR));
+    let session = ScreenSession::build_capped(g, false, caps, QueryCaps::default());
+    assert!(session.analyzer.is_some(), "the cascade itself built");
+    let build = session.build_json();
+    assert_eq!(build["status"], "refused");
+    assert_eq!(build["reason"], "budget.screen-bytes");
+    assert_eq!(session.refusal().unwrap().code, "budget.screen-bytes");
+    let (queries, refused, whole_corpus, rows) = queried(&session);
+    assert_eq!(queries["q"]["status"], "refused");
+    assert_eq!(queries["q"]["code"], "budget.screen-bytes");
+    assert_eq!(refused, 1);
+    assert!(whole_corpus);
+    for (verdict, reason) in rows {
+        assert_eq!(
+            (verdict, reason.as_deref()),
+            (Verdict::Undecided, Some("budget.screen-bytes"))
+        );
+    }
+}
+
+#[test]
+fn a_query_stopped_by_the_carrier_limit_is_refused_in_the_summary() {
+    let g = Arc::new(grammar(ROOTS_GRAMMAR));
+    let followed = ScreenSession::build(Arc::clone(&g), false);
+    let (queries, refused, whole_corpus, _) = queried(&followed);
+    assert_eq!(queries["q"]["status"], "followed");
+    assert_eq!((refused, whole_corpus), (0, false));
+    assert!(queries["q"]["carrierLayers"].as_u64().unwrap() > 0);
+
+    let query_caps = QueryCaps {
+        max_carriers: 0,
+        ..QueryCaps::default()
+    };
+    let session = ScreenSession::build_capped(g, false, ScreenCaps::default(), query_caps);
+    assert!(session.refusal().is_none(), "the screen itself is built");
+    let (queries, refused, whole_corpus, _) = queried(&session);
+    assert_eq!(queries["q"]["status"], "refused");
+    assert_eq!(queries["q"]["code"], "budget.query-carriers");
+    assert_eq!(
+        queries["q"]["undecidedByReason"]["budget.query-carriers"],
+        2
+    );
+    assert_eq!(refused, 1);
+    assert!(whole_corpus);
 }

@@ -45,7 +45,7 @@ goes to stderr.
 - `morphemes`: `none`.
 - `guessRoots`: `effective` (bool, the `GuessRoots` setting the answers are relative to) and `source` (`flag` for `--guess[=bool]`, `project` otherwise).
 - `budgets`: `build.{bytes,steps}` and `screen.{maxStates,maxBytes,maxSteps}`, each per wordform: the most states of one pre-image, the bytes of the layer tables plus the automata kept to find a repeated layer block, and the arc visits.
-- `build`: `status` `built` or `refused`; a refusal carries `reason` and `detail`.
+- `build`: `status` `built` or `refused`; a refusal carries `reason` and `detail`. `refused` covers both a cascade that was not built and a built cascade whose layer tables the screen refused to read (the table bytes pass `budgets.screen.maxBytes`, `reason` `budget.screen-bytes`); in both every word is `undecided` with that `reason`.
 - `grammarWarnings`: `count`, at most 20 `listed`, `truncated`.
 - `loadSeconds`, `buildSeconds`, `runSeconds`.
 - `wordforms`: `rows`, `distinct`, `blankLinesSkipped`.
@@ -203,9 +203,11 @@ Per query the summary gives `status`:
 - `absent`: every object is absent; every row is `no` for the name.
 - `refused`: one refused object refuses the whole query, never a followed subset; every row is `undecided` for the
   name with the refusal `code`. The run still exits 0. The codes are `mark.unknown-id`, `mark.unknown-kind`,
-  `mark.kind-mismatch`, `mark.unexpected-id`, `mark.unfollowable.<name>`, `mark.reference-unresolved`, and `budget.query-answers`.
+  `mark.kind-mismatch`, `mark.unexpected-id`, `mark.unfollowable.<name>`, `mark.reference-unresolved`, `budget.query-answers`,
+  and, when the query's marked layers could not be built or more than 16 layers carry it, `budget.query-build` and `budget.query-carriers`
+  (a word a built part of the query answers `maybe` stays `maybe`; no row is `no`).
 
-A refused grammar answers every followed or absent query `undecided` with the screen's reason.
+A refused build or screen (`build.status` `refused`) makes every query `refused` with the build's `reason` as its `code`, whatever the query names.
 
 ### Rows and summary
 
@@ -278,7 +280,7 @@ object, `matched` counting the entries and rules the id resolved to), `counts` a
 `carrierLayers` (layers holding the query's arcs), `buildSeconds`, `runSeconds` and the marked screen's `screen`
 table counters. One query holds at most 16 carrier screens (more is `undecided`, `budget.query-carriers`) whose per-wordform byte caps share one 1 GiB
 budget; a screen over its share answers `undecided` with `budget.screen-bytes`. A query's `screen` counters are `preimages`, `cycleSkips` and `tableBytes`. The summary also gains `queriesRefused`
-(count) and `wholeCorpus` (true when any query is refused or the grammar build is refused).
+(count of queries with status `refused`) and `wholeCorpus` (true when any query is refused or the build is refused).
 
 File-level faults stay `bad_request`, raised before anything is written: bad JSON, wrong schema or version, an unknown field, a
 duplicate or empty name, empty `objects`, an object with no `kind`, an empty or missing `id` where the kind needs one, a non-boolean `mayBeAbsent`.

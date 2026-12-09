@@ -67,7 +67,7 @@ pub(super) fn summary_json(runs: &[QueryRun], reasons: &Reasons, counts: &[u64])
                     "preimages": preimages, "cycleSkips": cycle_skips, "tableBytes": table_bytes,
                 })),
             });
-            if let (Some(code), Some(map)) = (run.refusal, object.as_object_mut()) {
+            if let (Some(code), Some(map)) = (&run.refusal, object.as_object_mut()) {
                 map.insert("code".into(), json!(code));
             }
             if let (Some(gate), Some(map)) = (&run.env_gate, object.as_object_mut()) {

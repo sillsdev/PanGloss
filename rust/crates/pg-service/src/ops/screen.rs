@@ -104,7 +104,7 @@ impl OpRequest for ScreenRequest {
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ScreenBuild {
-    /// `built`, or `refused`, in which case every word is `undecided` with `reason`.
+    /// `built`, or `refused` (the cascade was not built, or the screen refused its layer tables), in which case every word is `undecided` with `reason`.
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
