@@ -163,7 +163,7 @@ fn run_parse_impl(
     let guess = guess_arg == Some(true);
 
     if let (Some(dest), false, false) = (&trace_dest, json_trace, trace_details) {
-        let morpher = session.morpher();
+        let morpher = session.parse_morpher();
         let opts = morpher.project_parse_options();
         let sink = pg_rules::trace::TreeTraceSink::new();
         let (outcome, _) =
@@ -189,7 +189,7 @@ fn run_parse_impl(
         return Ok(());
     }
     if let Some(options) = diagnostic {
-        let morpher = session.morpher();
+        let morpher = session.parse_morpher();
         let opts = morpher.project_parse_options();
         let identity = diagnostic::identity(
             &grammar,
@@ -213,7 +213,7 @@ fn run_parse_impl(
                 start: 0,
             },
         )?;
-        let (outcome, row) = trace.parse(morpher, &opts, 0, word);
+        let (outcome, row) = trace.parse(&morpher, &opts, 0, word);
         trace.write_row(row)?;
         trace.finish()?;
         println!("{}\t{}", word, outcome.signature());

@@ -376,7 +376,7 @@ impl Session {
     }
 
     /// The parser a `parse` request runs on: the grammar's, plus every supplied root added so far.
-    pub(crate) fn parse_morpher(&self) -> Arc<Morpher> {
+    pub fn parse_morpher(&self) -> Arc<Morpher> {
         self.parse_view().1
     }
 
