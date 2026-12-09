@@ -1,0 +1,168 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+
+namespace XampleProjector
+{
+	/// <summary>Tests for #1096: verify-parity over several templates and strata, and author's derived --enclitic-of pairs. Forms are invented.</summary>
+	internal static class VerifyParityAndEncliticTests
+	{
+		internal static void Run()
+		{
+			ParityReadsEveryTemplate();
+			ParityReadsEveryStratum();
+			EncliticPairsAreDerived();
+			XampleCountFollowsTheLexiconExport();
+		}
+
+		// ---- verify-parity: two templates, one rule in the Clitics stratum ----
+
+		private static string TwoTemplateGrammar()
+		{
+			var rules = ParserShapeTests.SlotRule("mrPre", "posN", "", "mo", ParserShapeTests.AnyStem("sA"), prefix: true)
+				+ ParserShapeTests.SlotRule("mrSuf", "posV", "", "ki", ParserShapeTests.AnyStem("sB"));
+			var xml = ParserShapeTests.Grammar(rules, clitics: Clitics(new[] { ("mrEn", "ku") }, new[] { ("eKu", "ku") }));
+			return Regex.Replace(xml, "<AffixTemplates>.*?</AffixTemplates>",
+				"<AffixTemplates><AffixTemplate requiredPartsOfSpeech=\"posN\"><Name>tN</Name><Slot optional=\"true\" morphologicalRules=\"mrPre\"><Name>slotN</Name></Slot></AffixTemplate>"
+				+ "<AffixTemplate requiredPartsOfSpeech=\"posV\"><Name>tV</Name><Slot optional=\"true\" morphologicalRules=\"mrSuf\"><Name>slotV</Name></Slot></AffixTemplate></AffixTemplates>");
+		}
+
+		private static XElement HcRule(string id, string gloss, string insert) =>
+			new XElement("MorphologicalRule", new XAttribute("id", id), new XElement("Gloss", gloss),
+				new XElement("MorphologicalSubrules", new XElement("MorphologicalSubrule",
+					new XElement("MorphologicalOutput", new XElement("InsertSegments", new XElement("PhoneticShape", insert))))));
+
+		private static XElement HcTemplate(string slotRuleId) =>
+			new XElement("AffixTemplate", new XElement("Slot", new XAttribute("optional", "true"), new XAttribute("morphologicalRules", slotRuleId), new XElement("Name", "s")));
+
+		private static XElement HcEntry(string shape) =>
+			new XElement("LexicalEntry", new XElement("Allomorphs", new XElement("Allomorph", new XElement("PhoneticShape", shape))));
+
+		/// <summary>Morphology holds the two affix rules and both templates (swapped order), Clitics the clitic rule and its stem copy.</summary>
+		private static XDocument Hc(string tNRuleId = "r1", string tVRuleId = "r2", bool withClitics = true)
+		{
+			var strata = new XElement("Strata",
+				new XElement("Stratum",
+					new XElement("MorphologicalRuleDefinitions", HcRule("r1", "MRPRE", "mo+"), HcRule("r2", "MRSUF", "+ki")),
+					new XElement("AffixTemplates", HcTemplate(tVRuleId), HcTemplate(tNRuleId)),
+					new XElement("LexicalEntries", HcEntry("moki"))));
+			if (withClitics)
+			{
+				strata.Add(new XElement("Stratum",
+					new XElement("MorphologicalRuleDefinitions", HcRule("r3", "MREN", "+ku")),
+					new XElement("LexicalEntries", HcEntry("ku"))));
+			}
+			return new XDocument(new XElement("HermitCrabInput", new XElement("Language", strata)));
+		}
+
+		private static string Mismatch(Action<XDocument, GrammarModel, IDictionary<string, object>> check, XDocument hc, GrammarModel grammar)
+		{
+			try
+			{
+				check(hc, grammar, new Dictionary<string, object>());
+			}
+			catch (ParityMismatchException ex)
+			{
+				return ex.Message;
+			}
+			return null;
+		}
+
+		private static void ParityReadsEveryTemplate()
+		{
+			var grammar = ParserShapeTests.Accept("parity two-template grammar parses", TwoTemplateGrammar());
+			var report = new Dictionary<string, object>();
+			ParityStructure.CheckSlotOrder(Hc(), grammar, report);
+			ParserShapeTests.Check("parity two templates: both orders reported", ((List<Dictionary<string, object>>)report["templateOrders"]).Count == 2 && (int)report["slotCount"] == 2);
+			ParserShapeTests.Check("parity two templates: matched by rules, not position",
+				(string)((List<Dictionary<string, object>>)report["templateOrders"])[0]["template"] == "tN" && ((List<string>)((List<Dictionary<string, object>>)report["templateOrders"])[0]["slotOrder"])[0] == "MRPRE");
+			var message = Mismatch(ParityStructure.CheckSlotOrder, Hc(tNRuleId: "r2", tVRuleId: "r2"), grammar);
+			ParserShapeTests.Check("parity templates with the wrong rules are refused naming the template", message != null && message.Contains("\"tN\""));
+		}
+
+		private static void ParityReadsEveryStratum()
+		{
+			var grammar = ParserShapeTests.Accept("parity grammar with a Clitics rule parses", TwoTemplateGrammar());
+			var report = new Dictionary<string, object>();
+			ParityStructure.CheckMorphologicalRules(Hc(), grammar, report);
+			ParserShapeTests.Check("parity counts the rule in the Clitics stratum", (int)report["morphologicalRuleCount"] == 3);
+			ParityStructure.CheckLexicalEntries(Hc(), grammar, report);
+			ParserShapeTests.Check("parity counts the stem copy in the Clitics stratum", (int)report["lexicalEntryCount"] == 2);
+			var message = Mismatch(ParityStructure.CheckMorphologicalRules, Hc(withClitics: false), grammar);
+			ParserShapeTests.Check("parity without the Clitics stratum reports 2 of 3 rules", message != null && message.Contains("expected 3") && message.Contains("found 2"));
+		}
+
+		// ---- author: --enclitic-of derived from the grammar ----
+
+		private static string Clitics((string Rule, string Shape)[] rules, (string Entry, string Shape)[] entries)
+		{
+			var ruleXml = string.Concat(rules.Select(r =>
+				$"<MorphologicalRule id=\"{r.Rule}\"><Name>{r.Rule}</Name><MorphologicalSubrules><MorphologicalSubrule id=\"sub{r.Rule}\"><MorphologicalInput>{ParserShapeTests.AnyStem("c" + r.Rule)}</MorphologicalInput>"
+				+ $"<MorphologicalOutput><CopyFromInput index=\"c{r.Rule}\"/><InsertSegments><PhoneticShape>{r.Shape}</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><MorphemeId>{r.Rule.ToUpperInvariant()}</MorphemeId></MorphologicalRule>"));
+			var entryXml = string.Concat(entries.Select(e =>
+				$"<LexicalEntry id=\"{e.Entry}\" partOfSpeech=\"posN\"><Allomorphs><Allomorph id=\"a{e.Entry}\"><PhoneticShape>{e.Shape}</PhoneticShape></Allomorph></Allomorphs><MorphemeId>{e.Entry.ToUpperInvariant()}</MorphemeId></LexicalEntry>"));
+			return $"<Stratum characterDefinitionTable=\"t1\" morphologicalRuleOrder=\"unordered\" morphologicalRules=\"{string.Join(" ", rules.Select(r => r.Rule))}\"><Name>Clitics</Name>"
+				+ $"<MorphologicalRuleDefinitions>{ruleXml}</MorphologicalRuleDefinitions><LexicalEntries>{entryXml}</LexicalEntries></Stratum>";
+		}
+
+		private static GrammarModel WithClitics((string, string)[] rules, (string, string)[] entries) =>
+			ParserShapeTests.Accept("enclitic grammar parses", ParserShapeTests.Grammar(ParserShapeTests.SlotRule("mrPlu", "posN", "", "plu", ParserShapeTests.AnyStem("s1")), clitics: Clitics(rules, entries)));
+
+		private static void EncliticPairsAreDerived()
+		{
+			var none = new Dictionary<string, string>();
+			var grammar = WithClitics(new[] { ("mrKu", "ku"), ("mrTa", "ta") }, new[] { ("eTa", "ta"), ("eKu", "ku") });
+			var pairs = EncliticPairing.DeriveEncliticPairs(grammar, none);
+			ParserShapeTests.Check("enclitic pairs derived by shape regardless of order", pairs.Count == 2 && pairs["eKu"] == "mrKu" && pairs["eTa"] == "mrTa");
+
+			grammar = WithClitics(new[] { ("mrKu", "ku"), ("mrTa", "ku") }, new[] { ("eKu", "ku"), ("eTa", "ku") });
+			var message = Throws(() => EncliticPairing.DeriveEncliticPairs(grammar, none));
+			ParserShapeTests.Check("enclitic ambiguous shape is refused naming the rule", message != null && message.Contains("\"mrKu\"") && message.Contains("--enclitic-of"));
+			pairs = EncliticPairing.DeriveEncliticPairs(grammar, new Dictionary<string, string> { ["eTa"] = "mrKu", ["eKu"] = "mrTa" });
+			ParserShapeTests.Check("enclitic explicit pairs override and are kept", pairs["eTa"] == "mrKu" && pairs["eKu"] == "mrTa");
+
+			grammar = WithClitics(new[] { ("mrKu", "ku") }, new[] { ("eTa", "ta") });
+			message = Throws(() => EncliticPairing.DeriveEncliticPairs(grammar, none));
+			ParserShapeTests.Check("enclitic rule with no stem copy is refused naming the rule", message != null && message.Contains("\"mrKu\"") && message.Contains("no stem entry copy"));
+		}
+
+		// ---- XAMPLE \lx count, per FxtM3ParserToXAmpleLex.xsl ----
+
+		private static void XampleCountFollowsTheLexiconExport()
+		{
+			ParityStructure.LexEntryShape Entry(int msas = 1, Action<ParityStructure.LexEntryShape> more = null)
+			{
+				var e = new ParityStructure.LexEntryShape { MsaCount = msas };
+				more?.Invoke(e);
+				return e;
+			}
+			int Count(params ParityStructure.LexEntryShape[] entries) => ParityStructure.ExpectedXampleLexRecords(entries);
+
+			ParserShapeTests.Check("xample count: one record per (entry, MSA); an entry's env-copy allomorphs add none", Count(Entry(), Entry(), Entry(2)) == 4);
+			ParserShapeTests.Check("xample count: an enclitic entry writes 2 records (affix and root)", Count(Entry(more: e => e.IsEnclitic = true)) == 2);
+			ParserShapeTests.Check("xample count: a circumfix entry writes 2 records (suffix half)", Count(Entry(more: e => { e.IsCircumfix = true; e.HasPrefixForm = true; e.HasSuffixForm = true; })) == 2);
+			ParserShapeTests.Check("xample count: a circumfix with an infix half after a prefix half writes 3", Count(Entry(more: e => { e.IsCircumfix = true; e.HasPrefixForm = true; e.HasInfixForm = true; e.HasSuffixForm = true; })) == 3);
+			ParserShapeTests.Check("xample count: a circumfix form on a non-circumfix entry adds nothing", Count(Entry(more: e => e.HasSuffixForm = true)) == 1);
+			ParserShapeTests.Check("xample count: a typed variant writes one record per component MSA", Count(Entry(0, e => e.TypedReferenceComponentMsaCounts = new[] { 2 }), Entry(2)) == 4);
+			ParserShapeTests.Check("xample count: an untyped variant reference writes none", Count(Entry(0), Entry()) == 1);
+			// The affix-environment-copies witness: 5 rule entries + 9 stem entries + 1 circumfix suffix half = 15.
+			var witness = Enumerable.Range(0, 4).Select(_ => Entry()).Concat(new[] { Entry(more: e => { e.IsCircumfix = true; e.HasPrefixForm = true; e.HasSuffixForm = true; }) }).Concat(Enumerable.Range(0, 9).Select(_ => Entry())).ToArray();
+			ParserShapeTests.Check("xample count: the affix-environment-copies witness shape is 15", Count(witness) == 15);
+		}
+
+		private static string Throws(Action action)
+		{
+			try
+			{
+				action();
+			}
+			catch (GrammarAuthorException ex)
+			{
+				return ex.Message;
+			}
+			return null;
+		}
+	}
+}

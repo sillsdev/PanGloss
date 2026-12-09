@@ -1559,12 +1559,12 @@ try {
 	}
 	$verifyJson = $verifyOutput | Out-String | ConvertFrom-Json
 	if ($verifyJson.morphologicalRuleCount -ne 12 -or $verifyJson.lexicalEntryCount -ne 1 -or $verifyJson.segmentCount -ne 2 -or
-		$verifyJson.slotCount -ne 12 -or $verifyJson.xampleLexEntryCount -ne 13 -or
+		$verifyJson.slotCount -ne 12 -or $verifyJson.xampleLexRecordCount -ne 13 -or
 		$verifyJson.engineAnalysisCounts.k -ne 1 -or $verifyJson.engineAnalysisCounts.xxxxxxk -ne 924) {
 		Write-Error "verify-parity reported unexpected counts:`n$($verifyOutput | Out-String)"
 		exit 1
 	}
-	Write-Host "verify-parity OK: 12 rules, 1 lex entry, 2 segments, 12 slots (order: $($verifyJson.slotOrderingRule)), 13 XAMPLE lex entries, HC engine 1/xxxxxxk=924 analyses."
+	Write-Host "verify-parity OK: 12 rules, 1 lex entry, 2 segments, 12 slots (order: $($verifyJson.templateOrders[0].slotOrderingRule)), 13 XAMPLE lex entries, HC engine 1/xxxxxxk=924 analyses."
 	if ($verifyJson.guidMapVerifiedCount -le 0) {
 		Write-Error "verify-parity reported guidMapVerifiedCount <= 0 -- the guid-map binding check did not run."
 		exit 1

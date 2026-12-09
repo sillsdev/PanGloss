@@ -595,7 +595,7 @@ namespace XampleProjector
 		/// over a featureless class, HCLoader's AnyPlus), else the environment the folded stem-side context stands for.
 		/// HCLoader.LoadFormAffixProcessAllomorph (HCLoader.cs:1600-1655) builds a suffix's stem pattern as
 		/// [any-star] + left context (the any-star is absent when the context starts with "#") and a prefix's as
-		/// right context + [any-star] (absent when it ends with "#"); the null-boundary anchors it adds are not written.
+		/// right context + [any-star] (absent when it ends with "#"); HCLoader also adds PrefixNull/SuffixNull (HCLoader.cs:2332-2347), and XmlLanguageWriter.WritePatternNodes writes any Quantifier as an OptionalSegmentSequence, so raw writer output carries extra OptionalSegmentSequence[min=0,max=-1] nodes of BoundaryMarkers around the pattern. The conformance suite's normalised grammars omit them (a 0..n null/boundary run changes nothing); this parser reads the normalised form and refuses raw writer output with the unsupported-element message.
 		/// The suffix's right context and the prefix's left context stay environments.
 		/// </summary>
 		private static EnvironmentModel ParseStemPattern(XElement sequence, bool isPrefix, bool isCircumfix, string label, ParseCtx ctx)
