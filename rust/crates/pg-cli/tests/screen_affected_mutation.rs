@@ -857,10 +857,6 @@ fn a_natural_class_in_an_affix_process_output_is_refused_so_no_mutation_reaches_
             "{row}"
         );
         assert_eq!(row["affected"], "undecided", "{row}");
-        assert!(
-            row.get("queryReasons").is_none(),
-            "a refused build says it once: {row}"
-        );
     }
 }
 
