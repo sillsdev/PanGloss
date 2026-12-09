@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 pub struct SignatureId(String);
 
@@ -53,18 +54,21 @@ impl<'de> Deserialize<'de> for SignatureId {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AuthoredRef {
     pub id: String,
     pub label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CanonicalFeature {
     pub feature: AuthoredRef,
     pub value: CanonicalFeatureValue,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum CanonicalFeatureValue {
     Symbolic(Vec<AuthoredRef>),
@@ -72,6 +76,7 @@ pub enum CanonicalFeatureValue {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ClassSignature {
     pub id: SignatureId,
     pub pos: Option<AuthoredRef>,
@@ -142,21 +147,7 @@ impl ClassCatalog {
             {
                 continue;
             }
-            let fs = grammar.fs_interner.get(entry.syn_fs);
-            let features = resolve_features(grammar, fs)?;
-            let pos = resolve_pos(grammar, fs)?;
-            let mut mpr = Vec::new();
-            for id in entry.mpr.iter() {
-                let def = grammar
-                    .mpr_feature(id)
-                    .ok_or_else(|| format!("MPR id {} has no authored identity", id.0))?;
-                mpr.push(AuthoredRef {
-                    id: def.xml_id.clone(),
-                    label: def.name.clone(),
-                });
-            }
-            mpr.sort_by(|a, b| a.id.cmp(&b.id));
-            let canonical_encoding = encode_identity(pos.as_ref(), &features, &mpr)?;
+            let (pos, features, mpr, canonical_encoding) = entry_identity(grammar, entry)?;
             let id = digest(&canonical_encoding);
             if let Some(existing) = resolved
                 .iter_mut()
@@ -193,6 +184,29 @@ impl ClassCatalog {
         })
     }
 
+    /// The signatures a root guessed from the lexical-pattern `entry` may be stored under, the exact class of the
+    /// pattern first. They are the catalog's signatures with the pattern's part of speech; a pattern with none
+    /// offers every signature. A pattern whose class cannot be read offers none.
+    pub fn for_pattern_entry(
+        &self,
+        grammar: &Grammar,
+        entry: &pg_grammar::model::LexEntryDef,
+    ) -> Vec<&ClassSignature> {
+        let Ok((pos, _, _, encoding)) = entry_identity(grammar, entry) else {
+            return Vec::new();
+        };
+        let (mut exact, mut same_pos): (Vec<_>, Vec<_>) = self
+            .signatures
+            .iter()
+            .filter(|signature| {
+                pos.is_none()
+                    || signature.pos.as_ref().map(|p| &p.id) == pos.as_ref().map(|p| &p.id)
+            })
+            .partition(|signature| signature.canonical_encoding == encoding);
+        exact.append(&mut same_pos);
+        exact
+    }
+
     pub fn len(&self) -> usize {
         self.signatures.len()
     }
@@ -208,6 +222,37 @@ impl ClassCatalog {
     pub fn resolved(&self, id: &SignatureId) -> Option<&ResolvedSignature> {
         self.resolved.iter().find(|r| &r.signature.id == id)
     }
+}
+
+/// What an entry's class is: part of speech, syntactic features, MPR features and the canonical text they hash from.
+type EntryIdentity = (
+    Option<AuthoredRef>,
+    Vec<CanonicalFeature>,
+    Vec<AuthoredRef>,
+    String,
+);
+
+/// The one place an entry's class identity is computed, for the catalog and for a lexical-pattern entry alike.
+fn entry_identity(
+    grammar: &Grammar,
+    entry: &pg_grammar::model::LexEntryDef,
+) -> Result<EntryIdentity, String> {
+    let fs = grammar.fs_interner.get(entry.syn_fs);
+    let features = resolve_features(grammar, fs)?;
+    let pos = resolve_pos(grammar, fs)?;
+    let mut mpr = Vec::new();
+    for id in entry.mpr.iter() {
+        let def = grammar
+            .mpr_feature(id)
+            .ok_or_else(|| format!("MPR id {} has no authored identity", id.0))?;
+        mpr.push(AuthoredRef {
+            id: def.xml_id.clone(),
+            label: def.name.clone(),
+        });
+    }
+    mpr.sort_by(|a, b| a.id.cmp(&b.id));
+    let canonical_encoding = encode_identity(pos.as_ref(), &features, &mpr)?;
+    Ok((pos, features, mpr, canonical_encoding))
 }
 
 fn resolve_pos(grammar: &Grammar, fs: &FeatureStruct) -> Result<Option<AuthoredRef>, String> {

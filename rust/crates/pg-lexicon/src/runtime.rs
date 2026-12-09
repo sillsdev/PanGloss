@@ -1,7 +1,7 @@
 use crate::{
     AddRequest, ClassCatalog, ClassSignature, Clock, EntryAuthority, EntryId, ExpectedRevision,
     IdSource, MutationResult, OsIdSource, RemoveRequest, Revision, SetAuthorityRequest,
-    SetGlossLanguageRequest, StructuredError, SuppliedEntry, UpdateRequest, UtcClock,
+    SetGlossLanguageRequest, SignatureId, StructuredError, SuppliedEntry, UpdateRequest, UtcClock,
     ValidationState,
 };
 use pg_grammar::model::Grammar;
@@ -14,6 +14,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 pub const LEXICON_SCHEMA_VERSION: u32 = 1;
+
+/// The entry id of every root a preview adds ([`SuppliedLexiconRuntime::preview_morpher`]); no stored entry has it.
+pub const PREVIEW_ENTRY_ID: &str = "pgl_AAAAAAAAAAAAAAAAAAAAAA";
+
+/// The signature a preview root was added under, or `None` for any other root.
+pub fn preview_signature(root: &SuppliedRoot) -> Option<SignatureId> {
+    if root.entry_id != PREVIEW_ENTRY_ID {
+        return None;
+    }
+    let (_, signature) = root.realization_id.split_once(':')?;
+    SignatureId::parse(signature).ok()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -198,6 +210,49 @@ impl SuppliedLexiconRuntime {
         );
         *engine = Some((snapshot.revision().clone(), Arc::clone(&morpher)));
         morpher
+    }
+
+    /// A parser that sees the lexicon as it is now plus `stem` stored under each of `signatures`, for a "what if this
+    /// stem were added" question. The lexicon, its revision and every cached verdict are untouched; the preview roots
+    /// carry [`PREVIEW_ENTRY_ID`], and [`preview_signature`] names which signature a reading used.
+    pub fn preview_morpher(
+        &self,
+        stem: &str,
+        signatures: &[SignatureId],
+    ) -> Result<Morpher, StructuredError> {
+        if stem.is_empty() {
+            return Err(error("invalid_stem", "stem cannot be empty"));
+        }
+        crate::validate_shape(&self.grammar, stem)
+            .map_err(|message| error("invalid_shape", message))?;
+        if signatures.is_empty() {
+            return Err(error(
+                "invalid_signatures",
+                "at least one signature is required",
+            ));
+        }
+        let mut roots: Vec<SuppliedRoot> = self.snapshot().roots.values().cloned().collect();
+        for signature in signatures {
+            let resolved = self
+                .catalog
+                .resolved(signature)
+                .ok_or_else(|| error("unknown_signature", "unknown signature ID"))?;
+            roots.push(SuppliedRoot {
+                entry_id: PREVIEW_ENTRY_ID.to_string(),
+                realization_id: format!("{PREVIEW_ENTRY_ID}:{}", signature.as_str()),
+                lexical_spelling: stem.to_string(),
+                gloss: String::new(),
+                syn_fs: self.grammar.fs_interner.get(resolved.syn_fs).clone(),
+                mpr: resolved.mpr.clone(),
+                stratum: resolved.stratum,
+                authority: RootAuthority::Supplied,
+            });
+        }
+        let overlay = SuppliedRootOverlay::build(&self.grammar, roots)
+            .map_err(|message| error("invalid_overlay", message))?;
+        Ok(self
+            .engine_config
+            .build_with_overlay(Arc::clone(&self.grammar), Arc::new(overlay)))
     }
 
     pub fn snapshot(&self) -> Arc<LexiconSnapshot> {
