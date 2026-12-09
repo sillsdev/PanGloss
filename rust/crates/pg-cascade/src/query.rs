@@ -14,7 +14,7 @@
 
 use rustc_hash::FxHashSet;
 
-use super::budget::BuildMeter;
+use super::budget::{BuildMeter, Interrupt, InterruptReason};
 use super::layer::{
     Layer, LayerMark, LayerPool, MarkFault, NfaBuilder, NfaLayer, ReduceCaps, Tag, TagKind, Token,
 };
@@ -179,6 +179,17 @@ pub fn with_query_screen<R>(
     with_query_screen_fault(layers, spec, caps, MarkFault::None, f)
 }
 
+/// [`with_query_screen`] that stops with the reason when `interrupt` fires between two construction operations or before a layer is reduced, so a request's cancel or deadline waits for one reduction at most.
+pub fn with_query_screen_until<R>(
+    layers: &[NfaLayer],
+    spec: &MarkSpec,
+    caps: QueryCaps,
+    interrupt: &Interrupt,
+    f: impl FnOnce(&mut QueryScreen) -> R,
+) -> Result<R, InterruptReason> {
+    build_query_screen(layers, spec, caps, MarkFault::None, interrupt, f)
+}
+
 /// [`with_query_screen`] with a planted defect.
 #[doc(hidden)]
 pub fn with_query_screen_fault<R>(
@@ -188,8 +199,22 @@ pub fn with_query_screen_fault<R>(
     fault: MarkFault,
     f: impl FnOnce(&mut QueryScreen) -> R,
 ) -> R {
+    match build_query_screen(layers, spec, caps, fault, &Interrupt::never(), f) {
+        Ok(result) => result,
+        Err(reason) => unreachable!("a build that is never interrupted stopped: {reason:?}"),
+    }
+}
+
+fn build_query_screen<R>(
+    layers: &[NfaLayer],
+    spec: &MarkSpec,
+    caps: QueryCaps,
+    fault: MarkFault,
+    interrupt: &Interrupt,
+    f: impl FnOnce(&mut QueryScreen) -> R,
+) -> Result<R, InterruptReason> {
     let tag = |t: Tag| spec.tag_marks(t);
-    let mut meter = BuildMeter::default_limits();
+    let mut meter = BuildMeter::default_limits().with_interrupt(interrupt.clone());
     let mut marked: Vec<(usize, NfaLayer)> = Vec::new();
     let mut refused = None;
     for (li, layer) in layers.iter().enumerate() {
@@ -200,6 +225,9 @@ pub fn with_query_screen_fault<R>(
         match layer.marked_with_fault(&mark, fault, &mut meter) {
             Ok(Some(m)) => marked.push((li, m)),
             Ok(None) => {}
+            Err(stop) if stop.dim.is_interrupt() => {
+                return Err(interrupt.why().unwrap_or(InterruptReason::Cancelled))
+            }
             Err(_) => refused = Some(QueryReason::Build),
         }
     }
@@ -236,34 +264,35 @@ pub fn with_query_screen_fault<R>(
     // Each distinct layer is reduced once for the whole query: a carrier's stack shares every unmarked layer.
     let mut pool = LayerPool::new(caps.reduce);
     let mut base: Vec<Option<usize>> = vec![None; layers.len()];
-    let orders: Vec<Vec<usize>> = marked
-        .iter()
-        .zip(&sites)
-        .map(|((li, m), site)| {
-            let mut order: Vec<usize> = (0..layers.len())
-                .map(|j| match (j == *li, base[j]) {
-                    (true, _) => pool.intern(m),
-                    (false, Some(id)) => id,
-                    (false, None) => {
-                        let id = pool.intern(&layers[j]);
-                        base[j] = Some(id);
-                        id
-                    }
-                })
-                .collect();
-            if let Some(site) = site {
-                order.insert(*li, pool.intern(site));
+    let mut orders: Vec<Vec<usize>> = Vec::with_capacity(marked.len());
+    for ((li, m), site) in marked.iter().zip(&sites) {
+        let mut order: Vec<usize> = Vec::with_capacity(layers.len() + 1);
+        for j in 0..layers.len() {
+            if let Some(reason) = interrupt.why() {
+                return Err(reason);
             }
-            order
-        })
-        .collect();
+            order.push(match (j == *li, base[j]) {
+                (true, _) => pool.intern(m),
+                (false, Some(id)) => id,
+                (false, None) => {
+                    let id = pool.intern(&layers[j]);
+                    base[j] = Some(id);
+                    id
+                }
+            });
+        }
+        if let Some(site) = site {
+            order.insert(*li, pool.intern(site));
+        }
+        orders.push(order);
+    }
     let stacks: Vec<Vec<&dyn Layer>> = orders
         .iter()
         .map(|o| o.iter().map(|&i| pool.layer(i) as &dyn Layer).collect())
         .collect();
     let screens: Vec<Screen> = stacks.iter().map(|s| Screen::new(s, screen_caps)).collect();
     let mut qs = QueryScreen { screens, refused };
-    f(&mut qs)
+    Ok(f(&mut qs))
 }
 
 #[cfg(test)]

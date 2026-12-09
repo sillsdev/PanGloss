@@ -173,7 +173,15 @@ impl ScreenSession {
             .map(|spec| resolve(&self.grammar, phonology, spec))
             .collect();
         let mut interned = Reasons::default();
-        let query_runs = run_queries(self, specs, resolved, words, &mut interned, MAX_CELL_BYTES);
+        let (query_runs, queries_stopped) = run_queries(
+            self,
+            specs,
+            resolved,
+            words,
+            &mut interned,
+            MAX_CELL_BYTES,
+            interrupt,
+        );
         let mut screen = match &self.answerer {
             Answerer::Screen(screen) => Some(screen.lock().unwrap_or_else(PoisonError::into_inner)),
             Answerer::Refused(_) => None,
@@ -189,10 +197,10 @@ impl ScreenSession {
         };
         let mut tally = Tally::default();
         let mut distinct = HashSet::new();
-        let mut stopped = false;
+        let mut stopped = queries_stopped.is_some();
         for (row_index, word) in words.iter().enumerate() {
             let steps = answers.steps();
-            if stop(steps) {
+            if stopped || stop(steps) {
                 stopped = true;
                 break;
             }

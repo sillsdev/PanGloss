@@ -390,3 +390,56 @@ fn a_bad_deadline_is_a_usage_error() {
     let out = run(dir.path(), GRAMMAR, "kat\n", &["--deadline-ms", "0"]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
 }
+
+#[test]
+fn a_complete_run_has_no_stop_reason_and_done_equals_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run(
+        dir.path(),
+        GRAMMAR,
+        "kat\t5\ntak\nkat\n",
+        &["--deadline-ms", "600000"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let summary = summary(dir.path());
+    assert!(summary.get("stopReason").is_none(), "{summary}");
+    assert_eq!(summary["wordforms"]["done"], summary["wordforms"]["rows"]);
+}
+
+#[test]
+fn a_stop_with_queries_leaves_both_files_and_never_says_no() {
+    let dir = tempfile::tempdir().unwrap();
+    let queries = serde_json::json!({
+        "schema": "pangloss.screen-queries", "schemaVersion": 1,
+        "queries": [{"name": "q", "objects": [{"kind": "root", "id": "le1"}]}],
+    });
+    std::fs::write(dir.path().join("q.json"), queries.to_string()).unwrap();
+    let query_path = dir.path().join("q.json");
+    let lines = 300_000;
+    let out = run(
+        dir.path(),
+        GRAMMAR,
+        &long_list(lines),
+        &[
+            "--deadline-ms",
+            "1500",
+            "--threads",
+            "1",
+            "--query",
+            query_path.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let summary = assert_stopped_shape(dir.path(), "deadline", lines);
+    // wherever the stop landed, no unscreened word has a row and the stopped query never says no
+    assert!(summary["wordforms"]["done"].as_u64().unwrap() < lines as u64);
+    if let Some(q) = summary["queries"]["q"].as_object() {
+        if q.get("code")
+            .is_some_and(|c| c.as_str().unwrap().starts_with("stopped."))
+        {
+            assert_eq!(q["counts"]["no"], 0);
+            assert_eq!(summary["wordforms"]["done"], 0);
+            assert_eq!(summary["wholeCorpus"], true);
+        }
+    }
+}

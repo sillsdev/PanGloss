@@ -190,7 +190,9 @@ fn answers_past_the_budget_are_undecided_with_a_code_never_no() {
         &words(&["kat", "tak"]),
         &mut reasons,
         one_query,
-    );
+        &pg_cascade::Interrupt::never(),
+    )
+    .0;
     assert!(runs[0].refusal.is_none());
     assert_eq!(runs[1].refusal.as_deref(), Some(CELLS_BUDGET));
     for row in 0..2 {
@@ -526,4 +528,158 @@ fn a_refused_build_gives_rows_with_no_query_reasons() {
         assert!(row["reason"].is_string(), "{row}");
         assert!(row.get("queryReasons").is_none(), "{row}");
     }
+}
+
+/// An interrupt that says `Cancelled` from its `n`th ask on, so a stop lands at the same point every run.
+fn after_asks(n: usize) -> pg_cascade::Interrupt {
+    let asks = std::sync::atomic::AtomicUsize::new(0);
+    pg_cascade::Interrupt::from_poll(move || {
+        (asks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= n)
+            .then_some(pg_cascade::InterruptReason::Cancelled)
+    })
+}
+
+fn many_words(count: usize) -> Vec<Word> {
+    (0..count)
+        .map(|index| Word {
+            index,
+            wordform: ["kat", "tak", "zzz", "ka"][index % 4].to_string(),
+            count: 1,
+        })
+        .collect()
+}
+
+fn full_outcomes(session: &ScreenSession, list: &[Word]) -> Vec<(Verdict, Option<String>)> {
+    let mut out = Vec::new();
+    session
+        .run(
+            list,
+            &[],
+            1,
+            None,
+            |_| false,
+            |row| {
+                out.push((row.outcome, row.reason));
+                Ok(())
+            },
+        )
+        .unwrap();
+    out
+}
+
+#[test]
+fn an_interrupt_in_the_word_loop_leaves_exactly_the_words_before_it() {
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let list = many_words(200);
+    let interrupt = after_asks(37);
+    let mut rows = Vec::new();
+    let run = session
+        .run_until(
+            &list,
+            &[],
+            1,
+            None,
+            &interrupt,
+            |_| interrupt.why().is_some(),
+            |row| {
+                rows.push(row.index);
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert!(run.stopped);
+    assert_eq!(rows, (0..37).collect::<Vec<_>>());
+    assert_eq!(run.tally.rows.iter().sum::<u64>(), 37);
+}
+
+#[test]
+fn every_worker_thread_observes_the_interrupt_and_the_rows_are_a_prefix_of_the_full_answer() {
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let list = many_words(4000);
+    let full = full_outcomes(&session, &list);
+    let interrupt = after_asks(300);
+    let mut rows = Vec::new();
+    let run = session
+        .run_until(
+            &list,
+            &[],
+            4,
+            None,
+            &interrupt,
+            |_| interrupt.why().is_some(),
+            |row| {
+                rows.push((row.index, row.outcome, row.reason));
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert!(run.stopped, "the workers stopped before the last word");
+    assert!(rows.len() < list.len());
+    for (position, (index, outcome, reason)) in rows.iter().enumerate() {
+        assert_eq!(*index, position, "the rows are a prefix in input order");
+        assert_eq!((*outcome, reason), (full[position].0, &full[position].1));
+    }
+}
+
+#[test]
+fn an_interrupt_in_the_query_phase_refuses_the_queries_it_did_not_answer_and_never_says_no() {
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let spec = |name: &str| QuerySpec {
+        name: name.to_string(),
+        objects: vec![QueryObject {
+            kind: "root".to_string(),
+            id: Some("le1".to_string()),
+            may_be_absent: false,
+        }],
+    };
+    let specs = vec![spec("a"), spec("b")];
+    let list = many_words(8);
+    let (mut stopped_runs, mut finished_runs) = (0, 0);
+    for asks in 0..60 {
+        let interrupt = after_asks(asks);
+        let mut rows = 0;
+        let run = session
+            .run_until(
+                &list,
+                &specs,
+                1,
+                None,
+                &interrupt,
+                |_| false,
+                |_| {
+                    rows += 1;
+                    Ok(())
+                },
+            )
+            .unwrap();
+        let queries = run.queries.expect("the run had queries");
+        let stopped_queries: Vec<&serde_json::Value> = queries
+            .as_object()
+            .unwrap()
+            .values()
+            .filter(|q| {
+                q["code"]
+                    .as_str()
+                    .is_some_and(|c| c.starts_with("stopped."))
+            })
+            .collect();
+        for q in &stopped_queries {
+            assert_eq!(q["status"], "refused");
+            assert_eq!(q["code"], "stopped.cancelled");
+            assert_eq!(q["counts"]["no"], 0, "a stopped query never says no");
+            assert_eq!(q["counts"]["maybe"], 0);
+        }
+        if stopped_queries.is_empty() {
+            finished_runs += 1;
+        } else {
+            stopped_runs += 1;
+            assert!(run.stopped);
+            assert_eq!(rows, 0, "no word is answered after a stopped query phase");
+            assert!(run.whole_corpus);
+        }
+    }
+    assert!(
+        stopped_runs > 0 && finished_runs > 0,
+        "{stopped_runs} stopped, {finished_runs} finished"
+    );
 }

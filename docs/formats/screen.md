@@ -59,11 +59,19 @@ goes to stderr.
 
 `--deadline-ms N` is a total wall-clock budget for the build plus the run, counted from the start of the command (grammar load included). SIGTERM and SIGINT (Ctrl-C and Ctrl-Break on Windows) stop the command the same way with `stopReason` `cancelled`; one interrupt serves both, the same one the `screen` serve op uses. It is checked between the build's construction operations and before each word on every `--threads` worker.
 
+A present top-level `stopReason` means the run is incomplete. The rows written are final, and every input word without a row is `undecided`, never `no`. `wordforms.done` is in every summary: it equals `wordforms.rows` for a complete run, so `done < rows` is the uniform partial test, and a build stop has `done` 0. The stop reason has one name, `stopReason`, as in the `screen` serve answer; a stopped `build` carries `status` `stopped` and a `reason` equal to it, as on serve.
+
 - Stopped during the build: `build.status` `stopped`, `build.reason` and `stopReason` say why, `wordforms.done` is 0 and no row is written.
 - Stopped during the word loop: the rows already written are final and are a prefix of the input in order; `stopReason` is set and `wordforms.done` and `counts` cover only those rows. The words after them were not screened and have no row: a stop is never a `no`.
-- On every stop the rows file (`--out`) and the summary are both written, the rows file empty when no row was, and the command exits 0 promptly: the verdict is in the summary, as for any honest non-answer ([error.md](error.md)). `--query` matching, which runs before the words, is not interrupted until it ends.
+- On every stop the rows file (`--out`) and the summary are both written, the rows file empty when no row was, and the command exits 0 promptly: the verdict is in the summary, as for any honest non-answer ([error.md](error.md)). `--query` matching runs before the words and observes the same interrupt (between construction operations, before each layer is reduced and every 256 words answered): a query it had not finished is refused with `code` `stopped.deadline` or `stopped.cancelled`, undecided for every row and never `no`, the queries after it likewise, `wholeCorpus` is true, and no word is screened.
 
-Example summaries (other fields omitted): `{"build":{"status":"stopped","reason":"deadline"},"stopReason":"deadline","wordforms":{"rows":2000,"distinct":0,"blankLinesSkipped":0,"done":0}}` and `{"build":{"status":"built"},"stopReason":"cancelled","wordforms":{"rows":2000,"distinct":640,"blankLinesSkipped":0,"done":640}}`.
+Example summaries (other fields omitted): a stop in the build, in the query build and in the word loop.
+
+```json
+{"build":{"status":"stopped","reason":"deadline"},"stopReason":"deadline","wordforms":{"rows":2000,"distinct":0,"blankLinesSkipped":0,"done":0}}
+{"build":{"status":"built"},"stopReason":"cancelled","wholeCorpus":true,"queries":{"q":{"status":"refused","code":"stopped.cancelled","counts":{"maybe":0,"no":0,"undecided":2000}}},"wordforms":{"rows":2000,"distinct":0,"blankLinesSkipped":0,"done":0}}
+{"build":{"status":"built"},"stopReason":"cancelled","wordforms":{"rows":2000,"distinct":640,"blankLinesSkipped":0,"done":640}}
+```
 
 ## Flags and errors
 
