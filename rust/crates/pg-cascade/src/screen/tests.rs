@@ -1036,8 +1036,15 @@ mod chain {
 
     /// The carriers split into groups; each group's answers with a shared trace against the group alone (#1078).
     fn grouped(instances: u32, how: Trace, caps: ScreenCaps) -> (u64, u64, u64) {
+        let (compared, mismatches, maybe, _, _) = grouped_capped(instances, how, caps);
+        (compared, mismatches, maybe)
+    }
+
+    /// `(compared, mismatches, maybe, undecided, wrong_no)`: `wrong_no` counts a shared answer `No` where the uncapped screen says otherwise.
+    fn grouped_capped(instances: u32, how: Trace, caps: ScreenCaps) -> (u64, u64, u64, u64, u64) {
         let mut rng = Rng(0x1078_1078_5eed_0003);
         let (mut compared, mut mismatches, mut maybe) = (0, 0, 0);
+        let (mut undecided, mut wrong_no) = (0, 0);
         for inst in 0..instances {
             let (uni, layers) = instance(&mut rng);
             let built: Vec<NfaLayer> = layers.iter().map(|l| l.build(uni)).collect();
@@ -1066,20 +1073,25 @@ mod chain {
                 continue;
             }
             let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
-            let chains: Vec<Screen> = carriers
-                .iter()
-                .map(|group| {
-                    let cl: Vec<CarrierLayers<'_>> = group
-                        .iter()
-                        .map(|(li, m, s)| CarrierLayers {
-                            layer: *li,
-                            marked: m,
-                            sites: s.as_ref().map(|s| s as &dyn Layer),
-                        })
-                        .collect();
-                    Screen::with_carriers(&refs, &cl, caps)
-                })
-                .collect();
+            let build = |caps: ScreenCaps| -> Vec<Screen> {
+                carriers
+                    .iter()
+                    .map(|group| {
+                        let cl: Vec<CarrierLayers<'_>> = group
+                            .iter()
+                            .map(|(li, m, s)| CarrierLayers {
+                                layer: *li,
+                                marked: m,
+                                sites: s.as_ref().map(|s| s as &dyn Layer),
+                            })
+                            .collect();
+                        Screen::with_carriers(&refs, &cl, caps)
+                    })
+                    .collect()
+            };
+            let chains = build(caps);
+            let mut truth = build(ScreenCaps::default());
+            let mut truth_plain = Screen::new(&refs, ScreenCaps::default());
             let mut together = chains.iter().map(Screen::fork).collect::<Vec<_>>();
             let mut alone = chains;
             let shallow = together
@@ -1099,17 +1111,21 @@ mod chain {
                 } else {
                     current
                 };
-                for (a, t) in alone.iter_mut().zip(together.iter_mut()) {
+                for (idx, (a, t)) in alone.iter_mut().zip(together.iter_mut()).enumerate() {
                     let own = plain.trace(&w, a.first_carrier().unwrap());
                     let want = a.query(&w, &own);
                     let got = t.query(&w, &shared);
                     compared += 1;
                     maybe += u64::from(want == Screened::Yes);
                     mismatches += u64::from(want != got);
+                    let own = truth_plain.trace(&w, a.first_carrier().unwrap());
+                    let exact = truth[idx].query(&w, &own);
+                    undecided += u64::from(matches!(got, Screened::Undecided(_)));
+                    wrong_no += u64::from(got == Screened::No && exact != Screened::No);
                 }
             }
         }
-        (compared, mismatches, maybe)
+        (compared, mismatches, maybe, undecided, wrong_no)
     }
 
     #[test]
@@ -1123,5 +1139,20 @@ mod chain {
     fn a_trace_reused_for_the_next_word_goes_red() {
         let (_, mismatches, _) = grouped(300, Trace::PreviousWord, ScreenCaps::default());
         assert!(mismatches > 0);
+    }
+
+    #[test]
+    fn a_cap_in_the_shared_trace_is_undecided_below_the_stop_and_never_no() {
+        let caps = tiny_caps(usize::MAX, u64::MAX, 40);
+        let (compared, _, _, undecided, wrong_no) = grouped_capped(200, Trace::Shared, caps);
+        assert_eq!(wrong_no, 0, "a cap answered no");
+        assert!(
+            undecided > 20 && undecided < compared,
+            "{undecided} of {compared}"
+        );
+        let caps = tiny_caps(usize::MAX, 2_000, u64::MAX);
+        let (_, _, _, undecided, wrong_no) = grouped_capped(200, Trace::Shared, caps);
+        assert_eq!(wrong_no, 0, "a byte cap answered no");
+        assert!(undecided > 0);
     }
 }

@@ -107,6 +107,7 @@ impl Screen {
             return tr;
         }
         let mut u = tr.word.clone();
+        let mut kept = 0u64;
         let mut k = tr.top;
         while k > down_to && k >= 1 {
             if u.is_empty() {
@@ -121,8 +122,15 @@ impl Screen {
                 .take(unit)
                 .map(|j| self.ids[j])
                 .collect();
-            match self.trace_block(k, &layers, u, reps, &mut steps) {
+            match self.trace_block(k, &layers, u, reps, kept, &mut steps) {
                 Ok(block) => {
+                    kept += block
+                        .inputs
+                        .iter()
+                        .flatten()
+                        .map(TokenNfa::bytes)
+                        .sum::<u64>()
+                        + block.out.bytes();
                     u = block.out.clone();
                     tr.blocks.push(block);
                     tr.reached = from;
@@ -145,9 +153,11 @@ impl Screen {
         unit: &[usize],
         a: TokenNfa,
         len: usize,
+        kept: u64,
         steps: &mut u64,
     ) -> Result<TraceBlock, Stop> {
-        let mut bytes = self.stats.table_bytes + a.bytes();
+        // the tables, the blocks above and every automaton this block keeps count against the byte cap
+        let mut bytes = self.stats.table_bytes + kept;
         let mut index: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
         index.entry(key(&a)).or_default().push(0);
         let mut inputs: Vec<Vec<TokenNfa>> = Vec::new();
@@ -158,6 +168,10 @@ impl Screen {
             for &id in unit {
                 let after = self.step(id, &next, steps)?;
                 fed.push(std::mem::replace(&mut next, after));
+            }
+            bytes += fed.iter().map(TokenNfa::bytes).sum::<u64>();
+            if bytes > self.caps.max_bytes {
+                return Err(ScreenReason::ByteCap);
             }
             inputs.push(fed);
             let t = inputs.len();
@@ -182,8 +196,7 @@ impl Screen {
                 let out = inputs[i + (len - i) % p][0].clone();
                 return Ok(block(inputs, Some((i, p)), out));
             }
-            bytes += next.bytes();
-            if bytes > self.caps.max_bytes {
+            if bytes + next.bytes() > self.caps.max_bytes {
                 return Err(ScreenReason::ByteCap);
             }
             index.entry(h).or_default().push(t);

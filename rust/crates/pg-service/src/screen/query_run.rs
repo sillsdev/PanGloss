@@ -149,8 +149,6 @@ struct Plan {
     query: ResolvedQuery,
     env_gate: Option<Value>,
     needs: Vec<bool>,
-    /// The stack of the restricted pass, until it runs.
-    restricted: Option<Vec<NfaLayer>>,
     was_restricted: bool,
     passes: Vec<Pass>,
     answers: Vec<Option<QueryAnswer>>,
@@ -347,7 +345,6 @@ pub(super) fn run_queries(
             env_gate,
             needs,
             was_restricted: restricted.is_some(),
-            restricted,
             answers: vec![None; tokenized.len()],
             counts: vec![[0; 3]; passes.len()],
             refusals: vec![None; passes.len()],
@@ -357,6 +354,11 @@ pub(super) fn run_queries(
             carriers: 0,
             stats: (0, 0, 0),
         })));
+        // the restricted stack is built, run over every word and dropped before the next query's (one held at a time)
+        if let Some(layers) = restricted {
+            let job = (slots.len() - 1, 0);
+            run_set(&layers, session.query_caps, &[job], &mut slots, &tokenized);
+        }
     }
     run_plans(session, &mut slots, &tokenized);
     slots
@@ -374,7 +376,7 @@ pub(super) fn run_queries(
 /// A job: one pass of one plan.
 type Job = (usize, usize);
 
-/// Runs every plan's passes: each restricted pass alone, the full-stack passes in sets.
+/// Runs the full-stack passes of every plan in sets (restricted passes already ran, one stack at a time).
 fn run_plans(session: &ScreenSession, slots: &mut [Slot], tokenized: &[Option<Tokenized>]) {
     if !slots.iter().any(|slot| matches!(slot, Slot::Screen(_))) {
         return;
@@ -384,28 +386,16 @@ fn run_plans(session: &ScreenSession, slots: &mut [Slot], tokenized: &[Option<To
         .as_ref()
         .expect("a screen answerer has its layers");
     let caps = session.query_caps;
-    let mut restricted_jobs: Vec<Job> = Vec::new();
     let mut full_jobs: Vec<Job> = Vec::new();
     for (si, slot) in slots.iter().enumerate() {
         if let Slot::Screen(plan) = slot {
             for (pi, pass) in plan.passes.iter().enumerate() {
                 match pass {
-                    Pass::Restricted => restricted_jobs.push((si, pi)),
+                    Pass::Restricted => {}
                     Pass::Other | Pass::Whole => full_jobs.push((si, pi)),
                 }
             }
         }
-    }
-    // restricted passes first: a query's passes then run in order for every word
-    for job in restricted_jobs {
-        let layers = match &mut slots[job.0] {
-            Slot::Screen(plan) => plan
-                .restricted
-                .take()
-                .expect("a restricted pass has its stack"),
-            Slot::Done(_) => unreachable!("a job belongs to a plan"),
-        };
-        run_set(&layers, caps, &[job], slots, tokenized);
     }
     let mut members = Vec::new();
     let mut jobs: Vec<Job> = Vec::new();
