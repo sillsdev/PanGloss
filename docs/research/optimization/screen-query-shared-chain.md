@@ -12,4 +12,13 @@ Tags: VERIFIED (code read), MEASURED (real runs), PROPOSED (not built).
 - **Where in PanGloss:** `rust/crates/pg-cascade/src/screen/trace.rs`, `screen/chain.rs`, `query/set.rs`, `rust/crates/pg-service/src/screen/query_run.rs`.
 - **Parity risk:** none for HermitCrab parses; the screen has no C# counterpart. The arithmetic is the same pre-images in the same order. Guarded by `the_one_chain_equals_one_screen_per_carrier_on_random_stacks`, `queries_over_one_trace_give_the_answers_each_gives_alone` and the mutation `a_trace_reused_for_the_next_word_goes_red`.
 - **Counters:** a query's `screen.preimages` and `cycleSkips` now count its marked chain; the plain chain's counters belong to the set and appear in no query. A query's `runSeconds` and `buildSeconds` are its share of its set's.
-- **History:** 2026-12-09 built and measured (see the PR for the table).
+- **Measured (MEASURED, Linux, provisional: one thread, box load 50 to 110, `--guess=false`, 2,000 Northern Sami lane words, per-root queries; wall seconds):**
+
+| queries | before (#1073 head) | after |
+|---|---|---|
+| 7 (scoreboard file) | 52.9 | 18.6 |
+| 50 | 328 | 32.5 |
+| 600 | over 900 (timed out) | 240 (222 of it query build, 8.7 run) |
+
+  Rows are byte-identical to the #1073 head on tam, swh, sme (plain, the 7-query scoreboard file, the 500-word 12-query file) and Aweti (60 words x 8 rule queries); sme rows at 7 and 50 queries equal the before run's. What is left at 600 queries is the per-query build (about 0.37 s each, not shared: a separate slice).
+- **History:** 2026-12-09 built and measured.
