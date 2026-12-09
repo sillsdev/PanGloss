@@ -53,10 +53,15 @@ namespace XampleProjector
 			var mprFeatures = ParseMprFeatures(language, seenIds);
 
 			var strata = language.Element("Strata")?.Elements("Stratum").ToList() ?? new List<XElement>();
-			// One stratum, or that stratum plus the Clitics stratum HCLoader emits for FieldWorks enclitic entries.
-			var cliticStratum = strata.Count == 2 && (string)strata[1].Element("Name") == "Clitics" && (string)strata[0].Element("Name") != "Clitics" ? strata[1] : null;
+			// One stratum, or that stratum plus the Clitics stratum HCLoader emits for FieldWorks enclitic entries
+			// (HCLoader.cs:243 creates it, last, named "Clitics"). The conformance suite suffixes every name of a merged
+			// cell ("Clitics_<cell>"), so that form names the same stratum; no stratum name reaches LCM.
+			var cliticStratum = strata.Count == 2 && IsCliticsStratumName((string)strata[1].Element("Name")) && !IsCliticsStratumName((string)strata[0].Element("Name")) ? strata[1] : null;
 			if (strata.Count != 1 && cliticStratum == null)
-				throw new GrammarAuthorException($"Strata: expected exactly 1 Stratum, or one plus a second named \"Clitics\", found {strata.Count} (unsupported -- only a single-stratum grammar and its Clitics stratum are supported in this slice)");
+			{
+				var names = string.Join(", ", strata.Select(st => "\"" + (string)st.Element("Name") + "\""));
+				throw new GrammarAuthorException($"Strata: expected exactly 1 Stratum, or one plus a second named \"Clitics\" (or \"Clitics_<suffix>\"), found {strata.Count} [{names}] (unsupported -- FieldWorks has no user-authorable strata; HCLoader builds Morphology, Clitics and Surface itself, so a stratum that is not the last one named Clitics cannot be projected faithfully)");
+			}
 			var stratum = strata[0];
 			RefuseIfInactive(stratum, "Stratum");
 			if (cliticStratum != null)
@@ -259,10 +264,10 @@ namespace XampleProjector
 
 			foreach (var rule in rules.Values)
 			{
-				if (rule.RequiredPartOfSpeechId != rule.OutputPartOfSpeechId)
+				if (rule.OutputPartOfSpeechId != null && rule.RequiredPartOfSpeechId != rule.OutputPartOfSpeechId)
 				{
 					throw new GrammarAuthorException(
-						$"MorphologicalRule \"{rule.Id}\": requiredPartsOfSpeech=\"{rule.RequiredPartOfSpeechId}\" != outputPartOfSpeech=\"{rule.OutputPartOfSpeechId}\" (unsupported for a slot rule)");
+						$"MorphologicalRule \"{rule.Id}\": requiredPartsOfSpeech=\"{rule.RequiredPartOfSpeechId}\" != outputPartOfSpeech=\"{rule.OutputPartOfSpeechId}\" (unsupported for a slot rule -- an inflectional affix cannot change the part of speech; omit outputPartOfSpeech for no change)");
 				}
 			}
 
@@ -309,6 +314,12 @@ namespace XampleProjector
 				AllomorphCoOccurrenceRules = allomorphRules,
 				Unmapped = unmapped,
 			};
+		}
+
+		/// <summary>"Clitics", or the conformance suite's merged-cell form "Clitics_&lt;suffix&gt;" (every name of a merged cell carries the suffix).</summary>
+		private static bool IsCliticsStratumName(string name)
+		{
+			return name == "Clitics" || (name != null && name.StartsWith("Clitics_", StringComparison.Ordinal));
 		}
 
 		private static List<PartOfSpeechModel> ParsePartsOfSpeech(XElement language, Dictionary<string, string> seenIds)
@@ -409,7 +420,12 @@ namespace XampleProjector
 			RefuseIfPresent(el, "Properties", $"MorphologicalRule \"{id}\"");
 
 			var requiredPos = (string)el.Attribute("requiredPartsOfSpeech");
+			// HCLoader.LoadInflAffixProcessRule (HCLoader.cs:1025-1048) sets only RequiredSyntacticFeatureStruct for a
+			// slot (inflectional) rule and never OutSyntacticFeatureStruct, and XmlLanguageWriter.WritePartsOfSpeechIfPresent
+			// (XmlLanguageWriter.cs:654) then writes no outputPartOfSpeech: an absent or empty attribute means "no part-of-speech change".
 			var outputPos = (string)el.Attribute("outputPartOfSpeech");
+			if (string.IsNullOrEmpty(outputPos))
+				outputPos = null;
 			if (requiredPos != null && !ctx.PartOfSpeechIds.Contains(requiredPos))
 				throw new GrammarAuthorException($"MorphologicalRule \"{id}\": requiredPartsOfSpeech=\"{requiredPos}\" is not a declared PartOfSpeech");
 			if (outputPos != null && !ctx.PartOfSpeechIds.Contains(outputPos))
@@ -481,7 +497,6 @@ namespace XampleProjector
 				throw new GrammarAuthorException(
 					$"{label}: MorphologicalInput must have exactly 1 PhoneticSequence, found {sequences.Count} (unsupported)");
 			}
-			ValidateAnyStemPattern(sequences[0], label, ctx);
 
 			var outputEl = subEl.Element("MorphologicalOutput");
 			if ((string)outputEl.Attribute("MPRFeatures") != null)
@@ -534,6 +549,36 @@ namespace XampleProjector
 					environments.Add(ParseEnvironment(envEl, ctx, label));
 			}
 
+			// HCLoader.LoadFormAffixProcessAllomorph writes an affix environment's stem-side context into the input pattern
+			// rather than as an environment, so a pattern other than the any-stem one is that context folded back out.
+			var stemSide = ParseStemPattern(sequences[0], isPrefix, circumfixSuffixShape != null, label, ctx);
+			if (stemSide != null)
+			{
+				if (environments.Count > 1)
+					throw new GrammarAuthorException($"{label}: a stem pattern carrying context and more than one RequiredEnvironment is unsupported (HCLoader gives an allomorph copy one environment, whose stem side is the pattern)");
+				if (environments.Count == 1)
+				{
+					var other = environments[0];
+					var otherHasStemSide = isPrefix ? other.RightTerms.Count > 0 || other.RightAnchoredAtWordEnd : other.LeftTerms.Count > 0 || other.LeftAnchoredAtWordStart;
+					if (otherHasStemSide)
+						throw new GrammarAuthorException($"{label}: the stem pattern carries the {(isPrefix ? "right" : "left")} context and RequiredEnvironments also has one (unsupported -- HCLoader writes each side once)");
+					if (isPrefix)
+					{
+						other.RightTerms = stemSide.RightTerms;
+						other.RightAnchoredAtWordEnd = stemSide.RightAnchoredAtWordEnd;
+					}
+					else
+					{
+						other.LeftTerms = stemSide.LeftTerms;
+						other.LeftAnchoredAtWordStart = stemSide.LeftAnchoredAtWordStart;
+					}
+				}
+				else
+				{
+					environments.Add(stemSide);
+				}
+			}
+
 			return new SubruleModel
 			{
 				Id = id,
@@ -545,21 +590,59 @@ namespace XampleProjector
 			};
 		}
 
-		private static void ValidateAnyStemPattern(XElement sequence, string label, ParseCtx ctx)
+		/// <summary>
+		/// Validates a subrule's stem pattern. Returns null for the any-stem pattern (one OptionalSegmentSequence[min=1,max=-1]
+		/// over a featureless class, HCLoader's AnyPlus), else the environment the folded stem-side context stands for.
+		/// HCLoader.LoadFormAffixProcessAllomorph (HCLoader.cs:1600-1655) builds a suffix's stem pattern as
+		/// [any-star] + left context (the any-star is absent when the context starts with "#") and a prefix's as
+		/// right context + [any-star] (absent when it ends with "#"); the null-boundary anchors it adds are not written.
+		/// The suffix's right context and the prefix's left context stay environments.
+		/// </summary>
+		private static EnvironmentModel ParseStemPattern(XElement sequence, bool isPrefix, bool isCircumfix, string label, ParseCtx ctx)
 		{
 			var children = sequence.Elements().ToList();
-			if (children.Count != 1 || children[0].Name != "OptionalSegmentSequence")
+			if (children.Count == 1 && children[0].Name == "OptionalSegmentSequence")
+			{
+				var oss = children[0];
+				if ((string)oss.Attribute("min") == "1" && (string)oss.Attribute("max") == "-1")
+				{
+					var inner = oss.Elements().ToList();
+					if (inner.Count != 1 || inner[0].Name != "SimpleContext")
+						throw new GrammarAuthorException($"{label}: OptionalSegmentSequence must wrap exactly one SimpleContext (unsupported)");
+					RequireFeaturelessClass(inner[0], label, ctx);
+					return null;
+				}
+			}
+
+			if (isCircumfix)
+				throw new GrammarAuthorException($"{label}: a circumfix subrule's stem pattern must be the any-stem pattern (a stem-side context on a circumfix is unsupported)");
+
+			bool IsAnyStar(XElement e) =>
+				e.Name == "OptionalSegmentSequence" && (string)e.Attribute("min") == "0" && (string)e.Attribute("max") == "-1"
+				&& e.Elements().Count() == 1 && e.Elements().First().Name == "SimpleContext"
+				&& ctx.FeaturelessFeatureClassIds.Contains((string)e.Elements().First().Attribute("naturalClass"));
+
+			// The any-star runs on the side away from the affix; its absence anchors the context at that word edge.
+			var hasAnyStar = children.Count > 0 && IsAnyStar(isPrefix ? children[children.Count - 1] : children[0]);
+			var contextNodes = isPrefix
+				? children.Take(children.Count - (hasAnyStar ? 1 : 0)).ToList()
+				: children.Skip(hasAnyStar ? 1 : 0).ToList();
+			if (contextNodes.Count == 0)
 			{
 				throw new GrammarAuthorException(
-					$"{label}: unsupported MorphologicalInput stem pattern (only a single OptionalSegmentSequence[min=1,max=-1] over a featureless natural class is supported)");
+					$"{label}: unsupported MorphologicalInput stem pattern (supported: one OptionalSegmentSequence[min=1,max=-1] over a featureless natural class, or " +
+					(isPrefix ? "a right context of segment classes, literal segments and optional terms followed by an OptionalSegmentSequence[min=0,max=-1] over a featureless class)" : "an OptionalSegmentSequence[min=0,max=-1] over a featureless class followed by a left context of segment classes, literal segments and optional terms)"));
 			}
-			var oss = children[0];
-			if ((string)oss.Attribute("min") != "1" || (string)oss.Attribute("max") != "-1")
-				throw new GrammarAuthorException($"{label}: OptionalSegmentSequence must be min=\"1\" max=\"-1\" (unsupported bound)");
-			var inner = oss.Elements().ToList();
-			if (inner.Count != 1 || inner[0].Name != "SimpleContext")
-				throw new GrammarAuthorException($"{label}: OptionalSegmentSequence must wrap exactly one SimpleContext (unsupported)");
-			var ncId = (string)inner[0].Attribute("naturalClass");
+			var terms = ParseContextTerms(contextNodes, ctx, label, strictOptional: true);
+			var anchored = !hasAnyStar;
+			return isPrefix
+				? new EnvironmentModel { RightTerms = terms, RightAnchoredAtWordEnd = anchored }
+				: new EnvironmentModel { LeftTerms = terms, LeftAnchoredAtWordStart = anchored };
+		}
+
+		private static void RequireFeaturelessClass(XElement simpleContext, string label, ParseCtx ctx)
+		{
+			var ncId = (string)simpleContext.Attribute("naturalClass");
 			if (ctx.FeaturedFeatureClassIds.Contains(ncId))
 			{
 				throw new GrammarAuthorException(
@@ -593,8 +676,17 @@ namespace XampleProjector
 		{
 			var template = sideElem.Element("PhoneticTemplate");
 			var seq = template.Element("PhoneticSequence");
+			var terms = ParseContextTerms(seq.Elements(), ctx, context, strictOptional: false);
+			var anchored = isLeftSide
+				? (string)template.Attribute("initialBoundaryCondition") == "true"
+				: (string)template.Attribute("finalBoundaryCondition") == "true";
+			return (terms, anchored);
+		}
+
+		private static List<EnvironmentTerm> ParseContextTerms(IEnumerable<XElement> nodes, ParseCtx ctx, string context, bool strictOptional)
+		{
 			var terms = new List<EnvironmentTerm>();
-			foreach (var child in seq.Elements())
+			foreach (var child in nodes)
 			{
 				if (child.Name == "SimpleContext")
 				{
@@ -609,6 +701,8 @@ namespace XampleProjector
 					var inner = child.Elements().ToList();
 					if (inner.Count != 1)
 						throw new GrammarAuthorException($"{context}: environment OptionalSegmentSequence must wrap exactly one term (unsupported)");
+					if (strictOptional && ((string)child.Attribute("min") != "0" || (string)child.Attribute("max") != "1"))
+						throw new GrammarAuthorException($"{context}: a stem-pattern optional term must be OptionalSegmentSequence min=\"0\" max=\"1\" (unsupported bound)");
 					if (inner[0].Name == "SimpleContext")
 						terms.Add(new EnvironmentTerm { NaturalClassId = RequireSegmentClass(inner[0], ctx, context), Optional = true });
 					else if (inner[0].Name == "Segment")
@@ -622,10 +716,7 @@ namespace XampleProjector
 						$"{context}: environment contains unsupported element <{child.Name}> (only natural-class contexts, literal segments, and optionality are supported)");
 				}
 			}
-			var anchored = isLeftSide
-				? (string)template.Attribute("initialBoundaryCondition") == "true"
-				: (string)template.Attribute("finalBoundaryCondition") == "true";
-			return (terms, anchored);
+			return terms;
 		}
 
 		private static string RequireSegmentClass(XElement simpleContextEl, ParseCtx ctx, string context)
