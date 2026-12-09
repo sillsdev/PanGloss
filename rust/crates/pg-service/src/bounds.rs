@@ -242,8 +242,18 @@ impl Bounds {
     /// which bounds a word's work, not a build). Counted from when the request began.
     #[cfg(feature = "screen")]
     pub fn interrupt(&self) -> pg_cascade::Interrupt {
+        self.interrupt_at(self.time.map(|t| self.started + t))
+    }
+
+    /// [`Self::interrupt`] for an op that keeps its own clock: a cancel, or `limit` from now.
+    #[cfg(feature = "screen")]
+    pub fn interrupt_within(&self, limit: Duration) -> pg_cascade::Interrupt {
+        self.interrupt_at(Some(web_time::Instant::now() + limit))
+    }
+
+    #[cfg(feature = "screen")]
+    fn interrupt_at(&self, deadline: Option<web_time::Instant>) -> pg_cascade::Interrupt {
         let cancel = self.cancel.clone();
-        let deadline = self.time.map(|t| self.started + t);
         pg_cascade::Interrupt::from_poll(move || {
             if cancel.is_cancelled() {
                 Some(pg_cascade::InterruptReason::Cancelled)

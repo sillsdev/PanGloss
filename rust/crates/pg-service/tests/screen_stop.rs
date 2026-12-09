@@ -98,3 +98,20 @@ fn a_built_screen_is_kept_and_a_later_interrupt_does_not_touch_it() {
     assert!(std::ptr::eq(first, again));
     assert_eq!(polls.load(Ordering::Relaxed), 0);
 }
+
+#[test]
+fn a_suggest_whose_first_screen_build_is_cancelled_runs_without_the_screen_and_the_next_builds() {
+    let session = session(ROOTS);
+    let ask = |cancel: &CancelToken| {
+        let line = json!({"op": "suggest", "id": "g", "word": "abc"}).to_string();
+        let request = Request::from_line(&line).expect("a suggest request parses");
+        let response = pg_service::handle(&session, request, &CallCtx { cancel });
+        serde_json::to_value(response).expect("a response serializes")
+    };
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let stopped = ask(&cancel);
+    assert_eq!(stopped["screen"], "unavailable", "{stopped}");
+    let next = ask(&CancelToken::new());
+    assert_eq!(next["screen"], "used", "{next}");
+}
