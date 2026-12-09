@@ -30,7 +30,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `why-not` | first failing constraint | 0.28.0 | `pangloss.whynot` 2, `pangloss.whynot-rows` 1 ([why-not.md](why-not.md)) | M | stable |
 | `analyze-text` | segment text, Language Pack evidence (`--dictionary`, `--max-suggestion-chars`) | 0.17.0 | `pangloss.text-analysis` 3 (`docs/text-analysis-format.md`) | none | experimental |
 | `cost-compare`, `readings-histogram` | compare batch TSVs | 0.13.0 | `pangloss.cost-compare` 1, `pangloss.readings-histogram` 1 | D | experimental |
-| `screen` | FST-only yes/no/undecided per wordform | 0.37.0 | `pangloss.screen` 1, `pangloss.screen-row` 1 ([screen.md](screen.md)); main output `--out <path>`; `--summary-out` | M | experimental |
+| `screen` | FST-only yes/no/undecided per wordform | 0.37.0 | `pangloss.screen` 1, `pangloss.screen-row` 2 ([screen.md](screen.md)); main output `--out <path>`; `--summary-out` | M | experimental |
 | `fst-health`, `fst-verify`, `coverage`, `plan-diagram`, `make-report`, `recipe-optimize` | foma-tools build commands | 0.5.0 to 0.24.0 | `pangloss.fst-health` 11; `pangloss.fst-verify`; main output `--out <path>`; fst-verify `--report-out`; `pangloss.coverage` 4; `pangloss.plan-diagram` 2; `pangloss.backend-report` 7; `pangloss.recipe-optimize-status` 2; fst-verify ([fst-verify.md](fst-verify.md)) | D | experimental |
 | `--describe` | machine-readable surface (the `describe` subcommand was removed) | 0.3.0 | `pangloss.describe` 2 | M (capability gate) | stable |
 | `--version`, `-V` | version | 0.1.0 | text | M | stable |
@@ -112,7 +112,7 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | readings-histogram | `pangloss.readings-histogram` | 1 | json | |
 | error document | `pangloss.error` | 1 | json | [error.md](error.md) |
 | describe | `pangloss.describe` | 2 | json | this file |
-| screen | `pangloss.screen`, rows `pangloss.screen-row` | 1, 1 | json, jsonl | [screen.md](screen.md) |
+| screen | `pangloss.screen`, rows `pangloss.screen-row` | 1, 2 | json, jsonl | [screen.md](screen.md) |
 | fst-health, fst-verify, coverage, plan-diagram, backend-report, recipe-optimize-status | `pangloss.<name>` | see `--describe` | json | [fst-verify.md](fst-verify.md) |
 
 ## Exit codes and error codes

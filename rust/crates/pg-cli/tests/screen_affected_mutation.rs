@@ -14,6 +14,35 @@ const ENV_BETWEEN: u32 = 0x31;
 const NUMBER: u32 = 0x07;
 const SINGULAR: u32 = 0x08;
 
+/// Rows carry no entry for a refused query (its refusal is in the summary); put it back as `undecided` so a case reads one answer per query.
+fn with_refusals(mut rows: Vec<Value>, summary: &Value) -> Vec<Value> {
+    for (name, query) in summary["queries"].as_object().into_iter().flatten() {
+        if query["status"] == "refused" {
+            for row in &mut rows {
+                row["queryReasons"][name] = query["code"].clone();
+            }
+        }
+    }
+    rows
+}
+
+/// A row's answer to one query: `uses` is `maybe`, `queryReasons` `undecided`, anything else `no`.
+fn row_answer(row: &Value, query: &str) -> &'static str {
+    if row["uses"]
+        .as_array()
+        .is_some_and(|u| u.iter().any(|n| n == query))
+    {
+        "maybe"
+    } else if row
+        .get("queryReasons")
+        .is_some_and(|r| r.get(query).is_some())
+    {
+        "undecided"
+    } else {
+        "no"
+    }
+}
+
 fn g(n: u32) -> String {
     format!("00000000-0000-0000-0000-{n:012x}")
 }
@@ -145,6 +174,7 @@ fn run(dir: &Path, label: &str, snapshot: &Value, case: &Case) -> Run {
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
     let summary = serde_json::from_str(&std::fs::read_to_string(summary_path).unwrap()).unwrap();
+    let rows = with_refusals(rows, &summary);
     let parses = case
         .words
         .iter()
@@ -208,7 +238,7 @@ fn check(case: &Case, expect_followed: bool) -> (Run, Run) {
         a.summary["queries"]["q"]
     );
     for i in changed {
-        let answers = [&a, &b].map(|r| r.rows[i]["queries"]["q"].as_str().unwrap().to_string());
+        let answers = [&a, &b].map(|r| row_answer(&r.rows[i], "q").to_string());
         assert!(
             answers.iter().any(|x| x != "no"),
             "{}: `{}` parses {:?} before and {:?} after, yet the query answers {answers:?}",
@@ -511,11 +541,7 @@ fn an_epenthesis_rule_marks_only_the_words_with_a_site() {
         true,
     );
     for run in [&a, &b] {
-        let answers: Vec<&str> = run
-            .rows
-            .iter()
-            .map(|r| r["queries"]["q"].as_str().unwrap())
-            .collect();
+        let answers: Vec<&str> = run.rows.iter().map(|r| row_answer(r, "q")).collect();
         assert_eq!(
             answers[2..],
             ["no", "no"],
@@ -677,7 +703,7 @@ fn deleting_an_environment_object_the_allomorph_names_never_answers_no() {
     let (a, b) = check(&case, true);
     // `ta` gains its parse once the dangling environment stops restricting `t`; the after run's own answer for it must not be `no`
     assert_ne!(a.parses[0], b.parses[0], "{}", case.name);
-    let after = b.rows[0]["queries"]["q"].as_str().unwrap();
+    let after = row_answer(&b.rows[0], "q");
     assert_ne!(after, "no", "after run: {}", b.summary["queries"]["q"]);
 }
 
@@ -720,7 +746,7 @@ fn deleting_an_exception_feature_an_affix_requires_refuses_the_after_run() {
         "{}",
         b.summary["queries"]["q"]
     );
-    assert_eq!(b.rows[0]["queries"]["q"], "undecided");
+    assert_eq!(row_answer(&b.rows[0], "q"), "undecided");
 }
 
 /// With a stem that holds `F`, `dat` parses through the suffix that requires it, so the suffix rule (the holder in `mpr_referrers`) must be among the marks.
@@ -745,11 +771,7 @@ fn an_exception_feature_an_affix_requires_marks_the_words_that_use_the_affix() {
     assert_keys_survive(&case, "before", &snapshot);
     let run = run(dir.path(), "before", &snapshot, &case);
     assert!(run.parses[0].contains("da+"), "{:?}", run.parses);
-    let answers: Vec<&str> = run
-        .rows
-        .iter()
-        .map(|r| r["queries"]["q"].as_str().unwrap())
-        .collect();
+    let answers: Vec<&str> = run.rows.iter().map(|r| row_answer(r, "q")).collect();
     // every word has the holding stem `da`; the suffix rule is the second holder, which only the expansion shows
     assert_eq!(answers, ["maybe", "maybe", "maybe"]);
     let expands = &run.summary["queries"]["q"]["expands"];
@@ -762,7 +784,7 @@ fn check_marked_before(case: &Case) -> (Run, Run) {
     for i in 0..case.words.len() {
         if a.parses[i] != b.parses[i] {
             assert_ne!(
-                a.rows[i]["queries"]["q"].as_str().unwrap(),
+                row_answer(&a.rows[i], "q"),
                 "no",
                 "{}: the Baseline run does not mark `{}`: {}",
                 case.name,
@@ -829,7 +851,7 @@ fn a_natural_class_in_an_affix_process_output_is_refused_so_no_mutation_reaches_
     assert_keys_survive(&case, "before", &snapshot);
     let run = run(dir.path(), "before", &snapshot, &case);
     for row in &run.rows {
-        assert_eq!(row["queries"]["q"], "undecided", "{row}");
+        assert_eq!(row_answer(row, "q"), "undecided", "{row}");
         assert_eq!(
             row["queryReasons"]["q"], "construct.class-modify-without-feature-lanes",
             "{row}"
@@ -1029,12 +1051,7 @@ fn baseline_answers(case: &Case) -> Vec<(String, String)> {
     case.words
         .iter()
         .enumerate()
-        .map(|(i, w)| {
-            (
-                (*w).to_string(),
-                r.rows[i]["queries"]["q"].as_str().unwrap().to_string(),
-            )
-        })
+        .map(|(i, w)| ((*w).to_string(), row_answer(&r.rows[i], "q").to_string()))
         .collect()
 }
 
@@ -1183,6 +1200,7 @@ fn screen_objects(snapshot: &Value, objects: Value, words: &[&str]) -> (Vec<Valu
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
     let summary = serde_json::from_str(&std::fs::read_to_string(summary_path).unwrap()).unwrap();
+    let rows = with_refusals(rows, &summary);
     (rows, summary)
 }
 
@@ -1198,7 +1216,7 @@ fn env_object(n: u32) -> Value {
 }
 
 fn cell(rows: &[Value], i: usize) -> String {
-    rows[i]["queries"]["q"].as_str().unwrap().to_string()
+    row_answer(&rows[i], "q").to_string()
 }
 
 fn gate(summary: &Value) -> &Value {
@@ -1721,19 +1739,13 @@ fn a_mixed_query_answers_maybe_when_the_non_compound_member_marks_the_word() {
         json!([{"kind": "compound-rule", "id": g(ENDO_RULE)}, {"kind": "root", "id": g(0x510)}]),
         &words,
     );
-    let q: Vec<&str> = rows
-        .iter()
-        .map(|r| r["queries"]["q"].as_str().unwrap())
-        .collect();
+    let q: Vec<&str> = rows.iter().map(|r| row_answer(r, "q")).collect();
     assert_eq!(q, ["maybe", "maybe", "no"], "{summary}");
     let (rows, _) = screen_objects(
         &s,
         json!([{"kind": "compound-rule", "id": g(ENDO_RULE)}]),
         &words,
     );
-    let q: Vec<&str> = rows
-        .iter()
-        .map(|r| r["queries"]["q"].as_str().unwrap())
-        .collect();
+    let q: Vec<&str> = rows.iter().map(|r| row_answer(r, "q")).collect();
     assert_eq!(q, ["maybe", "no", "no"]);
 }

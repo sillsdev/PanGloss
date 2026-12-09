@@ -1283,7 +1283,7 @@ export interface ScreenCounts {
   yes: number;
 }
 /**
- * One `screen-row`: the screen's answer for one wordform, and each query's.
+ * One `screen-row`: the screen's answer for one wordform and what its queries say of it.
  */
 export interface ScreenRow {
   /**
@@ -1293,13 +1293,7 @@ export interface ScreenRow {
   index: number;
   outcome: Verdict;
   /**
-   * Query name to `maybe`, `no` or `undecided`.
-   */
-  queries?: {
-    [k: string]: string;
-  } | null;
-  /**
-   * The reason code of each undecided query.
+   * The reason code of each undecided query the run answered; a refused query is in the summary only.
    */
   queryReasons?: {
     [k: string]: string;

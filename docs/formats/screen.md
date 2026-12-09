@@ -1,4 +1,4 @@
-# `pangloss screen`, version 1
+# `pangloss screen`, rows version 2, summary version 1
 
 `pangloss screen <grammar> <wordforms.tsv> --summary-out <path> [--out <path>] [--morphemes none] [--query <queries.json>]`
 answers, for each wordform, whether the grammar's FST (the cascade, edit distance 0, no HermitCrab
@@ -16,7 +16,7 @@ wordform or an empty file is a `bad_request` naming the line, raised before anyt
 Wordforms are NFD-normalised before the FST sees them; one writing system per run. Repeated
 wordforms each get a row; `wordforms.distinct` counts the NFD-distinct ones.
 
-## Rows: `pangloss.screen-row` version 1 (JSONL)
+## Rows: `pangloss.screen-row` version 2 (JSONL)
 
 One line per non-blank input line, in input order, to `--out` (stdout when absent):
 
@@ -201,8 +201,9 @@ Per query the summary gives `status`:
 
 - `followed`: every object is followed or absent-and-flagged, and at least one is followed; the query marks the union.
 - `absent`: every object is absent; every row is `no` for the name.
-- `refused`: one refused object refuses the whole query, never a followed subset; every row is `undecided` for the
-  name with the refusal `code`. The run still exits 0. The codes are `mark.unknown-id`, `mark.unknown-kind`,
+- `refused`: one refused object refuses the whole query, never a followed subset; the name is `undecided` for every row, but only the summary says so (its `code`): a row
+  carries nothing for a refused query, so the rows do not grow with the queries the run could not answer, and `affected`
+  still counts the refused query as `undecided`. The run still exits 0. The codes are `mark.unknown-id`, `mark.unknown-kind`,
   `mark.kind-mismatch`, `mark.unexpected-id`, `mark.unfollowable.<name>`, `mark.reference-unresolved`, `budget.query-answers`,
   and, when the query's marked layers could not be built or more than 16 layers carry it, `budget.query-build` and `budget.query-carriers`
   (a word a built part of the query answers `maybe` stays `maybe`; no row is `no`).
@@ -213,10 +214,11 @@ A refused build or screen (`build.status` `refused`) makes every query `refused`
 
 Rows gain, when `--query` is given:
 
-- `queries`: query name to `maybe`, `no` or `undecided`, in file order.
-- `uses`: the names that are `maybe`, in file order; absent when none.
+- `uses`: the names that are `maybe`, in file order; absent when none. A followed query in neither `uses` nor `queryReasons` answered `no`.
 - `affected`: `maybe` if any query is `maybe`, else `undecided` if any is, else `no`; a row the screen answers `no` is `no`.
-- `queryReasons`: for each `undecided` query, its reason code (the screen's own codes, `budget.query-build`, `budget.query-carriers`, a refusal code, `construct.phonology-rule-not-modelled`, `construct.phonology-deletion-with-partial-rules`).
+- `queryReasons`: for each `undecided` query that was not refused, its reason code (the screen's own codes, `budget.query-build`, `budget.query-carriers`, `construct.phonology-rule-not-modelled`, `construct.phonology-deletion-with-partial-rules`).
+
+Rows version 2 (#1035) drops the `queries` map (query name to `maybe`, `no` or `undecided` for every query, on every row) of version 1: `uses` lists the `maybe` names and `queryReasons` the `undecided` ones, so the map repeated what they say and cost one entry per query per word.
 
 #### Environment gate (#839)
 

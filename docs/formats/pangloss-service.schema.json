@@ -2866,7 +2866,7 @@
       "type": "object"
     },
     "ScreenRow": {
-      "description": "One `screen-row`: the screen's answer for one wordform, and each query's.",
+      "description": "One `screen-row`: the screen's answer for one wordform and what its queries say of it.",
       "properties": {
         "affected": {
           "description": "`maybe` if any query is, else `undecided` if any is, else `no`.",
@@ -2883,21 +2883,11 @@
         "outcome": {
           "$ref": "#/definitions/Verdict"
         },
-        "queries": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "Query name to `maybe`, `no` or `undecided`.",
-          "type": [
-            "object",
-            "null"
-          ]
-        },
         "queryReasons": {
           "additionalProperties": {
             "type": "string"
           },
-          "description": "The reason code of each undecided query.",
+          "description": "The reason code of each undecided query the run answered; a refused query is in the summary only.",
           "type": [
             "object",
             "null"

@@ -27,16 +27,6 @@ pub(super) enum Cell {
     Undecided,
 }
 
-impl Cell {
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Cell::Maybe => "maybe",
-            Cell::No => "no",
-            Cell::Undecided => "undecided",
-        }
-    }
-}
-
 /// How one query's rows are stored: one answer per row, or one answer for every row.
 pub(super) enum Cells {
     Rows(Vec<(Cell, Option<u32>)>),
