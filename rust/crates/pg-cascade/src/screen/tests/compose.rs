@@ -461,6 +461,20 @@ fn a_composition_past_the_keep_multiple_is_not_kept() {
 }
 
 #[test]
+fn a_dense_layer_is_not_composed() {
+    // one arc per state is dense for a limit of zero, so nothing composes; the default composes
+    let layers = with_top(2, vec![drop_zero(), swap_to_zero(), drop_zero()]);
+    let sparse = ReduceCaps {
+        compose_max_arcs_per_state: 0,
+        ..ReduceCaps::default()
+    };
+    assert!(compose(&layers, sparse).composed_runs().is_empty());
+    assert!(!compose(&layers, ReduceCaps::default())
+        .composed_runs()
+        .is_empty());
+}
+
+#[test]
 fn composition_adds_no_per_word_state() {
     let layers = with_top(2, vec![drop_zero(), swap_to_zero(), drop_zero()]);
     let composed = compose(&layers, ReduceCaps::default());

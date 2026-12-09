@@ -47,8 +47,10 @@
 //! A step ends the run, leaving the layers composed so far and starting the next run at the layer
 //! that did not fit, when it passes a compose cap ([`ReduceCaps::max_compose_states`] and its
 //! siblings) or when its table is more than [`ReduceCaps::compose_keep_percent`] per cent of the
-//! layers it replaces. A cap hit never gives an answer; it only leaves layers separate. Zero
-//! compose states compose nothing ([`ScreenLayers::build_per_layer`] is that reference).
+//! layers it replaces, or when an input layer or the result has more than
+//! [`ReduceCaps::compose_max_arcs_per_state`] arcs per state (dense tables, as in Amharic, grow
+//! under composition without shortening the screen). A cap hit never gives an answer; it only
+//! leaves layers separate. Zero compose states compose nothing ([`ScreenLayers::build_per_layer`] is that reference).
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -98,6 +100,8 @@ pub struct ReduceCaps {
     /// A composition is kept only when its states plus arcs are at most this per cent of the
     /// layers it replaces.
     pub compose_keep_percent: usize,
+    /// A step is refused when an input layer or its result has more arcs than this many per state.
+    pub compose_max_arcs_per_state: usize,
 }
 
 impl Default for ReduceCaps {
@@ -111,6 +115,7 @@ impl Default for ReduceCaps {
             max_compose_arcs: 500_000,
             max_compose_work: 50_000_000,
             compose_keep_percent: 300,
+            compose_max_arcs_per_state: 150,
         }
     }
 }

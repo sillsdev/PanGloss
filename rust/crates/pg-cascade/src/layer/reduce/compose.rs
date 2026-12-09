@@ -112,6 +112,11 @@ impl TableLayer {
         self.state_count() + self.arc_count()
     }
 
+    /// Whether the table has more than `per_state` arcs per state.
+    fn dense(&self, per_state: usize) -> bool {
+        self.arc_count() > self.state_count().saturating_mul(per_state)
+    }
+
     fn same_table(&self, other: &TableLayer) -> bool {
         self.start == other.start && self.finals == other.finals && self.arcs == other.arcs
     }
@@ -226,9 +231,14 @@ impl<'l> LayerPool<'l> {
         else {
             return None;
         };
+        let per_state = self.caps.compose_max_arcs_per_state;
+        if first.dense(per_state) || next.dense(per_state) {
+            return None;
+        }
         let weighed = self.weight[a] + self.weight[b];
         let table = first.compose(next, step_caps(self.caps, weighed), self.mutation)?;
-        if table.size() * 100 > weighed * self.caps.compose_keep_percent {
+        if table.size() * 100 > weighed * self.caps.compose_keep_percent || table.dense(per_state)
+        {
             return None;
         }
         let id = self.reduced.len();
