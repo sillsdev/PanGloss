@@ -10,7 +10,7 @@ Owner decision, 2026-12-09 (Speller 1.0 R2 Q10 and R3 Q18). Refs #1056 and #914.
 
 A language can have a grammar (the project's own morphology) and a published Hunspell dictionary. Asking
 both and accepting a word if either accepts gives an answer nobody can explain: the user cannot tell which
-source to fix, wording ("not recognized" against "misspelled") has no single source to follow,.
+source to fix, wording ("not recognized" against "misspelled") has no single source to follow.
 
 ## Decision
 
