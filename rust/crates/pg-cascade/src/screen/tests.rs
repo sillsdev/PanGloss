@@ -883,3 +883,143 @@ fn equal_layers_are_reduced_once_and_read_once() {
     }
     assert_eq!(shared.stats().table_bytes, plain.stats().table_bytes);
 }
+
+/// The one chain against one whole screen per carrier, on random stacks with one to twenty carriers (#1023).
+mod chain {
+    use super::*;
+    use crate::screen::chain::CarrierLayers;
+
+    #[derive(Default, Debug)]
+    struct Tally {
+        compared: u64,
+        maybe: u64,
+        no: u64,
+        mismatches: u64,
+        undecided: u64,
+        shared_blocks: u64,
+        sites: u64,
+        max_carriers: usize,
+    }
+
+    /// What the per-carrier screens say: `Maybe` if any carrier's stack accepts, `Undecided` if none does and one is undecided.
+    fn per_carrier(
+        built: &[NfaLayer],
+        carriers: &[(usize, NfaLayer, Option<NfaLayer>)],
+        word: &[Token],
+        caps: ScreenCaps,
+    ) -> Screened {
+        let mut undecided = None;
+        for (li, marked, sites) in carriers {
+            let mut stack = built.to_vec();
+            stack[*li] = marked.clone();
+            if let Some(s) = sites {
+                stack.insert(*li, s.clone());
+            }
+            let refs: Vec<&dyn Layer> = stack.iter().map(|b| b as &dyn Layer).collect();
+            match Screen::new(&refs, caps).screen(word) {
+                Screened::Yes => return Screened::Yes,
+                Screened::No => {}
+                Screened::Undecided(r) => undecided = Some(r),
+            }
+        }
+        undecided.map_or(Screened::No, Screened::Undecided)
+    }
+
+    fn run(instances: u32, mutation: Option<Mutation>, caps: ScreenCaps) -> Tally {
+        let mut rng = Rng(0x1023_1023_5eed_0002);
+        let mut t = Tally::default();
+        for inst in 0..instances {
+            let (uni, layers) = instance(&mut rng);
+            let built: Vec<NfaLayer> = layers.iter().map(|l| l.build(uni)).collect();
+            let copies = if inst % 2 == 0 {
+                3 + rng.below(8) as usize
+            } else {
+                0
+            };
+            let built = with_blocks(&mut rng, built, uni, copies);
+            // a small pool, so copies in a block often share one marked table
+            let pool: Vec<NfaLayer> = (0..3).map(|_| relabel_layer(&mut rng, uni)).collect();
+            let sites_pool: Vec<NfaLayer> = (0..2).map(|_| relabel_layer(&mut rng, uni)).collect();
+            let mut carriers: Vec<(usize, NfaLayer, Option<NfaLayer>)> = Vec::new();
+            let every = 1 + rng.below(3);
+            for li in 0..built.len() {
+                if rng.below(every + 1) == 0 && carriers.len() < 20 {
+                    let sites = rng
+                        .chance(25)
+                        .then(|| sites_pool[rng.below(2) as usize].clone());
+                    t.sites += u64::from(sites.is_some());
+                    carriers.push((li, pool[rng.below(3) as usize].clone(), sites));
+                }
+            }
+            if carriers.is_empty() {
+                carriers.push((built.len() / 2, pool[0].clone(), None));
+            }
+            t.max_carriers = t.max_carriers.max(carriers.len());
+            let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
+            let cl: Vec<CarrierLayers<'_>> = carriers
+                .iter()
+                .map(|(li, m, s)| CarrierLayers {
+                    layer: *li,
+                    marked: m,
+                    sites: s.as_ref().map(|s| s as &dyn Layer),
+                })
+                .collect();
+            let mut chain = Screen::with_carriers(&refs, &cl, caps);
+            chain.mutation = mutation;
+            for w in words(&mut rng, uni) {
+                t.compared += 1;
+                let want = per_carrier(&built, &carriers, &w, caps);
+                match (chain.query(&w), want) {
+                    (Screened::Yes, Screened::Yes) => t.maybe += 1,
+                    (Screened::No, Screened::No) => t.no += 1,
+                    (Screened::No, Screened::Undecided(_)) => t.mismatches += 1,
+                    (Screened::Undecided(_), _) | (_, Screened::Undecided(_)) => t.undecided += 1,
+                    _ => t.mismatches += 1,
+                }
+            }
+            t.shared_blocks += chain.stats().cycle_skips;
+        }
+        t
+    }
+
+    #[test]
+    fn the_one_chain_equals_one_screen_per_carrier_on_random_stacks() {
+        let t = run(300, None, ScreenCaps::default());
+        assert_eq!(t.mismatches, 0, "{t:?}");
+        assert_eq!(t.undecided, 0, "{t:?}");
+        assert!(t.maybe > 500 && t.no > 500, "answers are not mixed: {t:?}");
+        assert!(t.max_carriers >= 10 && t.sites > 20, "{t:?}");
+        assert!(
+            t.shared_blocks > 50,
+            "no block of carriers ever repeated: {t:?}"
+        );
+    }
+
+    #[test]
+    fn a_chain_that_forgets_the_marked_term_goes_red() {
+        let t = run(100, Some(Mutation::ChainDropsMarked), ScreenCaps::default());
+        assert!(t.mismatches > 0, "{t:?}");
+    }
+
+    #[test]
+    fn a_cycle_skip_one_copy_early_goes_red_on_the_pair() {
+        let t = run(300, Some(Mutation::CycleWrongPhase), ScreenCaps::default());
+        assert!(t.mismatches > 0, "{t:?}");
+    }
+
+    #[test]
+    fn a_cap_on_either_automaton_is_undecided_never_no() {
+        let t = run(
+            60,
+            Some(Mutation::CapAnswersNo),
+            tiny_caps(usize::MAX, u64::MAX, 3),
+        );
+        assert!(
+            t.mismatches > 0,
+            "the planted cap-as-no must disagree: {t:?}"
+        );
+        let t = run(60, None, tiny_caps(usize::MAX, u64::MAX, 3));
+        assert_eq!(t.mismatches, 0, "{t:?}");
+        assert!(t.undecided > 0, "{t:?}");
+    }
+}

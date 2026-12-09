@@ -449,29 +449,13 @@ fn a_build_over_its_byte_limit_is_refused_never_a_no_and_the_default_builds() {
 }
 
 #[test]
-fn a_query_stopped_by_the_carrier_limit_is_refused_in_the_summary() {
+fn a_query_has_no_carrier_limit_and_is_followed() {
     let g = Arc::new(grammar(ROOTS_GRAMMAR));
     let followed = ScreenSession::build(Arc::clone(&g), false);
     let (queries, refused, whole_corpus, _) = queried(&followed);
     assert_eq!(queries["q"]["status"], "followed");
     assert_eq!((refused, whole_corpus), (0, false));
     assert!(queries["q"]["carrierLayers"].as_u64().unwrap() > 0);
-
-    let query_caps = QueryCaps {
-        max_carriers: 0,
-        ..QueryCaps::default()
-    };
-    let session = ScreenSession::build_capped(g, false, ScreenCaps::default(), query_caps);
-    assert!(session.refusal().is_none(), "the screen itself is built");
-    let (queries, refused, whole_corpus, _) = queried(&session);
-    assert_eq!(queries["q"]["status"], "refused");
-    assert_eq!(queries["q"]["code"], "budget.query-carriers");
-    assert_eq!(
-        queries["q"]["undecidedByReason"]["budget.query-carriers"],
-        2
-    );
-    assert_eq!(refused, 1);
-    assert!(whole_corpus);
 }
 
 #[test]

@@ -114,7 +114,7 @@ fn rows_and_summary_count_yes_no_and_the_input_line() {
     assert_eq!(reasons, vec![None, None, Some("shape.invalid"), None]);
     let s = summary(dir.path());
     assert_eq!(s["schema"], "pangloss.screen");
-    assert_eq!(s["schemaVersion"], 1);
+    assert_eq!(s["schemaVersion"], 2);
     assert_eq!(
         s["counts"],
         serde_json::json!({"yes": 2, "no": 2, "undecided": 0})
