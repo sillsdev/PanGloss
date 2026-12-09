@@ -83,32 +83,35 @@ impl DictionaryPack {
         self
     }
 
-    /// `suggestions` is `Some(max_chars)` when corrections are wanted; a longer word is not searched.
-    pub(crate) fn check(&self, word: &str, suggestions: Option<usize>) -> Verdict {
-        if self.hunspell.check(word) {
-            return Verdict::Accepted;
-        }
-        if self.word_list.contains(word) || self.word_list.contains(&word.to_lowercase()) {
-            return Verdict::Listed;
-        }
-        let Some(max_chars) = suggestions else {
-            return Verdict::Rejected(Vec::new());
-        };
+    /// Who the pack is.
+    pub fn identity(&self) -> &DictionaryIdentity {
+        &self.identity
+    }
+
+    /// Whether the pack accepts `word` exactly as written: Hunspell accepts it, or the word list holds it (as written or lowercase).
+    pub fn accepts(&self, word: &str) -> bool {
+        self.hunspell.check(word)
+            || self.word_list.contains(word)
+            || self.word_list.contains(&word.to_lowercase())
+    }
+
+    /// Spellbook's corrections for a rejected `word`, best first, each with how it was found; `None` when it is over `max_chars`.
+    pub fn suggest(&self, word: &str, max_chars: usize) -> Option<Vec<(String, SuggestionMethod)>> {
         if word.chars().count() > max_chars {
-            return Verdict::SuggestionsCapped;
+            return None;
         }
         let mut found = Vec::new();
         self.hunspell.suggest(word, &mut found);
         found.retain(|s| s != word);
         if found.is_empty() {
-            return Verdict::Rejected(Vec::new());
+            return Some(Vec::new());
         }
         let mut without_fallback = Vec::new();
         self.hunspell
             .suggester()
             .with_ngram_suggestions(false)
             .suggest(word, &mut without_fallback);
-        Verdict::Rejected(
+        Some(
             found
                 .into_iter()
                 .map(|candidate| {
@@ -124,7 +127,30 @@ impl DictionaryPack {
                 .collect(),
         )
     }
+
+    /// `suggestions` is `Some(max_chars)` when corrections are wanted; a longer word is not searched.
+    pub(crate) fn check(&self, word: &str, suggestions: Option<usize>) -> Verdict {
+        if self.hunspell.check(word) {
+            return Verdict::Accepted;
+        }
+        if self.word_list.contains(word) || self.word_list.contains(&word.to_lowercase()) {
+            return Verdict::Listed;
+        }
+        let Some(max_chars) = suggestions else {
+            return Verdict::Rejected(Vec::new());
+        };
+        match self.suggest(word, max_chars) {
+            None => Verdict::SuggestionsCapped,
+            Some(found) => Verdict::Rejected(found),
+        }
+    }
 }
+
+// Spellbook 0.4.2 has no interior mutability and `check`/`suggest` take `&self`, so a pack is shared without a lock; a change breaks this build.
+const _: fn() = || {
+    fn shared<T: Send + Sync>() {}
+    shared::<DictionaryPack>();
+};
 
 fn edit_distance(word: &str, candidate: &str) -> usize {
     let candidate: Vec<char> = candidate.chars().collect();
