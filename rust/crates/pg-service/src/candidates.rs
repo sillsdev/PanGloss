@@ -1,10 +1,4 @@
-//! The spelling-candidate generator behind the `suggest` op: pure string work, no grammar and no parser.
-//!
-//! A word is read as a row of units: an NFD base character with the combining marks that follow it. Edits delete,
-//! insert, substitute and transpose whole units, so a combining mark is never inserted or deleted on its own. The
-//! alphabet the edits draw from is the project's own (see [`Alphabet`]). Candidates come in tiers of rising cost:
-//! case and diacritic variants (cost 0), edit 1, edit 2. Each tier is deduplicated against every cheaper one and
-//! comes in a fixed generation order, which is the tie-break of the answer.
+//! Spelling candidates for `suggest`: case, diacritic and edit-1 and edit-2 variants over NFD units; pure string work.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -36,8 +30,7 @@ fn is_mark(c: char) -> bool {
         || matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
 }
 
-/// The units of an NFD string: each starts at a character that is not a combining mark. A string that starts with a
-/// mark has that mark as a unit of its own, which no edit of this module creates.
+/// The units of an NFD string: each starts at a character that is not a combining mark.
 pub(crate) fn units(nfd: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = 0;
@@ -74,8 +67,7 @@ pub(crate) struct Alphabet {
 }
 
 impl Alphabet {
-    /// Builds the alphabet from text elements (a phoneme representation, an exemplar character, a stretch of a form).
-    /// Entries are lowercased and split into units; a unit that is only combining marks, or whitespace, is left out.
+    /// Builds the alphabet from text elements, lowercased and split into units.
     pub(crate) fn new<'a>(entries: impl IntoIterator<Item = &'a str>) -> Self {
         let mut seen = HashSet::new();
         let mut all: Vec<String> = Vec::new();
@@ -94,31 +86,16 @@ impl Alphabet {
         all.sort();
         let mut by_base: HashMap<char, Vec<String>> = HashMap::new();
         for unit in &all {
-            by_base
-                .entry(base_of(unit))
-                .or_default()
-                .push(unit.clone());
+            by_base.entry(base_of(unit)).or_default().push(unit.clone());
         }
         Self {
             units: all,
             by_base,
         }
     }
-
-    pub(crate) fn len(&self) -> usize {
-        self.units.len()
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.units.is_empty()
-    }
 }
 
 /// The case and diacritic candidates of `word`, cheapest first, and whether the cap cut the list.
-///
-/// Case: the lowercase form, and for an all-lowercase word the capitalised form. Diacritics: the form with every
-/// mark stripped, then forms where letters take another unit of the same base from the alphabet, fewest changed
-/// letters first. The word itself is never a candidate.
 pub(crate) fn tier0(word: &str, alphabet: &Alphabet) -> (Vec<Candidate>, bool) {
     let nfd: String = word.nfd().collect();
     let lower = lower_nfd(&nfd);
@@ -164,33 +141,28 @@ pub(crate) fn tier0(word: &str, alphabet: &Alphabet) -> (Vec<Candidate>, bool) {
     let mut capped = false;
     'sizes: for changed in 1..=row.len() {
         let mut chosen: Vec<(usize, &str)> = Vec::new();
-        if !combine(
-            &row,
-            &variants,
-            0,
-            changed,
-            &mut chosen,
-            &mut |picked| {
-                let mut w = String::new();
-                for (i, unit) in row.iter().enumerate() {
-                    match picked.iter().find(|(at, _)| *at == i) {
-                        Some((_, v)) => w.push_str(v),
-                        None => w.push_str(unit),
-                    }
+        if !combine(&row, &variants, 0, changed, &mut chosen, &mut |picked| {
+            let mut w = String::new();
+            for (i, unit) in row.iter().enumerate() {
+                match picked.iter().find(|(at, _)| *at == i) {
+                    Some((_, v)) => w.push_str(v),
+                    None => w.push_str(unit),
                 }
-                if out.len() >= DIACRITIC_CAP {
-                    return false;
-                }
-                add(&mut out, w, Kind::Diacritic);
-                true
-            },
-        ) {
+            }
+            if out.len() >= DIACRITIC_CAP {
+                return false;
+            }
+            add(&mut out, w, Kind::Diacritic);
+            true
+        }) {
             capped = true;
             break 'sizes;
         }
     }
     (out, capped)
 }
+
+type Picked<'a> = [(usize, &'a str)];
 
 /// Calls `emit` for every way of changing exactly `left` positions from `from` on; `false` from `emit` stops it all.
 fn combine<'a>(
@@ -199,7 +171,7 @@ fn combine<'a>(
     from: usize,
     left: usize,
     chosen: &mut Vec<(usize, &'a str)>,
-    emit: &mut dyn FnMut(&[(usize, &'a str)]) -> bool,
+    emit: &mut dyn FnMut(&Picked<'a>) -> bool,
 ) -> bool {
     if left == 0 {
         return emit(chosen);
@@ -220,8 +192,7 @@ fn combine<'a>(
     true
 }
 
-/// Every word one edit from `row`, in generation order: transpositions, deletions, substitutions, insertions.
-/// A substitute is a unit of another base letter (one of the same base is a diacritic variant, cost 0).
+/// Every word one edit from `row`: transpositions, deletions, substitutions, then insertions.
 pub(crate) fn edit1(row: &[&str], alphabet: &Alphabet) -> Vec<String> {
     let mut out = Vec::new();
     let join = |parts: &[&str]| parts.concat();
@@ -273,8 +244,7 @@ pub(crate) fn tier1(word: &str, alphabet: &Alphabet, seen: &mut HashSet<String>)
         .collect()
 }
 
-/// The edit-2 candidates: edit 1 of each edit-1 candidate, deduplicated against everything cheaper and against
-/// themselves, produced one parent at a time so a caller that stops early pays only for what it read.
+/// Edit 1 of each edit-1 candidate, deduplicated, produced one parent at a time.
 pub(crate) struct Tier2<'a> {
     parents: &'a [String],
     next: usize,
@@ -284,7 +254,11 @@ pub(crate) struct Tier2<'a> {
 }
 
 impl<'a> Tier2<'a> {
-    pub(crate) fn new(parents: &'a [String], alphabet: &'a Alphabet, seen: HashSet<String>) -> Self {
+    pub(crate) fn new(
+        parents: &'a [String],
+        alphabet: &'a Alphabet,
+        seen: HashSet<String>,
+    ) -> Self {
         Self {
             parents,
             next: 0,

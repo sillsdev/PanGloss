@@ -31,9 +31,9 @@
 > {"id":"7","op":"suggest","word":"zoxdd","maxEdits":1}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"7","op":"suggest","word":"zoxdd","results":[{"status":"none","suggestions":[],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
 
-# a language the session does not hold
-> {"id":"8","op":"suggest","word":"zxd","languages":["xx-unknown"]}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"8","op":"suggest","word":"zxd","results":[{"language":"xx-unknown","status":"unknown-language","suggestions":[],"complete":true,"candidatesTried":0,"verified":0,"screenedOut":0}]}
+# a grammar with no writing systems holds any language tag, so a tag is never unknown here
+> {"id":"8","op":"suggest","word":"zxd","languages":["qaa"],"maxEdits":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"8","op":"suggest","word":"zxd","results":[{"language":"qaa","status":"suggestions","suggestions":[{"word":"zod","kind":"edit","edits":1}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any"}]}
 
 # a cancel that arrives first stops the request as it starts: an incomplete none, never an error
 > {"id":"c1","op":"cancel","target":"9"}

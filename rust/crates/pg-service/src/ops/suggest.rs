@@ -191,9 +191,7 @@ pub fn describe() -> Value {
     })
 }
 
-/// The letters edits draw from: the segment representations of every character table of the grammar, and the
-/// project's exemplar characters. A form of a lexicon entry is segmented against those tables, so its letters are
-/// already in the first part.
+/// The letters edits draw from: the grammar's segment representations and the project's exemplar characters.
 fn alphabet_of(session: &Session) -> Alphabet {
     let mut entries: Vec<&str> = Vec::new();
     for table in &session.grammar().char_tables {
@@ -358,7 +356,8 @@ impl Search<'_> {
                     edits: candidate.edits,
                 });
                 if self.found.len() >= self.max {
-                    self.more_after_full = at + 1 < chunk.len() || tier.peek().is_some() || later_tiers;
+                    self.more_after_full =
+                        at + 1 < chunk.len() || tier.peek().is_some() || later_tiers;
                     return false;
                 }
             }
@@ -448,10 +447,12 @@ fn search_language(
         return group(search, status);
     }
     let edit1 = candidates::tier1(&request.word, &alphabet, &mut seen);
-    let as_edit = |edits: u8| move |word: String| Candidate {
-        word,
-        kind: Kind::Edit,
-        edits,
+    let as_edit = |edits: u8| {
+        move |word: String| Candidate {
+            word,
+            kind: Kind::Edit,
+            edits,
+        }
     };
     if !search.run_tier(edit1.iter().cloned().map(as_edit(1)), max_edits >= 2) || max_edits == 1 {
         return group(search, status);

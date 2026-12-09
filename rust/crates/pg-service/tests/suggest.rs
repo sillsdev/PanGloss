@@ -58,7 +58,12 @@ fn suggestions_come_cheapest_kind_first_then_fewest_edits() {
         .collect();
     assert_eq!(words(&answer)[0], "k\u{e9}m", "{answer}");
     let mut sorted = kinds.clone();
-    sorted.sort_by_key(|(kind, edits)| (["case", "diacritic", "edit"].iter().position(|k| k == kind), *edits));
+    sorted.sort_by_key(|(kind, edits)| {
+        (
+            ["case", "diacritic", "edit"].iter().position(|k| k == kind),
+            *edits,
+        )
+    });
     assert_eq!(kinds, sorted, "{answer}");
 }
 
@@ -74,7 +79,10 @@ fn suggestions_are_nfc_and_the_word_is_echoed_as_sent() {
 #[test]
 fn max_suggestions_stops_the_search_and_says_so() {
     let session = session();
-    let all = ask(&session, json!({"word": "zxd", "maxEdits": 1, "timeoutMs": 10000}));
+    let all = ask(
+        &session,
+        json!({"word": "zxd", "maxEdits": 1, "timeoutMs": 10000}),
+    );
     assert!(all["results"][0]["complete"].as_bool().unwrap(), "{all}");
     let one = ask(
         &session,
@@ -109,7 +117,9 @@ fn a_candidate_a_work_bound_stops_is_a_limit_not_a_suggestion() {
     let group = &answer["results"][0];
     assert_eq!(group["suggestions"], json!([]), "{answer}");
     assert!(
-        group["limits"].as_array().is_some_and(|l| l.contains(&json!("capped"))),
+        group["limits"]
+            .as_array()
+            .is_some_and(|l| l.contains(&json!("capped"))),
         "{answer}"
     );
 }
@@ -117,7 +127,10 @@ fn a_candidate_a_work_bound_stops_is_a_limit_not_a_suggestion() {
 #[test]
 fn a_bounded_run_does_not_poison_the_cache_for_the_next_one() {
     let session = session();
-    let bounded = ask(&session, json!({"word": "zxd", "maxWork": 1, "maxEdits": 1}));
+    let bounded = ask(
+        &session,
+        json!({"word": "zxd", "maxWork": 1, "maxEdits": 1}),
+    );
     assert_eq!(words(&bounded), Vec::<String>::new(), "{bounded}");
     let free = ask(&session, json!({"word": "zxd", "maxEdits": 1}));
     assert_eq!(words(&free), ["zod"], "{free}");
@@ -130,7 +143,10 @@ fn refusals_name_the_field() {
         (json!({"word": ""}), "word"),
         (json!({"word": "a b"}), "word"),
         (json!({"word": "x".repeat(65)}), "word"),
-        (json!({"word": "zxd", "maxSuggestions": 51}), "maxSuggestions"),
+        (
+            json!({"word": "zxd", "maxSuggestions": 51}),
+            "maxSuggestions",
+        ),
         (json!({"word": "zxd", "maxEdits": 3}), "maxEdits"),
         (json!({"word": "zxd", "timeoutMs": 0}), "timeoutMs"),
         (json!({"word": "zxd", "timeoutMs": "fast"}), "timeoutMs"),
@@ -142,6 +158,62 @@ fn refusals_name_the_field() {
         assert!(
             answer["message"].as_str().unwrap().contains(field),
             "{fields}: {answer}"
+        );
+    }
+}
+
+/// Timing of one suggest call per misspelled word on a grammar named by the environment; run by hand, never in CI:
+/// `PG_SUGGEST_GRAMMAR=<grammar.xml> PG_SUGGEST_WORDS=<words.txt> cargo test -- --ignored --nocapture measure`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn measure() {
+    let (Ok(grammar), Ok(words)) = (
+        std::env::var("PG_SUGGEST_GRAMMAR"),
+        std::env::var("PG_SUGGEST_WORDS"),
+    ) else {
+        panic!("set PG_SUGGEST_GRAMMAR and PG_SUGGEST_WORDS");
+    };
+    let xml = std::fs::read_to_string(grammar).unwrap();
+    let session = Session::open_hc_xml(&xml, EngineConfig::cli().with_work_cap(5_000_000)).unwrap();
+    let words = std::fs::read_to_string(words).unwrap();
+    for (edits, timeout) in [(1u64, 10_000u64), (2, 10_000), (2, 1_000)] {
+        let mut millis: Vec<f64> = Vec::new();
+        let mut complete = 0;
+        let mut found = 0;
+        for word in words.lines().filter(|w| w.chars().count() >= 6) {
+            let chars: Vec<char> = word.chars().collect();
+            let mut typo = chars.clone();
+            typo.remove(chars.len() / 2);
+            if edits == 2 {
+                typo.remove(chars.len() / 3);
+            }
+            let typo: String = typo.into_iter().collect();
+            let started = std::time::Instant::now();
+            let answer = ask(
+                &session,
+                json!({"word": typo, "maxEdits": edits, "timeoutMs": timeout, "maxSuggestions": 50}),
+            );
+            millis.push(started.elapsed().as_secs_f64() * 1000.0);
+            let group = &answer["results"][0];
+            complete += usize::from(group["complete"] == true);
+            found += usize::from(!group["suggestions"].as_array().unwrap().is_empty());
+            println!(
+                "  {typo}: {:.0} ms tried {} verified {} screenedOut {} found {} complete {} {}",
+                millis.last().unwrap(),
+                group["candidatesTried"],
+                group["verified"],
+                group["screenedOut"],
+                group["suggestions"].as_array().unwrap().len(),
+                group["complete"],
+                group["stopReason"]
+            );
+        }
+        millis.sort_by(f64::total_cmp);
+        println!(
+            "E={edits} timeout={timeout}: n={} p50={:.0} ms p99={:.0} ms complete={complete} withSuggestions={found}",
+            millis.len(),
+            millis[millis.len() / 2],
+            millis[(millis.len() * 99 / 100).min(millis.len() - 1)]
         );
     }
 }

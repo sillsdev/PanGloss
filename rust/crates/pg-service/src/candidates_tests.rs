@@ -32,7 +32,14 @@ fn case_candidates_come_first_and_the_word_is_never_its_own_candidate() {
     assert_eq!(words(&c)[..1], ["Kiki"]);
     assert!(c.iter().all(|c| c.word != "kiki"));
     let (c, _) = tier0("Kiki", &a);
-    assert_eq!(c[0], Candidate { word: "kiki".into(), kind: Kind::Case, edits: 0 });
+    assert_eq!(
+        c[0],
+        Candidate {
+            word: "kiki".into(),
+            kind: Kind::Case,
+            edits: 0
+        }
+    );
 }
 
 #[test]
@@ -44,7 +51,10 @@ fn diacritics_are_stripped_and_restored_over_nfd_bases() {
     let got = words(&c);
     assert!(got.contains(&"kitabu"), "{got:?}");
     assert!(got.contains(&"kita\u{301}bu"), "{got:?}");
-    assert!(got.contains(&"ki\u{301}tabu") || got.contains(&"ki\u{301}ta\u{301}bu"), "{got:?}");
+    assert!(
+        got.contains(&"ki\u{301}tabu") || got.contains(&"ki\u{301}ta\u{301}bu"),
+        "{got:?}"
+    );
     assert!(c.iter().all(|c| c.kind != Kind::Edit && c.edits == 0));
     // Fewest changed letters first: every one-letter variant precedes every two-letter variant.
     let first_double = got.iter().position(|w| *w == "ki\u{301}ta\u{301}bu");
@@ -73,7 +83,10 @@ fn edit_one_deletes_inserts_substitutes_and_transposes() {
     let a = alphabet(&["a", "b", "c"]);
     let e = edit1(&units("ab"), &a);
     for expected in ["ba", "a", "b", "cb", "ac", "cab", "abc", "bab"] {
-        assert!(e.contains(&expected.to_string()), "{expected} missing from {e:?}");
+        assert!(
+            e.contains(&expected.to_string()),
+            "{expected} missing from {e:?}"
+        );
     }
     // A same-base unit is a diacritic variant, not a substitution; the word itself is not an edit.
     assert!(!e.contains(&"ab".to_string()));
@@ -105,7 +118,10 @@ fn tier_two_is_lazy() {
     let mut t2 = Tier2::new(&t1, &a, seen);
     let first: Vec<String> = t2.by_ref().take(5).collect();
     assert_eq!(first.len(), 5);
-    assert!(t2.next < t1.len() / 2, "only the first parents were expanded");
+    assert!(
+        t2.next < t1.len() / 2,
+        "only the first parents were expanded"
+    );
 }
 
 #[test]
