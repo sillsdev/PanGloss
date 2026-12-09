@@ -162,9 +162,7 @@ enum Slot {
     Screen(Box<Plan>),
 }
 
-/// Answers every query for every word. The words are the outer loop over a set of queries on one layer stack, so each
-/// word's plain chain is computed once for the set and dropped with the word (#1078). Queries needing no screen keep
-/// one answer for all rows.
+/// Answers every query for every word, one plain chain per word and set of queries (#1078); queries needing no screen keep one answer for all rows.
 pub(super) fn run_queries(
     session: &ScreenSession,
     specs: &[QuerySpec],
@@ -372,9 +370,11 @@ pub(super) fn run_queries(
 /// A job: one pass of one plan.
 type Job = (usize, usize);
 
-/// Runs every plan's passes. A pass on the restricted stack has its own plain chain; the passes on the full stack are
-/// put in sets, each run over the words with one plain chain per word.
+/// Runs every plan's passes: each restricted pass alone, the full-stack passes in sets.
 fn run_plans(session: &ScreenSession, slots: &mut [Slot], tokenized: &[Option<Tokenized>]) {
+    if !slots.iter().any(|slot| matches!(slot, Slot::Screen(_))) {
+        return;
+    }
     let analyzer = session
         .analyzer
         .as_ref()
@@ -406,7 +406,9 @@ fn run_plans(session: &ScreenSession, slots: &mut [Slot], tokenized: &[Option<To
     let mut members = Vec::new();
     let mut jobs: Vec<Job> = Vec::new();
     let mut bytes = 0u64;
+    let mut build = 0.0;
     for job in full_jobs {
+        let started = Instant::now();
         let member = match &slots[job.0] {
             Slot::Screen(plan) => {
                 let mark = plan.mark(plan.passes[job.1]);
@@ -414,18 +416,23 @@ fn run_plans(session: &ScreenSession, slots: &mut [Slot], tokenized: &[Option<To
             }
             Slot::Done(_) => unreachable!("a job belongs to a plan"),
         };
+        build += started.elapsed().as_secs_f64();
         bytes += member.table_bytes();
         members.push(member);
         jobs.push(job);
         if bytes >= SET_TABLE_BYTES {
+            let started = Instant::now();
             let set = QuerySet::new(&analyzer.layers, caps, std::mem::take(&mut members));
-            run_members(set, &std::mem::take(&mut jobs), 0.0, slots, tokenized);
-            bytes = 0;
+            build += started.elapsed().as_secs_f64();
+            run_members(set, &std::mem::take(&mut jobs), build, slots, tokenized);
+            (bytes, build) = (0, 0.0);
         }
     }
     if !jobs.is_empty() {
+        let started = Instant::now();
         let set = QuerySet::new(&analyzer.layers, caps, members);
-        run_members(set, &jobs, 0.0, slots, tokenized);
+        build += started.elapsed().as_secs_f64();
+        run_members(set, &jobs, build, slots, tokenized);
     }
 }
 

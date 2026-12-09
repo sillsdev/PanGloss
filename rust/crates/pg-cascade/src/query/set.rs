@@ -1,7 +1,4 @@
-//! Many queries over one layer stack, answered one word at a time off one plain chain (#1078).
-//!
-//! The plain pre-image chain of a word does not depend on the query, so [`QuerySet::answer`] builds it once and each
-//! query adds only its marked automaton. The chain is dropped when the word is done: nothing survives past a word.
+//! Many queries over one layer stack, answered a word at a time off one plain chain (#1078).
 
 use super::{MarkedQuery, QueryAnswer, QueryCaps, QueryReason};
 use crate::layer::{NfaLayer, ScreenLayers, Token};
@@ -63,8 +60,7 @@ impl QuerySet {
         self.plain.as_ref().map(Screen::stats).unwrap_or_default()
     }
 
-    /// Each wanted query's answer for `word`; the others stay `None`. The word's plain chain is built once, for the
-    /// queries that need it, and dropped on return.
+    /// Each wanted query's answer for `word`, `None` for the rest; the plain chain lives for this call only.
     pub fn answer(
         &mut self,
         word: &[Token],
