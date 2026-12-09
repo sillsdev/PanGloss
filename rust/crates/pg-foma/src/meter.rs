@@ -15,6 +15,7 @@ use foma::reverse::fsm_reverse;
 use foma::structures::fsm_empty_set;
 use foma::types::{Fsm, Tern, OP_IGNORE_ALL};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::Mutex;
 
 #[cfg(test)]
 mod minimize_tests;
@@ -73,6 +74,12 @@ impl AdmissionRefusal {
 const WARN_BOUND: usize = 1_000_000;
 const REFUSE_BOUND: usize = 50_000_000;
 const ITEMS_SHOWN: usize = 12;
+
+/// Bytes foma holds per construction unit an operation is charged, measured on the largest Mbugwe rule (527 MB for 2.9M units).
+pub const BYTES_PER_UNIT: u64 = 185;
+
+/// Bytes one arc of a foma net takes, for reporting a net's size.
+pub const BYTES_PER_ARC: u64 = 16;
 
 /// A budget no build reaches.
 pub const UNLIMITED_UNITS: u64 = u64::MAX;
@@ -139,7 +146,13 @@ pub(crate) struct Meter {
     pub warnings: Vec<String>,
     units: AtomicU64,
     budget: u64,
+    /// Most arcs one net a counted operation makes may hold; a bigger net refuses the build.
+    arc_cap: u64,
+    /// Most units one operation may be charged before it runs.
+    op_cap: u64,
     refused: AtomicBool,
+    /// What first stopped the build, for the refusal detail.
+    stopped_by: Mutex<Option<String>>,
 }
 
 impl Default for Meter {
@@ -154,7 +167,30 @@ impl Meter {
             warnings: Vec::new(),
             units: AtomicU64::new(0),
             budget,
+            arc_cap: u64::MAX,
+            op_cap: u64::MAX,
             refused: AtomicBool::new(false),
+            stopped_by: Mutex::new(None),
+        }
+    }
+
+    /// This meter refusing the build as soon as one operation is charged more than `op_units` units (about [`BYTES_PER_UNIT`] bytes each, charged before it runs) or makes a net of more than `arcs` arcs (about [`BYTES_PER_ARC`] bytes each), so a build that is about to run away stops in about a second, not after it holds gigabytes.
+    pub(crate) fn with_caps(mut self, op_units: u64, arcs: u64) -> Self {
+        self.op_cap = op_units;
+        self.arc_cap = arcs;
+        self
+    }
+
+    /// What first stopped the build: the budget that ran out or the net that grew too large.
+    pub(crate) fn stopped_by(&self) -> Option<String> {
+        self.stopped_by.lock().ok().and_then(|g| g.clone())
+    }
+
+    fn stop(&self, why: impl FnOnce() -> String) {
+        if let Ok(mut slot) = self.stopped_by.lock() {
+            if slot.is_none() {
+                *slot = Some(why());
+            }
         }
     }
 
@@ -163,7 +199,27 @@ impl Meter {
         if self.refused.load(Relaxed) {
             return false;
         }
-        let fits = self.units.load(Relaxed).saturating_add(next) <= self.budget;
+        let spent = self.units.load(Relaxed);
+        if next > self.op_cap {
+            self.stop(|| {
+                format!(
+                    "one operation is charged {next} foma construction units (about {} MB), over the per-operation cap of {}",
+                    next * BYTES_PER_UNIT / 1_000_000,
+                    self.op_cap
+                )
+            });
+            self.refused.store(true, Relaxed);
+            return false;
+        }
+        let fits = spent.saturating_add(next) <= self.budget;
+        if !fits {
+            self.stop(|| {
+                format!(
+                    "{spent} foma construction units spent and an operation needing {next} more passes the budget of {}",
+                    self.budget
+                )
+            });
+        }
         self.refused.store(!fits, Relaxed);
         fits
     }
@@ -202,6 +258,17 @@ impl Meter {
 
     /// Counts a net made by something other than a foma operation in this meter.
     pub(crate) fn made(&self, net: Fsm) -> Fsm {
+        let arcs = net.arccount.max(0) as u64;
+        if arcs > self.arc_cap && !self.refused.swap(true, Relaxed) {
+            self.stop(|| {
+                format!(
+                    "an operation made a net of {arcs} arcs (about {} MB), over the cap of {} arcs",
+                    arcs * BYTES_PER_ARC / 1_000_000,
+                    self.arc_cap
+                )
+            });
+            return fsm_empty_set();
+        }
         self.spend(weight(&net));
         net
     }

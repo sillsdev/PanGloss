@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use pg_cascade::layer::{Layer, ReduceCaps, Reduction};
 use pg_cascade::screen::{Screen, ScreenCaps, Screened};
 use pg_cascade::BuildMeter;
-use pg_foma::cascade_intersect::{build_cascade, check_all, BuildError};
+use pg_foma::cascade_intersect::{
+    build_cascade_capped, check_all, BuildError, OpCaps, FOMA_BUILD_UNITS,
+};
 use pg_foma_runtime::cascade_analyzer::CascadeAnalyzer;
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
@@ -109,7 +111,11 @@ enum Engine {
     Screen(&'static CascadeAnalyzer, Box<Screen>, Box<Screen>),
 }
 
+/// The grammar whose 2,335-row alphabet takes 17 s and 566 MB to build: the screen's per-operation caps refuse it by name (`cascade_w6_fuzz`), so this gate builds it with them off to keep checking its screen.
+const UNCAPPED_LABEL: &str = "machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl";
+
 fn engine(
+    label: &str,
     grammar: &'static std::sync::Arc<Grammar>,
     refused: &mut BTreeMap<String, u64>,
     kinds: &mut [u64; 3],
@@ -122,7 +128,12 @@ fn engine(
         return Engine::Refused(construct_reason(first.construct));
     }
     let mut meter = BuildMeter::default_limits();
-    match build_cascade(grammar, false, &mut meter) {
+    let caps = if label == UNCAPPED_LABEL {
+        OpCaps::NONE
+    } else {
+        OpCaps::SCREEN
+    };
+    match build_cascade_capped(grammar, false, &mut meter, FOMA_BUILD_UNITS, caps) {
         Ok((layers, _)) => {
             // leaked: the screen borrows the layers for the run, and a test process is short
             let analyzer: &'static CascadeAnalyzer =
@@ -181,7 +192,12 @@ fn the_screen_loses_no_conformance_reading() {
                 Box::leak(Box::new(std::sync::Arc::new(loaded)));
             let explicit_guess = settings.guess_roots.is_some();
             let guessing = settings.guess_roots == Some(true);
-            let mut engine = engine(grammar, &mut refused_by_construct, &mut kinds);
+            let mut engine = engine(
+                &fixture.label(),
+                grammar,
+                &mut refused_by_construct,
+                &mut kinds,
+            );
             runs += 1;
             any_run = true;
             match &engine {
@@ -349,7 +365,7 @@ fn a_deleting_rule_beside_partial_rules_never_loses_a_reading_on_plain_screen() 
         let named = fixture.label() == "machine:edge-cases/partial-rule-deleted-material";
         let mut ignored = (BTreeMap::new(), [0u64; 3]);
         let Engine::Screen(analyzer, mut screen, _) =
-            engine(grammar, &mut ignored.0, &mut ignored.1)
+            engine(&fixture.label(), grammar, &mut ignored.0, &mut ignored.1)
         else {
             assert!(!named, "the deleted-material fixture must be admitted");
             continue;

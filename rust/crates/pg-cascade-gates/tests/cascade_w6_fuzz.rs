@@ -13,7 +13,8 @@ use cascade_fuzz::hc::{self, Outcome, ReadoutMode, Status};
 use cascade_fuzz::parts::{self, Floors};
 use pg_cascade::BuildMeter;
 use pg_foma::cascade_intersect::{
-    build_cascade, build_cascade_within, check_all, Accounting, BuildError,
+    build_cascade, build_cascade_capped, build_cascade_within, check_all, Accounting, BuildError,
+    OpCaps, FOMA_BUILD_UNITS,
 };
 use pg_foma::differential::multiset;
 use pg_foma_runtime::cascade_analyzer::{CascadeAnalyzer, CascadeStatus};
@@ -330,6 +331,10 @@ fn a_tight_foma_budget_refuses_the_build_by_naming_the_rule_and_never_returns_fe
                         b.what.starts_with("foma phase of phonology rule pr"),
                         "seed {seed}: {b:?}"
                     );
+                    assert!(
+                        b.what.contains("construction units"),
+                        "seed {seed}: the detail names what tripped: {b:?}"
+                    );
                 }
                 Err(other) => panic!("seed {seed} units {units}: {}", other.text()),
             }
@@ -337,6 +342,43 @@ fn a_tight_foma_budget_refuses_the_build_by_naming_the_rule_and_never_returns_fe
     }
     assert!(refused > 0, "no tight budget ever refused");
     assert!(built > 0, "no grammar built");
+}
+
+/// A grammar whose alphabet has blown up (2,335 rows, 16 attested; the build takes 17 s and 566 MB uncapped) is refused by the per-operation caps within seconds, with the rule, the cause and the alphabet in the detail.
+#[test]
+fn a_blown_up_alphabet_is_refused_fast_naming_the_rule_the_cause_and_the_alphabet() {
+    let fixture =
+        pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
+            .into_iter()
+            .find(|f| f.label() == HEAVY_CONFORMANCE[0])
+            .expect("the heavy fixture is in the suite");
+    let grammar = pg_grammar::load(&fixture.load_grammar_xml()).unwrap();
+    let started = std::time::Instant::now();
+    let mut meter = BuildMeter::default_limits();
+    let refused = match build_cascade(&grammar, false, &mut meter) {
+        Err(BuildError::Budget(b)) => b,
+        Err(other) => panic!("{}", other.text()),
+        Ok(_) => panic!("built"),
+    };
+    assert!(
+        refused
+            .what
+            .starts_with("foma phase of phonology rule prDoubleAlpha"),
+        "{refused:?}"
+    );
+    assert!(
+        refused.what.contains("2335 alphabet rows (16 attested)"),
+        "{refused:?}"
+    );
+    assert!(
+        refused.what.contains("over the cap of"),
+        "the cap, not the unit budget, stopped it: {refused:?}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "refused after {:?}",
+        started.elapsed()
+    );
 }
 
 #[test]
@@ -888,17 +930,24 @@ fn conformance_against_hc(
             continue;
         }
         let mut meter = BuildMeter::default_limits();
-        let (layers, acct) = match build_cascade(grammar, false, &mut meter) {
-            Ok(x) => x,
-            Err(e @ BuildError::Refused(_)) => {
-                t.named_refusals.push(format!("{label}: {}", e.text()));
-                continue;
-            }
-            Err(e) => {
-                t.build_errors.push(format!("{label}: {}", e.text()));
-                continue;
-            }
+        // The heavy grammar builds its 2,335-row alphabet in 17 s; the screen's per-operation caps refuse it (see below), so the agreement with HC is measured with them off.
+        let caps = if HEAVY_CONFORMANCE.contains(&label.as_str()) {
+            OpCaps::NONE
+        } else {
+            OpCaps::SCREEN
         };
+        let (layers, acct) =
+            match build_cascade_capped(grammar, false, &mut meter, FOMA_BUILD_UNITS, caps) {
+                Ok(x) => x,
+                Err(e @ BuildError::Refused(_)) => {
+                    t.named_refusals.push(format!("{label}: {}", e.text()));
+                    continue;
+                }
+                Err(e) => {
+                    t.build_errors.push(format!("{label}: {}", e.text()));
+                    continue;
+                }
+            };
         t.admitted += 1;
         t.admitted_labels.push(label.clone());
         t.with_rules += usize::from(!acct.placed_prules.is_empty());

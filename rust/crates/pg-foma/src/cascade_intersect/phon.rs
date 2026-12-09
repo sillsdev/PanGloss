@@ -186,8 +186,37 @@ pub fn has_morphology_rows(g: &Grammar) -> bool {
     })
 }
 
+/// What one operation of the phonology build may cost before the build is refused.
+#[derive(Debug, Clone, Copy)]
+pub struct OpCaps {
+    /// Units one operation may be charged, checked before it runs.
+    pub op_units: u64,
+    /// Arcs one net an operation makes may hold.
+    pub arcs: u64,
+}
+
+impl OpCaps {
+    /// The caps of a screen build.
+    pub const SCREEN: OpCaps = OpCaps {
+        op_units: OP_UNIT_CAP,
+        arcs: NET_ARC_CAP,
+    };
+
+    /// No per-operation cap; only the unit budget bounds the build.
+    pub const NONE: OpCaps = OpCaps {
+        op_units: u64::MAX,
+        arcs: u64::MAX,
+    };
+}
+
+/// Most foma construction units one operation of the phonology build may be charged, checked before it runs (about 185 MB). The largest operation of any grammar that builds is 0.17M (sme); Mbugwe's first rule asks for 2.9M and held 527 MB, because every rule net is laid over its 5,333-row alphabet.
+pub const OP_UNIT_CAP: u64 = 1_000_000;
+
+/// Most arcs one net of the phonology build may hold (about 1.6 MB). The largest net any grammar that builds makes has 651.
+pub const NET_ARC_CAP: u64 = 100_000;
+
 /// Builds the nets of every rewrite rule of every stratum under a foma budget of `units`; a grammar with only `Modify` or `InsertContext` still gets the closure.
-pub fn compile_nets(g: &Grammar, units: u64) -> Result<Option<PhonNets>, BuildError> {
+pub fn compile_nets(g: &Grammar, units: u64, caps: OpCaps) -> Result<Option<PhonNets>, BuildError> {
     let list = rewrites_of(g);
     if list.is_empty() && !has_morphology_rows(g) {
         return Ok(None);
@@ -197,7 +226,7 @@ pub fn compile_nets(g: &Grammar, units: u64) -> Result<Option<PhonNets>, BuildEr
         .map(PhonRuleDef::Rewrite)
         .collect();
     let refs: Vec<&PhonRuleDef> = widened.iter().collect();
-    let meter = Meter::within(units);
+    let meter = Meter::within(units).with_caps(caps.op_units, caps.arcs);
     let opts = FomaOptions::default();
     let built = CascadeParts::build_joint_within(&opts, g, &refs, &meter);
     let names = || {
@@ -207,12 +236,15 @@ pub fn compile_nets(g: &Grammar, units: u64) -> Result<Option<PhonNets>, BuildEr
             .join(", ")
     };
     if meter.check(0).is_err() {
-        let cut = built
-            .as_ref()
-            .ok()
-            .and_then(|p| list.get(p.rules.len()))
-            .map_or_else(names, |(_, _, r)| r.xml_id.clone());
-        return Err(budget_error(format!("foma phase of phonology rule {cut}")));
+        let why = meter.stopped_by().unwrap_or_default();
+        let detail = match built.as_ref().ok().and_then(|p| p.refused_at.as_ref()) {
+            Some(at) => format!(
+                "foma phase of phonology rule {}: {why}; the rule nets are laid over {} alphabet rows ({} attested)",
+                at.rule, at.rows, at.attested
+            ),
+            None => format!("foma phase of phonology rule {}: {why}", names()),
+        };
+        return Err(budget_error(detail));
     }
     let parts = built.map_err(|e| lowering_refusal(&e))?;
     if parts.rules.len() != list.len() {

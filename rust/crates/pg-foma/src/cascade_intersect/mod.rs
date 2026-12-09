@@ -19,5 +19,8 @@ pub mod schedule;
 pub mod spell;
 pub mod zone;
 
-pub use build::{build_cascade, build_cascade_within, Accounting, FOMA_BUILD_UNITS};
+pub use build::{
+    build_cascade, build_cascade_capped, build_cascade_within, Accounting, FOMA_BUILD_UNITS,
+};
+pub use phon::OpCaps;
 pub use refusal::{check_all, BuildError, Refusal};
