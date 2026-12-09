@@ -144,3 +144,92 @@ fn combining_marks_survive_nfc_input() {
     let (c, _) = tier0("\u{e9}b", &a);
     assert!(words(&c).contains(&"eb"), "{:?}", words(&c));
 }
+
+/// Damerau-Levenshtein over units (an adjacent swap is one edit, as edit 1 makes it).
+fn distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<&str>, Vec<&str>) = (units(a), units(b));
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            d[i][j] = (d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1)
+                .min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                d[i][j] = d[i][j].min(d[i - 2][j - 2] + 1);
+            }
+        }
+    }
+    d[a.len()][b.len()]
+}
+
+#[test]
+fn the_tiers_come_in_order_case_and_diacritic_then_all_of_edit_one_then_edit_two() {
+    let a = alphabet(&["k", "i", "e\u{301}", "m"]);
+    let word = "kem";
+    let (zero, _) = tier0(word, &a);
+    assert!(zero.iter().all(|c| c.edits == 0 && c.kind != Kind::Edit));
+    let mut seen: HashSet<String> = zero.iter().map(|c| c.word.clone()).collect();
+    seen.insert(word.to_string());
+    let one = tier1(word, &a, &mut seen);
+    assert!(!one.is_empty());
+    assert!(one.iter().all(|w| distance(w, word) == 1), "{one:?}");
+    let two: Vec<String> = Tier2::new(&one, &a, seen).collect();
+    assert!(!two.is_empty());
+    // a tier-2 word is none of the earlier tiers' words and is two edits from the word
+    assert!(two
+        .iter()
+        .all(|w| !one.contains(w) && zero.iter().all(|c| &c.word != w) && w != word));
+    // and each is one edit from some edit-1 word, which is how the tier makes them
+    assert!(
+        two.iter().all(|w| one.iter().any(|p| distance(p, w) == 1)),
+        "{two:?}"
+    );
+    // completeness: every one-edit word over the alphabet is in tier 1, and every edit of a tier-1 word is in tier 1 or 2
+    let letters: Vec<&str> = a.units.iter().map(String::as_str).collect();
+    let lowered = lower_nfd(word);
+    let base = units(&lowered);
+    let mut expected: Vec<String> = Vec::new();
+    for at in 0..=base.len() {
+        for l in &letters {
+            let mut row = base.clone();
+            row.insert(at, *l);
+            expected.push(row.concat());
+        }
+    }
+    for at in 0..base.len() {
+        let mut row = base.clone();
+        row.remove(at);
+        expected.push(row.concat());
+        for l in &letters {
+            let mut row = base.clone();
+            row[at] = *l;
+            expected.push(row.concat());
+        }
+        if at + 1 < base.len() {
+            let mut row = base.clone();
+            row.swap(at, at + 1);
+            expected.push(row.concat());
+        }
+    }
+    for e in expected {
+        let earlier = e == word || zero.iter().any(|c| c.word == e);
+        assert!(earlier || one.contains(&e), "tier 1 lacks {e:?}");
+    }
+    for parent in &one {
+        let row = units(parent);
+        for at in 0..row.len() {
+            let mut gone = row.clone();
+            gone.remove(at);
+            let w = gone.concat();
+            let known = w == word || zero.iter().any(|c| c.word == w) || one.contains(&w);
+            assert!(known || two.contains(&w), "tier 2 lacks {w:?}");
+        }
+    }
+}
