@@ -1322,7 +1322,7 @@ fn circumfix_output_action_predicate_confirm_only_for_process_role_drop() {
 fn circumfix_output_action_predicate_confirm_only_for_infix_role_drop() {
     let g = load(CIRCUMFIX_INFIX_DROP_XML);
     assert_eq!(
-        crate::emit::rule_role(&g, MRuleId(0)),
+        crate::emit::allomorph_text::rule_role(&g, MRuleId(0)),
         crate::emit::Role::Infix
     );
     assert!(
@@ -1352,7 +1352,7 @@ fn circumfix_output_action_predicate_confirm_only_for_infix_role_drop() {
 fn circumfix_output_action_predicate_accepts_structural_reduplication_role_drop() {
     let g = load(CIRCUMFIX_REDUPLICATION_DROP_XML);
     assert_eq!(
-        crate::emit::rule_role(&g, MRuleId(0)),
+        crate::emit::allomorph_text::rule_role(&g, MRuleId(0)),
         crate::emit::Role::Reduplication
     );
     assert!(
@@ -1380,7 +1380,7 @@ fn circumfix_output_action_predicate_accepts_structural_reduplication_role_drop(
 fn circumfix_output_action_predicate_confirm_only_for_redup_first_then_prefix_drop_later() {
     let g = load(CIRCUMFIX_REDUP_FIRST_PREFIX_DROP_LATER_XML);
     assert_eq!(
-        crate::emit::rule_role(&g, MRuleId(0)),
+        crate::emit::allomorph_text::rule_role(&g, MRuleId(0)),
         crate::emit::Role::Reduplication,
         "allomorph 0 must be the Reduplication-shaped one -- the exact shape rule_role's \
          allomorph-0-only view would hide allomorph 1's drop behind"

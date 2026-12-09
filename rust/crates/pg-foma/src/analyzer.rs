@@ -100,7 +100,7 @@ fn compile_configured(
         }
         let depth = config.bounds.derivation_depth.map_or_else(
             || {
-                emit::parse_deriv_chain_budget(
+                emit::deriv_budget::parse_deriv_chain_budget(
                     std::env::var("HC_DERIV_CHAIN_DEPTH_BUDGET").ok().as_deref(),
                 )
             },

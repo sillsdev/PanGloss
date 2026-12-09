@@ -1,13 +1,11 @@
-//! Per grammar on the command line: how many root allomorphs enumerate past `REP_VARIANT_CAP`, how far past, and how many are unbounded (`pg_foma::emit::root_variant_census`, which multiplies counts instead of materializing strings).
+//! Per grammar on the command line: how many root allomorphs enumerate past `REP_VARIANT_CAP`, how far past, and how many are unbounded (`pg_foma::emit::variant_census::root_variant_census`, which multiplies counts instead of materializing strings).
 
 use pg_grammar::compile::test_support::compile_grammar;
 
 use std::path::Path;
 
-use pg_foma::emit::{
-    eager_route_drops_root_spellings, root_variant_census, RootVariantFact,
-    REP_VARIANT_WARN_THRESHOLD,
-};
+use pg_foma::emit::variant_census::{root_variant_census, RootVariantFact};
+use pg_foma::emit::{eager_route_drops_root_spellings, REP_VARIANT_WARN_THRESHOLD};
 use pg_grammar::model::Grammar;
 
 fn load(path: &str) -> Result<Grammar, String> {

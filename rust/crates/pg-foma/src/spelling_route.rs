@@ -274,7 +274,7 @@ impl<'g> SpellingRoutePlan<'g> {
         &self,
         proof: &CompoundRouteProof,
     ) -> Result<(), ProposalRecallGap> {
-        let symbols = crate::emit::combining_run_symbols(self.table);
+        let symbols = crate::emit::lexc_text::combining_run_symbols(self.table);
         let mut pieces = self
             .roots
             .values()
@@ -283,12 +283,12 @@ impl<'g> SpellingRoutePlan<'g> {
             .chain(&proof.boundary_spellings);
         if !compound_junction_order_is_nfd(pieces.clone().map(String::as_str))
             || pieces.any(|text| {
-                text.starts_with(crate::emit::char_is_combining)
+                text.starts_with(crate::emit::lexc_text::char_is_combining)
                     || !pg_grammar::nfd::is_nfd(text)
                     || text.contains(['<', '@'])
-                    || crate::emit::combining_runs(text).any(|run| {
+                    || crate::emit::lexc_text::combining_runs(text).any(|run| {
                         run.starts_with('0')
-                            || !symbols.contains(&crate::emit::escape_lexc_text(run))
+                            || !symbols.contains(&crate::emit::lexc_text::escape_lexc_text(run))
                     })
             })
         {
@@ -562,7 +562,9 @@ fn segment_spellings(table: &CharDefTable) -> impl Iterator<Item = &str> {
 }
 
 fn check_compound_segment_starters(table: &CharDefTable) -> Result<(), ProposalRecallGap> {
-    if segment_spellings(table).any(|text| text.starts_with(crate::emit::char_is_combining)) {
+    if segment_spellings(table)
+        .any(|text| text.starts_with(crate::emit::lexc_text::char_is_combining))
+    {
         return Err(ProposalRecallGap::CompoundJunctionTokenization);
     }
     Ok(())

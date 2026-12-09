@@ -135,7 +135,8 @@ use pg_shape::NO_CHAR_DEF;
 #[cfg(not(target_arch = "wasm32"))]
 use rayon::prelude::*;
 
-use crate::emit::{is_structural_rule, rule_role, stripped_variants, surface_variants, Role};
+use crate::emit::allomorph_text::{rule_role, stripped_variants};
+use crate::emit::{is_structural_rule, surface_variants, Role};
 use crate::junctions::PhonologyProbe;
 use crate::morphotactics::{ChainState, ExploreMode, MorphotacticIndex, ProbeBudget};
 use crate::tags;

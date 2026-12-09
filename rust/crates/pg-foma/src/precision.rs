@@ -228,7 +228,8 @@ use pg_grammar::model::{
     TableId,
 };
 
-use crate::emit::{allomorphs_of, surface_variants};
+use crate::emit::allomorph_text::allomorphs_of;
+use crate::emit::surface_variants;
 
 // --- Mechanism families (design §2's table) -----------------------------------------------------
 

@@ -172,7 +172,7 @@ pub enum CharacteristicKind {
     MultiTable,
     /// A root allomorph entered on a non-final stratum whose bundles the final table spells
     /// differently than its own text does, before any rule runs
-    /// (`crate::emit::cross_table_respelling`, the emitter's own computation): a segment is its
+    /// (`crate::emit::allomorph_text::cross_table_respelling`, the emitter's own computation): a segment is its
     /// feature bundle and a table only spells it for one stratum, so the root surfaces spelled by
     /// whichever final-table segment carries the same bundle (hc.dll
     /// `CharacterDefinitionTable.GetMatchingStrReps`). Distinct from `MultiTable`, which every
@@ -923,12 +923,12 @@ impl GrammarWideCheck for AlphaEnvironmentCheck {
         EvidenceProvenance::Structural
     }
     fn evaluate(&self, semantics: &GrammarSemantics<'_>, _plan: &Plan) -> Option<CompileDecision> {
-        crate::emit::alpha_environment_refusal(semantics.grammar()).then(|| {
+        crate::emit::alpha_environment::alpha_environment_refusal(semantics.grammar()).then(|| {
             CompileDecision::Refuse(vec![CapabilityDiagnostic {
                 refusal: CapabilityRefusal::AlphaEnvironment,
                 predicate: self.id(),
                 construct: "alpha-variable environment".to_string(),
-                witness: crate::emit::ALPHA_ENVIRONMENT_REFUSAL.to_string(),
+                witness: crate::emit::alpha_environment::ALPHA_ENVIRONMENT_REFUSAL.to_string(),
             }])
         })
     }

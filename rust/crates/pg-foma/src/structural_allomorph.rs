@@ -19,7 +19,8 @@ fn encode_insert_actions(
             return None;
         };
         let origin = g.char_tables.get(table.0 as usize)?;
-        let pieces = crate::emit::underlying_shape_variants(alphabet, origin, &shape.shape);
+        let pieces =
+            crate::emit::allomorph_text::underlying_shape_variants(alphabet, origin, &shape.shape);
         if pieces.is_empty() {
             return None;
         }

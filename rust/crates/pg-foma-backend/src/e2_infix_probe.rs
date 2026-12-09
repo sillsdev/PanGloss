@@ -55,7 +55,8 @@ use pg_grammar::model::{
 };
 use pg_rules::word::{MorphRecord, Word};
 
-use crate::emit::{allomorphs_of, classify_affix, owning_morpheme, rule_role, Role};
+use crate::emit::allomorph_text::{allomorphs_of, rule_role};
+use crate::emit::{classify_affix, owning_morpheme, Role};
 use crate::replace::SegAlphabet;
 use crate::tags;
 
