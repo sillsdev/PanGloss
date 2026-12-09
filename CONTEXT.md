@@ -221,7 +221,38 @@ _Avoid_: Invalid vernacular word, automatic correction
 **Correction suggestion**:
 A proposed replacement spelling for an occurrence, attributed to the language resource that
 suggested it. The original occurrence is preserved until a caller or person chooses a replacement.
+A Suggestion is a Correction suggestion that the occurrence's Spelling source has verified.
 _Avoid_: Word prediction, intended spelling (as a fact)
+
+**Spelling source**:
+The one resource that decides whether a word is spelled correctly in a language: its grammar or a
+dictionary, never both. A language with neither is unchecked and stays quiet.
+_Avoid_: Checker, speller (for the resource), engine
+
+**Check verdict**:
+The answer to whether a word is spelled correctly in a language, named for the Spelling source that
+decided it: accepted, not recognized (a grammar did not accept it), misspelled (a dictionary rejected
+it), or wrong-script. A grammar suggests and never accuses, so only a dictionary says misspelled. A
+not-recognized or misspelled verdict is a Misspelled language word. A language with no Spelling source
+runs no check, so it gets no verdict and is not an Unknown word.
+_Avoid_: Spelling error, invalid word
+
+**Suggestion**:
+A Correction suggestion offered for a word, with a kind (case, script, diacritic or edit) and always accepted
+by the Spelling source, so a correct word gets none.
+_Avoid_: Autocorrect, prediction
+
+**Wrong-script word**:
+A word whose letters include look-alikes from another script and which is accepted once they are replaced
+by the language's own letters. It is its own Check verdict, carries that fix, and is never silently
+folded.
+_Avoid_: Mixed-script word (as the verdict), homoglyph, normalization
+
+**Cost table**:
+A sparse table of the cost of each substitution, insertion, deletion and transposition between graphemes,
+which orders and ranks Suggestions. Without one every edit costs the same. It carries keyboard knowledge
+as numbers so the speller needs none.
+_Avoid_: Keyboard profile, confusion matrix
 
 **Unknown word**:
 An occurrence for which completed checks provide neither valid language-word evidence nor a
