@@ -429,6 +429,7 @@ mod tests {
         assert!(parts.stops.capped);
     }
 
+    #[derive(Clone, Copy)]
     enum RequestMode {
         Plain,
         Tree,
@@ -452,13 +453,31 @@ mod tests {
         }
     }
 
-    /// The bytes the command prints (`head` then `document`) are the serialized `result`, in every mode.
+    /// Timing fields differ between two runs of one word.
+    fn without_timings(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, member) in map.iter_mut() {
+                    if key.ends_with("Ns") {
+                        *member = serde_json::Value::Null;
+                    } else {
+                        without_timings(member);
+                    }
+                }
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(without_timings),
+            _ => {}
+        }
+    }
+
+    /// What the command prints (`head` then `document`) is the `result` serve answers for the same request, in every mode.
     #[test]
-    fn command_bytes_equal_the_wire_result() {
+    fn command_bytes_equal_the_result_serve_answers() {
         let grammar =
             Arc::new(pg_grammar::load(crate::tests::MINI_GRAMMAR_XML).expect("mini grammar loads"));
         let config = crate::engine_config(WorkCap::Unbounded, None, None);
         let session = open_session(grammar, rich_trace::TraceMetadata::default(), config);
+        let cancel = CancelToken::new();
         for mode in [
             RequestMode::Plain,
             RequestMode::Tree,
@@ -466,27 +485,35 @@ mod tests {
             RequestMode::Costs,
             RequestMode::Readings,
         ] {
+            let served = pg_service::handle(
+                &session,
+                pg_service::Request {
+                    id: "serve".to_string(),
+                    schema_version: None,
+                    max_work: None,
+                    word_timeout_ms: None,
+                    max_mem_mib: None,
+                    op: pg_service::Op::Parse(request("kat", mode)),
+                },
+                &CallCtx { cancel: &cancel },
+            );
+            let pg_service::Response::Result(pg_service::Answer {
+                body: pg_service::AnswerBody::Parse(served),
+                ..
+            }) = served
+            else {
+                panic!("serve answers a parse with a result");
+            };
             let parts = ask(&session, request("kat", mode)).expect("parses");
-            let (head, document) = (parts.head.clone(), parts.document.clone());
-            let answer = parts.into_answer().expect("serializes");
-            match document {
-                Document::Details(text) => {
-                    assert_eq!(head, "");
-                    assert_eq!(
-                        answer.result,
-                        serde_json::from_str::<serde_json::Value>(&text).unwrap()
-                    );
-                }
-                Document::Tree(tree) => {
-                    assert_eq!(
-                        answer.result,
-                        serde_json::Value::String(format!("{head}{tree}"))
-                    );
-                }
-                Document::None => {
-                    assert_eq!(answer.result, serde_json::Value::String(head));
-                }
-            }
+            let mut printed = match &parts.document {
+                Document::Details(text) => serde_json::from_str(text).unwrap(),
+                Document::Tree(tree) => serde_json::Value::String(format!("{}{tree}", parts.head)),
+                Document::None => serde_json::Value::String(parts.head.clone()),
+            };
+            let mut result = served.result;
+            without_timings(&mut printed);
+            without_timings(&mut result);
+            assert_eq!(printed, result);
         }
     }
 }
