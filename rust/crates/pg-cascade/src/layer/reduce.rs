@@ -325,9 +325,7 @@ impl<'l> LayerPool<'l> {
             _ => None,
         };
         self.eligible.push(
-            table_size.is_some()
-                && !layer.has_edits
-                && (admit_tagged || !layer.writes_tags()),
+            table_size.is_some() && !layer.has_edits && (admit_tagged || !layer.writes_tags()),
         );
         self.weight.push(table_size.unwrap_or(0));
         self.reduced.push(reduced);

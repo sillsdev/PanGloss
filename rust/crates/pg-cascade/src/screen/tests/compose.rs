@@ -691,3 +691,29 @@ fn every_layer_is_determinised_once_whatever_the_caps() {
         assert_eq!(after - before, built.len() as u64);
     }
 }
+
+#[test]
+fn a_composed_run_shared_by_two_orders_is_one_pool_layer() {
+    // Two carrier-like orders share the run drop_zero, swap_to_zero and differ only in the top layer's neighbour.
+    let (a, b) = (drop_zero(), swap_to_zero());
+    let top = plain_identity();
+    let other_top = nfa(
+        2,
+        &[true],
+        &[(0, Some(0), Some(1), 0), (0, Some(1), Some(0), 0)],
+    );
+    let mut pool = crate::layer::LayerPool::new(ReduceCaps::default());
+    let ids = [
+        pool.intern(&top),
+        pool.intern(&other_top),
+        pool.intern(&a),
+        pool.intern(&b),
+    ];
+    let first = pool.compose_order(&[ids[0], ids[2], ids[3]]);
+    let second = pool.compose_order(&[ids[1], ids[2], ids[3]]);
+    assert_eq!(first.1, &[(1, 2)]);
+    assert_eq!(first.0.len(), 2);
+    // The run is one pool id in both orders, and the source layers stay shared.
+    assert_eq!(first.0[1], second.0[1]);
+    assert_eq!(pool.distinct(), 4);
+}

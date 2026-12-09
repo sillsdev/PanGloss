@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use super::{
-    minimise_pairs, mutated, Mutation, NfaLayer, Pair, ReduceCaps, ReduceMutation, ReducedLayer,
-    LayerPool, TableLayer, NOSYM,
+    minimise_pairs, mutated, LayerPool, Pair, ReduceCaps, ReduceMutation, ReducedLayer, TableLayer,
+    NOSYM,
 };
 use crate::screen::MAX_UNIT;
 
@@ -108,7 +108,7 @@ impl TableLayer {
 
 impl TableLayer {
     /// What the keep rule weighs: states plus arcs.
-    fn size(&self) -> usize {
+    pub(super) fn size(&self) -> usize {
         self.state_count() + self.arc_count()
     }
 
@@ -237,8 +237,7 @@ impl<'l> LayerPool<'l> {
         }
         let weighed = self.weight[a] + self.weight[b];
         let table = first.compose(next, step_caps(self.caps, weighed), self.mutation)?;
-        if table.size() * 100 > weighed * self.caps.compose_keep_percent || table.dense(per_state)
-        {
+        if table.size() * 100 > weighed * self.caps.compose_keep_percent || table.dense(per_state) {
             return None;
         }
         let id = self.reduced.len();
