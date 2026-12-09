@@ -39,7 +39,7 @@ pub struct BuildRefusal {
 
 /// What answers a wordform: the built screen, or the code every wordform is undecided with.
 enum Answerer {
-    Screen(Mutex<Screen>),
+    Screen(Box<Mutex<Screen>>),
     Refused(String),
 }
 
@@ -128,7 +128,7 @@ impl ScreenSession {
                         });
                         Answerer::Refused(reason.code().to_string())
                     }
-                    None => Answerer::Screen(Mutex::new(screen)),
+                    None => Answerer::Screen(Box::new(Mutex::new(screen))),
                 }
             }
             (None, None) => unreachable!("a build either yields layers or a refusal"),
