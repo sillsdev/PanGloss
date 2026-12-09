@@ -40,6 +40,7 @@ mod nfa;
 pub(crate) use nfa::{ReduceStop, TokenNfa};
 
 use super::{Arc, Input, Layer, LayerScratch, NfaLayer, StateId, Tag, Token};
+use crate::{Interrupt, InterruptReason};
 
 /// "No token": an epsilon input or an epsilon output in a pair arc.
 const NOSYM: u32 = u32::MAX;
@@ -281,6 +282,23 @@ impl<'l> ScreenLayers<'l> {
     /// Reduce every distinct layer once.
     pub fn build_per_layer(layers: &'l [NfaLayer], caps: ReduceCaps) -> Self {
         Self::build_with(layers, caps, None)
+    }
+
+    /// [`Self::build_per_layer`] that asks `interrupt` before each layer it reduces and stops with the reason, so a request's cancel or deadline waits for one layer's reduction at most.
+    pub fn build_until(
+        layers: &'l [NfaLayer],
+        caps: ReduceCaps,
+        interrupt: &Interrupt,
+    ) -> Result<Self, InterruptReason> {
+        let mut pool = LayerPool::with_mutation(caps, None);
+        let mut order = Vec::with_capacity(layers.len());
+        for layer in layers {
+            if let Some(reason) = interrupt.why() {
+                return Err(reason);
+            }
+            order.push(pool.intern(layer));
+        }
+        Ok(ScreenLayers { pool, order })
     }
 
     #[cfg(test)]

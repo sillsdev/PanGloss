@@ -238,6 +238,23 @@ impl Bounds {
         }
     }
 
+    /// What a construction asks between its operations: a cancel, or the request's own deadline (not the server's,
+    /// which bounds a word's work, not a build). Counted from when the request began.
+    #[cfg(feature = "screen")]
+    pub fn interrupt(&self) -> pg_cascade::Interrupt {
+        let cancel = self.cancel.clone();
+        let deadline = self.time.map(|t| self.started + t);
+        pg_cascade::Interrupt::from_poll(move || {
+            if cancel.is_cancelled() {
+                Some(pg_cascade::InterruptReason::Cancelled)
+            } else if deadline.is_some_and(|d| web_time::Instant::now() >= d) {
+                Some(pg_cascade::InterruptReason::Deadline)
+            } else {
+                None
+            }
+        })
+    }
+
     /// Whether the request named a work, time or memory bound of its own.
     pub fn names_a_bound(&self) -> bool {
         self.work_steps.is_some() || self.time.is_some() || self.mem_bytes.is_some()

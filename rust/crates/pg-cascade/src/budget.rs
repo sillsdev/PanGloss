@@ -247,6 +247,17 @@ pub enum BuildStop {
     BuildSteps,
     /// A zone's unmetered skeleton passed its state cap.
     SkeletonStates,
+    /// The request was cancelled while the build ran.
+    Cancelled,
+    /// The request's deadline passed while the build ran.
+    Deadline,
+}
+
+impl BuildStop {
+    /// Whether the request, not the grammar, stopped the build.
+    pub fn is_interrupt(self) -> bool {
+        matches!(self, BuildStop::Cancelled | BuildStop::Deadline)
+    }
 }
 
 /// `Refused { ConstructionBudget }` naming the layer or step (3.1, 3.5).
@@ -256,6 +267,61 @@ pub struct BuildRefused {
     pub what: String,
 }
 
+/// Why a request stopped a build that was still running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InterruptReason {
+    /// The host cancelled the request.
+    Cancelled,
+    /// The request's deadline passed.
+    Deadline,
+}
+
+/// What a build asks between construction operations: has the request that wanted it been cancelled or run out of time?
+/// The host supplies the poll, so no clock or flag type of one platform is named here. The default never stops a build.
+#[derive(Clone, Default)]
+pub struct Interrupt(Option<std::sync::Arc<dyn Fn() -> Option<InterruptReason> + Send + Sync>>);
+
+impl std::fmt::Debug for Interrupt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() {
+            "Interrupt(poll)"
+        } else {
+            "Interrupt(never)"
+        })
+    }
+}
+
+impl Interrupt {
+    /// An interrupt that never fires.
+    pub fn never() -> Self {
+        Self::default()
+    }
+
+    /// An interrupt that fires when `poll` names a reason.
+    pub fn from_poll(poll: impl Fn() -> Option<InterruptReason> + Send + Sync + 'static) -> Self {
+        Interrupt(Some(std::sync::Arc::new(poll)))
+    }
+
+    /// Why the build should stop now, if it should.
+    pub fn why(&self) -> Option<InterruptReason> {
+        self.0.as_ref().and_then(|poll| poll())
+    }
+
+    /// The refusal that stops a build for `reason` at `what`.
+    pub fn refusal(reason: InterruptReason, what: &str) -> BuildRefused {
+        BuildRefused {
+            dim: match reason {
+                InterruptReason::Cancelled => BuildStop::Cancelled,
+                InterruptReason::Deadline => BuildStop::Deadline,
+            },
+            what: what.to_string(),
+        }
+    }
+}
+
+/// Charges between two polls of the interrupt; a charge is far cheaper than a clock read.
+const POLL_STRIDE: u32 = 64;
+
 /// `BuildBytes` and `BuildSteps` for one build (defaults 4 GiB and 2,000,000,000 unit operations).
 #[derive(Clone, Debug)]
 pub struct BuildMeter {
@@ -263,6 +329,8 @@ pub struct BuildMeter {
     steps_limit: u64,
     bytes: u64,
     steps: u64,
+    interrupt: Interrupt,
+    charges: u32,
 }
 
 impl BuildMeter {
@@ -272,6 +340,29 @@ impl BuildMeter {
             steps_limit,
             bytes: 0,
             steps: 0,
+            interrupt: Interrupt::never(),
+            charges: 0,
+        }
+    }
+
+    /// This meter stopping the build, at its next charge, once `interrupt` fires. The stop is not a budget: a build stopped this way says nothing about the grammar.
+    pub fn with_interrupt(mut self, interrupt: Interrupt) -> Self {
+        self.interrupt = interrupt;
+        self
+    }
+
+    /// The interrupt this meter polls, for the other meters of the same build.
+    pub fn interrupt(&self) -> &Interrupt {
+        &self.interrupt
+    }
+
+    /// Polls the interrupt on every [`POLL_STRIDE`]th charge, and on the first.
+    fn interrupted(&mut self, what: &str) -> Result<(), BuildRefused> {
+        let due = self.charges.is_multiple_of(POLL_STRIDE);
+        self.charges = self.charges.wrapping_add(1);
+        match due.then(|| self.interrupt.why()).flatten() {
+            Some(reason) => Err(Interrupt::refusal(reason, what)),
+            None => Ok(()),
         }
     }
 
@@ -294,6 +385,7 @@ impl BuildMeter {
 
     /// Charged BEFORE the allocation it pays for; on refusal nothing is added.
     pub fn charge_bytes(&mut self, n: u64, what: &str) -> Result<(), BuildRefused> {
+        self.interrupted(what)?;
         if over(self.bytes, n, self.bytes_limit) {
             return Err(BuildRefused {
                 dim: BuildStop::BuildBytes,
@@ -305,6 +397,7 @@ impl BuildMeter {
     }
 
     pub fn charge_steps(&mut self, n: u64, what: &str) -> Result<(), BuildRefused> {
+        self.interrupted(what)?;
         if over(self.steps, n, self.steps_limit) {
             return Err(BuildRefused {
                 dim: BuildStop::BuildSteps,

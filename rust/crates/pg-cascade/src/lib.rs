@@ -16,7 +16,10 @@ pub mod screen;
 pub mod stack;
 pub mod trim;
 
-pub use budget::{BuildMeter, BuildRefused, BuildStop, CascadeStop, PrepassBudget, WordBudget};
+pub use budget::{
+    BuildMeter, BuildRefused, BuildStop, CascadeStop, Interrupt, InterruptReason, PrepassBudget,
+    WordBudget,
+};
 pub use layer::{
     identity_layer, prepare_layer, Arc, BadTag, Input, Layer, LayerScratch, NfaBuilder, NfaLayer,
     Output, QuotientLayer, ReduceCaps, ReducedLayer, Reduction, ScreenLayers, StateId, TableLayer,

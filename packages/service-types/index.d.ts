@@ -1440,7 +1440,7 @@ export interface ScreenBuild {
   detail?: string | null;
   reason?: string | null;
   /**
-   * `built`, or `refused` (the cascade was not built, or the screen refused its layer tables), in which case every word is `undecided` with `reason`.
+   * `built`; `refused` (the cascade was not built, or the screen refused its layer tables), in which case every word is `undecided` with `reason`; or `stopped` (the request was cancelled or ran out of time while the cascade built), in which case `reason` is the stop reason, no row is returned and nothing is kept, so the next request builds again.
    */
   status: string;
 }

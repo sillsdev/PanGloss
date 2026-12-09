@@ -475,6 +475,7 @@ function Get-TestSourceCrateSpecs {
             'dictionaries.rs'
             'handle.rs'
             'schema_drift.rs'
+            'screen_stop.rs'
             'segment.rs'
             'suggest.rs'
             'transcripts.rs'

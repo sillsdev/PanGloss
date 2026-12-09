@@ -104,7 +104,7 @@ impl OpRequest for ScreenRequest {
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ScreenBuild {
-    /// `built`, or `refused` (the cascade was not built, or the screen refused its layer tables), in which case every word is `undecided` with `reason`.
+    /// `built`; `refused` (the cascade was not built, or the screen refused its layer tables), in which case every word is `undecided` with `reason`; or `stopped` (the request was cancelled or ran out of time while the cascade built), in which case `reason` is the stop reason, no row is returned and nothing is kept, so the next request builds again.
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -159,6 +159,30 @@ pub struct ScreenAnswer {
     pub stop_reason: Option<StopReason>,
 }
 
+impl ScreenAnswer {
+    /// The answer of a request stopped while the cascade built: no word was screened, so no row says `no`.
+    fn stopped(reason: StopReason) -> Self {
+        ScreenAnswer {
+            build: ScreenBuild {
+                status: "stopped",
+                reason: Some(reason.code().to_string()),
+                detail: None,
+            },
+            counts: ScreenCounts {
+                yes: 0,
+                no: 0,
+                undecided: 0,
+            },
+            rows: Vec::new(),
+            screen: None,
+            queries: None,
+            queries_refused: None,
+            whole_corpus: None,
+            stop_reason: Some(reason),
+        }
+    }
+}
+
 /// The `interfaces.serveOps.screen` capability object; derived from the same constants the handler uses.
 pub fn describe() -> Value {
     json!({
@@ -172,7 +196,7 @@ pub fn describe() -> Value {
         "queriesDocument": {"schema": QUERIES_SCHEMA, "schemaVersion": QUERIES_VERSION},
         "stopReasons": StopReason::codes(&[StopReason::WorkLimit, StopReason::Deadline, StopReason::Cancelled]),
         "limits": {"words": MAX_WORDS},
-        "session": "the cascade is built once per session, on the first screen request",
+        "session": "the cascade is built once per session, on the first screen request that is not stopped; a request cancelled or out of time during the build answers build.status stopped and the next request builds again",
     })
 }
 
@@ -206,7 +230,10 @@ pub(crate) fn run(
             count: 1,
         })
         .collect();
-    let screen = session.screen();
+    let screen = match session.screen(&bounds.interrupt()) {
+        Ok(screen) => screen,
+        Err(reason) => return Ok(ScreenAnswer::stopped(StopReason::from(reason))),
+    };
     let mut rows = Vec::with_capacity(words.len());
     let mut stop_reason = None;
     let run = screen
