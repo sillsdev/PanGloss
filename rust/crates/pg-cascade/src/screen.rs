@@ -52,6 +52,13 @@ use super::layer::{
     LabelTable, Layer, LayerScratch, ReduceMutation, ReduceScratch, ReduceStop, Token, TokenNfa,
 };
 
+mod ball;
+mod ball_run;
+pub use ball::{build as ball_build, Ball};
+pub use ball_run::BallOutcome;
+
+#[cfg(test)]
+mod ball_tests;
 #[cfg(test)]
 mod cap_tests;
 pub mod chain;
