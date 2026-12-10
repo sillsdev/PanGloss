@@ -559,6 +559,34 @@
             "grammarId": "string",
             "id": "string",
             "op": "inventory",
+            "stemClasses": [
+              {
+                "canonicalEncoding": "string",
+                "entryCount": "integer",
+                "features": [
+                  {
+                    "feature": {
+                      "id": "string",
+                      "label": "string"
+                    },
+                    "value": {
+                      "symbolic": [
+                        {
+                          "id": "string",
+                          "label": "string"
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "id": "string",
+                "mpr": [],
+                "pos": {
+                  "id": "string",
+                  "label": "string"
+                }
+              }
+            ],
             "stopReason": "null",
             "type": "result"
           },
