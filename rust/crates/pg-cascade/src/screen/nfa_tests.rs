@@ -269,15 +269,9 @@ fn explicit_preimage(t: &Table, a: &RawNfa) -> RawNfa {
         let (q, s) = order[i];
         i += 1;
         let mut targets = Vec::new();
-        for &(inp, to) in &t.eps_out[q as usize] {
-            targets.push((inp, (to, s)));
-        }
+        t.each_quiet(q, |inp, to| targets.push((inp, (to, s))));
         for &(o, s2) in &a.arcs[s as usize] {
-            for &(k, inp, to) in &t.by_out[q as usize] {
-                if k == o {
-                    targets.push((inp, (to, s2)));
-                }
-            }
+            t.each_writing(q, o, |inp, to| targets.push((inp, (to, s2))));
         }
         let (mut eps, mut arcs) = (Vec::new(), Vec::new());
         for (inp, nn) in targets {
@@ -316,7 +310,15 @@ fn preimage_mismatches_over(uni: u32, mutation: Option<ReduceMutation>) -> (u64,
             .collect();
         let words: Vec<Vec<u32>> = if wide {
             // tokens the first layer writes, so the pre-images are not empty
-            let outs: Vec<u32> = tables[0].by_out.iter().flatten().map(|a| a.0).collect();
+            let outs: Vec<u32> = (0..uni)
+                .filter(|&o| {
+                    (0..tables[0].finals.len() as u32).any(|q| {
+                        let mut any = false;
+                        tables[0].each_writing(q, o, |_, _| any = true);
+                        any
+                    })
+                })
+                .collect();
             (0..8)
                 .filter(|_| !outs.is_empty())
                 .map(|_| {

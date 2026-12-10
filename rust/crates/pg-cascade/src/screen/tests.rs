@@ -5,7 +5,7 @@ mod compose;
 use super::*;
 use crate::product::{Outcome, Product, ProductScratch, Request};
 use crate::tests::{gen_instance, Lazy, RLayer, Rng};
-use crate::NfaLayer;
+use crate::{LayerScratch, NfaLayer};
 
 fn probe(refs: &[&dyn Layer], word: &[Token]) -> bool {
     let product = Product::new(refs).unwrap();

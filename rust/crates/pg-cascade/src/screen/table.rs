@@ -1,0 +1,136 @@
+//! One layer read once as set-level arcs (#1025 slice 2): a class of tokens is one label, never one arc per member.
+
+use rustc_hash::FxHashMap;
+
+use crate::layer::{LabelTable, Layer, LayerScratch, SetArc, SetOut, NO_INPUT};
+
+use super::ScreenReason;
+
+/// The input of an arc that reads nothing.
+pub(super) const EPS: u32 = NO_INPUT;
+
+/// A layer as arcs grouped by what they write. Equal tables compare and hash equal by the CONTENT of their sets, never by a set's id alone.
+#[derive(PartialEq, Eq, Hash)]
+pub(super) struct Table {
+    pub(super) start: u32,
+    pub(super) finals: Vec<bool>,
+    /// The sets the arcs name; ids are numbered in the order the read first meets a set, so equal layers number alike.
+    pub(super) labels: LabelTable,
+    /// Per state: arcs that write nothing, `(input label or EPS, to)`.
+    pub(super) quiet: Vec<Vec<(u32, u32)>>,
+    /// Per state: arcs that write one fixed token, `(output, input label or EPS, to)`, sorted.
+    pub(super) narrow: Vec<Vec<(u32, u32, u32)>>,
+    /// Per state: arcs that write one token of a set (`SetOut::Any`) or the token read from a set of inputs (`SetOut::Same`).
+    pub(super) wide: Vec<Vec<SetArc>>,
+}
+
+impl Table {
+    /// `Err` once this one table passes `budget` accounted bytes, before the rest of it is built.
+    pub(super) fn read(layer: &dyn Layer, budget: u64) -> Result<Table, ScreenReason> {
+        let mut scratch = LayerScratch::default();
+        let mut ids: FxHashMap<u32, u32> = FxHashMap::default();
+        let mut order: Vec<u32> = Vec::new();
+        let s0 = layer.start(&mut scratch);
+        ids.insert(s0, 0);
+        order.push(s0);
+        let mut labels = LabelTable::default();
+        labels.begin_word(layer.universe(), None);
+        let mut t = Table {
+            start: 0,
+            finals: Vec::new(),
+            labels,
+            quiet: Vec::new(),
+            narrow: Vec::new(),
+            wide: Vec::new(),
+        };
+        let mut i = 0;
+        let mut kept = 0u64;
+        let mut raw: Vec<SetArc> = Vec::new();
+        while i < order.len() {
+            let s = order[i];
+            i += 1;
+            raw.clear();
+            layer.set_arcs(&mut scratch, s, &mut t.labels, &mut raw);
+            for a in raw.iter_mut() {
+                let n = ids.len() as u32;
+                a.to = *ids.entry(a.to).or_insert_with(|| {
+                    order.push(a.to);
+                    n
+                });
+            }
+            t.labels.merge_set_arcs(&mut raw, 0, &mut 0);
+            let (mut quiet, mut narrow, mut wide) = (Vec::new(), Vec::new(), Vec::new());
+            for a in raw.iter().copied() {
+                match a.out {
+                    SetOut::Eps => quiet.push((a.input, a.to)),
+                    SetOut::Any(o) if !t.labels.is_set(o) => narrow.push((o, a.input, a.to)),
+                    SetOut::Same if !t.labels.is_set(a.input) && a.input != EPS => {
+                        narrow.push((a.input, a.input, a.to))
+                    }
+                    _ => wide.push(a),
+                }
+            }
+            quiet.sort_unstable();
+            narrow.sort_unstable();
+            t.finals.push(layer.is_final(&scratch, s));
+            kept += quiet.len() as u64 * 8 + narrow.len() as u64 * 12 + wide.len() as u64 * 16 + 49;
+            t.quiet.push(quiet);
+            t.narrow.push(narrow);
+            t.wide.push(wide);
+            if kept + t.labels.bytes() > budget {
+                return Err(ScreenReason::ByteCap);
+            }
+        }
+        Ok(t)
+    }
+
+    pub(super) fn bytes(&self) -> u64 {
+        let arcs: usize = self.quiet.iter().map(Vec::len).sum::<usize>() * 8
+            + self.narrow.iter().map(Vec::len).sum::<usize>() * 12
+            + self.wide.iter().map(Vec::len).sum::<usize>() * 16;
+        (arcs + self.finals.len() * 49) as u64 + self.labels.bytes()
+    }
+
+    /// Calls `f(input token or EPS, to)` for every move of `q` that writes nothing, one call per token of a set.
+    pub(super) fn each_quiet(&self, q: u32, mut f: impl FnMut(u32, u32)) {
+        for &(inp, to) in &self.quiet[q as usize] {
+            self.each_input(inp, |x| f(x, to));
+        }
+    }
+
+    /// Calls `f(input token or EPS, to)` for every move of `q` that writes token `o`, one call per token of a set.
+    pub(super) fn each_writing(&self, q: u32, o: u32, mut f: impl FnMut(u32, u32)) {
+        let row = &self.narrow[q as usize];
+        let lo = row.partition_point(|&(k, _, _)| k < o);
+        for &(k, inp, to) in &row[lo..] {
+            if k != o {
+                break;
+            }
+            self.each_input(inp, |x| f(x, to));
+        }
+        for a in &self.wide[q as usize] {
+            let writes = match a.out {
+                SetOut::Same => self.labels.contains(a.input, o),
+                SetOut::Any(r) => self.labels.contains(r, o),
+                SetOut::Eps => false,
+            };
+            if !writes {
+                continue;
+            }
+            match a.out {
+                SetOut::Same => f(o, a.to),
+                _ => self.each_input(a.input, |x| f(x, a.to)),
+            }
+        }
+    }
+
+    fn each_input(&self, inp: u32, mut f: impl FnMut(u32)) {
+        if inp == EPS {
+            f(EPS);
+        } else {
+            for x in self.labels.members(inp) {
+                f(x);
+            }
+        }
+    }
+}

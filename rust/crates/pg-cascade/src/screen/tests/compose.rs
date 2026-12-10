@@ -1,7 +1,7 @@
 //! Composed layer runs against the sequential layers; every stack starts with an identity top layer.
 
 use super::*;
-use crate::layer::{Input, NfaBuilder, Output, Tag};
+use crate::layer::{Input, LayerScratch, NfaBuilder, Output, Tag};
 use std::collections::BTreeSet;
 
 /// Every output of `l` on `word`, outputs of at most `cap` tokens, read through the `Layer` trait.

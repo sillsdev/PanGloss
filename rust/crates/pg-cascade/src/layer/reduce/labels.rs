@@ -10,7 +10,7 @@ pub(crate) const SET: u32 = 1 << 31;
 
 /// The interned sets of one word, plus the union being built.
 #[derive(Default, Clone)]
-pub(crate) struct LabelTable {
+pub struct LabelTable {
     /// Bitset words per set: `ceil(universe / 64)`.
     stride: usize,
     /// The sets, `stride` words each.
@@ -205,5 +205,21 @@ impl LabelTable {
             r = e;
         }
         v.truncate(w);
+    }
+}
+
+/// Tables compare and hash by the CONTENT of their sets, never by their ids alone.
+impl PartialEq for LabelTable {
+    fn eq(&self, other: &Self) -> bool {
+        self.stride == other.stride && self.words == other.words
+    }
+}
+
+impl Eq for LabelTable {}
+
+impl std::hash::Hash for LabelTable {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&self.stride, state);
+        std::hash::Hash::hash(&self.words, state);
     }
 }

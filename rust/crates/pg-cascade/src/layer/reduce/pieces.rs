@@ -3,11 +3,11 @@
 use super::{LabelTable, ReduceMutation};
 
 /// The input of an arc that reads nothing.
-pub(crate) const NO_INPUT: u32 = u32::MAX;
+pub const NO_INPUT: u32 = u32::MAX;
 
 /// What an arc writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum SetOut {
+pub enum SetOut {
     /// Nothing.
     Eps,
     /// The token read.
@@ -18,7 +18,7 @@ pub(crate) enum SetOut {
 
 /// An arc standing for the pairs `(x, y)` with `x` a member of `input` (or no input when it is [`NO_INPUT`]) and `y` what `out` writes: `x` itself for `Same`, any member for `Any`, nothing for `Eps`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct SetArc {
+pub struct SetArc {
     pub(crate) input: u32,
     pub(crate) out: SetOut,
     pub(crate) to: u32,

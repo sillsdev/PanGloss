@@ -93,7 +93,7 @@ fn tally(fault: Option<ReduceMutation>) -> (u64, u64) {
         labels.begin_word(uni, fault);
         for i in 0..l.state_count() {
             let mut v = Vec::new();
-            let mapped = l.set_arcs(i, &mut labels, &mut v);
+            let mapped = l.state_set_arcs(i, &mut labels, &mut v);
             let want = l.pair_arcs(i);
             compared += 1;
             if mapped != want.is_some() {

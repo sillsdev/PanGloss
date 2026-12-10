@@ -48,9 +48,7 @@ use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
-use super::layer::{
-    LabelTable, Layer, LayerScratch, ReduceMutation, ReduceScratch, ReduceStop, Token, TokenNfa,
-};
+use super::layer::{LabelTable, Layer, ReduceMutation, ReduceScratch, ReduceStop, Token, TokenNfa};
 
 mod ball;
 mod ball_run;
@@ -66,11 +64,14 @@ pub mod chain;
 mod nfa_tests;
 #[cfg(test)]
 mod set_arc_tests;
+mod table;
+#[cfg(test)]
+mod table_tests;
 #[cfg(test)]
 mod tests;
 pub mod trace;
 
-const EPS: u32 = u32::MAX;
+use table::{Table, EPS};
 
 /// Most cells of the dense node index of one pre-image.
 const DENSE_LIMIT: usize = 1 << 22;
@@ -188,87 +189,6 @@ pub(crate) enum Mutation {
     BallDeterminiseLosesFinal,
     /// A cap in the forward pass answers an empty language instead of `Undecided`.
     BallForwardCapIsNo,
-}
-
-/// One layer as explicit arcs grouped by output, read once through [`Layer`].
-#[derive(PartialEq, Eq, Hash)]
-struct Table {
-    start: u32,
-    finals: Vec<bool>,
-    /// Per state: arcs that write nothing, `(input or EPS, to)`.
-    eps_out: Vec<Vec<(u32, u32)>>,
-    /// Per state: `(output, input or EPS, to)`, sorted.
-    by_out: Vec<Vec<(u32, u32, u32)>>,
-}
-
-impl Table {
-    /// `Err` once this one table passes `budget` accounted bytes, before the rest of it is built.
-    fn read(layer: &dyn Layer, budget: u64) -> Result<Table, ScreenReason> {
-        let uni = layer.universe();
-        let mut scratch = LayerScratch::default();
-        let mut ids: FxHashMap<u32, u32> = FxHashMap::default();
-        let mut order: Vec<u32> = Vec::new();
-        let s0 = layer.start(&mut scratch);
-        ids.insert(s0, 0);
-        order.push(s0);
-        let mut t = Table {
-            start: 0,
-            finals: Vec::new(),
-            eps_out: Vec::new(),
-            by_out: Vec::new(),
-        };
-        let mut i = 0;
-        let mut kept = 0u64;
-        while i < order.len() {
-            let s = order[i];
-            i += 1;
-            let mut raw: Vec<(u32, Option<u32>, u32)> = Vec::new();
-            let room = budget.saturating_sub(kept);
-            let mut over = false;
-            for input in std::iter::once(None).chain((0..uni).map(Some)) {
-                layer.arcs_from(&mut scratch, s, input, &mut |a| {
-                    if a.edits == 0 && !over {
-                        raw.push((input.unwrap_or(EPS), a.output, a.to));
-                        over = raw.len() as u64 * 12 > room;
-                    }
-                });
-                if over {
-                    return Err(ScreenReason::ByteCap);
-                }
-            }
-            let mut eps = Vec::new();
-            let mut outs = Vec::new();
-            for (inp, out, to) in raw {
-                let n = ids.len() as u32;
-                let to = *ids.entry(to).or_insert_with(|| {
-                    order.push(to);
-                    n
-                });
-                match out {
-                    None => eps.push((inp, to)),
-                    Some(o) => outs.push((o, inp, to)),
-                }
-            }
-            eps.sort_unstable();
-            eps.dedup();
-            outs.sort_unstable();
-            outs.dedup();
-            t.finals.push(layer.is_final(&scratch, s));
-            kept += eps.len() as u64 * 8 + outs.len() as u64 * 12 + 49;
-            t.eps_out.push(eps);
-            t.by_out.push(outs);
-            if kept > budget {
-                return Err(ScreenReason::ByteCap);
-            }
-        }
-        Ok(t)
-    }
-
-    fn bytes(&self) -> u64 {
-        let arcs: usize = self.eps_out.iter().map(Vec::len).sum::<usize>() * 8
-            + self.by_out.iter().map(Vec::len).sum::<usize>() * 12;
-        (arcs + self.finals.len() * 49) as u64
-    }
 }
 
 /// Why one word stopped.
@@ -394,22 +314,13 @@ fn product(
         let (q, s) = nodes[i];
         i += 1;
         r.clear();
-        for &(inp, to) in &t.eps_out[q as usize] {
-            r.push((inp, (to, s)));
-        }
-        let row = &t.by_out[q as usize];
+        t.each_quiet(q, |inp, to| r.push((inp, (to, s))));
         for &(label, s2) in a.row(s) {
             if labels.is_set(label) {
                 *steps += labels.op_cost();
             }
             for o in labels.members(label) {
-                let lo = row.partition_point(|&(k, _, _)| k < o);
-                for &(k, inp, to) in &row[lo..] {
-                    if k != o {
-                        break;
-                    }
-                    r.push((inp, (to, s2)));
-                }
+                t.each_writing(q, o, |inp, to| r.push((inp, (to, s2))));
             }
         }
         *steps += r.len() as u64 + 1;
@@ -506,22 +417,13 @@ fn top_writes_into(
             return Err(ScreenReason::ByteCap);
         }
         let mut next: Vec<(u32, u32)> = Vec::new();
-        for &(_, to) in &t.eps_out[q as usize] {
-            next.push((to, s));
-        }
-        let row = &t.by_out[q as usize];
+        t.each_quiet(q, |_, to| next.push((to, s)));
         for &(label, s2) in a.row(s) {
             if labels.is_set(label) {
                 *steps += labels.op_cost();
             }
             for o in labels.members(label) {
-                let lo = row.partition_point(|&(k, _, _)| k < o);
-                for &(k, _, to) in &row[lo..] {
-                    if k != o {
-                        break;
-                    }
-                    next.push((to, s2));
-                }
+                t.each_writing(q, o, |_, to| next.push((to, s2)));
             }
         }
         *steps += next.len() as u64 + 1;

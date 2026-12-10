@@ -140,8 +140,8 @@ fn the_raw_preimage_charges_its_rows() {
 
 #[test]
 fn a_table_read_stops_inside_one_wide_state() {
-    let arcs: Vec<_> = (0..2000).map(|i| (0, Some(i), Some(0), 0)).collect();
-    let layer = nfa(2000, &[true], &arcs);
+    let arcs: Vec<_> = (0..2000).map(|i| (0, Some(i), Some(0), i + 1)).collect();
+    let layer = nfa(2000, &[true; 2001], &arcs);
     let table = Table::read(&layer, u64::MAX).unwrap();
     assert!(table.bytes() > 20_000, "{}", table.bytes());
     assert_eq!(
