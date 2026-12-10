@@ -11,6 +11,13 @@ use super::Mutation;
 use super::{ReduceStop, Scratch, Screen, ScreenReason, Table, EPS};
 use crate::layer::{LabelTable, TokenNfa};
 
+/// Smallest automaton worth determinising; tests determinise every one.
+const DETERMINISE_MIN_STATES: usize = if cfg!(test) { 0 } else { 24 };
+
+/// A determinised automaton may have this many subset states per state of the original, plus a fixed allowance.
+const DETERMINISE_GROWTH: usize = 2;
+const DETERMINISE_ALLOWANCE: usize = 64;
+
 /// A ball spends this many times the per-word step cap: it stands for thousands of words.
 const BALL_STEP_FACTOR: u64 = 8;
 
@@ -126,6 +133,12 @@ impl Screen {
                 .as_ref()
                 .expect("every tape above layer 0 has a backward language");
             f = self.image(self.ids[j], &f, above, kept_bytes, steps, stop)?;
+            if f.states() > DETERMINISE_MIN_STATES {
+                f = self
+                    .determinise(Rc::new(f), kept_bytes, steps, stop)?
+                    .as_ref()
+                    .clone();
+            }
             if f.is_empty() {
                 return Ok(empty());
             }
@@ -208,7 +221,10 @@ impl Screen {
                 if stop(*steps) {
                     return Err(Halt::Stopped);
                 }
-                let next = Rc::new(self.step(id, &cur, steps)?);
+                let mut next = Rc::new(self.step(id, &cur, steps)?);
+                if next.states() > DETERMINISE_MIN_STATES {
+                    next = self.determinise(next, *kept_bytes, steps, stop)?;
+                }
                 kept[layer_at(t - 1, m)] = Some(Rc::clone(&next));
                 *kept_bytes += next.bytes();
                 if self.stats.table_bytes + *kept_bytes > self.caps.max_bytes {
@@ -252,6 +268,97 @@ impl Screen {
             index.entry(h).or_default().push(t);
             seen.push(cur);
         }
+    }
+
+    /// The minimal deterministic automaton of `a`; `a` itself once its subsets pass a small multiple of its states, so it never grows without bound.
+    fn determinise(
+        &mut self,
+        a: Rc<TokenNfa>,
+        kept_bytes: u64,
+        steps: &mut u64,
+        stop: &mut dyn FnMut(u64) -> bool,
+    ) -> Result<Rc<TokenNfa>, Halt> {
+        let caps = self.caps;
+        let limit = a.states() * DETERMINISE_GROWTH + DETERMINISE_ALLOWANCE;
+        let held = self.stats.table_bytes + kept_bytes + a.bytes();
+        let mut subset_bytes = 0u64;
+        let Scratch { reduce, labels, .. } = &mut self.scratch;
+        let mut ids: FxHashMap<Vec<u32>, u32> = FxHashMap::default();
+        let mut subsets: Vec<Vec<u32>> = vec![vec![0]];
+        ids.insert(vec![0], 0);
+        reduce.begin();
+        let mut moves: Vec<(u32, u32)> = Vec::new();
+        let mut i = 0;
+        while i < subsets.len() {
+            if subsets.len() > limit {
+                return Ok(a);
+            }
+            if *steps > caps.max_steps {
+                return Err(ScreenReason::StepCap.into());
+            }
+            if held + labels.bytes() + subset_bytes > caps.max_bytes {
+                return Err(ScreenReason::ByteCap.into());
+            }
+            if i.is_multiple_of(POLL_NODES) && stop(*steps) {
+                return Err(Halt::Stopped);
+            }
+            let sub = subsets[i].clone();
+            i += 1;
+            moves.clear();
+            for &s in &sub {
+                for &(label, to) in a.row(s) {
+                    for tok in labels.members(label) {
+                        moves.push((tok, to));
+                    }
+                }
+            }
+            *steps += moves.len() as u64 + 1;
+            moves.sort_unstable();
+            moves.dedup();
+            let mut by_target: Vec<(u32, u32)> = Vec::new();
+            let mut k = 0;
+            while k < moves.len() {
+                let tok = moves[k].0;
+                let mut e = k;
+                while e < moves.len() && moves[e].0 == tok {
+                    e += 1;
+                }
+                let target: Vec<u32> = moves[k..e].iter().map(|&(_, to)| to).collect();
+                let next = subsets.len() as u32;
+                let id = *ids.entry(target.clone()).or_insert_with(|| {
+                    subset_bytes += target.len() as u64 * 8 + 96;
+                    subsets.push(target);
+                    next
+                });
+                by_target.push((id, tok));
+                k = e;
+            }
+            by_target.sort_unstable();
+            let (eps_from, arcs_from) = (reduce.eps.len(), reduce.arcs.len());
+            let mut k = 0;
+            while k < by_target.len() {
+                let id = by_target[k].0;
+                let mut e = k;
+                labels.acc_clear();
+                while e < by_target.len() && by_target[e].0 == id {
+                    labels.acc_add(by_target[e].1);
+                    e += 1;
+                }
+                reduce.arcs.push((labels.acc_finish(), id));
+                k = e;
+            }
+            #[allow(unused_mut)]
+            let mut fin = sub.iter().any(|&s| a.finals[s as usize]);
+            #[cfg(test)]
+            if self.mutation == Some(Mutation::BallDeterminiseLosesFinal) && i > 1 {
+                fin = sub.iter().all(|&s| a.finals[s as usize]);
+            }
+            reduce.close_node(fin, eps_from, arcs_from);
+        }
+        let out = reduce
+            .reduce(steps, (caps.max_steps, caps.max_bytes), None, labels)
+            .map_err(|stop| Halt::Reason(reason_of(stop)))?;
+        Ok(Rc::new(out))
     }
 
     /// `image_t(f) ∩ b`: the strings of `b` that layer table `table` writes from some string of `f`.
@@ -398,5 +505,32 @@ fn universal(labels: &mut LabelTable, universe: u32) -> TokenNfa {
         finals: vec![true],
         off: vec![0, 1],
         arcs: vec![(labels.acc_finish(), 0)],
+    }
+}
+
+#[cfg(test)]
+mod determinise_tests {
+    use super::*;
+    use crate::layer::Layer;
+    use crate::screen::tests::{built_stack, random_word};
+    use crate::screen::ScreenCaps;
+    use crate::tests::Rng;
+    #[test]
+    fn determinising_counts_the_languages_already_kept() {
+        let mut rng = Rng(0xde7);
+        let (uni, built) = built_stack(&mut rng, 3);
+        let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
+        let b = crate::screen::ball_tests::ball(&random_word(&mut rng, uni), uni, 2);
+        let mut screen = Screen::new(&refs, ScreenCaps::default());
+        screen
+            .scratch
+            .labels
+            .begin_word(screen.universe as u32, None);
+        let mut steps = 0;
+        let nfa = Rc::new(screen.load_ball(&b, &mut steps).ok().unwrap());
+        let fits = screen.determinise(Rc::clone(&nfa), 0, &mut steps, &mut |_| false);
+        assert!(fits.is_ok());
+        let over = screen.determinise(nfa, u64::MAX / 2, &mut steps, &mut |_| false);
+        assert!(matches!(over, Err(Halt::Reason(ScreenReason::ByteCap))));
     }
 }

@@ -10,7 +10,7 @@ fn units(word: &[Token]) -> Vec<Vec<Token>> {
     word.iter().map(|&t| vec![t]).collect()
 }
 
-fn ball(w: &[Token], uni: u32, k: u8) -> Ball {
+pub(super) fn ball(w: &[Token], uni: u32, k: u8) -> Ball {
     ball_build::edit_ball(&units(w), &alphabet(uni), k, u64::MAX).expect("an unbounded build")
 }
 
@@ -377,4 +377,14 @@ fn a_ball_that_does_not_fit_the_bytes_is_not_built() {
     let w = random_word(&mut rng, 4);
     assert!(ball_build::edit_ball(&units(&w), &alphabet(4), 2, 100).is_none());
     assert!(ball_build::edit_ball(&units(&w), &alphabet(4), 2, 1 << 30).is_some());
+}
+
+#[test]
+fn mutation_determinising_that_loses_a_final_goes_red() {
+    let (bad, _) = ball_mismatches(
+        Some(Mutation::BallDeterminiseLosesFinal),
+        ScreenCaps::default(),
+        40,
+    );
+    assert!(bad > 0);
 }
