@@ -24,9 +24,11 @@ namespace XampleProjector
 			internal HashSet<string> SegmentIds;
 			internal Dictionary<string, string> SegmentRepresentations;
 			internal Dictionary<string, string> SeenIds;
+			internal Func<bool> GuessingOn;
+			internal bool? Guessing;
 		}
 
-		internal static GrammarModel Parse(XDocument doc)
+		internal static GrammarModel Parse(XDocument doc, Func<bool> guessingOn = null)
 		{
 			var languages = doc.Root.Elements("Language").ToList();
 			if (languages.Count != 1)
@@ -178,6 +180,7 @@ namespace XampleProjector
 				SegmentIds = new HashSet<string>(phonemes.Select(p => p.Id)),
 				SegmentRepresentations = phonemes.ToDictionary(p => p.Id, p => p.Representations.Count > 0 ? p.Representations[0] : ""),
 				SeenIds = seenIds,
+				GuessingOn = guessingOn,
 			};
 
 			var phonologicalRules = PhonologicalRuleParser.Parse(language, stratum, new RuleParseContext
@@ -635,6 +638,8 @@ namespace XampleProjector
 			RefuseIfPresent(el, "RequiredFootFeatures", $"MorphologicalRule \"{id}\"");
 			RefuseIfPresent(el, "Properties", $"MorphologicalRule \"{id}\"");
 
+			RefuseNonDefaultRepeatLimit(el, id);
+
 			var requiredPos = (string)el.Attribute("requiredPartsOfSpeech");
 			// HCLoader.LoadInflAffixProcessRule (HCLoader.cs:1025-1048) sets only RequiredSyntacticFeatureStruct for a
 			// slot (inflectional) rule and never OutSyntacticFeatureStruct, and XmlLanguageWriter.WritePartsOfSpeechIfPresent
@@ -862,6 +867,34 @@ namespace XampleProjector
 				: new EnvironmentModel { LeftTerms = terms, LeftAnchoredAtWordStart = anchored };
 		}
 
+		/// <summary>The loaded affix rule's repeat limit is Machine's default 1: HCLoader never sets AffixProcessRule.MaxApplicationCount (it sets it only on compounding rules).</summary>
+		private static void RefuseNonDefaultRepeatLimit(XElement rule, string id)
+		{
+			var limit = (string)rule.Attribute("multipleApplication");
+			if (limit == null || limit.Trim() == "1")
+				return;
+			throw new GrammarAuthorException(
+				$"MorphologicalRule \"{id}\": multipleApplication=\"{limit}\" is unsupported. " +
+				"Why: FieldWorks' HCLoader reads a repeat limit only for compounding rules (HCLoader.cs:122-123, :1943-1945) and leaves every affix rule at Machine's default of 1 (AffixProcessRule.cs:28), so the authored project applies the affix once where the fixture applies it up to the limit and the parity check fails on the first stacked form; the per-affix AffixRule maxApps setting exists only in unmerged FieldWorks PR #1263. " +
+				"Fix: set multipleApplication=\"1\" (or omit it), or wait for FieldWorks #1263.");
+		}
+
+		/// <summary>A natural-class pattern root such as "[Any]*" is stored and loads, but a fixture that guesses roots (words.yaml, see GuessingMarker) cannot be reproduced: FieldWorks has no guessing mode.</summary>
+		private static void RefuseGuesserPatternRoot(string shape, string entryId, string alloId, ParseCtx ctx)
+		{
+			if (shape == null || !shape.Contains("[") || ctx.SegmentRepresentations.Values.Any(r => r.Contains("[")))
+				return;
+			if (ctx.GuessingOn == null)
+				return;
+			ctx.Guessing = ctx.Guessing ?? ctx.GuessingOn();
+			if (!ctx.Guessing.Value)
+				return;
+			throw new GrammarAuthorException(
+				$"LexicalEntry \"{entryId}\" allomorph \"{alloId}\": PhoneticShape \"{shape}\" is a natural-class pattern root and this fixture guesses roots (unsupported). " +
+				"Why: FieldWorks has no guessing mode, and an LCM lexical form is segment text, so the authored project never guesses a root and verify-parity would find fewer analyses than the fixture's guessing run (fpc edge-cases/guesser-pattern-root-fallback; words.yaml `guess: true` or `morpher: GuessRoots: true`, conformance PROTOCOL.md section 3). " +
+				"Fix: write the root as a literal segment sequence, or turn guessing off in words.yaml (a pattern root alone is authored).");
+		}
+
 		private static void RequireFeaturelessClass(XElement simpleContext, string label, ParseCtx ctx)
 		{
 			var ncId = (string)simpleContext.Attribute("naturalClass");
@@ -1014,6 +1047,7 @@ namespace XampleProjector
 					RefuseIfPresent(alloEl, "Properties", $"Allomorph \"{alloId}\"");
 
 					var shape = (string)alloEl.Element("PhoneticShape");
+					RefuseGuesserPatternRoot(shape, id, alloId, ctx);
 					var environments = new List<EnvironmentModel>();
 					var reqEnvEl = alloEl.Element("RequiredEnvironments");
 					if (reqEnvEl != null)

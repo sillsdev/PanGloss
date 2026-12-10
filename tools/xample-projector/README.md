@@ -347,6 +347,9 @@ Supported:
   the feature, which an authored project would accept. The fpc census host writes its match-anything `ncAny` with a
   `cell` feature (fpc `edge-cases/two-merges-cascade-env`); that grammar is refused with the reason in the message.
   It would be faithful only if the class were featureless, as `HCLoader`'s own is. `testdata/featured-any-stem-probe.grammar.xml` is the refusal probe in `build.ps1 -Mode test`.
+- Two refusals stop a project that would verify wrong (`GrammarParser`, exit 7, each with Why and Fix; probes `testdata/repeat-limit-probe.grammar.xml`, `testdata/guesser-pattern-root-probe/` (grammar plus its words.yaml) and `testdata/pattern-root-no-words-probe/` in `build.ps1 -Mode test`, shape tests in `parser-tests/RepeatLimitAndGuesserTests.cs`):
+  - A `MorphologicalRule` whose `multipleApplication` is not 1 (the default, also accepted when omitted). `HCLoader` reads a repeat limit only for compounding rules (`HCLoader.cs:122-123`, `:1943-1945`) and leaves every affix rule at `AffixProcessRule.cs:28`'s default of 1; the per-affix `AffixRule@maxApps` setting is in unmerged FieldWorks#1263. Witness: fpc `edge-cases/affix-multiple-application` (`katishish` is 1 in HC, 0 in FieldWorks).
+  - A lexical-entry allomorph whose `PhoneticShape` is a natural-class pattern (`[Any]*`, any `[Class]`) in a fixture that guesses roots. A pattern root alone is authored and verifies (fpc `edge-cases/pattern-root-required-environment`, 6/6); what FieldWorks lacks is a guessing mode. When a grammar has such a root, `author` and `verify-parity` read the `words.yaml` beside `grammar.xml`; a grammar with no pattern root never reads it, and a missing or unreadable file refuses (exit 7: author cannot tell whether the fixture guesses). Guessing is on when the default run's `morpher: GuessRoots` is true, or, with no `GuessRoots`, when a word row has `guess: true`; a `GuessRoots: true` under `variants` also counts, since a variant inherits nothing (conformance `PROTOCOL.md` sections 3 and 8; `GuessingMarker.cs` scans by top-level key, the tool has no YAML parser). Witness: fpc `edge-cases/guesser-pattern-root-fallback` (`gag` is 1 in HC with guessing, 0 in FieldWorks).
 - `PhonologicalFeatureSystem/SymbolicFeature` -> `IFsClosedFeature` in `LangProject.PhFeatureSystemOA`, each
   `Symbol` -> an `IFsSymFeatVal` in its `ValuesOC`. `HCLoader.LoadFeatureSystem` (`HCLoader.cs:2699-2716`) reads
   exactly that, naming feature and symbol by `Abbreviation`; the fixture has one text for each, so it is authored
@@ -503,6 +506,9 @@ the rows marked pilot below; the rest are exercised only by the smaller probes n
 **Census of the unslotted-rule wall (parse stage, Linux, fpc 502b990, 173 grammars; `GrammarParser.Parse` only, so a grammar that parses can still stop at `author` or `verify-parity`).**
 Before: 13 grammars stopped first at "not referenced by any AffixTemplate slot" and 48 parsed. After: 0 stop there and 60 parse; 12 of the 13 now parse (`two-merges-cascade-env` among them) and 1 moves to the next wall, an environment naming a featured natural class
 (`root-required-environment-after-epenthesis-before-suffix`). No grammar that parsed before is refused now.
+
+**Census of the repeat-limit and guesser-pattern refusals (parse stage, Linux, fpc 443349d, 171 grammars; `GrammarParser.Parse` only, each grammar with its own `words.yaml`).**
+Before: 59 parse. After: 57 parse. Exactly two grammars are newly refused: `affix-multiple-application` (repeat limit 2) and `guesser-pattern-root-fallback` (pattern root with `guess: true` rows). Pattern roots in `pattern-root-required-environment` and `loader-pattern-shapes` still parse, since neither guesses. Windows-side effect (author/verify on these) is not measured here.
 
 None of the "no live fixture yet" rows are refused -- `GrammarParser`/`GrammarAuthor` accept them --
 they simply have no live `author`+`verify-parity` round trip pinning them the way the pilot fixture

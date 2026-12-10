@@ -66,7 +66,7 @@ namespace XampleProjector
 			var fixtureDoc = LoadXml(grammarPath);
 			try
 			{
-				grammar = GrammarParser.Parse(fixtureDoc);
+				grammar = GrammarParser.Parse(fixtureDoc, GuessingMarker.ForGrammar(grammarPath));
 			}
 			catch (GrammarAuthorException ex)
 			{

@@ -95,7 +95,7 @@ namespace XampleProjector
 			GrammarModel grammar;
 			try
 			{
-				grammar = GrammarParser.Parse(LoadGrammarDocument(grammarPath));
+				grammar = GrammarParser.Parse(LoadGrammarDocument(grammarPath), GuessingMarker.ForGrammar(grammarPath));
 				GrammarAuthor.ValidateMsaCopyGroups(grammar, msaCopyGroups);
 				GrammarAuthor.ValidateVariants(grammar, variantOf);
 				encliticOf = EncliticPairing.DeriveEncliticPairs(grammar, encliticOf);

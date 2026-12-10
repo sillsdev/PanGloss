@@ -26,6 +26,7 @@ namespace XampleProjector
 			PhonologicalRuleTests.Run();
 			MprGroupAndLoopTests.Run();
 			StrataTests.Run();
+			RepeatLimitAndGuesserTests.Run();
 			DerivationalRuleTests.Run();
 			AffixBoundaryTests.Run();
 			PhonologicalRuleBodyTests.Run();
@@ -167,11 +168,11 @@ namespace XampleProjector
 
 		// ---- check plumbing ----
 
-		internal static GrammarModel Accept(string label, string xml)
+		internal static GrammarModel Accept(string label, string xml, Func<bool> guessingOn = null)
 		{
 			try
 			{
-				var model = GrammarParser.Parse(XDocument.Parse(xml));
+				var model = GrammarParser.Parse(XDocument.Parse(xml), guessingOn);
 				Console.WriteLine($"ok   {label}");
 				return model;
 			}
