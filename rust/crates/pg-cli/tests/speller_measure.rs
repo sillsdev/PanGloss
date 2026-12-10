@@ -209,7 +209,8 @@ struct Serve {
 
 impl Serve {
     fn start(project: &Path) -> Serve {
-        let mut child = Command::new(BIN)
+        let bin = std::env::var("SPELLER_MEASURE_BIN").unwrap_or_else(|_| BIN.to_string());
+        let mut child = Command::new(bin)
             .args(["serve", "--project"])
             .arg(project)
             .stdin(Stdio::piped())
