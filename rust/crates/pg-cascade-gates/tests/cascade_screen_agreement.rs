@@ -11,7 +11,7 @@ use pg_cascade::product::Outcome;
 use pg_cascade::screen::{Screen, ScreenCaps, Screened};
 use pg_cascade::BuildMeter;
 use pg_cascade::ReduceCaps;
-use pg_foma::cascade_intersect::{build_cascade, check_all};
+use pg_foma::cascade_intersect::{build_cascade_screen, check_all};
 use pg_foma_runtime::cascade_analyzer::CascadeAnalyzer;
 
 fn forms(generated: &Generated) -> Vec<String> {
@@ -55,7 +55,8 @@ fn screen_equals_probe_on_the_fuzz_gate_grammars() {
             continue;
         }
         let mut meter = BuildMeter::default_limits();
-        let Ok((layers, _)) = build_cascade(grammar, generated.supplied_roots, &mut meter) else {
+        let Ok((layers, _)) = build_cascade_screen(grammar, generated.supplied_roots, &mut meter)
+        else {
             continue;
         };
         let analyzer = CascadeAnalyzer::new(layers);

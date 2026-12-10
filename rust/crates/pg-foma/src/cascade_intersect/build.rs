@@ -290,10 +290,26 @@ pub fn build_cascade_capped(
     foma_units: u64,
     caps: OpCaps,
 ) -> Result<(CascadeLayers, Accounting), BuildError> {
-    build_cascade_passes(g, supplied_roots, meter, foma_units, caps, PASS_CAP)
+    build_cascade_passes(g, supplied_roots, meter, foma_units, caps, 0)
 }
 
-/// [`build_cascade_capped`] with the most pass zones a stratum's template chains may hold, for a test that forces the fallback.
+/// [`build_cascade`] for the screen: each Unordered stratum's templates are built as ordered slot chains over at most [`PASS_CAP`] passes.
+pub fn build_cascade_screen(
+    g: &Grammar,
+    supplied_roots: bool,
+    meter: &mut BuildMeter,
+) -> Result<(CascadeLayers, Accounting), BuildError> {
+    build_cascade_passes(
+        g,
+        supplied_roots,
+        meter,
+        FOMA_BUILD_UNITS,
+        OpCaps::SCREEN,
+        PASS_CAP,
+    )
+}
+
+/// [`build_cascade_capped`] with the most passes a stratum's template chains may hold; 0 builds the pooled shape.
 #[doc(hidden)]
 pub fn build_cascade_passes(
     g: &Grammar,
@@ -511,7 +527,7 @@ pub fn build_cascade_passes(
                 zone(&mut st, &mut acct, ZoneKind::Ordered, &run, meter)?;
             }
             MorphRuleOrder::Unordered => {
-                let chain = if stratum.templates.is_empty() {
+                let chain = if stratum.templates.is_empty() || pass_cap == 0 {
                     None
                 } else {
                     let env = Env {

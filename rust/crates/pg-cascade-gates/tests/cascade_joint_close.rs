@@ -4,7 +4,7 @@ mod cascade_fuzz;
 
 use cascade_fuzz::hc;
 use pg_cascade::BuildMeter;
-use pg_foma::cascade_intersect::{build_cascade, check_all};
+use pg_foma::cascade_intersect::{build_cascade_screen, check_all};
 use pg_foma_runtime::cascade_analyzer::CascadeAnalyzer;
 use pg_grammar::model::Grammar;
 use pg_parse::Morpher;
@@ -100,7 +100,7 @@ fn joint_close_losses(
     let morpher = Morpher::new(grammar.clone(), 2_000_000);
     let mut meter = BuildMeter::default_limits();
     let (layers, _) =
-        build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
+        build_cascade_screen(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
     let analyzer: &'static CascadeAnalyzer = Box::leak(Box::new(CascadeAnalyzer::new(layers)));
     let refs = analyzer.layers().layer_refs();
     let reduced = analyzer.layers().screen_layers(ReduceCaps::default());

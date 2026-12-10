@@ -7,7 +7,7 @@ use pg_cascade::product::{Outcome, Product, ProductScratch, Request};
 use pg_cascade::readout::{self, ReadoutBudget, ReadoutMode};
 use pg_cascade::screen::{Screen, ScreenCaps, Screened};
 use pg_cascade::{BuildMeter, ReduceCaps, Reduction};
-use pg_foma::cascade_intersect::build_cascade;
+use pg_foma::cascade_intersect::build_cascade_screen;
 use pg_foma_runtime::cascade_analyzer::CascadeAnalyzer;
 use pg_foma_runtime::pin_confirm::{confirm_pin_groups, PinGroup};
 use pg_grammar::model::Grammar;
@@ -124,7 +124,7 @@ fn sena_recall_against_hc() {
     let built = Instant::now();
     let mut meter = BuildMeter::default_limits();
     let (layers, _) =
-        build_cascade(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
+        build_cascade_screen(grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
     let build_ms = built.elapsed().as_millis() as u64;
     let analyzer = CascadeAnalyzer::new(layers);
     // the screen runs over the reduced layers (#669); PG_SCREEN_RAW=1 runs it over the raw ones

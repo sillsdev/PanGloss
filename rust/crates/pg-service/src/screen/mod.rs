@@ -19,7 +19,7 @@ use pg_cascade::screen::{Screen, ScreenCaps};
 use pg_cascade::CascadeLayers;
 use pg_cascade::QueryCaps;
 use pg_cascade::{BuildMeter, Interrupt, InterruptReason};
-use pg_foma::cascade_intersect::{build_cascade, BuildError};
+use pg_foma::cascade_intersect::{build_cascade_screen, BuildError};
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
 
@@ -198,7 +198,7 @@ impl ScreenSession {
                 }),
             )
         } else {
-            match build_cascade(&grammar, false, &mut meter) {
+            match build_cascade_screen(&grammar, false, &mut meter) {
                 Ok((layers, acct)) => {
                     template_chains = template_chains_json(&acct);
                     (Some(layers), None)

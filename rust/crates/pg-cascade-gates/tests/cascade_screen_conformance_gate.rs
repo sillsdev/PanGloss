@@ -7,7 +7,7 @@ use pg_cascade::layer::{Layer, ReduceCaps, Reduction};
 use pg_cascade::screen::{Screen, ScreenCaps, Screened};
 use pg_cascade::BuildMeter;
 use pg_foma::cascade_intersect::{
-    build_cascade_capped, check_all, BuildError, OpCaps, FOMA_BUILD_UNITS,
+    build_cascade_passes, chain::PASS_CAP, check_all, BuildError, OpCaps, FOMA_BUILD_UNITS,
 };
 use pg_foma_runtime::cascade_analyzer::CascadeAnalyzer;
 use pg_grammar::model::Grammar;
@@ -133,7 +133,7 @@ fn engine(
     } else {
         OpCaps::SCREEN
     };
-    match build_cascade_capped(grammar, false, &mut meter, FOMA_BUILD_UNITS, caps) {
+    match build_cascade_passes(grammar, false, &mut meter, FOMA_BUILD_UNITS, caps, PASS_CAP) {
         Ok((layers, _)) => {
             // leaked: the screen borrows the layers for the run, and a test process is short
             let analyzer: &'static CascadeAnalyzer =
