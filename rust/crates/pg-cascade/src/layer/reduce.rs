@@ -1311,12 +1311,13 @@ mod partition_tests {
         let pool = 1 + rng.below(n as u64) as usize;
         let arcs = (0..n)
             .map(|_| {
-                (0..symbols)
-                    .filter_map(|x| {
-                        (rng.below(100) < density)
-                            .then(|| (x / 2, x % 2, rng.below(pool as u64) as u32))
-                    })
-                    .collect()
+                let mut row = Vec::new();
+                for x in 0..symbols {
+                    if rng.below(100) < density {
+                        row.push((x / 2, x % 2, rng.below(pool as u64) as u32));
+                    }
+                }
+                row
             })
             .collect();
         let finals = (0..n).map(|_| rng.below(4) == 0).collect();
