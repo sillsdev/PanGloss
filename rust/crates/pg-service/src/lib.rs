@@ -9,6 +9,9 @@
 //! nothing is registered anywhere else. The JSON Schema in `docs/formats/pangloss-service.schema.json` is generated
 //! from these types (`examples/gen_schema.rs`), so schema and code cannot disagree.
 
+/// The stack of a thread that runs a heavy parse or a screen build: the cascade recurses to the depth of a word's unapplication chain, past the default thread stack.
+pub const WORKER_STACK_BYTES: usize = 1 << 30;
+
 /// What the engine was built from, `pangloss/<version>+<git revision or unknown>`: the `build` of `ready.engine`, whichever adapter serves.
 pub const ENGINE_BUILD: &str = env!("PANGLOSS_BUILD_INFO");
 

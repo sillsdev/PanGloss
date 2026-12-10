@@ -104,7 +104,7 @@ impl OpRequest for ScreenRequest {
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ScreenBuild {
-    /// `built`; `refused` (the cascade was not built, or the screen refused its layer tables), in which case every word is `undecided` with `reason`; or `stopped` (the request was cancelled or ran out of time while the cascade built), in which case `reason` is the stop reason, no row is returned and nothing is kept, so the next request builds again.
+    /// `built`; `refused` (the cascade was not built, or the screen refused its layer tables), in which case every word is `undecided` with `reason`; or `stopped` (the request was cancelled or ran out of time while the cascade built), in which case `reason` is the stop reason and no row is returned; the build goes on in the background, so a later request finds it done.
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -196,7 +196,7 @@ pub fn describe() -> Value {
         "queriesDocument": {"schema": QUERIES_SCHEMA, "schemaVersion": QUERIES_VERSION},
         "stopReasons": StopReason::codes(&[StopReason::WorkLimit, StopReason::Deadline, StopReason::Cancelled]),
         "limits": {"words": MAX_WORDS},
-        "session": "the cascade is built once per session, on the first screen request that is not stopped; a request cancelled or out of time during the build answers build.status stopped and the next request builds again",
+        "session": "the cascade is built once per session, in the background, from the first screen request; a request cancelled or out of time while it builds answers build.status stopped and the build goes on for the next request",
     })
 }
 
@@ -232,7 +232,12 @@ pub(crate) fn run(
         .collect();
     let screen = match session.screen(&bounds.interrupt()) {
         Ok(screen) => screen,
-        Err(reason) => return Ok(ScreenAnswer::stopped(StopReason::from(reason))),
+        Err(crate::screen::ScreenWaitError::Interrupted(reason)) => {
+            return Ok(ScreenAnswer::stopped(StopReason::from(reason)))
+        }
+        Err(crate::screen::ScreenWaitError::BuildFailed(why)) => {
+            return Err(ErrorBody::new(ErrorCode::Internal, why))
+        }
     };
     let mut rows = Vec::with_capacity(words.len());
     let mut stop_reason = None;

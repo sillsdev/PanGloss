@@ -1,10 +1,11 @@
-//! A screen build that the request stops (cancel or deadline) answers "stopped", never `no`, and is not kept: the next request builds again (#1072, ADR 0017).
+//! A request that stops (cancel or deadline) while the screen builds answers "stopped", never `no`; the build runs on under the session's limits and the next request finds it (#1072, #1124, ADR 0017).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use pg_cascade::{Interrupt, InterruptReason};
 use pg_parse::EngineConfig;
+use pg_service::screen::ScreenWaitError;
 use pg_service::{CallCtx, CancelToken, GrammarSource, LoadReport, Request, Session};
 use serde_json::{json, Value};
 
@@ -60,29 +61,16 @@ fn a_cancelled_first_build_answers_stopped_with_no_rows_and_the_next_request_bui
 }
 
 #[test]
-fn a_build_stopped_at_any_poll_keeps_nothing_and_the_next_call_builds() {
+fn a_request_stopped_while_waiting_leaves_the_build_to_finish() {
     for xml in [ROOTS, PHON] {
-        let session = session(xml);
-        let total = Arc::new(AtomicUsize::new(0));
-        session
-            .screen(&after(usize::MAX, InterruptReason::Cancelled, &total))
-            .expect("an interrupt that never fires builds");
-        let polls = total.load(Ordering::Relaxed);
-        assert!(polls > 3, "the build polls between its operations: {polls}");
-        // a fresh session per stop point: the build above kept its screen
-        for quiet in (0..polls).step_by(1.max(polls / 40)) {
-            let session = self::session(xml);
-            let seen = Arc::new(AtomicUsize::new(0));
-            let reason = if quiet % 2 == 0 {
-                InterruptReason::Cancelled
-            } else {
-                InterruptReason::Deadline
-            };
-            let stopped = session.screen(&after(quiet, reason, &seen));
-            assert_eq!(stopped.err(), Some(reason), "stop after {quiet} of {polls}");
+        for reason in [InterruptReason::Cancelled, InterruptReason::Deadline] {
+            let session = session(xml);
+            let polls = Arc::new(AtomicUsize::new(0));
+            let stopped = session.screen(&after(0, reason, &polls));
+            assert_eq!(stopped.err(), Some(ScreenWaitError::Interrupted(reason)));
             session
                 .screen(&Interrupt::never())
-                .expect("the next call builds, so the stop was not cached");
+                .expect("the build the stopped request left running finishes");
         }
     }
 }

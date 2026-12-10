@@ -205,7 +205,8 @@ mod with_foma {
             options: &ParseOptions,
             parse_counter: &BatchParseCounter,
         ) -> Vec<(BatchWordOutcome, Tally)> {
-            let mut builder = rayon::ThreadPoolBuilder::new().stack_size(1 << 30);
+            let mut builder =
+                rayon::ThreadPoolBuilder::new().stack_size(pg_service::WORKER_STACK_BYTES);
             if threads > 0 {
                 builder = builder.num_threads(threads);
             }

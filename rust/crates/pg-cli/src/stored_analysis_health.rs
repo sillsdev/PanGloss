@@ -328,7 +328,7 @@ where
         let handles = (0..threads.clamp(1, words.len().max(1)))
             .map(|_| {
                 std::thread::Builder::new()
-                    .stack_size(1 << 30)
+                    .stack_size(pg_service::WORKER_STACK_BYTES)
                     .spawn_scoped(scope, worker)
                     .map_err(|error| format!("spawn stored-analysis comparison worker: {error}"))
             })
