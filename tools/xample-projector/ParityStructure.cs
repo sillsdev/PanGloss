@@ -71,7 +71,7 @@ namespace XampleProjector
 					}
 					var expectedInsert = fixtureSubrule.IsPrefix ? fixtureSubrule.InsertShape + "+" : "+" + fixtureSubrule.InsertShape;
 					var insertShape = (string)producedSubrules[i].Element("MorphologicalOutput").Element("InsertSegments")?.Element("PhoneticShape");
-					if (insertShape != expectedInsert)
+					if (Nfc(insertShape) != Nfc(expectedInsert))
 					{
 						throw new ParityMismatchException(
 							$"MorphologicalRule id=\"{ruleIdAttr}\" subrule {i}: expected InsertSegments \"{expectedInsert}\" (fixture shape \"{fixtureSubrule.InsertShape}\" plus the morph-boundary marker), found \"{insertShape}\"");
@@ -81,6 +81,12 @@ namespace XampleProjector
 			report["morphologicalRuleCount"] = rules.Count;
 			report["insertConventionConfirmed"] = insertConventionConfirmed;
 		}
+
+		/// <summary>
+		/// LCM decomposes text when it reads a project and composes it when it writes one, so the shape HCLoader reads back from a reopened project can
+		/// differ from the fixture's in normalization form alone; shapes are compared as the same string, not the same code points.
+		/// </summary>
+		internal static string Nfc(string text) => text?.Normalize(System.Text.NormalizationForm.FormC);
 
 		internal static void CheckLexicalEntries(XDocument hcDoc, GrammarModel grammar, IDictionary<string, object> report)
 		{
@@ -92,7 +98,7 @@ namespace XampleProjector
 				// author makes the fixture's LAST allomorph the lexeme form and the earlier ones alternate forms, and HCLoader emits
 				// AlternateForms before the LexemeForm (HCLoader.cs:276), so the produced allomorphs come out in the fixture's order.
 				var expectedShapes = expected.Allomorphs.Select(a => a.Shape).ToList();
-				var found = entries.Any(e => e.Element("Allomorphs").Elements("Allomorph").Select(a => (string)a.Element("PhoneticShape")).SequenceEqual(expectedShapes));
+				var found = entries.Any(e => e.Element("Allomorphs").Elements("Allomorph").Select(a => Nfc((string)a.Element("PhoneticShape"))).SequenceEqual(expectedShapes.Select(Nfc)));
 				if (!found)
 					throw new ParityMismatchException($"no produced LexicalEntry has the expected allomorph shapes [{string.Join(",", expectedShapes.Select(x => "\"" + x + "\""))}] in order");
 			}
