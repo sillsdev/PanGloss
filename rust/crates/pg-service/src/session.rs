@@ -162,8 +162,8 @@ pub struct Session {
     segmentation: Segmentation,
     /// The Hunspell packs this session holds, one per language, none for the grammar's language. See [`Session::with_dictionaries`].
     dictionaries: Vec<DictionaryPack>,
+    /// What a person decided about wordforms of the grammar's language; see [`Session::with_spelling_overlay`].
     spelling: crate::SpellingOverlay,
-    /// The `screen` op's cascade and the one `check` parses by, each built in the background on first use and kept.
     /// The cascade the `screen` op and `suggest` read, built in the background on first use and kept.
     #[cfg(feature = "screen")]
     screens: Arc<crate::screen::builds::ScreenBuilds>,
