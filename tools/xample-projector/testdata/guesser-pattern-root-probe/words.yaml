@@ -1,0 +1,7 @@
+language: GuesserPatternRootProbe
+morpher:
+  GuessRoots: true
+words:
+  - word: moa
+    parses:
+      - signature: "MO|mo+SFX|moa"

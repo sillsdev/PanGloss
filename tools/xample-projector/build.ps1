@@ -1123,6 +1123,22 @@ try {
 	}
 	Write-Host "Featured any-stem class refusal probe OK: exit 7, output names ncAny and why, no .fwdata on disk."
 
+	# An affix repeat limit other than 1 and a guesser pattern root (#1100): each used to author and then verify wrong.
+	foreach ($probe in @(
+		@{ Label = 'Affix repeat limit refusal probe'; Grammar = 'testdata\repeat-limit-probe.grammar.xml'; Name = 'RepeatLimit'; Expect = @('mrSfx', 'multipleApplication="2"', 'Why:', 'HCLoader.cs:122-123', 'AffixProcessRule.cs:28', 'Fix: set multipleApplication="1"') },
+		@{ Label = 'Pattern root without words.yaml refusal probe'; Grammar = 'testdata\pattern-root-no-words-probe\grammar.xml'; Name = 'NoWords'; Expect = @('words.yaml', 'cannot be read', 'Why:', 'Fix: put the fixture') },
+		@{ Label = 'Guesser pattern root refusal probe'; Grammar = 'testdata\guesser-pattern-root-probe\grammar.xml'; Name = 'GuesserRoot'; Expect = @('eMo', '[Any]*', 'Why:', 'no guessing mode', 'Fix: write the root as a literal') }
+	)) {
+		$probeOutDir = Join-Path $parserRefusalTempRoot ($probe.Name + '-out')
+		$probeArgs = @('author', '--grammar', (Join-Path $root $probe.Grammar), '--out-dir', $probeOutDir, '--name', $probe.Name)
+		Assert-ProjectorExit -ExePath $exePath -Label $probe.Label -ExpectedExitCode 7 -ExpectedSubstrings $probe.Expect -Arguments $probeArgs | Out-Null
+		if (Test-Path (Join-Path $probeOutDir ($probe.Name + '\' + $probe.Name + '.fwdata'))) {
+			Write-Error "$($probe.Label): exit was 7 but a .fwdata was left on disk."
+			exit 1
+		}
+		Write-Host "$($probe.Label) OK: exit 7, output carries Why and Fix, no .fwdata on disk."
+	}
+
 	# ids are document-global per the DTD (XML ID type), but DtdProcessing.Ignore means nothing
 	# enforced that -- a PartOfSpeech and a LexicalEntry sharing one id used to silently collide in
 	# AuthorResult.GuidMap. GrammarParser.Parse now refuses the reused id up front.
