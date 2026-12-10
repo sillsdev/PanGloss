@@ -5,6 +5,18 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.28
+
+Released 2026-12-10.
+
+- `screen` also composes tag-writing layers and repeated blocks of up to three copies, and keeps a composition up to 600% of the layers it replaces: instructions per word fall 1.9x on tam and 1.8x on sme with the same rows (#1024)
+- `serve`, the C ABI and the browser binding answer a `stems` op: stem and class choices for a list of 1 to 500 unknown words (`words`, `limit` 1 to 5, default 3) from the root-guessing path, one result per word in input order (classes as roots-file `ClassSignature`s); a deadline or cancel returns the finished prefix, so `results.length` is where to resume, and a one-stem preview of whether the word parses with a typed stem; it changes no session state and caches nothing (#1080)
+  - A project's part-of-speech catalog id (`CatalogSourceId`) is now part of the grammar's content, so the grammar hash moves once, and so does every id built on it (`grammarId`) for a project whose parts of speech carry one; there is no migration, and a host that pins ids must re-pin.
+  - The roots file (`LexiconDocument`) is schema 2: `ClassSignature` writes `canonicalEncoding` and `entryCount` like every other camelCase object. A schema 1 file is refused; there is no reader and no migration, so a host re-exports it. The snapshot format is 4 for `catalogSourceId` on a part of speech; a format 3 snapshot is refused, re-run `pangloss import`.
+  - Proposals take `words`, never `word`: a single word is a list of one, and `word` alone is `bad_request`. `word` stays for the one-stem preview (`word`, `stem`, `class`), whose answer is unchanged; there is no alias and no reader for the old proposals shape (#1084).
+- The screen of a guessing grammar now builds once per session, in the background, under the session's own limits, never under a request's deadline. A `suggest` or `screen` request waits for it up to its own deadline and answers `screen: "unavailable"` (or `build.status` `stopped`) if the build is not done; the build carries on, so a cold sme session no longer rebuilds it on every request. A build that panics answers an `internal` error and is not retried (#1124)
+- The `lexicon` answer carries `grammarFingerprint`, the exact `sourceGrammarFingerprint` a LexiconDocument for the session's grammar should store, so a host's saved roots file loads back with `exactMatch` true; `ready` is unchanged (#1127)
+
 ## 0.39.27
 
 Released 2026-12-10.
