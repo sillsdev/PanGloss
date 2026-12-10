@@ -19,3 +19,4 @@ One line per regeneration: the reason, then the digest of the fixtures it produc
 - serve parse gains analyses and morphSpans request fields (changes/unreleased/895-serve-parse-analyses.md) (fixtures sha256 8a08da8d059c82e515f5d39be45d908f0d60ed274903d16263c1265dc81f658a)
 - 1080 stems op: snapshot format 4 (changes/unreleased/1080-stems-op.md) (fixtures sha256 d465d75887ee94a91939faebdc822905381fb8afa16bb04949621b64a3eada5d)
 - inventory answers stemClasses (additive, #1080) (fixtures sha256 90be68158ce67c4d200e3460be46039ca0f0b40623d7be3bd2974328dc5f2ec8)
+- describe pin catches up with main (lexicon serve op, #1112); describe pinned exactly (#1119) (fixtures sha256 1e971b9b28fceda5a75f2ee7031d91cc5f8a478fba1751eb2682abf916fb6424)
