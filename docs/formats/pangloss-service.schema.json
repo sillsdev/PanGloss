@@ -209,6 +209,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/LexiconAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "lexicon",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/CancelAnswer"
             }
           ],
@@ -594,6 +611,51 @@
       ],
       "type": "string"
     },
+    "ClassSignature": {
+      "properties": {
+        "canonicalEncoding": {
+          "type": "string"
+        },
+        "entryCount": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "features": {
+          "items": {
+            "$ref": "#/definitions/CanonicalFeature"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "mpr": {
+          "items": {
+            "$ref": "#/definitions/AuthoredRef"
+          },
+          "type": "array"
+        },
+        "pos": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuthoredRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "features",
+        "mpr",
+        "canonicalEncoding",
+        "entryCount"
+      ],
+      "type": "object"
+    },
     "DictionaryEntry": {
       "description": "One Hunspell pack a session holds, as its manifest names it.",
       "properties": {
@@ -866,6 +928,42 @@
       ],
       "type": "object"
     },
+    "EntryAuthority": {
+      "oneOf": [
+        {
+          "enum": [
+            "supplied"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "suppliedOverride": {
+              "properties": {
+                "note": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "officialEntryId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "officialEntryId"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "suppliedOverride"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ErrorBody": {
       "additionalProperties": true,
       "description": "A refusal or a failure. A stopped but honest run is a `result`, never this.",
@@ -1037,7 +1135,27 @@
         },
         {
           "const": "lexicon_unavailable",
-          "description": "`stems`: the grammar cannot hold a lexicon of added stems, so it has no classes to add them in.",
+          "description": "`stems`, `lexicon`: the grammar cannot hold a lexicon of added stems, so it has no classes to add them in.",
+          "type": "string"
+        },
+        {
+          "const": "lexicon_unreadable",
+          "description": "`lexicon`: the `path` cannot be read, or is larger than 16 MiB.",
+          "type": "string"
+        },
+        {
+          "const": "lexicon_schema_unsupported",
+          "description": "`lexicon`: the document's `schemaVersion` is not the one this server reads (2), or is absent.",
+          "type": "string"
+        },
+        {
+          "const": "lexicon_invalid",
+          "description": "`lexicon`: the document is not JSON, has a field it should not or lacks one, or the lexicon refused it (`reason` names which).",
+          "type": "string"
+        },
+        {
+          "const": "lexicon_grammar_mismatch",
+          "description": "`lexicon`: the document was written for another grammar (`reason` `grammar_name`) or another version of this one (`reason` `fingerprint`).",
           "type": "string"
         },
         {
@@ -1172,6 +1290,30 @@
       ],
       "type": "object"
     },
+    "InactiveEntry": {
+      "description": "An entry the document carries that the grammar cannot use: it stays in the lexicon and adds no root.",
+      "properties": {
+        "diagnostics": {
+          "description": "Why, as the loader reports it: `invalidShape` or `missingSignature:<sig id>`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "stem": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "stem",
+        "diagnostics"
+      ],
+      "type": "object"
+    },
     "InventoryAnswer": {
       "description": "The answer to `inventory`.",
       "properties": {
@@ -1215,6 +1357,93 @@
         "complete",
         "classes",
         "features"
+      ],
+      "type": "object"
+    },
+    "LexiconAnswer": {
+      "description": "The answer to `lexicon`.",
+      "properties": {
+        "changed": {
+          "description": "Whether the document replaced anything. False means the session already held exactly this lexicon and every cached verdict stays valid.",
+          "type": "boolean"
+        },
+        "entryCount": {
+          "description": "Entries in the document, whatever their state.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "inactive": {
+          "description": "Entries the grammar cannot use, at most 100, in entry-id order.",
+          "items": {
+            "$ref": "#/definitions/InactiveEntry"
+          },
+          "type": "array"
+        },
+        "inactiveCount": {
+          "description": "How many entries are inactive, listed or not.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "revision": {
+          "description": "The session lexicon's revision now. It moves when the document differs from the one held; an identical document leaves it.",
+          "type": "string"
+        },
+        "truncated": {
+          "description": "True when `inactive` lists fewer than `inactiveCount`.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "revision",
+        "changed",
+        "entryCount",
+        "inactive",
+        "inactiveCount",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "LexiconDocument": {
+      "additionalProperties": false,
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/definitions/SuppliedEntry"
+          },
+          "type": "array"
+        },
+        "glossLanguage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "grammarName": {
+          "type": "string"
+        },
+        "schemaVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "signatures": {
+          "items": {
+            "$ref": "#/definitions/ClassSignature"
+          },
+          "type": "array"
+        },
+        "sourceGrammarFingerprint": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "grammarName",
+        "sourceGrammarFingerprint",
+        "signatures",
+        "entries"
       ],
       "type": "object"
     },
@@ -2765,6 +2994,81 @@
         },
         {
           "additionalProperties": false,
+          "description": "A `lexicon` request: exactly one of `document` and `path`.",
+          "properties": {
+            "document": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/LexiconDocument"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The whole LexiconDocument (`schemaVersion` 2), inline. Its fields are read by the op, not by the request, so a\ndocument of another schema version is `lexicon_schema_unsupported` and not a `bad_request`."
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "lexicon",
+              "type": "string"
+            },
+            "path": {
+              "default": null,
+              "description": "A file holding the same document as UTF-8 JSON, at most 16 MiB; read when the request runs.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "`cancel`: stop the request named `target`. A cancel is answered at once and the stop is the target's own answer.",
           "properties": {
             "id": {
@@ -4006,6 +4310,48 @@
         }
       ]
     },
+    "SuppliedEntry": {
+      "properties": {
+        "authority": {
+          "$ref": "#/definitions/EntryAuthority"
+        },
+        "dateCreated": {
+          "type": "string"
+        },
+        "dateModified": {
+          "type": "string"
+        },
+        "gloss": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "signatures": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/definitions/ValidationState"
+        },
+        "stem": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "stem",
+        "gloss",
+        "signatures",
+        "dateCreated",
+        "dateModified",
+        "authority",
+        "state"
+      ],
+      "type": "object"
+    },
     "Surface": {
       "description": "One generated surface.",
       "properties": {
@@ -4101,6 +4447,59 @@
         "offset"
       ],
       "type": "object"
+    },
+    "ValidationState": {
+      "oneOf": [
+        {
+          "enum": [
+            "active"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "inactive": {
+              "properties": {
+                "diagnostics": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "diagnostics"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "inactive"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "superseded": {
+              "properties": {
+                "officialEntryId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "officialEntryId"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "superseded"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "Verdict": {
       "description": "One wordform's outcome.",

@@ -1,0 +1,258 @@
+//! `lexicon`: replace the session's added stems with one LexiconDocument. Wire shape and rules:
+//! `docs/formats/serve-protocol.md`, "Op `lexicon`". The document goes through
+//! [`pg_lexicon::SuppliedLexiconRuntime::import_document`], the call the C ABI and the browser binding already use, so
+//! every adapter replaces the one overlay of the session and a verdict cached under an older revision is ignored.
+
+use pg_lexicon::{
+    EntryId, LexiconDocument, Revision, StructuredError, SuppliedLexiconRuntime, ValidationState,
+    LEXICON_SCHEMA_VERSION,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::bounds::Bounds;
+use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::session::Session;
+
+const VERSION: u32 = 1;
+const REQUEST_FIELDS: [&str; 2] = ["document", "path"];
+const ERROR_CODES: [&str; 7] = [
+    "bad_request",
+    "lexicon_unavailable",
+    "lexicon_unreadable",
+    "lexicon_schema_unsupported",
+    "lexicon_invalid",
+    "lexicon_grammar_mismatch",
+    "internal",
+];
+/// Largest document file read from `path`, in bytes. An inline document is bounded by the request line.
+pub const MAX_DOCUMENT_BYTES: u64 = 16 * 1024 * 1024;
+/// Most inactive entries an answer lists; `inactiveCount` always has the whole count.
+pub const MAX_INACTIVE_LISTED: usize = 100;
+
+/// A `lexicon` request: exactly one of `document` and `path`.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct LexiconRequest {
+    /// The whole LexiconDocument (`schemaVersion` 2), inline. Its fields are read by the op, not by the request, so a
+    /// document of another schema version is `lexicon_schema_unsupported` and not a `bad_request`.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<LexiconDocument>"))]
+    pub document: Option<Value>,
+    /// A file holding the same document as UTF-8 JSON, at most 16 MiB; read when the request runs.
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+impl OpRequest for LexiconRequest {
+    fn validate(&self) -> Result<(), String> {
+        match (&self.document, &self.path) {
+            (Some(_), Some(_)) => Err(
+                "send exactly one of \"document\" and \"path\", not both".to_string(),
+            ),
+            (None, None) => Err(
+                "send exactly one of \"document\" (the LexiconDocument inline) and \"path\" (a file holding it)"
+                    .to_string(),
+            ),
+            (Some(document), None) if !document.is_object() => {
+                Err("\"document\" must be a JSON object: a LexiconDocument".to_string())
+            }
+            (None, Some(path)) if path.is_empty() => Err("\"path\" must not be empty".to_string()),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// An entry the document carries that the grammar cannot use: it stays in the lexicon and adds no root.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct InactiveEntry {
+    pub id: EntryId,
+    pub stem: String,
+    /// Why, as the loader reports it: `invalidShape` or `missingSignature:<sig id>`.
+    pub diagnostics: Vec<String>,
+}
+
+/// The answer to `lexicon`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LexiconAnswer {
+    /// The session lexicon's revision now. It moves when the document differs from the one held; an identical document leaves it.
+    pub revision: Revision,
+    /// Whether the document replaced anything. False means the session already held exactly this lexicon and every cached verdict stays valid.
+    pub changed: bool,
+    /// Entries in the document, whatever their state.
+    pub entry_count: usize,
+    /// Entries the grammar cannot use, at most 100, in entry-id order.
+    pub inactive: Vec<InactiveEntry>,
+    /// How many entries are inactive, listed or not.
+    pub inactive_count: usize,
+    /// True when `inactive` lists fewer than `inactiveCount`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+}
+
+/// The `interfaces.serveOps.lexicon` capability object.
+pub fn describe() -> Value {
+    json!({
+        "version": VERSION,
+        "readOnly": false,
+        "serveOnly": true,
+        "request": REQUEST_FIELDS,
+        "documentSchemaVersion": LEXICON_SCHEMA_VERSION,
+        "answer": ["revision", "changed", "entryCount", "inactive", "inactiveCount", "truncated"],
+        "inactive": ["id", "stem", "diagnostics"],
+        "errors": ERROR_CODES,
+        "limits": {"documentBytes": MAX_DOCUMENT_BYTES, "inactiveListed": MAX_INACTIVE_LISTED},
+    })
+}
+
+fn unavailable(error: StructuredError) -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::LexiconUnavailable,
+        format!(
+            "this grammar cannot hold added stems ({}: {})",
+            error.code, error.message
+        ),
+    )
+}
+
+fn invalid(reason: &str, message: impl Into<String>) -> ErrorBody {
+    ErrorBody::new(ErrorCode::LexiconInvalid, message).with_field("reason", reason)
+}
+
+/// The refusal for what the runtime's import refused: the document's own code is `reason`.
+fn import_error(error: StructuredError, name: &str) -> ErrorBody {
+    match error.code.as_str() {
+        "unsupported_schema" => unsupported_schema(None),
+        "grammar_name_mismatch" => ErrorBody::new(
+            ErrorCode::LexiconGrammarMismatch,
+            format!(
+                "the document belongs to another grammar than {name:?}; send the lexicon written for this project"
+            ),
+        )
+        .with_field("reason", "grammar_name"),
+        code => invalid(code, error.message),
+    }
+}
+
+fn unsupported_schema(found: Option<&Value>) -> ErrorBody {
+    let seen = found.map_or_else(|| "none".to_string(), Value::to_string);
+    ErrorBody::new(
+        ErrorCode::LexiconSchemaUnsupported,
+        format!(
+            "the document's schemaVersion is {seen}; this server reads {LEXICON_SCHEMA_VERSION} only. Write the lexicon again as schema {LEXICON_SCHEMA_VERSION}"
+        ),
+    )
+    .with_field("supported", LEXICON_SCHEMA_VERSION)
+}
+
+fn read_document(request: &LexiconRequest) -> Result<Value, ErrorBody> {
+    if let Some(document) = &request.document {
+        return Ok(document.clone());
+    }
+    let path = request
+        .path
+        .as_deref()
+        .expect("validate sent one of the two");
+    let unreadable = |why: String| {
+        ErrorBody::new(
+            ErrorCode::LexiconUnreadable,
+            format!("cannot read lexicon file {path}: {why}"),
+        )
+    };
+    let length = std::fs::metadata(path)
+        .map_err(|e| unreadable(e.to_string()))?
+        .len();
+    if length > MAX_DOCUMENT_BYTES {
+        return Err(unreadable(format!(
+            "it is {length} bytes; at most {MAX_DOCUMENT_BYTES}"
+        )));
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| unreadable(e.to_string()))?;
+    serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text))
+        .map_err(|e| invalid("invalid_json", format!("{path} is not JSON: {e}")))
+}
+
+fn parse_document(value: Value) -> Result<LexiconDocument, ErrorBody> {
+    let version = value.get("schemaVersion");
+    if version.and_then(Value::as_u64) != Some(u64::from(LEXICON_SCHEMA_VERSION)) {
+        return Err(unsupported_schema(version));
+    }
+    serde_path_to_error::deserialize(value).map_err(|e| {
+        let path = e.path().to_string();
+        let inner = e.inner().to_string();
+        let inner = inner.split(" at line ").next().unwrap_or(&inner);
+        let message = if path == "." {
+            format!("the document is not a LexiconDocument: {inner}")
+        } else {
+            format!("the document is not a LexiconDocument: \"{path}\": {inner}")
+        };
+        invalid("malformed_document", message)
+    })
+}
+
+/// Replaces the lexicon of `lexicon` with `document` after the checks that are this op's.
+fn replace(
+    lexicon: &SuppliedLexiconRuntime,
+    document: LexiconDocument,
+) -> Result<LexiconAnswer, ErrorBody> {
+    if document.source_grammar_fingerprint != lexicon.source_fingerprint() {
+        return Err(ErrorBody::new(
+            ErrorCode::LexiconGrammarMismatch,
+            "the document was written for another version of the grammar (its sourceGrammarFingerprint differs); export the lexicon again from this project",
+        )
+        .with_field("reason", "fingerprint")
+        .with_field("expected", lexicon.source_fingerprint())
+        .with_field("found", document.source_grammar_fingerprint.as_str()));
+    }
+    let name = document.grammar_name.clone();
+    let report = lexicon
+        .import_document(document)
+        .map_err(|e| import_error(e, &name))?;
+    let snapshot = lexicon.snapshot();
+    let inactive: Vec<InactiveEntry> = snapshot
+        .entries()
+        .iter()
+        .filter_map(|entry| match &entry.state {
+            ValidationState::Inactive { diagnostics } => Some(InactiveEntry {
+                id: entry.id.clone(),
+                stem: entry.stem.clone(),
+                diagnostics: diagnostics.clone(),
+            }),
+            _ => None,
+        })
+        .collect();
+    Ok(LexiconAnswer {
+        revision: report.revision,
+        changed: report.changed,
+        entry_count: snapshot.entries().len(),
+        inactive_count: inactive.len(),
+        truncated: inactive.len() > MAX_INACTIVE_LISTED,
+        inactive: inactive.into_iter().take(MAX_INACTIVE_LISTED).collect(),
+    })
+}
+
+/// Answers one `lexicon` request.
+pub(crate) fn run(
+    session: &Session,
+    request: &LexiconRequest,
+    _bounds: &Bounds,
+) -> Result<LexiconAnswer, ErrorBody> {
+    let lexicon = session.lexicon().map_err(unavailable)?;
+    let document = parse_document(read_document(request)?)?;
+    replace(lexicon, document)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn describe_lists_the_request_fields_the_schema_has() {
+        super::super::tests_support::assert_request_fields::<super::LexiconRequest>(
+            &super::REQUEST_FIELDS,
+        );
+    }
+}

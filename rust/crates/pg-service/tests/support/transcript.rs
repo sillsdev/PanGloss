@@ -8,7 +8,7 @@ pub trait Adapter {
     fn ready(&mut self) -> String;
     /// Sends one request line and returns the next line the adapter wrote.
     fn send(&mut self, line: &str) -> String;
-    /// Whether the adapter can change the supplied lexicon; a transcript tagged `# requires: lexicon` is skipped when it cannot.
+    /// Whether the adapter can change the supplied lexicon; a transcript tagged `# requires: lexicon-calls` is skipped when it cannot.
     fn has_lexicon(&self) -> bool {
         false
     }
@@ -59,7 +59,7 @@ pub fn run_transcript(adapter: &mut dyn Adapter, name: &str, text: &str) -> Resu
         let line = raw.trim();
         if let Some(tag) = line.strip_prefix("# requires:") {
             let tag = tag.trim();
-            skipping = if tag == "lexicon" {
+            skipping = if tag == "lexicon-calls" {
                 !adapter.has_lexicon()
             } else {
                 !capabilities.contains(&tag)
@@ -91,7 +91,12 @@ pub fn run_transcript(adapter: &mut dyn Adapter, name: &str, text: &str) -> Resu
             );
         } else if let Some(request) = line.strip_prefix('>') {
             sent_any = true;
-            let answer = adapter.send(&expand_repeats(request.trim()));
+            let mut request = expand_repeats(request.trim());
+            if request.contains("$fingerprint") {
+                let fingerprint = lexicon_fingerprint(adapter);
+                request = request.replace("$fingerprint", &fingerprint);
+            }
+            let answer = adapter.send(&request);
             last = Some(
                 serde_json::from_str(&answer)
                     .map_err(|e| format!("{at}: answer is not JSON ({e}): {answer}"))?,
@@ -194,4 +199,17 @@ fn first_signature(adapter: &mut dyn Adapter) -> String {
     let answer = adapter.lexicon("lexicon.catalog", "{}");
     let parsed: Value = serde_json::from_str(&answer).expect("the catalog answer is JSON");
     find(&parsed).unwrap_or_else(|| panic!("no signature in {answer}"))
+}
+
+/// The session lexicon's `sourceGrammarFingerprint`, read from the refusal a probe document with a wrong one earns, so every adapter that answers `lexicon` can be scripted without a hard-coded hash.
+fn lexicon_fingerprint(adapter: &mut dyn Adapter) -> String {
+    let probe = r#"{"id":"fingerprint-probe","op":"lexicon","document":{"schemaVersion":2,"grammarName":"","sourceGrammarFingerprint":"","glossLanguage":null,"signatures":[],"entries":[]}}"#;
+    let answer = adapter.send(probe);
+    let parsed: Value = serde_json::from_str(&answer).expect("the probe answer is JSON");
+    parsed["expected"]
+        .as_str()
+        .unwrap_or_else(|| {
+            panic!("the probe was not refused with an expected fingerprint: {answer}")
+        })
+        .to_string()
 }

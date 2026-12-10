@@ -8,6 +8,7 @@ use crate::ops::check::{CheckAnswer, CheckRequest};
 use crate::ops::effects::{EffectsAnswer, EffectsRequest};
 use crate::ops::generate::{GenerateAnswer, GenerateRequest};
 use crate::ops::inventory::{InventoryAnswer, InventoryRequest};
+use crate::ops::lexicon::{LexiconAnswer, LexiconRequest};
 use crate::ops::match_::{MatchAnswer, MatchRequest};
 use crate::ops::parse::{ParseAnswer, ParseRequest};
 #[cfg(feature = "screen")]
@@ -56,6 +57,7 @@ pub enum Op {
     Check(CheckRequest),
     Suggest(SuggestRequest),
     Stems(StemsRequest),
+    Lexicon(LexiconRequest),
     Cancel(CancelRequest),
     #[cfg(feature = "screen")]
     Screen(ScreenRequest),
@@ -112,6 +114,7 @@ impl Op {
         "check",
         "suggest",
         "stems",
+        "lexicon",
         "cancel",
         #[cfg(feature = "screen")]
         "screen",
@@ -129,6 +132,7 @@ impl Op {
             Self::Check(_) => "checker panicked; see stderr",
             Self::Suggest(_) => "suggester panicked; see stderr",
             Self::Stems(_) => "stem proposer panicked; see stderr",
+            Self::Lexicon(_) => "lexicon replacement panicked; see stderr",
             Self::Cancel(_) => "cancel panicked; see stderr",
             #[cfg(feature = "screen")]
             Self::Screen(_) => "screen panicked; see stderr",
@@ -155,6 +159,7 @@ impl Op {
             "check" => Self::Check(read(fields)?),
             "suggest" => Self::Suggest(read(fields)?),
             "stems" => Self::Stems(read(fields)?),
+            "lexicon" => Self::Lexicon(read(fields)?),
             "cancel" => Self::Cancel(read(fields)?),
             #[cfg(feature = "screen")]
             "screen" => Self::Screen(read(fields)?),
@@ -352,6 +357,7 @@ pub enum AnswerBody {
     Check(CheckAnswer),
     Suggest(SuggestAnswer),
     Stems(StemsAnswer),
+    Lexicon(LexiconAnswer),
     Cancel(CancelAnswer),
     #[cfg(feature = "screen")]
     Screen(ScreenAnswer),
@@ -472,8 +478,16 @@ pub enum ErrorCode {
     UnknownForm,
     /// `generate`: the nested `request` document's own `schemaVersion` is not 1.
     UnsupportedSchemaVersion,
-    /// `stems`: the grammar cannot hold a lexicon of added stems, so it has no classes to add them in.
+    /// `stems`, `lexicon`: the grammar cannot hold a lexicon of added stems, so it has no classes to add them in.
     LexiconUnavailable,
+    /// `lexicon`: the `path` cannot be read, or is larger than 16 MiB.
+    LexiconUnreadable,
+    /// `lexicon`: the document's `schemaVersion` is not the one this server reads (2), or is absent.
+    LexiconSchemaUnsupported,
+    /// `lexicon`: the document is not JSON, has a field it should not or lacks one, or the lexicon refused it (`reason` names which).
+    LexiconInvalid,
+    /// `lexicon`: the document was written for another grammar (`reason` `grammar_name`) or another version of this one (`reason` `fingerprint`).
+    LexiconGrammarMismatch,
     /// The op failed; the server keeps running.
     Internal,
 }

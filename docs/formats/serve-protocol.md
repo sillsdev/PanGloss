@@ -138,11 +138,15 @@ The process keeps running after every `error`.
 |---|---|
 | `malformed_json` | the line is not valid JSON, or not valid UTF-8; `id` is `null` |
 | `bad_request` | not an object, or `id`, `op` or `word` (empty counts) missing or of the wrong type, `schemaVersion` not a non-negative integer, any field of the op present and mistyped, an unknown field, `morphSpans` without `analyses`, `analyses` with `traceDetails`, `ruleTrace` or `ruleCosts`, or `ruleCosts` present and not a boolean or positive integer; the message names the field; `id` is `null` when it could not be read |
-| `unknown_op` | `op` is a string other than `parse`, `generate`, `inventory`, `match`, `effects`, `segment`, `check`, `suggest`, `stems`, `screen` (a server built with it) or `shutdown` |
+| `unknown_op` | `op` is a string other than `parse`, `generate`, `inventory`, `match`, `effects`, `segment`, `check`, `suggest`, `stems`, `lexicon`, `screen` (a server built with it) or `shutdown` |
 | `unsupported_version` | the request's `schemaVersion` is greater than the server's |
 | `request_too_large` | the line exceeds 1,048,576 bytes (newline excluded); the line is discarded, `id` is `null` |
 | `render_failed` | the trace document could not be built (the cold command would exit 1 with no output) |
-| `lexicon_unavailable` | `stems`, either mode: the grammar cannot hold a lexicon, so no class can be formed (for example an entry with two parts of speech); the message names the cause and `id` is echoed. Retrying changes nothing: a client hides the added-stem menu for this grammar. Not `unavailable`, which is a status of a grammar that can hold a lexicon but has no pattern to guess from |
+| `lexicon_unavailable` | `stems`, either mode, and `lexicon`: the grammar cannot hold a lexicon, so no class can be formed (for example an entry with two parts of speech); the message names the cause and `id` is echoed. Retrying changes nothing: a client hides the added-stem menu for this grammar. Not `unavailable`, which is a status of a grammar that can hold a lexicon but has no pattern to guess from |
+| `lexicon_unreadable` | `lexicon`: the `path` cannot be read, or the file is over 16 MiB; the message names the path and the cause |
+| `lexicon_schema_unsupported` | `lexicon`: the document's `schemaVersion` is absent or not 2; `supported` is 2. There is no reader for schema 1: write the lexicon again |
+| `lexicon_invalid` | `lexicon`: the file is not JSON (`reason` `invalid_json`), the document has an unknown field, lacks one or has one mistyped (`malformed_document`; the message names the field), or the lexicon refused it, with the lexicon's own code as `reason` (`duplicate_entry_id`, `missing_signature_mapping`, `invalid_override` and the others) |
+| `lexicon_grammar_mismatch` | `lexicon`: the document was written for another grammar (`reason` `grammar_name`) or another version of this one (`reason` `fingerprint`, with `expected` and `found`). Export the lexicon again from this project |
 | `internal` | the parser panicked on this word; the details are on stderr |
 
 These codes are one vocabulary with the command-line error document ([error.md](error.md)). A start that cannot proceed prints one `{"type":"fatal","code":...,"message":...}` line and exits: `usage` (exit 2) for a bad command line, `grammar_load_failed` (exit 1) when the project does not load.
@@ -381,6 +385,23 @@ A language whose one spelling source is a Hunspell pack (see "Dictionary packs")
 - **Mode 2, `word` with `stem` and `class`.** The "Other..." preview. The word is parsed over the session's lexicon plus that one stem in that class, added for this request only. The answer has the shape of mode 1: `status` is `choices` with exactly one choice (the stem and class as given, with the first reading that uses the stem as `parse`: `morphemes` in surface order, the stem as written and each affix by its morpheme id; `rootIndex` is the stem's position) or `none` with no choice. A stem outside the grammar's orthography does not parse and carries `limits: ["invalid_shape"]`. A client that wants to refuse a save checks that `choices` is empty.
 - `timeoutMs` is 1 to 10000 (default 1000), the wall clock of the whole request; `maxWork`, `wordTimeoutMs` and `maxMemMib` bound each parse as everywhere. A stop is a `result` with `complete: false` and a `stopReason` (`deadline`, `cancelled`, `work_limit`, `memory_limit`, or `max_choices` when more than 3 qualified and the rest were dropped); choices found so far are kept.
 - Refusals, each `bad_request` naming the field: an empty word, one over 64 characters or with whitespace, `stem` without `class` or `class` without `stem`, a `class` that is not a `sig_` id or not a class of this grammar, `timeoutMs` out of range, an unknown field. A grammar that cannot hold added stems (for example an entry with two parts of speech, which has no single class) is `lexicon_unavailable`, for both modes.
+
+## Op `lexicon`: replace the session's added stems
+
+`interfaces.serveOps.lexicon` in `pangloss --describe` declares the op; a binary without that key lacks it, and `ready.capabilities` lists `lexicon`. It has no command-line twin (`serveOnly` in `--describe`). It runs in the service dispatcher, so `serve`, the C ABI and the browser binding answer it alike, on the one overlay of the session that their `lexicon.*` calls also change. It is the only serve op that changes the session. It replaces the whole lexicon; there are no add or remove variants, and PanGloss watches no file. A client that writes an added stem to its roots file sends the file again.
+
+```json
+{"id":"1","op":"lexicon","path":"/work/vern/tam.roots.json"}
+{"id":"1","type":"result","op":"lexicon","revision":"rev_3","changed":true,"entryCount":42,"inactive":[],"inactiveCount":0}
+{"id":"2","op":"lexicon","document":{"schemaVersion":2,"grammarName":"Tam","sourceGrammarFingerprint":"sha256_...","glossLanguage":null,"signatures":[],"entries":[]}}
+```
+
+- **The document** is a LexiconDocument, `schemaVersion` 2 and camelCase throughout, as `pangloss.serve`'s schema (`docs/formats/pangloss-service.schema.json`, `LexiconDocument`) describes it, sent inline as `document` or as the `path` of a UTF-8 JSON file of at most 16 MiB. Exactly one of the two. A document with a field the schema lacks is refused, never read leniently.
+- **Revision and verdicts.** The lexicon's `revision` moves when the document differs from the lexicon the session holds, and the verdict cache is keyed on it, so the next `check` answers from the new lexicon and no verdict computed under the old one is used. An identical document changes nothing: `changed` is false, the revision stays, and the cached verdicts stay valid. `grammarId` and `configHash` never change.
+- **Matching the grammar.** The document's `sourceGrammarFingerprint` must equal the session's and its `grammarName` must be the grammar's. A document written against an edited project is refused, not migrated.
+- **Answer.** `revision`; `changed`; `entryCount`, the entries in the document whatever their state; `inactive`, the entries the grammar cannot use (an invalid shape, a class the grammar no longer has) as `{id, stem, diagnostics}`, at most 100 in entry-id order, with `inactiveCount` the whole count and `truncated: true` when the list is cut. An inactive entry stays in the lexicon and adds no root.
+- **Atomic.** A refused document leaves the lexicon as it was. A `check`, `parse` or `stems` running while a replace lands sees the old lexicon or the new one, never a mix: each request reads one revision.
+- **Refusals.** `bad_request` for neither or both of `document` and `path`, a `document` that is not an object, an empty `path` or an unknown field; then `lexicon_unreadable`, `lexicon_schema_unsupported`, `lexicon_invalid` and `lexicon_grammar_mismatch` (table above). A grammar that cannot hold added stems is `lexicon_unavailable`.
 
 ## Bounds and cancel
 
