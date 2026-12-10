@@ -26,8 +26,10 @@
   PMC on Windows only, `--threads 1`, the same Welch verdict, and the subtraction path always (screen has no phase marks).
   The "empty" run of each round is a one-word list (screen refuses an empty file; the word is the list's first), so it costs
   the grammar load plus the cascade build plus one word. Each grammar then gets three verdicts: build+load (the one-word
-  runs), per-word (full run minus the same round's one-word run) and total (full run). The exit code follows the total
-  verdict; a refusal in any of the three is exit 3. -Set picks grammars from rust/tools/instruction-compare/screen-grammars.json
+  runs), per-word (full run minus the same round's one-word run) and total (full run), then an OVERALL line: the worst of
+  the three (REFUSED, a regression anywhere, INCONCLUSIVE, GO if any component improved, else no change), which sets the exit code.
+  Refused, never measured: a cascade build or query that is not `built` on either side in any run (full or one-word), a pinned file that
+  differs from screen-grammars.json, and a per-word share under -MinPerWordShare percent of the full run (raise -WordRepeat). -Set picks grammars from rust/tools/instruction-compare/screen-grammars.json
   under -Root (or PANGLOSS_SCREEN_COMPARE_ROOT); see .claude/skills/land-an-optimization/sweep.md, "Screen".
 
   Verdict, from Welch's t interval (95%, two-sided) on the per-round parse counts of the two sides and a minimum
@@ -63,6 +65,8 @@ param(
     [switch]$NoQuery,
     # screen only: screen the word list this many times over in each full run. A word's cost does not depend on the words before it, so this scales the per-word figure above the run-to-run noise of a 700M-instruction build.
     [int]$WordRepeat = 1,
+    # screen only: per-word is refused when it is under this percentage of the full run (the build's noise decides it).
+    [double]$MinPerWordShare = 10,
     # Rounds per side; 0 picks the backend default: 5 on pmc, whose runs vary, 2 on callgrind, whose pinned runs do not.
     [int]$Repeats = 0,
     [int]$Cpu = 4,
@@ -320,7 +324,23 @@ try {
                 if ($problem) { $problem = "$s side: $problem"; break }
             }
         }
-        $v = Get-InstructionVerdict -BeforeNet $side.before.Net -AfterNet $side.after.Net -DifferingWords $differing -MinPercent $MinPercent -Problem $problem
+        $perWordProblem = $problem
+        if ($screen) {
+            $sums = @($mine | Sort-Object Side, Kind, Round | ForEach-Object {
+                $m = Read-ScreenSummary "$($_.Tsv).summary.json"
+                $m | Add-Member -NotePropertyName Label -NotePropertyValue "$($_.Side) $($_.Kind) run (round $($_.Round))" -PassThru
+            })
+            $buildProblem = Get-ScreenBuildProblem -Summaries $sums
+            if ($buildProblem) { $problem = $buildProblem }
+            $perWordProblem = $problem
+            $shares = foreach ($s in 'before', 'after') {
+                $fullMean = ($side[$s].Full | ForEach-Object Instructions | Measure-Object -Average).Average
+                100 * (($side[$s].Net | Measure-Object -Average).Average / $fullMean)
+            }
+            $share = ($shares | Measure-Object -Minimum).Minimum
+            if (-not $perWordProblem) { $perWordProblem = Get-PerWordShareProblem -SharePercent $share -MinPercent $MinPerWordShare -Repeated:($WordRepeat -gt 1) }
+        }
+        $v = Get-InstructionVerdict -BeforeNet $side.before.Net -AfterNet $side.after.Net -DifferingWords $differing -MinPercent $MinPercent -Problem $perWordProblem
         if (-not $screen) { $verdicts += $v.Verdict }
         Write-Host ''
         Write-Host "grammar #$($g + 1) ($([IO.Path]::GetFileName($Grammars[$g]))), $($cmp.Words) words, status/signature differences: $($cmp.Differ) between sides, $repeatDiffs between repeats"
@@ -336,6 +356,8 @@ try {
                     Write-Host "    VERDICT $($Verdict.Verdict)"
                 }
             }
+            if ($differing -gt 0) { foreach ($line in (Get-ScreenDiffNote -Before $sigBefore -After $sigAfter)) { Write-Host "  differs: $line" } }
+            Write-Host ("  one-word run is {0:0.0}% of the full run; per-word share {1:0.0}% (refused below {2:0.#}%; -WordRepeat raises it)" -f (100 - $share), $share, $MinPerWordShare)
             foreach ($s in 'before', 'after') {
                 $sum = Read-ScreenSummary "$($side[$s].Full[0].Tsv).summary.json"
                 Write-Host "  $s screen: cascade build $($sum.Build), yes $($sum.Yes) no $($sum.No) undecided $($sum.Undecided)$(if ($Queries.Count -gt 0 -and $Queries[$g]) { ', queries ' + $sum.Queries } else { '' })"
@@ -349,7 +371,8 @@ try {
             & $show 'build+load (grammar load + cascade build + one word)' $startB $startA $vStart
             & $show 'per-word (full run minus the same round''s one-word run)' $side.before.Net $side.after.Net $v
             & $show 'total (full run)' $totB $totA $vTotal
-            $screenVerdict = if (@($vStart, $v, $vTotal | Where-Object Refused).Count -gt 0) { 'REFUSED' } else { $vTotal.Verdict }
+            $screenVerdict = Get-ScreenOverallVerdict -Verdicts @($vStart.Verdict, $v.Verdict, $vTotal.Verdict)
+            Write-Host "  OVERALL $screenVerdict (worst of build+load, per-word, total)"
             $verdicts += $screenVerdict
         } else {
             if (-not $direct) { Write-Host "  startup mean (max-min)      before $(Format-Count $side.before.Startup) ($(Format-Count $side.before.StartupSpread))  after $(Format-Count $side.after.Startup) ($(Format-Count $side.after.StartupSpread))" }

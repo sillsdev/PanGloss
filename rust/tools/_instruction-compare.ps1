@@ -305,7 +305,9 @@ function Read-ScreenSummary {
     if ($doc.build.reason) { $build += " ($($doc.build.reason))" }
     $queries = ''
     if ($doc.queries) { $queries = (($doc.queries.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value.status)" }) -join ',') }
-    return [PSCustomObject]@{ Build = $build; Yes = $doc.counts.yes; No = $doc.counts.no; Undecided = $doc.counts.undecided; Queries = $queries }
+    $refusedQueries = @()
+    if ($doc.queries) { $refusedQueries = @($doc.queries.PSObject.Properties | Where-Object { $_.Value.status -eq 'refused' } | ForEach-Object Name) }
+    return [PSCustomObject]@{ Build = $build; BuildStatus = "$($doc.build.status)"; RefusedQueries = $refusedQueries; Yes = $doc.counts.yes; No = $doc.counts.no; Undecided = $doc.counts.undecided; Queries = $queries }
 }
 
 function Resolve-ScreenSet {
@@ -338,8 +340,77 @@ function Resolve-ScreenSet {
             if ($w.Implicit) { $out.Notes += "SKIPPED $($e.name): not under the root ($($missing -join ', '))"; continue }
             throw "screen grammar '$($e.name)' is not complete under the root: missing $($missing -join ', ')"
         }
+        Assert-ScreenPins -Entry $e -Grammar $g -Words $t -Queries $q
         $out.Grammars += $g; $out.Words += $t; $out.Queries += $q
     }
     if ($out.Grammars.Count -eq 0) { throw 'the set resolved to no grammar' }
     return $out
+}
+
+function Assert-ScreenPins {
+    # The files a figure was taken on are the manifest's pins: a changed grammar, word list or queries file makes two runs incomparable, so a mismatch refuses and there is no flag to ignore it.
+    param([Parameter(Mandatory)]$Entry, [Parameter(Mandatory)][string]$Grammar, [Parameter(Mandatory)][string]$Words, [string]$Queries = '')
+    $repin = "If the change is intended, re-pin it in the same PR: Get-FileHash -Algorithm SHA256 <file> and the non-blank line count of the word list, into rust/tools/instruction-compare/screen-grammars.json. Figures taken on different files are not comparable."
+    $check = {
+        param([string]$What, [string]$Path, $Pin)
+        if (-not $Pin) { throw "screen grammar '$($Entry.name)' has no sha256 pin for its $What in screen-grammars.json. $repin" }
+        $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -ne "$Pin".ToLowerInvariant()) { throw "screen grammar '$($Entry.name)': the $What file does not match its pin (sha256 $actual, pinned $Pin): $Path. $repin" }
+    }
+    & $check 'grammar' $Grammar $Entry.grammar_sha256
+    & $check 'word list' $Words $Entry.words_sha256
+    if ($Queries) { & $check 'queries' $Queries $Entry.queries_sha256 }
+    $count = @([IO.File]::ReadLines($Words) | Where-Object { $_.Trim() -ne '' }).Count
+    if ($count -ne [int]$Entry.word_count) { throw "screen grammar '$($Entry.name)': the word list has $count word(s), pinned $($Entry.word_count): $Words. $repin" }
+}
+
+function Get-ScreenBuildProblem {
+    # $Summaries: objects with Label and the fields of Read-ScreenSummary, one per run (full and one-word, both sides). A refused or stopped cascade build, or a refused query, is not a measurement: the cost is that of a refusal.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Summaries)
+    foreach ($m in $Summaries) {
+        if ($m.BuildStatus -ne 'built') { return "$($m.Label): cascade build is '$($m.Build)', not 'built'; a refused build is never a measurement (every word is undecided and the cost is that of the refusal). Fix the arguments (a binary before #1146 needs --guess=false) or the grammar" }
+        if (@($m.RefusedQueries).Count -gt 0) { return "$($m.Label): quer$(if (@($m.RefusedQueries).Count -eq 1) { 'y' } else { 'ies' }) refused ($(@($m.RefusedQueries) -join ', ')); a refused query is never a measurement" }
+    }
+    return $null
+}
+
+function Get-ScreenDiffNote {
+    # Names the fields that differ for the first few rows whose signatures differ (never the word); $Max rows.
+    param([Parameter(Mandatory)][hashtable]$Before, [Parameter(Mandatory)][hashtable]$After, [int]$Max = 3)
+    $lines = @()
+    foreach ($k in (@($Before.Keys) + @($After.Keys) | Sort-Object -Unique)) {
+        if ($lines.Count -ge $Max) { break }
+        if (-not $Before.ContainsKey($k)) { $lines += "row $($k): only after"; continue }
+        if (-not $After.ContainsKey($k)) { $lines += "row $($k): only before"; continue }
+        if ($Before[$k] -eq $After[$k]) { continue }
+        $b = $Before[$k] | ConvertFrom-Json; $a = $After[$k] | ConvertFrom-Json
+        $names = @($b.PSObject.Properties.Name) + @($a.PSObject.Properties.Name) | Sort-Object -Unique
+        $parts = @()
+        foreach ($n in $names) {
+            $bv = if ($b.PSObject.Properties[$n]) { $b.$n | ConvertTo-Json -Compress -Depth 8 } else { '(absent)' }
+            $av = if ($a.PSObject.Properties[$n]) { $a.$n | ConvertTo-Json -Compress -Depth 8 } else { '(absent)' }
+            if ($bv -ne $av) { $parts += "$n $bv -> $av" }
+        }
+        $lines += "row ${k}: $($parts -join '; ')"
+    }
+    return $lines
+}
+
+function Get-ScreenOverallVerdict {
+    # One verdict from the three components, worst first: REFUSED, a regression anywhere, INCONCLUSIVE, then GO if any component improved, else no change.
+    param([Parameter(Mandatory)][string[]]$Verdicts)
+    if ($Verdicts -contains 'REFUSED') { return 'REFUSED' }
+    if (@($Verdicts | Where-Object { $_ -like 'NO-GO (regression)' }).Count -gt 0) { return 'NO-GO (regression)' }
+    if ($Verdicts -contains 'INCONCLUSIVE') { return 'INCONCLUSIVE' }
+    if ($Verdicts -contains 'GO') { return 'GO' }
+    return 'NO-GO (no change)'
+}
+
+function Get-PerWordShareProblem {
+    # Per-word is a difference of two large runs. Below $MinPercent of the full run (the lower side), its noise decides the figure; $null when the share is enough or -WordRepeat raised it.
+    param([Parameter(Mandatory)][double]$SharePercent, [double]$MinPercent = 10, [switch]$Repeated)
+    if ($SharePercent -ge $MinPercent) { return $null }
+    $why = 'per-word is only {0:0.0}% of the full run (the one-word run is {1:0.0}%); below {2:0.#}% the build''s noise decides the per-word figure' -f $SharePercent, (100 - $SharePercent), $MinPercent
+    if ($Repeated) { return "$why even with -WordRepeat; raise it" }
+    return "$why. Rerun with -WordRepeat N (a word's cost does not depend on the words before it) until per-word is at least $MinPercent% of the full run"
 }
