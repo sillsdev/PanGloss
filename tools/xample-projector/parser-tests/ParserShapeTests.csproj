@@ -17,6 +17,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Include="..\GrammarParser.cs" />
     <Compile Include="..\GrammarModel.cs" />
     <Compile Include="..\PhonologicalRuleModel.cs" />
@@ -29,6 +33,12 @@
     <Compile Include="..\EngineWordCheck.cs" />
     <Compile Include="..\EncliticPairing.cs" />
     <Compile Include="..\FieldWorksEnvironmentSyntax.cs" />
+    <Compile Include="..\PinSet.cs" />
+    <Compile Include="..\XampleSupportFiles.cs" />
+    <Compile Include="..\ValidateCapture.cs" />
+    <Compile Include="..\Contracts.cs" />
+    <Compile Include="..\ExitCodes.cs" />
+    <Compile Include="..\Sha256.cs" />
   </ItemGroup>
 
 

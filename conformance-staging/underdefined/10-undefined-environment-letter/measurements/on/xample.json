@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "mode": "parse",
+  "pinSet": "9.3.10",
   "database": "Probe",
   "sourceSha256": "c020c2adbc9efb547c386bd19f0b85cdb6c9897ee18f7104a43d80aff989577c",
   "loadedEnginePinsVerified": true,

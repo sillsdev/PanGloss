@@ -278,7 +278,7 @@ unpatched run's does not).
 Response:
 ```
 { "schemaVersion": 1, "mode": "parse", "database": "...",
-  "engineVersion": "<xample64.dll file version -- AmpleReportVersion is never exposed by the public managed wrapper surface>",
+  "engineVersion": "<pinned XAmple DLL file version -- AmpleReportVersion is never exposed by the public managed wrapper surface>",
   "parameters": {
     "runtime": { "maxAnalysesToReturn": 1000 },
     "adctl": { "maxPrefixes": 5, "maxSuffixes": 5, "maxInfixes": 0, "maxRoots": 1, "maxInterfixes": 0, "maxNulls": 0 },
@@ -534,7 +534,7 @@ in `templateOrders[].slotOrder`/`slotOrderingRule`.
 | 8 | parity mismatch (`verify-parity` found the first structural or HC-engine divergence from the fixture) |
 | 9 | mutation refusal (`mutate` cannot proceed with this request/target shape -- unknown/duplicate target, representation mismatch, no targets, or a still-referenced phoneme; nothing is deleted) |
 | 10 | mutation integrity failure (the source digest didn't match, the source changed, or the reopened clone didn't verify the deletion) |
-| 11 | parse engine load failure (`LoadFiles`/`Init` failed, or a required XAMPLE/`cd.tab` file is missing -- names the file) |
+| 11 | parse engine load failure (`LoadFiles`/`Init` failed, or a required XAMPLE/`cd.tab` file is missing -- names the file; for `cd.tab` it also says to copy `DistFiles\Language Explorer` into the FieldWorks output directory, as a dev build needs) |
 
 ## Build and run
 
@@ -690,18 +690,36 @@ When the witness file is absent (an older suite checkout, or a partial one), `bu
 
 ## Pinned versions
 
-This tool was built and verified against FieldWorks 9.3.10 (net48, x64). At startup (every mode
-except `--validate-capture`) it checks the following file versions under the FieldWorks
-directory and refuses (exit 3) on any mismatch, printing both versions:
+This tool is verified against named FieldWorks builds (net48, x64). `PANGLOSS_FIELDWORKS_PINS`
+selects the set (default `9.3.10`); an unknown name exits 2 and lists the valid names, never
+falling back. `PANGLOSS_FIELDWORKS_DIR` points at the matching install or build output. At startup
+(every mode except `--validate-capture`) the tool checks the selected set's file versions under the FieldWorks
+directory and refuses (exit 3) on any mismatch, printing both versions. `parse` also checks the
+native module actually loaded. `project`, `parse` and `parse-hc` captures record the set name as `pinSet` (`project` also records
+`xampleDll`). `--validate-capture` checks a capture against the set it records, not the selected
+one, so a 9.3.10 capture stays valid under 9.3.13; a `project`, `parse` or `parse-hc` capture without `pinSet` is refused, naming the fix (add
+`"pinSet"` for the build it was made with, or regenerate), and a recorded name that is not a set
+fails. Every checked-in capture (`testdata/`, `conformance-staging/underdefined/`, `docs/divergences/evidence/`) is annotated `9.3.10`, which their recorded versions and `engine-provenance.json` show, and `parser-tests` runs `--validate-capture` over all of them. An empty `PANGLOSS_FIELDWORKS_PINS` reads as unset (the
+default set), the same on every platform; any other unknown name is refused. The build refuses when the directory MSBuild compiles against (`FieldWorksDir`, a machine-level
+environment variable of that name included) differs from the one the tool probes at runtime
+(`PANGLOSS_FIELDWORKS_DIR`, or the default install when it is unset); paths are compared after
+`NormalizeDirectory`, ignoring case. There is no MSBuild-condition test harness, so this is checked by hand on Windows. There is no command-line option for the set: the environment
+variable is the one place it is chosen. The sets live in one table, `PinSet.All` in `PinSet.cs`.
 
-| File | Expected file version |
-|---|---|
-| `ParserCore.dll` | 9.3.10.1452 |
-| `SIL.LCModel.dll` | 11.0.0.55173 |
-| `SIL.Machine.dll` | 3.8.2.0 |
-| `SIL.Machine.Morphology.HermitCrab.dll` | 3.8.2.0 |
-| `XAmpleManagedWrapper.dll` | 9.3.10.1452 |
-| `xample64.dll` | 3.12.23.21 |
+| File | `9.3.10` | `9.3.13` |
+|---|---|---|
+| `ParserCore.dll` | 9.3.10.1452 | 9.3.13.46366 |
+| `SIL.LCModel.dll` | 11.0.0.55173 | 11.0.0.55180 |
+| `SIL.Machine.dll` | 3.8.2.0 | 3.9.6.0 |
+| `SIL.Machine.Morphology.HermitCrab.dll` | 3.8.2.0 | 3.9.6.0 |
+| `XAmpleManagedWrapper.dll` | 9.3.10.1452 | 9.3.13.46366 |
+| `xample64.dll` | 3.12.23.21 | (not shipped) |
+| `xample.dll` | (not pinned) | 3.12.23.21 |
+
+The native XAmple DLL differs by set: `9.3.10` pins `xample64.dll`, and the loaded `xample.dll`
+must equal it byte for byte; `9.3.13` ships only `xample.dll` and pins that file. Captures record
+the selected set's file names under `assemblyVersions`, so a `9.3.13` capture has `xample.dll`
+where a `9.3.10` one has `xample64.dll`.
 
 ## Runtime probing
 
@@ -798,7 +816,7 @@ its unification/subsumption predicates; these are observations, not proposed Pan
 
 `parse` additionally records raw native XML, a native load/parse log (`<out>.xample.log`),
 `sourceSha256`, and verified loaded engine pins. The actual native `xample.dll` must match the
-pinned `xample64.dll` byte for byte and load from the configured FieldWorks directory. Ordinary
+pinned XAmple DLL (`xample64.dll` in set `9.3.10`, `xample.dll` itself in `9.3.13`) byte for byte and load from the configured FieldWorks directory. Ordinary
 morphs expose `allomorphGuid`, `storedMsaGuid`, `inflectionTypeGuid: null`, and
 `storedKeyComplete: true`. Variant/unsupported MSI forms report `storedKeyComplete: false`:
 this extension does not claim their inflection-type keys are complete. Existing `msaGuid`

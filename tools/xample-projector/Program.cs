@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -16,6 +17,15 @@ namespace XampleProjector
 			if (args.Length == 0)
 			{
 				WriteUsage();
+				return ExitCodes.Usage;
+			}
+
+			// The pin set is chosen before anything else reads a pin (--validate-capture checks the
+			// assemblyVersions keys against it). An unknown name is a usage error naming the valid ones.
+			try { FieldWorksPins.Selected = PinSet.FromEnvironment(Environment.GetEnvironmentVariable(PinSet.EnvVar)); }
+			catch (ArgumentException ex)
+			{
+				Console.Error.WriteLine(ex.Message);
 				return ExitCodes.Usage;
 			}
 
@@ -63,7 +73,7 @@ namespace XampleProjector
 			var mismatches = FieldWorksPins.Verify(fieldWorksDir);
 			if (mismatches.Count > 0)
 			{
-				Console.Error.WriteLine("FieldWorks install at \"{0}\" does not match the pinned versions this tool was verified against:", fieldWorksDir);
+				Console.Error.WriteLine("FieldWorks install at \"{0}\" does not match pin set {1} ({2} selects it) this tool was verified against:", fieldWorksDir, FieldWorksPins.Selected.Name, PinSet.EnvVar);
 				foreach (var mismatch in mismatches)
 					Console.Error.WriteLine("  {0}: expected {1}, found {2}", mismatch.FileName, mismatch.Expected, mismatch.Actual);
 				return ExitCodes.PinMismatch;
@@ -117,6 +127,7 @@ namespace XampleProjector
 		internal static void WriteUsage()
 		{
 			Console.WriteLine("XampleProjector -- FieldWorks 9 HC and XAMPLE projection helper");
+			Console.WriteLine("  environment: PANGLOSS_FIELDWORKS_DIR (install dir), PANGLOSS_FIELDWORKS_PINS=" + string.Join("|", PinSet.All.Select(s => s.Name)) + " (default " + PinSet.DefaultName + ")");
 			Console.WriteLine();
 			Console.WriteLine("  inspect --project <path-to-.fwdata> --out <response.json>");
 			Console.WriteLine("  project --project <path-to-.fwdata> --out-dir <dir> --database <name>");

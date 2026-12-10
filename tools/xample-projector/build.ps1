@@ -855,7 +855,7 @@ finally {
 }
 
 $fieldWorksDir = $env:PANGLOSS_FIELDWORKS_DIR
-if ([string]::IsNullOrEmpty($fieldWorksDir)) { $fieldWorksDir = 'C:\Program Files\SIL\FieldWorks 9' }
+if ([string]::IsNullOrEmpty($fieldWorksDir)) { $fieldWorksDir = ([regex]::Match((Get-Content -LiteralPath (Join-Path $root 'Program.cs') -Raw), 'DefaultFieldWorksDir = @"([^"]+)"')).Groups[1].Value }
 $fwProjectsDir = $env:PANGLOSS_FW_PROJECTS_DIR
 if ([string]::IsNullOrEmpty($fwProjectsDir)) { $fwProjectsDir = 'C:\Users\johnm\Documents\repos\FieldWorks\DistFiles\Projects' }
 $senaSource = Join-Path $fwProjectsDir 'Sena 3'
@@ -1322,7 +1322,9 @@ try {
 	$mprFeatures = '<MorphologicalPhonologicalRuleFeatures><MorphologicalPhonologicalRuleFeature id="mprA">a</MorphologicalPhonologicalRuleFeature></MorphologicalPhonologicalRuleFeatures>'
 	$encliticRefusals = @(
 		# The pairing itself.
-		@{ Name = 'clitic rule without an --enclitic-of partner'; Edits = @(); Args = @('--enclitic-of', 'eY=mrY'); Expect = @('mrX', 'enclitic-of') },
+		# author derives a pair by shape (EncliticPairing.DeriveEncliticPairs, AuthorCommand.cs:101), so mrX is refused only when no
+		# Clitics entry carries its shape x: eX's allomorph is changed to k, leaving mrX with no copy to derive and no --enclitic-of.
+		@{ Name = 'clitic rule without an --enclitic-of partner'; Edits = @(, @('<Allomorph id="aX"><PhoneticShape>x</PhoneticShape></Allomorph>', '<Allomorph id="aX"><PhoneticShape>k</PhoneticShape></Allomorph>')); Args = @('--enclitic-of', 'eY=mrY'); Expect = @('mrX', 'enclitic-of') },
 		@{ Name = 'two partners for one clitic rule'; Edits = @(); Args = @('--enclitic-of', 'eX=mrX', '--enclitic-of', 'eK=mrX', '--enclitic-of', 'eY=mrY'); Expect = @('mrX', 'exactly one') },
 		@{ Name = 'partner that is not a LexicalEntry'; Edits = @(); Args = @('--enclitic-of', 'eNope=mrX', '--enclitic-of', 'eY=mrY'); Expect = @('eNope', 'LexicalEntry') },
 		@{ Name = 'partner declared in the first stratum'; Edits = @(); Args = @('--enclitic-of', 'eK=mrX', '--enclitic-of', 'eY=mrY'); Expect = @('eK', 'first Stratum', 'Clitics') },
