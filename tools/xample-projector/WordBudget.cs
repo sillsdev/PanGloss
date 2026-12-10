@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 
@@ -20,6 +19,7 @@ namespace XampleProjector
 	/// gets a verdict it must report as a failure, never as a result.
 	/// Memory is the growth of the managed heap over a baseline taken after a full collection when the word starts, so what earlier words
 	/// left behind (the CLR keeps its pages) is not charged to this one. It is sampled every poll interval, so the cap is approximate.
+	/// Only managed-heap growth is counted: a search that grows native memory is not stopped by the cap, only by the time budget.
 	/// </summary>
 	internal static class WordBudget
 	{
@@ -56,7 +56,7 @@ namespace XampleProjector
 				}
 			})
 			{ IsBackground = true };
-			var clock = Stopwatch.StartNew();
+			var clock = System.Diagnostics.Stopwatch.StartNew();
 			worker.Start();
 			while (!worker.Join(pollMilliseconds))
 			{
@@ -88,7 +88,10 @@ namespace XampleProjector
 			if (verdict == BudgetVerdict.WorkerStuck)
 				return $"word \"{words[index]}\" not verified: the search did not stop when aborted, so the run is stopped; words not verified: "
 					+ string.Join(", ", System.Linq.Enumerable.Skip(words, index));
-			var spent = verdict == BudgetVerdict.TimedOut ? $"exceeded {timeoutSeconds} s" : $"exceeded {maxMemoryMb} MB of heap growth";
+			// With only a time budget set, the one way to land here is the search throwing OutOfMemoryException: there is no cap to name.
+			var spent = verdict == BudgetVerdict.TimedOut ? $"exceeded {timeoutSeconds} s"
+				: maxMemoryMb == null ? "ran out of memory (OutOfMemoryException; no --max-memory-mb cap was set)"
+				: $"exceeded {maxMemoryMb} MB of heap growth";
 			var notVerified = string.Join(", ", System.Linq.Enumerable.Skip(words, index));
 			return $"word \"{words[index]}\" not verified: {spent}; words not verified: {notVerified}";
 		}

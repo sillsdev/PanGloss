@@ -124,7 +124,7 @@ namespace XampleProjector
 			Console.WriteLine("         [--vernacular-ws <icu>] [--xample-max-prefixes N] [--xample-max-analyses N]");
 			Console.WriteLine("  verify-parity --grammar <grammar.xml> --hc-xml <projected.hc.xml> --guid-map <author-response.json>");
 			Console.WriteLine("                --expect WORD=COUNT|skip|resource-limit [--expect ...] (at least one required; skip = the word has a character outside the table;\n                resource-limit = the word must hit a budget below, counted as its own outcome, never a pass)");
-			Console.WriteLine("                [--word-timeout-seconds N] [--max-memory-mb N] (a word over either budget FAILS as not verified; off by default;\n                memory = managed-heap growth over the word's own baseline, sampled every 50 ms, so the cap is approximate)");
+			Console.WriteLine("                [--word-timeout-seconds N] [--max-memory-mb N] (a word over either budget FAILS as not verified; off by default;\n                memory = managed-heap growth only (not native memory, which only the time budget stops) over the word's own baseline, sampled every 50 ms, so the cap is approximate)");
 			Console.WriteLine("  mutate --project <path-to-.fwdata> --request <request.json> --out-dir <dir>");
 			Console.WriteLine("  parse --project <path-to-.fwdata> --project-dir <dir with <db>adctl.txt/gram.txt/lex.txt>");
 			Console.WriteLine("        --database <name> --words <file, one per line> --out <response.json>");

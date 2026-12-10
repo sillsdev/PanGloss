@@ -23,6 +23,7 @@ namespace XampleProjector
 			Shape3SecondStratumNamedCliticsSuffix();
 			VerifyParityAndEncliticTests.Run();
 			PhonologicalFeatureTests.Run();
+			PhonologicalRuleTests.Run();
 			if (_failures > 0)
 			{
 				Console.Error.WriteLine($"{_failures} check(s) FAILED");
@@ -140,7 +141,7 @@ namespace XampleProjector
 			+ "</MorphologicalRuleDefinitions><LexicalEntries><LexicalEntry id=\"eKu\" partOfSpeech=\"posN\"><Allomorphs><Allomorph id=\"aKu\"><PhoneticShape>ku</PhoneticShape></Allomorph></Allomorphs><MorphemeId>KU</MorphemeId></LexicalEntry></LexicalEntries></Stratum>";
 
 		/// <summary>One stratum with one stem, the rule's slot, and optionally a second stratum.</summary>
-		internal static string Grammar(string rules, string clitics = "", string mainName = "Main")
+		internal static string Grammar(string rules, string clitics = "", string mainName = "Main", string phonologicalRules = "", string phonologicalRuleIds = null)
 		{
 			var slotRules = Regex.Matches(rules, "<MorphologicalRule id=\"([^\"]+)\"").Cast<Match>().Select(m => m.Groups[1].Value).ToList();
 			return "<?xml version=\"1.0\" encoding=\"utf-8\"?><HermitCrabInput><Language><Name>ShapeProbe</Name>"
@@ -150,7 +151,8 @@ namespace XampleProjector
 				+ "</SegmentDefinitions></CharacterDefinitionTable>"
 				+ "<NaturalClasses><FeatureNaturalClass id=\"ncAny\"><Name>Any</Name></FeatureNaturalClass>"
 				+ "<SegmentNaturalClass id=\"ncC\"><Name>C</Name><Segment segment=\"cK\"/><Segment segment=\"cT\"/></SegmentNaturalClass></NaturalClasses>"
-				+ $"<Strata><Stratum characterDefinitionTable=\"t1\" morphologicalRuleOrder=\"unordered\"><Name>{mainName}</Name>"
+				+ (phonologicalRules == "" ? "" : $"<PhonologicalRuleDefinitions>{phonologicalRules}</PhonologicalRuleDefinitions>")
+				+ $"<Strata><Stratum characterDefinitionTable=\"t1\" morphologicalRuleOrder=\"unordered\"{(phonologicalRuleIds == null ? "" : $" phonologicalRules=\"{phonologicalRuleIds}\"")}><Name>{mainName}</Name>"
 				+ $"<MorphologicalRuleDefinitions>{rules}</MorphologicalRuleDefinitions>"
 				+ $"<AffixTemplates><AffixTemplate requiredPartsOfSpeech=\"posN\"><Name>tmpl</Name><Slot optional=\"true\" morphologicalRules=\"{string.Join(" ", slotRules)}\"><Name>slot1</Name></Slot></AffixTemplate></AffixTemplates>"
 				+ "<LexicalEntries><LexicalEntry id=\"eMoki\" partOfSpeech=\"posN\"><Allomorphs><Allomorph id=\"aMoki\"><PhoneticShape>moki</PhoneticShape></Allomorph></Allomorphs><MorphemeId>MOKI</MorphemeId></LexicalEntry></LexicalEntries>"

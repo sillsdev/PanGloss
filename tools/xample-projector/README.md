@@ -145,7 +145,8 @@ command is meant to run against any grammar `author` can accept, not only the pi
   pass. `--expect WORD=resource-limit` (needs one of the two) states that FieldWorks' shipped Machine cannot finish the word
   within the budget: it must hit the limit, is reported as its own outcome in `engineSummary` ("N verified, M skipped, K
   resource-limit"), and a word that finishes instead fails ("expected resource-limit ..., got N analyses"). Such words run last. The memory cap is managed-heap growth over a baseline taken after a full collection when the word starts (so earlier
-  words are not charged to it), sampled every 50 ms, so it is approximate; an `OutOfMemoryException` counts as over memory. If an aborted search
+  words are not charged to it), sampled every 50 ms, so it is approximate; it counts managed-heap growth only, so a search that grows native
+  memory is stopped by `--word-timeout-seconds` alone; an `OutOfMemoryException` counts as over memory. If an aborted search
   does not stop within 5 s the run ends at once as not verified, because the engine it shares is no longer safe to use.
   **An analysis count is the one thing this command cannot derive from grammar.xml alone** -- only an
   oracle (or, for a fixture this tool owns outright, reasoning about its own designed semantics: see
@@ -352,6 +353,18 @@ Supported:
 - Exactly one `Stratum`, or that one plus a second named `Clitics` (see the enclitic bullet below; any other
   second stratum -> refused). `morphologicalRuleOrder`/`morphologicalRules` are recorded
   in `unmapped`, never authored -- FieldWorks orders rules via slots/templates, not a stratum list.
+- `PhonologicalRuleDefinitions` -> `IPhRegularRule` (`PhonologicalRule`; one `IPhSegRuleRHS` per subrule) and `IPhMetathesisRule`
+  (`MetathesisRule`), created in the order the one stratum's `phonologicalRules` lists them (HCLoader puts every active rule in one
+  stratum in `PhonRulesOS` order, `HCLoader.cs:315-346`; a rule the stratum does not list, lists twice or does not define is refused).
+  Input and output are simple contexts (segment, `+` boundary, featured natural class, with `AlphaVariables` as pooled
+  `IPhFeatureConstraint`s, one per feature per rule); environments may also hold `OptionalSegmentSequence` (`IPhIterationContext`,
+  min/max) and a template's `initialBoundaryCondition`/`finalBoundaryCondition` (a word-boundary context first or last, read back by
+  `IsWordInitial`/`IsWordFinal`, `HCLoader.cs:2508-2540`). `requiredPartsOfSpeech` -> `InputPOSesRC`, `requiredMPRFeatures`/`excludedMPRFeatures` ->
+  `ReqRuleFeatsRC`/`ExclRuleFeatsRC`, `multipleApplicationOrder` -> `Direction`. A metathesis' switches are `StrucChange` indices (the XML's
+  `leftSwitch` is HC's "r" group, so it lands on LCM's right-switch slot). Refused: `isActive="no"` on a rule or subrule, `PreviousWord`/`NextWord`,
+  `Segments`, a `#` `BoundaryMarker` node (use the template condition), `OptionalSegmentSequence` in an input, output or metathesis, a
+  featureless natural class in a context, an anchor on the side HCLoader ignores (final on a left environment, initial on a right), an alpha variable inside an optional sequence, a metathesis whose switches are inverted or have a context between them, and a rule with neither input nor output (HCLoader drops it, `HCLoader.cs:316-321`).
+  `verify-parity` checks each rule's kind, name, order, direction and subrule count against the projected HC XML.
 - `LexicalEntry` -> `ILexEntryFactory.Create(stem morph type, ..., SandboxGenericMSA{kStem, MainPOS})`.
   Multiple `Allomorph`s: the fixture's LAST allomorph becomes `LexemeFormOA`, every earlier one an
   `IMoStemAllomorphFactory`-built `AlternateFormsOS` entry, in order -- `HCLoader` emits

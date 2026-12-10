@@ -46,7 +46,6 @@ namespace XampleProjector
 			RefuseIfPresent(language, "FootFeatures");
 			RefuseIfPresent(language, "StemNames");
 			RefuseIfPresent(language, "Families");
-			RefuseIfPresent(language, "PhonologicalRuleDefinitions");
 			RefuseIfPresent(language, "SyntacticRules");
 
 			var languageName = (string)language.Element("Name");
@@ -86,8 +85,6 @@ namespace XampleProjector
 			var stratumRuleList = (string)stratum.Attribute("morphologicalRules");
 			if (stratumRuleList != null)
 				unmapped.Add($"Stratum@morphologicalRules=\"{stratumRuleList}\" (ignored; FieldWorks orders rules via slots/templates, not a stratum-level list)");
-			if ((string)stratum.Attribute("phonologicalRules") != null)
-				throw new GrammarAuthorException("Stratum@phonologicalRules references PhonologicalRule(s) (unsupported -- PhonologicalRuleDefinitions is not supported)");
 			if ((string)stratum.Attribute("cyclicity") == "cyclic")
 				throw new GrammarAuthorException("Stratum@cyclicity=\"cyclic\" is unsupported");
 
@@ -179,6 +176,19 @@ namespace XampleProjector
 				SegmentRepresentations = phonemes.ToDictionary(p => p.Id, p => p.Representations.Count > 0 ? p.Representations[0] : ""),
 				SeenIds = seenIds,
 			};
+
+			var phonologicalRules = PhonologicalRuleParser.Parse(language, stratum, new RuleParseContext
+			{
+				SegmentIds = ctx.SegmentIds,
+				SegmentClassIds = ctx.SegmentClassIds,
+				FeaturedClassIds = ctx.FeaturedFeatureClassIds,
+				FeaturelessClassIds = ctx.FeaturelessFeatureClassIds,
+				BoundaryRepresentations = boundaryMarkers.ToDictionary(m => m.Id, m => m.Representation),
+				PartOfSpeechIds = ctx.PartOfSpeechIds,
+				MprFeatureIds = ctx.MprFeatureIds,
+				PhonologicalFeatureIds = new HashSet<string>(phonologicalFeatures.Select(f => f.Id)),
+				SeenIds = seenIds,
+			});
 
 			var rules = new Dictionary<string, MorphologicalRuleModel>();
 			ParseStratumRules(stratum, clitic: false);
@@ -329,6 +339,7 @@ namespace XampleProjector
 				NaturalClasses = segmentClasses,
 				FeatureNaturalClasses = featureClasses,
 				MprFeatures = mprFeatures,
+				PhonologicalRules = phonologicalRules,
 				MorphologicalRules = rules,
 				AffixTemplates = templates,
 				LexicalEntries = lexicalEntries,

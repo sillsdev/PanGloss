@@ -89,10 +89,22 @@ namespace XampleProjector
 				var posMap = CreatePartsOfSpeech(cache, grammar, result);
 				var featureMaps = CreatePhonologicalFeatures(cache, grammar, result);
 				var segMap = CreatePhonemes(cache, grammar, featureMaps, result);
-				CreateBoundaryMarkers(cache, grammar, result);
+				var boundaryMap = CreateBoundaryMarkers(cache, grammar, result);
 				var natClassMap = CreateNaturalClasses(cache, grammar, segMap, result);
-				CreateFeatureNaturalClasses(cache, grammar, featureMaps, result);
+				var featureClassMap = CreateFeatureNaturalClasses(cache, grammar, featureMaps, result);
 				var mprMap = CreateMprFeatures(cache, grammar, result);
+
+				PhonologicalRuleAuthor.Author(cache, grammar, new RuleAuthorMaps
+				{
+					Segments = segMap,
+					Boundaries = boundaryMap.ById,
+					WordBoundary = boundaryMap.Word,
+					NaturalClasses = natClassMap.ToDictionary(kv => kv.Key, kv => (IPhNaturalClass)kv.Value)
+						.Concat(featureClassMap.ToDictionary(kv => kv.Key, kv => (IPhNaturalClass)kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value),
+					PartsOfSpeech = posMap,
+					MprFeatures = mprMap,
+					Features = featureMaps.Features,
+				}, result);
 
 				var ruleMsaMap = new Dictionary<string, IMoInflAffMsa>();
 				var ruleEntryMap = new Dictionary<string, ILexEntry>();
@@ -222,11 +234,19 @@ namespace XampleProjector
 			return map;
 		}
 
-		private static void CreateBoundaryMarkers(LcmCache cache, GrammarModel grammar, AuthorResult result)
+		/// <summary>The authored boundary markers: those the fixture declared by id, and the word boundary when a rule or the fixture needs it.</summary>
+		private sealed class BoundaryMarkers
 		{
+			internal readonly Dictionary<string, IPhBdryMarker> ById = new Dictionary<string, IPhBdryMarker>();
+			internal IPhBdryMarker Word;
+		}
+
+		private static BoundaryMarkers CreateBoundaryMarkers(LcmCache cache, GrammarModel grammar, AuthorResult result)
+		{
+			var markers = new BoundaryMarkers();
 			var phonemeSet = cache.LanguageProject.PhonologicalDataOA.PhonemeSetsOS[0];
 			var codeFactory = cache.ServiceLocator.GetInstance<IPhCodeFactory>();
-			void CreateMarker(string representation, string fixtureId)
+			IPhBdryMarker CreateMarker(string representation, string fixtureId)
 			{
 				var wellKnownGuid = representation == "+" ? LangProjectTags.kguidPhRuleMorphBdry : LangProjectTags.kguidPhRuleWordBdry;
 				var lcmMarker = cache.ServiceLocator.GetInstance<IPhBdryMarkerFactory>().Create(wellKnownGuid, phonemeSet);
@@ -239,16 +259,26 @@ namespace XampleProjector
 					result.Note(fixtureId, lcmMarker.Guid, "PhBdryMarker");
 				else
 					result.NoteCountOnly("PhBdryMarker");
+				return lcmMarker;
 			}
 
 			foreach (var marker in grammar.BoundaryMarkers)
-				CreateMarker(marker.Representation, marker.Id);
+			{
+				var created = CreateMarker(marker.Representation, marker.Id);
+				markers.ById[marker.Id] = created;
+				if (marker.Representation == "#")
+					markers.Word = created;
+			}
+			// A template's word-boundary condition is a context on the well-known word-boundary marker, which HCLoader reads but never loads as a character (HCLoader.cs:2747).
+			if (markers.Word == null && grammar.PhonologicalRules.Any(PhonologicalRuleAuthor.NeedsWordBoundary))
+				markers.Word = CreateMarker("#", fixtureId: null);
 
 			// HCLoader.LoadCharacterDefinitionTable indexes the character table by "+" unconditionally
 			// (HCLoader.cs:2712, m_morphBdry = m_table["+"]) even when the fixture declares no
 			// BoundaryDefinitions at all -- so a "+" marker must always exist, fixture or not.
 			if (grammar.BoundaryMarkers.All(m => m.Representation != "+"))
 				CreateMarker("+", fixtureId: null);
+			return markers;
 		}
 
 		private static Dictionary<string, IPhNCSegments> CreateNaturalClasses(LcmCache cache, GrammarModel grammar, Dictionary<string, IPhPhoneme> segMap, AuthorResult result)
@@ -277,9 +307,10 @@ namespace XampleProjector
 		/// NaturalClass over the loaded feature struct, named by Abbreviation (HCLoader.cs:2870-2874). A featureless
 		/// FeatureNaturalClass is not authored (see GrammarParser: HCLoader builds its own "Any" class, HCLoader.cs:213).
 		/// </summary>
-		private static void CreateFeatureNaturalClasses(LcmCache cache, GrammarModel grammar, FeatureMaps featureMaps, AuthorResult result)
+		private static Dictionary<string, IPhNCFeatures> CreateFeatureNaturalClasses(LcmCache cache, GrammarModel grammar, FeatureMaps featureMaps, AuthorResult result)
 		{
 			var factory = cache.ServiceLocator.GetInstance<IPhNCFeaturesFactory>();
+			var map = new Dictionary<string, IPhNCFeatures>();
 			foreach (var nc in grammar.FeatureNaturalClasses)
 			{
 				var lcmClass = factory.Create();
@@ -287,8 +318,10 @@ namespace XampleProjector
 				lcmClass.Name.SetAnalysisDefaultWritingSystem(nc.Name);
 				lcmClass.Abbreviation.SetAnalysisDefaultWritingSystem(FieldWorksEnvironmentSyntax.Abbreviation(nc.Name));
 				CreateFeatureStruct(cache, nc.FeatureValues, featureMaps, fs => lcmClass.FeaturesOA = fs);
+				map[nc.Id] = lcmClass;
 				result.Note(nc.Id, lcmClass.Guid, "PhNCFeatures");
 			}
+			return map;
 		}
 
 		private static Dictionary<string, ICmPossibility> CreateMprFeatures(LcmCache cache, GrammarModel grammar, AuthorResult result)
@@ -921,6 +954,8 @@ namespace XampleProjector
 				Require("FeatureNaturalClass", nc.Id);
 			foreach (var feature in grammar.MprFeatures)
 				Require("MorphologicalPhonologicalRuleFeature", feature.Id);
+			foreach (var rule in grammar.PhonologicalRules)
+				Require(rule.IsMetathesis ? "MetathesisRule" : "PhonologicalRule", rule.Id);
 			foreach (var rule in grammar.MorphologicalRules.Values)
 			{
 				Require("MorphologicalRule", rule.Id);
