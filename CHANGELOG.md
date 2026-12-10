@@ -21,6 +21,7 @@ Released 2026-12-10.
 - `pangloss screen --deadline-ms <n>` bounds the build plus the run, and SIGTERM and SIGINT stop it the same way. A stop during the build writes no rows and `build.status` `stopped`; a stop during the word loop keeps the rows written as final, and the summary carries `stopReason` (`deadline` or `cancelled`) and `wordforms.done`. Every `--threads` worker observes it, the rows file and the summary are always written, the exit is 0, and a stopped word is never a `no` (#1095)
 - `pangloss screen --query` observes the same stop: a query it had not finished is refused with `stopped.deadline` or `stopped.cancelled`, undecided for every row and never `no`, and no word is screened (#1095)
 - `suggest` answers a language whose spelling source is a Hunspell pack: the pack's candidates within `maxEdits` (and the manifest's `max_edit_distance`), word-break splits ranked last, each group naming its `source` and its own `maxEditsApplied`; `screen` is absent when no group is a grammar's (#914, #912)
+- `screen`: the joint closure answers simultaneous one-token focus, and the net arc cap rises to 1,000,000 with exact plans for iterative and deletion rules, so Amharic goes from all words undecided to 2 of 673 (#1040)
 
 ## 0.39.25
 
