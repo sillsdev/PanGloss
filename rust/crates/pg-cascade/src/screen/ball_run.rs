@@ -63,13 +63,6 @@ impl Screen {
         let mut steps = 0u64;
         let word_steps = self.caps.max_steps;
         self.caps.max_steps = word_steps.saturating_mul(BALL_STEP_FACTOR);
-        let word_states = self.caps.max_states;
-        #[allow(clippy::disallowed_methods)]
-        let sf: usize = std::env::var("BALL_STATE_FACTOR")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(1);
-        self.caps.max_states = word_states.saturating_mul(sf);
         let out = self.ball_run(ball, &mut steps, stop);
         self.caps.max_steps = word_steps;
         self.stats.steps += steps;
@@ -141,7 +134,10 @@ impl Screen {
                 .expect("every tape above layer 0 has a backward language");
             f = self.image(self.ids[j], &f, above, kept_bytes, steps, stop)?;
             if f.states() > DETERMINISE_MIN_STATES {
-                f = self.determinise(Rc::new(f), steps, stop)?.as_ref().clone();
+                f = self
+                    .determinise(Rc::new(f), kept_bytes, steps, stop)?
+                    .as_ref()
+                    .clone();
             }
             if f.is_empty() {
                 return Ok(empty());
@@ -227,7 +223,7 @@ impl Screen {
                 }
                 let mut next = Rc::new(self.step(id, &cur, steps)?);
                 if next.states() > DETERMINISE_MIN_STATES {
-                    next = self.determinise(next, steps, stop)?;
+                    next = self.determinise(next, *kept_bytes, steps, stop)?;
                 }
                 kept[layer_at(t - 1, m)] = Some(Rc::clone(&next));
                 *kept_bytes += next.bytes();
@@ -278,12 +274,13 @@ impl Screen {
     fn determinise(
         &mut self,
         a: Rc<TokenNfa>,
+        kept_bytes: u64,
         steps: &mut u64,
         stop: &mut dyn FnMut(u64) -> bool,
     ) -> Result<Rc<TokenNfa>, Halt> {
         let caps = self.caps;
         let limit = a.states() * DETERMINISE_GROWTH + DETERMINISE_ALLOWANCE;
-        let held = self.stats.table_bytes + a.bytes();
+        let held = self.stats.table_bytes + kept_bytes + a.bytes();
         let mut subset_bytes = 0u64;
         let Scratch { reduce, labels, .. } = &mut self.scratch;
         let mut ids: FxHashMap<Vec<u32>, u32> = FxHashMap::default();
@@ -508,5 +505,32 @@ fn universal(labels: &mut LabelTable, universe: u32) -> TokenNfa {
         finals: vec![true],
         off: vec![0, 1],
         arcs: vec![(labels.acc_finish(), 0)],
+    }
+}
+
+#[cfg(test)]
+mod determinise_tests {
+    use super::*;
+    use crate::layer::Layer;
+    use crate::screen::tests::{built_stack, random_word};
+    use crate::screen::ScreenCaps;
+    use crate::tests::Rng;
+    #[test]
+    fn determinising_counts_the_languages_already_kept() {
+        let mut rng = Rng(0xde7);
+        let (uni, built) = built_stack(&mut rng, 3);
+        let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
+        let b = crate::screen::ball_tests::ball(&random_word(&mut rng, uni), uni, 2);
+        let mut screen = Screen::new(&refs, ScreenCaps::default());
+        screen
+            .scratch
+            .labels
+            .begin_word(screen.universe as u32, None);
+        let mut steps = 0;
+        let nfa = Rc::new(screen.load_ball(&b, &mut steps).ok().unwrap());
+        let fits = screen.determinise(Rc::clone(&nfa), 0, &mut steps, &mut |_| false);
+        assert!(fits.is_ok());
+        let over = screen.determinise(nfa, u64::MAX / 2, &mut steps, &mut |_| false);
+        assert!(matches!(over, Err(Halt::Reason(ScreenReason::ByteCap))));
     }
 }
