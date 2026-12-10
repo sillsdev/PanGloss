@@ -275,7 +275,7 @@ fn every_service_transcript_replays_on_the_browser_session() {
     assert!(replayed >= 8, "only {replayed} transcripts replayed");
     assert_eq!(
         skipped,
-        ["dictionaries"],
+        ["dictionaries", "suggest-dictionary"],
         "transcripts that load packs are skipped here: this host has no startup flag for them"
     );
 }

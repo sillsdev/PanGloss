@@ -25,6 +25,7 @@ pub fn t2_snapshot() -> Snapshot {
                 optional: *optional,
             })
             .collect(),
+        catalog_source_id: None,
         affix_templates: Vec::new(),
     };
     let mut noun = slots(

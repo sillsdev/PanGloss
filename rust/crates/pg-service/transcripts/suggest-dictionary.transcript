@@ -1,0 +1,32 @@
+# suggest answers a language whose one spelling source is a Hunspell pack (#914, #912): the pack's own candidates, no grammar screen.
+# project: ../pg-parse/tests/data/trace-family.xml
+# dictionary: zz=tests/data/dict/zz
+# dictionary: zy=tests/data/dict/zy
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any","dictionaries":"$any"}
+
+> {"id":"case","op":"suggest","word":"paris","languages":["zz"]}
+< {"configHash":"$str","grammarId":"$str","id":"case","maxEditsApplied":2,"op":"suggest","results":[{"candidatesTried":1,"complete":true,"language":"zz","maxEditsApplied":2,"screenedOut":0,"source":"dictionary","status":"suggestions","suggestions":[{"edits":0,"kind":"case","word":"Paris"}],"verified":0}],"type":"result","word":"paris"}
+> {"id":"dia","op":"suggest","word":"cafe","languages":["zz"]}
+< {"configHash":"$str","grammarId":"$str","id":"dia","maxEditsApplied":2,"op":"suggest","results":[{"candidatesTried":1,"complete":true,"language":"zz","maxEditsApplied":2,"screenedOut":0,"source":"dictionary","status":"suggestions","suggestions":[{"edits":0,"kind":"diacritic","word":"café"}],"verified":0}],"type":"result","word":"cafe"}
+> {"id":"e1","op":"suggest","word":"tabel","languages":["zz"]}
+< {"configHash":"$str","grammarId":"$str","id":"e1","maxEditsApplied":2,"op":"suggest","results":[{"candidatesTried":1,"complete":true,"language":"zz","maxEditsApplied":2,"screenedOut":0,"source":"dictionary","status":"suggestions","suggestions":[{"edits":1,"kind":"edit","word":"table"}],"verified":0}],"type":"result","word":"tabel"}
+> {"id":"wb","op":"suggest","word":"thetable","languages":["zz"]}
+< {"configHash":"$str","grammarId":"$str","id":"wb","maxEditsApplied":2,"op":"suggest","results":[{"candidatesTried":2,"complete":true,"language":"zz","maxEditsApplied":2,"screenedOut":0,"source":"dictionary","status":"suggestions","suggestions":[{"edits":1,"kind":"edit","word":"the-table"},{"edits":1,"kind":"edit","word":"the table"}],"verified":0}],"type":"result","word":"thetable"}
+> {"id":"e2","op":"suggest","word":"tabbel","languages":["zz"]}
+< {"configHash":"$str","grammarId":"$str","id":"e2","maxEditsApplied":2,"op":"suggest","results":[{"candidatesTried":1,"complete":true,"language":"zz","maxEditsApplied":2,"screenedOut":0,"source":"dictionary","status":"suggestions","suggestions":[{"edits":2,"kind":"edit","word":"table"}],"verified":0}],"type":"result","word":"tabbel"}
+> {"id":"cap","op":"suggest","word":"tabbel","languages":["zy"]}
+< {"configHash":"$str","grammarId":"$str","id":"cap","maxEditsApplied":1,"op":"suggest","results":[{"candidatesTried":0,"complete":true,"language":"zy","maxEditsApplied":1,"screenedOut":0,"source":"dictionary","status":"none","suggestions":[],"verified":0}],"type":"result","word":"tabbel"}
+> {"id":"cap0","op":"suggest","word":"tabel","languages":["zz"],"maxEdits":0}
+< {"configHash":"$str","grammarId":"$str","id":"cap0","maxEditsApplied":0,"op":"suggest","results":[{"candidatesTried":0,"complete":true,"language":"zz","maxEditsApplied":0,"screenedOut":0,"source":"dictionary","status":"none","suggestions":[],"verified":0}],"type":"result","word":"tabel"}
+> {"id":"nfd","op":"suggest","word":"cafe\u0301s","languages":["zz"]}
+< {"configHash":"$str","grammarId":"$str","id":"nfd","maxEditsApplied":2,"op":"suggest","results":[{"candidatesTried":1,"complete":true,"language":"zz","maxEditsApplied":2,"screenedOut":0,"source":"dictionary","status":"suggestions","suggestions":[{"edits":1,"kind":"edit","word":"café"}],"verified":0}],"type":"result","word":"cafés"}
+> {"id":"ok","op":"suggest","word":"table","languages":["zz"]}
+< {"configHash":"$str","grammarId":"$str","id":"ok","maxEditsApplied":2,"op":"suggest","results":[{"candidatesTried":0,"complete":true,"language":"zz","maxEditsApplied":2,"screenedOut":0,"source":"dictionary","status":"accepted","suggestions":[],"verified":0}],"type":"result","word":"table"}
+
+# a grammar language and a pack language in one request: `screen` describes the grammar group, the pack's edit cap is its own
+> {"id":"mixed","op":"suggest","word":"tabbel","languages":["qaa","zz"]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"mixed","op":"suggest","word":"tabbel","screen":"$any","maxEditsApplied":2,"results":[{"language":"qaa","source":"grammar","status":"$any","maxEditsApplied":1,"suggestions":"$any","complete":"$any","candidatesTried":"$any","verified":"$any","screenedOut":"$any","stopReason":"$any","limits":"$any"},{"language":"zz","source":"dictionary","status":"suggestions","maxEditsApplied":2,"suggestions":[{"word":"table","kind":"edit","edits":2}],"complete":true,"candidatesTried":1,"verified":0,"screenedOut":0}]}
+
+# the same word on a pack language: refused by validation before any pack is asked, never a panic
+> {"id":"nfc-long","op":"suggest","word":"$repeat(\ufb2c,64)","languages":["zz"]}
+< {"type":"error","id":"nfc-long","code":"bad_request","message":"$any"}

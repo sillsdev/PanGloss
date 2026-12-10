@@ -101,6 +101,7 @@ fn morphology() -> Morphology {
             inflectable_features: Vec::new(),
             stem_names: Vec::new(),
             affix_slots: Vec::new(),
+            catalog_source_id: None,
             affix_templates: Vec::new(),
         }],
         ..Morphology::default()

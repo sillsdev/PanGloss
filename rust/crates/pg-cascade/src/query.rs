@@ -13,7 +13,7 @@
 
 use rustc_hash::FxHashSet;
 
-use super::budget::BuildMeter;
+use super::budget::{BuildMeter, Interrupt, InterruptReason};
 use super::layer::{
     LayerMark, MarkFault, NfaBuilder, NfaLayer, ReduceCaps, ScreenLayers, Tag, TagKind, Token,
 };
@@ -175,9 +175,16 @@ pub fn with_query_screen<R>(
     with_query_screen_fault(layers, spec, caps, MarkFault::None, f)
 }
 
-/// The marked layers of `spec` over the source `layers`, ready to join a [`QuerySet`].
-pub fn build_marked_query(layers: &[NfaLayer], spec: &MarkSpec, caps: QueryCaps) -> MarkedQuery {
-    query_screen(layers, spec, caps, MarkFault::None)
+/// [`with_query_screen`] that stops with the reason when `interrupt` fires between two construction operations or before a layer is reduced, so a request's cancel or deadline waits for one reduction at most.
+pub fn with_query_screen_until<R>(
+    layers: &[NfaLayer],
+    spec: &MarkSpec,
+    caps: QueryCaps,
+    interrupt: &Interrupt,
+    f: impl FnOnce(&mut QueryScreen) -> R,
+) -> Result<R, InterruptReason> {
+    let marked = build_marked_query(layers, spec, caps, interrupt)?;
+    Ok(f(&mut QueryScreen::of(layers, caps, marked)))
 }
 
 /// [`with_query_screen`] with a planted defect.
@@ -189,8 +196,20 @@ pub fn with_query_screen_fault<R>(
     fault: MarkFault,
     f: impl FnOnce(&mut QueryScreen) -> R,
 ) -> R {
-    let marked = query_screen(layers, spec, caps, fault);
-    f(&mut QueryScreen::of(layers, caps, marked))
+    match query_screen(layers, spec, caps, fault, &Interrupt::never()) {
+        Ok(marked) => f(&mut QueryScreen::of(layers, caps, marked)),
+        Err(reason) => unreachable!("a build that is never interrupted stopped: {reason:?}"),
+    }
+}
+
+/// The marked layers of `spec` over the source `layers`, ready to join a [`QuerySet`]; stops with the reason when `interrupt` fires.
+pub fn build_marked_query(
+    layers: &[NfaLayer],
+    spec: &MarkSpec,
+    caps: QueryCaps,
+    interrupt: &Interrupt,
+) -> Result<MarkedQuery, InterruptReason> {
+    query_screen(layers, spec, caps, MarkFault::None, interrupt)
 }
 
 fn query_screen(
@@ -198,9 +217,10 @@ fn query_screen(
     spec: &MarkSpec,
     caps: QueryCaps,
     fault: MarkFault,
-) -> MarkedQuery {
+    interrupt: &Interrupt,
+) -> Result<MarkedQuery, InterruptReason> {
     let tag = |t: Tag| spec.tag_marks(t);
-    let mut meter = BuildMeter::default_limits();
+    let mut meter = BuildMeter::default_limits().with_interrupt(interrupt.clone());
     let mut marked: Vec<(usize, NfaLayer, Option<NfaLayer>)> = Vec::new();
     let mut refused = None;
     for (li, layer) in layers.iter().enumerate() {
@@ -226,11 +246,17 @@ fn query_screen(
                 marked.push((li, m, sites));
             }
             Ok(None) => {}
+            Err(stop) if stop.dim.is_interrupt() => {
+                return Err(interrupt.why().unwrap_or(InterruptReason::Cancelled))
+            }
             Err(_) => refused = Some(QueryReason::Build),
         }
     }
     if refused.is_some() {
         marked.clear();
+    }
+    if let Some(reason) = interrupt.why() {
+        return Err(reason);
     }
     let carriers = marked.len();
     let mut screen_caps = caps.screen;
@@ -254,11 +280,11 @@ fn query_screen(
         .collect();
     let screen =
         (carriers > 0).then(|| Screen::with_carriers(&plain.refs(), &carrier_layers, screen_caps));
-    MarkedQuery {
+    Ok(MarkedQuery {
         screen,
         refused,
         carriers,
-    }
+    })
 }
 
 #[cfg(test)]

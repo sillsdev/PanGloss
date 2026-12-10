@@ -10,7 +10,7 @@ The immutable SQLite projection built from this format is specified in
 [`grammar-facts-format.md`](grammar-facts-format.md). It retains the exact Snapshot source digest
 separately from `Snapshot::grammar_hash()` and the compiler-bound model fingerprint.
 
-- **Envelope.** Every document is `{ "schema": "pangloss.snapshot", "schemaVersion": 3, ... }`.
+- **Envelope.** Every document is `{ "schema": "pangloss.snapshot", "schemaVersion": 4, ... }`.
   `Snapshot::from_json` rejects any other format tag or version with a specific error rather
   than a generic parse failure.
 - **Naming.** PanGloss-owned camelCase field names — *not* a mirror of LCM/M3Dump class or
@@ -266,6 +266,7 @@ derivation is compiler policy over already-complete data and is not duplicated h
 | `guid` | guid | `PartOfSpeech.Guid` |
 | `name` | string | `CmPossibility.Name` (best analysis alternative) |
 | `abbreviation` | string | `CmPossibility.Abbreviation` (best analysis alternative) — what `HCLoader` surfaces as the HC feature-symbol description (HCLoader.cs:172) |
+| `catalogSourceId` | string, optional | `CmPossibility.CatalogSourceId`, the GOLD id the project took the POS from (`ProperNoun` for GOLD proper noun); absent when the POS was authored by hand. Snapshot format 4 added it; a format 3 file is refused, re-import. |
 | `children` | `PartOfSpeech[]` | `CmPossibility.SubPossibilitiesOS`, cast to `IPartOfSpeech` |
 | `inflectionClasses` | `InflectionClass[]` | `PartOfSpeech.InflectionClassesOC` — owned directly by this POS, not inherited |
 | `defaultInflectionClass` | guid, optional | `PartOfSpeech.DefaultInflectionClassRA`. `HCLoader` walks this up the POS ownership chain when a stem's MSA doesn't specify one (`GetDefaultInflClass`, HCLoader.cs:2634-2648). |

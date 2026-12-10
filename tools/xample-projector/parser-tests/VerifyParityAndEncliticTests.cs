@@ -13,8 +13,12 @@ namespace XampleProjector
 		{
 			ParityReadsEveryTemplate();
 			ParityMixedTemplateOrder();
+			ParityRequiredSlot();
+			EnvironmentClassAbbreviations();
 			ParityEntryWithTwoAllomorphs();
 			ParityReadsEveryStratum();
+			ParityComparesShapesNormalized();
+			EmptyHeadFeaturesAccepted();
 			EncliticPairsAreDerived();
 			XampleCountFollowsTheLexiconExport();
 		}
@@ -116,6 +120,46 @@ namespace XampleProjector
 				Mismatch(ParityStructure.CheckSlotOrder, Produced("r1", "r2", "r3"), grammar) != null);
 		}
 
+		/// <summary>
+		/// A required slot (optional="false") is a legitimate authored slot: HCLoader copies IMoInflAffixSlot.Optional onto the HC slot
+		/// (HCLoader.cs:1773), so verify compares optionality with the fixture's instead of demanding optional="true".
+		/// </summary>
+		private static void ParityRequiredSlot()
+		{
+			var rules = ParserShapeTests.SlotRule("mrNum", "posN", "", "wa", ParserShapeTests.AnyStem("sA"));
+			var xml = Regex.Replace(ParserShapeTests.Grammar(rules), "<Slot optional=\"true\"", "<Slot optional=\"false\"");
+			var grammar = ParserShapeTests.Accept("parity required slot grammar parses", xml);
+			XDocument Produced(string optional) =>
+				new XDocument(new XElement("HermitCrabInput", new XElement("Language", new XElement("Strata", new XElement("Stratum",
+					new XElement("MorphologicalRuleDefinitions", HcRule("r1", "MRNUM", "+wa")),
+					new XElement("AffixTemplates", new XElement("AffixTemplate", new XElement("Slot", new XAttribute("optional", optional), new XAttribute("morphologicalRules", "r1"), new XElement("Name", "slotNum")))))))));
+			ParserShapeTests.Check("parity required slot: produced required slot accepted", Mismatch(ParityStructure.CheckSlotOrder, Produced("false"), grammar) == null);
+			ParserShapeTests.Check("parity required slot: produced optional slot refused", Mismatch(ParityStructure.CheckSlotOrder, Produced("true"), grammar) != null);
+		}
+
+		/// <summary>
+		/// HCLoader splits an environment on '_' and ends tokens at '#', '[', '(' (HCLoader.cs:2309-2315, 2469-2510), so a class named
+		/// "nc_ei" is authored with Abbreviation "nc-ei"; two classes that collide after that, or a literal segment the string cannot hold,
+		/// are refused rather than authored wrongly.
+		/// </summary>
+		private static void EnvironmentClassAbbreviations()
+		{
+			ParserShapeTests.Check("env abbreviation: '_' and brackets replaced", FieldWorksEnvironmentSyntax.Abbreviation("nc_e[i]#(x)") == "nc-e-i---x-");
+			ParserShapeTests.Check("env abbreviation: plain name unchanged", FieldWorksEnvironmentSyntax.Abbreviation("Vowel 2") == "Vowel 2");
+			var rule = ParserShapeTests.SlotRule("mrPre", "posN", "", "mo", ParserShapeTests.AnyStem("sA"), prefix: true);
+			var twoClasses = "<SegmentNaturalClass id=\"ncC\"><Name>C</Name><Segment segment=\"cK\"/><Segment segment=\"cT\"/></SegmentNaturalClass>";
+			var xml = ParserShapeTests.Grammar(rule);
+			ParserShapeTests.RefuseNaming("env abbreviation: colliding classes refused",
+				xml.Replace(twoClasses, twoClasses + "<SegmentNaturalClass id=\"ncV1\"><Name>v_x</Name><Segment segment=\"cA\"/></SegmentNaturalClass><SegmentNaturalClass id=\"ncV2\"><Name>v-x</Name><Segment segment=\"cO\"/></SegmentNaturalClass>"),
+				"\"ncV1\"", "\"ncV2\"", "v-x");
+			ParserShapeTests.Accept("env abbreviation: an underscore class name is accepted",
+				xml.Replace(twoClasses, twoClasses.Replace("<Name>C</Name>", "<Name>nc_kt</Name>")));
+			var withEnv = ParserShapeTests.SlotRule("mrPre", "posN", "", "mo", ParserShapeTests.AnyStem("sA"), prefix: true,
+				requiredEnvironments: "<RequiredEnvironments><Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment=\"cA\"/></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment></RequiredEnvironments>");
+			ParserShapeTests.RefuseNaming("env abbreviation: literal segment holding '_' refused",
+				ParserShapeTests.Grammar(withEnv).Replace("<Representation>a</Representation>", "<Representation>a_a</Representation>"), "\"cA\"", "environment string");
+		}
+
 		/// <summary>An entry with two allomorphs: the produced entry lists them in the fixture's order (alternate forms, then the lexeme form).</summary>
 		private static void ParityEntryWithTwoAllomorphs()
 		{
@@ -131,6 +175,31 @@ namespace XampleProjector
 				Mismatch(ParityStructure.CheckLexicalEntries, Produced("moki", "kuta"), grammar) == null);
 			ParserShapeTests.Check("parity two allomorphs: swapped order refused",
 				Mismatch(ParityStructure.CheckLexicalEntries, Produced("kuta", "moki"), grammar) != null);
+		}
+
+		/// <summary>LCM decomposes text when it reads a project and composes it when it writes one, so a reopened project's shape can differ from the fixture's in form alone.</summary>
+		private static void ParityComparesShapesNormalized()
+		{
+			var xml = ParserShapeTests.Grammar(ParserShapeTests.SlotRule("mrPlu", "posN", "", "plu", ParserShapeTests.AnyStem("s1")))
+				.Replace("<PhoneticShape>moki</PhoneticShape>", "<PhoneticShape>m\u00f3ki</PhoneticShape>")
+				.Replace("</SegmentDefinitions>", "<SegmentDefinition id=\"cOAcute\"><Representations><Representation>\u00f3</Representation></Representations></SegmentDefinition></SegmentDefinitions>");
+			var grammar = ParserShapeTests.Accept("parity composed-shape grammar parses", xml);
+			XDocument Produced(string shape) =>
+				new XDocument(new XElement("HermitCrabInput", new XElement("Language", new XElement("Strata", new XElement("Stratum",
+					new XElement("LexicalEntries", HcEntry(shape)))))));
+			ParserShapeTests.Check("parity shape: decomposed spelling of a composed fixture shape accepted",
+				Mismatch(ParityStructure.CheckLexicalEntries, Produced("mo\u0301ki"), grammar) == null);
+			ParserShapeTests.Check("parity shape: a different letter is still refused",
+				Mismatch(ParityStructure.CheckLexicalEntries, Produced("moku"), grammar) != null);
+		}
+
+		private static void EmptyHeadFeaturesAccepted()
+		{
+			var xml = ParserShapeTests.Grammar(ParserShapeTests.SlotRule("mrPlu", "posN", "", "plu", ParserShapeTests.AnyStem("s1")));
+			ParserShapeTests.Accept("empty <HeadFeatures /> is accepted", xml.Replace("<Strata>", "<HeadFeatures /><Strata>"));
+			ParserShapeTests.RefuseNaming("a real head feature system is still refused",
+				xml.Replace("<Strata>", "<HeadFeatures><SymbolicFeature id=\"hf\"><Name>agr</Name><Symbols><Symbol id=\"hs\">sg</Symbol></Symbols></SymbolicFeature></HeadFeatures><Strata>"),
+				"HeadFeatures");
 		}
 
 		private static void ParityReadsEveryStratum()

@@ -478,6 +478,7 @@ function Get-TestSourceCrateSpecs {
             'schema_drift.rs'
             'screen_stop.rs'
             'segment.rs'
+            'stems.rs'
             'suggest.rs'
             'transcripts.rs'
             'verdict.rs'

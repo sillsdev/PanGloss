@@ -356,6 +356,46 @@ export type Request =
     }
   | {
       /**
+       * The class to preview the stem in: a `class.id` from an earlier answer (`sig_` and 64 hex digits); with `stem`.
+       */
+      class?: string | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "stems";
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * The stem to preview, as typed; with `class`, and not without it.
+       */
+      stem?: string | null;
+      /**
+       * Total wall clock for the whole request in milliseconds, 1 to 10000; absent is 1000.
+       */
+      timeoutMs?: number | null;
+      /**
+       * The unknown word in NFC, NFD or a mix; not empty, at most 64 characters, no whitespace.
+       */
+      word: string;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
@@ -482,6 +522,9 @@ export type Answer1 =
   | (SuggestAnswer & {
       op: "suggest";
     })
+  | (StemsAnswer & {
+      op: "stems";
+    })
   | (CancelAnswer & {
       op: "cancel";
     })
@@ -507,7 +550,8 @@ export type StopReason =
   | "seed_product_exceeds_budget"
   | "trace_limit"
   | "seed_limit"
-  | "max_suggestions";
+  | "max_suggestions"
+  | "max_choices";
 /**
  * What a natural class lists.
  */
@@ -549,6 +593,17 @@ export type SuggestionKind = "case" | "diacritic" | "edit";
  * Whether the candidate screen backed the search.
  */
 export type ScreenState = "used" | "unavailable" | "refused";
+export type CanonicalFeatureValue =
+  | {
+      symbolic: AuthoredRef[];
+    }
+  | {
+      complex: CanonicalFeature[];
+    };
+/**
+ * What a proposal came to.
+ */
+export type StemsStatus = "choices" | "none" | "accepted" | "unavailable";
 /**
  * What became of a `cancel`.
  */
@@ -587,6 +642,7 @@ export type ErrorCode =
   | "unsupported_form_selection"
   | "unknown_form"
   | "unsupported_schema_version"
+  | "lexicon_unavailable"
   | "internal";
 
 /**
@@ -1322,7 +1378,7 @@ export interface CheckResult {
  */
 export interface SuggestAnswer {
   /**
-   * The most edits the search made: `maxEdits` (default 2), at most 1 without the screen.
+   * The most edits any group's search made (each group's own is `results[].maxEditsApplied`).
    */
   maxEditsApplied: number;
   /**
@@ -1330,9 +1386,9 @@ export interface SuggestAnswer {
    */
   results: SuggestGroup[];
   /**
-   * `used`, or `unavailable` (a build without the screen) or `refused` (the grammar's layers); the last two cap edits at 1.
+   * `used`, or `unavailable` (a build without the screen) or `refused` (the grammar's layers); the last two cap edits at 1. Describes the grammar screen only: absent when no language of the answer is a grammar's, and a client must not read absence as "slow".
    */
-  screen: ScreenState;
+  screen?: ScreenState | null;
   /**
    * The word in NFC.
    */
@@ -1359,16 +1415,24 @@ export interface SuggestGroup {
    */
   limits: string[];
   /**
+   * The most edits this group's search made: for a grammar `maxEdits` (at most 1 without the screen), for a dictionary `maxEdits` capped by the pack manifest's `max_edit_distance`.
+   */
+  maxEditsApplied: number;
+  /**
    * Candidates the screen proved unparsable; 0 on a build without it.
    */
   screenedOut: number;
+  /**
+   * The language's one spelling source. A `dictionary` group is the pack's own suggestions (Spellbook's order, word breaks last) and its `screenedOut` and `verified` are 0.
+   */
+  source: Source;
   status: SuggestStatus;
   /**
    * Why the search stopped early: `deadline`, `cancelled` or `max_suggestions`.
    */
   stopReason?: StopReason | null;
   /**
-   * Cheapest first: case, diacritic, edit; then fewest edits; then generation order.
+   * A grammar's: cheapest first (case, diacritic, edit; then fewest edits; then generation order). A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.
    */
   suggestions: Suggestion[];
   /**
@@ -1389,6 +1453,86 @@ export interface Suggestion {
    * The suggested word, in NFC.
    */
   word: string;
+}
+/**
+ * The answer to `stems`: `status` and `choices`, up to three of them for a proposal and at most one for a preview.
+ */
+export interface StemsAnswer {
+  /**
+   * A proposal: at most 3, best first: fewest morphemes, then the guessing pattern's own class, then the class most entries have. A preview: the one stem and class when the word parses with them, else empty.
+   */
+  choices: StemChoice[];
+  /**
+   * True when the search finished.
+   */
+  complete: boolean;
+  /**
+   * The form of the word that was searched: as written, or its lowercase when the written form is outside the orthography.
+   */
+  form: CaseForm;
+  /**
+   * What cut a parse short or the search list: `capped`, `capture_capped`, `timed_out`, `invalid_shape`, `classes_capped`, `stems_capped`.
+   */
+  limits: string[];
+  status: StemsStatus;
+  /**
+   * Why the search stopped early: `deadline`, `cancelled`, `work_limit`, `memory_limit` or `max_choices`.
+   */
+  stopReason?: StopReason | null;
+  /**
+   * The word in NFC.
+   */
+  word: string;
+}
+/**
+ * One way to store the word: a stem, its class and the parse the word gets with it.
+ */
+export interface StemChoice {
+  /**
+   * The class, as the roots file (`LexiconDocument.signatures`) holds it, so the entry can be written as it is.
+   */
+  class: StemClass;
+  parse: StemParse;
+  /**
+   * The stem, in NFC.
+   */
+  stem: string;
+}
+/**
+ * A class as the roots file holds it, plus what the grammar knows about its part of speech.
+ */
+export interface StemClass {
+  canonicalEncoding: string;
+  entryCount: number;
+  features: CanonicalFeature[];
+  id: string;
+  mpr: AuthoredRef[];
+  pos?: AuthoredRef | null;
+  /**
+   * True when the class's part of speech, or one above it, is GOLD ProperNoun in the project. Absent means unknown or not a proper noun.
+   */
+  properNoun?: boolean | null;
+}
+export interface CanonicalFeature {
+  feature: AuthoredRef;
+  value: CanonicalFeatureValue;
+}
+export interface AuthoredRef {
+  id: string;
+  label: string;
+}
+/**
+ * The parse a stem yields, in surface order.
+ */
+export interface StemParse {
+  /**
+   * The morphemes of the reading: each affix by its morpheme id, the added stem as written.
+   */
+  morphemes: string[];
+  /**
+   * The position of the added stem in `morphemes`; absent when the parser names none.
+   */
+  rootIndex?: number | null;
 }
 /**
  * The answer to `cancel`.

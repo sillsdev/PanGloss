@@ -20,6 +20,7 @@ fn pos(guid: String, children: Vec<PartOfSpeech>, classes: Vec<InflectionClass>)
         inflectable_features: Vec::new(),
         stem_names: Vec::new(),
         affix_slots: Vec::new(),
+        catalog_source_id: None,
         affix_templates: Vec::new(),
     }
 }

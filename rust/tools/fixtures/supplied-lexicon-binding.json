@@ -8,7 +8,7 @@
     "preserve": ["revisions", "morphemeIds", "mapKeys", "allOtherStringsAndNumbers"]
   },
   "fragments": {
-    "signature": {"canonical_encoding":"{\"pos\":\"posN\",\"features\":[{\"id\":\"__pos__\",\"symbolic\":[\"posN\"]}],\"mpr\":[]}","entry_count":1,"features":[{"feature":{"id":"__pos__","label":"partsOfSpeech"},"value":{"symbolic":[{"id":"posN","label":"Noun"}]}}],"id":"$signature","mpr":[],"pos":{"id":"posN","label":"Noun"}},
+    "signature": {"canonicalEncoding":"{\"pos\":\"posN\",\"features\":[{\"id\":\"__pos__\",\"symbolic\":[\"posN\"]}],\"mpr\":[]}","entryCount":1,"features":[{"feature":{"id":"__pos__","label":"partsOfSpeech"},"value":{"symbolic":[{"id":"posN","label":"Noun"}]}}],"id":"$signature","mpr":[],"pos":{"id":"posN","label":"Noun"}},
     "entryBee": {"authority":"supplied","dateCreated":"$date","dateModified":"$date","gloss":"bee","id":"$entry","signatures":["$signature"],"state":"active","stem":"b"},
     "entryUpdated": {"authority":"supplied","dateCreated":"$date","dateModified":"$date","gloss":"letter bee","id":"$entry","signatures":["$signature"],"state":"active","stem":"b"},
     "entryCase": {"authority":"supplied","dateCreated":"$date","dateModified":"$date","gloss":"","id":"$entry","signatures":["$signature"],"state":"active","stem":"B"}
@@ -22,7 +22,7 @@
     "revisionConflict":{"code":"revision_conflict","details":null,"message":"expected revision does not match"},
     "update":{"changed":true,"revision":"rev_3","value":{"$ref":"entryUpdated"}},
     "setAuthority":{"changed":false,"revision":"rev_3","value":{"$ref":"entryUpdated"}},
-    "export":{"entries":[{"$ref":"entryUpdated"}],"glossLanguage":"en","grammarName":"BindingFixture","schemaVersion":1,"signatures":[{"$ref":"signature"}],"sourceGrammarFingerprint":"$grammarFingerprint"},
+    "export":{"entries":[{"$ref":"entryUpdated"}],"glossLanguage":"en","grammarName":"BindingFixture","schemaVersion":2,"signatures":[{"$ref":"signature"}],"sourceGrammarFingerprint":"$grammarFingerprint"},
     "classificationMatrix":{"candidates":[{"$ref":"signature"}],"exhaustive":true,"forms":[],"stem":"b","truncationReason":null},
     "guide":{"remaining":["$signature"],"next":null,"useful":[],"selection":{"exhaustive":true,"signatures":["$signature"]},"answer":{"answered":true},"afterAnswer":["$signature"],"undo":true,"invalidAnswer":{"code":"unknown_form","details":{"formId":"missing"},"message":"unknown diagnostic form"}},
     "analysis":{
@@ -37,7 +37,7 @@
     "afterRestore":[{"$ref":"entryUpdated"}],
     "authoredCase":{
       "add":{"changed":true,"revision":"rev_1","value":{"$ref":"entryCase"}}, "get":{"$ref":"entryCase"}, "list":[{"$ref":"entryCase"}], "search":[{"$ref":"entryCase"}],
-      "export":{"entries":[{"$ref":"entryCase"}],"glossLanguage":null,"grammarName":"BindingFixture","schemaVersion":1,"signatures":[{"$ref":"signature"}],"sourceGrammarFingerprint":"$grammarFingerprint"},
+      "export":{"entries":[{"$ref":"entryCase"}],"glossLanguage":null,"grammarName":"BindingFixture","schemaVersion":2,"signatures":[{"$ref":"signature"}],"sourceGrammarFingerprint":"$grammarFingerprint"},
       "analysis":{"analyses":[["B","[bB]"]],"candidatesGenerated":1,"capped":false,"captureCapped":false,"guessed":false,"invalidShape":false,"revision":"rev_1","status":"accepted","structured":[{"synFs":{"entries":[[0,{"Symbolic":1}]]},"mpr":{"version":1,"ids":[]},"morphOccurrences":[{"allomorphId":4294967295,"morphemeId":4294967295,"order":0}],"guessedString":null,"morphemeRoots":[{"authority":{"kind":"supplied"},"entryId":"$entry","gloss":"","lexicalSpelling":"B","mpr":{"version":1,"ids":[]},"realizationId":"$entry","stratum":0,"synFs":{"entries":[[0,{"Symbolic":1}]]}}],"guessed":false,"morphemeIds":[4294967295],"posId":0,"provenance":{"entryId":"$entry","kind":"supplied"},"rootMorphemeIndex":0,"suppliedRoot":{"authority":{"kind":"supplied"},"entryId":"$entry","gloss":"","lexicalSpelling":"B","mpr":{"version":1,"ids":[]},"realizationId":"$entry","stratum":0,"synFs":{"entries":[[0,{"Symbolic":1}]]}}}],"timedOut":false,"wordMemCapped":false}
     }
   }

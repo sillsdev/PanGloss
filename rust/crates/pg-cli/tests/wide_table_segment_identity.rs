@@ -167,6 +167,7 @@ fn snapshot(scenario: Scenario, featured: bool, extra_letters: usize) -> Snapsho
             name: "Passive suffix".to_string(),
             optional: true,
         }],
+        catalog_source_id: None,
         affix_templates: vec![AffixTemplate {
             guid: "tmpl-verb".to_string(),
             name: "VerbTemplate".to_string(),

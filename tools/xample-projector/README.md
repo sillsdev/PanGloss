@@ -139,7 +139,7 @@ command is meant to run against any grammar `author` can accept, not only the pi
 - loading the HC XML with `SIL.Machine.Morphology.HermitCrab.XmlLanguageLoader.Load` and parsing with
   `new Morpher(new TraceManager(), language)` (the exact construction `conformance/PROTOCOL.md`
   section 8 pins every fixture's `expected.tsv` against -- no `Morpher` property is ever assigned)
-  reproduces, for every `--expect WORD=COUNT` the caller supplies, exactly COUNT analyses of WORD.
+  reproduces, for every `--expect WORD=COUNT` the caller supplies, exactly COUNT analyses of WORD; `--expect WORD=skip` instead expects Machine to refuse the word for a character outside the character table (the suite's SKIPPED).
   **An analysis count is the one thing this command cannot derive from grammar.xml alone** -- only an
   oracle (or, for a fixture this tool owns outright, reasoning about its own designed semantics: see
   the `AllomorphCoOccurrenceRule` probe row below) knows the correct count for a word, so
@@ -483,7 +483,7 @@ in `templateOrders[].slotOrder`/`slotOrderingRule`.
 | Code | Meaning |
 |---|---|
 | 0 | ok |
-| 2 | usage (also `verify-parity` given zero `--expect WORD=COUNT` flags, or one not shaped `WORD=COUNT`) |
+| 2 | usage (also `verify-parity` given zero `--expect WORD=COUNT` flags, or one not shaped `WORD=COUNT` or `WORD=skip`) |
 | 3 | pin mismatch (an assembly/native DLL under the FieldWorks install does not match the pinned file version) |
 | 4 | project open failure (missing file, locked by another application, needs FLEx migration, or the target `author` path already exists) |
 | 5 | projection failure (HCLoader, XmlLanguageWriter, or an XAMPLE transform failed) |

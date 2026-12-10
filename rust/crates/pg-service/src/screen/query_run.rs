@@ -3,7 +3,10 @@
 use web_time::Instant;
 
 use pg_cascade::screen::ScreenReason;
-use pg_cascade::{build_marked_query, MarkSpec, NfaLayer, QueryAnswer, QueryReason, QuerySet};
+use pg_cascade::{
+    build_marked_query, Interrupt, InterruptReason, MarkSpec, NfaLayer, QueryAnswer, QueryReason,
+    QuerySet,
+};
 use pg_foma::cascade_intersect::head_class;
 use pg_foma::cascade_intersect::query::{MemberStatus, QuerySpec, ResolvedQuery};
 use pg_foma::env_witness::WitnessIndex;
@@ -150,6 +153,8 @@ struct Plan {
     env_gate: Option<Value>,
     needs: Vec<bool>,
     was_restricted: bool,
+    /// Passes whose words all ran; a stop leaves the rest unanswered.
+    finished: usize,
     passes: Vec<Pass>,
     answers: Vec<Option<QueryAnswer>>,
     counts: Vec<[u64; 3]>,
@@ -180,13 +185,14 @@ enum Slot {
 pub(super) fn run_queries(
     session: &ScreenSession,
     specs: &[QuerySpec],
-    resolved: Vec<ResolvedQuery>,
+    resolve: impl Fn(&QuerySpec) -> ResolvedQuery,
     words: &[Word],
     reasons: &mut Reasons,
     max_cell_bytes: u64,
-) -> Vec<QueryRun> {
+    interrupt: &Interrupt,
+) -> (Vec<QueryRun>, Option<InterruptReason>) {
     if specs.is_empty() {
-        return Vec::new();
+        return (Vec::new(), None);
     }
     let tokenized: Vec<Option<Tokenized>> = words
         .iter()
@@ -200,8 +206,9 @@ pub(super) fn run_queries(
     let mut cell_bytes: u64 = 0;
     let row_bytes =
         (words.len() as u64).saturating_mul(std::mem::size_of::<(Cell, Option<u32>)>() as u64);
+    let mut stopped: Option<InterruptReason> = None;
     let mut slots: Vec<Slot> = Vec::with_capacity(specs.len());
-    for (spec_index, (spec, query)) in specs.iter().zip(resolved).enumerate() {
+    for (spec_index, spec) in specs.iter().enumerate() {
         let uniform = |query: ResolvedQuery,
                        refusal: Option<&str>,
                        cell: Cell,
@@ -220,6 +227,20 @@ pub(super) fn run_queries(
                 head: None,
             }))
         };
+        // a stopped run answers nothing more: this query and every later one is refused with the stop, never `no`
+        stopped = stopped.or_else(|| interrupt.why());
+        if let Some(reason) = stopped {
+            let code = stop_code(reason);
+            slots.push(uniform(
+                unresolved(),
+                Some(&code),
+                Cell::Undecided,
+                Some(&code),
+                reasons,
+            ));
+            continue;
+        }
+        let query = resolve(spec);
         if let Some(code) = query.code {
             slots.push(uniform(
                 query,
@@ -345,6 +366,7 @@ pub(super) fn run_queries(
             env_gate,
             needs,
             was_restricted: restricted.is_some(),
+            finished: 0,
             answers: vec![None; tokenized.len()],
             counts: vec![[0; 3]; passes.len()],
             refusals: vec![None; passes.len()],
@@ -357,29 +379,75 @@ pub(super) fn run_queries(
         // the restricted stack is built, run over every word and dropped before the next query's (one held at a time)
         if let Some(layers) = restricted {
             let job = (slots.len() - 1, 0);
-            run_set(&layers, session.query_caps, &[job], &mut slots, &tokenized);
+            if let Err(reason) = run_set(
+                &layers,
+                session.query_caps,
+                &[job],
+                &mut slots,
+                &tokenized,
+                interrupt,
+            ) {
+                stopped = Some(reason);
+            }
         }
     }
-    run_plans(session, &mut slots, &tokenized);
-    slots
+    if stopped.is_none() {
+        if let Err(reason) = run_plans(session, &mut slots, &tokenized, interrupt) {
+            stopped = Some(reason);
+        }
+    }
+    let runs = slots
         .into_iter()
         .map(|slot| match slot {
             Slot::Done(run) => *run,
             Slot::Screen(plan) => {
                 let spec = &specs[plan.spec_index];
-                finish(*plan, spec, &tokenized, reasons)
+                match stopped {
+                    Some(reason) if plan.finished < plan.passes.len() => {
+                        refused_by_stop(spec, plan.query, reason, reasons)
+                    }
+                    _ => finish(*plan, spec, &tokenized, reasons),
+                }
             }
         })
-        .collect()
+        .collect();
+    (runs, stopped)
+}
+
+/// A query a stop ended before it answered: refused with the stop, undecided for every row.
+fn refused_by_stop(
+    spec: &QuerySpec,
+    query: ResolvedQuery,
+    reason: InterruptReason,
+    reasons: &mut Reasons,
+) -> QueryRun {
+    let code = stop_code(reason);
+    QueryRun {
+        name: spec.name.clone(),
+        resolved: query,
+        refusal: Some(code.clone()),
+        cells: Cells::All(Cell::Undecided, Some(reasons.id(&code))),
+        build_seconds: 0.0,
+        run_seconds: 0.0,
+        carriers: 0,
+        stats: None,
+        env_gate: None,
+        head: None,
+    }
 }
 
 /// A job: one pass of one plan.
 type Job = (usize, usize);
 
 /// Runs the full-stack passes of every plan in sets (restricted passes already ran, one stack at a time).
-fn run_plans(session: &ScreenSession, slots: &mut [Slot], tokenized: &[Option<Tokenized>]) {
+fn run_plans(
+    session: &ScreenSession,
+    slots: &mut [Slot],
+    tokenized: &[Option<Tokenized>],
+    interrupt: &Interrupt,
+) -> Result<(), InterruptReason> {
     if !slots.iter().any(|slot| matches!(slot, Slot::Screen(_))) {
-        return;
+        return Ok(());
     }
     let analyzer = session
         .analyzer
@@ -406,7 +474,7 @@ fn run_plans(session: &ScreenSession, slots: &mut [Slot], tokenized: &[Option<To
         let member = match &slots[job.0] {
             Slot::Screen(plan) => {
                 let mark = plan.mark(plan.passes[job.1]);
-                build_marked_query(&analyzer.layers, mark, caps)
+                build_marked_query(&analyzer.layers, mark, caps, interrupt)?
             }
             Slot::Done(_) => unreachable!("a job belongs to a plan"),
         };
@@ -418,7 +486,14 @@ fn run_plans(session: &ScreenSession, slots: &mut [Slot], tokenized: &[Option<To
             let started = Instant::now();
             let set = QuerySet::new(&analyzer.layers, caps, std::mem::take(&mut members));
             build += started.elapsed().as_secs_f64();
-            run_members(set, &std::mem::take(&mut jobs), build, slots, tokenized);
+            run_members(
+                set,
+                &std::mem::take(&mut jobs),
+                build,
+                slots,
+                tokenized,
+                interrupt,
+            )?;
             (bytes, build) = (0, 0.0);
         }
     }
@@ -426,8 +501,9 @@ fn run_plans(session: &ScreenSession, slots: &mut [Slot], tokenized: &[Option<To
         let started = Instant::now();
         let set = QuerySet::new(&analyzer.layers, caps, members);
         build += started.elapsed().as_secs_f64();
-        run_members(set, &jobs, build, slots, tokenized);
+        run_members(set, &jobs, build, slots, tokenized, interrupt)?;
     }
+    Ok(())
 }
 
 /// Builds and runs a set over `layers` for `jobs`.
@@ -437,18 +513,21 @@ fn run_set(
     jobs: &[Job],
     slots: &mut [Slot],
     tokenized: &[Option<Tokenized>],
-) {
+    interrupt: &Interrupt,
+) -> Result<(), InterruptReason> {
     let started = Instant::now();
     let members = jobs
         .iter()
         .map(|&(si, pi)| match &slots[si] {
-            Slot::Screen(plan) => build_marked_query(layers, plan.mark(plan.passes[pi]), caps),
+            Slot::Screen(plan) => {
+                build_marked_query(layers, plan.mark(plan.passes[pi]), caps, interrupt)
+            }
             Slot::Done(_) => unreachable!("a job belongs to a plan"),
         })
-        .collect();
+        .collect::<Result<Vec<_>, _>>()?;
     let set = QuerySet::new(layers, caps, members);
     let build = started.elapsed().as_secs_f64();
-    run_members(set, jobs, build, slots, tokenized);
+    run_members(set, jobs, build, slots, tokenized, interrupt)
 }
 
 /// Runs the words over `set`, whose queries are `jobs` in order, and records each query's answers and counters.
@@ -458,10 +537,16 @@ fn run_members(
     build: f64,
     slots: &mut [Slot],
     tokenized: &[Option<Tokenized>],
-) {
+    interrupt: &Interrupt,
+) -> Result<(), InterruptReason> {
     let mut run_seconds = 0.0;
     let mut wanted = vec![false; jobs.len()];
     for (i, t) in tokenized.iter().enumerate() {
+        if i % WORDS_PER_POLL == 0 {
+            if let Some(reason) = interrupt.why() {
+                return Err(reason);
+            }
+        }
         let Some(Tokenized::Tokens(tokens)) = t else {
             continue;
         };
@@ -508,7 +593,9 @@ fn run_members(
         plan.stats.2 += stats.table_bytes;
         plan.run_seconds += run_seconds * share;
         plan.build_seconds += build * share;
+        plan.finished += 1;
     }
+    Ok(())
 }
 
 /// The cells and summary of a screened query.
@@ -559,4 +646,51 @@ fn finish(
         env_gate: plan.env_gate,
         head: head_json,
     }
+}
+
+/// Words a query answers between two asks of the interrupt.
+const WORDS_PER_POLL: usize = 256;
+
+/// The refusal code of a query a stop ended before it answered: `stopped.deadline` or `stopped.cancelled`.
+fn stop_code(reason: InterruptReason) -> String {
+    format!("stopped.{}", crate::StopReason::from(reason).code())
+}
+
+/// What a query that was not resolved reports: refused, with no members.
+fn unresolved() -> ResolvedQuery {
+    ResolvedQuery {
+        mark: MarkSpec::default(),
+        status: MemberStatus::Refused,
+        code: None,
+        members: Vec::new(),
+        expands: Default::default(),
+        undecided: None,
+        env_gate: None,
+        env_gate_wide: None,
+        head: None,
+    }
+}
+
+/// The queries of a run that stopped before any was answered: each refused with the stop, undecided for every row.
+pub(super) fn stopped_runs(
+    specs: &[QuerySpec],
+    reason: InterruptReason,
+    reasons: &mut Reasons,
+) -> Vec<QueryRun> {
+    let code = stop_code(reason);
+    specs
+        .iter()
+        .map(|spec| QueryRun {
+            name: spec.name.clone(),
+            resolved: unresolved(),
+            refusal: Some(code.clone()),
+            cells: Cells::All(Cell::Undecided, Some(reasons.id(&code))),
+            build_seconds: 0.0,
+            run_seconds: 0.0,
+            carriers: 0,
+            stats: None,
+            env_gate: None,
+            head: None,
+        })
+        .collect()
 }

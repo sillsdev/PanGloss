@@ -200,6 +200,10 @@ fn extract_pos(ctx: &mut Ctx, guid: &str, owner: &Record, field: &str) -> Option
     ctx.selected(key.clone());
     let name = ctx.best_analysis(&rec.node.ws_forms("Name"));
     let abbreviation = ctx.best_analysis(&rec.node.ws_forms("Abbreviation"));
+    let catalog_source_id = rec
+        .node
+        .uni_text("CatalogSourceId")
+        .filter(|id| !id.is_empty());
     let children = rec
         .node
         .objsur_list("SubPossibilities")
@@ -237,6 +241,7 @@ fn extract_pos(ctx: &mut Ctx, guid: &str, owner: &Record, field: &str) -> Option
         guid: guid.to_string(),
         name,
         abbreviation,
+        catalog_source_id,
         children,
         inflection_classes,
         default_inflection_class,

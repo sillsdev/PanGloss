@@ -952,12 +952,7 @@ fn build_syn_features(lang: &Node) -> Result<SynFeatureSystem, GrammarError> {
         }
     }
 
-    Ok(SynFeatureSystem {
-        features,
-        pos,
-        head,
-        foot,
-    })
+    Ok(SynFeatureSystem::new(features, pos, head, foot))
 }
 
 /// Port of `XmlLanguageLoader.LoadFeature` for the syntactic domain.

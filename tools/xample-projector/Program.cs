@@ -123,7 +123,7 @@ namespace XampleProjector
 			Console.WriteLine("  author --grammar <grammar.xml> --out-dir <dir> --name <ProjectName>");
 			Console.WriteLine("         [--vernacular-ws <icu>] [--xample-max-prefixes N] [--xample-max-analyses N]");
 			Console.WriteLine("  verify-parity --grammar <grammar.xml> --hc-xml <projected.hc.xml> --guid-map <author-response.json>");
-			Console.WriteLine("                --expect WORD=COUNT [--expect WORD=COUNT ...] (at least one required)");
+			Console.WriteLine("                --expect WORD=COUNT|skip [--expect ...] (at least one required; skip = the word has a character outside the table)");
 			Console.WriteLine("  mutate --project <path-to-.fwdata> --request <request.json> --out-dir <dir>");
 			Console.WriteLine("  parse --project <path-to-.fwdata> --project-dir <dir with <db>adctl.txt/gram.txt/lex.txt>");
 			Console.WriteLine("        --database <name> --words <file, one per line> --out <response.json>");

@@ -5,7 +5,7 @@ use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use pg_service::screen::{ScreenRun, Word};
 use pg_service::{GrammarSource, LoadReport, Session};
@@ -131,8 +131,13 @@ fn check_paths(
 }
 
 pub(crate) fn run_screen(args: &[String]) -> Result<(), String> {
+    pg_worker_containment::stop_signal::install();
     let mut error_path = None;
-    let result = screen_inner(args, &mut error_path);
+    let result = screen_inner(
+        args,
+        &mut error_path,
+        pg_worker_containment::stop_signal::requested,
+    );
     if let (Err(text), Some(path)) = (&result, &error_path) {
         let document = cli_error::CliError::from_text(text).document("screen");
         let _ = fs::write(path, format!("{document}\n"));
@@ -141,7 +146,11 @@ pub(crate) fn run_screen(args: &[String]) -> Result<(), String> {
 }
 
 /// `error_path` is set once the output paths are known safe to write; a failure after that point leaves a `pangloss.error` document there instead of a summary.
-fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), String> {
+fn screen_inner(
+    args: &[String],
+    error_path: &mut Option<String>,
+    stop_requested: fn() -> bool,
+) -> Result<(), String> {
     let cli = crate::cli_args::parse("screen", args)?;
     let grammar_path = cli.positionals()[0].as_str();
     let wordlist_path = cli.positionals()[1].as_str();
@@ -168,6 +177,24 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
         },
         None => std::thread::available_parallelism().map_or(1, |n| n.get().min(DEFAULT_THREAD_CAP)),
     };
+
+    let started = Instant::now();
+    let deadline = match cli.value("--deadline-ms") {
+        Some(text) => match text.parse::<u64>() {
+            Ok(0) | Err(_) => return Err(usage("--deadline-ms must be a whole number >= 1")),
+            Ok(ms) => Some(started + Duration::from_millis(ms)),
+        },
+        None => None,
+    };
+    let interrupt = pg_cascade::Interrupt::from_poll(move || {
+        if stop_requested() {
+            Some(pg_cascade::InterruptReason::Cancelled)
+        } else if deadline.is_some_and(|at| Instant::now() >= at) {
+            Some(pg_cascade::InterruptReason::Deadline)
+        } else {
+            None
+        }
+    });
 
     let specs = match cli.value("--query") {
         Some(path) => {
@@ -207,40 +234,67 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
     let load_seconds = load_started.elapsed().as_secs_f64();
 
     let build_started = Instant::now();
-    let screen = session
-        .screen(&pg_cascade::Interrupt::never())
-        .map_err(|reason| {
-            cli_error::typed(
-                "internal",
-                format!("the screen build stopped ({reason:?}) with no interrupt"),
-            )
-        })?;
+    // a stop asked for during the load, the word-list read or the query file is acted on here, before any build work
+    let built = match interrupt.why() {
+        Some(reason) => Err(reason),
+        None => session.screen(&interrupt),
+    };
     let build_seconds = build_started.elapsed().as_secs_f64();
-    let (build_bytes, build_steps) = screen.build_limits();
-    let caps = screen.caps();
-
-    let run_started = Instant::now();
     let sink: Box<dyn Write> = match out_path {
         Some(path) => Box::new(create(path, "write")?),
         None => Box::new(io::stdout().lock()),
     };
     let mut rows = BufWriter::with_capacity(1 << 16, sink);
-    let run: ScreenRun = screen.run(
-        &input.entries,
-        &specs,
-        threads,
-        None,
-        |_| false,
-        |row| {
-            serde_json::to_writer(&mut rows, &row).map_err(|e| e.to_string())?;
-            rows.write_all(b"\n")
-                .map_err(|e| cli_error::typed("output_unwritable", format!("write rows: {e}")))
-        },
-    )?;
+    let run_started = Instant::now();
+    let mut build_stop = None;
+    let (screen_session, run) = match built {
+        Ok(screen) => {
+            let run: ScreenRun = screen.run_until(
+                &input.entries,
+                &specs,
+                threads,
+                None,
+                &interrupt,
+                |_| interrupt.why().is_some(),
+                |row| {
+                    serde_json::to_writer(&mut rows, &row).map_err(|e| e.to_string())?;
+                    rows.write_all(b"\n").map_err(|e| {
+                        cli_error::typed("output_unwritable", format!("write rows: {e}"))
+                    })
+                },
+            )?;
+            (Some(screen), Some(run))
+        }
+        Err(reason) => {
+            build_stop = Some(pg_service::StopReason::from(reason));
+            let stopped = ScreenRun::stopped_in_build(&specs, &input.entries, reason);
+            (None, Some(stopped))
+        }
+    };
     rows.flush()
         .map_err(|e| cli_error::typed("output_unwritable", format!("write rows: {e}")))?;
     drop(rows);
     let run_seconds = run_started.elapsed().as_secs_f64();
+    // a stop never reads as `no`: the build says `stopped`, or the words after the last row were not screened
+    let stop_reason = build_stop.or_else(|| {
+        let ran_out = run.as_ref().is_some_and(|run| run.stopped);
+        ran_out
+            .then(|| interrupt.why().map(pg_service::StopReason::from))
+            .flatten()
+    });
+    let run = run.expect("a run, or the stopped build's");
+    let (build_bytes, build_steps) = screen_session.map_or_else(
+        || pg_cascade::BuildMeter::default_limits().limits(),
+        |screen| screen.build_limits(),
+    );
+    let caps = screen_session.map_or_else(pg_cascade::screen::ScreenCaps::default, |s| s.caps());
+    let build_json = match (screen_session, stop_reason) {
+        (Some(screen), _) => screen.build_json(),
+        (None, reason) => json!({
+            "status": "stopped",
+            "reason": reason.map_or("cancelled", |r| r.code()),
+        }),
+    };
 
     let tally = &run.tally;
     let by_code = |map: &std::collections::BTreeMap<String, (u64, u64)>, tokens: bool| {
@@ -264,7 +318,7 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
                 "maxSteps": caps.max_steps,
             },
         },
-        "build": screen.build_json(),
+        "build": build_json,
         "grammarWarnings": {
             "count": warnings.len(),
             "listed": warnings.iter().take(MAX_LISTED_WARNINGS).collect::<Vec<_>>(),
@@ -277,6 +331,7 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
             "rows": input.entries.len(),
             "distinct": run.distinct,
             "blankLinesSkipped": input.blank_lines,
+            "done": run.tally.rows.iter().sum::<u64>(),
         },
         "counts": counts(&tally.rows),
         "tokenCounts": {
@@ -297,6 +352,9 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
             "steps": s.steps,
         })),
     });
+    if let (Some(reason), Some(object)) = (stop_reason, body.as_object_mut()) {
+        object.insert("stopReason".to_string(), json!(reason.code()));
+    }
     if let (Some(queries), Some(object)) = (run.queries, body.as_object_mut()) {
         object.insert("queries".to_string(), queries);
         object.insert("queriesRefused".to_string(), json!(run.queries_refused));
@@ -349,5 +407,70 @@ mod tests {
             guess_roots_json(Some(true), false),
             json!({"effective": true, "source": "flag"})
         );
+    }
+
+    const GRAMMAR: &str =
+        include_str!("../../pg-service/tests/data/screen-guess-roots-grammar.xml");
+
+    /// Runs the command with the stop signal already set, so the stop lands at the same phase every time.
+    fn stopped_before_the_build(extra: &[&str]) -> (Value, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
+        fs::write(path("g.xml"), GRAMMAR).unwrap();
+        fs::write(path("w.tsv"), "kat\t2\ntak\n").unwrap();
+        fs::write(
+            path("q.json"),
+            r#"{"schema":"pangloss.screen-queries","schemaVersion":1,"queries":[{"name":"q","objects":[{"kind":"root","id":"le1"}]}]}"#,
+        )
+        .unwrap();
+        let mut args: Vec<String> = vec![
+            "screen".into(),
+            path("g.xml"),
+            path("w.tsv"),
+            "--out".into(),
+            path("rows.jsonl"),
+            "--summary-out".into(),
+            path("summary.json"),
+        ];
+        args.extend(extra.iter().map(|a| a.replace("{q}", &path("q.json"))));
+        let mut error_path = None;
+        screen_inner(&args[1..], &mut error_path, || true).unwrap();
+        let rows = fs::read_to_string(path("rows.jsonl")).unwrap();
+        let summary =
+            serde_json::from_str(&fs::read_to_string(path("summary.json")).unwrap()).unwrap();
+        (summary, rows)
+    }
+
+    #[test]
+    fn a_stop_already_asked_for_ends_the_command_at_the_build_with_both_files_and_no_rows() {
+        let (summary, rows) = stopped_before_the_build(&[]);
+        assert_eq!(rows, "");
+        assert_eq!(summary["build"]["status"], "stopped");
+        assert_eq!(summary["build"]["reason"], "cancelled");
+        assert_eq!(summary["stopReason"], "cancelled");
+        assert_eq!(summary["wordforms"]["rows"], 2);
+        assert_eq!(summary["wordforms"]["done"], 0);
+        assert_eq!(summary["counts"]["no"], 0);
+    }
+
+    #[test]
+    fn a_stop_already_asked_for_refuses_the_queries_as_stopped() {
+        let (summary, rows) = stopped_before_the_build(&["--query", "{q}"]);
+        assert_eq!(rows, "");
+        assert_eq!(summary["stopReason"], "cancelled");
+        let q = &summary["queries"]["q"];
+        assert_eq!(q["status"], "refused");
+        assert_eq!(q["code"], "stopped.cancelled");
+        assert_eq!(q["counts"]["no"], 0);
+        assert_eq!(summary["wholeCorpus"], true);
+    }
+
+    #[test]
+    fn a_stop_already_asked_for_wins_over_a_guess_roots_refusal_and_a_deadline() {
+        let (summary, rows) =
+            stopped_before_the_build(&["--guess=true", "--deadline-ms", "600000"]);
+        assert_eq!(rows, "");
+        assert_eq!(summary["build"]["status"], "stopped");
+        assert_eq!(summary["stopReason"], "cancelled");
     }
 }

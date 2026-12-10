@@ -465,6 +465,10 @@
             {
               "flags": [
                 {
+                  "name": "--dictionary",
+                  "takes_value": true
+                },
+                {
                   "name": "--word-mem-cap-mib",
                   "takes_value": true
                 },
@@ -1181,6 +1185,48 @@
               "schemaVersion": 4
             },
             "serveOps": {
+              "check": {
+                "casePolicies": [
+                  "written-then-lower",
+                  "exact"
+                ],
+                "check": [
+                  "word",
+                  "runs",
+                  "languages",
+                  "detectedLanguage"
+                ],
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "limits": {
+                  "checks": 65536
+                },
+                "readOnly": true,
+                "request": [
+                  "checks",
+                  "languages",
+                  "casePolicy"
+                ],
+                "sources": [
+                  "grammar",
+                  "dictionary"
+                ],
+                "statuses": [
+                  "accepted",
+                  "misspelled",
+                  "unknown-language",
+                  "mixed",
+                  "incomplete",
+                  "skipped"
+                ],
+                "stopReasons": [
+                  "cancelled"
+                ],
+                "suggestions": "none; a check never asks the parser to guess and carries no suggestions",
+                "version": 1
+              },
               "effects": {
                 "allomorphFields": [
                   "allomorphId",
@@ -1268,7 +1314,8 @@
                   "edges",
                   "rootsPerEnvironment",
                   "maxWork",
-                  "wordTimeoutMs"
+                  "wordTimeoutMs",
+                  "maxMemMib"
                 ],
                 "resultFields": [
                   "complete",
@@ -1282,7 +1329,8 @@
                 "ruleText": "lhs, environment (left _ right) and rhs are pattern text in the syntax serve match reads, printed exactly or null with an unprintable entry; matchPattern is lhs / environment, to hand match with boundaryMarker when set. A subrule is one rhs alternative; nonLocal is null for a rule that is not compiled",
                 "stopReasons": [
                   "work_limit",
-                  "deadline"
+                  "deadline",
+                  "cancelled"
                 ],
                 "unprintableParts": [
                   "lhs",
@@ -1399,6 +1447,7 @@
                 "requestFields": {
                   "attestedWords": "array of strings; each surface then carries attested, true when its NFD form is in the list",
                   "attestedWordsFile": "path to a word list, one word per line; as attestedWords. At most one of the two",
+                  "maxMemMib": "integer >= 1; most retained memory for this request, at most the server's --word-mem-cap-mib",
                   "maxSeeds": "integer >= 1",
                   "maxTraceSteps": "integer >= 1; counts retained trace nodes across every seed",
                   "maxWork": "integer >= 1; lowers the generation cap for this request",
@@ -1457,7 +1506,9 @@
                   "work_limit",
                   "deadline",
                   "trace_limit",
-                  "seed_limit"
+                  "seed_limit",
+                  "memory_limit",
+                  "cancelled"
                 ],
                 "surfaceFields": [
                   "surface",
@@ -1503,11 +1554,13 @@
                 "readOnly": true,
                 "request": [
                   "maxWork",
-                  "wordTimeoutMs"
+                  "wordTimeoutMs",
+                  "maxMemMib"
                 ],
                 "stopReasons": [
                   "work_limit",
-                  "deadline"
+                  "deadline",
+                  "cancelled"
                 ],
                 "version": 1,
                 "work": "one unit per class and per feature value listed"
@@ -1566,7 +1619,8 @@
                   "maxMatchesPerWord",
                   "maxWork",
                   "wordTimeoutMs",
-                  "segmentTest"
+                  "segmentTest",
+                  "maxMemMib"
                 ],
                 "segmentTests": [
                   "engine",
@@ -1581,7 +1635,9 @@
                   "match_cap",
                   "total_match_cap",
                   "work_limit",
-                  "deadline"
+                  "deadline",
+                  "memory_limit",
+                  "cancelled"
                 ],
                 "version": 1,
                 "wordReasons": [
@@ -1611,6 +1667,149 @@
                 ],
                 "ruleCosts": "true or a positive integer N (true is 8): the response gains a top-level ruleCosts object listing the N objects that reserved the most work steps for this word, with the unattributed remainder; it works on a word the parser stops on. It runs the parse with a stats collector, which does not change workSteps; with traceDetails false and no ruleTrace the parse stays untraced",
                 "ruleTrace": "with traceDetails false, the JSON rule-trace tree is appended to result only when ruleTrace is true; it is neither built nor sent otherwise. traceDetails true ignores ruleTrace"
+              },
+              "segment": {
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "joiners": [
+                  "U+0027",
+                  "U+2019",
+                  "U+200D",
+                  "U+200C"
+                ],
+                "limits": {
+                  "chars": 4096,
+                  "spans": 65536,
+                  "textBytes": 1048576
+                },
+                "modes": [
+                  "isWordForming",
+                  "joinsWords",
+                  "words"
+                ],
+                "profile": "the project's writing system, never the request: the default vernacular writing system's LDML exemplar characters plus the Unicode letters, marks and numbers; any other writing system gets the Unicode set alone",
+                "readOnly": true,
+                "request": [
+                  "mode",
+                  "lang",
+                  "chars",
+                  "text",
+                  "spans",
+                  "offsetMap"
+                ],
+                "stopReasons": [
+                  "work_limit",
+                  "deadline",
+                  "cancelled"
+                ],
+                "units": "UTF-16 code units, half-open; spans and offsetMap indexes are into the decoded text, answers are raw when offsetMap is sent",
+                "version": 1
+              },
+              "stems": {
+                "choice": {
+                  "class": [
+                    "id",
+                    "pos",
+                    "features",
+                    "mpr",
+                    "canonicalEncoding",
+                    "entryCount",
+                    "properNoun"
+                  ],
+                  "fields": [
+                    "stem",
+                    "class",
+                    "parse"
+                  ],
+                  "parse": [
+                    "morphemes",
+                    "rootIndex"
+                  ]
+                },
+                "defaults": {
+                  "timeoutMs": 1000
+                },
+                "errors": [
+                  "bad_request",
+                  "lexicon_unavailable",
+                  "internal"
+                ],
+                "limits": {
+                  "choices": 3,
+                  "classesPerStem": 64,
+                  "stemsTried": 8,
+                  "timeoutMs": 10000,
+                  "wordChars": 64
+                },
+                "readOnly": true,
+                "request": [
+                  "word",
+                  "stem",
+                  "class",
+                  "timeoutMs"
+                ],
+                "serveOnly": true,
+                "statuses": [
+                  "choices",
+                  "none",
+                  "accepted",
+                  "unavailable"
+                ],
+                "stopReasons": [
+                  "deadline",
+                  "cancelled",
+                  "work_limit",
+                  "memory_limit",
+                  "max_choices"
+                ],
+                "version": 1
+              },
+              "suggest": {
+                "defaults": {
+                  "maxEdits": 2,
+                  "maxSuggestions": 10,
+                  "timeoutMs": 1000
+                },
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "kinds": [
+                  "case",
+                  "diacritic",
+                  "edit"
+                ],
+                "limits": {
+                  "diacriticVariants": 512,
+                  "maxEdits": 2,
+                  "maxEditsWithoutScreen": 1,
+                  "maxSuggestions": 50,
+                  "timeoutMs": 10000,
+                  "wordChars": 64
+                },
+                "readOnly": true,
+                "request": [
+                  "word",
+                  "languages",
+                  "maxSuggestions",
+                  "maxEdits",
+                  "timeoutMs"
+                ],
+                "screenPrefilter": false,
+                "statuses": [
+                  "suggestions",
+                  "none",
+                  "accepted",
+                  "unknown-language"
+                ],
+                "stopReasons": [
+                  "deadline",
+                  "cancelled",
+                  "max_suggestions"
+                ],
+                "version": 1
               }
             },
             "whyNot": {

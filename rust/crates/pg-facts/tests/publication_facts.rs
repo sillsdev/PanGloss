@@ -106,11 +106,11 @@ fn unsupported_context_and_snapshot_versions_publish_nothing() {
         Err(FactsError::UnsupportedContextVersion(2))
     ));
     let mut snapshot_v2: serde_json::Value = serde_json::from_slice(&source).unwrap();
-    snapshot_v2["schemaVersion"] = serde_json::json!(4);
+    snapshot_v2["schemaVersion"] = serde_json::json!(5);
     let snapshot_v2 = serde_json::to_vec(&snapshot_v2).unwrap();
     assert!(matches!(
         build(&output, &snapshot_v2, context()),
-        Err(FactsError::UnsupportedSnapshotVersion(4))
+        Err(FactsError::UnsupportedSnapshotVersion(5))
     ));
     assert!(!output.exists());
 }

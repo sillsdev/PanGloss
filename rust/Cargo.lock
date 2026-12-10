@@ -1107,6 +1107,7 @@ dependencies = [
  "pg-featstruct",
  "pg-grammar",
  "pg-parse",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",
