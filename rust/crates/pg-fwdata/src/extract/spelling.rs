@@ -35,14 +35,34 @@ pub(crate) fn extract(
     marked
 }
 
+/// The crate's own fixture project with four wordforms added: correct, incorrect, undecided, incorrect.
+#[cfg(test)]
+fn project_with_wordforms() -> String {
+    let base = include_str!("../../tests/data/fixture.fwdata");
+    let wordform = |n: u32, form: &str, status: u8| {
+        format!(
+            "<rt class=\"WfiWordform\" guid=\"00000000-0000-0000-0000-00000000080{n}\">\n<Checksum val=\"0\" />\n<Form>\n<AUni ws=\"fx\">{form}</AUni>\n</Form>\n<SpellingStatus val=\"{status}\" />\n</rt>\n"
+        )
+    };
+    let extra = [
+        wordform(1, "e\u{301}de\u{301}", 2),
+        wordform(2, "tad\u{e9}", 1),
+        wordform(3, "d\u{e9}", 0),
+        wordform(4, "qq", 1),
+    ]
+    .concat();
+    base.replace("</languageproject>", &format!("{extra}</languageproject>"))
+}
+
 #[cfg(test)]
 mod tests {
     use crate::SpellingStatus::{Correct, Incorrect};
 
     #[test]
     fn a_project_with_both_statuses_lists_the_decided_wordforms_only() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../pg-service/tests/data/check-spelling.fwdata");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.fwdata");
+        std::fs::write(&path, super::project_with_wordforms()).unwrap();
         for lean in [false, true] {
             let (_, report) = if lean {
                 crate::import_file_lean(&path)
@@ -61,8 +81,7 @@ mod tests {
                 [
                     ("e\u{301}de\u{301}", Correct),
                     ("qq", Incorrect),
-                    ("tad\u{e9}", Incorrect),
-                    ("t\u{e9}", Incorrect)
+                    ("tad\u{e9}", Incorrect)
                 ],
                 "lean={lean}"
             );
@@ -74,9 +93,7 @@ mod tests {
 mod identity_tests {
     #[test]
     fn spelling_status_is_no_part_of_the_snapshot_or_the_grammar_hash() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../pg-service/tests/data/check-spelling.fwdata");
-        let text = std::fs::read_to_string(&path).unwrap();
+        let text = super::project_with_wordforms();
         let stripped: String = text
             .lines()
             .filter(|line| !line.contains("<SpellingStatus"))

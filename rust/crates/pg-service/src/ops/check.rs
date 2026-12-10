@@ -565,4 +565,29 @@ mod tests {
             &super::REQUEST_FIELDS,
         );
     }
+
+    #[test]
+    fn describe_declares_exactly_the_forms_a_result_can_carry() {
+        // The match is exhaustive: a new `CaseForm` fails to compile until it is listed here and declared.
+        let emitted: Vec<String> = [super::CaseForm::Written, super::CaseForm::Lowercase]
+            .into_iter()
+            .map(|form| {
+                match form {
+                    super::CaseForm::Written | super::CaseForm::Lowercase => {}
+                }
+                serde_json::to_value(form)
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        let declared: Vec<String> = super::describe()["forms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(declared, emitted);
+    }
 }

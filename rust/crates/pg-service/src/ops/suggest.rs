@@ -362,7 +362,11 @@ impl Search<'_> {
         }
         // A wordform a person marked incorrect is never a correction.
         let nfd: String = candidate.word.nfd().collect();
-        if self.session.spelling_overlay().mark_of(&nfd) == Some(SpellingMark::Rejected) {
+        if let Some((SpellingMark::Rejected, _)) = super::check::spelling_mark(
+            self.session,
+            &nfd,
+            super::check::CasePolicy::WrittenThenLower,
+        ) {
             return Some(false);
         }
         let bounds = self.bounds.within(self.remaining());
