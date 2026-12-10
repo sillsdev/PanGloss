@@ -22,3 +22,4 @@ One line per regeneration: the reason, then the digest of the fixtures it produc
 - describe pin catches up with main (lexicon serve op, #1112); describe pinned exactly (#1119) (fixtures sha256 1e971b9b28fceda5a75f2ee7031d91cc5f8a478fba1751eb2682abf916fb6424)
 - lexicon answer carries grammarFingerprint (changes/unreleased/1127-lexicon-grammar-fingerprint.md, #1127) (fixtures sha256 a44f6e0d3783050a8c0c37d86f45f5866b9183ca044bec3b89ba77f2c6b1db86)
 - stems batch limits in the describe pin (changes/unreleased/1080-stems-op.md, #1084) (fixtures sha256 fd09be0722c9edc9098c502ddb26a154673bf2a50f8ffedcb8c8352f7abf5f7e)
+- describe sources fieldworks and check forms (changes/unreleased/1057-check-overlay.md, #1057) (fixtures sha256 1cf383559d5d964bddd944c874bb7d1e2855844fe67e49266122d834fb6a2881)
