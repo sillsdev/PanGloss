@@ -1322,7 +1322,7 @@ export interface CheckResult {
  */
 export interface SuggestAnswer {
   /**
-   * The most edits the search made: `maxEdits` (default 2), at most 1 without the screen.
+   * The most edits any group's search made (each group's own is `results[].maxEditsApplied`).
    */
   maxEditsApplied: number;
   /**
@@ -1330,9 +1330,9 @@ export interface SuggestAnswer {
    */
   results: SuggestGroup[];
   /**
-   * `used`, or `unavailable` (a build without the screen) or `refused` (the grammar's layers); the last two cap edits at 1.
+   * `used`, or `unavailable` (a build without the screen) or `refused` (the grammar's layers); the last two cap edits at 1. Describes the grammar screen only: absent when no language of the answer is a grammar's, and a client must not read absence as "slow".
    */
-  screen: ScreenState;
+  screen?: ScreenState | null;
   /**
    * The word in NFC.
    */
@@ -1359,16 +1359,24 @@ export interface SuggestGroup {
    */
   limits: string[];
   /**
+   * The most edits this group's search made: for a grammar `maxEdits` (at most 1 without the screen), for a dictionary `maxEdits` capped by the pack manifest's `max_edit_distance`.
+   */
+  maxEditsApplied: number;
+  /**
    * Candidates the screen proved unparsable; 0 on a build without it.
    */
   screenedOut: number;
+  /**
+   * The language's one spelling source. A `dictionary` group is the pack's own suggestions (Spellbook's order, word breaks last) and its `screenedOut` and `verified` are 0.
+   */
+  source: Source;
   status: SuggestStatus;
   /**
    * Why the search stopped early: `deadline`, `cancelled` or `max_suggestions`.
    */
   stopReason?: StopReason | null;
   /**
-   * Cheapest first: case, diacritic, edit; then fewest edits; then generation order.
+   * A grammar's: cheapest first (case, diacritic, edit; then fewest edits; then generation order). A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.
    */
   suggestions: Suggestion[];
   /**

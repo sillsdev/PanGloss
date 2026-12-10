@@ -83,6 +83,11 @@ impl DictionaryPack {
         self
     }
 
+    /// The most edits a suggestion may be from the word, from the manifest's `max_edit_distance` (default 2).
+    pub fn max_edit_distance(&self) -> usize {
+        self.max_edit_distance
+    }
+
     /// Who the pack is.
     pub fn identity(&self) -> &DictionaryIdentity {
         &self.identity
@@ -95,7 +100,18 @@ impl DictionaryPack {
             || self.word_list.contains(&word.to_lowercase())
     }
 
-    /// Spellbook's corrections for a rejected `word`, best first, each with how it was found; `None` when it is over `max_chars`.
+    /// Spellbook's corrections for a rejected `word`, best first, without how each was found (one search); `None` when it is over `max_chars`.
+    pub fn suggest_words(&self, word: &str, max_chars: usize) -> Option<Vec<String>> {
+        if word.chars().count() > max_chars {
+            return None;
+        }
+        let mut found = Vec::new();
+        self.hunspell.suggest(word, &mut found);
+        found.retain(|s| s != word);
+        Some(found)
+    }
+
+    /// Spellbook's corrections for a rejected `word`, best first, each with how it was found (a second search labels them); `None` when it is over `max_chars`.
     pub fn suggest(&self, word: &str, max_chars: usize) -> Option<Vec<(String, SuggestionMethod)>> {
         if word.chars().count() > max_chars {
             return None;

@@ -294,3 +294,27 @@ fn the_config_hash_ignores_flag_order_and_follows_each_packs_bytes() {
     ]);
     assert_ne!(forward, changed);
 }
+
+#[test]
+fn suggest_for_a_language_nothing_holds_is_a_grammar_group_that_keeps_screen() {
+    let session = open(&["qaa"]);
+    let Ok(request) = Request::from_value(
+        json!({"id": "s", "op": "suggest", "word": "vem", "languages": ["nope"]}),
+    ) else {
+        panic!("a suggest request");
+    };
+    let answer = serde_json::to_value(pg_service::handle(
+        &session,
+        request,
+        &CallCtx {
+            cancel: &CancelToken::new(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(
+        answer["results"][0]["status"], "unknown-language",
+        "{answer}"
+    );
+    assert_eq!(answer["results"][0]["source"], "grammar", "{answer}");
+    assert!(answer.get("screen").is_some(), "{answer}");
+}

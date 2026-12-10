@@ -10,6 +10,7 @@ pub mod parse;
 pub mod screen;
 pub mod segment;
 pub mod suggest;
+mod suggest_dictionary;
 
 #[cfg(test)]
 mod tests_support {

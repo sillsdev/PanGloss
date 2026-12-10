@@ -12,7 +12,7 @@ pub fn load_pack(
     let (aff, dic, manifest) = (read("aff"), read("dic"), read("pgdict.json"));
     let manifest: serde_json::Value =
         serde_json::from_str(&manifest).expect("the manifest is JSON");
-    pg_analyzer::DictionaryPack::new(
+    let pack = pg_analyzer::DictionaryPack::new(
         pg_analyzer::DictionaryIdentity {
             language: language.into(),
             source_id: prefix.into(),
@@ -23,5 +23,9 @@ pub fn load_pack(
         &aff,
         &dic,
     )
-    .expect("the pack loads")
+    .expect("the pack loads");
+    match manifest["max_edit_distance"].as_u64() {
+        Some(most) => pack.with_max_edit_distance(most as usize),
+        None => pack,
+    }
 }

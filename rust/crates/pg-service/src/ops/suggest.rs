@@ -12,13 +12,14 @@ use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
 use web_time::{Duration, Instant};
 
-use super::check::{judge, validate_languages, Verdicts};
+use super::check::{judge, judge_dictionary, validate_languages, CasePolicy, Verdicts};
+use super::suggest_dictionary;
 use crate::bounds::Bounds;
 use crate::candidates::{self, Alphabet, Candidate, Kind, Tier2};
-use crate::envelope::{ErrorBody, OpRequest};
-use crate::session::Session;
+use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::session::{Session, SpellingSource};
 use crate::verdict::Status;
-use crate::StopReason;
+use crate::{Source, StopReason};
 
 const VERSION: u32 = 1;
 const REQUEST_FIELDS: [&str; 5] = [
@@ -74,10 +75,11 @@ impl OpRequest for SuggestRequest {
         if self.word.is_empty() {
             return Err("\"word\" must not be empty".to_string());
         }
-        let chars = self.word.chars().count();
+        // The length is the NFC form's, the form every source searches: NFC can lengthen a word (U+FB2C is 3 characters).
+        let chars = self.word.nfc().count();
         if chars > MAX_WORD_CHARS || self.word.chars().any(char::is_whitespace) {
             return Err(format!(
-                "\"word\" must be one word of at most {MAX_WORD_CHARS} characters, without spaces; it has {chars}"
+                "\"word\" must be one word of at most {MAX_WORD_CHARS} characters in NFC, without spaces; it has {chars}"
             ));
         }
         if let Some(languages) = &self.languages {
@@ -140,8 +142,12 @@ pub struct SuggestGroup {
     /// The language searched; for `unknown-language`, the first tag the request named. Absent for a grammar with no writing systems when the request named none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// The language's one spelling source. A `dictionary` group is the pack's own suggestions (Spellbook's order, word breaks last) and its `screenedOut` and `verified` are 0.
+    pub source: Source,
     pub status: SuggestStatus,
-    /// Cheapest first: case, diacritic, edit; then fewest edits; then generation order.
+    /// The most edits this group's search made: for a grammar `maxEdits` (at most 1 without the screen), for a dictionary `maxEdits` capped by the pack manifest's `max_edit_distance`.
+    pub max_edits_applied: u64,
+    /// A grammar's: cheapest first (case, diacritic, edit; then fewest edits; then generation order). A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.
     pub suggestions: Vec<Suggestion>,
     /// True when every candidate the request allowed was tried.
     pub complete: bool,
@@ -200,9 +206,10 @@ fn screen_state(session: &Session, bounds: &Bounds, timeout: Duration) -> Screen
 pub struct SuggestAnswer {
     /// The word in NFC.
     pub word: String,
-    /// `used`, or `unavailable` (a build without the screen) or `refused` (the grammar's layers); the last two cap edits at 1.
-    pub screen: ScreenState,
-    /// The most edits the search made: `maxEdits` (default 2), at most 1 without the screen.
+    /// `used`, or `unavailable` (a build without the screen) or `refused` (the grammar's layers); the last two cap edits at 1. Describes the grammar screen only: absent when no language of the answer is a grammar's, and a client must not read absence as "slow".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screen: Option<ScreenState>,
+    /// The most edits any group's search made (each group's own is `results[].maxEditsApplied`).
     pub max_edits_applied: u64,
     /// One group per language tried, in language order.
     pub results: Vec<SuggestGroup>,
@@ -214,6 +221,7 @@ pub fn describe() -> Value {
         "version": VERSION,
         "readOnly": true,
         "request": REQUEST_FIELDS,
+        "sources": ["grammar", "dictionary"],
         "statuses": ["suggestions", "none", "accepted", "unknown-language"],
         "kinds": ["case", "diacritic", "edit"],
         "errors": ERROR_CODES,
@@ -454,7 +462,9 @@ fn search_language(
         };
         SuggestGroup {
             language: language.clone(),
+            source: Source::Grammar,
             status,
+            max_edits_applied: max_edits,
             suggestions: search.found,
             complete,
             stop_reason,
@@ -512,6 +522,78 @@ fn search_language(
     group(search, status)
 }
 
+/// One dictionary language's answer: the pack's suggestions, filtered and ranked by `suggest_dictionary`.
+fn search_dictionary(
+    pack: &pg_analyzer::DictionaryPack,
+    request: &SuggestRequest,
+    bounds: &Bounds,
+    started: Instant,
+    timeout: Duration,
+    language: String,
+) -> Result<SuggestGroup, ErrorBody> {
+    let cap = request
+        .max_edits
+        .unwrap_or(MAX_EDITS)
+        .min(pack.max_edit_distance() as u64);
+    let max = request.max_suggestions.unwrap_or(DEFAULT_SUGGESTIONS) as usize;
+    let word: String = request.word.nfc().collect();
+    let group = |status, suggestions, stop_reason: Option<StopReason>, tried| SuggestGroup {
+        language: Some(language.clone()),
+        source: Source::Dictionary,
+        status,
+        max_edits_applied: cap,
+        suggestions,
+        complete: stop_reason.is_none(),
+        stop_reason,
+        limits: Vec::new(),
+        candidates_tried: tried,
+        verified: 0,
+        screened_out: 0,
+    };
+    let accepted =
+        judge_dictionary(pack, &word, CasePolicy::WrittenThenLower).status == Status::Accepted;
+    if accepted {
+        return Ok(group(SuggestStatus::Accepted, Vec::new(), None, 0));
+    }
+    // Spellbook's search cannot be interrupted: a stop is only honest before it starts.
+    let stop = if bounds.is_cancelled() {
+        Some(StopReason::Cancelled)
+    } else if timeout.saturating_sub(started.elapsed()).is_zero() {
+        Some(StopReason::Deadline)
+    } else {
+        None
+    };
+    if stop.is_some() {
+        return Ok(group(SuggestStatus::None, Vec::new(), stop, 0));
+    }
+    let Some(found) = suggest_dictionary::search(pack, &word, cap, max) else {
+        return Err(ErrorBody::new(
+            ErrorCode::Internal,
+            format!(
+                "the dictionary for \"{language}\" refused a word that validation allowed ({} characters)",
+                word.chars().count()
+            ),
+        ));
+    };
+    // Spellbook cannot be interrupted, so an overrun is reported after the fact with its candidates kept.
+    let stop_reason = if started.elapsed() > timeout {
+        Some(StopReason::Deadline)
+    } else {
+        found.more_after_full.then_some(StopReason::MaxSuggestions)
+    };
+    let status = if found.suggestions.is_empty() {
+        SuggestStatus::None
+    } else {
+        SuggestStatus::Suggestions
+    };
+    Ok(group(
+        status,
+        found.suggestions,
+        stop_reason,
+        found.candidates_tried,
+    ))
+}
+
 /// Answers one `suggest` request.
 pub(crate) fn run(
     session: &Session,
@@ -519,46 +601,52 @@ pub(crate) fn run(
     bounds: &Bounds,
 ) -> Result<SuggestAnswer, ErrorBody> {
     let started = Instant::now();
-    let normalized = SuggestRequest {
-        word: request.word.nfd().collect(),
-        ..request.clone()
-    };
     let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
-    let screen = screen_state(session, bounds, timeout);
-    let applied = request.max_edits.unwrap_or(MAX_EDITS);
-    let applied = if screen == ScreenState::Used {
-        applied
-    } else {
-        applied.min(MAX_EDITS_WITHOUT_SCREEN)
-    };
-    let normalized = SuggestRequest {
-        max_edits: Some(applied),
-        ..normalized
-    };
-    let request = &normalized;
     let order: Vec<Option<&str>> = match &request.languages {
         None => vec![None],
         Some(set) => set.iter().map(|tag| Some(tag.as_str())).collect(),
     };
-    let mut held: Vec<Option<String>> = Vec::new();
+    let mut held: Vec<(Option<String>, SpellingSource<'_>)> = Vec::new();
     for tag in order {
-        match tag {
-            None => held.push(session.check_language().map(str::to_string)),
-            Some(tag) => {
-                if let Some(own) = session.held_language(tag) {
-                    let own = Some(own.to_string());
-                    if !held.contains(&own) {
-                        held.push(own);
-                    }
-                }
+        let entry = match tag {
+            None => Some((
+                session.check_language().map(str::to_string),
+                SpellingSource::Grammar,
+            )),
+            Some(tag) => session
+                .spelling_source(tag)
+                .map(|(own, source)| (Some(own.to_string()), source)),
+        };
+        if let Some(entry) = entry {
+            if !held.iter().any(|(language, _)| *language == entry.0) {
+                held.push(entry);
             }
         }
     }
+    // The grammar screen is built for a grammar group only; a dictionary-only answer never touches it.
+    let screen = (held.is_empty()
+        || held
+            .iter()
+            .any(|(_, source)| matches!(source, SpellingSource::Grammar)))
+    .then(|| screen_state(session, bounds, timeout));
+    let grammar_edits = request.max_edits.unwrap_or(MAX_EDITS);
+    let grammar_edits = if screen == Some(ScreenState::Used) {
+        grammar_edits
+    } else {
+        grammar_edits.min(MAX_EDITS_WITHOUT_SCREEN)
+    };
+    let grammar_request = SuggestRequest {
+        word: request.word.nfd().collect(),
+        max_edits: Some(grammar_edits),
+        ..request.clone()
+    };
     let mut results = Vec::new();
     if held.is_empty() {
         results.push(SuggestGroup {
             language: request.languages.as_ref().and_then(|s| s.first().cloned()),
+            source: Source::Grammar,
             status: SuggestStatus::UnknownLanguage,
+            max_edits_applied: 0,
             suggestions: Vec::new(),
             complete: true,
             stop_reason: None,
@@ -568,11 +656,32 @@ pub(crate) fn run(
             screened_out: 0,
         });
     }
-    for language in held {
-        results.push(search_language(
-            session, request, bounds, screen, started, timeout, language,
-        ));
+    for (language, source) in held {
+        results.push(match source {
+            SpellingSource::Grammar => search_language(
+                session,
+                &grammar_request,
+                bounds,
+                screen.unwrap_or(ScreenState::Unavailable),
+                started,
+                timeout,
+                language,
+            ),
+            SpellingSource::Dictionary(pack) => search_dictionary(
+                pack,
+                request,
+                bounds,
+                started,
+                timeout,
+                language.expect("a dictionary has a language"),
+            )?,
+        });
     }
+    let applied = results
+        .iter()
+        .map(|group| group.max_edits_applied)
+        .max()
+        .unwrap_or(0);
     Ok(SuggestAnswer {
         word: request.word.nfc().collect(),
         screen,

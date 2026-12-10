@@ -329,7 +329,11 @@ fn result(status: Status) -> CheckResult {
 }
 
 /// One dictionary's verdict on a word under the case policy; a dictionary never stops short.
-fn judge_dictionary(pack: &pg_analyzer::DictionaryPack, word: &str, policy: CasePolicy) -> Judged {
+pub(super) fn judge_dictionary(
+    pack: &pg_analyzer::DictionaryPack,
+    word: &str,
+    policy: CasePolicy,
+) -> Judged {
     let lower = word.to_lowercase();
     let form = if pack.accepts(word) {
         Some(CaseForm::Written)
