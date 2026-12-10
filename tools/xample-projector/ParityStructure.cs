@@ -188,6 +188,20 @@ namespace XampleProjector
 		}
 
 		/// <summary>
+		/// Each phonological rule's body is the fixture's: per subrule the input, output, left and right environment with their anchors and
+		/// boundaries, the parts of speech and MPR features it requires, and for a metathesis rule the structural description and switch
+		/// positions, compared by what the ids stand for (<see cref="PhonologicalRuleWalker"/>), since the writer numbers ids itself. The first
+		/// difference fails, naming the rule, subrule and part.
+		/// </summary>
+		internal static void CheckPhonologicalRuleBodies(XDocument fixtureDoc, XDocument hcDoc, IDictionary<string, object> report)
+		{
+			var difference = PhonologicalRuleWalker.FirstDifference(fixtureDoc, hcDoc);
+			if (difference != null)
+				throw new ParityMismatchException(difference);
+			report["phonologicalRuleBodiesCompared"] = PhonologicalRuleWalker.Describe(hcDoc).Sum(r => r.Parts.Count);
+		}
+
+		/// <summary>
 		/// LCM decomposes text when it reads a project and composes it when it writes one, so the shape HCLoader reads back from a reopened project can
 		/// differ from the fixture's in normalization form alone; shapes are compared as the same string, not the same code points.
 		/// </summary>

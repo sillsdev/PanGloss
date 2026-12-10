@@ -63,9 +63,10 @@ namespace XampleProjector
 			}
 
 			GrammarModel grammar;
+			var fixtureDoc = LoadXml(grammarPath);
 			try
 			{
-				grammar = GrammarParser.Parse(LoadXml(grammarPath));
+				grammar = GrammarParser.Parse(fixtureDoc);
 			}
 			catch (GrammarAuthorException ex)
 			{
@@ -102,6 +103,7 @@ namespace XampleProjector
 				ParityStructure.CheckLexicalEntries(hcDoc, grammar, structure);
 				ParityStructure.CheckStrata(hcDoc, grammar, structure);
 				ParityStructure.CheckPhonologicalRules(hcDoc, grammar, structure);
+				ParityStructure.CheckPhonologicalRuleBodies(fixtureDoc, hcDoc, structure);
 				CheckCharacterTable(hcDoc, grammar, report);
 				ParityStructure.CheckSlotOrder(hcDoc, grammar, structure);
 				foreach (var kv in structure)

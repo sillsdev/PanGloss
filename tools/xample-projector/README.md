@@ -378,6 +378,11 @@ Supported:
   `Segments`, a `#` `BoundaryMarker` node (use the template condition), `OptionalSegmentSequence` in an input, output or metathesis, a
   featureless natural class in a context, an anchor on the side HCLoader ignores (final on a left environment, initial on a right), an alpha variable inside an optional sequence, a metathesis whose switches are inverted or have a context between them, and a rule with neither input nor output (HCLoader drops it, `HCLoader.cs:316-321`).
   `verify-parity` checks each rule's kind, name, order, direction and subrule count against the projected HC XML.
+  It then compares each rule's body with the fixture's (`PhonologicalRuleWalker`): per subrule the input, output, left and right
+  environment (anchors, boundaries, segments, natural classes, alpha variables, optional ranges), required parts of speech and
+  MPR features, and for a metathesis rule the structural description and the two switch positions. The writer numbers ids itself,
+  so ids are never compared: a segment is its representations, a class the segments it matches, a variable its feature name. The
+  first difference fails, naming the rule, subrule and part.
 - `LexicalEntry` -> `ILexEntryFactory.Create(stem morph type, ..., SandboxGenericMSA{kStem, MainPOS})`.
   Multiple `Allomorph`s: the fixture's LAST allomorph becomes `LexemeFormOA`, every earlier one an
   `IMoStemAllomorphFactory`-built `AlternateFormsOS` entry, in order -- `HCLoader` emits

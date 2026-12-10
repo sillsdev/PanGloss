@@ -26,6 +26,7 @@ namespace XampleProjector
 			PhonologicalRuleTests.Run();
 			MprGroupAndLoopTests.Run();
 			StrataTests.Run();
+			PhonologicalRuleBodyTests.Run();
 			if (_failures > 0)
 			{
 				Console.Error.WriteLine($"{_failures} check(s) FAILED");
