@@ -16,7 +16,7 @@ use super::check::{judge, judge_dictionary, validate_languages, CasePolicy, Verd
 use super::suggest_dictionary;
 use crate::bounds::Bounds;
 use crate::candidates::{self, Alphabet, Candidate, Kind, Tier2};
-use crate::envelope::{ErrorBody, OpRequest};
+use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
 use crate::session::{Session, SpellingSource};
 use crate::verdict::Status;
 use crate::{Source, StopReason};
@@ -75,10 +75,11 @@ impl OpRequest for SuggestRequest {
         if self.word.is_empty() {
             return Err("\"word\" must not be empty".to_string());
         }
-        let chars = self.word.chars().count();
+        // The length is the NFC form's, the form every source searches: NFC can lengthen a word (U+FB2C is 3 characters).
+        let chars = self.word.nfc().count();
         if chars > MAX_WORD_CHARS || self.word.chars().any(char::is_whitespace) {
             return Err(format!(
-                "\"word\" must be one word of at most {MAX_WORD_CHARS} characters, without spaces; it has {chars}"
+                "\"word\" must be one word of at most {MAX_WORD_CHARS} characters in NFC, without spaces; it has {chars}"
             ));
         }
         if let Some(languages) = &self.languages {
@@ -529,7 +530,7 @@ fn search_dictionary(
     started: Instant,
     timeout: Duration,
     language: String,
-) -> SuggestGroup {
+) -> Result<SuggestGroup, ErrorBody> {
     let cap = request
         .max_edits
         .unwrap_or(MAX_EDITS)
@@ -552,7 +553,7 @@ fn search_dictionary(
     let accepted =
         judge_dictionary(pack, &word, CasePolicy::WrittenThenLower).status == Status::Accepted;
     if accepted {
-        return group(SuggestStatus::Accepted, Vec::new(), None, 0);
+        return Ok(group(SuggestStatus::Accepted, Vec::new(), None, 0));
     }
     // Spellbook's search cannot be interrupted: a stop is only honest before it starts.
     let stop = if bounds.is_cancelled() {
@@ -563,9 +564,17 @@ fn search_dictionary(
         None
     };
     if stop.is_some() {
-        return group(SuggestStatus::None, Vec::new(), stop, 0);
+        return Ok(group(SuggestStatus::None, Vec::new(), stop, 0));
     }
-    let found = suggest_dictionary::search(pack, &word, cap, max);
+    let Some(found) = suggest_dictionary::search(pack, &word, cap, max) else {
+        return Err(ErrorBody::new(
+            ErrorCode::Internal,
+            format!(
+                "the dictionary for \"{language}\" refused a word that validation allowed ({} characters)",
+                word.chars().count()
+            ),
+        ));
+    };
     // Spellbook cannot be interrupted, so an overrun is reported after the fact with its candidates kept.
     let stop_reason = if started.elapsed() > timeout {
         Some(StopReason::Deadline)
@@ -577,12 +586,12 @@ fn search_dictionary(
     } else {
         SuggestStatus::Suggestions
     };
-    group(
+    Ok(group(
         status,
         found.suggestions,
         stop_reason,
         found.candidates_tried,
-    )
+    ))
 }
 
 /// Answers one `suggest` request.
@@ -665,7 +674,7 @@ pub(crate) fn run(
                 started,
                 timeout,
                 language.expect("a dictionary has a language"),
-            ),
+            )?,
         });
     }
     let applied = results

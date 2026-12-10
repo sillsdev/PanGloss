@@ -26,3 +26,7 @@
 # a grammar language and a pack language in one request: `screen` describes the grammar group, the pack's edit cap is its own
 > {"id":"mixed","op":"suggest","word":"tabbel","languages":["qaa","zz"]}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"mixed","op":"suggest","word":"tabbel","screen":"$any","maxEditsApplied":2,"results":[{"language":"qaa","source":"grammar","status":"$any","maxEditsApplied":1,"suggestions":"$any","complete":"$any","candidatesTried":"$any","verified":"$any","screenedOut":"$any","stopReason":"$any","limits":"$any"},{"language":"zz","source":"dictionary","status":"suggestions","maxEditsApplied":2,"suggestions":[{"word":"table","kind":"edit","edits":2}],"complete":true,"candidatesTried":1,"verified":0,"screenedOut":0}]}
+
+# the same word on a pack language: refused by validation before any pack is asked, never a panic
+> {"id":"nfc-long","op":"suggest","word":"$repeat(\ufb2c,64)","languages":["zz"]}
+< {"type":"error","id":"nfc-long","code":"bad_request","message":"$any"}

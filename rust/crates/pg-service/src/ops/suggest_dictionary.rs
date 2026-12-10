@@ -67,13 +67,9 @@ fn demote_word_breaks<T>(mut items: Vec<T>, text: impl Fn(&T) -> &str) -> Vec<T>
     items
 }
 
-/// The pack's corrections for `word` (NFC), at most `cap` edits away, word breaks last, at most `max` of them.
-pub(super) fn search(pack: &DictionaryPack, word: &str, cap: u64, max: usize) -> Found {
-    let raw = pack
-        .suggest_words(word, super::suggest::MAX_WORD_CHARS)
-        .expect(
-            "request validation limits the word to MAX_WORD_CHARS, and its NFC form is no longer",
-        );
+/// The pack's corrections for `word` (NFC), within `cap` edits, word breaks last, at most `max` of them, or `None` when the pack cannot take a word of that length.
+pub(super) fn search(pack: &DictionaryPack, word: &str, cap: u64, max: usize) -> Option<Found> {
+    let raw = pack.suggest_words(word, super::suggest::MAX_WORD_CHARS)?;
     let mut seen = std::collections::HashSet::new();
     let mut kept: Vec<Suggestion> = Vec::new();
     for candidate in raw {
@@ -95,11 +91,11 @@ pub(super) fn search(pack: &DictionaryPack, word: &str, cap: u64, max: usize) ->
     let mut ranked = demote_word_breaks(kept, |s| s.word.as_str());
     let more_after_full = ranked.len() > max;
     ranked.truncate(max);
-    Found {
+    Some(Found {
         suggestions: ranked,
         candidates_tried: tried,
         more_after_full,
-    }
+    })
 }
 
 #[cfg(test)]

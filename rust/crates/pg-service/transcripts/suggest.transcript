@@ -56,4 +56,8 @@
 < {"type":"error","id":"13","code":"bad_request","message":"$any"}
 > {"id":"14","op":"suggest","word":"zxd","suggestions":true}
 < {"type":"error","id":"14","code":"bad_request","message":"$any"}
+# 64 characters as written, 192 in NFC (U+FB2C decomposes to three): the length is counted in NFC, so the grammar path refuses it too
+> {"id":"15","op":"suggest","word":"$repeat(\ufb2c,64)"}
+< {"type":"error","id":"15","code":"bad_request","message":"$any"}
+
 # end
