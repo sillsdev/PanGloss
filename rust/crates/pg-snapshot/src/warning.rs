@@ -143,7 +143,6 @@ import_warning_codes! {
     FwdataMissingRequiredField => "fwdata.missing-required-field",
     FwdataMissingLangProject => "fwdata.missing-lang-project",
     FwdataOnlyFirstUsed => "fwdata.only-first-used",
-    FwdataNoCatalogSourceIds => "fwdata.no-catalog-source-ids",
     FwdataEmptyRepresentation => "fwdata.empty-representation",
     FwdataUnrecognizedEnumValue => "fwdata.unrecognized-enum-value",
     FwdataStaleAdhocProhibition => "fwdata.stale-adhoc-prohibition",

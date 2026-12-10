@@ -26,15 +26,6 @@ pub fn extract_morphology(
                 .map(|list_guid| extract_pos_forest(ctx, &list_guid, lp))
         })
         .unwrap_or_default();
-    if !parts_of_speech.is_empty() && !has_catalog_id(&parts_of_speech) {
-        ctx.warn_with_subjects(
-            super::codes::NO_CATALOG_SOURCE_IDS,
-            "morphology.partsOfSpeech: no part of speech carries a catalog id, so none can be recognized as a proper noun",
-            [FwObjectRef::new(FwClass::Project)
-                .name(project_name)
-                .project_settings()],
-        );
-    }
     // Every affix slot across the whole forest is represented by now, so a template's slot references — which may cross POS boundaries — can be checked in one pass over the finished tree.
     record_template_slot_attachments(ctx, &parts_of_speech);
 
@@ -194,12 +185,6 @@ fn extract_pos_forest(ctx: &mut Ctx, list_guid: &str, owner: &Record) -> Vec<Par
         .into_iter()
         .filter_map(|g| extract_pos(ctx, &g, list, "Possibilities"))
         .collect()
-}
-
-fn has_catalog_id(parts_of_speech: &[PartOfSpeech]) -> bool {
-    parts_of_speech
-        .iter()
-        .any(|pos| pos.catalog_source_id.is_some() || has_catalog_id(&pos.children))
 }
 
 fn extract_pos(ctx: &mut Ctx, guid: &str, owner: &Record, field: &str) -> Option<PartOfSpeech> {

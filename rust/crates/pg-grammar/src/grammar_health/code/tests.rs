@@ -177,7 +177,6 @@ fn every_catalog_kind_delivers_advice_or_has_a_documented_correction_limit() {
         ("fst.shape-not-in-surface-table", "An intentional multi-table spelling can exceed current surface emission support; no universal FieldWorks edit is verified."),
         ("fwdata.dangling-reference", "The owning class and field vary; no universal editable field is established."),
         ("fwdata.unexpected-class", "The owning class and field vary; valid data can expose an importer limitation."),
-        ("fwdata.no-catalog-source-ids", "A project without a proper-noun category needs no edit; adding one is a catalog choice."),
         ("fwdata.missing-required-field", "The owning class and required field vary by producer."),
         ("fwdata.unrecognized-enum-value", "The enum and owner vary; no universal grammar correction is established."),
         ("invalid-source.duplicate-guid", "Internal object identities are not editable grammar fields."),

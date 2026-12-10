@@ -2358,29 +2358,3 @@ fn reads_the_catalog_source_id_of_a_part_of_speech_and_none_when_absent() {
     assert_eq!(id_of("Noun").as_deref(), Some("ProperNoun"));
     assert_eq!(id_of("Verb"), None);
 }
-
-#[test]
-fn a_project_with_parts_of_speech_but_no_catalog_ids_gets_one_structured_note() {
-    let (snap, report) = pg_fwdata::import_file(&fixture_path()).unwrap();
-    assert!(!snap.morphology.parts_of_speech.is_empty());
-    let notes = report
-        .warnings
-        .iter()
-        .filter(|w| w.code == "fwdata.no-catalog-source-ids")
-        .count();
-    assert_eq!(notes, 1, "{:?}", report.warnings);
-
-    let dir = tempfile::tempdir().unwrap();
-    let noun_name = crlf("<AUni ws=\"en\">Noun</AUni>\n</Name>");
-    let id = crlf("\n<CatalogSourceId>\n<Uni>ProperNoun</Uni>\n</CatalogSourceId>");
-    let path = fixture_variant(dir.path(), &noun_name, &format!("{noun_name}{id}"));
-    let (_, report) = pg_fwdata::import_file(&path).unwrap();
-    assert!(
-        report
-            .warnings
-            .iter()
-            .all(|w| w.code != "fwdata.no-catalog-source-ids"),
-        "{:?}",
-        report.warnings
-    );
-}

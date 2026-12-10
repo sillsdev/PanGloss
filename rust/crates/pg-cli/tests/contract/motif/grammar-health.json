@@ -56,7 +56,7 @@
                 {
                   "field": "null|string",
                   "fieldworks": {
-                    "guid": "null|string",
+                    "guid": "string",
                     "reason": "string",
                     "status": "string",
                     "tool": "string",
@@ -149,7 +149,7 @@
                 {
                   "field": "null|string",
                   "fieldworks": {
-                    "guid": "null|string",
+                    "guid": "string",
                     "reason": "string",
                     "status": "string",
                     "tool": "string",
@@ -235,7 +235,7 @@
                 {
                   "field": "null|string",
                   "fieldworks": {
-                    "guid": "null|string",
+                    "guid": "string",
                     "reason": "string",
                     "status": "string",
                     "tool": "string",

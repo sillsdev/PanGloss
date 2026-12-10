@@ -12,12 +12,7 @@ fn import(struc_change: &str) -> (Vec<PhonologicalRule>, Vec<String>) {
     let path = dir.path().join("project.fwdata");
     std::fs::write(&path, source).unwrap();
     let (snapshot, report) = pg_fwdata::import_file(&path).unwrap();
-    let warnings = report
-        .warnings
-        .iter()
-        .map(|w| w.code.clone())
-        .filter(|code| code != "fwdata.no-catalog-source-ids")
-        .collect();
+    let warnings = report.warnings.iter().map(|w| w.code.clone()).collect();
     (snapshot.phonology.rules, warnings)
 }
 

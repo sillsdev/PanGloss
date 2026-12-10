@@ -216,7 +216,7 @@ fn command_includes_import_warnings_and_infers_fwdata_project() {
         .count();
     assert_eq!(error_count, 0);
     let diagnostics = report["diagnostics"].as_array().unwrap();
-    assert_eq!(diagnostics.len(), 6);
+    assert_eq!(diagnostics.len(), 5);
     let letters: Vec<_> = diagnostics
         .iter()
         .filter(|diagnostic| diagnostic["code"] == "provisional.letter")

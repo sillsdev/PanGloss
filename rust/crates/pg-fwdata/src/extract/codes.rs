@@ -30,8 +30,6 @@ pub(crate) const MISSING_LANG_PROJECT: ImportWarningCode =
     ImportWarningCode::FwdataMissingLangProject;
 /// More than one value is present where FieldWorks/HCLoader itself only ever consults the first;
 /// the rest are silently ignored (matches HCLoader, not a data-loss bug in this crate).
-pub(crate) const NO_CATALOG_SOURCE_IDS: ImportWarningCode =
-    ImportWarningCode::FwdataNoCatalogSourceIds;
 pub(crate) const ONLY_FIRST_USED: ImportWarningCode = ImportWarningCode::FwdataOnlyFirstUsed;
 /// A phoneme/boundary-marker/terminal-unit's representation resolves to no usable text at all
 /// (empty after dotted-circle stripping, or the referenced terminal unit itself has none).
