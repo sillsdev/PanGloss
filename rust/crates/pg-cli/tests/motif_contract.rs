@@ -448,6 +448,16 @@ fn motif_contract_fixtures_match_the_shipped_binary() {
                     step["name"].as_str().unwrap()
                 ));
             }
+            // `--describe` is the whole surface Motif's pin records, so any change to it, an added key included, must
+            // be regenerated into the pin; the subset check above lets an addition through unrecorded.
+            if step.get("stdout").and_then(Value::as_str) == Some("describe")
+                && step["expect"] != observed
+            {
+                problems.push(format!(
+                    "{scenario}/{}: the pinned --describe is stale; regenerate it ({REGENERATE})",
+                    step["name"].as_str().unwrap()
+                ));
+            }
         }
     }
     assert!(
