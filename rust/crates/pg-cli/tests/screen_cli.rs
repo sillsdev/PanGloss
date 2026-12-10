@@ -388,3 +388,56 @@ fn a_complete_run_has_no_stop_reason_and_done_equals_rows() {
     assert!(summary.get("stopReason").is_none(), "{summary}");
     assert_eq!(summary["wordforms"]["done"], summary["wordforms"]["rows"]);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_second_sigterm_in_a_row_ends_the_process_by_the_signal() {
+    use std::os::unix::process::ExitStatusExt;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("grammar.xml"), GRAMMAR).unwrap();
+    std::fs::write(dir.path().join("words.tsv"), long_list(6_000_000)).unwrap();
+    let mut child = Command::new(BIN)
+        .arg("screen")
+        .arg(dir.path().join("grammar.xml"))
+        .arg(dir.path().join("words.tsv"))
+        .arg("--out")
+        .arg(dir.path().join("rows.jsonl"))
+        .arg("--summary-out")
+        .arg(dir.path().join("summary.json"))
+        .args(["--threads", "1"])
+        .spawn()
+        .expect("spawn pangloss screen");
+    let started = std::time::Instant::now();
+    while std::fs::metadata(dir.path().join("rows.jsonl")).map_or(0, |m| m.len()) == 0 {
+        assert!(
+            started.elapsed().as_secs() < 120,
+            "the word loop never started"
+        );
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "screen ended before the signal"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // standard signals coalesce while pending, so keep sending until the handler has consumed one
+    let pid = child.id().to_string();
+    let signalled = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() && signalled.elapsed().as_millis() < 300 {
+        Command::new("kill").args(["-TERM", &pid]).status().unwrap();
+    }
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            signalled.elapsed().as_secs() < 20,
+            "the process did not exit promptly"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(
+        status.signal(),
+        Some(15),
+        "the second SIGTERM must kill by signal"
+    );
+}
