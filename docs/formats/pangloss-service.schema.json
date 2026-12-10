@@ -1190,6 +1190,16 @@
           },
           "type": "array"
         },
+        "stemClasses": {
+          "description": "The classes an added stem can be stored in, the `class` of a `stems` choice, by the same ids. Absent when the grammar cannot hold added stems (`stems` answers `lexicon_unavailable` for it).",
+          "items": {
+            "$ref": "#/definitions/StemClass"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "stopReason": {
           "anyOf": [
             {

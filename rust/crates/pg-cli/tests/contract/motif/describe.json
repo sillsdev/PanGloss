@@ -1530,6 +1530,13 @@
                 "version": 1
               },
               "inventory": {
+                "answer": [
+                  "complete",
+                  "stopReason",
+                  "classes",
+                  "features",
+                  "stemClasses"
+                ],
                 "classFields": [
                   "token",
                   "name",
@@ -1557,13 +1564,22 @@
                   "wordTimeoutMs",
                   "maxMemMib"
                 ],
+                "stemClassFields": [
+                  "id",
+                  "pos",
+                  "features",
+                  "mpr",
+                  "canonicalEncoding",
+                  "entryCount",
+                  "properNoun"
+                ],
                 "stopReasons": [
                   "work_limit",
                   "deadline",
                   "cancelled"
                 ],
                 "version": 1,
-                "work": "one unit per class and per feature value listed"
+                "work": "one unit per class, per feature value and per stem class listed"
               },
               "match": {
                 "constructs": {
@@ -1798,6 +1814,10 @@
                   "timeoutMs"
                 ],
                 "screenPrefilter": false,
+                "sources": [
+                  "grammar",
+                  "dictionary"
+                ],
                 "statuses": [
                   "suggestions",
                   "none",

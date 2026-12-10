@@ -9,6 +9,7 @@ use web_time::Instant;
 
 use crate::bounds::{Bounds, DEFAULT_MAX_WORK, DEFAULT_WORD_TIMEOUT_MS};
 use crate::envelope::{ErrorBody, OpRequest};
+use crate::ops::stems::StemClass;
 use crate::session::Session;
 use crate::stop::StopReason;
 
@@ -75,6 +76,9 @@ pub struct InventoryAnswer {
     pub stop_reason: Option<StopReason>,
     pub classes: Vec<ClassEntry>,
     pub features: Vec<FeatureEntry>,
+    /// The classes an added stem can be stored in, the `class` of a `stems` choice, by the same ids. Absent when the grammar cannot hold added stems (`stems` answers `lexicon_unavailable` for it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stem_classes: Option<Vec<StemClass>>,
 }
 
 /// The `interfaces.serveOps.inventory` capability object; derived from the same constants the handler uses.
@@ -88,8 +92,10 @@ pub fn describe() -> Value {
         "classKinds": CLASS_KINDS,
         "classFields": ["token", "name", "fullName", "id", "kind"],
         "featureFields": ["name", "id", "values"],
+        "answer": ["complete", "stopReason", "classes", "features", "stemClasses"],
+        "stemClassFields": ["id", "pos", "features", "mpr", "canonicalEncoding", "entryCount", "properNoun"],
         "classToken": "the text between the brackets of [token] in a match pattern: the class name, else its XML id when the name is empty, repeated by an earlier class, or not writable in brackets; null when neither spelling reaches the class",
-        "work": "one unit per class and per feature value listed",
+        "work": "one unit per class, per feature value and per stem class listed",
     })
 }
 
@@ -174,11 +180,24 @@ pub(crate) fn run(
         });
     }
 
+    // The same catalog `stems` reads, so a choice's class id is always listed here.
+    let stem_classes = session.lexicon().ok().map(|lexicon| {
+        let mut listed = Vec::new();
+        for signature in lexicon.catalog().signatures() {
+            if !meter.spend(1) {
+                break;
+            }
+            listed.push(StemClass::new(g, signature.clone()));
+        }
+        listed
+    });
+
     Ok(InventoryAnswer {
         complete: meter.stop.is_none(),
         stop_reason: meter.stop,
         classes,
         features,
+        stem_classes,
     })
 }
 
