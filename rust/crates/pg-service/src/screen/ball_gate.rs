@@ -1,6 +1,6 @@
 //! The ball seam on a real grammar, ignored: `BALL_GATE_GRAMMAR`, `_WORDS`, `_K`, `_N` and `_FULL` come from the environment; only counts print.
 
-#![allow(clippy::print_stdout, clippy::disallowed_methods)]
+#![allow(clippy::print_stdout)]
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -53,7 +53,7 @@ fn not_no(session: &Session, list: &[String]) -> (BTreeSet<String>, Duration) {
 }
 
 #[test]
-#[ignore = "needs a private grammar and word list from the environment"]
+#[ignore = "runner: cargo nextest run -p pg-service --features screen --run-ignored only -E 'test(ball_gate)' with the BALL_GATE_ variables set"]
 fn ball_survivors_equal_candidate_at_a_time_on_a_real_grammar() {
     let (snapshot, _) =
         pg_fwdata::import_file(std::path::Path::new(&env("BALL_GATE_GRAMMAR"))).unwrap();
