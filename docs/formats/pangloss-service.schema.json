@@ -3550,10 +3550,10 @@
     "StemClass": {
       "description": "A class as the roots file holds it, plus what the grammar knows about its part of speech.",
       "properties": {
-        "canonical_encoding": {
+        "canonicalEncoding": {
           "type": "string"
         },
-        "entry_count": {
+        "entryCount": {
           "format": "uint",
           "minimum": 0,
           "type": "integer"
@@ -3595,8 +3595,8 @@
         "id",
         "features",
         "mpr",
-        "canonical_encoding",
-        "entry_count"
+        "canonicalEncoding",
+        "entryCount"
       ],
       "type": "object"
     },

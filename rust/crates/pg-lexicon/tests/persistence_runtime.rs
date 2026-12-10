@@ -39,7 +39,7 @@ fn versioned_document_round_trips_and_preserves_schema() {
     let report = rt.import_document(document(&rt, "b")).unwrap();
     assert!(report.exact_match);
     let exported = rt.export_document();
-    assert_eq!(exported.schema_version, 1);
+    assert_eq!(exported.schema_version, 2);
     assert_eq!(exported.grammar_name, "RuntimeTest");
     assert_eq!(exported.entries.len(), 1);
     assert_eq!(

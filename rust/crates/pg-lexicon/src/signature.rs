@@ -77,6 +77,7 @@ pub enum CanonicalFeatureValue {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct ClassSignature {
     pub id: SignatureId,
     pub pos: Option<AuthoredRef>,

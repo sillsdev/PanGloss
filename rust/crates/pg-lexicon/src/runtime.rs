@@ -13,18 +13,28 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-pub const LEXICON_SCHEMA_VERSION: u32 = 1;
+pub const LEXICON_SCHEMA_VERSION: u32 = 2;
 
 /// The entry id of every root a preview adds ([`SuppliedLexiconRuntime::preview_morpher`]); no stored entry has it.
 pub const PREVIEW_ENTRY_ID: &str = "pgl_AAAAAAAAAAAAAAAAAAAAAA";
 
-/// The signature a preview root was added under, or `None` for any other root.
-pub fn preview_signature(root: &SuppliedRoot) -> Option<SignatureId> {
+/// The stem and signature a preview root was added with, or `None` for any other root.
+pub fn preview_root(root: &SuppliedRoot) -> Option<(String, SignatureId)> {
     if root.entry_id != PREVIEW_ENTRY_ID {
         return None;
     }
-    let (_, signature) = root.realization_id.split_once(':')?;
-    SignatureId::parse(signature).ok()
+    let (_, signature) = root.realization_id.rsplit_once(':')?;
+    Some((
+        root.lexical_spelling.clone(),
+        SignatureId::parse(signature).ok()?,
+    ))
+}
+
+/// One stem a preview adds, and the classes it is stored under.
+#[derive(Debug, Clone, Copy)]
+pub struct PreviewCandidate<'a> {
+    pub stem: &'a str,
+    pub signatures: &'a [SignatureId],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,41 +222,42 @@ impl SuppliedLexiconRuntime {
         morpher
     }
 
-    /// A parser that sees the lexicon as it is now plus `stem` stored under each of `signatures`, for a "what if this
-    /// stem were added" question. The lexicon, its revision and every cached verdict are untouched; the preview roots
-    /// carry [`PREVIEW_ENTRY_ID`], and [`preview_signature`] names which signature a reading used.
+    /// One parser that sees the lexicon as it is now plus every candidate stem under each of its signatures, for "what
+    /// if this stem were added" questions. The lexicon, its revision and every cached verdict are untouched; the preview
+    /// roots carry [`PREVIEW_ENTRY_ID`], and [`preview_root`] names the stem and signature a reading used.
     pub fn preview_morpher(
         &self,
-        stem: &str,
-        signatures: &[SignatureId],
+        candidates: &[PreviewCandidate<'_>],
     ) -> Result<Morpher, StructuredError> {
-        if stem.is_empty() {
-            return Err(error("invalid_stem", "stem cannot be empty"));
-        }
-        crate::validate_shape(&self.grammar, stem)
-            .map_err(|message| error("invalid_shape", message))?;
-        if signatures.is_empty() {
-            return Err(error(
-                "invalid_signatures",
-                "at least one signature is required",
-            ));
-        }
         let mut roots: Vec<SuppliedRoot> = self.snapshot().roots.values().cloned().collect();
-        for signature in signatures {
-            let resolved = self
-                .catalog
-                .resolved(signature)
-                .ok_or_else(|| error("unknown_signature", "unknown signature ID"))?;
-            roots.push(SuppliedRoot {
-                entry_id: PREVIEW_ENTRY_ID.to_string(),
-                realization_id: format!("{PREVIEW_ENTRY_ID}:{}", signature.as_str()),
-                lexical_spelling: stem.to_string(),
-                gloss: String::new(),
-                syn_fs: self.grammar.fs_interner.get(resolved.syn_fs).clone(),
-                mpr: resolved.mpr.clone(),
-                stratum: resolved.stratum,
-                authority: RootAuthority::Supplied,
-            });
+        for (index, candidate) in candidates.iter().enumerate() {
+            if candidate.stem.is_empty() {
+                return Err(error("invalid_stem", "stem cannot be empty"));
+            }
+            crate::validate_shape(&self.grammar, candidate.stem)
+                .map_err(|message| error("invalid_shape", message))?;
+            if candidate.signatures.is_empty() {
+                return Err(error(
+                    "invalid_signatures",
+                    "at least one signature is required",
+                ));
+            }
+            for signature in candidate.signatures {
+                let resolved = self
+                    .catalog
+                    .resolved(signature)
+                    .ok_or_else(|| error("unknown_signature", "unknown signature ID"))?;
+                roots.push(SuppliedRoot {
+                    entry_id: PREVIEW_ENTRY_ID.to_string(),
+                    realization_id: format!("{PREVIEW_ENTRY_ID}:{index}:{}", signature.as_str()),
+                    lexical_spelling: candidate.stem.to_string(),
+                    gloss: String::new(),
+                    syn_fs: self.grammar.fs_interner.get(resolved.syn_fs).clone(),
+                    mpr: resolved.mpr.clone(),
+                    stratum: resolved.stratum,
+                    authority: RootAuthority::Supplied,
+                });
+            }
         }
         let overlay = SuppliedRootOverlay::build(&self.grammar, roots)
             .map_err(|message| error("invalid_overlay", message))?;

@@ -1494,8 +1494,8 @@ export interface StemChoice {
  * A class as the roots file holds it, plus what the grammar knows about its part of speech.
  */
 export interface StemClass {
-  canonical_encoding: string;
-  entry_count: number;
+  canonicalEncoding: string;
+  entryCount: number;
   features: CanonicalFeature[];
   id: string;
   mpr: AuthoredRef[];

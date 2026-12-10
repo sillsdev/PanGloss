@@ -4,7 +4,9 @@
 //! preview of the lexicon ([`pg_lexicon::SuppliedLexiconRuntime::preview_morpher`]) and never touch the session's
 //! lexicon, `configHash`, verdicts or verdict cache: guessing is a per-call parse option, not a session setting.
 
-use pg_lexicon::{preview_signature, ClassSignature, SignatureId};
+use pg_lexicon::{
+    preview_root, ClassSignature, PreviewCandidate, SignatureId, SuppliedLexiconRuntime,
+};
 use pg_parse::{Morpher, ParseOptions, ParseOutcome, ParseRun, WordAnalysis};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -89,7 +91,7 @@ impl OpRequest for StemsRequest {
 /// What a proposal came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "lowercase")]
 pub enum StemsStatus {
     /// At least one choice.
     Choices,
@@ -188,6 +190,7 @@ pub fn describe() -> Value {
     json!({
         "version": VERSION,
         "readOnly": true,
+        "serveOnly": true,
         "request": REQUEST_FIELDS,
         "statuses": ["choices", "none", "accepted", "unavailable"],
         "choice": {"fields": CHOICE_FIELDS, "class": CLASS_FIELDS, "parse": PARSE_FIELDS},
@@ -288,7 +291,7 @@ impl Run<'_> {
 /// The reading as the wire writes it.
 fn stem_parse(session: &Session, stem: &str, analysis: &WordAnalysis) -> StemParse {
     let grammar = session.grammar();
-    let morphemes = analysis
+    let mut morphemes: Vec<String> = analysis
         .morpheme_ids
         .iter()
         .map(|&id| match grammar.morphemes.get(id as usize) {
@@ -296,20 +299,32 @@ fn stem_parse(session: &Session, stem: &str, analysis: &WordAnalysis) -> StemPar
             None => stem.to_string(),
         })
         .collect();
+    let root_index = u32::try_from(analysis.root_morpheme_index).ok();
+    // The added stem is the reading's root, whatever morpheme id the engine gave the preview root.
+    if let Some(slot) = root_index.and_then(|i| morphemes.get_mut(i as usize)) {
+        *slot = stem.nfc().collect();
+    }
     StemParse {
         morphemes,
-        root_index: u32::try_from(analysis.root_morpheme_index).ok(),
+        root_index,
     }
 }
 
-/// The signature a reading used for the preview root, if it used one.
-fn preview_class(analysis: &WordAnalysis) -> Option<SignatureId> {
-    analysis
+/// The stem and class of the one preview root a reading uses; a reading of two different preview roots is no one stem's.
+fn preview_choice(analysis: &WordAnalysis) -> Option<(String, SignatureId)> {
+    let mut roots: Vec<(String, SignatureId)> = Vec::new();
+    for root in analysis
         .morpheme_roots
         .iter()
         .flatten()
         .chain(analysis.supplied_root.iter())
-        .find_map(preview_signature)
+        .filter_map(preview_root)
+    {
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    (roots.len() == 1).then(|| roots.remove(0))
 }
 
 /// The word as the parser takes it: NFD, as written, or its lowercase when the written form is outside the orthography.
@@ -355,11 +370,11 @@ struct Ranked {
 
 fn propose(
     session: &Session,
+    lexicon: &SuppliedLexiconRuntime,
     run: &mut Run<'_>,
     word: &str,
     form: CaseForm,
 ) -> Result<StemsAnswer, ErrorBody> {
-    let lexicon = session.lexicon().map_err(lexicon_error)?;
     let morpher = session.parse_view().1;
     let answer = |run: &Run<'_>, status, choices, more: bool| StemsAnswer {
         word: word.nfc().collect(),
@@ -389,7 +404,8 @@ fn propose(
         run.note("stems_capped".to_string());
     }
     let grammar = session.grammar();
-    let mut ranked: Vec<Ranked> = Vec::new();
+    // Each candidate stem with the classes its pattern offers; a stem outside the orthography cannot be stored.
+    let mut candidates: Vec<(String, Vec<&ClassSignature>)> = Vec::new();
     for guessed in &stems {
         let pattern_entry = guessed
             .pattern
@@ -400,28 +416,51 @@ fn propose(
             classes.truncate(MAX_CLASSES_PER_STEM);
             run.note("classes_capped".to_string());
         }
-        if classes.is_empty() {
+        if classes.is_empty() || pg_lexicon::validate_shape(grammar, &guessed.stem).is_err() {
             continue;
         }
-        let ids: Vec<SignatureId> = classes.iter().map(|class| class.id.clone()).collect();
-        // A stem outside the orthography cannot be stored, so it is not a choice.
-        let Ok(preview) = lexicon.preview_morpher(&guessed.stem, &ids) else {
-            continue;
-        };
-        let Some(outcome) = run.parse(&preview, word, &ParseOptions::default()) else {
-            break;
-        };
+        candidates.push((guessed.stem.clone(), classes));
+    }
+    if candidates.is_empty() {
+        return Ok(answer(run, StemsStatus::None, Vec::new(), false));
+    }
+    let ids: Vec<Vec<SignatureId>> = candidates
+        .iter()
+        .map(|(_, classes)| classes.iter().map(|class| class.id.clone()).collect())
+        .collect();
+    let previews: Vec<PreviewCandidate<'_>> = candidates
+        .iter()
+        .zip(&ids)
+        .map(|((stem, _), signatures)| PreviewCandidate { stem, signatures })
+        .collect();
+    // One morpher answers for every candidate: the request builds an engine once, not once per stem.
+    if run.stop_now() {
+        return Ok(answer(run, StemsStatus::None, Vec::new(), false));
+    }
+    let preview = lexicon.preview_morpher(&previews).map_err(preview_error)?;
+    let Some(outcome) = run.parse(&preview, word, &ParseOptions::default()) else {
+        return Ok(answer(run, StemsStatus::None, Vec::new(), false));
+    };
+    let readings: Vec<(Option<(String, SignatureId)>, &WordAnalysis)> = outcome
+        .structured
+        .iter()
+        .map(|analysis| (preview_choice(analysis), analysis))
+        .collect();
+    let mut ranked: Vec<Ranked> = Vec::new();
+    for (stem, classes) in &candidates {
         for (rank, class) in classes.iter().enumerate() {
-            let best = outcome
-                .structured
+            let best = readings
                 .iter()
-                .filter(|analysis| preview_class(analysis).as_ref() == Some(&class.id))
-                .map(|analysis| stem_parse(session, &guessed.stem, analysis))
+                .filter(|(used, _)| {
+                    used.as_ref()
+                        .is_some_and(|(s, id)| s == stem && *id == class.id)
+                })
+                .map(|(_, analysis)| stem_parse(session, stem, analysis))
                 .min_by_key(|parse| parse.morphemes.len());
             if let Some(parse) = best {
                 ranked.push(Ranked {
                     choice: StemChoice {
-                        stem: guessed.stem.nfc().collect(),
+                        stem: stem.nfc().collect(),
                         class: StemClass::new(grammar, (*class).clone()),
                         parse,
                     },
@@ -452,6 +491,14 @@ fn propose(
                     .cmp(&b.choice.class.signature.id),
             )
     });
+    // Two patterns can offer the same stem and class; the better-ranked one stays.
+    let mut seen: Vec<(String, SignatureId)> = Vec::new();
+    ranked.retain(|r| {
+        let key = (r.choice.stem.clone(), r.choice.class.signature.id.clone());
+        let fresh = !seen.contains(&key);
+        seen.push(key);
+        fresh
+    });
     let more = ranked.len() > MAX_CHOICES;
     ranked.truncate(MAX_CHOICES);
     let choices: Vec<StemChoice> = ranked.into_iter().map(|r| r.choice).collect();
@@ -473,15 +520,26 @@ fn lexicon_error(error: pg_lexicon::StructuredError) -> ErrorBody {
     )
 }
 
+/// The preview overlay is built from candidates this op already checked, so a failure is the engine's, not the request's.
+fn preview_error(error: pg_lexicon::StructuredError) -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::Internal,
+        format!(
+            "the stem preview could not be built ({}: {})",
+            error.code, error.message
+        ),
+    )
+}
+
 fn preview(
     session: &Session,
+    lexicon: &SuppliedLexiconRuntime,
     run: &mut Run<'_>,
     word: &str,
     form: CaseForm,
     stem: &str,
     class: &str,
 ) -> Result<StemsAnswer, ErrorBody> {
-    let lexicon = session.lexicon().map_err(lexicon_error)?;
     let id = SignatureId::parse(class).expect("validated with the request");
     let Some(resolved) = lexicon.catalog().resolved(&id) else {
         return Err(ErrorBody::new(
@@ -513,19 +571,32 @@ fn preview(
         stop_reason: run.stop,
         limits: run.limits.clone(),
     };
-    let Ok(morpher) = lexicon.preview_morpher(&stem, std::slice::from_ref(&id)) else {
+    if stem.is_empty() || pg_lexicon::validate_shape(session.grammar(), &stem).is_err() {
         // A stem the orthography cannot write is a stem that does not parse the word, not a broken request.
         run.note(limit_code(pg_analyzer::LimitReason::InvalidShape));
         return Ok(answer(run, None));
+    }
+    if run.stop_now() {
+        return Ok(answer(run, None));
+    }
+    let candidate = PreviewCandidate {
+        stem: &stem,
+        signatures: std::slice::from_ref(&id),
     };
+    let morpher = lexicon
+        .preview_morpher(&[candidate])
+        .map_err(preview_error)?;
     let Some(outcome) = run.parse(&morpher, word, &ParseOptions::default()) else {
         return Ok(answer(run, None));
     };
     let parse = outcome
         .structured
         .iter()
-        .find(|analysis| preview_class(analysis).as_ref() == Some(&id))
-        .map(|analysis| stem_parse(session, &stem, analysis));
+        .filter(|analysis| {
+            preview_choice(analysis).is_some_and(|(s, used)| s == stem && used == id)
+        })
+        .map(|analysis| stem_parse(session, &stem, analysis))
+        .min_by_key(|parse| parse.morphemes.len());
     Ok(answer(run, parse))
 }
 
@@ -542,11 +613,13 @@ pub(crate) fn run(
         stop: None,
         limits: Vec::new(),
     };
+    // A grammar that cannot hold a lexicon is refused before any parse is spent on it.
+    let lexicon = session.lexicon().map_err(lexicon_error)?;
     let nfd: String = request.word.nfd().collect();
     let (word, form) = searched_form(&mut run, &session.parse_view().1, &nfd);
     match (&request.stem, &request.class) {
-        (Some(stem), Some(class)) => preview(session, &mut run, &word, form, stem, class),
-        _ => propose(session, &mut run, &word, form),
+        (Some(stem), Some(class)) => preview(session, lexicon, &mut run, &word, form, stem, class),
+        _ => propose(session, lexicon, &mut run, &word, form),
     }
 }
 
