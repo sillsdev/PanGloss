@@ -192,6 +192,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/StemsAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "stems",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/CancelAnswer"
             }
           ],
@@ -248,6 +265,21 @@
       ],
       "type": "object"
     },
+    "AuthoredRef": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
     "Bye": {
       "description": "The transport's goodbye.",
       "properties": {
@@ -298,6 +330,55 @@
           "const": "finished",
           "description": "The request already answered; nothing changed.",
           "type": "string"
+        }
+      ]
+    },
+    "CanonicalFeature": {
+      "properties": {
+        "feature": {
+          "$ref": "#/definitions/AuthoredRef"
+        },
+        "value": {
+          "$ref": "#/definitions/CanonicalFeatureValue"
+        }
+      },
+      "required": [
+        "feature",
+        "value"
+      ],
+      "type": "object"
+    },
+    "CanonicalFeatureValue": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "symbolic": {
+              "items": {
+                "$ref": "#/definitions/AuthoredRef"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "symbolic"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "complex": {
+              "items": {
+                "$ref": "#/definitions/CanonicalFeature"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "complex"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -952,6 +1033,11 @@
         {
           "const": "unsupported_schema_version",
           "description": "`generate`: the nested `request` document's own `schemaVersion` is not 1.",
+          "type": "string"
+        },
+        {
+          "const": "lexicon_unavailable",
+          "description": "`stems`: the grammar cannot hold a lexicon of added stems, so it has no classes to add them in.",
           "type": "string"
         },
         {
@@ -2583,6 +2669,92 @@
         },
         {
           "additionalProperties": false,
+          "description": "A `stems` request: `word` alone proposes choices, `word` with `stem` and `class` previews one.",
+          "properties": {
+            "class": {
+              "default": null,
+              "description": "The class to preview the stem in: a `class.id` from an earlier answer (`sig_` and 64 hex digits); with `stem`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "stems",
+              "type": "string"
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "stem": {
+              "default": null,
+              "description": "The stem to preview, as typed; with `class`, and not without it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timeoutMs": {
+              "default": null,
+              "description": "Total wall clock for the whole request in milliseconds, 1 to 10000; absent is 1000.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "word": {
+              "description": "The unknown word in NFC, NFD or a mix; not empty, at most 64 characters, no whitespace.",
+              "type": "string"
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "word",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "`cancel`: stop the request named `target`. A cancel is answered at once and the stop is the target's own answer.",
           "properties": {
             "id": {
@@ -3349,6 +3521,193 @@
         }
       ]
     },
+    "StemChoice": {
+      "description": "One way to store the word: a stem, its class and the parse the word gets with it.",
+      "properties": {
+        "class": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/StemClass"
+            }
+          ],
+          "description": "The class, as the roots file (`LexiconDocument.signatures`) holds it, so the entry can be written as it is."
+        },
+        "parse": {
+          "$ref": "#/definitions/StemParse"
+        },
+        "stem": {
+          "description": "The stem, in NFC.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stem",
+        "class",
+        "parse"
+      ],
+      "type": "object"
+    },
+    "StemClass": {
+      "description": "A class as the roots file holds it, plus what the grammar knows about its part of speech.",
+      "properties": {
+        "canonicalEncoding": {
+          "type": "string"
+        },
+        "entryCount": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "features": {
+          "items": {
+            "$ref": "#/definitions/CanonicalFeature"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "mpr": {
+          "items": {
+            "$ref": "#/definitions/AuthoredRef"
+          },
+          "type": "array"
+        },
+        "pos": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuthoredRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "properNoun": {
+          "description": "True when the class's part of speech, or one above it, is GOLD ProperNoun in the project. Absent means unknown or not a proper noun.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "features",
+        "mpr",
+        "canonicalEncoding",
+        "entryCount"
+      ],
+      "type": "object"
+    },
+    "StemParse": {
+      "description": "The parse a stem yields, in surface order.",
+      "properties": {
+        "morphemes": {
+          "description": "The morphemes of the reading: each affix by its morpheme id, the added stem as written.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rootIndex": {
+          "description": "The position of the added stem in `morphemes`; absent when the parser names none.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "morphemes"
+      ],
+      "type": "object"
+    },
+    "StemsAnswer": {
+      "description": "The answer to `stems`: `status` and `choices`, up to three of them for a proposal and at most one for a preview.",
+      "properties": {
+        "choices": {
+          "description": "A proposal: at most 3, best first: fewest morphemes, then the guessing pattern's own class, then the class most entries have. A preview: the one stem and class when the word parses with them, else empty.",
+          "items": {
+            "$ref": "#/definitions/StemChoice"
+          },
+          "type": "array"
+        },
+        "complete": {
+          "description": "True when the search finished.",
+          "type": "boolean"
+        },
+        "form": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/CaseForm"
+            }
+          ],
+          "description": "The form of the word that was searched: as written, or its lowercase when the written form is outside the orthography."
+        },
+        "limits": {
+          "description": "What cut a parse short or the search list: `capped`, `capture_capped`, `timed_out`, `invalid_shape`, `classes_capped`, `stems_capped`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/definitions/StemsStatus"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the search stopped early: `deadline`, `cancelled`, `work_limit`, `memory_limit` or `max_choices`."
+        },
+        "word": {
+          "description": "The word in NFC.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "word",
+        "form",
+        "status",
+        "choices",
+        "complete",
+        "limits"
+      ],
+      "type": "object"
+    },
+    "StemsStatus": {
+      "description": "What a proposal came to.",
+      "oneOf": [
+        {
+          "const": "choices",
+          "description": "At least one choice.",
+          "type": "string"
+        },
+        {
+          "const": "none",
+          "description": "No choice; `complete` says whether the search finished.",
+          "type": "string"
+        },
+        {
+          "const": "accepted",
+          "description": "The grammar already accepts the word, so there is nothing to add.",
+          "type": "string"
+        },
+        {
+          "const": "unavailable",
+          "description": "The grammar has no lexical pattern to guess a root from, so it cannot propose a stem.",
+          "type": "string"
+        }
+      ]
+    },
     "Step": {
       "description": "One rule application of a derivation.",
       "properties": {
@@ -3431,6 +3790,11 @@
         {
           "const": "max_suggestions",
           "description": "`suggest`: `maxSuggestions` suggestions were found, and cheaper or later candidates were left untried.",
+          "type": "string"
+        },
+        {
+          "const": "max_choices",
+          "description": "`stems`: more stem choices were found than the answer carries, and the rest were dropped.",
           "type": "string"
         }
       ]

@@ -71,6 +71,9 @@ pub struct PartOfSpeech {
     /// ← `CmPossibility.Abbreviation` (best analysis alternative) — this is what `HCLoader`
     /// actually surfaces as the HC `FeatureSymbol` description (HCLoader.cs:172).
     pub abbreviation: String,
+    /// ← `CmPossibility.CatalogSourceId`: the id of the GOLD catalog entry this POS was added from, absent when it was not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_source_id: Option<String>,
     /// ← `CmPossibility.SubPossibilitiesOS`, cast to `IPartOfSpeech`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<PartOfSpeech>,

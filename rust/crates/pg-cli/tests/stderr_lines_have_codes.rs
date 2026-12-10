@@ -46,6 +46,7 @@ fn snapshot(markers: Vec<BoundaryMarker>) -> Snapshot {
         inflectable_features: Vec::new(),
         stem_names: Vec::new(),
         affix_slots: Vec::new(),
+        catalog_source_id: None,
         affix_templates: Vec::new(),
     };
     let entry = LexEntry {

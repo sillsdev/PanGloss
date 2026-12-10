@@ -19,7 +19,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `batch` | parse a word list to TSV, about 35 flags | 0.3.x | `pangloss.batch-tsv` 5 ([batch-tsv.md](batch-tsv.md)); main output `--out <path>` | M, L | stable |
 | `parse` | one word: trace, gloss, realize | 0.3.x | `pangloss.trace-details` 7, `pangloss.trace` 1 (`--json`) | M | stable |
 | `serve` | resident parser, JSONL on stdin and stdout; `ready` and every `result` carry `grammarId` and `configHash` (#910) | 0.3.1 | `pangloss.serve` 4, JSONL ([serve-protocol.md](serve-protocol.md)) | M | stable |
-| `import` | fwdata or fwbackup to snapshot | 0.3.0 | `pangloss.snapshot` 3; output `--out <path>` | M | stable |
+| `import` | fwdata or fwbackup to snapshot | 0.3.0 | `pangloss.snapshot` 4; output `--out <path>` | M | stable |
 | `export-hc-xml` | snapshot to the HC XML the C# loader reads; refuses what XML cannot say | 0.35.7 | `pangloss.export-hc-xml` 1 ([export-hc-xml.md](export-hc-xml.md)) | D, L | experimental |
 | `facts` | snapshot to facts.sqlite | 0.7.0 | `pangloss.facts-result` 1; facts.sqlite 10, context 1, `pangloss.batch-stats-manifest` 3 | M | stable |
 | `grammar-health` | health report JSON | 0.3.0 | `pangloss.grammar-health` 6; output `--out <path>` | M (CLI) | stable |
@@ -77,6 +77,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `screen` (`words`, `queries`; unreleased; answered by `pg-service` on a build with the `screen` feature: `pangloss` with foma-tools, optional in the C ABI and the browser grammar; `pangloss screen` is an adapter over it) | unreleased | `screen` | V (subprocess today), M | experimental |
 | `check` (statuses, `languages`, `casePolicy`, `source`; unreleased; answered by `pg-service`; one spelling source per language, a grammar or a `--dictionary` pack) | unreleased | none | V | experimental |
 | `suggest` (`word`, `languages`, `maxSuggestions`, `maxEdits`, `timeoutMs`; unreleased; answered by `pg-service`) | unreleased | none | V | experimental |
+| `stems` (`word`, `stem`, `class`, `timeoutMs`; choice class fields incl. `properNoun`; unreleased; answered by `pg-service`) | unreleased | none | V (added stems, #1080) | experimental |
 | `shutdown` | 0.3.1 | n/a | none; keep | stable |
 
 The `ready` line also carries optional `dictionaries` (unreleased, #914; the Hunspell packs a session holds, with licences) and the `dictionaries` capability, present only when a pack is loaded; no schemaVersion bump. It also carries optional `writingSystems` (next release, #898; vernacular and analysis writing systems with direction and default font; no schemaVersion bump), caller L (vern), stable.
@@ -106,7 +107,7 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | facts | `pangloss-grammar-facts` | 10 | sqlite | `docs/grammar-facts-format.md` |
 | facts result | `pangloss.facts-result` | 1 | json | `docs/grammar-facts-format.md` |
 | export-hc-xml | `pangloss.export-hc-xml` | 1 | json | [export-hc-xml.md](export-hc-xml.md) |
-| snapshot | `pangloss.snapshot` | 3 | json | `docs/snapshot-format.md` |
+| snapshot | `pangloss.snapshot` | 4 | json | `docs/snapshot-format.md` |
 | text analysis | `pangloss.text-analysis` | 3 | json | `docs/text-analysis-format.md` |
 | phonology examples | `pangloss.phonology-examples` | 3 | json | |
 | cost-compare | `pangloss.cost-compare` | 1 | json | |

@@ -12,6 +12,8 @@ path = "tests/harnesses/all.rs"
 
 [features]
 test-hooks = []
+# `JsonSchema` for the types a service answer carries (`ClassSignature`).
+schema = ["dep:schemars"]
 
 [dependencies]
 pg-grammar.workspace = true
@@ -26,6 +28,7 @@ pg-featstruct.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 sha2 = "0.10"
+schemars = { workspace = true, optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 getrandom = { version = "0.3", features = ["wasm_js"] }
 

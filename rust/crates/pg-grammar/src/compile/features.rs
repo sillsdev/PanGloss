@@ -170,6 +170,9 @@ fn build_pos_table(
     })
 }
 
+/// The FieldWorks GOLD catalog id of Proper noun, as `CatalogSourceId` holds it.
+const GOLD_PROPER_NOUN: &str = "ProperNoun";
+
 /// Feature 0 is POS symbols; feature 1 is the head complex feature, always present here (unlike the XML loader's presence gate); LCM has no foot-feature concept, so none is built.
 pub(crate) fn build_syn_features(
     snapshot: &Snapshot,
@@ -178,13 +181,29 @@ pub(crate) fn build_syn_features(
     let pos_table = build_pos_table(&snapshot.morphology.parts_of_speech, recorder)?;
 
     let mut pos_symbols: Vec<(String, String)> = Vec::new();
-    fn collect(items: &[PartOfSpeech], out: &mut Vec<(String, String)>) {
+    let mut proper_noun_pos: Vec<String> = Vec::new();
+    fn collect(
+        items: &[PartOfSpeech],
+        under_proper_noun: bool,
+        out: &mut Vec<(String, String)>,
+        proper: &mut Vec<String>,
+    ) {
         for pos in items {
+            let is_proper =
+                under_proper_noun || pos.catalog_source_id.as_deref() == Some(GOLD_PROPER_NOUN);
             out.push((pos.guid.clone(), pos.abbreviation.clone()));
-            collect(&pos.children, out);
+            if is_proper {
+                proper.push(pos.guid.clone());
+            }
+            collect(&pos.children, is_proper, out, proper);
         }
     }
-    collect(&snapshot.morphology.parts_of_speech, &mut pos_symbols);
+    collect(
+        &snapshot.morphology.parts_of_speech,
+        false,
+        &mut pos_symbols,
+        &mut proper_noun_pos,
+    );
 
     let pos_key = InventoryKey::synthetic(InventoryKind::FeatureDefinition, "__pos__");
     recorder.synthesized(pos_key.clone());
@@ -217,15 +236,9 @@ pub(crate) fn build_syn_features(
         recorder,
     )?;
 
-    Ok((
-        SynFeatureSystem {
-            features,
-            pos: FeatId(0),
-            head: Some(head),
-            foot: None,
-        },
-        pos_table,
-    ))
+    let mut system = SynFeatureSystem::new(features, FeatId(0), Some(head), None);
+    system.set_proper_noun_pos(proper_noun_pos);
+    Ok((system, pos_table))
 }
 
 fn load_feature_system_into(

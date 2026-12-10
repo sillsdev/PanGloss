@@ -29,11 +29,13 @@ pub enum StopReason {
     SeedLimit,
     /// `suggest`: `maxSuggestions` suggestions were found, and cheaper or later candidates were left untried.
     MaxSuggestions,
+    /// `stems`: more stem choices were found than the answer carries, and the rest were dropped.
+    MaxChoices,
 }
 
 impl StopReason {
     /// Every reason, in the order the docs list them.
-    pub const ALL: [StopReason; 10] = [
+    pub const ALL: [StopReason; 11] = [
         Self::WorkLimit,
         Self::Deadline,
         Self::MemoryLimit,
@@ -44,6 +46,7 @@ impl StopReason {
         Self::TraceLimit,
         Self::SeedLimit,
         Self::MaxSuggestions,
+        Self::MaxChoices,
     ];
 
     /// The code as it is written on the wire.
@@ -59,6 +62,7 @@ impl StopReason {
             Self::TraceLimit => "trace_limit",
             Self::SeedLimit => "seed_limit",
             Self::MaxSuggestions => "max_suggestions",
+            Self::MaxChoices => "max_choices",
         }
     }
 
@@ -113,7 +117,7 @@ mod tests {
     use std::collections::HashSet;
 
     /// The wire codes. A change here is a protocol change.
-    const PINNED: [(StopReason, &str); 10] = [
+    const PINNED: [(StopReason, &str); 11] = [
         (StopReason::WorkLimit, "work_limit"),
         (StopReason::Deadline, "deadline"),
         (StopReason::MemoryLimit, "memory_limit"),
@@ -127,6 +131,7 @@ mod tests {
         (StopReason::TraceLimit, "trace_limit"),
         (StopReason::SeedLimit, "seed_limit"),
         (StopReason::MaxSuggestions, "max_suggestions"),
+        (StopReason::MaxChoices, "max_choices"),
     ];
 
     #[test]

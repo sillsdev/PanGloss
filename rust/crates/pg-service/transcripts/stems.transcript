@@ -1,0 +1,31 @@
+# project: tests/data/stems-guess.xml
+# Acceptance transcript for the `stems` op (#1080): a grammar with one noun lexical pattern, a noun entry ga, a verb entry gd and a noun suffix d.
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
+
+# requires: stems
+# an unknown word gets stem and class choices, the whole word first since it needs no affix
+> {"id":"1","op":"stems","word":"dad"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"stems","word":"dad","form":"written","status":"choices","choices":[{"stem":"dad","class":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}},{"stem":"da","class":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}}],"complete":true}
+
+# a word the grammar accepts needs no stem
+> {"id":"2","op":"stems","word":"ga"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"stems","word":"ga","form":"written","status":"accepted","choices":[],"complete":true}
+
+# the preview refuses a stem without its class, and a class that is not a class of the grammar
+> {"id":"3","op":"stems","word":"dad","stem":"da"}
+< {"type":"error","id":"3","code":"bad_request","message":"$any"}
+> {"id":"4","op":"stems","word":"dad","stem":"da","class":"sig_0000000000000000000000000000000000000000000000000000000000000000"}
+< {"type":"error","id":"4","code":"bad_request","class":"$any","message":"$any"}
+> {"id":"5","op":"stems","word":"","timeoutMs":1}
+< {"type":"error","id":"5","code":"bad_request","message":"$any"}
+> {"id":"6","op":"stems","word":"dad","timeoutMs":0}
+< {"type":"error","id":"6","code":"bad_request","message":"$any"}
+> {"id":"7","op":"stems","word":"dad","suggestions":true}
+< {"type":"error","id":"7","code":"bad_request","message":"$any"}
+
+# a cancel that arrives first stops the request as it starts: an incomplete answer, never an error
+> {"id":"c1","op":"cancel","target":"8"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"c1","op":"cancel","target":"8","state":"pending"}
+> {"id":"8","op":"stems","word":"dad"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"8","op":"stems","word":"dad","form":"written","status":"none","choices":[],"complete":false,"stopReason":"cancelled"}
+# end

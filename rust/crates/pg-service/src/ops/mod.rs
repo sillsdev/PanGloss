@@ -9,6 +9,7 @@ pub mod parse;
 #[cfg(feature = "screen")]
 pub mod screen;
 pub mod segment;
+pub mod stems;
 pub mod suggest;
 mod suggest_dictionary;
 

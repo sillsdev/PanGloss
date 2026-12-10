@@ -199,6 +199,7 @@ pub fn snapshot() -> Snapshot {
             name: "Plural".into(),
             optional: false,
         }],
+        catalog_source_id: None,
         affix_templates: vec![AffixTemplate {
             guid: TEMPLATE.into(),
             name: "Noun template".into(),

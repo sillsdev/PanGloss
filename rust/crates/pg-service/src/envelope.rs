@@ -13,6 +13,7 @@ use crate::ops::parse::{ParseAnswer, ParseRequest};
 #[cfg(feature = "screen")]
 use crate::ops::screen::{ScreenAnswer, ScreenRequest};
 use crate::ops::segment::{SegmentAnswer, SegmentRequest};
+use crate::ops::stems::{StemsAnswer, StemsRequest};
 use crate::ops::suggest::{SuggestAnswer, SuggestRequest};
 
 /// The contract's `schema` id.
@@ -54,6 +55,7 @@ pub enum Op {
     Segment(SegmentRequest),
     Check(CheckRequest),
     Suggest(SuggestRequest),
+    Stems(StemsRequest),
     Cancel(CancelRequest),
     #[cfg(feature = "screen")]
     Screen(ScreenRequest),
@@ -109,6 +111,7 @@ impl Op {
         "segment",
         "check",
         "suggest",
+        "stems",
         "cancel",
         #[cfg(feature = "screen")]
         "screen",
@@ -125,6 +128,7 @@ impl Op {
             Self::Segment(_) => "segmenter panicked; see stderr",
             Self::Check(_) => "checker panicked; see stderr",
             Self::Suggest(_) => "suggester panicked; see stderr",
+            Self::Stems(_) => "stem proposer panicked; see stderr",
             Self::Cancel(_) => "cancel panicked; see stderr",
             #[cfg(feature = "screen")]
             Self::Screen(_) => "screen panicked; see stderr",
@@ -150,6 +154,7 @@ impl Op {
             "segment" => Self::Segment(read(fields)?),
             "check" => Self::Check(read(fields)?),
             "suggest" => Self::Suggest(read(fields)?),
+            "stems" => Self::Stems(read(fields)?),
             "cancel" => Self::Cancel(read(fields)?),
             #[cfg(feature = "screen")]
             "screen" => Self::Screen(read(fields)?),
@@ -346,6 +351,7 @@ pub enum AnswerBody {
     Segment(SegmentAnswer),
     Check(CheckAnswer),
     Suggest(SuggestAnswer),
+    Stems(StemsAnswer),
     Cancel(CancelAnswer),
     #[cfg(feature = "screen")]
     Screen(ScreenAnswer),
@@ -466,6 +472,8 @@ pub enum ErrorCode {
     UnknownForm,
     /// `generate`: the nested `request` document's own `schemaVersion` is not 1.
     UnsupportedSchemaVersion,
+    /// `stems`: the grammar cannot hold a lexicon of added stems, so it has no classes to add them in.
+    LexiconUnavailable,
     /// The op failed; the server keeps running.
     Internal,
 }

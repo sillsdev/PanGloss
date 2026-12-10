@@ -1095,7 +1095,7 @@ pub(super) fn simple_allomorph(guid: &str, morph_type: MorphType, form: &str) ->
 
 /// One POS ("Noun") with one affix slot and one template using it, a stem entry, and an inflectional suffix entry filling that slot; every test below starts from this and mutates the parts it cares about.
 pub(super) struct Fixture {
-    noun_pos: String,
+    pub(super) noun_pos: String,
     slot: String,
     template: String,
     pub(super) stem_entry: String,
@@ -1129,6 +1129,7 @@ pub(super) fn fixture() -> (Snapshot, Fixture) {
             name: "Pl".to_string(),
             optional: false,
         }],
+        catalog_source_id: None,
         affix_templates: vec![AffixTemplate {
             guid: f.template.clone(),
             name: "NounTemplate".to_string(),
@@ -5236,18 +5237,14 @@ fn adhoc_allomorph_prohibition_covers_every_msa_copy_of_a_multi_msa_stem() {
     let (mut snapshot, f) = fixture();
     // Each stem MSA stays its own grammar entry only with MSA merging off (or unequal MSAs).
     snapshot.morphology.parser_parameters.merge_msas = false;
-    snapshot.morphology.parts_of_speech.push(PartOfSpeech {
-        guid: "pos-verb".to_string(),
-        name: "Verb".to_string(),
-        abbreviation: "v".to_string(),
-        children: Vec::new(),
-        inflection_classes: Vec::new(),
-        default_inflection_class: None,
-        inflectable_features: Vec::new(),
-        stem_names: Vec::new(),
-        affix_slots: Vec::new(),
-        affix_templates: Vec::new(),
-    });
+    snapshot
+        .morphology
+        .parts_of_speech
+        .push(super::proper_noun_tests::pos_with_catalog(
+            "pos-verb",
+            None,
+            Vec::new(),
+        ));
     let stem_msa = |guid: &str, pos: &str| Msa::Stem {
         guid: guid.to_string(),
         part_of_speech: Some(pos.to_string()),
