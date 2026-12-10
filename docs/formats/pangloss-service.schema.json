@@ -1159,7 +1159,7 @@
         },
         {
           "const": "lexicon_grammar_mismatch",
-          "description": "`lexicon`: the document's `grammarName` is not the grammar's (`reason` `grammar_name`), the one thing the lexicon's import refuses on that ground.",
+          "description": "`lexicon`: the document's `grammarName` is not the grammar's (`reason` `grammar_name`).",
           "type": "string"
         },
         {

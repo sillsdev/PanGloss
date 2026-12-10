@@ -287,7 +287,12 @@ fn a_changed_fingerprint_is_reconciled_by_the_op_exactly_as_by_import_json() {
     // An entry the older grammar held that the current one cannot use, in a document written for another version.
     let mut document = document_with(&["lumi", "pani"]);
     document.source_grammar_fingerprint = "sha256_previous_build".into();
-    document.entries[0].stem = "qqq".into();
+    document
+        .entries
+        .iter_mut()
+        .find(|entry| entry.stem == "lumi")
+        .unwrap()
+        .stem = "qqq".into();
     let json = serde_json::to_string(&document).unwrap();
 
     let by_op = session();
