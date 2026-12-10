@@ -1017,8 +1017,7 @@ fn parse_batch_in_order<T: Send>(
     if words.is_empty() {
         return Vec::new();
     }
-    let mut pool_builder =
-        rayon::ThreadPoolBuilder::new().stack_size(pg_service::WORKER_STACK_BYTES);
+    let mut pool_builder = rayon::ThreadPoolBuilder::new().stack_size(1 << 30);
     if max_threads > 0 {
         pool_builder = pool_builder.num_threads(max_threads);
     }
@@ -1055,8 +1054,7 @@ fn parse_batch_with_stats(
     if words.is_empty() {
         return Ok(Vec::new());
     }
-    let mut pool_builder =
-        rayon::ThreadPoolBuilder::new().stack_size(pg_service::WORKER_STACK_BYTES);
+    let mut pool_builder = rayon::ThreadPoolBuilder::new().stack_size(1 << 30);
     if max_threads > 0 {
         pool_builder = pool_builder.num_threads(max_threads);
     }

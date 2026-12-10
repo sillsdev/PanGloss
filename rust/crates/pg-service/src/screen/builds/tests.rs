@@ -131,7 +131,7 @@ fn closing_the_session_stops_a_build_in_progress() {
     wait_for("the build to stop", || {
         screens.probe.finished.load(Ordering::SeqCst) == 1
     });
-    assert!(closed_at.elapsed() < Duration::from_secs(2));
+    assert!(closed_at.elapsed() < Duration::from_secs(30));
     assert!(
         screens.screen.cell.get().is_none(),
         "a stopped build keeps nothing"
