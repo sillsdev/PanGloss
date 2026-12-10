@@ -140,6 +140,13 @@ command is meant to run against any grammar `author` can accept, not only the pi
   `new Morpher(new TraceManager(), language)` (the exact construction `conformance/PROTOCOL.md`
   section 8 pins every fixture's `expected.tsv` against -- no `Morpher` property is ever assigned)
   reproduces, for every `--expect WORD=COUNT` the caller supplies, exactly COUNT analyses of WORD; `--expect WORD=skip` instead expects Machine to refuse the word for a character outside the character table (the suite's SKIPPED).
+  `--word-timeout-seconds N` and `--max-memory-mb N` (both off by default) put each word's parse under a budget on a worker
+  thread: a word that spends it FAILS (exit 8) as "word X not verified", naming every word not reached, and never counts as a
+  pass. `--expect WORD=resource-limit` (needs one of the two) states that FieldWorks' shipped Machine cannot finish the word
+  within the budget: it must hit the limit, is reported as its own outcome in `engineSummary` ("N verified, M skipped, K
+  resource-limit"), and a word that finishes instead fails ("expected resource-limit ..., got N analyses"). Such words run last. The memory cap is managed-heap growth over a baseline taken after a full collection when the word starts (so earlier
+  words are not charged to it), sampled every 50 ms, so it is approximate; an `OutOfMemoryException` counts as over memory. If an aborted search
+  does not stop within 5 s the run ends at once as not verified, because the engine it shares is no longer safe to use.
   **An analysis count is the one thing this command cannot derive from grammar.xml alone** -- only an
   oracle (or, for a fixture this tool owns outright, reasoning about its own designed semantics: see
   the `AllomorphCoOccurrenceRule` probe row below) knows the correct count for a word, so
@@ -483,7 +490,7 @@ in `templateOrders[].slotOrder`/`slotOrderingRule`.
 | Code | Meaning |
 |---|---|
 | 0 | ok |
-| 2 | usage (also `verify-parity` given zero `--expect WORD=COUNT` flags, or one not shaped `WORD=COUNT` or `WORD=skip`) |
+| 2 | usage (also `verify-parity` given zero `--expect WORD=COUNT` flags, or one not shaped `WORD=COUNT`, `WORD=skip` or `WORD=resource-limit`, or a non-positive budget) |
 | 3 | pin mismatch (an assembly/native DLL under the FieldWorks install does not match the pinned file version) |
 | 4 | project open failure (missing file, locked by another application, needs FLEx migration, or the target `author` path already exists) |
 | 5 | projection failure (HCLoader, XmlLanguageWriter, or an XAMPLE transform failed) |
