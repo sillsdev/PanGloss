@@ -1,6 +1,6 @@
 //! `stems`: how an unknown word could be stored as an added stem. Wire shape and rules:
-//! `docs/formats/serve-protocol.md`, "Op `stems`". Mode 1 (`word`) proposes up to three stem and class choices from the
-//! root-guessing path; mode 2 (`word`, `stem`, `class`) previews one choice. Both run the parser over a request-scoped
+//! `docs/formats/serve-protocol.md`, "Op `stems`". Mode 1 (`words`, `limit`) proposes stem and class choices from the
+//! root-guessing path for each word, in input order; mode 2 (`word`, `stem`, `class`) previews one choice. Both run the parser over a request-scoped
 //! preview of the lexicon ([`pg_lexicon::SuppliedLexiconRuntime::preview_morpher`]) and never touch the session's
 //! lexicon, `configHash`, verdicts or verdict cache: guessing is a per-call parse option, not a session setting.
 
@@ -21,29 +21,40 @@ use crate::session::Session;
 use crate::StopReason;
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 4] = ["word", "stem", "class", "timeoutMs"];
+const REQUEST_FIELDS: [&str; 6] = ["words", "limit", "word", "stem", "class", "timeoutMs"];
 const ERROR_CODES: [&str; 3] = ["bad_request", "lexicon_unavailable", "internal"];
-/// Most choices an answer carries.
-pub const MAX_CHOICES: usize = 3;
+/// Choices per word when the request names no `limit`.
+pub const DEFAULT_LIMIT: usize = 3;
+/// Most choices per word a request may ask for.
+pub const MAX_LIMIT: usize = 5;
+/// Most words one proposals request carries; a server bound, not a request field.
+pub const MAX_WORDS: usize = 500;
 /// Most distinct guessed stems tried per request.
 const MAX_STEMS_TRIED: usize = 8;
 /// Most classes tried for one stem; the exact class of the guessing pattern comes first.
 const MAX_CLASSES_PER_STEM: usize = 64;
 
-/// A `stems` request: `word` alone proposes choices, `word` with `stem` and `class` previews one.
+/// A `stems` request: `words` proposes choices for each word, `word` with `stem` and `class` previews one.
 #[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct StemsRequest {
-    /// The unknown word in NFC, NFD or a mix; not empty, at most 64 characters, no whitespace.
-    pub word: String,
+    /// Proposals: the unknown words, each in NFC, NFD or a mix, not empty, at most 64 characters, no whitespace; 1 to 500 of them. A single word is a list of one. Not with `word`, `stem` or `class`.
+    #[serde(default)]
+    pub words: Option<Vec<String>>,
+    /// Proposals: most choices per word, 1 to 5; absent is 3.
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// Preview: the word, with `stem` and `class`.
+    #[serde(default)]
+    pub word: Option<String>,
     /// The stem to preview, as typed; with `class`, and not without it.
     #[serde(default)]
     pub stem: Option<String>,
     /// The class to preview the stem in: a `class.id` from an earlier answer (`sig_` and 64 hex digits); with `stem`.
     #[serde(default)]
     pub class: Option<String>,
-    /// Total wall clock for the whole request in milliseconds, 1 to 10000; absent is 1000.
+    /// Total wall clock for the whole request, every word of a batch included, in milliseconds, 1 to 10000; absent is 1000.
     #[serde(default)]
     pub timeout_ms: Option<u64>,
 }
@@ -62,20 +73,56 @@ impl OpRequest for StemsRequest {
                 Ok(())
             }
         };
-        one_word("word", &self.word)?;
-        match (&self.stem, &self.class) {
-            (Some(stem), Some(class)) => {
+        match (&self.words, &self.word, &self.stem, &self.class) {
+            (Some(words), None, None, None) => {
+                if words.is_empty() || words.len() > MAX_WORDS {
+                    return Err(format!(
+                        "\"words\" must hold 1 to {MAX_WORDS} words; it has {}",
+                        words.len()
+                    ));
+                }
+                for (at, word) in words.iter().enumerate() {
+                    one_word(&format!("words[{at}]"), word)?;
+                }
+                if let Some(limit) = self.limit.filter(|n| !(1..=MAX_LIMIT).contains(n)) {
+                    return Err(format!(
+                        "\"limit\" must be an integer from 1 to {MAX_LIMIT}; it is {limit}"
+                    ));
+                }
+            }
+            (Some(_), _, _, _) => {
+                return Err(
+                    "\"words\" proposes stems and takes no \"word\", \"stem\" or \"class\"; to preview one stem send \"word\", \"stem\" and \"class\" without \"words\""
+                        .to_string(),
+                )
+            }
+            (None, None, _, _) => {
+                return Err(
+                    "send \"words\" (a list, a single word is a list of one) to propose stems, or \"word\" with \"stem\" and \"class\" to preview one"
+                        .to_string(),
+                )
+            }
+            (None, Some(word), Some(stem), Some(class)) => {
+                one_word("word", word)?;
                 one_word("stem", stem)?;
                 SignatureId::parse(class).map_err(|reason| format!("\"class\": {reason}"))?;
+                if self.limit.is_some() {
+                    return Err("\"limit\" belongs to proposals (\"words\"); a preview answers one choice".to_string());
+                }
             }
-            (None, None) => {}
-            (Some(_), None) => {
+            (None, Some(_), None, None) => {
+                return Err(
+                    "\"word\" alone is not a request: propose stems with \"words\" (a list of one word for one word), or preview with \"word\", \"stem\" and \"class\""
+                        .to_string(),
+                )
+            }
+            (None, Some(_), Some(_), None) => {
                 return Err(
                     "\"stem\" needs \"class\": name the class to preview it in (a `class.id` from a `stems` answer for this word)"
                         .to_string(),
                 )
             }
-            (None, Some(_)) => {
+            (None, Some(_), None, Some(_)) => {
                 return Err("\"class\" needs \"stem\": name the stem to preview".to_string())
             }
         }
@@ -151,7 +198,30 @@ impl StemClass {
     }
 }
 
-/// The answer to `stems`: `status` and `choices`, up to three of them for a proposal and at most one for a preview.
+/// The answer to `stems`: a proposals batch, or the one preview.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(untagged)]
+pub enum StemsBody {
+    Proposals(StemsBatch),
+    Preview(StemsAnswer),
+}
+
+/// The answer to proposals: one result per word asked, in input order.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct StemsBatch {
+    /// The finished words, a prefix of the request's `words` in the same order. When the request stopped early, `results.len()` is where to resume.
+    pub results: Vec<StemsAnswer>,
+    /// False when a deadline or cancel ended the request before every word was answered; a word whose own search stopped on a work or memory bound is still a result, with its own `complete`.
+    pub complete: bool,
+    /// `deadline` or `cancelled` when the request stopped early.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_reason: Option<StopReason>,
+}
+
+/// One word's answer: `status` and `choices`, up to `limit` of them for a proposal and at most one for a preview.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -161,7 +231,7 @@ pub struct StemsAnswer {
     /// The form of the word that was searched: as written, or its lowercase when the written form is outside the orthography.
     pub form: CaseForm,
     pub status: StemsStatus,
-    /// A proposal: at most 3, best first: fewest morphemes, then the guessing pattern's own class, then the class most entries have. A preview: the one stem and class when the word parses with them, else empty.
+    /// A proposal: at most `limit` (default 3), best first: fewest morphemes, then the guessing pattern's own class, then the class most entries have. A preview: the one stem and class when the word parses with them, else empty.
     pub choices: Vec<StemChoice>,
     /// True when the search finished.
     pub complete: bool,
@@ -192,6 +262,7 @@ pub fn describe() -> Value {
         "readOnly": true,
         "serveOnly": true,
         "request": REQUEST_FIELDS,
+        "batch": "results",
         "statuses": ["choices", "none", "accepted", "unavailable"],
         "choice": {"fields": CHOICE_FIELDS, "class": CLASS_FIELDS, "parse": PARSE_FIELDS},
         "errors": ERROR_CODES,
@@ -203,13 +274,14 @@ pub fn describe() -> Value {
             StopReason::MaxChoices,
         ]),
         "limits": {
-            "choices": MAX_CHOICES,
+            "choices": MAX_LIMIT,
+            "words": MAX_WORDS,
             "timeoutMs": MAX_TIMEOUT_MS,
             "wordChars": MAX_WORD_CHARS,
             "stemsTried": MAX_STEMS_TRIED,
             "classesPerStem": MAX_CLASSES_PER_STEM,
         },
-        "defaults": {"timeoutMs": DEFAULT_TIMEOUT_MS},
+        "defaults": {"timeoutMs": DEFAULT_TIMEOUT_MS, "limit": DEFAULT_LIMIT},
     })
 }
 
@@ -237,6 +309,17 @@ impl Run<'_> {
             }
         }
         self.stop.is_some()
+    }
+
+    /// Why the whole request is over, if it is: a cancel, or the request's clock. A word's own bound running out is not this.
+    fn request_ended(&self) -> Option<StopReason> {
+        if self.bounds.is_cancelled() {
+            Some(StopReason::Cancelled)
+        } else if self.remaining().is_zero() {
+            Some(StopReason::Deadline)
+        } else {
+            None
+        }
     }
 
     fn note(&mut self, limit: String) {
@@ -374,6 +457,7 @@ fn propose(
     run: &mut Run<'_>,
     word: &str,
     form: CaseForm,
+    limit: usize,
 ) -> Result<StemsAnswer, ErrorBody> {
     let morpher = session.parse_view().1;
     let answer = |run: &Run<'_>, status, choices, more: bool| StemsAnswer {
@@ -499,8 +583,8 @@ fn propose(
         seen.push(key);
         fresh
     });
-    let more = ranked.len() > MAX_CHOICES;
-    ranked.truncate(MAX_CHOICES);
+    let more = ranked.len() > limit;
+    ranked.truncate(limit);
     let choices: Vec<StemChoice> = ranked.into_iter().map(|r| r.choice).collect();
     let status = if choices.is_empty() {
         StemsStatus::None
@@ -605,22 +689,67 @@ pub(crate) fn run(
     session: &Session,
     request: &StemsRequest,
     bounds: &Bounds,
-) -> Result<StemsAnswer, ErrorBody> {
-    let mut run = Run {
+) -> Result<StemsBody, ErrorBody> {
+    let started = Instant::now();
+    let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
+    let new_run = || Run {
         bounds,
-        started: Instant::now(),
-        timeout: Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS)),
+        started,
+        timeout,
         stop: None,
         limits: Vec::new(),
     };
     // A grammar that cannot hold a lexicon is refused before any parse is spent on it.
     let lexicon = session.lexicon().map_err(lexicon_error)?;
-    let nfd: String = request.word.nfd().collect();
-    let (word, form) = searched_form(&mut run, &session.parse_view().1, &nfd);
-    match (&request.stem, &request.class) {
-        (Some(stem), Some(class)) => preview(session, lexicon, &mut run, &word, form, stem, class),
-        _ => propose(session, lexicon, &mut run, &word, form),
+    let morpher = session.parse_view().1;
+    if let (Some(word), Some(stem), Some(class)) = (&request.word, &request.stem, &request.class) {
+        let mut run = new_run();
+        let nfd: String = word.nfd().collect();
+        let (word, form) = searched_form(&mut run, &morpher, &nfd);
+        return preview(session, lexicon, &mut run, &word, form, stem, class)
+            .map(StemsBody::Preview);
     }
+    let words = request.words.as_deref().unwrap_or_default();
+    let limit = request.limit.unwrap_or(DEFAULT_LIMIT);
+    let mut results = Vec::with_capacity(words.len());
+    let mut stop = None;
+    for text in words {
+        let mut run = new_run();
+        // A deadline never leaves the batch empty: word 0 always answers, so resuming at `results.len()` makes progress.
+        let first = results.is_empty();
+        match run.request_ended() {
+            Some(StopReason::Deadline) if first => {}
+            Some(ended) => {
+                stop = Some(ended);
+                break;
+            }
+            None => {}
+        }
+        let nfd: String = text.nfd().collect();
+        let (word, form) = searched_form(&mut run, &morpher, &nfd);
+        let answer = propose(session, lexicon, &mut run, &word, form, limit)?;
+        // A word cut short by the request's own deadline or a cancel is not finished: the client resumes at it.
+        if matches!(run.stop, Some(StopReason::Deadline | StopReason::Cancelled)) {
+            match run.request_ended() {
+                Some(StopReason::Deadline) if first => {
+                    results.push(answer);
+                    stop = Some(StopReason::Deadline);
+                    break;
+                }
+                Some(ended) => {
+                    stop = Some(ended);
+                    break;
+                }
+                None => {}
+            }
+        }
+        results.push(answer);
+    }
+    Ok(StemsBody::Proposals(StemsBatch {
+        results,
+        complete: stop.is_none(),
+        stop_reason: stop,
+    }))
 }
 
 #[cfg(test)]

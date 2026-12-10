@@ -364,6 +364,10 @@ export type Request =
        */
       id: string;
       /**
+       * Proposals: most choices per word, 1 to 5; absent is 3.
+       */
+      limit?: number | null;
+      /**
        * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
        */
       maxMemMib?: number | null;
@@ -382,17 +386,21 @@ export type Request =
        */
       stem?: string | null;
       /**
-       * Total wall clock for the whole request in milliseconds, 1 to 10000; absent is 1000.
+       * Total wall clock for the whole request, every word of a batch included, in milliseconds, 1 to 10000; absent is 1000.
        */
       timeoutMs?: number | null;
       /**
-       * The unknown word in NFC, NFD or a mix; not empty, at most 64 characters, no whitespace.
+       * Preview: the word, with `stem` and `class`.
        */
-      word: string;
+      word?: string | null;
       /**
        * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
        */
       wordTimeoutMs?: number | null;
+      /**
+       * Proposals: the unknown words, each in NFC, NFD or a mix, not empty, at most 64 characters, no whitespace; 1 to 500 of them. A single word is a list of one. Not with `word`, `stem` or `class`.
+       */
+      words?: string[] | null;
     }
   | {
       /**
@@ -582,7 +590,7 @@ export type Answer1 =
   | (SuggestAnswer & {
       op: "suggest";
     })
-  | (StemsAnswer & {
+  | (StemsBody & {
       op: "stems";
     })
   | (LexiconAnswer & {
@@ -656,6 +664,10 @@ export type SuggestionKind = "case" | "diacritic" | "edit";
  * Whether the candidate screen backed the search.
  */
 export type ScreenState = "used" | "unavailable" | "refused";
+/**
+ * The answer to `stems`: a proposals batch, or the one preview.
+ */
+export type StemsBody = StemsBatch | StemsAnswer;
 /**
  * What a proposal came to.
  */
@@ -1568,11 +1580,28 @@ export interface Suggestion {
   word: string;
 }
 /**
- * The answer to `stems`: `status` and `choices`, up to three of them for a proposal and at most one for a preview.
+ * The answer to proposals: one result per word asked, in input order.
+ */
+export interface StemsBatch {
+  /**
+   * False when a deadline or cancel ended the request before every word was answered; a word whose own search stopped on a work or memory bound is still a result, with its own `complete`.
+   */
+  complete: boolean;
+  /**
+   * The finished words, a prefix of the request's `words` in the same order. When the request stopped early, `results.len()` is where to resume.
+   */
+  results: StemsAnswer[];
+  /**
+   * `deadline` or `cancelled` when the request stopped early.
+   */
+  stopReason?: StopReason | null;
+}
+/**
+ * One word's answer: `status` and `choices`, up to `limit` of them for a proposal and at most one for a preview.
  */
 export interface StemsAnswer {
   /**
-   * A proposal: at most 3, best first: fewest morphemes, then the guessing pattern's own class, then the class most entries have. A preview: the one stem and class when the word parses with them, else empty.
+   * A proposal: at most `limit` (default 3), best first: fewest morphemes, then the guessing pattern's own class, then the class most entries have. A preview: the one stem and class when the word parses with them, else empty.
    */
   choices: StemChoice[];
   /**

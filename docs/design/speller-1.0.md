@@ -151,7 +151,9 @@ keep a plain word-list add. Decisions of 2026-12-09 (owner rounds 3 and R4).
 - **Lazy, same deadline.** Proposals are computed when the menu opens, with the Suggestions, under the same
   deadline and cancel. A stopped computation is never cached.
 - **Placement is decided: the `stems` serve op,** separate from `suggest`, with two modes. Mode 1 is proposals:
-  given a word, it returns up to 3 stem, word-class and parse choices. Mode 2 is the "Other..." preview: given a
+  given a list of words (a single word is a list of one, at most 500), it returns up to `limit` (1 to 5, default 3)
+  stem, word-class and parse choices per word, in input order; a deadline or cancel returns the finished prefix
+  ([#1084](https://github.com/sillsdev/PanGloss/issues/1084)). Mode 2 is the "Other..." preview: given a
   word, a stem and a class, it shows whether the word parses with that one root added, and with which affixes.
   ([#1080](https://github.com/sillsdev/PanGloss/issues/1080) tracks it.)
 - **"Other..." form.** The person types a stem and picks a word class, optionally adds a gloss, and sees a
