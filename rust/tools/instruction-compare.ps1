@@ -114,6 +114,8 @@ try {
         $BatchArgs = @($BatchArgs) + @([IO.File]::ReadAllLines($BatchArgsFile) | Where-Object { $_ -ne '' })
     }
     $screen = $Command -eq 'screen'
+    # `pwsh -File` hands `-Set tam,sme` over as one string.
+    $Set = @($Set | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
     if (-not $screen -and ($Queries.Count -gt 0 -or $Set.Count -gt 0 -or $Root)) { throw '-Queries, -Set and -Root are for -Command screen' }
     if ($screen -and $Set.Count -gt 0) {
         if ($Grammars.Count -gt 0 -or $Words.Count -gt 0 -or $Queries.Count -gt 0) { throw '-Set names its own grammars, words and queries; do not also pass -Grammars, -Words or -Queries' }
