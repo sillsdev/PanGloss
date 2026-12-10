@@ -3,7 +3,7 @@
 < {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","writingSystems":"$any","capabilities":"$any"}
 
 > {"id":"1","op":"inventory"}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"inventory","classes":[{"id":"__any__","kind":"feature","name":"Any","fullName":null,"token":"Any"}],"features":[],"complete":true,"stopReason":null}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"inventory","classes":[{"id":"__any__","kind":"feature","name":"Any","fullName":null,"token":"Any"}],"features":[],"stemClasses":"$any","complete":true,"stopReason":null}
 
 # an unknown natural class names the class and where it starts
 > {"id":"2","op":"match","pattern":"[C]","words":["tagaka"]}

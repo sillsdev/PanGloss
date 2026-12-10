@@ -574,10 +574,11 @@ fn inventory_describe_lists_the_answer_and_stem_class_keys() {
     let mut answer_keys = keys(&inventory);
     answer_keys.retain(|k| !["id", "op", "type", "configHash", "grammarId"].contains(&k.as_str()));
     assert_eq!(answer_keys, sorted("answer"), "{inventory}");
-    assert_eq!(
-        keys(&stem_classes(&inventory)[0]),
-        sorted("stemClassFields")
-    );
+    let proper = stem_classes(&inventory)
+        .iter()
+        .find(|class| class.get("properNoun").is_some())
+        .expect("a flagged class");
+    assert_eq!(keys(proper), sorted("stemClassFields"));
 }
 
 /// A work bound that ends inside the stem classes says so instead of listing a short set as complete.
