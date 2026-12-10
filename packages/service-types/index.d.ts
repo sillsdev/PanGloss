@@ -1708,7 +1708,7 @@ export interface ScreenBuild {
   detail?: string | null;
   reason?: string | null;
   /**
-   * `built`; `refused` (the cascade was not built, or the screen refused its layer tables), in which case every word is `undecided` with `reason`; or `stopped` (the request was cancelled or ran out of time while the cascade built), in which case `reason` is the stop reason, no row is returned and nothing is kept, so the next request builds again.
+   * `built`; `refused` (the cascade was not built, or the screen refused its layer tables), in which case every word is `undecided` with `reason`; or `stopped` (the request was cancelled or ran out of time while the cascade built), in which case `reason` is the stop reason and no row is returned; the build goes on in the background, so a later request finds it done.
    */
   status: string;
 }
