@@ -1636,6 +1636,10 @@ export interface LexiconAnswer {
   entryCount: number;
   exactMatch: boolean;
   /**
+   * The `sourceGrammarFingerprint` a LexiconDocument for this session's grammar carries; a document saved with it loads back with `exactMatch` true.
+   */
+  grammarFingerprint: string;
+  /**
    * The entries of `inactiveEntries` with their stem and why, at most 100, in entry-id order.
    */
   inactive: InactiveEntry[];
