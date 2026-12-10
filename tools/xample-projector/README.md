@@ -350,9 +350,22 @@ Supported:
   missing or naming more than one symbol, a nested `FeatureValue` (a complex value), `defaultSymbol`, `isActive="no"`,
   any child of the system other than `SymbolicFeature`, and one feature given twice on a segment or class.
   `verify-parity` checks the authored feature, symbol and feature-class guids and each segment's and class's values.
-- Exactly one `Stratum`, or that one plus a second named `Clitics` (see the enclitic bullet below; any other
-  second stratum -> refused). `morphologicalRuleOrder`/`morphologicalRules` are recorded
-  in `unmapped`, never authored -- FieldWorks orders rules via slots/templates, not a stratum list.
+- Strata: exactly one `Stratum`, or that one plus a second named `Clitics` (see the enclitic bullet below), in
+  either case optionally followed by an empty `Surface`. That is HCLoader's whole layout (Morphology, Clitics, Surface;
+  `HCLoader.cs:240-246`): every stratum shares the one character definition table (so the segments, graphemes and
+  boundary markers cannot differ per stratum), the morphological rule order is always unordered, nothing is
+  cyclic, phonological rules apply on Morphology, and Surface is empty, so a fixture's Surface is checked empty (no
+  rule lists, entries, templates, cyclicity or inactive flag; the same table) and set aside. `verify-parity` checks
+  the produced strata are exactly those three, in order, on one table, with every phonological rule on Morphology and
+  nothing in Surface. FieldWorks reaches any other layout only through the ParserParameters `HC/Strata` string, which moves
+  rules, stem entries, templates and phonological rules into named strata by FieldWorks display name
+  (`entry.ShortName`, the rule name; `HCLoader.cs:376-486, 497-505`) and drops empty strata. `author` does not write that
+  string, so refused with a named reason: any stratum between the first and `Clitics` (or a second non-`Clitics`
+  stratum, such as `S0`/`S1`, `Main`/`Second`, `Derivation`/`Inflection`, `Late`), a `Surface` that holds rules or
+  entries, a stratum on another character definition table, a cyclic stratum, and a first stratum named `Clitics`.
+  `morphologicalRuleOrder`/`morphologicalRules` are recorded in `unmapped`, never authored -- FieldWorks orders rules via
+  slots/templates, not a stratum list. The two boundary definitions HCLoader adds to every table (the null boundary
+  `^0,*0,&0,∅` and `.`, `HCLoader.cs:2759-2760`) are not authored; a reference to one is refused where it is read.
 - `PhonologicalRuleDefinitions` -> `IPhRegularRule` (`PhonologicalRule`; one `IPhSegRuleRHS` per subrule) and `IPhMetathesisRule`
   (`MetathesisRule`), created in the order the one stratum's `phonologicalRules` lists them (HCLoader puts every active rule in one
   stratum in `PhonRulesOS` order, `HCLoader.cs:315-346`; a rule the stratum does not list, lists twice or does not define is refused).

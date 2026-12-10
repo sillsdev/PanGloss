@@ -103,6 +103,57 @@ namespace XampleProjector
 		}
 
 		/// <summary>
+		/// The strata HCLoader produced are the three it always builds, in its order, on the one character table, with nothing in Surface: author never
+		/// writes the ParserParameters HC/Strata string, so HCLoader.cs:240-246 is the whole layout (a grammar needing any other layout is refused when
+		/// parsed). Phonological rules apply on Morphology (NotOnClitics defaults true, HCLoader.cs:112), so Clitics lists none and Morphology lists all.
+		/// </summary>
+		internal static void CheckStrata(XDocument hcDoc, GrammarModel grammar, IDictionary<string, object> report)
+		{
+			var strata = Strata(hcDoc).ToList();
+			var names = strata.Select(st => (string)st.Element("Name")).ToList();
+			var expectedNames = new[] { "Morphology", "Clitics", "Surface" };
+			if (!names.SequenceEqual(expectedNames))
+				throw new ParityMismatchException($"expected strata [{string.Join(",", expectedNames)}] in that order (HCLoader.cs:240-246), found [{string.Join(",", names)}]");
+			var tables = strata.Select(st => (string)st.Attribute("characterDefinitionTable")).Distinct().ToList();
+			if (tables.Count != 1)
+				throw new ParityMismatchException($"strata use {tables.Count} character definition tables ({string.Join(",", tables)}), HCLoader gives all of them one");
+			foreach (var name in new[] { "Morphology", "Clitics" })
+			{
+				var order = (string)strata[names.IndexOf(name)].Attribute("morphologicalRuleOrder");
+				if (order != "unordered")
+					throw new ParityMismatchException($"stratum \"{name}\" has morphologicalRuleOrder \"{order ?? "(absent)"}\", HCLoader makes it unordered (HCLoader.cs:240-243)");
+			}
+			// Application order is the stratum list's order, and HCLoader fills it in rule order, so the list must be the definitions' own sequence.
+			var listed = Ids(strata[0].Attribute("phonologicalRules"));
+			var defined = (hcDoc.Root.Element("Language").Element("PhonologicalRuleDefinitions")?.Elements() ?? Enumerable.Empty<XElement>()).Select(e => (string)e.Attribute("id")).ToList();
+			if (!listed.SequenceEqual(defined))
+				throw new ParityMismatchException($"stratum \"Morphology\" lists phonological rules [{string.Join(",", listed)}], expected the definitions' order [{string.Join(",", defined)}] (the fixture's rule order, checked by name)");
+			if (listed.Count != grammar.PhonologicalRules.Count)
+				throw new ParityMismatchException($"stratum \"Morphology\" lists {listed.Count} phonological rule(s), the fixture has {grammar.PhonologicalRules.Count}");
+			CheckSplit("MorphologicalRule", strata, grammar.MorphologicalRules.Values.Count(r => !r.IsClitic), grammar.MorphologicalRules.Values.Count(r => r.IsClitic), "MorphologicalRuleDefinitions");
+			CheckSplit("LexicalEntry", strata, grammar.LexicalEntries.Count(e => !e.InCliticsStratum), grammar.LexicalEntries.Count(e => e.InCliticsStratum), "LexicalEntries");
+			if (Ids(strata[1].Attribute("phonologicalRules")).Count > 0)
+				throw new ParityMismatchException("stratum \"Clitics\" lists phonological rules, HCLoader puts them on Morphology unless NotOnClitics is false (HCLoader.cs:326)");
+			var surface = strata[2];
+			var held = new[] { "MorphologicalRuleDefinitions", "LexicalEntries", "AffixTemplates" }.FirstOrDefault(n => surface.Element(n)?.HasElements == true);
+			if (held != null || Ids(surface.Attribute("phonologicalRules")).Count > 0 || Ids(surface.Attribute("morphologicalRules")).Count > 0)
+				throw new ParityMismatchException($"stratum \"Surface\" is not empty ({held ?? "it lists rules"}), HCLoader's Surface stratum holds nothing (HCLoader.cs:246)");
+			report["strata"] = names;
+		}
+
+		private static void CheckSplit(string kind, List<XElement> strata, int morphologyExpected, int cliticsExpected, string container)
+		{
+			int Count(XElement stratum) => stratum.Element(container)?.Elements().Count() ?? 0;
+			if (Count(strata[0]) != morphologyExpected || Count(strata[1]) != cliticsExpected)
+				throw new ParityMismatchException($"{kind} split: Morphology holds {Count(strata[0])} and Clitics {Count(strata[1])}, the fixture puts {morphologyExpected} and {cliticsExpected} there");
+			if (Count(strata[2]) != 0)
+				throw new ParityMismatchException($"{kind} split: Surface holds {Count(strata[2])}");
+		}
+
+		private static List<string> Ids(XAttribute attribute) =>
+			((string)attribute ?? "").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).ToList();
+
+		/// <summary>
 		/// The phonological rules HCLoader produced are the fixture's, in the fixture's order (the stratum's phonologicalRules order, which author
 		/// writes as PhonRulesOS order, HCLoader.cs:315), each as the same kind with the same name, application order and subrule count. Rule
 		/// names are the only text a rule carries into HC XML (the writer numbers ids itself, XmlLanguageWriter.cs:440, 517), so a name is the key.

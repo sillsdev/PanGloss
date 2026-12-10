@@ -55,23 +55,26 @@ namespace XampleProjector
 			var partsOfSpeech = ParsePartsOfSpeech(language, seenIds);
 			var mprFeatures = ParseMprFeatures(language, seenIds);
 
-			var strata = language.Element("Strata")?.Elements("Stratum").ToList() ?? new List<XElement>();
+			var allStrata = language.Element("Strata")?.Elements("Stratum").ToList() ?? new List<XElement>();
+			// HCLoader always ends the language with an empty Surface stratum (HCLoader.cs:246); one with no rules, entries or templates
+			// cannot change a parse, so it is checked empty here and then set aside.
+			var surfaceStratum = allStrata.Count >= 2 && IsSurfaceStratumName((string)allStrata[allStrata.Count - 1].Element("Name")) ? allStrata[allStrata.Count - 1] : null;
+			var strata = surfaceStratum == null ? allStrata : allStrata.Take(allStrata.Count - 1).ToList();
 			// One stratum, or that stratum plus the Clitics stratum HCLoader emits for FieldWorks enclitic entries
 			// (HCLoader.cs:243 creates it, last, named "Clitics"). The conformance suite suffixes every name of a merged
 			// cell ("Clitics_<cell>"), so that form names the same stratum; no stratum name reaches LCM.
 			var cliticStratum = strata.Count == 2 && IsCliticsStratumName((string)strata[1].Element("Name")) && !IsCliticsStratumName((string)strata[0].Element("Name")) ? strata[1] : null;
 			if (strata.Count != 1 && cliticStratum == null)
-			{
-				var names = string.Join(", ", strata.Select(st => "\"" + (string)st.Element("Name") + "\""));
-				throw new GrammarAuthorException($"Strata: expected exactly 1 Stratum, or one plus a second named \"Clitics\" (or \"Clitics_<suffix>\"), found {strata.Count} [{names}] (unsupported -- FieldWorks has no user-authorable strata; HCLoader builds Morphology, Clitics and Surface itself, so a stratum that is not the last one named Clitics cannot be projected faithfully)");
-			}
+				throw new GrammarAuthorException(CustomStrataRefusal(strata, allStrata.Count));
 			var stratum = strata[0];
 			RefuseIfInactive(stratum, "Stratum");
+			if (surfaceStratum != null)
+				CheckSurfaceStratumEmpty(surfaceStratum, stratum);
 			if (cliticStratum != null)
 			{
 				RefuseIfInactive(cliticStratum, "Stratum \"Clitics\"");
 				if ((string)cliticStratum.Attribute("characterDefinitionTable") != (string)stratum.Attribute("characterDefinitionTable"))
-					throw new GrammarAuthorException("Stratum \"Clitics\": characterDefinitionTable differs from the first Stratum's (unsupported -- one character table)");
+					throw new GrammarAuthorException("Stratum \"Clitics\": characterDefinitionTable differs from the first Stratum's (unsupported -- HCLoader gives every stratum the one character definition table, HCLoader.cs:240-246, so the boundary markers and graphemes cannot differ per stratum)");
 				if ((string)cliticStratum.Attribute("phonologicalRules") != null || (string)cliticStratum.Attribute("cyclicity") == "cyclic")
 					throw new GrammarAuthorException("Stratum \"Clitics\": phonologicalRules and cyclicity=\"cyclic\" are unsupported");
 				if (cliticStratum.Element("AffixTemplates") != null)
@@ -349,6 +352,55 @@ namespace XampleProjector
 			};
 		}
 
+		/// <summary>"Surface", or the merged-cell form "Surface_&lt;suffix&gt;".</summary>
+		private static bool IsSurfaceStratumName(string name)
+		{
+			return name == "Surface" || (name != null && name.StartsWith("Surface_", StringComparison.Ordinal));
+		}
+
+		/// <summary>
+		/// HCLoader's Surface stratum holds nothing (HCLoader.cs:246) and is kept by the writer; a fixture's has to be as empty, on the one table,
+		/// or it is a stratum FieldWorks cannot author.
+		/// </summary>
+		private static void CheckSurfaceStratumEmpty(XElement surface, XElement first)
+		{
+			RefuseIfInactive(surface, "Stratum \"Surface\"");
+			if ((string)surface.Attribute("characterDefinitionTable") != (string)first.Attribute("characterDefinitionTable"))
+				throw new GrammarAuthorException("Stratum \"Surface\": characterDefinitionTable differs from the first Stratum's (unsupported -- HCLoader gives every stratum the one character definition table, HCLoader.cs:240-246, so the boundary markers and graphemes cannot differ per stratum)");
+			foreach (var attribute in new[] { "morphologicalRules", "phonologicalRules" })
+			{
+				if (SplitIds((string)surface.Attribute(attribute)).Count > 0)
+					throw new GrammarAuthorException($"Stratum \"Surface\": {attribute} is not empty (unsupported -- HCLoader's Surface stratum is always empty, HCLoader.cs:246)");
+			}
+			if ((string)surface.Attribute("cyclicity") == "cyclic")
+				throw new GrammarAuthorException("Stratum \"Surface\": cyclicity=\"cyclic\" is unsupported (HCLoader never sets it)");
+			var extra = surface.Elements().FirstOrDefault(e => e.Name != "Name" && (e.HasElements || !string.IsNullOrWhiteSpace(e.Value)));
+			if (extra != null)
+				throw new GrammarAuthorException($"Stratum \"Surface\": <{extra.Name}> is not empty (unsupported -- HCLoader's Surface stratum holds no rules, entries or templates, HCLoader.cs:246)");
+		}
+
+		/// <summary>
+		/// Names the shape of a stratum list the tool cannot author. FieldWorks builds strata only from the three HCLoader makes (HCLoader.cs:240-246)
+		/// or from the ParserParameters HC/Strata string, which moves rules, stem entries, templates and phonological rules into named strata by the
+		/// name FieldWorks gives each (entry.ShortName, the rule name; HCLoader.cs:376-486, 497-505). The tool does not author that string: those
+		/// names are derived from the lexeme form and sense gloss and are not guaranteed to be one-to-one with the fixture's rules, so a
+		/// partition could silently differ. FieldWorks also gives every stratum the unordered morphological rule order and one table, so
+		/// per-stratum ordering, cyclicity and tables cannot be expressed at all.
+		/// </summary>
+		private static string CustomStrataRefusal(List<XElement> strata, int totalCount)
+		{
+			var names = string.Join(", ", strata.Select(st => "\"" + (string)st.Element("Name") + "\""));
+			var tables = strata.Select(st => (string)st.Attribute("characterDefinitionTable")).Distinct().ToList();
+			var reason = tables.Count > 1
+				? $"the strata use {tables.Count} different character definition tables, but HCLoader gives every stratum the one table (HCLoader.cs:240-246)"
+				: strata.Any(st => (string)st.Attribute("cyclicity") == "cyclic")
+					? "a stratum is cyclic, which HCLoader never sets"
+					: strata.Skip(1).Any(st => !IsCliticsStratumName((string)st.Element("Name")))
+						? "a stratum other than the first and Clitics: its rule, entry, template and phonological-rule membership would need the ParserParameters HC/Strata string, which assigns by FieldWorks display name (HCLoader.cs:376-486) and which the tool does not author"
+						: "the first stratum is itself named Clitics, but HCLoader's Clitics stratum is always last (HCLoader.cs:243)";
+			return $"Strata: expected exactly 1 Stratum, or one plus a second named \"Clitics\" (or \"Clitics_<suffix>\"), optionally followed by an empty \"Surface\", found {totalCount} [{names}] (unsupported -- {reason})";
+		}
+
 		/// <summary>"Clitics", or the conformance suite's merged-cell form "Clitics_&lt;suffix&gt;" (every name of a merged cell carries the suffix).</summary>
 		private static bool IsCliticsStratumName(string name)
 		{
@@ -523,6 +575,8 @@ namespace XampleProjector
 			return result;
 		}
 
+		private static readonly string[] HcLoaderNullBoundary = { "^0", "*0", "&0", "\u2205" };
+
 		private static List<BoundaryMarkerModel> ParseBoundaryMarkers(XElement charTable, Dictionary<string, string> seenIds)
 		{
 			var result = new List<BoundaryMarkerModel>();
@@ -535,6 +589,12 @@ namespace XampleProjector
 				RegisterId(seenIds, id, "BoundaryDefinition");
 				RefuseIfInactive(el, $"BoundaryDefinition \"{id}\"");
 				var reps = el.Element("Representations").Elements("Representation").Select(r => (string)r).ToList();
+				// HCLoader adds these two itself to every character table (the null boundary and ".", HCLoader.cs:2759-2760), so a table the
+				// writer emitted carries them; they are not authored, and a reference to one is refused where it is read.
+				if (reps.SequenceEqual(HcLoaderNullBoundary) || (reps.Count == 1 && reps[0] == "."))
+				{
+					continue;
+				}
 				if (reps.Count != 1 || (reps[0] != "+" && reps[0] != "#"))
 				{
 					throw new GrammarAuthorException(

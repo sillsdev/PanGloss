@@ -100,6 +100,7 @@ namespace XampleProjector
 				var structure = new Dictionary<string, object>();
 				ParityStructure.CheckMorphologicalRules(hcDoc, grammar, structure);
 				ParityStructure.CheckLexicalEntries(hcDoc, grammar, structure);
+				ParityStructure.CheckStrata(hcDoc, grammar, structure);
 				ParityStructure.CheckPhonologicalRules(hcDoc, grammar, structure);
 				CheckCharacterTable(hcDoc, grammar, report);
 				ParityStructure.CheckSlotOrder(hcDoc, grammar, structure);
