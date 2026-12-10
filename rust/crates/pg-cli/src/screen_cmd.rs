@@ -473,4 +473,24 @@ mod tests {
         assert_eq!(summary["build"]["status"], "stopped");
         assert_eq!(summary["stopReason"], "cancelled");
     }
+
+    /// Runs in the foma-tools job, the only one whose build carries `screen`: `--describe` panics on a flag without a detail row.
+    #[test]
+    fn describe_succeeds_and_every_flag_of_every_command_has_a_detail_row() {
+        let missing: Vec<String> = crate::surface::COMMANDS
+            .iter()
+            .flat_map(|c| c.flags.iter().map(move |f| (c.name, f.name)))
+            .filter(|(c, f)| crate::surface_detail::flag_detail(c, f).is_none())
+            .map(|(c, f)| format!("{c} {f}"))
+            .collect();
+        assert!(missing.is_empty(), "no surface_detail row for: {missing:?}");
+        assert!(crate::surface::COMMANDS.iter().any(|c| c.name == "screen"));
+        for c in crate::surface::COMMANDS {
+            assert!(
+                crate::surface_detail::command_level(c.name).is_some(),
+                "no level for {}",
+                c.name
+            );
+        }
+    }
 }

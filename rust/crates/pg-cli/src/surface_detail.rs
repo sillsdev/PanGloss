@@ -158,6 +158,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--oracle-liveness-net-ms"
         | "--oracle-memory-ceiling-bytes"
         | "--word-timeout-ms"
+        | "--deadline-ms"
         | "--fst-closure-work"
         | "--fst-structural-work"
         | "--fst-structural-bytes"
