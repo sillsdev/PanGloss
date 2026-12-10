@@ -134,6 +134,7 @@ pub(super) fn non_head_prefix_walk<'f>(
             char_def: word.shape.char_def(p),
             lanes: fit_cow(g, word.shape.node_lanes(p)),
             optional: word.shape.flags(p).is_optional(),
+            iterative: word.shape.flags(p).is_iterative(),
             origin: Origin::Head(p - 1),
             cd_set: cd_set_of(&word.shape, p),
             unresolved_variables: Vec::new(),

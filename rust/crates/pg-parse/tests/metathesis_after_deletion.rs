@@ -46,7 +46,7 @@ fn a_shortened_morph_keeps_its_place() {
         (
             include_str!("data/metathesis-after-deletion/deleted-circumfix-segment.xml"),
             "ppppa",
-            &["CI1+R0"][..],
+            &["CI1+PR0+R0", "CI1+R0", "CI1+R0+PR0"][..],
         ),
         (
             include_str!("data/metathesis-after-deletion/deleted-before-root.xml"),

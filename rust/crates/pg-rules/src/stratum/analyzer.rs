@@ -238,6 +238,38 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         outs
     }
 
+    /// `w` with the deletion stars it holds grown by what un-applying morphological rule `id` can take from them (`StarFacts::top_up`); `None` when nothing grows.
+    fn top_up_stars(&self, id: MRuleId, w: &Word) -> Option<Word> {
+        let owned;
+        let facts = match self.cache {
+            Some(cache) => cache.star_facts()?,
+            None => {
+                owned = crate::rewrite::deletion_star::StarFacts::of(self.g)?;
+                &owned
+            }
+        };
+        let table = crate::cache::owning_table_for_mrule(self.g, id)
+            .unwrap_or(pg_grammar_model::model::TableId(0));
+        let shape = facts.top_up(self.g, &self.g.char_tables[table.0 as usize], id, &w.shape)?;
+        let mut grown = w.clone();
+        grown.shape = shape;
+        Some(grown)
+    }
+
+    /// Cuts the stars of each outcome of `id` back to the runs `original` held: the copies the rule did not take are not carried on.
+    fn trim_stars(&self, id: MRuleId, original: &Word, outs: &mut [Word]) {
+        let table = crate::cache::owning_table_for_mrule(self.g, id)
+            .unwrap_or(pg_grammar_model::model::TableId(0));
+        let table = &self.g.char_tables[table.0 as usize];
+        for out in outs {
+            if let Some(shape) =
+                crate::rewrite::deletion_star::trim_runs(self.g, table, &original.shape, &out.shape)
+            {
+                out.shape = shape;
+            }
+        }
+    }
+
     fn apply_one_mrule_uncounted(
         &self,
         id: MRuleId,
@@ -325,6 +357,9 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         });
         // Threaded into `morph::ana_compound` rather than post-filtering: root-allomorph resolution must join `ana_compound_subrule`'s own per-subrule dedup scope.
         let node_parent = w.trace.unwrap_or(self.parent);
+        let topped = self.top_up_stars(id, w);
+        let original = w;
+        let w = topped.as_ref().unwrap_or(w);
         let mut outs = match (rule, self.non_head_root_filter) {
             (MorphRuleDef::Compounding(_), Some(filter)) => match self.cache {
                 Some(cache) => morph::analyze_cached_with_root_filter_traced(
@@ -368,6 +403,9 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             },
         };
         drop(_obj_time);
+        if topped.is_some() {
+            self.trim_stars(id, original, &mut outs);
+        }
         if pg_fst::work::stopped() {
             self.cut(w);
             return Vec::new();

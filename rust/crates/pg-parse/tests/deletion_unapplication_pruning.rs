@@ -99,6 +99,9 @@ const ELSEWHERE_NO_DELP: &str = include_str!("data/deletion-star/elsewhere-no-de
 const ELSEWHERE_WITH_DELP: &str = include_str!("data/deletion-star/elsewhere-with-delp.xml");
 const RESTORED_COPY_NEW_SITE: &str = include_str!("data/deletion-star/restored-copy-new-site.xml");
 const AFFIX_TWO_COPIES: &str = include_str!("data/deletion-star/affix-two-copies.xml");
+const SUFFIX_SLOTS: &str = include_str!("data/deletion-star/suffix-slots.xml");
+const MODIFY_TWO_COPIES: &str = include_str!("data/deletion-star/modify-two-copies.xml");
+const COMPOUND_THREE_ROOTS: &str = include_str!("data/deletion-star/compound-three-roots.xml");
 
 /// The root morpheme ids of `word`'s analyses, sorted and without repeats.
 fn root_ids(
@@ -168,24 +171,59 @@ fn an_allomorph_that_generates_the_word_is_found() {
     assert!(root_ids(&grammar, "bu", false).is_empty());
 }
 
-/// C# review finding F1 (sillsdev/machine#670), behaviour pinned until the C# resolution: `delI` deletes `i` before `t i` or `k i`, all at once, so `aitiki` and `atiki` both surface as `atki`. PanGloss finds `ATIKI` and `ATKI` but not `AITIKI`: the `i` restored before `t` needs a right context `t i` made of a restored copy, and a restored copy does not create a new deletion site. hc.dll, and the off switch, give the same.
+/// C# review finding F1 (sillsdev/machine#670): `delI` deletes `i` before `t i` or `k i`, all at once, so `aitiki` and `atiki` both surface as `atki`. The `i` restored before `t` needs a right context `t i` made of a restored copy, so undoing the rule repeats until it adds nothing: `AITIKI` is found with `ATIKI` and `ATKI`. The off switch gives hc.dll's two.
 #[test]
-fn restored_copies_do_not_create_new_deletion_sites() {
+fn restored_copies_create_new_deletion_sites() {
     let grammar = std::sync::Arc::new(pg_grammar::load(RESTORED_COPY_NEW_SITE).unwrap());
+    assert_eq!(
+        root_ids(&grammar, "atki", true),
+        ["AITIKI", "ATIKI", "ATKI"]
+    );
+    assert_eq!(root_ids(&grammar, "atki", false), ["ATIKI", "ATKI"]);
+}
+
+/// C# review finding F2 (sillsdev/machine#670): every `t` deletes and the suffix `TT` is "tt", so `KA+TT` (`katt`) surfaces as `ka` like `KA`. The suffix takes two of the deleted copies, one star node each, so both readings are found. The off switch gives hc.dll's `KA` only.
+#[test]
+fn an_affix_of_two_deleted_copies_is_read_from_the_stem() {
+    let grammar = std::sync::Arc::new(pg_grammar::load(AFFIX_TWO_COPIES).unwrap());
+    assert_eq!(root_ids(&grammar, "ka", true), ["KA", "KA+TT"]);
+    assert_eq!(root_ids(&grammar, "ka", false), ["KA"]);
+}
+
+/// Roots `pa`, `pat` and `patt`, a slot of `-t` or `-tt` and a slot of `-t`, and every `t` after `a` or `t` deletes: all eighteen combinations surface as `pa`; the off switch finds the four that need at most one copy. Each affix takes its copies from the stars at the one place after `a`, and `pat` and `patt` leave theirs to the lexicon.
+#[test]
+fn every_combination_of_roots_and_suffix_runs_surface_as_the_bare_stem() {
+    let grammar = std::sync::Arc::new(pg_grammar::load(SUFFIX_SLOTS).unwrap());
     for default in [true, false] {
-        assert_eq!(
-            root_ids(&grammar, "atki", default),
-            ["ATIKI", "ATKI"],
-            "{default}"
-        );
+        let found = root_ids(&grammar, "pa", default);
+        let expected = if default { 18 } else { 4 };
+        assert_eq!(found.len(), expected, "{found:?}");
     }
 }
 
-/// C# review finding F2 (sillsdev/machine#670), behaviour pinned until the C# resolution: every `t` deletes and the suffix `TT` is "tt", so `KA+TT` (`katt`) surfaces as `ka` like `KA`. PanGloss finds `KA` only: a morphological rule takes at most one copy of a star, and the affix here is two deleted copies. hc.dll, and the off switch, give the same.
+/// A modified part takes one star node per segment: `DEV` turns the `dd` of `padd` into `tt` and both `t` delete, so `PADD+DEV` surfaces as `pa` beside `PA`.
 #[test]
-fn an_affix_of_two_deleted_copies_is_not_read_from_the_stem_alone() {
-    let grammar = std::sync::Arc::new(pg_grammar::load(AFFIX_TWO_COPIES).unwrap());
-    for default in [true, false] {
-        assert_eq!(root_ids(&grammar, "ka", default), ["KA"], "{default}");
-    }
+fn a_modified_pair_of_deleted_copies_is_read_from_the_stem() {
+    let grammar = std::sync::Arc::new(pg_grammar::load(MODIFY_TWO_COPIES).unwrap());
+    let found = root_ids(&grammar, "pa", true);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(root_ids(&grammar, "pa", false).len() < 2);
+}
+
+/// Three roots, `MaxRoots` 3, with `t` runs deleting at both junctions of `papapa`: the stars multiply and every reading is found (suite fixture `deletion-compound-three-roots`).
+#[test]
+fn a_compound_of_three_roots_finds_every_junction_reading() {
+    let mut loaded = pg_grammar::load(COMPOUND_THREE_ROOTS).unwrap();
+    loaded.max_stem_count = 3;
+    let grammar = std::sync::Arc::new(loaded);
+    let morpher = Morpher::new(std::sync::Arc::clone(&grammar), usize::MAX);
+    let mut ids: Vec<String> = morpher
+        .parse_word("papapa")
+        .analyses
+        .iter()
+        .map(|(ids, _)| ids.clone())
+        .collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 57);
 }

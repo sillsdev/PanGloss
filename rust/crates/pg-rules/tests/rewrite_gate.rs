@@ -1895,7 +1895,7 @@ fn t_optional_d_shape(g: &Grammar, with_boundary: bool) -> Shape {
     b.finish()
 }
 
-fn reinserted_a_count(g: &Grammar, prune: bool, with_boundary: bool) -> usize {
+fn restored_a_places(g: &Grammar, prune: bool, with_boundary: bool) -> usize {
     let a = char_def(g, "char_a").0;
     let out = pg_rules::rewrite::analysis::analyze_with(
         g,
@@ -1904,25 +1904,32 @@ fn reinserted_a_count(g: &Grammar, prune: bool, with_boundary: bool) -> usize {
         None,
         prune,
     );
-    interior(&out[0])
-        .iter()
-        .filter(|n| n.0 == NodeKind::Segment && n.1 == a && n.3)
-        .count()
+    // A place holds a run of star nodes (one per consumer, divergence 141); count the places.
+    let mut places = 0;
+    let mut in_run = false;
+    for n in interior(&out[0]) {
+        let restored = n.0 == NodeKind::Segment && n.1 == a && n.3;
+        if restored && !in_run {
+            places += 1;
+        }
+        in_run = restored;
+    }
+    places
 }
 
 #[test]
 fn pruning_drops_the_gap_after_an_optional_neighbour_that_breaks_the_left_environment() {
     let g = load_probe_grammar();
-    assert_eq!(reinserted_a_count(&g, false, false), 2);
-    assert_eq!(reinserted_a_count(&g, true, false), 1);
+    assert_eq!(restored_a_places(&g, false, false), 2);
+    assert_eq!(restored_a_places(&g, true, false), 1);
 }
 
 #[test]
 fn pruning_keeps_the_gap_when_a_boundary_sits_between_the_optional_segment_and_the_gap() {
     let g = load_probe_grammar();
-    assert_eq!(reinserted_a_count(&g, false, true), 2);
+    assert_eq!(restored_a_places(&g, false, true), 2);
     assert_eq!(
-        reinserted_a_count(&g, true, true),
+        restored_a_places(&g, true, true),
         2,
         "C# takes the raw previous node, a boundary, as the left neighbour; PanGloss must not prune more than that"
     );

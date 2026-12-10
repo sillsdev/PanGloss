@@ -2,11 +2,11 @@ use super::agreement::{
     apply_variable_bindings, bind_or_check, environment_bindings, pattern_defaults_ok,
     resolve_bindings, rewrite_variable_bits, Bindings,
 };
+use super::deletion_star::StarBound;
 use super::env::{
     all_spans, grouped_target_positions, left_env_match_for_binding, right_env_match_for_binding,
     width_matches, EnvFst,
 };
-use super::gating::star_deletion;
 use super::mut_shape::{
     count_class_identity, full_mask, new_seg_node, new_seg_node_dirty, node_full_lanes, node_pins,
     segment_class_members, with_class_identity, MutNode, MutShape,
@@ -335,13 +335,13 @@ pub(super) fn ana_narrow_deletion(
     ms: &mut MutShape,
     left: &Option<EnvFst>,
     right: &Option<EnvFst>,
-    prune: bool,
+    bound: Option<StarBound>,
 ) -> bool {
     debug_assert!(
         sr.rhs.nodes.is_empty(),
         "ana_narrow_deletion is the IsTargetEmpty branch only"
     );
-    let star = star_deletion(rule, sr, prune);
+    let star = bound.is_some();
     let lhs_nodes: Vec<MutNode> = rule
         .lhs
         .nodes
@@ -418,16 +418,14 @@ pub(super) fn ana_narrow_deletion(
         let at = (site_node + 1..ms.nodes.len())
             .find(|&j| ms.nodes[j].kind != NodeKind::Boundary)
             .unwrap_or(ms.nodes.len());
-        // "Any number" next to the same "any number" is still that star: a gap already holding an identical star beside the insertion point gains nothing, and a second node would only repeat every match around it.
-        if star
-            && lhs_vars.iter().all(Vec::is_empty)
-            && [at.checked_sub(1), Some(at)]
-                .into_iter()
-                .flatten()
-                .filter_map(|j| ms.nodes.get(j))
-                .any(|n| same_star(n, &inserted[0]))
-        {
-            continue;
+        // A place holds one star for each stem that can meet there; the morphological rules add their own as they are un-applied.
+        if let Some(bound) = bound.filter(|_| lhs_vars.iter().all(Vec::is_empty)) {
+            let held = star_run(&ms.nodes, at, &inserted[0]);
+            let need = bound.copies.saturating_sub(held);
+            if need == 0 {
+                continue;
+            }
+            inserted = std::iter::repeat_n(inserted[0].clone(), need).collect();
         }
         ms.nodes.splice(at..at, inserted);
         changed = true;
@@ -435,8 +433,22 @@ pub(super) fn ana_narrow_deletion(
     changed
 }
 
+/// How many stars equal to `star` sit side by side across the insertion point `at`.
+fn star_run(nodes: &[MutNode], at: usize, star: &MutNode) -> usize {
+    let before = nodes[..at]
+        .iter()
+        .rev()
+        .take_while(|n| same_star(n, star))
+        .count();
+    let after = nodes[at..]
+        .iter()
+        .take_while(|n| same_star(n, star))
+        .count();
+    before + after
+}
+
 /// Whether `a` is the same Kleene star as `b`: both optional and iterative segments with the same spelling and features.
-fn same_star(a: &MutNode, b: &MutNode) -> bool {
+pub(super) fn same_star(a: &MutNode, b: &MutNode) -> bool {
     !a.deleted
         && a.kind == NodeKind::Segment
         && b.kind == NodeKind::Segment
