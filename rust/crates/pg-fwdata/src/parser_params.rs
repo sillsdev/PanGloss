@@ -1,8 +1,8 @@
 //! Parses the `<ParserParameters><HC>...</HC></ParserParameters>` XML blob FieldWorks stores as a string into a `ParserParameters` value, matching `HCLoader`'s constructor: `<HC>` may be entirely absent (e.g. an XAmple-configured project), `notOnClitics` then defaults true, `<CompoundRules>` is a sibling of `<HC>`, not nested inside it, and `<ActiveParser>`/`<XAmple>` are siblings read the same way, and `<HC><AffixRules>` (per-affix `maxApps`, keyed by MSA guid) is nested inside `<HC>`.
 
 use pg_snapshot::{
-    ActiveParser, AffixRuleMaxApplications, CompoundRuleMaxApplications, FwClass, FwObjectRef,
-    ParserParameters, Warning, XAmpleParameters,
+    ActiveParser, AffixRuleMaxApplications, CompoundRuleBeforeCompounding,
+    CompoundRuleMaxApplications, FwClass, FwObjectRef, ParserParameters, Warning, XAmpleParameters,
 };
 
 use crate::node::parse_full_document;
@@ -209,6 +209,9 @@ pub fn parse_with_issues(
         })
         .unwrap_or_default();
 
+    let compound_rule_before_compounding =
+        compound_rule_before_compounding(params_elem, &mut issues);
+
     let affix_rule_max_applications = hc_affix_rule_max_applications(hc, &mut issues);
 
     Ok((
@@ -224,7 +227,7 @@ pub fn parse_with_issues(
             guess_roots,
             strata,
             compound_rule_max_applications,
-            compound_rule_before_compounding: Vec::new(),
+            compound_rule_before_compounding,
             affix_rule_max_applications,
             active_parser,
             xample,
@@ -236,6 +239,54 @@ pub fn parse_with_issues(
             xample_fields: xample_fields_present,
         },
     ))
+}
+
+/// `<CompoundRules><CompoundRule guid inflectBeforeCompounding deriveBeforeCompounding>` (FieldWorks LT-22721, sillsdev/machine#676; Motif writes them beside `maxApps`). An absent attribute is false; `"true"` and `"false"` are parsed; any other value is false with a warning (`INVALID_PARSER_PARAMETER`). A rule with neither option on stores no entry. A rule with no guid is skipped.
+fn compound_rule_before_compounding(
+    params_elem: &crate::node::Node,
+    issues: &mut Vec<Warning>,
+) -> Vec<CompoundRuleBeforeCompounding> {
+    let Some(rules) = params_elem.child("CompoundRules") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for rule in rules.children.iter() {
+        let Some(guid) = rule.attr("guid") else {
+            continue;
+        };
+        let mut read = |name: &str| -> bool {
+            match rule.attr(name) {
+                None | Some("false") => false,
+                Some("true") => true,
+                Some(other) => {
+                    issues.push(
+                        Warning::new(
+                            codes::INVALID_PARSER_PARAMETER,
+                            format!(
+                                "Parser parameter 'CompoundRules' entry {guid:?} has an invalid boolean {name} ({other:?}); it is treated as false."
+                            ),
+                        )
+                        .with_subject(
+                            FwObjectRef::new(FwClass::Project)
+                                .project_settings()
+                                .field("CompoundRules"),
+                        ),
+                    );
+                    false
+                }
+            }
+        };
+        let inflect_before_compounding = read("inflectBeforeCompounding");
+        let derive_before_compounding = read("deriveBeforeCompounding");
+        if inflect_before_compounding || derive_before_compounding {
+            out.push(CompoundRuleBeforeCompounding {
+                compound_rule: guid.to_string(),
+                inflect_before_compounding,
+                derive_before_compounding,
+            });
+        }
+    }
+    out
 }
 
 /// Largest per-affix application count FieldWorks' `HCLoader.MaxAffixApplicationCount` accepts.

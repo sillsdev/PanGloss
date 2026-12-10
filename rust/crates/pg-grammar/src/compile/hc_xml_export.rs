@@ -145,9 +145,7 @@ impl<'a> Exporter<'a> {
         if !p.compound_rule_max_applications.is_empty() {
             unsupported.push("compoundRuleMaxApplications");
         }
-        if !p.compound_rule_before_compounding.is_empty() {
-            unsupported.push("compoundRuleBeforeCompounding");
-        }
+        // `compoundRuleBeforeCompounding` is omitted from the export: hc.dll does not read it (divergence 143).
         if !p.affix_rule_max_applications.is_empty() {
             unsupported.push("affixRuleMaxApplications");
         }

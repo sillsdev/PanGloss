@@ -3,7 +3,7 @@
 Kind: behavioural (opt-in extension; PanGloss finds readings hc.dll cannot, only where a rule asks for them).
 Status: permanent unless Machine adds the option. Upstream: FieldWorks LT-22721 (open, "Allow inflection/derivation before compounding in Hermit Crab"), LT-22151 (open, interfix on a non-head) and sillsdev/machine#676 (the HC option proposal); PanGloss #905.
 
-Plumbing landed first (this entry's first PR): the two options are read and carried, and a grammar that sets either is refused by name. The engine change follows; until it lands the refusal is the whole behaviour, and with both options off (the default) nothing differs from today.
+Plumbing landed first (this entry's first PR): the two options are read and carried, and a grammar that sets either still loads, and the compile warns once per rule (`grammar.compound-rule.before-compounding-not-honoured`, naming the rule and the option, citing #905 and this divergence) and compiles the rule with both options off, as hc.dll would. The engine change follows; until it lands the warning is the whole behaviour, and with both options off (the default) nothing differs from today.
 
 ## Decision
 
@@ -16,7 +16,7 @@ FieldWorks proposes one option on the compound rule, off by default, because alw
 | Inflect before compounding | `inflectBeforeCompounding` | LT-22721 | a non-final inflectional template |
 | Derive before compounding | `deriveBeforeCompounding` | our proposal, machine#676 | derivational affixes |
 
-Both default to false. Neither allows a final template or a nested compound, and the affixed non-head is bounded to two affix applications (hitting the bound gives the usual "search capped" signal). Snapshot: `parserParameters.compoundRuleBeforeCompounding`, `{compoundRule: guid, inflectBeforeCompounding, deriveBeforeCompounding}[]`, omitted when empty; FieldWorks stores neither option yet, so an import leaves it empty. `export-hc-xml` refuses a snapshot that sets it, since the C# loader does not read the attributes.
+Both default to false. Neither allows a final template or a nested compound, and the affixed non-head is bounded to two affix applications (hitting the bound gives the usual "search capped" signal). Snapshot: `parserParameters.compoundRuleBeforeCompounding`, `{compoundRule: guid, inflectBeforeCompounding, deriveBeforeCompounding}[]`, omitted when empty; FieldWorks stores neither option yet; an import reads them from the `<CompoundRule>` attributes of the same names (absent means false) when a tool such as Motif writes them. `export-hc-xml` leaves the options out (the C# loader does not read them, so the export runs as both off, which is what PanGloss compiles today); it does not refuse for them.
 
 ## C# site
 
@@ -24,6 +24,6 @@ Both default to false. Neither allows a final template or a nested compound, and
 
 ## Rust site
 
-`pg-grammar-model/src/model.rs` (`CompoundingRuleDef::inflect_before_compounding`, `derive_before_compounding`), `pg-grammar/src/load.rs` (`try_load_compounding_rule`), `pg-grammar/src/compile/compounding.rs` (`apply_before_compounding`, `refuse_before_compounding`), `pg-snapshot/src/morphology.rs`. The engine site (`pg-rules/src/morph.rs`, `stratum.rs`) follows in the next PR.
+`pg-grammar-model/src/model.rs` (`CompoundingRuleDef::inflect_before_compounding`, `derive_before_compounding`), `pg-grammar/src/load.rs` (`try_load_compounding_rule`), `pg-grammar/src/compile/compounding.rs` (`apply_before_compounding`, `before_compounding_names`), `pg-snapshot/src/morphology.rs`. The engine site (`pg-rules/src/morph.rs`, `stratum.rs`) follows in the next PR.
 
-Pinning tests: `pg-grammar` `load::tests::an_option_the_engine_does_not_honour_is_refused_by_name`, `before_compounding_options_default_to_off`; `pg-snapshot` `compound_rule_before_compounding_is_omitted_when_empty_and_round_trips`.
+Pinning tests: `pg-grammar` `load::tests::an_option_the_engine_does_not_honour_loads_off_with_a_warning` (HC XML), `compile::tests::before_compounding_warning_tests::a_set_before_compounding_option_loads_with_a_warning_for_either_shape`, `before_compounding_options_default_to_off`; `pg-snapshot` `compound_rule_before_compounding_is_omitted_when_empty_and_round_trips`.

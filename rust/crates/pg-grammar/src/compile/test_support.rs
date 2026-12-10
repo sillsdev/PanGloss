@@ -40,6 +40,7 @@ pub fn assert_grammars_equal(a: &crate::model::Grammar, b: &crate::model::Gramma
         skipped_class_members: skipped_class_members_a,
         skipped_pattern_nodes: skipped_pattern_nodes_a,
         skipped_allomorph_parts: skipped_allomorph_parts_a,
+        skipped_compound_options: skipped_compound_options_a,
         mrules: mrules_a,
         templates: templates_a,
         entries: entries_a,
@@ -75,6 +76,7 @@ pub fn assert_grammars_equal(a: &crate::model::Grammar, b: &crate::model::Gramma
         skipped_class_members: skipped_class_members_b,
         skipped_pattern_nodes: skipped_pattern_nodes_b,
         skipped_allomorph_parts: skipped_allomorph_parts_b,
+        skipped_compound_options: skipped_compound_options_b,
         mrules: mrules_b,
         templates: templates_b,
         entries: entries_b,
@@ -154,20 +156,22 @@ pub fn assert_grammars_equal(a: &crate::model::Grammar, b: &crate::model::Gramma
     );
     assert_eq!(
         format!(
-            "{:?}{:?}{:?}{:?}{:?}",
+            "{:?}{:?}{:?}{:?}{:?}{:?}",
             prules_a,
             skipped_prules_a,
             skipped_class_members_a,
             skipped_pattern_nodes_a,
-            skipped_allomorph_parts_a
+            skipped_allomorph_parts_a,
+            skipped_compound_options_a
         ),
         format!(
-            "{:?}{:?}{:?}{:?}{:?}",
+            "{:?}{:?}{:?}{:?}{:?}{:?}",
             prules_b,
             skipped_prules_b,
             skipped_class_members_b,
             skipped_pattern_nodes_b,
-            skipped_allomorph_parts_b
+            skipped_allomorph_parts_b,
+            skipped_compound_options_b
         ),
         "prules"
     );

@@ -346,6 +346,7 @@ pub(crate) fn compile_project_recording_with(
         skipped_class_members: Vec::new(),
         skipped_pattern_nodes: Vec::new(),
         skipped_allomorph_parts: Vec::new(),
+        skipped_compound_options: Vec::new(),
         rejected_kinds: Default::default(),
         unplaced_environments: Default::default(),
         class_names_collide: false,
