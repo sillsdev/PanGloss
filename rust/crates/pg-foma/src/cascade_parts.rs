@@ -136,7 +136,7 @@ impl CascadeParts {
         on_large_stack(|| Self::build_on_this_stack(opts, g, prules_in_order, meter, false))
     }
 
-    /// [`CascadeParts::build_within`] with the rows closed to the joint fixpoint of every rule, `Modify` and `InsertContext` and no `Exact` block plan, for the cascade-intersection backend (plan 2.0).
+    /// [`CascadeParts::build_within`] with the rows closed to the joint fixpoint of every rule, `Modify` and `InsertContext` and an `Exact` pair and block plan where the tuple cap allows, for the cascade-intersection backend (plan 2.0).
     pub(crate) fn build_joint_within(
         opts: &FomaOptions,
         g: &Grammar,

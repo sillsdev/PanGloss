@@ -797,8 +797,9 @@ fn run_gate(fault: MarkFault, mutate: &Mutate, strict: bool) -> Tally {
                         let projected = referee.ask(tokens, &mut spent, strict);
                         t.projection_skipped += u64::from(projected.is_none());
                         if let Some(projected) = projected {
-                            // a phonological query also marks the words its rule could have fired on, so it may say more than the firing projection
-                            let may_say_more = !spec.phon_rules.is_empty() && said && !projected;
+                            // #728 skip-track contract: production marks through a skip track, so a query that touches a phonological rule also marks the words that rule could have fired on; this Projection counts only firing arcs, so the marked screen may say more than it. An independent skip-track Projection that closes this is future work (PanGloss #1105).
+                            let may_say_more =
+                                !mark.changed_layers.is_empty() && said && !projected;
                             if projected != said && !may_say_more {
                                 t.disagreements.push(format!(
                                     "seed {} query {:?} word {word:?}: marked {said}, projection {projected}",
@@ -1401,3 +1402,6 @@ fn lane_measurement() {
     println!("queries {total_queries} hc-positive words {total_checks} misses {total_misses}");
     assert_eq!(total_misses, 0);
 }
+
+#[path = "cascade_query_gate/iterative_pair.rs"]
+mod iterative_pair;

@@ -7,6 +7,8 @@ mod cascade_admission_census;
 mod cascade_env_witness_gate;
 #[path = "../cascade_fuzz_gate.rs"]
 mod cascade_fuzz_gate;
+#[path = "../cascade_joint_close.rs"]
+mod cascade_joint_close;
 #[path = "../cascade_phon_edit_differential.rs"]
 mod cascade_phon_edit_differential;
 #[path = "../cascade_query_gate.rs"]
