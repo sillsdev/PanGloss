@@ -683,6 +683,8 @@ pub enum Source {
     Grammar,
     /// A Hunspell dictionary pack.
     Dictionary,
+    /// A person's FieldWorks `SpellingStatus` on the wordform, which outranks the grammar.
+    Fieldworks,
 }
 
 /// The project's writing systems in project order, the first of each list marked `default`.

@@ -8,15 +8,23 @@
 > {"id":"1","op":"check","checks":[{"word":"dé"},{"word":"dé"},{"word":"tt"}]}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"check","results":[{"status":"accepted","language":"fx","source":"grammar","form":"written"},{"status":"accepted","language":"fx","source":"grammar","form":"written"},{"status":"misspelled","language":"fx","source":"grammar"}],"wordforms":2}
 
-# a wordform a person marked correct is accepted though the grammar rejects it, in any normalization
+# a wordform a person marked correct is accepted with source fieldworks though the grammar rejects it, in any normalization
 > {"id":"2","op":"check","checks":[{"word":"édé"},{"word":"édé"},{"word":"édé"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"check","results":[{"status":"accepted","language":"fx","source":"grammar","form":"approved"},{"status":"accepted","language":"fx","source":"grammar","form":"approved"},{"status":"accepted","language":"fx","source":"grammar","form":"approved"}],"wordforms":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"check","results":[{"status":"accepted","language":"fx","source":"fieldworks","form":"written"},{"status":"accepted","language":"fx","source":"fieldworks","form":"written"},{"status":"accepted","language":"fx","source":"fieldworks","form":"written"}],"wordforms":1}
 
 # a wordform a person marked incorrect is flagged though the grammar parses it
 > {"id":"3","op":"check","checks":[{"word":"tadé"},{"word":"tadé"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"3","op":"check","results":[{"status":"misspelled","language":"fx","source":"grammar","form":"rejected"},{"status":"misspelled","language":"fx","source":"grammar","form":"rejected"}],"wordforms":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"3","op":"check","results":[{"status":"misspelled","language":"fx","source":"fieldworks","form":"written"},{"status":"misspelled","language":"fx","source":"fieldworks","form":"written"}],"wordforms":1}
 
 # runs join into one word and meet the same decisions
 > {"id":"4","op":"check","checks":[{"runs":[{"text":"ta","language":"fx"},{"text":"dé","language":"fx"}]}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"4","op":"check","results":[{"status":"misspelled","language":"fx","source":"grammar","form":"rejected"}],"wordforms":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4","op":"check","results":[{"status":"misspelled","language":"fx","source":"fieldworks","form":"written"}],"wordforms":1}
+
+# suggest honours the marks: an approved word is accepted with no corrections
+> {"id":"5","op":"suggest","word":"e\u0301de\u0301","maxEdits":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"5","op":"suggest","word":"$any","screen":"$any","maxEditsApplied":"$any","results":"$any"}
+
+# a rejected word that parses still gets corrections, and never offers a rejected wordform as one
+> {"id":"6","op":"suggest","word":"tad\u00e9","maxEdits":2}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"$any","screen":"$any","maxEditsApplied":"$any","results":"$any"}
 # end

@@ -68,3 +68,30 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod identity_tests {
+    #[test]
+    fn spelling_status_is_no_part_of_the_snapshot_or_the_grammar_hash() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../pg-service/tests/data/check-spelling.fwdata");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let stripped: String = text
+            .lines()
+            .filter(|line| !line.contains("<SpellingStatus"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        assert_ne!(text.len(), stripped.len());
+        let dir = tempfile::tempdir().unwrap();
+        let mut snapshots = Vec::new();
+        for (name, body) in [("a", &text), ("b", &stripped)] {
+            let sub = dir.path().join(name);
+            std::fs::create_dir_all(&sub).unwrap();
+            let file = sub.join("p.fwdata");
+            std::fs::write(&file, body).unwrap();
+            snapshots.push(crate::import_file_lean(&file).unwrap().0);
+        }
+        assert!(snapshots[0] == snapshots[1], "snapshot differs");
+        assert_eq!(snapshots[0].grammar_hash(), snapshots[1].grammar_hash());
+    }
+}
